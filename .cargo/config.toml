@@ -1,0 +1,8 @@
+# WebAssembly test binaries run in Node through wasm-bindgen-test-runner, which must be the same
+# version as the wasm-bindgen crate in Cargo.lock (install with
+# `cargo install wasm-bindgen-cli --version <that version> --locked`).
+[target.wasm32-unknown-unknown]
+runner = "wasm-bindgen-test-runner"
+
+[alias]
+xtask = "run --quiet --package xtask --"

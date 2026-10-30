@@ -7,6 +7,8 @@
 
 use engine_core::rng::Pcg32;
 use std::fmt::Write;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 const FIXTURE: &str = include_str!("fixtures/check-pcg32.out");
 
