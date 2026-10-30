@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["engine/core", "engine/platform", "engine/testkit", "xtask"]
+members = ["engine/core", "engine/host", "engine/platform", "engine/testkit", "examples/host-demo", "xtask"]
 
 [workspace.package]
 edition = "2024"

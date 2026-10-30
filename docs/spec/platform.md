@@ -1,6 +1,6 @@
 # Platform (`engine/platform`, crate `engine-platform`)
 
-Layer 1 of the architecture in `SPEC.md`: fixed-step loop, input, storage and the window host. Platform layer: winit and gilrs, with Steam Input on Steam builds (`DECISIONS.md`). Only timing exists so far.
+Layer 1 of the architecture in `SPEC.md`: fixed-step loop, input, storage and size fitting, all headless. The window host that drives them, with winit and gilrs, is the separate `engine-host` crate (`docs/spec/host.md`).
 
 ## Timing (`timing`)
 
@@ -16,7 +16,10 @@ Layer 1 of the architecture in `SPEC.md`: fixed-step loop, input, storage and th
 - **Elapsed time** is a u64: the host saturates a clock that goes backward to 0.
 - **`FpsCounter::new(sample_ns)`:** `tick(elapsed_ns)` counts frames. `value()` is the last completed window's rate, rounded half up, and reads 0 until the first window ends (Meat Grinder's behavior).
 
-Tests: `tests/timing.rs`, which includes Meat Grinder's `tests/loop.test.js` cases converted to nanoseconds.
+- **`Clock`** (`now_ns()`): the host passes a real clock; tests pass the test kit's `FakeClock`.
+- **`Pacer::new(FixedStep)`** (Phase 1 step 8): `frame(now_ns)` steps by the time since the previous frame. The first frame, and the first after `resume()`, step by nothing, so time spent paused is never caught up. While paused (`pause()`), frames run no steps and keep the draw fraction. A clock going backward counts as no time.
+
+Tests: `tests/timing.rs`, which includes Meat Grinder's `tests/loop.test.js` cases converted to nanoseconds; `tests/pacer.rs`.
 
 ## Input (`input`)
 
@@ -69,6 +72,19 @@ Tests: `tests/input.rs` ports Meat Grinder's `tests/input.test.js` button cases,
     - Keys escape `\`, `\t`, `\n` and `\r`; `\r\n` is accepted.
     - Namespaces use ASCII letters, digits, `.`, `_` and `-`, and don't start with `.`.
     - `base64` follows RFC 4648 with the standard alphabet and padding, and decodes strictly.
-- **`FileBackend::new(dir)`** (native only): `<namespace>.save`, replaced by writing a temp file, syncing it, then renaming. Whether that rename is atomic on Windows is not confirmed. The browser's localStorage backend comes in step 8.
+- **`FileBackend::new(dir)`** (native only): `<namespace>.save`, replaced by writing a temp file, syncing it, then renaming. Whether that rename is atomic on Windows is not confirmed. The browser's localStorage backend is in `engine-host` (`docs/spec/host.md`).
 
 Tests: `tests/save_text.rs` (RFC 4648 vectors, format), `tests/save_store.rs`, `tests/file_backend.rs`.
+
+## Size fit (`viewport`)
+
+**Decided** (Oct 30): Phase 1 step 8 (`DECISIONS.md`, "Window host").
+
+- **`fit(Fit, surface_width, surface_height)`** takes the surface (the whole window or canvas) in device pixels and returns a `Viewport`. Each game picks a `Fit`:
+    - `Fixed { width, height, max_scale }`: a fixed logical size, with the aspect kept by bars (Meat Grinder's `src/display.js`).
+    - `FixedHeight { height, min_aspect, max_aspect, max_scale }`: the width follows the surface's aspect, between the limits; past them, bars appear.
+- **`Viewport`:** the logical `width` and `height`; `rect`, where the view is drawn (centered, with an odd leftover pixel after the image); `display_scale`, device pixels per logical pixel on screen.
+- **Render size:** `render_scale` is the display scale capped at `max_scale`, so the render is crisp at the device pixels it covers but never larger. `render_size()` is at least 1x1. Past the cap, the render is stretched to fill `rect`, as in Meat Grinder.
+- **Coordinates:** `to_logical(x, y)` maps device pixels to logical coordinates (top-left origin, y down). Points on a bar fall outside the view and are not clamped. `length_to_logical` scales lengths, such as wheel deltas. An empty surface maps everything to 0 instead of NaN.
+
+Tests: `tests/viewport.rs`, including Meat Grinder's `tests/display.test.js` cases.

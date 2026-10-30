@@ -24,4 +24,8 @@ Tests:
 - `FailingBackend::everything()` fails every call, like blocked storage. `FailingBackend::writes()` fails only writes, like full storage. Its flags can be set one by one.
 - Tests: `tests/storage.rs`.
 
-**Open:** later stand-ins: a fake clock (Phase 1 step 8); the recording render backend and audio sink (Phase 3).
+## Fake clock (`clock`)
+
+`FakeClock::new(ns)` implements `engine-platform`'s `Clock`. `advance(ns)` (saturating) and `set(ns)` (backward too) move it. Clones share one time, so a test keeps one handle and gives another to the code under test. Tests: `tests/clock.rs`.
+
+**Open:** later stand-ins: the recording render backend and audio sink (Phase 3).

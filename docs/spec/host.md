@@ -1,0 +1,89 @@
+# Window host (`engine/host`, crate `engine-host`)
+
+Runs a game in a native window or a browser canvas: the fixed-step loop, input and size fitting from `engine-platform`, driven by winit (windows, keyboard, pointers, the canvas) and gilrs (gamepads). **Decided** (Oct 30): Phase 1 step 8 (`DECISIONS.md`, "Window host"). Steam Input is not wired in yet; it needs steamworks-rs, which is not yet approved.
+
+## Game hookup (`Game`, `Config`)
+
+- A game implements `Game`:
+    - `config()`: its title, step rate, stall caps, `Fit` and wheel line size.
+    - `bind(&mut ActionMap)`: its action bindings, applied once.
+    - `step(&InputFrame)`: one fixed step.
+    - `draw(alpha, &Viewport)`: draws between steps.
+    - `focus_changed(bool)`: shows or hides its pause screen.
+    - `wants_quit()`: optional.
+- `run(game)` owns the window, clock and loop. Natively it returns when the window closes or the game quits. On the web it returns at once, and the browser's animation frames drive the loop.
+
+## Runner (`Runner`)
+
+The loop's logic without a window, generic over a `Clock`, so tests run it with the test kit's `FakeClock`:
+
+- **`frame()`** reads the clock, runs the due steps (each with `ActionMap::take_step()`), then draws.
+- **`handle(InputEvent)`** feeds input, and `resize(w, h)` refits the viewport.
+- **`set_focused(false)`** pauses the `Pacer`, sends `FocusLost` to the action map (releasing everything), and tells the game. Frames keep drawing. `set_focused(true)` resumes without catching up and tells the game. Repeats are ignored.
+
+Tests: `tests/runner.rs`.
+
+## Translation (`translate`)
+
+- **Keys:** by physical code. winit 0.31's `KeyCode` is the keyboard-types crate's `Code`, named by the W3C values, so `Key::from_code(code.to_string())` maps all 154 engine keys (tested).
+- **Synthetic key events are ignored.** winit sends synthetic presses on focus for keys already held, and they would count as new presses (winit's `KeyboardInput::is_synthetic` docs).
+- **Pointers:**
+    - Positions go through `Viewport::to_logical`.
+    - The mouse is id 0 and the pen is id 1 (tablets report one tool). Contact maps to Left and barrel to Right.
+    - Each touch gets a fresh id from 2 up, assigned on `PointerEntered` and dropped on `PointerLeft`. The system may reuse finger ids (winit's `PointerSource::Touch` docs).
+    - Mouse buttons past Forward are dropped.
+- **Wheel:**
+    - In logical pixels. Line steps count the game's `wheel_line_px`.
+    - Signs follow the browser's WheelEvent, so positive dx and dy scroll toward the right and bottom edges (Pointer Events 4, section 12). winit's sign is the reverse, so it is negated, with `0.0 - v` so a still axis is never -0.0 (which would hash differently).
+- **Gamepads:**
+    - gilrs buttons map by Standard Gamepad position: gilrs's `LeftTrigger` is the shoulder and `LeftTrigger2` the trigger, whose analog value becomes `PadAxis::LeftTrigger`. `C`, `Z` and `Unknown` are dropped.
+    - Stick Y is negated: gilrs reports up as positive on every platform (`gilrs_core::IS_Y_AXIS_REVERSED`), and the engine's up is −1.
+    - The pad slot is gilrs's `GamepadId`.
+
+Tests: `tests/translate.rs`.
+
+## Gamepads
+
+- gilrs uses its **XInput** backend on Windows (`default-features = false, features = ["xinput"]`).
+- gilrs's default filters are replaced. The dpad-axes-to-buttons and jitter filters are kept; its dead zone filter is dropped, because the engine applies its own dead zone per binding. With custom filters, gilrs's docs say to update its state by hand, so the host does (my judgment).
+- gilrs polls; the host drains its events at the start of each frame.
+
+## Focus
+
+- The host treats the game as focused while the window has focus and is not occluded. Each change calls `Runner::set_focused`.
+- winit reports `Occluded` on the web, including for hidden pages through `visibilitychange` (winit-web source). It does not report it on Windows (winit's `WindowEvent::Occluded` docs), so a minimized window pauses only through its focus loss.
+
+## Web
+
+- The canvas is appended to the page and styled to fill its parent. winit reports its size in device pixels.
+- Each redraw requests the next animation frame.
+- The clock is `performance.now()`, since `Instant` is a stub on `wasm32-unknown-unknown`.
+- **`LocalStorageBackend`** (web only):
+    - One key per game, `agentic-save:<namespace>`, holding the same save text as a native file.
+    - Corrupt saves move to `agentic-save:<namespace>.corrupt-<n>`.
+    - Storage is looked up on every call, so blocked storage (where reading `window.localStorage` throws), missing storage and full storage all become errors that the save store degrades on.
+
+## Native frame pacing
+
+Nothing is presented yet, so there is no swap chain to wait on, and frames are paced at the step rate with `ControlFlow::WaitUntil`. The renderer takes this over in Phase 3 (my judgment).
+
+## Tests
+
+- **`tests/runner.rs` and `tests/translate.rs`:** natively and as Wasm in Node.
+- **`tests/window.rs`** (native, `harness = false`, since winit wants the main thread): opens a real window and runs until the game has taken 30 steps. A watchdog fails it after 30 s. It needs a desktop session.
+- **`tests/browser.rs`:** runs in headless Chrome (`wasm_bindgen_test_configure!(run_in_browser)`). It covers the localStorage backend, including a full-storage error, and a game run on the canvas, fed synthetic `KeyboardEvent`s, canvas blur and focus events, and a faked `navigator.getGamepads()` with one Standard Gamepad (gilrs reads the pad through structural getters). It checks steps, key press and release, a pad button press, stick up as −1, no steps while blurred, and steps after focus returns.
+- **Chrome for Testing 156.0.8078.80**, unpacked into `tools/chrome-for-testing/156.0.8078.80/` (git-ignored). `cargo xtask check` points wasm-bindgen-test-runner at it through `CHROMEDRIVER` and a capabilities file (`target/webdriver.json`). That file adds flags that stop headless Chrome from throttling animation frames: without them I measured 4 frames in 200 ms, and with them 49 in 1 s. SHA-256 of the win64 downloads (from https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.80/win64/):
+    - `chrome-win64.zip`: `16edb57d6107bf1c48a7c149b8d78b155fe614410093796dd72441fd6640540f`
+    - `chromedriver-win64.zip`: `d9e6ac0f49ead56069e4809384e21e024baaa924b6c8bfe0e593506499c57364`
+
+## Demo (`examples/host-demo`)
+
+- **Natively** (`cargo run -p host-demo`): opens a window and prints jumps (Space or pad south), moves (WASD or left stick), clicks, focus changes and its view size. Escape quits.
+- **On the web,** `cargo xtask check` builds it with the wasm-bindgen 0.2.130 CLI into `target/host-demo-web/` (with `index.html`), then runs the Safari 15.0 gate on its final `host_demo_bg.wasm`. Serve that folder over HTTP to try it; the log goes to the console.
+- Tests: `tests/demo.rs`.
+
+## Open
+
+- Steam Input through steamworks-rs (glyphs, gyro, Deck), once that crate is approved.
+- A held stick reads 0 after focus returns until it moves, because gilrs only reports changes.
+- The Linux and macOS Chrome for Testing layouts in `xtask/src/web.rs` are not confirmed.

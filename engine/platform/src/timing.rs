@@ -101,3 +101,61 @@ impl FpsCounter {
         self.value
     }
 }
+
+/// Reads monotonic time in nanoseconds. The host passes a real clock; tests pass the test
+/// kit's fake one.
+pub trait Clock {
+    fn now_ns(&self) -> u64;
+}
+
+/// Drives a [`FixedStep`] from clock readings, one per drawn frame. Each frame steps by the
+/// time since the previous one; the first frame, and the first after [`Pacer::resume`], step
+/// by nothing, so time spent paused is never caught up.
+#[derive(Clone, Debug)]
+pub struct Pacer {
+    step: FixedStep,
+    last_ns: Option<u64>,
+    running: bool,
+}
+
+impl Pacer {
+    pub fn new(step: FixedStep) -> Self {
+        Pacer {
+            step,
+            last_ns: None,
+            running: true,
+        }
+    }
+
+    /// The simulation step in seconds.
+    pub fn dt(&self) -> f64 {
+        self.step.dt()
+    }
+
+    /// The frame for a clock reading of `now_ns`. While paused, no steps run and the draw
+    /// fraction stays put. A clock going backward counts as no time.
+    pub fn frame(&mut self, now_ns: u64) -> Frame {
+        if !self.running {
+            return self.step.advance(0);
+        }
+        let elapsed = self.last_ns.map_or(0, |last| now_ns.saturating_sub(last));
+        self.last_ns = Some(now_ns);
+        self.step.advance(elapsed)
+    }
+
+    pub fn pause(&mut self) {
+        self.running = false;
+    }
+
+    /// Restarts the clock: the next frame steps by nothing.
+    pub fn resume(&mut self) {
+        if !self.running {
+            self.running = true;
+            self.last_ns = None;
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+}

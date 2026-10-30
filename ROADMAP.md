@@ -27,7 +27,7 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
     - One interface with backends for native files and browser storage.
     - Namespaced keys, versions, ordered migrations, export and import.
     - Blocked or full storage degrades instead of crashing; in-memory and always-failing stand-ins live in the test kit.
-8. **Window host.** A native window and a browser canvas that run the fixed-step loop and feed input. Size and DPI fitting replace Meat Grinder's canvas fit. Pause on focus loss. Extend the Safari 15.0 gate to this web build's final `.wasm`, after `wasm-bindgen`. Also moved here: the browser localStorage save backend (from step 7) and a fake clock for the test kit (from step 5).
+8. **Done (Oct 30): Window host** (`engine-host`; `docs/spec/host.md`). A new crate, so `engine-platform` stays headless. Native windows and the browser canvas share one winit host; a demo app (`examples/host-demo`) is the web build the Safari gate checks. Steam Input is not wired in yet: it needs steamworks-rs, which is not approved. Original plan: A native window and a browser canvas that run the fixed-step loop and feed input. Size and DPI fitting replace Meat Grinder's canvas fit. Pause on focus loss. Extend the Safari 15.0 gate to this web build's final `.wasm`, after `wasm-bindgen`. Also moved here: the browser localStorage save backend (from step 7) and a fake clock for the test kit (from step 5).
 
 **Moved out of Phase 1:**
 - **Phase 3, with their layers:**

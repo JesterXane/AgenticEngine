@@ -1,11 +1,14 @@
 //! Repo tasks, run with `cargo xtask <task>`.
 //!
 //! `check` is the full suite (CLAUDE.md rule 5): formatting, clippy and every crate's tests,
-//! both natively and as WebAssembly in Node, then the Safari 15.0 WebAssembly gate.
+//! both natively and as WebAssembly (in Node, or in the pinned headless Chrome for browser
+//! tests), then the Safari 15.0 WebAssembly gate on the test binaries and on the demo's web
+//! build.
 
 #[cfg(test)]
 mod lint_ban;
 mod safari;
+mod web;
 
 use std::process::{Command, ExitCode};
 
@@ -14,8 +17,12 @@ use std::process::{Command, ExitCode};
 enum Action {
     /// A `cargo` invocation with these arguments.
     Cargo(Vec<&'static str>),
+    /// The same, with the pinned Chrome for Testing set up for browser tests.
+    CargoInChrome(Vec<&'static str>),
     /// [`safari::run`]: release Wasm binaries validated against Safari 15.0's features.
     SafariGate,
+    /// [`web::build_demo`], then its final `.wasm` through the Safari 15.0 gate.
+    WebDemo,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -61,28 +68,55 @@ fn check_steps() -> Vec<Step> {
             ],
         ),
         cargo("test native", &[&["test", "--workspace"]]),
-        cargo("test wasm", &[&["test", "--workspace"], &WASM]),
+        Step {
+            name: "test wasm",
+            action: Action::CargoInChrome([&["test", "--workspace"][..], &WASM].concat()),
+        },
         Step {
             name: "safari gate",
             action: Action::SafariGate,
         },
+        Step {
+            name: "web demo",
+            action: Action::WebDemo,
+        },
     ]
+}
+
+/// The repo root: this crate's parent folder.
+fn root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask is inside the repo")
+        .to_path_buf()
+}
+
+fn run_cargo(
+    name: &str,
+    cargo: &str,
+    args: &[&str],
+    env: &[(String, String)],
+) -> Result<(), String> {
+    eprintln!("==> {name}: cargo {}", args.join(" "));
+    let status = Command::new(cargo)
+        .args(args)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .status()
+        .map_err(|e| format!("could not start cargo: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(status.to_string())
+    }
 }
 
 /// Runs one step with `cargo`; `Err` describes the failure.
 fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
     match &step.action {
-        Action::Cargo(args) => {
-            eprintln!("==> {}: cargo {}", step.name, args.join(" "));
-            let status = Command::new(cargo)
-                .args(args)
-                .status()
-                .map_err(|e| format!("could not start cargo: {e}"))?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(status.to_string())
-            }
+        Action::Cargo(args) => run_cargo(step.name, cargo, args, &[]),
+        Action::CargoInChrome(args) => {
+            let env = web::chrome_env(&root())?;
+            run_cargo(step.name, cargo, args, &env)
         }
         Action::SafariGate => {
             eprintln!(
@@ -91,6 +125,16 @@ fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
             );
             let passed = safari::run(cargo)?;
             eprintln!("{passed} WebAssembly binaries use only Safari 15.0 features.");
+            Ok(())
+        }
+        Action::WebDemo => {
+            eprintln!(
+                "==> {}: host-demo web build, its final .wasm vs Safari 15.0 features",
+                step.name
+            );
+            let wasm = web::build_demo(cargo, &root())?;
+            safari::validate(&wasm, "wasm-opt")?;
+            eprintln!("{} uses only Safari 15.0 features.", wasm.display());
             Ok(())
         }
     }
@@ -127,7 +171,7 @@ mod tests {
     fn args_of(name: &str) -> Vec<&'static str> {
         match check_steps().into_iter().find(|s| s.name == name) {
             Some(Step {
-                action: Action::Cargo(args),
+                action: Action::Cargo(args) | Action::CargoInChrome(args),
                 ..
             }) => args,
             other => panic!("no cargo step named {name}: {other:?}"),
@@ -152,15 +196,26 @@ mod tests {
                 "clippy wasm",
                 "test native",
                 "test wasm",
-                "safari gate"
+                "safari gate",
+                "web demo"
             ]
         );
     }
 
     #[test]
-    fn the_safari_gate_step_runs_the_gate() {
-        let last = check_steps().pop().unwrap();
-        assert_eq!(last.action, Action::SafariGate);
+    fn the_last_steps_run_the_gate_then_the_web_demo() {
+        let mut steps = check_steps();
+        assert_eq!(steps.pop().unwrap().action, Action::WebDemo);
+        assert_eq!(steps.pop().unwrap().action, Action::SafariGate);
+    }
+
+    #[test]
+    fn wasm_tests_run_with_the_pinned_chrome() {
+        let step = check_steps()
+            .into_iter()
+            .find(|s| s.name == "test wasm")
+            .unwrap();
+        assert!(matches!(step.action, Action::CargoInChrome(_)));
     }
 
     #[test]
