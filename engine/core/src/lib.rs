@@ -6,4 +6,5 @@ pub mod hash;
 pub mod math;
 pub mod rng;
 pub mod state_hash;
+pub mod world;
 pub mod xxh3;

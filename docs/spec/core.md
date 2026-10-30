@@ -1,6 +1,6 @@
 # Core (`engine/core`, crate `engine-core`)
 
-Layer 2 of the architecture in `SPEC.md`: fat-struct world, system scheduler, event queues, timelines and tweens, scene stack, camera, deterministic math. Only the random generator exists so far.
+Layer 2 of the architecture in `SPEC.md`: fat-struct world, system scheduler, event queues, timelines and tweens, scene stack, camera, deterministic math.
 
 ## Random numbers (`rng`)
 
@@ -61,3 +61,16 @@ Tests: `engine/core/tests/pcg32.rs` reruns pcg-c's `check-pcg32` harness and com
 Tests:
 - `tests/xxh3.rs` checks all 8,322 XXH3-64 entries of xxHash's sanity vectors (`tests/fixtures/xxh3-64-sanity.txt`, BSD 2-Clause notice included).
 - `tests/state_hash.rs` checks the encoding byte for byte.
+
+## World (`world`)
+
+**Decided** (Oct 30): Phase 2 step 1 (`DECISIONS.md`, "Phase 2 plan" and "World").
+
+- **`World<E>`** holds the game's own entity struct `E`, one per slot, in a growable array (`new`, `with_capacity`).
+- **`spawn(entity, flags) -> Handle`** and **`despawn(handle) -> Option<E>`**. Despawn is immediate, and the most recently freed slot is reused first (a stack). With none free, the array grows.
+- **`Handle`:** a slot index plus the slot's generation, which goes up each time the slot is freed. `get`, `get_mut`, `flags`, `set_flags` and `contains` treat a stale handle as gone. A slot whose generation reaches `u32::MAX` is retired instead of wrapping, so a new handle never equals an old one (my judgment). Handles implement `StateHash`, so entities can store them.
+- **Flags:** a `u64` per entity, named by the game's own constants, so kinds become flag combinations. Despawn clears them.
+- **Iteration** is in slot order: `iter`, `iter_mut`, `iter_matching(mask)` and `iter_matching_mut(mask)`. An entity matches when every bit of `mask` is set, so mask 0 matches all. `handles()` lists live handles; collect them to despawn while looping.
+- **`StateHash`** covers every slot's generation, flags and entity, then the free stack, since it decides future handles.
+
+Tests: `tests/world.rs` (with a golden hash, native and Wasm) and a unit test for slot retirement.

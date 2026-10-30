@@ -48,7 +48,7 @@ Research behind this spec: the Claude Doc "Agentic Indie Engine: AI-Built Styliz
 ## Principles (Decided Oct 30; details marked Proposed still need confirming)
 
 1. **The simulation is a pure step:** `step(world, dt, input)` at a fixed rate with injected randomness. This is what makes headless tests, replays, solvability checks and NPC training possible.
-2. **Systems own behavior; entities are data.** **Decided** (Oct 30): the entity system is systems-based, not entity-based, and fat-struct based. Proposed details: fat-struct rows in typed-array columns, flags instead of kinds, systems run in a fixed order.
+2. **Systems own behavior; entities are data.** **Decided** (Oct 30): the entity system is systems-based, not entity-based, and fat-struct based. **Decided** (Oct 30): one big struct per entity, in a growable array (`DECISIONS.md`, "Phase 2 plan"), with systems in a fixed order that declare what they read and write. Proposed: flags instead of kinds.
 3. **Settings are passed in, never imported.** Engine modules take settings as arguments; games own their config.
 4. **Juice is an engine layer:** hit-stop, shake, flash, particles, splats, slow motion, title cards are calls any game can make.
 5. **Deterministic gameplay math:** gameplay uses only exactly specified operations (`+ - * /`, `Math.sqrt`, `Math.floor`, `Math.imul`); trig and hashing come from the engine's own deterministic module. The ECMAScript spec leaves `Math.sin`, `cos`, `atan2`, `exp`, `pow` and `**` implementation-approximated.
