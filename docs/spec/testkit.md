@@ -14,4 +14,8 @@ Tests:
 - `tests/replay.rs` covers checkpoint placement and mismatch messages.
 - `tests/golden_pcg32.rs` is the first golden: 10,000 PCG32 draws, recorded natively and reproduced by the WebAssembly build.
 
-**Open:** later stand-ins: a scripted input source and storage stand-ins (Phase 1 steps 6 and 7), and a fake clock (step 8); the recording render backend and audio sink (Phase 3).
+## Scripted input (`input`)
+
+`run_script(&mut map, &[&[events], ...])` applies each step's host events to an `ActionMap` and takes one `InputFrame` per step, so tests drive input without a window (`tests/input.rs`).
+
+**Open:** later stand-ins: storage stand-ins (Phase 1 step 7) and a fake clock (step 8); the recording render backend and audio sink (Phase 3).

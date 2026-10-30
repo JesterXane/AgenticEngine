@@ -17,3 +17,35 @@ Layer 1 of the architecture in `SPEC.md`: fixed-step loop, input, storage and th
 - **`FpsCounter::new(sample_ns)`:** `tick(elapsed_ns)` counts frames. `value()` is the last completed window's rate, rounded half up, and reads 0 until the first window ends (Meat Grinder's behavior).
 
 Tests: `tests/timing.rs`, which includes Meat Grinder's `tests/loop.test.js` cases converted to nanoseconds.
+
+## Input (`input`)
+
+**Decided** (Oct 30): Phase 1 step 6 (`DECISIONS.md`, "Input action map").
+
+- **Engine-owned types:**
+    - `Key`: the 154 W3C KeyboardEvent `code` values of sections 3.1 to 3.6, with `code()` and `from_code()` for data files.
+    - `PadButton`: the W3C Standard Gamepad's 17 buttons, named by position. `PadAxis`, `Stick` and `PadSlot` (`Any` or `Index(n)`).
+    - `MouseButton` and `PointerKind`.
+    - The window host (step 8) translates winit, gilrs and Steam Input into these types.
+- **`ActionMap<A>`**, for a game's own action enum:
+    - `bind_button` takes a `Button` (a key, a mouse or pen button, touch, or a pad button).
+    - `bind_axis` takes an `AxisSource`: a key pair, or a pad axis with a dead zone.
+    - `bind_stick` takes a `StickSource`: four keys, or a pad stick with a dead zone.
+    - `handle(InputEvent)` applies one host event; `take_step()` returns an `InputFrame`.
+- **Buttons** follow Meat Grinder's rules:
+    - An action is held while any bound source is held.
+    - Every new source press counts, and auto-repeat doesn't, even after focus loss.
+    - Releases are counted.
+    - Focus loss releases everything, removes touches, and zeroes pad axes.
+    - A pad disconnect releases that pad's buttons and axes.
+- **Axes and sticks:**
+    - The largest-magnitude source wins, and opposite keys cancel.
+    - Diagonals of key sticks are scaled to length 1.
+    - Pads use Sutphin's scaled radial dead zone (`dead_zone_2d`, `dead_zone_1d`), with a per-binding dead zone in [0, 1) (default `DEFAULT_DEAD_ZONE` = 0.25) and the output clamped to length 1.
+- **Pointers:**
+    - Positions are logical, top-left origin, y down; stick up is −1 to match.
+    - A mouse pointer stays after its button lifts; a finger is removed when lifted.
+    - Pointers are listed by id, and the wheel accumulates per step.
+- **`InputFrame<A>`:** one per simulation step, implementing `StateHash` so replays can record it. Presses since the last step go to the first step of a frame.
+
+Tests: `tests/input.rs` ports Meat Grinder's `tests/input.test.js` button cases, and covers axes, dead zones, pointers, gamepads, and a 600-step golden.
