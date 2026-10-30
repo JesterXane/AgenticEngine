@@ -10,6 +10,7 @@
    - **Logic tests** run with `cargo test`. Engine logic stays in plain crates that run headless, with no window or GPU, so it can be tested directly.
    - **Drawing and audio tests** use stand-ins: a recording render backend that logs draw commands, and a recording audio sink. Pixel-level checks render offscreen, natively and in headless Chrome for the web build.
    - **Replay test:** the native and WebAssembly builds must reach identical state hashes from the same inputs.
+   - **Golden hashes** live as constants in test code. Changing one means simulation behavior changed: the commit message must say what changed and why.
    - During development, run only the test files affected by the change. Run the full suite (`cargo xtask check`) before every commit. Never skip, weaken, or delete a test to get a pass.
 6. **Facts need sources.** When you state a fact about a browser, an API, another engine or a paper, cite the page you opened. If you couldn't confirm it, say "not confirmed". Label your own design ideas and judgments as such.
 7. **Meat Grinder is the reference, not this repo.** Its code lives at `C:\Users\jgodowns\Desktop\MeatGrinder` (gore-engine branch, with uncommitted work) and `C:\Users\jgodowns\Desktop\MeatGrinder-reuse-research` (master). Read it freely to port modules (see `docs/source-map.md`); never modify it from a session in this repo.
