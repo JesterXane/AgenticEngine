@@ -23,7 +23,7 @@ Full research document: https://claude.ai/artifact/LYi2Ca6FxsTfThd6jrfVTU
 
 ## Tests
 
-`cargo xtask check` runs the full suite: formatting, clippy (native and Wasm), and every crate's tests natively and as WebAssembly in Node. `cargo test` runs native tests only. `rust-toolchain.toml` pins Rust 1.99.1 and the `wasm32-unknown-unknown` target.
+`cargo xtask check` runs the full suite: formatting, clippy (native and Wasm), and every crate's tests natively and as WebAssembly in Node. It ends with the **Safari 15.0 gate**: it builds the release Wasm test binaries, removes their `target_features` section, and validates each one with binaryen's `wasm-opt` (version 133 installed) against Safari 15.0's features. `xtask/src/safari.rs` explains why both steps are needed. `cargo test` runs native tests only. `rust-toolchain.toml` pins Rust 1.99.1 and the `wasm32-unknown-unknown` target.
 
 - **Wasm tests** run through `wasm-bindgen-test-runner` (set in `.cargo/config.toml`). It must match the `wasm-bindgen` version in `Cargo.lock`; it is currently 0.2.130.
 - **Writing tests:** each test file that should also run as Wasm starts with `#[cfg(target_arch = "wasm32")] use wasm_bindgen_test::wasm_bindgen_test as test;`. Its crate needs `wasm-bindgen-test` as a wasm32-only dev-dependency.

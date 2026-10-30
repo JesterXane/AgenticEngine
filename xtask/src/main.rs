@@ -1,21 +1,31 @@
 //! Repo tasks, run with `cargo xtask <task>`.
 //!
 //! `check` is the full suite (CLAUDE.md rule 5): formatting, clippy and every crate's tests,
-//! both natively and as WebAssembly in Node.
+//! both natively and as WebAssembly in Node, then the Safari 15.0 WebAssembly gate.
 
-/// One `cargo` invocation in a task.
+mod safari;
+
+use std::process::{Command, ExitCode};
+
+/// What one step of a task does.
+#[derive(Debug, PartialEq, Eq)]
+enum Action {
+    /// A `cargo` invocation with these arguments.
+    Cargo(Vec<&'static str>),
+    /// [`safari::run`]: release Wasm binaries validated against Safari 15.0's features.
+    SafariGate,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Step {
     name: &'static str,
-    args: Vec<&'static str>,
+    action: Action,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Task {
     Check,
 }
-
-use std::process::{Command, ExitCode};
 
 const USAGE: &str = "usage: cargo xtask check";
 
@@ -30,17 +40,17 @@ fn check_steps() -> Vec<Step> {
     // This crate runs processes, so it is left out of the WebAssembly steps.
     const WASM: [&str; 4] = ["--target", "wasm32-unknown-unknown", "--exclude", "xtask"];
     const DENY_WARNINGS: [&str; 3] = ["--", "-D", "warnings"];
-    let step = |name, parts: &[&[&'static str]]| Step {
+    let cargo = |name, parts: &[&[&'static str]]| Step {
         name,
-        args: parts.concat(),
+        action: Action::Cargo(parts.concat()),
     };
     vec![
-        step("format", &[&["fmt", "--all", "--check"]]),
-        step(
+        cargo("format", &[&["fmt", "--all", "--check"]]),
+        cargo(
             "clippy native",
             &[&["clippy", "--workspace", "--all-targets"], &DENY_WARNINGS],
         ),
-        step(
+        cargo(
             "clippy wasm",
             &[
                 &["clippy", "--workspace", "--all-targets"],
@@ -48,26 +58,49 @@ fn check_steps() -> Vec<Step> {
                 &DENY_WARNINGS,
             ],
         ),
-        step("test native", &[&["test", "--workspace"]]),
-        step("test wasm", &[&["test", "--workspace"], &WASM]),
+        cargo("test native", &[&["test", "--workspace"]]),
+        cargo("test wasm", &[&["test", "--workspace"], &WASM]),
+        Step {
+            name: "safari gate",
+            action: Action::SafariGate,
+        },
     ]
+}
+
+/// Runs one step with `cargo`; `Err` describes the failure.
+fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
+    match &step.action {
+        Action::Cargo(args) => {
+            eprintln!("==> {}: cargo {}", step.name, args.join(" "));
+            let status = Command::new(cargo)
+                .args(args)
+                .status()
+                .map_err(|e| format!("could not start cargo: {e}"))?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(status.to_string())
+            }
+        }
+        Action::SafariGate => {
+            eprintln!(
+                "==> {}: release Wasm binaries vs Safari 15.0 features",
+                step.name
+            );
+            let passed = safari::run(cargo)?;
+            eprintln!("{passed} WebAssembly binaries use only Safari 15.0 features.");
+            Ok(())
+        }
+    }
 }
 
 /// Runs each step with the same `cargo` that started this task, stopping at the first failure.
 fn run(steps: &[Step]) -> ExitCode {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     for step in steps {
-        eprintln!("==> {}: cargo {}", step.name, step.args.join(" "));
-        match Command::new(&cargo).args(&step.args).status() {
-            Ok(status) if status.success() => {}
-            Ok(status) => {
-                eprintln!("FAILED: {} ({status})", step.name);
-                return ExitCode::FAILURE;
-            }
-            Err(err) => {
-                eprintln!("FAILED: {} could not start cargo: {err}", step.name);
-                return ExitCode::FAILURE;
-            }
+        if let Err(error) = run_step(step, &cargo) {
+            eprintln!("FAILED: {}: {error}", step.name);
+            return ExitCode::FAILURE;
         }
     }
     eprintln!("All {} steps passed.", steps.len());
@@ -90,11 +123,13 @@ mod tests {
     use super::*;
 
     fn args_of(name: &str) -> Vec<&'static str> {
-        check_steps()
-            .into_iter()
-            .find(|s| s.name == name)
-            .unwrap_or_else(|| panic!("no step named {name}"))
-            .args
+        match check_steps().into_iter().find(|s| s.name == name) {
+            Some(Step {
+                action: Action::Cargo(args),
+                ..
+            }) => args,
+            other => panic!("no cargo step named {name}: {other:?}"),
+        }
     }
 
     #[test]
@@ -105,7 +140,7 @@ mod tests {
     }
 
     #[test]
-    fn check_runs_format_lint_and_tests_on_both_targets_in_order() {
+    fn check_runs_format_lint_tests_then_the_safari_gate_in_order() {
         let names: Vec<_> = check_steps().iter().map(|s| s.name).collect();
         assert_eq!(
             names,
@@ -114,9 +149,16 @@ mod tests {
                 "clippy native",
                 "clippy wasm",
                 "test native",
-                "test wasm"
+                "test wasm",
+                "safari gate"
             ]
         );
+    }
+
+    #[test]
+    fn the_safari_gate_step_runs_the_gate() {
+        let last = check_steps().pop().unwrap();
+        assert_eq!(last.action, Action::SafariGate);
     }
 
     #[test]
