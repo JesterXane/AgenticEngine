@@ -27,6 +27,7 @@ Every design decision the owner makes is recorded here with its date. Anything n
 | 2026-10-30 | **Phase 1 plan:** the eight steps, the items moved to other phases and the gate in `ROADMAP.md`, as re-planned for Rust. |
 | 2026-10-30 | **Test tooling:** `wasm-bindgen-test` approved as a dev-dependency, to run tests as WebAssembly in Node. One command runs the whole suite as a `cargo xtask` crate in the repo. |
 | 2026-10-30 | **Replay-hash harness (Phase 1 step 2):** state is hashed through an engine-owned `StateHash` trait that writes fixed-width little-endian values, floats by bit pattern, and has no `usize` impl (Rust's `Hash` is documented as not portable across platforms). A replay returns a hash every N steps, so a failure names the first differing checkpoint. Goldens are constants in test code, and changing one needs a commit-message line saying what behavior changed and why. |
+| 2026-10-30 | **State hash:** XXH3-64, implemented in the engine from xxHash's published spec (no crate) and tested against the official test vectors. Every NaN hashes as one canonical pattern. `StateHash` and the hasher live in `engine-core`; the replay runner and golden assertions live in `engine-testkit`. Research: `research_notes/State hash choice/state_hash.md`. |
 | 2026-10-30 | **Platform layer:** winit for windows, keyboard, pointer and the web canvas; gilrs for gamepads; on Steam builds, Valve's Steam Input API (through steamworks-rs) for controller glyphs, gyro and Deck support. Research: `research_notes/Platform layer choice/platform_layer.md`. The winit version (0.30 stable or 0.31 beta), the gilrs Windows backend, and each crate are approved when Phase 1 steps 6 and 8 first need them. |
 | 2026-10-30 | **ARM determinism:** tested later through hosted CI, once the repo has a remote. Until then golden hashes are checked on x64 and Wasm only; ARM is an open risk. |
 | 2026-10-30 | ~~**package.json:** a minimal one with no dependencies.~~ Superseded the same day by the choice of Rust. |
@@ -42,7 +43,6 @@ Proposed answers come from the research document; none is decided.
 | # | Question | Proposed in the research |
 | --- | --- | --- |
 | 2 | Each crate dependency (wgpu, wasm-bindgen, steamworks-rs, audio and others) as it is first needed | `reports/Engine language and platform choice.md` |
-| 16 | State-hash algorithm for replay goldens: FNV-1a 64 (no crate) or a faster hash (xxHash64, XXH3, others). The owner asked for research first (`research_notes/State hash choice/`) | FNV-1a 64 (my recommendation before research) |
 | 3 | Store builds: which stores besides Steam; which wrapper (Electron, NW.js, Tauri); where the wrapper work goes in `ROADMAP.md` | Tauri or Capacitor, later |
 | 4 | Image and audio models: which services; how generated files are stored and versioned; whether a palette rule applies to raster assets | Provenance log per asset (see `SPEC.md`) |
 | 5 | Painted-quality art: how much comes from code that paints at load time versus image models | Both allowed; the bar test decides |

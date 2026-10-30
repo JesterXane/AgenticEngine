@@ -1,0 +1,17 @@
+# Test kit (`engine/testkit`, crate `engine-testkit`)
+
+Public test stand-ins and harnesses for engine and game tests (`DECISIONS.md`, "Test kit is public"). Games use it as a dev-dependency.
+
+## Replay and golden hashes (`replay`)
+
+**Decided** (Oct 30): Phase 1 step 2.
+
+- `replay(&mut state, &inputs, every, step)` applies inputs in order. It returns `(step, hash)` checkpoints before the first input, after every `every` inputs, and after the last input, using `engine-core`'s `StateHash`.
+- `assert_golden(&checkpoints, &GOLDEN)` panics on a mismatch. The message names the first differing checkpoint and lists every actual checkpoint. `first_mismatch` returns the same message without panicking.
+- Goldens are constants in the test. The same test runs natively and as WebAssembly (`cargo xtask check`), so both builds must reach the same hashes. Changing a golden needs a commit-message line saying what behavior changed and why (CLAUDE.md rule 5).
+
+Tests:
+- `tests/replay.rs` covers checkpoint placement and mismatch messages.
+- `tests/golden_pcg32.rs` is the first golden: 10,000 PCG32 draws, recorded natively and reproduced by the WebAssembly build.
+
+**Open:** later stand-ins: a scripted input source, a fake clock and storage stand-ins (Phase 1 steps 5 to 7); the recording render backend and audio sink (Phase 3).

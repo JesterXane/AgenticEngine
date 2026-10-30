@@ -1,0 +1,13 @@
+[package]
+name = "engine-testkit"
+version = "0.1.0"
+description = "Test stand-ins and harnesses for engine and game tests"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine-core = { path = "../core" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
