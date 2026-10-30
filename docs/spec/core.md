@@ -74,3 +74,15 @@ Tests:
 - **`StateHash`** covers every slot's generation, flags and entity, then the free stack, since it decides future handles.
 
 Tests: `tests/world.rs` (with a golden hash, native and Wasm) and a unit test for slot retirement.
+
+## Scheduler (`schedule`)
+
+**Decided** (Oct 30): Phase 2 step 2 (`DECISIONS.md`, "Scheduler").
+
+- **Systems:** `System::new(name, f)` wraps `f: fn(&mut S, &I)`, where `S` is the game's own state struct and `I` the step's read-only input (an `InputFrame` for games). Declarations name what it touches: `.reads(&[..])`, `.writes(&[..])`, `.sends(&[queues])`, `.receives(&[queues])`.
+- **`Schedule::build(systems)`** returns `Err(Vec<ScheduleError>)` listing every problem: duplicate names, a queue received before any earlier system sent it (a system's own sends don't count), a queue never sent, a queue never received, and a resource read but never written. Errors come in that order, and each has a readable `Display` message.
+- Reading a resource that is written later in the step is allowed, since it sees the previous step's value. Receiving a queue is not.
+- **`run(&mut state, &input)`** runs every system once, in order. `names()` lists them, and `plan()` gives one line per system with its declarations, for agents and debugging.
+- The declarations are names checked against each other; Rust can't check that a system's function keeps to them.
+
+Tests: `tests/schedule.rs`.
