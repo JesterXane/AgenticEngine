@@ -13,7 +13,36 @@ Layer 2 of the architecture in `SPEC.md`: fat-struct world, system scheduler, ev
 
 Tests: `engine/core/tests/pcg32.rs` reruns pcg-c's `check-pcg32` harness and compares all five rounds with its published expected output (`tests/fixtures/check-pcg32.out`).
 
-**Open:** floating-point helpers (for example a value in [0, 1)).
+- **Decimals** (Decided Oct 30):
+    - `next_f64` returns [0, 1) with 53 bits from two outputs (the first is the low half) times 2^-53, as Rust `rand` and NumPy do.
+    - `next_f32` returns [0, 1) from the top 24 bits of one output.
+    - `range_f64(a, b)` uses `unit_to_range`, which returns the largest f64 below `b` when rounding would give `b`.
+    - All are exact and identical on every target (`tests/random_floats.rs`).
+
+## Math functions (`math`)
+
+**Decided** (Oct 30): f64 gameplay math.
+- **Transcendentals:** `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `exp2`, `ln`, `log2` and `log10` wrap the `libm` crate, pinned at `=0.2.16`; a version bump is a golden change. `sqrt` is std's, which is correctly rounded.
+- **Fast approximations:** `fast_cos_sin` and `fast_atan2` port Box2D v3's approximations (MIT). Tested error bounds: 1.62e-3, and 2.77e-5 rad.
+- **Why:** measured here, std's own transcendentals differ between native and Wasm, so `clippy.toml` bans them in every crate. `xtask`'s `lint_ban` test proves every listed path fires, because clippy silently ignores a path that doesn't resolve.
+- **Tests:** `tests/math_functions.rs`: libm-exact, error bounds, and 17 golden hashes.
+
+## Gameplay hash (`hash`)
+
+**Decided** (Oct 30):
+- **`mix`:** SplitMix64's finalizer (public domain, Vigna).
+- **Combining inputs:** `pack(x, y)` puts x low and y high. `hash1`, `hash2` and `hash3` nest inputs around the mixed seed, in JCGT 2020's form `mix(input + mix(rest))`.
+- **Helpers:** `to_u32` takes the high bits; `to_unit_f64` takes the top 53 bits × 2^-53.
+- **Zero:** all-zero inputs with seed 0 hash to 0. `mix` is a bijection, so this is one output like any other.
+- **Tests:** `tests/hash.rs`.
+
+## Easing (`ease`) and cubic-bezier (`bezier`)
+
+**Decided** (Oct 30):
+- **`ease`:** all of Penner's families (quad, cubic, quart, quint, sine, expo, circ, elastic, back, bounce), each as `in_`, `out_` and `in_out_`, with his default parameters. Plus `linear`, `smoothstep` and `smootherstep`, for t in [0, 1], unclamped.
+- **`ease` tests:** they check the functions against a transcription of Penner's own `(t, b, c, d)` code, plus mirror symmetry and a golden (`tests/ease.rs`).
+- **`bezier::CubicBezier`:** ports WebKit's `UnitBezier` solver (BSD), with end gradients outside [0, 1].
+- **`bezier` tests:** they check against Chromium's own expected values (`tests/bezier.rs`).
 
 ## State hashing (`state_hash`, `xxh3`)
 

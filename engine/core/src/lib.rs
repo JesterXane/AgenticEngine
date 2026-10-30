@@ -1,5 +1,9 @@
 //! Core layer: the parts every game and system builds on.
 
+pub mod bezier;
+pub mod ease;
+pub mod hash;
+pub mod math;
 pub mod rng;
 pub mod state_hash;
 pub mod xxh3;

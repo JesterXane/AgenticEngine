@@ -8,6 +8,8 @@
 //! Only integer operations with wrapping semantics, so every platform and WebAssembly give the
 //! same sequence for the same seed.
 
+use crate::hash::{pack, to_unit_f64};
+
 const MULTIPLIER: u64 = 6364136223846793005;
 
 /// A PCG32 generator: 2^64 period per stream, 2^63 streams.
@@ -65,6 +67,24 @@ impl Pcg32 {
         }
     }
 
+    /// A uniform value in `[0, 1)` with full f64 resolution, as Rust's `rand` and NumPy build
+    /// it: 53 bits from two outputs (the first is the low half) times 2^-53. Exact.
+    pub fn next_f64(&mut self) -> f64 {
+        let lo = self.next_u32();
+        let hi = self.next_u32();
+        to_unit_f64(pack(lo, hi))
+    }
+
+    /// A uniform value in `[0, 1)` from one output: its top 24 bits times 2^-24. Exact.
+    pub fn next_f32(&mut self) -> f32 {
+        (self.next_u32() >> 8) as f32 * (1.0 / (1u32 << 24) as f32)
+    }
+
+    /// A uniform value in `[a, b)`; see [`unit_to_range`]. Needs `a < b`, both finite.
+    pub fn range_f64(&mut self, a: f64, b: f64) -> f64 {
+        unit_to_range(a, b, self.next_f64())
+    }
+
     /// Jumps `delta` steps in O(log delta) (`pcg32_advance_r`). Steps are modulo 2^64, so
     /// `delta.wrapping_neg()` goes back `delta` steps.
     pub fn advance(&mut self, mut delta: u64) {
@@ -85,4 +105,13 @@ impl Pcg32 {
     fn step(&mut self) {
         self.state = self.state.wrapping_mul(MULTIPLIER).wrapping_add(self.inc);
     }
+}
+
+/// `u` in `[0, 1)` scaled to `[a, b)`. `a + (b - a) * u` can round up to exactly `b` (Rust's
+/// `rand` documents that `b` "is not guaranteed" to be excluded); this returns the largest f64
+/// below `b` instead. Needs `a < b`, both finite.
+pub fn unit_to_range(a: f64, b: f64, u: f64) -> f64 {
+    debug_assert!(a < b, "empty range {a}..{b}");
+    let r = a + (b - a) * u;
+    if r < b { r } else { b.next_down() }
 }

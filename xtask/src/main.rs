@@ -3,6 +3,8 @@
 //! `check` is the full suite (CLAUDE.md rule 5): formatting, clippy and every crate's tests,
 //! both natively and as WebAssembly in Node, then the Safari 15.0 WebAssembly gate.
 
+#[cfg(test)]
+mod lint_ban;
 mod safari;
 
 use std::process::{Command, ExitCode};
