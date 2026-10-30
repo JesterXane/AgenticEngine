@@ -8,13 +8,39 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
 
 ## Phase 1: Foundations
 
-**Open (Oct 30):** this list was written for a JavaScript port. The engine is now Rust with wgpu, so the test kit's stand-ins (recording render backend, recording audio sink), the old-Safari checks and the platform modules need re-planning with the owner. PCG32 is done (`docs/spec/core.md`).
+**Decided (re-planned for Rust, Oct 30).** Each step is one change, built test-first. The platform layer for steps 6 and 8 is **Open** pending research (`DECISIONS.md`). ARM is not covered by the gate until hosted CI exists. Meat Grinder's modules are references for behavior and test cases, not code to port. Done: PCG32 in `engine-core` (`docs/spec/core.md`).
 
-- Test kit first: recording 2D context, fake AudioContext, browser stand-ins (EventTarget input, in-memory and throwing storage, fake fonts and clipboard), seeded PRNG, an old-Safari environment helper that also removes `structuredClone`.
-- Deterministic math module: integer hash, seeded PRNG, easing, and trig built from exactly specified operations.
-- Platform modules ported with settings passed in: fixed-step loop, canvas fit, font wait, share, storage (namespaced keys, versions, migrations), input as an action map.
+1. **Tests on both targets.** Run every crate's tests natively and as WebAssembly in Node, using the `wasm-bindgen-test` crate with `wasm-bindgen-test-runner` as Cargo's runner for `wasm32-unknown-unknown`. By default it runs in Node; headless Chrome and Firefox are options ([wasm-bindgen guide](https://github.com/wasm-bindgen/wasm-bindgen/blob/main/guide/src/wasm-bindgen-test/browsers.md)). One command runs the whole suite: native and Wasm tests, clippy, format.
+2. **Replay-hash harness** (`engine-testkit`). Runs a step function over recorded inputs and hashes the state. Native and Wasm tests assert the same committed golden hash, which checks that both builds agree without running them together. Its first use is PCG32 sequences.
+3. **Safari 15.0 gate.** Build the release `.wasm` and validate it against the Safari 15.0 feature set with `wasm-opt`. That set: rustc's defaults (multivalue, mutable-globals, reference-types, sign-ext, nontrapping-fptoint, bulk-memory, per [rustc's target page](https://github.com/rust-lang/rust/blob/main/src/doc/rustc/src/platform-support/wasm32-unknown-unknown.md)) are all in Safari 15, while SIMD (16.4), exceptions (15.2) and threads are not ([webassembly.org feature table](https://github.com/WebAssembly/website/blob/main/features.json)). A test proves the gate rejects a SIMD build.
+4. **Deterministic math** (`engine-core`).
+    - An integer hash, chosen from cited options.
+    - PCG32 float helpers.
+    - Easing.
+    - Trig and other approximated functions (sin, cos, atan2, exp, pow) built from exact operations, with the method chosen from cited options (Box2D v3 writes its own trig).
+    - Golden hashes cover every function on both targets.
+5. **Fixed-step loop** (`engine-platform`). Pure accumulator logic: fixed `dt`, a cap on steps per frame, and the interpolation fraction for drawing between steps. Tested with a fake clock; Meat Grinder's `loop.js` tests serve as the behavior reference.
+6. **Input action map** (`engine-platform`).
+    - Bindings by physical key, pointer and touch, and gamepad. Press counting per step, and release of everything on focus loss.
+    - Pure logic fed by events, so tests drive it with a scripted event source from the test kit.
+7. **Storage** (`engine-platform`).
+    - One interface with backends for native files and browser storage.
+    - Namespaced keys, versions, ordered migrations, export and import.
+    - Blocked or full storage degrades instead of crashing; in-memory and always-failing stand-ins live in the test kit.
+8. **Window host.** A native window and a browser canvas that run the fixed-step loop and feed input. Size and DPI fitting replace Meat Grinder's canvas fit. Pause on focus loss.
 
-**Gate:** each ported module has tests (ported from Meat Grinder's where they exist) and the full suite passes.
+**Moved out of Phase 1:**
+- **Phase 3, with their layers:**
+    - The recording render backend, the recording audio sink, font loading and quality tiers.
+    - Old-Safari *browser* behavior: no `structuredClone`, no OffscreenCanvas 2D. With Rust these matter only in the small JavaScript glue, which step 3's feature gate does not cover.
+- **When a game needs them:** share and clipboard.
+- **Phase 2:** debug overrides.
+
+**Gate:**
+- Every Phase 1 crate passes its tests natively and as Wasm.
+- Replay golden hashes match on both.
+- The release `.wasm` passes the Safari 15.0 feature gate.
+- The window host runs the loop and reads keyboard and gamepad input, natively and in headless Chrome.
 
 ## Phase 2: Systems-first core
 

@@ -24,6 +24,9 @@ Every design decision the owner makes is recorded here with its date. Anything n
 | 2026-10-30 | **Test rules:** `CLAUDE.md` rule 5 now uses `cargo test`, a recording render backend, a recording audio sink, offscreen pixel checks (native and headless Chrome) and a native-versus-Wasm replay hash test. |
 | 2026-10-30 | **Toolchain:** install rustup with stable Rust (pinned by `rust-toolchain.toml`), the `wasm32-unknown-unknown` target, `wasm-bindgen-cli` and binaryen's `wasm-opt`. Each crate dependency still needs approval. |
 | 2026-10-30 | **Seeded random generator:** PCG32 (XSH-RR, 64-bit state plus a stream id). |
+| 2026-10-30 | **Phase 1 plan:** the eight steps, the items moved to other phases and the gate in `ROADMAP.md`, as re-planned for Rust. |
+| 2026-10-30 | **Test tooling:** `wasm-bindgen-test` approved as a dev-dependency, to run tests as WebAssembly in Node. One command runs the whole suite as a `cargo xtask` crate in the repo. |
+| 2026-10-30 | **ARM determinism:** tested later through hosted CI, once the repo has a remote. Until then golden hashes are checked on x64 and Wasm only; ARM is an open risk. |
 | 2026-10-30 | ~~**package.json:** a minimal one with no dependencies.~~ Superseded the same day by the choice of Rust. |
 | 2026-10-30 | **Language and graphics:** Rust, with wgpu for rendering. Native builds for Steam; WebAssembly with a WebGL2 baseline for browsers. Chosen from the ranked study in `reports/Engine language and platform choice.md` (open question 2). |
 | 2026-10-30 | **Consoles:** not a near-term target; Steam and web come first. |
@@ -36,7 +39,8 @@ Proposed answers come from the research document; none is decided.
 
 | # | Question | Proposed in the research |
 | --- | --- | --- |
-| 2 | Each crate dependency (wgpu, wasm-bindgen, steamworks-rs, audio and others) as it is first needed; the platform layer (winit, SDL3 or other) | `reports/Engine language and platform choice.md` |
+| 2 | Each crate dependency (wgpu, wasm-bindgen, steamworks-rs, audio and others) as it is first needed | `reports/Engine language and platform choice.md` |
+| 15 | Platform layer for windows, input and the web canvas: winit with gilrs, SDL3 (sdl3-rs) or other. The owner asked for deeper research first (`research_notes/Platform layer choice/`); needed before Phase 1 steps 6 and 8 | winit with gilrs (my recommendation before research) |
 | 3 | Store builds: which stores besides Steam; which wrapper (Electron, NW.js, Tauri); where the wrapper work goes in `ROADMAP.md` | Tauri or Capacitor, later |
 | 4 | Image and audio models: which services; how generated files are stored and versioned; whether a palette rule applies to raster assets | Provenance log per asset (see `SPEC.md`) |
 | 5 | Painted-quality art: how much comes from code that paints at load time versus image models | Both allowed; the bar test decides |
