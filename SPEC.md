@@ -31,17 +31,19 @@ Research behind this spec: the Claude Doc "Agentic Indie Engine: AI-Built Styliz
 
 ## Targets
 
-**Proposed (inherited from Meat Grinder, confirm):** browser games shipped as HTML5 on itch.io, playable on desktop and mobile browsers including older iOS Safari; desktop and mobile store builds later through a wrapper (Tauri or Capacitor were the research's suggestions).
+**Decided** (Oct 30): browser games shipped as HTML5 (itch.io), playable on desktop and mobile browsers back to **iOS Safari 15.0**. Store builds, Steam among them, are in scope for the first game.
 
-**Open:** minimum iOS version; whether store builds are in scope for the first game.
+**Open:** which stores besides Steam; which wrapper (the research suggested Tauri or Capacitor); where wrapper work sits in the roadmap.
 
 ## Language and runtime
 
-**Proposed:** plain JavaScript ES modules, tested with `node --test`, as Meat Grinder is. The research recommended staying in JavaScript for web games (optionally `// @ts-check` with JSDoc for type checking); every port to another language or engine would lose the test suite and redo the synthesized sound.
+**Decided** (Oct 30): **Rust**, rendering through **wgpu**. Steam builds are native (Vulkan, Metal, D3D12). Browser builds are WebAssembly on a WebGL2 baseline, with WebGPU as an upgrade where present. Steam builds may add native-only effects above that baseline. Simulation replays must be bit-identical across the web and native builds. Consoles are not a near-term target. The study behind the choice, with sources, is `reports/Engine language and platform choice.md`. Meat Grinder's JavaScript becomes a reference for techniques; its code is not ported line for line.
+
+**Open:** the Rust toolchain and each crate (CLAUDE.md rule 4); the platform layer (winit, SDL3 or other); the web baseline features; iOS memory and download budgets; native Linux or Proton; audio (own DSP or FMOD).
 
 **Decided:** no blanket ban on libraries or build steps, but each one needs the owner's approval first (CLAUDE.md rule 4).
 
-## Principles (Proposed unless marked)
+## Principles (Decided Oct 30; details marked Proposed still need confirming)
 
 1. **The simulation is a pure step:** `step(world, dt, input)` at a fixed rate with injected randomness. This is what makes headless tests, replays, solvability checks and NPC training possible.
 2. **Systems own behavior; entities are data.** **Decided** (Oct 30): the entity system is systems-based, not entity-based, and fat-struct based. Proposed details: fat-struct rows in typed-array columns, flags instead of kinds, systems run in a fixed order.
@@ -51,7 +53,7 @@ Research behind this spec: the Claude Doc "Agentic Indie Engine: AI-Built Styliz
 6. **Degrade, never crash:** blocked storage, no audio, no WebGL2, no worker and old browsers each get a fallback and a test.
 7. **Machine-checkable work:** every asset, level and system change can be judged by tests, critics or the solvability search, so agent output doesn't depend on a human playtest to be caught.
 
-## Architecture (Proposed)
+## Architecture (Decided Oct 30)
 
 Eight layers. Full tables with source files are in the research doc's "Engine blueprint"; `docs/source-map.md` lists what to port.
 

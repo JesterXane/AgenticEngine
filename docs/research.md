@@ -86,3 +86,17 @@ Not built into either: simulated-perfect-play proof that generated content is be
 - **Input and UI:** bind by `event.code`; scaled radial dead zones (Sutphin 2013); Apple's game-controls guidance; Xbox XAG 107 and 112; screens as a pushdown stack (Nystrom).
 - **Saves:** Factorio-style ordered migrations; export and import because browser storage can vanish.
 - **Level editing:** Tiled object layers, LDtk entities; Noel Berry writes custom editors "to have my game data tie directly into the editor".
+
+## Seeded random generators (researched Oct 30, 2026)
+
+Pages opened Oct 30, 2026. Speeds measured on the owner's machine (Node 22.15.1, 10 million calls per run, median of 7, two orderings); a PCG32 reference check reproduced pcg-c's demo output for seed 42, sequence 54.
+
+| Generator | State | Period | Tests | Weakness | Speed (ns/call) |
+| --- | --- | --- | --- | --- | --- |
+| LCG 1664525 / 1013904223 (Meat Grinder) | 32 bits | 2^32 | "No uniform RNG can pass Crush or BigCrush with only 32 bits of internal state" ([pcg-random.org](https://www.pcg-random.org/statistical-tests.html)) | Low b bits form their own modulo-2^b LCG ([Wikipedia](https://en.wikipedia.org/wiki/Linear_congruential_generator)) | 11.6 to 15.5 |
+| mulberry32 | 32 bits | 2^32 | gjrand passes at full period ([tommyettinger](https://gist.github.com/tommyettinger/46a874533244883189143505d203312c)) | Cannot produce about 1/3 of uint32 values (same page) | 6.2 to 6.5 |
+| sfc32 | 128 bits | at least 2^32, average about 2^127 | PractRand past 1 TB; TestU01 BigCrush passes ([PractRand results](https://pracrand.sourceforge.net/Tests_results.txt)) | "Slightly weaker bit-mixing than JSF" ([pcg-random.org](https://www.pcg-random.org/posts/some-prng-implementations.html)) | 7.1 |
+| xoshiro128** | 128 bits | 2^128 − 1 | "Passes all tests we are aware of" ([authors](https://prng.di.unimi.it/xoshiro128starstar.c)) | All-zero state forbidden | 7.1 to 7.2 |
+| PCG32 | 128 bits (64-bit state + increment) | 2^64 per stream | PractRand 32 TB, no anomalies ([pcg-random.org](https://www.pcg-random.org/posts/pcg-passes-practrand.html)) | Needs 64-bit multiply: BigInt in JS | about 250 (BigInt) |
+
+Seeding: expand one 32-bit seed into four words with a mixer such as splitmix32 or MurmurHash3's fmix32 ([bryc](https://github.com/bryc/code/blob/master/jshash/PRNGs.md)); sfc32's author discards 12 outputs after seeding (same page). *(judgment)* sfc32 or xoshiro128** fit best; all candidates use 32-bit integer operations only, so the choice carries to any language.
