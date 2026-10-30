@@ -1,0 +1,76 @@
+# AgenticEngine: Spec
+
+Status markers used throughout:
+- **Decided**: the owner chose it (date and wording in `DECISIONS.md`).
+- **Proposed**: recommended by the research document, not yet confirmed. Ask before building on it.
+- **Open**: no answer yet. Ask.
+
+Research behind this spec: the Claude Doc "Agentic Indie Engine: AI-Built Stylized 2D/2.5D Games, Blueprint from Meat Grinder" (https://claude.ai/artifact/LYi2Ca6FxsTfThd6jrfVTU), written Oct 30, 2026. `docs/research.md` summarizes it for sessions that can't open the doc.
+
+## Goal
+
+**Decided (in brief):** an agentic engine for AI-assisted indie game development. AI agents build the games and generate their assets under the owner's creative direction, so the results look authored, not generic. Focus: stylized 2D and 2.5D, over-the-top fun.
+
+**Quality bar (Decided as the target):** asset and game quality at the level of Hollow Knight and Ori and the Blind Forest, reachable and surpassable. The research found both games got their look from hand-made art in volume (Hollow Knight: Photoshop PNGs and "soft transparent shapes" for light; Ori: over 7,000 hand-painted graphics), not engine features. See "Bar test" below.
+
+**Built from Meat Grinder (reference only):** Meat Grinder is the owner's shipped browser game whose code, tests and tools this engine ports from. Module-by-module origins are in `docs/source-map.md`.
+
+## Assets
+
+**Decided:** both routes are allowed.
+1. **Code assets:** art drawn in code (vector paths, ink figures, painterly textures rendered at load), procedural animation, synthesized sound. Meat Grinder's whole look and sound were made this way.
+2. **Model-generated assets:** raster images and recorded or generated audio from AI models, plus audio files the owner adds.
+
+**Proposed, for both routes** (see the doc's "AI-generated assets" section):
+- A **style bible as data**, split by domain (palette and light, line and shape, characters, places, motion, sound, humor and tone, a "never do" list), written as checkable values, not adjectives.
+- **Generate many, keep few:** agents produce variants; critics reject off-style ones; the owner selects and modifies the keepers.
+- **Critics** run on every change: palette, contrast, silhouette readability, motion, sound level.
+- A **provenance log per asset**: brief, model or recipe, seed, critic results, and what the owner selected or changed. Needed for store disclosure (itch.io and Steam both ask about AI content) and for copyright, which the U.S. Copyright Office says depends on human authorship (selection, arrangement, modification).
+
+**Open:** which image and audio models or services; how model-generated files are stored and versioned; the palette rule for raster assets.
+
+## Targets
+
+**Proposed (inherited from Meat Grinder, confirm):** browser games shipped as HTML5 on itch.io, playable on desktop and mobile browsers including older iOS Safari; desktop and mobile store builds later through a wrapper (Tauri or Capacitor were the research's suggestions).
+
+**Open:** minimum iOS version; whether store builds are in scope for the first game.
+
+## Language and runtime
+
+**Proposed:** plain JavaScript ES modules, tested with `node --test`, as Meat Grinder is. The research recommended staying in JavaScript for web games (optionally `// @ts-check` with JSDoc for type checking); every port to another language or engine would lose the test suite and redo the synthesized sound.
+
+**Decided:** no blanket ban on libraries or build steps, but each one needs the owner's approval first (CLAUDE.md rule 4).
+
+## Principles (Proposed unless marked)
+
+1. **The simulation is a pure step:** `step(world, dt, input)` at a fixed rate with injected randomness. This is what makes headless tests, replays, solvability checks and NPC training possible.
+2. **Systems own behavior; entities are data.** **Decided** (Oct 30): the entity system is systems-based, not entity-based, and fat-struct based. Proposed details: fat-struct rows in typed-array columns, flags instead of kinds, systems run in a fixed order.
+3. **Settings are passed in, never imported.** Engine modules take settings as arguments; games own their config.
+4. **Juice is an engine layer:** hit-stop, shake, flash, particles, splats, slow motion, title cards are calls any game can make.
+5. **Deterministic gameplay math:** gameplay uses only exactly specified operations (`+ - * /`, `Math.sqrt`, `Math.floor`, `Math.imul`); trig and hashing come from the engine's own deterministic module. The ECMAScript spec leaves `Math.sin`, `cos`, `atan2`, `exp`, `pow` and `**` implementation-approximated.
+6. **Degrade, never crash:** blocked storage, no audio, no WebGL2, no worker and old browsers each get a fallback and a test.
+7. **Machine-checkable work:** every asset, level and system change can be judged by tests, critics or the solvability search, so agent output doesn't depend on a human playtest to be caught.
+
+## Architecture (Proposed)
+
+Eight layers. Full tables with source files are in the research doc's "Engine blueprint"; `docs/source-map.md` lists what to port.
+
+1. **Platform:** fixed-step loop, canvas fit, action-based input (keys by `event.code`, pointer, gamepad), storage with namespaced keys and versions, font loading, quality tiers, debug overrides.
+2. **Core:** fat-struct world, system scheduler with declared reads and writes, event queues, timelines and tweens, scene stack, camera, deterministic math.
+3. **2D and 2.5D rendering:** WebGL2 renderer with Canvas 2D fallback; depth layers and sorting; ink figures and IK; hand-drawn pen; cut-paper font; lighting; post-processing (bloom, layered depth-of-field blur, motion blur, color grading); film finish.
+4. **Juice and FX:** particle emitters, splats, puddles, liquid, screen effects, spectacle kit.
+5. **Physics:** pixel-precise platformer movement (solids and actors), hitboxes and hurtboxes, broadphase grid, light rigid bodies, the XPBD soft-body engine (`engine/gore` from Meat Grinder) for ragdolls, tearing and liquid.
+6. **Audio:** buses and mixer, synth primitives, formant voices, positional sound, held loops, look-ahead sequencer, adaptive music, file playback.
+7. **Behavior:** decision systems (behavior trees, utility AI, planning), pathfinding, a neural-net brain system trained offline.
+8. **Agent layer:** style bible as data, asset recipes and model-asset pipeline, critics, contact sheets and screenshots, solvability checks, and a tool server agents can call.
+
+Genre packs on top: runner (from Meat Grinder), platformer, RPG, simulation.
+
+## Bar test (Proposed)
+
+An original scene (not a copy of any existing game) with a hero, an enemy and a large creature, at 1080p and 60 fps on a mid-range phone, made entirely through the agent pipeline, judged by the owner side by side with the reference games. The engine is not at the quality bar until this passes. It is a gate in `ROADMAP.md`.
+
+## What this repo is not
+
+- Not Meat Grinder. Meat Grinder is not modified from here, and whether it later imports this engine is **Open**.
+- Not a copy of any existing game. Reference games define a quality level only.
