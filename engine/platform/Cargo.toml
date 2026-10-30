@@ -9,5 +9,10 @@ publish.workspace = true
 [dependencies]
 engine-core = { path = "../core" }
 
+[dev-dependencies]
+# Test stand-ins (storage backends). A dev-dependency cycle is allowed; integration tests link
+# the same engine-platform library the test kit uses.
+engine-testkit = { path = "../testkit" }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"

@@ -23,11 +23,11 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
 6. **Done (Oct 30): Input action map** (`engine-platform`; `docs/spec/platform.md`). The owner widened its scope to include pointer positions and analog axes. Original plan:
     - Bindings by physical key, pointer and touch, and gamepad. Press counting per step, and release of everything on focus loss.
     - Pure logic fed by events, so tests drive it with a scripted event source from the test kit.
-7. **Storage** (`engine-platform`).
+7. **Done (Oct 30): Storage** (`engine-platform`; `docs/spec/platform.md`). The localStorage backend moves to step 8. Original plan:
     - One interface with backends for native files and browser storage.
     - Namespaced keys, versions, ordered migrations, export and import.
     - Blocked or full storage degrades instead of crashing; in-memory and always-failing stand-ins live in the test kit.
-8. **Window host.** A native window and a browser canvas that run the fixed-step loop and feed input. Size and DPI fitting replace Meat Grinder's canvas fit. Pause on focus loss. Extend the Safari 15.0 gate to this web build's final `.wasm`, after `wasm-bindgen`.
+8. **Window host.** A native window and a browser canvas that run the fixed-step loop and feed input. Size and DPI fitting replace Meat Grinder's canvas fit. Pause on focus loss. Extend the Safari 15.0 gate to this web build's final `.wasm`, after `wasm-bindgen`. Also moved here: the browser localStorage save backend (from step 7) and a fake clock for the test kit (from step 5).
 
 **Moved out of Phase 1:**
 - **Phase 3, with their layers:**

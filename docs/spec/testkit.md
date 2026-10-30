@@ -18,4 +18,10 @@ Tests:
 
 `run_script(&mut map, &[&[events], ...])` applies each step's host events to an `ActionMap` and takes one `InputFrame` per step, so tests drive input without a window (`tests/input.rs`).
 
-**Open:** later stand-ins: storage stand-ins (Phase 1 step 7) and a fake clock (step 8); the recording render backend and audio sink (Phase 3).
+## Storage stand-ins (`storage`)
+
+- `MemoryBackend` keeps saves in `saves` and corrupt ones in `set_aside`, which tests can read and seed; `with(namespace, text)` starts it with one save.
+- `FailingBackend::everything()` fails every call, like blocked storage. `FailingBackend::writes()` fails only writes, like full storage. Its flags can be set one by one.
+- Tests: `tests/storage.rs`.
+
+**Open:** later stand-ins: a fake clock (Phase 1 step 8); the recording render backend and audio sink (Phase 3).

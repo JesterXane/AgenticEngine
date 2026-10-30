@@ -2,3 +2,4 @@
 
 pub mod input;
 pub mod replay;
+pub mod storage;

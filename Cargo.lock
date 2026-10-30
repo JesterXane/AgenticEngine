@@ -49,6 +49,7 @@ name = "engine-platform"
 version = "0.1.0"
 dependencies = [
  "engine-core",
+ "engine-testkit",
  "wasm-bindgen-test",
 ]
 

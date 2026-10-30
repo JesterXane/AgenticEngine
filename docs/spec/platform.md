@@ -49,3 +49,26 @@ Tests: `tests/timing.rs`, which includes Meat Grinder's `tests/loop.test.js` cas
 - **`InputFrame<A>`:** one per simulation step, implementing `StateHash` so replays can record it. Presses since the last step go to the first step of a frame.
 
 Tests: `tests/input.rs` ports Meat Grinder's `tests/input.test.js` button cases, and covers axes, dead zones, pointers, gamepads, and a 600-step golden.
+
+## Saves (`storage`)
+
+**Decided** (Oct 30): Phase 1 step 7 (`DECISIONS.md`, "Saves").
+
+- **`SaveStore::open(backend, namespace, version, migrations)`:**
+    - One game namespace of keys mapped to raw bytes: `get`, `set`, `remove`, `keys`.
+    - Changes are written only by `flush()`. A failed flush keeps the changes for the next one.
+    - `migrations[i]` upgrades version `i + 1` to `i + 2`.
+- **Opening never fails.** The `Opened` result says what was found:
+    - `New`, `Loaded`, or `Migrated { from }` (the upgrade is saved on the next flush).
+    - `Newer { found }` or `MigrationFailed`: the store is empty and read-only, so the save is never overwritten.
+    - `Corrupt`: the file is set aside as `<namespace>.corrupt-<n>.save` and the store starts fresh. If it can't be set aside, the store is read-only.
+    - `Unavailable`: storage can't be read; the store is empty and keeps trying on each flush.
+    - A save claiming version 0, or naming another namespace, counts as corrupt.
+- **Export and import:** `export()` is the save text. `import(text)` replaces every value, migrating older backups; rejected or newer text changes nothing.
+- **Text format** (`text`): `agentic-save 1 <namespace> <version>`, then sorted `key<TAB>base64` lines.
+    - Keys escape `\`, `\t`, `\n` and `\r`; `\r\n` is accepted.
+    - Namespaces use ASCII letters, digits, `.`, `_` and `-`, and don't start with `.`.
+    - `base64` follows RFC 4648 with the standard alphabet and padding, and decodes strictly.
+- **`FileBackend::new(dir)`** (native only): `<namespace>.save`, replaced by writing a temp file, syncing it, then renaming. Whether that rename is atomic on Windows is not confirmed. The browser's localStorage backend comes in step 8.
+
+Tests: `tests/save_text.rs` (RFC 4648 vectors, format), `tests/save_store.rs`, `tests/file_backend.rs`.
