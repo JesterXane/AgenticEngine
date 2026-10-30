@@ -14,4 +14,4 @@ Tests:
 - `tests/replay.rs` covers checkpoint placement and mismatch messages.
 - `tests/golden_pcg32.rs` is the first golden: 10,000 PCG32 draws, recorded natively and reproduced by the WebAssembly build.
 
-**Open:** later stand-ins: a scripted input source, a fake clock and storage stand-ins (Phase 1 steps 5 to 7); the recording render backend and audio sink (Phase 3).
+**Open:** later stand-ins: a scripted input source and storage stand-ins (Phase 1 steps 6 and 7), and a fake clock (step 8); the recording render backend and audio sink (Phase 3).

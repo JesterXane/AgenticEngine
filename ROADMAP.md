@@ -19,7 +19,7 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
     - Easing.
     - Trig and other approximated functions (sin, cos, atan2, exp, pow) built from exact operations, with the method chosen from cited options (Box2D v3 writes its own trig).
     - Golden hashes cover every function on both targets.
-5. **Fixed-step loop** (`engine-platform`). Pure accumulator logic: fixed `dt`, a cap on steps per frame, and the interpolation fraction for drawing between steps. Tested with a fake clock; Meat Grinder's `loop.js` tests serve as the behavior reference.
+5. **Done (Oct 30): Fixed-step loop** (`engine-platform`; `docs/spec/platform.md`). `advance` takes elapsed time, so no fake clock was needed; it moves to step 8, where the host reads a real clock. Original plan: Pure accumulator logic: fixed `dt`, a cap on steps per frame, and the interpolation fraction for drawing between steps. Tested with a fake clock; Meat Grinder's `loop.js` tests serve as the behavior reference.
 6. **Input action map** (`engine-platform`).
     - Bindings by physical key, pointer and touch, and gamepad. Press counting per step, and release of everything on focus loss.
     - Pure logic fed by events, so tests drive it with a scripted event source from the test kit.

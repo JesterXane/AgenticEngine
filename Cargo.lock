@@ -45,6 +45,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-platform"
+version = "0.1.0"
+dependencies = [
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "engine-testkit"
 version = "0.1.0"
 dependencies = [
