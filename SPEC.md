@@ -39,7 +39,9 @@ Research behind this spec: the Claude Doc "Agentic Indie Engine: AI-Built Styliz
 
 **Decided** (Oct 30): **Rust**, rendering through **wgpu**. Steam builds are native (Vulkan, Metal, D3D12). Browser builds are WebAssembly on a WebGL2 baseline, with WebGPU as an upgrade where present. Steam builds may add native-only effects above that baseline. Simulation replays must be bit-identical across the web and native builds. Consoles are not a near-term target. The study behind the choice, with sources, is `reports/Engine language and platform choice.md`. Meat Grinder's JavaScript becomes a reference for techniques; its code is not ported line for line.
 
-**Open:** the Rust toolchain and each crate (CLAUDE.md rule 4); the platform layer (winit, SDL3 or other); the web baseline features; iOS memory and download budgets; native Linux or Proton; audio (own DSP or FMOD).
+**Decided** (Oct 30): the platform layer is winit (windows, keyboard, pointer, web canvas) plus gilrs (gamepads), with Valve's Steam Input API on Steam builds.
+
+**Open:** each crate (CLAUDE.md rule 4); the web baseline features; iOS memory and download budgets; native Linux or Proton; audio (own DSP or FMOD).
 
 **Decided:** no blanket ban on libraries or build steps, but each one needs the owner's approval first (CLAUDE.md rule 4).
 

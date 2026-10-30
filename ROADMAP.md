@@ -8,7 +8,7 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
 
 ## Phase 1: Foundations
 
-**Decided (re-planned for Rust, Oct 30).** Each step is one change, built test-first. The platform layer for steps 6 and 8 is **Open** pending research (`DECISIONS.md`). ARM is not covered by the gate until hosted CI exists. Meat Grinder's modules are references for behavior and test cases, not code to port. Done: PCG32 in `engine-core` (`docs/spec/core.md`).
+**Decided (re-planned for Rust, Oct 30).** Each step is one change, built test-first. Steps 6 and 8 use winit and gilrs, with Steam Input on Steam builds (`DECISIONS.md`). ARM is not covered by the gate until hosted CI exists. Meat Grinder's modules are references for behavior and test cases, not code to port. Done: PCG32 in `engine-core` (`docs/spec/core.md`).
 
 1. **Done (Oct 30): Tests on both targets.** Run every crate's tests natively and as WebAssembly in Node, using the `wasm-bindgen-test` crate with `wasm-bindgen-test-runner` as Cargo's runner for `wasm32-unknown-unknown`. By default it runs in Node; headless Chrome and Firefox are options ([wasm-bindgen guide](https://github.com/wasm-bindgen/wasm-bindgen/blob/main/guide/src/wasm-bindgen-test/browsers.md)). One command runs the whole suite: native and Wasm tests, clippy, format.
 2. **Replay-hash harness** (`engine-testkit`). Runs a step function over recorded inputs and hashes the state. Native and Wasm tests assert the same committed golden hash, which checks that both builds agree without running them together. Its first use is PCG32 sequences.
