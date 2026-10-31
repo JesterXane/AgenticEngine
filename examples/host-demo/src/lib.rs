@@ -2,7 +2,7 @@
 //! yet (the renderer comes in Phase 3). Natively it prints to stdout; on the web, to the
 //! browser console. Escape quits natively.
 
-use engine_host::{Config, Game};
+use engine_host::{Config, Game, GraphicsConfig};
 use engine_platform::input::{
     ActionMap, Button, InputFrame, Key, PadButton, PadSlot, Stick, StickSource,
 };
@@ -72,6 +72,7 @@ impl Game for Demo {
                 max_scale: 4.0,
             },
             wheel_line_px: 40.0,
+            graphics: GraphicsConfig::default(),
         }
     }
 

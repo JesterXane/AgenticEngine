@@ -1,12 +1,18 @@
-//! Native smoke test: opens a real window and runs the loop until the game quits. winit needs
-//! the main thread on some platforms, so this test file has its own `main` (`harness =
-//! false`). It needs a desktop session. The browser host is tested in `tests/browser.rs`.
+//! Native smoke test: opens a real window on the real GPU, runs the loop, renders and presents
+//! a scene, survives a forced device loss (the game loads again), and quits. winit needs the
+//! main thread on some platforms, so this test file has its own `main` (`harness = false`). It
+//! needs a desktop session. The browser host is tested in `tests/browser.rs`.
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use engine_host::{Config, Game, run};
+    use engine_host::{Config, Game, Graphics, GraphicsConfig, run};
     use engine_platform::input::{ActionMap, InputFrame};
     use engine_platform::viewport::{Fit, Viewport};
+    use engine_render::color::Color;
+    use engine_render::scene::{MeshId, Pass, Scene, Visual};
+    use engine_render::shapes::{Paint, Part, Path, Shape};
+    use engine_render::transform::Transform;
+    use engine_render::wgpu;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -16,11 +22,15 @@ mod native {
         pub draws: u32,
         pub focus_lost: bool,
         pub last_viewport: Option<Viewport>,
+        pub loads: u32,
+        pub adapter: String,
+        device: Option<wgpu::Device>,
     }
 
-    /// Quits after 30 steps, or after 600 draws if the window never had focus (steps stop
-    /// without focus).
-    struct Smoke(Rc<RefCell<Stats>>);
+    /// Draws a square. After 20 draws it destroys its device; the host must notice, build a
+    /// new one and load the game again. Quits 60 draws after the second load, or after 1200
+    /// draws in any case.
+    struct Smoke(Rc<RefCell<Stats>>, Scene);
 
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum Action {}
@@ -40,6 +50,7 @@ mod native {
                     max_scale: 4.0,
                 },
                 wheel_line_px: 40.0,
+                graphics: GraphicsConfig::default(),
             }
         }
 
@@ -53,6 +64,34 @@ mod native {
             let mut stats = self.0.borrow_mut();
             stats.draws += 1;
             stats.last_viewport = Some(*viewport);
+            if stats.loads == 1 && stats.draws == 20 {
+                stats.device.take().expect("loaded").destroy();
+            }
+        }
+
+        fn scene(&self) -> Option<&Scene> {
+            Some(&self.1)
+        }
+
+        fn clear_color(&self) -> Color {
+            Color::srgb8(20, 40, 80, 255)
+        }
+
+        fn load(&mut self, graphics: &mut Graphics) {
+            let square = Shape {
+                parts: vec![Part::fill(
+                    Path::rect(-20.0, -20.0, 40.0, 40.0),
+                    Paint::Solid(Color::WHITE),
+                )],
+            };
+            graphics
+                .renderer
+                .add_shape(graphics.gpu, MeshId(1), square)
+                .expect("the square loads");
+            let mut stats = self.0.borrow_mut();
+            stats.loads += 1;
+            stats.adapter = graphics.gpu.adapter.get_info().name;
+            stats.device = Some(graphics.gpu.device.clone());
         }
 
         fn focus_changed(&mut self, focused: bool) {
@@ -63,7 +102,7 @@ mod native {
 
         fn wants_quit(&self) -> bool {
             let stats = self.0.borrow();
-            stats.steps >= 30 || stats.draws >= 600
+            (stats.loads >= 2 && stats.draws >= 80) || stats.draws >= 1200
         }
     }
 
@@ -75,10 +114,20 @@ mod native {
             std::process::exit(1);
         });
         let stats = Rc::new(RefCell::new(Stats::default()));
-        run(Smoke(stats.clone())).expect("the event loop runs");
+        let mut scene = Scene::default();
+        let square = Visual::Mesh {
+            mesh: MeshId(1),
+            tint: Color::WHITE,
+        };
+        scene.add(Pass::Screen, None, 0, square, Transform::at(160.0, 90.0));
+        run(Smoke(stats.clone(), scene)).expect("the event loop runs");
         let stats = stats.borrow();
         println!("window smoke test: {stats:?}");
         assert!(stats.draws > 0, "the loop drew");
+        assert_eq!(
+            stats.loads, 2,
+            "loaded, then loaded again after the device loss"
+        );
         assert!(
             stats.steps >= 30 || stats.focus_lost,
             "the loop stepped, unless the window never had focus: {stats:?}"

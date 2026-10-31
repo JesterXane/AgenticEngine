@@ -2,6 +2,45 @@
 
 use engine_platform::input::{ActionMap, InputFrame};
 use engine_platform::viewport::{Fit, Viewport};
+use engine_render::color::Color;
+use engine_render::gpu::Gpu;
+use engine_render::renderer::Renderer;
+use engine_render::scene::Scene;
+
+/// How the host draws (`DECISIONS.md`, "Window surface").
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphicsConfig {
+    /// MSAA samples: 1 or 4.
+    pub samples: u32,
+    /// The render scale's quality factor, 0.5 to 1 (`engine_render::scale`).
+    pub quality: f64,
+    /// A frame budget in milliseconds turns on dynamic resolution.
+    pub dynamic_budget_ms: Option<f64>,
+    pub vsync: bool,
+    /// The color around the view when the window's aspect doesn't match (linear,
+    /// premultiplied).
+    pub bar_color: Color,
+}
+
+impl Default for GraphicsConfig {
+    /// 4x MSAA, full quality, no dynamic resolution, vsync, black bars.
+    fn default() -> Self {
+        GraphicsConfig {
+            samples: 4,
+            quality: 1.0,
+            dynamic_budget_ms: None,
+            vsync: true,
+            bar_color: Color::BLACK,
+        }
+    }
+}
+
+/// What a game may load into when the GPU is ready: its atlases, shapes and fonts, and the
+/// overlay.
+pub struct Graphics<'a> {
+    pub gpu: &'a Gpu,
+    pub renderer: &'a mut Renderer,
+}
 
 /// The game's host settings.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +56,7 @@ pub struct Config {
     pub fit: Fit,
     /// Logical pixels per wheel line step, for wheels that report lines rather than pixels.
     pub wheel_line_px: f64,
+    pub graphics: GraphicsConfig,
 }
 
 /// A game run by the host. The host owns the window, clock and loop.
@@ -32,8 +72,25 @@ pub trait Game: 'static {
     /// One fixed simulation step.
     fn step(&mut self, input: &InputFrame<Self::Action>);
 
-    /// Draws `alpha` (in [0, 1)) of the way from the last step toward the next.
+    /// Called each frame `alpha` (in [0, 1)) of the way from the last step toward the next,
+    /// before the host renders [`Game::scene`].
     fn draw(&mut self, alpha: f64, viewport: &Viewport);
+
+    /// The scene the host renders each frame (none draws just the clear color).
+    fn scene(&self) -> Option<&Scene> {
+        None
+    }
+
+    /// The color behind the scene (linear, premultiplied).
+    fn clear_color(&self) -> Color {
+        Color::BLACK
+    }
+
+    /// Loads the game's atlases, shapes and fonts into the renderer. Called once the GPU is
+    /// ready, and again with a new renderer after the device is lost.
+    fn load(&mut self, graphics: &mut Graphics) {
+        let _ = graphics;
+    }
 
     /// Focus was lost (blur, hidden page, minimize) or regained. While it is lost the host
     /// runs no steps but keeps drawing, so the game can show its pause screen.

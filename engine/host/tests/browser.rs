@@ -87,7 +87,7 @@ fn a_full_storage_reports_an_error_instead_of_throwing() {
 }
 
 mod host {
-    use engine_host::{Config, Game, run};
+    use engine_host::{Config, Game, GraphicsConfig, run};
     use engine_platform::input::{
         ActionMap, AxisSource, Button, InputFrame, Key, PadAxis, PadButton, PadSlot,
     };
@@ -115,6 +115,8 @@ mod host {
         climb: f64,
         focus: Vec<bool>,
         viewport: Option<Viewport>,
+        loads: u32,
+        adapter: String,
     }
 
     struct Probe(Rc<RefCell<Log>>);
@@ -134,6 +136,7 @@ mod host {
                     max_scale: 4.0,
                 },
                 wheel_line_px: 40.0,
+                graphics: GraphicsConfig::default(),
             }
         }
 
@@ -167,6 +170,12 @@ mod host {
 
         fn focus_changed(&mut self, focused: bool) {
             self.0.borrow_mut().focus.push(focused);
+        }
+
+        fn load(&mut self, graphics: &mut engine_host::Graphics) {
+            let mut log = self.0.borrow_mut();
+            log.loads += 1;
+            log.adapter = graphics.gpu.adapter.get_info().name;
         }
     }
 
@@ -248,6 +257,13 @@ mod host {
         let log = Rc::new(RefCell::new(Log::default()));
         run(Probe(log.clone())).expect("the event loop starts");
         wait_for(&log, "steps", |l| l.steps >= 10).await;
+        // The WebGL2 device comes up asynchronously, then the game loads once.
+        wait_for(&log, "the GPU", |l| l.loads == 1).await;
+        assert!(
+            log.borrow().adapter.contains("SwiftShader"),
+            "{:?}",
+            log.borrow()
+        );
         {
             let log = log.borrow();
             assert!(log.draws > 0);

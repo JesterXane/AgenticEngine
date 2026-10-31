@@ -1,6 +1,6 @@
 # Render (`engine/render`, crate `engine-render`)
 
-Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface), 2 (the GPU device, offscreen targets, readback and pixel goldens), 3 (sprites and atlases, `DECISIONS.md`, "Sprites and atlases") 4 (shapes and the unified renderer, "Shapes") 5a (MSDF text, "Text, part a") 5b (runtime text, "Text, part b") and 6 (camera, render scale and timing) are built.
+Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface), 2 (the GPU device, offscreen targets, readback and pixel goldens), 3 (sprites and atlases, `DECISIONS.md`, "Sprites and atlases") 4 (shapes and the unified renderer, "Shapes") 5a (MSDF text, "Text, part a") 5b (runtime text, "Text, part b") 6 (camera, render scale and timing) and 7 (presenting, with the window surface in `engine-host`) are built.
 
 ## Colors (`color`)
 
@@ -168,6 +168,13 @@ Tests:
 
 Tests: `tests/scale.rs` (headless). `tests/gpu.rs` covers CPU timings with a stepping clock, GPU timings on WARP and lavapipe, frame cost and the overlay (with goldens); `tests/browser.rs` covers the overlay golden on SwiftShader and that WebGL2 has no GPU timings.
 
+## Presenting (`present`, step 7)
+
+- **`surface_format(formats)`:** `Bgra8UnormSrgb`, then `Rgba8UnormSrgb`, then any sRGB format, else the first. `present_mode(vsync)`: Fifo or AutoNoVsync. `alpha_mode(modes)`: Opaque where offered, else the first.
+- **`Presenter::new(gpu, format)`; `present_to(gpu, source, dest_view, rect, bars)`** clears the destination to the bar color and draws the source target into `rect` (device pixels) with linear filtering, which upscales a render-scaled target. On a non-sRGB destination the shader applies the sRGB curve itself, and the bars are encoded too. `present(gpu, source, dest_target, ...)` does the same into a stand-in target.
+- **`Target::with_format`** makes targets of other formats. Every target can now be sampled, so it can be presented.
+- Tests: `tests/present.rs` (headless). The present golden (`tests/gpu.rs`, `tests/browser.rs`) is the sprite scene rendered at half resolution and letterboxed into a 160×90 stand-in surface. A non-sRGB stand-in must match it within 1 per channel.
+
 ## Backends (`backend`)
 
 `RenderBackend::submit(&Frame)` draws a frame. The test kit's `RecordingBackend` keeps frames, and `describe(&frame)` gives one readable line per item (`docs/spec/testkit.md`).
@@ -176,5 +183,4 @@ Tests: `tests/color_transform.rs`, `tests/scene.rs`.
 
 ## Open (later 3a steps)
 
-- **7:** the window surface.
 - **8:** the sample game drawn.

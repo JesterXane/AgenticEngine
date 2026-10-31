@@ -1,6 +1,6 @@
 //! The runner: clock, pacer, action map, fit and focus, without a window.
 
-use engine_host::{Config, Game, Runner};
+use engine_host::{Config, Game, GraphicsConfig, Runner};
 use engine_platform::input::{ActionMap, Button, InputEvent, InputFrame, Key};
 use engine_platform::viewport::{Fit, Viewport, fit};
 use engine_testkit::clock::FakeClock;
@@ -53,6 +53,7 @@ impl Game for Recorder {
             max_steps: 8,
             fit: FIT,
             wheel_line_px: 40.0,
+            graphics: GraphicsConfig::default(),
         }
     }
 

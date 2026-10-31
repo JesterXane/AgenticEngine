@@ -3,7 +3,7 @@
 //! web). Losing focus during play pauses it, as Meat Grinder does.
 
 use crate::{Action, Sc, Sim, VIEW, bind};
-use engine_host::{Config, Game};
+use engine_host::{Config, Game, GraphicsConfig};
 use engine_platform::input::{ActionMap, InputFrame};
 use engine_platform::viewport::{Fit, Viewport};
 
@@ -73,6 +73,7 @@ impl Game for SampleGame {
                 max_scale: 6.0,
             },
             wheel_line_px: 40.0,
+            graphics: GraphicsConfig::default(),
         }
     }
 

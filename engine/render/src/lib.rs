@@ -8,6 +8,7 @@ pub mod color;
 pub mod glyphs;
 pub mod gpu;
 pub mod image;
+pub mod present;
 pub mod renderer;
 #[cfg(feature = "runtime-text")]
 pub mod runtime_text;

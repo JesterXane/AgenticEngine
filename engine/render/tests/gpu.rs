@@ -652,3 +652,30 @@ fn the_overlay_shows_timings_draws_and_the_target_size() {
         assert_pixels("overlay", r, target.size, &rgba, &OVERLAY_GOLDENS);
     }
 }
+
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const PRESENT_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x9e5e07723fd87470),
+    (Rasterizer::Lavapipe, 0xe9550a86425ab499),
+];
+
+#[test]
+fn presenting_letterboxes_and_upscales_into_the_surface() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let surface = common::present_scene(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let rgba = block_on(read_rgba(&gpu, &surface)).unwrap();
+        common::check_presented(&rgba).unwrap_or_else(|e| {
+            panic!(
+                "{r:?}: {e}{}",
+                write_failure("present", r, common::SURFACE, &rgba)
+            )
+        });
+        assert_pixels("present", r, common::SURFACE, &rgba, &PRESENT_GOLDENS);
+        // A surface without sRGB gets the same picture: the presenter encodes it.
+        let plain = common::present_scene(&gpu, wgpu::TextureFormat::Rgba8Unorm);
+        let plain = block_on(read_rgba(&gpu, &plain)).unwrap();
+        let worst = rgba.iter().zip(&plain).map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(worst <= Some(1), "{r:?}: off by {worst:?}");
+    }
+}

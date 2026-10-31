@@ -5,6 +5,7 @@
 
 use engine_render::color::Color;
 use engine_render::gpu::{Target, read_rgba};
+use engine_render::wgpu;
 use engine_testkit::pixels::{
     Rasterizer, assert_pixels, check_test_triangle, draw_test_triangle, gpu_swiftshader,
 };
@@ -193,4 +194,21 @@ async fn the_overlay_matches_its_golden_and_webgl2_has_no_gpu_timings() {
         common::draw_sprite_scene(&gpu, &mut renderer, &target);
     }
     assert!(renderer.gpu_timings().is_none());
+}
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const PRESENT_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x8eebfd29b788aadf)];
+
+#[wasm_bindgen_test]
+async fn presenting_letterboxes_and_upscales_on_swiftshader() {
+    let gpu = gpu_swiftshader().await.unwrap();
+    let surface = common::present_scene(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let rgba = read_rgba(&gpu, &surface).await.unwrap();
+    common::check_presented(&rgba).unwrap();
+    let r = Rasterizer::SwiftShader;
+    assert_pixels("present", r, common::SURFACE, &rgba, &PRESENT_GOLDENS);
+    let plain = common::present_scene(&gpu, wgpu::TextureFormat::Rgba8Unorm);
+    let plain = read_rgba(&gpu, &plain).await.unwrap();
+    let worst = rgba.iter().zip(&plain).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(worst <= Some(1), "off by {worst:?}");
 }

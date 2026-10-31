@@ -386,6 +386,7 @@ version = "0.1.0"
 dependencies = [
  "engine-core",
  "engine-platform",
+ "engine-render",
  "engine-testkit",
  "gilrs",
  "js-sys",

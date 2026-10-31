@@ -47,7 +47,14 @@ pub struct Target {
 }
 
 impl Target {
+    /// A `TARGET_FORMAT` target.
     pub fn new(gpu: &Gpu, size: (u32, u32)) -> Self {
+        Target::with_format(gpu, size, TARGET_FORMAT)
+    }
+
+    /// A target of another format (for example a stand-in for a surface). Targets can be
+    /// drawn into, sampled (to present them) and read back.
+    pub fn with_format(gpu: &Gpu, size: (u32, u32), format: wgpu::TextureFormat) -> Self {
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("offscreen target"),
             size: wgpu::Extent3d {
@@ -58,8 +65,10 @@ impl Target {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: TARGET_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());

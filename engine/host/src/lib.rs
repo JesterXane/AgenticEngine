@@ -3,6 +3,7 @@
 
 mod app;
 mod clock;
+mod display;
 mod game;
 mod runner;
 pub mod translate;
@@ -11,7 +12,7 @@ mod web_storage;
 
 pub use app::run;
 pub use clock::HostClock;
-pub use game::{Config, Game};
+pub use game::{Config, Game, Graphics, GraphicsConfig};
 pub use runner::Runner;
 #[cfg(target_arch = "wasm32")]
 pub use web_storage::LocalStorageBackend;

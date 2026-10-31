@@ -23,6 +23,7 @@ use engine_render::shapes::{
 };
 use engine_render::text::{Align, Font, FontId, Outline, Shadow, TextSpec, layout};
 use engine_render::transform::Transform;
+use engine_render::wgpu;
 
 pub const SIZE: (u32, u32) = (96, 64);
 const VIEWPORT: (f64, f64) = (96.0, 64.0);
@@ -714,6 +715,65 @@ pub fn check_overlay_scene(rgba: &[u8]) -> Result<(), String> {
     }
     if white < 40 {
         return Err(format!("only {white} white overlay pixels in the corner"));
+    }
+    Ok(())
+}
+
+pub const SURFACE: (u32, u32) = (160, 90);
+pub const BARS: [u8; 4] = [60, 0, 0, 255];
+
+/// The sprite scene rendered at half resolution (48x32), presented into a 160x90 stand-in
+/// surface of `format`: letterboxed (fit 96x64 into it: 135x90 at x 12), upscaled linearly.
+pub fn present_scene(gpu: &Gpu, format: wgpu::TextureFormat) -> Target {
+    use engine_platform::viewport::{Fit, fit};
+    use engine_render::present::Presenter;
+    use engine_render::scale::RenderScale;
+    let fitted = fit(
+        Fit::Fixed {
+            width: 96.0,
+            height: 64.0,
+            max_scale: 4.0,
+        },
+        SURFACE.0,
+        SURFACE.1,
+    );
+    let scale = RenderScale::new(0.5);
+    let size = scale.target_size(fitted.render_size());
+    let mut renderer = renderer(gpu, 1);
+    let target = Target::new(gpu, size);
+    draw_sprite_scene(gpu, &mut renderer, &target);
+    let surface = Target::with_format(gpu, SURFACE, format);
+    let [r, g, b, a] = BARS;
+    let presenter = Presenter::new(gpu, format);
+    presenter.present(
+        gpu,
+        &target,
+        &surface,
+        fitted.rect,
+        Color::srgb8(r, g, b, a),
+    );
+    surface
+}
+
+/// The bars, the letterboxed image and its background.
+pub fn check_presented(rgba: &[u8]) -> Result<(), String> {
+    let pixel = |x, y| pixel(rgba, SURFACE.0, x, y);
+    for (x, y) in [(0, 45), (11, 0), (148, 89), (159, 45)] {
+        if pixel(x, y) != BARS {
+            return Err(format!("({x}, {y}) is {:?}, not a bar", pixel(x, y)));
+        }
+    }
+    // The scene's top-left is plain background, upscaled.
+    let corner = pixel(14, 2);
+    if corner != BACKGROUND {
+        return Err(format!(
+            "the image's corner is {corner:?}, not the background"
+        ));
+    }
+    // The checker shrinks to mid grey at half resolution too, and stays grey upscaled.
+    let grey = pixel(12 + 90, 17);
+    if grey[..3].iter().any(|&c| !(170..=205).contains(&c)) {
+        return Err(format!("the checker is {grey:?}"));
     }
     Ok(())
 }

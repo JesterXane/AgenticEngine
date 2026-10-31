@@ -1,14 +1,16 @@
 # Window host (`engine/host`, crate `engine-host`)
 
-Runs a game in a native window or a browser canvas: the fixed-step loop, input and size fitting from `engine-platform`, driven by winit (windows, keyboard, pointers, the canvas) and gilrs (gamepads). **Decided** (Oct 30): Phase 1 step 8 (`DECISIONS.md`, "Window host"). Steam Input is not wired in yet; it needs steamworks-rs, which is not yet approved.
+Runs a game in a native window or a browser canvas: the fixed-step loop, input and size fitting from `engine-platform`, driven by winit (windows, keyboard, pointers, the canvas) and gilrs (gamepads). **Decided** (Oct 30): Phase 1 step 8 (`DECISIONS.md`, "Window host"); the window surface in Phase 3a step 7 ("Window surface", Oct 31). Steam Input is not wired in yet; it needs steamworks-rs, which is not yet approved.
 
 ## Game hookup (`Game`, `Config`)
 
 - A game implements `Game`:
-    - `config()`: its title, step rate, stall caps, `Fit` and wheel line size.
+    - `config()`: its title, step rate, stall caps, `Fit`, wheel line size and `graphics` (`GraphicsConfig`: MSAA samples, default 4; quality factor, default 1; an optional dynamic-resolution budget in milliseconds; vsync, default on; bar color, default black).
     - `bind(&mut ActionMap)`: its action bindings, applied once.
     - `step(&InputFrame)`: one fixed step.
-    - `draw(alpha, &Viewport)`: draws between steps.
+    - `draw(alpha, &Viewport)`: called each frame before the host renders, for anything that isn't the scene.
+    - `scene()`: the `Scene` the host renders (default none, which draws just the clear color). `clear_color()`: default black.
+    - `load(&mut Graphics)`: loads atlases, shapes and fonts into `graphics.renderer` with `graphics.gpu`, and can turn on the overlay. It's called once the GPU is ready, and again with a new renderer after a device loss.
     - `focus_changed(bool)`: shows or hides its pause screen.
     - `wants_quit()`: optional.
 - `run(game)` owns the window, clock and loop. Natively it returns when the window closes or the game quits. On the web it returns at once, and the browser's animation frames drive the loop.
@@ -63,15 +65,31 @@ Tests: `tests/translate.rs`.
     - Corrupt saves move to `agentic-save:<namespace>.corrupt-<n>`.
     - Storage is looked up on every call, so blocked storage (where reading `window.localStorage` throws), missing storage and full storage all become errors that the save store degrades on.
 
+## Display (`display`)
+
+- **Startup:**
+    - Natively, the instance uses wgpu's primary backends (DX12 on Windows, Metal on macOS, Vulkan on Linux and Steam Deck) with the window's display handle. The surface is made on the window. The high-performance adapter is preferred, falling back to any. The host waits with its own tiny executor, since wgpu's native requests are ready at once.
+    - On the web, the instance is WebGL2 on the canvas, and the display is created in a task spawned with `wasm-bindgen-futures`. Frames run without drawing until it's ready.
+- **Surface:** an sRGB format if offered (`engine_render::present::surface_format`), opaque alpha where offered, Fifo with vsync or AutoNoVsync without, two frames of latency, and wgpu's automatic color space. It's reconfigured on resize.
+- **Each frame,** after the steps and `draw`:
+    - The game loads first if it hasn't yet on this display.
+    - Its scene is rendered at `alpha` and the viewport's logical size into an offscreen target at the render scale's size (recreated when that changes), with its clear color. The renderer is timed by a host clock.
+    - The frame cost feeds dynamic resolution.
+    - The presenter draws the target into the viewport rectangle with bars around it.
+- **Errors:**
+    - An outdated surface is reconfigured and the frame skipped; a suboptimal one is used, then reconfigured.
+    - Timeouts, occlusion and validation errors skip the frame. A lost surface is made again on the same device.
+    - A lost device is noticed by polling before the flag set by its lost callback is read: wgpu calls that callback when it maintains the device, not inside `Device::destroy` (wgpu-core 30.0.1, `device_destroy`). The display is then rebuilt and the game loads again.
+
 ## Native frame pacing
 
-Nothing is presented yet, so there is no swap chain to wait on, and frames are paced at the step rate with `ControlFlow::WaitUntil`. The renderer takes this over in Phase 3 (my judgment).
+Once there is a display, each frame requests the next redraw and presenting paces the loop: vsync with Fifo, as fast as it can without. Before then, frames are paced at the step rate with `ControlFlow::WaitUntil`.
 
 ## Tests
 
 - **`tests/runner.rs` and `tests/translate.rs`:** natively and as Wasm in Node.
-- **`tests/window.rs`** (native, `harness = false`, since winit wants the main thread): opens a real window and runs until the game has taken 30 steps. A watchdog fails it after 30 s. It needs a desktop session.
-- **`tests/browser.rs`:** runs in headless Chrome (`wasm_bindgen_test_configure!(run_in_browser)`). It covers the localStorage backend, including a full-storage error, and a game run on the canvas, fed synthetic `KeyboardEvent`s, canvas blur and focus events, and a faked `navigator.getGamepads()` with one Standard Gamepad (gilrs reads the pad through structural getters). It checks steps, key press and release, a pad button press, stick up as −1, no steps while blurred, and steps after focus returns.
+- **`tests/window.rs`** (native, `harness = false`, since winit wants the main thread): opens a real window on the real GPU and draws a square. After 20 frames the game destroys its device, and the host must rebuild the display and call `load` again. It quits 80 frames after the reload. A watchdog fails it after 30 s. It needs a desktop session.
+- **`tests/browser.rs`:** runs in headless Chrome (`wasm_bindgen_test_configure!(run_in_browser)`). It covers the localStorage backend, including a full-storage error, and a game run on the canvas, fed synthetic `KeyboardEvent`s, canvas blur and focus events, and a faked `navigator.getGamepads()` with one Standard Gamepad (gilrs reads the pad through structural getters). It checks steps, that the game loads once on SwiftShader's WebGL2 after the asynchronous start, key press and release, a pad button press, stick up as −1, no steps while blurred, and steps after focus returns.
 - **Chrome for Testing 156.0.8078.80**, unpacked into `tools/chrome-for-testing/156.0.8078.80/` (git-ignored). `cargo xtask check` points wasm-bindgen-test-runner at it through `CHROMEDRIVER` and a capabilities file (`target/webdriver.json`). That file adds flags that stop headless Chrome from throttling animation frames: without them I measured 4 frames in 200 ms, and with them 49 in 1 s. SHA-256 of the win64 downloads (from https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.80/win64/):
     - `chrome-win64.zip`: `16edb57d6107bf1c48a7c149b8d78b155fe614410093796dd72441fd6640540f`
     - `chromedriver-win64.zip`: `d9e6ac0f49ead56069e4809384e21e024baaa924b6c8bfe0e593506499c57364`
