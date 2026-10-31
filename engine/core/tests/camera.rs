@@ -162,11 +162,11 @@ fn the_push_zone_eases_the_camera_toward_the_targets_speed() {
         push_zone: 4.0,
         ..window(10.0)
     });
-    let mut cam = Camera::new(rig, (0.0, 0.0));
+    let mut cam = Camera::new(rig.clone(), (0.0, 0.0));
     // Halfway into the 4-wide band at the right edge, moving right at 2/s: half of 2/s.
     cam.update(1.0, &[moving(8.0, 2.0)], VIEW);
     assert_eq!(cam.position().0, 1.0);
-    let mut still = Camera::new(rig, (0.0, 0.0));
+    let mut still = Camera::new(rig.clone(), (0.0, 0.0));
     still.update(1.0, &[moving(8.0, 0.0)], VIEW);
     assert_eq!(still.position().0, 0.0, "not moving: no push");
     let mut away = Camera::new(rig, (0.0, 0.0));
@@ -391,7 +391,7 @@ fn bad_settings_are_rejected() {
 
 /// 600 steps at 60 Hz of a platformer-style rig (window with zones, platform snapping, both
 /// smoothings, edges) following two targets.
-fn scripted() -> u64 {
+fn scripted() -> (u64, u64) {
     let rig = CameraRig {
         x: AxisRig {
             dual_forward: 24.0,
@@ -414,9 +414,11 @@ fn scripted() -> u64 {
             min: (-50.0, -400.0),
             max: (2000.0, 120.0),
         }),
+        ..CameraRig::default()
     };
     let mut cam = Camera::new(rig, (0.0, 0.0));
     let mut hasher = StateHasher::new();
+    let mut positions = StateHasher::new();
     for step in 0..600u32 {
         let t = step as f64 / 60.0;
         let x = t * 180.0 - if step > 300 { (t - 5.0) * 260.0 } else { 0.0 };
@@ -433,6 +435,7 @@ fn scripted() -> u64 {
             weight: 2.0,
             facing: vx.signum(),
             grounded: phase >= 25,
+            aim: (0.0, 0.0),
         };
         let friend = Target {
             weight: 1.0,
@@ -440,17 +443,24 @@ fn scripted() -> u64 {
         };
         cam.update(1.0 / 60.0, &[lead, friend], VIEW);
         cam.position().hash_state(&mut hasher);
+        cam.position().hash_state(&mut positions);
     }
     cam.hash_state(&mut hasher);
-    hasher.finish()
+    (positions.finish(), hasher.finish())
 }
 
-/// Recorded natively on Oct 30, 2026; the WebAssembly build must match.
-const SCRIPTED_GOLDEN: u64 = 0x66fb_c180_5dd2_97d6;
+/// Recorded natively on Oct 30, 2026; the WebAssembly build must match. The camera's full
+/// state hash grew with part 6b; the positions-only golden shows the positions didn't change.
+const SCRIPTED_GOLDEN: u64 = 0x381b_348a_e057_4395;
+const SCRIPTED_POSITIONS_GOLDEN: u64 = 0x3871_1d5a_22b4_7a19;
 
 #[test]
 fn a_scripted_run_matches_its_golden_hash() {
-    let hash = scripted();
+    let (positions, hash) = scripted();
+    assert_eq!(
+        positions, SCRIPTED_POSITIONS_GOLDEN,
+        "positions: got {positions:#018x}"
+    );
     assert_eq!(hash, SCRIPTED_GOLDEN, "got {hash:#018x}");
     assert_eq!(
         state_hash(&Camera::new(CameraRig::default(), (0.0, 0.0))),

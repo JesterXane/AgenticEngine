@@ -149,7 +149,7 @@ Tests: `tests/scene.rs`.
 
 ## Camera (`camera`)
 
-**Decided** (Oct 30): Phase 2 step 6 (`DECISIONS.md`, "Camera"), from Itay Keren's "Scroll Back" (2015, https://www.gamedeveloper.com/design/scroll-back-the-theory-and-practice-of-cameras-in-side-scrollers). Technique names are his. Part 6a is built; 6b (the modes, projected, target, cue, region and gesture focus, region-based anchors, zoom-to-fit) comes next.
+**Decided** (Oct 30): Phase 2 step 6 (`DECISIONS.md`, "Camera"), from Itay Keren's "Scroll Back" (2015, https://www.gamedeveloper.com/design/scroll-back-the-theory-and-practice-of-cameras-in-side-scrollers). Technique names are his. All 22 are built, in two commits (6a and 6b).
 
 - **`Camera::new(CameraRig, start)`**, then `update(dt, &targets, view)` each step. `view` is the viewport's logical size, and the first target is the lead.
 - **`CameraRig`:** an `AxisRig` for x and for y, plus optional `Bounds`. Every setting is plain data, and the default is position-locking with no smoothing.
@@ -167,6 +167,30 @@ Tests: `tests/scene.rs`.
         - The position is clamped to the edges again. If the clamp moves it, its speed drops to 0.
 - **`zoom`** (default 1) and **`offset`** are set by the game. The offset is added last and unclamped, as the hook for shake in the juice layer: `view_center()`.
 - **Reading:** `position()`, `goal()` and `velocity()`. `StateHash` covers the changing state but not the rig.
-- These are my judgments where Keren gives only a one-line definition: the exact push-zone, pull-zone and drift formulas, the first target as the lead, and clamping the goal as well as the position.
+- **Modes** (`camera.mode`, part 6b). A new mode only sets the goal, so the axis smoothing carries the camera there.
+    - `Follow`: the pipeline above.
+    - `AutoScroll { velocity }`: the goal moves on and targets are ignored (*auto-scroll*).
+    - `Path { track, key }`: the goal is a `Track<(f64, f64)>` sampled at the lead's x or y (*camera-path*).
+    - `Cinematic { track, playhead }`: plays on its own playhead and ignores the edges, then switches back to `Follow` once the playhead passes the track's end (*cinematic-paths*).
+- **More focus** (6b), added in this order after the mean: the lead's velocity × `lookahead` (*projected-focus*), then forward and dual-forward, then the lead's `aim` × `aim_distance` (*target-focus*).
+    - *cue-focus* (`camera.cues`): each cue pulls (weight above 0) or pushes (below 0) by `weight × (1 − d/radius)` of the gap. If the strengths' magnitudes sum past 1, they are scaled down to sum to 1.
+    - *region-focus:* the focus moves the active region's `focus_weight` of the way to its anchor.
+    - *gesture-focus* (`camera.gesture(track)`): an offset track played from time 0 until it ends.
+- **Regions** (`rig.regions`, *region-based-anchors*):
+    - The highest `priority` containing the lead is active, and ties go to the later one.
+    - Its `bounds` (or the rig's) are the edges.
+    - Changed edges blend linearly over the entered region's `blend_time`, or the left region's when leaving. To or from no edges they switch at once.
+- **Zoom-to-fit** (`rig.zoom_fit`):
+    - It frames every weighted target and each attractor cue within its radius of the lead, with a margin.
+    - The zoom is clamped to `[min_zoom, max_zoom]` and lerp-smoothed.
+- **My judgments**, where Keren gives only a one-line definition:
+    - the exact push-zone, pull-zone, drift and cue formulas, and the cue cap;
+    - the first target as the lead;
+    - clamping the goal as well as the position;
+    - cinematics ignoring edges;
+    - linear edge blends;
+    - the blend time used when leaving a region.
 
-Tests: `tests/camera.rs` (19, including a 600-step golden of a platformer rig following two targets, on native and Wasm).
+Tests:
+- `tests/camera.rs` (6a, 19 tests). Its 600-step golden comes with a positions-only golden, which shows that 6b didn't move any 6a position.
+- `tests/camera_modes.rs` (6b, 18 tests). Its 600-step golden uses every 6b technique. Both goldens are checked on native and Wasm.
