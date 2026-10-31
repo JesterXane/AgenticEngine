@@ -91,6 +91,15 @@ pub struct View {
 }
 
 impl View {
+    /// The engine camera's view: its center (shake offset included) and zoom. A render-sync
+    /// system passes this to `set_view` each step, or to `teleport_view` on a cut.
+    pub fn from_camera(camera: &engine_core::camera::Camera) -> View {
+        View {
+            center: camera.view_center(),
+            zoom: camera.zoom,
+        }
+    }
+
     /// The map from world units to logical viewport pixels.
     fn matrix(&self, viewport: (f64, f64)) -> Affine {
         let z = self.zoom;

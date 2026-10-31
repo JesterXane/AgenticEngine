@@ -130,7 +130,7 @@ fn tinted(color: Color, tint: Color) -> [f32; 4] {
 }
 
 /// Adds a text's glyph instances (shadows first) and their draws.
-fn push_text(
+pub(crate) fn push_text(
     out: &mut Batches,
     text: &TextLayout,
     first_page: u32,

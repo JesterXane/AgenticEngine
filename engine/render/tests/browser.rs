@@ -168,3 +168,29 @@ async fn runtime_text_matches_its_goldens_on_swiftshader_with_and_without_msaa()
         &RUNTIME_TEXT_GOLDENS_MSAA,
     );
 }
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const OVERLAY_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xcd8cb50012e35e7b)];
+
+#[wasm_bindgen_test]
+async fn the_overlay_matches_its_golden_and_webgl2_has_no_gpu_timings() {
+    let gpu = gpu_swiftshader().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, common::SIZE);
+    common::draw_overlay_scene(&gpu, &mut renderer, &target);
+    assert_eq!(renderer.overlay_text(), Some(common::OVERLAY_TEXT));
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::check_overlay_scene(&rgba).unwrap();
+    assert_pixels(
+        "overlay",
+        Rasterizer::SwiftShader,
+        target.size,
+        &rgba,
+        &OVERLAY_GOLDENS,
+    );
+    renderer.set_gpu_timing(true);
+    for _ in 0..8 {
+        common::draw_sprite_scene(&gpu, &mut renderer, &target);
+    }
+    assert!(renderer.gpu_timings().is_none());
+}

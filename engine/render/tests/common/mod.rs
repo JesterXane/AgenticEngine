@@ -656,3 +656,64 @@ pub fn check_runtime_text_scene(stats: Stats, rgba: &[u8]) -> Result<(), String>
     }
     Ok(())
 }
+
+/// A clock that moves on a fixed step every time it's read, so CPU timings are exact.
+pub struct SteppingClock {
+    now: std::cell::Cell<u64>,
+    step: u64,
+}
+
+impl SteppingClock {
+    pub fn new(step_ns: u64) -> Self {
+        SteppingClock {
+            now: std::cell::Cell::new(0),
+            step: step_ns,
+        }
+    }
+}
+
+impl engine_platform::timing::Clock for SteppingClock {
+    fn now_ns(&self) -> u64 {
+        let now = self.now.get();
+        self.now.set(now + self.step);
+        now
+    }
+}
+
+/// The overlay over the sprite scene: a quarter of a millisecond per clock read, no GPU
+/// timing, so its text (and image) never change. It's the second frame: the overlay is built
+/// before its own frame finishes, so it shows the frames before.
+pub fn draw_overlay_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> Stats {
+    use engine_render::renderer::{Corner, Overlay};
+    add_texts(gpu, renderer);
+    renderer.set_clock(Box::new(SteppingClock::new(250_000)));
+    renderer.set_gpu_timing(false);
+    renderer
+        .set_overlay(Some(Overlay {
+            font: NOTO,
+            size: 8.0,
+            corner: Corner::TopLeft,
+        }))
+        .unwrap();
+    draw_sprite_scene(gpu, renderer, target);
+    draw_sprite_scene(gpu, renderer, target)
+}
+
+pub const OVERLAY_TEXT: &str = "cpu 1.00 ms\ndraws 4  instances 5\ntarget 96x64";
+
+/// The overlay's white text sits in the top-left corner, over the sprite scene.
+pub fn check_overlay_scene(rgba: &[u8]) -> Result<(), String> {
+    let mut white = 0;
+    for y in 0..30 {
+        for x in 0..60 {
+            let p = pixel(rgba, SIZE.0, x, y);
+            if p[..3].iter().all(|&c| c > 220) {
+                white += 1;
+            }
+        }
+    }
+    if white < 40 {
+        return Err(format!("only {white} white overlay pixels in the corner"));
+    }
+    Ok(())
+}

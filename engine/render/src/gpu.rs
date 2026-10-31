@@ -20,10 +20,13 @@ impl Gpu {
     /// Opens `adapter` with the WebGL2 limits, raised to its own texture sizes.
     pub async fn new(adapter: wgpu::Adapter) -> Result<Gpu, String> {
         let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        // Timestamp queries for GPU timing, where the adapter has them (none on WebGL2).
+        let required_features = crate::timing::timer_features(&adapter);
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("engine"),
                 required_limits: limits,
+                required_features,
                 ..Default::default()
             })
             .await

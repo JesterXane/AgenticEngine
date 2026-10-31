@@ -543,3 +543,112 @@ fn full_glyph_pages_are_cleared_once_a_frame_and_drawing_goes_on() {
     let stats = renderer.render(&gpu, &frame, viewport, &target, Color::BLACK);
     assert_eq!(stats.instances, 8, "all glyphs fit again");
 }
+
+#[test]
+fn cpu_timings_come_from_the_engines_clock() {
+    use engine_render::renderer::Renderer;
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, common::SIZE);
+    common::draw_sprite_scene(&gpu, &mut renderer, &target);
+    assert!(renderer.timings().is_none(), "no clock, no timings");
+    renderer.set_clock(Box::new(common::SteppingClock::new(250_000)));
+    common::draw_sprite_scene(&gpu, &mut renderer, &target);
+    let t = renderer.timings().unwrap();
+    // One read before the frame and one after each part: text, batch, upload, submit.
+    assert_eq!(
+        (t.text_ms, t.batch_ms, t.upload_ms, t.submit_ms, t.total_ms),
+        (0.25, 0.25, 0.25, 0.25, 1.0)
+    );
+    assert_eq!(t.interval_ms, None, "the first timed frame has no interval");
+    common::draw_sprite_scene(&gpu, &mut renderer, &target);
+    assert_eq!(renderer.timings().unwrap().interval_ms, Some(1.25));
+    let _: fn(&Renderer) -> Option<f64> = Renderer::frame_cost_ms;
+}
+
+#[test]
+fn gpu_timings_arrive_where_the_adapter_has_timestamps() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let has = gpu
+            .device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY);
+        let inside = gpu
+            .device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES);
+        eprintln!("{r:?}: timestamps {has}, inside passes {inside}");
+        let mut renderer = common::renderer(&gpu, 1);
+        common::add_shapes(&gpu, &mut renderer);
+        renderer.set_clock(Box::new(common::SteppingClock::new(250_000)));
+        let target = Target::new(&gpu, common::SHAPE_SIZE);
+        for _ in 0..8 {
+            common::draw_shape_scene(&gpu, &mut renderer, &target);
+        }
+        match renderer.gpu_timings() {
+            Some(t) => {
+                assert!(has, "{r:?}");
+                assert!(t.frame_ms > 0.0, "{r:?}: {t:?}");
+                if inside {
+                    assert!(t.sprites_ms > 0.0 && t.meshes_ms > 0.0, "{r:?}: {t:?}");
+                }
+                assert_eq!(renderer.frame_cost_ms(), Some(t.frame_ms));
+            }
+            None => {
+                assert!(!has, "{r:?} has timestamps but no GPU timings arrived");
+                let interval = renderer.timings().unwrap().interval_ms;
+                assert_eq!(renderer.frame_cost_ms(), interval);
+            }
+        }
+        renderer.set_gpu_timing(false);
+        for _ in 0..8 {
+            common::draw_shape_scene(&gpu, &mut renderer, &target);
+        }
+        assert!(renderer.gpu_timings().is_none(), "{r:?}: turned off");
+    }
+}
+
+#[test]
+fn the_overlay_needs_a_baked_font() {
+    use engine_render::renderer::{Corner, Overlay};
+    use engine_render::text::FontId;
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let overlay = |font| {
+        Some(Overlay {
+            font,
+            size: 8.0,
+            corner: Corner::BottomRight,
+        })
+    };
+    let err = renderer.set_overlay(overlay(FontId(9))).unwrap_err();
+    assert!(err.contains("FontId(9)"), "{err}");
+    renderer.set_overlay(None).unwrap();
+    assert!(renderer.overlay_text().is_none());
+}
+
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const OVERLAY_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xbcc3f482377ab29b),
+    (Rasterizer::Lavapipe, 0x72ab9c7ca3b27055),
+];
+
+#[test]
+fn the_overlay_shows_timings_draws_and_the_target_size() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, common::SIZE);
+        common::draw_overlay_scene(&gpu, &mut renderer, &target);
+        assert_eq!(renderer.overlay_text(), Some(common::OVERLAY_TEXT));
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        common::check_overlay_scene(&rgba).unwrap_or_else(|e| {
+            panic!(
+                "{r:?}: {e}{}",
+                write_failure("overlay", r, common::SIZE, &rgba)
+            )
+        });
+        assert_pixels("overlay", r, target.size, &rgba, &OVERLAY_GOLDENS);
+    }
+}

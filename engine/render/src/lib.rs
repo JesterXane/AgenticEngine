@@ -11,9 +11,11 @@ pub mod image;
 pub mod renderer;
 #[cfg(feature = "runtime-text")]
 pub mod runtime_text;
+pub mod scale;
 pub mod scene;
 pub mod shapes;
 pub mod text;
+pub mod timing;
 pub mod transform;
 
 /// The pinned wgpu (`=30.0.1`), for code that talks to the GPU directly.

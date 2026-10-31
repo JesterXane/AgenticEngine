@@ -13,6 +13,8 @@ runtime-text = ["dep:cosmic-text"]
 
 [dependencies]
 engine-core = { path = "../core" }
+# The Clock that CPU timing reads.
+engine-platform = { path = "../platform" }
 # Sprite images (DECISIONS.md, "Sprites and atlases").
 png = "=0.18.1"
 # Shape tessellation (DECISIONS.md, "Shapes").
@@ -22,6 +24,8 @@ cosmic-text = { version = "=0.19.0", default-features = false, features = ["std"
 
 # Native backends; the web build is WebGL2 only for now (DECISIONS.md, "Render foundation").
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# GPU timing, native only (WebGL2 has no timestamp queries; DECISIONS.md, "Camera, render scale and timing").
+wgpu-profiler = { version = "=0.28.0", default-features = false }
 wgpu = { version = "=30.0.1", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

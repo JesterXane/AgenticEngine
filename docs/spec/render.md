@@ -1,6 +1,6 @@
 # Render (`engine/render`, crate `engine-render`)
 
-Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface), 2 (the GPU device, offscreen targets, readback and pixel goldens), 3 (sprites and atlases, `DECISIONS.md`, "Sprites and atlases") 4 (shapes and the unified renderer, "Shapes") 5a (MSDF text, "Text, part a") and 5b (runtime text, "Text, part b") are built.
+Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface), 2 (the GPU device, offscreen targets, readback and pixel goldens), 3 (sprites and atlases, `DECISIONS.md`, "Sprites and atlases") 4 (shapes and the unified renderer, "Shapes") 5a (MSDF text, "Text, part a") 5b (runtime text, "Text, part b") and 6 (camera, render scale and timing) are built.
 
 ## Colors (`color`)
 
@@ -31,6 +31,7 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
     - `Sprite` has a `TextureId`, a source rectangle in texels, a size, an anchor and a tint.
     - `Mesh` has a `MeshId` and a tint.
     - `Text` has a `TextId` (laid out by the renderer's `set_text`) and a tint, drawn from the node's origin in text units.
+- **Camera:** `View::from_camera(&camera)` is the engine camera's view center (shake offset included) and zoom. A render-sync system passes it to `set_view` each step, or to `teleport_view` on a cut.
 - **Interpolation:** `begin_step()` copies each node's (and the view's) current transform to its previous one, and `set_*` changes the current. `frame(alpha, viewport)` blends by alpha, so motion is smooth at display rates above the step rate. `teleport` and `teleport_view` skip the blend.
 - **Draw order** within a pass: by layer, then tree order (depth-first, a node before its children, siblings and roots in insertion order). Hiding a node hides its subtree.
 - **`Frame`:** a world `PassFrame` and a screen `PassFrame`, each with its map to logical viewport pixels and its `DrawItem`s (node, layer, transform, visual) in draw order.
@@ -40,7 +41,7 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
 - **wgpu `=30.0.1`**, re-exported as `engine_render::wgpu`.
     - Native builds compile the DX12, Metal and Vulkan backends.
     - The web build compiles WebGL2 only.
-- **`Gpu::new(adapter)`** (async) opens a device with wgpu's WebGL2 limits (`Limits::downlevel_webgl2_defaults`), raised only to the adapter's texture sizes. Code that runs natively therefore also fits the web floor: no storage buffers, 16 KiB uniform bindings.
+- **`Gpu::new(adapter)`** (async) opens a device with wgpu's WebGL2 limits (`Limits::downlevel_webgl2_defaults`), raised only to the adapter's texture sizes. Natively it also requests the timestamp-query features the adapter has, for GPU timing. WARP and lavapipe have all three. Code that runs natively therefore also fits the web floor: no storage buffers, 16 KiB uniform bindings.
 - **`Target::new(gpu, size)`** is an offscreen `Rgba8UnormSrgb` texture (`TARGET_FORMAT`), stored as sRGB and blended in linear light. `clear(gpu, color)` fills it.
 - **`read_rgba(gpu, target)`** (async) returns tightly packed sRGB RGBA bytes, top row first.
     - It copies with rows padded to wgpu's 256-byte alignment, then strips the padding.
@@ -142,6 +143,31 @@ Tests:
     - **Runtime text** (1 and 4 samples, with the feature): the same texts shaped at run time, plus a ligature, an accent, runes from the fallback font and text drawn 4× bigger. The checks count fill, outline, shadow, rotated-line and zoomed-text pixels. On WARP and lavapipe its 1-sample and 4-sample images are identical, since every glyph quad's edge is fully transparent padding.
 - GPU tests also cover runtime font errors, per-bucket layouts and their eviction, and clearing full glyph pages.
 
+## Render scale (`scale`, step 6)
+
+- **`RenderScale::new(quality)`:** a factor from 0.5 to 1, rounded to 1/16. `target_size(viewport.render_size())` is the render target's size at the current factor (at least 1×1).
+- **`with_dynamic(budget_ms)`** turns on dynamic resolution. Feed each frame's cost to `observe(ms)`, usually `Renderer::frame_cost_ms()`; costs that aren't positive numbers are ignored.
+    - Over 95% of the budget on average over the last 30 frames: the factor times 0.9, rounded down to 1/16.
+    - Under 75% over the last 120: plus 1/16.
+    - The factor never rises above the quality or falls below the floor (`set_floor`, default 0.5). Each change starts the history again.
+- Upscaling the target to the screen comes with the window surface (step 7).
+
+## Timing and the overlay (`timing`, `renderer`, step 6)
+
+- **CPU:** `renderer.set_clock(clock)` (the engine's `Clock`; the host passes its own). `timings()` then gives the last frame's `FrameTimings` in milliseconds: text preparation, batching (with the overlay), uploads, encoding and submitting, the total, and the interval since the previous frame started.
+- **GPU** (native; wgpu-profiler `=0.28.0`, without puffin or tracy): the frame's render pass is timed through its timestamp writes, and each draw through queries nested inside it. `gpu_timings()` gives the latest finished frame's `GpuTimings` (frame, sprites, meshes, text), a few frames late.
+    - There are none on WebGL2, on adapters without timestamps, or after `set_gpu_timing(false)`.
+    - Uploads go through `queue.write_*`, which GPU timestamps can't time, and mip levels are rendered when an atlas loads, not per frame. So neither has a GPU scope.
+- **`frame_cost_ms()`:** the GPU frame time where there is one, else the CPU interval, for dynamic resolution.
+- **Overlay:** `set_overlay(Some(Overlay { font, size, corner }))`, with a baked MSDF font (a runtime font or unknown id is an error). It's drawn last, 4 logical pixels in from its corner, white with a thin black outline, as three lines:
+    - the CPU and (where there are any) GPU frame milliseconds, averaged over 30 frames;
+    - the frame's draws and instances;
+    - the target size.
+
+  It's built before its own frame finishes, so it shows the frames before it. Its glyphs aren't counted in the frame's stats. `overlay_text()` gives the last text.
+
+Tests: `tests/scale.rs` (headless). `tests/gpu.rs` covers CPU timings with a stepping clock, GPU timings on WARP and lavapipe, frame cost and the overlay (with goldens); `tests/browser.rs` covers the overlay golden on SwiftShader and that WebGL2 has no GPU timings.
+
 ## Backends (`backend`)
 
 `RenderBackend::submit(&Frame)` draws a frame. The test kit's `RecordingBackend` keeps frames, and `describe(&frame)` gives one readable line per item (`docs/spec/testkit.md`).
@@ -150,6 +176,5 @@ Tests: `tests/color_transform.rs`, `tests/scene.rs`.
 
 ## Open (later 3a steps)
 
-- **6:** camera hookup and timing.
 - **7:** the window surface.
 - **8:** the sample game drawn.

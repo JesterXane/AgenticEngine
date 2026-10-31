@@ -10,6 +10,9 @@
 //!   feature, runtime fonts too ([`crate::runtime_text`]): their glyphs become distance fields
 //!   per size bucket, packed into runtime glyph pages, and each text keeps a layout per bucket
 //!   it is drawn at.
+//! - **Timing:** CPU timings from the engine's `Clock` when the game gives one, GPU timings
+//!   from wgpu-profiler where the adapter has timestamps ([`crate::timing`]), and an optional
+//!   on-screen overlay drawn last.
 //! - **Frames:** [`Renderer::render`] clears the frame, draws the [`batch`]es in the decided
 //!   order with premultiplied "over" blending, and, with 4 MSAA samples, resolves into the
 //!   target.
@@ -32,6 +35,28 @@ use crate::{
     text::PlacedGlyph,
 };
 use std::collections::HashMap;
+
+use crate::timing::GpuTimer;
+pub use crate::timing::{FrameTimings, GpuTimings};
+use engine_platform::timing::Clock;
+use std::collections::VecDeque;
+
+/// Where the overlay sits, 4 logical pixels in from the viewport's edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// The on-screen timing overlay: a baked font, its size in logical pixels per em, and a corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Overlay {
+    pub font: FontId,
+    pub size: f32,
+    pub corner: Corner,
+}
 
 /// MSAA samples unless the game picks 1.
 pub const DEFAULT_SAMPLES: u32 = 4;
@@ -344,6 +369,29 @@ pub struct Renderer {
     meshes: BucketCache<Option<GpuMesh>>,
     ramps: Ramps,
     msaa: Option<((u32, u32), wgpu::TextureView)>,
+    clock: Option<Box<dyn Clock>>,
+    timings: Option<FrameTimings>,
+    last_start: Option<u64>,
+    gpu_timer: GpuTimer,
+    /// The last 30 frames' CPU totals and GPU frame times, for the overlay.
+    cpu_history: VecDeque<f64>,
+    gpu_history: VecDeque<f64>,
+    overlay: Option<Overlay>,
+    overlay_text: Option<String>,
+}
+
+/// How many frames the overlay averages.
+const OVERLAY_FRAMES: usize = 30;
+
+fn push_history(history: &mut VecDeque<f64>, value: f64) {
+    history.push_back(value);
+    if history.len() > OVERLAY_FRAMES {
+        history.pop_front();
+    }
+}
+
+fn mean(history: &VecDeque<f64>) -> Option<f64> {
+    (!history.is_empty()).then(|| history.iter().sum::<f64>() / history.len() as f64)
 }
 
 fn texture_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
@@ -621,6 +669,14 @@ impl Renderer {
             meshes: BucketCache::default(),
             ramps,
             msaa: None,
+            clock: None,
+            timings: None,
+            last_start: None,
+            gpu_timer: GpuTimer::new(gpu),
+            cpu_history: VecDeque::new(),
+            gpu_history: VecDeque::new(),
+            overlay: None,
+            overlay_text: None,
         })
     }
 
@@ -1012,6 +1068,119 @@ impl Renderer {
         Page { bind_group }
     }
 
+    /// Times each frame on the CPU with `clock` (usually the host's).
+    pub fn set_clock(&mut self, clock: Box<dyn Clock>) {
+        self.clock = Some(clock);
+        self.last_start = None;
+    }
+
+    /// The last frame's CPU timings; none without a clock.
+    pub fn timings(&self) -> Option<FrameTimings> {
+        self.timings
+    }
+
+    /// The latest finished frame's GPU timings (a few frames late); none on WebGL2, on
+    /// adapters without timestamps, or with GPU timing off.
+    pub fn gpu_timings(&self) -> Option<GpuTimings> {
+        self.gpu_timer.latest()
+    }
+
+    /// The cost to feed dynamic resolution ([`crate::scale::RenderScale::observe`]): the GPU
+    /// frame time where there is one, else the CPU frame interval.
+    pub fn frame_cost_ms(&self) -> Option<f64> {
+        self.gpu_timings()
+            .map(|g| g.frame_ms)
+            .or_else(|| self.timings.and_then(|t| t.interval_ms))
+    }
+
+    /// Turns GPU timing on (the default where the adapter can) or off.
+    pub fn set_gpu_timing(&mut self, enabled: bool) {
+        self.gpu_timer.set_enabled(enabled);
+        if !enabled {
+            self.gpu_history.clear();
+        }
+    }
+
+    /// Shows or hides the timing overlay. Its font must be a baked MSDF font.
+    pub fn set_overlay(&mut self, overlay: Option<Overlay>) -> Result<(), String> {
+        if let Some(o) = &overlay
+            && !self.fonts.contains_key(&o.font)
+        {
+            return Err(if self.font_taken(o.font) {
+                format!(
+                    "the overlay needs a baked MSDF font, and {:?} is a runtime font",
+                    o.font
+                )
+            } else {
+                format!("{:?} isn't added", o.font)
+            });
+        }
+        self.overlay = overlay;
+        if overlay.is_none() {
+            self.overlay_text = None;
+        }
+        Ok(())
+    }
+
+    /// The overlay's text in the last frame.
+    pub fn overlay_text(&self) -> Option<&str> {
+        self.overlay_text.as_deref()
+    }
+
+    /// Lays the overlay out and adds its glyphs to `batches`, last.
+    fn push_overlay(
+        &mut self,
+        batches: &mut crate::batch::Batches,
+        viewport: (f64, f64),
+        target: (u32, u32),
+    ) {
+        let Some(overlay) = self.overlay else {
+            return;
+        };
+        let Some((font, first)) = self.fonts.get(&overlay.font) else {
+            return;
+        };
+        let mut line = match mean(&self.cpu_history) {
+            Some(cpu) => format!("cpu {cpu:.2} ms"),
+            None => "cpu -- ms".to_string(),
+        };
+        if let Some(gpu) = mean(&self.gpu_history) {
+            line += &format!("  gpu {gpu:.2} ms");
+        }
+        let stats = batches.stats;
+        let text = format!(
+            "{line}\ndraws {}  instances {}\ntarget {}x{}",
+            stats.draws, stats.instances, target.0, target.1
+        );
+        let (right, bottom) = match overlay.corner {
+            Corner::TopLeft => (false, false),
+            Corner::TopRight => (true, false),
+            Corner::BottomLeft => (false, true),
+            Corner::BottomRight => (true, true),
+        };
+        let mut spec = TextSpec::new(overlay.font, &text, overlay.size);
+        spec.anchor = (right as u8 as f32, bottom as u8 as f32);
+        spec.align = if right {
+            crate::text::Align::Right
+        } else {
+            crate::text::Align::Left
+        };
+        spec.outline = Some(crate::text::Outline {
+            width: overlay.size * font.reach() / 2.0,
+            color: Color::BLACK,
+        });
+        if let Ok(laid_out) = layout(font, &spec) {
+            const MARGIN: f64 = 4.0;
+            let x = if right { viewport.0 - MARGIN } else { MARGIN };
+            let y = if bottom { viewport.1 - MARGIN } else { MARGIN };
+            let node = crate::transform::Affine {
+                m: [1.0, 0.0, 0.0, 1.0, x, y],
+            };
+            crate::batch::push_text(batches, &laid_out, *first, node, 1.0, Color::WHITE);
+        }
+        self.overlay_text = Some(text);
+    }
+
     /// A baked text's layout (runtime texts are laid out per drawn size, at render time).
     pub fn text_layout(&self, id: TextId) -> Option<&TextLayout> {
         self.texts.get(&id).map(|(t, _)| t)
@@ -1120,9 +1289,12 @@ impl Renderer {
         target: &Target,
         clear: Color,
     ) -> Stats {
+        let now = |clock: &Option<Box<dyn Clock>>| clock.as_ref().map(|c| c.now_ns());
+        let start = now(&self.clock);
         #[cfg(feature = "runtime-text")]
         self.prepare_runtime_text(gpu, frame);
-        let batches = batch(
+        let after_text = now(&self.clock);
+        let mut batches = batch(
             frame,
             |id| self.regions.get(&id).copied(),
             |id| self.shapes.contains_key(&id),
@@ -1134,6 +1306,8 @@ impl Renderer {
                 baked
             },
         );
+        self.push_overlay(&mut batches, viewport, target.size);
+        let after_batch = now(&self.clock);
         for draw in &batches.draws {
             if let Source::Mesh { mesh, bucket } = draw.source {
                 let stored = &self.shapes[&mesh];
@@ -1162,6 +1336,7 @@ impl Renderer {
             instance.write(&mut bytes);
         }
         upload_instances(gpu, &mut self.text_instances, &bytes, TEXT_INSTANCE_BYTES);
+        let after_upload = now(&self.clock);
 
         let clear = wgpu::Color {
             r: clear.r as f64,
@@ -1181,9 +1356,11 @@ impl Renderer {
         let instances = self.instances.as_ref().unwrap();
         let text_instances = self.text_instances.as_ref().unwrap();
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let frame_query = self.gpu_timer.begin_pass("frame", &mut encoder);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("frame"),
+                timestamp_writes: GpuTimer::pass_writes(&frame_query),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view,
                     depth_slice: None,
@@ -1200,6 +1377,12 @@ impl Renderer {
                 let count = draw.instances.len() as u32;
                 // Each draw's instances start at its buffer offset, so draws don't rely on a
                 // base instance.
+                let kind = match draw.source {
+                    Source::Page(_) => "sprites",
+                    Source::Mesh { .. } => "meshes",
+                    Source::Font(_) => "text",
+                };
+                let query = self.gpu_timer.begin(kind, &mut pass, &frame_query);
                 match draw.source {
                     Source::Page(page) => {
                         let page = self.pages[page as usize].as_ref().expect("a loaded page");
@@ -1231,6 +1414,7 @@ impl Renderer {
                     }
                     Source::Mesh { mesh, bucket } => {
                         let Some(Some(gpu_mesh)) = self.meshes.get(mesh, bucket) else {
+                            self.gpu_timer.end_in_pass(&mut pass, query);
                             continue;
                         };
                         if bound != Some(Bound::Meshes) {
@@ -1251,9 +1435,33 @@ impl Renderer {
                         pass.draw_indexed(0..gpu_mesh.count, 0, 0..count);
                     }
                 }
+                self.gpu_timer.end_in_pass(&mut pass, query);
             }
         }
+        self.gpu_timer.end_in_encoder(&mut encoder, frame_query);
+        self.gpu_timer.resolve(&mut encoder);
         gpu.queue.submit([encoder.finish()]);
+        self.gpu_timer.end_frame(gpu);
+        if let Some(g) = self.gpu_timer.latest() {
+            push_history(&mut self.gpu_history, g.frame_ms);
+        }
+        let end = now(&self.clock);
+        if let (Some(t0), Some(t1), Some(t2), Some(t3), Some(t4)) =
+            (start, after_text, after_batch, after_upload, end)
+        {
+            let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 / 1e6;
+            let timings = FrameTimings {
+                text_ms: ms(t0, t1),
+                batch_ms: ms(t1, t2),
+                upload_ms: ms(t2, t3),
+                submit_ms: ms(t3, t4),
+                total_ms: ms(t0, t4),
+                interval_ms: self.last_start.map(|last| ms(last, t0)),
+            };
+            push_history(&mut self.cpu_history, timings.total_ms);
+            self.timings = Some(timings);
+            self.last_start = Some(t0);
+        }
         self.meshes.end_frame();
         #[cfg(feature = "runtime-text")]
         {

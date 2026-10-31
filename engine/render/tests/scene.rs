@@ -242,3 +242,18 @@ fn a_child_must_be_in_its_parents_pass() {
         Transform::IDENTITY,
     );
 }
+
+#[test]
+fn the_view_follows_a_camera_with_its_offset_and_zoom() {
+    use engine_core::camera::{Camera, CameraRig};
+    let mut camera = Camera::new(CameraRig::default(), (10.0, 20.0));
+    camera.offset = (1.0, -2.0);
+    camera.zoom = 2.0;
+    assert_eq!(
+        View::from_camera(&camera),
+        View {
+            center: (11.0, 18.0),
+            zoom: 2.0
+        }
+    );
+}
