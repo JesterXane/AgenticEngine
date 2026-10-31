@@ -2,7 +2,7 @@
 
 An agentic engine for AI-assisted indie game development: AI agents build stylized, over-the-top 2D and 2.5D games and generate their assets under the owner's creative direction. Quality bar: Hollow Knight and Ori and the Blind Forest.
 
-**Status:** Phases 1 and 2 built: core math and hashing, the fixed-step loop, input, saves, a window host for native and browser builds, then the systems-first core (world, scheduler, event queues, timelines, scene stack, camera) proven by a sample game. Phase 3 (rendering, look, juice, audio, agent pipeline) has started: the render scene graph, the GPU device with pixel goldens, sprites with atlases, and vector shapes with MSAA. Written in Rust with wgpu for rendering (native for Steam, WebAssembly for browsers). Meat Grinder, the owner's shipped browser game, is a reference for techniques.
+**Status:** Phases 1 and 2 built: core math and hashing, the fixed-step loop, input, saves, a window host for native and browser builds, then the systems-first core (world, scheduler, event queues, timelines, scene stack, camera) proven by a sample game. Phase 3 (rendering, look, juice, audio, agent pipeline) has started: the render scene graph, the GPU device with pixel goldens, sprites with atlases, vector shapes with MSAA, and MSDF text. Written in Rust with wgpu for rendering (native for Steam, WebAssembly for browsers). Meat Grinder, the owner's shipped browser game, is a reference for techniques.
 
 ## Files
 
@@ -29,6 +29,7 @@ Full research document: https://claude.ai/artifact/LYi2Ca6FxsTfThd6jrfVTU
 
 - **Wasm tests** run through `wasm-bindgen-test-runner` (set in `.cargo/config.toml`). It must match the `wasm-bindgen` version in `Cargo.lock`; it is currently 0.2.130.
 - **Headless Chrome:** browser tests use a pinned Chrome for Testing (version in `xtask/src/web.rs`), started with SwiftShader WebGL for pixel goldens.
+- **Fonts:** `cargo xtask bake-font` bakes the default font (Noto Sans, `assets/fonts/`, SIL OFL 1.1) into an MSDF atlas and metrics file, which are committed. A test fails if they are stale. A game can bake its own font: `cargo xtask bake-font <font.ttf> <out-stem> [<chars.txt>]`.
 - **Test tools:** run `cargo xtask fetch-tools` once. It downloads the pinned test-only tools into the git-ignored `tools/` folder and checks their SHA-256: WARP 1.0.20 and Mesa 26.1.3 lavapipe for native pixel goldens, and Chrome for Testing. Pixel tests fail with that instruction if the tools are missing.
 - **The native window test** (`engine/host/tests/window.rs`) opens a real window, so it needs a desktop session.
 - **Writing tests:** each test file that should also run as Wasm starts with `#[cfg(target_arch = "wasm32")] use wasm_bindgen_test::wasm_bindgen_test as test;`. Its crate needs `wasm-bindgen-test` as a wasm32-only dev-dependency.

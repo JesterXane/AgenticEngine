@@ -5,9 +5,14 @@
 //! Each instance is a 2×3 affine (computed in f64, stored as f32), a UV rectangle and a linear
 //! premultiplied tint. For a sprite the affine maps the unit quad to logical viewport pixels;
 //! for a mesh it maps the shape's own units to them, and the UVs are unused.
+//!
+//! Text goes in its own instances ([`TextInstance`]), one per drawn glyph, and its draws
+//! ([`Source::Font`]) index those. A text with a shadow draws all its shadow glyphs first.
 
-use crate::scene::{Frame, MeshId, TextureId, Visual};
+use crate::color::Color;
+use crate::scene::{Frame, MeshId, TextId, TextureId, Visual};
 use crate::shapes::bucket;
+use crate::text::TextLayout;
 use crate::transform::Affine;
 use std::ops::Range;
 
@@ -41,6 +46,40 @@ impl Instance {
     }
 }
 
+/// The size of one text instance in the vertex buffer.
+pub const TEXT_INSTANCE_BYTES: u64 = 88;
+
+/// One glyph as the GPU draws it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextInstance {
+    /// Maps the unit quad to logical viewport pixels, as for sprites.
+    pub affine: [f32; 6],
+    /// The glyph's page UVs (left, top, right, bottom).
+    pub uv: [f32; 4],
+    /// Fill and outline colors, linear and premultiplied (the fill is clear for a shadow).
+    pub color: [f32; 4],
+    pub outline: [f32; 4],
+    /// The font's range in texels, screen pixels per texel, the outline width in texels and
+    /// the blur in texels (0 for sharp).
+    pub params: [f32; 4],
+}
+
+impl TextInstance {
+    /// The vertex-buffer bytes: every field in order, little-endian f32.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(TEXT_INSTANCE_BYTES as usize);
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub(crate) fn write(&self, bytes: &mut Vec<u8>) {
+        let fields = [&self.uv, &self.color, &self.outline, &self.params];
+        for v in self.affine.iter().chain(fields.into_iter().flatten()) {
+            bytes.extend(v.to_le_bytes());
+        }
+    }
+}
+
 /// Where a texture lives: its page, its top-left texel there, and the page's size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Region {
@@ -56,6 +95,8 @@ pub enum Source {
     Page(u32),
     /// A mesh tessellated for a zoom bucket ([`crate::shapes::bucket`]).
     Mesh { mesh: MeshId, bucket: i32 },
+    /// Glyphs on a font page.
+    Font(u32),
 }
 
 /// One instanced draw: a run of instances with one source.
@@ -65,8 +106,8 @@ pub struct Draw {
     pub instances: Range<u32>,
 }
 
-/// What a frame drew. `draws` counts every draw, `mesh_draws` those of meshes, and `skipped`
-/// the sprites and meshes whose id isn't loaded.
+/// What a frame drew. `draws` counts every draw, `mesh_draws` those of meshes, `instances`
+/// both kinds of instance, and `skipped` the sprites, meshes and texts whose id isn't loaded.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub draws: u32,
@@ -78,8 +119,62 @@ pub struct Stats {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Batches {
     pub instances: Vec<Instance>,
+    pub text_instances: Vec<TextInstance>,
     pub draws: Vec<Draw>,
     pub stats: Stats,
+}
+
+fn tinted(color: Color, tint: Color) -> [f32; 4] {
+    let c = color.multiply(tint);
+    [c.r, c.g, c.b, c.a]
+}
+
+/// Adds a text's glyph instances (shadows first) and their draws.
+fn push_text(
+    out: &mut Batches,
+    text: &TextLayout,
+    first_page: u32,
+    node: Affine,
+    drawn: f64,
+    tint: Color,
+) {
+    // Screen pixels per atlas texel.
+    let per_texel = (drawn / text.texels_per_unit as f64) as f32;
+    let (outline, width) = text.outline.unwrap_or((Color::TRANSPARENT, 0.0));
+    let shadow = text.shadow.map(|(color, offset, blur)| {
+        let params = [text.range, per_texel, width, blur];
+        (Color::TRANSPARENT, color, offset, params)
+    });
+    let fill = (
+        text.color,
+        outline,
+        (0.0, 0.0),
+        [text.range, per_texel, width, 0.0],
+    );
+    for (color, outline, offset, params) in shadow.into_iter().chain([fill]) {
+        for g in &text.glyphs {
+            let [x, y, w, h] = g.rect.map(|v| v as f64);
+            let quad = Affine {
+                m: [w, 0.0, 0.0, h, x + offset.0 as f64, y + offset.1 as f64],
+            };
+            let n = out.text_instances.len() as u32;
+            out.text_instances.push(TextInstance {
+                affine: node.then_local(quad).m.map(|v| v as f32),
+                uv: g.uv,
+                color: tinted(color, tint),
+                outline: tinted(outline, tint),
+                params,
+            });
+            let source = Source::Font(first_page + g.page);
+            match out.draws.last_mut() {
+                Some(d) if d.source == source && d.instances.end == n => d.instances.end = n + 1,
+                _ => out.draws.push(Draw {
+                    source,
+                    instances: n..n + 1,
+                }),
+            }
+        }
+    }
 }
 
 /// The larger of the affine's two axis scales.
@@ -88,18 +183,33 @@ fn scale(m: &[f64; 6]) -> f64 {
     (a * a + b * b).sqrt().max((c * c + d * d).sqrt())
 }
 
-/// Batches `frame`, looking up textures with `region` and meshes with `mesh_known`. A mesh
-/// drawn at zero (or non-finite) scale draws nothing and isn't counted.
-pub fn batch(
+/// Batches `frame`, looking up textures with `region`, meshes with `mesh_known`, and texts
+/// with `text` (a layout and its font's first page). A mesh or text drawn at zero (or
+/// non-finite) scale draws nothing and isn't counted.
+pub fn batch<'a>(
     frame: &Frame,
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
+    text: impl Fn(TextId) -> Option<(&'a TextLayout, u32)>,
 ) -> Batches {
     let mut out = Batches::default();
     for pass in [&frame.world, &frame.screen] {
         for item in &pass.items {
             let (source, instance) = match item.visual {
                 Visual::Group => continue,
+                Visual::Text { text: id, tint } => {
+                    let Some((laid_out, first_page)) = text(id) else {
+                        out.stats.skipped += 1;
+                        continue;
+                    };
+                    let node = pass.view.then_local(item.transform);
+                    let drawn = scale(&node.m);
+                    if !(drawn.is_finite() && drawn > 0.0) {
+                        continue;
+                    }
+                    push_text(&mut out, laid_out, first_page, node, drawn, tint);
+                    continue;
+                }
                 Visual::Sprite(sprite) => {
                     let Some(r) = region(sprite.texture) else {
                         out.stats.skipped += 1;
@@ -146,7 +256,7 @@ pub fn batch(
             let n = out.instances.len() as u32;
             out.instances.push(instance);
             match out.draws.last_mut() {
-                Some(d) if d.source == source => d.instances.end = n + 1,
+                Some(d) if d.source == source && d.instances.end == n => d.instances.end = n + 1,
                 _ => out.draws.push(Draw {
                     source,
                     instances: n..n + 1,
@@ -160,6 +270,6 @@ pub fn batch(
         .iter()
         .filter(|d| matches!(d.source, Source::Mesh { .. }))
         .count() as u32;
-    out.stats.instances = out.instances.len() as u32;
+    out.stats.instances = (out.instances.len() + out.text_instances.len()) as u32;
     out
 }

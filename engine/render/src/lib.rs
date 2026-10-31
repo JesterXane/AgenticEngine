@@ -10,6 +10,7 @@ pub mod image;
 pub mod renderer;
 pub mod scene;
 pub mod shapes;
+pub mod text;
 pub mod transform;
 
 /// The pinned wgpu (`=30.0.1`), for code that talks to the GPU directly.

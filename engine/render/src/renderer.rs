@@ -5,18 +5,21 @@
 //!   2×2 box filter in linear light.
 //! - **Shapes:** registered by id, tessellated per zoom bucket on first use, and freed after
 //!   120 frames unused. Gradients sample 256-texel rows of a ramp texture.
+//! - **Text:** baked MSDF fonts ([`crate::text`]) with their pages as `Rgba8Unorm` textures
+//!   (distances, never premultiplied), and laid-out texts by id.
 //! - **Frames:** [`Renderer::render`] clears the frame, draws the [`batch`]es in the decided
 //!   order with premultiplied "over" blending, and, with 4 MSAA samples, resolves into the
 //!   target.
 
 use crate::atlas::{AtlasBuilder, MAX_PAGE};
-use crate::batch::{INSTANCE_BYTES, Region, Source, Stats, batch};
+use crate::batch::{INSTANCE_BYTES, Region, Source, Stats, TEXT_INSTANCE_BYTES, batch};
 use crate::color::Color;
 use crate::gpu::{Gpu, TARGET_FORMAT, Target};
-use crate::scene::{Frame, MeshId, TextureId};
+use crate::scene::{Frame, MeshId, TextId, TextureId};
 use crate::shapes::{
     BucketCache, MESH_VERTEX_BYTES, RAMP_WIDTH, Shape, bucket_tolerance, ramp, tessellate,
 };
+use crate::text::{Font, FontId, TextLayout, TextSpec, layout};
 use std::collections::HashMap;
 
 /// MSAA samples unless the game picks 1.
@@ -129,6 +132,63 @@ fn spread(t: f32, mode: f32) -> f32 {
 }
 "#;
 
+/// MSDF glyphs: the median of the three channels is the signed distance (positive inside),
+/// turned into coverage over one screen pixel, or over the blur for a shadow. The outline is
+/// the same edge moved out by its width, under the fill.
+const TEXT_SHADER: &str = r#"
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, unused: f32 };
+@group(0) @binding(0) var<uniform> globals: Globals;
+@group(1) @binding(0) var page: texture_2d<f32>;
+@group(1) @binding(1) var page_sampler: sampler;
+
+struct Instance {
+    @location(0) linear: vec4<f32>,
+    @location(1) offset: vec2<f32>,
+    @location(2) uv: vec4<f32>,
+    @location(3) color: vec4<f32>,
+    @location(4) outline: vec4<f32>,
+    @location(5) params: vec4<f32>,
+};
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) outline: vec4<f32>,
+    @location(3) params: vec4<f32>,
+};
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
+    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    let p = i.linear.xy * corner.x + i.linear.zw * corner.y + i.offset;
+    var out: Out;
+    out.position = vec4(
+        p.x / globals.viewport.x * 2.0 - 1.0,
+        1.0 - p.y / globals.viewport.y * 2.0,
+        0.0,
+        1.0,
+    );
+    out.uv = mix(i.uv.xy, i.uv.zw, corner);
+    out.color = i.color;
+    out.outline = i.outline;
+    out.params = i.params;
+    return out;
+}
+
+fn median(a: f32, b: f32, c: f32) -> f32 {
+    return max(min(a, b), min(max(a, b), c));
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let m = textureSample(page, page_sampler, in.uv).rgb;
+    // params: range in texels, screen pixels per texel, outline width and blur in texels.
+    let d = (median(m.r, m.g, m.b) - 0.5) * in.params.x;
+    let slope = 1.0 / max(in.params.w, 1.0 / in.params.y);
+    let fill = clamp(d * slope + 0.5, 0.0, 1.0);
+    let edge = clamp((d + in.params.z) * slope + 0.5, 0.0, 1.0);
+    return in.color * fill + in.outline * edge * (1.0 - in.color.a * fill);
+}
+"#;
+
 /// Each texel of a mip level is the average of the 2×2 texels above it, in linear light
 /// (the sRGB format decodes on load and encodes on store) and premultiplied.
 const MIP_SHADER: &str = r#"
@@ -167,6 +227,14 @@ struct StoredShape {
     rows: Vec<u32>,
 }
 
+/// Which pipeline a render pass has bound.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bound {
+    Sprites,
+    Meshes,
+    Text,
+}
+
 struct GpuMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -194,6 +262,11 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     globals_group: wgpu::BindGroup,
     instances: Option<wgpu::Buffer>,
+    text_pipeline: wgpu::RenderPipeline,
+    text_instances: Option<wgpu::Buffer>,
+    fonts: HashMap<FontId, (Font, u32)>,
+    font_pages: Vec<Page>,
+    texts: HashMap<TextId, (TextLayout, u32)>,
     pages: Vec<Option<Page>>,
     atlases: Vec<Option<LoadedAtlas>>,
     regions: HashMap<TextureId, Region>,
@@ -391,6 +464,26 @@ impl Renderer {
                 samples,
             },
         );
+        let text_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+            5 => Float32x4
+        ];
+        let text_pipeline = create_pipeline(
+            gpu,
+            PipelineDesc {
+                label: "text",
+                source: TEXT_SHADER,
+                layouts: &[Some(&globals_layout), Some(&page_layout)],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: TEXT_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &text_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                samples,
+            },
+        );
         let mip_pipeline = create_pipeline(
             gpu,
             PipelineDesc {
@@ -444,6 +537,11 @@ impl Renderer {
             globals,
             globals_group,
             instances: None,
+            text_pipeline,
+            text_instances: None,
+            fonts: HashMap::new(),
+            font_pages: Vec::new(),
+            texts: HashMap::new(),
             pages: Vec::new(),
             atlases: Vec::new(),
             regions: HashMap::new(),
@@ -554,6 +652,87 @@ impl Renderer {
         true
     }
 
+    /// Registers a baked font with its decoded page images, in the order its metrics list
+    /// them. Fails if the id is taken or the pages don't match the metrics.
+    pub fn add_font(
+        &mut self,
+        gpu: &Gpu,
+        id: FontId,
+        font: Font,
+        pages: &[crate::image::Image],
+    ) -> Result<(), String> {
+        if self.fonts.contains_key(&id) {
+            return Err(format!("{id:?} is already added"));
+        }
+        if pages.len() != font.pages.len() {
+            return Err(format!(
+                "the font lists {} pages, but {} page images were given",
+                font.pages.len(),
+                pages.len()
+            ));
+        }
+        for (i, (image, (name, w, h))) in pages.iter().zip(&font.pages).enumerate() {
+            if image.size() != (*w, *h) {
+                let (iw, ih) = image.size();
+                return Err(format!("page {i} ({name}) is {iw}x{ih}, not {w}x{h}"));
+            }
+        }
+        let first = self.font_pages.len() as u32;
+        for image in pages {
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("font page"),
+                size: extent(image.size()),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            write_rows(gpu, &texture, 0, image.rgba(), image.size());
+            let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("font page"),
+                layout: &self.page_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(
+                            &texture.create_view(&Default::default()),
+                        ),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+            self.font_pages.push(Page { bind_group });
+        }
+        self.fonts.insert(id, (font, first));
+        Ok(())
+    }
+
+    /// Lays out a text for the scene's `Text` visuals, replacing any text with this id. Fails
+    /// if its font isn't added or the layout fails ([`crate::text::layout`]).
+    pub fn set_text(&mut self, id: TextId, spec: TextSpec) -> Result<(), String> {
+        let (font, first) = self
+            .fonts
+            .get(&spec.font)
+            .ok_or_else(|| format!("{:?} isn't added", spec.font))?;
+        let laid_out = layout(font, &spec)?;
+        self.texts.insert(id, (laid_out, *first));
+        Ok(())
+    }
+
+    /// Forgets a text. False if there was none.
+    pub fn remove_text(&mut self, id: TextId) -> bool {
+        self.texts.remove(&id).is_some()
+    }
+
+    pub fn text_layout(&self, id: TextId) -> Option<&TextLayout> {
+        self.texts.get(&id).map(|(t, _)| t)
+    }
+
     /// How many mesh tessellations (shape and zoom bucket) are cached.
     pub fn cached_meshes(&self) -> usize {
         self.meshes.len()
@@ -661,6 +840,7 @@ impl Renderer {
             frame,
             |id| self.regions.get(&id).copied(),
             |id| self.shapes.contains_key(&id),
+            |id| self.texts.get(&id).map(|(t, first)| (t, *first)),
         );
         for draw in &batches.draws {
             if let Source::Mesh { mesh, bucket } = draw.source {
@@ -683,19 +863,13 @@ impl Renderer {
         for instance in &batches.instances {
             instance.write(&mut bytes);
         }
-        let needed = (bytes.len() as u64).max(INSTANCE_BYTES);
-        if self.instances.as_ref().is_none_or(|b| b.size() < needed) {
-            self.instances = Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("instances"),
-                size: needed.next_power_of_two(),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
+        upload_instances(gpu, &mut self.instances, &bytes, INSTANCE_BYTES);
+        let mut bytes =
+            Vec::with_capacity(batches.text_instances.len() * TEXT_INSTANCE_BYTES as usize);
+        for instance in &batches.text_instances {
+            instance.write(&mut bytes);
         }
-        if !bytes.is_empty() {
-            gpu.queue
-                .write_buffer(self.instances.as_ref().unwrap(), 0, &bytes);
-        }
+        upload_instances(gpu, &mut self.text_instances, &bytes, TEXT_INSTANCE_BYTES);
 
         let clear = wgpu::Color {
             r: clear.r as f64,
@@ -713,6 +887,7 @@ impl Renderer {
             _ => (&target.view, None, wgpu::StoreOp::Store),
         };
         let instances = self.instances.as_ref().unwrap();
+        let text_instances = self.text_instances.as_ref().unwrap();
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -728,39 +903,55 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            // Which pipeline is bound: Some(true) for sprites, Some(false) for meshes.
             let mut bound = None;
             for draw in &batches.draws {
-                let start = draw.instances.start as u64 * INSTANCE_BYTES;
-                let end = draw.instances.end as u64 * INSTANCE_BYTES;
                 let count = draw.instances.len() as u32;
                 // Each draw's instances start at its buffer offset, so draws don't rely on a
                 // base instance.
-                let slice = instances.slice(start..end);
                 match draw.source {
                     Source::Page(page) => {
                         let page = self.pages[page as usize].as_ref().expect("a loaded page");
-                        if bound != Some(true) {
+                        if bound != Some(Bound::Sprites) {
                             pass.set_pipeline(&self.sprite_pipeline);
                             pass.set_bind_group(0, &self.globals_group, &[]);
-                            bound = Some(true);
+                            bound = Some(Bound::Sprites);
                         }
                         pass.set_bind_group(1, &page.bind_group, &[]);
-                        pass.set_vertex_buffer(0, slice);
+                        pass.set_vertex_buffer(
+                            0,
+                            instance_slice(instances, &draw.instances, INSTANCE_BYTES),
+                        );
+                        pass.draw(0..4, 0..count);
+                    }
+                    Source::Font(page) => {
+                        if bound != Some(Bound::Text) {
+                            pass.set_pipeline(&self.text_pipeline);
+                            pass.set_bind_group(0, &self.globals_group, &[]);
+                            bound = Some(Bound::Text);
+                        }
+                        let page = &self.font_pages[page as usize];
+                        pass.set_bind_group(1, &page.bind_group, &[]);
+                        pass.set_vertex_buffer(
+                            0,
+                            instance_slice(text_instances, &draw.instances, TEXT_INSTANCE_BYTES),
+                        );
                         pass.draw(0..4, 0..count);
                     }
                     Source::Mesh { mesh, bucket } => {
                         let Some(Some(gpu_mesh)) = self.meshes.get(mesh, bucket) else {
                             continue;
                         };
-                        if bound != Some(false) {
+                        if bound != Some(Bound::Meshes) {
                             pass.set_pipeline(&self.mesh_pipeline);
                             pass.set_bind_group(0, &self.globals_group, &[]);
                             pass.set_bind_group(1, &self.ramps.bind_group, &[]);
-                            bound = Some(false);
+                            bound = Some(Bound::Meshes);
                         }
                         pass.set_vertex_buffer(0, gpu_mesh.vertices.slice(..));
-                        pass.set_vertex_buffer(1, slice);
+                        pass.set_vertex_buffer(
+                            1,
+                            instance_slice(instances, &draw.instances, INSTANCE_BYTES),
+                        );
                         pass.set_index_buffer(
                             gpu_mesh.indices.slice(..),
                             wgpu::IndexFormat::Uint32,
@@ -773,6 +964,32 @@ impl Renderer {
         gpu.queue.submit([encoder.finish()]);
         self.meshes.end_frame();
         batches.stats
+    }
+}
+
+/// The part of an instance buffer holding a draw's instances.
+fn instance_slice<'a>(
+    buffer: &'a wgpu::Buffer,
+    instances: &std::ops::Range<u32>,
+    stride: u64,
+) -> wgpu::BufferSlice<'a> {
+    buffer.slice(instances.start as u64 * stride..instances.end as u64 * stride)
+}
+
+/// Writes instance bytes into `buffer`, growing it to the next power of two when needed (and
+/// to at least one instance, so a buffer always exists to bind).
+fn upload_instances(gpu: &Gpu, buffer: &mut Option<wgpu::Buffer>, bytes: &[u8], stride: u64) {
+    let needed = (bytes.len() as u64).max(stride);
+    if buffer.as_ref().is_none_or(|b| b.size() < needed) {
+        *buffer = Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("instances"),
+            size: needed.next_power_of_two(),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }));
+    }
+    if !bytes.is_empty() {
+        gpu.queue.write_buffer(buffer.as_ref().unwrap(), 0, bytes);
     }
 }
 

@@ -1,6 +1,6 @@
 # Render (`engine/render`, crate `engine-render`)
 
-Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface), 2 (the GPU device, offscreen targets, readback and pixel goldens), 3 (sprites and atlases, `DECISIONS.md`, "Sprites and atlases") and 4 (shapes and the unified renderer, "Shapes") are built.
+Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface), 2 (the GPU device, offscreen targets, readback and pixel goldens), 3 (sprites and atlases, `DECISIONS.md`, "Sprites and atlases") 4 (shapes and the unified renderer, "Shapes") and 5a (MSDF text, "Text, part a") are built.
 
 ## Colors (`color`)
 
@@ -30,6 +30,7 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
     - `Group` draws nothing and only carries a transform for its children.
     - `Sprite` has a `TextureId`, a source rectangle in texels, a size, an anchor and a tint.
     - `Mesh` has a `MeshId` and a tint.
+    - `Text` has a `TextId` (laid out by the renderer's `set_text`) and a tint, drawn from the node's origin in text units.
 - **Interpolation:** `begin_step()` copies each node's (and the view's) current transform to its previous one, and `set_*` changes the current. `frame(alpha, viewport)` blends by alpha, so motion is smooth at display rates above the step rate. `teleport` and `teleport_view` skip the blend.
 - **Draw order** within a pass: by layer, then tree order (depth-first, a node before its children, siblings and roots in insertion order). Hiding a node hides its subtree.
 - **`Frame`:** a world `PassFrame` and a screen `PassFrame`, each with its map to logical viewport pixels and its `DrawItem`s (node, layer, transform, visual) in draw order.
@@ -78,32 +79,50 @@ Tests:
 - **Zoom buckets:** `bucket(scale)` is the smallest k (from -8 to 8) with 2^k at or above the drawn scale; `bucket_tolerance(k)` is 0.1 px (`TOLERANCE_PX`) over 2^k. `BucketCache` keeps one value per mesh and bucket and frees it after 120 frames unused (`EVICT_AFTER`).
 - **Determinism:** tessellation is render-only. lyon may use std trigonometry for arcs, so native and Wasm vertices could differ; the goldens are per rasterizer.
 
+## Text (`text`, step 5a)
+
+- **Fonts are baked offline** by `cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]]` (`xtask/src/font.rs`). With no arguments it bakes the engine's default font, Noto Sans Regular (`assets/fonts/`, SIL OFL 1.1), into `assets/fonts/noto-sans.msdf.txt` and `noto-sans-0.msdf.png`.
+    - Glyphs are 48 texels per em with an 8-texel distance range, padded by half the range. Pages are at most 1024 texels.
+    - Kerning is baked by shaping every character pair with harfrust (ligatures off), so no shaper ships at run time.
+    - The metrics file is our own line format, documented in `text.rs`: em size, range, ascender, descender, line gap, pages, glyphs (advance, plane rectangle in em units, page and atlas rectangle in texels) and kerning pairs.
+- **`Font::parse(metrics)`** reads a baked font. Errors name their line; a font without a .notdef glyph, or with a glyph off its page, is an error. `glyph(c)` falls back to `notdef()`; `kerning(a, b)` and `line_advance()` are in em units; `reach()` is how far the field extends past an edge.
+- **`TextSpec`:** font, string, size (text units per em), color, `Align::Left | Center | Right`, optional wrap width, line height (times the font's line advance), anchor (0 to 1 within the text's box), optional `Outline { width, color }` and optional `Shadow { offset, blur, color }`. `TextSpec::new(font, string, size)` is white, left-aligned, unwrapped, line height 1, anchored at the top left.
+- **`layout(font, spec)`** gives a `TextLayout`: each drawn glyph's quad in text units, page and UVs; the box size; the line count; and the style in atlas texels.
+    - Pens advance by glyph advances plus kerning. `\n` starts a line. With a wrap width, words (split at spaces) fill each line greedily, and a word wider than the box gets a line of its own.
+    - Each line is aligned in the box (the wrap width, or else the widest line), and the anchor moves the box around the node's origin.
+    - Missing characters draw .notdef. Spaces advance without drawing.
+    - Errors: a size or line height that isn't positive, or an outline plus shadow blur wider than the font reaches (4 texels: 1/12 em for the default bake).
+
 ## Batching (`batch`)
 
-- **`batch(frame, region, mesh_known)`** turns a frame into instances in draw order: the world pass, then the screen pass.
+- **`batch(frame, region, mesh_known, text)`** turns a frame into instances in draw order: the world pass, then the screen pass.
     - A run of consecutive sprites on the same page (`Source::Page`), or of the same mesh at the same zoom bucket (`Source::Mesh`), is one instanced `Draw`. Anything else breaks the batch, and the decided order is never changed.
     - A mesh's bucket comes from the larger axis scale of its view-times-node transform. A mesh at zero or non-finite scale draws nothing and isn't counted.
-    - Groups draw nothing. Sprites and meshes whose id isn't loaded are skipped and counted.
+    - Groups draw nothing. Sprites, meshes and texts whose id isn't loaded are skipped and counted.
+    - **Text** adds one `TextInstance` (88 bytes) per drawn glyph, in its own list, with draws on `Source::Font` pages. A shadow draws all of a text's glyphs first, moved by its offset. Each instance carries the fill and outline colors (times the tint), and the font range, screen pixels per atlas texel (from the drawn scale), outline width and blur, in texels.
 - **`Instance`** (56 bytes, f32): a 2×3 affine to logical viewport pixels (computed in f64), a UV rectangle and the linear premultiplied tint. For a sprite the affine maps the unit quad (from its anchor, size, node transform and pass view); for a mesh it maps shape units, and the UVs are unused.
-- **`Stats`:** draws, mesh draws, instances and skipped items.
+- **`Stats`:** draws, mesh draws, instances (both kinds) and skipped items.
 
 ## Renderer (`renderer`)
 
 - **`Renderer::new(gpu)`** uses 4 MSAA samples (`DEFAULT_SAMPLES`). `with_samples(gpu, 1 | 4)` lets a game or quality tier drop to 1; other counts, or 4 on an adapter that can't, are errors.
 - **Atlases:** `load_atlas(gpu, builder)` packs (pages capped at `page_limit(gpu)`, the smaller of 4096 and the device's limit), uploads each page as `Rgba8UnormSrgb`, and renders its mip levels on the GPU. Each level is the average of the 2×2 texels above it, read with `textureLoad` in linear light. It fails if an id is already loaded. `unload_atlas(handle)` frees the pages; their ids draw nothing until loaded again.
 - **Shapes:** `add_shape(gpu, id, shape)` validates and test-tessellates the shape and stores each gradient's ramp row. It fails if the id is taken. Ramp rows live in one texture that doubles when full, uploading every row again. `remove_shape(id)` frees the shape, its rows and its meshes. Meshes are tessellated per zoom bucket on first use and freed after 120 frames unused (`cached_meshes()` counts them).
+- **Text:** `add_font(gpu, id, font, pages)` uploads a baked font's decoded page PNGs as `Rgba8Unorm` (distances, never premultiplied), and fails if the id is taken or the pages don't match the metrics. `set_text(id, spec)` lays a text out (replacing any with that id) and fails if its font isn't added; `remove_text(id)` and `text_layout(id)`.
 - **`render(gpu, frame, viewport, target, clear)`** clears to `clear`, draws the batches with premultiplied "over" blending, and returns the stats.
     - With 4 samples it draws into an MSAA target (kept until the target size changes) and resolves into `target`.
     - The logical viewport is stretched over the whole target.
     - Sprites sample their page trilinearly. Meshes take solid colors from their vertices, or sample their ramp row after the spread folds the gradient position into 0 to 1 (pad clamps, repeat wraps, reflect mirrors).
+    - Glyphs take the median of the page's three channels as the signed distance and turn it into coverage over one screen pixel (or over the blur, for a shadow). The outline is the edge moved out by its width, under the fill.
     - Each draw binds its instances at their buffer offset, so draws don't rely on a base instance.
 - **Edges:** with 4 samples, shape and rotated sprite edges are smoothed. With 1 sample they show stair steps.
 
 Tests:
-- `tests/image.rs`, `tests/atlas.rs`, `tests/shapes.rs` and `tests/batch.rs` run headless, natively and in the browser.
-- Two scenes (`tests/common/mod.rs`) have goldens on WARP, lavapipe (`tests/gpu.rs`) and SwiftShader (`tests/browser.rs`). Sanity checks run before each golden.
+- `tests/image.rs`, `tests/atlas.rs`, `tests/shapes.rs`, `tests/text.rs` and `tests/batch.rs` run headless, natively and in the browser.
+- Three scenes (`tests/common/mod.rs`) have goldens on WARP, lavapipe (`tests/gpu.rs`) and SwiftShader (`tests/browser.rs`). Sanity checks run before each golden.
     - **Sprites** (1 sample): two atlases, overlap, a tint, a rotation, a checkerboard at a quarter size (mipmaps) and a screen-pass sprite. The checks cover the stats, the background, the checker at mid grey (188, which needs mipmaps), and the blob drawn on top.
     - **Shapes** (1 and 4 samples): a gradient panel with a round-joined outline, a reflecting radial orb, an even-odd star, a dashed zigzag with square caps, a small circle drawn 8× bigger, repeating stripes and two rotated sprites. The checks cover the stats, the star's empty middle, the colors, and that 4 samples add more than 50 edge shades.
+    - **Text** (1 and 4 samples): small text, big text with an outline and a soft shadow, a rotated line, and a wrapped, centered paragraph. The checks cover the stats, the fill color in the middle of the big I, and enough outline, shadow and rotated-line pixels.
 
 ## Backends (`backend`)
 
@@ -113,7 +132,7 @@ Tests: `tests/color_transform.rs`, `tests/scene.rs`.
 
 ## Open (later 3a steps)
 
-- **5:** text.
+- **5b:** glyphon (runtime shaping) behind the same text API, after a WebGL2 spike.
 - **6:** camera hookup and timing.
 - **7:** the window surface.
 - **8:** the sample game drawn.

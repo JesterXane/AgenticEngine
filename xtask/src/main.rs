@@ -5,6 +5,7 @@
 //! tests), then the Safari 15.0 WebAssembly gate on the test binaries and on the demo's web
 //! build.
 
+mod font;
 #[cfg(test)]
 mod lint_ban;
 mod safari;
@@ -37,14 +38,33 @@ struct Step {
 enum Task {
     Check,
     FetchTools,
+    /// [`font::run`] on a font, an output stem and an optional character file.
+    BakeFont {
+        font: String,
+        out: String,
+        chars: Option<String>,
+    },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask fetch-tools";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask fetch-tools | \
+                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
         [task] if task == "check" => Ok(Task::Check),
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
+        [task] if task == "bake-font" => Ok(Task::BakeFont {
+            font: font::NOTO_SANS.into(),
+            out: font::NOTO_SANS_OUT.into(),
+            chars: None,
+        }),
+        [task, font, out, rest @ ..] if task == "bake-font" && rest.len() <= 1 => {
+            Ok(Task::BakeFont {
+                font: font.clone(),
+                out: out.clone(),
+                chars: rest.first().cloned(),
+            })
+        }
         _ => Err(USAGE.into()),
     }
 }
@@ -171,6 +191,18 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Ok(Task::BakeFont { font, out, chars }) => {
+            match font::run(&root(), &font, &out, chars.as_deref()) {
+                Ok(()) => {
+                    eprintln!("Baked {font} into {out}.msdf.txt and its pages.");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("FAILED: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Err(usage) => {
             eprintln!("{usage}");
             ExitCode::from(2)
@@ -193,11 +225,34 @@ mod tests {
     }
 
     #[test]
-    fn the_tasks_are_check_and_fetch_tools() {
+    fn the_tasks_are_check_fetch_tools_and_bake_font() {
         assert_eq!(parse_task(&["check".into()]), Ok(Task::Check));
         assert_eq!(parse_task(&["fetch-tools".into()]), Ok(Task::FetchTools));
         assert!(parse_task(&[]).is_err());
         assert!(parse_task(&["deploy".into()]).is_err());
+    }
+
+    #[test]
+    fn bake_font_defaults_to_noto_sans_or_takes_a_font_stem_and_characters() {
+        let args = |a: &[&str]| parse_task(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            args(&["bake-font"]),
+            Ok(Task::BakeFont {
+                font: "assets/fonts/NotoSans-Regular.ttf".into(),
+                out: "assets/fonts/noto-sans".into(),
+                chars: None,
+            })
+        );
+        assert_eq!(
+            args(&["bake-font", "a.ttf", "out/a", "chars.txt"]),
+            Ok(Task::BakeFont {
+                font: "a.ttf".into(),
+                out: "out/a".into(),
+                chars: Some("chars.txt".into()),
+            })
+        );
+        assert!(args(&["bake-font", "a.ttf"]).is_err());
+        assert!(args(&["bake-font", "a", "b", "c", "d"]).is_err());
     }
 
     #[test]

@@ -2,7 +2,9 @@
 //! interpolation between simulation steps, and the frame handed to a render backend.
 
 use engine_render::color::Color;
-use engine_render::scene::{DrawItem, MeshId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+use engine_render::scene::{
+    DrawItem, MeshId, Pass, Rect, Scene, Sprite, TextId, TextureId, View, Visual,
+};
 use engine_render::transform::Transform;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -31,16 +33,31 @@ fn mesh(id: u32) -> Visual {
     }
 }
 
-/// The textures (or meshes) of a pass's items, in draw order.
+/// The textures (or meshes, or texts) of a pass's items, in draw order.
 fn order(items: &[DrawItem]) -> Vec<u32> {
     items
         .iter()
         .map(|item| match &item.visual {
             Visual::Sprite(s) => s.texture.0,
             Visual::Mesh { mesh, .. } => 100 + mesh.0,
+            Visual::Text { text, .. } => 200 + text.0,
             Visual::Group => unreachable!("groups aren't drawn"),
         })
         .collect()
+}
+
+#[test]
+fn text_nodes_draw_in_order_like_other_visuals() {
+    let mut scene = Scene::new();
+    let text = Visual::Text {
+        text: TextId(4),
+        tint: Color::WHITE,
+    };
+    scene.add(Pass::World, None, 1, sprite(1), Transform::IDENTITY);
+    scene.add(Pass::World, None, 0, text, Transform::at(2.0, 3.0));
+    let frame = scene.frame(1.0, VIEWPORT);
+    assert_eq!(order(&frame.world.items), [204, 1]);
+    assert_eq!(frame.world.items[0].visual, text);
 }
 
 #[test]

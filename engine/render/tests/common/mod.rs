@@ -6,6 +6,8 @@
 //! - The shape scene: gradient fills, a stroke, an even-odd star, a dashed zigzag, a small
 //!   circle drawn eight times bigger, repeating stripes, and two rotated sprites, drawn with 1
 //!   and 4 MSAA samples.
+//! - The text scene: small text, big text with an outline and a soft shadow, a rotated line
+//!   and a wrapped, centered paragraph in the baked Noto Sans, drawn with 1 and 4 samples.
 
 use engine_render::atlas::AtlasBuilder;
 use engine_render::batch::Stats;
@@ -13,10 +15,11 @@ use engine_render::color::Color;
 use engine_render::gpu::{Gpu, Target};
 use engine_render::image::Image;
 use engine_render::renderer::Renderer;
-use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextId, TextureId, View, Visual};
 use engine_render::shapes::{
     Cap, Dash, FillRule, Join, Paint, Part, Path, Shape, Spread, Stop, Stroke, Style,
 };
+use engine_render::text::{Align, Font, FontId, Outline, Shadow, TextSpec, layout};
 use engine_render::transform::Transform;
 
 pub const SIZE: (u32, u32) = (96, 64);
@@ -418,4 +421,125 @@ pub fn distinct_colors(rgba: &[u8]) -> usize {
     colors.sort();
     colors.dedup();
     colors.len()
+}
+
+pub const TEXT_SIZE: (u32, u32) = (128, 96);
+const TEXT_VIEWPORT: (f64, f64) = (128.0, 96.0);
+
+const METRICS: &str = include_str!("../../../../assets/fonts/noto-sans.msdf.txt");
+const PAGE: &[u8] = include_bytes!("../../../../assets/fonts/noto-sans-0.msdf.png");
+const NOTO: FontId = FontId(0);
+
+fn noto() -> Font {
+    Font::parse(METRICS).unwrap()
+}
+
+/// The text scene's texts: id, spec, position and rotation.
+fn texts() -> Vec<(TextId, TextSpec, (f64, f64), f64)> {
+    let mut small = TextSpec::new(NOTO, "Hello, Agentic!", 14.0);
+    small.color = srgb(240, 240, 240);
+    let mut big = TextSpec::new(NOTO, "IV", 40.0);
+    big.color = srgb(250, 220, 60);
+    big.outline = Some(Outline {
+        width: 2.0,
+        color: srgb(220, 30, 30),
+    });
+    big.shadow = Some(Shadow {
+        offset: (3.0, 3.0),
+        blur: 1.0,
+        color: Color::linear(0.0, 0.0, 0.0, 0.8),
+    });
+    let mut tilted = TextSpec::new(NOTO, "rotated line", 12.0);
+    tilted.color = srgb(120, 200, 255);
+    let mut wrapped = TextSpec::new(NOTO, "wrap me inside a box", 10.0);
+    wrapped.max_width = Some(50.0);
+    wrapped.align = Align::Center;
+    vec![
+        (TextId(1), small, (4.0, 4.0), 0.0),
+        (TextId(2), big, (4.0, 30.0), 0.0),
+        (TextId(3), tilted, (66.0, 84.0), -0.4),
+        (TextId(4), wrapped, (74.0, 24.0), 0.0),
+    ]
+}
+
+/// Registers the font and the scene's texts.
+pub fn add_texts(gpu: &Gpu, renderer: &mut Renderer) {
+    let page = Image::decode_png(PAGE).unwrap();
+    renderer.add_font(gpu, NOTO, noto(), &[page]).unwrap();
+    for (id, spec, _, _) in texts() {
+        renderer.set_text(id, spec).unwrap();
+    }
+}
+
+pub fn text_scene() -> Scene {
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (64.0, 48.0),
+        zoom: 1.0,
+    });
+    for (id, _, (x, y), rotation) in texts() {
+        let visual = Visual::Text {
+            text: id,
+            tint: Color::WHITE,
+        };
+        scene.add(Pass::World, None, 0, visual, turned(x, y, rotation));
+    }
+    scene
+}
+
+/// Clears the target to the background and draws the text scene.
+pub fn draw_text_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> Stats {
+    let frame = text_scene().frame(1.0, TEXT_VIEWPORT);
+    renderer.render(gpu, &frame, TEXT_VIEWPORT, target, background())
+}
+
+/// What every rasterizer must agree on before a golden is recorded.
+pub fn check_text_scene(stats: Stats, rgba: &[u8]) -> Result<(), String> {
+    // 14 + 2 (and 2 shadows) + 11 + 16 drawn glyphs, all on the font's one page, in a row.
+    let expected = Stats {
+        draws: 1,
+        mesh_draws: 0,
+        instances: 45,
+        skipped: 0,
+    };
+    if stats != expected {
+        return Err(format!("stats {stats:?}, expected {expected:?}"));
+    }
+    let pixel = |x, y| pixel(rgba, TEXT_SIZE.0, x, y);
+    if pixel(0, 95) != BACKGROUND {
+        return Err(format!(
+            "the corner is {:?}, not the background",
+            pixel(0, 95)
+        ));
+    }
+    // The middle of the big I's stem is the fill color.
+    let (_, big, (x, y), _) = texts().remove(1);
+    let i = layout(&noto(), &big).unwrap().glyphs[0];
+    let cx = (x + (i.rect[0] + i.rect[2] / 2.0) as f64) as u32;
+    let cy = (y + (i.rect[1] + i.rect[3] / 2.0) as f64) as u32;
+    let p = pixel(cx, cy);
+    if p[..3]
+        .iter()
+        .zip([250, 220, 60])
+        .any(|(&a, b)| a.abs_diff(b) > 2)
+    {
+        return Err(format!(
+            "the big I's middle ({cx}, {cy}) is {p:?}, not the fill"
+        ));
+    }
+    let pixels = rgba.as_chunks::<4>().0;
+    let count = |test: fn(&[u8; 4]) -> bool| pixels.iter().filter(|p| test(p)).count();
+    let red = count(|p| p[0] > 180 && p[1] < 80 && p[2] < 80);
+    if red < 30 {
+        return Err(format!("only {red} outline pixels"));
+    }
+    let shadow = count(|p| p[0] < 20 && p[1] < 20 && p[2] < 25);
+    if shadow < 30 {
+        return Err(format!("only {shadow} shadow pixels"));
+    }
+    let blue = count(|p| p[2] > 200 && p[0] < 160);
+    if blue < 30 {
+        return Err(format!("only {blue} pixels of the rotated line"));
+    }
+    Ok(())
 }

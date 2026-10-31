@@ -1,7 +1,19 @@
 [package]
 name = "xtask"
 version = "0.1.0"
-description = "Repo tasks: `cargo xtask check` runs the full suite"
+description = "Repo tasks: `cargo xtask check` runs the full suite; `bake-font` bakes MSDF fonts"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[dependencies]
+# The offline MSDF font bake, xtask only (DECISIONS.md, "Text, part a").
+fdsm = "=0.8.0"
+fdsm-ttf-parser = "=0.2.0"
+ttf-parser = "=0.25.1"
+image = { version = "=0.25.10", default-features = false }
+harfrust = "=0.15.0"
+nalgebra = "=0.34.2"
+# The packer the runtime uses for sprite atlases.
+engine-render = { path = "../engine/render" }
+png = "=0.18.1"

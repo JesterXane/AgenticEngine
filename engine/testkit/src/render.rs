@@ -36,6 +36,7 @@ fn describe_pass(name: &str, pass: &PassFrame, lines: &mut Vec<String>) {
             Visual::Group => continue,
             Visual::Sprite(s) => (format!("sprite texture {}", s.texture.0), s.tint),
             Visual::Mesh { mesh, tint } => (format!("mesh {}", mesh.0), *tint),
+            Visual::Text { text, tint } => (format!("text {}", text.0), *tint),
         };
         let tinted = tint(color);
         lines.push(format!(

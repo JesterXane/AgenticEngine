@@ -107,3 +107,27 @@ async fn shapes_match_their_goldens_on_swiftshader_with_and_without_msaa() {
         &SHAPE_GOLDENS_MSAA,
     );
 }
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const TEXT_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x88e8f8eb155d1f62)];
+const TEXT_GOLDENS_MSAA: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xe9270f94bcb86c6b)];
+
+async fn draw_texts(samples: u32) -> Vec<u8> {
+    let gpu = gpu_swiftshader().await.unwrap();
+    let mut renderer = common::renderer(&gpu, samples);
+    common::add_texts(&gpu, &mut renderer);
+    let target = Target::new(&gpu, common::TEXT_SIZE);
+    let stats = common::draw_text_scene(&gpu, &mut renderer, &target);
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::check_text_scene(stats, &rgba).unwrap();
+    rgba
+}
+
+#[wasm_bindgen_test]
+async fn text_matches_its_goldens_on_swiftshader_with_and_without_msaa() {
+    let single = draw_texts(1).await;
+    let msaa = draw_texts(4).await;
+    let r = Rasterizer::SwiftShader;
+    assert_pixels("text-1x", r, common::TEXT_SIZE, &single, &TEXT_GOLDENS);
+    assert_pixels("text-4x", r, common::TEXT_SIZE, &msaa, &TEXT_GOLDENS_MSAA);
+}

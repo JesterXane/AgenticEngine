@@ -299,3 +299,82 @@ fn pages_are_capped_by_the_device() {
         );
     }
 }
+
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const TEXT_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xb20e19e8d12b450d),
+    (Rasterizer::Lavapipe, 0x6f33b05a4c446cc3),
+];
+const TEXT_GOLDENS_MSAA: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x5ccaa6095fd314a9),
+    (Rasterizer::Lavapipe, 0xd149547c52a0965b),
+];
+
+fn draw_texts(r: Rasterizer, samples: u32) -> Vec<u8> {
+    let gpu = gpu(r).unwrap();
+    let mut renderer = common::renderer(&gpu, samples);
+    common::add_texts(&gpu, &mut renderer);
+    let target = Target::new(&gpu, common::TEXT_SIZE);
+    let stats = common::draw_text_scene(&gpu, &mut renderer, &target);
+    let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+    let test = format!("text-{samples}x");
+    common::check_text_scene(stats, &rgba).unwrap_or_else(|e| {
+        panic!(
+            "{r:?}: {e}{}",
+            write_failure(&test, r, common::TEXT_SIZE, &rgba)
+        )
+    });
+    rgba
+}
+
+#[test]
+fn text_matches_its_goldens_with_and_without_msaa() {
+    for r in NATIVE {
+        let single = draw_texts(r, 1);
+        let msaa = draw_texts(r, 4);
+        assert_pixels("text-1x", r, common::TEXT_SIZE, &single, &TEXT_GOLDENS);
+        assert_pixels("text-4x", r, common::TEXT_SIZE, &msaa, &TEXT_GOLDENS_MSAA);
+    }
+}
+
+#[test]
+fn texts_need_their_font_and_fonts_need_their_pages() {
+    use engine_render::image::Image;
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::TextId;
+    use engine_render::text::{Font, FontId, TextSpec};
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = Renderer::new(&gpu);
+    let spec = TextSpec::new(FontId(3), "hi", 12.0);
+    let err = renderer.set_text(TextId(1), spec.clone()).unwrap_err();
+    assert!(err.contains("FontId(3)"), "{err}");
+    let metrics = include_str!("../../../assets/fonts/noto-sans.msdf.txt");
+    let page = include_bytes!("../../../assets/fonts/noto-sans-0.msdf.png");
+    let font = || Font::parse(metrics).unwrap();
+    let err = renderer.add_font(&gpu, FontId(3), font(), &[]).unwrap_err();
+    assert!(err.contains("page"), "{err}");
+    let wrong = Image::new((2, 2), vec![0; 16]).unwrap();
+    assert!(
+        renderer
+            .add_font(&gpu, FontId(3), font(), &[wrong])
+            .is_err()
+    );
+    let page = Image::decode_png(page).unwrap();
+    renderer
+        .add_font(&gpu, FontId(3), font(), std::slice::from_ref(&page))
+        .unwrap();
+    let again = renderer.add_font(&gpu, FontId(3), font(), &[page]);
+    assert!(again.is_err(), "the id is taken");
+    renderer.set_text(TextId(1), spec).unwrap();
+    assert_eq!(renderer.text_layout(TextId(1)).unwrap().glyphs.len(), 2);
+    let longer = TextSpec::new(FontId(3), "hey", 12.0);
+    renderer.set_text(TextId(1), longer).unwrap();
+    assert_eq!(
+        renderer.text_layout(TextId(1)).unwrap().glyphs.len(),
+        3,
+        "replaced"
+    );
+    assert!(renderer.remove_text(TextId(1)));
+    assert!(!renderer.remove_text(TextId(1)));
+    assert!(renderer.text_layout(TextId(1)).is_none());
+}

@@ -2,7 +2,7 @@
 
 use engine_render::backend::RenderBackend;
 use engine_render::color::Color;
-use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextId, TextureId, View, Visual};
 use engine_render::transform::Transform;
 use engine_testkit::render::{RecordingBackend, describe};
 #[cfg(target_arch = "wasm32")]
@@ -42,6 +42,16 @@ fn scene() -> Scene {
         },
         Transform::at(4.0, 4.0),
     );
+    scene.add(
+        Pass::Screen,
+        None,
+        1,
+        Visual::Text {
+            text: TextId(5),
+            tint: Color::WHITE,
+        },
+        Transform::at(10.0, 20.0),
+    );
     scene
 }
 
@@ -63,6 +73,7 @@ fn frames_describe_as_readable_lines_in_draw_order() {
         [
             "world layer 2: sprite texture 3 at (170.00, 100.00)",
             "screen layer 0: mesh 9 at (4.00, 4.00) tint (0.50, 0.00, 0.00, 0.50)",
+            "screen layer 1: text 5 at (10.00, 20.00)",
         ]
     );
 }

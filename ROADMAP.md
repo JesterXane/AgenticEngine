@@ -67,7 +67,9 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
     2. **Done (Oct 30):** wgpu device, offscreen target and readback; the pinned test rasterizers (WARP 1.0.20, Mesa 26.1.3 lavapipe, SwiftShader in Chrome) via `cargo xtask fetch-tools`, and exact-hash pixel goldens on all three.
     3. **Done (Oct 31):** instanced sprite batcher and atlases: packing at run time, mipmaps built on the GPU, PNG input, and pixel goldens on all three rasterizers.
     4. **Done (Oct 31):** shapes (lyon): fills, strokes, dashes, linear and radial gradients, per-zoom tessellation, and MSAA (1 or 4 samples) in one renderer for sprites and shapes.
-    5. Text (MSDF atlases plus glyphon).
+    5. Text, in two parts (`DECISIONS.md`, "Text, part a"):
+        - 5a. **Done (Oct 31):** MSDF text: Noto Sans baked offline by `cargo xtask bake-font` (with kerning), the text API, layout, outline and shadow, and goldens on all three rasterizers.
+        - 5b. glyphon and cosmic-text behind the same API, after a WebGL2 spike.
     6. Camera and viewport hookup, render scale, CPU and GPU timing.
     7. Window surface on the host (native and web, WebGL2).
     8. The sample game drawn, with goldens per rasterizer. **Gate for 3a.**

@@ -24,6 +24,10 @@ pub struct TextureId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MeshId(pub u32);
 
+/// A laid-out text registered with the backend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextId(pub u32);
+
 /// A rectangle; for sprite sources, in texels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -52,6 +56,11 @@ pub enum Visual {
     Sprite(Sprite),
     Mesh {
         mesh: MeshId,
+        tint: Color,
+    },
+    /// A text, drawn from the node's origin in text units (its size is units per em).
+    Text {
+        text: TextId,
         tint: Color,
     },
 }
