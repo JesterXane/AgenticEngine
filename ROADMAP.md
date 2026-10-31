@@ -75,7 +75,21 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
     8. **Done (Oct 31):** the sample game drawn (`examples/sample-game/src/draw.rs`). The look is made in code: a stone tile and exit door atlas, shape characters with eyes, glowing sparks and a HUD and banners in Noto Sans. A `render_sync` system runs last in every scene. The scripted replay has goldens at six checkpoints plus one interpolated frame: a describe hash (the same natively and in Wasm) and exact pixel goldens on WARP, lavapipe and SwiftShader. The replay's state goldens are unchanged.
 
     **3a gate: met (Oct 31).**
-- **3b, look:** lighting, post-processing (bloom, layered depth-of-field blur, motion blur, color grading), ink figures and IK, hand-drawn pen, letters, film finish, texture compression.
+- **3b, look** (`DECISIONS.md`, "Phase 3b plan"; research in `reports/Ori and Hollow Knight look techniques.md`). Steps:
+    1. Layer groups with their own targets and render scale; the HDR scene format with an 8-bit fallback.
+    2. Per-group blur (layered depth of field) and fog.
+    3. Lighting I: light buffer, glow shapes, light-ray sprites.
+    4. Lighting II: six-way painted light maps.
+    5. Bloom.
+    6. Final pass: tone mapping, 3D LUT grading, optional vignette.
+    7. Distortion and vertex sway.
+    8. Native tier: velocity-buffer motion blur.
+    9. Coverage and overdraw report.
+    10. Hand-drawn pen.
+    11. Cut-paper letters.
+    12. Texture compression (BC7 and ASTC KTX2).
+    - **Gate for 3b:** a look test scene using every 3b feature, with goldens and the coverage report within a budget.
+    - Dropped for now: the film finish and ink figures with IK.
 - **3c, juice and effects:** particles, splats, shake, flash, slow motion, the spectacle kit.
 - **3d, audio:** mixer, synth kit, voices, sequencer, the recording sink (open question 14).
 - **3e, agent pipeline:** style bible, asset recipes, model-asset path, critics, contact sheets, provenance log (open questions 4 and 5).
