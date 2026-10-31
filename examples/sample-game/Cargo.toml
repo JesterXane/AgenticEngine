@@ -18,6 +18,8 @@ path = "src/main.rs"
 engine-core = { path = "../../engine/core" }
 engine-host = { path = "../../engine/host" }
 engine-platform = { path = "../../engine/platform" }
+# Drawing (Phase 3a step 8); MSDF text only, so no runtime text in the web build.
+engine-render = { path = "../../engine/render", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.130"

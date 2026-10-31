@@ -1,6 +1,6 @@
 # Render (`engine/render`, crate `engine-render`)
 
-Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface), 2 (the GPU device, offscreen targets, readback and pixel goldens), 3 (sprites and atlases, `DECISIONS.md`, "Sprites and atlases") 4 (shapes and the unified renderer, "Shapes") 5a (MSDF text, "Text, part a") 5b (runtime text, "Text, part b") 6 (camera, render scale and timing) and 7 (presenting, with the window surface in `engine-host`) are built.
+Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface), 2 (the GPU device, offscreen targets, readback and pixel goldens), 3 (sprites and atlases, `DECISIONS.md`, "Sprites and atlases") 4 (shapes and the unified renderer, "Shapes") 5a (MSDF text, "Text, part a") 5b (runtime text, "Text, part b") 6 (camera, render scale and timing) 7 (presenting, with the window surface in `engine-host`) and 8 (the sample game drawn: the 3a gate, met Oct 31) are built.
 
 ## Colors (`color`)
 
@@ -181,6 +181,6 @@ Tests: `tests/scale.rs` (headless). `tests/gpu.rs` covers CPU timings with a ste
 
 Tests: `tests/color_transform.rs`, `tests/scene.rs`.
 
-## Open (later 3a steps)
+## Open
 
-- **8:** the sample game drawn.
+- **Dynamic text:** the renderer reaches a game only in `Game::load`, so a game registers every string it shows up front, as the sample game does. A per-frame graphics hook is left for later.

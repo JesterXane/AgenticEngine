@@ -72,7 +72,9 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
         - 5b. **Done (Oct 31):** runtime text behind the same API. glyphon passed a WebGL2 spike but couldn't rotate or keep the draw order, so cosmic-text shapes, swash rasterizes, and glyphs become distance fields drawn by our MSDF pipeline. It's behind the `runtime-text` feature.
     6. **Done (Oct 31):** camera and viewport hookup (`View::from_camera`), render scale with dynamic resolution, CPU timing from the engine's clock, GPU timing with wgpu-profiler, and an on-screen timing overlay.
     7. **Done (Oct 31):** window surface on the host (native and web, WebGL2). The host renders the game's scene at the render scale and presents it letterboxed, and recovers from a lost surface or device.
-    8. The sample game drawn, with goldens per rasterizer. **Gate for 3a.**
+    8. **Done (Oct 31):** the sample game drawn (`examples/sample-game/src/draw.rs`). The look is made in code: a stone tile and exit door atlas, shape characters with eyes, glowing sparks and a HUD and banners in Noto Sans. A `render_sync` system runs last in every scene. The scripted replay has goldens at six checkpoints plus one interpolated frame: a describe hash (the same natively and in Wasm) and exact pixel goldens on WARP, lavapipe and SwiftShader. The replay's state goldens are unchanged.
+
+    **3a gate: met (Oct 31).**
 - **3b, look:** lighting, post-processing (bloom, layered depth-of-field blur, motion blur, color grading), ink figures and IK, hand-drawn pen, letters, film finish, texture compression.
 - **3c, juice and effects:** particles, splats, shake, flash, slow motion, the spectacle kit.
 - **3d, audio:** mixer, synth kit, voices, sequencer, the recording sink (open question 14).

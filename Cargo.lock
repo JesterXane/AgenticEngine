@@ -1949,6 +1949,7 @@ dependencies = [
  "engine-core",
  "engine-host",
  "engine-platform",
+ "engine-render",
  "engine-testkit",
  "wasm-bindgen",
  "wasm-bindgen-test",

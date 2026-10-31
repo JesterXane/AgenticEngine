@@ -7,8 +7,9 @@
 //! checked declarations, event queues (`collects`, `hits`) and the `sounds` outbox, the
 //! [`ScaledClock`]'s hit-stop, a [`Playhead`] for the safe time after a hit, the
 //! [`SceneStack`] with its [`Director`], and the [`Camera`]. The box-versus-tile movement is
-//! the game's own; engine physics comes in Phase 4. Nothing is drawn until Phase 3.
+//! the game's own; engine physics comes in Phase 4. It's drawn by [`draw`] (Phase 3a's gate).
 
+pub mod draw;
 pub mod host;
 
 use engine_core::camera::{AxisRig, Bounds, Camera, CameraRig, OneSided, Smoothing, Target};
@@ -267,6 +268,11 @@ impl Level {
         (x as f64 * TILE + 2.0, y as f64 * TILE + 2.0)
     }
 
+    /// Whether the tile at (x, y) is an exit.
+    pub fn is_exit(&self, x: usize, y: usize) -> bool {
+        self.exits.contains(&(x, y))
+    }
+
     fn at_exit(&self, e: &Entity) -> bool {
         self.exits.iter().any(|&(x, y)| {
             let tile = Entity::new((x as f64 * TILE, y as f64 * TILE), (TILE, TILE));
@@ -300,6 +306,8 @@ pub struct State {
     pub lives: u32,
     /// Time since the last hit, while safe.
     pub safe: Option<Playhead>,
+    /// The render nodes, kept in step by `render_sync`; not part of the simulation's hash.
+    pub render: draw::Render,
 }
 
 impl State {
@@ -359,6 +367,7 @@ impl State {
             score: 0,
             lives: 3,
             safe: None,
+            render: draw::Render::default(),
         }
     }
 
@@ -631,6 +640,7 @@ fn play_schedule() -> Schedule<State, Input> {
             System::new("camera", camera)
                 .reads(&["world", "dt"])
                 .writes(&["camera"]),
+            render_sync(),
         ])
         .build()
         .unwrap_or_else(|errors| panic!("play's schedule: {errors:?}"))
@@ -639,14 +649,36 @@ fn play_schedule() -> Schedule<State, Input> {
 fn paused_schedule() -> Schedule<State, Input> {
     Schedule::builder()
         .outbox("sounds")
-        .system(
+        .given(&["world", "camera", "score", "lives", "safe", "level"])
+        .systems(vec![
             System::new("unpause", unpause)
                 .reads(&["scenes"])
                 .writes(&["scenes"])
                 .sends(&["sounds"]),
-        )
+            render_sync(),
+        ])
         .build()
         .unwrap_or_else(|errors| panic!("paused's schedule: {errors:?}"))
+}
+
+/// The render sync, last in every scene's schedule (`draw::render_sync`).
+fn render_sync() -> System<State, Input> {
+    System::new("render_sync", draw::render_sync)
+        .reads(&[
+            "world", "camera", "scenes", "score", "lives", "safe", "level",
+        ])
+        .writes(&["render"])
+}
+
+/// A scene that only shows the game underneath: the render sync alone.
+fn still_schedule(name: &str) -> Schedule<State, Input> {
+    Schedule::builder()
+        .given(&[
+            "world", "camera", "scenes", "score", "lives", "safe", "level",
+        ])
+        .system(render_sync())
+        .build()
+        .unwrap_or_else(|errors| panic!("{name}'s schedule: {errors:?}"))
 }
 
 /// The game: its state and the director running each scene's systems.
@@ -666,8 +698,8 @@ impl Sim {
         let director = Director::builder(|s: &mut State| &mut s.scenes)
             .scene("play", play_schedule())
             .scene("paused", paused_schedule())
-            .scene("win", Schedule::build(vec![]).unwrap())
-            .scene("over", Schedule::build(vec![]).unwrap())
+            .scene("win", still_schedule("win"))
+            .scene("over", still_schedule("over"))
             .build()
             .unwrap_or_else(|errors| panic!("scenes: {errors:?}"));
         Sim {

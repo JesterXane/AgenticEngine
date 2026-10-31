@@ -1,0 +1,363 @@
+//! How the sample game looks (`DECISIONS.md`, "Sample game drawn"), all made in code: an atlas
+//! with a stone tile and an exit door, the player, enemies and sparks as shapes, and a HUD and
+//! banners in the baked Noto Sans.
+//!
+//! The [`Render`] state lives in the game's `State` but outside its hash. The `render_sync`
+//! system, last in every scene's schedule, keeps its scene in step with the simulation: tiles
+//! once, entities moved each step (sparks removed when collected), the player blinking while
+//! safe, the view from the camera, and the HUD and banner texts picked by id. Every string the
+//! game can show is registered at [`load`], since the renderer only reaches the game there.
+
+use crate::{
+    ENEMY, ENEMY_SIZE, Input, PLAYER, PLAYER_SIZE, SPARK, SPARK_SIZE, Sc, State, TILE, VIEW,
+};
+use engine_core::world::Handle;
+use engine_render::atlas::AtlasBuilder;
+use engine_render::color::Color;
+use engine_render::gpu::Gpu;
+use engine_render::image::Image;
+use engine_render::renderer::Renderer;
+use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextId, TextureId, View, Visual};
+use engine_render::shapes::{Paint, Part, Path, Shape, Spread, Stop, Stroke};
+use engine_render::text::{Font, FontId, Outline, TextSpec};
+use engine_render::transform::Transform;
+
+/// The sky behind everything.
+pub const CLEAR: Color = Color {
+    r: 0.021,
+    g: 0.045,
+    b: 0.127,
+    a: 1.0,
+};
+
+pub const STONE: TextureId = TextureId(1);
+pub const EXIT: TextureId = TextureId(2);
+pub const PLAYER_MESH: MeshId = MeshId(1);
+pub const ENEMY_MESH: MeshId = MeshId(2);
+pub const SPARK_MESH: MeshId = MeshId(3);
+pub const FONT: FontId = FontId(0);
+/// `SCORE_TEXT + n` reads "sparks n"; `LIVES_TEXT + n` reads "lives n".
+pub const SCORE_TEXT: u32 = 100;
+pub const LIVES_TEXT: u32 = 200;
+pub const BANNER_PAUSED: u32 = 300;
+pub const BANNER_WIN: u32 = 301;
+pub const BANNER_OVER: u32 = 302;
+/// The highest score and lives the HUD has texts for.
+const MOST: u32 = 9;
+
+const METRICS: &str = include_str!("../../../assets/fonts/noto-sans.msdf.txt");
+const PAGE: &[u8] = include_bytes!("../../../assets/fonts/noto-sans-0.msdf.png");
+
+fn srgb(r: u8, g: u8, b: u8) -> Color {
+    Color::srgb8(r, g, b, 255)
+}
+
+/// Layers: tiles, sparks, enemies, the player; the HUD and banner in the screen pass.
+const TILES: i32 = 0;
+const SPARKS: i32 = 1;
+const ENEMIES: i32 = 2;
+const HERO: i32 = 3;
+
+/// The render nodes for the game: its scene, and which node shows which entity.
+#[derive(Clone, Debug, Default)]
+pub struct Render {
+    pub scene: Scene,
+    nodes: Vec<(Handle, Handle)>,
+    /// Score, lives and banner nodes, once made.
+    hud: Option<[Handle; 3]>,
+    player_visible: bool,
+}
+
+impl Render {
+    /// Whether the player shows this step (it blinks while safe after a hit).
+    pub fn player_visible(&self) -> bool {
+        self.player_visible
+    }
+}
+
+fn mesh(id: MeshId) -> Visual {
+    Visual::Mesh {
+        mesh: id,
+        tint: Color::WHITE,
+    }
+}
+
+fn text(id: u32) -> Visual {
+    Visual::Text {
+        text: TextId(id),
+        tint: Color::WHITE,
+    }
+}
+
+fn tile(texture: TextureId) -> Visual {
+    Visual::Sprite(Sprite {
+        texture,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: TILE,
+            height: TILE,
+        },
+        size: (TILE, TILE),
+        anchor: (0.0, 0.0),
+        tint: Color::WHITE,
+    })
+}
+
+/// Makes the tiles and HUD on the first step.
+fn build(s: &mut State) -> [Handle; 3] {
+    let level = &s.level;
+    let scene = &mut s.render.scene;
+    for y in 0..level.height {
+        for x in 0..level.width {
+            let at = Transform::at(x as f64 * TILE, y as f64 * TILE);
+            if level.solid(x as i64, y as i64) {
+                scene.add(Pass::World, None, TILES, tile(STONE), at);
+            } else if level.is_exit(x, y) {
+                scene.add(Pass::World, None, TILES, tile(EXIT), at);
+            }
+        }
+    }
+    let score = scene.add(
+        Pass::Screen,
+        None,
+        0,
+        text(SCORE_TEXT),
+        Transform::at(6.0, 4.0),
+    );
+    let lives = scene.add(
+        Pass::Screen,
+        None,
+        0,
+        text(LIVES_TEXT),
+        Transform::at(VIEW.0 - 6.0, 4.0),
+    );
+    let banner = scene.add(
+        Pass::Screen,
+        None,
+        1,
+        text(BANNER_PAUSED),
+        Transform::at(VIEW.0 / 2.0, VIEW.1 / 2.0),
+    );
+    scene.set_visible(banner, false);
+    s.render.scene.teleport_view(View::from_camera(&s.camera));
+    [score, lives, banner]
+}
+
+/// Last in every scene's schedule: brings the scene up to date with this step.
+pub(crate) fn render_sync(s: &mut State, _: &Input) {
+    s.render.scene.begin_step();
+    let hud = match s.render.hud {
+        Some(hud) => {
+            s.render.scene.set_view(View::from_camera(&s.camera));
+            hud
+        }
+        None => {
+            let hud = build(s);
+            s.render.hud = Some(hud);
+            hud
+        }
+    };
+    let render = &mut s.render;
+    let world = &s.world;
+    render.nodes.retain(|&(entity, node)| {
+        let alive = world.contains(entity);
+        if !alive {
+            render.scene.remove(node);
+        }
+        alive
+    });
+    for (kind, layer, shape) in [
+        (SPARK, SPARKS, SPARK_MESH),
+        (ENEMY, ENEMIES, ENEMY_MESH),
+        (PLAYER, HERO, PLAYER_MESH),
+    ] {
+        for (entity, e) in world.iter_matching(kind) {
+            let at = Transform::at(e.pos.0, e.pos.1);
+            match render.nodes.iter().find(|n| n.0 == entity) {
+                Some(&(_, node)) => {
+                    render.scene.set_transform(node, at);
+                }
+                None => {
+                    let node = render.scene.add(Pass::World, None, layer, mesh(shape), at);
+                    render.nodes.push((entity, node));
+                }
+            }
+        }
+    }
+    // Blink five times a second of scaled time while safe.
+    render.player_visible = s
+        .safe
+        .as_ref()
+        .is_none_or(|safe| (safe.total() * 10.0).floor() as i64 % 2 == 0);
+    if let Some(&(_, node)) = render
+        .nodes
+        .iter()
+        .find(|(entity, _)| world.iter_matching(PLAYER).any(|(p, _)| p == *entity))
+    {
+        render.scene.set_visible(node, render.player_visible);
+    }
+    let [score, lives, banner] = hud;
+    render
+        .scene
+        .set_visual(score, text(SCORE_TEXT + s.score.min(MOST)));
+    render
+        .scene
+        .set_visual(lives, text(LIVES_TEXT + s.lives.min(MOST)));
+    let shown = match s.scenes.top() {
+        Some(Sc::Paused) => Some(BANNER_PAUSED),
+        Some(Sc::Win) => Some(BANNER_WIN),
+        Some(Sc::Over) => Some(BANNER_OVER),
+        Some(Sc::Play) | None => None,
+    };
+    render.scene.set_visible(banner, shown.is_some());
+    if let Some(id) = shown {
+        render.scene.set_visual(banner, text(id));
+    }
+}
+
+/// A 16x16 stone brick tile: two courses of bricks with mortar, lightly mottled.
+fn stone() -> Image {
+    let mut rgba = Vec::with_capacity(16 * 16 * 4);
+    for y in 0..16u32 {
+        for x in 0..16u32 {
+            let joint = if y < 8 { 0 } else { 8 };
+            let mortar = y == 0 || y == 8 || x == joint;
+            let noise = ((x * 7 + y * 13 + (x * y) % 5) % 9) as i32 - 4;
+            let shade = |base: i32| (base + noise * 3).clamp(0, 255) as u8;
+            let [r, g, b] = if mortar {
+                [56, 52, 66]
+            } else {
+                [shade(112), shade(104), shade(126)]
+            };
+            rgba.extend([r, g, b, 255]);
+        }
+    }
+    Image::new((16, 16), rgba).expect("16x16")
+}
+
+/// A 16x16 glowing door: a wooden frame around warm light, brighter toward the middle.
+fn exit_door() -> Image {
+    let mut rgba = Vec::with_capacity(16 * 16 * 4);
+    for y in 0..16i32 {
+        for x in 0..16i32 {
+            let frame = !(2..=13).contains(&x) || y < 2;
+            let px = if frame {
+                [92, 60, 34, 255]
+            } else {
+                let d = (x - 8).abs() + (y - 9).abs();
+                let glow = (255 - d * 9).clamp(120, 255) as u8;
+                [255, glow, (glow / 3).max(40), 255]
+            };
+            rgba.extend(px);
+        }
+    }
+    Image::new((16, 16), rgba).expect("16x16")
+}
+
+fn player_shape() -> Shape {
+    let (w, h) = (PLAYER_SIZE.0 as f32, PLAYER_SIZE.1 as f32);
+    let body = Path::rounded_rect(0.0, 0.0, w, h, 4.0);
+    let mut eyes = Path::circle(7.0, 5.0, 1.7);
+    eyes.extend(&Path::circle(10.2, 5.0, 1.7));
+    let mut pupils = Path::circle(7.6, 5.2, 0.8);
+    pupils.extend(&Path::circle(10.6, 5.2, 0.8));
+    Shape {
+        parts: vec![
+            Part::fill(body.clone(), Paint::Solid(srgb(255, 150, 40))),
+            Part::stroke(body, Stroke::new(1.0), Paint::Solid(srgb(130, 60, 12))),
+            Part::fill(eyes, Paint::Solid(Color::WHITE)),
+            Part::fill(pupils, Paint::Solid(srgb(30, 20, 40))),
+        ],
+    }
+}
+
+fn enemy_shape() -> Shape {
+    let (w, h) = (ENEMY_SIZE.0 as f32, ENEMY_SIZE.1 as f32);
+    let color = srgb(200, 50, 96);
+    let spikes = Path::polygon(&[
+        (1.0, 5.0),
+        (3.0, 0.0),
+        (5.0, 4.0),
+        (7.0, 0.0),
+        (9.0, 4.0),
+        (11.0, 0.0),
+        (13.0, 5.0),
+    ]);
+    let body = Path::rounded_rect(0.0, 3.0, w, h - 3.0, 3.0);
+    let mut eyes = Path::circle(4.0, 7.0, 1.6);
+    eyes.extend(&Path::circle(10.0, 7.0, 1.6));
+    Shape {
+        parts: vec![
+            Part::fill(spikes, Paint::Solid(color)),
+            Part::fill(body, Paint::Solid(color)),
+            Part::fill(eyes, Paint::Solid(srgb(255, 240, 220))),
+        ],
+    }
+}
+
+fn spark_shape() -> Shape {
+    let c = (SPARK_SIZE.0 as f32 / 2.0, SPARK_SIZE.1 as f32 / 2.0);
+    let stop = |offset, color| Stop { offset, color };
+    Shape {
+        parts: vec![
+            Part::fill(
+                Path::circle(c.0, c.1, 6.0),
+                Paint::Radial {
+                    center: c,
+                    radius: 6.0,
+                    stops: vec![
+                        stop(0.0, srgb(255, 250, 200)),
+                        stop(0.4, Color::srgb8(255, 220, 90, 230)),
+                        stop(1.0, Color::TRANSPARENT),
+                    ],
+                    spread: Spread::Pad,
+                },
+            ),
+            Part::fill(Path::circle(c.0, c.1, 2.0), Paint::Solid(Color::WHITE)),
+        ],
+    }
+}
+
+/// The game's HUD or banner text: white with a thin outline.
+fn label(string: &str, size: f32, anchor: (f32, f32)) -> TextSpec {
+    let mut spec = TextSpec::new(FONT, string, size);
+    spec.anchor = anchor;
+    spec.outline = Some(Outline {
+        width: size / 16.0,
+        color: srgb(10, 10, 20),
+    });
+    spec
+}
+
+/// Loads everything the game draws into `renderer`: the tile atlas, the shapes, the font and
+/// every text it can show.
+pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
+    let mut atlas = AtlasBuilder::default();
+    atlas.add(STONE, stone());
+    atlas.add(EXIT, exit_door());
+    renderer.load_atlas(gpu, &atlas)?;
+    renderer.add_shape(gpu, PLAYER_MESH, player_shape())?;
+    renderer.add_shape(gpu, ENEMY_MESH, enemy_shape())?;
+    renderer.add_shape(gpu, SPARK_MESH, spark_shape())?;
+    let page = Image::decode_png(PAGE)?;
+    renderer.add_font(gpu, FONT, Font::parse(METRICS)?, &[page])?;
+    for n in 0..=MOST {
+        renderer.set_text(
+            TextId(SCORE_TEXT + n),
+            label(&format!("sparks {n}"), 10.0, (0.0, 0.0)),
+        )?;
+        renderer.set_text(
+            TextId(LIVES_TEXT + n),
+            label(&format!("lives {n}"), 10.0, (1.0, 0.0)),
+        )?;
+    }
+    for (id, words) in [
+        (BANNER_PAUSED, "Paused"),
+        (BANNER_WIN, "You win!"),
+        (BANNER_OVER, "Game over"),
+    ] {
+        renderer.set_text(TextId(id), label(words, 24.0, (0.5, 0.5)))?;
+    }
+    Ok(())
+}

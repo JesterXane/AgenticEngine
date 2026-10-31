@@ -1,9 +1,9 @@
-//! The sample game in the window host: natively and in the browser, with a blank screen until
-//! Phase 3 draws it. Sounds and scene changes are logged (stdout natively, the console on the
-//! web). Losing focus during play pauses it, as Meat Grinder does.
+//! The sample game in the window host: natively and in the browser, drawn by [`crate::draw`].
+//! Sounds and scene changes are logged (stdout natively, the console on the web). Losing focus
+//! during play pauses it, as Meat Grinder does.
 
 use crate::{Action, Sc, Sim, VIEW, bind};
-use engine_host::{Config, Game, GraphicsConfig};
+use engine_host::{Config, Game, Graphics, GraphicsConfig};
 use engine_platform::input::{ActionMap, InputFrame};
 use engine_platform::viewport::{Fit, Viewport};
 
@@ -94,6 +94,20 @@ impl Game for SampleGame {
     }
 
     fn draw(&mut self, _alpha: f64, _viewport: &Viewport) {}
+
+    fn scene(&self) -> Option<&engine_render::scene::Scene> {
+        Some(&self.sim.state.render.scene)
+    }
+
+    fn clear_color(&self) -> engine_render::color::Color {
+        crate::draw::CLEAR
+    }
+
+    fn load(&mut self, graphics: &mut Graphics) {
+        if let Err(error) = crate::draw::load(graphics.gpu, graphics.renderer) {
+            self.say(format!("could not load the game's graphics: {error}"));
+        }
+    }
 
     fn focus_changed(&mut self, focused: bool) {
         if !focused && self.sim.state.scenes.top() == Some(&Sc::Play) {

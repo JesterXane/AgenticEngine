@@ -3,47 +3,13 @@
 //! hit-stop, and wins. Checkpoints were recorded natively on Oct 30, 2026; the WebAssembly
 //! build must reach the same ones.
 
-use engine_platform::input::{InputEvent, InputFrame, Key};
-use engine_testkit::input::run_script;
+mod common;
+
+use common::frames;
 use engine_testkit::replay::{assert_golden, replay};
-use sample_game::{Action, Sc, Sim};
+use sample_game::{Sc, Sim};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
-
-const STEPS: u32 = 480;
-
-/// The bot's key events for each step.
-fn script() -> Vec<Vec<InputEvent>> {
-    let down = |key| InputEvent::KeyDown { key, repeat: false };
-    let up = |key| InputEvent::KeyUp { key };
-    (0..STEPS)
-        .map(|step| {
-            let mut events = Vec::new();
-            if step == 10 {
-                events.push(down(Key::ArrowRight));
-            }
-            if step % 45 == 20 {
-                events.push(down(Key::Space));
-            }
-            if step % 45 == 30 {
-                events.push(up(Key::Space));
-            }
-            if step == 100 || step == 130 {
-                events.push(down(Key::Escape));
-            }
-            if step == 101 || step == 131 {
-                events.push(up(Key::Escape));
-            }
-            events
-        })
-        .collect()
-}
-
-fn frames() -> Vec<InputFrame<Action>> {
-    let script = script();
-    let steps: Vec<&[InputEvent]> = script.iter().map(Vec::as_slice).collect();
-    run_script(&mut Sim::bindings(), &steps)
-}
 
 #[test]
 fn the_scripted_playthrough_wins_and_matches_its_golden_checkpoints() {

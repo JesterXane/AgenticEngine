@@ -2,7 +2,7 @@
 
 An agentic engine for AI-assisted indie game development: AI agents build stylized, over-the-top 2D and 2.5D games and generate their assets under the owner's creative direction. Quality bar: Hollow Knight and Ori and the Blind Forest.
 
-**Status:** Phases 1 and 2 built: core math and hashing, the fixed-step loop, input, saves, a window host for native and browser builds, then the systems-first core (world, scheduler, event queues, timelines, scene stack, camera) proven by a sample game. Phase 3 (rendering, look, juice, audio, agent pipeline) has started: the render scene graph, the GPU device with pixel goldens, sprites with atlases, vector shapes with MSAA, and text (baked MSDF fonts, plus runtime shaping of any font behind the `runtime-text` feature). Written in Rust with wgpu for rendering (native for Steam, WebAssembly for browsers). Meat Grinder, the owner's shipped browser game, is a reference for techniques.
+**Status:** Phases 1 and 2 built: core math and hashing, the fixed-step loop, input, saves, a window host for native and browser builds, then the systems-first core (world, scheduler, event queues, timelines, scene stack, camera) proven by a sample game. Phase 3 (rendering, look, juice, audio, agent pipeline) has its render foundation (3a) built and gated: the render scene graph, the GPU device with pixel goldens, sprites with atlases, vector shapes with MSAA, text (baked MSDF fonts, plus runtime shaping of any font behind the `runtime-text` feature), render scale and timing, the window surface, and the sample game drawn. Written in Rust with wgpu for rendering (native for Steam, WebAssembly for browsers). Meat Grinder, the owner's shipped browser game, is a reference for techniques.
 
 ## Files
 
@@ -18,7 +18,7 @@ An agentic engine for AI-assisted indie game development: AI agents build styliz
 | `reports/`, `research_notes/` | The language and platform study (Oct 30, 2026) and its sourced notes |
 | `Cargo.toml`, `engine/` | Rust workspace; one crate per layer |
 | `examples/host-demo/` | Runs the window host and logs input: `cargo run -p host-demo` |
-| `examples/sample-game/` | Phase 2's sample side-scroller on engine systems, headless tests and a replay golden: `cargo run -p sample-game` (nothing drawn until Phase 3) |
+| `examples/sample-game/` | Phase 2's sample side-scroller on engine systems, drawn since Phase 3a with code-made tiles, shapes and a text HUD; headless tests, a replay golden and pixel goldens: `cargo run -p sample-game` |
 | `xtask/` | Repo tasks (`cargo xtask check`) |
 
 Full research document: https://claude.ai/artifact/LYi2Ca6FxsTfThd6jrfVTU
