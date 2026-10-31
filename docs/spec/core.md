@@ -101,3 +101,25 @@ Tests: `tests/schedule.rs`.
 - **`Outbox<T>`:** events leaving the simulation, such as sounds. The host calls `drain()` after each frame. It keeps only the latest `cap` events and drops the oldest (`Outbox::new(cap)`, at least 1; `Default` keeps 64, Meat Grinder's sound queue size). The schedule never clears it.
 
 Tests: `tests/events.rs`, plus clearing and outbox behavior in `tests/schedule.rs`.
+
+## Timelines and tweens (`timeline`, `scaled_clock`, `ease::Ease`)
+
+**Decided** (Oct 30): Phase 2 step 4 (`DECISIONS.md`, "Timelines and tweens").
+
+- **`Ease`:** every easing function as plain data: the 33 named functions (`Ease::FUNCTIONS`) plus `Bezier { x1, y1, x2, y2 }`, which builds the cubic-bezier solver on each `apply` (my judgment: no cache yet). It implements `StateHash`.
+- **`Lerp`:** for `f64`, `f32`, `(f64, f64)` and `[f64; N]`; games implement it for their own types. `f64` uses `(1 - t) a + t b`, which hits both ends exactly.
+- **`Track<T>`:** `Key { time, value, ease }`s in time order, at least one, with finite, non-decreasing times. The earlier key's ease shapes each segment. End values hold outside the keys, and keys at the same time make a jump. `Track::tween(from, to, start, duration, ease)` makes a two-key track.
+- **`EventTrack<E>`:** `(time, event)`s in time order. Same-time events keep their order.
+- **`Playhead`:** `once()` or `looping(length)`; `advance(dt)` with `dt` at least 0.
+    - `crossed(&events)` returns the events in (previous, now], in time order, so one long step fires everything it skips. As in Meat Grinder's `passed(t)`, reaching an event's time fires it.
+    - The first advance also includes time 0.
+    - Looping wraps the local `time()` into [0, length) and fires each event once per pass. Events at or after the loop length never fire.
+    - `sample(&track)` samples at the local time; `total()` is unwrapped time.
+- **`ScaledClock`:** real and scaled time.
+    - `set_scale(s)` sets the base scale: 1 normally, below 1 for slow motion, 0 to pause.
+    - `hit_stop(duration, scale)` queues real seconds at a scale. Stops run back to back and replace the base scale while they last (my judgment).
+    - `advance(real_dt)` returns the scaled seconds, splitting exactly at each stop's end, so many small steps agree with one big one.
+    - `real_until(scaled)` gives the real seconds until scaled time reaches a value, or `None` if paused. It matches Meat Grinder's `realAfter` to within 1e-12.
+- All of these implement `StateHash` and use only exactly rounded arithmetic.
+
+Tests: `tests/ease_enum.rs`, `tests/timeline.rs` (with a 600-step golden covering the clock, a looping playhead, tracks with several eases including a bezier, and events, on native and Wasm) and `tests/scaled_clock.rs`.

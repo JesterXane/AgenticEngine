@@ -259,3 +259,144 @@ pub fn in_out_bounce(t: f64) -> f64 {
         out_bounce(t * 2.0 - 1.0) * 0.5 + 0.5
     }
 }
+
+/// An easing function as plain data, so tweens can be stored, hashed and written in data
+/// files. `Bezier` is CSS `cubic-bezier(x1, y1, x2, y2)` through [`CubicBezier`]; its solver is
+/// built on each `apply`.
+///
+/// [`CubicBezier`]: crate::bezier::CubicBezier
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ease {
+    Linear,
+    Smoothstep,
+    Smootherstep,
+    InQuad,
+    OutQuad,
+    InOutQuad,
+    InCubic,
+    OutCubic,
+    InOutCubic,
+    InQuart,
+    OutQuart,
+    InOutQuart,
+    InQuint,
+    OutQuint,
+    InOutQuint,
+    InSine,
+    OutSine,
+    InOutSine,
+    InExpo,
+    OutExpo,
+    InOutExpo,
+    InCirc,
+    OutCirc,
+    InOutCirc,
+    InElastic,
+    OutElastic,
+    InOutElastic,
+    InBack,
+    OutBack,
+    InOutBack,
+    InBounce,
+    OutBounce,
+    InOutBounce,
+    Bezier { x1: f64, y1: f64, x2: f64, y2: f64 },
+}
+
+impl Ease {
+    /// Every named function, in declaration order (all variants but `Bezier`).
+    pub const FUNCTIONS: [Ease; 33] = [
+        Ease::Linear,
+        Ease::Smoothstep,
+        Ease::Smootherstep,
+        Ease::InQuad,
+        Ease::OutQuad,
+        Ease::InOutQuad,
+        Ease::InCubic,
+        Ease::OutCubic,
+        Ease::InOutCubic,
+        Ease::InQuart,
+        Ease::OutQuart,
+        Ease::InOutQuart,
+        Ease::InQuint,
+        Ease::OutQuint,
+        Ease::InOutQuint,
+        Ease::InSine,
+        Ease::OutSine,
+        Ease::InOutSine,
+        Ease::InExpo,
+        Ease::OutExpo,
+        Ease::InOutExpo,
+        Ease::InCirc,
+        Ease::OutCirc,
+        Ease::InOutCirc,
+        Ease::InElastic,
+        Ease::OutElastic,
+        Ease::InOutElastic,
+        Ease::InBack,
+        Ease::OutBack,
+        Ease::InOutBack,
+        Ease::InBounce,
+        Ease::OutBounce,
+        Ease::InOutBounce,
+    ];
+
+    /// The eased value at `t`.
+    pub fn apply(self, t: f64) -> f64 {
+        match self {
+            Ease::Linear => linear(t),
+            Ease::Smoothstep => smoothstep(t),
+            Ease::Smootherstep => smootherstep(t),
+            Ease::InQuad => in_quad(t),
+            Ease::OutQuad => out_quad(t),
+            Ease::InOutQuad => in_out_quad(t),
+            Ease::InCubic => in_cubic(t),
+            Ease::OutCubic => out_cubic(t),
+            Ease::InOutCubic => in_out_cubic(t),
+            Ease::InQuart => in_quart(t),
+            Ease::OutQuart => out_quart(t),
+            Ease::InOutQuart => in_out_quart(t),
+            Ease::InQuint => in_quint(t),
+            Ease::OutQuint => out_quint(t),
+            Ease::InOutQuint => in_out_quint(t),
+            Ease::InSine => in_sine(t),
+            Ease::OutSine => out_sine(t),
+            Ease::InOutSine => in_out_sine(t),
+            Ease::InExpo => in_expo(t),
+            Ease::OutExpo => out_expo(t),
+            Ease::InOutExpo => in_out_expo(t),
+            Ease::InCirc => in_circ(t),
+            Ease::OutCirc => out_circ(t),
+            Ease::InOutCirc => in_out_circ(t),
+            Ease::InElastic => in_elastic(t),
+            Ease::OutElastic => out_elastic(t),
+            Ease::InOutElastic => in_out_elastic(t),
+            Ease::InBack => in_back(t),
+            Ease::OutBack => out_back(t),
+            Ease::InOutBack => in_out_back(t),
+            Ease::InBounce => in_bounce(t),
+            Ease::OutBounce => out_bounce(t),
+            Ease::InOutBounce => in_out_bounce(t),
+            Ease::Bezier { x1, y1, x2, y2 } => {
+                crate::bezier::CubicBezier::new(x1, y1, x2, y2).solve(t)
+            }
+        }
+    }
+
+    /// The variant's position in declaration order, which the state hash uses.
+    fn ordinal(self) -> u32 {
+        match Ease::FUNCTIONS.iter().position(|&e| e == self) {
+            Some(i) => i as u32,
+            None => Ease::FUNCTIONS.len() as u32,
+        }
+    }
+}
+
+impl crate::state_hash::StateHash for Ease {
+    fn hash_state(&self, hasher: &mut crate::state_hash::StateHasher) {
+        self.ordinal().hash_state(hasher);
+        if let Ease::Bezier { x1, y1, x2, y2 } = *self {
+            [x1, y1, x2, y2].hash_state(hasher);
+        }
+    }
+}

@@ -49,7 +49,7 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
 1. **Done (Oct 30): World** (`engine-core`; `docs/spec/core.md`). The game's own entity struct in a growable array, with engine slots, generational handles and flags.
 2. **Done (Oct 30): Scheduler** (`engine-core`; `docs/spec/core.md`). Systems in a fixed order, declaring the resources and event queues they read and write; `build` rejects mismatched declarations.
 3. **Done (Oct 30): Event queues** (`engine-core`; `docs/spec/core.md`). Queues cleared at the end of each step, capped outboxes the host drains, and given resources, all registered on the schedule.
-4. **Timelines and tweens**, with Meat Grinder's hit-stop dual clock (`death.js:1143-1158`).
+4. **Done (Oct 30): Timelines and tweens** (`engine-core`; `docs/spec/core.md`). Keyframe and event tracks on a playhead, an `Ease` enum, `Lerp`, and a scaled clock with hit-stops generalizing Meat Grinder's dual clock (`death.js` `updateDeath`).
 5. **Scene stack** (screens as a pushdown stack, Nystrom).
 6. **Camera** (Keren's "Scroll Back" techniques; frame-rate-independent smoothing).
 7. **Sample game:** a small game running entirely on systems, with a replay golden.
