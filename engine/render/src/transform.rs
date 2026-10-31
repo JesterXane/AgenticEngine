@@ -1,0 +1,102 @@
+//! 2D transforms. Coordinates are top-left origin with y down, so a positive rotation turns x
+//! toward y: clockwise on screen.
+
+use engine_core::math::{cos, sin};
+use engine_core::timeline::Lerp;
+use std::f64::consts::{PI, TAU};
+
+/// A 2D affine map `[a, b, c, d, e, f]`: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Affine {
+    pub m: [f64; 6],
+}
+
+impl Affine {
+    pub const IDENTITY: Affine = Affine {
+        m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+    };
+
+    /// This map applied after `local`: a parent's map composed with a child's local map.
+    pub fn then_local(self, local: Affine) -> Affine {
+        let [a, b, c, d, e, f] = self.m;
+        let [la, lb, lc, ld, le, lf] = local.m;
+        Affine {
+            m: [
+                a * la + c * lb,
+                b * la + d * lb,
+                a * lc + c * ld,
+                b * lc + d * ld,
+                a * le + c * lf + e,
+                b * le + d * lf + f,
+            ],
+        }
+    }
+
+    pub fn apply(self, (x, y): (f64, f64)) -> (f64, f64) {
+        let [a, b, c, d, e, f] = self.m;
+        (a * x + c * y + e, b * x + d * y + f)
+    }
+}
+
+/// Translation, rotation (radians) and scale, applied as scale, then rotate, then translate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transform {
+    pub translation: (f64, f64),
+    pub rotation: f64,
+    pub scale: (f64, f64),
+}
+
+impl Transform {
+    pub const IDENTITY: Transform = Transform {
+        translation: (0.0, 0.0),
+        rotation: 0.0,
+        scale: (1.0, 1.0),
+    };
+
+    /// A translation to (x, y).
+    pub fn at(x: f64, y: f64) -> Self {
+        Transform {
+            translation: (x, y),
+            ..Self::IDENTITY
+        }
+    }
+
+    pub fn matrix(&self) -> Affine {
+        let (cos, sin) = if self.rotation == 0.0 {
+            (1.0, 0.0)
+        } else {
+            (cos(self.rotation), sin(self.rotation))
+        };
+        let (sx, sy) = self.scale;
+        Affine {
+            m: [
+                sx * cos,
+                sx * sin,
+                -sy * sin,
+                sy * cos,
+                self.translation.0,
+                self.translation.1,
+            ],
+        }
+    }
+
+    /// Blends translation and scale linearly and rotation the short way round; `t` of 0 and 1
+    /// give `a` and `b` exactly.
+    pub fn lerp(a: &Self, b: &Self, t: f64) -> Self {
+        if t <= 0.0 {
+            return *a;
+        }
+        if t >= 1.0 {
+            return *b;
+        }
+        let mut turn = (b.rotation - a.rotation).rem_euclid(TAU);
+        if turn > PI {
+            turn -= TAU;
+        }
+        Transform {
+            translation: <(f64, f64)>::lerp(&a.translation, &b.translation, t),
+            rotation: a.rotation + turn * t,
+            scale: <(f64, f64)>::lerp(&a.scale, &b.scale, t),
+        }
+    }
+}

@@ -60,7 +60,21 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
 
 ## Phase 3: Look, juice, sound, and the agent pipeline
 
-WebGL2 renderer with Canvas 2D fallback and context-loss handling; ink figures, hand-drawn pen, letters, lighting, post-processing; particles and the spectacle kit; audio mixer, synth kit, voices, sequencer; style bible, asset recipes, model-asset path, critics, contact sheets, provenance log.
+**Decided** (Oct 30): five sub-phases (`DECISIONS.md`, "Phase 3 plan"); research in `reports/Phase 3 render audio asset stacks.md`.
+
+- **3a, render foundation** (`DECISIONS.md`, "Render foundation (Phase 3a)"). Steps:
+    1. **Done (Oct 30):** recording render backend and render API (`engine-render`; `docs/spec/render.md`): a retained scene graph with world and screen passes, hierarchy, layers and interpolation, and linear premultiplied colors.
+    2. wgpu device, offscreen target and readback; test rasterizers (WARP, lavapipe, SwiftShader) and exact-hash pixel goldens.
+    3. Instanced sprite batcher and atlases.
+    4. Shapes (lyon).
+    5. Text (MSDF atlases plus glyphon).
+    6. Camera and viewport hookup, render scale, CPU and GPU timing.
+    7. Window surface on the host (native and web, WebGL2).
+    8. The sample game drawn, with goldens per rasterizer. **Gate for 3a.**
+- **3b, look:** lighting, post-processing (bloom, layered depth-of-field blur, motion blur, color grading), ink figures and IK, hand-drawn pen, letters, film finish, texture compression.
+- **3c, juice and effects:** particles, splats, shake, flash, slow motion, the spectacle kit.
+- **3d, audio:** mixer, synth kit, voices, sequencer, the recording sink (open question 14).
+- **3e, agent pipeline:** style bible, asset recipes, model-asset path, critics, contact sheets, provenance log (open questions 4 and 5).
 
 **Gate:** palette and image checks pass, and the **bar test** scene (`SPEC.md`) passes the owner's side-by-side review.
 

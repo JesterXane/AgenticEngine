@@ -28,4 +28,8 @@ Tests:
 
 `FakeClock::new(ns)` implements `engine-platform`'s `Clock`. `advance(ns)` (saturating) and `set(ns)` (backward too) move it. Clones share one time, so a test keeps one handle and gives another to the code under test. Tests: `tests/clock.rs`.
 
-**Open:** later stand-ins: the recording render backend and audio sink (Phase 3).
+## Recording render backend (`render`)
+
+`RecordingBackend` implements `engine-render`'s `RenderBackend` and keeps every submitted `Frame` in `frames`. `describe(&frame)` gives one line per item in draw order, for example `world layer 2: sprite texture 3 at (170.00, 100.00)`: the pass, layer, what it draws, where its origin lands in logical viewport pixels, and any tint other than white. Tests: `tests/render.rs`.
+
+**Open:** the recording audio sink (Phase 3d).

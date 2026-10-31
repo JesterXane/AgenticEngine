@@ -1,0 +1,55 @@
+//! A recording render backend: the drawing stand-in of CLAUDE.md rule 5. It keeps every frame
+//! submitted, so tests can check what would be drawn without a GPU, and [`describe`] turns a
+//! frame into readable lines for asserts and for agents.
+
+use engine_render::backend::RenderBackend;
+use engine_render::color::Color;
+use engine_render::scene::{Frame, PassFrame, Visual};
+
+/// Keeps every frame it is given.
+#[derive(Debug, Default)]
+pub struct RecordingBackend {
+    pub frames: Vec<Frame>,
+}
+
+impl RenderBackend for RecordingBackend {
+    fn submit(&mut self, frame: &Frame) {
+        self.frames.push(frame.clone());
+    }
+}
+
+fn tint(color: Color) -> String {
+    if color == Color::WHITE {
+        String::new()
+    } else {
+        format!(
+            " tint ({:.2}, {:.2}, {:.2}, {:.2})",
+            color.r, color.g, color.b, color.a
+        )
+    }
+}
+
+fn describe_pass(name: &str, pass: &PassFrame, lines: &mut Vec<String>) {
+    for item in &pass.items {
+        let (x, y) = pass.view.apply(item.transform.apply((0.0, 0.0)));
+        let (kind, color) = match &item.visual {
+            Visual::Group => continue,
+            Visual::Sprite(s) => (format!("sprite texture {}", s.texture.0), s.tint),
+            Visual::Mesh { mesh, tint } => (format!("mesh {}", mesh.0), *tint),
+        };
+        let tinted = tint(color);
+        lines.push(format!(
+            "{name} layer {}: {kind} at ({x:.2}, {y:.2}){tinted}",
+            item.layer
+        ));
+    }
+}
+
+/// One line per item in draw order (world pass, then screen pass): its pass, layer, what it
+/// draws, where its origin lands in logical viewport pixels, and any tint other than white.
+pub fn describe(frame: &Frame) -> Vec<String> {
+    let mut lines = Vec::new();
+    describe_pass("world", &frame.world, &mut lines);
+    describe_pass("screen", &frame.screen, &mut lines);
+    lines
+}

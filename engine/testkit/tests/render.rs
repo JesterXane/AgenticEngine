@@ -1,0 +1,68 @@
+//! The recording render backend.
+
+use engine_render::backend::RenderBackend;
+use engine_render::color::Color;
+use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+use engine_render::transform::Transform;
+use engine_testkit::render::{RecordingBackend, describe};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+fn scene() -> Scene {
+    let mut scene = Scene::new();
+    scene.teleport_view(View {
+        center: (100.0, 50.0),
+        zoom: 1.0,
+    });
+    scene.add(
+        Pass::World,
+        None,
+        2,
+        Visual::Sprite(Sprite {
+            texture: TextureId(3),
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 8.0,
+                height: 8.0,
+            },
+            size: (8.0, 8.0),
+            anchor: (0.5, 1.0),
+            tint: Color::WHITE,
+        }),
+        Transform::at(110.0, 60.0),
+    );
+    scene.add(
+        Pass::Screen,
+        None,
+        0,
+        Visual::Mesh {
+            mesh: MeshId(9),
+            tint: Color::linear(1.0, 0.0, 0.0, 0.5),
+        },
+        Transform::at(4.0, 4.0),
+    );
+    scene
+}
+
+#[test]
+fn it_records_every_frame_submitted() {
+    let mut backend = RecordingBackend::default();
+    let frame = scene().frame(1.0, (320.0, 180.0));
+    backend.submit(&frame);
+    backend.submit(&frame);
+    assert_eq!(backend.frames.len(), 2);
+    assert_eq!(backend.frames[1], frame);
+}
+
+#[test]
+fn frames_describe_as_readable_lines_in_draw_order() {
+    let frame = scene().frame(1.0, (320.0, 180.0));
+    assert_eq!(
+        describe(&frame),
+        [
+            "world layer 2: sprite texture 3 at (170.00, 100.00)",
+            "screen layer 0: mesh 9 at (4.00, 4.00) tint (0.50, 0.00, 0.00, 0.50)",
+        ]
+    );
+}

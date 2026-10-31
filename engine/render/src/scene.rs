@@ -1,0 +1,329 @@
+//! The retained scene graph (`DECISIONS.md`, "Render API").
+//!
+//! The game keeps its render nodes here between frames, usually from a render-sync system at
+//! the end of each simulation step. Nodes live in two passes: the world pass, seen through the
+//! [`View`] (the camera), and the screen pass in logical viewport pixels (UI). Each node has an
+//! optional parent in the same pass and a local transform; its drawn transform is its parent's
+//! times its own. Nodes keep their previous and current transforms, and [`Scene::frame`]
+//! blends them by the frame's alpha, so motion is smooth between fixed simulation steps.
+//!
+//! Draw order within a pass: by integer layer, then tree order (depth-first, a node before its
+//! children, siblings and roots in the order they were added). Hiding a node hides its
+//! subtree; groups draw nothing themselves.
+
+use crate::color::Color;
+use crate::transform::{Affine, Transform};
+use engine_core::timeline::Lerp;
+use engine_core::world::{Handle, World};
+
+/// A texture registered with the backend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextureId(pub u32);
+
+/// A mesh (for example tessellated shapes) registered with the backend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MeshId(pub u32);
+
+/// A rectangle; for sprite sources, in texels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// A textured quad `size` units big; `anchor` (0 to 1 in each axis) is the point placed at the
+/// node's origin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sprite {
+    pub texture: TextureId,
+    pub source: Rect,
+    pub size: (f64, f64),
+    pub anchor: (f64, f64),
+    pub tint: Color,
+}
+
+/// What a node draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Visual {
+    /// Nothing: a node that only carries a transform for its children.
+    Group,
+    Sprite(Sprite),
+    Mesh {
+        mesh: MeshId,
+        tint: Color,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pass {
+    /// World units, seen through the view.
+    World,
+    /// Logical viewport pixels, top-left origin.
+    Screen,
+}
+
+impl Pass {
+    fn index(self) -> usize {
+        match self {
+            Pass::World => 0,
+            Pass::Screen => 1,
+        }
+    }
+}
+
+/// What the world pass looks at: `center` is shown at the viewport's middle, `zoom` times
+/// bigger (usually from the engine's camera).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    pub center: (f64, f64),
+    pub zoom: f64,
+}
+
+impl View {
+    /// The map from world units to logical viewport pixels.
+    fn matrix(&self, viewport: (f64, f64)) -> Affine {
+        let z = self.zoom;
+        Affine {
+            m: [
+                z,
+                0.0,
+                0.0,
+                z,
+                viewport.0 / 2.0 - self.center.0 * z,
+                viewport.1 / 2.0 - self.center.1 * z,
+            ],
+        }
+    }
+}
+
+/// One thing to draw: its node, layer, transform into its pass's space, and visual.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawItem {
+    pub node: Handle,
+    pub layer: i32,
+    pub transform: Affine,
+    pub visual: Visual,
+}
+
+/// A pass's items in draw order, and the map from its space to logical viewport pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PassFrame {
+    pub view: Affine,
+    pub items: Vec<DrawItem>,
+}
+
+/// Everything a backend draws for one frame: the world pass, then the screen pass on top.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    pub world: PassFrame,
+    pub screen: PassFrame,
+}
+
+#[derive(Clone, Debug)]
+struct Node {
+    pass: Pass,
+    parent: Option<Handle>,
+    children: Vec<Handle>,
+    layer: i32,
+    visual: Visual,
+    visible: bool,
+    previous: Transform,
+    current: Transform,
+}
+
+#[derive(Clone, Debug)]
+pub struct Scene {
+    nodes: World<Node>,
+    roots: [Vec<Handle>; 2],
+    view_previous: View,
+    view_current: View,
+}
+
+impl Default for Scene {
+    fn default() -> Self {
+        let view = View {
+            center: (0.0, 0.0),
+            zoom: 1.0,
+        };
+        Scene {
+            nodes: World::new(),
+            roots: [Vec::new(), Vec::new()],
+            view_previous: view,
+            view_current: view,
+        }
+    }
+}
+
+impl Scene {
+    /// An empty scene viewing world (0, 0) at zoom 1.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a node to `pass`, after its siblings. A parent must be a live node in the same
+    /// pass. A new node starts where it is, without blending in.
+    pub fn add(
+        &mut self,
+        pass: Pass,
+        parent: Option<Handle>,
+        layer: i32,
+        visual: Visual,
+        transform: Transform,
+    ) -> Handle {
+        if let Some(p) = parent {
+            let parent_pass = self.nodes.get(p).expect("the parent node is gone").pass;
+            assert_eq!(parent_pass, pass, "a child must be in its parent's pass");
+        }
+        let node = Node {
+            pass,
+            parent,
+            children: Vec::new(),
+            layer,
+            visual,
+            visible: true,
+            previous: transform,
+            current: transform,
+        };
+        let handle = self.nodes.spawn(node, 0);
+        match parent {
+            Some(p) => self.nodes.get_mut(p).unwrap().children.push(handle),
+            None => self.roots[pass.index()].push(handle),
+        }
+        handle
+    }
+
+    fn update(&mut self, handle: Handle, change: impl FnOnce(&mut Node)) -> bool {
+        match self.nodes.get_mut(handle) {
+            Some(node) => {
+                change(node);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The node's new transform, blended from the previous step's.
+    pub fn set_transform(&mut self, handle: Handle, transform: Transform) -> bool {
+        self.update(handle, |n| n.current = transform)
+    }
+
+    /// The node's new transform, without blending.
+    pub fn teleport(&mut self, handle: Handle, transform: Transform) -> bool {
+        self.update(handle, |n| {
+            n.current = transform;
+            n.previous = transform;
+        })
+    }
+
+    pub fn set_visual(&mut self, handle: Handle, visual: Visual) -> bool {
+        self.update(handle, |n| n.visual = visual)
+    }
+
+    pub fn set_layer(&mut self, handle: Handle, layer: i32) -> bool {
+        self.update(handle, |n| n.layer = layer)
+    }
+
+    /// Hides or shows the node and its subtree.
+    pub fn set_visible(&mut self, handle: Handle, visible: bool) -> bool {
+        self.update(handle, |n| n.visible = visible)
+    }
+
+    /// Removes the node and its subtree.
+    pub fn remove(&mut self, handle: Handle) -> bool {
+        let Some(node) = self.nodes.get(handle) else {
+            return false;
+        };
+        let siblings = match node.parent {
+            Some(p) => &mut self.nodes.get_mut(p).unwrap().children,
+            None => &mut self.roots[node.pass.index()],
+        };
+        siblings.retain(|&h| h != handle);
+        let mut doomed = vec![handle];
+        while let Some(h) = doomed.pop() {
+            if let Some(node) = self.nodes.despawn(h) {
+                doomed.extend(node.children);
+            }
+        }
+        true
+    }
+
+    pub fn contains(&self, handle: Handle) -> bool {
+        self.nodes.contains(handle)
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// Starts a simulation step: every node's (and the view's) current transform becomes its
+    /// previous one, to blend from.
+    pub fn begin_step(&mut self) {
+        for (_, node) in self.nodes.iter_mut() {
+            node.previous = node.current;
+        }
+        self.view_previous = self.view_current;
+    }
+
+    /// The world pass's new view, blended from the previous step's.
+    pub fn set_view(&mut self, view: View) {
+        self.view_current = view;
+    }
+
+    /// The world pass's new view, without blending.
+    pub fn teleport_view(&mut self, view: View) {
+        self.view_current = view;
+        self.view_previous = view;
+    }
+
+    fn pass_frame(&self, pass: Pass, view: Affine, alpha: f64) -> PassFrame {
+        let mut items = Vec::new();
+        // Depth-first, parents before children, in insertion order.
+        let mut stack: Vec<(Handle, Affine)> = self.roots[pass.index()]
+            .iter()
+            .rev()
+            .map(|&h| (h, Affine::IDENTITY))
+            .collect();
+        while let Some((handle, parent)) = stack.pop() {
+            let node = self.nodes.get(handle).expect("tree links stay valid");
+            if !node.visible {
+                continue;
+            }
+            let local = Transform::lerp(&node.previous, &node.current, alpha);
+            let transform = parent.then_local(local.matrix());
+            if node.visual != Visual::Group {
+                items.push(DrawItem {
+                    node: handle,
+                    layer: node.layer,
+                    transform,
+                    visual: node.visual,
+                });
+            }
+            stack.extend(node.children.iter().rev().map(|&h| (h, transform)));
+        }
+        items.sort_by_key(|item| item.layer);
+        PassFrame { view, items }
+    }
+
+    /// The frame to draw, `alpha` (0 to 1) of the way from the previous step to the current
+    /// one, for a viewport of `viewport` logical pixels.
+    pub fn frame(&self, alpha: f64, viewport: (f64, f64)) -> Frame {
+        let view = View {
+            center: <(f64, f64)>::lerp(
+                &self.view_previous.center,
+                &self.view_current.center,
+                alpha,
+            ),
+            zoom: f64::lerp(&self.view_previous.zoom, &self.view_current.zoom, alpha),
+        };
+        Frame {
+            world: self.pass_frame(Pass::World, view.matrix(viewport), alpha),
+            screen: self.pass_frame(Pass::Screen, Affine::IDENTITY, alpha),
+        }
+    }
+}

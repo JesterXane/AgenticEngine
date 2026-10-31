@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 engine-core = { path = "../core" }
 engine-platform = { path = "../platform" }
+engine-render = { path = "../render" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"
