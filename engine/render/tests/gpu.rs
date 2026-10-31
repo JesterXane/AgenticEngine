@@ -888,6 +888,41 @@ fn lights_in_a_layer_group_light_the_same() {
     }
 }
 
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const SIX_WAY_GOLDENS_HDR: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x5ca64fd7653fe7f5),
+    (Rasterizer::Lavapipe, 0x64836e815580bf36),
+];
+const SIX_WAY_GOLDENS_8BIT: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x59ab416785182b9b),
+    (Rasterizer::Lavapipe, 0xdffbb8e7648dafec),
+];
+
+#[test]
+fn six_way_light_maps_match_their_goldens_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "six-way-hdr", &SIX_WAY_GOLDENS_HDR),
+        (false, "six-way-8bit", &SIX_WAY_GOLDENS_8BIT),
+    ];
+    for r in NATIVE {
+        for (hdr, name, goldens) in modes {
+            let gpu = gpu(r).unwrap();
+            let mut renderer = common::renderer(&gpu, 4);
+            renderer.set_hdr(&gpu, hdr).unwrap();
+            let target = Target::new(&gpu, common::SIX_SIZE);
+            let stats = common::draw_six_way_scene(&gpu, &mut renderer, &target);
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            common::check_six_way_scene(stats, &rgba).unwrap_or_else(|e| {
+                panic!(
+                    "{r:?} {name}: {e}{}",
+                    write_failure(name, r, common::SIX_SIZE, &rgba)
+                )
+            });
+            assert_pixels(name, r, target.size, &rgba, goldens);
+        }
+    }
+}
+
 #[test]
 fn hdr_keeps_light_above_white_until_the_output() {
     use engine_render::renderer::Renderer;

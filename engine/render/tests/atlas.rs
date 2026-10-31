@@ -1,7 +1,9 @@
 //! Atlas packing and page images: shelves sorted by height, borders and alignment for mip
 //! levels, page limits, shrinking pages, and extruded borders.
 
-use engine_render::atlas::{AtlasBuilder, DEFAULT_MIP_LEVELS, Layout, MAX_PAGE, Placement};
+use engine_render::atlas::{
+    AtlasBuilder, DEFAULT_MIP_LEVELS, Layout, LightMaps, MAX_PAGE, Placement,
+};
 use engine_render::image::{Image, premultiply};
 use engine_render::scene::TextureId;
 #[cfg(target_arch = "wasm32")]
@@ -246,4 +248,78 @@ fn each_image_lands_on_its_own_cell() {
             }
         }
     }
+}
+
+// Light maps.
+
+/// A greyscale image: every texel `v` in red, green and blue, opaque.
+fn grey(v: u8, size: (u32, u32)) -> Image {
+    Image::new(size, [v, v, v, 255].repeat((size.0 * size.1) as usize)).unwrap()
+}
+
+#[test]
+fn six_greyscale_maps_pack_into_unitys_two() {
+    let m = |v| grey(v, (2, 1));
+    let maps = [m(10), m(20), m(30), m(40), m(50), m(60)];
+    let six = [&maps[0], &maps[1], &maps[2], &maps[3], &maps[4], &maps[5]];
+    let [a, b] = LightMaps::pack(six, Some(&m(70))).unwrap();
+    assert_eq!(a.rgba()[..4], [10, 20, 30, 255], "right, top, back");
+    assert_eq!(
+        b.rgba()[..4],
+        [40, 50, 60, 70],
+        "left, bottom, front, emissive"
+    );
+    let [_, b] = LightMaps::pack(six, None).unwrap();
+    assert_eq!(b.rgba()[3], 0, "no emissive mask");
+    let wrong = grey(1, (3, 1));
+    let bad = LightMaps::pack(
+        [&maps[0], &maps[1], &wrong, &maps[3], &maps[4], &maps[5]],
+        None,
+    );
+    assert!(bad.unwrap_err().contains("size"));
+}
+
+#[test]
+fn lit_images_get_map_pages_laid_out_like_their_color() {
+    let mut b = AtlasBuilder::new(1);
+    b.add(TextureId(0), solid(0, (2, 2)));
+    let map_a = Image::new((2, 2), [11, 12, 13, 0].repeat(4)).unwrap();
+    let map_b = Image::new((2, 2), [21, 22, 23, 24].repeat(4)).unwrap();
+    b.add_lit(TextureId(1), solid(1, (2, 2)), [map_a, map_b]);
+    let layout = b.layout().unwrap();
+    let pages = b.pages(&layout);
+    let [a, bm] = pages[0]
+        .maps
+        .as_ref()
+        .expect("a page with lit art has maps");
+    let width = pages[0].size.0;
+    let lit = place(&layout, 1);
+    let pad = b.padding();
+    // The image and its extruded border; A's alpha marks it as having maps.
+    let corner = (lit.origin.0 - pad, lit.origin.1 - pad);
+    for at in [lit.origin, corner, (lit.origin.0 + 2, lit.origin.1 + 1)] {
+        assert_eq!(pixel(a, width, at), [11, 12, 13, 255], "{at:?}");
+        assert_eq!(pixel(bm, width, at), [21, 22, 23, 24], "{at:?}");
+    }
+    let flat = place(&layout, 0);
+    assert_eq!(
+        pixel(a, width, flat.origin),
+        [0; 4],
+        "unlit art has no maps"
+    );
+    assert_eq!(pixel(bm, width, flat.origin), [0; 4]);
+
+    let unlit = builder(1, &[(2, 2)]);
+    assert!(unlit.pages(&unlit.layout().unwrap())[0].maps.is_none());
+}
+
+#[test]
+fn light_maps_must_match_their_image() {
+    let mut b = AtlasBuilder::new(1);
+    b.add_lit(
+        TextureId(0),
+        solid(0, (2, 2)),
+        [grey(1, (2, 2)), grey(1, (1, 2))],
+    );
+    assert!(b.layout().unwrap_err().contains("light maps"));
 }

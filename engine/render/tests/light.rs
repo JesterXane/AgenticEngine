@@ -591,3 +591,180 @@ fn shape_lights_never_break_the_items_draws() {
     assert_eq!(b.draws[0].instances, 0..2);
     assert_eq!(b.light_draws[0].instances, 2..3, "the cookie after them");
 }
+
+// Six-way painted light maps.
+
+use engine_render::light::{
+    LightSample, point_light_sample, pseudo_normal, six_way_light, texel_lit,
+};
+
+/// A texel's two maps (Unity's layout: A right, top, back, has-maps; B left, bottom, front,
+/// emissive) for a sphere's normal `n` (x right, y up, z toward the viewer).
+fn sphere_maps(n: [f32; 3]) -> ([f32; 4], [f32; 4]) {
+    let p = |v: f32| v.max(0.0);
+    (
+        [p(n[0]), p(n[1]), p(-n[2]), 1.0],
+        [p(-n[0]), p(-n[1]), p(n[2]), 0.0],
+    )
+}
+
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    [v[0] / l, v[1] / l, v[2] / l]
+}
+
+fn near3(a: [f32; 3], b: [f32; 3]) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5)
+}
+
+#[test]
+fn the_pseudo_normal_is_the_maps_differences_and_front_where_they_are_equal() {
+    let (a, b) = sphere_maps(unit([0.6, 0.0, 0.8]));
+    assert!(near3(pseudo_normal(a, b), [0.6, 0.0, 0.8]));
+    let (a, b) = sphere_maps([0.0, -1.0, 0.0]);
+    assert!(near3(pseudo_normal(a, b), [0.0, -1.0, 0.0]));
+    let flat = [0.5, 0.5, 0.5, 1.0];
+    assert_eq!(pseudo_normal(flat, flat), [0.0, 0.0, 1.0]);
+}
+
+/// One white light `f` bright from unit direction `l`.
+fn sample_from(l: [f32; 3], f: f32) -> LightSample {
+    let p = |v: f32| v.max(0.0) * f;
+    LightSample {
+        undirected: [0.0; 3],
+        color: [f; 3],
+        intensity: f,
+        plus: [p(l[0]), p(l[1]), p(l[2])],
+        minus: [p(-l[0]), p(-l[1]), p(-l[2])],
+    }
+}
+
+#[test]
+fn one_light_shades_like_lambert_where_normal_and_light_share_an_octant() {
+    let lambert = |n: [f32; 3], l: [f32; 3]| (n[0] * l[0] + n[1] * l[1] + n[2] * l[2]).max(0.0);
+    let pairs = [
+        ([1.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        (unit([0.6, 0.8, 0.0]), [1.0, 0.0, 0.0]),
+        (unit([0.6, 0.8, 0.0]), unit([0.6, 0.8, 0.0])),
+        (unit([0.3, 0.4, 0.8]), unit([0.5, 0.1, 0.7])),
+        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+    ];
+    for (n, l) in pairs {
+        let (a, b) = sphere_maps(n);
+        let shaded = six_way_light([0.0; 3], &sample_from(l, 2.0), a, b);
+        let expected = 2.0 * lambert(n, l);
+        assert!(near3(shaded, [expected; 3]), "{n:?} {l:?}: {shaded:?}");
+    }
+}
+
+#[test]
+fn opposite_lights_light_both_sides_instead_of_cancelling() {
+    let both = sample_from([1.0, 0.0, 0.0], 1.0).add(&sample_from([-1.0, 0.0, 0.0], 1.0));
+    for n in [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]] {
+        let (a, b) = sphere_maps(n);
+        assert!(
+            near3(six_way_light([0.0; 3], &both, a, b), [1.0; 3]),
+            "{n:?}"
+        );
+    }
+    let (a, b) = sphere_maps([0.0, 0.0, 1.0]);
+    assert!(
+        near3(six_way_light([0.0; 3], &both, a, b), [0.0; 3]),
+        "the face, side-on"
+    );
+}
+
+#[test]
+fn undirected_light_goes_through_the_front_map_and_flat_texels_take_it_all() {
+    let sample = LightSample {
+        undirected: [0.5, 0.25, 0.0],
+        ..sample_from([1.0, 0.0, 0.0], 1.0)
+    };
+    // Facing partly away from the viewer, with a front map of 0.5; the light from the right
+    // adds the normal's x.
+    let n = unit([0.6, 0.0, 0.8]);
+    let (a, mut b) = sphere_maps(n);
+    b[2] = 0.5;
+    let ambient = [0.1, 0.1, 0.1];
+    let shaded = six_way_light(ambient, &sample, a, b);
+    let lit = pseudo_normal(a, b)[0];
+    assert!(
+        near3(shaded, [0.3 + lit, 0.175 + lit, 0.05 + lit]),
+        "{shaded:?}"
+    );
+    // No maps: everything adds up, as before maps.
+    let flat = six_way_light(ambient, &sample, [0.0; 4], [0.0; 4]);
+    assert!(near3(flat, [1.6, 1.35, 1.1]), "{flat:?}");
+}
+
+#[test]
+fn the_emissive_mask_keeps_painted_texels_out_of_the_dark() {
+    assert_eq!(
+        texel_lit(1.0, [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 0.75]),
+        0.25
+    );
+    assert_eq!(
+        texel_lit(0.5, [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 0.0]),
+        0.5
+    );
+    assert_eq!(
+        texel_lit(1.0, [0.0; 4], [0.0, 0.0, 0.0, 1.0]),
+        1.0,
+        "only where maps are"
+    );
+}
+
+#[test]
+fn a_point_light_sample_points_toward_the_light_with_its_height() {
+    let light = PointLight {
+        height: 10.0,
+        ..PointLight::new(Color::linear(1.0, 0.5, 0.25, 1.0), 100.0, 10.0)
+    };
+    // The light 10 to the right and 10 toward the viewer of the pixel, at y down.
+    let s = point_light_sample(&light, (20.0, 5.0), 0.0, (10.0, 5.0));
+    let f = falloff(10.0, 100.0, 10.0) as f32;
+    let d = std::f32::consts::FRAC_1_SQRT_2 * f;
+    assert!((s.intensity - f).abs() < 1e-6);
+    assert!(near3(s.color, [f, 0.5 * f, 0.25 * f]));
+    assert!(
+        near3(s.plus, [d, 0.0, d]) && near3(s.minus, [0.0; 3]),
+        "{s:?}"
+    );
+    // Above the pixel (smaller y) is up; behind the art is away from the viewer.
+    let behind = PointLight {
+        height: -10.0,
+        ..light
+    };
+    let s = point_light_sample(&behind, (10.0, -5.0), 0.0, (10.0, 5.0));
+    assert!(
+        near3(s.plus, [0.0, d, 0.0]) && near3(s.minus, [0.0, 0.0, d]),
+        "{s:?}"
+    );
+}
+
+#[test]
+fn a_lights_height_must_be_finite_and_reaches_its_instance() {
+    let light = PointLight {
+        height: f64::NAN,
+        ..PointLight::new(Color::WHITE, 10.0, 1.0)
+    };
+    assert!(light.check().unwrap_err().contains("height"));
+    let mut scene = zoomed();
+    let raised = PointLight {
+        height: 6.0,
+        ..PointLight::new(Color::WHITE, 10.0, 1.0)
+    };
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Point(raised)),
+        Transform::IDENTITY,
+    );
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
+    assert_eq!(
+        b.light_instances[0].color[3], 12.0,
+        "times the zoom, in viewport pixels"
+    );
+}

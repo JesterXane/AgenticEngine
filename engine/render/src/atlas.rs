@@ -5,6 +5,11 @@
 //! every side, so no mip level mixes neighbouring images. The whole cell around the image is
 //! its edge texels extruded outwards. Cells go on shelves, tallest first, and a full page
 //! starts the next; each page shrinks to the smallest aligned size that holds its cells.
+//!
+//! Images added with six-way light maps ([`AtlasBuilder::add_lit`], `DECISIONS.md`, "Six-way
+//! painted light maps") give their page two map pages laid out like it: linear RGBA8 in
+//! Unity's six-way layout (A: right, top, back; B: left, bottom, front, emissive mask), with
+//! A's alpha set to 1 where art has maps and 0 elsewhere.
 
 use crate::image::{Image, premultiply};
 use crate::scene::TextureId;
@@ -31,18 +36,55 @@ pub struct Layout {
     pub places: Vec<Placement>,
 }
 
-/// A page's full-size level: premultiplied sRGB RGBA8, top row first.
+/// A page's full-size level: premultiplied sRGB RGBA8, top row first; and when any of its
+/// art has light maps, its two map pages (linear RGBA8, not premultiplied).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PageImage {
     pub size: (u32, u32),
     pub rgba: Vec<u8>,
+    pub maps: Option<[Vec<u8>; 2]>,
+}
+
+/// Six-way light maps in Unity's layout.
+pub struct LightMaps;
+
+impl LightMaps {
+    /// Packs six greyscale images (their red channel), `[right, top, back, left, bottom,
+    /// front]`, and an optional emissive mask (its red channel) into the two maps: A holds
+    /// right, top and back (alpha 1), B left, bottom and front, with the mask in alpha (0
+    /// without one). Every image must be the same size.
+    pub fn pack(six: [&Image; 6], emissive: Option<&Image>) -> Result<[Image; 2], String> {
+        let size = six[0].size();
+        if let Some(bad) = six
+            .iter()
+            .copied()
+            .chain(emissive)
+            .find(|i| i.size() != size)
+        {
+            return Err(format!(
+                "light maps must all be the same size: {:?} and {:?}",
+                size,
+                bad.size()
+            ));
+        }
+        let texels = (size.0 * size.1) as usize;
+        let red = |image: &Image, i: usize| image.rgba()[i * 4];
+        let mut a = Vec::with_capacity(texels * 4);
+        let mut b = Vec::with_capacity(texels * 4);
+        for i in 0..texels {
+            a.extend([red(six[0], i), red(six[1], i), red(six[2], i), 255]);
+            let mask = emissive.map_or(0, |e| red(e, i));
+            b.extend([red(six[3], i), red(six[4], i), red(six[5], i), mask]);
+        }
+        Ok([Image::new(size, a)?, Image::new(size, b)?])
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct AtlasBuilder {
     mip_levels: u32,
     page_limit: u32,
-    images: Vec<(TextureId, Image)>,
+    images: Vec<(TextureId, Image, Option<[Image; 2]>)>,
 }
 
 impl Default for AtlasBuilder {
@@ -63,7 +105,12 @@ impl AtlasBuilder {
     }
 
     pub fn add(&mut self, id: TextureId, image: Image) {
-        self.images.push((id, image));
+        self.images.push((id, image, None));
+    }
+
+    /// Adds an image with its six-way light maps `[a, b]` ([`LightMaps`]), each its size.
+    pub fn add_lit(&mut self, id: TextureId, image: Image, maps: [Image; 2]) {
+        self.images.push((id, image, Some(maps)));
     }
 
     /// Mip levels below the full size.
@@ -106,14 +153,22 @@ impl AtlasBuilder {
                 self.mip_levels
             ));
         }
-        for (i, (id, _)) in self.images.iter().enumerate() {
-            if self.images[..i].iter().any(|(other, _)| other == id) {
+        for (i, (id, image, maps)) in self.images.iter().enumerate() {
+            if self.images[..i].iter().any(|(other, ..)| other == id) {
                 return Err(format!("{id:?} is in the atlas twice"));
+            }
+            if let Some(maps) = maps
+                && maps.iter().any(|m| m.size() != image.size())
+            {
+                return Err(format!(
+                    "{id:?}'s light maps must be its size, {:?}",
+                    image.size()
+                ));
             }
         }
         let mut order: Vec<usize> = (0..self.images.len()).collect();
         for &i in &order {
-            let (id, image) = &self.images[i];
+            let (id, image, _) = &self.images[i];
             let (w, h) = self.cell(image.size());
             if w > limit || h > limit {
                 let (iw, ih) = image.size();
@@ -154,7 +209,7 @@ impl AtlasBuilder {
             .images
             .iter()
             .zip(origins)
-            .map(|((id, image), (page, origin))| Placement {
+            .map(|((id, image, _), (page, origin))| Placement {
                 id: *id,
                 page,
                 origin,
@@ -164,34 +219,61 @@ impl AtlasBuilder {
         Ok(Layout { pages, places })
     }
 
-    /// Draws each page's full-size level from `layout` (made by [`AtlasBuilder::layout`]).
+    /// Draws each page's full-size level from `layout` (made by [`AtlasBuilder::layout`]),
+    /// with its map pages where any of its art has light maps.
     pub fn pages(&self, layout: &Layout) -> Vec<PageImage> {
+        let blank = |size: (u32, u32)| vec![0; size.0 as usize * size.1 as usize * 4];
         let mut pages: Vec<PageImage> = layout
             .pages
             .iter()
             .map(|&size| PageImage {
                 size,
-                rgba: vec![0; size.0 as usize * size.1 as usize * 4],
+                rgba: blank(size),
+                maps: None,
             })
             .collect();
-        let pad = self.padding();
-        for ((_, image), place) in self.images.iter().zip(&layout.places) {
+        for ((_, _, maps), place) in self.images.iter().zip(&layout.places) {
             let page = &mut pages[place.page];
-            let (iw, ih) = image.size();
-            let (cw, ch) = self.cell(image.size());
-            let (cx, cy) = (place.origin.0 - pad, place.origin.1 - pad);
-            let src = image.rgba();
-            for y in 0..ch {
-                let iy = (y.max(pad) - pad).min(ih - 1);
-                for x in 0..cw {
-                    let ix = (x.max(pad) - pad).min(iw - 1);
-                    let s = ((iy * iw + ix) * 4) as usize;
-                    let d = (((cy + y) * page.size.0 + cx + x) * 4) as usize;
-                    let px = [src[s], src[s + 1], src[s + 2], src[s + 3]];
-                    page.rgba[d..d + 4].copy_from_slice(&premultiply(px));
-                }
+            if maps.is_some() && page.maps.is_none() {
+                page.maps = Some([blank(page.size), blank(page.size)]);
+            }
+        }
+        for ((_, image, maps), place) in self.images.iter().zip(&layout.places) {
+            let page = &mut pages[place.page];
+            let width = page.size.0;
+            self.extrude(image, place, width, &mut page.rgba, premultiply);
+            if let (Some([a, b]), Some([page_a, page_b])) = (maps, page.maps.as_mut()) {
+                self.extrude(a, place, width, page_a, |[r, g, b, _]| [r, g, b, 255]);
+                self.extrude(b, place, width, page_b, |px| px);
             }
         }
         pages
+    }
+
+    /// Copies `image` into its cell of a page `width` texels wide, its edge texels extruded
+    /// through the border, each texel through `texel`.
+    fn extrude(
+        &self,
+        image: &Image,
+        place: &Placement,
+        width: u32,
+        page: &mut [u8],
+        texel: impl Fn([u8; 4]) -> [u8; 4],
+    ) {
+        let pad = self.padding();
+        let (iw, ih) = image.size();
+        let (cw, ch) = self.cell(image.size());
+        let (cx, cy) = (place.origin.0 - pad, place.origin.1 - pad);
+        let src = image.rgba();
+        for y in 0..ch {
+            let iy = (y.max(pad) - pad).min(ih - 1);
+            for x in 0..cw {
+                let ix = (x.max(pad) - pad).min(iw - 1);
+                let s = ((iy * iw + ix) * 4) as usize;
+                let d = (((cy + y) * width + cx + x) * 4) as usize;
+                let px = [src[s], src[s + 1], src[s + 2], src[s + 3]];
+                page[d..d + 4].copy_from_slice(&texel(px));
+            }
+        }
     }
 }

@@ -127,7 +127,7 @@ pub struct LightInstance {
     pub center: [f32; 2],
     pub radius: f32,
     pub core: f32,
-    /// Linear; alpha 0.
+    /// Linear, then the height toward the viewer in viewport pixels.
     pub color: [f32; 4],
     /// The direction (x, y), then the cosines of the outer and inner half-angles; a light
     /// without a cone has -2 and -1, so every direction is inside.
@@ -463,7 +463,7 @@ fn light_instance(light: &PointLight, node: Affine) -> LightInstance {
         center: [x as f32, y as f32],
         radius: (light.radius * s) as f32,
         core: (light.core * s) as f32,
-        color: [c.r, c.g, c.b, 0.0],
+        color: [c.r, c.g, c.b, (light.height * s) as f32],
         cone: [direction[0], direction[1], cosines[0], cosines[1]],
     }
 }

@@ -34,6 +34,12 @@
 //!   text shaders then read it at their pixel: `rgb *= mix(1, ambient + light, lit)`, before
 //!   fog. A lit frame always draws through layer groups (an implicit one at least), so 8-bit
 //!   never draws it straight.
+//! - **Six-way light maps** (`DECISIONS.md`, "Six-way painted light maps"): atlas pages with
+//!   lit art carry two map pages, bound beside the color page. A group with point lights that
+//!   draws such a page renders four light targets at once: undirected light, the point lights'
+//!   color and intensity, and their intensity along the six half-axes. The sprite shader
+//!   shades mapped texels by their pseudo-normal ([`crate::light::six_way_light`]); other
+//!   art, and groups without both, light as before.
 //! - **Uniforms:** each pass's globals (its viewport and light scale) and each offscreen pass's parameters (the
 //!   part of the target it reads, and blur taps) are slots of one buffer each, bound with
 //!   dynamic offsets.
@@ -134,6 +140,8 @@ struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var page: texture_2d<f32>;
 @group(1) @binding(1) var page_sampler: sampler;
+@group(1) @binding(2) var map_a: texture_2d<f32>;
+@group(1) @binding(3) var map_b: texture_2d<f32>;
 
 struct Instance {
     @location(0) linear: vec4<f32>,
@@ -175,14 +183,61 @@ struct Out {
 }
 
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    // Taken here, in uniform control flow, so the maps can be sampled where lit.
+    let dx = dpdx(in.uv);
+    let dy = dpdy(in.uv);
     let color = textureSample(page, page_sampler, in.uv) * in.tint;
-    return fogged(lit(color, in.light, in.position), in.fog, in.fog_ramp, in.y);
+    let lit = lit_mapped(color, in.light, in.position, in.uv, dx, dy);
+    return fogged(lit, in.fog, in.fog_ramp, in.y);
+}
+
+// Lighting with six-way maps (crate::light::six_way_light): mapped texels (A's alpha 1) are
+// shaded by their pseudo-normal against the point lights' half-axis weights, and take
+// undirected light through their front map; other texels light as `lit` does. B's alpha masks
+// the lit amount (emissive).
+fn lit_mapped(
+    c: vec4<f32>,
+    light: vec4<f32>,
+    position: vec4<f32>,
+    uv: vec2<f32>,
+    dx: vec2<f32>,
+    dy: vec2<f32>,
+) -> vec4<f32> {
+    if light.w == 0.0 {
+        return c;
+    }
+    let a = textureSampleGrad(map_a, page_sampler, uv, dx, dy);
+    let b = textureSampleGrad(map_b, page_sampler, uv, dx, dy);
+    let l = lights_at(position);
+    let undirected = light.rgb + l.u.rgb;
+    let flat = undirected + l.c.rgb;
+    var n = vec3(a.r - b.r, a.g - b.g, b.b - a.b);
+    let size = length(n);
+    if size < 1e-4 {
+        n = vec3(0.0, 0.0, 1.0);
+    } else {
+        n = n / size;
+    }
+    let shade = dot(max(n, vec3(0.0)), l.plus.rgb) + dot(max(-n, vec3(0.0)), l.minus.rgb);
+    var directional = vec3(0.0);
+    if l.c.a > 0.0 {
+        directional = l.c.rgb * shade / l.c.a;
+    }
+    let mapped = undirected * b.b + directional;
+    let sum = flat + (mapped - flat) * a.a;
+    let amount = light.w * (1.0 - b.a * a.a);
+    return vec4(c.rgb * mix(vec3(1.0), sum, amount), c.a);
 }
 
 // A shape light: its color added into the light buffer.
 @fragment fn fs_light(in: Out) -> @location(0) vec4<f32> {
     let color = textureSample(page, page_sampler, in.uv) * in.tint;
     return vec4(color.rgb * globals.light, 0.0);
+}
+
+// The same into the six-way light targets: undirected.
+@fragment fn fs_light_six(in: Out) -> SixOut {
+    return undirected(textureSample(page, page_sampler, in.uv).rgb * in.tint.rgb);
 }
 "#;
 
@@ -272,6 +327,10 @@ fn paint(in: Out) -> vec4<f32> {
 @fragment fn fs_light(in: Out) -> @location(0) vec4<f32> {
     return vec4(paint(in).rgb * globals.light, 0.0);
 }
+
+@fragment fn fs_light_six(in: Out) -> SixOut {
+    return undirected(paint(in).rgb);
+}
 "#;
 
 /// MSDF glyphs: the median of the three channels is the signed distance (positive inside),
@@ -348,16 +407,60 @@ fn median(a: f32, b: f32, c: f32) -> f32 {
 /// target size) holds the lights' sum, scaled by `globals.light`. Unlit, the color is returned
 /// as it was.
 const LIGHT_SHADER: &str = r#"
-@group(2) @binding(0) var light_map: texture_2d<f32>;
+@group(2) @binding(0) var light_u: texture_2d<f32>;
+@group(2) @binding(1) var light_c: texture_2d<f32>;
+@group(2) @binding(2) var light_plus: texture_2d<f32>;
+@group(2) @binding(3) var light_minus: texture_2d<f32>;
+
+// The light buffers at a pixel, scaled: undirected light, the point lights' color and
+// intensity, and their half-axis weights (the last three black outside six-way groups).
+struct Lights {
+    u: vec4<f32>,
+    c: vec4<f32>,
+    plus: vec4<f32>,
+    minus: vec4<f32>,
+};
+
+fn lights_at(position: vec4<f32>) -> Lights {
+    let p = vec2<i32>(position.xy);
+    var l: Lights;
+    l.u = textureLoad(light_u, min(p, vec2<i32>(textureDimensions(light_u)) - 1), 0) * globals.light;
+    l.c = textureLoad(light_c, min(p, vec2<i32>(textureDimensions(light_c)) - 1), 0) * globals.light;
+    l.plus = textureLoad(light_plus, min(p, vec2<i32>(textureDimensions(light_plus)) - 1), 0)
+        * globals.light;
+    l.minus = textureLoad(light_minus, min(p, vec2<i32>(textureDimensions(light_minus)) - 1), 0)
+        * globals.light;
+    return l;
+}
 
 fn lit(c: vec4<f32>, light: vec4<f32>, position: vec4<f32>) -> vec4<f32> {
     if light.w == 0.0 {
         return c;
     }
-    let last = vec2<i32>(textureDimensions(light_map)) - 1;
-    let texel = min(vec2<i32>(position.xy), last);
-    let sum = light.rgb + textureLoad(light_map, texel, 0).rgb * globals.light;
+    let l = lights_at(position);
+    let sum = light.rgb + l.u.rgb + l.c.rgb;
     return vec4(c.rgb * mix(vec3(1.0), sum, light.w), c.a);
+}
+"#;
+
+/// The six-way light targets a light pass writes: undirected light, the point lights' color
+/// and intensity, and their intensity along +x, +y, +z and -x, -y, -z (x right, y up, z toward
+/// the viewer). Appended to the shaders with six-way light entry points.
+const SIX_OUT_SHADER: &str = r#"
+struct SixOut {
+    @location(0) u: vec4<f32>,
+    @location(1) c: vec4<f32>,
+    @location(2) plus: vec4<f32>,
+    @location(3) minus: vec4<f32>,
+};
+
+fn undirected(rgb: vec3<f32>) -> SixOut {
+    var out: SixOut;
+    out.u = vec4(rgb * globals.light, 0.0);
+    out.c = vec4(0.0);
+    out.plus = vec4(0.0);
+    out.minus = vec4(0.0);
+    return out;
 }
 "#;
 
@@ -398,7 +501,8 @@ struct Out {
     return out;
 }
 
-@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+// The falloff and cone at this pixel.
+fn strength(in: Out) -> f32 {
     let offset = in.p - in.at.xy;
     let d = length(offset);
     let q = d / in.at.z;
@@ -413,7 +517,30 @@ struct Out {
             f *= smoothstep(in.cone.z, in.cone.w, c);
         }
     }
+    return f;
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let f = strength(in);
     return vec4(in.color.rgb * f * globals.light, 0.0);
+}
+
+// Into the six-way targets: the color and intensity, and the intensity along the half-axes of
+// the direction to the light (its height, in color.a, toward the viewer).
+@fragment fn fs_six(in: Out) -> SixOut {
+    let f = strength(in) * globals.light;
+    let to = vec3(in.at.x - in.p.x, in.p.y - in.at.y, in.color.a);
+    let size = length(to);
+    var l = vec3(0.0, 0.0, 1.0);
+    if size > 0.0 {
+        l = to / size;
+    }
+    var out: SixOut;
+    out.u = vec4(0.0);
+    out.c = vec4(in.color.rgb * f, f);
+    out.plus = vec4(max(l, vec3(0.0)) * f, 0.0);
+    out.minus = vec4(max(-l, vec3(0.0)) * f, 0.0);
+    return out;
 }
 "#;
 
@@ -503,6 +630,10 @@ fn intensity(in: Out) -> f32 {
 
 @fragment fn fs_light(in: Out) -> @location(0) vec4<f32> {
     return vec4(in.color.rgb * intensity(in) * globals.light, 0.0);
+}
+
+@fragment fn fs_light_six(in: Out) -> SixOut {
+    return undirected(in.color.rgb * intensity(in));
 }
 "#;
 
@@ -734,6 +865,8 @@ pub struct AtlasHandle(usize);
 
 struct Page {
     bind_group: wgpu::BindGroup,
+    /// Whether the page has six-way light maps.
+    maps: bool,
 }
 
 struct LoadedAtlas {
@@ -759,6 +892,11 @@ enum Kind {
     LightMeshes,
     PointLights,
     LightRays,
+    /// The same into a group's four six-way light targets.
+    SixLightSprites,
+    SixLightMeshes,
+    SixPointLights,
+    SixLightRays,
     /// An offscreen target drawn over the pass with premultiplied "over" blending.
     Over,
     /// An offscreen target copied into the pass.
@@ -774,6 +912,15 @@ const LIGHT_KINDS: [Kind; 4] = [
     Kind::PointLights,
     Kind::LightRays,
 ];
+const SIX_LIGHT_KINDS: [Kind; 4] = [
+    Kind::SixLightSprites,
+    Kind::SixLightMeshes,
+    Kind::SixPointLights,
+    Kind::SixLightRays,
+];
+
+/// The six-way light targets a group writes at once.
+const SIX_TARGETS: usize = 4;
 
 /// Adds the source to the target.
 const ADD: wgpu::BlendState = wgpu::BlendState {
@@ -847,46 +994,76 @@ fn fit_offscreen(
     });
 }
 
-/// A layer group's light buffer, with a bind group for its item shaders to read it.
+/// A layer group's light buffers (one, or the four six-way targets), with a bind group for its
+/// item shaders to read them.
 struct LightTarget {
     format: wgpu::TextureFormat,
     size: (u32, u32),
-    view: wgpu::TextureView,
+    six: bool,
+    views: Vec<wgpu::TextureView>,
     bind_group: wgpu::BindGroup,
 }
 
-/// A `format` light texture of `size` and its bind group (`light_layout`).
-fn light_texture(
+/// `format` light buffers of `size`: four for a six-way group, else one, and a bind group
+/// (`layout`) reading them, with `black` for the ones not made.
+fn light_targets(
     gpu: &Gpu,
     layout: &wgpu::BindGroupLayout,
+    black: &wgpu::TextureView,
     format: wgpu::TextureFormat,
     size: (u32, u32),
+    six: bool,
 ) -> LightTarget {
-    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("light buffer"),
-        size: extent(size),
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&Default::default());
+    let count = if six { SIX_TARGETS } else { 1 };
+    let views: Vec<wgpu::TextureView> = (0..count)
+        .map(|_| {
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("light buffer"),
+                size: extent(size),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            texture.create_view(&Default::default())
+        })
+        .collect();
+    let entries: Vec<wgpu::BindGroupEntry> = (0..SIX_TARGETS)
+        .map(|i| wgpu::BindGroupEntry {
+            binding: i as u32,
+            resource: wgpu::BindingResource::TextureView(views.get(i).unwrap_or(black)),
+        })
+        .collect();
     let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("light buffer"),
         layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::TextureView(&view),
-        }],
+        entries: &entries,
     });
     LightTarget {
         format,
         size,
-        view,
+        six,
+        views,
         bind_group,
     }
+}
+
+/// A 1×1 `Rgba8Unorm` texture of zeros: no light, no maps.
+fn black_texture(gpu: &Gpu) -> wgpu::TextureView {
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("black"),
+        size: extent((1, 1)),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: LIGHT_FORMAT_8BIT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    texture.create_view(&Default::default())
 }
 
 /// A target's size at a group's scale, at least one pixel.
@@ -921,6 +1098,34 @@ fn begin_pass<'e>(
     })
 }
 
+/// Begins a light pass into `views`, each cleared black.
+fn begin_light_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    views: &[wgpu::TextureView],
+    query: &Query,
+) -> wgpu::RenderPass<'e> {
+    let attachments: Vec<_> = views
+        .iter()
+        .map(|view| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })
+        })
+        .collect();
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("lights"),
+        timestamp_writes: GpuTimer::pass_writes(query),
+        color_attachments: &attachments,
+        ..Default::default()
+    })
+}
+
 /// What drawing a batch's draws reads.
 struct Resources<'a> {
     pipelines: &'a HashMap<PipelineKey, wgpu::RenderPipeline>,
@@ -942,6 +1147,8 @@ struct Setup<'a> {
     samples: u32,
     globals: u32,
     light: Option<&'a wgpu::BindGroup>,
+    /// A light pass into the four six-way targets.
+    six: bool,
 }
 
 impl Resources<'_> {
@@ -971,7 +1178,11 @@ impl Resources<'_> {
             }
         };
         let items = setup.light.is_some();
-        let pick = |item: Kind, light: Kind| if items { item } else { light };
+        let pick = |item: Kind, light: Kind, six: Kind| match (items, setup.six) {
+            (true, _) => item,
+            (false, false) => light,
+            (false, true) => six,
+        };
         for draw in draws {
             let count = draw.instances.len() as u32;
             // Each draw's instances start at its buffer offset, so draws don't rely on a base
@@ -987,7 +1198,10 @@ impl Resources<'_> {
             match draw.source {
                 Source::Page(page) => {
                     let page = self.pages[page as usize].as_ref().expect("a loaded page");
-                    bind(pass, pick(Kind::Sprites, Kind::LightSprites));
+                    bind(
+                        pass,
+                        pick(Kind::Sprites, Kind::LightSprites, Kind::SixLightSprites),
+                    );
                     pass.set_bind_group(1, &page.bind_group, &[]);
                     pass.set_vertex_buffer(
                         0,
@@ -1011,7 +1225,8 @@ impl Resources<'_> {
                         timer.end_in_pass(pass, query);
                         continue;
                     };
-                    if bind(pass, pick(Kind::Meshes, Kind::LightMeshes)) {
+                    let kinds = (Kind::Meshes, Kind::LightMeshes, Kind::SixLightMeshes);
+                    if bind(pass, pick(kinds.0, kinds.1, kinds.2)) {
                         pass.set_bind_group(1, self.ramps, &[]);
                     }
                     pass.set_vertex_buffer(0, gpu_mesh.vertices.slice(..));
@@ -1024,7 +1239,10 @@ impl Resources<'_> {
                 }
                 Source::Lights => {
                     if !items {
-                        bind(pass, Kind::PointLights);
+                        bind(
+                            pass,
+                            pick(Kind::PointLights, Kind::PointLights, Kind::SixPointLights),
+                        );
                         let stride = LIGHT_INSTANCE_BYTES;
                         let slice = instance_slice(self.light_instances, &draw.instances, stride);
                         pass.set_vertex_buffer(0, slice);
@@ -1032,7 +1250,7 @@ impl Resources<'_> {
                     }
                 }
                 Source::Rays => {
-                    bind(pass, pick(Kind::Rays, Kind::LightRays));
+                    bind(pass, pick(Kind::Rays, Kind::LightRays, Kind::SixLightRays));
                     let stride = RAY_INSTANCE_BYTES;
                     let slice = instance_slice(self.ray_instances, &draw.instances, stride);
                     pass.set_vertex_buffer(0, slice);
@@ -1131,6 +1349,12 @@ pub struct Renderer {
     light_layout: wgpu::BindGroupLayout,
     /// Read where a pass has no light buffer (all black).
     no_light: LightTarget,
+    /// A 1×1 black texture: missing light buffers and map pages.
+    black: wgpu::TextureView,
+    /// Atlas pages: color, sampler, and six-way maps A and B.
+    sprite_page_layout: wgpu::BindGroupLayout,
+    /// Renders map pages' mip levels (linear `Rgba8Unorm`).
+    map_mip_pipeline: wgpu::RenderPipeline,
     /// Each pass's globals: the output's, each group's, then each group's light pass.
     globals: Slots,
     /// Each offscreen pass's parameters.
@@ -1223,6 +1447,11 @@ struct PipelineDesc<'a> {
 }
 
 fn create_pipeline(gpu: &Gpu, desc: PipelineDesc) -> wgpu::RenderPipeline {
+    create_pipeline_into(gpu, desc, 1)
+}
+
+/// A pipeline writing `targets` color targets of the same format and blend.
+fn create_pipeline_into(gpu: &Gpu, desc: PipelineDesc, targets: usize) -> wgpu::RenderPipeline {
     let device = &gpu.device;
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(desc.label),
@@ -1246,11 +1475,14 @@ fn create_pipeline(gpu: &Gpu, desc: PipelineDesc) -> wgpu::RenderPipeline {
             module: &module,
             entry_point: Some(desc.entry),
             compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: desc.format,
-                blend: desc.blend,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &vec![
+                Some(wgpu::ColorTargetState {
+                    format: desc.format,
+                    blend: desc.blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                });
+                targets
+            ],
         }),
         primitive: wgpu::PrimitiveState {
             topology: desc.topology,
@@ -1294,9 +1526,25 @@ impl Renderer {
         let params_layout = slots_layout(gpu, "offscreen pass", PARAMS_BYTES);
         let light_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("light buffer"),
-            entries: &[texture_entry(0, false)],
+            entries: &[
+                texture_entry(0, false),
+                texture_entry(1, false),
+                texture_entry(2, false),
+                texture_entry(3, false),
+            ],
         });
-        let no_light = light_texture(gpu, &light_layout, LIGHT_FORMAT_8BIT, (1, 1));
+        let black = black_texture(gpu);
+        let no_light = light_targets(gpu, &light_layout, &black, LIGHT_FORMAT_8BIT, (1, 1), false);
+        let sprite_page_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("atlas page"),
+                entries: &[
+                    texture_entry(0, true),
+                    sampler_entry(1),
+                    texture_entry(2, true),
+                    texture_entry(3, true),
+                ],
+            });
         let page_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("atlas page"),
             entries: &[texture_entry(0, true), sampler_entry(1)],
@@ -1319,6 +1567,20 @@ impl Renderer {
                 label: "mip levels",
                 entry: "fs",
                 format: TARGET_FORMAT,
+                source: MIP_SHADER,
+                layouts: &[Some(&mip_layout)],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
+                samples: 1,
+            },
+        );
+        let map_mip_pipeline = create_pipeline(
+            gpu,
+            PipelineDesc {
+                label: "mip levels",
+                entry: "fs",
+                format: LIGHT_FORMAT_8BIT,
                 source: MIP_SHADER,
                 layouts: &[Some(&mip_layout)],
                 buffers: &[],
@@ -1364,6 +1626,9 @@ impl Renderer {
             params_layout,
             light_layout,
             no_light,
+            black,
+            sprite_page_layout,
+            map_mip_pipeline,
             globals,
             params,
             instances: None,
@@ -1499,14 +1764,40 @@ impl Renderer {
             ]
         };
         let light_layouts = |second| [Some(&self.globals_layout), Some(second)];
+        // A six-way kind is its light kind into four targets, through its six-way entry point.
+        let (kind, six) = match kind {
+            Kind::SixLightSprites => (Kind::LightSprites, true),
+            Kind::SixLightMeshes => (Kind::LightMeshes, true),
+            Kind::SixPointLights => (Kind::PointLights, true),
+            Kind::SixLightRays => (Kind::LightRays, true),
+            other => (other, false),
+        };
+        let key = if six {
+            match kind {
+                Kind::LightSprites => Kind::SixLightSprites,
+                Kind::LightMeshes => Kind::SixLightMeshes,
+                Kind::PointLights => Kind::SixPointLights,
+                _ => Kind::SixLightRays,
+            }
+        } else {
+            kind
+        };
         let source = match kind {
             Kind::Sprites | Kind::LightSprites => {
-                format!("{SPRITE_SHADER}{LIGHT_SHADER}{FOG_SHADER}")
+                format!("{SPRITE_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}")
             }
-            Kind::Meshes | Kind::LightMeshes => format!("{MESH_SHADER}{LIGHT_SHADER}{FOG_SHADER}"),
+            Kind::Meshes | Kind::LightMeshes => {
+                format!("{MESH_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}")
+            }
             Kind::Text => format!("{TEXT_SHADER}{LIGHT_SHADER}{FOG_SHADER}"),
-            Kind::PointLights => POINT_LIGHT_SHADER.to_string(),
-            Kind::Rays | Kind::LightRays => RAY_SHADER.to_string(),
+            Kind::PointLights => format!("{POINT_LIGHT_SHADER}{SIX_OUT_SHADER}"),
+            Kind::Rays | Kind::LightRays => format!("{RAY_SHADER}{SIX_OUT_SHADER}"),
+            Kind::SixLightSprites
+            | Kind::SixLightMeshes
+            | Kind::SixPointLights
+            | Kind::SixLightRays => {
+                unreachable!("six-way kinds map to their light kinds")
+            }
             Kind::Over | Kind::Copy => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::Blur => format!("{OFFSCREEN_SHADER}{BLUR_FS}"),
         };
@@ -1521,9 +1812,9 @@ impl Renderer {
                 format,
                 source: &source,
                 layouts: if kind == Kind::Sprites {
-                    &item_layouts(&self.page_layout)
+                    &item_layouts(&self.sprite_page_layout)
                 } else {
-                    &light_layouts(&self.page_layout)
+                    &light_layouts(&self.sprite_page_layout)
                 },
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: INSTANCE_BYTES,
@@ -1617,6 +1908,12 @@ impl Renderer {
                 blend: if kind == Kind::Rays { over } else { Some(ADD) },
                 samples,
             },
+            Kind::SixLightSprites
+            | Kind::SixLightMeshes
+            | Kind::SixPointLights
+            | Kind::SixLightRays => {
+                unreachable!("six-way kinds map to their light kinds")
+            }
             Kind::Over | Kind::Copy | Kind::Blur => PipelineDesc {
                 label: if kind == Kind::Blur {
                     "blur"
@@ -1633,8 +1930,17 @@ impl Renderer {
                 samples,
             },
         };
-        let pipeline = create_pipeline(gpu, desc);
-        self.pipelines.insert((kind, format, samples), pipeline);
+        let pipeline = if six {
+            let entry = if kind == Kind::PointLights {
+                "fs_six"
+            } else {
+                "fs_light_six"
+            };
+            create_pipeline_into(gpu, PipelineDesc { entry, ..desc }, SIX_TARGETS)
+        } else {
+            create_pipeline(gpu, desc)
+        };
+        self.pipelines.insert((key, format, samples), pipeline);
     }
 
     /// The largest page this device takes: [`MAX_PAGE`], or less if the device's textures are
@@ -1656,7 +1962,12 @@ impl Renderer {
         let mut page_ids = Vec::new();
         for page in builder.pages(&layout) {
             page_ids.push(self.pages.len() as u32);
-            let uploaded = self.upload_page(gpu, &page.rgba, page.size, levels);
+            let color = self.upload_texture(gpu, &page.rgba, page.size, levels, TARGET_FORMAT);
+            let maps = page.maps.as_ref().map(|maps| {
+                maps.each_ref()
+                    .map(|m| self.upload_texture(gpu, m, page.size, levels, LIGHT_FORMAT_8BIT))
+            });
+            let uploaded = self.atlas_page(gpu, &color, maps.as_ref());
             self.pages.push(Some(uploaded));
         }
         for place in &layout.places {
@@ -2018,7 +2329,10 @@ impl Renderer {
                 },
             ],
         });
-        Page { bind_group }
+        Page {
+            bind_group,
+            maps: false,
+        }
     }
 
     /// Times each frame on the CPU with `clock` (usually the host's).
@@ -2145,15 +2459,28 @@ impl Renderer {
         self.meshes.len()
     }
 
-    /// Uploads a page's full-size level and renders its mip levels from it.
-    fn upload_page(&self, gpu: &Gpu, rgba: &[u8], size: (u32, u32), levels: u32) -> Page {
+    /// Uploads a `format` page's full-size level and renders its mip levels from it (2×2 box
+    /// filtered: in linear light for sRGB color, as stored for linear maps).
+    fn upload_texture(
+        &self,
+        gpu: &Gpu,
+        rgba: &[u8],
+        size: (u32, u32),
+        levels: u32,
+        format: wgpu::TextureFormat,
+    ) -> wgpu::Texture {
+        let mip_pipeline = if format == TARGET_FORMAT {
+            &self.mip_pipeline
+        } else {
+            &self.map_mip_pipeline
+        };
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("atlas page"),
             size: extent(size),
             mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: TARGET_FORMAT,
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -2191,28 +2518,54 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            pass.set_pipeline(&self.mip_pipeline);
+            pass.set_pipeline(mip_pipeline);
             pass.set_bind_group(0, &source, &[]);
             pass.draw(0..3, 0..1);
         }
         gpu.queue.submit([encoder.finish()]);
+        texture
+    }
+
+    /// An atlas page's bind group: its color, the sampler, and its maps (black without).
+    fn atlas_page(
+        &self,
+        gpu: &Gpu,
+        color: &wgpu::Texture,
+        maps: Option<&[wgpu::Texture; 2]>,
+    ) -> Page {
+        let view = |t: &wgpu::Texture| t.create_view(&Default::default());
+        let color = view(color);
+        let maps_views = maps.map(|[a, b]| [view(a), view(b)]);
+        let [a, b] = match &maps_views {
+            Some([a, b]) => [a, b],
+            None => [&self.black, &self.black],
+        };
         let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("atlas page"),
-            layout: &self.page_layout,
+            layout: &self.sprite_page_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(
-                        &texture.create_view(&Default::default()),
-                    ),
+                    resource: wgpu::BindingResource::TextureView(&color),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(a),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(b),
+                },
             ],
         });
-        Page { bind_group }
+        Page {
+            bind_group,
+            maps: maps.is_some(),
+        }
     }
 
     /// Makes the MSAA color target for `format` `size` big unless it is made.
@@ -2459,14 +2812,28 @@ impl Renderer {
                 self.pipeline(gpu, kind, group_format, samples);
             }
             if !light_runs[i].is_empty() {
+                // Six-way when the group has point lights and draws a page with maps.
+                let points = batches.light_draws[light_runs[i].clone()]
+                    .iter()
+                    .any(|d| d.source == Source::Lights);
+                let mapped = batches.draws[runs[i].clone()]
+                    .iter()
+                    .any(|d| match d.source {
+                        Source::Page(page) => {
+                            self.pages[page as usize].as_ref().is_some_and(|p| p.maps)
+                        }
+                        _ => false,
+                    });
+                let six = points && mapped;
                 let slot = &mut self.group_lights[i];
                 if slot
                     .as_ref()
-                    .is_none_or(|t| t.format != light_format || t.size != size)
+                    .is_none_or(|t| t.format != light_format || t.size != size || t.six != six)
                 {
-                    *slot = Some(light_texture(gpu, &self.light_layout, light_format, size));
+                    let (layout, black) = (&self.light_layout, &self.black);
+                    *slot = Some(light_targets(gpu, layout, black, light_format, size, six));
                 }
-                for kind in LIGHT_KINDS {
+                for kind in if six { SIX_LIGHT_KINDS } else { LIGHT_KINDS } {
                     self.pipeline(gpu, kind, light_format, 1);
                 }
             }
@@ -2521,14 +2888,13 @@ impl Renderer {
                 Some(light) => {
                     let query = timer.begin_pass("frame", &mut encoder);
                     {
-                        let black = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
-                        let mut pass =
-                            begin_pass(&mut encoder, "lights", &light.view, None, black, &query);
+                        let mut pass = begin_light_pass(&mut encoder, &light.views, &query);
                         let setup = Setup {
                             format: light_format,
                             samples: 1,
                             globals: self.globals.offset(1 + layouts.len() + i),
                             light: None,
+                            six: light.six,
                         };
                         let draws = &batches.light_draws[light_runs[i].clone()];
                         resources.draw(&mut pass, draws, &setup, timer, &query);
@@ -2556,6 +2922,7 @@ impl Renderer {
                     samples: *samples,
                     globals: self.globals.offset(1 + i),
                     light: Some(light),
+                    six: false,
                 };
                 resources.draw(&mut pass, draws, &setup, timer, &query);
             }
@@ -2607,6 +2974,7 @@ impl Renderer {
             samples: self.samples,
             globals: self.globals.offset(0),
             light: Some(&self.no_light.bind_group),
+            six: false,
         };
         let frame_query = timer.begin_pass("frame", &mut encoder);
         {

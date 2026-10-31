@@ -11,6 +11,11 @@
 //!   scene's time; as lights they light what they fall on.
 //! - **Ambient** is ramped across layer ranges ([`LightRange`]); layers outside every range,
 //!   and the screen pass, are unlit.
+//! - **Six-way painted light maps** (`DECISIONS.md`, "Six-way painted light maps"): sprites
+//!   with maps ([`crate::atlas::LightMaps`]) are shaded by a pseudo-normal built from them
+//!   ([`pseudo_normal`]) against each pixel's light, gathered as a color, an intensity and six
+//!   half-axis weights ([`LightSample`], [`six_way_light`]). These functions are the CPU
+//!   reference for what the shaders compute.
 
 use crate::color::Color;
 use crate::ramp::{self, LayerRamp, RampValue};
@@ -37,6 +42,9 @@ pub struct PointLight {
     pub core: f64,
     /// A spot's cone, pointing along the node's x axis; none lights every way.
     pub cone: Option<Cone>,
+    /// World units toward the viewer (negative is behind the art, for rim light), for
+    /// painted light maps. The falloff is measured in the plane.
+    pub height: f64,
 }
 
 impl PointLight {
@@ -47,11 +55,12 @@ impl PointLight {
             radius,
             core,
             cone: None,
+            height: 0.0,
         }
     }
 
-    /// The radius and core must be positive and finite, the color finite and at least 0, and
-    /// a cone's half-angles 0 ≤ inner ≤ outer ≤ π.
+    /// The radius and core must be positive and finite, the color finite and at least 0, the
+    /// height finite, and a cone's half-angles 0 ≤ inner ≤ outer ≤ π.
     pub fn check(&self) -> Result<(), String> {
         let positive = |v: f64| v.is_finite() && v > 0.0;
         if !positive(self.radius) {
@@ -64,6 +73,12 @@ impl PointLight {
             return Err(format!("a light's core must be above 0, not {}", self.core));
         }
         check_color(self.color, "a light's color")?;
+        if !self.height.is_finite() {
+            return Err(format!(
+                "a light's height must be finite, not {}",
+                self.height
+            ));
+        }
         if let Some(c) = self.cone
             && !(0.0 <= c.inner && c.inner <= c.outer && c.outer <= PI)
         {
@@ -221,4 +236,119 @@ pub fn validate(ranges: &[LightRange]) -> Result<Vec<LightRange>, String> {
 /// The ambient light on `layer`, if a range covers it (and so it is lit).
 pub fn ambient_at(ranges: &[LightRange], layer: i32) -> Option<Color> {
     ramp::value_at(ranges, layer)
+}
+
+/// What the light buffers hold at a pixel: undirected light (shape lights and rays), the point
+/// lights' summed color and intensity, and their intensity along each half-axis (x right, y up,
+/// z toward the viewer): `plus` along +x, +y, +z, `minus` along -x, -y, -z.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LightSample {
+    pub undirected: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub plus: [f32; 3],
+    pub minus: [f32; 3],
+}
+
+impl LightSample {
+    /// Both samples' light together, as the light pass adds them.
+    pub fn add(&self, other: &LightSample) -> LightSample {
+        let sum = |a: [f32; 3], b: [f32; 3]| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+        LightSample {
+            undirected: sum(self.undirected, other.undirected),
+            color: sum(self.color, other.color),
+            intensity: self.intensity + other.intensity,
+            plus: sum(self.plus, other.plus),
+            minus: sum(self.minus, other.minus),
+        }
+    }
+}
+
+/// What a point light at `at` (facing `facing` radians, for a spot) adds at `pixel`, in world
+/// units with y down: its falloff and cone in the plane times its color, and that intensity
+/// along the half-axes of the direction to it (its height toward the viewer included).
+pub fn point_light_sample(
+    light: &PointLight,
+    at: (f64, f64),
+    facing: f64,
+    pixel: (f64, f64),
+) -> LightSample {
+    let (dx, dy) = (pixel.0 - at.0, pixel.1 - at.1);
+    let d = (dx * dx + dy * dy).sqrt();
+    let angle = if d > 0.0 {
+        let (fx, fy) = (
+            engine_core::math::cos(facing),
+            engine_core::math::sin(facing),
+        );
+        let c = ((dx * fx + dy * fy) / d).clamp(-1.0, 1.0);
+        engine_core::math::acos(c)
+    } else {
+        0.0
+    };
+    let f = (falloff(d, light.radius, light.core) * cone_factor(light.cone, angle)) as f32;
+    // Toward the light: x right, y up (screen y is down), z toward the viewer.
+    let to = [-dx, dy, light.height];
+    let length = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+    let l = if length > 0.0 {
+        to.map(|v| (v / length) as f32)
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let c = light.color;
+    LightSample {
+        undirected: [0.0; 3],
+        color: [c.r * f, c.g * f, c.b * f],
+        intensity: f,
+        plus: l.map(|v| v.max(0.0) * f),
+        minus: l.map(|v| (-v).max(0.0) * f),
+    }
+}
+
+/// A texel's pseudo-normal from its maps (A: right, top, back, has-maps; B: left, bottom,
+/// front, emissive): (right - left, top - bottom, front - back), normalized; facing the viewer
+/// where the maps are equal.
+pub fn pseudo_normal(a: [f32; 4], b: [f32; 4]) -> [f32; 3] {
+    let n = [a[0] - b[0], a[1] - b[1], b[2] - a[2]];
+    let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    if length < 1e-4 {
+        [0.0, 0.0, 1.0]
+    } else {
+        n.map(|v| v / length)
+    }
+}
+
+/// The light a texel with maps `a` and `b` takes from `sample` and the layer's `ambient`. With
+/// maps (A's alpha 1): `(ambient + undirected) * front + color * (max(n, 0) . plus +
+/// max(-n, 0) . minus) / intensity`; without (alpha 0): `ambient + undirected + color`; mixed
+/// by A's alpha between.
+pub fn six_way_light(
+    ambient: [f32; 3],
+    sample: &LightSample,
+    a: [f32; 4],
+    b: [f32; 4],
+) -> [f32; 3] {
+    let n = pseudo_normal(a, b);
+    let shade: f32 = (0..3)
+        .map(|i| n[i].max(0.0) * sample.plus[i] + (-n[i]).max(0.0) * sample.minus[i])
+        .sum();
+    let directional = |i: usize| {
+        if sample.intensity > 0.0 {
+            sample.color[i] * shade / sample.intensity
+        } else {
+            0.0
+        }
+    };
+    let mut out = [0.0; 3];
+    for (i, v) in out.iter_mut().enumerate() {
+        let flat = ambient[i] + sample.undirected[i] + sample.color[i];
+        let mapped = (ambient[i] + sample.undirected[i]) * b[2] + directional(i);
+        *v = flat + (mapped - flat) * a[3];
+    }
+    out
+}
+
+/// A texel's lit amount: the node's, times 1 minus its emissive mask (B's alpha) where it has
+/// maps.
+pub fn texel_lit(lit: f32, a: [f32; 4], b: [f32; 4]) -> f32 {
+    lit * (1.0 - b[3] * a[3])
 }

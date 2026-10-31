@@ -17,6 +17,9 @@
 //!   desaturation, with a UI square on a fogged layer.
 //! - The lit scene: white walls under dark ambient, lit by a point light, a spot, a shape
 //!   light and a light ray, with an emissive square, an unlit square and a ray in the air.
+//! - The six-way scene: spheres painted with six-way light maps, each in its own layer group
+//!   with its own lights (from the right, behind, both sides, the front with an emissive
+//!   mask), and a flat disc without maps.
 
 use engine_render::atlas::AtlasBuilder;
 use engine_render::batch::Stats;
@@ -1399,6 +1402,220 @@ pub fn check_lit_scene(stats: Stats, rgba: &[u8]) -> Result<(), String> {
     for (what, (x, y), ok) in checks {
         if !ok {
             return Err(format!("{what}: ({x}, {y}) is {:?}", pixel(x, y)));
+        }
+    }
+    Ok(())
+}
+
+pub const SIX_SIZE: (u32, u32) = (256, 48);
+const SIX_VIEWPORT: (f64, f64) = (256.0, 48.0);
+const SIX_AMBIENT: f32 = 0.05;
+const SPHERE: TextureId = TextureId(30);
+const GLOWING: TextureId = TextureId(31);
+const DISC: TextureId = TextureId(32);
+
+/// A 32-texel sphere's normal at texel (x, y): x right, y up, z toward the viewer; none
+/// outside its disc.
+fn sphere_normal(x: u32, y: u32) -> Option<[f64; 3]> {
+    let nx = (x as f64 + 0.5 - 16.0) / 16.0;
+    let ny = -(y as f64 + 0.5 - 16.0) / 16.0;
+    let r = nx * nx + ny * ny;
+    (r < 1.0).then(|| [nx, ny, (1.0 - r).sqrt()])
+}
+
+/// A white disc, opaque inside.
+fn disc() -> Image {
+    let mut rgba = Vec::new();
+    for y in 0..32 {
+        for x in 0..32 {
+            let a = if sphere_normal(x, y).is_some() {
+                255
+            } else {
+                0
+            };
+            rgba.extend([255, 255, 255, a]);
+        }
+    }
+    Image::new((32, 32), rgba).unwrap()
+}
+
+/// The sphere's six maps from its normals, with an emissive mask over the middle 8×8 texels
+/// when `glowing`.
+fn sphere_maps(glowing: bool) -> [Image; 2] {
+    use engine_render::atlas::LightMaps;
+    let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let mut six: [Vec<u8>; 6] = Default::default();
+    let mut mask = Vec::new();
+    for y in 0..32 {
+        for x in 0..32 {
+            let n = sphere_normal(x, y).unwrap_or([0.0, 0.0, 1.0]);
+            // Right, top, back, left, bottom, front.
+            let values = [n[0], n[1], -n[2], -n[0], -n[1], n[2]];
+            for (map, v) in six.iter_mut().zip(values) {
+                map.extend([byte(v), 0, 0, 255]);
+            }
+            let inside = (12..20).contains(&x) && (12..20).contains(&y);
+            mask.extend([if glowing && inside { 255 } else { 0 }, 0, 0, 255]);
+        }
+    }
+    let images = six.map(|m| Image::new((32, 32), m).unwrap());
+    let mask = Image::new((32, 32), mask).unwrap();
+    let refs = [
+        &images[0], &images[1], &images[2], &images[3], &images[4], &images[5],
+    ];
+    LightMaps::pack(refs, Some(&mask)).unwrap()
+}
+
+/// A sphere's top-left, its layer and art, and its lights: (x, y, height, brightness).
+type SixWaySphere = ((f64, f64), i32, TextureId, Vec<(f64, f64, f64, f32)>);
+
+/// Where each sphere sits, its layer, and its lights.
+fn six_way_setup() -> Vec<SixWaySphere> {
+    vec![
+        // Lit from the right.
+        ((8.0, 8.0), 0, SPHERE, vec![(50.0, 24.0, 0.0, 1.0)]),
+        // From behind and to the right: a rim.
+        ((56.0, 8.0), 1, SPHERE, vec![(92.0, 24.0, -20.0, 1.0)]),
+        // From both sides.
+        (
+            (104.0, 8.0),
+            2,
+            SPHERE,
+            vec![(96.0, 24.0, 0.0, 1.0), (144.0, 24.0, 0.0, 1.0)],
+        ),
+        // Dimly from the front, glowing in the middle.
+        ((152.0, 8.0), 3, GLOWING, vec![(168.0, 24.0, 40.0, 0.3)]),
+        // A disc without maps, lit from the right: flat.
+        ((200.0, 8.0), 4, DISC, vec![(246.0, 24.0, 0.0, 1.0)]),
+    ]
+}
+
+fn six_way_lamp() -> engine_render::light::PointLight {
+    engine_render::light::PointLight::new(Color::WHITE, 30.0, 12.0)
+}
+
+/// The six-way scene: each sphere (and the flat disc) in its own layer group with its own
+/// lights, under 0.05 ambient.
+pub fn draw_six_way_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> Stats {
+    use engine_render::groups::LayerGroup;
+    use engine_render::light::{Light, LightRange, PointLight};
+    if renderer.region(SPHERE).is_none() {
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.add_lit(SPHERE, disc(), sphere_maps(false));
+        atlas.add_lit(GLOWING, disc(), sphere_maps(true));
+        atlas.add(DISC, disc());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    let groups = (0..5).map(|layer| LayerGroup::new(layer..=layer)).collect();
+    renderer.set_groups(groups).unwrap();
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (128.0, 24.0),
+        zoom: 1.0,
+    });
+    let ambient = Color::linear(SIX_AMBIENT, SIX_AMBIENT, SIX_AMBIENT, 1.0);
+    scene
+        .teleport_lighting(vec![LightRange::new(0..=4, ambient)])
+        .unwrap();
+    for ((x, y), layer, texture, lights) in six_way_setup() {
+        let art = sprite(texture, 32.0, 32.0, 0.0, Color::WHITE);
+        scene.add(Pass::World, None, layer, art, Transform::at(x, y));
+        for (lx, ly, height, v) in lights {
+            let light = PointLight {
+                height,
+                color: Color::linear(v, v, v, 1.0),
+                ..six_way_lamp()
+            };
+            let visual = Visual::Light(Light::Point(light));
+            scene.add(Pass::World, None, layer, visual, Transform::at(lx, ly));
+        }
+    }
+    let frame = scene.frame(1.0, SIX_VIEWPORT);
+    renderer.render(gpu, &frame, SIX_VIEWPORT, target, background())
+}
+
+/// The sRGB level the CPU reference ([`engine_render::light::six_way_light`]) gives a white
+/// texel at `pixel` of the sphere at index `which`.
+fn six_way_expected(which: usize, (px, py): (u32, u32)) -> u8 {
+    use engine_render::light::{
+        LightSample, PointLight, point_light_sample, six_way_light, texel_lit,
+    };
+    let setup = six_way_setup();
+    let ((x0, y0), _, texture, lights) = &setup[which];
+    let (tx, ty) = (px - *x0 as u32, py - *y0 as u32);
+    let maps = if *texture == DISC {
+        ([0.0; 4], [0.0; 4])
+    } else {
+        let [a, b] = sphere_maps(*texture == GLOWING);
+        let at = ((ty * 32 + tx) * 4) as usize;
+        let texel = |m: &Image| {
+            let t = &m.rgba()[at..at + 4];
+            [t[0], t[1], t[2], t[3]].map(|v| v as f32 / 255.0)
+        };
+        (texel(&a), texel(&b))
+    };
+    let center = (px as f64 + 0.5, py as f64 + 0.5);
+    let mut sample = LightSample::default();
+    for &(lx, ly, height, v) in lights {
+        let light = PointLight {
+            height,
+            color: Color::linear(v, v, v, 1.0),
+            ..six_way_lamp()
+        };
+        sample = sample.add(&point_light_sample(&light, (lx, ly), 0.0, center));
+    }
+    let light = six_way_light([SIX_AMBIENT; 3], &sample, maps.0, maps.1);
+    let lit = texel_lit(1.0, maps.0, maps.1);
+    let v = 1.0 + (light[0] - 1.0) * lit;
+    Color::linear(v, v, v, 1.0).to_srgb8()[0]
+}
+
+/// The spheres light by their maps as the CPU reference says, within 4 levels.
+pub fn check_six_way_scene(stats: Stats, rgba: &[u8]) -> Result<(), String> {
+    // One sprite and its lights' draw per group: 5 sprites, 6 lights.
+    if (stats.draws, stats.instances, stats.skipped) != (10, 11, 0) {
+        return Err(format!("stats {stats:?}"));
+    }
+    let pixel = |x: u32, y: u32| pixel(rgba, SIX_SIZE.0, x, y);
+    let checks: [(&str, usize, (u32, u32)); 12] = [
+        ("lit on the right", 0, (37, 24)),
+        ("dark on the left", 0, (11, 24)),
+        ("lit up the right side", 0, (34, 16)),
+        ("a rim on the right", 1, (85, 24)),
+        ("no light on the face", 1, (72, 24)),
+        ("lit on the left", 2, (107, 24)),
+        ("lit on the right too", 2, (133, 24)),
+        ("dark on the face, side-on", 2, (120, 24)),
+        ("glowing in the middle", 3, (168, 24)),
+        ("dimly lit outside the glow", 3, (168, 14)),
+        ("flat art lit by distance alone, near", 4, (229, 24)),
+        ("flat art lit by distance alone, far", 4, (203, 24)),
+    ];
+    for (what, which, (x, y)) in checks {
+        let expected = six_way_expected(which, (x, y));
+        let [r, g, b, a] = pixel(x, y);
+        let ok = r.abs_diff(expected) <= 4 && r.abs_diff(g) <= 1 && g.abs_diff(b) <= 1 && a == 255;
+        if !ok {
+            return Err(format!(
+                "{what}: ({x}, {y}) is {:?}, expected about {expected}",
+                [r, g, b, a]
+            ));
+        }
+    }
+    let level = |x, y| pixel(x, y)[0];
+    let contrasts = [
+        ("the right side over the left", level(37, 24), level(11, 24)),
+        ("the rim over the face", level(85, 24), level(72, 24)),
+        (
+            "both sides over the face",
+            level(107, 24).min(level(133, 24)),
+            level(120, 24),
+        ),
+        ("the glow over its surround", level(168, 24), level(168, 14)),
+    ];
+    for (what, bright, dark) in contrasts {
+        if bright < dark.saturating_add(40) {
+            return Err(format!("{what}: {bright} against {dark}"));
         }
     }
     Ok(())
