@@ -123,3 +123,26 @@ Tests: `tests/events.rs`, plus clearing and outbox behavior in `tests/schedule.r
 - All of these implement `StateHash` and use only exactly rounded arithmetic.
 
 Tests: `tests/ease_enum.rs`, `tests/timeline.rs` (with a 600-step golden covering the clock, a looping playhead, tracks with several eases including a bezier, and events, on native and Wasm) and `tests/scaled_clock.rs`.
+
+## Scene stack (`scene`)
+
+**Decided** (Oct 30): Phase 2 step 5 (`DECISIONS.md`, "Scene stack").
+
+- **`Scene`** (the game's scene type, usually an enum):
+    - `NAMES` lists every kind, and `name()` gives a scene's kind.
+    - `updates_below()` and `draws_below()` say whether the scenes underneath keep updating and keep drawing. Both default to no.
+- **`SceneStack<Sc>`** lives in the game's state, so systems can change it. The changes apply immediately.
+    - `push` covers the old top.
+    - `pop` uncovers the new top, and the popped scene goes to the exited outbox.
+    - `replace` swaps the top. The scene below stays covered and is told nothing, which is my judgment. On an empty stack, `replace` pushes.
+    - `top`, `len`, `scenes()` (bottom to top) and `inbox(position)` read it.
+- **Running and drawing:** `active()` and `visible()` list the scenes that update and draw, bottom to top. Each stops at the first scene, from the top, that doesn't let the one below continue.
+- **Lifecycle:** `Entered`, `Covered` and `Uncovered` wait in each scene's inbox. While a scene's schedule runs, `current()` and `current_events()` give it the scene and its events, once. Departed scenes queue in an outbox of the latest 64, which the game or host takes with `drain_exited()`.
+- **`Director`:**
+    - `Director::builder(|s| &mut s.scenes).scene(name, schedule)...build()` checks that every name in `NAMES` has exactly one schedule. It returns duplicate, unknown and missing names as `DirectorError`s.
+    - `run(&mut state, &input)` runs the lowest active scene not yet run this step, then looks again, so each scene runs at most once per step, bottom to top, and a scene pushed or uncovered mid-step runs in the same step.
+    - It panics after 64 scene runs in one step, which only a runaway chain of pushes reaches (my judgment).
+    - Each schedule clears its own registered queues when it finishes.
+- **`StateHash`** covers each scene and its undelivered events. It leaves out entry ids and the exited outbox, which is outside the simulation.
+
+Tests: `tests/scene.rs`.

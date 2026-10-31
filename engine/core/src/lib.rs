@@ -7,6 +7,7 @@ pub mod hash;
 pub mod math;
 pub mod rng;
 pub mod scaled_clock;
+pub mod scene;
 pub mod schedule;
 pub mod state_hash;
 pub mod timeline;
