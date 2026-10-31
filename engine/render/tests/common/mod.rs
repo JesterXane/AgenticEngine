@@ -19,6 +19,12 @@
 //!   light and a light ray, with an emissive square, an unlit square and a ray in the air.
 //! - The bloom scene: a very bright glow in a blooming group, the same in a group that doesn't
 //!   bloom, and a dim square below the threshold.
+//! - The finish scene: a grey strip from black to 4 times white, a reddish square graded by a
+//!   mix of a red-blue swap LUT and the identity, under exposure and a vignette, and a UI
+//!   square.
+//!
+//! The scenes before the final pass (step 6) turn its tone mapping and dither off
+//! ([`untoned`]), so each keeps testing its own feature.
 //! - The six-way scene: spheres painted with six-way light maps, each in its own layer group
 //!   with its own lights (from the right, behind, both sides, the front with an emissive
 //!   mask), and a flat disc without maps.
@@ -120,6 +126,7 @@ pub fn renderer(gpu: &Gpu, samples: u32) -> Renderer {
 
 pub fn sprite_scene() -> Scene {
     let mut scene = Scene::default();
+    untoned(&mut scene);
     scene.teleport_view(View {
         center: (48.0, 32.0),
         zoom: 1.0,
@@ -808,6 +815,7 @@ pub fn draw_group_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> 
     near.zoom = 1.2;
     renderer.set_groups(vec![far, near]).unwrap();
     let mut scene = Scene::default();
+    untoned(&mut scene);
     scene.teleport_view(View {
         center: (64.0, 36.0),
         zoom: 1.0,
@@ -896,6 +904,7 @@ pub fn draw_hdr_proof(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
         .set_groups(vec![LayerGroup::new(-10..=-1), LayerGroup::new(1..=10)])
         .unwrap();
     let mut scene = Scene::default();
+    untoned(&mut scene);
     scene.teleport_view(View {
         center: (32.0, 24.0),
         zoom: 1.0,
@@ -988,6 +997,7 @@ pub fn draw_look_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target, scal
     far.blur = 4.0;
     renderer.set_groups(vec![far]).unwrap();
     let mut scene = Scene::default();
+    untoned(&mut scene);
     scene.teleport_view(View {
         center: (64.0, 36.0),
         zoom: 1.0,
@@ -1141,6 +1151,7 @@ pub fn add_fogged_kinds(gpu: &Gpu, renderer: &mut Renderer) {
 pub fn draw_fogged_kinds(gpu: &Gpu, renderer: &mut Renderer, target: &Target, fogged: bool) {
     use engine_render::fog::{Fog, FogRange};
     let mut scene = Scene::default();
+    untoned(&mut scene);
     scene.teleport_view(View {
         center: (64.0, 36.0),
         zoom: 1.0,
@@ -1237,6 +1248,7 @@ pub fn draw_lit_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> St
         renderer.load_atlas(gpu, &atlas).unwrap();
     }
     let mut scene = Scene::default();
+    untoned(&mut scene);
     scene.teleport_view(View {
         center: (80.0, 45.0),
         zoom: 1.0,
@@ -1511,6 +1523,7 @@ pub fn draw_six_way_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -
     let groups = (0..5).map(|layer| LayerGroup::new(layer..=layer)).collect();
     renderer.set_groups(groups).unwrap();
     let mut scene = Scene::default();
+    untoned(&mut scene);
     scene.teleport_view(View {
         center: (128.0, 24.0),
         zoom: 1.0,
@@ -1648,6 +1661,7 @@ pub fn draw_bloom_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target, on:
         .set_groups(vec![LayerGroup::new(-10..=-1), dull])
         .unwrap();
     let mut scene = Scene::default();
+    untoned(&mut scene);
     scene.teleport_view(View {
         center: (64.0, 36.0),
         zoom: 1.0,
@@ -1728,6 +1742,164 @@ pub fn check_bloom_scene(rgba: &[u8]) -> Result<(), String> {
         if !ok {
             return Err(format!("{what}: ({x}, {y}) is {:?}", pixel(x, y)));
         }
+    }
+    Ok(())
+}
+
+/// No tone mapping or dither: HDR clamps at the output, as before the final pass.
+pub fn untoned(scene: &mut Scene) {
+    use engine_render::finish::Finish;
+    let finish = Finish {
+        tone_map: false,
+        dither: false,
+        ..Finish::DEFAULT
+    };
+    scene.teleport_finish(finish).unwrap();
+}
+
+pub const FINISH_SIZE: (u32, u32) = (128, 72);
+const FINISH_VIEWPORT: (f64, f64) = (128.0, 72.0);
+const SWAP_LUT: engine_render::lut::LutId = engine_render::lut::LutId(1);
+const IDENTITY_LUT: engine_render::lut::LutId = engine_render::lut::LutId(2);
+/// The strip's squares: linear white times each.
+const STRIP: [f32; 8] = [0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.5, 4.0];
+const REDDISH: [f32; 3] = [0.5, 0.0, 0.1];
+
+fn swap_lut() -> engine_render::lut::Lut {
+    let text = "LUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n";
+    engine_render::lut::Lut::parse_cube(text).unwrap()
+}
+
+fn finish() -> engine_render::finish::Finish {
+    use engine_render::finish::{Finish, Grade, Vignette};
+    Finish {
+        exposure: 0.5,
+        grade: Some(Grade {
+            from: SWAP_LUT,
+            to: IDENTITY_LUT,
+            mix: 0.25,
+        }),
+        vignette: Some(Vignette {
+            strength: 0.8,
+            radius: 0.9,
+            softness: 0.4,
+            color: Color::BLACK,
+        }),
+        ..Finish::DEFAULT
+    }
+}
+
+/// The finish scene, in viewport pixels: the strip's 16-pixel squares across y 28 to 44, the
+/// reddish square at (56, 52) to (72, 68), and a red UI square at (100, 4) to (108, 12).
+pub fn draw_finish_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    use engine_render::lut::Lut;
+    if renderer.region(WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+        renderer.add_lut(gpu, SWAP_LUT, &swap_lut()).unwrap();
+        renderer
+            .add_lut(gpu, IDENTITY_LUT, &Lut::identity(2))
+            .unwrap();
+    }
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (64.0, 36.0),
+        zoom: 1.0,
+    });
+    scene.teleport_finish(finish()).unwrap();
+    for (i, v) in STRIP.iter().enumerate() {
+        let tint = Color::linear(*v, *v, *v, 1.0);
+        let at = Transform::at(i as f64 * 16.0, 28.0);
+        scene.add(Pass::World, None, 0, white_sprite(16.0, 16.0, tint), at);
+    }
+    let [r, g, b] = REDDISH;
+    let reddish = white_sprite(16.0, 16.0, Color::linear(r, g, b, 1.0));
+    scene.add(Pass::World, None, 0, reddish, Transform::at(56.0, 52.0));
+    let ui = white_sprite(8.0, 8.0, Color::linear(1.0, 0.0, 0.0, 1.0));
+    scene.add(Pass::Screen, None, 0, ui, Transform::at(100.0, 4.0));
+    let frame = scene.frame(1.0, FINISH_VIEWPORT);
+    renderer.render(gpu, &frame, FINISH_VIEWPORT, target, Color::BLACK);
+}
+
+fn encode(v: f32) -> f32 {
+    if v <= 0.0031308 {
+        v * 12.92
+    } else {
+        1.055 * engine_core::math::pow(v as f64, 1.0 / 2.4) as f32 - 0.055
+    }
+}
+
+fn decode(v: f32) -> f32 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        engine_core::math::pow(((v + 0.055) / 1.055) as f64, 2.4) as f32
+    }
+}
+
+/// What the CPU reference gives `color` (linear) at `pixel`: exposed, tone mapped, graded by
+/// the mix of the two LUTs (resampled as the renderer does), vignetted, as sRGB bytes. In 8-bit
+/// the scene first clamps at 1.
+fn finished(color: [f32; 3], (x, y): (u32, u32), hdr: bool) -> [u8; 3] {
+    use engine_render::finish::{tone_map, vignette_amount};
+    use engine_render::lut::{LUT_SIZE, Lut};
+    let f = finish();
+    let scene = if hdr {
+        color
+    } else {
+        color.map(|v| v.min(1.0))
+    };
+    let exposure = engine_core::math::exp2(f.exposure) as f32;
+    let toned = tone_map(scene.map(|v| v * exposure));
+    let encoded = toned.map(|v| encode(v.clamp(0.0, 1.0)));
+    let grade = f.grade.unwrap();
+    let from = swap_lut().resample(LUT_SIZE).sample(encoded);
+    let to = Lut::identity(2).resample(LUT_SIZE).sample(encoded);
+    let mix = grade.mix as f32;
+    let graded: [f32; 3] = std::array::from_fn(|i| decode(from[i] + (to[i] - from[i]) * mix));
+    let uv = (
+        (x as f32 + 0.5) / FINISH_SIZE.0 as f32,
+        (y as f32 + 0.5) / FINISH_SIZE.1 as f32,
+    );
+    let amount = vignette_amount(uv, &f.vignette.unwrap());
+    let out = graded.map(|v| v * (1.0 - amount));
+    out.map(|v| (encode(v.clamp(0.0, 1.0)) * 255.0).round() as u8)
+}
+
+/// Every square as the CPU reference says, within 2 levels (the dither, and 8-bit's own
+/// rounding); the UI untouched; the vignette darkening the corners and not the middle.
+pub fn check_finish_scene(hdr: bool, rgba: &[u8]) -> Result<(), String> {
+    let pixel = |x: u32, y: u32| pixel(rgba, FINISH_SIZE.0, x, y);
+    let mut checks: Vec<(String, (u32, u32), [f32; 3])> = STRIP
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| (format!("the strip at {v}"), (i as u32 * 16 + 8, 36), [v; 3]))
+        .collect();
+    checks.push(("the graded reddish square".into(), (64, 60), REDDISH));
+    for (what, (x, y), color) in checks {
+        let expected = finished(color, (x, y), hdr);
+        let [r, g, b, a] = pixel(x, y);
+        let ok = [r, g, b]
+            .iter()
+            .zip(expected)
+            .all(|(got, want)| got.abs_diff(want) <= 2);
+        if !ok || a != 255 {
+            return Err(format!(
+                "{what}: ({x}, {y}) is {:?}, expected about {expected:?}",
+                [r, g, b, a]
+            ));
+        }
+    }
+    if pixel(104, 8) != [255, 0, 0, 255] {
+        return Err(format!("the UI is untouched: {:?}", pixel(104, 8)));
+    }
+    // The last square, darker toward the screen's edge.
+    let (edge, inner) = (pixel(126, 36)[0], pixel(113, 36)[0]);
+    if edge + 4 > inner {
+        return Err(format!(
+            "the vignette darkens the edge: {edge} against {inner}"
+        ));
     }
     Ok(())
 }

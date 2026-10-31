@@ -20,7 +20,7 @@
 //!   (MSAA only at full scale), cleared transparent. In HDR the groups are
 //!   [`HDR_GROUP_FORMAT`] and composite back to front, upscaled linearly, into one
 //!   [`HDR_SCENE_FORMAT`] scene target cleared to the clear color, which is then copied to the
-//!   output (clamped there until tone mapping). In 8-bit the groups composite straight over the
+//!   output through the final pass. In 8-bit the groups composite straight over the
 //!   cleared output. The screen pass draws last, onto the output. In 8-bit without groups the
 //!   frame draws straight into the target, as before groups.
 //! - **Blur and fog** (`DECISIONS.md`, "Per-group blur and per-layer fog"): a blurred group's
@@ -46,6 +46,10 @@
 //!   chain of half-size mips, downsampled down the chain and tent-upsampled back up, each
 //!   added into the next larger mip ([`crate::bloom`]); the output pass adds `strength` times
 //!   the first mip over the mip count to the scene.
+//! - **Final pass** (`DECISIONS.md`, "Final pass"): in HDR, and in 8-bit when the frame's finish
+//!   asks for exposure, a grade or a vignette (through an 8-bit scene target), the output pass
+//!   draws the scene through one shader: bloom added, exposure, tone mapping, a mix of two LUTs,
+//!   the vignette and the dither ([`crate::finish`]). Then the screen pass draws on top.
 //! - **Uniforms:** each pass's globals (its viewport and light scale) and each offscreen pass's parameters (the
 //!   part of the target it reads, and blur taps) are slots of one buffer each, bound with
 //!   dynamic offsets.
@@ -57,8 +61,10 @@ use crate::batch::{
 };
 use crate::bloom::{DOWNSAMPLE_WEIGHTS, TENT_WEIGHTS, mip_sizes};
 use crate::color::Color;
+use crate::finish::{COMPRESSION_START, DESATURATION, Finish, f16_bits};
 use crate::gpu::{Gpu, TARGET_FORMAT, Target};
 use crate::groups::{LayerGroup, blur_taps, guard_band, split, validate};
+use crate::lut::{LUT_SIZE, Lut, LutId};
 use crate::scene::{Frame, MeshId, PassFrame, TextId, TextureId, Visual};
 use crate::shapes::{
     BucketCache, MESH_VERTEX_BYTES, RAMP_WIDTH, Shape, bucket_tolerance, ramp, tessellate,
@@ -830,18 +836,109 @@ fn bloom_up_fs() -> String {
     )
 }
 
-/// The output copy with bloom: the scene plus the first bloom mip times the amount (strength
-/// over the mip count).
-const COPY_BLOOM_FS: &str = r#"
+/// The final pass ([`crate::finish`]): the scene plus the first bloom mip times the amount
+/// (bloom's strength over its mips), times the exposure, tone mapped (Khronos PBR Neutral
+/// without its offset), encoded to sRGB and graded by a mix of two LUTs (sampled at texel
+/// centers), vignetted toward its color, and dithered by interleaved gradient noise in encoded
+/// space. `taps[0]` holds the exposure factor and the tone map, dither and grade switches;
+/// `taps[1]` the mix and the vignette's strength, radius and softness; `taps[2]` its color.
+fn final_fs() -> String {
+    let lut = LUT_SIZE as f32;
+    format!(
+        r#"
 @group(2) @binding(0) var bloom_map: texture_2d<f32>;
 @group(2) @binding(1) var bloom_sampler: sampler;
+@group(3) @binding(0) var lut_from: texture_3d<f32>;
+@group(3) @binding(1) var lut_to: texture_3d<f32>;
+@group(3) @binding(2) var lut_sampler: sampler;
 
-@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+fn encode(c: vec3<f32>) -> vec3<f32> {{
+    let low = c * 12.92;
+    let high = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+    return select(high, low, c <= vec3(0.0031308));
+}}
+
+fn decode(c: vec3<f32>) -> vec3<f32> {{
+    let low = c / 12.92;
+    let high = pow((c + 0.055) / 1.055, vec3(2.4));
+    return select(high, low, c <= vec3(0.04045));
+}}
+
+fn neutral(c: vec3<f32>) -> vec3<f32> {{
+    let ks = {ks:?};
+    let kd = {kd:?};
+    let p = max(c.r, max(c.g, c.b));
+    if p <= ks {{
+        return c;
+    }}
+    let pn = 1.0 - (1.0 - ks) * (1.0 - ks) / (p + 1.0 - 2.0 * ks);
+    let g = 1.0 / (kd * (p - pn) + 1.0);
+    return c * pn / p * g + vec3(pn * (1.0 - g));
+}}
+
+fn ign(p: vec2<f32>) -> f32 {{
+    let inner = 0.06711056 * floor(p.x) + 0.00583715 * floor(p.y);
+    return fract(52.9829189 * fract(inner));
+}}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {{
     let scene = textureSample(source, source_sampler, in.uv);
     let glow = textureSample(bloom_map, bloom_sampler, in.uv).rgb;
-    return vec4(scene.rgb + glow * params.amount, scene.a);
+    let f = params.taps[0];
+    let g = params.taps[1];
+    var c = (scene.rgb + glow * params.amount) * f.x;
+    if f.y > 0.5 {{
+        c = neutral(c);
+    }}
+    if f.w > 0.5 {{
+        let coord = encode(clamp(c, vec3(0.0), vec3(1.0))) * ({lut:?} - 1.0) / {lut:?} + 0.5 / {lut:?};
+        let a = textureSampleLevel(lut_from, lut_sampler, coord, 0.0).rgb;
+        let b = textureSampleLevel(lut_to, lut_sampler, coord, 0.0).rgb;
+        c = decode(a + (b - a) * g.x);
+    }}
+    if g.y > 0.0 {{
+        let d = length((in.uv - 0.5) * 2.0);
+        let t = clamp((d - g.z) / g.w, 0.0, 1.0);
+        c = mix(c, params.taps[2].rgb, g.y * t * t * (3.0 - 2.0 * t));
+    }}
+    if f.z > 0.5 {{
+        let n = (ign(in.position.xy) - 0.5) / 255.0;
+        c = decode(clamp(encode(clamp(c, vec3(0.0), vec3(1.0))) + n, vec3(0.0), vec3(1.0)));
+    }}
+    return vec4(c, scene.a);
+}}
+"#,
+        ks = COMPRESSION_START,
+        kd = DESATURATION,
+        lut = lut,
+    )
 }
-"#;
+
+/// The final pass's parameters: the bloom amount and the finish's settings.
+fn final_params(finish: &Finish, bloom: f32, grade: bool) -> Vec<u8> {
+    let exposure = engine_core::math::exp2(finish.exposure) as f32;
+    let switch = |on: bool| if on { 1.0 } else { 0.0 };
+    let mix = finish.grade.map_or(0.0, |g| g.mix as f32);
+    let (vignette, color) = match finish.vignette {
+        Some(v) => (
+            [v.strength as f32, v.radius as f32, v.softness as f32],
+            [v.color.r, v.color.g, v.color.b],
+        ),
+        None => ([0.0; 3], [0.0; 3]),
+    };
+    let mut values: Vec<f32> = ALL.to_vec();
+    values.extend([0.0, 0.0, 0.0, bloom]);
+    values.extend([
+        exposure,
+        switch(finish.tone_map),
+        switch(finish.dither),
+        switch(grade),
+    ]);
+    values.extend([mix, vignette[0], vignette[1], vignette[2]]);
+    values.extend([color[0], color[1], color[2], 0.0]);
+    values.resize((PARAMS_BYTES / 4) as usize, 0.0);
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
 
 /// The bytes of one pass's globals: its viewport in logical pixels and the ramp rows.
 const GLOBALS_BYTES: u64 = 16;
@@ -1013,8 +1110,6 @@ enum Kind {
     SixLightRays,
     /// An offscreen target drawn over the pass with premultiplied "over" blending.
     Over,
-    /// An offscreen target copied into the pass.
-    Copy,
     /// One direction of a group's blur, from one offscreen target into another.
     Blur,
     /// The scene composite into the scene and the bloom source.
@@ -1023,8 +1118,8 @@ enum Kind {
     BloomFirst,
     BloomDown,
     BloomUp,
-    /// The output copy with bloom added.
-    CopyBloom,
+    /// The output pass from the scene target: the finish.
+    Final,
 }
 
 const ITEM_KINDS: [Kind; 4] = [Kind::Sprites, Kind::Meshes, Kind::Text, Kind::Rays];
@@ -1171,6 +1266,52 @@ fn light_targets(
         views,
         bind_group,
     }
+}
+
+/// A LUT as a [`LUT_SIZE`]³ `Rgba16Float` 3D texture (red along x, green y, blue z).
+fn lut_texture(gpu: &Gpu, lut: &Lut) -> wgpu::TextureView {
+    let table = lut.resample(LUT_SIZE);
+    let n = LUT_SIZE as u32;
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("grading lut"),
+        size: wgpu::Extent3d {
+            width: n,
+            height: n,
+            depth_or_array_layers: n,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D3,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let bytes: Vec<u8> = table
+        .entries()
+        .iter()
+        .flat_map(|[r, g, b]| [*r, *g, *b, 1.0])
+        .flat_map(|v| f16_bits(v).to_le_bytes())
+        .collect();
+    gpu.queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(n * 8),
+            rows_per_image: Some(n),
+        },
+        wgpu::Extent3d {
+            width: n,
+            height: n,
+            depth_or_array_layers: n,
+        },
+    );
+    texture.create_view(&Default::default())
 }
 
 /// A 1×1 `Rgba8Unorm` texture of zeros: no light, no maps.
@@ -1525,6 +1666,13 @@ pub struct Renderer {
     /// Each group's light buffer, for groups with lights.
     group_lights: Vec<Option<LightTarget>>,
     scene_target: Option<Offscreen>,
+    /// Grading LUTs by id, as 3D textures; the layout and sampler that read two of them.
+    luts: HashMap<LutId, wgpu::TextureView>,
+    lut_layout: wgpu::BindGroupLayout,
+    lut_sampler: wgpu::Sampler,
+    /// Read in the final pass where there is no grade or bloom.
+    no_lut: wgpu::TextureView,
+    no_bloom: wgpu::BindGroup,
     /// Bloom's source (the scene's blooming part) and its chain of mips.
     bloom_source: Option<Offscreen>,
     bloom_mips: Vec<Option<Offscreen>>,
@@ -1690,6 +1838,27 @@ impl Renderer {
             ],
         });
         let black = black_texture(gpu);
+        let lut_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D3,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let lut_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("grading luts"),
+            entries: &[lut_entry(0), lut_entry(1), sampler_entry(2)],
+        });
+        let lut_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("grading luts"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let no_lut = lut_texture(gpu, &Lut::identity(2));
         let no_light = light_targets(gpu, &light_layout, &black, LIGHT_FORMAT_8BIT, (1, 1), false);
         let sprite_page_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1764,6 +1933,20 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let no_bloom = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("no bloom"),
+            layout: &composite_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&black),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&composite_sampler),
+                },
+            ],
+        });
         let globals = Slots::new(gpu, &globals_layout, GLOBALS_BYTES, 1);
         let params = Slots::new(gpu, &params_layout, PARAMS_BYTES, 1);
         let ramps = Ramps::new(gpu, &ramp_layout, &ramp_sampler, 1);
@@ -1799,6 +1982,11 @@ impl Renderer {
             scene_target: None,
             bloom_source: None,
             bloom_mips: Vec::new(),
+            luts: HashMap::new(),
+            lut_layout,
+            lut_sampler,
+            no_lut,
+            no_bloom,
             fonts: HashMap::new(),
             font_pages: Vec::new(),
             texts: HashMap::new(),
@@ -1956,13 +2144,13 @@ impl Renderer {
             | Kind::SixLightRays => {
                 unreachable!("six-way kinds map to their light kinds")
             }
-            Kind::Over | Kind::Copy => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
+            Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::Blur => format!("{OFFSCREEN_SHADER}{BLUR_FS}"),
             Kind::OverBloom => format!("{OFFSCREEN_SHADER}{COMPOSITE_BLOOM_FS}"),
             Kind::BloomFirst => format!("{OFFSCREEN_SHADER}{BLOOM_COMMON}{BLOOM_FIRST_FS}"),
             Kind::BloomDown => format!("{OFFSCREEN_SHADER}{BLOOM_COMMON}{}", bloom_down_fs()),
             Kind::BloomUp => format!("{OFFSCREEN_SHADER}{}", bloom_up_fs()),
-            Kind::CopyBloom => format!("{OFFSCREEN_SHADER}{COPY_BLOOM_FS}"),
+            Kind::Final => format!("{OFFSCREEN_SHADER}{}", final_fs()),
         };
         let desc = match kind {
             Kind::Sprites | Kind::LightSprites => PipelineDesc {
@@ -2077,34 +2265,37 @@ impl Renderer {
             | Kind::SixLightRays => {
                 unreachable!("six-way kinds map to their light kinds")
             }
-            Kind::OverBloom
-            | Kind::BloomFirst
-            | Kind::BloomDown
-            | Kind::BloomUp
-            | Kind::CopyBloom => PipelineDesc {
-                label: "bloom",
-                entry: "fs",
-                format,
-                source: &source,
-                layouts: if kind == Kind::CopyBloom {
-                    &[
-                        Some(&self.composite_layout),
-                        Some(&self.params_layout),
-                        Some(&self.composite_layout),
-                    ]
-                } else {
-                    &[Some(&self.composite_layout), Some(&self.params_layout)]
-                },
-                buffers: &[],
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                blend: match kind {
-                    Kind::OverBloom => over,
-                    Kind::BloomUp => Some(ADD),
-                    _ => None,
-                },
-                samples,
-            },
-            Kind::Over | Kind::Copy | Kind::Blur => PipelineDesc {
+            Kind::OverBloom | Kind::BloomFirst | Kind::BloomDown | Kind::BloomUp | Kind::Final => {
+                PipelineDesc {
+                    label: if kind == Kind::Final {
+                        "final"
+                    } else {
+                        "bloom"
+                    },
+                    entry: "fs",
+                    format,
+                    source: &source,
+                    layouts: if kind == Kind::Final {
+                        &[
+                            Some(&self.composite_layout),
+                            Some(&self.params_layout),
+                            Some(&self.composite_layout),
+                            Some(&self.lut_layout),
+                        ]
+                    } else {
+                        &[Some(&self.composite_layout), Some(&self.params_layout)]
+                    },
+                    buffers: &[],
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    blend: match kind {
+                        Kind::OverBloom => over,
+                        Kind::BloomUp => Some(ADD),
+                        _ => None,
+                    },
+                    samples,
+                }
+            }
+            Kind::Over | Kind::Blur => PipelineDesc {
                 label: if kind == Kind::Blur {
                     "blur"
                 } else {
@@ -2197,6 +2388,21 @@ impl Renderer {
 
     pub fn region(&self, id: TextureId) -> Option<Region> {
         self.regions.get(&id).copied()
+    }
+
+    /// Registers a grading LUT, resampled to [`LUT_SIZE`]³, for finishes' grades. Fails if
+    /// `id` is taken.
+    pub fn add_lut(&mut self, gpu: &Gpu, id: LutId, lut: &Lut) -> Result<(), String> {
+        if self.luts.contains_key(&id) {
+            return Err(format!("{id:?} is already added"));
+        }
+        self.luts.insert(id, lut_texture(gpu, lut));
+        Ok(())
+    }
+
+    /// Frees a LUT; grades using it draw ungraded. False if it wasn't added.
+    pub fn remove_lut(&mut self, id: LutId) -> bool {
+        self.luts.remove(&id).is_some()
     }
 
     /// Registers a shape for the scene's `Mesh` visuals. Fails if it doesn't validate or
@@ -2798,7 +3004,10 @@ impl Renderer {
                 .items
                 .iter()
                 .any(|i| matches!(i.visual, Visual::Light(_)));
-        let direct = !self.hdr && self.groups.is_empty() && !lit;
+        let finish = frame.finish;
+        // 8-bit runs the final pass only when the finish asks for more than tone mapping.
+        let finished = self.hdr || finish.needs_8_bit_pass();
+        let direct = !self.hdr && self.groups.is_empty() && !lit && !finished;
         let mut groups = if direct {
             Vec::new()
         } else {
@@ -2936,13 +3145,20 @@ impl Renderer {
                 params_slots.push(params(ALL, texel(size), 0.0, &[]));
             }
             params_slots.push(params(ALL, [0.0; 2], 0.0, &[(bloom.radius, 0.0)]));
-            let amount = (bloom.strength / bloom_sizes.len() as f64) as f32;
-            params_slots.push(params(ALL, [0.0; 2], amount, &[]));
         }
-        let (bloom_up, bloom_copy) = (
-            bloom_first + bloom_sizes.len(),
-            bloom_first + bloom_sizes.len() + 1,
-        );
+        let bloom_up = bloom_first + bloom_sizes.len();
+        // The final pass: the bloom amount (strength over the mips) and the finish. A grade
+        // whose LUTs aren't added draws ungraded.
+        let graded = finish
+            .grade
+            .filter(|g| self.luts.contains_key(&g.from) && self.luts.contains_key(&g.to));
+        let bloom_amount = if bloom_on {
+            (bloom.strength / bloom_sizes.len() as f64) as f32
+        } else {
+            0.0
+        };
+        let final_slot = params_slots.len();
+        params_slots.push(final_params(&finish, bloom_amount, graded.is_some()));
         self.params.write(gpu, &self.params_layout, &params_slots);
         let mut bytes = Vec::with_capacity(batches.instances.len() * INSTANCE_BYTES as usize);
         for instance in &batches.instances {
@@ -3057,7 +3273,12 @@ impl Renderer {
             }
             group_samples.push(samples);
         }
-        if self.hdr {
+        let scene_format = if self.hdr {
+            HDR_SCENE_FORMAT
+        } else {
+            TARGET_FORMAT
+        };
+        if finished {
             let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
             let size = target.size;
             fit_offscreen(
@@ -3065,11 +3286,11 @@ impl Renderer {
                 gpu,
                 layout,
                 sampler,
-                HDR_SCENE_FORMAT,
+                scene_format,
                 size,
             );
-            self.pipeline(gpu, Kind::Over, HDR_SCENE_FORMAT, 1);
-            self.pipeline(gpu, Kind::Copy, TARGET_FORMAT, self.samples);
+            self.pipeline(gpu, Kind::Over, scene_format, 1);
+            self.pipeline(gpu, Kind::Final, TARGET_FORMAT, self.samples);
             if bloom_on {
                 let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
                 fit_offscreen(
@@ -3094,7 +3315,6 @@ impl Renderer {
                 ] {
                     self.pipeline(gpu, kind, HDR_SCENE_FORMAT, 1);
                 }
-                self.pipeline(gpu, Kind::CopyBloom, TARGET_FORMAT, self.samples);
             }
         } else if !direct {
             self.pipeline(gpu, Kind::Over, TARGET_FORMAT, self.samples);
@@ -3201,7 +3421,7 @@ impl Renderer {
             }
         };
         let bloom_source = self.bloom_source.as_ref().filter(|_| bloom_on);
-        if let Some(scene) = self.scene_target.as_ref().filter(|_| self.hdr) {
+        if let Some(scene) = self.scene_target.as_ref().filter(|_| finished) {
             let query = timer.begin_pass("frame", &mut encoder);
             {
                 let load = wgpu::LoadOp::Clear(clear);
@@ -3214,7 +3434,7 @@ impl Renderer {
                     None => {
                         let mut pass =
                             begin_pass(&mut encoder, "scene", &scene.view, None, load, &query);
-                        pass.set_pipeline(&self.pipelines[&(Kind::Over, HDR_SCENE_FORMAT, 1)]);
+                        pass.set_pipeline(&self.pipelines[&(Kind::Over, scene_format, 1)]);
                         pass
                     }
                 };
@@ -3273,24 +3493,40 @@ impl Renderer {
                 load,
                 &frame_query,
             );
-            if self.hdr {
-                let scene = self.scene_target.as_ref().expect("the HDR scene target");
+            if finished {
+                let scene = self.scene_target.as_ref().expect("the scene target");
                 let first_mip = self.bloom_mips.first().and_then(Option::as_ref);
-                match first_mip.filter(|_| bloom_on) {
-                    Some(mip) => {
-                        let copy = &self.pipelines[&(Kind::CopyBloom, TARGET_FORMAT, self.samples)];
-                        pass.set_pipeline(copy);
-                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(bloom_copy)]);
-                        pass.set_bind_group(2, &mip.bind_group, &[]);
-                    }
-                    None => {
-                        pass.set_pipeline(
-                            &self.pipelines[&(Kind::Copy, TARGET_FORMAT, self.samples)],
-                        );
-                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(0)]);
-                    }
-                }
+                let glow = match first_mip.filter(|_| bloom_on) {
+                    Some(mip) => &mip.bind_group,
+                    None => &self.no_bloom,
+                };
+                let (from, to) = match graded {
+                    Some(g) => (&self.luts[&g.from], &self.luts[&g.to]),
+                    None => (&self.no_lut, &self.no_lut),
+                };
+                let luts = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("grading luts"),
+                    layout: &self.lut_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(from),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(to),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::Sampler(&self.lut_sampler),
+                        },
+                    ],
+                });
+                pass.set_pipeline(&self.pipelines[&(Kind::Final, TARGET_FORMAT, self.samples)]);
                 pass.set_bind_group(0, &scene.bind_group, &[]);
+                pass.set_bind_group(1, &slots.bind_group, &[slots.offset(final_slot)]);
+                pass.set_bind_group(2, glow, &[]);
+                pass.set_bind_group(3, &luts, &[]);
                 pass.draw(0..3, 0..1);
             } else if !direct {
                 pass.set_pipeline(&self.pipelines[&(Kind::Over, TARGET_FORMAT, self.samples)]);

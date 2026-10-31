@@ -12,12 +12,14 @@
 //! subtree; groups draw nothing themselves.
 //!
 //! The scene also keeps the world's fog ranges ([`crate::fog`]), ambient light ranges
-//! ([`crate::light`]), bloom settings ([`crate::bloom`]) and time (seconds, for animated looks
+//! ([`crate::light`]), bloom and final-pass settings ([`crate::bloom`], [`crate::finish`]) and
+//! time (seconds, for animated looks
 //! such as rays' dust) beside the view, blended between steps like it. Each node has a lit amount (0 to 1, default 1): how
 //! much light and ambient change it where its layer is lit; 0 is emissive.
 
 use crate::bloom::Bloom;
 use crate::color::Color;
+use crate::finish::Finish;
 use crate::fog::{self, FogRange};
 use crate::light::{Light, LightRange, Ray};
 use crate::ramp;
@@ -151,7 +153,7 @@ pub struct PassFrame {
 
 /// Everything a backend draws for one frame: the world pass, then the screen pass on top, the
 /// interpolated view the world pass was made with (layer groups see it through their parallax
-/// and zoom), the interpolated scene time in seconds, and the interpolated bloom.
+/// and zoom), the interpolated scene time in seconds, and the interpolated bloom and finish.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     pub world: PassFrame,
@@ -159,6 +161,7 @@ pub struct Frame {
     pub view: View,
     pub time: f64,
     pub bloom: Bloom,
+    pub finish: Finish,
 }
 
 #[derive(Clone, Debug)]
@@ -188,6 +191,8 @@ pub struct Scene {
     time_current: f64,
     bloom_previous: Bloom,
     bloom_current: Bloom,
+    finish_previous: Finish,
+    finish_current: Finish,
 }
 
 impl Default for Scene {
@@ -209,6 +214,8 @@ impl Default for Scene {
             time_current: 0.0,
             bloom_previous: Bloom::OFF,
             bloom_current: Bloom::OFF,
+            finish_previous: Finish::DEFAULT,
+            finish_current: Finish::DEFAULT,
         }
     }
 }
@@ -341,6 +348,7 @@ impl Scene {
         self.lighting_previous.clone_from(&self.lighting_current);
         self.time_previous = self.time_current;
         self.bloom_previous = self.bloom_current;
+        self.finish_previous = self.finish_current;
     }
 
     /// The world pass's new view, blended from the previous step's.
@@ -425,6 +433,26 @@ impl Scene {
         Ok(())
     }
 
+    /// The final pass's settings ([`Finish::DEFAULT`] unless set).
+    pub fn finish(&self) -> Finish {
+        self.finish_current
+    }
+
+    /// New final-pass settings (checked by [`Finish::check`]), blended from the previous
+    /// step's. Bad settings leave the finish unchanged.
+    pub fn set_finish(&mut self, finish: Finish) -> Result<(), String> {
+        finish.check()?;
+        self.finish_current = finish;
+        Ok(())
+    }
+
+    /// New final-pass settings, without blending.
+    pub fn teleport_finish(&mut self, finish: Finish) -> Result<(), String> {
+        self.set_finish(finish)?;
+        self.finish_previous = finish;
+        Ok(())
+    }
+
     fn pass_frame(&self, pass: Pass, view: Affine, alpha: f64) -> PassFrame {
         let (fog, lighting) = match pass {
             Pass::World => (
@@ -486,6 +514,7 @@ impl Scene {
             view,
             time: f64::lerp(&self.time_previous, &self.time_current, alpha),
             bloom: Bloom::lerp(&self.bloom_previous, &self.bloom_current, alpha),
+            finish: Finish::lerp(&self.finish_previous, &self.finish_current, alpha),
         }
     }
 }

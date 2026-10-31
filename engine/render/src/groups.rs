@@ -178,6 +178,7 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                             view,
                             time: frame.time,
                             bloom: frame.bloom,
+                            finish: frame.finish,
                         },
                     },
                 ));

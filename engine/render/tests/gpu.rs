@@ -964,6 +964,53 @@ fn bloom_leaves_8_bit_alone() {
     }
 }
 
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const FINISH_GOLDENS_HDR: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x9154348ddbe86de9),
+    (Rasterizer::Lavapipe, 0x7ae9b0d10348b419),
+];
+const FINISH_GOLDENS_8BIT: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x15eaaed48efa3916),
+    (Rasterizer::Lavapipe, 0x9b03bc33c5fdb72b),
+];
+
+#[test]
+fn the_final_pass_matches_its_goldens_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "finish-hdr", &FINISH_GOLDENS_HDR),
+        (false, "finish-8bit", &FINISH_GOLDENS_8BIT),
+    ];
+    for r in NATIVE {
+        for (hdr, name, goldens) in modes {
+            let gpu = gpu(r).unwrap();
+            let mut renderer = common::renderer(&gpu, 4);
+            renderer.set_hdr(&gpu, hdr).unwrap();
+            let target = Target::new(&gpu, common::FINISH_SIZE);
+            common::draw_finish_scene(&gpu, &mut renderer, &target);
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            common::check_finish_scene(hdr, &rgba).unwrap_or_else(|e| {
+                panic!(
+                    "{r:?} {name}: {e}{}",
+                    write_failure(name, r, common::FINISH_SIZE, &rgba)
+                )
+            });
+            assert_pixels(name, r, target.size, &rgba, goldens);
+        }
+    }
+}
+
+#[test]
+fn luts_are_checked_and_their_ids_are_unique() {
+    use engine_render::lut::{Lut, LutId};
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    renderer.add_lut(&gpu, LutId(1), &Lut::identity(4)).unwrap();
+    assert!(renderer.add_lut(&gpu, LutId(1), &Lut::identity(4)).is_err());
+    assert!(renderer.remove_lut(LutId(1)));
+    assert!(!renderer.remove_lut(LutId(1)));
+    renderer.add_lut(&gpu, LutId(1), &Lut::identity(4)).unwrap();
+}
+
 #[test]
 fn hdr_keeps_light_above_white_until_the_output() {
     use engine_render::renderer::Renderer;

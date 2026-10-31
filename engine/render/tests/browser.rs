@@ -369,6 +369,29 @@ async fn bloom_matches_its_golden_on_swiftshader() {
     assert_pixels("bloom", r, target.size, &rgba, &BLOOM_GOLDENS);
 }
 
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const FINISH_GOLDENS_HDR: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xf6ae15e9e639e189)];
+const FINISH_GOLDENS_8BIT: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xa2682cd67228bd2b)];
+
+#[wasm_bindgen_test]
+async fn the_final_pass_matches_its_goldens_on_swiftshader_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "finish-hdr", &FINISH_GOLDENS_HDR),
+        (false, "finish-8bit", &FINISH_GOLDENS_8BIT),
+    ];
+    for (hdr, name, goldens) in modes {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::FINISH_SIZE);
+        common::draw_finish_scene(&gpu, &mut renderer, &target);
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::check_finish_scene(hdr, &rgba).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let r = Rasterizer::SwiftShader;
+        assert_pixels(name, r, target.size, &rgba, goldens);
+    }
+}
+
 #[wasm_bindgen_test]
 async fn hdr_keeps_light_above_white_until_the_output_on_swiftshader() {
     use engine_render::renderer::Renderer;
