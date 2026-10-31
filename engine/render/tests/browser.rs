@@ -353,6 +353,22 @@ async fn six_way_light_maps_match_their_goldens_on_swiftshader_in_hdr_and_8_bit(
     }
 }
 
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const BLOOM_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xa68fd860f5a64cef)];
+
+#[wasm_bindgen_test]
+async fn bloom_matches_its_golden_on_swiftshader() {
+    let gpu = gpu_swiftshader().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 4);
+    renderer.set_hdr(&gpu, true).unwrap();
+    let target = Target::new(&gpu, common::BLOOM_SIZE);
+    common::draw_bloom_scene(&gpu, &mut renderer, &target, true);
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::check_bloom_scene(&rgba).unwrap();
+    let r = Rasterizer::SwiftShader;
+    assert_pixels("bloom", r, target.size, &rgba, &BLOOM_GOLDENS);
+}
+
 #[wasm_bindgen_test]
 async fn hdr_keeps_light_above_white_until_the_output_on_swiftshader() {
     use engine_render::renderer::Renderer;

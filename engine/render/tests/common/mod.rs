@@ -17,6 +17,8 @@
 //!   desaturation, with a UI square on a fogged layer.
 //! - The lit scene: white walls under dark ambient, lit by a point light, a spot, a shape
 //!   light and a light ray, with an emissive square, an unlit square and a ray in the air.
+//! - The bloom scene: a very bright glow in a blooming group, the same in a group that doesn't
+//!   bloom, and a dim square below the threshold.
 //! - The six-way scene: spheres painted with six-way light maps, each in its own layer group
 //!   with its own lights (from the right, behind, both sides, the front with an emissive
 //!   mask), and a flat disc without maps.
@@ -1616,6 +1618,115 @@ pub fn check_six_way_scene(stats: Stats, rgba: &[u8]) -> Result<(), String> {
     for (what, bright, dark) in contrasts {
         if bright < dark.saturating_add(40) {
             return Err(format!("{what}: {bright} against {dark}"));
+        }
+    }
+    Ok(())
+}
+
+pub const BLOOM_SIZE: (u32, u32) = (128, 72);
+const BLOOM_VIEWPORT: (f64, f64) = (128.0, 72.0);
+
+/// The bloom scene, in viewport pixels: groups -10 to -1 (blooming) and 1 to 10 (bloom 0).
+/// - Layer -5: a glow 8 times white at (20, 20) to (24, 24), and a square 0.4 of white at
+///   (60, 50) to (64, 54), below the threshold of 1.
+/// - Layer 5: the same glow at (100, 20) to (104, 24), in the group that doesn't bloom.
+///
+/// Bloom: strength 0.5 from threshold 1 with a half-soft knee, over 3 mips, when `on`.
+pub fn draw_bloom_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target, on: bool) {
+    use engine_render::bloom::Bloom;
+    use engine_render::groups::LayerGroup;
+    if renderer.region(WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    let dull = LayerGroup {
+        bloom: 0.0,
+        ..LayerGroup::new(1..=10)
+    };
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=-1), dull])
+        .unwrap();
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (64.0, 36.0),
+        zoom: 1.0,
+    });
+    if on {
+        let bloom = Bloom {
+            mips: 3,
+            ..Bloom::new(0.5, 1.0)
+        };
+        scene.teleport_bloom(bloom).unwrap();
+    }
+    let glow = Color::linear(8.0, 8.0, 8.0, 1.0);
+    let dim = Color::linear(0.4, 0.4, 0.4, 1.0);
+    let world = Pass::World;
+    scene.add(
+        world,
+        None,
+        -5,
+        white_sprite(4.0, 4.0, glow),
+        Transform::at(20.0, 20.0),
+    );
+    scene.add(
+        world,
+        None,
+        -5,
+        white_sprite(4.0, 4.0, dim),
+        Transform::at(60.0, 50.0),
+    );
+    scene.add(
+        world,
+        None,
+        5,
+        white_sprite(4.0, 4.0, glow),
+        Transform::at(100.0, 20.0),
+    );
+    let frame = scene.frame(1.0, BLOOM_VIEWPORT);
+    renderer.render(gpu, &frame, BLOOM_VIEWPORT, target, background());
+}
+
+/// The blooming glow has a halo that fades; the glow that doesn't bloom, the dim square and
+/// the far corner have none.
+pub fn check_bloom_scene(rgba: &[u8]) -> Result<(), String> {
+    let pixel = |x: u32, y: u32| pixel(rgba, BLOOM_SIZE.0, x, y);
+    let level = |x, y| pixel(x, y)[0];
+    let checks: [(&str, (u32, u32), bool); 6] = [
+        (
+            "a halo beside the glow",
+            (26, 22),
+            level(26, 22) > BACKGROUND[0] + 8,
+        ),
+        (
+            "fading further out",
+            (30, 22),
+            level(30, 22) < level(26, 22),
+        ),
+        (
+            "the glow itself is white",
+            (22, 22),
+            pixel(22, 22) == [255; 4],
+        ),
+        (
+            "no halo where the group doesn't bloom",
+            (106, 22),
+            pixel(106, 22) == BACKGROUND,
+        ),
+        (
+            "none from below the threshold",
+            (66, 52),
+            pixel(66, 52) == BACKGROUND,
+        ),
+        (
+            "none in the far corner",
+            (127, 71),
+            pixel(127, 71) == BACKGROUND,
+        ),
+    ];
+    for (what, (x, y), ok) in checks {
+        if !ok {
+            return Err(format!("{what}: ({x}, {y}) is {:?}", pixel(x, y)));
         }
     }
     Ok(())

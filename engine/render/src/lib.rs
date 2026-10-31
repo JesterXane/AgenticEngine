@@ -5,6 +5,7 @@
 pub mod atlas;
 pub mod backend;
 pub mod batch;
+pub mod bloom;
 pub mod color;
 pub mod fog;
 pub mod glyphs;

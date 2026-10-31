@@ -35,6 +35,8 @@ pub struct LayerGroup {
     pub zoom: f64,
     /// The blur's radius in viewport pixels; 0 for none.
     pub blur: f64,
+    /// How much the group feeds bloom ([`crate::bloom`]), 0 to 1.
+    pub bloom: f64,
 }
 
 impl LayerGroup {
@@ -46,6 +48,7 @@ impl LayerGroup {
             parallax: (1.0, 1.0),
             zoom: 1.0,
             blur: 0.0,
+            bloom: 1.0,
         }
     }
 
@@ -63,7 +66,7 @@ impl LayerGroup {
 
 /// Checks `groups` and returns them sorted back to front, with their scales rounded to
 /// sixteenths. Ranges must not be empty or overlap; scales must be [`MIN_SCALE`] to 1; zooms
-/// above zero; parallax finite; blur finite and at least 0.
+/// above zero; parallax finite; blur finite and at least 0; bloom 0 to 1.
 pub fn validate(groups: &[LayerGroup]) -> Result<Vec<LayerGroup>, String> {
     let mut checked = Vec::with_capacity(groups.len());
     for group in groups {
@@ -95,6 +98,12 @@ pub fn validate(groups: &[LayerGroup]) -> Result<Vec<LayerGroup>, String> {
             return Err(format!(
                 "a group's blur must be finite and at least 0, not {}",
                 group.blur
+            ));
+        }
+        if !(0.0..=1.0).contains(&group.bloom) {
+            return Err(format!(
+                "a group's bloom must be 0 to 1, not {}",
+                group.bloom
             ));
         }
         let mut group = group.clone();
@@ -168,6 +177,7 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                             },
                             view,
                             time: frame.time,
+                            bloom: frame.bloom,
                         },
                     },
                 ));

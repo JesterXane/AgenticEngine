@@ -923,6 +923,47 @@ fn six_way_light_maps_match_their_goldens_in_hdr_and_8_bit() {
     }
 }
 
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const BLOOM_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xd5d3e4385b3a1f0a),
+    (Rasterizer::Lavapipe, 0x7c0bab22daba0f6d),
+];
+
+#[test]
+fn bloom_matches_its_golden_in_hdr() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, true).unwrap();
+        let target = Target::new(&gpu, common::BLOOM_SIZE);
+        common::draw_bloom_scene(&gpu, &mut renderer, &target, true);
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        common::check_bloom_scene(&rgba).unwrap_or_else(|e| {
+            panic!(
+                "{r:?}: {e}{}",
+                write_failure("bloom", r, common::BLOOM_SIZE, &rgba)
+            )
+        });
+        assert_pixels("bloom", r, target.size, &rgba, &BLOOM_GOLDENS);
+    }
+}
+
+/// Bloom is HDR only: in 8-bit the frame is the same with it on as off.
+#[test]
+fn bloom_leaves_8_bit_alone() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut drawn = Vec::new();
+        for on in [false, true] {
+            let mut renderer = common::renderer(&gpu, 4);
+            let target = Target::new(&gpu, common::BLOOM_SIZE);
+            common::draw_bloom_scene(&gpu, &mut renderer, &target, on);
+            drawn.push(block_on(read_rgba(&gpu, &target)).unwrap());
+        }
+        assert!(drawn[0] == drawn[1], "{r:?}");
+    }
+}
+
 #[test]
 fn hdr_keeps_light_above_white_until_the_output() {
     use engine_render::renderer::Renderer;

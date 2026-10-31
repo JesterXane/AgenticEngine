@@ -40,6 +40,12 @@
 //!   color and intensity, and their intensity along the six half-axes. The sprite shader
 //!   shades mapped texels by their pseudo-normal ([`crate::light::six_way_light`]); other
 //!   art, and groups without both, light as before.
+//! - **Bloom** (`DECISIONS.md`, "Bloom"; HDR only, when the frame's bloom is on): the scene
+//!   composite also writes a bloom source, each group's color times its bloom amount; the
+//!   source is soft-thresholded and downsampled (with a Karis average) into the first of a
+//!   chain of half-size mips, downsampled down the chain and tent-upsampled back up, each
+//!   added into the next larger mip ([`crate::bloom`]); the output pass adds `strength` times
+//!   the first mip over the mip count to the scene.
 //! - **Uniforms:** each pass's globals (its viewport and light scale) and each offscreen pass's parameters (the
 //!   part of the target it reads, and blur taps) are slots of one buffer each, bound with
 //!   dynamic offsets.
@@ -49,6 +55,7 @@ use crate::batch::{
     Batches, Draw, INSTANCE_BYTES, LIGHT_INSTANCE_BYTES, RAY_INSTANCE_BYTES, Region, Source, Stats,
     TEXT_INSTANCE_BYTES, batch_passes,
 };
+use crate::bloom::{DOWNSAMPLE_WEIGHTS, TENT_WEIGHTS, mip_sizes};
 use crate::color::Color;
 use crate::gpu::{Gpu, TARGET_FORMAT, Target};
 use crate::groups::{LayerGroup, blur_taps, guard_band, split, validate};
@@ -687,7 +694,7 @@ struct Params {
     rect: vec4<f32>,
     step: vec2<f32>,
     count: f32,
-    unused: f32,
+    amount: f32,
     taps: array<vec4<f32>, 9>,
 };
 @group(1) @binding(0) var<uniform> params: Params;
@@ -730,6 +737,112 @@ const BLUR_FS: &str = r#"
 }
 "#;
 
+/// The scene composite with bloom: the group as it is into the scene, and its color times its
+/// bloom amount (with its own alpha) into the bloom source.
+const COMPOSITE_BLOOM_FS: &str = r#"
+struct Both {
+    @location(0) scene: vec4<f32>,
+    @location(1) bloom: vec4<f32>,
+};
+
+@fragment fn fs(in: Out) -> Both {
+    let c = textureSample(source, source_sampler, in.uv);
+    var out: Both;
+    out.scene = c;
+    out.bloom = vec4(c.rgb * params.amount, c.a);
+    return out;
+}
+"#;
+
+/// What the bloom passes share: a tap `o` source texels from `uv`, Flick's soft threshold
+/// ([`crate::bloom::prefilter`]) and the Karis weight ([`crate::bloom::karis_weight`]).
+const BLOOM_COMMON: &str = r#"
+fn bloom_tap(uv: vec2<f32>, o: vec2<f32>) -> vec3<f32> {
+    return textureSampleLevel(source, source_sampler, uv + o * params.step, 0.0).rgb;
+}
+
+fn soft_threshold(c: vec3<f32>) -> vec3<f32> {
+    let threshold = params.taps[0].x;
+    let knee = threshold * params.taps[0].y;
+    let brightness = max(c.r, max(c.g, c.b));
+    var s = clamp(brightness - threshold + knee, 0.0, 2.0 * knee);
+    s = s * s / (4.0 * knee + 0.00001);
+    let contribution = max(s, brightness - threshold) / max(brightness, 0.00001);
+    return c * contribution;
+}
+
+fn karis(c: vec3<f32>) -> f32 {
+    return 1.0 / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722)));
+}
+"#;
+
+/// The first downsample: the 13 taps soft-thresholded, in LearnOpenGL's five groups (the four
+/// quadrants of the outer taps and the inner four), each weighted by its Karis weight.
+const BLOOM_FIRST_FS: &str = r#"
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let a = soft_threshold(bloom_tap(in.uv, vec2(-2.0, -2.0)));
+    let b = soft_threshold(bloom_tap(in.uv, vec2(0.0, -2.0)));
+    let c = soft_threshold(bloom_tap(in.uv, vec2(2.0, -2.0)));
+    let d = soft_threshold(bloom_tap(in.uv, vec2(-2.0, 0.0)));
+    let e = soft_threshold(bloom_tap(in.uv, vec2(0.0, 0.0)));
+    let f = soft_threshold(bloom_tap(in.uv, vec2(2.0, 0.0)));
+    let g = soft_threshold(bloom_tap(in.uv, vec2(-2.0, 2.0)));
+    let h = soft_threshold(bloom_tap(in.uv, vec2(0.0, 2.0)));
+    let i = soft_threshold(bloom_tap(in.uv, vec2(2.0, 2.0)));
+    let j = soft_threshold(bloom_tap(in.uv, vec2(-1.0, -1.0)));
+    let k = soft_threshold(bloom_tap(in.uv, vec2(1.0, -1.0)));
+    let l = soft_threshold(bloom_tap(in.uv, vec2(-1.0, 1.0)));
+    let m = soft_threshold(bloom_tap(in.uv, vec2(1.0, 1.0)));
+    let g0 = (a + b + d + e) * (0.125 / 4.0);
+    let g1 = (b + c + e + f) * (0.125 / 4.0);
+    let g2 = (d + e + g + h) * (0.125 / 4.0);
+    let g3 = (e + f + h + i) * (0.125 / 4.0);
+    let g4 = (j + k + l + m) * (0.5 / 4.0);
+    let sum = g0 * karis(g0) + g1 * karis(g1) + g2 * karis(g2) + g3 * karis(g3) + g4 * karis(g4);
+    return vec4(sum, 1.0);
+}
+"#;
+
+/// The 13-tap downsample ([`DOWNSAMPLE_WEIGHTS`]).
+fn bloom_down_fs() -> String {
+    let taps: String = DOWNSAMPLE_WEIGHTS
+        .iter()
+        .map(|((x, y), w)| format!("    sum += bloom_tap(in.uv, vec2({x:?}, {y:?})) * {w:?};\n"))
+        .collect();
+    format!(
+        "@fragment fn fs(in: Out) -> @location(0) vec4<f32> {{\n    var sum = vec3(0.0);\n{taps}    return vec4(sum, 1.0);\n}}\n"
+    )
+}
+
+/// The 3×3 tent upsample ([`TENT_WEIGHTS`]), its offsets the radius (in texture coordinates)
+/// apart; added into the next larger mip.
+fn bloom_up_fs() -> String {
+    let taps: String = TENT_WEIGHTS
+        .iter()
+        .map(|((x, y), w)| {
+            format!(
+                "    sum += textureSampleLevel(source, source_sampler, in.uv + vec2({x:?}, {y:?}) * params.taps[0].x, 0.0).rgb * {w:?};\n"
+            )
+        })
+        .collect();
+    format!(
+        "@fragment fn fs(in: Out) -> @location(0) vec4<f32> {{\n    var sum = vec3(0.0);\n{taps}    return vec4(sum, 1.0);\n}}\n"
+    )
+}
+
+/// The output copy with bloom: the scene plus the first bloom mip times the amount (strength
+/// over the mip count).
+const COPY_BLOOM_FS: &str = r#"
+@group(2) @binding(0) var bloom_map: texture_2d<f32>;
+@group(2) @binding(1) var bloom_sampler: sampler;
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let scene = textureSample(source, source_sampler, in.uv);
+    let glow = textureSample(bloom_map, bloom_sampler, in.uv).rgb;
+    return vec4(scene.rgb + glow * params.amount, scene.a);
+}
+"#;
+
 /// The bytes of one pass's globals: its viewport in logical pixels and the ramp rows.
 const GLOBALS_BYTES: u64 = 16;
 /// The bytes of one offscreen pass's parameters: `rect`, `step`, `count`, and 9 taps.
@@ -737,13 +850,14 @@ const PARAMS_BYTES: u64 = 176;
 /// The most blur taps: the center and [`crate::groups::MAX_BLUR_TEXELS`] texels in pairs.
 const BLUR_TAPS: usize = 9;
 
-/// An offscreen pass's parameters: the part of the source it reads, and for a blur the UV step
-/// per texel and the taps.
-fn params(rect: [f32; 4], step: [f32; 2], taps: &[(f64, f64)]) -> Vec<u8> {
+/// An offscreen pass's parameters: the part of the source it reads, for a blur the UV step per
+/// texel and the taps, and an amount (a group's bloom, or bloom's strength over its mips). The
+/// bloom passes put their threshold and softness, or their radius, in the first tap.
+fn params(rect: [f32; 4], step: [f32; 2], amount: f32, taps: &[(f64, f64)]) -> Vec<u8> {
     assert!(taps.len() <= BLUR_TAPS, "at most {BLUR_TAPS} blur taps");
     let mut values: Vec<f32> = rect.to_vec();
     values.extend(step);
-    values.extend([taps.len() as f32, 0.0]);
+    values.extend([taps.len() as f32, amount]);
     for i in 0..BLUR_TAPS {
         let (offset, weight) = taps.get(i).copied().unwrap_or((0.0, 0.0));
         values.extend([offset as f32, weight as f32, 0.0, 0.0]);
@@ -903,6 +1017,14 @@ enum Kind {
     Copy,
     /// One direction of a group's blur, from one offscreen target into another.
     Blur,
+    /// The scene composite into the scene and the bloom source.
+    OverBloom,
+    /// Bloom's first downsample, its downsamples down the chain, and its upsamples back.
+    BloomFirst,
+    BloomDown,
+    BloomUp,
+    /// The output copy with bloom added.
+    CopyBloom,
 }
 
 const ITEM_KINDS: [Kind; 4] = [Kind::Sprites, Kind::Meshes, Kind::Text, Kind::Rays];
@@ -1094,6 +1216,37 @@ fn begin_pass<'e>(
             resolve_target,
             ops: wgpu::Operations { load, store },
         })],
+        ..Default::default()
+    })
+}
+
+/// Begins the scene composite into `scene` (cleared to `clear`) and the bloom source (cleared
+/// black).
+fn begin_scene_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    scene: &Offscreen,
+    bloom: &Offscreen,
+    clear: wgpu::Color,
+    query: &Query,
+) -> wgpu::RenderPass<'e> {
+    let attachment = |view, color| {
+        Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(color),
+                store: wgpu::StoreOp::Store,
+            },
+        })
+    };
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("scene"),
+        timestamp_writes: GpuTimer::pass_writes(query),
+        color_attachments: &[
+            attachment(&scene.view, clear),
+            attachment(&bloom.view, wgpu::Color::TRANSPARENT),
+        ],
         ..Default::default()
     })
 }
@@ -1372,6 +1525,9 @@ pub struct Renderer {
     /// Each group's light buffer, for groups with lights.
     group_lights: Vec<Option<LightTarget>>,
     scene_target: Option<Offscreen>,
+    /// Bloom's source (the scene's blooming part) and its chain of mips.
+    bloom_source: Option<Offscreen>,
+    bloom_mips: Vec<Option<Offscreen>>,
     fonts: HashMap<FontId, (Font, u32)>,
     font_pages: Vec<Page>,
     texts: HashMap<TextId, (TextLayout, u32)>,
@@ -1641,6 +1797,8 @@ impl Renderer {
             group_scratch: Vec::new(),
             group_lights: Vec::new(),
             scene_target: None,
+            bloom_source: None,
+            bloom_mips: Vec::new(),
             fonts: HashMap::new(),
             font_pages: Vec::new(),
             texts: HashMap::new(),
@@ -1800,6 +1958,11 @@ impl Renderer {
             }
             Kind::Over | Kind::Copy => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::Blur => format!("{OFFSCREEN_SHADER}{BLUR_FS}"),
+            Kind::OverBloom => format!("{OFFSCREEN_SHADER}{COMPOSITE_BLOOM_FS}"),
+            Kind::BloomFirst => format!("{OFFSCREEN_SHADER}{BLOOM_COMMON}{BLOOM_FIRST_FS}"),
+            Kind::BloomDown => format!("{OFFSCREEN_SHADER}{BLOOM_COMMON}{}", bloom_down_fs()),
+            Kind::BloomUp => format!("{OFFSCREEN_SHADER}{}", bloom_up_fs()),
+            Kind::CopyBloom => format!("{OFFSCREEN_SHADER}{COPY_BLOOM_FS}"),
         };
         let desc = match kind {
             Kind::Sprites | Kind::LightSprites => PipelineDesc {
@@ -1914,6 +2077,33 @@ impl Renderer {
             | Kind::SixLightRays => {
                 unreachable!("six-way kinds map to their light kinds")
             }
+            Kind::OverBloom
+            | Kind::BloomFirst
+            | Kind::BloomDown
+            | Kind::BloomUp
+            | Kind::CopyBloom => PipelineDesc {
+                label: "bloom",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: if kind == Kind::CopyBloom {
+                    &[
+                        Some(&self.composite_layout),
+                        Some(&self.params_layout),
+                        Some(&self.composite_layout),
+                    ]
+                } else {
+                    &[Some(&self.composite_layout), Some(&self.params_layout)]
+                },
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: match kind {
+                    Kind::OverBloom => over,
+                    Kind::BloomUp => Some(ADD),
+                    _ => None,
+                },
+                samples,
+            },
             Kind::Over | Kind::Copy | Kind::Blur => PipelineDesc {
                 label: if kind == Kind::Blur {
                     "blur"
@@ -1937,6 +2127,8 @@ impl Renderer {
                 "fs_light_six"
             };
             create_pipeline_into(gpu, PipelineDesc { entry, ..desc }, SIX_TARGETS)
+        } else if kind == Kind::OverBloom {
+            create_pipeline_into(gpu, desc, 2)
         } else {
             create_pipeline(gpu, desc)
         };
@@ -2707,24 +2899,50 @@ impl Renderer {
         self.globals.write(gpu, &self.globals_layout, &globals);
         // Offscreen parameters: the whole source in slot 0, then each group's composite and,
         // when blurred, its blur across and down.
-        let mut params_slots = vec![params(ALL, [0.0; 2], &[])];
+        let mut params_slots = vec![params(ALL, [0.0; 2], 0.0, &[])];
         let mut composite_slots = Vec::with_capacity(groups.len());
         let mut blur_slots = Vec::with_capacity(groups.len());
         for (group, layout) in groups.iter().zip(&layouts) {
             composite_slots.push(params_slots.len());
-            params_slots.push(params(layout.rect(), [0.0; 2], &[]));
+            let amount = group.group.bloom as f32;
+            params_slots.push(params(layout.rect(), [0.0; 2], amount, &[]));
             let blur = group.group.blur;
             if blur > 0.0 {
                 let (w, h) = layout.size();
                 let across = blur_taps(blur * layout.inner.0 as f64 / viewport.0);
                 let down = blur_taps(blur * layout.inner.1 as f64 / viewport.1);
                 blur_slots.push(Some(params_slots.len()));
-                params_slots.push(params(ALL, [1.0 / w as f32, 0.0], &across));
-                params_slots.push(params(ALL, [0.0, 1.0 / h as f32], &down));
+                params_slots.push(params(ALL, [1.0 / w as f32, 0.0], 0.0, &across));
+                params_slots.push(params(ALL, [0.0, 1.0 / h as f32], 0.0, &down));
             } else {
                 blur_slots.push(None);
             }
         }
+        // Bloom: its first downsample, the downsamples down the chain, the upsamples back up
+        // (from the smallest), and the output copy.
+        let bloom = frame.bloom;
+        let bloom_on = self.hdr && bloom.is_on();
+        let bloom_sizes = if bloom_on {
+            mip_sizes(target.size, bloom.mips)
+        } else {
+            Vec::new()
+        };
+        let bloom_first = params_slots.len();
+        if bloom_on {
+            let texel = |(w, h): (u32, u32)| [1.0 / w as f32, 1.0 / h as f32];
+            let threshold = [(bloom.threshold, bloom.soft)];
+            params_slots.push(params(ALL, texel(target.size), 0.0, &threshold));
+            for &size in &bloom_sizes[..bloom_sizes.len() - 1] {
+                params_slots.push(params(ALL, texel(size), 0.0, &[]));
+            }
+            params_slots.push(params(ALL, [0.0; 2], 0.0, &[(bloom.radius, 0.0)]));
+            let amount = (bloom.strength / bloom_sizes.len() as f64) as f32;
+            params_slots.push(params(ALL, [0.0; 2], amount, &[]));
+        }
+        let (bloom_up, bloom_copy) = (
+            bloom_first + bloom_sizes.len(),
+            bloom_first + bloom_sizes.len() + 1,
+        );
         self.params.write(gpu, &self.params_layout, &params_slots);
         let mut bytes = Vec::with_capacity(batches.instances.len() * INSTANCE_BYTES as usize);
         for instance in &batches.instances {
@@ -2852,6 +3070,32 @@ impl Renderer {
             );
             self.pipeline(gpu, Kind::Over, HDR_SCENE_FORMAT, 1);
             self.pipeline(gpu, Kind::Copy, TARGET_FORMAT, self.samples);
+            if bloom_on {
+                let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+                fit_offscreen(
+                    &mut self.bloom_source,
+                    gpu,
+                    layout,
+                    sampler,
+                    HDR_SCENE_FORMAT,
+                    size,
+                );
+                if self.bloom_mips.len() < bloom_sizes.len() {
+                    self.bloom_mips.resize_with(bloom_sizes.len(), || None);
+                }
+                for (slot, &size) in self.bloom_mips.iter_mut().zip(&bloom_sizes) {
+                    fit_offscreen(slot, gpu, layout, sampler, HDR_SCENE_FORMAT, size);
+                }
+                for kind in [
+                    Kind::OverBloom,
+                    Kind::BloomFirst,
+                    Kind::BloomDown,
+                    Kind::BloomUp,
+                ] {
+                    self.pipeline(gpu, kind, HDR_SCENE_FORMAT, 1);
+                }
+                self.pipeline(gpu, Kind::CopyBloom, TARGET_FORMAT, self.samples);
+            }
         } else if !direct {
             self.pipeline(gpu, Kind::Over, TARGET_FORMAT, self.samples);
         }
@@ -2956,15 +3200,57 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
             }
         };
+        let bloom_source = self.bloom_source.as_ref().filter(|_| bloom_on);
         if let Some(scene) = self.scene_target.as_ref().filter(|_| self.hdr) {
             let query = timer.begin_pass("frame", &mut encoder);
             {
                 let load = wgpu::LoadOp::Clear(clear);
-                let mut pass = begin_pass(&mut encoder, "scene", &scene.view, None, load, &query);
-                pass.set_pipeline(&self.pipelines[&(Kind::Over, HDR_SCENE_FORMAT, 1)]);
+                let mut pass = match bloom_source {
+                    Some(source) => {
+                        let mut pass = begin_scene_pass(&mut encoder, scene, source, clear, &query);
+                        pass.set_pipeline(&self.pipelines[&(Kind::OverBloom, HDR_SCENE_FORMAT, 1)]);
+                        pass
+                    }
+                    None => {
+                        let mut pass =
+                            begin_pass(&mut encoder, "scene", &scene.view, None, load, &query);
+                        pass.set_pipeline(&self.pipelines[&(Kind::Over, HDR_SCENE_FORMAT, 1)]);
+                        pass
+                    }
+                };
                 composite(&mut pass);
             }
             timer.end_in_encoder(&mut encoder, query);
+        }
+        if let Some(source) = bloom_source {
+            let mips: Vec<&Offscreen> = self.bloom_mips[..bloom_sizes.len()]
+                .iter()
+                .flatten()
+                .collect();
+            let mut bloom_pass = |from: &Offscreen, into: &Offscreen, kind: Kind, slot: usize| {
+                let query = timer.begin_pass("frame", &mut encoder);
+                {
+                    let load = if kind == Kind::BloomUp {
+                        wgpu::LoadOp::Load
+                    } else {
+                        transparent
+                    };
+                    let mut pass =
+                        begin_pass(&mut encoder, "bloom", &into.view, None, load, &query);
+                    pass.set_pipeline(&self.pipelines[&(kind, HDR_SCENE_FORMAT, 1)]);
+                    pass.set_bind_group(0, &from.bind_group, &[]);
+                    pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
+                    pass.draw(0..3, 0..1);
+                }
+                timer.end_in_encoder(&mut encoder, query);
+            };
+            bloom_pass(source, mips[0], Kind::BloomFirst, bloom_first);
+            for i in 1..mips.len() {
+                bloom_pass(mips[i - 1], mips[i], Kind::BloomDown, bloom_first + i);
+            }
+            for i in (1..mips.len()).rev() {
+                bloom_pass(mips[i], mips[i - 1], Kind::BloomUp, bloom_up);
+            }
         }
         // The output: the scene copied in HDR, the groups composited over the clear color in
         // 8-bit, or the whole frame drawn straight; then the screen pass.
@@ -2989,9 +3275,22 @@ impl Renderer {
             );
             if self.hdr {
                 let scene = self.scene_target.as_ref().expect("the HDR scene target");
-                pass.set_pipeline(&self.pipelines[&(Kind::Copy, TARGET_FORMAT, self.samples)]);
+                let first_mip = self.bloom_mips.first().and_then(Option::as_ref);
+                match first_mip.filter(|_| bloom_on) {
+                    Some(mip) => {
+                        let copy = &self.pipelines[&(Kind::CopyBloom, TARGET_FORMAT, self.samples)];
+                        pass.set_pipeline(copy);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(bloom_copy)]);
+                        pass.set_bind_group(2, &mip.bind_group, &[]);
+                    }
+                    None => {
+                        pass.set_pipeline(
+                            &self.pipelines[&(Kind::Copy, TARGET_FORMAT, self.samples)],
+                        );
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(0)]);
+                    }
+                }
                 pass.set_bind_group(0, &scene.bind_group, &[]);
-                pass.set_bind_group(1, &slots.bind_group, &[slots.offset(0)]);
                 pass.draw(0..3, 0..1);
             } else if !direct {
                 pass.set_pipeline(&self.pipelines[&(Kind::Over, TARGET_FORMAT, self.samples)]);

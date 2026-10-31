@@ -12,10 +12,11 @@
 //! subtree; groups draw nothing themselves.
 //!
 //! The scene also keeps the world's fog ranges ([`crate::fog`]), ambient light ranges
-//! ([`crate::light`]) and time (seconds, for animated looks such as rays' dust) beside the
-//! view, blended between steps like it. Each node has a lit amount (0 to 1, default 1): how
+//! ([`crate::light`]), bloom settings ([`crate::bloom`]) and time (seconds, for animated looks
+//! such as rays' dust) beside the view, blended between steps like it. Each node has a lit amount (0 to 1, default 1): how
 //! much light and ambient change it where its layer is lit; 0 is emissive.
 
+use crate::bloom::Bloom;
 use crate::color::Color;
 use crate::fog::{self, FogRange};
 use crate::light::{Light, LightRange, Ray};
@@ -150,13 +151,14 @@ pub struct PassFrame {
 
 /// Everything a backend draws for one frame: the world pass, then the screen pass on top, the
 /// interpolated view the world pass was made with (layer groups see it through their parallax
-/// and zoom), and the interpolated scene time in seconds.
+/// and zoom), the interpolated scene time in seconds, and the interpolated bloom.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     pub world: PassFrame,
     pub screen: PassFrame,
     pub view: View,
     pub time: f64,
+    pub bloom: Bloom,
 }
 
 #[derive(Clone, Debug)]
@@ -184,6 +186,8 @@ pub struct Scene {
     lighting_current: Vec<LightRange>,
     time_previous: f64,
     time_current: f64,
+    bloom_previous: Bloom,
+    bloom_current: Bloom,
 }
 
 impl Default for Scene {
@@ -203,6 +207,8 @@ impl Default for Scene {
             lighting_current: Vec::new(),
             time_previous: 0.0,
             time_current: 0.0,
+            bloom_previous: Bloom::OFF,
+            bloom_current: Bloom::OFF,
         }
     }
 }
@@ -334,6 +340,7 @@ impl Scene {
         self.fog_previous.clone_from(&self.fog_current);
         self.lighting_previous.clone_from(&self.lighting_current);
         self.time_previous = self.time_current;
+        self.bloom_previous = self.bloom_current;
     }
 
     /// The world pass's new view, blended from the previous step's.
@@ -398,6 +405,26 @@ impl Scene {
         self.time_previous = seconds;
     }
 
+    /// The bloom settings (off unless set).
+    pub fn bloom(&self) -> Bloom {
+        self.bloom_current
+    }
+
+    /// New bloom settings (checked by [`Bloom::check`]), blended from the previous step's (the
+    /// mips cut). Bad settings leave the bloom unchanged.
+    pub fn set_bloom(&mut self, bloom: Bloom) -> Result<(), String> {
+        bloom.check()?;
+        self.bloom_current = bloom;
+        Ok(())
+    }
+
+    /// New bloom settings, without blending.
+    pub fn teleport_bloom(&mut self, bloom: Bloom) -> Result<(), String> {
+        self.set_bloom(bloom)?;
+        self.bloom_previous = bloom;
+        Ok(())
+    }
+
     fn pass_frame(&self, pass: Pass, view: Affine, alpha: f64) -> PassFrame {
         let (fog, lighting) = match pass {
             Pass::World => (
@@ -458,6 +485,7 @@ impl Scene {
             screen: self.pass_frame(Pass::Screen, Affine::IDENTITY, alpha),
             view,
             time: f64::lerp(&self.time_previous, &self.time_current, alpha),
+            bloom: Bloom::lerp(&self.bloom_previous, &self.bloom_current, alpha),
         }
     }
 }
