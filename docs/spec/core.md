@@ -146,3 +146,27 @@ Tests: `tests/ease_enum.rs`, `tests/timeline.rs` (with a 600-step golden coverin
 - **`StateHash`** covers each scene and its undelivered events. It leaves out entry ids and the exited outbox, which is outside the simulation.
 
 Tests: `tests/scene.rs`.
+
+## Camera (`camera`)
+
+**Decided** (Oct 30): Phase 2 step 6 (`DECISIONS.md`, "Camera"), from Itay Keren's "Scroll Back" (2015, https://www.gamedeveloper.com/design/scroll-back-the-theory-and-practice-of-cameras-in-side-scrollers). Technique names are his. Part 6a is built; 6b (the modes, projected, target, cue, region and gesture focus, region-based anchors, zoom-to-fit) comes next.
+
+- **`Camera::new(CameraRig, start)`**, then `update(dt, &targets, view)` each step. `view` is the viewport's logical size, and the first target is the lead.
+- **`CameraRig`:** an `AxisRig` for x and for y, plus optional `Bounds`. Every setting is plain data, and the default is position-locking with no smoothing.
+- **Per axis, in order:**
+    1. **Focus:** the weighted mean of targets (*position-averaging*; one target is *position-locking*), plus `forward` (*static-forward-focus*), plus `dual_forward` times the lead's facing (*dual-forward-focus*). Facing 0 keeps the last side. With no weight, the goal holds.
+    2. **Window** (`window`, a half-size, above 0):
+        - *camera-window:* the goal moves only when the focus leaves `goal ± window`, just to the edge. `one_sided` (*one-sided camera-window*) limits which side pushes.
+        - *speedup-push-zone:* inside a `push_zone`-wide band at an edge, with the lead moving that way, the goal moves at the lead's speed times how deep into the band the focus is.
+        - *speedup-pull-zone:* after an edge push, while the lead keeps moving that way, the goal closes `1 − e^(−pull_rate·dt)` of its gap.
+    3. **Snapping:** *platform-snapping* (`platform_snap`) moves the goal to the focus whenever the lead is grounded. *position-snapping* (`drift_rate`) closes `1 − e^(−drift_rate·dt)` every step.
+    4. **Edges** (*edge-snapping*): the goal is clamped so the view, `view / (2·zoom)` each side, stays inside `bounds`. A world smaller than the view is centered.
+    5. **Smoothing:**
+        - *lerp-smoothing* (`Lerp { remaining_after_1s }`) closes `1 − remaining^dt` of the gap, computed as `exp2(dt·log2(remaining))` with libm.
+        - *physics-smoothing* (`Spring { omega }`) is a critically damped spring, integrated exactly, so it eases in and out, never overshoots, and gives the same result for any step size.
+        - The position is clamped to the edges again. If the clamp moves it, its speed drops to 0.
+- **`zoom`** (default 1) and **`offset`** are set by the game. The offset is added last and unclamped, as the hook for shake in the juice layer: `view_center()`.
+- **Reading:** `position()`, `goal()` and `velocity()`. `StateHash` covers the changing state but not the rig.
+- These are my judgments where Keren gives only a one-line definition: the exact push-zone, pull-zone and drift formulas, the first target as the lead, and clamping the goal as well as the position.
+
+Tests: `tests/camera.rs` (19, including a 600-step golden of a platformer rig following two targets, on native and Wasm).
