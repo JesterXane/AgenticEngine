@@ -12,13 +12,17 @@ pub const CHROME_VERSION: &str = "156.0.8078.80";
 /// The wasm-bindgen CLI must match the wasm-bindgen crate in `Cargo.lock`.
 pub const WASM_BINDGEN_VERSION: &str = "0.2.130";
 
-/// Chrome flags for the browser tests: without them headless Chrome throttles animation
-/// frames, and the host's loop barely runs.
-pub const CHROME_ARGS: [&str; 4] = [
+/// Chrome flags for the browser tests. The first three stop headless Chrome from throttling
+/// animation frames, which the host's loop needs. The last two make WebGL run on SwiftShader,
+/// the pinned software rasterizer for pixel goldens (`DECISIONS.md`, "Render foundation");
+/// Chrome no longer falls back to it on its own.
+pub const CHROME_ARGS: [&str; 6] = [
     "disable-background-timer-throttling",
     "disable-renderer-backgrounding",
     "disable-backgrounding-occluded-windows",
     "window-size=1280,800",
+    "enable-unsafe-swiftshader",
+    "use-angle=swiftshader",
 ];
 
 /// Chrome for Testing's platform name for this machine.

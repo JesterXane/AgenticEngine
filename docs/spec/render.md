@@ -1,6 +1,6 @@
 # Render (`engine/render`, crate `engine-render`)
 
-Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Step 1 (the scene graph and backend interface) is built; the wgpu renderer starts in step 2.
+Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface) and 2 (the GPU device, offscreen targets, readback and pixel goldens) are built.
 
 ## Colors (`color`)
 
@@ -34,6 +34,22 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
 - **Draw order** within a pass: by layer, then tree order (depth-first, a node before its children, siblings and roots in insertion order). Hiding a node hides its subtree.
 - **`Frame`:** a world `PassFrame` and a screen `PassFrame`, each with its map to logical viewport pixels and its `DrawItem`s (node, layer, transform, visual) in draw order.
 
+## GPU (`gpu`, Phase 3a step 2)
+
+- **wgpu `=30.0.1`**, re-exported as `engine_render::wgpu`.
+    - Native builds compile the DX12, Metal and Vulkan backends.
+    - The web build compiles WebGL2 only.
+- **`Gpu::new(adapter)`** (async) opens a device with wgpu's WebGL2 limits (`Limits::downlevel_webgl2_defaults`), raised only to the adapter's texture sizes. Code that runs natively therefore also fits the web floor: no storage buffers, 16 KiB uniform bindings.
+- **`Target::new(gpu, size)`** is an offscreen `Rgba8UnormSrgb` texture (`TARGET_FORMAT`), stored as sRGB and blended in linear light. `clear(gpu, color)` fills it.
+- **`read_rgba(gpu, target)`** (async) returns tightly packed sRGB RGBA bytes, top row first.
+    - It copies with rows padded to wgpu's 256-byte alignment, then strips the padding.
+    - Natively it blocks on the GPU.
+    - In the browser it polls between the page's tasks, using a `setTimeout` wake built from wasm-bindgen and web-sys, because a page can't block on WebGL. Blocking there timed out.
+
+Tests:
+- `tests/gpu.rs` (native, WARP and lavapipe) checks the pinned adapters, the WebGL2 limits, clear and readback with unaligned rows, and the triangle goldens.
+- `tests/browser.rs` (SwiftShader in headless Chrome) checks the same.
+
 ## Backends (`backend`)
 
 `RenderBackend::submit(&Frame)` draws a frame. The test kit's `RecordingBackend` keeps frames, and `describe(&frame)` gives one readable line per item (`docs/spec/testkit.md`).
@@ -42,7 +58,6 @@ Tests: `tests/color_transform.rs`, `tests/scene.rs`.
 
 ## Open (later 3a steps)
 
-- **2:** the wgpu device, offscreen targets and readback, pixel goldens on WARP, lavapipe and SwiftShader.
 - **3:** sprites and atlases.
 - **4:** lyon shapes.
 - **5:** text.

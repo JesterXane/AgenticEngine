@@ -2,6 +2,7 @@
 
 pub mod clock;
 pub mod input;
+pub mod pixels;
 pub mod render;
 pub mod replay;
 pub mod storage;

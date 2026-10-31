@@ -1,0 +1,217 @@
+//! The GPU device, offscreen render targets and readback (Phase 3a step 2).
+//!
+//! Every device is created with wgpu's WebGL2 limits (`Limits::downlevel_webgl2_defaults`),
+//! raised only to the adapter's texture sizes, so code that runs natively also fits the web
+//! floor (`DECISIONS.md`, "Render foundation (Phase 3a)": WebGL2 first, adapter texture limits).
+
+use crate::color::Color;
+
+/// The format of render targets: 8-bit RGBA, stored as sRGB and blended in linear light.
+pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// An adapter with its device and queue.
+pub struct Gpu {
+    pub adapter: wgpu::Adapter,
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+}
+
+impl Gpu {
+    /// Opens `adapter` with the WebGL2 limits, raised to its own texture sizes.
+    pub async fn new(adapter: wgpu::Adapter) -> Result<Gpu, String> {
+        let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("engine"),
+                required_limits: limits,
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| format!("could not open the device: {e}"))?;
+        Ok(Gpu {
+            adapter,
+            device,
+            queue,
+        })
+    }
+}
+
+/// An offscreen texture to render into and read back.
+pub struct Target {
+    pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    pub size: (u32, u32),
+}
+
+impl Target {
+    pub fn new(gpu: &Gpu, size: (u32, u32)) -> Self {
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("offscreen target"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: TARGET_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        Target {
+            texture,
+            view,
+            size,
+        }
+    }
+
+    /// Fills the target with `color` (linear, premultiplied; stored as sRGB).
+    pub fn clear(&self, gpu: &Gpu, color: Color) {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: color.r as f64,
+                        g: color.g as f64,
+                        b: color.b as f64,
+                        a: color.a as f64,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        gpu.queue.submit([encoder.finish()]);
+    }
+}
+
+/// Bytes per row in a texture-to-buffer copy must be a multiple of this.
+const ROW_ALIGNMENT: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+
+/// Resolves on the browser's next task, so WebGL can finish work in between (a page can't
+/// block waiting for the GPU).
+#[cfg(target_arch = "wasm32")]
+struct NextTick {
+    fired: std::rc::Rc<std::cell::Cell<bool>>,
+    scheduled: bool,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Future for NextTick {
+    type Output = ();
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<()> {
+        use wasm_bindgen::JsCast;
+        if self.fired.get() {
+            return std::task::Poll::Ready(());
+        }
+        if !self.scheduled {
+            self.scheduled = true;
+            let fired = self.fired.clone();
+            let waker = context.waker().clone();
+            let callback = wasm_bindgen::closure::Closure::once_into_js(move || {
+                fired.set(true);
+                waker.wake();
+            });
+            let window = web_sys::window().expect("a window");
+            let _ = window.set_timeout_with_callback(callback.unchecked_ref());
+        }
+        std::task::Poll::Pending
+    }
+}
+
+/// Waits until the GPU has run the submitted work: natively by blocking, in the browser by
+/// polling between the page's tasks.
+async fn wait_for(gpu: &Gpu, done: &dyn Fn() -> bool) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("waiting for the GPU: {e}"))?;
+        let _ = done;
+        Ok(())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        for _ in 0..10_000 {
+            gpu.device
+                .poll(wgpu::PollType::Poll)
+                .map_err(|e| format!("waiting for the GPU: {e}"))?;
+            if done() {
+                return Ok(());
+            }
+            NextTick {
+                fired: Default::default(),
+                scheduled: false,
+            }
+            .await;
+        }
+        Err("waiting for the GPU: gave up after 10,000 tasks".into())
+    }
+}
+
+/// The target's pixels as tightly packed sRGB RGBA bytes, top row first, once the GPU has
+/// drawn them.
+pub async fn read_rgba(gpu: &Gpu, target: &Target) -> Result<Vec<u8>, String> {
+    let (width, height) = target.size;
+    let row = width * 4;
+    let padded = row.div_ceil(ROW_ALIGNMENT) * ROW_ALIGNMENT;
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size: padded as u64 * height as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        target.texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit([encoder.finish()]);
+    let slice = buffer.slice(..);
+    let result = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let sink = result.clone();
+    slice.map_async(wgpu::MapMode::Read, move |mapped| {
+        *sink.lock().unwrap() = Some(mapped);
+    });
+    wait_for(gpu, &|| result.lock().unwrap().is_some()).await?;
+    let mapped = result.lock().unwrap().take();
+    match mapped {
+        Some(Ok(())) => {}
+        Some(Err(e)) => return Err(format!("reading back: {e}")),
+        None => return Err("reading back: the buffer was not mapped".into()),
+    }
+    let data = slice
+        .get_mapped_range()
+        .map_err(|e| format!("reading back: {e}"))?;
+    let mut rgba = Vec::with_capacity((row * height) as usize);
+    for y in 0..height as usize {
+        let start = y * padded as usize;
+        rgba.extend_from_slice(&data[start..start + row as usize]);
+    }
+    drop(data);
+    buffer.unmap();
+    Ok(rgba)
+}

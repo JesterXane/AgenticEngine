@@ -1,0 +1,52 @@
+//! The GPU on SwiftShader's WebGL2 in headless Chrome, with the same readback and pixel goldens
+//! as the native rasterizers (`tests/gpu.rs`).
+
+#![cfg(target_arch = "wasm32")]
+
+use engine_render::color::Color;
+use engine_render::gpu::{Target, read_rgba};
+use engine_testkit::pixels::{
+    Rasterizer, assert_pixels, check_test_triangle, draw_test_triangle, gpu_swiftshader,
+};
+use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+#[wasm_bindgen_test]
+async fn a_cleared_target_reads_back_its_color_with_unaligned_rows() {
+    let gpu = gpu_swiftshader().await.unwrap_or_else(|e| panic!("{e}"));
+    let target = Target::new(&gpu, (37, 5));
+    target.clear(&gpu, Color::srgb8(255, 128, 0, 255));
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    assert_eq!(rgba.len(), 37 * 5 * 4);
+    for pixel in rgba.as_chunks::<4>().0 {
+        assert_eq!(pixel, &[255, 128, 0, 255]);
+    }
+}
+
+#[wasm_bindgen_test]
+async fn the_device_gets_the_webgl2_floor() {
+    let gpu = gpu_swiftshader().await.unwrap();
+    assert_eq!(gpu.device.limits().max_storage_buffers_per_shader_stage, 0);
+    assert!(gpu.device.limits().max_texture_dimension_2d >= 4096);
+}
+
+/// Recorded on Oct 30, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const TRIANGLE_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x243b35f1f24ca6dc)];
+
+#[wasm_bindgen_test]
+async fn a_triangle_matches_its_golden_on_swiftshader() {
+    let gpu = gpu_swiftshader().await.unwrap();
+    let target = Target::new(&gpu, (64, 48));
+    target.clear(&gpu, Color::BLACK);
+    draw_test_triangle(&gpu, &target);
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    check_test_triangle(target.size, &rgba).unwrap();
+    assert_pixels(
+        "triangle",
+        Rasterizer::SwiftShader,
+        target.size,
+        &rgba,
+        &TRIANGLE_GOLDENS,
+    );
+}

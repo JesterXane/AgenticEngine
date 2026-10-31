@@ -8,6 +8,8 @@
 #[cfg(test)]
 mod lint_ban;
 mod safari;
+mod sha256;
+mod tools;
 mod web;
 
 use std::process::{Command, ExitCode};
@@ -34,13 +36,15 @@ struct Step {
 #[derive(Debug, PartialEq, Eq)]
 enum Task {
     Check,
+    FetchTools,
 }
 
-const USAGE: &str = "usage: cargo xtask check";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask fetch-tools";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
         [task] if task == "check" => Ok(Task::Check),
+        [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         _ => Err(USAGE.into()),
     }
 }
@@ -157,6 +161,16 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse_task(&args) {
         Ok(Task::Check) => run(&check_steps()),
+        Ok(Task::FetchTools) => match tools::fetch_all(&root()) {
+            Ok(_) => {
+                eprintln!("All tools are installed.");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("FAILED: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Err(usage) => {
             eprintln!("{usage}");
             ExitCode::from(2)
@@ -179,8 +193,9 @@ mod tests {
     }
 
     #[test]
-    fn check_is_the_only_task() {
+    fn the_tasks_are_check_and_fetch_tools() {
         assert_eq!(parse_task(&["check".into()]), Ok(Task::Check));
+        assert_eq!(parse_task(&["fetch-tools".into()]), Ok(Task::FetchTools));
         assert!(parse_task(&[]).is_err());
         assert!(parse_task(&["deploy".into()]).is_err());
     }

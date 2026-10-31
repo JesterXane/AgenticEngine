@@ -32,4 +32,20 @@ Tests:
 
 `RecordingBackend` implements `engine-render`'s `RenderBackend` and keeps every submitted `Frame` in `frames`. `describe(&frame)` gives one line per item in draw order, for example `world layer 2: sprite texture 3 at (170.00, 100.00)`: the pass, layer, what it draws, where its origin lands in logical viewport pixels, and any tint other than white. Tests: `tests/render.rs`.
 
+## Pixel goldens (`pixels`)
+
+- **`pixel_hash(size, rgba)`** is XXH3-64 of the width, height and bytes.
+- **`check_pixels` and `assert_pixels`** compare against the golden for the test's `Rasterizer` (WARP, Lavapipe or SwiftShader).
+    - Goldens are exact, one per rasterizer, kept as constants in the test.
+    - A missing golden fails, like a wrong one. The message gives the actual hash.
+    - Natively, the image is written as a PNG to `target/pixel-failures/<test>-<rasterizer>.png` (the `png` crate) for review.
+- **`gpu(rasterizer)`** (native) opens the pinned rasterizer and checks its reported version. It fails with "run `cargo xtask fetch-tools`" if the tools are missing.
+    - **WARP:** it copies `tools/warp/1.0.20/d3d10warp.dll` next to the test binary, where D3D12 loads it in place of Windows' own copy (as wgpu's CI does). It then requires the DX12 adapter "Microsoft Basic Render Driver" with driver `1.0.20.0`.
+    - **Lavapipe:** it points `VK_DRIVER_FILES` at `tools/mesa/26.1.3/lvp_icd.x86_64.json` before any Vulkan instance exists. It then requires a CPU Vulkan adapter reporting Mesa 26.1.3.
+- **`gpu_swiftshader()`** (browser, async) creates a WebGL2 adapter through an `OffscreenCanvas` and requires it to be SwiftShader.
+- **`block_on`** (native) runs wgpu's immediately ready futures.
+- **`draw_test_triangle` and `check_test_triangle`:** a fixed red, green and blue triangle with sanity checks (black corners, colored middle), so a golden is never recorded from a blank render.
+
+Tests: `tests/pixels.rs`.
+
 **Open:** the recording audio sink (Phase 3d).

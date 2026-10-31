@@ -3,5 +3,9 @@
 
 pub mod backend;
 pub mod color;
+pub mod gpu;
 pub mod scene;
 pub mod transform;
+
+/// The pinned wgpu (`=30.0.1`), for code that talks to the GPU directly.
+pub use wgpu;

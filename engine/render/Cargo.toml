@@ -9,5 +9,18 @@ publish.workspace = true
 [dependencies]
 engine-core = { path = "../core" }
 
+# Native backends; the web build is WebGL2 only for now (DECISIONS.md, "Render foundation").
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "webgl", "wgsl"] }
+wasm-bindgen = "=0.2.130"
+web-sys = { version = "=0.3.107", features = ["Window"] }
+
+[dev-dependencies]
+# Test stand-ins and pixel goldens; a dev-dependency cycle is allowed (as in engine-platform).
+engine-testkit = { path = "../testkit" }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"
