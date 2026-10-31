@@ -1,0 +1,5 @@
+# Baked fonts must stay byte-identical to a fresh `cargo xtask bake-font` (xtask's stale-bake
+# test), so their metrics keep LF line endings on every checkout, whatever core.autocrlf says.
+assets/fonts/*.msdf.txt text eol=lf
+assets/fonts/*.png binary
+assets/fonts/*.ttf binary

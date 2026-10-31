@@ -431,6 +431,26 @@ mod tests {
         assert_eq!(a.pages, b.pages);
     }
 
+    /// Git would otherwise convert the metrics to CRLF on Windows checkouts (core.autocrlf),
+    /// and the committed bake would no longer match a fresh one byte for byte.
+    #[test]
+    fn baked_metrics_are_checked_out_with_lf_and_pages_as_binary() {
+        let attr = |path: &str| {
+            let out = std::process::Command::new("git")
+                .args(["check-attr", "eol", "binary", "--", path])
+                .current_dir(root())
+                .output()
+                .expect("git");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let metrics = attr("assets/fonts/noto-sans.msdf.txt");
+        assert!(metrics.contains("eol: lf"), "{metrics}");
+        for binary in ["assets/fonts/noto-sans-0.msdf.png", NOTO_SANS] {
+            let attrs = attr(binary);
+            assert!(attrs.contains("binary: set"), "{attrs}");
+        }
+    }
+
     #[test]
     fn the_committed_bake_matches_a_fresh_one() {
         let baked = bake(&noto(), &default_chars(), "noto-sans").unwrap();
