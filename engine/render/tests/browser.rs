@@ -50,3 +50,25 @@ async fn a_triangle_matches_its_golden_on_swiftshader() {
         &TRIANGLE_GOLDENS,
     );
 }
+
+mod common;
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const SPRITE_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x30a4e34917b7563b)];
+
+#[wasm_bindgen_test]
+async fn sprites_match_their_golden_on_swiftshader() {
+    let gpu = gpu_swiftshader().await.unwrap();
+    let mut sprites = common::sprite_renderer(&gpu);
+    let target = Target::new(&gpu, common::SIZE);
+    let stats = common::draw_sprite_scene(&gpu, &mut sprites, &target);
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::check_sprite_scene(stats, &rgba).unwrap();
+    assert_pixels(
+        "sprites",
+        Rasterizer::SwiftShader,
+        target.size,
+        &rgba,
+        &SPRITE_GOLDENS,
+    );
+}

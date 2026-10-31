@@ -92,6 +92,18 @@ impl Color {
     }
 
     /// Componentwise product, for tinting: premultiplied colors multiply directly.
+    /// Encodes the premultiplied components as they are, without dividing by alpha: the bytes
+    /// of a premultiplied sRGB texel, which decodes back to these linear values.
+    pub fn to_srgb8_premultiplied(self) -> [u8; 4] {
+        let channel = |v: f32| to_byte(encode(v as f64));
+        [
+            channel(self.r),
+            channel(self.g),
+            channel(self.b),
+            to_byte(self.a as f64),
+        ]
+    }
+
     pub fn multiply(self, other: Color) -> Color {
         Color {
             r: self.r * other.r,

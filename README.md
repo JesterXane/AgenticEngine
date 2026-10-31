@@ -2,7 +2,7 @@
 
 An agentic engine for AI-assisted indie game development: AI agents build stylized, over-the-top 2D and 2.5D games and generate their assets under the owner's creative direction. Quality bar: Hollow Knight and Ori and the Blind Forest.
 
-**Status:** Phases 1 and 2 built: core math and hashing, the fixed-step loop, input, saves, a window host for native and browser builds, then the systems-first core (world, scheduler, event queues, timelines, scene stack, camera) proven by a sample game. Phase 3 (rendering, look, juice, audio, agent pipeline) has started with the render scene graph. Written in Rust with wgpu planned for rendering (native for Steam, WebAssembly for browsers). Meat Grinder, the owner's shipped browser game, is a reference for techniques.
+**Status:** Phases 1 and 2 built: core math and hashing, the fixed-step loop, input, saves, a window host for native and browser builds, then the systems-first core (world, scheduler, event queues, timelines, scene stack, camera) proven by a sample game. Phase 3 (rendering, look, juice, audio, agent pipeline) has started: the render scene graph, the GPU device with pixel goldens, and sprites with atlases. Written in Rust with wgpu for rendering (native for Steam, WebAssembly for browsers). Meat Grinder, the owner's shipped browser game, is a reference for techniques.
 
 ## Files
 

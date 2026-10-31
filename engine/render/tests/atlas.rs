@@ -1,0 +1,249 @@
+//! Atlas packing and page images: shelves sorted by height, borders and alignment for mip
+//! levels, page limits, shrinking pages, and extruded borders.
+
+use engine_render::atlas::{AtlasBuilder, DEFAULT_MIP_LEVELS, Layout, MAX_PAGE, Placement};
+use engine_render::image::{Image, premultiply};
+use engine_render::scene::TextureId;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+/// A solid image; the color's red byte is the id, so pages show which image is where.
+fn solid(id: u32, size: (u32, u32)) -> Image {
+    let px = [id as u8, 50, 100, 255];
+    Image::new(size, px.repeat((size.0 * size.1) as usize)).unwrap()
+}
+
+fn builder(levels: u32, sizes: &[(u32, u32)]) -> AtlasBuilder {
+    let mut b = AtlasBuilder::new(levels);
+    for (i, &size) in sizes.iter().enumerate() {
+        b.add(TextureId(i as u32), solid(i as u32, size));
+    }
+    b
+}
+
+fn place(layout: &Layout, id: u32) -> &Placement {
+    layout
+        .places
+        .iter()
+        .find(|p| p.id == TextureId(id))
+        .unwrap()
+}
+
+/// The cell around an image: its border on every side, rounded up to the alignment.
+fn cell(p: &Placement, pad: u32) -> (u32, u32, u32, u32) {
+    let round = |v: u32| v.div_ceil(pad) * pad;
+    (
+        p.origin.0 - pad,
+        p.origin.1 - pad,
+        round(p.size.0 + 2 * pad),
+        round(p.size.1 + 2 * pad),
+    )
+}
+
+fn overlaps(a: (u32, u32, u32, u32), b: (u32, u32, u32, u32)) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+#[test]
+fn the_defaults_are_four_mip_levels_and_4096_pages() {
+    assert_eq!(DEFAULT_MIP_LEVELS, 4);
+    assert_eq!(MAX_PAGE, 4096);
+    let b = AtlasBuilder::default();
+    assert_eq!(b.mip_levels(), 4);
+    assert_eq!(b.padding(), 16);
+    assert_eq!(b.page_limit(), 4096);
+}
+
+#[test]
+fn padding_is_two_to_the_mip_levels() {
+    assert_eq!(AtlasBuilder::new(0).padding(), 1);
+    assert_eq!(AtlasBuilder::new(2).padding(), 4);
+    assert_eq!(AtlasBuilder::new(4).padding(), 16);
+}
+
+#[test]
+fn every_image_gets_a_border_and_aligned_cell_without_overlaps() {
+    let sizes = [(30, 10), (5, 40), (17, 17), (64, 3), (1, 1), (33, 20)];
+    for levels in [0, 2, 4] {
+        let b = builder(levels, &sizes);
+        let pad = b.padding();
+        let layout = b.layout().unwrap();
+        assert_eq!(layout.places.len(), sizes.len());
+        for (i, size) in sizes.iter().enumerate() {
+            let p = place(&layout, i as u32);
+            assert_eq!(p.size, *size);
+            assert_eq!(p.origin.0 % pad, 0, "levels {levels}: aligned");
+            assert_eq!(p.origin.1 % pad, 0, "levels {levels}: aligned");
+            assert!(p.origin.0 >= pad && p.origin.1 >= pad, "a border before");
+            let c = cell(p, pad);
+            let page = layout.pages[p.page];
+            assert!(c.0 + c.2 <= page.0 && c.1 + c.3 <= page.1, "a border after");
+            for (j, _) in sizes.iter().enumerate().skip(i + 1) {
+                let q = place(&layout, j as u32);
+                if q.page == p.page {
+                    assert!(!overlaps(c, cell(q, pad)), "levels {levels}: {i} and {j}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn places_are_listed_in_the_order_images_were_added() {
+    let layout = builder(0, &[(4, 4), (9, 9), (2, 2)]).layout().unwrap();
+    let ids: Vec<_> = layout.places.iter().map(|p| p.id).collect();
+    assert_eq!(ids, [TextureId(0), TextureId(1), TextureId(2)]);
+}
+
+#[test]
+fn shelves_take_the_tallest_images_first() {
+    // Level 0: one-texel borders and alignment. Cells are the size plus 2.
+    let layout = builder(0, &[(10, 4), (10, 20), (10, 8)]).layout().unwrap();
+    assert_eq!(place(&layout, 1).origin, (1, 1));
+    assert_eq!(place(&layout, 2).origin, (13, 1));
+    assert_eq!(place(&layout, 0).origin, (25, 1));
+    // Equal heights: the wider first, then the order added.
+    let layout = builder(0, &[(3, 5), (6, 5), (3, 5)]).layout().unwrap();
+    assert_eq!(place(&layout, 1).origin, (1, 1));
+    assert_eq!(place(&layout, 0).origin, (9, 1));
+    assert_eq!(place(&layout, 2).origin, (14, 1));
+}
+
+#[test]
+fn a_full_shelf_starts_a_new_one_below_and_a_full_page_a_new_page() {
+    // Cells of 10x10 (8 plus borders) on 32-texel pages: three per shelf, three shelves.
+    let mut b = builder(0, &[(8, 8); 10]);
+    b.set_page_limit(32);
+    let layout = b.layout().unwrap();
+    assert_eq!(place(&layout, 0).origin, (1, 1));
+    assert_eq!(place(&layout, 2).origin, (21, 1));
+    assert_eq!(place(&layout, 3).origin, (1, 11));
+    assert_eq!(place(&layout, 8).origin, (21, 21));
+    assert_eq!(place(&layout, 8).page, 0);
+    assert_eq!(place(&layout, 9).page, 1);
+    assert_eq!(place(&layout, 9).origin, (1, 1));
+    assert_eq!(layout.pages, [(30, 30), (10, 10)]);
+}
+
+#[test]
+fn pages_shrink_to_their_contents_rounded_to_the_alignment() {
+    let layout = builder(4, &[(20, 10)]).layout().unwrap();
+    // 20 + 32 rounds to 64; 10 + 32 rounds to 48.
+    assert_eq!(layout.pages, [(64, 48)]);
+    let layout = builder(0, &[(5, 3)]).layout().unwrap();
+    assert_eq!(layout.pages, [(7, 5)]);
+}
+
+#[test]
+fn the_page_limit_is_capped_at_4096_and_rounded_to_the_alignment() {
+    let mut b = AtlasBuilder::new(4);
+    b.set_page_limit(10_000);
+    assert_eq!(b.page_limit(), 4096);
+    b.set_page_limit(100);
+    assert_eq!(b.page_limit(), 96);
+}
+
+#[test]
+fn an_image_too_big_for_a_page_is_an_error() {
+    let mut b = builder(4, &[(4096 - 31, 8)]);
+    let err = b.layout().unwrap_err();
+    assert!(err.contains("TextureId(0)"), "{err}");
+    b = builder(4, &[(4096 - 32, 8)]);
+    assert!(b.layout().is_ok());
+}
+
+#[test]
+fn duplicate_ids_are_an_error() {
+    let mut b = AtlasBuilder::new(0);
+    b.add(TextureId(7), solid(1, (2, 2)));
+    b.add(TextureId(7), solid(2, (2, 2)));
+    assert!(b.layout().unwrap_err().contains("TextureId(7)"));
+}
+
+#[test]
+fn too_many_mip_levels_for_the_page_is_an_error() {
+    let mut b = builder(6, &[(2, 2)]);
+    b.set_page_limit(64);
+    assert!(b.layout().unwrap_err().contains("mip"));
+}
+
+#[test]
+fn an_empty_atlas_has_no_pages() {
+    let layout = AtlasBuilder::default().layout().unwrap();
+    assert!(layout.pages.is_empty());
+    assert!(layout.places.is_empty());
+}
+
+fn pixel(page: &[u8], width: u32, (x, y): (u32, u32)) -> [u8; 4] {
+    let i = ((y * width + x) * 4) as usize;
+    [page[i], page[i + 1], page[i + 2], page[i + 3]]
+}
+
+#[test]
+fn pages_hold_premultiplied_images_with_extruded_borders() {
+    // A 2x2 image with four different translucent pixels, at level 1 (borders of 2).
+    let px = [
+        [200, 10, 10, 128],
+        [10, 200, 10, 255],
+        [10, 10, 200, 64],
+        [90, 90, 90, 0],
+    ];
+    let mut b = AtlasBuilder::new(1);
+    b.add(TextureId(0), Image::new((2, 2), px.concat()).unwrap());
+    let layout = b.layout().unwrap();
+    let pages = b.pages(&layout);
+    assert_eq!(pages.len(), 1);
+    let page = &pages[0];
+    assert_eq!(page.size, (6, 6));
+    assert_eq!(page.rgba.len(), 6 * 6 * 4);
+    let p = place(&layout, 0);
+    assert_eq!(p.origin, (2, 2));
+    for y in 0..6 {
+        for x in 0..6 {
+            // The nearest image texel: the content, or its edge extruded outwards.
+            let ix = x.clamp(2, 3) - 2;
+            let iy = y.clamp(2, 3) - 2;
+            let expected = premultiply(px[(iy * 2 + ix) as usize]);
+            assert_eq!(pixel(&page.rgba, 6, (x, y)), expected, "({x}, {y})");
+        }
+    }
+}
+
+#[test]
+fn the_cell_slack_past_the_border_is_extruded_too() {
+    // A 3x1 image at level 1: cell 7 rounds to 8 wide and 5 to 6 high.
+    let mut b = AtlasBuilder::new(1);
+    b.add(
+        TextureId(0),
+        Image::new(
+            (3, 1),
+            [[1, 2, 3, 255], [4, 5, 6, 255], [7, 8, 9, 255]].concat(),
+        )
+        .unwrap(),
+    );
+    let layout = b.layout().unwrap();
+    let page = &b.pages(&layout)[0];
+    assert_eq!(page.size, (8, 6));
+    assert_eq!(pixel(&page.rgba, 8, (7, 5)), [7, 8, 9, 255]);
+    assert_eq!(pixel(&page.rgba, 8, (0, 5)), [1, 2, 3, 255]);
+}
+
+#[test]
+fn each_image_lands_on_its_own_cell() {
+    let mut b = builder(2, &[(5, 7), (9, 3), (4, 4)]);
+    b.set_page_limit(24);
+    let layout = b.layout().unwrap();
+    let pages = b.pages(&layout);
+    assert_eq!(pages.len(), layout.pages.len());
+    for p in &layout.places {
+        let page = &pages[p.page];
+        assert_eq!(page.size, layout.pages[p.page]);
+        let c = cell(p, 4);
+        for y in c.1..c.1 + c.3 {
+            for x in c.0..c.0 + c.2 {
+                let got = pixel(&page.rgba, page.size.0, (x, y));
+                assert_eq!(got[0] as u32, p.id.0, "({x}, {y}) on page {}", p.page);
+            }
+        }
+    }
+}
