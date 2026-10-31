@@ -66,7 +66,7 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
     1. **Done (Oct 30):** recording render backend and render API (`engine-render`; `docs/spec/render.md`): a retained scene graph with world and screen passes, hierarchy, layers and interpolation, and linear premultiplied colors.
     2. **Done (Oct 30):** wgpu device, offscreen target and readback; the pinned test rasterizers (WARP 1.0.20, Mesa 26.1.3 lavapipe, SwiftShader in Chrome) via `cargo xtask fetch-tools`, and exact-hash pixel goldens on all three.
     3. **Done (Oct 31):** instanced sprite batcher and atlases: packing at run time, mipmaps built on the GPU, PNG input, and pixel goldens on all three rasterizers.
-    4. Shapes (lyon).
+    4. **Done (Oct 31):** shapes (lyon): fills, strokes, dashes, linear and radial gradients, per-zoom tessellation, and MSAA (1 or 4 samples) in one renderer for sprites and shapes.
     5. Text (MSDF atlases plus glyphon).
     6. Camera and viewport hookup, render scale, CPU and GPU timing.
     7. Window surface on the host (native and web, WebGL2).

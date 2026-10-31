@@ -1,6 +1,6 @@
 # Render (`engine/render`, crate `engine-render`)
 
-Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface), 2 (the GPU device, offscreen targets, readback and pixel goldens) and 3 (sprites and atlases, `DECISIONS.md`, "Sprites and atlases") are built.
+Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface), 2 (the GPU device, offscreen targets, readback and pixel goldens), 3 (sprites and atlases, `DECISIONS.md`, "Sprites and atlases") and 4 (shapes and the unified renderer, "Shapes") are built.
 
 ## Colors (`color`)
 
@@ -65,22 +65,45 @@ Tests:
     - Errors: an id added twice, an image too big for a page, or borders too wide for the page.
 - **`pages(layout)`** draws each page's full-size level: premultiplied sRGB RGBA8.
 
-## Sprites (`sprites`, step 3)
+## Shapes (`shapes`, step 4)
 
-- **`batch(frame, region)`** turns a frame into instances in draw order: the world pass, then the screen pass.
-    - Consecutive sprites on the same page share one instanced `Draw`; a page change breaks the batch, and the decided order is never changed.
-    - Groups draw nothing. Meshes (until step 4) and sprites whose texture isn't loaded are skipped and counted.
-    - **`Instance`** (56 bytes, f32): a 2×3 affine from the unit quad to logical viewport pixels (computed in f64 from the anchor, size, node transform and pass view), the UV rectangle on the page, and the linear premultiplied tint.
-    - **`Stats`:** draws, instances and skipped items.
-- **`SpriteRenderer`:**
-    - **`load_atlas(gpu, builder)`** packs (pages capped at `page_limit(gpu)`, the smaller of 4096 and the device's limit), uploads each page as `Rgba8UnormSrgb`, and renders its mip levels on the GPU. Each level is the average of the 2×2 texels above it, read with `textureLoad` in linear light. It fails if an id is already loaded.
-    - **`unload_atlas(handle)`** frees the pages; their ids draw nothing until loaded again.
-    - **`render(gpu, frame, viewport, target)`** draws over what the target holds, with premultiplied "over" blending and trilinear filtering, and returns the stats. The logical viewport is stretched over the whole target. Each draw binds its instances at their buffer offset, so draws don't rely on a base instance.
-- **Known limit:** quad edges aren't anti-aliased, so an image whose content touches its edge shows stair steps when rotated. Painted art with transparent margins doesn't.
+- **`Shape`:** parts drawn in order. Each `Part` has a `Path`, a `Style` and a `Paint`. `Part::fill(path, paint)` fills non-zero; `Part::stroke(path, stroke, paint)` strokes.
+- **`Path`** (shape units, f32, y down): `move_to`, `line_to`, `quad_to`, `cubic_to`, `arc` (center, radii, sweep and axis rotation, from the current point, as lyon's `arc`), `close` and `extend`. Helpers: `rect`, `rounded_rect`, `circle`, `ellipse`, `polygon` (closed) and `polyline` (open). `flatten(tolerance)` gives `Polyline`s.
+- **`Style`:** `Fill(NonZero | EvenOdd)` or `Stroke` (width; join miter, round or bevel; cap butt, square or round; miter limit; optional `Dash`). `Stroke::new(width)` uses lyon's defaults: miter joins, butt caps, miter limit 4.
+- **`dash(lines, dash)`:** on and off lengths in shape units, shifted by `offset` (wrapping both ways); an odd pattern repeats to even. Each subpath starts the pattern again, a closed one dashes its closing side, and zero-length dashes are dropped. Each dash is stroked as an open subpath with its own caps.
+- **`Paint`:** `Solid(color)`, `Linear { start, end, stops, spread }` or `Radial { center, radius, stops, spread }`, with `Spread::Pad | Repeat | Reflect`.
+    - **`ramp(stops)`** bakes a gradient into a 256-texel row: texel i at (i + 0.5) / 256, interpolated in linear light, stored as premultiplied sRGB. It holds the end colors past the first and last stops; equal offsets make a hard stop.
+- **`Shape::validate`:** finite path numbers, positive stroke widths, miter limits of at least 1, dash lengths of at least 0 with a positive sum, at least one stop with offsets from 0 to 1 that never decrease, distinct linear ends and a positive radial radius.
+- **`tessellate(shape, ramp_rows, tolerance)`** gives one `MeshData` (`MeshVertex`: position, paint and mode, 32 bytes; `u32` indices) with lyon's fill and stroke tessellators. Solid vertices carry their color. Gradient vertices carry their gradient coordinates (linear: the position along it; radial: the offset from the center over the radius), their ramp row, and the kind and spread.
+- **Zoom buckets:** `bucket(scale)` is the smallest k (from -8 to 8) with 2^k at or above the drawn scale; `bucket_tolerance(k)` is 0.1 px (`TOLERANCE_PX`) over 2^k. `BucketCache` keeps one value per mesh and bucket and frees it after 120 frames unused (`EVICT_AFTER`).
+- **Determinism:** tessellation is render-only. lyon may use std trigonometry for arcs, so native and Wasm vertices could differ; the goldens are per rasterizer.
+
+## Batching (`batch`)
+
+- **`batch(frame, region, mesh_known)`** turns a frame into instances in draw order: the world pass, then the screen pass.
+    - A run of consecutive sprites on the same page (`Source::Page`), or of the same mesh at the same zoom bucket (`Source::Mesh`), is one instanced `Draw`. Anything else breaks the batch, and the decided order is never changed.
+    - A mesh's bucket comes from the larger axis scale of its view-times-node transform. A mesh at zero or non-finite scale draws nothing and isn't counted.
+    - Groups draw nothing. Sprites and meshes whose id isn't loaded are skipped and counted.
+- **`Instance`** (56 bytes, f32): a 2×3 affine to logical viewport pixels (computed in f64), a UV rectangle and the linear premultiplied tint. For a sprite the affine maps the unit quad (from its anchor, size, node transform and pass view); for a mesh it maps shape units, and the UVs are unused.
+- **`Stats`:** draws, mesh draws, instances and skipped items.
+
+## Renderer (`renderer`)
+
+- **`Renderer::new(gpu)`** uses 4 MSAA samples (`DEFAULT_SAMPLES`). `with_samples(gpu, 1 | 4)` lets a game or quality tier drop to 1; other counts, or 4 on an adapter that can't, are errors.
+- **Atlases:** `load_atlas(gpu, builder)` packs (pages capped at `page_limit(gpu)`, the smaller of 4096 and the device's limit), uploads each page as `Rgba8UnormSrgb`, and renders its mip levels on the GPU. Each level is the average of the 2×2 texels above it, read with `textureLoad` in linear light. It fails if an id is already loaded. `unload_atlas(handle)` frees the pages; their ids draw nothing until loaded again.
+- **Shapes:** `add_shape(gpu, id, shape)` validates and test-tessellates the shape and stores each gradient's ramp row. It fails if the id is taken. Ramp rows live in one texture that doubles when full, uploading every row again. `remove_shape(id)` frees the shape, its rows and its meshes. Meshes are tessellated per zoom bucket on first use and freed after 120 frames unused (`cached_meshes()` counts them).
+- **`render(gpu, frame, viewport, target, clear)`** clears to `clear`, draws the batches with premultiplied "over" blending, and returns the stats.
+    - With 4 samples it draws into an MSAA target (kept until the target size changes) and resolves into `target`.
+    - The logical viewport is stretched over the whole target.
+    - Sprites sample their page trilinearly. Meshes take solid colors from their vertices, or sample their ramp row after the spread folds the gradient position into 0 to 1 (pad clamps, repeat wraps, reflect mirrors).
+    - Each draw binds its instances at their buffer offset, so draws don't rely on a base instance.
+- **Edges:** with 4 samples, shape and rotated sprite edges are smoothed. With 1 sample they show stair steps.
 
 Tests:
-- `tests/image.rs`, `tests/atlas.rs` and `tests/sprites.rs` run headless, natively and in the browser.
-- The sprite scene (`tests/common/mod.rs`) has two atlases, overlap, a tint, a rotation, a checkerboard at a quarter size (mipmaps) and a screen-pass sprite. It has goldens on WARP, lavapipe (`tests/gpu.rs`) and SwiftShader (`tests/browser.rs`). Sanity checks run before the golden: the stats, the background, the checker at mid grey (188, which needs mipmaps), and the blob drawn on top.
+- `tests/image.rs`, `tests/atlas.rs`, `tests/shapes.rs` and `tests/batch.rs` run headless, natively and in the browser.
+- Two scenes (`tests/common/mod.rs`) have goldens on WARP, lavapipe (`tests/gpu.rs`) and SwiftShader (`tests/browser.rs`). Sanity checks run before each golden.
+    - **Sprites** (1 sample): two atlases, overlap, a tint, a rotation, a checkerboard at a quarter size (mipmaps) and a screen-pass sprite. The checks cover the stats, the background, the checker at mid grey (188, which needs mipmaps), and the blob drawn on top.
+    - **Shapes** (1 and 4 samples): a gradient panel with a round-joined outline, a reflecting radial orb, an even-odd star, a dashed zigzag with square caps, a small circle drawn 8× bigger, repeating stripes and two rotated sprites. The checks cover the stats, the star's empty middle, the colors, and that 4 samples add more than 50 edge shades.
 
 ## Backends (`backend`)
 
@@ -90,7 +113,6 @@ Tests: `tests/color_transform.rs`, `tests/scene.rs`.
 
 ## Open (later 3a steps)
 
-- **4:** lyon shapes.
 - **5:** text.
 - **6:** camera hookup and timing.
 - **7:** the window surface.

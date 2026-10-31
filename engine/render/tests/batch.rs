@@ -1,9 +1,10 @@
-//! Sprite batching on the CPU: instances in draw order, one instanced draw per run of items on
-//! the same atlas page, and the quad, UV and tint of each instance.
+//! Batching on the CPU: instances in draw order, one instanced draw per run of sprites on the
+//! same atlas page or of the same mesh at the same zoom bucket, and the quad, UV and tint of
+//! each instance.
 
+use engine_render::batch::{Draw, INSTANCE_BYTES, Instance, Region, Source, Stats, batch};
 use engine_render::color::Color;
 use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
-use engine_render::sprites::{Draw, INSTANCE_BYTES, Instance, Region, Stats, batch};
 use engine_render::transform::Transform;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -34,10 +35,17 @@ fn region(id: TextureId) -> Option<Region> {
     })
 }
 
+fn no_meshes(_: MeshId) -> bool {
+    false
+}
+
 fn pages(draws: &[Draw]) -> Vec<(u32, u32, u32)> {
     draws
         .iter()
-        .map(|d| (d.page, d.instances.start, d.instances.end))
+        .map(|d| match d.source {
+            Source::Page(page) => (page, d.instances.start, d.instances.end),
+            Source::Mesh { .. } => panic!("a mesh draw: {d:?}"),
+        })
         .collect()
 }
 
@@ -64,12 +72,13 @@ fn instances_are_56_bytes() {
 #[test]
 fn consecutive_items_on_one_page_share_a_draw() {
     let scene = screen_scene(&[0, 1, 2, 3]);
-    let b = batch(&scene.frame(1.0, VIEWPORT), region);
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes);
     assert_eq!(pages(&b.draws), [(0, 0, 4)]);
     assert_eq!(
         b.stats,
         Stats {
             draws: 1,
+            mesh_draws: 0,
             instances: 4,
             skipped: 0
         }
@@ -79,7 +88,7 @@ fn consecutive_items_on_one_page_share_a_draw() {
 #[test]
 fn a_page_change_breaks_the_batch_and_order_is_kept() {
     let scene = screen_scene(&[0, 1, 10, 11, 2, 20]);
-    let b = batch(&scene.frame(1.0, VIEWPORT), region);
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes);
     assert_eq!(
         pages(&b.draws),
         [(0, 0, 2), (1, 2, 4), (0, 4, 5), (2, 5, 6)]
@@ -96,7 +105,7 @@ fn layers_order_items_before_batching() {
     scene.add(Pass::Screen, None, 1, sprite(0), Transform::at(1.0, 0.0));
     scene.add(Pass::Screen, None, 0, sprite(10), Transform::at(2.0, 0.0));
     scene.add(Pass::Screen, None, 1, sprite(1), Transform::at(3.0, 0.0));
-    let b = batch(&scene.frame(1.0, VIEWPORT), region);
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes);
     assert_eq!(pages(&b.draws), [(1, 0, 1), (0, 1, 3)]);
 }
 
@@ -105,7 +114,7 @@ fn a_batch_continues_from_the_world_pass_into_the_screen_pass() {
     let mut scene = Scene::default();
     scene.add(Pass::Screen, None, 0, sprite(1), Transform::IDENTITY);
     scene.add(Pass::World, None, 0, sprite(2), Transform::IDENTITY);
-    let b = batch(&scene.frame(1.0, VIEWPORT), region);
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes);
     assert_eq!(pages(&b.draws), [(0, 0, 2)]);
 }
 
@@ -123,7 +132,7 @@ fn unknown_textures_and_meshes_draw_nothing_and_are_counted() {
         Transform::IDENTITY,
     );
     scene.add(Pass::Screen, None, 0, Visual::Group, Transform::IDENTITY);
-    let b = batch(&scene.frame(1.0, VIEWPORT), region);
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes);
     assert_eq!(
         pages(&b.draws),
         [(0, 0, 2)],
@@ -133,6 +142,7 @@ fn unknown_textures_and_meshes_draw_nothing_and_are_counted() {
         b.stats,
         Stats {
             draws: 1,
+            mesh_draws: 0,
             instances: 2,
             skipped: 2
         }
@@ -141,7 +151,7 @@ fn unknown_textures_and_meshes_draw_nothing_and_are_counted() {
 
 #[test]
 fn an_empty_frame_has_no_draws() {
-    let b = batch(&Scene::default().frame(1.0, VIEWPORT), region);
+    let b = batch(&Scene::default().frame(1.0, VIEWPORT), region, no_meshes);
     assert!(b.draws.is_empty() && b.instances.is_empty());
     assert_eq!(b.stats, Stats::default());
 }
@@ -176,7 +186,7 @@ fn the_instance_maps_the_unit_quad_through_anchor_size_node_and_view() {
             scale: (1.0, -1.0),
         },
     );
-    let b = batch(&scene.frame(1.0, VIEWPORT), region);
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes);
     let i = b.instances[0];
     // Unit x runs 10 wide, times zoom 2. Unit y runs 20 tall, flipped, times 2.
     assert_eq!(i.affine[..4], [20.0, 0.0, 0.0, -40.0]);
@@ -202,7 +212,7 @@ fn rotation_reaches_the_instance() {
             scale: (1.0, 1.0),
         },
     );
-    let b = batch(&scene.frame(1.0, VIEWPORT), region);
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes);
     let [a, b_, c, d, ..] = b.instances[0].affine;
     // A quarter turn clockwise (y down): unit x goes to +y, unit y to -x.
     assert!(a.abs() < 1e-6 && d.abs() < 1e-6, "{:?}", b.instances[0]);
@@ -220,4 +230,135 @@ fn instance_bytes_are_the_fields_in_order_little_endian() {
     for (k, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
     }
+}
+
+// Meshes.
+
+fn mesh(id: u32) -> Visual {
+    Visual::Mesh {
+        mesh: MeshId(id),
+        tint: Color::linear(1.0, 1.0, 1.0, 0.5),
+    }
+}
+
+/// Meshes 0 to 9 are registered.
+fn meshes(id: MeshId) -> bool {
+    id.0 < 10
+}
+
+fn sources(draws: &[Draw]) -> Vec<(Source, u32, u32)> {
+    draws
+        .iter()
+        .map(|d| (d.source, d.instances.start, d.instances.end))
+        .collect()
+}
+
+fn at(x: f64, scale: f64) -> Transform {
+    Transform {
+        translation: (x, 0.0),
+        rotation: 0.0,
+        scale: (scale, scale),
+    }
+}
+
+#[test]
+fn consecutive_items_of_one_mesh_at_one_bucket_share_a_draw() {
+    let mut scene = Scene::default();
+    scene.add(Pass::Screen, None, 0, mesh(1), at(0.0, 1.0));
+    scene.add(Pass::Screen, None, 0, mesh(1), at(5.0, 1.0));
+    scene.add(Pass::Screen, None, 0, mesh(2), at(9.0, 1.0));
+    scene.add(Pass::Screen, None, 0, mesh(2), at(9.0, 3.0));
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, meshes);
+    let m = |id, bucket| Source::Mesh {
+        mesh: MeshId(id),
+        bucket,
+    };
+    assert_eq!(
+        sources(&b.draws),
+        [(m(1, 0), 0, 2), (m(2, 0), 2, 3), (m(2, 2), 3, 4)]
+    );
+    assert_eq!(
+        b.stats,
+        Stats {
+            draws: 3,
+            mesh_draws: 3,
+            instances: 4,
+            skipped: 0
+        }
+    );
+}
+
+#[test]
+fn sprites_and_meshes_alternate_in_draw_order() {
+    let mut scene = Scene::default();
+    scene.add(Pass::Screen, None, 0, sprite(0), Transform::IDENTITY);
+    scene.add(Pass::Screen, None, 0, mesh(1), Transform::IDENTITY);
+    scene.add(Pass::Screen, None, 0, sprite(1), Transform::IDENTITY);
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, meshes);
+    let kinds: Vec<bool> = b
+        .draws
+        .iter()
+        .map(|d| matches!(d.source, Source::Page(_)))
+        .collect();
+    assert_eq!(kinds, [true, false, true]);
+    assert_eq!(b.stats.mesh_draws, 1);
+}
+
+#[test]
+fn a_mesh_instance_is_its_node_through_the_view_with_its_tint() {
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (100.0, 50.0),
+        zoom: 2.0,
+    });
+    scene.add(Pass::World, None, 0, mesh(3), at(110.0, 1.5));
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, meshes);
+    let i = b.instances[0];
+    // Zoom 2 times scale 1.5. The node is (10, -50) from the view's center, so zoom 2 puts
+    // it at (100 + 20, 50 - 100).
+    assert_eq!(i.affine, [3.0, 0.0, 0.0, 3.0, 120.0, -50.0]);
+    assert_eq!(i.tint, [0.5, 0.5, 0.5, 0.5]);
+    assert_eq!(i.uv, [0.0; 4]);
+    // A drawn scale of 3 rounds up to the bucket for 4.
+    assert_eq!(
+        b.draws[0].source,
+        Source::Mesh {
+            mesh: MeshId(3),
+            bucket: 2
+        }
+    );
+}
+
+#[test]
+fn the_bucket_follows_the_larger_axis_scale() {
+    let mut scene = Scene::default();
+    scene.add(
+        Pass::Screen,
+        None,
+        0,
+        mesh(1),
+        Transform {
+            translation: (0.0, 0.0),
+            rotation: 0.7,
+            scale: (0.5, -6.0),
+        },
+    );
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, meshes);
+    assert_eq!(
+        b.draws[0].source,
+        Source::Mesh {
+            mesh: MeshId(1),
+            bucket: 3
+        }
+    );
+}
+
+#[test]
+fn unknown_and_zero_scale_meshes_draw_nothing() {
+    let mut scene = Scene::default();
+    scene.add(Pass::Screen, None, 0, mesh(42), Transform::IDENTITY);
+    scene.add(Pass::Screen, None, 0, mesh(1), at(0.0, 0.0));
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, meshes);
+    assert!(b.draws.is_empty());
+    assert_eq!(b.stats.skipped, 1, "only the unknown id counts");
 }

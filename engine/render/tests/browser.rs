@@ -59,9 +59,9 @@ const SPRITE_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x30a4
 #[wasm_bindgen_test]
 async fn sprites_match_their_golden_on_swiftshader() {
     let gpu = gpu_swiftshader().await.unwrap();
-    let mut sprites = common::sprite_renderer(&gpu);
+    let mut renderer = common::renderer(&gpu, 1);
     let target = Target::new(&gpu, common::SIZE);
-    let stats = common::draw_sprite_scene(&gpu, &mut sprites, &target);
+    let stats = common::draw_sprite_scene(&gpu, &mut renderer, &target);
     let rgba = read_rgba(&gpu, &target).await.unwrap();
     common::check_sprite_scene(stats, &rgba).unwrap();
     assert_pixels(
@@ -70,5 +70,40 @@ async fn sprites_match_their_golden_on_swiftshader() {
         target.size,
         &rgba,
         &SPRITE_GOLDENS,
+    );
+}
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const SHAPE_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xc2eddb6b75db75eb)];
+const SHAPE_GOLDENS_MSAA: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xd7ac3431e4d17bba)];
+
+async fn draw_shapes(samples: u32) -> Vec<u8> {
+    let gpu = gpu_swiftshader().await.unwrap();
+    let mut renderer = common::renderer(&gpu, samples);
+    common::add_shapes(&gpu, &mut renderer);
+    let target = Target::new(&gpu, common::SHAPE_SIZE);
+    let stats = common::draw_shape_scene(&gpu, &mut renderer, &target);
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::check_shape_scene(stats, &rgba).unwrap();
+    rgba
+}
+
+#[wasm_bindgen_test]
+async fn shapes_match_their_goldens_on_swiftshader_with_and_without_msaa() {
+    let single = draw_shapes(1).await;
+    let msaa = draw_shapes(4).await;
+    let (a, b) = (
+        common::distinct_colors(&single),
+        common::distinct_colors(&msaa),
+    );
+    assert!(b > a + 50, "MSAA adds edge shades ({a} colors, then {b})");
+    let r = Rasterizer::SwiftShader;
+    assert_pixels("shapes-1x", r, common::SHAPE_SIZE, &single, &SHAPE_GOLDENS);
+    assert_pixels(
+        "shapes-4x",
+        r,
+        common::SHAPE_SIZE,
+        &msaa,
+        &SHAPE_GOLDENS_MSAA,
     );
 }

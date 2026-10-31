@@ -10,6 +10,8 @@ publish.workspace = true
 engine-core = { path = "../core" }
 # Sprite images (DECISIONS.md, "Sprites and atlases").
 png = "=0.18.1"
+# Shape tessellation (DECISIONS.md, "Shapes").
+lyon_tessellation = "=1.0.23"
 
 # Native backends; the web build is WebGL2 only for now (DECISIONS.md, "Render foundation").
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

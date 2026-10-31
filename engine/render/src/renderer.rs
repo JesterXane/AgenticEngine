@@ -1,0 +1,912 @@
+//! The GPU renderer for sprites and shapes (`DECISIONS.md`, "Sprites and atlases" and
+//! "Shapes").
+//!
+//! - **Atlases:** pages uploaded as `Rgba8UnormSrgb`, with mip levels rendered on the GPU by a
+//!   2×2 box filter in linear light.
+//! - **Shapes:** registered by id, tessellated per zoom bucket on first use, and freed after
+//!   120 frames unused. Gradients sample 256-texel rows of a ramp texture.
+//! - **Frames:** [`Renderer::render`] clears the frame, draws the [`batch`]es in the decided
+//!   order with premultiplied "over" blending, and, with 4 MSAA samples, resolves into the
+//!   target.
+
+use crate::atlas::{AtlasBuilder, MAX_PAGE};
+use crate::batch::{INSTANCE_BYTES, Region, Source, Stats, batch};
+use crate::color::Color;
+use crate::gpu::{Gpu, TARGET_FORMAT, Target};
+use crate::scene::{Frame, MeshId, TextureId};
+use crate::shapes::{
+    BucketCache, MESH_VERTEX_BYTES, RAMP_WIDTH, Shape, bucket_tolerance, ramp, tessellate,
+};
+use std::collections::HashMap;
+
+/// MSAA samples unless the game picks 1.
+pub const DEFAULT_SAMPLES: u32 = 4;
+
+const SPRITE_SHADER: &str = r#"
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, unused: f32 };
+@group(0) @binding(0) var<uniform> globals: Globals;
+@group(1) @binding(0) var page: texture_2d<f32>;
+@group(1) @binding(1) var page_sampler: sampler;
+
+struct Instance {
+    @location(0) linear: vec4<f32>,
+    @location(1) offset: vec2<f32>,
+    @location(2) uv: vec4<f32>,
+    @location(3) tint: vec4<f32>,
+};
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) tint: vec4<f32>,
+};
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
+    // A triangle strip over the unit quad's corners: (0, 0), (1, 0), (0, 1), (1, 1).
+    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    let p = i.linear.xy * corner.x + i.linear.zw * corner.y + i.offset;
+    var out: Out;
+    out.position = vec4(
+        p.x / globals.viewport.x * 2.0 - 1.0,
+        1.0 - p.y / globals.viewport.y * 2.0,
+        0.0,
+        1.0,
+    );
+    out.uv = mix(i.uv.xy, i.uv.zw, corner);
+    out.tint = i.tint;
+    return out;
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    return textureSample(page, page_sampler, in.uv) * in.tint;
+}
+"#;
+
+/// Solid colors pass through; gradients look up their ramp row at a position along the
+/// gradient (linear: interpolated from the vertices; radial: the distance from the center),
+/// after the spread mode folds it into 0 to 1.
+const MESH_SHADER: &str = r#"
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, unused: f32 };
+@group(0) @binding(0) var<uniform> globals: Globals;
+@group(1) @binding(0) var ramp: texture_2d<f32>;
+@group(1) @binding(1) var ramp_sampler: sampler;
+
+struct Vertex {
+    @location(0) position: vec2<f32>,
+    @location(1) paint: vec4<f32>,
+    @location(2) mode: vec2<f32>,
+};
+struct Instance {
+    @location(3) linear: vec4<f32>,
+    @location(4) offset: vec2<f32>,
+    @location(5) tint: vec4<f32>,
+};
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) paint: vec4<f32>,
+    @location(1) mode: vec2<f32>,
+    @location(2) tint: vec4<f32>,
+};
+
+@vertex fn vs(v: Vertex, i: Instance) -> Out {
+    let p = i.linear.xy * v.position.x + i.linear.zw * v.position.y + i.offset;
+    var out: Out;
+    out.position = vec4(
+        p.x / globals.viewport.x * 2.0 - 1.0,
+        1.0 - p.y / globals.viewport.y * 2.0,
+        0.0,
+        1.0,
+    );
+    out.paint = v.paint;
+    out.mode = v.mode;
+    out.tint = i.tint;
+    return out;
+}
+
+fn spread(t: f32, mode: f32) -> f32 {
+    if mode < 0.5 {
+        return clamp(t, 0.0, 1.0);
+    }
+    if mode < 1.5 {
+        return fract(t);
+    }
+    return 1.0 - abs(fract(t * 0.5) * 2.0 - 1.0);
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    // Every vertex of a part has the same mode; rounding undoes interpolation error.
+    let kind = round(in.mode.x);
+    var color = in.paint;
+    if kind > 0.5 {
+        var t = in.paint.x;
+        if kind > 1.5 {
+            t = length(in.paint.xy);
+        }
+        let s = spread(t, round(in.mode.y));
+        let uv = vec2((s * 255.0 + 0.5) / 256.0, (in.paint.z + 0.5) / globals.ramp_rows);
+        color = textureSampleLevel(ramp, ramp_sampler, uv, 0.0);
+    }
+    return color * in.tint;
+}
+"#;
+
+/// Each texel of a mip level is the average of the 2×2 texels above it, in linear light
+/// (the sRGB format decodes on load and encodes on store) and premultiplied.
+const MIP_SHADER: &str = r#"
+@group(0) @binding(0) var source: texture_2d<f32>;
+
+@vertex fn vs(@builtin(vertex_index) v: u32) -> @builtin(position) vec4<f32> {
+    // One triangle covering the target.
+    let p = vec2<f32>(f32((v << 1u) & 2u), f32(v & 2u));
+    return vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = vec2<i32>(p.xy) * 2;
+    let sum = textureLoad(source, c, 0) + textureLoad(source, c + vec2(1, 0), 0)
+        + textureLoad(source, c + vec2(0, 1), 0) + textureLoad(source, c + vec2(1, 1), 0);
+    return sum * 0.25;
+}
+"#;
+
+/// A loaded atlas, for [`Renderer::unload_atlas`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AtlasHandle(usize);
+
+struct Page {
+    bind_group: wgpu::BindGroup,
+}
+
+struct LoadedAtlas {
+    pages: Vec<u32>,
+    ids: Vec<TextureId>,
+}
+
+struct StoredShape {
+    shape: Shape,
+    /// Each part's ramp row (0 for solid colors).
+    rows: Vec<u32>,
+}
+
+struct GpuMesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+}
+
+/// Gradient ramp rows in one texture, [`RAMP_WIDTH`] texels wide, grown by doubling.
+struct Ramps {
+    rows: Vec<Option<Vec<u8>>>,
+    capacity: u32,
+    texture: wgpu::Texture,
+    bind_group: wgpu::BindGroup,
+}
+
+pub struct Renderer {
+    samples: u32,
+    sprite_pipeline: wgpu::RenderPipeline,
+    mesh_pipeline: wgpu::RenderPipeline,
+    mip_pipeline: wgpu::RenderPipeline,
+    page_layout: wgpu::BindGroupLayout,
+    mip_layout: wgpu::BindGroupLayout,
+    ramp_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    ramp_sampler: wgpu::Sampler,
+    globals: wgpu::Buffer,
+    globals_group: wgpu::BindGroup,
+    instances: Option<wgpu::Buffer>,
+    pages: Vec<Option<Page>>,
+    atlases: Vec<Option<LoadedAtlas>>,
+    regions: HashMap<TextureId, Region>,
+    shapes: HashMap<MeshId, StoredShape>,
+    meshes: BucketCache<Option<GpuMesh>>,
+    ramps: Ramps,
+    msaa: Option<((u32, u32), wgpu::TextureView)>,
+}
+
+fn texture_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    }
+}
+
+struct PipelineDesc<'a> {
+    label: &'a str,
+    source: &'a str,
+    layouts: &'a [Option<&'a wgpu::BindGroupLayout>],
+    buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
+    topology: wgpu::PrimitiveTopology,
+    blend: Option<wgpu::BlendState>,
+    samples: u32,
+}
+
+fn create_pipeline(gpu: &Gpu, desc: PipelineDesc) -> wgpu::RenderPipeline {
+    let device = &gpu.device;
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(desc.label),
+        source: wgpu::ShaderSource::Wgsl(desc.source.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(desc.label),
+        bind_group_layouts: desc.layouts,
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(desc.label),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: desc.buffers,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: TARGET_FORMAT,
+                blend: desc.blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: desc.topology,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState {
+            count: desc.samples,
+            ..Default::default()
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn extent((width, height): (u32, u32)) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    }
+}
+
+impl Renderer {
+    /// A renderer with [`DEFAULT_SAMPLES`] MSAA samples.
+    pub fn new(gpu: &Gpu) -> Self {
+        Renderer::with_samples(gpu, DEFAULT_SAMPLES).expect("4x MSAA on the render target")
+    }
+
+    /// A renderer with 1 or 4 MSAA samples.
+    pub fn with_samples(gpu: &Gpu, samples: u32) -> Result<Self, String> {
+        if samples != 1 && samples != 4 {
+            return Err(format!("the sample count must be 1 or 4, not {samples}"));
+        }
+        let features = gpu.adapter.get_texture_format_features(TARGET_FORMAT);
+        if !features.flags.sample_count_supported(samples) {
+            return Err(format!("this adapter can't draw {samples}x MSAA targets"));
+        }
+        let device = &gpu.device;
+        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("globals"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let page_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("atlas page"),
+            entries: &[texture_entry(0, true), sampler_entry(1)],
+        });
+        let ramp_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gradient ramps"),
+            entries: &[texture_entry(0, true), sampler_entry(1)],
+        });
+        let mip_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mip source"),
+            entries: &[texture_entry(0, false)],
+        });
+        let sprite_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4
+        ];
+        let sprite_pipeline = create_pipeline(
+            gpu,
+            PipelineDesc {
+                label: "sprites",
+                source: SPRITE_SHADER,
+                layouts: &[Some(&globals_layout), Some(&page_layout)],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &sprite_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                samples,
+            },
+        );
+        let vertex_attributes = wgpu::vertex_attr_array![
+            0 => Float32x2, 1 => Float32x4, 2 => Float32x2
+        ];
+        // The instance's UV rectangle (bytes 24 to 40) is unused by meshes.
+        let instance_attributes = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 0,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 16,
+                shader_location: 4,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 40,
+                shader_location: 5,
+            },
+        ];
+        let mesh_pipeline = create_pipeline(
+            gpu,
+            PipelineDesc {
+                label: "meshes",
+                source: MESH_SHADER,
+                layouts: &[Some(&globals_layout), Some(&ramp_layout)],
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: MESH_VERTEX_BYTES,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &vertex_attributes,
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: INSTANCE_BYTES,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &instance_attributes,
+                    }),
+                ],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                samples,
+            },
+        );
+        let mip_pipeline = create_pipeline(
+            gpu,
+            PipelineDesc {
+                label: "mip levels",
+                source: MIP_SHADER,
+                layouts: &[Some(&mip_layout)],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
+                samples: 1,
+            },
+        );
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("atlas pages"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let ramp_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("gradient ramps"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let globals_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            }],
+        });
+        let ramps = Ramps::new(gpu, &ramp_layout, &ramp_sampler, 1);
+        Ok(Renderer {
+            samples,
+            sprite_pipeline,
+            mesh_pipeline,
+            mip_pipeline,
+            page_layout,
+            mip_layout,
+            ramp_layout,
+            sampler,
+            ramp_sampler,
+            globals,
+            globals_group,
+            instances: None,
+            pages: Vec::new(),
+            atlases: Vec::new(),
+            regions: HashMap::new(),
+            shapes: HashMap::new(),
+            meshes: BucketCache::default(),
+            ramps,
+            msaa: None,
+        })
+    }
+
+    pub fn samples(&self) -> u32 {
+        self.samples
+    }
+
+    /// The largest page this device takes: [`MAX_PAGE`], or less if the device's textures are
+    /// smaller.
+    pub fn page_limit(gpu: &Gpu) -> u32 {
+        MAX_PAGE.min(gpu.device.limits().max_texture_dimension_2d)
+    }
+
+    /// Packs and uploads `builder`'s images, with pages capped at [`Self::page_limit`].
+    /// Fails if an id is already loaded from another atlas.
+    pub fn load_atlas(&mut self, gpu: &Gpu, builder: &AtlasBuilder) -> Result<AtlasHandle, String> {
+        let layout = builder.layout_within(Self::page_limit(gpu))?;
+        for place in &layout.places {
+            if self.regions.contains_key(&place.id) {
+                return Err(format!("{:?} is already loaded", place.id));
+            }
+        }
+        let levels = builder.mip_levels() + 1;
+        let mut page_ids = Vec::new();
+        for page in builder.pages(&layout) {
+            page_ids.push(self.pages.len() as u32);
+            let uploaded = self.upload_page(gpu, &page.rgba, page.size, levels);
+            self.pages.push(Some(uploaded));
+        }
+        for place in &layout.places {
+            let size = layout.pages[place.page];
+            self.regions.insert(
+                place.id,
+                Region {
+                    page: page_ids[place.page],
+                    origin: (place.origin.0 as f64, place.origin.1 as f64),
+                    page_size: (size.0 as f64, size.1 as f64),
+                },
+            );
+        }
+        self.atlases.push(Some(LoadedAtlas {
+            pages: page_ids,
+            ids: layout.places.iter().map(|p| p.id).collect(),
+        }));
+        Ok(AtlasHandle(self.atlases.len() - 1))
+    }
+
+    /// Frees an atlas's pages; its ids draw nothing until loaded again. False if it was
+    /// already unloaded.
+    pub fn unload_atlas(&mut self, atlas: AtlasHandle) -> bool {
+        let Some(loaded) = self.atlases.get_mut(atlas.0).and_then(Option::take) else {
+            return false;
+        };
+        for page in loaded.pages {
+            self.pages[page as usize] = None;
+        }
+        for id in loaded.ids {
+            self.regions.remove(&id);
+        }
+        true
+    }
+
+    pub fn region(&self, id: TextureId) -> Option<Region> {
+        self.regions.get(&id).copied()
+    }
+
+    /// Registers a shape for the scene's `Mesh` visuals. Fails if it doesn't validate or
+    /// tessellate, or if `id` is taken.
+    pub fn add_shape(&mut self, gpu: &Gpu, id: MeshId, shape: Shape) -> Result<(), String> {
+        if self.shapes.contains_key(&id) {
+            return Err(format!("{id:?} is already added"));
+        }
+        shape.validate()?;
+        tessellate(&shape, &[], bucket_tolerance(0))?;
+        let mut rows = Vec::new();
+        for part in &shape.parts {
+            rows.push(match part.paint.stops() {
+                Some(stops) => {
+                    let row = ramp(stops);
+                    self.ramps
+                        .add(gpu, &self.ramp_layout, &self.ramp_sampler, row)?
+                }
+                None => 0,
+            });
+        }
+        self.shapes.insert(id, StoredShape { shape, rows });
+        Ok(())
+    }
+
+    /// Frees a shape and its meshes. False if there was none.
+    pub fn remove_shape(&mut self, id: MeshId) -> bool {
+        let Some(stored) = self.shapes.remove(&id) else {
+            return false;
+        };
+        for (part, row) in stored.shape.parts.iter().zip(stored.rows) {
+            if part.paint.stops().is_some() {
+                self.ramps.rows[row as usize] = None;
+            }
+        }
+        self.meshes.remove_mesh(id);
+        true
+    }
+
+    /// How many mesh tessellations (shape and zoom bucket) are cached.
+    pub fn cached_meshes(&self) -> usize {
+        self.meshes.len()
+    }
+
+    /// Uploads a page's full-size level and renders its mip levels from it.
+    fn upload_page(&self, gpu: &Gpu, rgba: &[u8], size: (u32, u32), levels: u32) -> Page {
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("atlas page"),
+            size: extent(size),
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: TARGET_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        write_rows(gpu, &texture, 0, rgba, size);
+        let level = |base_mip_level| {
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                base_mip_level,
+                mip_level_count: Some(1),
+                ..Default::default()
+            })
+        };
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        for target_level in 1..levels {
+            let source = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("mip source"),
+                layout: &self.mip_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&level(target_level - 1)),
+                }],
+            });
+            let target = level(target_level);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mip level"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.mip_pipeline);
+            pass.set_bind_group(0, &source, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        gpu.queue.submit([encoder.finish()]);
+        let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("atlas page"),
+            layout: &self.page_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &texture.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        Page { bind_group }
+    }
+
+    /// The MSAA color target for `size`, made again when the size changes.
+    fn msaa_view(&mut self, gpu: &Gpu, size: (u32, u32)) -> &wgpu::TextureView {
+        if self.msaa.as_ref().is_none_or(|(s, _)| *s != size) {
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("msaa target"),
+                size: extent(size),
+                mip_level_count: 1,
+                sample_count: self.samples,
+                dimension: wgpu::TextureDimension::D2,
+                format: TARGET_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            self.msaa = Some((size, texture.create_view(&Default::default())));
+        }
+        &self.msaa.as_ref().unwrap().1
+    }
+
+    /// Clears `target` to `clear` (linear, premultiplied) and draws `frame` over it. `viewport`
+    /// is the logical size the frame was made for; it is stretched over the whole target.
+    pub fn render(
+        &mut self,
+        gpu: &Gpu,
+        frame: &Frame,
+        viewport: (f64, f64),
+        target: &Target,
+        clear: Color,
+    ) -> Stats {
+        let batches = batch(
+            frame,
+            |id| self.regions.get(&id).copied(),
+            |id| self.shapes.contains_key(&id),
+        );
+        for draw in &batches.draws {
+            if let Source::Mesh { mesh, bucket } = draw.source {
+                let stored = &self.shapes[&mesh];
+                self.meshes.get_or_insert_with(mesh, bucket, || {
+                    let tolerance = bucket_tolerance(bucket);
+                    let data = tessellate(&stored.shape, &stored.rows, tolerance).ok()?;
+                    upload_mesh(gpu, &data.vertices, &data.indices)
+                });
+            }
+        }
+
+        let mut globals = Vec::with_capacity(16);
+        let rows = self.ramps.capacity as f32;
+        for v in [viewport.0 as f32, viewport.1 as f32, rows, 0.0] {
+            globals.extend(v.to_le_bytes());
+        }
+        gpu.queue.write_buffer(&self.globals, 0, &globals);
+        let mut bytes = Vec::with_capacity(batches.instances.len() * INSTANCE_BYTES as usize);
+        for instance in &batches.instances {
+            instance.write(&mut bytes);
+        }
+        let needed = (bytes.len() as u64).max(INSTANCE_BYTES);
+        if self.instances.as_ref().is_none_or(|b| b.size() < needed) {
+            self.instances = Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("instances"),
+                size: needed.next_power_of_two(),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        if !bytes.is_empty() {
+            gpu.queue
+                .write_buffer(self.instances.as_ref().unwrap(), 0, &bytes);
+        }
+
+        let clear = wgpu::Color {
+            r: clear.r as f64,
+            g: clear.g as f64,
+            b: clear.b as f64,
+            a: clear.a as f64,
+        };
+        if self.samples > 1 {
+            self.msaa_view(gpu, target.size);
+        }
+        let (view, resolve_target, store) = match &self.msaa {
+            Some((_, msaa)) if self.samples > 1 => {
+                (msaa, Some(&target.view), wgpu::StoreOp::Discard)
+            }
+            _ => (&target.view, None, wgpu::StoreOp::Store),
+        };
+        let instances = self.instances.as_ref().unwrap();
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("frame"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear),
+                        store,
+                    },
+                })],
+                ..Default::default()
+            });
+            // Which pipeline is bound: Some(true) for sprites, Some(false) for meshes.
+            let mut bound = None;
+            for draw in &batches.draws {
+                let start = draw.instances.start as u64 * INSTANCE_BYTES;
+                let end = draw.instances.end as u64 * INSTANCE_BYTES;
+                let count = draw.instances.len() as u32;
+                // Each draw's instances start at its buffer offset, so draws don't rely on a
+                // base instance.
+                let slice = instances.slice(start..end);
+                match draw.source {
+                    Source::Page(page) => {
+                        let page = self.pages[page as usize].as_ref().expect("a loaded page");
+                        if bound != Some(true) {
+                            pass.set_pipeline(&self.sprite_pipeline);
+                            pass.set_bind_group(0, &self.globals_group, &[]);
+                            bound = Some(true);
+                        }
+                        pass.set_bind_group(1, &page.bind_group, &[]);
+                        pass.set_vertex_buffer(0, slice);
+                        pass.draw(0..4, 0..count);
+                    }
+                    Source::Mesh { mesh, bucket } => {
+                        let Some(Some(gpu_mesh)) = self.meshes.get(mesh, bucket) else {
+                            continue;
+                        };
+                        if bound != Some(false) {
+                            pass.set_pipeline(&self.mesh_pipeline);
+                            pass.set_bind_group(0, &self.globals_group, &[]);
+                            pass.set_bind_group(1, &self.ramps.bind_group, &[]);
+                            bound = Some(false);
+                        }
+                        pass.set_vertex_buffer(0, gpu_mesh.vertices.slice(..));
+                        pass.set_vertex_buffer(1, slice);
+                        pass.set_index_buffer(
+                            gpu_mesh.indices.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        pass.draw_indexed(0..gpu_mesh.count, 0, 0..count);
+                    }
+                }
+            }
+        }
+        gpu.queue.submit([encoder.finish()]);
+        self.meshes.end_frame();
+        batches.stats
+    }
+}
+
+/// Writes rows of RGBA8 texels into a texture's top-left corner, from row `y`.
+fn write_rows(gpu: &Gpu, texture: &wgpu::Texture, y: u32, rgba: &[u8], size: (u32, u32)) {
+    gpu.queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d { x: 0, y, z: 0 },
+            aspect: wgpu::TextureAspect::All,
+        },
+        rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.0 * 4),
+            rows_per_image: Some(size.1),
+        },
+        extent(size),
+    );
+}
+
+/// A mesh's vertex and index buffers; none for an empty mesh.
+fn upload_mesh(
+    gpu: &Gpu,
+    vertices: &[crate::shapes::MeshVertex],
+    indices: &[u32],
+) -> Option<GpuMesh> {
+    use wgpu::util::DeviceExt;
+    if indices.is_empty() {
+        return None;
+    }
+    let mut vertex_bytes = Vec::with_capacity(vertices.len() * MESH_VERTEX_BYTES as usize);
+    for v in vertices {
+        v.write(&mut vertex_bytes);
+    }
+    let index_bytes: Vec<u8> = indices.iter().flat_map(|i| i.to_le_bytes()).collect();
+    let device = &gpu.device;
+    Some(GpuMesh {
+        vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mesh vertices"),
+            contents: &vertex_bytes,
+            usage: wgpu::BufferUsages::VERTEX,
+        }),
+        indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mesh indices"),
+            contents: &index_bytes,
+            usage: wgpu::BufferUsages::INDEX,
+        }),
+        count: indices.len() as u32,
+    })
+}
+
+impl Ramps {
+    fn new(
+        gpu: &Gpu,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        capacity: u32,
+    ) -> Ramps {
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("gradient ramps"),
+            size: extent((RAMP_WIDTH as u32, capacity)),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: TARGET_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gradient ramps"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &texture.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        Ramps {
+            rows: Vec::new(),
+            capacity,
+            texture,
+            bind_group,
+        }
+    }
+
+    /// Stores a ramp row, reusing a freed one or doubling the texture (and uploading every
+    /// row again), and returns its index.
+    fn add(
+        &mut self,
+        gpu: &Gpu,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        row: Vec<u8>,
+    ) -> Result<u32, String> {
+        let index = match self.rows.iter().position(Option::is_none) {
+            Some(free) => free,
+            None => {
+                self.rows.push(None);
+                self.rows.len() - 1
+            }
+        };
+        if index as u32 >= self.capacity {
+            let limit = gpu.device.limits().max_texture_dimension_2d;
+            let capacity = (self.capacity * 2).min(limit);
+            if index as u32 >= capacity {
+                self.rows.pop();
+                return Err(format!("more than {limit} gradients"));
+            }
+            let mut grown = Ramps::new(gpu, layout, sampler, capacity);
+            for (y, old) in self.rows.iter().enumerate() {
+                if let Some(old) = old {
+                    write_rows(gpu, &grown.texture, y as u32, old, (RAMP_WIDTH as u32, 1));
+                }
+            }
+            grown.rows = std::mem::take(&mut self.rows);
+            *self = grown;
+        }
+        write_rows(
+            gpu,
+            &self.texture,
+            index as u32,
+            &row,
+            (RAMP_WIDTH as u32, 1),
+        );
+        self.rows[index] = Some(row);
+        Ok(index as u32)
+    }
+}
