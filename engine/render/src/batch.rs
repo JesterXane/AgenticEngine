@@ -3,24 +3,32 @@
 //! consecutive sprites on the same atlas page, or of the same mesh at the same zoom bucket.
 //!
 //! Each instance is a 2×3 affine (computed in f64, stored as f32), a UV rectangle, a linear
-//! premultiplied tint and its layer's fog ([`crate::fog`]). For a sprite the affine maps the
-//! unit quad to logical viewport pixels; for a mesh it maps the shape's own units to them, and
-//! the UVs are unused. The fog's heights are mapped into logical viewport pixels through the
-//! pass's view, which never rotates (a [`crate::scene::View`] has a center and a zoom).
+//! premultiplied tint, its layer's fog ([`crate::fog`]) and its lighting ([`crate::light`]): the
+//! layer's ambient and the node's lit amount. For a sprite the affine maps the unit quad to
+//! logical viewport pixels; for a mesh it maps the shape's own units to them, and the UVs are
+//! unused. The fog's heights are mapped into logical viewport pixels through the pass's view,
+//! which never rotates (a [`crate::scene::View`] has a center and a zoom).
 //!
 //! Text goes in its own instances ([`TextInstance`]), one per drawn glyph, and its draws
 //! ([`Source::Font`]) index those. A text with a shadow draws all its shadow glyphs first.
+//!
+//! Lights (`Visual::Light`) go in their own draws ([`Batches::light_draws`]), for the light
+//! buffer: point lights as [`LightInstance`]s, shape lights as sprite and mesh instances with
+//! their tint and no fog or lighting, and light rays as [`RayInstance`]s. Rays drawn in the
+//! scene (`Visual::Ray`) are item draws. Lights or rays that fail their check are skipped and
+//! counted. (The scene leaves lights out of the screen pass.)
 
 use crate::color::Color;
 use crate::fog::{Fog, fog_at};
-use crate::scene::{Frame, MeshId, PassFrame, TextId, TextureId, Visual};
+use crate::light::{Light, PointLight, Ray, ambient_at};
+use crate::scene::{DrawItem, Frame, MeshId, PassFrame, Sprite, TextId, TextureId, Visual};
 use crate::shapes::bucket;
 use crate::text::TextLayout;
 use crate::transform::Affine;
 use std::ops::Range;
 
 /// The size of one instance in the vertex buffer (WebGL2 allows strides up to 255).
-pub const INSTANCE_BYTES: u64 = 88;
+pub const INSTANCE_BYTES: u64 = 104;
 
 /// One sprite or mesh as the GPU draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -36,6 +44,8 @@ pub struct Instance {
     pub fog: [f32; 4],
     /// The fog's two heights in logical viewport pixels and its amounts there.
     pub fog_ramp: [f32; 4],
+    /// The layer's ambient color and the node's lit amount (all 0 where unlit).
+    pub light: [f32; 4],
 }
 
 impl Instance {
@@ -47,15 +57,22 @@ impl Instance {
     }
 
     pub(crate) fn write(&self, bytes: &mut Vec<u8>) {
-        let fields = [&self.uv, &self.tint, &self.fog, &self.fog_ramp];
-        for v in self.affine.iter().chain(fields.into_iter().flatten()) {
-            bytes.extend(v.to_le_bytes());
-        }
+        let fields = [&self.uv, &self.tint, &self.fog, &self.fog_ramp, &self.light];
+        write_floats(
+            bytes,
+            self.affine.iter().chain(fields.into_iter().flatten()),
+        );
+    }
+}
+
+fn write_floats<'a>(bytes: &mut Vec<u8>, values: impl Iterator<Item = &'a f32>) {
+    for v in values {
+        bytes.extend(v.to_le_bytes());
     }
 }
 
 /// The size of one text instance in the vertex buffer.
-pub const TEXT_INSTANCE_BYTES: u64 = 120;
+pub const TEXT_INSTANCE_BYTES: u64 = 136;
 
 /// One glyph as the GPU draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -70,9 +87,10 @@ pub struct TextInstance {
     /// The font's range in texels, screen pixels per texel, the outline width in texels and
     /// the blur in texels (0 for sharp).
     pub params: [f32; 4],
-    /// The glyph's fog, as for sprites.
+    /// The glyph's fog and lighting, as for sprites.
     pub fog: [f32; 4],
     pub fog_ramp: [f32; 4],
+    pub light: [f32; 4],
 }
 
 impl TextInstance {
@@ -91,10 +109,79 @@ impl TextInstance {
             &self.params,
             &self.fog,
             &self.fog_ramp,
+            &self.light,
         ];
-        for v in self.affine.iter().chain(fields.into_iter().flatten()) {
-            bytes.extend(v.to_le_bytes());
-        }
+        write_floats(
+            bytes,
+            self.affine.iter().chain(fields.into_iter().flatten()),
+        );
+    }
+}
+
+/// The size of one point light instance in the vertex buffer.
+pub const LIGHT_INSTANCE_BYTES: u64 = 48;
+
+/// One point or spot light as the GPU draws it, in logical viewport pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LightInstance {
+    pub center: [f32; 2],
+    pub radius: f32,
+    pub core: f32,
+    /// Linear; alpha 0.
+    pub color: [f32; 4],
+    /// The direction (x, y), then the cosines of the outer and inner half-angles; a light
+    /// without a cone has -2 and -1, so every direction is inside.
+    pub cone: [f32; 4],
+}
+
+impl LightInstance {
+    /// The vertex-buffer bytes: every field in order, little-endian f32.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(LIGHT_INSTANCE_BYTES as usize);
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub(crate) fn write(&self, bytes: &mut Vec<u8>) {
+        let size = [self.radius, self.core];
+        let fields = [&size[..], &self.color, &self.cone];
+        write_floats(
+            bytes,
+            self.center.iter().chain(fields.into_iter().flatten()),
+        );
+    }
+}
+
+/// The size of one ray instance in the vertex buffer.
+pub const RAY_INSTANCE_BYTES: u64 = 72;
+
+/// One ray as the GPU draws it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RayInstance {
+    /// Maps the unit square (x along the ray, y across it) to logical viewport pixels.
+    pub affine: [f32; 6],
+    /// Linear; alpha 0.
+    pub color: [f32; 4],
+    /// The start and end widths over the wider one, the softness and the dust amount.
+    pub shape: [f32; 4],
+    /// Dust cells along and across the ray, how many cells it has scrolled, and 0.
+    pub dust: [f32; 4],
+}
+
+impl RayInstance {
+    /// The vertex-buffer bytes: every field in order, little-endian f32.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(RAY_INSTANCE_BYTES as usize);
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub(crate) fn write(&self, bytes: &mut Vec<u8>) {
+        let fields = [&self.color, &self.shape, &self.dust];
+        write_floats(
+            bytes,
+            self.affine.iter().chain(fields.into_iter().flatten()),
+        );
     }
 }
 
@@ -115,6 +202,10 @@ pub enum Source {
     Mesh { mesh: MeshId, bucket: i32 },
     /// Glyphs on a font page.
     Font(u32),
+    /// Point and spot lights.
+    Lights,
+    /// Rays.
+    Rays,
 }
 
 /// One instanced draw: a run of instances with one source.
@@ -124,8 +215,9 @@ pub struct Draw {
     pub instances: Range<u32>,
 }
 
-/// What a frame drew. `draws` counts every draw, `mesh_draws` those of meshes, `instances`
-/// both kinds of instance, and `skipped` the sprites, meshes and texts whose id isn't loaded.
+/// What a frame drew. `draws` counts every draw (lights' too), `mesh_draws` those of meshes,
+/// `instances` every kind of instance, and `skipped` the sprites, meshes and texts whose id
+/// isn't loaded and the lights and rays that fail their check.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub draws: u32,
@@ -138,28 +230,56 @@ pub struct Stats {
 pub struct Batches {
     pub instances: Vec<Instance>,
     pub text_instances: Vec<TextInstance>,
+    pub light_instances: Vec<LightInstance>,
+    pub ray_instances: Vec<RayInstance>,
+    /// What the scene draws.
     pub draws: Vec<Draw>,
+    /// What the light buffers draw.
+    pub light_draws: Vec<Draw>,
     pub stats: Stats,
 }
 
+/// Adds `n` (the next instance of `source`'s kind) to `draws`, extending the last draw when it
+/// has the same source and ends at `n`.
+fn push_draw(draws: &mut Vec<Draw>, source: Source, n: u32) {
+    match draws.last_mut() {
+        Some(d) if d.source == source && d.instances.end == n => d.instances.end = n + 1,
+        _ => draws.push(Draw {
+            source,
+            instances: n..n + 1,
+        }),
+    }
+}
+
 impl Batches {
-    /// Adds `other`'s draws after these, never merged with them (they may go to another
-    /// target), with their instance ranges shifted past these instances. Returns the range of
-    /// the added draws.
+    /// Adds `other`'s draws and light draws after these, never merged with them (they may go
+    /// to another target), with their instance ranges shifted past these instances of their
+    /// kind. Returns the range of the added (scene) draws.
     pub fn append(&mut self, other: Batches) -> Range<usize> {
         let start = self.draws.len();
-        let sprites = self.instances.len() as u32;
-        let texts = self.text_instances.len() as u32;
-        for mut draw in other.draws {
+        let bases = (
+            self.instances.len() as u32,
+            self.text_instances.len() as u32,
+            self.light_instances.len() as u32,
+            self.ray_instances.len() as u32,
+        );
+        let shift = |mut draw: Draw| {
             let base = match draw.source {
-                Source::Font(_) => texts,
-                Source::Page(_) | Source::Mesh { .. } => sprites,
+                Source::Page(_) | Source::Mesh { .. } => bases.0,
+                Source::Font(_) => bases.1,
+                Source::Lights => bases.2,
+                Source::Rays => bases.3,
             };
             draw.instances = draw.instances.start + base..draw.instances.end + base;
-            self.draws.push(draw);
-        }
+            draw
+        };
+        self.draws.extend(other.draws.into_iter().map(shift));
+        self.light_draws
+            .extend(other.light_draws.into_iter().map(shift));
         self.instances.extend(other.instances);
         self.text_instances.extend(other.text_instances);
+        self.light_instances.extend(other.light_instances);
+        self.ray_instances.extend(other.ray_instances);
         self.stats.draws += other.stats.draws;
         self.stats.mesh_draws += other.stats.mesh_draws;
         self.stats.instances += other.stats.instances;
@@ -168,8 +288,30 @@ impl Batches {
     }
 }
 
+/// How an item is fogged and lit, as its instances carry it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Shading {
+    pub fog: [f32; 4],
+    pub fog_ramp: [f32; 4],
+    pub light: [f32; 4],
+}
+
+/// An item's fog through `view`, and its lighting: its layer's ambient and its lit amount.
+fn shading(pass: &PassFrame, item: &DrawItem) -> Shading {
+    let (fog, fog_ramp) = fog_fields(fog_at(&pass.fog, item.layer), &pass.view);
+    let light = match ambient_at(&pass.lighting, item.layer) {
+        Some(a) => [a.r, a.g, a.b, item.lit],
+        None => [0.0; 4],
+    };
+    Shading {
+        fog,
+        fog_ramp,
+        light,
+    }
+}
+
 /// An instance's fog fields for `fog` seen through `view` (all 0 without fog).
-pub(crate) fn fog_fields(fog: Option<Fog>, view: &Affine) -> ([f32; 4], [f32; 4]) {
+fn fog_fields(fog: Option<Fog>, view: &Affine) -> ([f32; 4], [f32; 4]) {
     let Some(fog) = fog else {
         return ([0.0; 4], [0.0; 4]);
     };
@@ -201,7 +343,7 @@ pub(crate) fn push_text(
     node: Affine,
     drawn: f64,
     tint: Color,
-    (fog, fog_ramp): ([f32; 4], [f32; 4]),
+    shading: Shading,
 ) {
     // Screen pixels per atlas texel.
     let per_texel = (drawn / text.texels_per_unit as f64) as f32;
@@ -229,17 +371,11 @@ pub(crate) fn push_text(
                 color: tinted(color, tint),
                 outline: tinted(outline, tint),
                 params,
-                fog,
-                fog_ramp,
+                fog: shading.fog,
+                fog_ramp: shading.fog_ramp,
+                light: shading.light,
             });
-            let source = Source::Font(first_page + g.page);
-            match out.draws.last_mut() {
-                Some(d) if d.source == source && d.instances.end == n => d.instances.end = n + 1,
-                _ => out.draws.push(Draw {
-                    source,
-                    instances: n..n + 1,
-                }),
-            }
+            push_draw(&mut out.draws, Source::Font(first_page + g.page), n);
         }
     }
 }
@@ -248,6 +384,113 @@ pub(crate) fn push_text(
 pub(crate) fn scale(m: &[f64; 6]) -> f64 {
     let [a, b, c, d, ..] = *m;
     (a * a + b * b).sqrt().max((c * c + d * d).sqrt())
+}
+
+/// A sprite's instance through `node` (its transform into viewport pixels), or none if its
+/// texture isn't loaded.
+fn sprite_instance(
+    sprite: &Sprite,
+    node: Affine,
+    region: &impl Fn(TextureId) -> Option<Region>,
+    shading: Shading,
+) -> Option<(Source, Instance)> {
+    let r = region(sprite.texture)?;
+    let (w, h) = sprite.size;
+    let quad = Affine {
+        m: [w, 0.0, 0.0, h, -sprite.anchor.0 * w, -sprite.anchor.1 * h],
+    };
+    let m = node.then_local(quad).m;
+    let src = sprite.source;
+    let u = |x: f64| ((r.origin.0 + x) / r.page_size.0) as f32;
+    let v = |y: f64| ((r.origin.1 + y) / r.page_size.1) as f32;
+    let tint = sprite.tint;
+    let instance = Instance {
+        affine: m.map(|x| x as f32),
+        uv: [
+            u(src.x),
+            v(src.y),
+            u(src.x + src.width),
+            v(src.y + src.height),
+        ],
+        tint: [tint.r, tint.g, tint.b, tint.a],
+        fog: shading.fog,
+        fog_ramp: shading.fog_ramp,
+        light: shading.light,
+    };
+    Some((Source::Page(r.page), instance))
+}
+
+/// A mesh's instance through `node`, or none at zero or non-finite scale.
+fn mesh_instance(
+    mesh: MeshId,
+    tint: Color,
+    node: Affine,
+    shading: Shading,
+) -> Option<(Source, Instance)> {
+    let m = node.m;
+    let bucket = bucket(scale(&m))?;
+    let instance = Instance {
+        affine: m.map(|x| x as f32),
+        uv: [0.0; 4],
+        tint: [tint.r, tint.g, tint.b, tint.a],
+        fog: shading.fog,
+        fog_ramp: shading.fog_ramp,
+        light: shading.light,
+    };
+    Some((Source::Mesh { mesh, bucket }, instance))
+}
+
+fn light_instance(light: &PointLight, node: Affine) -> LightInstance {
+    let m = node.m;
+    let (x, y) = node.apply((0.0, 0.0));
+    let s = scale(&m);
+    // The node's x axis on screen.
+    let length = (m[0] * m[0] + m[1] * m[1]).sqrt();
+    let direction = if length > 0.0 {
+        [(m[0] / length) as f32, (m[1] / length) as f32]
+    } else {
+        [1.0, 0.0]
+    };
+    let cosines = match light.cone {
+        Some(c) => [
+            engine_core::math::cos(c.outer) as f32,
+            engine_core::math::cos(c.inner) as f32,
+        ],
+        None => [-2.0, -1.0],
+    };
+    let c = light.color;
+    LightInstance {
+        center: [x as f32, y as f32],
+        radius: (light.radius * s) as f32,
+        core: (light.core * s) as f32,
+        color: [c.r, c.g, c.b, 0.0],
+        cone: [direction[0], direction[1], cosines[0], cosines[1]],
+    }
+}
+
+fn ray_instance(ray: &Ray, node: Affine, time: f64) -> RayInstance {
+    let width = ray.max_width();
+    let square = Affine {
+        m: [ray.length, 0.0, 0.0, width, 0.0, -width / 2.0],
+    };
+    let c = ray.color;
+    let cells = |v: f64| (v / ray.dust_scale) as f32;
+    RayInstance {
+        affine: node.then_local(square).m.map(|v| v as f32),
+        color: [c.r, c.g, c.b, 0.0],
+        shape: [
+            (ray.widths.0 / width) as f32,
+            (ray.widths.1 / width) as f32,
+            ray.softness as f32,
+            ray.dust as f32,
+        ],
+        dust: [
+            cells(ray.length),
+            cells(width),
+            cells(time * ray.speed),
+            0.0,
+        ],
+    }
 }
 
 /// Batches `frame`, looking up textures with `region`, meshes with `mesh_known`, and texts
@@ -259,24 +502,34 @@ pub fn batch<'a>(
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
 ) -> Batches {
-    batch_passes(&[&frame.world, &frame.screen], region, mesh_known, text)
+    batch_passes(
+        &[&frame.world, &frame.screen],
+        frame.time,
+        region,
+        mesh_known,
+        text,
+    )
 }
 
-/// Batches `passes` in order, as [`batch`] does a frame's two passes.
+/// Batches `passes` in order at scene `time`, as [`batch`] does a frame's two passes.
 pub fn batch_passes<'a>(
     passes: &[&PassFrame],
+    time: f64,
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
 ) -> Batches {
     let mut out = Batches::default();
     for &pass in passes {
+        // A pass's lights batch after its items, so shape lights (sharing the sprite and mesh
+        // instances) never break the items' draws.
+        let mut lights = Vec::new();
         for item in &pass.items {
-            let fog = fog_fields(fog_at(&pass.fog, item.layer), &pass.view);
+            let node = pass.view.then_local(item.transform);
+            let shading = shading(pass, item);
             let (source, instance) = match item.visual {
                 Visual::Group => continue,
                 Visual::Text { text: id, tint } => {
-                    let node = pass.view.then_local(item.transform);
                     let drawn = scale(&node.m);
                     let Some((laid_out, first_page)) = text(id, drawn) else {
                         out.stats.skipped += 1;
@@ -285,73 +538,111 @@ pub fn batch_passes<'a>(
                     if !(drawn.is_finite() && drawn > 0.0) {
                         continue;
                     }
-                    push_text(&mut out, laid_out, first_page, node, drawn, tint, fog);
+                    push_text(&mut out, laid_out, first_page, node, drawn, tint, shading);
                     continue;
                 }
-                Visual::Sprite(sprite) => {
-                    let Some(r) = region(sprite.texture) else {
+                Visual::Ray(ray) => {
+                    if ray.check().is_err() {
                         out.stats.skipped += 1;
                         continue;
-                    };
-                    let (w, h) = sprite.size;
-                    let quad = Affine {
-                        m: [w, 0.0, 0.0, h, -sprite.anchor.0 * w, -sprite.anchor.1 * h],
-                    };
-                    let m = pass.view.then_local(item.transform).then_local(quad).m;
-                    let src = sprite.source;
-                    let u = |x: f64| ((r.origin.0 + x) / r.page_size.0) as f32;
-                    let v = |y: f64| ((r.origin.1 + y) / r.page_size.1) as f32;
-                    let tint = sprite.tint;
-                    let instance = Instance {
-                        affine: m.map(|x| x as f32),
-                        uv: [
-                            u(src.x),
-                            v(src.y),
-                            u(src.x + src.width),
-                            v(src.y + src.height),
-                        ],
-                        tint: [tint.r, tint.g, tint.b, tint.a],
-                        fog: fog.0,
-                        fog_ramp: fog.1,
-                    };
-                    (Source::Page(r.page), instance)
+                    }
+                    let n = out.ray_instances.len() as u32;
+                    out.ray_instances.push(ray_instance(&ray, node, time));
+                    push_draw(&mut out.draws, Source::Rays, n);
+                    continue;
                 }
+                Visual::Light(light) => {
+                    lights.push((light, node));
+                    continue;
+                }
+                Visual::Sprite(sprite) => match sprite_instance(&sprite, node, &region, shading) {
+                    Some(drawn) => drawn,
+                    None => {
+                        out.stats.skipped += 1;
+                        continue;
+                    }
+                },
                 Visual::Mesh { mesh, tint } => {
                     if !mesh_known(mesh) {
                         out.stats.skipped += 1;
                         continue;
                     }
-                    let m = pass.view.then_local(item.transform).m;
-                    let Some(bucket) = bucket(scale(&m)) else {
+                    let Some(drawn) = mesh_instance(mesh, tint, node, shading) else {
                         continue;
                     };
-                    let instance = Instance {
-                        affine: m.map(|x| x as f32),
-                        uv: [0.0; 4],
-                        tint: [tint.r, tint.g, tint.b, tint.a],
-                        fog: fog.0,
-                        fog_ramp: fog.1,
-                    };
-                    (Source::Mesh { mesh, bucket }, instance)
+                    drawn
                 }
             };
             let n = out.instances.len() as u32;
             out.instances.push(instance);
-            match out.draws.last_mut() {
-                Some(d) if d.source == source && d.instances.end == n => d.instances.end = n + 1,
-                _ => out.draws.push(Draw {
-                    source,
-                    instances: n..n + 1,
-                }),
-            }
+            push_draw(&mut out.draws, source, n);
+        }
+        for (light, node) in lights {
+            push_light(&mut out, &light, node, time, &region, &mesh_known);
         }
     }
-    out.stats.draws = out.draws.len() as u32;
-    out.stats.mesh_draws = out
-        .draws
-        .iter()
+    let all = || out.draws.iter().chain(&out.light_draws);
+    out.stats.draws = all().count() as u32;
+    out.stats.mesh_draws = all()
         .filter(|d| matches!(d.source, Source::Mesh { .. }))
         .count() as u32;
-    out.stats.instances = (out.instances.len() + out.text_instances.len()) as u32;
+    out.stats.instances = (out.instances.len()
+        + out.text_instances.len()
+        + out.light_instances.len()
+        + out.ray_instances.len()) as u32;
     out
+}
+
+/// Adds a light's instance and light draw, or counts it skipped.
+fn push_light(
+    out: &mut Batches,
+    light: &Light,
+    node: Affine,
+    time: f64,
+    region: &impl Fn(TextureId) -> Option<Region>,
+    mesh_known: &impl Fn(MeshId) -> bool,
+) {
+    let clear = Shading::default();
+    let (source, instance) = match light {
+        Light::Point(point) => {
+            if point.check().is_err() {
+                out.stats.skipped += 1;
+                return;
+            }
+            let n = out.light_instances.len() as u32;
+            out.light_instances.push(light_instance(point, node));
+            push_draw(&mut out.light_draws, Source::Lights, n);
+            return;
+        }
+        Light::Ray(ray) => {
+            if ray.check().is_err() {
+                out.stats.skipped += 1;
+                return;
+            }
+            let n = out.ray_instances.len() as u32;
+            out.ray_instances.push(ray_instance(ray, node, time));
+            push_draw(&mut out.light_draws, Source::Rays, n);
+            return;
+        }
+        Light::Sprite(sprite) => match sprite_instance(sprite, node, region, clear) {
+            Some(drawn) => drawn,
+            None => {
+                out.stats.skipped += 1;
+                return;
+            }
+        },
+        Light::Mesh { mesh, tint } => {
+            if !mesh_known(*mesh) {
+                out.stats.skipped += 1;
+                return;
+            }
+            match mesh_instance(*mesh, *tint, node, clear) {
+                Some(drawn) => drawn,
+                None => return,
+            }
+        }
+    };
+    let n = out.instances.len() as u32;
+    out.instances.push(instance);
+    push_draw(&mut out.light_draws, source, n);
 }

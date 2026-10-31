@@ -831,6 +831,63 @@ fn meshes_and_text_are_fogged_like_sprites() {
     }
 }
 
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const LIT_GOLDENS_HDR: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x9e5b9b526b5d170c),
+    (Rasterizer::Lavapipe, 0x9c6f4835f75ed24f),
+];
+const LIT_GOLDENS_8BIT: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xa339baed04064b8d),
+    (Rasterizer::Lavapipe, 0x7e65b257600e5003),
+];
+
+#[test]
+fn lighting_matches_its_goldens_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "lit-hdr", &LIT_GOLDENS_HDR),
+        (false, "lit-8bit", &LIT_GOLDENS_8BIT),
+    ];
+    for r in NATIVE {
+        for (hdr, name, goldens) in modes {
+            let gpu = gpu(r).unwrap();
+            let mut renderer = common::renderer(&gpu, 4);
+            renderer.set_hdr(&gpu, hdr).unwrap();
+            let target = Target::new(&gpu, common::LIT_SIZE);
+            let stats = common::draw_lit_scene(&gpu, &mut renderer, &target);
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            common::check_lit_scene(stats, &rgba).unwrap_or_else(|e| {
+                panic!(
+                    "{r:?} {name}: {e}{}",
+                    write_failure(name, r, common::LIT_SIZE, &rgba)
+                )
+            });
+            assert_pixels(name, r, target.size, &rgba, goldens);
+        }
+    }
+}
+
+/// Lights draw through their group's view: the lit scene in one full-scale layer group is the
+/// lit scene without groups.
+#[test]
+fn lights_in_a_layer_group_light_the_same() {
+    use engine_render::groups::LayerGroup;
+    for r in NATIVE {
+        for hdr in [true, false] {
+            let gpu = gpu(r).unwrap();
+            let mut drawn = Vec::new();
+            for groups in [vec![], vec![LayerGroup::new(-10..=10)]] {
+                let mut renderer = common::renderer(&gpu, 4);
+                renderer.set_hdr(&gpu, hdr).unwrap();
+                renderer.set_groups(groups).unwrap();
+                let target = Target::new(&gpu, common::LIT_SIZE);
+                common::draw_lit_scene(&gpu, &mut renderer, &target);
+                drawn.push(block_on(read_rgba(&gpu, &target)).unwrap());
+            }
+            assert!(drawn[0] == drawn[1], "{r:?} hdr {hdr}");
+        }
+    }
+}
+
 #[test]
 fn hdr_keeps_light_above_white_until_the_output() {
     use engine_render::renderer::Renderer;

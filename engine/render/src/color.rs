@@ -6,6 +6,7 @@
 //! `((c + 0.055) / 1.055)^2.4`), computed with the engine's libm functions.
 
 use engine_core::math::{exp2, log2};
+use engine_core::timeline::Lerp;
 
 /// A linear-light color with premultiplied alpha, each component usually in [0, 1]. Color
 /// above 1 is light brighter than white: kept in HDR, clamped by 8-bit targets.
@@ -61,6 +62,12 @@ impl Color {
         a: 1.0,
     };
 
+    /// Light added over whatever is beneath (premultiplied with alpha 0): Hollow Knight's
+    /// "soft transparent shapes". Above 1 is light brighter than white, kept in HDR.
+    pub fn glow(r: f32, g: f32, b: f32) -> Self {
+        Color { r, g, b, a: 0.0 }
+    }
+
     /// From straight (not premultiplied) linear components.
     pub fn linear(r: f32, g: f32, b: f32, a: f32) -> Self {
         Color {
@@ -111,6 +118,18 @@ impl Color {
             g: self.g * other.g,
             b: self.b * other.b,
             a: self.a * other.a,
+        }
+    }
+}
+
+impl Lerp for Color {
+    /// Componentwise, premultiplied.
+    fn lerp(a: &Self, b: &Self, t: f64) -> Self {
+        Color {
+            r: f32::lerp(&a.r, &b.r, t),
+            g: f32::lerp(&a.g, &b.g, t),
+            b: f32::lerp(&a.b, &b.b, t),
+            a: f32::lerp(&a.a, &b.a, t),
         }
     }
 }

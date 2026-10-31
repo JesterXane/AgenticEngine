@@ -158,13 +158,16 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                                 view: matrix,
                                 items: vec![item.clone()],
                                 fog: frame.world.fog.clone(),
+                                lighting: frame.world.lighting.clone(),
                             },
                             screen: PassFrame {
                                 view: Affine::IDENTITY,
                                 items: Vec::new(),
                                 fog: Vec::new(),
+                                lighting: Vec::new(),
                             },
                             view,
+                            time: frame.time,
                         },
                     },
                 ));

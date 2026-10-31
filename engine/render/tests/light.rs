@@ -1,0 +1,593 @@
+//! Lighting I (`DECISIONS.md`, "Lighting I"): point and spot light falloff and cones, rays,
+//! ambient ranges, the scene's lit amounts and time, and how lights and lit items are batched.
+
+use engine_core::math::cos;
+use engine_render::batch::{
+    LIGHT_INSTANCE_BYTES, LightInstance, RAY_INSTANCE_BYTES, RayInstance, Region, Source, batch,
+};
+use engine_render::color::Color;
+use engine_render::light::{
+    Cone, Light, LightRange, PointLight, Ray, ambient_at, cone_factor, falloff, validate,
+};
+use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextId, TextureId, View, Visual};
+use engine_render::text::TextLayout;
+use engine_render::transform::Transform;
+use std::f64::consts::FRAC_PI_2;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+const VIEWPORT: (f64, f64) = (200.0, 100.0);
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
+}
+
+// Falloff and cones.
+
+#[test]
+fn falloff_is_karis_windowed_inverse_square_over_the_core() {
+    // Karis 2013, eq. 9: saturate(1 - (d/r)^4)^2 / (d^2 + 1), with d over the core.
+    let karis = |d: f64, r: f64, core: f64| {
+        let (q, e) = (d / r, d / core);
+        let window = (1.0 - q * q * q * q).clamp(0.0, 1.0);
+        window * window / (e * e + 1.0)
+    };
+    for (d, r, core) in [
+        (0.0, 100.0, 10.0),
+        (10.0, 100.0, 10.0),
+        (50.0, 100.0, 5.0),
+        (99.0, 100.0, 20.0),
+    ] {
+        assert!(
+            close(falloff(d, r, core), karis(d, r, core)),
+            "{d} {r} {core}"
+        );
+    }
+    assert_eq!(falloff(0.0, 100.0, 10.0), 1.0, "full at the center");
+    assert!(
+        close(falloff(10.0, 1e9, 10.0), 0.5),
+        "half at the core's distance, unwindowed"
+    );
+    assert_eq!(falloff(100.0, 100.0, 10.0), 0.0, "none at the radius");
+    assert_eq!(falloff(150.0, 100.0, 10.0), 0.0, "none past it");
+    // The window barely touches the near light, so a radius can change without a re-light.
+    assert!((falloff(10.0, 100.0, 10.0) - falloff(10.0, 200.0, 10.0)).abs() < 1e-3);
+}
+
+#[test]
+fn a_cone_is_full_inside_dark_outside_and_smooth_between() {
+    let cone = Some(Cone {
+        inner: 0.2,
+        outer: 0.5,
+    });
+    assert_eq!(cone_factor(cone, 0.0), 1.0);
+    assert_eq!(cone_factor(cone, 0.2), 1.0);
+    assert_eq!(cone_factor(cone, 0.5), 0.0);
+    assert_eq!(cone_factor(cone, FRAC_PI_2), 0.0);
+    let mut last = 1.0;
+    for i in 1..30 {
+        let f = cone_factor(cone, 0.2 + 0.3 * i as f64 / 30.0);
+        assert!(f < last && f > 0.0, "{i}: {f}");
+        last = f;
+    }
+    assert_eq!(
+        cone_factor(None, 3.0),
+        1.0,
+        "a point light lights every way"
+    );
+}
+
+#[test]
+fn bad_lights_and_rays_are_errors() {
+    let light = PointLight::new(Color::WHITE, 100.0, 10.0);
+    assert!(light.check().is_ok());
+    let bad = |l: PointLight, word: &str| {
+        let e = l.check().unwrap_err();
+        assert!(e.contains(word), "{e}");
+    };
+    bad(
+        PointLight {
+            radius: 0.0,
+            ..light
+        },
+        "radius",
+    );
+    bad(
+        PointLight {
+            radius: f64::NAN,
+            ..light
+        },
+        "radius",
+    );
+    bad(PointLight { core: 0.0, ..light }, "core");
+    bad(
+        PointLight {
+            color: Color::linear(-1.0, 0.0, 0.0, 1.0),
+            ..light
+        },
+        "color",
+    );
+    let cone = |inner, outer| PointLight {
+        cone: Some(Cone { inner, outer }),
+        ..light
+    };
+    bad(cone(0.5, 0.2), "cone");
+    bad(cone(-0.1, 0.2), "cone");
+    bad(cone(0.1, 4.0), "cone");
+    assert!(cone(0.0, 0.0).check().is_ok());
+
+    let ray = Ray::new(80.0, 10.0, Color::WHITE);
+    assert!(ray.check().is_ok());
+    let bad = |r: Ray, word: &str| {
+        let e = r.check().unwrap_err();
+        assert!(e.contains(word), "{e}");
+    };
+    bad(Ray { length: 0.0, ..ray }, "length");
+    bad(
+        Ray {
+            widths: (0.0, 0.0),
+            ..ray
+        },
+        "width",
+    );
+    bad(
+        Ray {
+            widths: (-1.0, 5.0),
+            ..ray
+        },
+        "width",
+    );
+    bad(
+        Ray {
+            softness: 1.5,
+            ..ray
+        },
+        "softness",
+    );
+    bad(Ray { dust: -0.1, ..ray }, "dust");
+    bad(
+        Ray {
+            dust_scale: 0.0,
+            ..ray
+        },
+        "dust",
+    );
+    bad(
+        Ray {
+            speed: f64::INFINITY,
+            ..ray
+        },
+        "speed",
+    );
+}
+
+#[test]
+fn a_glow_is_light_added_over_what_is_beneath() {
+    let glow = Color::glow(0.5, 1.0, 2.0);
+    assert_eq!(
+        glow,
+        Color {
+            r: 0.5,
+            g: 1.0,
+            b: 2.0,
+            a: 0.0
+        }
+    );
+}
+
+// Ambient ranges.
+
+fn dim(v: f32) -> Color {
+    Color::linear(v, v, v, 1.0)
+}
+
+#[test]
+fn ambient_ramps_across_its_layers_and_is_checked() {
+    let range = LightRange {
+        layers: 0..=4,
+        near: dim(0.8),
+        far: dim(0.0),
+    };
+    let ranges = validate(&[range]).unwrap();
+    assert_eq!(ambient_at(&ranges, 4), Some(dim(0.8)));
+    assert_eq!(ambient_at(&ranges, 2), Some(dim(0.4)));
+    assert_eq!(ambient_at(&ranges, 0), Some(dim(0.0)));
+    assert_eq!(ambient_at(&ranges, 5), None);
+    let overlap = validate(&[
+        LightRange::new(0..=3, dim(0.1)),
+        LightRange::new(3..=6, dim(0.1)),
+    ]);
+    assert!(overlap.unwrap_err().contains("overlap"));
+    let negative = validate(&[LightRange::new(0..=3, Color::linear(0.0, -1.0, 0.0, 1.0))]);
+    assert!(negative.unwrap_err().contains("ambient"));
+    assert!(
+        validate(&[LightRange::new(0..=3, dim(3.0))]).is_ok(),
+        "HDR ambient is fine"
+    );
+}
+
+// The scene.
+
+#[test]
+fn the_scene_keeps_lighting_lit_amounts_and_time() {
+    let mut scene = Scene::default();
+    assert!(scene.lighting().is_empty());
+    scene
+        .teleport_lighting(vec![LightRange::new(0..=5, dim(0.0))])
+        .unwrap();
+    scene.teleport_time(10.0);
+    let node = scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    let glowing = scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    assert!(scene.set_lit(glowing, 0.0));
+    let half = scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    assert!(scene.set_lit(half, 0.5));
+    let clamped = scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    assert!(scene.set_lit(clamped, 7.0));
+    let nan = scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    assert!(scene.set_lit(nan, f32::NAN));
+    scene.begin_step();
+    scene
+        .set_lighting(vec![LightRange::new(0..=5, dim(0.8))])
+        .unwrap();
+    scene.set_time(11.0);
+    let frame = scene.frame(0.5, VIEWPORT);
+    assert_eq!(frame.world.lighting, [LightRange::new(0..=5, dim(0.4))]);
+    assert!(
+        frame.screen.lighting.is_empty(),
+        "the screen pass is never lit"
+    );
+    assert_eq!(frame.time, 10.5);
+    let lits: Vec<f32> = frame.world.items.iter().map(|i| i.lit).collect();
+    assert_eq!(
+        lits,
+        [1.0, 0.0, 0.5, 1.0, 1.0],
+        "default, emissive, half, clamped, NaN"
+    );
+    #[allow(clippy::reversed_empty_ranges)]
+    let empty = LightRange::new(3..=1, dim(0.0));
+    assert!(scene.set_lighting(vec![empty]).is_err());
+    scene.remove(node);
+    assert!(!scene.set_lit(node, 0.5), "a stale handle");
+}
+
+#[test]
+fn changed_lighting_ranges_cut_and_teleported_time_does_not_blend() {
+    let mut scene = Scene::default();
+    scene
+        .teleport_lighting(vec![LightRange::new(0..=5, dim(0.0))])
+        .unwrap();
+    scene.begin_step();
+    scene
+        .set_lighting(vec![LightRange::new(0..=6, dim(0.8))])
+        .unwrap();
+    scene.teleport_time(3.0);
+    let frame = scene.frame(0.5, VIEWPORT);
+    assert_eq!(frame.world.lighting, [LightRange::new(0..=6, dim(0.8))]);
+    assert_eq!(frame.time, 3.0);
+}
+
+// Batching.
+
+fn sprite() -> Visual {
+    Visual::Sprite(Sprite {
+        texture: TextureId(1),
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 8.0,
+            height: 8.0,
+        },
+        size: (8.0, 8.0),
+        anchor: (0.0, 0.0),
+        tint: Color::WHITE,
+    })
+}
+
+fn region(_: TextureId) -> Option<Region> {
+    Some(Region {
+        page: 0,
+        origin: (0.0, 0.0),
+        page_size: (64.0, 64.0),
+    })
+}
+
+fn no_text(_: TextId, _: f64) -> Option<(&'static TextLayout, u32)> {
+    None
+}
+
+/// A scene viewed at zoom 2 with world (100, 50) at the viewport's middle: world (x, y) lands
+/// on (2x - 100, 2y - 50).
+fn zoomed() -> Scene {
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (100.0, 50.0),
+        zoom: 2.0,
+    });
+    scene
+}
+
+#[test]
+fn lit_items_carry_their_ambient_and_lit_amount() {
+    let mut scene = zoomed();
+    scene
+        .teleport_lighting(vec![LightRange::new(
+            -5..=5,
+            Color::linear(0.1, 0.2, 0.3, 1.0),
+        )])
+        .unwrap();
+    scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    let glow = scene.add(Pass::World, None, 1, sprite(), Transform::IDENTITY);
+    scene.set_lit(glow, 0.25);
+    scene.add(Pass::World, None, 9, sprite(), Transform::IDENTITY);
+    scene.add(Pass::Screen, None, 0, sprite(), Transform::IDENTITY);
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
+    let lights: Vec<[f32; 4]> = b.instances.iter().map(|i| i.light).collect();
+    assert_eq!(
+        lights,
+        [
+            [0.1, 0.2, 0.3, 1.0],
+            [0.1, 0.2, 0.3, 0.25],
+            [0.0; 4],
+            [0.0; 4]
+        ],
+        "lit, partly lit, outside every range, the screen pass"
+    );
+    assert!(b.light_draws.is_empty());
+}
+
+#[test]
+fn point_lights_become_light_instances_in_viewport_pixels() {
+    let mut scene = zoomed();
+    let light = PointLight::new(Color::linear(2.0, 1.0, 0.5, 1.0), 30.0, 4.0);
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Point(light)),
+        Transform::at(60.0, 40.0),
+    );
+    let spot = PointLight {
+        cone: Some(Cone {
+            inner: 0.25,
+            outer: 0.5,
+        }),
+        ..light
+    };
+    let turned = Transform {
+        translation: (60.0, 40.0),
+        rotation: FRAC_PI_2,
+        scale: (1.0, 1.0),
+    };
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Point(spot)),
+        turned,
+    );
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
+    assert!(
+        b.draws.is_empty() && b.instances.is_empty(),
+        "lights draw nothing in the scene"
+    );
+    assert_eq!(b.light_draws.len(), 1);
+    assert_eq!(b.light_draws[0].source, Source::Lights);
+    assert_eq!(b.light_draws[0].instances, 0..2);
+    let point = b.light_instances[0];
+    assert_eq!(point.center, [20.0, 30.0]);
+    assert_eq!((point.radius, point.core), (60.0, 8.0), "times the zoom");
+    assert_eq!(point.color, [2.0, 1.0, 0.5, 0.0]);
+    assert_eq!(point.cone, [1.0, 0.0, -2.0, -1.0], "no cone: every way");
+    let s = b.light_instances[1].cone;
+    // Turned a quarter: it points down the screen.
+    assert!(s[0].abs() < 1e-6 && (s[1] - 1.0).abs() < 1e-6, "{s:?}");
+    assert_eq!([s[2], s[3]], [cos(0.5) as f32, cos(0.25) as f32]);
+    assert_eq!(b.stats.draws, 1);
+    assert_eq!(b.stats.instances, 2);
+}
+
+#[test]
+fn shape_lights_draw_into_the_light_buffer_with_their_tint() {
+    let mut scene = zoomed();
+    scene
+        .teleport_lighting(vec![LightRange::new(0..=0, dim(0.5))])
+        .unwrap();
+    let Visual::Sprite(mut cookie) = sprite() else {
+        unreachable!()
+    };
+    cookie.tint = Color::linear(0.5, 0.25, 1.0, 1.0);
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Sprite(cookie)),
+        Transform::IDENTITY,
+    );
+    let mesh = Light::Mesh {
+        mesh: MeshId(3),
+        tint: Color::WHITE,
+    };
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(mesh),
+        Transform::IDENTITY,
+    );
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
+    assert!(b.draws.is_empty());
+    let sources: Vec<Source> = b.light_draws.iter().map(|d| d.source).collect();
+    assert_eq!(
+        sources,
+        [
+            Source::Page(0),
+            Source::Mesh {
+                mesh: MeshId(3),
+                bucket: 1
+            }
+        ]
+    );
+    let i = b.instances[0];
+    assert_eq!(i.tint, [0.5, 0.25, 1.0, 1.0]);
+    assert_eq!(
+        (i.fog, i.light),
+        ([0.0; 4], [0.0; 4]),
+        "a light is neither fogged nor lit"
+    );
+}
+
+#[test]
+fn rays_draw_in_the_world_and_light_as_lights() {
+    let mut scene = zoomed();
+    scene.teleport_time(2.0);
+    let ray = Ray {
+        widths: (4.0, 12.0),
+        softness: 0.25,
+        dust: 0.5,
+        dust_scale: 2.0,
+        speed: 3.0,
+        ..Ray::new(20.0, 4.0, Color::linear(1.0, 0.9, 0.5, 1.0))
+    };
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Ray(ray),
+        Transform::at(60.0, 40.0),
+    );
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Ray(ray)),
+        Transform::at(60.0, 40.0),
+    );
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
+    assert_eq!(b.draws.len(), 1);
+    assert_eq!(b.draws[0].source, Source::Rays);
+    assert_eq!(b.light_draws[0].source, Source::Rays);
+    assert_eq!(b.light_draws[0].instances, 1..2);
+    let r = b.ray_instances[0];
+    // The unit square maps to 20 along x and 12 across, centered on the node's y, zoomed 2.
+    assert_eq!(r.affine, [40.0, 0.0, 0.0, 24.0, 20.0, 18.0]);
+    assert_eq!(r.color, [1.0, 0.9, 0.5, 0.0]);
+    assert_eq!(r.shape, [1.0 / 3.0, 1.0, 0.25, 0.5]);
+    // Dust cells along and across, and how far it has scrolled (time 2 at speed 3), in cells.
+    assert_eq!(r.dust, [10.0, 6.0, 3.0, 0.0]);
+    assert_eq!(b.ray_instances[1], r);
+}
+
+#[test]
+fn bad_lights_are_skipped_and_counted_and_screen_lights_draw_nothing() {
+    let mut scene = zoomed();
+    let bad = PointLight::new(Color::WHITE, -1.0, 1.0);
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Point(bad)),
+        Transform::IDENTITY,
+    );
+    let bad_ray = Ray::new(0.0, 1.0, Color::WHITE);
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Ray(bad_ray),
+        Transform::IDENTITY,
+    );
+    let good = PointLight::new(Color::WHITE, 10.0, 1.0);
+    scene.add(
+        Pass::Screen,
+        None,
+        0,
+        Visual::Light(Light::Point(good)),
+        Transform::IDENTITY,
+    );
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
+    assert_eq!(b.stats.skipped, 2);
+    assert!(b.light_draws.is_empty() && b.draws.is_empty());
+}
+
+#[test]
+fn light_and_ray_instances_are_their_fields_in_order() {
+    assert_eq!(LIGHT_INSTANCE_BYTES, 48);
+    let l = LightInstance {
+        center: [1.0, 2.0],
+        radius: 3.0,
+        core: 4.0,
+        color: [5.0, 6.0, 7.0, 8.0],
+        cone: [9.0, 10.0, 11.0, 12.0],
+    };
+    let bytes = l.to_bytes();
+    assert_eq!(bytes.len(), 48);
+    for (k, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
+    }
+    assert_eq!(RAY_INSTANCE_BYTES, 72);
+    let r = RayInstance {
+        affine: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        color: [7.0, 8.0, 9.0, 10.0],
+        shape: [11.0, 12.0, 13.0, 14.0],
+        dust: [15.0, 16.0, 17.0, 18.0],
+    };
+    let bytes = r.to_bytes();
+    assert_eq!(bytes.len(), 72);
+    for (k, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
+    }
+}
+
+#[test]
+fn appending_shifts_light_and_ray_instances_by_kind() {
+    let mut scene = zoomed();
+    let light = PointLight::new(Color::WHITE, 10.0, 1.0);
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Point(light)),
+        Transform::IDENTITY,
+    );
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Ray(Ray::new(5.0, 1.0, Color::WHITE)),
+        Transform::IDENTITY,
+    );
+    let frame = scene.frame(1.0, VIEWPORT);
+    let mut all = batch(&frame, region, |_| true, no_text);
+    let more = batch(&frame, region, |_| true, no_text);
+    let added = all.append(more);
+    assert_eq!(added, 1..2, "the item draws added");
+    assert_eq!(all.draws[1].instances, 1..2, "rays shift past rays");
+    assert_eq!(all.light_draws.len(), 2);
+    assert_eq!(
+        all.light_draws[1].instances,
+        1..2,
+        "lights shift past lights"
+    );
+    assert_eq!(all.stats.draws, 4);
+}
+
+#[test]
+fn shape_lights_never_break_the_items_draws() {
+    let mut scene = zoomed();
+    let Visual::Sprite(cookie) = sprite() else {
+        unreachable!()
+    };
+    scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Sprite(cookie)),
+        Transform::IDENTITY,
+    );
+    scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
+    assert_eq!(b.draws.len(), 1, "both sprites in one draw");
+    assert_eq!(b.draws[0].instances, 0..2);
+    assert_eq!(b.light_draws[0].instances, 2..3, "the cookie after them");
+}

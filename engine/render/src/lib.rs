@@ -1,5 +1,6 @@
 //! Rendering (Phase 3a, and the look from 3b): the retained scene graph games keep their render
-//! nodes in, the frames it hands to a render backend, layer groups, fog, and the wgpu renderer.
+//! nodes in, the frames it hands to a render backend, layer groups, fog, lights, and the wgpu
+//! renderer.
 
 pub mod atlas;
 pub mod backend;
@@ -10,7 +11,9 @@ pub mod glyphs;
 pub mod gpu;
 pub mod groups;
 pub mod image;
+pub mod light;
 pub mod present;
+pub mod ramp;
 pub mod renderer;
 #[cfg(feature = "runtime-text")]
 pub mod runtime_text;

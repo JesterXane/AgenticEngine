@@ -15,6 +15,8 @@
 //! - The blur and fog scene: a blurred half-resolution group with a square inside the view and
 //!   one just off it, and playfield squares under flat fog, a height gradient and full
 //!   desaturation, with a UI square on a fogged layer.
+//! - The lit scene: white walls under dark ambient, lit by a point light, a spot, a shape
+//!   light and a light ray, with an emissive square, an unlit square and a ray in the air.
 
 use engine_render::atlas::AtlasBuilder;
 use engine_render::batch::Stats;
@@ -1189,6 +1191,215 @@ pub fn check_fogged_kinds(plain: &[u8], fogged: &[u8]) -> Result<(), String> {
     }
     if text < 20 {
         return Err(format!("only {text} solid text pixels"));
+    }
+    Ok(())
+}
+
+pub const LIT_SIZE: (u32, u32) = (160, 90);
+const LIT_VIEWPORT: (f64, f64) = (160.0, 90.0);
+const AMBIENT: f32 = 0.1;
+const POINT_AT: (f64, f64) = (20.0, 30.0);
+const SPOT_AT: (f64, f64) = (120.0, 0.0);
+
+fn point_light() -> engine_render::light::PointLight {
+    engine_render::light::PointLight::new(Color::WHITE, 30.0, 6.0)
+}
+
+fn spot_light() -> engine_render::light::PointLight {
+    use engine_render::light::{Cone, PointLight};
+    PointLight {
+        cone: Some(Cone {
+            inner: 0.3,
+            outer: 0.5,
+        }),
+        ..PointLight::new(Color::WHITE, 60.0, 20.0)
+    }
+}
+
+/// The lit scene, in world units that are viewport pixels. Ambient 0.1 lights layers 0 to 2.
+/// - Layer 0: a white wall at (0, 0) to (80, 90), with a point light at (20, 30), a shape
+///   light (the white texture, tinted half grey) at (0, 74) to (16, 90), and a half-grey light
+///   ray from (30, 55) along x, 40 long and 8 wide; a white wall at (80, 0) to (160, 60), with
+///   a spot at (120, 0) pointing down (half-angles 0.3 and 0.5).
+/// - Layer 1: an emissive white square at (60, 4) to (68, 12).
+/// - Layer 2: a half-grey ray in the air from (84, 75) along x, 60 long and 10 wide.
+/// - Layer 5 (unlit): a white square at (148, 62) to (158, 70).
+pub fn draw_lit_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> Stats {
+    use engine_render::light::{Light, LightRange, Ray};
+    if renderer.region(WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (80.0, 45.0),
+        zoom: 1.0,
+    });
+    let ambient = Color::linear(AMBIENT, AMBIENT, AMBIENT, 1.0);
+    scene
+        .teleport_lighting(vec![LightRange::new(0..=2, ambient)])
+        .unwrap();
+    let white = Color::WHITE;
+    let grey = Color::linear(0.5, 0.5, 0.5, 1.0);
+    let world = Pass::World;
+    scene.add(
+        world,
+        None,
+        0,
+        white_sprite(80.0, 90.0, white),
+        Transform::at(0.0, 0.0),
+    );
+    scene.add(
+        world,
+        None,
+        0,
+        white_sprite(80.0, 60.0, white),
+        Transform::at(80.0, 0.0),
+    );
+    let point = Visual::Light(Light::Point(point_light()));
+    scene.add(world, None, 0, point, Transform::at(POINT_AT.0, POINT_AT.1));
+    let spot = Visual::Light(Light::Point(spot_light()));
+    let down = Transform {
+        translation: SPOT_AT,
+        rotation: std::f64::consts::FRAC_PI_2,
+        scale: (1.0, 1.0),
+    };
+    scene.add(world, None, 0, spot, down);
+    let Visual::Sprite(cookie) = white_sprite(16.0, 16.0, grey) else {
+        unreachable!()
+    };
+    scene.add(
+        world,
+        None,
+        0,
+        Visual::Light(Light::Sprite(cookie)),
+        Transform::at(0.0, 74.0),
+    );
+    let light_ray = Ray::new(40.0, 8.0, grey);
+    scene.add(
+        world,
+        None,
+        0,
+        Visual::Light(Light::Ray(light_ray)),
+        Transform::at(30.0, 55.0),
+    );
+    let emissive = scene.add(
+        world,
+        None,
+        1,
+        white_sprite(8.0, 8.0, white),
+        Transform::at(60.0, 4.0),
+    );
+    scene.set_lit(emissive, 0.0);
+    let air = Ray::new(60.0, 10.0, grey);
+    scene.add(world, None, 2, Visual::Ray(air), Transform::at(84.0, 75.0));
+    scene.add(
+        world,
+        None,
+        5,
+        white_sprite(10.0, 8.0, white),
+        Transform::at(148.0, 62.0),
+    );
+    let frame = scene.frame(1.0, LIT_VIEWPORT);
+    renderer.render(gpu, &frame, LIT_VIEWPORT, target, background())
+}
+
+/// The sRGB level of a lit white wall under `light` (linear, added to the ambient).
+fn wall(light: f64) -> u8 {
+    let v = AMBIENT + light as f32;
+    Color::linear(v, v, v, 1.0).to_srgb8()[0]
+}
+
+/// Each light where it should be, at the brightness its formula gives within 3 levels (HDR
+/// stores a little less precision, and 8-bit light buffers store light / 2).
+pub fn check_lit_scene(stats: Stats, rgba: &[u8]) -> Result<(), String> {
+    use engine_render::light::{cone_factor, falloff};
+    // Draws: the walls and emissive square, the air ray, the unlit square; then the light
+    // buffer's point lights, shape light and light ray. Instances: 5 sprites, 2 lights, 2 rays.
+    if (stats.draws, stats.instances, stats.skipped) != (6, 9, 0) {
+        return Err(format!("stats {stats:?}"));
+    }
+    let pixel = |x: u32, y: u32| pixel(rgba, LIT_SIZE.0, x, y);
+    let distance = |(x, y): (u32, u32), (lx, ly): (f64, f64)| {
+        let (dx, dy) = (x as f64 + 0.5 - lx, y as f64 + 0.5 - ly);
+        ((dx * dx + dy * dy).sqrt(), engine_core::math::atan2(dy, dx))
+    };
+    let point = |at| falloff(distance(at, POINT_AT).0, 30.0, 6.0);
+    let spot = |at| {
+        let (d, angle) = distance(at, SPOT_AT);
+        // The spot points down: angle pi/2 is straight ahead.
+        let off = (angle - std::f64::consts::FRAC_PI_2).abs();
+        falloff(d, 60.0, 20.0) * cone_factor(spot_light().cone, off)
+    };
+    let near = |(x, y): (u32, u32), level: u8| {
+        let [r, g, b, a] = pixel(x, y);
+        r.abs_diff(level) <= 3 && r.abs_diff(g) <= 1 && g.abs_diff(b) <= 1 && a == 255
+    };
+    let checks: Vec<(&str, (u32, u32), bool)> = vec![
+        (
+            "the point light's middle is white",
+            (20, 30),
+            pixel(20, 30) == [255; 4],
+        ),
+        (
+            "the point light falls off",
+            (32, 30),
+            near((32, 30), wall(point((32, 30)))),
+        ),
+        (
+            "further out",
+            (20, 50),
+            near((20, 50), wall(point((20, 50)))),
+        ),
+        ("the ambient alone", (70, 70), near((70, 70), wall(0.0))),
+        (
+            "the spot lights ahead",
+            (120, 30),
+            near((120, 30), wall(spot((120, 30)))),
+        ),
+        (
+            "the spot's edge",
+            (132, 30),
+            near((132, 30), wall(spot((132, 30)))),
+        ),
+        (
+            "outside the spot's cone",
+            (155, 30),
+            near((155, 30), wall(0.0)),
+        ),
+        ("the shape light", (8, 82), near((8, 82), wall(0.5))),
+        (
+            "the light ray lights the wall",
+            (36, 55),
+            pixel(36, 55)[0] > wall(0.0) + 20,
+        ),
+        ("beside the light ray", (36, 64), near((36, 64), wall(0.0))),
+        (
+            "the emissive square ignores the dark",
+            (64, 8),
+            pixel(64, 8) == [255; 4],
+        ),
+        (
+            "the unlit layer is as painted",
+            (153, 66),
+            pixel(153, 66) == [255; 4],
+        ),
+        (
+            "the ray shows in the air",
+            (90, 75),
+            pixel(90, 75)[0] > BACKGROUND[0] + 60,
+        ),
+        (
+            "beside the ray is background",
+            (90, 85),
+            pixel(90, 85) == BACKGROUND,
+        ),
+    ];
+    for (what, (x, y), ok) in checks {
+        if !ok {
+            return Err(format!("{what}: ({x}, {y}) is {:?}", pixel(x, y)));
+        }
     }
     Ok(())
 }

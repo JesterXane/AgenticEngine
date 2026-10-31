@@ -11,11 +11,15 @@
 //! children, siblings and roots in the order they were added). Hiding a node hides its
 //! subtree; groups draw nothing themselves.
 //!
-//! The scene also keeps the world's fog ranges ([`crate::fog`]) beside the view, blended
-//! between steps like it.
+//! The scene also keeps the world's fog ranges ([`crate::fog`]), ambient light ranges
+//! ([`crate::light`]) and time (seconds, for animated looks such as rays' dust) beside the
+//! view, blended between steps like it. Each node has a lit amount (0 to 1, default 1): how
+//! much light and ambient change it where its layer is lit; 0 is emissive.
 
 use crate::color::Color;
 use crate::fog::{self, FogRange};
+use crate::light::{Light, LightRange, Ray};
+use crate::ramp;
 use crate::transform::{Affine, Transform};
 use engine_core::timeline::Lerp;
 use engine_core::world::{Handle, World};
@@ -67,6 +71,10 @@ pub enum Visual {
         text: TextId,
         tint: Color,
     },
+    /// A light in its layer group's light buffer; nothing in the scene itself. World pass only.
+    Light(Light),
+    /// A shaft of light drawn additively.
+    Ray(Ray),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,32 +128,35 @@ impl View {
     }
 }
 
-/// One thing to draw: its node, layer, transform into its pass's space, and visual.
+/// One thing to draw: its node, layer, transform into its pass's space, visual and lit amount.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawItem {
     pub node: Handle,
     pub layer: i32,
     pub transform: Affine,
     pub visual: Visual,
+    pub lit: f32,
 }
 
 /// A pass's items in draw order, the map from its space to logical viewport pixels, and its
-/// fog ranges (none for the screen pass).
+/// fog and ambient light ranges (none for the screen pass).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PassFrame {
     pub view: Affine,
     pub items: Vec<DrawItem>,
     pub fog: Vec<FogRange>,
+    pub lighting: Vec<LightRange>,
 }
 
-/// Everything a backend draws for one frame: the world pass, then the screen pass on top, and
-/// the interpolated view the world pass was made with (layer groups see it through their
-/// parallax and zoom).
+/// Everything a backend draws for one frame: the world pass, then the screen pass on top, the
+/// interpolated view the world pass was made with (layer groups see it through their parallax
+/// and zoom), and the interpolated scene time in seconds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     pub world: PassFrame,
     pub screen: PassFrame,
     pub view: View,
+    pub time: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -156,6 +167,7 @@ struct Node {
     layer: i32,
     visual: Visual,
     visible: bool,
+    lit: f32,
     previous: Transform,
     current: Transform,
 }
@@ -168,6 +180,10 @@ pub struct Scene {
     view_current: View,
     fog_previous: Vec<FogRange>,
     fog_current: Vec<FogRange>,
+    lighting_previous: Vec<LightRange>,
+    lighting_current: Vec<LightRange>,
+    time_previous: f64,
+    time_current: f64,
 }
 
 impl Default for Scene {
@@ -183,6 +199,10 @@ impl Default for Scene {
             view_current: view,
             fog_previous: Vec::new(),
             fog_current: Vec::new(),
+            lighting_previous: Vec::new(),
+            lighting_current: Vec::new(),
+            time_previous: 0.0,
+            time_current: 0.0,
         }
     }
 }
@@ -214,6 +234,7 @@ impl Scene {
             layer,
             visual,
             visible: true,
+            lit: 1.0,
             previous: transform,
             current: transform,
         };
@@ -254,6 +275,17 @@ impl Scene {
 
     pub fn set_layer(&mut self, handle: Handle, layer: i32) -> bool {
         self.update(handle, |n| n.layer = layer)
+    }
+
+    /// How much light and ambient change the node where its layer is lit: 0 (emissive) to 1
+    /// (the default). Clamped to 0 to 1; NaN counts as 1.
+    pub fn set_lit(&mut self, handle: Handle, lit: f32) -> bool {
+        let lit = if lit.is_nan() {
+            1.0
+        } else {
+            lit.clamp(0.0, 1.0)
+        };
+        self.update(handle, |n| n.lit = lit)
     }
 
     /// Hides or shows the node and its subtree.
@@ -300,6 +332,8 @@ impl Scene {
         }
         self.view_previous = self.view_current;
         self.fog_previous.clone_from(&self.fog_current);
+        self.lighting_previous.clone_from(&self.lighting_current);
+        self.time_previous = self.time_current;
     }
 
     /// The world pass's new view, blended from the previous step's.
@@ -332,10 +366,45 @@ impl Scene {
         Ok(())
     }
 
+    /// The world's ambient light ranges, back to front.
+    pub fn lighting(&self) -> &[LightRange] {
+        &self.lighting_current
+    }
+
+    /// The world's new ambient light ranges (checked and sorted by
+    /// [`crate::light::validate`]), blended from the previous step's when they cover the same
+    /// layers. A bad range leaves the lighting unchanged.
+    pub fn set_lighting(&mut self, ranges: Vec<LightRange>) -> Result<(), String> {
+        self.lighting_current = crate::light::validate(&ranges)?;
+        Ok(())
+    }
+
+    /// The world's new ambient light ranges, without blending.
+    pub fn teleport_lighting(&mut self, ranges: Vec<LightRange>) -> Result<(), String> {
+        self.set_lighting(ranges)?;
+        self.lighting_previous.clone_from(&self.lighting_current);
+        Ok(())
+    }
+
+    /// The scene's time in seconds (usually the simulation's), blended from the previous
+    /// step's.
+    pub fn set_time(&mut self, seconds: f64) {
+        self.time_current = seconds;
+    }
+
+    /// The scene's time, without blending.
+    pub fn teleport_time(&mut self, seconds: f64) {
+        self.time_current = seconds;
+        self.time_previous = seconds;
+    }
+
     fn pass_frame(&self, pass: Pass, view: Affine, alpha: f64) -> PassFrame {
-        let fog = match pass {
-            Pass::World => fog::blend(&self.fog_previous, &self.fog_current, alpha),
-            Pass::Screen => Vec::new(),
+        let (fog, lighting) = match pass {
+            Pass::World => (
+                fog::blend(&self.fog_previous, &self.fog_current, alpha),
+                ramp::blend(&self.lighting_previous, &self.lighting_current, alpha),
+            ),
+            Pass::Screen => (Vec::new(), Vec::new()),
         };
         let mut items = Vec::new();
         // Depth-first, parents before children, in insertion order.
@@ -351,18 +420,26 @@ impl Scene {
             }
             let local = Transform::lerp(&node.previous, &node.current, alpha);
             let transform = parent.then_local(local.matrix());
-            if node.visual != Visual::Group {
+            // Groups draw nothing, and the screen pass is never lit.
+            let light = matches!(node.visual, Visual::Light(_)) && pass == Pass::Screen;
+            if node.visual != Visual::Group && !light {
                 items.push(DrawItem {
                     node: handle,
                     layer: node.layer,
                     transform,
                     visual: node.visual,
+                    lit: node.lit,
                 });
             }
             stack.extend(node.children.iter().rev().map(|&h| (h, transform)));
         }
         items.sort_by_key(|item| item.layer);
-        PassFrame { view, items, fog }
+        PassFrame {
+            view,
+            items,
+            fog,
+            lighting,
+        }
     }
 
     /// The frame to draw, `alpha` (0 to 1) of the way from the previous step to the current
@@ -380,6 +457,7 @@ impl Scene {
             world: self.pass_frame(Pass::World, view.matrix(viewport), alpha),
             screen: self.pass_frame(Pass::Screen, Affine::IDENTITY, alpha),
             view,
+            time: f64::lerp(&self.time_previous, &self.time_current, alpha),
         }
     }
 }

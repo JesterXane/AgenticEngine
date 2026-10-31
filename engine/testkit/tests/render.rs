@@ -77,3 +77,30 @@ fn frames_describe_as_readable_lines_in_draw_order() {
         ]
     );
 }
+
+#[test]
+fn lights_and_rays_describe_too() {
+    use engine_render::light::{Light, PointLight, Ray};
+    let mut scene = Scene::default();
+    let glow = Color::linear(1.0, 0.5, 0.0, 1.0);
+    let point = Visual::Light(Light::Point(PointLight::new(glow, 40.0, 4.0)));
+    scene.add(Pass::World, None, 0, point, Transform::at(10.0, 0.0));
+    let ray = Ray::new(25.0, 4.0, Color::WHITE);
+    scene.add(Pass::World, None, 1, Visual::Ray(ray), Transform::IDENTITY);
+    scene.add(
+        Pass::World,
+        None,
+        1,
+        Visual::Light(Light::Ray(ray)),
+        Transform::IDENTITY,
+    );
+    let frame = scene.frame(1.0, (20.0, 10.0));
+    assert_eq!(
+        describe(&frame),
+        [
+            "world layer 0: light radius 40.00 at (20.00, 5.00) tint (1.00, 0.50, 0.00, 1.00)",
+            "world layer 1: ray 25.00 long at (10.00, 5.00)",
+            "world layer 1: light ray 25.00 long at (10.00, 5.00)",
+        ]
+    );
+}

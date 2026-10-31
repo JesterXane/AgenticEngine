@@ -4,6 +4,7 @@
 
 use engine_render::backend::RenderBackend;
 use engine_render::color::Color;
+use engine_render::light::Light;
 use engine_render::scene::{Frame, PassFrame, Visual};
 
 /// Keeps every frame it is given.
@@ -37,6 +38,13 @@ fn describe_pass(name: &str, pass: &PassFrame, lines: &mut Vec<String>) {
             Visual::Sprite(s) => (format!("sprite texture {}", s.texture.0), s.tint),
             Visual::Mesh { mesh, tint } => (format!("mesh {}", mesh.0), *tint),
             Visual::Text { text, tint } => (format!("text {}", text.0), *tint),
+            Visual::Ray(r) => (format!("ray {:.2} long", r.length), r.color),
+            Visual::Light(Light::Point(l)) => (format!("light radius {:.2}", l.radius), l.color),
+            Visual::Light(Light::Sprite(s)) => {
+                (format!("light sprite texture {}", s.texture.0), s.tint)
+            }
+            Visual::Light(Light::Mesh { mesh, tint }) => (format!("light mesh {}", mesh.0), *tint),
+            Visual::Light(Light::Ray(r)) => (format!("light ray {:.2} long", r.length), r.color),
         };
         let tinted = tint(color);
         lines.push(format!(

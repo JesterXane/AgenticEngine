@@ -78,7 +78,7 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
 - **3b, look** (`DECISIONS.md`, "Phase 3b plan"; research in `reports/Ori and Hollow Knight look techniques.md`). Steps:
     1. **Done (Oct 31):** layer groups with their own targets, render scale, parallax and zoom (`engine/render/src/groups.rs`); HDR (`Rgba16Float` groups into an `Rg11b10Ufloat` scene) with an 8-bit fallback, on by default where the device renders it. Goldens on WARP, lavapipe and SwiftShader; the earlier goldens are unchanged.
     2. **Done (Oct 31):** per-group Gaussian blur (layered depth of field) in viewport pixels with a guard band (`engine/render/src/groups.rs`), and per-layer fog with a height gradient and desaturation, kept in the scene and ramped across layer ranges (`engine/render/src/fog.rs`). Goldens on WARP, lavapipe and SwiftShader; the earlier goldens are unchanged.
-    3. Lighting I: light buffer, glow shapes, light-ray sprites.
+    3. **Done (Oct 31):** lighting I (`engine/render/src/light.rs`): point and spot lights with Karis's windowed inverse-square falloff, shape lights (sprites and meshes), light rays and a ray visual with drifting dust, ambient ranges in the scene, per-node lit amounts (0 is emissive), and a light buffer per layer group read by the item shaders (light / 2 in 8-bit). Goldens on WARP, lavapipe and SwiftShader; the earlier goldens are unchanged.
     4. Lighting II: six-way painted light maps.
     5. Bloom.
     6. Final pass: tone mapping, 3D LUT grading, optional vignette.

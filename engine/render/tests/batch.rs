@@ -52,7 +52,7 @@ fn pages(draws: &[Draw]) -> Vec<(u32, u32, u32)> {
         .iter()
         .map(|d| match d.source {
             Source::Page(page) => (page, d.instances.start, d.instances.end),
-            Source::Mesh { .. } | Source::Font(_) => panic!("not a sprite draw: {d:?}"),
+            _ => panic!("not a sprite draw: {d:?}"),
         })
         .collect()
 }
@@ -72,9 +72,9 @@ fn screen_scene(textures: &[u32]) -> Scene {
 }
 
 #[test]
-fn instances_are_88_bytes() {
-    assert_eq!(INSTANCE_BYTES, 88);
-    assert_eq!(Instance::default().to_bytes().len(), 88);
+fn instances_are_104_bytes() {
+    assert_eq!(INSTANCE_BYTES, 104);
+    assert_eq!(Instance::default().to_bytes().len(), 104);
 }
 
 #[test]
@@ -132,9 +132,15 @@ fn passes_can_be_batched_on_their_own() {
     scene.add(Pass::Screen, None, 0, sprite(1), Transform::IDENTITY);
     scene.add(Pass::World, None, 0, sprite(12), Transform::IDENTITY);
     let frame = scene.frame(1.0, VIEWPORT);
-    let world = batch_passes(&[&frame.world], region, no_meshes, no_text);
+    let world = batch_passes(&[&frame.world], frame.time, region, no_meshes, no_text);
     assert_eq!(pages(&world.draws), [(1, 0, 1)]);
-    let both = batch_passes(&[&frame.world, &frame.screen], region, no_meshes, no_text);
+    let both = batch_passes(
+        &[&frame.world, &frame.screen],
+        frame.time,
+        region,
+        no_meshes,
+        no_text,
+    );
     assert_eq!(both, batch(&frame, region, no_meshes, no_text));
 }
 
@@ -151,6 +157,7 @@ fn appended_batches_keep_their_draws_apart_and_shift_their_instances() {
             instances: 5,
             skipped: 1,
         },
+        ..Batches::default()
     };
     let mesh = Source::Mesh {
         mesh: MeshId(4),
@@ -170,6 +177,7 @@ fn appended_batches_keep_their_draws_apart_and_shift_their_instances() {
             instances: 4,
             skipped: 2,
         },
+        ..Batches::default()
     };
     assert_eq!(all.append(more), 2..5);
     assert_eq!(
@@ -307,9 +315,10 @@ fn instance_bytes_are_the_fields_in_order_little_endian() {
         tint: [11.0, 12.0, 13.0, 14.0],
         fog: [15.0, 16.0, 17.0, 18.0],
         fog_ramp: [19.0, 20.0, 21.0, 22.0],
+        light: [23.0, 24.0, 25.0, 26.0],
     };
     let bytes = i.to_bytes();
-    assert_eq!(bytes.len(), 88);
+    assert_eq!(bytes.len(), 104);
     for (k, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
     }
@@ -465,9 +474,9 @@ fn text(id: u32) -> Visual {
 }
 
 #[test]
-fn text_instances_are_120_bytes() {
-    assert_eq!(TEXT_INSTANCE_BYTES, 120);
-    assert_eq!(TextInstance::default().to_bytes().len(), 120);
+fn text_instances_are_136_bytes() {
+    assert_eq!(TEXT_INSTANCE_BYTES, 136);
+    assert_eq!(TextInstance::default().to_bytes().len(), 136);
 }
 
 #[test]
@@ -595,8 +604,9 @@ fn text_instance_bytes_are_the_fields_in_order() {
         params: [19.0, 20.0, 21.0, 22.0],
         fog: [23.0, 24.0, 25.0, 26.0],
         fog_ramp: [27.0, 28.0, 29.0, 30.0],
+        light: [31.0, 32.0, 33.0, 34.0],
     };
-    assert_eq!(i.to_bytes().len(), 120);
+    assert_eq!(i.to_bytes().len(), 136);
     for (k, chunk) in i.to_bytes().as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
     }

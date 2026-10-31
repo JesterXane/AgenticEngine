@@ -28,18 +28,25 @@
 //!   MSAA resolve it is blurred across into a scratch target and back down
 //!   ([`crate::groups::blur_taps`]); its composite reads the inner part. Fog is per instance,
 //!   applied in the sprite, mesh and text shaders ([`crate::fog`]).
-//! - **Uniforms:** each pass's globals (its viewport) and each offscreen pass's parameters (the
+//! - **Lighting** (`DECISIONS.md`, "Lighting I"): a layer group with lights gets a light buffer
+//!   of its target's size, cleared black, into which its point lights, shape lights and light
+//!   rays add ([`LIGHT_FORMAT_8BIT`] stores light / 2 in 8-bit). The group's sprite, mesh and
+//!   text shaders then read it at their pixel: `rgb *= mix(1, ambient + light, lit)`, before
+//!   fog. A lit frame always draws through layer groups (an implicit one at least), so 8-bit
+//!   never draws it straight.
+//! - **Uniforms:** each pass's globals (its viewport and light scale) and each offscreen pass's parameters (the
 //!   part of the target it reads, and blur taps) are slots of one buffer each, bound with
 //!   dynamic offsets.
 
 use crate::atlas::{AtlasBuilder, MAX_PAGE};
 use crate::batch::{
-    Batches, Draw, INSTANCE_BYTES, Region, Source, Stats, TEXT_INSTANCE_BYTES, batch_passes,
+    Batches, Draw, INSTANCE_BYTES, LIGHT_INSTANCE_BYTES, RAY_INSTANCE_BYTES, Region, Source, Stats,
+    TEXT_INSTANCE_BYTES, batch_passes,
 };
 use crate::color::Color;
 use crate::gpu::{Gpu, TARGET_FORMAT, Target};
 use crate::groups::{LayerGroup, blur_taps, guard_band, split, validate};
-use crate::scene::{Frame, MeshId, PassFrame, TextId, TextureId};
+use crate::scene::{Frame, MeshId, PassFrame, TextId, TextureId, Visual};
 use crate::shapes::{
     BucketCache, MESH_VERTEX_BYTES, RAMP_WIDTH, Shape, bucket_tolerance, ramp, tessellate,
 };
@@ -49,7 +56,6 @@ use crate::transform::Affine;
 use crate::{
     glyphs::{ShelfPacker, size_bucket},
     runtime_text::{GlyphKey, RuntimeFonts, ShapedText},
-    scene::Visual,
     shapes::EVICT_AFTER,
     text::PlacedGlyph,
 };
@@ -85,6 +91,9 @@ pub const DEFAULT_SAMPLES: u32 = 4;
 pub const HDR_GROUP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// What the groups composite into in HDR: opaque packed floats, for the later post passes.
 pub const HDR_SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg11b10Ufloat;
+/// Light buffers in 8-bit, storing light / 2 (light from 0 to 2). In HDR they are
+/// [`HDR_GROUP_FORMAT`], storing light as it is.
+pub const LIGHT_FORMAT_8BIT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Whether `gpu` can render HDR with `samples` MSAA samples: both HDR formats must be
 /// renderable, blendable and filterable, and the group format must take the samples. On WebGL2
@@ -121,7 +130,7 @@ pub fn hdr_support(gpu: &Gpu, samples: u32) -> Result<(), String> {
 }
 
 const SPRITE_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, unused: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var page: texture_2d<f32>;
 @group(1) @binding(1) var page_sampler: sampler;
@@ -133,6 +142,7 @@ struct Instance {
     @location(3) tint: vec4<f32>,
     @location(4) fog: vec4<f32>,
     @location(5) fog_ramp: vec4<f32>,
+    @location(6) light: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -141,6 +151,7 @@ struct Out {
     @location(2) y: f32,
     @location(3) fog: vec4<f32>,
     @location(4) fog_ramp: vec4<f32>,
+    @location(5) light: vec4<f32>,
 };
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
@@ -159,12 +170,19 @@ struct Out {
     out.y = p.y;
     out.fog = i.fog;
     out.fog_ramp = i.fog_ramp;
+    out.light = i.light;
     return out;
 }
 
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
     let color = textureSample(page, page_sampler, in.uv) * in.tint;
-    return fogged(color, in.fog, in.fog_ramp, in.y);
+    return fogged(lit(color, in.light, in.position), in.fog, in.fog_ramp, in.y);
+}
+
+// A shape light: its color added into the light buffer.
+@fragment fn fs_light(in: Out) -> @location(0) vec4<f32> {
+    let color = textureSample(page, page_sampler, in.uv) * in.tint;
+    return vec4(color.rgb * globals.light, 0.0);
 }
 "#;
 
@@ -172,7 +190,7 @@ struct Out {
 /// gradient (linear: interpolated from the vertices; radial: the distance from the center),
 /// after the spread mode folds it into 0 to 1.
 const MESH_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, unused: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var ramp: texture_2d<f32>;
 @group(1) @binding(1) var ramp_sampler: sampler;
@@ -188,6 +206,7 @@ struct Instance {
     @location(5) tint: vec4<f32>,
     @location(6) fog: vec4<f32>,
     @location(7) fog_ramp: vec4<f32>,
+    @location(8) light: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -197,6 +216,7 @@ struct Out {
     @location(3) y: f32,
     @location(4) fog: vec4<f32>,
     @location(5) fog_ramp: vec4<f32>,
+    @location(6) light: vec4<f32>,
 };
 
 @vertex fn vs(v: Vertex, i: Instance) -> Out {
@@ -214,6 +234,7 @@ struct Out {
     out.y = p.y;
     out.fog = i.fog;
     out.fog_ramp = i.fog_ramp;
+    out.light = i.light;
     return out;
 }
 
@@ -227,7 +248,7 @@ fn spread(t: f32, mode: f32) -> f32 {
     return 1.0 - abs(fract(t * 0.5) * 2.0 - 1.0);
 }
 
-@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+fn paint(in: Out) -> vec4<f32> {
     // Every vertex of a part has the same mode; rounding undoes interpolation error.
     let kind = round(in.mode.x);
     var color = in.paint;
@@ -240,7 +261,16 @@ fn spread(t: f32, mode: f32) -> f32 {
         let uv = vec2((s * 255.0 + 0.5) / 256.0, (in.paint.z + 0.5) / globals.ramp_rows);
         color = textureSampleLevel(ramp, ramp_sampler, uv, 0.0);
     }
-    return fogged(color * in.tint, in.fog, in.fog_ramp, in.y);
+    return color * in.tint;
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    return fogged(lit(paint(in), in.light, in.position), in.fog, in.fog_ramp, in.y);
+}
+
+// A shape light: its color added into the light buffer.
+@fragment fn fs_light(in: Out) -> @location(0) vec4<f32> {
+    return vec4(paint(in).rgb * globals.light, 0.0);
 }
 "#;
 
@@ -248,7 +278,7 @@ fn spread(t: f32, mode: f32) -> f32 {
 /// turned into coverage over one screen pixel, or over the blur for a shadow. The outline is
 /// the same edge moved out by its width, under the fill.
 const TEXT_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, unused: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var page: texture_2d<f32>;
 @group(1) @binding(1) var page_sampler: sampler;
@@ -262,6 +292,7 @@ struct Instance {
     @location(5) params: vec4<f32>,
     @location(6) fog: vec4<f32>,
     @location(7) fog_ramp: vec4<f32>,
+    @location(8) light: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -272,6 +303,7 @@ struct Out {
     @location(4) y: f32,
     @location(5) fog: vec4<f32>,
     @location(6) fog_ramp: vec4<f32>,
+    @location(7) light: vec4<f32>,
 };
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
@@ -291,6 +323,7 @@ struct Out {
     out.y = p.y;
     out.fog = i.fog;
     out.fog_ramp = i.fog_ramp;
+    out.light = i.light;
     return out;
 }
 
@@ -306,7 +339,170 @@ fn median(a: f32, b: f32, c: f32) -> f32 {
     let fill = clamp(d * slope + 0.5, 0.0, 1.0);
     let edge = clamp((d + in.params.z) * slope + 0.5, 0.0, 1.0);
     let color = in.color * fill + in.outline * edge * (1.0 - in.color.a * fill);
-    return fogged(color, in.fog, in.fog_ramp, in.y);
+    return fogged(lit(color, in.light, in.position), in.fog, in.fog_ramp, in.y);
+}
+"#;
+
+/// Lighting ([`crate::light`]), appended to the sprite, mesh and text shaders: `light` is the
+/// layer's ambient and the node's lit amount, and the group's light buffer (at the pass's
+/// target size) holds the lights' sum, scaled by `globals.light`. Unlit, the color is returned
+/// as it was.
+const LIGHT_SHADER: &str = r#"
+@group(2) @binding(0) var light_map: texture_2d<f32>;
+
+fn lit(c: vec4<f32>, light: vec4<f32>, position: vec4<f32>) -> vec4<f32> {
+    if light.w == 0.0 {
+        return c;
+    }
+    let last = vec2<i32>(textureDimensions(light_map)) - 1;
+    let texel = min(vec2<i32>(position.xy), last);
+    let sum = light.rgb + textureLoad(light_map, texel, 0).rgb * globals.light;
+    return vec4(c.rgb * mix(vec3(1.0), sum, light.w), c.a);
+}
+"#;
+
+/// Point and spot lights, added into the light buffer: each a quad over its radius, with
+/// Karis's windowed inverse-square falloff over its core ([`crate::light::falloff`]) and a
+/// spot's smooth edge between its cone's cosines ([`crate::light::cone_factor`]).
+const POINT_LIGHT_SHADER: &str = r#"
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+@group(0) @binding(0) var<uniform> globals: Globals;
+
+struct Instance {
+    @location(0) at: vec4<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) cone: vec4<f32>,
+};
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) p: vec2<f32>,
+    @location(1) at: vec4<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) cone: vec4<f32>,
+};
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
+    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    let p = i.at.xy + (corner * 2.0 - 1.0) * i.at.z;
+    var out: Out;
+    out.position = vec4(
+        p.x / globals.viewport.x * 2.0 - 1.0,
+        1.0 - p.y / globals.viewport.y * 2.0,
+        0.0,
+        1.0,
+    );
+    out.p = p;
+    out.at = i.at;
+    out.color = i.color;
+    out.cone = i.cone;
+    return out;
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let offset = in.p - in.at.xy;
+    let d = length(offset);
+    let q = d / in.at.z;
+    let e = d / in.at.w;
+    let w = clamp(1.0 - q * q * q * q, 0.0, 1.0);
+    var f = w * w / (e * e + 1.0);
+    if d > 0.0 {
+        let c = dot(offset / d, in.cone.xy);
+        if c <= in.cone.z {
+            f = 0.0;
+        } else if c < in.cone.w {
+            f *= smoothstep(in.cone.z, in.cone.w, c);
+        }
+    }
+    return vec4(in.color.rgb * f * globals.light, 0.0);
+}
+"#;
+
+/// Rays: a shaft over the unit square (x along, y across), narrowing or widening from its
+/// start to its end, soft at its sides, fading in over its first tenth and out as the square
+/// of what is left, broken up by value noise scrolled along it. `fs` adds it over the scene
+/// (premultiplied with alpha 0); `fs_light` adds it into the light buffer.
+const RAY_SHADER: &str = r#"
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+@group(0) @binding(0) var<uniform> globals: Globals;
+
+struct Instance {
+    @location(0) linear: vec4<f32>,
+    @location(1) offset: vec2<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) shape: vec4<f32>,
+    @location(4) dust: vec4<f32>,
+};
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) shape: vec4<f32>,
+    @location(3) dust: vec4<f32>,
+};
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
+    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    let p = i.linear.xy * corner.x + i.linear.zw * corner.y + i.offset;
+    var out: Out;
+    out.position = vec4(
+        p.x / globals.viewport.x * 2.0 - 1.0,
+        1.0 - p.y / globals.viewport.y * 2.0,
+        0.0,
+        1.0,
+    );
+    out.local = corner;
+    out.color = i.color;
+    out.shape = i.shape;
+    out.dust = i.dust;
+    return out;
+}
+
+// 0 at or below lo, 1 at or above hi, smooth between (a hard step when they meet).
+fn soft_step(lo: f32, hi: f32, x: f32) -> f32 {
+    if x >= hi {
+        return 1.0;
+    }
+    if x <= lo {
+        return 0.0;
+    }
+    return smoothstep(lo, hi, x);
+}
+
+// An integer hash of a cell, 0 to 1.
+fn cell_hash(cell: vec2<i32>) -> f32 {
+    var h = bitcast<u32>(cell.x) * 0x8da6b343u ^ bitcast<u32>(cell.y) * 0xd8163841u;
+    h = (h ^ (h >> 13u)) * 0x5bd1e995u;
+    h = h ^ (h >> 15u);
+    return f32(h & 0xffffu) / 65535.0;
+}
+
+// Value noise: the cells' hashes, blended smoothly.
+fn value_noise(p: vec2<f32>) -> f32 {
+    let cell = vec2<i32>(floor(p));
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = mix(cell_hash(cell), cell_hash(cell + vec2(1, 0)), u.x);
+    let b = mix(cell_hash(cell + vec2(0, 1)), cell_hash(cell + vec2(1, 1)), u.x);
+    return mix(a, b, u.y);
+}
+
+fn intensity(in: Out) -> f32 {
+    let along = in.local.x;
+    let across = abs(in.local.y * 2.0 - 1.0);
+    let width = mix(in.shape.x, in.shape.y, along);
+    let side = 1.0 - soft_step(width * (1.0 - in.shape.z), width, across);
+    let rest = 1.0 - along;
+    let fade = soft_step(0.0, 0.1, along) * rest * rest;
+    let dust = value_noise(vec2(along * in.dust.x - in.dust.z, in.local.y * in.dust.y));
+    return side * fade * mix(1.0, dust, in.shape.w);
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    return vec4(in.color.rgb * intensity(in), 0.0);
+}
+
+@fragment fn fs_light(in: Out) -> @location(0) vec4<f32> {
+    return vec4(in.color.rgb * intensity(in) * globals.light, 0.0);
 }
 "#;
 
@@ -557,6 +753,12 @@ enum Kind {
     Sprites,
     Meshes,
     Text,
+    Rays,
+    /// Shape lights, point lights and light rays, added into a light buffer.
+    LightSprites,
+    LightMeshes,
+    PointLights,
+    LightRays,
     /// An offscreen target drawn over the pass with premultiplied "over" blending.
     Over,
     /// An offscreen target copied into the pass.
@@ -565,7 +767,27 @@ enum Kind {
     Blur,
 }
 
-const ITEM_KINDS: [Kind; 3] = [Kind::Sprites, Kind::Meshes, Kind::Text];
+const ITEM_KINDS: [Kind; 4] = [Kind::Sprites, Kind::Meshes, Kind::Text, Kind::Rays];
+const LIGHT_KINDS: [Kind; 4] = [
+    Kind::LightSprites,
+    Kind::LightMeshes,
+    Kind::PointLights,
+    Kind::LightRays,
+];
+
+/// Adds the source to the target.
+const ADD: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
 
 type PipelineKey = (Kind, wgpu::TextureFormat, u32);
 
@@ -625,6 +847,48 @@ fn fit_offscreen(
     });
 }
 
+/// A layer group's light buffer, with a bind group for its item shaders to read it.
+struct LightTarget {
+    format: wgpu::TextureFormat,
+    size: (u32, u32),
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+}
+
+/// A `format` light texture of `size` and its bind group (`light_layout`).
+fn light_texture(
+    gpu: &Gpu,
+    layout: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+    size: (u32, u32),
+) -> LightTarget {
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("light buffer"),
+        size: extent(size),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("light buffer"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(&view),
+        }],
+    });
+    LightTarget {
+        format,
+        size,
+        view,
+        bind_group,
+    }
+}
+
 /// A target's size at a group's scale, at least one pixel.
 fn scaled((width, height): (u32, u32), scale: f64) -> (u32, u32) {
     let side = |v: u32| ((v as f64 * scale).round() as u32).max(1);
@@ -667,30 +931,47 @@ struct Resources<'a> {
     ramps: &'a wgpu::BindGroup,
     instances: &'a wgpu::Buffer,
     text_instances: &'a wgpu::Buffer,
+    light_instances: &'a wgpu::Buffer,
+    ray_instances: &'a wgpu::Buffer,
+}
+
+/// A pass's pipelines (`format`, `samples`), its globals slot, and either the light buffer its
+/// items read or none for a light pass (which adds lights instead).
+struct Setup<'a> {
+    format: wgpu::TextureFormat,
+    samples: u32,
+    globals: u32,
+    light: Option<&'a wgpu::BindGroup>,
 }
 
 impl Resources<'_> {
-    /// Draws `draws` into `pass` with the pipelines for `format` and `samples` and the globals
-    /// at offset `globals`, timing each draw by kind under `parent`.
+    /// Draws `draws` into `pass` as `setup` says, timing each draw by kind under `parent`.
     fn draw(
         &self,
         pass: &mut wgpu::RenderPass,
         draws: &[Draw],
-        (format, samples, globals): (wgpu::TextureFormat, u32, u32),
+        setup: &Setup,
         timer: &mut GpuTimer,
         parent: &Query,
     ) {
         let mut bound = None;
         let mut bind = |pass: &mut wgpu::RenderPass, kind: Kind| {
             if bound != Some(kind) {
-                pass.set_pipeline(&self.pipelines[&(kind, format, samples)]);
-                pass.set_bind_group(0, self.globals, &[globals]);
+                pass.set_pipeline(&self.pipelines[&(kind, setup.format, setup.samples)]);
+                pass.set_bind_group(0, self.globals, &[setup.globals]);
+                if let (Some(light), Kind::Sprites | Kind::Meshes | Kind::Text) =
+                    (setup.light, kind)
+                {
+                    pass.set_bind_group(2, light, &[]);
+                }
                 bound = Some(kind);
                 true
             } else {
                 false
             }
         };
+        let items = setup.light.is_some();
+        let pick = |item: Kind, light: Kind| if items { item } else { light };
         for draw in draws {
             let count = draw.instances.len() as u32;
             // Each draw's instances start at its buffer offset, so draws don't rely on a base
@@ -699,12 +980,14 @@ impl Resources<'_> {
                 Source::Page(_) => "sprites",
                 Source::Mesh { .. } => "meshes",
                 Source::Font(_) => "text",
+                Source::Lights => "lights",
+                Source::Rays => "rays",
             };
             let query = timer.begin(label, pass, parent);
             match draw.source {
                 Source::Page(page) => {
                     let page = self.pages[page as usize].as_ref().expect("a loaded page");
-                    bind(pass, Kind::Sprites);
+                    bind(pass, pick(Kind::Sprites, Kind::LightSprites));
                     pass.set_bind_group(1, &page.bind_group, &[]);
                     pass.set_vertex_buffer(
                         0,
@@ -713,21 +996,22 @@ impl Resources<'_> {
                     pass.draw(0..4, 0..count);
                 }
                 Source::Font(page) => {
-                    bind(pass, Kind::Text);
-                    let page = &self.font_pages[page as usize];
-                    pass.set_bind_group(1, &page.bind_group, &[]);
-                    pass.set_vertex_buffer(
-                        0,
-                        instance_slice(self.text_instances, &draw.instances, TEXT_INSTANCE_BYTES),
-                    );
-                    pass.draw(0..4, 0..count);
+                    if items {
+                        bind(pass, Kind::Text);
+                        let page = &self.font_pages[page as usize];
+                        pass.set_bind_group(1, &page.bind_group, &[]);
+                        let stride = TEXT_INSTANCE_BYTES;
+                        let slice = instance_slice(self.text_instances, &draw.instances, stride);
+                        pass.set_vertex_buffer(0, slice);
+                        pass.draw(0..4, 0..count);
+                    }
                 }
                 Source::Mesh { mesh, bucket } => {
                     let Some(Some(gpu_mesh)) = self.meshes.get(mesh, bucket) else {
                         timer.end_in_pass(pass, query);
                         continue;
                     };
-                    if bind(pass, Kind::Meshes) {
+                    if bind(pass, pick(Kind::Meshes, Kind::LightMeshes)) {
                         pass.set_bind_group(1, self.ramps, &[]);
                     }
                     pass.set_vertex_buffer(0, gpu_mesh.vertices.slice(..));
@@ -737,6 +1021,22 @@ impl Resources<'_> {
                     );
                     pass.set_index_buffer(gpu_mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..gpu_mesh.count, 0, 0..count);
+                }
+                Source::Lights => {
+                    if !items {
+                        bind(pass, Kind::PointLights);
+                        let stride = LIGHT_INSTANCE_BYTES;
+                        let slice = instance_slice(self.light_instances, &draw.instances, stride);
+                        pass.set_vertex_buffer(0, slice);
+                        pass.draw(0..4, 0..count);
+                    }
+                }
+                Source::Rays => {
+                    bind(pass, pick(Kind::Rays, Kind::LightRays));
+                    let stride = RAY_INSTANCE_BYTES;
+                    let slice = instance_slice(self.ray_instances, &draw.instances, stride);
+                    pass.set_vertex_buffer(0, slice);
+                    pass.draw(0..4, 0..count);
                 }
             }
             timer.end_in_pass(pass, query);
@@ -828,18 +1128,25 @@ pub struct Renderer {
     ramp_sampler: wgpu::Sampler,
     composite_sampler: wgpu::Sampler,
     params_layout: wgpu::BindGroupLayout,
-    /// Each pass's globals: the output's, then each group's.
+    light_layout: wgpu::BindGroupLayout,
+    /// Read where a pass has no light buffer (all black).
+    no_light: LightTarget,
+    /// Each pass's globals: the output's, each group's, then each group's light pass.
     globals: Slots,
     /// Each offscreen pass's parameters.
     params: Slots,
     instances: Option<wgpu::Buffer>,
     text_instances: Option<wgpu::Buffer>,
+    light_instances: Option<wgpu::Buffer>,
+    ray_instances: Option<wgpu::Buffer>,
     hdr: bool,
     groups: Vec<LayerGroup>,
     /// Each drawn group's target, by its place in the frame's groups; kept between frames.
     group_targets: Vec<Option<Offscreen>>,
     /// Each blurred group's scratch target, between its blur's two directions.
     group_scratch: Vec<Option<Offscreen>>,
+    /// Each group's light buffer, for groups with lights.
+    group_lights: Vec<Option<LightTarget>>,
     scene_target: Option<Offscreen>,
     fonts: HashMap<FontId, (Font, u32)>,
     font_pages: Vec<Page>,
@@ -904,6 +1211,8 @@ fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 
 struct PipelineDesc<'a> {
     label: &'a str,
+    /// The fragment entry point.
+    entry: &'a str,
     format: wgpu::TextureFormat,
     source: &'a str,
     layouts: &'a [Option<&'a wgpu::BindGroupLayout>],
@@ -935,7 +1244,7 @@ fn create_pipeline(gpu: &Gpu, desc: PipelineDesc) -> wgpu::RenderPipeline {
         },
         fragment: Some(wgpu::FragmentState {
             module: &module,
-            entry_point: Some("fs"),
+            entry_point: Some(desc.entry),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: desc.format,
@@ -983,6 +1292,11 @@ impl Renderer {
         let device = &gpu.device;
         let globals_layout = slots_layout(gpu, "globals", GLOBALS_BYTES);
         let params_layout = slots_layout(gpu, "offscreen pass", PARAMS_BYTES);
+        let light_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("light buffer"),
+            entries: &[texture_entry(0, false)],
+        });
+        let no_light = light_texture(gpu, &light_layout, LIGHT_FORMAT_8BIT, (1, 1));
         let page_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("atlas page"),
             entries: &[texture_entry(0, true), sampler_entry(1)],
@@ -1003,6 +1317,7 @@ impl Renderer {
             gpu,
             PipelineDesc {
                 label: "mip levels",
+                entry: "fs",
                 format: TARGET_FORMAT,
                 source: MIP_SHADER,
                 layouts: &[Some(&mip_layout)],
@@ -1047,14 +1362,19 @@ impl Renderer {
             ramp_sampler,
             composite_sampler,
             params_layout,
+            light_layout,
+            no_light,
             globals,
             params,
             instances: None,
             text_instances: None,
+            light_instances: None,
+            ray_instances: None,
             hdr: hdr_support(gpu, samples).is_ok(),
             groups: Vec::new(),
             group_targets: Vec::new(),
             group_scratch: Vec::new(),
+            group_lights: Vec::new(),
             scene_target: None,
             fonts: HashMap::new(),
             font_pages: Vec::new(),
@@ -1122,7 +1442,13 @@ impl Renderer {
         }
         let sprite_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-            5 => Float32x4
+            5 => Float32x4, 6 => Float32x4
+        ];
+        let point_light_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x4, 2 => Float32x4
+        ];
+        let ray_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
         ];
         let vertex_attributes = wgpu::vertex_attr_array![
             0 => Float32x2, 1 => Float32x4, 2 => Float32x2
@@ -1154,39 +1480,78 @@ impl Renderer {
                 offset: 72,
                 shader_location: 7,
             },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 88,
+                shader_location: 8,
+            },
         ];
         let text_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-            5 => Float32x4, 6 => Float32x4, 7 => Float32x4
+            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4
         ];
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let item_layouts = |second| {
+            [
+                Some(&self.globals_layout),
+                Some(second),
+                Some(&self.light_layout),
+            ]
+        };
+        let light_layouts = |second| [Some(&self.globals_layout), Some(second)];
         let source = match kind {
-            Kind::Sprites => format!("{SPRITE_SHADER}{FOG_SHADER}"),
-            Kind::Meshes => format!("{MESH_SHADER}{FOG_SHADER}"),
-            Kind::Text => format!("{TEXT_SHADER}{FOG_SHADER}"),
+            Kind::Sprites | Kind::LightSprites => {
+                format!("{SPRITE_SHADER}{LIGHT_SHADER}{FOG_SHADER}")
+            }
+            Kind::Meshes | Kind::LightMeshes => format!("{MESH_SHADER}{LIGHT_SHADER}{FOG_SHADER}"),
+            Kind::Text => format!("{TEXT_SHADER}{LIGHT_SHADER}{FOG_SHADER}"),
+            Kind::PointLights => POINT_LIGHT_SHADER.to_string(),
+            Kind::Rays | Kind::LightRays => RAY_SHADER.to_string(),
             Kind::Over | Kind::Copy => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::Blur => format!("{OFFSCREEN_SHADER}{BLUR_FS}"),
         };
         let desc = match kind {
-            Kind::Sprites => PipelineDesc {
+            Kind::Sprites | Kind::LightSprites => PipelineDesc {
                 label: "sprites",
+                entry: if kind == Kind::Sprites {
+                    "fs"
+                } else {
+                    "fs_light"
+                },
                 format,
                 source: &source,
-                layouts: &[Some(&self.globals_layout), Some(&self.page_layout)],
+                layouts: if kind == Kind::Sprites {
+                    &item_layouts(&self.page_layout)
+                } else {
+                    &light_layouts(&self.page_layout)
+                },
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: INSTANCE_BYTES,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &sprite_attributes,
                 })],
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
-                blend: over,
+                blend: if kind == Kind::Sprites {
+                    over
+                } else {
+                    Some(ADD)
+                },
                 samples,
             },
-            Kind::Meshes => PipelineDesc {
+            Kind::Meshes | Kind::LightMeshes => PipelineDesc {
                 label: "meshes",
+                entry: if kind == Kind::Meshes {
+                    "fs"
+                } else {
+                    "fs_light"
+                },
                 format,
                 source: &source,
-                layouts: &[Some(&self.globals_layout), Some(&self.ramp_layout)],
+                layouts: if kind == Kind::Meshes {
+                    &item_layouts(&self.ramp_layout)
+                } else {
+                    &light_layouts(&self.ramp_layout)
+                },
                 buffers: &[
                     Some(wgpu::VertexBufferLayout {
                         array_stride: MESH_VERTEX_BYTES,
@@ -1200,14 +1565,19 @@ impl Renderer {
                     }),
                 ],
                 topology: wgpu::PrimitiveTopology::TriangleList,
-                blend: over,
+                blend: if kind == Kind::Meshes {
+                    over
+                } else {
+                    Some(ADD)
+                },
                 samples,
             },
             Kind::Text => PipelineDesc {
                 label: "text",
+                entry: "fs",
                 format,
                 source: &source,
-                layouts: &[Some(&self.globals_layout), Some(&self.page_layout)],
+                layouts: &item_layouts(&self.page_layout),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: TEXT_INSTANCE_BYTES,
                     step_mode: wgpu::VertexStepMode::Instance,
@@ -1217,12 +1587,43 @@ impl Renderer {
                 blend: over,
                 samples,
             },
+            Kind::PointLights => PipelineDesc {
+                label: "point lights",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: &[Some(&self.globals_layout)],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: LIGHT_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &point_light_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: Some(ADD),
+                samples,
+            },
+            Kind::Rays | Kind::LightRays => PipelineDesc {
+                label: "rays",
+                entry: if kind == Kind::Rays { "fs" } else { "fs_light" },
+                format,
+                source: &source,
+                layouts: &[Some(&self.globals_layout)],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: RAY_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &ray_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: if kind == Kind::Rays { over } else { Some(ADD) },
+                samples,
+            },
             Kind::Over | Kind::Copy | Kind::Blur => PipelineDesc {
                 label: if kind == Kind::Blur {
                     "blur"
                 } else {
                     "composite"
                 },
+                entry: "fs",
                 format,
                 source: &source,
                 layouts: &[Some(&self.composite_layout), Some(&self.params_layout)],
@@ -1728,7 +2129,7 @@ impl Renderer {
             let node = crate::transform::Affine {
                 m: [1.0, 0.0, 0.0, 1.0, x, y],
             };
-            let clear = ([0.0; 4], [0.0; 4]);
+            let clear = crate::batch::Shading::default();
             crate::batch::push_text(batches, &laid_out, *first, node, 1.0, Color::WHITE, clear);
         }
         self.overlay_text = Some(text);
@@ -1844,8 +2245,15 @@ impl Renderer {
     ) -> Stats {
         let now = |clock: &Option<Box<dyn Clock>>| clock.as_ref().map(|c| c.now_ns());
         let start = now(&self.clock);
-        // Without HDR or groups the frame draws straight into the target, as before groups.
-        let direct = !self.hdr && self.groups.is_empty();
+        // Without HDR, groups or lighting the frame draws straight into the target, as before
+        // groups.
+        let lit = !frame.world.lighting.is_empty()
+            || frame
+                .world
+                .items
+                .iter()
+                .any(|i| matches!(i.visual, Visual::Light(_)));
+        let direct = !self.hdr && self.groups.is_empty() && !lit;
         let mut groups = if direct {
             Vec::new()
         } else {
@@ -1886,6 +2294,7 @@ impl Renderer {
         // One run of draws per group, then the screen pass's (the whole frame's when direct).
         let mut batches = Batches::default();
         let mut runs = Vec::with_capacity(groups.len() + 1);
+        let mut light_runs = Vec::with_capacity(groups.len() + 1);
         {
             let region = |id: TextureId| self.regions.get(&id).copied();
             let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
@@ -1897,8 +2306,10 @@ impl Renderer {
                 baked
             };
             let mut add = |passes: &[&PassFrame]| {
-                let added = batch_passes(passes, region, mesh_known, text);
+                let added = batch_passes(passes, frame.time, region, mesh_known, text);
+                let lights = batches.light_draws.len();
                 runs.push(batches.append(added));
+                light_runs.push(lights..batches.light_draws.len());
             };
             if direct {
                 add(&[&frame.world, &frame.screen]);
@@ -1914,7 +2325,7 @@ impl Renderer {
             last.end = batches.draws.len();
         }
         let after_batch = now(&self.clock);
-        for draw in &batches.draws {
+        for draw in batches.draws.iter().chain(&batches.light_draws) {
             if let Source::Mesh { mesh, bucket } = draw.source {
                 let stored = &self.shapes[&mesh];
                 self.meshes.get_or_insert_with(mesh, bucket, || {
@@ -1925,16 +2336,20 @@ impl Renderer {
             }
         }
 
-        // Globals: the output's in slot 0, then each group's.
+        // Globals: the output's in slot 0, then each group's, then each group's light pass. Item
+        // passes scale the light they read; light passes the light they write (8-bit light
+        // buffers store light / 2).
         let rows = self.ramps.capacity as f32;
-        let globals: Vec<Vec<u8>> = std::iter::once(viewport)
-            .chain(layouts.iter().map(|l| l.viewport))
-            .map(|(w, h)| {
-                [w as f32, h as f32, rows, 0.0]
-                    .iter()
-                    .flat_map(|v| v.to_le_bytes())
-                    .collect()
-            })
+        let (read, write) = if self.hdr { (1.0, 1.0) } else { (2.0, 0.5) };
+        let slot = |(w, h): (f64, f64), light: f32| -> Vec<u8> {
+            [w as f32, h as f32, rows, light]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect()
+        };
+        let globals: Vec<Vec<u8>> = std::iter::once(slot(viewport, read))
+            .chain(layouts.iter().map(|l| slot(l.viewport, read)))
+            .chain(layouts.iter().map(|l| slot(l.viewport, write)))
             .collect();
         self.globals.write(gpu, &self.globals_layout, &globals);
         // Offscreen parameters: the whole source in slot 0, then each group's composite and,
@@ -1969,6 +2384,16 @@ impl Renderer {
             instance.write(&mut bytes);
         }
         upload_instances(gpu, &mut self.text_instances, &bytes, TEXT_INSTANCE_BYTES);
+        let mut bytes = Vec::new();
+        for instance in &batches.light_instances {
+            instance.write(&mut bytes);
+        }
+        upload_instances(gpu, &mut self.light_instances, &bytes, LIGHT_INSTANCE_BYTES);
+        let mut bytes = Vec::new();
+        for instance in &batches.ray_instances {
+            instance.write(&mut bytes);
+        }
+        upload_instances(gpu, &mut self.ray_instances, &bytes, RAY_INSTANCE_BYTES);
         let after_upload = now(&self.clock);
 
         let clear = wgpu::Color {
@@ -1988,6 +2413,14 @@ impl Renderer {
                 slots.resize_with(groups.len(), || None);
             }
         }
+        if self.group_lights.len() < groups.len() {
+            self.group_lights.resize_with(groups.len(), || None);
+        }
+        let light_format = if self.hdr {
+            HDR_GROUP_FORMAT
+        } else {
+            LIGHT_FORMAT_8BIT
+        };
         let mut msaa_used = Vec::new();
         let mut group_samples = Vec::with_capacity(groups.len());
         for (i, (group, layout)) in groups.iter().zip(&layouts).enumerate() {
@@ -2025,6 +2458,18 @@ impl Renderer {
             for kind in ITEM_KINDS {
                 self.pipeline(gpu, kind, group_format, samples);
             }
+            if !light_runs[i].is_empty() {
+                let slot = &mut self.group_lights[i];
+                if slot
+                    .as_ref()
+                    .is_none_or(|t| t.format != light_format || t.size != size)
+                {
+                    *slot = Some(light_texture(gpu, &self.light_layout, light_format, size));
+                }
+                for kind in LIGHT_KINDS {
+                    self.pipeline(gpu, kind, light_format, 1);
+                }
+            }
             group_samples.push(samples);
         }
         if self.hdr {
@@ -2058,6 +2503,8 @@ impl Renderer {
             ramps: &self.ramps.bind_group,
             instances: self.instances.as_ref().unwrap(),
             text_instances: self.text_instances.as_ref().unwrap(),
+            light_instances: self.light_instances.as_ref().unwrap(),
+            ray_instances: self.ray_instances.as_ref().unwrap(),
         };
         let slots = &self.params;
         let timer = &mut self.gpu_timer;
@@ -2066,6 +2513,31 @@ impl Renderer {
         let transparent = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         for (i, (offscreen, samples)) in group_targets().zip(&group_samples).enumerate() {
             let size = layouts[i].size();
+            // The group's lights, added into its light buffer.
+            let light = match self.group_lights[i]
+                .as_ref()
+                .filter(|_| !light_runs[i].is_empty())
+            {
+                Some(light) => {
+                    let query = timer.begin_pass("frame", &mut encoder);
+                    {
+                        let black = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+                        let mut pass =
+                            begin_pass(&mut encoder, "lights", &light.view, None, black, &query);
+                        let setup = Setup {
+                            format: light_format,
+                            samples: 1,
+                            globals: self.globals.offset(1 + layouts.len() + i),
+                            light: None,
+                        };
+                        let draws = &batches.light_draws[light_runs[i].clone()];
+                        resources.draw(&mut pass, draws, &setup, timer, &query);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                    &light.bind_group
+                }
+                None => &self.no_light.bind_group,
+            };
             let msaa = (*samples > 1).then(|| &self.msaa[&(group_format, size)]);
             let query = timer.begin_pass("frame", &mut encoder);
             {
@@ -2079,8 +2551,13 @@ impl Renderer {
                     &query,
                 );
                 let draws = &batches.draws[runs[i].clone()];
-                let into = (group_format, *samples, self.globals.offset(1 + i));
-                resources.draw(&mut pass, draws, into, timer, &query);
+                let setup = Setup {
+                    format: group_format,
+                    samples: *samples,
+                    globals: self.globals.offset(1 + i),
+                    light: Some(light),
+                };
+                resources.draw(&mut pass, draws, &setup, timer, &query);
             }
             timer.end_in_encoder(&mut encoder, query);
             // The blur: across into the scratch target, then down back into the group's.
@@ -2125,7 +2602,12 @@ impl Renderer {
         // The output: the scene copied in HDR, the groups composited over the clear color in
         // 8-bit, or the whole frame drawn straight; then the screen pass.
         let msaa = (self.samples > 1).then(|| &self.msaa[&(TARGET_FORMAT, target.size)]);
-        let output = (TARGET_FORMAT, self.samples, self.globals.offset(0));
+        let output = Setup {
+            format: TARGET_FORMAT,
+            samples: self.samples,
+            globals: self.globals.offset(0),
+            light: Some(&self.no_light.bind_group),
+        };
         let frame_query = timer.begin_pass("frame", &mut encoder);
         {
             let load = wgpu::LoadOp::Clear(clear);
@@ -2148,7 +2630,7 @@ impl Renderer {
                 composite(&mut pass);
             }
             let draws = &batches.draws[runs.last().cloned().unwrap_or_default()];
-            resources.draw(&mut pass, draws, output, timer, &frame_query);
+            resources.draw(&mut pass, draws, &output, timer, &frame_query);
         }
         timer.end_in_encoder(&mut encoder, frame_query);
         timer.resolve(&mut encoder);

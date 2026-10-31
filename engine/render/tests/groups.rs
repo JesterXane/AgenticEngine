@@ -266,3 +266,24 @@ fn the_guard_band_covers_the_blur_in_whole_texels() {
     // Each axis by its own texels per pixel: 2 across, 2.67 (so 3) down.
     assert_eq!(guard_band(4.0, (64, 48), (128.0, 72.0)), (2, 3));
 }
+
+#[test]
+fn lights_draw_in_their_layers_group_and_groups_carry_the_time() {
+    use engine_render::light::{Light, PointLight};
+    let mut scene = scene(&[-20, 0]);
+    let light = Visual::Light(Light::Point(PointLight::new(Color::WHITE, 10.0, 1.0)));
+    scene.add(Pass::World, None, -15, light, Transform::IDENTITY);
+    scene.teleport_time(4.5);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let split = split(
+        &frame,
+        &validate(&[LayerGroup::new(-60..=-10)]).unwrap(),
+        VIEWPORT,
+    );
+    assert_eq!(layers_of(&split[0]), [-20, -15]);
+    assert!(matches!(
+        split[0].frame.world.items[1].visual,
+        Visual::Light(_)
+    ));
+    assert!(split.iter().all(|g| g.frame.time == 4.5));
+}
