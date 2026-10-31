@@ -80,9 +80,24 @@ Tests: `tests/world.rs` (with a golden hash, native and Wasm) and a unit test fo
 **Decided** (Oct 30): Phase 2 step 2 (`DECISIONS.md`, "Scheduler").
 
 - **Systems:** `System::new(name, f)` wraps `f: fn(&mut S, &I)`, where `S` is the game's own state struct and `I` the step's read-only input (an `InputFrame` for games). Declarations name what it touches: `.reads(&[..])`, `.writes(&[..])`, `.sends(&[queues])`, `.receives(&[queues])`.
-- **`Schedule::build(systems)`** returns `Err(Vec<ScheduleError>)` listing every problem: duplicate names, a queue received before any earlier system sent it (a system's own sends don't count), a queue never sent, a queue never received, and a resource read but never written. Errors come in that order, and each has a readable `Display` message.
+- **`Schedule::builder()`** registers `.queue(name, |s| &mut s.field)` (an `Events<T>` in the state), `.outbox(name)` and `.given(&[resources])`, then takes `.system(..)` or `.systems(..)`. `.build()` returns `Err(Vec<ScheduleError>)` listing every problem, in this order:
+    - duplicate system names, then duplicate queue names;
+    - a queue name that isn't registered;
+    - a queue received before any earlier system sent it (a system's own sends don't count), a queue never sent, or an outbox received by a system;
+    - a queue never received (outboxes are exempt);
+    - a resource read but neither written nor given, then a given resource that a system writes.
+  Each error has a readable `Display` message. `Schedule::build(systems)` is shorthand for a schedule with no registrations.
 - Reading a resource that is written later in the step is allowed, since it sees the previous step's value. Receiving a queue is not.
-- **`run(&mut state, &input)`** runs every system once, in order. `names()` lists them, and `plan()` gives one line per system with its declarations, for agents and debugging.
+- **`run(&mut state, &input)`** runs every system once, in order, then clears the registered queues. `names()` lists the systems. `plan()` lists the registrations, then one line per system with its declarations, for agents and debugging.
 - The declarations are names checked against each other; Rust can't check that a system's function keeps to them.
 
 Tests: `tests/schedule.rs`.
+
+## Event queues (`events`)
+
+**Decided** (Oct 30): Phase 2 step 3 (`DECISIONS.md`, "Event queues").
+
+- **`Events<T>`:** a queue inside the simulation. `send` adds an event. `iter` reads every event sent so far this step, in order, without consuming them, so several systems can receive. The schedule clears registered queues when the step ends. It implements `StateHash`.
+- **`Outbox<T>`:** events leaving the simulation, such as sounds. The host calls `drain()` after each frame. It keeps only the latest `cap` events and drops the oldest (`Outbox::new(cap)`, at least 1; `Default` keeps 64, Meat Grinder's sound queue size). The schedule never clears it.
+
+Tests: `tests/events.rs`, plus clearing and outbox behavior in `tests/schedule.rs`.

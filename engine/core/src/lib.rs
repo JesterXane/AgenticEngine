@@ -2,6 +2,7 @@
 
 pub mod bezier;
 pub mod ease;
+pub mod events;
 pub mod hash;
 pub mod math;
 pub mod rng;
