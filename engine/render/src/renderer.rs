@@ -23,6 +23,14 @@
 //!   output (clamped there until tone mapping). In 8-bit the groups composite straight over the
 //!   cleared output. The screen pass draws last, onto the output. In 8-bit without groups the
 //!   frame draws straight into the target, as before groups.
+//! - **Blur and fog** (`DECISIONS.md`, "Per-group blur and per-layer fog"): a blurred group's
+//!   target grows by its guard band, its pass sees a viewport grown to match, and after its
+//!   MSAA resolve it is blurred across into a scratch target and back down
+//!   ([`crate::groups::blur_taps`]); its composite reads the inner part. Fog is per instance,
+//!   applied in the sprite, mesh and text shaders ([`crate::fog`]).
+//! - **Uniforms:** each pass's globals (its viewport) and each offscreen pass's parameters (the
+//!   part of the target it reads, and blur taps) are slots of one buffer each, bound with
+//!   dynamic offsets.
 
 use crate::atlas::{AtlasBuilder, MAX_PAGE};
 use crate::batch::{
@@ -30,12 +38,13 @@ use crate::batch::{
 };
 use crate::color::Color;
 use crate::gpu::{Gpu, TARGET_FORMAT, Target};
-use crate::groups::{LayerGroup, split, validate};
+use crate::groups::{LayerGroup, blur_taps, guard_band, split, validate};
 use crate::scene::{Frame, MeshId, PassFrame, TextId, TextureId};
 use crate::shapes::{
     BucketCache, MESH_VERTEX_BYTES, RAMP_WIDTH, Shape, bucket_tolerance, ramp, tessellate,
 };
 use crate::text::{Font, FontId, TextLayout, TextSpec, layout};
+use crate::transform::Affine;
 #[cfg(feature = "runtime-text")]
 use crate::{
     glyphs::{ShelfPacker, size_bucket},
@@ -122,11 +131,16 @@ struct Instance {
     @location(1) offset: vec2<f32>,
     @location(2) uv: vec4<f32>,
     @location(3) tint: vec4<f32>,
+    @location(4) fog: vec4<f32>,
+    @location(5) fog_ramp: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) tint: vec4<f32>,
+    @location(2) y: f32,
+    @location(3) fog: vec4<f32>,
+    @location(4) fog_ramp: vec4<f32>,
 };
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
@@ -142,11 +156,15 @@ struct Out {
     );
     out.uv = mix(i.uv.xy, i.uv.zw, corner);
     out.tint = i.tint;
+    out.y = p.y;
+    out.fog = i.fog;
+    out.fog_ramp = i.fog_ramp;
     return out;
 }
 
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
-    return textureSample(page, page_sampler, in.uv) * in.tint;
+    let color = textureSample(page, page_sampler, in.uv) * in.tint;
+    return fogged(color, in.fog, in.fog_ramp, in.y);
 }
 "#;
 
@@ -168,12 +186,17 @@ struct Instance {
     @location(3) linear: vec4<f32>,
     @location(4) offset: vec2<f32>,
     @location(5) tint: vec4<f32>,
+    @location(6) fog: vec4<f32>,
+    @location(7) fog_ramp: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
     @location(0) paint: vec4<f32>,
     @location(1) mode: vec2<f32>,
     @location(2) tint: vec4<f32>,
+    @location(3) y: f32,
+    @location(4) fog: vec4<f32>,
+    @location(5) fog_ramp: vec4<f32>,
 };
 
 @vertex fn vs(v: Vertex, i: Instance) -> Out {
@@ -188,6 +211,9 @@ struct Out {
     out.paint = v.paint;
     out.mode = v.mode;
     out.tint = i.tint;
+    out.y = p.y;
+    out.fog = i.fog;
+    out.fog_ramp = i.fog_ramp;
     return out;
 }
 
@@ -214,7 +240,7 @@ fn spread(t: f32, mode: f32) -> f32 {
         let uv = vec2((s * 255.0 + 0.5) / 256.0, (in.paint.z + 0.5) / globals.ramp_rows);
         color = textureSampleLevel(ramp, ramp_sampler, uv, 0.0);
     }
-    return color * in.tint;
+    return fogged(color * in.tint, in.fog, in.fog_ramp, in.y);
 }
 "#;
 
@@ -234,6 +260,8 @@ struct Instance {
     @location(3) color: vec4<f32>,
     @location(4) outline: vec4<f32>,
     @location(5) params: vec4<f32>,
+    @location(6) fog: vec4<f32>,
+    @location(7) fog_ramp: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -241,6 +269,9 @@ struct Out {
     @location(1) color: vec4<f32>,
     @location(2) outline: vec4<f32>,
     @location(3) params: vec4<f32>,
+    @location(4) y: f32,
+    @location(5) fog: vec4<f32>,
+    @location(6) fog_ramp: vec4<f32>,
 };
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
@@ -257,6 +288,9 @@ struct Out {
     out.color = i.color;
     out.outline = i.outline;
     out.params = i.params;
+    out.y = p.y;
+    out.fog = i.fog;
+    out.fog_ramp = i.fog_ramp;
     return out;
 }
 
@@ -271,7 +305,29 @@ fn median(a: f32, b: f32, c: f32) -> f32 {
     let slope = 1.0 / max(in.params.w, 1.0 / in.params.y);
     let fill = clamp(d * slope + 0.5, 0.0, 1.0);
     let edge = clamp((d + in.params.z) * slope + 0.5, 0.0, 1.0);
-    return in.color * fill + in.outline * edge * (1.0 - in.color.a * fill);
+    let color = in.color * fill + in.outline * edge * (1.0 - in.color.a * fill);
+    return fogged(color, in.fog, in.fog_ramp, in.y);
+}
+"#;
+
+/// Per-layer fog ([`crate::fog`]), appended to the sprite, mesh and text shaders: `fog` is the
+/// color and desaturation, `ramp` the two heights in logical viewport pixels and the amounts
+/// there. Without fog the color is returned as it was.
+const FOG_SHADER: &str = r#"
+fn fogged(c: vec4<f32>, fog: vec4<f32>, ramp: vec4<f32>, y: f32) -> vec4<f32> {
+    if fog.w == 0.0 && ramp.z == 0.0 && ramp.w == 0.0 {
+        return c;
+    }
+    let span = ramp.y - ramp.x;
+    var t = 0.0;
+    if span != 0.0 {
+        t = clamp((y - ramp.x) / span, 0.0, 1.0);
+    }
+    let amount = mix(ramp.z, ramp.w, t);
+    // Rec. 709 luma of linear RGB.
+    let grey = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+    let rgb = mix(c.rgb, vec3(grey), fog.w);
+    return vec4(mix(rgb, fog.rgb * c.a, amount), c.a);
 }
 "#;
 
@@ -294,11 +350,20 @@ const MIP_SHADER: &str = r#"
 }
 "#;
 
-/// Draws an offscreen target over the whole pass, sampled linearly (upscaling smaller group
-/// targets), as it is: premultiplied.
-const COMPOSITE_SHADER: &str = r#"
+/// One triangle over the whole pass, reading the part of an offscreen target given by the
+/// parameters' `rect` (UV origin and size: all of it, or a group's inside of its guard band).
+const OFFSCREEN_SHADER: &str = r#"
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var source_sampler: sampler;
+
+struct Params {
+    rect: vec4<f32>,
+    step: vec2<f32>,
+    count: f32,
+    unused: f32,
+    taps: array<vec4<f32>, 9>,
+};
+@group(1) @binding(0) var<uniform> params: Params;
 
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -310,14 +375,162 @@ struct Out {
     let p = vec2<f32>(f32((v << 1u) & 2u), f32(v & 2u));
     var out: Out;
     out.position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-    out.uv = vec2(p.x, 1.0 - p.y);
+    out.uv = params.rect.xy + vec2(p.x, 1.0 - p.y) * params.rect.zw;
     return out;
 }
+"#;
 
+/// Draws the target as it is, sampled linearly (upscaling smaller group targets):
+/// premultiplied.
+const COMPOSITE_FS: &str = r#"
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
     return textureSample(source, source_sampler, in.uv);
 }
 "#;
+
+/// One direction of a separable Gaussian: the center tap, then each `(offset, weight)` tap on
+/// both sides, `step` apart in UV per texel.
+const BLUR_FS: &str = r#"
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    var sum = textureSampleLevel(source, source_sampler, in.uv, 0.0) * params.taps[0].y;
+    for (var i = 1u; i < u32(params.count); i++) {
+        let o = params.step * params.taps[i].x;
+        let pair = textureSampleLevel(source, source_sampler, in.uv + o, 0.0)
+            + textureSampleLevel(source, source_sampler, in.uv - o, 0.0);
+        sum += pair * params.taps[i].y;
+    }
+    return sum;
+}
+"#;
+
+/// The bytes of one pass's globals: its viewport in logical pixels and the ramp rows.
+const GLOBALS_BYTES: u64 = 16;
+/// The bytes of one offscreen pass's parameters: `rect`, `step`, `count`, and 9 taps.
+const PARAMS_BYTES: u64 = 176;
+/// The most blur taps: the center and [`crate::groups::MAX_BLUR_TEXELS`] texels in pairs.
+const BLUR_TAPS: usize = 9;
+
+/// An offscreen pass's parameters: the part of the source it reads, and for a blur the UV step
+/// per texel and the taps.
+fn params(rect: [f32; 4], step: [f32; 2], taps: &[(f64, f64)]) -> Vec<u8> {
+    assert!(taps.len() <= BLUR_TAPS, "at most {BLUR_TAPS} blur taps");
+    let mut values: Vec<f32> = rect.to_vec();
+    values.extend(step);
+    values.extend([taps.len() as f32, 0.0]);
+    for i in 0..BLUR_TAPS {
+        let (offset, weight) = taps.get(i).copied().unwrap_or((0.0, 0.0));
+        values.extend([offset as f32, weight as f32, 0.0, 0.0]);
+    }
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+const ALL: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+/// A uniform buffer of equal slots, one bound at a time with a dynamic offset; it grows to fit.
+struct Slots {
+    size: u64,
+    stride: u64,
+    buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+}
+
+impl Slots {
+    fn new(gpu: &Gpu, layout: &wgpu::BindGroupLayout, size: u64, count: u64) -> Self {
+        let alignment = gpu.device.limits().min_uniform_buffer_offset_alignment as u64;
+        let stride = size.div_ceil(alignment) * alignment;
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("uniform slots"),
+            size: stride * count.max(1),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("uniform slots"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &buffer,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(size),
+                }),
+            }],
+        });
+        Slots {
+            size,
+            stride,
+            buffer,
+            bind_group,
+        }
+    }
+
+    /// Writes `slots`, each [`Self::size`] bytes or fewer, growing the buffer to the next power
+    /// of two slots when needed.
+    fn write(&mut self, gpu: &Gpu, layout: &wgpu::BindGroupLayout, slots: &[Vec<u8>]) {
+        let count = slots.len() as u64;
+        if self.buffer.size() < self.stride * count {
+            *self = Slots::new(gpu, layout, self.size, count.next_power_of_two());
+        }
+        let mut bytes = vec![0; (self.stride * count) as usize];
+        for (i, slot) in slots.iter().enumerate() {
+            let start = i * self.stride as usize;
+            bytes[start..start + slot.len()].copy_from_slice(slot);
+        }
+        if !bytes.is_empty() {
+            gpu.queue.write_buffer(&self.buffer, 0, &bytes);
+        }
+    }
+
+    fn offset(&self, slot: usize) -> u32 {
+        (slot as u64 * self.stride) as u32
+    }
+}
+
+fn slots_layout(gpu: &Gpu, label: &str, size: u64) -> wgpu::BindGroupLayout {
+    gpu.device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some(label),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(size),
+                },
+                count: None,
+            }],
+        })
+}
+
+/// A group's target: its size at its scale, its guard band in texels on each side, and the
+/// viewport its pass sees (grown by the band).
+struct GroupLayout {
+    inner: (u32, u32),
+    band: (u32, u32),
+    viewport: (f64, f64),
+}
+
+impl GroupLayout {
+    fn size(&self) -> (u32, u32) {
+        (
+            self.inner.0 + 2 * self.band.0,
+            self.inner.1 + 2 * self.band.1,
+        )
+    }
+
+    /// The inside of the band in UV.
+    fn rect(&self) -> [f32; 4] {
+        let (w, h) = self.size();
+        let (w, h) = (w as f32, h as f32);
+        [
+            self.band.0 as f32 / w,
+            self.band.1 as f32 / h,
+            self.inner.0 as f32 / w,
+            self.inner.1 as f32 / h,
+        ]
+    }
+}
 
 /// A loaded atlas, for [`Renderer::unload_atlas`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -348,6 +561,8 @@ enum Kind {
     Over,
     /// An offscreen target copied into the pass.
     Copy,
+    /// One direction of a group's blur, from one offscreen target into another.
+    Blur,
 }
 
 const ITEM_KINDS: [Kind; 3] = [Kind::Sprites, Kind::Meshes, Kind::Text];
@@ -455,13 +670,13 @@ struct Resources<'a> {
 }
 
 impl Resources<'_> {
-    /// Draws `draws` into `pass` with the pipelines for `format` and `samples`, timing each
-    /// draw by kind under `parent`.
+    /// Draws `draws` into `pass` with the pipelines for `format` and `samples` and the globals
+    /// at offset `globals`, timing each draw by kind under `parent`.
     fn draw(
         &self,
         pass: &mut wgpu::RenderPass,
         draws: &[Draw],
-        (format, samples): (wgpu::TextureFormat, u32),
+        (format, samples, globals): (wgpu::TextureFormat, u32, u32),
         timer: &mut GpuTimer,
         parent: &Query,
     ) {
@@ -469,7 +684,7 @@ impl Resources<'_> {
         let mut bind = |pass: &mut wgpu::RenderPass, kind: Kind| {
             if bound != Some(kind) {
                 pass.set_pipeline(&self.pipelines[&(kind, format, samples)]);
-                pass.set_bind_group(0, self.globals, &[]);
+                pass.set_bind_group(0, self.globals, &[globals]);
                 bound = Some(kind);
                 true
             } else {
@@ -612,14 +827,19 @@ pub struct Renderer {
     sampler: wgpu::Sampler,
     ramp_sampler: wgpu::Sampler,
     composite_sampler: wgpu::Sampler,
-    globals: wgpu::Buffer,
-    globals_group: wgpu::BindGroup,
+    params_layout: wgpu::BindGroupLayout,
+    /// Each pass's globals: the output's, then each group's.
+    globals: Slots,
+    /// Each offscreen pass's parameters.
+    params: Slots,
     instances: Option<wgpu::Buffer>,
     text_instances: Option<wgpu::Buffer>,
     hdr: bool,
     groups: Vec<LayerGroup>,
     /// Each drawn group's target, by its place in the frame's groups; kept between frames.
     group_targets: Vec<Option<Offscreen>>,
+    /// Each blurred group's scratch target, between its blur's two directions.
+    group_scratch: Vec<Option<Offscreen>>,
     scene_target: Option<Offscreen>,
     fonts: HashMap<FontId, (Font, u32)>,
     font_pages: Vec<Page>,
@@ -632,8 +852,9 @@ pub struct Renderer {
     shapes: HashMap<MeshId, StoredShape>,
     meshes: BucketCache<Option<GpuMesh>>,
     ramps: Ramps,
-    /// One MSAA color target per format, shared by the passes of its size.
-    msaa: HashMap<wgpu::TextureFormat, ((u32, u32), wgpu::TextureView)>,
+    /// One MSAA color target per format and size, shared by the passes that draw into that
+    /// format and size; those a frame doesn't use are dropped.
+    msaa: HashMap<(wgpu::TextureFormat, (u32, u32)), wgpu::TextureView>,
     clock: Option<Box<dyn Clock>>,
     timings: Option<FrameTimings>,
     last_start: Option<u64>,
@@ -760,19 +981,8 @@ impl Renderer {
             return Err(format!("this adapter can't draw {samples}x MSAA targets"));
         }
         let device = &gpu.device;
-        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("globals"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
+        let globals_layout = slots_layout(gpu, "globals", GLOBALS_BYTES);
+        let params_layout = slots_layout(gpu, "offscreen pass", PARAMS_BYTES);
         let page_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("atlas page"),
             entries: &[texture_entry(0, true), sampler_entry(1)],
@@ -821,20 +1031,8 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let globals = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("globals"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let globals_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("globals"),
-            layout: &globals_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals.as_entire_binding(),
-            }],
-        });
+        let globals = Slots::new(gpu, &globals_layout, GLOBALS_BYTES, 1);
+        let params = Slots::new(gpu, &params_layout, PARAMS_BYTES, 1);
         let ramps = Ramps::new(gpu, &ramp_layout, &ramp_sampler, 1);
         let mut renderer = Renderer {
             samples,
@@ -848,13 +1046,15 @@ impl Renderer {
             sampler,
             ramp_sampler,
             composite_sampler,
+            params_layout,
             globals,
-            globals_group,
+            params,
             instances: None,
             text_instances: None,
             hdr: hdr_support(gpu, samples).is_ok(),
             groups: Vec::new(),
             group_targets: Vec::new(),
+            group_scratch: Vec::new(),
             scene_target: None,
             fonts: HashMap::new(),
             font_pages: Vec::new(),
@@ -921,7 +1121,8 @@ impl Renderer {
             return;
         }
         let sprite_attributes = wgpu::vertex_attr_array![
-            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+            5 => Float32x4
         ];
         let vertex_attributes = wgpu::vertex_attr_array![
             0 => Float32x2, 1 => Float32x4, 2 => Float32x2
@@ -943,17 +1144,34 @@ impl Renderer {
                 offset: 40,
                 shader_location: 5,
             },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 56,
+                shader_location: 6,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 72,
+                shader_location: 7,
+            },
         ];
         let text_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-            5 => Float32x4
+            5 => Float32x4, 6 => Float32x4, 7 => Float32x4
         ];
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let source = match kind {
+            Kind::Sprites => format!("{SPRITE_SHADER}{FOG_SHADER}"),
+            Kind::Meshes => format!("{MESH_SHADER}{FOG_SHADER}"),
+            Kind::Text => format!("{TEXT_SHADER}{FOG_SHADER}"),
+            Kind::Over | Kind::Copy => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
+            Kind::Blur => format!("{OFFSCREEN_SHADER}{BLUR_FS}"),
+        };
         let desc = match kind {
             Kind::Sprites => PipelineDesc {
                 label: "sprites",
                 format,
-                source: SPRITE_SHADER,
+                source: &source,
                 layouts: &[Some(&self.globals_layout), Some(&self.page_layout)],
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: INSTANCE_BYTES,
@@ -967,7 +1185,7 @@ impl Renderer {
             Kind::Meshes => PipelineDesc {
                 label: "meshes",
                 format,
-                source: MESH_SHADER,
+                source: &source,
                 layouts: &[Some(&self.globals_layout), Some(&self.ramp_layout)],
                 buffers: &[
                     Some(wgpu::VertexBufferLayout {
@@ -988,7 +1206,7 @@ impl Renderer {
             Kind::Text => PipelineDesc {
                 label: "text",
                 format,
-                source: TEXT_SHADER,
+                source: &source,
                 layouts: &[Some(&self.globals_layout), Some(&self.page_layout)],
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: TEXT_INSTANCE_BYTES,
@@ -999,11 +1217,15 @@ impl Renderer {
                 blend: over,
                 samples,
             },
-            Kind::Over | Kind::Copy => PipelineDesc {
-                label: "composite",
+            Kind::Over | Kind::Copy | Kind::Blur => PipelineDesc {
+                label: if kind == Kind::Blur {
+                    "blur"
+                } else {
+                    "composite"
+                },
                 format,
-                source: COMPOSITE_SHADER,
-                layouts: &[Some(&self.composite_layout)],
+                source: &source,
+                layouts: &[Some(&self.composite_layout), Some(&self.params_layout)],
                 buffers: &[],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: if kind == Kind::Over { over } else { None },
@@ -1506,7 +1728,8 @@ impl Renderer {
             let node = crate::transform::Affine {
                 m: [1.0, 0.0, 0.0, 1.0, x, y],
             };
-            crate::batch::push_text(batches, &laid_out, *first, node, 1.0, Color::WHITE);
+            let clear = ([0.0; 4], [0.0; 4]);
+            crate::batch::push_text(batches, &laid_out, *first, node, 1.0, Color::WHITE, clear);
         }
         self.overlay_text = Some(text);
     }
@@ -1591,9 +1814,9 @@ impl Renderer {
         Page { bind_group }
     }
 
-    /// Makes the MSAA color target for `format` `size` big, made again when the size changes.
+    /// Makes the MSAA color target for `format` `size` big unless it is made.
     fn msaa_view(&mut self, gpu: &Gpu, format: wgpu::TextureFormat, size: (u32, u32)) {
-        if self.msaa.get(&format).is_none_or(|(s, _)| *s != size) {
+        if !self.msaa.contains_key(&(format, size)) {
             let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("msaa target"),
                 size: extent(size),
@@ -1605,7 +1828,7 @@ impl Renderer {
                 view_formats: &[],
             });
             self.msaa
-                .insert(format, (size, texture.create_view(&Default::default())));
+                .insert((format, size), texture.create_view(&Default::default()));
         }
     }
 
@@ -1623,11 +1846,33 @@ impl Renderer {
         let start = now(&self.clock);
         // Without HDR or groups the frame draws straight into the target, as before groups.
         let direct = !self.hdr && self.groups.is_empty();
-        let groups = if direct {
+        let mut groups = if direct {
             Vec::new()
         } else {
             split(frame, &self.groups, viewport)
         };
+        // A blurred group's pass sees past the viewport by its guard band: its view moves by
+        // the band, in logical pixels, and its viewport grows by it on each side.
+        let layouts: Vec<GroupLayout> = groups
+            .iter_mut()
+            .map(|g| {
+                let inner = scaled(target.size, g.group.scale);
+                let band = guard_band(g.group.blur, inner, viewport);
+                let margin = (
+                    band.0 as f64 * viewport.0 / inner.0 as f64,
+                    band.1 as f64 * viewport.1 / inner.1 as f64,
+                );
+                let shift = Affine {
+                    m: [1.0, 0.0, 0.0, 1.0, margin.0, margin.1],
+                };
+                g.frame.world.view = shift.then_local(g.frame.world.view);
+                GroupLayout {
+                    inner,
+                    band,
+                    viewport: (viewport.0 + 2.0 * margin.0, viewport.1 + 2.0 * margin.1),
+                }
+            })
+            .collect();
         #[cfg(feature = "runtime-text")]
         {
             let mut passes: Vec<&PassFrame> = groups.iter().map(|g| &g.frame.world).collect();
@@ -1680,12 +1925,39 @@ impl Renderer {
             }
         }
 
-        let mut globals = Vec::with_capacity(16);
+        // Globals: the output's in slot 0, then each group's.
         let rows = self.ramps.capacity as f32;
-        for v in [viewport.0 as f32, viewport.1 as f32, rows, 0.0] {
-            globals.extend(v.to_le_bytes());
+        let globals: Vec<Vec<u8>> = std::iter::once(viewport)
+            .chain(layouts.iter().map(|l| l.viewport))
+            .map(|(w, h)| {
+                [w as f32, h as f32, rows, 0.0]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect()
+            })
+            .collect();
+        self.globals.write(gpu, &self.globals_layout, &globals);
+        // Offscreen parameters: the whole source in slot 0, then each group's composite and,
+        // when blurred, its blur across and down.
+        let mut params_slots = vec![params(ALL, [0.0; 2], &[])];
+        let mut composite_slots = Vec::with_capacity(groups.len());
+        let mut blur_slots = Vec::with_capacity(groups.len());
+        for (group, layout) in groups.iter().zip(&layouts) {
+            composite_slots.push(params_slots.len());
+            params_slots.push(params(layout.rect(), [0.0; 2], &[]));
+            let blur = group.group.blur;
+            if blur > 0.0 {
+                let (w, h) = layout.size();
+                let across = blur_taps(blur * layout.inner.0 as f64 / viewport.0);
+                let down = blur_taps(blur * layout.inner.1 as f64 / viewport.1);
+                blur_slots.push(Some(params_slots.len()));
+                params_slots.push(params(ALL, [1.0 / w as f32, 0.0], &across));
+                params_slots.push(params(ALL, [0.0, 1.0 / h as f32], &down));
+            } else {
+                blur_slots.push(None);
+            }
         }
-        gpu.queue.write_buffer(&self.globals, 0, &globals);
+        self.params.write(gpu, &self.params_layout, &params_slots);
         let mut bytes = Vec::with_capacity(batches.instances.len() * INSTANCE_BYTES as usize);
         for instance in &batches.instances {
             instance.write(&mut bytes);
@@ -1711,12 +1983,15 @@ impl Renderer {
         } else {
             TARGET_FORMAT
         };
-        if self.group_targets.len() < groups.len() {
-            self.group_targets.resize_with(groups.len(), || None);
+        for slots in [&mut self.group_targets, &mut self.group_scratch] {
+            if slots.len() < groups.len() {
+                slots.resize_with(groups.len(), || None);
+            }
         }
+        let mut msaa_used = Vec::new();
         let mut group_samples = Vec::with_capacity(groups.len());
-        for (i, group) in groups.iter().enumerate() {
-            let size = scaled(target.size, group.group.scale);
+        for (i, (group, layout)) in groups.iter().zip(&layouts).enumerate() {
+            let size = layout.size();
             // Only full-scale groups get MSAA.
             let samples = if group.group.scale == 1.0 {
                 self.samples
@@ -1732,8 +2007,20 @@ impl Renderer {
                 group_format,
                 size,
             );
+            if blur_slots[i].is_some() {
+                fit_offscreen(
+                    &mut self.group_scratch[i],
+                    gpu,
+                    layout,
+                    sampler,
+                    group_format,
+                    size,
+                );
+                self.pipeline(gpu, Kind::Blur, group_format, 1);
+            }
             if samples > 1 {
                 self.msaa_view(gpu, group_format, size);
+                msaa_used.push((group_format, size));
             }
             for kind in ITEM_KINDS {
                 self.pipeline(gpu, kind, group_format, samples);
@@ -1758,11 +2045,13 @@ impl Renderer {
         }
         if self.samples > 1 {
             self.msaa_view(gpu, TARGET_FORMAT, target.size);
+            msaa_used.push((TARGET_FORMAT, target.size));
         }
+        self.msaa.retain(|key, _| msaa_used.contains(key));
 
         let resources = Resources {
             pipelines: &self.pipelines,
-            globals: &self.globals_group,
+            globals: &self.globals.bind_group,
             pages: &self.pages,
             font_pages: &self.font_pages,
             meshes: &self.meshes,
@@ -1770,14 +2059,16 @@ impl Renderer {
             instances: self.instances.as_ref().unwrap(),
             text_instances: self.text_instances.as_ref().unwrap(),
         };
+        let slots = &self.params;
         let timer = &mut self.gpu_timer;
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let group_targets = || self.group_targets[..groups.len()].iter().flatten();
+        let transparent = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         for (i, (offscreen, samples)) in group_targets().zip(&group_samples).enumerate() {
-            let msaa = (*samples > 1).then(|| &self.msaa[&group_format].1);
+            let size = layouts[i].size();
+            let msaa = (*samples > 1).then(|| &self.msaa[&(group_format, size)]);
             let query = timer.begin_pass("frame", &mut encoder);
             {
-                let transparent = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
                 let label = "layer group";
                 let mut pass = begin_pass(
                     &mut encoder,
@@ -1788,27 +2079,53 @@ impl Renderer {
                     &query,
                 );
                 let draws = &batches.draws[runs[i].clone()];
-                resources.draw(&mut pass, draws, (group_format, *samples), timer, &query);
+                let into = (group_format, *samples, self.globals.offset(1 + i));
+                resources.draw(&mut pass, draws, into, timer, &query);
             }
             timer.end_in_encoder(&mut encoder, query);
+            // The blur: across into the scratch target, then down back into the group's.
+            if let Some(slot) = blur_slots[i] {
+                let scratch = self.group_scratch[i]
+                    .as_ref()
+                    .expect("a blurred group's scratch");
+                let blur = &self.pipelines[&(Kind::Blur, group_format, 1)];
+                let directions = [(offscreen, scratch, slot), (scratch, offscreen, slot + 1)];
+                for (from, into, slot) in directions {
+                    let query = timer.begin_pass("frame", &mut encoder);
+                    {
+                        let mut pass =
+                            begin_pass(&mut encoder, "blur", &into.view, None, transparent, &query);
+                        pass.set_pipeline(blur);
+                        pass.set_bind_group(0, &from.bind_group, &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
+                        pass.draw(0..3, 0..1);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                }
+            }
         }
+        // Draws each group's target (the inside of its guard band) over the pass.
+        let composite = |pass: &mut wgpu::RenderPass| {
+            for (offscreen, slot) in group_targets().zip(&composite_slots) {
+                pass.set_bind_group(0, &offscreen.bind_group, &[]);
+                pass.set_bind_group(1, &slots.bind_group, &[slots.offset(*slot)]);
+                pass.draw(0..3, 0..1);
+            }
+        };
         if let Some(scene) = self.scene_target.as_ref().filter(|_| self.hdr) {
             let query = timer.begin_pass("frame", &mut encoder);
             {
                 let load = wgpu::LoadOp::Clear(clear);
                 let mut pass = begin_pass(&mut encoder, "scene", &scene.view, None, load, &query);
                 pass.set_pipeline(&self.pipelines[&(Kind::Over, HDR_SCENE_FORMAT, 1)]);
-                for offscreen in group_targets() {
-                    pass.set_bind_group(0, &offscreen.bind_group, &[]);
-                    pass.draw(0..3, 0..1);
-                }
+                composite(&mut pass);
             }
             timer.end_in_encoder(&mut encoder, query);
         }
         // The output: the scene copied in HDR, the groups composited over the clear color in
         // 8-bit, or the whole frame drawn straight; then the screen pass.
-        let msaa = (self.samples > 1).then(|| &self.msaa[&TARGET_FORMAT].1);
-        let output = (TARGET_FORMAT, self.samples);
+        let msaa = (self.samples > 1).then(|| &self.msaa[&(TARGET_FORMAT, target.size)]);
+        let output = (TARGET_FORMAT, self.samples, self.globals.offset(0));
         let frame_query = timer.begin_pass("frame", &mut encoder);
         {
             let load = wgpu::LoadOp::Clear(clear);
@@ -1824,13 +2141,11 @@ impl Renderer {
                 let scene = self.scene_target.as_ref().expect("the HDR scene target");
                 pass.set_pipeline(&self.pipelines[&(Kind::Copy, TARGET_FORMAT, self.samples)]);
                 pass.set_bind_group(0, &scene.bind_group, &[]);
+                pass.set_bind_group(1, &slots.bind_group, &[slots.offset(0)]);
                 pass.draw(0..3, 0..1);
             } else if !direct {
                 pass.set_pipeline(&self.pipelines[&(Kind::Over, TARGET_FORMAT, self.samples)]);
-                for offscreen in group_targets() {
-                    pass.set_bind_group(0, &offscreen.bind_group, &[]);
-                    pass.draw(0..3, 0..1);
-                }
+                composite(&mut pass);
             }
             let draws = &batches.draws[runs.last().cloned().unwrap_or_default()];
             resources.draw(&mut pass, draws, output, timer, &frame_query);

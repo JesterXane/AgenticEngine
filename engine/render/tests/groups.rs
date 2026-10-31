@@ -1,8 +1,13 @@
 //! Layer groups: validation, which group each world layer draws in (implicit groups fill the
-//! gaps, keeping layer order), and each group's view with its parallax and zoom.
+//! gaps, keeping layer order), each group's view with its parallax and zoom, and the blur's
+//! taps and guard band.
 
+use engine_core::math::exp;
 use engine_render::color::Color;
-use engine_render::groups::{GroupFrame, LayerGroup, split, validate};
+use engine_render::fog::{Fog, FogRange};
+use engine_render::groups::{
+    GroupFrame, LayerGroup, MAX_BLUR_TEXELS, blur_taps, guard_band, split, validate,
+};
 use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
 use engine_render::transform::Transform;
 #[cfg(target_arch = "wasm32")]
@@ -50,10 +55,11 @@ fn layers_of(group: &GroupFrame) -> Vec<i32> {
 }
 
 #[test]
-fn a_new_group_has_full_scale_and_no_parallax_or_zoom() {
+fn a_new_group_has_full_scale_and_no_parallax_zoom_or_blur() {
     let g = LayerGroup::new(-5..=5);
     assert_eq!(g.layers, -5..=5);
     assert_eq!((g.scale, g.parallax, g.zoom), (1.0, (1.0, 1.0), 1.0));
+    assert_eq!(g.blur, 0.0);
 }
 
 #[test]
@@ -82,6 +88,11 @@ fn bad_groups_are_errors() {
     let mut g = LayerGroup::new(0..=1);
     g.parallax = (f64::INFINITY, 1.0);
     assert!(validate(&[g]).unwrap_err().contains("parallax"));
+    for blur in [-1.0, f64::NAN, f64::INFINITY] {
+        let mut g = LayerGroup::new(0..=1);
+        g.blur = blur;
+        assert!(validate(&[g]).unwrap_err().contains("blur"), "{blur}");
+    }
     #[allow(clippy::reversed_empty_ranges)]
     let empty = LayerGroup::new(5..=1);
     assert!(validate(&[empty]).unwrap_err().contains("layers"));
@@ -167,4 +178,91 @@ fn the_frame_carries_the_interpolated_view() {
     });
     let frame = scene.frame(0.5, VIEWPORT);
     assert_eq!(frame.view.center, (50.0, 20.0));
+}
+
+#[test]
+fn every_group_carries_the_frames_fog() {
+    let mut scene = scene(&[-20, 0]);
+    let fog = vec![FogRange::new(-30..=-10, Fog::flat(Color::WHITE, 0.5))];
+    scene.teleport_fog(fog.clone()).unwrap();
+    let frame = scene.frame(1.0, VIEWPORT);
+    let split = split(
+        &frame,
+        &validate(&[LayerGroup::new(-60..=-10)]).unwrap(),
+        VIEWPORT,
+    );
+    assert_eq!(split.len(), 2);
+    for group in &split {
+        assert_eq!(group.frame.world.fog, fog);
+        assert!(group.frame.screen.fog.is_empty());
+    }
+}
+
+// Blur.
+
+#[test]
+fn no_blur_is_one_tap() {
+    assert_eq!(blur_taps(0.0), [(0.0, 1.0)]);
+}
+
+/// Sampling an impulse at each tap's offset (bilinear, both sides) gives back each texel's
+/// weight: what the taps blur with.
+fn texel_weights(taps: &[(f64, f64)], texels: usize) -> Vec<f64> {
+    let mut weights = vec![0.0; texels + 2];
+    weights[0] = taps[0].1;
+    for &(offset, weight) in &taps[1..] {
+        let lower = offset.floor() as usize;
+        let fraction = offset - lower as f64;
+        weights[lower] += weight * (1.0 - fraction);
+        weights[lower + 1] += weight * fraction;
+    }
+    weights
+}
+
+#[test]
+fn blur_taps_are_a_normalised_gaussian_sampled_in_linear_pairs() {
+    for radius in [1.0_f64, 2.5, 6.0, 16.0] {
+        let taps = blur_taps(radius);
+        let n = radius.ceil() as usize;
+        assert_eq!(taps.len(), 1 + n.div_ceil(2), "{radius}");
+        assert_eq!(taps[0].0, 0.0, "the center comes first");
+        assert!(taps.windows(2).all(|w| w[0].0 < w[1].0), "{taps:?}");
+        let total = taps[0].1 + 2.0 * taps[1..].iter().map(|t| t.1).sum::<f64>();
+        assert!((total - 1.0).abs() < 1e-9, "{radius}: {total}");
+        // The discrete Gaussian with sigma = radius / 3 over texels -n to n.
+        let sigma = radius / 3.0;
+        let g = |i: usize| exp(-((i * i) as f64) / (2.0 * sigma * sigma));
+        let sum = g(0) + 2.0 * (1..=n).map(g).sum::<f64>();
+        let weights = texel_weights(&taps, n);
+        for (i, weight) in weights.iter().enumerate() {
+            let expected = if i <= n { g(i) / sum } else { 0.0 };
+            assert!(
+                (weight - expected).abs() < 1e-9,
+                "{radius}, texel {i}: {weight}"
+            );
+        }
+    }
+}
+
+#[test]
+fn past_the_most_texels_the_taps_spread_wider() {
+    assert_eq!(MAX_BLUR_TEXELS, 16.0);
+    let most = blur_taps(16.0);
+    let wide = blur_taps(32.0);
+    assert_eq!(wide.len(), most.len());
+    for (w, m) in wide.iter().zip(&most) {
+        assert!(
+            (w.0 - 2.0 * m.0).abs() < 1e-9 && (w.1 - m.1).abs() < 1e-12,
+            "{w:?} {m:?}"
+        );
+    }
+}
+
+#[test]
+fn the_guard_band_covers_the_blur_in_whole_texels() {
+    assert_eq!(guard_band(0.0, (100, 50), (200.0, 100.0)), (0, 0));
+    // Half a texel per viewport pixel: 5 pixels are 2.5 texels, so 3.
+    assert_eq!(guard_band(5.0, (100, 50), (200.0, 100.0)), (3, 3));
+    // Each axis by its own texels per pixel: 2 across, 2.67 (so 3) down.
+    assert_eq!(guard_band(4.0, (64, 48), (128.0, 72.0)), (2, 3));
 }

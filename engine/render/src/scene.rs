@@ -10,8 +10,12 @@
 //! Draw order within a pass: by integer layer, then tree order (depth-first, a node before its
 //! children, siblings and roots in the order they were added). Hiding a node hides its
 //! subtree; groups draw nothing themselves.
+//!
+//! The scene also keeps the world's fog ranges ([`crate::fog`]) beside the view, blended
+//! between steps like it.
 
 use crate::color::Color;
+use crate::fog::{self, FogRange};
 use crate::transform::{Affine, Transform};
 use engine_core::timeline::Lerp;
 use engine_core::world::{Handle, World};
@@ -125,11 +129,13 @@ pub struct DrawItem {
     pub visual: Visual,
 }
 
-/// A pass's items in draw order, and the map from its space to logical viewport pixels.
+/// A pass's items in draw order, the map from its space to logical viewport pixels, and its
+/// fog ranges (none for the screen pass).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PassFrame {
     pub view: Affine,
     pub items: Vec<DrawItem>,
+    pub fog: Vec<FogRange>,
 }
 
 /// Everything a backend draws for one frame: the world pass, then the screen pass on top, and
@@ -160,6 +166,8 @@ pub struct Scene {
     roots: [Vec<Handle>; 2],
     view_previous: View,
     view_current: View,
+    fog_previous: Vec<FogRange>,
+    fog_current: Vec<FogRange>,
 }
 
 impl Default for Scene {
@@ -173,6 +181,8 @@ impl Default for Scene {
             roots: [Vec::new(), Vec::new()],
             view_previous: view,
             view_current: view,
+            fog_previous: Vec::new(),
+            fog_current: Vec::new(),
         }
     }
 }
@@ -289,6 +299,7 @@ impl Scene {
             node.previous = node.current;
         }
         self.view_previous = self.view_current;
+        self.fog_previous.clone_from(&self.fog_current);
     }
 
     /// The world pass's new view, blended from the previous step's.
@@ -302,7 +313,30 @@ impl Scene {
         self.view_previous = view;
     }
 
+    /// The world's fog ranges, back to front.
+    pub fn fog(&self) -> &[FogRange] {
+        &self.fog_current
+    }
+
+    /// The world's new fog ranges (checked and sorted by [`fog::validate`]), blended from the
+    /// previous step's when they cover the same layers. A bad range leaves the fog unchanged.
+    pub fn set_fog(&mut self, ranges: Vec<FogRange>) -> Result<(), String> {
+        self.fog_current = fog::validate(&ranges)?;
+        Ok(())
+    }
+
+    /// The world's new fog ranges, without blending.
+    pub fn teleport_fog(&mut self, ranges: Vec<FogRange>) -> Result<(), String> {
+        self.set_fog(ranges)?;
+        self.fog_previous.clone_from(&self.fog_current);
+        Ok(())
+    }
+
     fn pass_frame(&self, pass: Pass, view: Affine, alpha: f64) -> PassFrame {
+        let fog = match pass {
+            Pass::World => fog::blend(&self.fog_previous, &self.fog_current, alpha),
+            Pass::Screen => Vec::new(),
+        };
         let mut items = Vec::new();
         // Depth-first, parents before children, in insertion order.
         let mut stack: Vec<(Handle, Affine)> = self.roots[pass.index()]
@@ -328,7 +362,7 @@ impl Scene {
             stack.extend(node.children.iter().rev().map(|&h| (h, transform)));
         }
         items.sort_by_key(|item| item.layer);
-        PassFrame { view, items }
+        PassFrame { view, items, fog }
     }
 
     /// The frame to draw, `alpha` (0 to 1) of the way from the previous step to the current

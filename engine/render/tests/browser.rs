@@ -249,6 +249,63 @@ async fn layer_groups_match_their_goldens_on_swiftshader_in_hdr_and_8_bit() {
     }
 }
 
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const LOOK_GOLDENS_HDR: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x63093639a63c7edf)];
+const LOOK_GOLDENS_8BIT: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xfb6fd814f0655837)];
+
+#[wasm_bindgen_test]
+async fn blur_and_fog_match_their_goldens_on_swiftshader_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "look-hdr", &LOOK_GOLDENS_HDR),
+        (false, "look-8bit", &LOOK_GOLDENS_8BIT),
+    ];
+    for (hdr, name, goldens) in modes {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::LOOK_SIZE);
+        let stats = common::draw_look_scene(&gpu, &mut renderer, &target, 0.5);
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::check_look_scene(stats, &rgba).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let r = Rasterizer::SwiftShader;
+        assert_pixels(name, r, target.size, &rgba, goldens);
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_full_scale_blurred_group_draws_with_msaa_on_swiftshader() {
+    for hdr in [true, false] {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::LOOK_SIZE);
+        for frame in 0..2 {
+            let stats = common::draw_look_scene(&gpu, &mut renderer, &target, 1.0);
+            let rgba = read_rgba(&gpu, &target).await.unwrap();
+            common::check_look_scene(stats, &rgba)
+                .unwrap_or_else(|e| panic!("hdr {hdr} frame {frame}: {e}"));
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+async fn meshes_and_text_are_fogged_like_sprites_on_swiftshader() {
+    for hdr in [true, false] {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        common::add_fogged_kinds(&gpu, &mut renderer);
+        let target = Target::new(&gpu, common::LOOK_SIZE);
+        let mut drawn = Vec::new();
+        for fogged in [false, true] {
+            common::draw_fogged_kinds(&gpu, &mut renderer, &target, fogged);
+            drawn.push(read_rgba(&gpu, &target).await.unwrap());
+        }
+        common::check_fogged_kinds(&drawn[0], &drawn[1])
+            .unwrap_or_else(|e| panic!("hdr {hdr}: {e}"));
+    }
+}
+
 #[wasm_bindgen_test]
 async fn hdr_keeps_light_above_white_until_the_output_on_swiftshader() {
     use engine_render::renderer::Renderer;

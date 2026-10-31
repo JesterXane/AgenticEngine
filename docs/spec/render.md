@@ -33,8 +33,9 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
     - `Text` has a `TextId` (laid out by the renderer's `set_text`) and a tint, drawn from the node's origin in text units.
 - **Camera:** `View::from_camera(&camera)` is the engine camera's view center (shake offset included) and zoom. A render-sync system passes it to `set_view` each step, or to `teleport_view` on a cut.
 - **Interpolation:** `begin_step()` copies each node's (and the view's) current transform to its previous one, and `set_*` changes the current. `frame(alpha, viewport)` blends by alpha, so motion is smooth at display rates above the step rate. `teleport` and `teleport_view` skip the blend.
+- **Fog:** `set_fog(ranges)` and `teleport_fog(ranges)` set the world's fog ranges (checked by `fog::validate`; a bad range is an error and leaves the fog as it was), and `fog()` gives them. Frames blend fog from the previous step when the ranges cover the same layers, and cut to the new ones otherwise (see "Blur and fog").
 - **Draw order** within a pass: by layer, then tree order (depth-first, a node before its children, siblings and roots in insertion order). Hiding a node hides its subtree.
-- **`Frame`:** a world `PassFrame` and a screen `PassFrame`, each with its map to logical viewport pixels and its `DrawItem`s (node, layer, transform, visual) in draw order, plus the interpolated `View` the world pass was made with (`View::matrix(viewport)` is its map).
+- **`Frame`:** a world `PassFrame` and a screen `PassFrame`, each with its map to logical viewport pixels, its `DrawItem`s (node, layer, transform, visual) in draw order and its fog ranges (none for the screen pass), plus the interpolated `View` the world pass was made with (`View::matrix(viewport)` is its map).
 
 ## GPU (`gpu`, Phase 3a step 2)
 
@@ -117,8 +118,8 @@ Tests:
     - A run of consecutive sprites on the same page (`Source::Page`), or of the same mesh at the same zoom bucket (`Source::Mesh`), is one instanced `Draw`. Anything else breaks the batch, and the decided order is never changed.
     - A mesh's bucket comes from the larger axis scale of its view-times-node transform. A mesh at zero or non-finite scale draws nothing and isn't counted.
     - Groups draw nothing. Sprites, meshes and texts whose id isn't loaded are skipped and counted.
-    - **Text** adds one `TextInstance` (88 bytes) per drawn glyph, in its own list, with draws on `Source::Font` pages. A shadow draws all of a text's glyphs first, moved by its offset. Each instance carries the fill and outline colors (times the tint), and the font range, screen pixels per atlas texel (from the drawn scale), outline width and blur, in texels.
-- **`Instance`** (56 bytes, f32): a 2×3 affine to logical viewport pixels (computed in f64), a UV rectangle and the linear premultiplied tint. For a sprite the affine maps the unit quad (from its anchor, size, node transform and pass view); for a mesh it maps shape units, and the UVs are unused.
+    - **Text** adds one `TextInstance` (120 bytes) per drawn glyph, in its own list, with draws on `Source::Font` pages. A shadow draws all of a text's glyphs first, moved by its offset. Each instance carries the fill and outline colors (times the tint), and the font range, screen pixels per atlas texel (from the drawn scale), outline width and blur, in texels.
+- **`Instance`** (88 bytes, f32): a 2×3 affine to logical viewport pixels (computed in f64), a UV rectangle, the linear premultiplied tint, and the layer's fog: its color and desaturation, and its two heights (mapped into logical viewport pixels through the pass's view, which never rotates) with the amounts there. For a sprite the affine maps the unit quad (from its anchor, size, node transform and pass view); for a mesh it maps shape units, and the UVs are unused. Text instances carry the same fog. Items with no fog range, and every screen-pass item, get all-zero fog.
 - **`Stats`:** draws, mesh draws, instances (both kinds) and skipped items.
 
 ## Renderer (`renderer`)
@@ -146,8 +147,8 @@ Tests:
 
 ## Layer groups and HDR (`groups`, `renderer`, Phase 3b step 1)
 
-- **`LayerGroup { layers, scale, parallax, zoom }`:** a range of world layers drawn into its own offscreen target. `LayerGroup::new(layers)` has scale 1, parallax (1, 1) and zoom 1. `view(camera_view)` is the group's view: the center times the parallax, the zoom times the zoom factor. Parallax 0 stays put, 1 moves with the playfield, above 1 rushes past.
-- **`validate(groups)`:** layer ranges must not be empty or overlap; scales must be 0.25 (`MIN_SCALE`) to 1; zooms above 0; parallax finite. Returns the groups sorted back to front, with scales rounded to sixteenths.
+- **`LayerGroup { layers, scale, parallax, zoom, blur }`:** a range of world layers drawn into its own offscreen target. `LayerGroup::new(layers)` has scale 1, parallax (1, 1), zoom 1 and no blur. `view(camera_view)` is the group's view: the center times the parallax, the zoom times the zoom factor. Parallax 0 stays put, 1 moves with the playfield, above 1 rushes past.
+- **`validate(groups)`:** layer ranges must not be empty or overlap; scales must be 0.25 (`MIN_SCALE`) to 1; zooms above 0; parallax finite; blur finite and at least 0. Returns the groups sorted back to front, with scales rounded to sixteenths.
 - **`split(frame, groups, viewport)`** splits the world pass, back to front. Layers outside every group form implicit groups between them (scale 1, the camera's view), spanning the layers they hold. Groups with nothing to draw are left out. Each `GroupFrame` holds its group, whether it's implicit, and a `Frame` with its world items through its view and no screen items.
 - **In the renderer:** `set_groups(groups)` (validated; none means one implicit group) and `groups()`. `hdr()` and `set_hdr(gpu, on)`: a new renderer renders HDR where `hdr_support(gpu, samples)` passes, and turning it on elsewhere fails, leaving it off.
     - **`hdr_support`:** `Rgba16Float` (`HDR_GROUP_FORMAT`) must be renderable, blendable and filterable with the renderer's samples, and `Rg11b10Ufloat` (`HDR_SCENE_FORMAT`) with 1. On WebGL2 that needs the color-buffer-float extensions (wgpu-hal 30.0.1 `src/gles/adapter.rs`); on WebGPU backends the scene format also needs the device feature. WARP, lavapipe and SwiftShader's WebGL2 pass with 1 and 4 samples.
@@ -159,6 +160,24 @@ Tests:
 Tests: `tests/groups.rs` (headless: validation, assignment, implicit groups, views, the frame's view); `tests/batch.rs` (passes and appending). `tests/gpu.rs` and `tests/browser.rs`: HDR support and the default, set-time validation, the HDR-against-8-bit bound, and two scenes:
 - **Layer groups** (4 samples, HDR and 8-bit goldens on WARP, lavapipe and SwiftShader): a background group at half scale and half parallax, the playfield, a foreground group at 1.2× zoom and parallax, and a screen sprite. The checks cover the stats, that each group's sprite moved where its view puts it, and the UI on top.
 - **HDR proof** (1 sample): two additive white glows (2.0 together) in a back group under a 50% black veil in a front group. The middle is white in HDR, and 187 or 188 in 8-bit, where the back group's target clamps the glow to 1.
+
+## Blur and fog (`groups`, `fog`, `renderer`, Phase 3b step 2)
+
+- **Blur:** a group's `blur` is a radius in viewport (logical) pixels, so it looks the same at any window size, render scale or group scale; 0 is none.
+    - **`blur_taps(radius_texels)`:** a Gaussian with sigma a third of the radius, over the texels it reaches, normalised. Neighbouring texels pair into one bilinear sample between them (linear sampling: at most 9 samples a side for 16 texels). Past `MAX_BLUR_TEXELS` (16) the taps spread wider instead of growing; lower the group's scale to blur further without that. The renderer applies it across and down at the group's resolution: radius times the group's texels per viewport pixel on each axis.
+    - **`guard_band(blur, size, viewport)`:** a blurred group renders past the viewport by its radius, in whole texels on each axis. Its target grows by the band on every side; its pass sees its view moved by the band and a viewport grown to match, so art just off screen is drawn and blurs in. The composite reads the inside of the band.
+    - **Passes:** after the group's draw (and MSAA resolve), the blur runs across into a per-group scratch target, then down back into the group's target, in HDR or 8-bit. Each blur pass is timed as part of the frame.
+    - **Uniforms:** each pass's globals (its viewport) and each offscreen pass's parameters (the part of the source it reads, and the blur's step and taps) are slots of one buffer each, bound with dynamic offsets. MSAA targets are kept per format and size and dropped when a frame doesn't use them.
+- **Fog (`fog`):** `Fog { color, heights, amounts, desaturate }`. The amount runs from `amounts.0` at world height `heights.0` to `amounts.1` at `heights.1`, clamped outside; with equal heights `amounts.0` applies everywhere. Heights are in the layer's own world space, so a parallax group's fog follows its view. `Fog::NONE`, `Fog::flat(color, amount)`, and `amount_at(y)` (what the shaders compute).
+    - **Shading** (sprite, mesh and text shaders): the pixel's premultiplied color is desaturated toward its Rec. 709 luma (0.2126, 0.7152, 0.0722 on linear RGB, the sRGB weights: [Imatest](https://www.imatest.com/docs/luminance/)), then mixed toward the fog color times its alpha by the amount at its height. Clear pixels stay clear, and additive glows (alpha 0) dim without taking the fog's color. With no desaturation and no amount the shader returns the pixel untouched, so unfogged drawing is unchanged.
+    - **`FogRange { layers, near, far }`:** `far` at its first (backmost) layer, `near` at its last, evenly between (color, heights, amounts and desaturation all ramp). `FogRange::new(layers, fog)` is the same fog throughout; `at(layer)` gives a layer's fog.
+    - **`validate(ranges)`:** layer ranges not empty and not overlapping; colors finite and at least 0 (HDR light above 1 is fine; alpha is ignored); heights finite; amounts and desaturation 0 to 1. Returns them sorted back to front. `fog_at(ranges, layer)` finds a layer's fog; `blend(previous, current, t)` is what frames use.
+    - The screen pass (UI) is never fogged. Layer groups carry the frame's fog ranges into their passes.
+
+Tests: `tests/fog.rs` (headless: amounts and heights, ramps, validation, lookup, scene blending and cuts, fog in sprite and mesh instances with mapped heights, none on screen items); `tests/groups.rs` (blur validation, the taps against the discrete Gaussian they replace, the spread past 16 texels, guard bands, fog carried into groups); `tests/batch.rs` (the new instance sizes and byte order, fog on world text only). `tests/gpu.rs` and `tests/browser.rs`:
+- **Blur and fog** (4 samples, HDR and 8-bit goldens on WARP, lavapipe and SwiftShader): a half-scale group blurred 4 pixels with a square inside the view and one just off its left edge; playfield squares under half of blue fog, a black height gradient and full desaturation; a UI square on a fogged layer. The checks cover the stats, the blur reaching 2 pixels past the square's edge (past what the half-scale upscale softens), background well clear of it, the off-screen square blurring in through the guard band, each fog's color, and the UI unfogged.
+- **Full-scale blur with MSAA** (checks only, two frames): the same scene with the blurred group at scale 1, so its MSAA target is its own size.
+- **Meshes and text** (checks only): a white panel mesh and white text under half of blue fog against the same unfogged; every pure white pixel turns half blue.
 
 ## Render scale (`scale`, step 6)
 
@@ -200,4 +219,4 @@ Tests: `tests/color_transform.rs`, `tests/scene.rs`.
 
 ## Open
 
-- **Dynamic text:** the renderer reaches a game only in `Game::load`, so a game registers every string it shows up front, as the sample game does. A per-frame graphics hook is left for later. The same holds for layer groups: a game sets them in `load`.
+- **Dynamic text:** the renderer reaches a game only in `Game::load`, so a game registers every string it shows up front, as the sample game does. A per-frame graphics hook is left for later. The same holds for layer groups and their blur: a game sets them in `load`, so focus pulls wait for that hook. Fog lives in the scene and can change every step.

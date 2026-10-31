@@ -10,6 +10,11 @@
 //!   and a wrapped, centered paragraph in the baked Noto Sans, drawn with 1 and 4 samples.
 //! - The runtime text scene (`runtime-text` feature): the same texts shaped at run time, with
 //!   a ligature, an accent, runes from a fallback font and zoomed text.
+//! - The layer-group scene: a half-resolution background group with half parallax, the
+//!   playfield, and a zoomed foreground group.
+//! - The blur and fog scene: a blurred half-resolution group with a square inside the view and
+//!   one just off it, and playfield squares under flat fog, a height gradient and full
+//!   desaturation, with a UI square on a fogged layer.
 
 use engine_render::atlas::AtlasBuilder;
 use engine_render::batch::Stats;
@@ -932,4 +937,258 @@ pub fn check_hdr_proof(hdr: bool, rgba: &[u8]) -> Result<(), String> {
     } else {
         Err(format!("hdr {hdr}: the middle is {:?}", [r, g, b, a]))
     }
+}
+
+pub const LOOK_SIZE: (u32, u32) = (128, 72);
+const LOOK_VIEWPORT: (f64, f64) = (128.0, 72.0);
+const WHITE: TextureId = TextureId(9);
+
+/// A `width` × `height` sprite of the plain white texture, tinted.
+fn white_sprite(width: f64, height: f64, tint: Color) -> Visual {
+    Visual::Sprite(Sprite {
+        texture: WHITE,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 4.0,
+            height: 4.0,
+        },
+        size: (width, height),
+        anchor: (0.0, 0.0),
+        tint,
+    })
+}
+
+/// The blur and fog scene. World units are viewport pixels (centered view at zoom 1).
+/// - Layer -50, in a half-resolution group blurred 4 pixels: a white square at (16, 16) to
+///   (40, 40), and one at (-12, 50) to (0, 62), just off the left edge.
+/// - Layer 0, flat fog half of blue: a white square at (48, 8) to (64, 24).
+/// - Layer 1, black fog from none at y 10 to full at y 60: a white bar at x 72 to 80.
+/// - Layer 2, fully desaturated: a red square at (88, 8) to (104, 24).
+/// - Screen pass, layer 0: a red square at (108, 50) to (124, 66), never fogged.
+///
+/// The goldens draw the blurred group at half scale; at full scale it gets MSAA too.
+pub fn draw_look_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target, scale: f64) -> Stats {
+    use engine_render::fog::{Fog, FogRange};
+    use engine_render::groups::LayerGroup;
+    if renderer.region(WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    let mut far = LayerGroup::new(-100..=-10);
+    far.scale = scale;
+    far.blur = 4.0;
+    renderer.set_groups(vec![far]).unwrap();
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (64.0, 36.0),
+        zoom: 1.0,
+    });
+    let blue = Fog::flat(Color::linear(0.0, 0.0, 1.0, 1.0), 0.5);
+    let gradient = Fog {
+        color: Color::BLACK,
+        heights: (10.0, 60.0),
+        amounts: (0.0, 1.0),
+        desaturate: 0.0,
+    };
+    let grey = Fog {
+        desaturate: 1.0,
+        ..Fog::NONE
+    };
+    scene
+        .teleport_fog(vec![
+            FogRange::new(0..=0, blue),
+            FogRange::new(1..=1, gradient),
+            FogRange::new(2..=2, grey),
+        ])
+        .unwrap();
+    let (white, red) = (Color::WHITE, Color::linear(1.0, 0.0, 0.0, 1.0));
+    let world = Pass::World;
+    scene.add(
+        world,
+        None,
+        -50,
+        white_sprite(24.0, 24.0, white),
+        Transform::at(16.0, 16.0),
+    );
+    scene.add(
+        world,
+        None,
+        -50,
+        white_sprite(12.0, 12.0, white),
+        Transform::at(-12.0, 50.0),
+    );
+    scene.add(
+        world,
+        None,
+        0,
+        white_sprite(16.0, 16.0, white),
+        Transform::at(48.0, 8.0),
+    );
+    scene.add(
+        world,
+        None,
+        1,
+        white_sprite(8.0, 72.0, white),
+        Transform::at(72.0, 0.0),
+    );
+    scene.add(
+        world,
+        None,
+        2,
+        white_sprite(16.0, 16.0, red),
+        Transform::at(88.0, 8.0),
+    );
+    let ui = white_sprite(16.0, 16.0, red);
+    scene.add(Pass::Screen, None, 0, ui, Transform::at(108.0, 50.0));
+    let frame = scene.frame(1.0, LOOK_VIEWPORT);
+    renderer.render(gpu, &frame, LOOK_VIEWPORT, target, background())
+}
+
+/// The blur softens the square's edge and brings in the off-screen square through the guard
+/// band; each fog does what it says; the UI keeps its color.
+pub fn check_look_scene(stats: Stats, rgba: &[u8]) -> Result<(), String> {
+    if (stats.draws, stats.instances, stats.skipped) != (3, 6, 0) {
+        return Err(format!("stats {stats:?}"));
+    }
+    let pixel = |x, y| pixel(rgba, LOOK_SIZE.0, x, y);
+    let between = |x, y| {
+        let [r, ..] = pixel(x, y);
+        r > BACKGROUND[0] + 10 && r < 245
+    };
+    // Grey within a level: the HDR scene format keeps a bit less blue than red and green.
+    let grey = |x, y, range: std::ops::RangeInclusive<u8>| {
+        let [r, g, b, a] = pixel(x, y);
+        r.abs_diff(g) <= 1 && g.abs_diff(b) <= 1 && a == 255 && range.contains(&r)
+    };
+    let checks: [(&str, (u32, u32), bool); 10] = [
+        (
+            "the blurred square's middle is white",
+            (28, 28),
+            pixel(28, 28)[0] >= 250,
+        ),
+        (
+            // 2 pixels out, past what the half-resolution upscale softens.
+            "the blur reaches past the square's edge",
+            (14, 28),
+            between(14, 28),
+        ),
+        (
+            "well clear of the blur is background",
+            (6, 28),
+            pixel(6, 28) == BACKGROUND,
+        ),
+        ("the off-screen square blurs in", (0, 56), between(0, 56)),
+        ("half of blue fog", (56, 16), {
+            let [r, g, b, _] = pixel(56, 16);
+            r == g && (186..=189).contains(&r) && b == 255
+        }),
+        ("no fog above the gradient", (76, 5), grey(76, 5, 255..=255)),
+        (
+            "half way down the gradient",
+            (76, 35),
+            grey(76, 35, 180..=192),
+        ),
+        ("full fog below the gradient", (76, 65), grey(76, 65, 0..=1)),
+        // Red's Rec. 709 luma, 0.2126 linear, is about 128 in sRGB.
+        ("desaturated red is grey", (96, 16), {
+            let [r, g, b, _] = pixel(96, 16);
+            r.abs_diff(g) <= 1 && g.abs_diff(b) <= 1 && (125..=131).contains(&r)
+        }),
+        (
+            "the UI is never fogged",
+            (116, 58),
+            pixel(116, 58) == [255, 0, 0, 255],
+        ),
+    ];
+    for (what, (x, y), ok) in checks {
+        if !ok {
+            return Err(format!("{what}: ({x}, {y}) is {:?}", pixel(x, y)));
+        }
+    }
+    Ok(())
+}
+
+const FOGGED_PANEL: MeshId = MeshId(41);
+const FOGGED_TEXT: TextId = TextId(20);
+
+/// Registers a white panel mesh and white "IV" text for [`draw_fogged_kinds`].
+pub fn add_fogged_kinds(gpu: &Gpu, renderer: &mut Renderer) {
+    let panel = Shape {
+        parts: vec![Part::fill(
+            Path::rect(0.0, 0.0, 40.0, 30.0),
+            Paint::Solid(Color::WHITE),
+        )],
+    };
+    renderer.add_shape(gpu, FOGGED_PANEL, panel).unwrap();
+    let page = Image::decode_png(PAGE).unwrap();
+    renderer.add_font(gpu, NOTO, noto(), &[page]).unwrap();
+    let mut text = TextSpec::new(NOTO, "IV", 40.0);
+    text.color = Color::WHITE;
+    renderer.set_text(FOGGED_TEXT, text).unwrap();
+}
+
+/// The white panel at (4, 4) and the white text at (60, 10) on world layer 0, with or without
+/// half of blue fog there.
+pub fn draw_fogged_kinds(gpu: &Gpu, renderer: &mut Renderer, target: &Target, fogged: bool) {
+    use engine_render::fog::{Fog, FogRange};
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (64.0, 36.0),
+        zoom: 1.0,
+    });
+    if fogged {
+        let blue = Fog::flat(Color::linear(0.0, 0.0, 1.0, 1.0), 0.5);
+        scene
+            .teleport_fog(vec![FogRange::new(0..=0, blue)])
+            .unwrap();
+    }
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        mesh(FOGGED_PANEL),
+        Transform::at(4.0, 4.0),
+    );
+    let text = Visual::Text {
+        text: FOGGED_TEXT,
+        tint: Color::WHITE,
+    };
+    scene.add(Pass::World, None, 0, text, Transform::at(60.0, 10.0));
+    let frame = scene.frame(1.0, LOOK_VIEWPORT);
+    renderer.render(gpu, &frame, LOOK_VIEWPORT, target, background());
+}
+
+/// Every pixel white without fog is half of blue with it: the panel's middle, and the text's
+/// solid insides.
+pub fn check_fogged_kinds(plain: &[u8], fogged: &[u8]) -> Result<(), String> {
+    let half_blue =
+        |[r, g, b, a]: [u8; 4]| r == g && (186..=189).contains(&r) && b == 255 && a == 255;
+    let white = [255; 4];
+    let middle = (24, 19);
+    let (x, y) = middle;
+    if pixel(plain, LOOK_SIZE.0, x, y) != white || !half_blue(pixel(fogged, LOOK_SIZE.0, x, y)) {
+        return Err(format!(
+            "the panel's middle is {:?} plain and {:?} fogged",
+            pixel(plain, LOOK_SIZE.0, x, y),
+            pixel(fogged, LOOK_SIZE.0, x, y)
+        ));
+    }
+    let mut text = 0;
+    for y in 0..LOOK_SIZE.1 {
+        for x in 56..LOOK_SIZE.0 {
+            if pixel(plain, LOOK_SIZE.0, x, y) == white {
+                text += 1;
+                let f = pixel(fogged, LOOK_SIZE.0, x, y);
+                if !half_blue(f) {
+                    return Err(format!("text at ({x}, {y}) is {f:?} fogged"));
+                }
+            }
+        }
+    }
+    if text < 20 {
+        return Err(format!("only {text} solid text pixels"));
+    }
+    Ok(())
 }

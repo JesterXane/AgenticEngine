@@ -72,9 +72,9 @@ fn screen_scene(textures: &[u32]) -> Scene {
 }
 
 #[test]
-fn instances_are_56_bytes() {
-    assert_eq!(INSTANCE_BYTES, 56);
-    assert_eq!(Instance::default().to_bytes().len(), 56);
+fn instances_are_88_bytes() {
+    assert_eq!(INSTANCE_BYTES, 88);
+    assert_eq!(Instance::default().to_bytes().len(), 88);
 }
 
 #[test]
@@ -305,8 +305,11 @@ fn instance_bytes_are_the_fields_in_order_little_endian() {
         affine: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
         uv: [7.0, 8.0, 9.0, 10.0],
         tint: [11.0, 12.0, 13.0, 14.0],
+        fog: [15.0, 16.0, 17.0, 18.0],
+        fog_ramp: [19.0, 20.0, 21.0, 22.0],
     };
     let bytes = i.to_bytes();
+    assert_eq!(bytes.len(), 88);
     for (k, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
     }
@@ -462,9 +465,9 @@ fn text(id: u32) -> Visual {
 }
 
 #[test]
-fn text_instances_are_88_bytes() {
-    assert_eq!(TEXT_INSTANCE_BYTES, 88);
-    assert_eq!(TextInstance::default().to_bytes().len(), 88);
+fn text_instances_are_120_bytes() {
+    assert_eq!(TEXT_INSTANCE_BYTES, 120);
+    assert_eq!(TextInstance::default().to_bytes().len(), 120);
 }
 
 #[test]
@@ -590,8 +593,43 @@ fn text_instance_bytes_are_the_fields_in_order() {
         color: [11.0, 12.0, 13.0, 14.0],
         outline: [15.0, 16.0, 17.0, 18.0],
         params: [19.0, 20.0, 21.0, 22.0],
+        fog: [23.0, 24.0, 25.0, 26.0],
+        fog_ramp: [27.0, 28.0, 29.0, 30.0],
     };
+    assert_eq!(i.to_bytes().len(), 120);
     for (k, chunk) in i.to_bytes().as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
+    }
+}
+
+#[test]
+fn world_text_carries_its_layers_fog_and_screen_text_none() {
+    use engine_render::fog::{Fog, FogRange};
+    let laid_out = text_layout("Hi", |_| {});
+    let lookup = |_: TextId, _: f64| Some((&laid_out, 0));
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (100.0, 50.0),
+        zoom: 1.0,
+    });
+    let fog = Fog {
+        color: Color::linear(0.1, 0.2, 0.3, 1.0),
+        heights: (10.0, 20.0),
+        amounts: (0.25, 0.5),
+        desaturate: 0.75,
+    };
+    scene.teleport_fog(vec![FogRange::new(0..=0, fog)]).unwrap();
+    scene.add(Pass::World, None, 0, text(1), Transform::IDENTITY);
+    scene.add(Pass::Screen, None, 0, text(1), Transform::IDENTITY);
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, lookup);
+    let glyphs = laid_out.glyphs.len();
+    assert_eq!(b.text_instances.len(), 2 * glyphs);
+    for (k, i) in b.text_instances.iter().enumerate() {
+        let (fog, ramp) = if k < glyphs {
+            ([0.1, 0.2, 0.3, 0.75], [10.0, 20.0, 0.25, 0.5])
+        } else {
+            ([0.0; 4], [0.0; 4])
+        };
+        assert_eq!((i.fog, i.fog_ramp), (fog, ramp), "glyph instance {k}");
     }
 }

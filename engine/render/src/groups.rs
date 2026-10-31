@@ -3,15 +3,24 @@
 //! Each group sees the camera's view through its parallax and zoom factors, so a far group can
 //! scroll slower than the playfield and a near one faster. World layers outside every group
 //! draw in implicit groups (scale 1, no parallax or zoom) between them, keeping layer order.
+//!
+//! A group can be blurred (`DECISIONS.md`, "Per-group blur and per-layer fog"): a separable
+//! Gaussian over its target, with sigma a third of its radius, sampled in bilinear pairs
+//! ([`blur_taps`]). A blurred group renders a guard band beyond the viewport ([`guard_band`]),
+//! so art coming in from off screen blurs in rather than appearing at the edge.
 
 use crate::scene::{Frame, PassFrame, View};
 use crate::transform::Affine;
+use engine_core::math::exp;
 use std::ops::RangeInclusive;
 
 /// The smallest render scale a group takes.
 pub const MIN_SCALE: f64 = 0.25;
 /// Group scales are rounded to sixteenths.
 pub const SCALE_STEPS: f64 = 16.0;
+/// The most texels a blur reaches on each side at a group's resolution before its taps spread
+/// wider; lower the group's scale to blur further without that.
+pub const MAX_BLUR_TEXELS: f64 = 16.0;
 
 /// A range of world layers drawn together into one offscreen target.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,6 +33,8 @@ pub struct LayerGroup {
     pub parallax: (f64, f64),
     /// Multiplies the camera's zoom.
     pub zoom: f64,
+    /// The blur's radius in viewport pixels; 0 for none.
+    pub blur: f64,
 }
 
 impl LayerGroup {
@@ -34,6 +45,7 @@ impl LayerGroup {
             scale: 1.0,
             parallax: (1.0, 1.0),
             zoom: 1.0,
+            blur: 0.0,
         }
     }
 
@@ -51,7 +63,7 @@ impl LayerGroup {
 
 /// Checks `groups` and returns them sorted back to front, with their scales rounded to
 /// sixteenths. Ranges must not be empty or overlap; scales must be [`MIN_SCALE`] to 1; zooms
-/// above zero; parallax finite.
+/// above zero; parallax finite; blur finite and at least 0.
 pub fn validate(groups: &[LayerGroup]) -> Result<Vec<LayerGroup>, String> {
     let mut checked = Vec::with_capacity(groups.len());
     for group in groups {
@@ -77,6 +89,12 @@ pub fn validate(groups: &[LayerGroup]) -> Result<Vec<LayerGroup>, String> {
             return Err(format!(
                 "a group's parallax must be finite, not {:?}",
                 group.parallax
+            ));
+        }
+        if !(group.blur.is_finite() && group.blur >= 0.0) {
+            return Err(format!(
+                "a group's blur must be finite and at least 0, not {}",
+                group.blur
             ));
         }
         let mut group = group.clone();
@@ -139,10 +157,12 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                             world: PassFrame {
                                 view: matrix,
                                 items: vec![item.clone()],
+                                fog: frame.world.fog.clone(),
                             },
                             screen: PassFrame {
                                 view: Affine::IDENTITY,
                                 items: Vec::new(),
+                                fog: Vec::new(),
                             },
                             view,
                         },
@@ -152,4 +172,38 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
         }
     }
     out.into_iter().map(|(_, group)| group).collect()
+}
+
+/// A Gaussian blur's taps for a `radius` in texels, sigma a third of it: the center's
+/// `(0, weight)`, then `(offset, weight)` pairs sampled on both sides. Neighbouring texels
+/// pair into one bilinear sample between them, weighted by both. Past [`MAX_BLUR_TEXELS`] the
+/// taps spread wider. The weights sum to 1 with the side taps counted twice.
+pub fn blur_taps(radius: f64) -> Vec<(f64, f64)> {
+    if radius <= 0.0 {
+        return vec![(0.0, 1.0)];
+    }
+    let spread = (radius / MAX_BLUR_TEXELS).max(1.0);
+    let reach = radius / spread;
+    // At most the cap, even where rounding leaves the reach a hair above it.
+    let n = (reach.ceil() as usize).min(MAX_BLUR_TEXELS as usize);
+    let sigma = reach / 3.0;
+    let weights: Vec<f64> = (0..=n)
+        .map(|i| exp(-((i * i) as f64) / (2.0 * sigma * sigma)))
+        .collect();
+    let total = weights[0] + 2.0 * weights[1..].iter().sum::<f64>();
+    let mut taps = vec![(0.0, weights[0] / total)];
+    for first in (1..=n).step_by(2) {
+        let a = weights[first];
+        let b = weights.get(first + 1).copied().unwrap_or(0.0);
+        let offset = (first as f64 * a + (first + 1) as f64 * b) / (a + b);
+        taps.push((offset * spread, (a + b) / total));
+    }
+    taps
+}
+
+/// A blurred group's guard band on each axis, in texels of its `size` target (without the
+/// band): whole texels covering `blur` viewport pixels of `viewport`.
+pub fn guard_band(blur: f64, size: (u32, u32), viewport: (f64, f64)) -> (u32, u32) {
+    let side = |texels: u32, pixels: f64| (blur * texels as f64 / pixels).ceil() as u32;
+    (side(size.0, viewport.0), side(size.1, viewport.1))
 }

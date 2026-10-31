@@ -756,6 +756,81 @@ fn layer_groups_match_their_goldens_in_hdr_and_8_bit() {
     }
 }
 
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const LOOK_GOLDENS_HDR: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x745219cf1c4207aa),
+    (Rasterizer::Lavapipe, 0xd1c77bb7da64a62c),
+];
+const LOOK_GOLDENS_8BIT: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xb25f7a5a410aaa88),
+    (Rasterizer::Lavapipe, 0x25291e92827096dc),
+];
+
+#[test]
+fn blur_and_fog_match_their_goldens_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "look-hdr", &LOOK_GOLDENS_HDR),
+        (false, "look-8bit", &LOOK_GOLDENS_8BIT),
+    ];
+    for r in NATIVE {
+        for (hdr, name, goldens) in modes {
+            let gpu = gpu(r).unwrap();
+            let mut renderer = common::renderer(&gpu, 4);
+            renderer.set_hdr(&gpu, hdr).unwrap();
+            let target = Target::new(&gpu, common::LOOK_SIZE);
+            let stats = common::draw_look_scene(&gpu, &mut renderer, &target, 0.5);
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            common::check_look_scene(stats, &rgba).unwrap_or_else(|e| {
+                panic!(
+                    "{r:?} {name}: {e}{}",
+                    write_failure(name, r, common::LOOK_SIZE, &rgba)
+                )
+            });
+            assert_pixels(name, r, target.size, &rgba, goldens);
+        }
+    }
+}
+
+/// A full-scale blurred group gets MSAA at its own size (the output's plus the guard band),
+/// frame after frame.
+#[test]
+fn a_full_scale_blurred_group_draws_with_msaa_frame_after_frame() {
+    for r in NATIVE {
+        for hdr in [true, false] {
+            let gpu = gpu(r).unwrap();
+            let mut renderer = common::renderer(&gpu, 4);
+            renderer.set_hdr(&gpu, hdr).unwrap();
+            let target = Target::new(&gpu, common::LOOK_SIZE);
+            for frame in 0..2 {
+                let stats = common::draw_look_scene(&gpu, &mut renderer, &target, 1.0);
+                let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+                common::check_look_scene(stats, &rgba)
+                    .unwrap_or_else(|e| panic!("{r:?} hdr {hdr} frame {frame}: {e}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn meshes_and_text_are_fogged_like_sprites() {
+    for r in NATIVE {
+        for hdr in [true, false] {
+            let gpu = gpu(r).unwrap();
+            let mut renderer = common::renderer(&gpu, 4);
+            renderer.set_hdr(&gpu, hdr).unwrap();
+            common::add_fogged_kinds(&gpu, &mut renderer);
+            let target = Target::new(&gpu, common::LOOK_SIZE);
+            let mut drawn = Vec::new();
+            for fogged in [false, true] {
+                common::draw_fogged_kinds(&gpu, &mut renderer, &target, fogged);
+                drawn.push(block_on(read_rgba(&gpu, &target)).unwrap());
+            }
+            common::check_fogged_kinds(&drawn[0], &drawn[1])
+                .unwrap_or_else(|e| panic!("{r:?} hdr {hdr}: {e}"));
+        }
+    }
+}
+
 #[test]
 fn hdr_keeps_light_above_white_until_the_output() {
     use engine_render::renderer::Renderer;

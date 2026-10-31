@@ -2,14 +2,17 @@
 //! in draw order (the world pass, then the screen pass), with one instanced draw per run of
 //! consecutive sprites on the same atlas page, or of the same mesh at the same zoom bucket.
 //!
-//! Each instance is a 2×3 affine (computed in f64, stored as f32), a UV rectangle and a linear
-//! premultiplied tint. For a sprite the affine maps the unit quad to logical viewport pixels;
-//! for a mesh it maps the shape's own units to them, and the UVs are unused.
+//! Each instance is a 2×3 affine (computed in f64, stored as f32), a UV rectangle, a linear
+//! premultiplied tint and its layer's fog ([`crate::fog`]). For a sprite the affine maps the
+//! unit quad to logical viewport pixels; for a mesh it maps the shape's own units to them, and
+//! the UVs are unused. The fog's heights are mapped into logical viewport pixels through the
+//! pass's view, which never rotates (a [`crate::scene::View`] has a center and a zoom).
 //!
 //! Text goes in its own instances ([`TextInstance`]), one per drawn glyph, and its draws
 //! ([`Source::Font`]) index those. A text with a shadow draws all its shadow glyphs first.
 
 use crate::color::Color;
+use crate::fog::{Fog, fog_at};
 use crate::scene::{Frame, MeshId, PassFrame, TextId, TextureId, Visual};
 use crate::shapes::bucket;
 use crate::text::TextLayout;
@@ -17,7 +20,7 @@ use crate::transform::Affine;
 use std::ops::Range;
 
 /// The size of one instance in the vertex buffer (WebGL2 allows strides up to 255).
-pub const INSTANCE_BYTES: u64 = 56;
+pub const INSTANCE_BYTES: u64 = 88;
 
 /// One sprite or mesh as the GPU draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -29,6 +32,10 @@ pub struct Instance {
     pub uv: [f32; 4],
     /// Linear, premultiplied.
     pub tint: [f32; 4],
+    /// The fog's color and desaturation (all 0 without fog).
+    pub fog: [f32; 4],
+    /// The fog's two heights in logical viewport pixels and its amounts there.
+    pub fog_ramp: [f32; 4],
 }
 
 impl Instance {
@@ -40,14 +47,15 @@ impl Instance {
     }
 
     pub(crate) fn write(&self, bytes: &mut Vec<u8>) {
-        for v in self.affine.iter().chain(&self.uv).chain(&self.tint) {
+        let fields = [&self.uv, &self.tint, &self.fog, &self.fog_ramp];
+        for v in self.affine.iter().chain(fields.into_iter().flatten()) {
             bytes.extend(v.to_le_bytes());
         }
     }
 }
 
 /// The size of one text instance in the vertex buffer.
-pub const TEXT_INSTANCE_BYTES: u64 = 88;
+pub const TEXT_INSTANCE_BYTES: u64 = 120;
 
 /// One glyph as the GPU draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -62,6 +70,9 @@ pub struct TextInstance {
     /// The font's range in texels, screen pixels per texel, the outline width in texels and
     /// the blur in texels (0 for sharp).
     pub params: [f32; 4],
+    /// The glyph's fog, as for sprites.
+    pub fog: [f32; 4],
+    pub fog_ramp: [f32; 4],
 }
 
 impl TextInstance {
@@ -73,7 +84,14 @@ impl TextInstance {
     }
 
     pub(crate) fn write(&self, bytes: &mut Vec<u8>) {
-        let fields = [&self.uv, &self.color, &self.outline, &self.params];
+        let fields = [
+            &self.uv,
+            &self.color,
+            &self.outline,
+            &self.params,
+            &self.fog,
+            &self.fog_ramp,
+        ];
         for v in self.affine.iter().chain(fields.into_iter().flatten()) {
             bytes.extend(v.to_le_bytes());
         }
@@ -150,6 +168,26 @@ impl Batches {
     }
 }
 
+/// An instance's fog fields for `fog` seen through `view` (all 0 without fog).
+pub(crate) fn fog_fields(fog: Option<Fog>, view: &Affine) -> ([f32; 4], [f32; 4]) {
+    let Some(fog) = fog else {
+        return ([0.0; 4], [0.0; 4]);
+    };
+    // A view has no rotation: world y lands on d y + f.
+    let [_, _, _, d, _, f] = view.m;
+    let (y0, y1) = (d * fog.heights.0 + f, d * fog.heights.1 + f);
+    let c = fog.color;
+    (
+        [c.r, c.g, c.b, fog.desaturate as f32],
+        [
+            y0 as f32,
+            y1 as f32,
+            fog.amounts.0 as f32,
+            fog.amounts.1 as f32,
+        ],
+    )
+}
+
 fn tinted(color: Color, tint: Color) -> [f32; 4] {
     let c = color.multiply(tint);
     [c.r, c.g, c.b, c.a]
@@ -163,6 +201,7 @@ pub(crate) fn push_text(
     node: Affine,
     drawn: f64,
     tint: Color,
+    (fog, fog_ramp): ([f32; 4], [f32; 4]),
 ) {
     // Screen pixels per atlas texel.
     let per_texel = (drawn / text.texels_per_unit as f64) as f32;
@@ -190,6 +229,8 @@ pub(crate) fn push_text(
                 color: tinted(color, tint),
                 outline: tinted(outline, tint),
                 params,
+                fog,
+                fog_ramp,
             });
             let source = Source::Font(first_page + g.page);
             match out.draws.last_mut() {
@@ -231,6 +272,7 @@ pub fn batch_passes<'a>(
     let mut out = Batches::default();
     for &pass in passes {
         for item in &pass.items {
+            let fog = fog_fields(fog_at(&pass.fog, item.layer), &pass.view);
             let (source, instance) = match item.visual {
                 Visual::Group => continue,
                 Visual::Text { text: id, tint } => {
@@ -243,7 +285,7 @@ pub fn batch_passes<'a>(
                     if !(drawn.is_finite() && drawn > 0.0) {
                         continue;
                     }
-                    push_text(&mut out, laid_out, first_page, node, drawn, tint);
+                    push_text(&mut out, laid_out, first_page, node, drawn, tint, fog);
                     continue;
                 }
                 Visual::Sprite(sprite) => {
@@ -269,6 +311,8 @@ pub fn batch_passes<'a>(
                             v(src.y + src.height),
                         ],
                         tint: [tint.r, tint.g, tint.b, tint.a],
+                        fog: fog.0,
+                        fog_ramp: fog.1,
                     };
                     (Source::Page(r.page), instance)
                 }
@@ -285,6 +329,8 @@ pub fn batch_passes<'a>(
                         affine: m.map(|x| x as f32),
                         uv: [0.0; 4],
                         tint: [tint.r, tint.g, tint.b, tint.a],
+                        fog: fog.0,
+                        fog_ramp: fog.1,
                     };
                     (Source::Mesh { mesh, bucket }, instance)
                 }
