@@ -91,7 +91,25 @@ fn check_steps() -> Vec<Step> {
                 &DENY_WARNINGS,
             ],
         ),
+        // engine-render's runtime text is a default feature; MSDF-only games turn it off.
+        cargo(
+            "clippy without runtime text",
+            &[
+                &["clippy", "--package", "engine-render", "--all-targets"],
+                &["--no-default-features"],
+                &DENY_WARNINGS,
+            ],
+        ),
         cargo("test native", &[&["test", "--workspace"]]),
+        cargo(
+            "test without runtime text",
+            &[&[
+                "test",
+                "--package",
+                "engine-render",
+                "--no-default-features",
+            ]],
+        ),
         Step {
             name: "test wasm",
             action: Action::CargoInChrome([&["test", "--workspace"][..], &WASM].concat()),
@@ -256,6 +274,32 @@ mod tests {
     }
 
     #[test]
+    fn engine_render_is_also_linted_and_tested_without_runtime_text() {
+        assert_eq!(
+            args_of("clippy without runtime text"),
+            [
+                "clippy",
+                "--package",
+                "engine-render",
+                "--all-targets",
+                "--no-default-features",
+                "--",
+                "-D",
+                "warnings"
+            ]
+        );
+        assert_eq!(
+            args_of("test without runtime text"),
+            [
+                "test",
+                "--package",
+                "engine-render",
+                "--no-default-features"
+            ]
+        );
+    }
+
+    #[test]
     fn check_runs_format_lint_tests_then_the_safari_gate_in_order() {
         let names: Vec<_> = check_steps().iter().map(|s| s.name).collect();
         assert_eq!(
@@ -264,7 +308,9 @@ mod tests {
                 "format",
                 "clippy native",
                 "clippy wasm",
+                "clippy without runtime text",
                 "test native",
+                "test without runtime text",
                 "test wasm",
                 "safari gate",
                 "web demo"

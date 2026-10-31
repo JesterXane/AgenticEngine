@@ -177,8 +177,8 @@ fn push_text(
     }
 }
 
-/// The larger of the affine's two axis scales.
-fn scale(m: &[f64; 6]) -> f64 {
+/// The larger of the affine's two axis scales: how many viewport pixels a unit is drawn.
+pub(crate) fn scale(m: &[f64; 6]) -> f64 {
     let [a, b, c, d, ..] = *m;
     (a * a + b * b).sqrt().max((c * c + d * d).sqrt())
 }
@@ -190,7 +190,7 @@ pub fn batch<'a>(
     frame: &Frame,
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
-    text: impl Fn(TextId) -> Option<(&'a TextLayout, u32)>,
+    text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
 ) -> Batches {
     let mut out = Batches::default();
     for pass in [&frame.world, &frame.screen] {
@@ -198,12 +198,12 @@ pub fn batch<'a>(
             let (source, instance) = match item.visual {
                 Visual::Group => continue,
                 Visual::Text { text: id, tint } => {
-                    let Some((laid_out, first_page)) = text(id) else {
+                    let node = pass.view.then_local(item.transform);
+                    let drawn = scale(&node.m);
+                    let Some((laid_out, first_page)) = text(id, drawn) else {
                         out.stats.skipped += 1;
                         continue;
                     };
-                    let node = pass.view.then_local(item.transform);
-                    let drawn = scale(&node.m);
                     if !(drawn.is_finite() && drawn > 0.0) {
                         continue;
                     }

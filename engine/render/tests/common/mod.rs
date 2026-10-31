@@ -8,6 +8,8 @@
 //!   and 4 MSAA samples.
 //! - The text scene: small text, big text with an outline and a soft shadow, a rotated line
 //!   and a wrapped, centered paragraph in the baked Noto Sans, drawn with 1 and 4 samples.
+//! - The runtime text scene (`runtime-text` feature): the same texts shaped at run time, with
+//!   a ligature, an accent, runes from a fallback font and zoomed text.
 
 use engine_render::atlas::AtlasBuilder;
 use engine_render::batch::Stats;
@@ -540,6 +542,117 @@ pub fn check_text_scene(stats: Stats, rgba: &[u8]) -> Result<(), String> {
     let blue = count(|p| p[2] > 200 && p[0] < 160);
     if blue < 30 {
         return Err(format!("only {blue} pixels of the rotated line"));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "runtime-text")]
+const NOTO_TTF: &[u8] = include_bytes!("../../../../assets/fonts/NotoSans-Regular.ttf");
+#[cfg(feature = "runtime-text")]
+const RUNIC_TTF: &[u8] = include_bytes!("../../../../assets/fonts/runic/NotoSansRunic-Regular.ttf");
+#[cfg(feature = "runtime-text")]
+pub const RUNTIME: FontId = FontId(1);
+
+/// A runtime text node: id, spec, position, rotation and scale.
+#[cfg(feature = "runtime-text")]
+type RuntimeTextNode = (TextId, TextSpec, (f64, f64), f64, f64);
+
+/// How many pixels pass a test, and how many there must be.
+#[cfg(feature = "runtime-text")]
+type PixelCount = (&'static str, fn(&[u8; 4]) -> bool, usize);
+
+/// The runtime text scene: the text scene's texts in the runtime font (Noto Sans with the
+/// runic fallback), plus a ligature and accent in the first line, runes in the rotated one,
+/// and a small text drawn four times bigger.
+#[cfg(feature = "runtime-text")]
+fn runtime_texts() -> Vec<RuntimeTextNode> {
+    let mut out: Vec<_> = texts()
+        .into_iter()
+        .map(|(id, mut spec, at, rotation)| {
+            spec.font = RUNTIME;
+            (id, spec, at, rotation, 1.0)
+        })
+        .collect();
+    out[0].1.string = "Hello, fine caf\u{e9}!".into();
+    out[2].1.string = "rotated \u{16A0}\u{16A2}\u{16A6} line".into();
+    let mut zoomed = TextSpec::new(RUNTIME, "Zoom", 4.0);
+    zoomed.color = srgb(160, 255, 160);
+    out.push((TextId(5), zoomed, (4.0, 72.0), 0.0, 4.0));
+    out
+}
+
+/// Registers the runtime fonts and the scene's texts.
+#[cfg(feature = "runtime-text")]
+pub fn add_runtime_texts(renderer: &mut Renderer) {
+    renderer
+        .add_runtime_font(RUNTIME, NOTO_TTF.to_vec())
+        .unwrap();
+    renderer
+        .add_runtime_font(FontId(2), RUNIC_TTF.to_vec())
+        .unwrap();
+    for (id, spec, _, _, _) in runtime_texts() {
+        renderer.set_text(id, spec).unwrap();
+    }
+}
+
+#[cfg(feature = "runtime-text")]
+pub fn runtime_text_scene() -> Scene {
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (64.0, 48.0),
+        zoom: 1.0,
+    });
+    for (id, _, (x, y), rotation, scale) in runtime_texts() {
+        let visual = Visual::Text {
+            text: id,
+            tint: Color::WHITE,
+        };
+        let mut at = turned(x, y, rotation);
+        at.scale = (scale, scale);
+        scene.add(Pass::World, None, 0, visual, at);
+    }
+    scene
+}
+
+/// Clears the target to the background and draws the runtime text scene.
+#[cfg(feature = "runtime-text")]
+pub fn draw_runtime_text_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> Stats {
+    let frame = runtime_text_scene().frame(1.0, TEXT_VIEWPORT);
+    renderer.render(gpu, &frame, TEXT_VIEWPORT, target, background())
+}
+
+/// What every rasterizer must agree on before a golden is recorded. Every glyph is on the
+/// first runtime glyph page, so all texts are one draw.
+#[cfg(feature = "runtime-text")]
+pub fn check_runtime_text_scene(stats: Stats, rgba: &[u8]) -> Result<(), String> {
+    if (stats.draws, stats.mesh_draws, stats.skipped) != (1, 0, 0) || stats.instances < 50 {
+        return Err(format!("stats {stats:?}"));
+    }
+    let pixel = |x, y| pixel(rgba, TEXT_SIZE.0, x, y);
+    if pixel(0, 95) != BACKGROUND {
+        return Err(format!(
+            "the corner is {:?}, not the background",
+            pixel(0, 95)
+        ));
+    }
+    let pixels = rgba.as_chunks::<4>().0;
+    let count = |test: fn(&[u8; 4]) -> bool| pixels.iter().filter(|p| test(p)).count();
+    let checks: [PixelCount; 5] = [
+        ("fill", |p| p[0] > 240 && p[1] > 210 && p[2] < 80, 30),
+        ("outline", |p| p[0] > 180 && p[1] < 80 && p[2] < 80, 30),
+        ("shadow", |p| p[0] < 20 && p[1] < 20 && p[2] < 25, 30),
+        ("rotated line", |p| p[2] > 200 && p[0] < 160, 30),
+        (
+            "zoomed text",
+            |p| p[1] > 200 && (110..210).contains(&p[0]) && p[2] < 210,
+            30,
+        ),
+    ];
+    for (what, test, least) in checks {
+        let n = count(test);
+        if n < least {
+            return Err(format!("only {n} {what} pixels"));
+        }
     }
     Ok(())
 }

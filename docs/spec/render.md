@@ -1,6 +1,6 @@
 # Render (`engine/render`, crate `engine-render`)
 
-Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface), 2 (the GPU device, offscreen targets, readback and pixel goldens), 3 (sprites and atlases, `DECISIONS.md`, "Sprites and atlases") 4 (shapes and the unified renderer, "Shapes") and 5a (MSDF text, "Text, part a") are built.
+Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECISIONS.md`, "Render foundation (Phase 3a)" and "Render API"); research in `reports/Phase 3 render audio asset stacks.md`. Steps 1 (the scene graph and backend interface), 2 (the GPU device, offscreen targets, readback and pixel goldens), 3 (sprites and atlases, `DECISIONS.md`, "Sprites and atlases") 4 (shapes and the unified renderer, "Shapes") 5a (MSDF text, "Text, part a") and 5b (runtime text, "Text, part b") are built.
 
 ## Colors (`color`)
 
@@ -93,6 +93,22 @@ Tests:
     - Missing characters draw .notdef. Spaces advance without drawing.
     - Errors: a size or line height that isn't positive, or an outline plus shadow blur wider than the font reaches (4 texels: 1/12 em for the default bake).
 
+## Runtime text (`runtime_text` and `glyphs`, step 5b)
+
+- **The `runtime-text` feature** (on by default) adds cosmic-text `=0.19.0` with only `std` and `swash`, so no system fonts are read. It adds about 1.4 MB of wasm code (measured on a -O3 test binary). An MSDF-only game turns default features off. engine-testkit and xtask depend on engine-render without default features, so `--no-default-features` really reaches its tests.
+- **`RuntimeFonts`** holds one cosmic-text font system. `add(bytes)` returns the family name; a font added later fills in characters the named one lacks.
+    - `line_metrics(family)` gives the ascender and line advance in em, from swash's metrics. They match the baked font's for Noto Sans.
+    - `shape(family, spec)` shapes with harfrust through cosmic-text (kerning, ligatures, marks, bidi), wraps words at the box width, and places baselines, alignment and the anchor exactly as the MSDF layout does. Whitespace is left out of the glyphs. It applies the same checks as the MSDF path, with a reach of 1/12 em (`REACH_EM`).
+    - `rasterize(glyph, bucket)` has swash draw the glyph unhinted at 4× the bucket. The coverage becomes a signed distance field, is shrunk back to the bucket, and is encoded like the baked MSDF in all three channels, with a range of bucket / 6 texels. A glyph with no ink gives none.
+- **`glyphs`** (built either way): `distance_field` is an exact Euclidean distance transform (Felzenszwalb and Huttenlocher), with pixels inside from coverage 128 up. Then `downsample`, `encode_field`, `size_bucket` (drawn pixels per em rounded up to a power of two, 8 to 256), and `ShelfPacker` for glyph pages.
+- **In the renderer:**
+    - `add_runtime_font(id, bytes)` registers a runtime font; font ids are shared with baked fonts. `set_text` with a runtime font shapes the text once.
+    - Before each frame is batched, every runtime text gets a layout for the bucket it's drawn at, made from its glyphs' fields packed into runtime glyph pages (1024 texels, at most 4, as `Rgba8Unorm`).
+    - When the pages fill, they are cleared at most once a frame and filled again. Glyphs that still don't fit are left out of that frame. `set_runtime_glyph_pages(size, count)` changes the pages (and clears them); `runtime_glyph_resets()` counts the clears.
+    - Layouts unused for 120 frames are freed (`cached_text_layouts()`). `text_layout(id)` shows baked layouts only.
+- **Batching** passes each text's drawn scale to the text lookup, so the renderer can pick the bucket. Runtime glyphs draw through the MSDF pipeline, so outline, shadow, rotation, tint, MSAA and draw order all work.
+- **Scripts:** the tests cover Latin (kerning, the fi ligature, a combining accent) and runic fallback from `assets/fonts/runic/` (Noto Sans Runic, 9,808 bytes, SIL OFL 1.1, the same pinned commit). Other scripts need their own fonts.
+
 ## Batching (`batch`)
 
 - **`batch(frame, region, mesh_known, text)`** turns a frame into instances in draw order: the world pass, then the screen pass.
@@ -118,11 +134,13 @@ Tests:
 - **Edges:** with 4 samples, shape and rotated sprite edges are smoothed. With 1 sample they show stair steps.
 
 Tests:
-- `tests/image.rs`, `tests/atlas.rs`, `tests/shapes.rs`, `tests/text.rs` and `tests/batch.rs` run headless, natively and in the browser.
-- Three scenes (`tests/common/mod.rs`) have goldens on WARP, lavapipe (`tests/gpu.rs`) and SwiftShader (`tests/browser.rs`). Sanity checks run before each golden.
+- `tests/image.rs`, `tests/atlas.rs`, `tests/shapes.rs`, `tests/text.rs`, `tests/glyphs.rs`, `tests/runtime_text.rs` (with the feature) and `tests/batch.rs` run headless, natively and in the browser.
+- Four scenes (`tests/common/mod.rs`) have goldens on WARP, lavapipe (`tests/gpu.rs`) and SwiftShader (`tests/browser.rs`). Sanity checks run before each golden.
     - **Sprites** (1 sample): two atlases, overlap, a tint, a rotation, a checkerboard at a quarter size (mipmaps) and a screen-pass sprite. The checks cover the stats, the background, the checker at mid grey (188, which needs mipmaps), and the blob drawn on top.
     - **Shapes** (1 and 4 samples): a gradient panel with a round-joined outline, a reflecting radial orb, an even-odd star, a dashed zigzag with square caps, a small circle drawn 8× bigger, repeating stripes and two rotated sprites. The checks cover the stats, the star's empty middle, the colors, and that 4 samples add more than 50 edge shades.
     - **Text** (1 and 4 samples): small text, big text with an outline and a soft shadow, a rotated line, and a wrapped, centered paragraph. The checks cover the stats, the fill color in the middle of the big I, and enough outline, shadow and rotated-line pixels.
+    - **Runtime text** (1 and 4 samples, with the feature): the same texts shaped at run time, plus a ligature, an accent, runes from the fallback font and text drawn 4× bigger. The checks count fill, outline, shadow, rotated-line and zoomed-text pixels. On WARP and lavapipe its 1-sample and 4-sample images are identical, since every glyph quad's edge is fully transparent padding.
+- GPU tests also cover runtime font errors, per-bucket layouts and their eviction, and clearing full glyph pages.
 
 ## Backends (`backend`)
 
@@ -132,7 +150,6 @@ Tests: `tests/color_transform.rs`, `tests/scene.rs`.
 
 ## Open (later 3a steps)
 
-- **5b:** glyphon (runtime shaping) behind the same text API, after a WebGL2 spike.
 - **6:** camera hookup and timing.
 - **7:** the window surface.
 - **8:** the sample game drawn.

@@ -2,7 +2,7 @@
 
 An agentic engine for AI-assisted indie game development: AI agents build stylized, over-the-top 2D and 2.5D games and generate their assets under the owner's creative direction. Quality bar: Hollow Knight and Ori and the Blind Forest.
 
-**Status:** Phases 1 and 2 built: core math and hashing, the fixed-step loop, input, saves, a window host for native and browser builds, then the systems-first core (world, scheduler, event queues, timelines, scene stack, camera) proven by a sample game. Phase 3 (rendering, look, juice, audio, agent pipeline) has started: the render scene graph, the GPU device with pixel goldens, sprites with atlases, vector shapes with MSAA, and MSDF text. Written in Rust with wgpu for rendering (native for Steam, WebAssembly for browsers). Meat Grinder, the owner's shipped browser game, is a reference for techniques.
+**Status:** Phases 1 and 2 built: core math and hashing, the fixed-step loop, input, saves, a window host for native and browser builds, then the systems-first core (world, scheduler, event queues, timelines, scene stack, camera) proven by a sample game. Phase 3 (rendering, look, juice, audio, agent pipeline) has started: the render scene graph, the GPU device with pixel goldens, sprites with atlases, vector shapes with MSAA, and text (baked MSDF fonts, plus runtime shaping of any font behind the `runtime-text` feature). Written in Rust with wgpu for rendering (native for Steam, WebAssembly for browsers). Meat Grinder, the owner's shipped browser game, is a reference for techniques.
 
 ## Files
 
@@ -25,7 +25,7 @@ Full research document: https://claude.ai/artifact/LYi2Ca6FxsTfThd6jrfVTU
 
 ## Tests
 
-`cargo xtask check` runs the full suite: formatting, clippy (native and Wasm), and every crate's tests natively and as WebAssembly (in Node, and `engine-host`'s browser tests in headless Chrome). It ends with the **Safari 15.0 gate**, then builds the demo for the web and gates its final `.wasm` the same way. The gate: it builds the release Wasm test binaries, removes their `target_features` section, and validates each one with binaryen's `wasm-opt` (version 133 installed) against Safari 15.0's features. `xtask/src/safari.rs` explains why both steps are needed. `cargo test` runs native tests only. `rust-toolchain.toml` pins Rust 1.99.1 and the `wasm32-unknown-unknown` target.
+`cargo xtask check` runs the full suite: formatting, clippy (native and Wasm), and every crate's tests natively and as WebAssembly (in Node, and the browser tests in headless Chrome), plus clippy and native tests of `engine-render` without its `runtime-text` feature. It ends with the **Safari 15.0 gate**, then builds the demo for the web and gates its final `.wasm` the same way. The gate: it builds the release Wasm test binaries, removes their `target_features` section, and validates each one with binaryen's `wasm-opt` (version 133 installed) against Safari 15.0's features. `xtask/src/safari.rs` explains why both steps are needed. `cargo test` runs native tests only. `rust-toolchain.toml` pins Rust 1.99.1 and the `wasm32-unknown-unknown` target.
 
 - **Wasm tests** run through `wasm-bindgen-test-runner` (set in `.cargo/config.toml`). It must match the `wasm-bindgen` version in `Cargo.lock`; it is currently 0.2.130.
 - **Headless Chrome:** browser tests use a pinned Chrome for Testing (version in `xtask/src/web.rs`), started with SwiftShader WebGL for pixel goldens.

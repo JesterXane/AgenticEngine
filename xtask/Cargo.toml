@@ -15,5 +15,5 @@ image = { version = "=0.25.10", default-features = false }
 harfrust = "=0.15.0"
 nalgebra = "=0.34.2"
 # The packer the runtime uses for sprite atlases.
-engine-render = { path = "../engine/render" }
+engine-render = { path = "../engine/render", default-features = false }
 png = "=0.18.1"

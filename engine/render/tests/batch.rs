@@ -42,7 +42,7 @@ fn no_meshes(_: MeshId) -> bool {
     false
 }
 
-fn no_text(_: TextId) -> Option<(&'static TextLayout, u32)> {
+fn no_text(_: TextId, _: f64) -> Option<(&'static TextLayout, u32)> {
     None
 }
 
@@ -404,7 +404,7 @@ fn each_drawn_glyph_is_one_instance_on_its_fonts_page() {
     let plain = text_layout("I I", |_| {});
     let mut scene = Scene::default();
     scene.add(Pass::Screen, None, 0, text(1), Transform::at(10.0, 20.0));
-    let lookup = |id: TextId| (id == TextId(1)).then_some((&plain, 7));
+    let lookup = |id: TextId, _| (id == TextId(1)).then_some((&plain, 7));
     let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, lookup);
     assert_eq!(b.text_instances.len(), 2, "the space draws nothing");
     assert!(b.instances.is_empty());
@@ -447,7 +447,7 @@ fn shadows_draw_before_the_fills_and_carry_the_outline_width() {
     });
     let mut scene = Scene::default();
     scene.add(Pass::Screen, None, 0, text(1), Transform::IDENTITY);
-    let lookup = |_| Some((&styled, 0));
+    let lookup = |_, _| Some((&styled, 0));
     let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, lookup);
     assert_eq!(b.text_instances.len(), 4);
     assert_eq!(sources(&b.draws), [(Source::Font(0), 0, 4)]);
@@ -473,11 +473,23 @@ fn the_screen_scale_of_a_texel_follows_the_view_and_node() {
     let mut node = Transform::IDENTITY;
     node.scale = (3.0, 3.0);
     scene.add(Pass::World, None, 0, text(1), node);
-    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, |_| {
-        Some((&plain, 0))
-    });
+    let seen = std::cell::Cell::new(0.0);
+    let b = batch(
+        &scene.frame(1.0, VIEWPORT),
+        region,
+        no_meshes,
+        |_, scale| {
+            seen.set(scale);
+            Some((&plain, 0))
+        },
+    );
     // Six screen pixels per unit over two texels per unit.
     assert_eq!(b.text_instances[0].params[1], 3.0);
+    assert_eq!(
+        seen.get(),
+        6.0,
+        "the lookup gets the drawn scale (runtime text buckets)"
+    );
 }
 
 #[test]
@@ -488,7 +500,7 @@ fn text_breaks_sprite_batches_and_unknown_text_is_skipped() {
     scene.add(Pass::Screen, None, 0, text(1), Transform::IDENTITY);
     scene.add(Pass::Screen, None, 0, text(2), Transform::IDENTITY);
     scene.add(Pass::Screen, None, 0, sprite(1), Transform::IDENTITY);
-    let lookup = |id: TextId| (id == TextId(1)).then_some((&plain, 0));
+    let lookup = |id: TextId, _| (id == TextId(1)).then_some((&plain, 0));
     let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, lookup);
     assert_eq!(
         sources(&b.draws),

@@ -289,6 +289,31 @@ pub struct TextLayout {
     pub range: f32,
 }
 
+/// Checks a spec's size and line height, and that its outline plus shadow blur stay within
+/// `reach` em of the glyph edges (how far the font's field extends).
+pub(crate) fn check_spec(spec: &TextSpec, reach: f32) -> Result<(), String> {
+    let size = spec.size;
+    if !(size.is_finite() && size > 0.0) {
+        return Err(format!("the text size must be positive, not {size}"));
+    }
+    if !(spec.line_height.is_finite() && spec.line_height > 0.0) {
+        return Err(format!(
+            "the line height must be positive, not {}",
+            spec.line_height
+        ));
+    }
+    let outline = spec.outline.map_or(0.0, |o| o.width);
+    let blur = spec.shadow.map_or(0.0, |s| s.blur);
+    let reach = reach * size;
+    if outline < 0.0 || blur < 0.0 || outline + blur > reach + 1e-6 {
+        return Err(format!(
+            "an outline of {outline} and shadow blur of {blur} exceed the font's range: at \
+             most {reach} together at size {size}"
+        ));
+    }
+    Ok(())
+}
+
 /// Splits a paragraph into lines no wider than `max` em units, breaking at spaces. A word
 /// wider than `max` gets a line of its own.
 fn wrap(font: &Font, paragraph: &str, max: Option<f32>) -> Vec<Vec<char>> {
@@ -317,25 +342,8 @@ fn wrap(font: &Font, paragraph: &str, max: Option<f32>) -> Vec<Vec<char>> {
 /// Lays `spec` out in `font`. Fails for a non-positive size or line height, or an outline
 /// and shadow blur wider than the font's field reaches ([`Font::reach`]).
 pub fn layout(font: &Font, spec: &TextSpec) -> Result<TextLayout, String> {
+    check_spec(spec, font.reach())?;
     let size = spec.size;
-    if !(size.is_finite() && size > 0.0) {
-        return Err(format!("the text size must be positive, not {size}"));
-    }
-    if !(spec.line_height.is_finite() && spec.line_height > 0.0) {
-        return Err(format!(
-            "the line height must be positive, not {}",
-            spec.line_height
-        ));
-    }
-    let outline = spec.outline.map_or(0.0, |o| o.width);
-    let blur = spec.shadow.map_or(0.0, |s| s.blur);
-    let reach = font.reach() * size;
-    if outline < 0.0 || blur < 0.0 || outline + blur > reach + 1e-6 {
-        return Err(format!(
-            "an outline of {outline} and shadow blur of {blur} exceed the font's range: at \
-             most {reach} together at size {size}"
-        ));
-    }
     let max = spec.max_width.map(|w| w / size);
     let lines: Vec<Vec<char>> = spec
         .string

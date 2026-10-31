@@ -69,7 +69,7 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
     4. **Done (Oct 31):** shapes (lyon): fills, strokes, dashes, linear and radial gradients, per-zoom tessellation, and MSAA (1 or 4 samples) in one renderer for sprites and shapes.
     5. Text, in two parts (`DECISIONS.md`, "Text, part a"):
         - 5a. **Done (Oct 31):** MSDF text: Noto Sans baked offline by `cargo xtask bake-font` (with kerning), the text API, layout, outline and shadow, and goldens on all three rasterizers.
-        - 5b. glyphon and cosmic-text behind the same API, after a WebGL2 spike.
+        - 5b. **Done (Oct 31):** runtime text behind the same API. glyphon passed a WebGL2 spike but couldn't rotate or keep the draw order, so cosmic-text shapes, swash rasterizes, and glyphs become distance fields drawn by our MSDF pipeline. It's behind the `runtime-text` feature.
     6. Camera and viewport hookup, render scale, CPU and GPU timing.
     7. Window surface on the host (native and web, WebGL2).
     8. The sample game drawn, with goldens per rasterizer. **Gate for 3a.**

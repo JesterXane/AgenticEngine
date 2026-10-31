@@ -378,3 +378,168 @@ fn texts_need_their_font_and_fonts_need_their_pages() {
     assert!(!renderer.remove_text(TextId(1)));
     assert!(renderer.text_layout(TextId(1)).is_none());
 }
+
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+#[cfg(feature = "runtime-text")]
+const RUNTIME_TEXT_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x52dfc9cf523b6156),
+    (Rasterizer::Lavapipe, 0x6e3db1d78ab1da7e),
+];
+#[cfg(feature = "runtime-text")]
+const RUNTIME_TEXT_GOLDENS_MSAA: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x52dfc9cf523b6156),
+    (Rasterizer::Lavapipe, 0x6e3db1d78ab1da7e),
+];
+
+#[cfg(feature = "runtime-text")]
+fn draw_runtime_texts(r: Rasterizer, samples: u32) -> Vec<u8> {
+    let gpu = gpu(r).unwrap();
+    let mut renderer = common::renderer(&gpu, samples);
+    common::add_runtime_texts(&mut renderer);
+    let target = Target::new(&gpu, common::TEXT_SIZE);
+    let stats = common::draw_runtime_text_scene(&gpu, &mut renderer, &target);
+    let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+    let test = format!("runtime-text-{samples}x");
+    common::check_runtime_text_scene(stats, &rgba).unwrap_or_else(|e| {
+        panic!(
+            "{r:?}: {e}{}",
+            write_failure(&test, r, common::TEXT_SIZE, &rgba)
+        )
+    });
+    rgba
+}
+
+#[cfg(feature = "runtime-text")]
+#[test]
+fn runtime_text_matches_its_goldens_with_and_without_msaa() {
+    for r in NATIVE {
+        let single = draw_runtime_texts(r, 1);
+        let msaa = draw_runtime_texts(r, 4);
+        let size = common::TEXT_SIZE;
+        assert_pixels("runtime-text-1x", r, size, &single, &RUNTIME_TEXT_GOLDENS);
+        assert_pixels(
+            "runtime-text-4x",
+            r,
+            size,
+            &msaa,
+            &RUNTIME_TEXT_GOLDENS_MSAA,
+        );
+    }
+}
+
+#[cfg(feature = "runtime-text")]
+#[test]
+fn runtime_fonts_need_valid_bytes_and_free_ids() {
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::TextId;
+    use engine_render::text::{FontId, TextSpec};
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = Renderer::new(&gpu);
+    assert!(
+        renderer
+            .add_runtime_font(FontId(1), b"no".to_vec())
+            .is_err()
+    );
+    let noto = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf").to_vec();
+    renderer.add_runtime_font(FontId(1), noto.clone()).unwrap();
+    let err = renderer.add_runtime_font(FontId(1), noto).unwrap_err();
+    assert!(err.contains("FontId(1)"), "{err}");
+    renderer
+        .set_text(TextId(1), TextSpec::new(FontId(1), "hi", 12.0))
+        .unwrap();
+    assert!(renderer.remove_text(TextId(1)));
+}
+
+#[cfg(feature = "runtime-text")]
+fn one_runtime_text(
+    gpu: &engine_render::gpu::Gpu,
+    string: &str,
+    size: f32,
+) -> engine_render::renderer::Renderer {
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::TextId;
+    use engine_render::text::{FontId, TextSpec};
+    let mut renderer = Renderer::with_samples(gpu, 1).unwrap();
+    let noto = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf").to_vec();
+    renderer.add_runtime_font(FontId(1), noto).unwrap();
+    renderer
+        .set_text(TextId(1), TextSpec::new(FontId(1), string, size))
+        .unwrap();
+    renderer
+}
+
+#[cfg(feature = "runtime-text")]
+fn text_node(scale: f64) -> engine_render::scene::Scene {
+    use engine_render::scene::{Pass, Scene, TextId, Visual};
+    use engine_render::transform::Transform;
+    let mut scene = Scene::default();
+    let mut at = Transform::at(2.0, 2.0);
+    at.scale = (scale, scale);
+    let visual = Visual::Text {
+        text: TextId(1),
+        tint: Color::WHITE,
+    };
+    scene.add(Pass::Screen, None, 0, visual, at);
+    scene
+}
+
+#[cfg(feature = "runtime-text")]
+#[test]
+fn runtime_text_layouts_are_cached_per_bucket_and_freed_after_120_unused_frames() {
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = one_runtime_text(&gpu, "Hi", 10.0);
+    let target = Target::new(&gpu, (64, 32));
+    let viewport = (64.0, 32.0);
+    let draw = |renderer: &mut engine_render::renderer::Renderer, scale: f64| {
+        let frame = text_node(scale).frame(1.0, viewport);
+        renderer.render(&gpu, &frame, viewport, &target, Color::BLACK)
+    };
+    // 10 px per em is bucket 16; at scale 4, 40 px per em is bucket 64.
+    assert_eq!(draw(&mut renderer, 1.0).instances, 2);
+    assert_eq!(renderer.cached_text_layouts(), 1);
+    draw(&mut renderer, 4.0);
+    assert_eq!(renderer.cached_text_layouts(), 2);
+    draw(&mut renderer, 3.5);
+    assert_eq!(
+        renderer.cached_text_layouts(),
+        2,
+        "35 px per em is bucket 64 too"
+    );
+    for _ in 0..120 {
+        draw(&mut renderer, 4.0);
+    }
+    assert_eq!(
+        renderer.cached_text_layouts(),
+        1,
+        "the unused bucket is freed"
+    );
+}
+
+#[cfg(feature = "runtime-text")]
+#[test]
+fn full_glyph_pages_are_cleared_once_a_frame_and_drawing_goes_on() {
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = one_runtime_text(&gpu, "ABCDEFGH", 30.0);
+    // One 64-texel page holds only a few 32-texel-bucket glyphs.
+    renderer.set_runtime_glyph_pages(64, 1);
+    let target = Target::new(&gpu, (256, 64));
+    let viewport = (256.0, 64.0);
+    let frame = text_node(1.0).frame(1.0, viewport);
+    let stats = renderer.render(&gpu, &frame, viewport, &target, Color::BLACK);
+    assert_eq!(renderer.runtime_glyph_resets(), 1, "one reset, not a loop");
+    assert!(stats.instances > 0 && stats.instances < 8, "{stats:?}");
+    // New glyphs only fit if the full page is cleared again.
+    use engine_render::scene::TextId;
+    use engine_render::text::{FontId, TextSpec};
+    let other = TextSpec::new(FontId(1), "IJKL", 30.0);
+    renderer.set_text(TextId(1), other).unwrap();
+    let stats = renderer.render(&gpu, &frame, viewport, &target, Color::BLACK);
+    assert_eq!(renderer.runtime_glyph_resets(), 2);
+    assert!(stats.instances > 0, "{stats:?}");
+    renderer
+        .set_text(TextId(1), TextSpec::new(FontId(1), "ABCDEFGH", 30.0))
+        .unwrap();
+    renderer.set_runtime_glyph_pages(1024, 4);
+    let stats = renderer.render(&gpu, &frame, viewport, &target, Color::BLACK);
+    assert_eq!(stats.instances, 8, "all glyphs fit again");
+}

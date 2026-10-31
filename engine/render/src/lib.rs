@@ -5,9 +5,12 @@ pub mod atlas;
 pub mod backend;
 pub mod batch;
 pub mod color;
+pub mod glyphs;
 pub mod gpu;
 pub mod image;
 pub mod renderer;
+#[cfg(feature = "runtime-text")]
+pub mod runtime_text;
 pub mod scene;
 pub mod shapes;
 pub mod text;

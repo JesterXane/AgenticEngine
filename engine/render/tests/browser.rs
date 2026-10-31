@@ -131,3 +131,40 @@ async fn text_matches_its_goldens_on_swiftshader_with_and_without_msaa() {
     assert_pixels("text-1x", r, common::TEXT_SIZE, &single, &TEXT_GOLDENS);
     assert_pixels("text-4x", r, common::TEXT_SIZE, &msaa, &TEXT_GOLDENS_MSAA);
 }
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+#[cfg(feature = "runtime-text")]
+const RUNTIME_TEXT_GOLDENS: [(Rasterizer, u64); 1] =
+    [(Rasterizer::SwiftShader, 0xbfabcb2e581ec2ca)];
+#[cfg(feature = "runtime-text")]
+const RUNTIME_TEXT_GOLDENS_MSAA: [(Rasterizer, u64); 1] =
+    [(Rasterizer::SwiftShader, 0xbb9e59cd4e887260)];
+
+#[cfg(feature = "runtime-text")]
+async fn draw_runtime_texts(samples: u32) -> Vec<u8> {
+    let gpu = gpu_swiftshader().await.unwrap();
+    let mut renderer = common::renderer(&gpu, samples);
+    common::add_runtime_texts(&mut renderer);
+    let target = Target::new(&gpu, common::TEXT_SIZE);
+    let stats = common::draw_runtime_text_scene(&gpu, &mut renderer, &target);
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::check_runtime_text_scene(stats, &rgba).unwrap();
+    rgba
+}
+
+#[cfg(feature = "runtime-text")]
+#[wasm_bindgen_test]
+async fn runtime_text_matches_its_goldens_on_swiftshader_with_and_without_msaa() {
+    let single = draw_runtime_texts(1).await;
+    let msaa = draw_runtime_texts(4).await;
+    let r = Rasterizer::SwiftShader;
+    let size = common::TEXT_SIZE;
+    assert_pixels("runtime-text-1x", r, size, &single, &RUNTIME_TEXT_GOLDENS);
+    assert_pixels(
+        "runtime-text-4x",
+        r,
+        size,
+        &msaa,
+        &RUNTIME_TEXT_GOLDENS_MSAA,
+    );
+}

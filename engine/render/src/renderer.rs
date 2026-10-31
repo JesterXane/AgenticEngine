@@ -6,7 +6,10 @@
 //! - **Shapes:** registered by id, tessellated per zoom bucket on first use, and freed after
 //!   120 frames unused. Gradients sample 256-texel rows of a ramp texture.
 //! - **Text:** baked MSDF fonts ([`crate::text`]) with their pages as `Rgba8Unorm` textures
-//!   (distances, never premultiplied), and laid-out texts by id.
+//!   (distances, never premultiplied), and laid-out texts by id. With the `runtime-text`
+//!   feature, runtime fonts too ([`crate::runtime_text`]): their glyphs become distance fields
+//!   per size bucket, packed into runtime glyph pages, and each text keeps a layout per bucket
+//!   it is drawn at.
 //! - **Frames:** [`Renderer::render`] clears the frame, draws the [`batch`]es in the decided
 //!   order with premultiplied "over" blending, and, with 4 MSAA samples, resolves into the
 //!   target.
@@ -20,6 +23,14 @@ use crate::shapes::{
     BucketCache, MESH_VERTEX_BYTES, RAMP_WIDTH, Shape, bucket_tolerance, ramp, tessellate,
 };
 use crate::text::{Font, FontId, TextLayout, TextSpec, layout};
+#[cfg(feature = "runtime-text")]
+use crate::{
+    glyphs::{ShelfPacker, size_bucket},
+    runtime_text::{GlyphKey, RuntimeFonts, ShapedText},
+    scene::Visual,
+    shapes::EVICT_AFTER,
+    text::PlacedGlyph,
+};
 use std::collections::HashMap;
 
 /// MSAA samples unless the game picks 1.
@@ -235,6 +246,63 @@ enum Bound {
     Text,
 }
 
+/// A runtime glyph's place: its font page (an index into the renderer's font pages), atlas
+/// rectangle and plane rectangle in em.
+#[cfg(feature = "runtime-text")]
+#[derive(Clone, Copy)]
+struct RuntimeGlyph {
+    page: u32,
+    atlas: [u32; 4],
+    plane: [f32; 4],
+}
+
+/// Runtime fonts, texts, glyph pages and per-bucket layouts.
+#[cfg(feature = "runtime-text")]
+struct RuntimeText {
+    fonts: RuntimeFonts,
+    families: HashMap<FontId, String>,
+    texts: HashMap<TextId, (TextSpec, ShapedText)>,
+    glyphs: HashMap<(GlyphKey, u32), Option<RuntimeGlyph>>,
+    packer: ShelfPacker,
+    page_size: u32,
+    /// Each runtime page's index in the font pages, its texture and that texture's size.
+    pages: Vec<(u32, wgpu::Texture, u32)>,
+    layouts: HashMap<(TextId, u32), (TextLayout, u64)>,
+    frame: u64,
+    resets: u32,
+}
+
+#[cfg(feature = "runtime-text")]
+impl RuntimeText {
+    fn new() -> Self {
+        RuntimeText {
+            fonts: RuntimeFonts::new(),
+            families: HashMap::new(),
+            texts: HashMap::new(),
+            glyphs: HashMap::new(),
+            packer: ShelfPacker::new(1024, 4),
+            page_size: 1024,
+            pages: Vec::new(),
+            layouts: HashMap::new(),
+            frame: 0,
+            resets: 0,
+        }
+    }
+
+    /// Forgets every glyph's place and every layout; pages are filled again from the top.
+    fn clear_glyphs(&mut self) {
+        self.glyphs.clear();
+        self.packer.reset();
+        self.layouts.clear();
+    }
+
+    fn layout(&self, id: TextId, drawn: f64) -> Option<(&TextLayout, u32)> {
+        let (spec, _) = self.texts.get(&id)?;
+        let bucket = size_bucket(spec.size as f64 * drawn)?;
+        self.layouts.get(&(id, bucket)).map(|(t, _)| (t, 0))
+    }
+}
+
 struct GpuMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -267,6 +335,8 @@ pub struct Renderer {
     fonts: HashMap<FontId, (Font, u32)>,
     font_pages: Vec<Page>,
     texts: HashMap<TextId, (TextLayout, u32)>,
+    #[cfg(feature = "runtime-text")]
+    runtime: RuntimeText,
     pages: Vec<Option<Page>>,
     atlases: Vec<Option<LoadedAtlas>>,
     regions: HashMap<TextureId, Region>,
@@ -542,6 +612,8 @@ impl Renderer {
             fonts: HashMap::new(),
             font_pages: Vec::new(),
             texts: HashMap::new(),
+            #[cfg(feature = "runtime-text")]
+            runtime: RuntimeText::new(),
             pages: Vec::new(),
             atlases: Vec::new(),
             regions: HashMap::new(),
@@ -661,7 +733,7 @@ impl Renderer {
         font: Font,
         pages: &[crate::image::Image],
     ) -> Result<(), String> {
-        if self.fonts.contains_key(&id) {
+        if self.font_taken(id) {
             return Err(format!("{id:?} is already added"));
         }
         if pages.len() != font.pages.len() {
@@ -689,24 +761,9 @@ impl Renderer {
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
-            write_rows(gpu, &texture, 0, image.rgba(), image.size());
-            let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("font page"),
-                layout: &self.page_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(
-                            &texture.create_view(&Default::default()),
-                        ),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-            });
-            self.font_pages.push(Page { bind_group });
+            write_rows(gpu, &texture, (0, 0), image.rgba(), image.size());
+            let page = self.font_page(gpu, &texture);
+            self.font_pages.push(page);
         }
         self.fonts.insert(id, (font, first));
         Ok(())
@@ -715,20 +772,247 @@ impl Renderer {
     /// Lays out a text for the scene's `Text` visuals, replacing any text with this id. Fails
     /// if its font isn't added or the layout fails ([`crate::text::layout`]).
     pub fn set_text(&mut self, id: TextId, spec: TextSpec) -> Result<(), String> {
-        let (font, first) = self
-            .fonts
-            .get(&spec.font)
-            .ok_or_else(|| format!("{:?} isn't added", spec.font))?;
-        let laid_out = layout(font, &spec)?;
-        self.texts.insert(id, (laid_out, *first));
-        Ok(())
+        if let Some((font, first)) = self.fonts.get(&spec.font) {
+            let (laid_out, first) = (layout(font, &spec)?, *first);
+            self.remove_text(id);
+            self.texts.insert(id, (laid_out, first));
+            return Ok(());
+        }
+        #[cfg(feature = "runtime-text")]
+        if let Some(family) = self.runtime.families.get(&spec.font) {
+            let shaped = self.runtime.fonts.shape(family, &spec)?;
+            self.remove_text(id);
+            self.runtime.texts.insert(id, (spec, shaped));
+            return Ok(());
+        }
+        Err(format!("{:?} isn't added", spec.font))
     }
 
     /// Forgets a text. False if there was none.
     pub fn remove_text(&mut self, id: TextId) -> bool {
-        self.texts.remove(&id).is_some()
+        let removed = self.texts.remove(&id).is_some();
+        #[cfg(feature = "runtime-text")]
+        let removed = {
+            self.runtime.layouts.retain(|(text, _), _| *text != id);
+            self.runtime.texts.remove(&id).is_some() || removed
+        };
+        removed
     }
 
+    fn font_taken(&self, id: FontId) -> bool {
+        #[cfg(feature = "runtime-text")]
+        if self.runtime.families.contains_key(&id) {
+            return true;
+        }
+        self.fonts.contains_key(&id)
+    }
+
+    /// Registers a TTF or OTF font for runtime text. Fails if the id is taken or cosmic-text
+    /// can't read the bytes.
+    #[cfg(feature = "runtime-text")]
+    pub fn add_runtime_font(&mut self, id: FontId, data: Vec<u8>) -> Result<(), String> {
+        if self.font_taken(id) {
+            return Err(format!("{id:?} is already added"));
+        }
+        let family = self.runtime.fonts.add(data)?;
+        self.runtime.families.insert(id, family);
+        Ok(())
+    }
+
+    /// Sets the runtime glyph pages' size and count (default 1024 texels, 4 pages), clearing
+    /// every runtime glyph.
+    #[cfg(feature = "runtime-text")]
+    pub fn set_runtime_glyph_pages(&mut self, page: u32, max_pages: usize) {
+        self.runtime.page_size = page;
+        self.runtime.packer = ShelfPacker::new(page, max_pages);
+        self.runtime.clear_glyphs();
+    }
+
+    /// How many times full runtime glyph pages have been cleared.
+    #[cfg(feature = "runtime-text")]
+    pub fn runtime_glyph_resets(&self) -> u32 {
+        self.runtime.resets
+    }
+
+    /// How many per-bucket runtime text layouts are cached.
+    #[cfg(feature = "runtime-text")]
+    pub fn cached_text_layouts(&self) -> usize {
+        self.runtime.layouts.len()
+    }
+
+    /// A runtime glyph's place at a bucket, rendering and packing it if needed. Err when the
+    /// pages are full.
+    #[cfg(feature = "runtime-text")]
+    fn runtime_glyph(
+        &mut self,
+        gpu: &Gpu,
+        key: GlyphKey,
+        bucket: u32,
+    ) -> Result<Option<RuntimeGlyph>, ()> {
+        if let Some(glyph) = self.runtime.glyphs.get(&(key, bucket)) {
+            return Ok(*glyph);
+        }
+        let Some(field) = self.runtime.fonts.rasterize(key, bucket) else {
+            self.runtime.glyphs.insert((key, bucket), None);
+            return Ok(None);
+        };
+        let (index, (x, y)) = self.runtime.packer.allocate(field.size).ok_or(())?;
+        let size = self.runtime.page_size;
+        if self.runtime.pages.get(index).is_none_or(|p| p.2 != size) {
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("runtime glyph page"),
+                size: extent((size, size)),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let page = self.font_page(gpu, &texture);
+            match self.runtime.pages.get_mut(index) {
+                Some(slot) => {
+                    self.font_pages[slot.0 as usize] = page;
+                    slot.1 = texture;
+                    slot.2 = size;
+                }
+                None => {
+                    self.font_pages.push(page);
+                    let global = self.font_pages.len() as u32 - 1;
+                    self.runtime.pages.push((global, texture, size));
+                }
+            }
+        }
+        let (global, texture, _) = &self.runtime.pages[index];
+        write_rows(gpu, texture, (x, y), &field.rgba, field.size);
+        let glyph = RuntimeGlyph {
+            page: *global,
+            atlas: [x, y, field.size.0, field.size.1],
+            plane: field.plane,
+        };
+        self.runtime.glyphs.insert((key, bucket), Some(glyph));
+        Ok(Some(glyph))
+    }
+
+    /// Makes sure a runtime text has its layout at `bucket`. Err when the glyph pages fill up
+    /// and `may_reset`; otherwise glyphs that don't fit are left out.
+    #[cfg(feature = "runtime-text")]
+    fn runtime_layout(
+        &mut self,
+        gpu: &Gpu,
+        id: TextId,
+        bucket: u32,
+        may_reset: bool,
+    ) -> Result<(), ()> {
+        let frame = self.runtime.frame;
+        if let Some(entry) = self.runtime.layouts.get_mut(&(id, bucket)) {
+            entry.1 = frame;
+            return Ok(());
+        }
+        let Some((spec, shaped)) = self.runtime.texts.get(&id).cloned() else {
+            return Ok(());
+        };
+        let page_size = self.runtime.page_size as f32;
+        let size = spec.size;
+        let mut glyphs = Vec::new();
+        for g in &shaped.glyphs {
+            let glyph = match self.runtime_glyph(gpu, g.key, bucket) {
+                Ok(Some(glyph)) => glyph,
+                Ok(None) => continue,
+                Err(()) if may_reset => return Err(()),
+                Err(()) => continue,
+            };
+            let [l, t, r, b] = glyph.plane;
+            let [x, y, w, h] = glyph.atlas.map(|v| v as f32);
+            glyphs.push(PlacedGlyph {
+                ch: g.ch,
+                rect: [
+                    g.origin.0 + l * size,
+                    g.origin.1 + t * size,
+                    (r - l) * size,
+                    (b - t) * size,
+                ],
+                page: glyph.page,
+                uv: [
+                    x / page_size,
+                    y / page_size,
+                    (x + w) / page_size,
+                    (y + h) / page_size,
+                ],
+            });
+        }
+        let texels_per_unit = bucket as f32 / size;
+        let laid_out = TextLayout {
+            glyphs,
+            size: shaped.size,
+            lines: shaped.lines,
+            color: spec.color,
+            outline: spec.outline.map(|o| (o.color, o.width * texels_per_unit)),
+            shadow: spec
+                .shadow
+                .map(|s| (s.color, s.offset, s.blur * texels_per_unit)),
+            texels_per_unit,
+            range: bucket as f32 / 6.0,
+        };
+        self.runtime.layouts.insert((id, bucket), (laid_out, frame));
+        Ok(())
+    }
+
+    /// Lays out every runtime text in `frame` at the bucket it's drawn at. If the glyph pages
+    /// fill up, they are cleared once and everything is laid out again.
+    #[cfg(feature = "runtime-text")]
+    fn prepare_runtime_text(&mut self, gpu: &Gpu, frame: &Frame) {
+        let mut needed = Vec::new();
+        for pass in [&frame.world, &frame.screen] {
+            for item in &pass.items {
+                let Visual::Text { text, .. } = item.visual else {
+                    continue;
+                };
+                let Some((spec, _)) = self.runtime.texts.get(&text) else {
+                    continue;
+                };
+                let drawn = crate::batch::scale(&pass.view.then_local(item.transform).m);
+                if let Some(bucket) = size_bucket(spec.size as f64 * drawn)
+                    && !needed.contains(&(text, bucket))
+                {
+                    needed.push((text, bucket));
+                }
+            }
+        }
+        for may_reset in [true, false] {
+            let full = needed
+                .iter()
+                .any(|&(text, bucket)| self.runtime_layout(gpu, text, bucket, may_reset).is_err());
+            if !full {
+                break;
+            }
+            self.runtime.clear_glyphs();
+            self.runtime.resets += 1;
+        }
+    }
+
+    /// A bind group for a font page texture.
+    fn font_page(&self, gpu: &Gpu, texture: &wgpu::Texture) -> Page {
+        let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("font page"),
+            layout: &self.page_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &texture.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        Page { bind_group }
+    }
+
+    /// A baked text's layout (runtime texts are laid out per drawn size, at render time).
     pub fn text_layout(&self, id: TextId) -> Option<&TextLayout> {
         self.texts.get(&id).map(|(t, _)| t)
     }
@@ -752,7 +1036,7 @@ impl Renderer {
                 | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
-        write_rows(gpu, &texture, 0, rgba, size);
+        write_rows(gpu, &texture, (0, 0), rgba, size);
         let level = |base_mip_level| {
             texture.create_view(&wgpu::TextureViewDescriptor {
                 base_mip_level,
@@ -836,11 +1120,19 @@ impl Renderer {
         target: &Target,
         clear: Color,
     ) -> Stats {
+        #[cfg(feature = "runtime-text")]
+        self.prepare_runtime_text(gpu, frame);
         let batches = batch(
             frame,
             |id| self.regions.get(&id).copied(),
             |id| self.shapes.contains_key(&id),
-            |id| self.texts.get(&id).map(|(t, first)| (t, *first)),
+            |id, drawn| {
+                let baked = self.texts.get(&id).map(|(t, first)| (t, *first));
+                #[cfg(feature = "runtime-text")]
+                let baked = baked.or_else(|| self.runtime.layout(id, drawn));
+                let _ = drawn;
+                baked
+            },
         );
         for draw in &batches.draws {
             if let Source::Mesh { mesh, bucket } = draw.source {
@@ -963,6 +1255,15 @@ impl Renderer {
         }
         gpu.queue.submit([encoder.finish()]);
         self.meshes.end_frame();
+        #[cfg(feature = "runtime-text")]
+        {
+            let runtime = &mut self.runtime;
+            runtime.frame += 1;
+            let now = runtime.frame;
+            runtime
+                .layouts
+                .retain(|_, (_, used)| now - *used < EVICT_AFTER);
+        }
         batches.stats
     }
 }
@@ -994,12 +1295,18 @@ fn upload_instances(gpu: &Gpu, buffer: &mut Option<wgpu::Buffer>, bytes: &[u8], 
 }
 
 /// Writes rows of RGBA8 texels into a texture's top-left corner, from row `y`.
-fn write_rows(gpu: &Gpu, texture: &wgpu::Texture, y: u32, rgba: &[u8], size: (u32, u32)) {
+fn write_rows(
+    gpu: &Gpu,
+    texture: &wgpu::Texture,
+    (x, y): (u32, u32),
+    rgba: &[u8],
+    size: (u32, u32),
+) {
     gpu.queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture,
             mip_level: 0,
-            origin: wgpu::Origin3d { x: 0, y, z: 0 },
+            origin: wgpu::Origin3d { x, y, z: 0 },
             aspect: wgpu::TextureAspect::All,
         },
         rgba,
@@ -1110,7 +1417,13 @@ impl Ramps {
             let mut grown = Ramps::new(gpu, layout, sampler, capacity);
             for (y, old) in self.rows.iter().enumerate() {
                 if let Some(old) = old {
-                    write_rows(gpu, &grown.texture, y as u32, old, (RAMP_WIDTH as u32, 1));
+                    write_rows(
+                        gpu,
+                        &grown.texture,
+                        (0, y as u32),
+                        old,
+                        (RAMP_WIDTH as u32, 1),
+                    );
                 }
             }
             grown.rows = std::mem::take(&mut self.rows);
@@ -1119,7 +1432,7 @@ impl Ramps {
         write_rows(
             gpu,
             &self.texture,
-            index as u32,
+            (0, index as u32),
             &row,
             (RAMP_WIDTH as u32, 1),
         );

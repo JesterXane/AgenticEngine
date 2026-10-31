@@ -9,7 +9,8 @@ publish.workspace = true
 [dependencies]
 engine-core = { path = "../core" }
 engine-platform = { path = "../platform" }
-engine-render = { path = "../render" }
+# Without runtime text, so `--no-default-features` on engine-render reaches its tests.
+engine-render = { path = "../render", default-features = false }
 
 # Pixel goldens write a PNG when they fail (DECISIONS.md, "Pixel test tools").
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
