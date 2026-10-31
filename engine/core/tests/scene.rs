@@ -346,3 +346,11 @@ fn the_stack_hashes_scenes_inboxes_and_order() {
     );
     undrained.drain_exited();
 }
+
+#[test]
+fn the_directors_plan_lists_each_scenes_schedule() {
+    assert_eq!(
+        director().plan(),
+        "title:\n1. title\nplay:\n1. play\npause:\n1. pause\ndialog:\n1. dialog\n"
+    );
+}

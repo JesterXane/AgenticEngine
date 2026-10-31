@@ -345,6 +345,22 @@ impl<S, I, Sc: Scene> Director<S, I, Sc> {
     }
 }
 
+impl<S, I, Sc> Director<S, I, Sc> {
+    /// Each scene's name and its schedule's plan, in the order given, for agents and debugging.
+    pub fn plan(&self) -> String {
+        self.schedules
+            .iter()
+            .map(|(name, schedule)| {
+                format!(
+                    "{name}:
+{}",
+                    schedule.plan()
+                )
+            })
+            .collect()
+    }
+}
+
 impl<S, I, Sc> fmt::Debug for Director<S, I, Sc> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let names: Vec<&str> = self.schedules.iter().map(|(n, _)| *n).collect();

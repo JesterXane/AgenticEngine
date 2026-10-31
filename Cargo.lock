@@ -1017,6 +1017,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sample-game"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+ "engine-host",
+ "engine-platform",
+ "engine-testkit",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+ "web-sys",
+]
+
+[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

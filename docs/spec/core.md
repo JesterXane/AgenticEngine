@@ -142,6 +142,7 @@ Tests: `tests/ease_enum.rs`, `tests/timeline.rs` (with a 600-step golden coverin
     - `Director::builder(|s| &mut s.scenes).scene(name, schedule)...build()` checks that every name in `NAMES` has exactly one schedule. It returns duplicate, unknown and missing names as `DirectorError`s.
     - `run(&mut state, &input)` runs the lowest active scene not yet run this step, then looks again, so each scene runs at most once per step, bottom to top, and a scene pushed or uncovered mid-step runs in the same step.
     - It panics after 64 scene runs in one step, which only a runaway chain of pushes reaches (my judgment).
+    - `plan()` lists each scene's name and its schedule's plan (Phase 2 step 7).
     - Each schedule clears its own registered queues when it finishes.
 - **`StateHash`** covers each scene and its undelivered events. It leaves out entry ids and the exited outbox, which is outside the simulation.
 

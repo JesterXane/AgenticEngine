@@ -52,7 +52,9 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
 4. **Done (Oct 30): Timelines and tweens** (`engine-core`; `docs/spec/core.md`). Keyframe and event tracks on a playhead, an `Ease` enum, `Lerp`, and a scaled clock with hit-stops generalizing Meat Grinder's dual clock (`death.js` `updateDeath`).
 5. **Done (Oct 30): Scene stack** (`engine-core`; `docs/spec/core.md`). The game's scenes on a stack with immediate transitions, per-scene update and draw flags, per-scene lifecycle inboxes, and a director running each active scene's schedule.
 6. **Camera:** all 22 of Keren's "Scroll Back" techniques in one per-axis pipeline, in two commits. **6a done (Oct 30)** (`engine-core`; `docs/spec/core.md`): locking, averaging, static- and dual-forward focus, the window with push and pull zones, platform- and position-snapping, lerp and spring smoothing, edges, zoom and the offset hook. **6b done (Oct 30):** auto-scroll, camera- and cinematic-paths, projected, target, cue, region and gesture focus, region-based anchors, zoom-to-fit.
-7. **Sample game:** a small game running entirely on systems, with a replay golden.
+7. **Done (Oct 30): Sample game** (`examples/sample-game`). An original tiny side-scroller running entirely on systems: world and flags, one schedule per scene, event queues and a sound outbox, hit-stop, a safe-time playhead, the scene stack (play, paused, win, over) and the camera. A scripted playthrough (`tests/replay.rs`) wins, with golden checkpoints matching natively and as WebAssembly.
+
+**Phase 2 gate: met (Oct 30).**
 
 **Gate:** a small sample game runs entirely on systems, and a recorded input log replays to the same state hash.
 
