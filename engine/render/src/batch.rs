@@ -10,7 +10,7 @@
 //! ([`Source::Font`]) index those. A text with a shadow draws all its shadow glyphs first.
 
 use crate::color::Color;
-use crate::scene::{Frame, MeshId, TextId, TextureId, Visual};
+use crate::scene::{Frame, MeshId, PassFrame, TextId, TextureId, Visual};
 use crate::shapes::bucket;
 use crate::text::TextLayout;
 use crate::transform::Affine;
@@ -124,6 +124,32 @@ pub struct Batches {
     pub stats: Stats,
 }
 
+impl Batches {
+    /// Adds `other`'s draws after these, never merged with them (they may go to another
+    /// target), with their instance ranges shifted past these instances. Returns the range of
+    /// the added draws.
+    pub fn append(&mut self, other: Batches) -> Range<usize> {
+        let start = self.draws.len();
+        let sprites = self.instances.len() as u32;
+        let texts = self.text_instances.len() as u32;
+        for mut draw in other.draws {
+            let base = match draw.source {
+                Source::Font(_) => texts,
+                Source::Page(_) | Source::Mesh { .. } => sprites,
+            };
+            draw.instances = draw.instances.start + base..draw.instances.end + base;
+            self.draws.push(draw);
+        }
+        self.instances.extend(other.instances);
+        self.text_instances.extend(other.text_instances);
+        self.stats.draws += other.stats.draws;
+        self.stats.mesh_draws += other.stats.mesh_draws;
+        self.stats.instances += other.stats.instances;
+        self.stats.skipped += other.stats.skipped;
+        start..self.draws.len()
+    }
+}
+
 fn tinted(color: Color, tint: Color) -> [f32; 4] {
     let c = color.multiply(tint);
     [c.r, c.g, c.b, c.a]
@@ -192,8 +218,18 @@ pub fn batch<'a>(
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
 ) -> Batches {
+    batch_passes(&[&frame.world, &frame.screen], region, mesh_known, text)
+}
+
+/// Batches `passes` in order, as [`batch`] does a frame's two passes.
+pub fn batch_passes<'a>(
+    passes: &[&PassFrame],
+    region: impl Fn(TextureId) -> Option<Region>,
+    mesh_known: impl Fn(MeshId) -> bool,
+    text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
+) -> Batches {
     let mut out = Batches::default();
-    for pass in [&frame.world, &frame.screen] {
+    for &pass in passes {
         for item in &pass.items {
             let (source, instance) = match item.visual {
                 Visual::Group => continue,

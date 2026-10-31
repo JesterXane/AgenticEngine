@@ -93,6 +93,9 @@ fn sprite(texture: TextureId, texels: f64, size: f64, anchor: f64, tint: Color) 
 /// the default mip levels, and the blob with none.
 pub fn renderer(gpu: &Gpu, samples: u32) -> Renderer {
     let mut renderer = Renderer::with_samples(gpu, samples).unwrap();
+    // The scenes recorded before layer groups keep the 8-bit path (DECISIONS.md, "Layer groups
+    // and HDR"); their goldens are unchanged.
+    renderer.set_hdr(gpu, false).unwrap();
     let mut art = AtlasBuilder::default();
     art.add(GRADIENT, gradient());
     art.add(CHECKER, checker());
@@ -776,4 +779,157 @@ pub fn check_presented(rgba: &[u8]) -> Result<(), String> {
         return Err(format!("the checker is {grey:?}"));
     }
     Ok(())
+}
+
+pub const GROUP_SIZE: (u32, u32) = (128, 72);
+const GROUP_VIEWPORT: (f64, f64) = (128.0, 72.0);
+
+/// The layer-group scene: a background group at half resolution and half parallax, the
+/// playfield, a foreground group zoomed 1.2x with matching parallax, and a screen sprite.
+pub fn draw_group_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> Stats {
+    use engine_render::groups::LayerGroup;
+    let mut far = LayerGroup::new(-100..=-10);
+    far.scale = 0.5;
+    far.parallax = (0.5, 0.5);
+    let mut near = LayerGroup::new(10..=20);
+    near.parallax = (1.2, 1.2);
+    near.zoom = 1.2;
+    renderer.set_groups(vec![far, near]).unwrap();
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (64.0, 36.0),
+        zoom: 1.0,
+    });
+    let white = Color::WHITE;
+    let world = Pass::World;
+    scene.add(
+        world,
+        None,
+        -50,
+        sprite(GRADIENT, 16.0, 48.0, 0.0, white),
+        Transform::at(20.0, 10.0),
+    );
+    scene.add(
+        world,
+        None,
+        0,
+        sprite(BLOB, 16.0, 32.0, 0.0, white),
+        Transform::at(60.0, 30.0),
+    );
+    let green = Color::linear(0.5, 1.0, 0.5, 1.0);
+    scene.add(
+        world,
+        None,
+        15,
+        sprite(GRADIENT, 16.0, 24.0, 0.0, green),
+        Transform::at(100.0, 10.0),
+    );
+    scene.add(
+        Pass::Screen,
+        None,
+        0,
+        sprite(BLOB, 16.0, 12.0, 0.0, white),
+        Transform::at(4.0, 56.0),
+    );
+    let frame = scene.frame(1.0, GROUP_VIEWPORT);
+    renderer.render(gpu, &frame, GROUP_VIEWPORT, target, background())
+}
+
+/// Parallax and zoom put each group where its own view says, and the UI is on top.
+pub fn check_group_scene(stats: Stats, rgba: &[u8]) -> Result<(), String> {
+    if (stats.draws, stats.instances, stats.skipped) != (4, 4, 0) {
+        return Err(format!("stats {stats:?}"));
+    }
+    let pixel = |x, y| pixel(rgba, GROUP_SIZE.0, x, y);
+    let checks: [(&str, (u32, u32), bool); 5] = [
+        ("the corner is background", (0, 0), true),
+        // With half parallax the background sprite sits at (52, 28), not (20, 10).
+        (
+            "the background sprite moved with half parallax",
+            (25, 15),
+            true,
+        ),
+        ("the background sprite is drawn", (95, 70), false),
+        // Zoomed 1.2x with 1.2 parallax the foreground sprite starts at (92, -4), not (100, 10).
+        ("the foreground sprite moved with its zoom", (95, 5), false),
+        ("the UI sprite is drawn", (9, 61), false),
+    ];
+    for (what, (x, y), is_background) in checks {
+        if (pixel(x, y) == BACKGROUND) != is_background {
+            return Err(format!("{what}: ({x}, {y}) is {:?}", pixel(x, y)));
+        }
+    }
+    Ok(())
+}
+
+/// The HDR proof: two additive white glows (2.0 in linear light together) in a back group,
+/// under a 50% black veil in a front group. Returns the middle pixel: white in HDR, where the
+/// sum survives to the veil; mid grey in 8-bit, where the back group's target clamps it to 1.
+pub const HDR_PROOF_SIZE: (u32, u32) = (64, 48);
+
+pub fn draw_hdr_proof(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    use engine_render::groups::LayerGroup;
+    let white = TextureId(9);
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.add(white, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    let veil = Shape {
+        parts: vec![Part::fill(
+            Path::rect(0.0, 0.0, 64.0, 48.0),
+            Paint::Solid(Color::linear(0.0, 0.0, 0.0, 0.5)),
+        )],
+    };
+    renderer.add_shape(gpu, MeshId(40), veil).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=-1), LayerGroup::new(1..=10)])
+        .unwrap();
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (32.0, 24.0),
+        zoom: 1.0,
+    });
+    // Alpha 0: premultiplied "over" adds the color.
+    let glow = Color {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 0.0,
+    };
+    for _ in 0..2 {
+        let visual = sprite(white, 4.0, 64.0, 0.0, glow);
+        scene.add(Pass::World, None, -5, visual, Transform::IDENTITY);
+    }
+    let veil = Visual::Mesh {
+        mesh: MeshId(40),
+        tint: Color::WHITE,
+    };
+    scene.add(Pass::World, None, 5, veil, Transform::IDENTITY);
+    let viewport = (64.0, 48.0);
+    renderer.render(
+        gpu,
+        &scene.frame(1.0, viewport),
+        viewport,
+        target,
+        Color::BLACK,
+    );
+}
+
+/// The proof's middle pixel: 255 in HDR (2.0 under the 50% veil is 1.0); in 8-bit the 1.0
+/// under the veil, about 0.5 linear (alpha stored as 128/255 in the 8-bit group target), which
+/// is 187 or 188 in sRGB.
+pub fn check_hdr_proof(hdr: bool, rgba: &[u8]) -> Result<(), String> {
+    let [r, g, b, a] = pixel(rgba, HDR_PROOF_SIZE.0, 32, 24);
+    let ok = r == g
+        && g == b
+        && a == 255
+        && if hdr {
+            r == 255
+        } else {
+            (187..=188).contains(&r)
+        };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("hdr {hdr}: the middle is {:?}", [r, g, b, a]))
+    }
 }

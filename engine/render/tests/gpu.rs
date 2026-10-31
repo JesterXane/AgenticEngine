@@ -679,3 +679,118 @@ fn presenting_letterboxes_and_upscales_into_the_surface() {
         assert!(worst <= Some(1), "{r:?}: off by {worst:?}");
     }
 }
+
+#[test]
+fn the_pinned_rasterizers_render_hdr_and_renderers_start_with_it_on() {
+    use engine_render::renderer::{Renderer, hdr_support};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        for samples in [1, 4] {
+            hdr_support(&gpu, samples).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+        }
+        let mut renderer = Renderer::new(&gpu);
+        assert!(renderer.hdr(), "{r:?}");
+        renderer.set_hdr(&gpu, false).unwrap();
+        assert!(!renderer.hdr());
+        renderer.set_hdr(&gpu, true).unwrap();
+        assert!(renderer.hdr());
+    }
+}
+
+#[test]
+fn layer_groups_are_checked_when_set() {
+    use engine_render::groups::LayerGroup;
+    use engine_render::renderer::Renderer;
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = Renderer::new(&gpu);
+    assert!(renderer.groups().is_empty());
+    let overlapping = vec![LayerGroup::new(0..=5), LayerGroup::new(5..=9)];
+    let err = renderer.set_groups(overlapping).unwrap_err();
+    assert!(err.contains("overlap"), "{err}");
+    let mut far = LayerGroup::new(-9..=-1);
+    far.scale = 0.53;
+    renderer
+        .set_groups(vec![LayerGroup::new(0..=5), far])
+        .unwrap();
+    let scales: Vec<f64> = renderer.groups().iter().map(|g| g.scale).collect();
+    assert_eq!(scales, [0.5, 1.0], "sorted and rounded");
+    renderer.set_groups(Vec::new()).unwrap();
+    assert!(renderer.groups().is_empty());
+}
+
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const GROUP_GOLDENS_HDR: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xb525899923bbb797),
+    (Rasterizer::Lavapipe, 0x04e2da728bc450c0),
+];
+const GROUP_GOLDENS_8BIT: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x5eba300450038a2b),
+    (Rasterizer::Lavapipe, 0x4c3269966ab02824),
+];
+
+/// Whether HDR is on, the golden's name and the goldens.
+type Mode<'a> = (bool, &'a str, &'a [(Rasterizer, u64)]);
+
+#[test]
+fn layer_groups_match_their_goldens_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "groups-hdr", &GROUP_GOLDENS_HDR),
+        (false, "groups-8bit", &GROUP_GOLDENS_8BIT),
+    ];
+    for r in NATIVE {
+        for (hdr, name, goldens) in modes {
+            let gpu = gpu(r).unwrap();
+            let mut renderer = common::renderer(&gpu, 4);
+            renderer.set_hdr(&gpu, hdr).unwrap();
+            let target = Target::new(&gpu, common::GROUP_SIZE);
+            let stats = common::draw_group_scene(&gpu, &mut renderer, &target);
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            common::check_group_scene(stats, &rgba).unwrap_or_else(|e| {
+                panic!(
+                    "{r:?} {name}: {e}{}",
+                    write_failure(name, r, common::GROUP_SIZE, &rgba)
+                )
+            });
+            assert_pixels(name, r, target.size, &rgba, goldens);
+        }
+    }
+}
+
+#[test]
+fn hdr_keeps_light_above_white_until_the_output() {
+    use engine_render::renderer::Renderer;
+    for r in NATIVE {
+        for hdr in [true, false] {
+            let gpu = gpu(r).unwrap();
+            let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+            renderer.set_hdr(&gpu, hdr).unwrap();
+            let target = Target::new(&gpu, common::HDR_PROOF_SIZE);
+            common::draw_hdr_proof(&gpu, &mut renderer, &target);
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            common::check_hdr_proof(hdr, &rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+        }
+    }
+}
+
+/// The scene format keeps 6 mantissa bits for red and green and 5 for blue, so HDR may differ
+/// from 8-bit by a few sRGB levels; 3 is the most measured on WARP and lavapipe.
+#[test]
+fn without_groups_hdr_draws_what_8_bit_draws_within_rounding() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut drawn = Vec::new();
+        for hdr in [false, true] {
+            let mut renderer = common::renderer(&gpu, 4);
+            renderer.set_hdr(&gpu, hdr).unwrap();
+            let target = Target::new(&gpu, common::SIZE);
+            common::draw_sprite_scene(&gpu, &mut renderer, &target);
+            drawn.push(block_on(read_rgba(&gpu, &target)).unwrap());
+        }
+        let worst = drawn[0]
+            .iter()
+            .zip(&drawn[1])
+            .map(|(a, b)| a.abs_diff(*b))
+            .max();
+        assert!(worst <= Some(3), "{r:?}: off by {worst:?}");
+    }
+}

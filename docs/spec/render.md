@@ -4,7 +4,7 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
 
 ## Colors (`color`)
 
-- **`Color`:** linear light with premultiplied alpha, as f32 components in [0, 1].
+- **`Color`:** linear light with premultiplied alpha, as f32 components, usually in [0, 1]. Color above 1 is light brighter than white: kept in HDR, clamped by 8-bit targets.
     - `Color::linear(r, g, b, a)` premultiplies straight linear components.
     - `Color::srgb8(r, g, b, a)` decodes straight sRGB bytes with the IEC 61966-2-1 curve, using the engine's libm functions, so it is the same on every target.
     - `to_srgb8()` reverses it. All 256 grey levels round-trip exactly, and fully transparent gives `[0, 0, 0, 0]`.
@@ -34,14 +34,14 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
 - **Camera:** `View::from_camera(&camera)` is the engine camera's view center (shake offset included) and zoom. A render-sync system passes it to `set_view` each step, or to `teleport_view` on a cut.
 - **Interpolation:** `begin_step()` copies each node's (and the view's) current transform to its previous one, and `set_*` changes the current. `frame(alpha, viewport)` blends by alpha, so motion is smooth at display rates above the step rate. `teleport` and `teleport_view` skip the blend.
 - **Draw order** within a pass: by layer, then tree order (depth-first, a node before its children, siblings and roots in insertion order). Hiding a node hides its subtree.
-- **`Frame`:** a world `PassFrame` and a screen `PassFrame`, each with its map to logical viewport pixels and its `DrawItem`s (node, layer, transform, visual) in draw order.
+- **`Frame`:** a world `PassFrame` and a screen `PassFrame`, each with its map to logical viewport pixels and its `DrawItem`s (node, layer, transform, visual) in draw order, plus the interpolated `View` the world pass was made with (`View::matrix(viewport)` is its map).
 
 ## GPU (`gpu`, Phase 3a step 2)
 
 - **wgpu `=30.0.1`**, re-exported as `engine_render::wgpu`.
     - Native builds compile the DX12, Metal and Vulkan backends.
     - The web build compiles WebGL2 only.
-- **`Gpu::new(adapter)`** (async) opens a device with wgpu's WebGL2 limits (`Limits::downlevel_webgl2_defaults`), raised only to the adapter's texture sizes. Natively it also requests the timestamp-query features the adapter has, for GPU timing. WARP and lavapipe have all three. Code that runs natively therefore also fits the web floor: no storage buffers, 16 KiB uniform bindings.
+- **`Gpu::new(adapter)`** (async) opens a device with wgpu's WebGL2 limits (`Limits::downlevel_webgl2_defaults`), raised only to the adapter's texture sizes. Natively it also requests the timestamp-query features the adapter has, for GPU timing. WARP and lavapipe have all three. It also requests `RG11B10UFLOAT_RENDERABLE` where the adapter has it, for the HDR scene target. Code that runs natively therefore also fits the web floor: no storage buffers, 16 KiB uniform bindings.
 - **`Target::new(gpu, size)`** is an offscreen `Rgba8UnormSrgb` texture (`TARGET_FORMAT`), stored as sRGB and blended in linear light. `clear(gpu, color)` fills it.
 - **`read_rgba(gpu, target)`** (async) returns tightly packed sRGB RGBA bytes, top row first.
     - It copies with rows padded to wgpu's 256-byte alignment, then strips the padding.
@@ -112,7 +112,8 @@ Tests:
 
 ## Batching (`batch`)
 
-- **`batch(frame, region, mesh_known, text)`** turns a frame into instances in draw order: the world pass, then the screen pass.
+- **`batch(frame, region, mesh_known, text)`** turns a frame into instances in draw order: the world pass, then the screen pass. `batch_passes(passes, ...)` does the same for any list of passes.
+- **`Batches::append(other)`** adds another batch's draws after these, never merged with them, with their instance ranges shifted past these instances, and returns the added draws' range. The renderer batches each layer group and the screen pass this way, into one instance upload.
     - A run of consecutive sprites on the same page (`Source::Page`), or of the same mesh at the same zoom bucket (`Source::Mesh`), is one instanced `Draw`. Anything else breaks the batch, and the decided order is never changed.
     - A mesh's bucket comes from the larger axis scale of its view-times-node transform. A mesh at zero or non-finite scale draws nothing and isn't counted.
     - Groups draw nothing. Sprites, meshes and texts whose id isn't loaded are skipped and counted.
@@ -143,6 +144,22 @@ Tests:
     - **Runtime text** (1 and 4 samples, with the feature): the same texts shaped at run time, plus a ligature, an accent, runes from the fallback font and text drawn 4× bigger. The checks count fill, outline, shadow, rotated-line and zoomed-text pixels. On WARP and lavapipe its 1-sample and 4-sample images are identical, since every glyph quad's edge is fully transparent padding.
 - GPU tests also cover runtime font errors, per-bucket layouts and their eviction, and clearing full glyph pages.
 
+## Layer groups and HDR (`groups`, `renderer`, Phase 3b step 1)
+
+- **`LayerGroup { layers, scale, parallax, zoom }`:** a range of world layers drawn into its own offscreen target. `LayerGroup::new(layers)` has scale 1, parallax (1, 1) and zoom 1. `view(camera_view)` is the group's view: the center times the parallax, the zoom times the zoom factor. Parallax 0 stays put, 1 moves with the playfield, above 1 rushes past.
+- **`validate(groups)`:** layer ranges must not be empty or overlap; scales must be 0.25 (`MIN_SCALE`) to 1; zooms above 0; parallax finite. Returns the groups sorted back to front, with scales rounded to sixteenths.
+- **`split(frame, groups, viewport)`** splits the world pass, back to front. Layers outside every group form implicit groups between them (scale 1, the camera's view), spanning the layers they hold. Groups with nothing to draw are left out. Each `GroupFrame` holds its group, whether it's implicit, and a `Frame` with its world items through its view and no screen items.
+- **In the renderer:** `set_groups(groups)` (validated; none means one implicit group) and `groups()`. `hdr()` and `set_hdr(gpu, on)`: a new renderer renders HDR where `hdr_support(gpu, samples)` passes, and turning it on elsewhere fails, leaving it off.
+    - **`hdr_support`:** `Rgba16Float` (`HDR_GROUP_FORMAT`) must be renderable, blendable and filterable with the renderer's samples, and `Rg11b10Ufloat` (`HDR_SCENE_FORMAT`) with 1. On WebGL2 that needs the color-buffer-float extensions (wgpu-hal 30.0.1 `src/gles/adapter.rs`); on WebGPU backends the scene format also needs the device feature. WARP, lavapipe and SwiftShader's WebGL2 pass with 1 and 4 samples.
+    - **Frames with groups or HDR:** each group draws into its own target, its target size times its scale, cleared transparent, with MSAA only at scale 1 (MSAA targets are shared per format and size). In HDR the group targets are `Rgba16Float`, and they composite back to front, upscaled linearly, into an `Rg11b10Ufloat` scene target cleared to the clear color; the output pass copies the scene (values above 1 clamp until tone mapping in step 6). In 8-bit the group targets are `Rgba8UnormSrgb` and composite straight over the cleared output. The screen pass draws last, onto the output, at full resolution.
+    - **8-bit without groups** draws straight into the target, as before groups, so the goldens recorded before them are unchanged; they pin 8-bit with `set_hdr(gpu, false)`.
+    - Group targets and pipelines (per kind, format and sample count) are made on first use and kept.
+- **HDR precision:** the scene format keeps 6 mantissa bits for red and green and 5 for blue, so a frame without groups drawn in HDR is within 3 sRGB levels of the 8-bit one on WARP and lavapipe.
+
+Tests: `tests/groups.rs` (headless: validation, assignment, implicit groups, views, the frame's view); `tests/batch.rs` (passes and appending). `tests/gpu.rs` and `tests/browser.rs`: HDR support and the default, set-time validation, the HDR-against-8-bit bound, and two scenes:
+- **Layer groups** (4 samples, HDR and 8-bit goldens on WARP, lavapipe and SwiftShader): a background group at half scale and half parallax, the playfield, a foreground group at 1.2× zoom and parallax, and a screen sprite. The checks cover the stats, that each group's sprite moved where its view puts it, and the UI on top.
+- **HDR proof** (1 sample): two additive white glows (2.0 together) in a back group under a 50% black veil in a front group. The middle is white in HDR, and 187 or 188 in 8-bit, where the back group's target clamps the glow to 1.
+
 ## Render scale (`scale`, step 6)
 
 - **`RenderScale::new(quality)`:** a factor from 0.5 to 1, rounded to 1/16. `target_size(viewport.render_size())` is the render target's size at the current factor (at least 1×1).
@@ -155,7 +172,7 @@ Tests:
 ## Timing and the overlay (`timing`, `renderer`, step 6)
 
 - **CPU:** `renderer.set_clock(clock)` (the engine's `Clock`; the host passes its own). `timings()` then gives the last frame's `FrameTimings` in milliseconds: text preparation, batching (with the overlay), uploads, encoding and submitting, the total, and the interval since the previous frame started.
-- **GPU** (native; wgpu-profiler `=0.28.0`, without puffin or tracy): the frame's render pass is timed through its timestamp writes, and each draw through queries nested inside it. `gpu_timings()` gives the latest finished frame's `GpuTimings` (frame, sprites, meshes, text), a few frames late.
+- **GPU** (native; wgpu-profiler `=0.28.0`, without puffin or tracy): the frame's render passes (the output's, and with layer groups or HDR each group's and the scene's) are timed through their timestamp writes and summed, and each draw through queries nested inside its pass. `gpu_timings()` gives the latest finished frame's `GpuTimings` (frame, sprites, meshes, text), a few frames late.
     - There are none on WebGL2, on adapters without timestamps, or after `set_gpu_timing(false)`.
     - Uploads go through `queue.write_*`, which GPU timestamps can't time, and mip levels are rendered when an atlas loads, not per frame. So neither has a GPU scope.
 - **`frame_cost_ms()`:** the GPU frame time where there is one, else the CPU interval, for dynamic resolution.
@@ -183,4 +200,4 @@ Tests: `tests/color_transform.rs`, `tests/scene.rs`.
 
 ## Open
 
-- **Dynamic text:** the renderer reaches a game only in `Game::load`, so a game registers every string it shows up front, as the sample game does. A per-frame graphics hook is left for later.
+- **Dynamic text:** the renderer reaches a game only in `Game::load`, so a game registers every string it shows up front, as the sample game does. A per-frame graphics hook is left for later. The same holds for layer groups: a game sets them in `load`.

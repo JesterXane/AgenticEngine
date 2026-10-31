@@ -76,7 +76,7 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
 
     **3a gate: met (Oct 31).**
 - **3b, look** (`DECISIONS.md`, "Phase 3b plan"; research in `reports/Ori and Hollow Knight look techniques.md`). Steps:
-    1. Layer groups with their own targets and render scale; the HDR scene format with an 8-bit fallback.
+    1. **Done (Oct 31):** layer groups with their own targets, render scale, parallax and zoom (`engine/render/src/groups.rs`); HDR (`Rgba16Float` groups into an `Rg11b10Ufloat` scene) with an 8-bit fallback, on by default where the device renders it. Goldens on WARP, lavapipe and SwiftShader; the earlier goldens are unchanged.
     2. Per-group blur (layered depth of field) and fog.
     3. Lighting I: light buffer, glow shapes, light-ray sprites.
     4. Lighting II: six-way painted light maps.

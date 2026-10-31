@@ -117,6 +117,7 @@ mod host {
         viewport: Option<Viewport>,
         loads: u32,
         adapter: String,
+        hdr: Option<bool>,
     }
 
     struct Probe(Rc<RefCell<Log>>);
@@ -176,6 +177,7 @@ mod host {
             let mut log = self.0.borrow_mut();
             log.loads += 1;
             log.adapter = graphics.gpu.adapter.get_info().name;
+            log.hdr = Some(graphics.renderer.hdr());
         }
     }
 
@@ -264,6 +266,8 @@ mod host {
             "{:?}",
             log.borrow()
         );
+        // HDR is on by default, and SwiftShader's WebGL2 renders it.
+        assert_eq!(log.borrow().hdr, Some(true));
         {
             let log = log.borrow();
             assert!(log.draws > 0);

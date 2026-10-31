@@ -212,3 +212,53 @@ async fn presenting_letterboxes_and_upscales_on_swiftshader() {
     let worst = rgba.iter().zip(&plain).map(|(a, b)| a.abs_diff(*b)).max();
     assert!(worst <= Some(1), "off by {worst:?}");
 }
+
+#[wasm_bindgen_test]
+async fn swiftshader_renders_hdr_and_renderers_start_with_it_on() {
+    use engine_render::renderer::{Renderer, hdr_support};
+    let gpu = gpu_swiftshader().await.unwrap();
+    for samples in [1, 4] {
+        hdr_support(&gpu, samples).unwrap();
+    }
+    assert!(Renderer::new(&gpu).hdr());
+}
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const GROUP_GOLDENS_HDR: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xf810240a1c53bcff)];
+const GROUP_GOLDENS_8BIT: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xc97b1ce5e2e529be)];
+
+/// Whether HDR is on, the golden's name and the goldens.
+type Mode<'a> = (bool, &'a str, &'a [(Rasterizer, u64)]);
+
+#[wasm_bindgen_test]
+async fn layer_groups_match_their_goldens_on_swiftshader_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "groups-hdr", &GROUP_GOLDENS_HDR),
+        (false, "groups-8bit", &GROUP_GOLDENS_8BIT),
+    ];
+    for (hdr, name, goldens) in modes {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::GROUP_SIZE);
+        let stats = common::draw_group_scene(&gpu, &mut renderer, &target);
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::check_group_scene(stats, &rgba).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let r = Rasterizer::SwiftShader;
+        assert_pixels(name, r, target.size, &rgba, goldens);
+    }
+}
+
+#[wasm_bindgen_test]
+async fn hdr_keeps_light_above_white_until_the_output_on_swiftshader() {
+    use engine_render::renderer::Renderer;
+    for hdr in [true, false] {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::HDR_PROOF_SIZE);
+        common::draw_hdr_proof(&gpu, &mut renderer, &target);
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::check_hdr_proof(hdr, &rgba).unwrap();
+    }
+}

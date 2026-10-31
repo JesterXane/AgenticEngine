@@ -13,15 +13,25 @@
 //! - **Timing:** CPU timings from the engine's `Clock` when the game gives one, GPU timings
 //!   from wgpu-profiler where the adapter has timestamps ([`crate::timing`]), and an optional
 //!   on-screen overlay drawn last.
-//! - **Frames:** [`Renderer::render`] clears the frame, draws the [`batch`]es in the decided
-//!   order with premultiplied "over" blending, and, with 4 MSAA samples, resolves into the
-//!   target.
+//! - **Frames:** [`Renderer::render`] clears the frame, draws the batches in the decided order
+//!   with premultiplied "over" blending, and, with 4 MSAA samples, resolves into the target.
+//! - **Layer groups and HDR** (`DECISIONS.md`, "Layer groups and HDR"): with layer groups set or
+//!   HDR on, each group ([`crate::groups`]) draws into its own offscreen target at its own scale
+//!   (MSAA only at full scale), cleared transparent. In HDR the groups are
+//!   [`HDR_GROUP_FORMAT`] and composite back to front, upscaled linearly, into one
+//!   [`HDR_SCENE_FORMAT`] scene target cleared to the clear color, which is then copied to the
+//!   output (clamped there until tone mapping). In 8-bit the groups composite straight over the
+//!   cleared output. The screen pass draws last, onto the output. In 8-bit without groups the
+//!   frame draws straight into the target, as before groups.
 
 use crate::atlas::{AtlasBuilder, MAX_PAGE};
-use crate::batch::{INSTANCE_BYTES, Region, Source, Stats, TEXT_INSTANCE_BYTES, batch};
+use crate::batch::{
+    Batches, Draw, INSTANCE_BYTES, Region, Source, Stats, TEXT_INSTANCE_BYTES, batch_passes,
+};
 use crate::color::Color;
 use crate::gpu::{Gpu, TARGET_FORMAT, Target};
-use crate::scene::{Frame, MeshId, TextId, TextureId};
+use crate::groups::{LayerGroup, split, validate};
+use crate::scene::{Frame, MeshId, PassFrame, TextId, TextureId};
 use crate::shapes::{
     BucketCache, MESH_VERTEX_BYTES, RAMP_WIDTH, Shape, bucket_tolerance, ramp, tessellate,
 };
@@ -36,8 +46,8 @@ use crate::{
 };
 use std::collections::HashMap;
 
-use crate::timing::GpuTimer;
 pub use crate::timing::{FrameTimings, GpuTimings};
+use crate::timing::{GpuTimer, Query};
 use engine_platform::timing::Clock;
 use std::collections::VecDeque;
 
@@ -60,6 +70,46 @@ pub struct Overlay {
 
 /// MSAA samples unless the game picks 1.
 pub const DEFAULT_SAMPLES: u32 = 4;
+
+/// What layer groups render into in HDR: half floats with premultiplied alpha, so groups can
+/// composite over each other.
+pub const HDR_GROUP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// What the groups composite into in HDR: opaque packed floats, for the later post passes.
+pub const HDR_SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg11b10Ufloat;
+
+/// Whether `gpu` can render HDR with `samples` MSAA samples: both HDR formats must be
+/// renderable, blendable and filterable, and the group format must take the samples. On WebGL2
+/// that needs the color-buffer-float extensions (wgpu-hal's GL adapter checks them); on WebGPU
+/// backends the scene format needs the `RG11B10UFLOAT_RENDERABLE` feature too, which
+/// [`Gpu::new`] asks for where the adapter has it.
+pub fn hdr_support(gpu: &Gpu, samples: u32) -> Result<(), String> {
+    use wgpu::{TextureFormatFeatureFlags as Flags, TextureUsages as Usages};
+    for (format, samples) in [(HDR_GROUP_FORMAT, samples), (HDR_SCENE_FORMAT, 1)] {
+        let features = gpu.adapter.get_texture_format_features(format);
+        let usable = features
+            .allowed_usages
+            .contains(Usages::RENDER_ATTACHMENT | Usages::TEXTURE_BINDING)
+            && features
+                .flags
+                .contains(Flags::FILTERABLE | Flags::BLENDABLE)
+            && features.flags.sample_count_supported(samples);
+        if !usable {
+            return Err(format!(
+                "this adapter can't render, blend and filter {format:?} with {samples} samples"
+            ));
+        }
+    }
+    let downlevel = !gpu
+        .adapter
+        .get_downlevel_capabilities()
+        .flags
+        .contains(wgpu::DownlevelFlags::WEBGPU_TEXTURE_FORMAT_SUPPORT);
+    let feature = wgpu::Features::RG11B10UFLOAT_RENDERABLE;
+    if !downlevel && !gpu.device.features().contains(feature) {
+        return Err(format!("the device was opened without {feature:?}"));
+    }
+    Ok(())
+}
 
 const SPRITE_SHADER: &str = r#"
 struct Globals { viewport: vec2<f32>, ramp_rows: f32, unused: f32 };
@@ -244,6 +294,31 @@ const MIP_SHADER: &str = r#"
 }
 "#;
 
+/// Draws an offscreen target over the whole pass, sampled linearly (upscaling smaller group
+/// targets), as it is: premultiplied.
+const COMPOSITE_SHADER: &str = r#"
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var source_sampler: sampler;
+
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex fn vs(@builtin(vertex_index) v: u32) -> Out {
+    // One triangle covering the target.
+    let p = vec2<f32>(f32((v << 1u) & 2u), f32(v & 2u));
+    var out: Out;
+    out.position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    out.uv = vec2(p.x, 1.0 - p.y);
+    return out;
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    return textureSample(source, source_sampler, in.uv);
+}
+"#;
+
 /// A loaded atlas, for [`Renderer::unload_atlas`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AtlasHandle(usize);
@@ -263,12 +338,195 @@ struct StoredShape {
     rows: Vec<u32>,
 }
 
-/// Which pipeline a render pass has bound.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Bound {
+/// A pipeline's job. Pipelines are made per kind, target format and sample count on first use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Kind {
     Sprites,
     Meshes,
     Text,
+    /// An offscreen target drawn over the pass with premultiplied "over" blending.
+    Over,
+    /// An offscreen target copied into the pass.
+    Copy,
+}
+
+const ITEM_KINDS: [Kind; 3] = [Kind::Sprites, Kind::Meshes, Kind::Text];
+
+type PipelineKey = (Kind, wgpu::TextureFormat, u32);
+
+/// An offscreen color target, with a bind group to composite it.
+struct Offscreen {
+    format: wgpu::TextureFormat,
+    size: (u32, u32),
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+}
+
+/// Makes `slot` a `format` target of `size`, keeping the one there when it already is.
+fn fit_offscreen(
+    slot: &mut Option<Offscreen>,
+    gpu: &Gpu,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    format: wgpu::TextureFormat,
+    size: (u32, u32),
+) {
+    if slot
+        .as_ref()
+        .is_some_and(|t| t.format == format && t.size == size)
+    {
+        return;
+    }
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("offscreen layer"),
+        size: extent(size),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("offscreen layer"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    });
+    *slot = Some(Offscreen {
+        format,
+        size,
+        view,
+        bind_group,
+    });
+}
+
+/// A target's size at a group's scale, at least one pixel.
+fn scaled((width, height): (u32, u32), scale: f64) -> (u32, u32) {
+    let side = |v: u32| ((v as f64 * scale).round() as u32).max(1);
+    (side(width), side(height))
+}
+
+/// Begins a pass into `view`, through `msaa` when given (resolved into `view`).
+fn begin_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    label: &str,
+    view: &wgpu::TextureView,
+    msaa: Option<&wgpu::TextureView>,
+    load: wgpu::LoadOp<wgpu::Color>,
+    query: &Query,
+) -> wgpu::RenderPass<'e> {
+    let (view, resolve_target, store) = match msaa {
+        Some(msaa) => (msaa, Some(view), wgpu::StoreOp::Discard),
+        None => (view, None, wgpu::StoreOp::Store),
+    };
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        timestamp_writes: GpuTimer::pass_writes(query),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target,
+            ops: wgpu::Operations { load, store },
+        })],
+        ..Default::default()
+    })
+}
+
+/// What drawing a batch's draws reads.
+struct Resources<'a> {
+    pipelines: &'a HashMap<PipelineKey, wgpu::RenderPipeline>,
+    globals: &'a wgpu::BindGroup,
+    pages: &'a [Option<Page>],
+    font_pages: &'a [Page],
+    meshes: &'a BucketCache<Option<GpuMesh>>,
+    ramps: &'a wgpu::BindGroup,
+    instances: &'a wgpu::Buffer,
+    text_instances: &'a wgpu::Buffer,
+}
+
+impl Resources<'_> {
+    /// Draws `draws` into `pass` with the pipelines for `format` and `samples`, timing each
+    /// draw by kind under `parent`.
+    fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        draws: &[Draw],
+        (format, samples): (wgpu::TextureFormat, u32),
+        timer: &mut GpuTimer,
+        parent: &Query,
+    ) {
+        let mut bound = None;
+        let mut bind = |pass: &mut wgpu::RenderPass, kind: Kind| {
+            if bound != Some(kind) {
+                pass.set_pipeline(&self.pipelines[&(kind, format, samples)]);
+                pass.set_bind_group(0, self.globals, &[]);
+                bound = Some(kind);
+                true
+            } else {
+                false
+            }
+        };
+        for draw in draws {
+            let count = draw.instances.len() as u32;
+            // Each draw's instances start at its buffer offset, so draws don't rely on a base
+            // instance.
+            let label = match draw.source {
+                Source::Page(_) => "sprites",
+                Source::Mesh { .. } => "meshes",
+                Source::Font(_) => "text",
+            };
+            let query = timer.begin(label, pass, parent);
+            match draw.source {
+                Source::Page(page) => {
+                    let page = self.pages[page as usize].as_ref().expect("a loaded page");
+                    bind(pass, Kind::Sprites);
+                    pass.set_bind_group(1, &page.bind_group, &[]);
+                    pass.set_vertex_buffer(
+                        0,
+                        instance_slice(self.instances, &draw.instances, INSTANCE_BYTES),
+                    );
+                    pass.draw(0..4, 0..count);
+                }
+                Source::Font(page) => {
+                    bind(pass, Kind::Text);
+                    let page = &self.font_pages[page as usize];
+                    pass.set_bind_group(1, &page.bind_group, &[]);
+                    pass.set_vertex_buffer(
+                        0,
+                        instance_slice(self.text_instances, &draw.instances, TEXT_INSTANCE_BYTES),
+                    );
+                    pass.draw(0..4, 0..count);
+                }
+                Source::Mesh { mesh, bucket } => {
+                    let Some(Some(gpu_mesh)) = self.meshes.get(mesh, bucket) else {
+                        timer.end_in_pass(pass, query);
+                        continue;
+                    };
+                    if bind(pass, Kind::Meshes) {
+                        pass.set_bind_group(1, self.ramps, &[]);
+                    }
+                    pass.set_vertex_buffer(0, gpu_mesh.vertices.slice(..));
+                    pass.set_vertex_buffer(
+                        1,
+                        instance_slice(self.instances, &draw.instances, INSTANCE_BYTES),
+                    );
+                    pass.set_index_buffer(gpu_mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..gpu_mesh.count, 0, 0..count);
+                }
+            }
+            timer.end_in_pass(pass, query);
+        }
+    }
 }
 
 /// A runtime glyph's place: its font page (an index into the renderer's font pages), atlas
@@ -344,19 +602,25 @@ struct Ramps {
 
 pub struct Renderer {
     samples: u32,
-    sprite_pipeline: wgpu::RenderPipeline,
-    mesh_pipeline: wgpu::RenderPipeline,
+    pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     mip_pipeline: wgpu::RenderPipeline,
+    globals_layout: wgpu::BindGroupLayout,
     page_layout: wgpu::BindGroupLayout,
     mip_layout: wgpu::BindGroupLayout,
     ramp_layout: wgpu::BindGroupLayout,
+    composite_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     ramp_sampler: wgpu::Sampler,
+    composite_sampler: wgpu::Sampler,
     globals: wgpu::Buffer,
     globals_group: wgpu::BindGroup,
     instances: Option<wgpu::Buffer>,
-    text_pipeline: wgpu::RenderPipeline,
     text_instances: Option<wgpu::Buffer>,
+    hdr: bool,
+    groups: Vec<LayerGroup>,
+    /// Each drawn group's target, by its place in the frame's groups; kept between frames.
+    group_targets: Vec<Option<Offscreen>>,
+    scene_target: Option<Offscreen>,
     fonts: HashMap<FontId, (Font, u32)>,
     font_pages: Vec<Page>,
     texts: HashMap<TextId, (TextLayout, u32)>,
@@ -368,7 +632,8 @@ pub struct Renderer {
     shapes: HashMap<MeshId, StoredShape>,
     meshes: BucketCache<Option<GpuMesh>>,
     ramps: Ramps,
-    msaa: Option<((u32, u32), wgpu::TextureView)>,
+    /// One MSAA color target per format, shared by the passes of its size.
+    msaa: HashMap<wgpu::TextureFormat, ((u32, u32), wgpu::TextureView)>,
     clock: Option<Box<dyn Clock>>,
     timings: Option<FrameTimings>,
     last_start: Option<u64>,
@@ -418,6 +683,7 @@ fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 
 struct PipelineDesc<'a> {
     label: &'a str,
+    format: wgpu::TextureFormat,
     source: &'a str,
     layouts: &'a [Option<&'a wgpu::BindGroupLayout>],
     buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
@@ -451,7 +717,7 @@ fn create_pipeline(gpu: &Gpu, desc: PipelineDesc) -> wgpu::RenderPipeline {
             entry_point: Some("fs"),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: TARGET_FORMAT,
+                format: desc.format,
                 blend: desc.blend,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
@@ -519,93 +785,15 @@ impl Renderer {
             label: Some("mip source"),
             entries: &[texture_entry(0, false)],
         });
-        let sprite_attributes = wgpu::vertex_attr_array![
-            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4
-        ];
-        let sprite_pipeline = create_pipeline(
-            gpu,
-            PipelineDesc {
-                label: "sprites",
-                source: SPRITE_SHADER,
-                layouts: &[Some(&globals_layout), Some(&page_layout)],
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: INSTANCE_BYTES,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &sprite_attributes,
-                })],
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                samples,
-            },
-        );
-        let vertex_attributes = wgpu::vertex_attr_array![
-            0 => Float32x2, 1 => Float32x4, 2 => Float32x2
-        ];
-        // The instance's UV rectangle (bytes 24 to 40) is unused by meshes.
-        let instance_attributes = [
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 0,
-                shader_location: 3,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x2,
-                offset: 16,
-                shader_location: 4,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 40,
-                shader_location: 5,
-            },
-        ];
-        let mesh_pipeline = create_pipeline(
-            gpu,
-            PipelineDesc {
-                label: "meshes",
-                source: MESH_SHADER,
-                layouts: &[Some(&globals_layout), Some(&ramp_layout)],
-                buffers: &[
-                    Some(wgpu::VertexBufferLayout {
-                        array_stride: MESH_VERTEX_BYTES,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &vertex_attributes,
-                    }),
-                    Some(wgpu::VertexBufferLayout {
-                        array_stride: INSTANCE_BYTES,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &instance_attributes,
-                    }),
-                ],
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                samples,
-            },
-        );
-        let text_attributes = wgpu::vertex_attr_array![
-            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-            5 => Float32x4
-        ];
-        let text_pipeline = create_pipeline(
-            gpu,
-            PipelineDesc {
-                label: "text",
-                source: TEXT_SHADER,
-                layouts: &[Some(&globals_layout), Some(&page_layout)],
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: TEXT_INSTANCE_BYTES,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &text_attributes,
-                })],
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                samples,
-            },
-        );
+        let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("offscreen layer"),
+            entries: &[texture_entry(0, true), sampler_entry(1)],
+        });
         let mip_pipeline = create_pipeline(
             gpu,
             PipelineDesc {
                 label: "mip levels",
+                format: TARGET_FORMAT,
                 source: MIP_SHADER,
                 layouts: &[Some(&mip_layout)],
                 buffers: &[],
@@ -627,6 +815,12 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let composite_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("offscreen layers"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
             size: 16,
@@ -642,21 +836,26 @@ impl Renderer {
             }],
         });
         let ramps = Ramps::new(gpu, &ramp_layout, &ramp_sampler, 1);
-        Ok(Renderer {
+        let mut renderer = Renderer {
             samples,
-            sprite_pipeline,
-            mesh_pipeline,
+            pipelines: HashMap::new(),
             mip_pipeline,
+            globals_layout,
             page_layout,
             mip_layout,
             ramp_layout,
+            composite_layout,
             sampler,
             ramp_sampler,
+            composite_sampler,
             globals,
             globals_group,
             instances: None,
-            text_pipeline,
             text_instances: None,
+            hdr: hdr_support(gpu, samples).is_ok(),
+            groups: Vec::new(),
+            group_targets: Vec::new(),
+            scene_target: None,
             fonts: HashMap::new(),
             font_pages: Vec::new(),
             texts: HashMap::new(),
@@ -668,7 +867,7 @@ impl Renderer {
             shapes: HashMap::new(),
             meshes: BucketCache::default(),
             ramps,
-            msaa: None,
+            msaa: HashMap::new(),
             clock: None,
             timings: None,
             last_start: None,
@@ -677,11 +876,142 @@ impl Renderer {
             gpu_history: VecDeque::new(),
             overlay: None,
             overlay_text: None,
-        })
+        };
+        for kind in ITEM_KINDS {
+            renderer.pipeline(gpu, kind, TARGET_FORMAT, samples);
+        }
+        Ok(renderer)
     }
 
     pub fn samples(&self) -> u32 {
         self.samples
+    }
+
+    /// Whether frames render in HDR. A new renderer does where the device can
+    /// ([`hdr_support`]).
+    pub fn hdr(&self) -> bool {
+        self.hdr
+    }
+
+    /// Turns HDR on or off. Turning it on fails, leaving it off, where the device can't render
+    /// the HDR formats with this renderer's samples.
+    pub fn set_hdr(&mut self, gpu: &Gpu, on: bool) -> Result<(), String> {
+        if on {
+            hdr_support(gpu, self.samples)?;
+        }
+        self.hdr = on;
+        Ok(())
+    }
+
+    /// The layer groups, back to front.
+    pub fn groups(&self) -> &[LayerGroup] {
+        &self.groups
+    }
+
+    /// Sets the layer groups (checked, sorted and rounded by [`validate`]); none draws the
+    /// whole world as one.
+    pub fn set_groups(&mut self, groups: Vec<LayerGroup>) -> Result<(), String> {
+        self.groups = validate(&groups)?;
+        Ok(())
+    }
+
+    /// Makes the pipeline for `kind` into `format` with `samples` samples on first use.
+    fn pipeline(&mut self, gpu: &Gpu, kind: Kind, format: wgpu::TextureFormat, samples: u32) {
+        if self.pipelines.contains_key(&(kind, format, samples)) {
+            return;
+        }
+        let sprite_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4
+        ];
+        let vertex_attributes = wgpu::vertex_attr_array![
+            0 => Float32x2, 1 => Float32x4, 2 => Float32x2
+        ];
+        // The instance's UV rectangle (bytes 24 to 40) is unused by meshes.
+        let instance_attributes = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 0,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 16,
+                shader_location: 4,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 40,
+                shader_location: 5,
+            },
+        ];
+        let text_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+            5 => Float32x4
+        ];
+        let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let desc = match kind {
+            Kind::Sprites => PipelineDesc {
+                label: "sprites",
+                format,
+                source: SPRITE_SHADER,
+                layouts: &[Some(&self.globals_layout), Some(&self.page_layout)],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &sprite_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: over,
+                samples,
+            },
+            Kind::Meshes => PipelineDesc {
+                label: "meshes",
+                format,
+                source: MESH_SHADER,
+                layouts: &[Some(&self.globals_layout), Some(&self.ramp_layout)],
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: MESH_VERTEX_BYTES,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &vertex_attributes,
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: INSTANCE_BYTES,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &instance_attributes,
+                    }),
+                ],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: over,
+                samples,
+            },
+            Kind::Text => PipelineDesc {
+                label: "text",
+                format,
+                source: TEXT_SHADER,
+                layouts: &[Some(&self.globals_layout), Some(&self.page_layout)],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: TEXT_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &text_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: over,
+                samples,
+            },
+            Kind::Over | Kind::Copy => PipelineDesc {
+                label: "composite",
+                format,
+                source: COMPOSITE_SHADER,
+                layouts: &[Some(&self.composite_layout)],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: if kind == Kind::Over { over } else { None },
+                samples,
+            },
+        };
+        let pipeline = create_pipeline(gpu, desc);
+        self.pipelines.insert((kind, format, samples), pipeline);
     }
 
     /// The largest page this device takes: [`MAX_PAGE`], or less if the device's textures are
@@ -1017,9 +1347,9 @@ impl Renderer {
     /// Lays out every runtime text in `frame` at the bucket it's drawn at. If the glyph pages
     /// fill up, they are cleared once and everything is laid out again.
     #[cfg(feature = "runtime-text")]
-    fn prepare_runtime_text(&mut self, gpu: &Gpu, frame: &Frame) {
+    fn prepare_runtime_text(&mut self, gpu: &Gpu, passes: &[&PassFrame]) {
         let mut needed = Vec::new();
-        for pass in [&frame.world, &frame.screen] {
+        for &pass in passes {
             for item in &pass.items {
                 let Visual::Text { text, .. } = item.visual else {
                     continue;
@@ -1261,22 +1591,22 @@ impl Renderer {
         Page { bind_group }
     }
 
-    /// The MSAA color target for `size`, made again when the size changes.
-    fn msaa_view(&mut self, gpu: &Gpu, size: (u32, u32)) -> &wgpu::TextureView {
-        if self.msaa.as_ref().is_none_or(|(s, _)| *s != size) {
+    /// Makes the MSAA color target for `format` `size` big, made again when the size changes.
+    fn msaa_view(&mut self, gpu: &Gpu, format: wgpu::TextureFormat, size: (u32, u32)) {
+        if self.msaa.get(&format).is_none_or(|(s, _)| *s != size) {
             let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("msaa target"),
                 size: extent(size),
                 mip_level_count: 1,
                 sample_count: self.samples,
                 dimension: wgpu::TextureDimension::D2,
-                format: TARGET_FORMAT,
+                format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
             });
-            self.msaa = Some((size, texture.create_view(&Default::default())));
+            self.msaa
+                .insert(format, (size, texture.create_view(&Default::default())));
         }
-        &self.msaa.as_ref().unwrap().1
     }
 
     /// Clears `target` to `clear` (linear, premultiplied) and draws `frame` over it. `viewport`
@@ -1291,22 +1621,53 @@ impl Renderer {
     ) -> Stats {
         let now = |clock: &Option<Box<dyn Clock>>| clock.as_ref().map(|c| c.now_ns());
         let start = now(&self.clock);
+        // Without HDR or groups the frame draws straight into the target, as before groups.
+        let direct = !self.hdr && self.groups.is_empty();
+        let groups = if direct {
+            Vec::new()
+        } else {
+            split(frame, &self.groups, viewport)
+        };
         #[cfg(feature = "runtime-text")]
-        self.prepare_runtime_text(gpu, frame);
+        {
+            let mut passes: Vec<&PassFrame> = groups.iter().map(|g| &g.frame.world).collect();
+            if direct {
+                passes.push(&frame.world);
+            }
+            passes.push(&frame.screen);
+            self.prepare_runtime_text(gpu, &passes);
+        }
         let after_text = now(&self.clock);
-        let mut batches = batch(
-            frame,
-            |id| self.regions.get(&id).copied(),
-            |id| self.shapes.contains_key(&id),
-            |id, drawn| {
+        // One run of draws per group, then the screen pass's (the whole frame's when direct).
+        let mut batches = Batches::default();
+        let mut runs = Vec::with_capacity(groups.len() + 1);
+        {
+            let region = |id: TextureId| self.regions.get(&id).copied();
+            let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
+            let text = |id: TextId, drawn: f64| {
                 let baked = self.texts.get(&id).map(|(t, first)| (t, *first));
                 #[cfg(feature = "runtime-text")]
                 let baked = baked.or_else(|| self.runtime.layout(id, drawn));
                 let _ = drawn;
                 baked
-            },
-        );
+            };
+            let mut add = |passes: &[&PassFrame]| {
+                let added = batch_passes(passes, region, mesh_known, text);
+                runs.push(batches.append(added));
+            };
+            if direct {
+                add(&[&frame.world, &frame.screen]);
+            } else {
+                for group in &groups {
+                    add(&[&group.frame.world]);
+                }
+                add(&[&frame.screen]);
+            }
+        }
         self.push_overlay(&mut batches, viewport, target.size);
+        if let Some(last) = runs.last_mut() {
+            last.end = batches.draws.len();
+        }
         let after_batch = now(&self.clock);
         for draw in &batches.draws {
             if let Source::Mesh { mesh, bucket } = draw.source {
@@ -1344,102 +1705,138 @@ impl Renderer {
             b: clear.b as f64,
             a: clear.a as f64,
         };
-        if self.samples > 1 {
-            self.msaa_view(gpu, target.size);
-        }
-        let (view, resolve_target, store) = match &self.msaa {
-            Some((_, msaa)) if self.samples > 1 => {
-                (msaa, Some(&target.view), wgpu::StoreOp::Discard)
-            }
-            _ => (&target.view, None, wgpu::StoreOp::Store),
+        // The targets and pipelines this frame needs.
+        let group_format = if self.hdr {
+            HDR_GROUP_FORMAT
+        } else {
+            TARGET_FORMAT
         };
-        let instances = self.instances.as_ref().unwrap();
-        let text_instances = self.text_instances.as_ref().unwrap();
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        let frame_query = self.gpu_timer.begin_pass("frame", &mut encoder);
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("frame"),
-                timestamp_writes: GpuTimer::pass_writes(&frame_query),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear),
-                        store,
-                    },
-                })],
-                ..Default::default()
-            });
-            let mut bound = None;
-            for draw in &batches.draws {
-                let count = draw.instances.len() as u32;
-                // Each draw's instances start at its buffer offset, so draws don't rely on a
-                // base instance.
-                let kind = match draw.source {
-                    Source::Page(_) => "sprites",
-                    Source::Mesh { .. } => "meshes",
-                    Source::Font(_) => "text",
-                };
-                let query = self.gpu_timer.begin(kind, &mut pass, &frame_query);
-                match draw.source {
-                    Source::Page(page) => {
-                        let page = self.pages[page as usize].as_ref().expect("a loaded page");
-                        if bound != Some(Bound::Sprites) {
-                            pass.set_pipeline(&self.sprite_pipeline);
-                            pass.set_bind_group(0, &self.globals_group, &[]);
-                            bound = Some(Bound::Sprites);
-                        }
-                        pass.set_bind_group(1, &page.bind_group, &[]);
-                        pass.set_vertex_buffer(
-                            0,
-                            instance_slice(instances, &draw.instances, INSTANCE_BYTES),
-                        );
-                        pass.draw(0..4, 0..count);
-                    }
-                    Source::Font(page) => {
-                        if bound != Some(Bound::Text) {
-                            pass.set_pipeline(&self.text_pipeline);
-                            pass.set_bind_group(0, &self.globals_group, &[]);
-                            bound = Some(Bound::Text);
-                        }
-                        let page = &self.font_pages[page as usize];
-                        pass.set_bind_group(1, &page.bind_group, &[]);
-                        pass.set_vertex_buffer(
-                            0,
-                            instance_slice(text_instances, &draw.instances, TEXT_INSTANCE_BYTES),
-                        );
-                        pass.draw(0..4, 0..count);
-                    }
-                    Source::Mesh { mesh, bucket } => {
-                        let Some(Some(gpu_mesh)) = self.meshes.get(mesh, bucket) else {
-                            self.gpu_timer.end_in_pass(&mut pass, query);
-                            continue;
-                        };
-                        if bound != Some(Bound::Meshes) {
-                            pass.set_pipeline(&self.mesh_pipeline);
-                            pass.set_bind_group(0, &self.globals_group, &[]);
-                            pass.set_bind_group(1, &self.ramps.bind_group, &[]);
-                            bound = Some(Bound::Meshes);
-                        }
-                        pass.set_vertex_buffer(0, gpu_mesh.vertices.slice(..));
-                        pass.set_vertex_buffer(
-                            1,
-                            instance_slice(instances, &draw.instances, INSTANCE_BYTES),
-                        );
-                        pass.set_index_buffer(
-                            gpu_mesh.indices.slice(..),
-                            wgpu::IndexFormat::Uint32,
-                        );
-                        pass.draw_indexed(0..gpu_mesh.count, 0, 0..count);
-                    }
-                }
-                self.gpu_timer.end_in_pass(&mut pass, query);
-            }
+        if self.group_targets.len() < groups.len() {
+            self.group_targets.resize_with(groups.len(), || None);
         }
-        self.gpu_timer.end_in_encoder(&mut encoder, frame_query);
-        self.gpu_timer.resolve(&mut encoder);
+        let mut group_samples = Vec::with_capacity(groups.len());
+        for (i, group) in groups.iter().enumerate() {
+            let size = scaled(target.size, group.group.scale);
+            // Only full-scale groups get MSAA.
+            let samples = if group.group.scale == 1.0 {
+                self.samples
+            } else {
+                1
+            };
+            let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+            fit_offscreen(
+                &mut self.group_targets[i],
+                gpu,
+                layout,
+                sampler,
+                group_format,
+                size,
+            );
+            if samples > 1 {
+                self.msaa_view(gpu, group_format, size);
+            }
+            for kind in ITEM_KINDS {
+                self.pipeline(gpu, kind, group_format, samples);
+            }
+            group_samples.push(samples);
+        }
+        if self.hdr {
+            let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+            let size = target.size;
+            fit_offscreen(
+                &mut self.scene_target,
+                gpu,
+                layout,
+                sampler,
+                HDR_SCENE_FORMAT,
+                size,
+            );
+            self.pipeline(gpu, Kind::Over, HDR_SCENE_FORMAT, 1);
+            self.pipeline(gpu, Kind::Copy, TARGET_FORMAT, self.samples);
+        } else if !direct {
+            self.pipeline(gpu, Kind::Over, TARGET_FORMAT, self.samples);
+        }
+        if self.samples > 1 {
+            self.msaa_view(gpu, TARGET_FORMAT, target.size);
+        }
+
+        let resources = Resources {
+            pipelines: &self.pipelines,
+            globals: &self.globals_group,
+            pages: &self.pages,
+            font_pages: &self.font_pages,
+            meshes: &self.meshes,
+            ramps: &self.ramps.bind_group,
+            instances: self.instances.as_ref().unwrap(),
+            text_instances: self.text_instances.as_ref().unwrap(),
+        };
+        let timer = &mut self.gpu_timer;
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let group_targets = || self.group_targets[..groups.len()].iter().flatten();
+        for (i, (offscreen, samples)) in group_targets().zip(&group_samples).enumerate() {
+            let msaa = (*samples > 1).then(|| &self.msaa[&group_format].1);
+            let query = timer.begin_pass("frame", &mut encoder);
+            {
+                let transparent = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+                let label = "layer group";
+                let mut pass = begin_pass(
+                    &mut encoder,
+                    label,
+                    &offscreen.view,
+                    msaa,
+                    transparent,
+                    &query,
+                );
+                let draws = &batches.draws[runs[i].clone()];
+                resources.draw(&mut pass, draws, (group_format, *samples), timer, &query);
+            }
+            timer.end_in_encoder(&mut encoder, query);
+        }
+        if let Some(scene) = self.scene_target.as_ref().filter(|_| self.hdr) {
+            let query = timer.begin_pass("frame", &mut encoder);
+            {
+                let load = wgpu::LoadOp::Clear(clear);
+                let mut pass = begin_pass(&mut encoder, "scene", &scene.view, None, load, &query);
+                pass.set_pipeline(&self.pipelines[&(Kind::Over, HDR_SCENE_FORMAT, 1)]);
+                for offscreen in group_targets() {
+                    pass.set_bind_group(0, &offscreen.bind_group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+            }
+            timer.end_in_encoder(&mut encoder, query);
+        }
+        // The output: the scene copied in HDR, the groups composited over the clear color in
+        // 8-bit, or the whole frame drawn straight; then the screen pass.
+        let msaa = (self.samples > 1).then(|| &self.msaa[&TARGET_FORMAT].1);
+        let output = (TARGET_FORMAT, self.samples);
+        let frame_query = timer.begin_pass("frame", &mut encoder);
+        {
+            let load = wgpu::LoadOp::Clear(clear);
+            let mut pass = begin_pass(
+                &mut encoder,
+                "frame",
+                &target.view,
+                msaa,
+                load,
+                &frame_query,
+            );
+            if self.hdr {
+                let scene = self.scene_target.as_ref().expect("the HDR scene target");
+                pass.set_pipeline(&self.pipelines[&(Kind::Copy, TARGET_FORMAT, self.samples)]);
+                pass.set_bind_group(0, &scene.bind_group, &[]);
+                pass.draw(0..3, 0..1);
+            } else if !direct {
+                pass.set_pipeline(&self.pipelines[&(Kind::Over, TARGET_FORMAT, self.samples)]);
+                for offscreen in group_targets() {
+                    pass.set_bind_group(0, &offscreen.bind_group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+            }
+            let draws = &batches.draws[runs.last().cloned().unwrap_or_default()];
+            resources.draw(&mut pass, draws, output, timer, &frame_query);
+        }
+        timer.end_in_encoder(&mut encoder, frame_query);
+        timer.resolve(&mut encoder);
         gpu.queue.submit([encoder.finish()]);
         self.gpu_timer.end_frame(gpu);
         if let Some(g) = self.gpu_timer.latest() {

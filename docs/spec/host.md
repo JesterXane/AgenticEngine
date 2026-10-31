@@ -5,7 +5,7 @@ Runs a game in a native window or a browser canvas: the fixed-step loop, input a
 ## Game hookup (`Game`, `Config`)
 
 - A game implements `Game`:
-    - `config()`: its title, step rate, stall caps, `Fit`, wheel line size and `graphics` (`GraphicsConfig`: MSAA samples, default 4; quality factor, default 1; an optional dynamic-resolution budget in milliseconds; vsync, default on; bar color, default black).
+    - `config()`: its title, step rate, stall caps, `Fit`, wheel line size and `graphics` (`GraphicsConfig`: MSAA samples, default 4; quality factor, default 1; an optional dynamic-resolution budget in milliseconds; vsync, default on; bar color, default black; `hdr`, default on, used where the device can render it).
     - `bind(&mut ActionMap)`: its action bindings, applied once.
     - `step(&InputFrame)`: one fixed step.
     - `draw(alpha, &Viewport)`: called each frame before the host renders, for anything that isn't the scene.

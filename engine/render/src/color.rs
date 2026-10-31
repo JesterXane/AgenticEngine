@@ -7,7 +7,8 @@
 
 use engine_core::math::{exp2, log2};
 
-/// A linear-light color with premultiplied alpha, each component in [0, 1].
+/// A linear-light color with premultiplied alpha, each component usually in [0, 1]. Color
+/// above 1 is light brighter than white: kept in HDR, clamped by 8-bit targets.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color {
     pub r: f32,

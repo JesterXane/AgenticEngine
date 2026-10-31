@@ -20,10 +20,13 @@ pub struct GraphicsConfig {
     /// The color around the view when the window's aspect doesn't match (linear,
     /// premultiplied).
     pub bar_color: Color,
+    /// Render in HDR where the device can (`engine_render::renderer::hdr_support`); 8-bit
+    /// otherwise.
+    pub hdr: bool,
 }
 
 impl Default for GraphicsConfig {
-    /// 4x MSAA, full quality, no dynamic resolution, vsync, black bars.
+    /// 4x MSAA, full quality, no dynamic resolution, vsync, black bars, HDR.
     fn default() -> Self {
         GraphicsConfig {
             samples: 4,
@@ -31,6 +34,7 @@ impl Default for GraphicsConfig {
             dynamic_budget_ms: None,
             vsync: true,
             bar_color: Color::BLACK,
+            hdr: true,
         }
     }
 }

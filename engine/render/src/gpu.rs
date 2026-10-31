@@ -20,8 +20,10 @@ impl Gpu {
     /// Opens `adapter` with the WebGL2 limits, raised to its own texture sizes.
     pub async fn new(adapter: wgpu::Adapter) -> Result<Gpu, String> {
         let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
-        // Timestamp queries for GPU timing, where the adapter has them (none on WebGL2).
-        let required_features = crate::timing::timer_features(&adapter);
+        // Timestamp queries for GPU timing, where the adapter has them (none on WebGL2), and
+        // rendering into the HDR scene format where the adapter can (`renderer::hdr_support`).
+        let required_features = crate::timing::timer_features(&adapter)
+            | (adapter.features() & wgpu::Features::RG11B10UFLOAT_RENDERABLE);
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("engine"),

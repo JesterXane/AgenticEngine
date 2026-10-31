@@ -55,13 +55,15 @@ pub fn sim_at(steps: usize) -> Sim {
 /// hit-stop (blinking) and the win banner.
 pub const CHECKPOINTS: [usize; 6] = [1, 30, 57, 115, 180, 415];
 
-/// Draws the playthrough at `steps` (and `alpha`) the way the host does: 4x MSAA at 320x180.
+/// Draws the playthrough at `steps` (and `alpha`) the way the host does, 4x MSAA at 320x180,
+/// but in 8-bit: the goldens were recorded before HDR (`DECISIONS.md`, "Layer groups and HDR").
 pub fn draw(gpu: &engine_render::gpu::Gpu, steps: usize, alpha: f64) -> engine_render::gpu::Target {
     use engine_render::gpu::Target;
     use engine_render::renderer::Renderer;
     use sample_game::VIEW;
     let sim = sim_at(steps);
     let mut renderer = Renderer::with_samples(gpu, 4).unwrap();
+    renderer.set_hdr(gpu, false).unwrap();
     sample_game::draw::load(gpu, &mut renderer).unwrap();
     let target = Target::new(gpu, (VIEW.0 as u32, VIEW.1 as u32));
     let frame = sim.state.render.scene.frame(alpha, VIEW);

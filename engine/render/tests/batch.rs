@@ -3,7 +3,8 @@
 //! each instance.
 
 use engine_render::batch::{
-    Draw, INSTANCE_BYTES, Instance, Region, Source, Stats, TEXT_INSTANCE_BYTES, TextInstance, batch,
+    Batches, Draw, INSTANCE_BYTES, Instance, Region, Source, Stats, TEXT_INSTANCE_BYTES,
+    TextInstance, batch, batch_passes,
 };
 use engine_render::color::Color;
 use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextId, TextureId, View, Visual};
@@ -123,6 +124,73 @@ fn a_batch_continues_from_the_world_pass_into_the_screen_pass() {
     scene.add(Pass::World, None, 0, sprite(2), Transform::IDENTITY);
     let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, no_text);
     assert_eq!(pages(&b.draws), [(0, 0, 2)]);
+}
+
+#[test]
+fn passes_can_be_batched_on_their_own() {
+    let mut scene = Scene::default();
+    scene.add(Pass::Screen, None, 0, sprite(1), Transform::IDENTITY);
+    scene.add(Pass::World, None, 0, sprite(12), Transform::IDENTITY);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let world = batch_passes(&[&frame.world], region, no_meshes, no_text);
+    assert_eq!(pages(&world.draws), [(1, 0, 1)]);
+    let both = batch_passes(&[&frame.world, &frame.screen], region, no_meshes, no_text);
+    assert_eq!(both, batch(&frame, region, no_meshes, no_text));
+}
+
+#[test]
+fn appended_batches_keep_their_draws_apart_and_shift_their_instances() {
+    let draw = |source, instances| Draw { source, instances };
+    let mut all = Batches {
+        instances: vec![Instance::default(); 3],
+        text_instances: vec![TextInstance::default(); 2],
+        draws: vec![draw(Source::Page(0), 0..3), draw(Source::Font(0), 0..2)],
+        stats: Stats {
+            draws: 2,
+            mesh_draws: 0,
+            instances: 5,
+            skipped: 1,
+        },
+    };
+    let mesh = Source::Mesh {
+        mesh: MeshId(4),
+        bucket: 0,
+    };
+    let more = Batches {
+        instances: vec![Instance::default(); 3],
+        text_instances: vec![TextInstance::default(); 1],
+        draws: vec![
+            draw(Source::Page(0), 0..2),
+            draw(Source::Font(0), 0..1),
+            draw(mesh, 2..3),
+        ],
+        stats: Stats {
+            draws: 3,
+            mesh_draws: 1,
+            instances: 4,
+            skipped: 2,
+        },
+    };
+    assert_eq!(all.append(more), 2..5);
+    assert_eq!(
+        all.draws[2..],
+        [
+            draw(Source::Page(0), 3..5),
+            draw(Source::Font(0), 2..3),
+            draw(mesh, 5..6),
+        ],
+        "not merged into the earlier page draw; offsets per instance kind"
+    );
+    assert_eq!((all.instances.len(), all.text_instances.len()), (6, 3));
+    assert_eq!(
+        all.stats,
+        Stats {
+            draws: 5,
+            mesh_draws: 1,
+            instances: 9,
+            skipped: 3,
+        }
+    );
 }
 
 #[test]

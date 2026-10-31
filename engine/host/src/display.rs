@@ -83,7 +83,11 @@ impl Display {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&gpu.device, &config);
+        // A new renderer renders HDR where the device can; the game may turn it off.
         let mut renderer = Renderer::with_samples(&gpu, settings.samples)?;
+        if !settings.hdr {
+            renderer.set_hdr(&gpu, false)?;
+        }
         renderer.set_clock(clock);
         let presenter = Presenter::new(&gpu, format);
         let mut scale = RenderScale::new(settings.quality);

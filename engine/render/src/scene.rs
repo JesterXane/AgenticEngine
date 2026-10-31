@@ -101,7 +101,7 @@ impl View {
     }
 
     /// The map from world units to logical viewport pixels.
-    fn matrix(&self, viewport: (f64, f64)) -> Affine {
+    pub fn matrix(&self, viewport: (f64, f64)) -> Affine {
         let z = self.zoom;
         Affine {
             m: [
@@ -132,11 +132,14 @@ pub struct PassFrame {
     pub items: Vec<DrawItem>,
 }
 
-/// Everything a backend draws for one frame: the world pass, then the screen pass on top.
+/// Everything a backend draws for one frame: the world pass, then the screen pass on top, and
+/// the interpolated view the world pass was made with (layer groups see it through their
+/// parallax and zoom).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     pub world: PassFrame,
     pub screen: PassFrame,
+    pub view: View,
 }
 
 #[derive(Clone, Debug)]
@@ -342,6 +345,7 @@ impl Scene {
         Frame {
             world: self.pass_frame(Pass::World, view.matrix(viewport), alpha),
             screen: self.pass_frame(Pass::Screen, Affine::IDENTITY, alpha),
+            view,
         }
     }
 }

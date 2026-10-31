@@ -17,8 +17,9 @@ pub struct FrameTimings {
     pub interval_ms: Option<f64>,
 }
 
-/// A frame's GPU time in milliseconds: the whole render pass, and the sprite, mesh and text
-/// draws in it (summed; zero where the adapter can't time inside passes).
+/// A frame's GPU time in milliseconds: its render passes (the output's, and with layer groups
+/// or HDR each group's and the scene's), and the sprite, mesh and text draws in them (summed;
+/// zero where the adapter can't time inside passes).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GpuTimings {
     pub frame_ms: f64,
@@ -133,20 +134,20 @@ impl GpuTimer {
     }
 }
 
-/// Reads the "frame" query and sums its nested draws by kind.
+/// Sums the "frame" pass queries and their nested draws by kind.
 #[cfg(not(target_arch = "wasm32"))]
 fn parse(results: &[wgpu_profiler::GpuTimerQueryResult]) -> Option<GpuTimings> {
     let ms = |r: &wgpu_profiler::GpuTimerQueryResult| {
         r.time.as_ref().map(|t| (t.end - t.start) * 1000.0)
     };
-    let frame = results.iter().find(|r| r.label == "frame")?;
+    let frames: Vec<_> = results.iter().filter(|r| r.label == "frame").collect();
     let mut timings = GpuTimings {
-        frame_ms: ms(frame)?,
+        frame_ms: frames.iter().map(|f| ms(f)).sum::<Option<f64>>()?,
         sprites_ms: 0.0,
         meshes_ms: 0.0,
         text_ms: 0.0,
     };
-    for draw in &frame.nested_queries {
+    for draw in frames.iter().flat_map(|f| &f.nested_queries) {
         let Some(v) = ms(draw) else {
             continue;
         };

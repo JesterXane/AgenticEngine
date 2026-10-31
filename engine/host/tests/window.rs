@@ -24,6 +24,8 @@ mod native {
         pub last_viewport: Option<Viewport>,
         pub loads: u32,
         pub adapter: String,
+        /// Whether the renderer the game loaded into renders HDR.
+        pub hdr: Option<bool>,
         device: Option<wgpu::Device>,
     }
 
@@ -50,7 +52,11 @@ mod native {
                     max_scale: 4.0,
                 },
                 wheel_line_px: 40.0,
-                graphics: GraphicsConfig::default(),
+                // The browser test runs HDR; this one runs the 8-bit path.
+                graphics: GraphicsConfig {
+                    hdr: false,
+                    ..GraphicsConfig::default()
+                },
             }
         }
 
@@ -91,6 +97,7 @@ mod native {
             let mut stats = self.0.borrow_mut();
             stats.loads += 1;
             stats.adapter = graphics.gpu.adapter.get_info().name;
+            stats.hdr = Some(graphics.renderer.hdr());
             stats.device = Some(graphics.gpu.device.clone());
         }
 
@@ -131,6 +138,11 @@ mod native {
         assert!(
             stats.steps >= 30 || stats.focus_lost,
             "the loop stepped, unless the window never had focus: {stats:?}"
+        );
+        assert_eq!(
+            stats.hdr,
+            Some(false),
+            "the game's graphics settings turned HDR off"
         );
         let viewport = stats.last_viewport.expect("a viewport");
         assert!(
