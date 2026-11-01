@@ -4,7 +4,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use engine_render::color::Color;
-use engine_render::gpu::{TARGET_FORMAT, Target, read_rgba};
+use engine_render::gpu::{GPU_WAIT_LIMIT, TARGET_FORMAT, Target, read_rgba, wait_error};
 use engine_render::wgpu;
 use engine_testkit::pixels::{
     Rasterizer, assert_pixels, block_on, check_test_triangle, draw_test_triangle, gpu,
@@ -588,9 +588,11 @@ fn gpu_timings_arrive_where_the_adapter_has_timestamps() {
         }
         // Timings come back asynchronously, once the GPU has finished a frame: wait for it, so
         // the check doesn't race the rasterizer, and let one more frame take them in.
-        gpu.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .unwrap();
+        let wait = wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(GPU_WAIT_LIMIT),
+        };
+        gpu.device.poll(wait).map_err(wait_error).unwrap();
         common::draw_shape_scene(&gpu, &mut renderer, &target);
         match renderer.gpu_timings() {
             Some(t) => {
@@ -1152,4 +1154,17 @@ fn without_groups_hdr_draws_what_8_bit_draws_within_rounding() {
             .max();
         assert!(worst <= Some(3), "{r:?}: off by {worst:?}");
     }
+}
+
+/// A stalled GPU fails the wait with a clear error after a minute, instead of hanging forever.
+#[test]
+fn waiting_for_the_gpu_is_limited_and_says_why_it_stopped() {
+    assert_eq!(GPU_WAIT_LIMIT, std::time::Duration::from_secs(60));
+    let timeout = wait_error(wgpu::PollError::Timeout);
+    assert!(
+        timeout.contains("60 s") && timeout.contains("didn't finish"),
+        "{timeout}"
+    );
+    let other = wait_error(wgpu::PollError::WrongSubmissionIndex(3, 2));
+    assert!(other.starts_with("waiting for the GPU: "), "{other}");
 }

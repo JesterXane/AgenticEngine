@@ -53,7 +53,7 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
 - **`Target::new(gpu, size)`** is an offscreen `Rgba8UnormSrgb` texture (`TARGET_FORMAT`), stored as sRGB and blended in linear light. `clear(gpu, color)` fills it.
 - **`read_rgba(gpu, target)`** (async) returns tightly packed sRGB RGBA bytes, top row first.
     - It copies with rows padded to wgpu's 256-byte alignment, then strips the padding.
-    - Natively it blocks on the GPU.
+    - Natively it blocks on the GPU, for at most `GPU_WAIT_LIMIT` (60 s): a stalled device fails with "waiting for the GPU: it didn't finish within 60 s" (`wait_error`) instead of hanging a test run.
     - In the browser it polls between the page's tasks, using a `setTimeout` wake built from wasm-bindgen and web-sys, because a page can't block on WebGL. Blocking there timed out.
 
 Tests:

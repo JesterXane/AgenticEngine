@@ -144,14 +144,31 @@ impl Future for NextTick {
     }
 }
 
-/// Waits until the GPU has run the submitted work: natively by blocking, in the browser by
-/// polling between the page's tasks.
+/// The longest a native wait for the GPU blocks: a stalled device fails with an error rather
+/// than hanging (the length is our judgment: these readbacks take milliseconds).
+pub const GPU_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A failed wait for the GPU as an error message.
+pub fn wait_error(error: wgpu::PollError) -> String {
+    match error {
+        wgpu::PollError::Timeout => format!(
+            "waiting for the GPU: it didn't finish within {} s",
+            GPU_WAIT_LIMIT.as_secs()
+        ),
+        other => format!("waiting for the GPU: {other}"),
+    }
+}
+
+/// Waits until the GPU has run the submitted work: natively by blocking (at most
+/// [`GPU_WAIT_LIMIT`]), in the browser by polling between the page's tasks.
 async fn wait_for(gpu: &Gpu, done: &dyn Fn() -> bool) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        gpu.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| format!("waiting for the GPU: {e}"))?;
+        let wait = wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(GPU_WAIT_LIMIT),
+        };
+        gpu.device.poll(wait).map_err(wait_error)?;
         let _ = done;
         Ok(())
     }
