@@ -30,6 +30,15 @@ fn tint(color: Color) -> String {
     }
 }
 
+fn distortion_kind(d: &engine_render::distortion::Distortion) -> &'static str {
+    use engine_render::distortion::Distortion;
+    match d {
+        Distortion::Texture { .. } => "texture",
+        Distortion::Haze { .. } => "haze",
+        Distortion::Ring { .. } => "ring",
+    }
+}
+
 fn describe_pass(name: &str, pass: &PassFrame, lines: &mut Vec<String>) {
     for item in &pass.items {
         let (x, y) = pass.view.apply(item.transform.apply((0.0, 0.0)));
@@ -45,6 +54,7 @@ fn describe_pass(name: &str, pass: &PassFrame, lines: &mut Vec<String>) {
             }
             Visual::Light(Light::Mesh { mesh, tint }) => (format!("light mesh {}", mesh.0), *tint),
             Visual::Light(Light::Ray(r)) => (format!("light ray {:.2} long", r.length), r.color),
+            Visual::Distortion(d) => (format!("distortion {}", distortion_kind(d)), Color::WHITE),
         };
         let tinted = tint(color);
         lines.push(format!(

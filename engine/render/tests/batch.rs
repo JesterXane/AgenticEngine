@@ -72,9 +72,9 @@ fn screen_scene(textures: &[u32]) -> Scene {
 }
 
 #[test]
-fn instances_are_104_bytes() {
-    assert_eq!(INSTANCE_BYTES, 104);
-    assert_eq!(Instance::default().to_bytes().len(), 104);
+fn instances_are_120_bytes() {
+    assert_eq!(INSTANCE_BYTES, 120);
+    assert_eq!(Instance::default().to_bytes().len(), 120);
 }
 
 #[test]
@@ -316,9 +316,10 @@ fn instance_bytes_are_the_fields_in_order_little_endian() {
         fog: [15.0, 16.0, 17.0, 18.0],
         fog_ramp: [19.0, 20.0, 21.0, 22.0],
         light: [23.0, 24.0, 25.0, 26.0],
+        sway: [27.0, 28.0, 29.0, 30.0],
     };
     let bytes = i.to_bytes();
-    assert_eq!(bytes.len(), 104);
+    assert_eq!(bytes.len(), 120);
     for (k, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
     }

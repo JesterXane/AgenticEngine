@@ -1017,6 +1017,47 @@ fn luts_are_checked_and_their_ids_are_unique() {
     renderer.add_lut(&gpu, LutId(1), &Lut::identity(4)).unwrap();
 }
 
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const MOTION_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xfb0426e3c11777df),
+    (Rasterizer::Lavapipe, 0x074a8ac91db7272e),
+];
+
+/// The motion scene with and without its distortions, in one renderer each.
+fn draw_motion(r: Rasterizer, hdr: bool) -> [Vec<u8>; 2] {
+    let gpu = gpu(r).unwrap();
+    [true, false].map(|distorted| {
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::MOTION_SIZE);
+        common::draw_motion_scene(&gpu, &mut renderer, &target, distorted);
+        block_on(read_rgba(&gpu, &target)).unwrap()
+    })
+}
+
+#[test]
+fn distortion_and_sway_match_their_golden_in_hdr() {
+    for r in NATIVE {
+        let [with, without] = draw_motion(r, true);
+        common::check_motion_scene(&with, &without).unwrap_or_else(|e| {
+            panic!(
+                "{r:?}: {e}{}",
+                write_failure("motion", r, common::MOTION_SIZE, &with)
+            )
+        });
+        assert_pixels("motion", r, common::MOTION_SIZE, &with, &MOTION_GOLDENS);
+    }
+}
+
+/// Distortion is HDR only: in 8-bit the frame is the same with it as without.
+#[test]
+fn distortion_leaves_8_bit_alone() {
+    for r in NATIVE {
+        let [with, without] = draw_motion(r, false);
+        assert!(with == without, "{r:?}");
+    }
+}
+
 #[test]
 fn hdr_keeps_light_above_white_until_the_output() {
     use engine_render::renderer::Renderer;

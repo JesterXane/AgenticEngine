@@ -392,6 +392,25 @@ async fn the_final_pass_matches_its_goldens_on_swiftshader_in_hdr_and_8_bit() {
     }
 }
 
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const MOTION_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xba200cb889757f17)];
+
+#[wasm_bindgen_test]
+async fn distortion_and_sway_match_their_golden_on_swiftshader() {
+    let mut drawn = Vec::new();
+    for distorted in [true, false] {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, true).unwrap();
+        let target = Target::new(&gpu, common::MOTION_SIZE);
+        common::draw_motion_scene(&gpu, &mut renderer, &target, distorted);
+        drawn.push(read_rgba(&gpu, &target).await.unwrap());
+    }
+    common::check_motion_scene(&drawn[0], &drawn[1]).unwrap();
+    let r = Rasterizer::SwiftShader;
+    assert_pixels("motion", r, common::MOTION_SIZE, &drawn[0], &MOTION_GOLDENS);
+}
+
 #[wasm_bindgen_test]
 async fn hdr_keeps_light_above_white_until_the_output_on_swiftshader() {
     use engine_render::renderer::Renderer;

@@ -42,7 +42,9 @@ fn order(items: &[DrawItem]) -> Vec<u32> {
             Visual::Mesh { mesh, .. } => 100 + mesh.0,
             Visual::Text { text, .. } => 200 + text.0,
             Visual::Group => unreachable!("groups aren't drawn"),
-            Visual::Light(_) | Visual::Ray(_) => unreachable!("no lights here"),
+            Visual::Light(_) | Visual::Ray(_) | Visual::Distortion(_) => {
+                unreachable!("no lights or distortions here")
+            }
         })
         .collect()
 }

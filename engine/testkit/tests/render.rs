@@ -104,3 +104,26 @@ fn lights_and_rays_describe_too() {
         ]
     );
 }
+
+#[test]
+fn distortions_describe_by_kind() {
+    use engine_render::distortion::Distortion;
+    let mut scene = Scene::default();
+    let ring = Distortion::Ring {
+        radius: 5.0,
+        width: 2.0,
+        strength: 1.0,
+    };
+    scene.add(
+        Pass::World,
+        None,
+        3,
+        Visual::Distortion(ring),
+        Transform::IDENTITY,
+    );
+    let frame = scene.frame(1.0, (20.0, 10.0));
+    assert_eq!(
+        describe(&frame),
+        ["world layer 3: distortion ring at (10.00, 5.00)"]
+    );
+}

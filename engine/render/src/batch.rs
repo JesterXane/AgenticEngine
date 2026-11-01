@@ -17,18 +17,24 @@
 //! their tint and no fog or lighting, and light rays as [`RayInstance`]s. Rays drawn in the
 //! scene (`Visual::Ray`) are item draws. Lights or rays that fail their check are skipped and
 //! counted. (The scene leaves lights out of the screen pass.)
+//!
+//! Swaying sprites ([`crate::sway`]) carry their free end's shift and draw apart
+//! ([`Source::SwayPage`]), as strips. Distortion nodes ([`crate::distortion`]) go in their own
+//! draws ([`Batches::distortion_draws`]) for their group's offset buffer.
 
 use crate::color::Color;
+use crate::distortion::{Distortion, DistortionInstance};
 use crate::fog::{Fog, fog_at};
 use crate::light::{Light, PointLight, Ray, ambient_at};
 use crate::scene::{DrawItem, Frame, MeshId, PassFrame, Sprite, TextId, TextureId, Visual};
 use crate::shapes::bucket;
+use crate::sway::{FreeEnd, shift};
 use crate::text::TextLayout;
 use crate::transform::Affine;
 use std::ops::Range;
 
 /// The size of one instance in the vertex buffer (WebGL2 allows strides up to 255).
-pub const INSTANCE_BYTES: u64 = 104;
+pub const INSTANCE_BYTES: u64 = 120;
 
 /// One sprite or mesh as the GPU draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -46,6 +52,9 @@ pub struct Instance {
     pub fog_ramp: [f32; 4],
     /// The layer's ambient color and the node's lit amount (all 0 where unlit).
     pub light: [f32; 4],
+    /// A swaying sprite's free-end shift (over its width), stiffness, segments, and 1 if its
+    /// top is free (all 0 without sway).
+    pub sway: [f32; 4],
 }
 
 impl Instance {
@@ -57,7 +66,14 @@ impl Instance {
     }
 
     pub(crate) fn write(&self, bytes: &mut Vec<u8>) {
-        let fields = [&self.uv, &self.tint, &self.fog, &self.fog_ramp, &self.light];
+        let fields = [
+            &self.uv,
+            &self.tint,
+            &self.fog,
+            &self.fog_ramp,
+            &self.light,
+            &self.sway,
+        ];
         write_floats(
             bytes,
             self.affine.iter().chain(fields.into_iter().flatten()),
@@ -206,6 +222,12 @@ pub enum Source {
     Lights,
     /// Rays.
     Rays,
+    /// Swaying sprites on an atlas page, drawn as strips.
+    SwayPage(u32),
+    /// Haze and ring distortions.
+    Distort,
+    /// Texture distortions on an atlas page.
+    DistortPage(u32),
 }
 
 /// One instanced draw: a run of instances with one source.
@@ -236,6 +258,9 @@ pub struct Batches {
     pub draws: Vec<Draw>,
     /// What the light buffers draw.
     pub light_draws: Vec<Draw>,
+    pub distortion_instances: Vec<DistortionInstance>,
+    /// What the offset buffers draw.
+    pub distortion_draws: Vec<Draw>,
     pub stats: Stats,
 }
 
@@ -262,13 +287,15 @@ impl Batches {
             self.text_instances.len() as u32,
             self.light_instances.len() as u32,
             self.ray_instances.len() as u32,
+            self.distortion_instances.len() as u32,
         );
         let shift = |mut draw: Draw| {
             let base = match draw.source {
-                Source::Page(_) | Source::Mesh { .. } => bases.0,
+                Source::Page(_) | Source::SwayPage(_) | Source::Mesh { .. } => bases.0,
                 Source::Font(_) => bases.1,
                 Source::Lights => bases.2,
                 Source::Rays => bases.3,
+                Source::Distort | Source::DistortPage(_) => bases.4,
             };
             draw.instances = draw.instances.start + base..draw.instances.end + base;
             draw
@@ -276,6 +303,9 @@ impl Batches {
         self.draws.extend(other.draws.into_iter().map(shift));
         self.light_draws
             .extend(other.light_draws.into_iter().map(shift));
+        self.distortion_draws
+            .extend(other.distortion_draws.into_iter().map(shift));
+        self.distortion_instances.extend(other.distortion_instances);
         self.instances.extend(other.instances);
         self.text_instances.extend(other.text_instances);
         self.light_instances.extend(other.light_instances);
@@ -416,6 +446,7 @@ fn sprite_instance(
         fog: shading.fog,
         fog_ramp: shading.fog_ramp,
         light: shading.light,
+        sway: [0.0; 4],
     };
     Some((Source::Page(r.page), instance))
 }
@@ -436,6 +467,7 @@ fn mesh_instance(
         fog: shading.fog,
         fog_ramp: shading.fog_ramp,
         light: shading.light,
+        sway: [0.0; 4],
     };
     Some((Source::Mesh { mesh, bucket }, instance))
 }
@@ -555,7 +587,20 @@ pub fn batch_passes<'a>(
                     lights.push((light, node));
                     continue;
                 }
+                Visual::Distortion(distortion) => {
+                    push_distortion(&mut out, &distortion, node, time, &region);
+                    continue;
+                }
                 Visual::Sprite(sprite) => match sprite_instance(&sprite, node, &region, shading) {
+                    Some((Source::Page(page), mut instance)) if item.sway.is_some() => {
+                        let sway = item.sway.unwrap();
+                        let x = item.transform.apply((0.0, 0.0)).0;
+                        let along = shift(&sway, &pass.wind, time, x) / sprite.size.0;
+                        let top = if sway.free == FreeEnd::Top { 1.0 } else { 0.0 };
+                        let (stiffness, segments) = (sway.stiffness as f32, sway.segments as f32);
+                        instance.sway = [along as f32, stiffness, segments, top];
+                        (Source::SwayPage(page), instance)
+                    }
                     Some(drawn) => drawn,
                     None => {
                         out.stats.skipped += 1;
@@ -581,7 +626,12 @@ pub fn batch_passes<'a>(
             push_light(&mut out, &light, node, time, &region, &mesh_known);
         }
     }
-    let all = || out.draws.iter().chain(&out.light_draws);
+    let all = || {
+        out.draws
+            .iter()
+            .chain(&out.light_draws)
+            .chain(&out.distortion_draws)
+    };
     out.stats.draws = all().count() as u32;
     out.stats.mesh_draws = all()
         .filter(|d| matches!(d.source, Source::Mesh { .. }))
@@ -589,7 +639,8 @@ pub fn batch_passes<'a>(
     out.stats.instances = (out.instances.len()
         + out.text_instances.len()
         + out.light_instances.len()
-        + out.ray_instances.len()) as u32;
+        + out.ray_instances.len()
+        + out.distortion_instances.len()) as u32;
     out
 }
 
@@ -645,4 +696,84 @@ fn push_light(
     let n = out.instances.len() as u32;
     out.instances.push(instance);
     push_draw(&mut out.light_draws, source, n);
+}
+
+/// Adds a distortion's instance and offset-buffer draw, or counts it skipped. Strengths and
+/// sizes reach the GPU in viewport pixels through the node's drawn scale.
+fn push_distortion(
+    out: &mut Batches,
+    distortion: &Distortion,
+    node: Affine,
+    time: f64,
+    region: &impl Fn(TextureId) -> Option<Region>,
+) {
+    if distortion.check().is_err() {
+        out.stats.skipped += 1;
+        return;
+    }
+    let drawn = scale(&node.m);
+    let (source, instance) = match *distortion {
+        Distortion::Texture { sprite, strength } => {
+            let Some((Source::Page(page), sprite)) =
+                sprite_instance(&sprite, node, region, Shading::default())
+            else {
+                out.stats.skipped += 1;
+                return;
+            };
+            let instance = DistortionInstance {
+                affine: sprite.affine,
+                uv: sprite.uv,
+                params: [0.0, (strength * drawn) as f32, 0.0, 0.0],
+                extra: [0.0; 4],
+            };
+            (Source::DistortPage(page), instance)
+        }
+        Distortion::Haze {
+            size,
+            strength,
+            scale: cell,
+            speed,
+        } => {
+            let quad = Affine {
+                m: [size.0, 0.0, 0.0, size.1, 0.0, 0.0],
+            };
+            let instance = DistortionInstance {
+                affine: node.then_local(quad).m.map(|v| v as f32),
+                uv: [0.0; 4],
+                params: [
+                    1.0,
+                    (strength * drawn) as f32,
+                    (size.0 / cell) as f32,
+                    (size.1 / cell) as f32,
+                ],
+                extra: [(time * speed / cell) as f32, 0.0, 0.0, 0.0],
+            };
+            (Source::Distort, instance)
+        }
+        Distortion::Ring {
+            radius,
+            width,
+            strength,
+        } => {
+            let half = radius + width / 2.0;
+            let quad = Affine {
+                m: [2.0 * half, 0.0, 0.0, 2.0 * half, -half, -half],
+            };
+            let instance = DistortionInstance {
+                affine: node.then_local(quad).m.map(|v| v as f32),
+                uv: [0.0; 4],
+                params: [
+                    2.0,
+                    (strength * drawn) as f32,
+                    (radius / half) as f32,
+                    (width / half) as f32,
+                ],
+                extra: [0.0; 4],
+            };
+            (Source::Distort, instance)
+        }
+    };
+    let n = out.distortion_instances.len() as u32;
+    out.distortion_instances.push(instance);
+    push_draw(&mut out.distortion_draws, source, n);
 }

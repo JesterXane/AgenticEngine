@@ -19,6 +19,9 @@
 //!   light and a light ray, with an emissive square, an unlit square and a ray in the air.
 //! - The bloom scene: a very bright glow in a blooming group, the same in a group that doesn't
 //!   bloom, and a dim square below the threshold.
+//! - The motion scene: a striped background bent by a shockwave ring and left alone by a
+//!   neutral texture distortion in a back group, a front square over the ring, and a swaying
+//!   blade.
 //! - The finish scene: a grey strip from black to 4 times white, a reddish square graded by a
 //!   mix of a red-blue swap LUT and the identity, under exposure and a vignette, and a UI
 //!   square.
@@ -1900,6 +1903,169 @@ pub fn check_finish_scene(hdr: bool, rgba: &[u8]) -> Result<(), String> {
         return Err(format!(
             "the vignette darkens the edge: {edge} against {inner}"
         ));
+    }
+    Ok(())
+}
+
+pub const MOTION_SIZE: (u32, u32) = (128, 72);
+const MOTION_VIEWPORT: (f64, f64) = (128.0, 72.0);
+const STRIPED: TextureId = TextureId(40);
+const NEUTRAL: TextureId = TextureId(41);
+
+/// The motion scene, in viewport pixels, drawn at scene time 2. Groups -10 to -1 (back) and 1
+/// to 10 (front).
+/// - Layer -5: a background of 16-pixel black and white stripes over the whole view; with
+///   `distorted`, a shockwave ring (radius 12, width 8, 6 pixels strong) around (32, 36) and a
+///   neutral texture distortion (every texel 128) at (80, 44) to (96, 60).
+/// - Layer 5: a white square at (40, 32) to (48, 40), over the ring; a white blade at (100, 40)
+///   to (104, 64), free at the top, swaying 6 units at 0.25 Hz with a 400-unit wavelength (a
+///   full swing right at time 2 and x 100).
+pub fn draw_motion_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target, distorted: bool) {
+    use engine_render::distortion::Distortion;
+    use engine_render::groups::LayerGroup;
+    use engine_render::sway::Sway;
+    if renderer.region(WHITE).is_none() {
+        let stripes: Vec<u8> = (0..8)
+            .flat_map(|i| if i % 2 == 0 { [255; 4] } else { [0, 0, 0, 255] })
+            .collect();
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        atlas.add(STRIPED, Image::new((8, 1), stripes).unwrap());
+        atlas.add(
+            NEUTRAL,
+            Image::new((4, 4), [128, 128, 0, 255].repeat(16)).unwrap(),
+        );
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=-1), LayerGroup::new(1..=10)])
+        .unwrap();
+    let mut scene = Scene::default();
+    untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (64.0, 36.0),
+        zoom: 1.0,
+    });
+    scene.teleport_time(2.0);
+    let world = Pass::World;
+    let stripes = Visual::Sprite(Sprite {
+        texture: STRIPED,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 8.0,
+            height: 1.0,
+        },
+        size: (128.0, 72.0),
+        anchor: (0.0, 0.0),
+        tint: Color::WHITE,
+    });
+    scene.add(world, None, -5, stripes, Transform::IDENTITY);
+    if distorted {
+        let ring = Distortion::Ring {
+            radius: 12.0,
+            width: 8.0,
+            strength: 6.0,
+        };
+        scene.add(
+            world,
+            None,
+            -5,
+            Visual::Distortion(ring),
+            Transform::at(32.0, 36.0),
+        );
+        let neutral = Distortion::Texture {
+            sprite: Sprite {
+                texture: NEUTRAL,
+                source: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 4.0,
+                    height: 4.0,
+                },
+                size: (16.0, 16.0),
+                anchor: (0.0, 0.0),
+                tint: Color::WHITE,
+            },
+            strength: 6.0,
+        };
+        scene.add(
+            world,
+            None,
+            -5,
+            Visual::Distortion(neutral),
+            Transform::at(80.0, 44.0),
+        );
+    }
+    let white = Color::WHITE;
+    scene.add(
+        world,
+        None,
+        5,
+        white_sprite(8.0, 8.0, white),
+        Transform::at(40.0, 32.0),
+    );
+    let blade = scene.add(
+        world,
+        None,
+        5,
+        white_sprite(4.0, 24.0, white),
+        Transform::at(100.0, 40.0),
+    );
+    scene
+        .set_sway(blade, Some(Sway::new(6.0, 0.25, 400.0)))
+        .unwrap();
+    let frame = scene.frame(1.0, MOTION_VIEWPORT);
+    renderer.render(gpu, &frame, MOTION_VIEWPORT, target, Color::BLACK);
+}
+
+/// With distortion against without: the ring bends the stripes on it and nowhere else; the
+/// neutral texture changes nothing; the front square stays put; the blade's top has swung right
+/// while its foot stays.
+pub fn check_motion_scene(with: &[u8], without: &[u8]) -> Result<(), String> {
+    let at = |rgba: &[u8], x: u32, y: u32| pixel(rgba, MOTION_SIZE.0, x, y);
+    // On the ring's radius, across the stripes: (44, 36) is 12 to the ring's right, where the
+    // stripe edge at x 48 moves.
+    let ring_moved = (36..52).any(|x| at(with, x, 36) != at(without, x, 36))
+        || (20..32).any(|x| at(with, x, 36) != at(without, x, 36));
+    if !ring_moved {
+        return Err("the ring bends nothing".into());
+    }
+    let mut far = Vec::new();
+    for (x, y) in [(2, 2), (64, 4), (120, 10), (70, 66), (8, 68)] {
+        if at(with, x, y) != at(without, x, y) {
+            far.push((x, y));
+        }
+    }
+    for y in 45..59 {
+        for x in 81..95 {
+            if at(with, x, y) != at(without, x, y) {
+                far.push((x, y));
+            }
+        }
+    }
+    if !far.is_empty() {
+        return Err(format!(
+            "bent away from the ring or under the neutral texture: {far:?}"
+        ));
+    }
+    for (x, y) in [(41, 36), (46, 36), (44, 33), (44, 38)] {
+        if at(with, x, y) != [255; 4] {
+            return Err(format!(
+                "the front square bent at ({x}, {y}): {:?}",
+                at(with, x, y)
+            ));
+        }
+    }
+    let blade = [
+        ("the blade's foot stays", (101, 63), true),
+        ("its top has swung right", (107, 40), true),
+        ("its top has left its foot's column", (101, 40), false),
+    ];
+    for (what, (x, y), white) in blade {
+        if (at(with, x, y) == [255; 4]) != white {
+            return Err(format!("{what}: ({x}, {y}) is {:?}", at(with, x, y)));
+        }
     }
     Ok(())
 }

@@ -46,6 +46,11 @@
 //!   chain of half-size mips, downsampled down the chain and tent-upsampled back up, each
 //!   added into the next larger mip ([`crate::bloom`]); the output pass adds `strength` times
 //!   the first mip over the mip count to the scene.
+//! - **Distortion and sway** (`DECISIONS.md`, "Distortion and sway"): in HDR, a group with
+//!   distortion nodes draws their offsets into a half-size `Rg16Float` buffer; the scene
+//!   composite stops after that group, and the scene so far is resampled through the offsets
+//!   into the other scene target before the rest composite there. Swaying sprites draw as
+//!   strips (`Source::SwayPage`), bent in the sprite shader.
 //! - **Final pass** (`DECISIONS.md`, "Final pass"): in HDR, and in 8-bit when the frame's finish
 //!   asks for exposure, a grade or a vignette (through an 8-bit scene target), the output pass
 //!   draws the scene through one shader: bloom added, exposure, tone mapping, a mix of two LUTs,
@@ -61,6 +66,7 @@ use crate::batch::{
 };
 use crate::bloom::{DOWNSAMPLE_WEIGHTS, TENT_WEIGHTS, mip_sizes};
 use crate::color::Color;
+use crate::distortion::DISTORTION_INSTANCE_BYTES;
 use crate::finish::{COMPRESSION_START, DESATURATION, Finish, f16_bits};
 use crate::gpu::{Gpu, TARGET_FORMAT, Target};
 use crate::groups::{LayerGroup, blur_taps, guard_band, split, validate};
@@ -164,6 +170,7 @@ struct Instance {
     @location(4) fog: vec4<f32>,
     @location(5) fog_ramp: vec4<f32>,
     @location(6) light: vec4<f32>,
+    @location(7) sway: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -176,9 +183,18 @@ struct Out {
 };
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
-    // A triangle strip over the unit quad's corners: (0, 0), (1, 0), (0, 1), (1, 1).
-    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
-    let p = i.linear.xy * corner.x + i.linear.zw * corner.y + i.offset;
+    // A triangle strip over the unit quad's corners: (0, 0), (1, 0), (0, 1), (1, 1); or, for a
+    // swaying sprite, over the rows of its strip (extra vertices collapse onto the last row),
+    // each shifted by the free end's shift times its distance from the anchor to the power of
+    // the stiffness.
+    var corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    var bent = corner;
+    if i.sway.z > 0.0 {
+        corner = vec2(f32(v & 1u), min(f32(v >> 1u), i.sway.z) / i.sway.z);
+        let t = select(corner.y, 1.0 - corner.y, i.sway.w > 0.5);
+        bent = vec2(corner.x + i.sway.x * pow(t, i.sway.y), corner.y);
+    }
+    let p = i.linear.xy * bent.x + i.linear.zw * bent.y + i.offset;
     var out: Out;
     out.position = vec4(
         p.x / globals.viewport.x * 2.0 - 1.0,
@@ -608,24 +624,6 @@ fn soft_step(lo: f32, hi: f32, x: f32) -> f32 {
     return smoothstep(lo, hi, x);
 }
 
-// An integer hash of a cell, 0 to 1.
-fn cell_hash(cell: vec2<i32>) -> f32 {
-    var h = bitcast<u32>(cell.x) * 0x8da6b343u ^ bitcast<u32>(cell.y) * 0xd8163841u;
-    h = (h ^ (h >> 13u)) * 0x5bd1e995u;
-    h = h ^ (h >> 15u);
-    return f32(h & 0xffffu) / 65535.0;
-}
-
-// Value noise: the cells' hashes, blended smoothly.
-fn value_noise(p: vec2<f32>) -> f32 {
-    let cell = vec2<i32>(floor(p));
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-    let a = mix(cell_hash(cell), cell_hash(cell + vec2(1, 0)), u.x);
-    let b = mix(cell_hash(cell + vec2(0, 1)), cell_hash(cell + vec2(1, 1)), u.x);
-    return mix(a, b, u.y);
-}
-
 fn intensity(in: Out) -> f32 {
     let along = in.local.x;
     let across = abs(in.local.y * 2.0 - 1.0);
@@ -649,6 +647,145 @@ fn intensity(in: Out) -> f32 {
     return undirected(in.color.rgb * intensity(in));
 }
 "#;
+
+/// Value noise, appended to the ray and distortion shaders: an integer hash per cell, 0 to 1,
+/// blended smoothly between cells.
+const NOISE_SHADER: &str = r#"
+fn cell_hash(cell: vec2<i32>) -> f32 {
+    var h = bitcast<u32>(cell.x) * 0x8da6b343u ^ bitcast<u32>(cell.y) * 0xd8163841u;
+    h = (h ^ (h >> 13u)) * 0x5bd1e995u;
+    h = h ^ (h >> 15u);
+    return f32(h & 0xffffu) / 65535.0;
+}
+
+fn value_noise(p: vec2<f32>) -> f32 {
+    let cell = vec2<i32>(floor(p));
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = mix(cell_hash(cell), cell_hash(cell + vec2(1, 0)), u.x);
+    let b = mix(cell_hash(cell + vec2(0, 1)), cell_hash(cell + vec2(1, 1)), u.x);
+    return mix(a, b, u.y);
+}
+"#;
+
+/// Distortions ([`crate::distortion`]), added into a group's offset buffer as viewport-pixel
+/// offsets. `fs`: a haze (two channels of drifting value noise, faded over the outer fifth on
+/// every side) or a ring (pushing outward from the quad's middle, a smoothstep of the distance
+/// to its radius over half its width, in screen space so rotation doesn't turn it).
+/// `fs_texture`: a texture's red and green as painted (encoded back to sRGB, unpremultiplied),
+/// 128 neutral, times its alpha.
+const DISTORTION_SHADER: &str = r#"
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+@group(0) @binding(0) var<uniform> globals: Globals;
+@group(1) @binding(0) var page: texture_2d<f32>;
+@group(1) @binding(1) var page_sampler: sampler;
+
+struct Instance {
+    @location(0) linear: vec4<f32>,
+    @location(1) offset: vec2<f32>,
+    @location(2) uv: vec4<f32>,
+    @location(3) params: vec4<f32>,
+    @location(4) extra: vec4<f32>,
+};
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) params: vec4<f32>,
+    @location(3) extra: vec4<f32>,
+    @location(4) screen: vec2<f32>,
+    @location(5) center: vec2<f32>,
+    @location(6) half_side: f32,
+};
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
+    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    let p = i.linear.xy * corner.x + i.linear.zw * corner.y + i.offset;
+    var out: Out;
+    out.position = vec4(
+        p.x / globals.viewport.x * 2.0 - 1.0,
+        1.0 - p.y / globals.viewport.y * 2.0,
+        0.0,
+        1.0,
+    );
+    out.local = corner;
+    out.uv = mix(i.uv.xy, i.uv.zw, corner);
+    out.params = i.params;
+    out.extra = i.extra;
+    out.screen = p;
+    out.center = (i.linear.xy + i.linear.zw) * 0.5 + i.offset;
+    out.half_side = length(i.linear.xy) * 0.5;
+    return out;
+}
+
+fn fade(x: f32) -> f32 {
+    let t = clamp(x / 0.2, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let strength = in.params.y;
+    if in.params.x > 1.5 {
+        let to = in.screen - in.center;
+        let distance = length(to);
+        if distance == 0.0 {
+            return vec4(0.0);
+        }
+        let d = distance / in.half_side;
+        let s = clamp(1.0 - abs(d - in.params.z) / (in.params.w * 0.5), 0.0, 1.0);
+        let amount = strength * s * s * (3.0 - 2.0 * s);
+        return vec4(to / distance * amount, 0.0, 0.0);
+    }
+    let cells = in.local * in.params.zw - vec2(in.extra.x, 0.0);
+    let n = vec2(value_noise(cells), value_noise(cells + vec2(31.7, 17.3)));
+    let edges = fade(min(in.local.x, 1.0 - in.local.x)) * fade(min(in.local.y, 1.0 - in.local.y));
+    return vec4((n * 2.0 - 1.0) * strength * edges, 0.0, 0.0);
+}
+
+fn encode(c: vec3<f32>) -> vec3<f32> {
+    let low = c * 12.92;
+    let high = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+    return select(high, low, c <= vec3(0.0031308));
+}
+
+@fragment fn fs_texture(in: Out) -> @location(0) vec4<f32> {
+    let c = textureSample(page, page_sampler, in.uv);
+    let painted = encode(clamp(c.rgb / max(c.a, 0.00001), vec3(0.0), vec3(1.0)));
+    let offset = (painted.rg * 255.0 - 128.0) / 127.0 * in.params.y * c.a;
+    return vec4(offset, 0.0, 0.0);
+}
+"#;
+
+/// Bends the scene so far through a group's offsets: `taps[0]` is the group's inside of its
+/// guard band in its offset buffer, `step` the scene's UV per viewport pixel. Shifts under 1/64
+/// of a pixel are ignored, so undistorted pixels copy exactly.
+const DISTORT_FS: &str = r#"
+@group(2) @binding(0) var offsets: texture_2d<f32>;
+@group(2) @binding(1) var offsets_sampler: sampler;
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let r = params.taps[0];
+    let o = textureSampleLevel(offsets, offsets_sampler, r.xy + in.uv * r.zw, 0.0).rg;
+    var uv = in.uv;
+    if length(o) >= 1.0 / 64.0 {
+        uv = in.uv + o * params.step;
+    }
+    return textureSampleLevel(source, source_sampler, uv, 0.0);
+}
+"#;
+
+/// The distortion apply pass's parameters: the scene's UV per viewport pixel, and the group's
+/// rectangle in its offset buffer.
+fn distort_params(viewport: (f64, f64), rect: [f32; 4]) -> Vec<u8> {
+    let mut values: Vec<f32> = ALL.to_vec();
+    values.extend([1.0 / viewport.0 as f32, 1.0 / viewport.1 as f32, 0.0, 0.0]);
+    values.extend(rect);
+    values.resize((PARAMS_BYTES / 4) as usize, 0.0);
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// Distortion offset buffers: signed viewport-pixel offsets.
+pub const OFFSET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
 /// Per-layer fog ([`crate::fog`]), appended to the sprite, mesh and text shaders: `fog` is the
 /// color and desaturation, `ramp` the two heights in logical viewport pixels and the amounts
@@ -1120,6 +1257,11 @@ enum Kind {
     BloomUp,
     /// The output pass from the scene target: the finish.
     Final,
+    /// Haze and ring distortions, and texture distortions, into an offset buffer.
+    DistortProcedural,
+    DistortTexture,
+    /// The scene so far resampled through a group's offsets.
+    Distort,
 }
 
 const ITEM_KINDS: [Kind; 4] = [Kind::Sprites, Kind::Meshes, Kind::Text, Kind::Rays];
@@ -1138,6 +1280,9 @@ const SIX_LIGHT_KINDS: [Kind; 4] = [
 
 /// The six-way light targets a group writes at once.
 const SIX_TARGETS: usize = 4;
+
+/// A swaying sprite's strip: two vertices for each of up to 17 rows (16 segments).
+const SWAY_VERTICES: u32 = 34;
 
 /// Adds the source to the target.
 const ADD: wgpu::BlendState = wgpu::BlendState {
@@ -1361,22 +1506,28 @@ fn begin_pass<'e>(
     })
 }
 
-/// Begins the scene composite into `scene` (cleared to `clear`) and the bloom source (cleared
-/// black).
+/// Begins the scene composite into `scene` and the bloom source: the `first` pass clears them
+/// (to `clear` and black), later ones load them.
 fn begin_scene_pass<'e>(
     encoder: &'e mut wgpu::CommandEncoder,
     scene: &Offscreen,
     bloom: &Offscreen,
     clear: wgpu::Color,
+    first: bool,
     query: &Query,
 ) -> wgpu::RenderPass<'e> {
     let attachment = |view, color| {
+        let load = if first {
+            wgpu::LoadOp::Clear(color)
+        } else {
+            wgpu::LoadOp::Load
+        };
         Some(wgpu::RenderPassColorAttachment {
             view,
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(color),
+                load,
                 store: wgpu::StoreOp::Store,
             },
         })
@@ -1432,6 +1583,7 @@ struct Resources<'a> {
     text_instances: &'a wgpu::Buffer,
     light_instances: &'a wgpu::Buffer,
     ray_instances: &'a wgpu::Buffer,
+    distortion_instances: &'a wgpu::Buffer,
 }
 
 /// A pass's pipelines (`format`, `samples`), its globals slot, and either the light buffer its
@@ -1487,10 +1639,12 @@ impl Resources<'_> {
                 Source::Font(_) => "text",
                 Source::Lights => "lights",
                 Source::Rays => "rays",
+                Source::SwayPage(_) => "sprites",
+                Source::Distort | Source::DistortPage(_) => "distortion",
             };
             let query = timer.begin(label, pass, parent);
             match draw.source {
-                Source::Page(page) => {
+                Source::Page(page) | Source::SwayPage(page) => {
                     let page = self.pages[page as usize].as_ref().expect("a loaded page");
                     bind(
                         pass,
@@ -1501,6 +1655,28 @@ impl Resources<'_> {
                         0,
                         instance_slice(self.instances, &draw.instances, INSTANCE_BYTES),
                     );
+                    // A swaying sprite's strip: two vertices for each of up to 17 rows.
+                    let vertices = if matches!(draw.source, Source::SwayPage(_)) {
+                        SWAY_VERTICES
+                    } else {
+                        4
+                    };
+                    pass.draw(0..vertices, 0..count);
+                }
+                Source::Distort | Source::DistortPage(_) => {
+                    let stride = DISTORTION_INSTANCE_BYTES;
+                    let slice = instance_slice(self.distortion_instances, &draw.instances, stride);
+                    match draw.source {
+                        Source::DistortPage(page) => {
+                            bind(pass, Kind::DistortTexture);
+                            let page = self.pages[page as usize].as_ref().expect("a loaded page");
+                            pass.set_bind_group(1, &page.bind_group, &[]);
+                        }
+                        _ => {
+                            bind(pass, Kind::DistortProcedural);
+                        }
+                    }
+                    pass.set_vertex_buffer(0, slice);
                     pass.draw(0..4, 0..count);
                 }
                 Source::Font(page) => {
@@ -1665,6 +1841,13 @@ pub struct Renderer {
     group_scratch: Vec<Option<Offscreen>>,
     /// Each group's light buffer, for groups with lights.
     group_lights: Vec<Option<LightTarget>>,
+    /// Each distorting group's offset buffer, at half its target's size.
+    group_offsets: Vec<Option<Offscreen>>,
+    /// The second scene target, which distortion resamples the scene into.
+    scene_target_b: Option<Offscreen>,
+    /// Whether the device renders, blends and filters offset buffers ([`OFFSET_FORMAT`]).
+    distortion: bool,
+    distortion_instances: Option<wgpu::Buffer>,
     scene_target: Option<Offscreen>,
     /// Grading LUTs by id, as 3D textures; the layout and sampler that read two of them.
     luts: HashMap<LutId, wgpu::TextureView>,
@@ -1979,6 +2162,16 @@ impl Renderer {
             group_targets: Vec::new(),
             group_scratch: Vec::new(),
             group_lights: Vec::new(),
+            group_offsets: Vec::new(),
+            scene_target_b: None,
+            distortion: {
+                use wgpu::{TextureFormatFeatureFlags as Flags, TextureUsages as Usages};
+                let f = gpu.adapter.get_texture_format_features(OFFSET_FORMAT);
+                f.allowed_usages
+                    .contains(Usages::RENDER_ATTACHMENT | Usages::TEXTURE_BINDING)
+                    && f.flags.contains(Flags::FILTERABLE | Flags::BLENDABLE)
+            },
+            distortion_instances: None,
             scene_target: None,
             bloom_source: None,
             bloom_mips: Vec::new(),
@@ -2053,7 +2246,10 @@ impl Renderer {
         }
         let sprite_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-            5 => Float32x4, 6 => Float32x4
+            5 => Float32x4, 6 => Float32x4, 7 => Float32x4
+        ];
+        let distortion_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
         ];
         let point_light_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4
@@ -2137,7 +2333,11 @@ impl Renderer {
             }
             Kind::Text => format!("{TEXT_SHADER}{LIGHT_SHADER}{FOG_SHADER}"),
             Kind::PointLights => format!("{POINT_LIGHT_SHADER}{SIX_OUT_SHADER}"),
-            Kind::Rays | Kind::LightRays => format!("{RAY_SHADER}{SIX_OUT_SHADER}"),
+            Kind::Rays | Kind::LightRays => format!("{RAY_SHADER}{NOISE_SHADER}{SIX_OUT_SHADER}"),
+            Kind::DistortProcedural | Kind::DistortTexture => {
+                format!("{DISTORTION_SHADER}{NOISE_SHADER}")
+            }
+            Kind::Distort => format!("{OFFSCREEN_SHADER}{DISTORT_FS}"),
             Kind::SixLightSprites
             | Kind::SixLightMeshes
             | Kind::SixPointLights
@@ -2265,6 +2465,44 @@ impl Renderer {
             | Kind::SixLightRays => {
                 unreachable!("six-way kinds map to their light kinds")
             }
+            Kind::DistortProcedural | Kind::DistortTexture => PipelineDesc {
+                label: "distortion",
+                entry: if kind == Kind::DistortTexture {
+                    "fs_texture"
+                } else {
+                    "fs"
+                },
+                format,
+                source: &source,
+                layouts: if kind == Kind::DistortTexture {
+                    &light_layouts(&self.sprite_page_layout)
+                } else {
+                    &[Some(&self.globals_layout)]
+                },
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: DISTORTION_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &distortion_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: Some(ADD),
+                samples,
+            },
+            Kind::Distort => PipelineDesc {
+                label: "distort",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: &[
+                    Some(&self.composite_layout),
+                    Some(&self.params_layout),
+                    Some(&self.composite_layout),
+                ],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
+                samples,
+            },
             Kind::OverBloom | Kind::BloomFirst | Kind::BloomDown | Kind::BloomUp | Kind::Final => {
                 PipelineDesc {
                     label: if kind == Kind::Final {
@@ -3049,6 +3287,7 @@ impl Renderer {
         let mut batches = Batches::default();
         let mut runs = Vec::with_capacity(groups.len() + 1);
         let mut light_runs = Vec::with_capacity(groups.len() + 1);
+        let mut distortion_runs = Vec::with_capacity(groups.len() + 1);
         {
             let region = |id: TextureId| self.regions.get(&id).copied();
             let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
@@ -3062,8 +3301,10 @@ impl Renderer {
             let mut add = |passes: &[&PassFrame]| {
                 let added = batch_passes(passes, frame.time, region, mesh_known, text);
                 let lights = batches.light_draws.len();
+                let distortions = batches.distortion_draws.len();
                 runs.push(batches.append(added));
                 light_runs.push(lights..batches.light_draws.len());
+                distortion_runs.push(distortions..batches.distortion_draws.len());
             };
             if direct {
                 add(&[&frame.world, &frame.screen]);
@@ -3157,6 +3398,17 @@ impl Renderer {
         } else {
             0.0
         };
+        // Distortion: which groups bend what's behind them, and their apply passes' slots.
+        let distorts: Vec<bool> = (0..groups.len())
+            .map(|i| self.hdr && self.distortion && !distortion_runs[i].is_empty())
+            .collect();
+        let mut distort_slots = vec![0; groups.len()];
+        for (i, layout) in layouts.iter().enumerate() {
+            if distorts[i] {
+                distort_slots[i] = params_slots.len();
+                params_slots.push(distort_params(viewport, layout.rect()));
+            }
+        }
         let final_slot = params_slots.len();
         params_slots.push(final_params(&finish, bloom_amount, graded.is_some()));
         self.params.write(gpu, &self.params_layout, &params_slots);
@@ -3181,6 +3433,12 @@ impl Renderer {
             instance.write(&mut bytes);
         }
         upload_instances(gpu, &mut self.ray_instances, &bytes, RAY_INSTANCE_BYTES);
+        let mut bytes = Vec::new();
+        for instance in &batches.distortion_instances {
+            instance.write(&mut bytes);
+        }
+        let stride = DISTORTION_INSTANCE_BYTES;
+        upload_instances(gpu, &mut self.distortion_instances, &bytes, stride);
         let after_upload = now(&self.clock);
 
         let clear = wgpu::Color {
@@ -3202,6 +3460,9 @@ impl Renderer {
         }
         if self.group_lights.len() < groups.len() {
             self.group_lights.resize_with(groups.len(), || None);
+        }
+        if self.group_offsets.len() < groups.len() {
+            self.group_offsets.resize_with(groups.len(), || None);
         }
         let light_format = if self.hdr {
             HDR_GROUP_FORMAT
@@ -3271,7 +3532,22 @@ impl Renderer {
                     self.pipeline(gpu, kind, light_format, 1);
                 }
             }
+            if distorts[i] {
+                let half = (size.0.div_ceil(2), size.1.div_ceil(2));
+                let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+                let slot = &mut self.group_offsets[i];
+                fit_offscreen(slot, gpu, layout, sampler, OFFSET_FORMAT, half);
+                for kind in [Kind::DistortProcedural, Kind::DistortTexture] {
+                    self.pipeline(gpu, kind, OFFSET_FORMAT, 1);
+                }
+            }
             group_samples.push(samples);
+        }
+        if distorts.contains(&true) {
+            let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+            let slot = &mut self.scene_target_b;
+            fit_offscreen(slot, gpu, layout, sampler, HDR_SCENE_FORMAT, target.size);
+            self.pipeline(gpu, Kind::Distort, HDR_SCENE_FORMAT, 1);
         }
         let scene_format = if self.hdr {
             HDR_SCENE_FORMAT
@@ -3336,6 +3612,7 @@ impl Renderer {
             text_instances: self.text_instances.as_ref().unwrap(),
             light_instances: self.light_instances.as_ref().unwrap(),
             ray_instances: self.ray_instances.as_ref().unwrap(),
+            distortion_instances: self.distortion_instances.as_ref().unwrap(),
         };
         let slots = &self.params;
         let timer = &mut self.gpu_timer;
@@ -3411,36 +3688,108 @@ impl Renderer {
                     timer.end_in_encoder(&mut encoder, query);
                 }
             }
+            // The group's distortions, added into its offset buffer.
+            if let Some(offsets) = self.group_offsets[i].as_ref().filter(|_| distorts[i]) {
+                let query = timer.begin_pass("frame", &mut encoder);
+                {
+                    let mut pass = begin_pass(
+                        &mut encoder,
+                        "offsets",
+                        &offsets.view,
+                        None,
+                        transparent,
+                        &query,
+                    );
+                    let setup = Setup {
+                        format: OFFSET_FORMAT,
+                        samples: 1,
+                        globals: self.globals.offset(1 + i),
+                        light: None,
+                        six: false,
+                    };
+                    let draws = &batches.distortion_draws[distortion_runs[i].clone()];
+                    resources.draw(&mut pass, draws, &setup, timer, &query);
+                }
+                timer.end_in_encoder(&mut encoder, query);
+            }
         }
-        // Draws each group's target (the inside of its guard band) over the pass.
-        let composite = |pass: &mut wgpu::RenderPass| {
-            for (offscreen, slot) in group_targets().zip(&composite_slots) {
+        // Draws groups `range`'s targets (the inside of their guard bands) over the pass.
+        let composite = |pass: &mut wgpu::RenderPass, range: std::ops::Range<usize>| {
+            let targets = group_targets().zip(&composite_slots);
+            for (offscreen, slot) in targets.skip(range.start).take(range.len()) {
                 pass.set_bind_group(0, &offscreen.bind_group, &[]);
                 pass.set_bind_group(1, &slots.bind_group, &[slots.offset(*slot)]);
                 pass.draw(0..3, 0..1);
             }
         };
         let bloom_source = self.bloom_source.as_ref().filter(|_| bloom_on);
-        if let Some(scene) = self.scene_target.as_ref().filter(|_| finished) {
-            let query = timer.begin_pass("frame", &mut encoder);
-            {
-                let load = wgpu::LoadOp::Clear(clear);
-                let mut pass = match bloom_source {
-                    Some(source) => {
-                        let mut pass = begin_scene_pass(&mut encoder, scene, source, clear, &query);
-                        pass.set_pipeline(&self.pipelines[&(Kind::OverBloom, HDR_SCENE_FORMAT, 1)]);
-                        pass
+        // The scene: groups composite back to front; after a distorting group, the scene so
+        // far is resampled through its offsets into the other scene target, where the rest
+        // composite. `scene_index` ends on the target holding the scene.
+        let scenes = [self.scene_target.as_ref(), self.scene_target_b.as_ref()];
+        let mut scene_index = 0;
+        if finished {
+            let (mut start, mut first) = (0, true);
+            loop {
+                let end = (start..groups.len())
+                    .find(|&i| distorts[i])
+                    .map_or(groups.len(), |i| i + 1);
+                let scene = scenes[scene_index].expect("the scene target");
+                let query = timer.begin_pass("frame", &mut encoder);
+                {
+                    let load = if first {
+                        wgpu::LoadOp::Clear(clear)
+                    } else {
+                        wgpu::LoadOp::Load
+                    };
+                    let mut pass = match bloom_source {
+                        Some(source) => {
+                            let mut pass =
+                                begin_scene_pass(&mut encoder, scene, source, clear, first, &query);
+                            let over = &self.pipelines[&(Kind::OverBloom, HDR_SCENE_FORMAT, 1)];
+                            pass.set_pipeline(over);
+                            pass
+                        }
+                        None => {
+                            let mut pass =
+                                begin_pass(&mut encoder, "scene", &scene.view, None, load, &query);
+                            pass.set_pipeline(&self.pipelines[&(Kind::Over, scene_format, 1)]);
+                            pass
+                        }
+                    };
+                    composite(&mut pass, start..end);
+                }
+                timer.end_in_encoder(&mut encoder, query);
+                first = false;
+                if end > start && distorts[end - 1] {
+                    let group = end - 1;
+                    let offsets = self.group_offsets[group].as_ref().expect("its offsets");
+                    let into = scenes[1 - scene_index].expect("the second scene target");
+                    let query = timer.begin_pass("frame", &mut encoder);
+                    {
+                        let mut pass = begin_pass(
+                            &mut encoder,
+                            "distort",
+                            &into.view,
+                            None,
+                            transparent,
+                            &query,
+                        );
+                        pass.set_pipeline(&self.pipelines[&(Kind::Distort, HDR_SCENE_FORMAT, 1)]);
+                        pass.set_bind_group(0, &scene.bind_group, &[]);
+                        let slot = slots.offset(distort_slots[group]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slot]);
+                        pass.set_bind_group(2, &offsets.bind_group, &[]);
+                        pass.draw(0..3, 0..1);
                     }
-                    None => {
-                        let mut pass =
-                            begin_pass(&mut encoder, "scene", &scene.view, None, load, &query);
-                        pass.set_pipeline(&self.pipelines[&(Kind::Over, scene_format, 1)]);
-                        pass
-                    }
-                };
-                composite(&mut pass);
+                    timer.end_in_encoder(&mut encoder, query);
+                    scene_index = 1 - scene_index;
+                }
+                if end >= groups.len() {
+                    break;
+                }
+                start = end;
             }
-            timer.end_in_encoder(&mut encoder, query);
         }
         if let Some(source) = bloom_source {
             let mips: Vec<&Offscreen> = self.bloom_mips[..bloom_sizes.len()]
@@ -3494,7 +3843,7 @@ impl Renderer {
                 &frame_query,
             );
             if finished {
-                let scene = self.scene_target.as_ref().expect("the scene target");
+                let scene = scenes[scene_index].expect("the scene target");
                 let first_mip = self.bloom_mips.first().and_then(Option::as_ref);
                 let glow = match first_mip.filter(|_| bloom_on) {
                     Some(mip) => &mip.bind_group,
@@ -3530,7 +3879,7 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
             } else if !direct {
                 pass.set_pipeline(&self.pipelines[&(Kind::Over, TARGET_FORMAT, self.samples)]);
-                composite(&mut pass);
+                composite(&mut pass, 0..groups.len());
             }
             let draws = &batches.draws[runs.last().cloned().unwrap_or_default()];
             resources.draw(&mut pass, draws, &output, timer, &frame_query);

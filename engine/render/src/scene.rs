@@ -15,14 +15,17 @@
 //! ([`crate::light`]), bloom and final-pass settings ([`crate::bloom`], [`crate::finish`]) and
 //! time (seconds, for animated looks
 //! such as rays' dust) beside the view, blended between steps like it. Each node has a lit amount (0 to 1, default 1): how
-//! much light and ambient change it where its layer is lit; 0 is emissive.
+//! much light and ambient change it where its layer is lit; 0 is emissive. A sprite node can
+//! sway ([`crate::sway`]) in the scene's wind.
 
 use crate::bloom::Bloom;
 use crate::color::Color;
+use crate::distortion::Distortion;
 use crate::finish::Finish;
 use crate::fog::{self, FogRange};
 use crate::light::{Light, LightRange, Ray};
 use crate::ramp;
+use crate::sway::{Sway, Wind};
 use crate::transform::{Affine, Transform};
 use engine_core::timeline::Lerp;
 use engine_core::world::{Handle, World};
@@ -78,6 +81,9 @@ pub enum Visual {
     Light(Light),
     /// A shaft of light drawn additively.
     Ray(Ray),
+    /// Bends what's behind it in its layer group; nothing in the scene itself. World pass
+    /// only.
+    Distortion(Distortion),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,7 +137,8 @@ impl View {
     }
 }
 
-/// One thing to draw: its node, layer, transform into its pass's space, visual and lit amount.
+/// One thing to draw: its node, layer, transform into its pass's space, visual, lit amount and
+/// sway.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawItem {
     pub node: Handle,
@@ -139,16 +146,19 @@ pub struct DrawItem {
     pub transform: Affine,
     pub visual: Visual,
     pub lit: f32,
+    pub sway: Option<Sway>,
 }
 
 /// A pass's items in draw order, the map from its space to logical viewport pixels, and its
-/// fog and ambient light ranges (none for the screen pass).
+/// fog and ambient light ranges (none for the screen pass), and the wind (calm for the screen
+/// pass).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PassFrame {
     pub view: Affine,
     pub items: Vec<DrawItem>,
     pub fog: Vec<FogRange>,
     pub lighting: Vec<LightRange>,
+    pub wind: Wind,
 }
 
 /// Everything a backend draws for one frame: the world pass, then the screen pass on top, the
@@ -173,6 +183,7 @@ struct Node {
     visual: Visual,
     visible: bool,
     lit: f32,
+    sway: Option<Sway>,
     previous: Transform,
     current: Transform,
 }
@@ -193,6 +204,8 @@ pub struct Scene {
     bloom_current: Bloom,
     finish_previous: Finish,
     finish_current: Finish,
+    wind_previous: Wind,
+    wind_current: Wind,
 }
 
 impl Default for Scene {
@@ -216,6 +229,8 @@ impl Default for Scene {
             bloom_current: Bloom::OFF,
             finish_previous: Finish::DEFAULT,
             finish_current: Finish::DEFAULT,
+            wind_previous: Wind::DEFAULT,
+            wind_current: Wind::DEFAULT,
         }
     }
 }
@@ -248,6 +263,7 @@ impl Scene {
             visual,
             visible: true,
             lit: 1.0,
+            sway: None,
             previous: transform,
             current: transform,
         };
@@ -301,6 +317,34 @@ impl Scene {
         self.update(handle, |n| n.lit = lit)
     }
 
+    /// Sets or clears a sprite node's sway (checked by [`Sway::check`]); other visuals don't
+    /// sway. Ok(false) for a stale handle.
+    pub fn set_sway(&mut self, handle: Handle, sway: Option<Sway>) -> Result<bool, String> {
+        if let Some(sway) = sway {
+            sway.check()?;
+        }
+        Ok(self.update(handle, |n| n.sway = sway))
+    }
+
+    /// The wind every sway swings in ([`Wind::DEFAULT`] unless set).
+    pub fn wind(&self) -> Wind {
+        self.wind_current
+    }
+
+    /// New wind (checked by [`Wind::check`]), blended from the previous step's.
+    pub fn set_wind(&mut self, wind: Wind) -> Result<(), String> {
+        wind.check()?;
+        self.wind_current = wind;
+        Ok(())
+    }
+
+    /// New wind, without blending.
+    pub fn teleport_wind(&mut self, wind: Wind) -> Result<(), String> {
+        self.set_wind(wind)?;
+        self.wind_previous = wind;
+        Ok(())
+    }
+
     /// Hides or shows the node and its subtree.
     pub fn set_visible(&mut self, handle: Handle, visible: bool) -> bool {
         self.update(handle, |n| n.visible = visible)
@@ -349,6 +393,7 @@ impl Scene {
         self.time_previous = self.time_current;
         self.bloom_previous = self.bloom_current;
         self.finish_previous = self.finish_current;
+        self.wind_previous = self.wind_current;
     }
 
     /// The world pass's new view, blended from the previous step's.
@@ -454,12 +499,13 @@ impl Scene {
     }
 
     fn pass_frame(&self, pass: Pass, view: Affine, alpha: f64) -> PassFrame {
-        let (fog, lighting) = match pass {
+        let (fog, lighting, wind) = match pass {
             Pass::World => (
                 fog::blend(&self.fog_previous, &self.fog_current, alpha),
                 ramp::blend(&self.lighting_previous, &self.lighting_current, alpha),
+                Wind::lerp(&self.wind_previous, &self.wind_current, alpha),
             ),
-            Pass::Screen => (Vec::new(), Vec::new()),
+            Pass::Screen => (Vec::new(), Vec::new(), Wind::DEFAULT),
         };
         let mut items = Vec::new();
         // Depth-first, parents before children, in insertion order.
@@ -475,8 +521,9 @@ impl Scene {
             }
             let local = Transform::lerp(&node.previous, &node.current, alpha);
             let transform = parent.then_local(local.matrix());
-            // Groups draw nothing, and the screen pass is never lit.
-            let light = matches!(node.visual, Visual::Light(_)) && pass == Pass::Screen;
+            // Groups draw nothing, and the screen pass is never lit or bent.
+            let world_only = matches!(node.visual, Visual::Light(_) | Visual::Distortion(_));
+            let light = world_only && pass == Pass::Screen;
             if node.visual != Visual::Group && !light {
                 items.push(DrawItem {
                     node: handle,
@@ -484,6 +531,7 @@ impl Scene {
                     transform,
                     visual: node.visual,
                     lit: node.lit,
+                    sway: node.sway,
                 });
             }
             stack.extend(node.children.iter().rev().map(|&h| (h, transform)));
@@ -494,6 +542,7 @@ impl Scene {
             items,
             fog,
             lighting,
+            wind,
         }
     }
 

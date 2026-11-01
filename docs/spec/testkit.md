@@ -30,7 +30,7 @@ Tests:
 
 ## Recording render backend (`render`)
 
-`RecordingBackend` implements `engine-render`'s `RenderBackend` and keeps every submitted `Frame` in `frames`. `describe(&frame)` gives one line per item in draw order, for example `world layer 2: sprite texture 3 at (170.00, 100.00)`: the pass, layer, what it draws (sprite texture, mesh, text, ray, or a light: its radius, or the shape it adds), where its origin lands in logical viewport pixels, and any tint other than white. Tests: `tests/render.rs`.
+`RecordingBackend` implements `engine-render`'s `RenderBackend` and keeps every submitted `Frame` in `frames`. `describe(&frame)` gives one line per item in draw order, for example `world layer 2: sprite texture 3 at (170.00, 100.00)`: the pass, layer, what it draws (sprite texture, mesh, text, ray, a light (its radius, or the shape it adds), or a distortion by kind), where its origin lands in logical viewport pixels, and any tint other than white. Tests: `tests/render.rs`.
 
 ## Pixel goldens (`pixels`)
 
