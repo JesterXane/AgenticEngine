@@ -16,6 +16,7 @@
 
 pub mod grid;
 pub mod host;
+pub mod lint_spec;
 
 use engine_core::math;
 use engine_render::atlas::AtlasBuilder;
@@ -441,7 +442,7 @@ pub fn diorama(time: f64) -> Scene {
     // At 1.4 times its size its wheels reach 45 units below its origin: on the ground line.
     let cart_at = Transform {
         translation: (-120.0, 125.0),
-        rotation: 0.0,
+        rotation: 0.034,
         scale: (1.4, 1.4),
     };
     scene.add(world, None, 30, cart, cart_at);
@@ -451,7 +452,12 @@ pub fn diorama(time: f64) -> Scene {
         let jitter = math::sin(i as f64 * 12.9898) * 43.7585;
         let jitter = jitter - jitter.floor();
         let x = -380.0 + 66.0 * i as f64 + 24.0 * jitter;
+        // Tuft 5 would sit mostly behind the cart's front wheel (the lint found it over half
+        // hidden): nudged clear.
+        let x = if i == 5 { x + 22.0 } else { x };
         let (w, h) = (2.0 + 0.4 * jitter, 1.3 + 0.35 * jitter);
+        // Tuft 4 grows under the cart: shorter, so no blade reaches up into its bed.
+        let h = if i == 4 { h * 0.75 } else { h };
         let tuft = Visual::Sprite(Sprite {
             texture: GRASS,
             source: Rect {

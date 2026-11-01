@@ -5,6 +5,7 @@
 
 use crate::atlas::Placement;
 use crate::coverage::Mask;
+use crate::lint::Edges;
 use crate::scene::TextureId;
 
 /// One page: its size (multiples of 4) and whether it has light-map pages.
@@ -15,7 +16,8 @@ pub struct PackedPage {
 }
 
 /// A packed atlas's layout: its name (the stem of its files), the mip levels below the full size,
-/// whether it ships only PNGs, its pages, each image's place, and each image's coverage mask.
+/// whether it ships only PNGs, its pages, each image's place, each image's coverage mask and its
+/// edge profile for the scene lint.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AtlasLayout {
     pub name: String,
@@ -24,6 +26,7 @@ pub struct AtlasLayout {
     pub pages: Vec<PackedPage>,
     pub places: Vec<Placement>,
     pub masks: Vec<(TextureId, Mask)>,
+    pub edges: Vec<(TextureId, Edges)>,
 }
 
 /// Which of a page's images.
@@ -89,7 +92,8 @@ impl AtlasLayout {
 
     /// The layout as text, one fact a line: `atlas`, `mip_levels`, `raw` (when raw), each
     /// `page <index> <width> <height> [maps]`, each `place <id> <page> <x> <y> <width>
-    /// <height>`, each `mask <id> <width> <height> <alpha as hex>`.
+    /// <height>`, each `mask <id> <width> <height> <alpha as hex>`, each `edges <id> <width> <top
+    /// rows> <bottom rows>` (four hex digits a column, `ffff` for none).
     pub fn to_text(&self) -> String {
         let mut out = format!("atlas {}\nmip_levels {}\n", self.name, self.mip_levels);
         if self.raw {
@@ -114,6 +118,16 @@ impl AtlasLayout {
                 hex(&mask.alpha)
             );
         }
+        let rows = |rows: &[u16]| -> String { rows.iter().map(|r| format!("{r:04x}")).collect() };
+        for (id, edges) in &self.edges {
+            out += &format!(
+                "edges {} {} {} {}\n",
+                id.0,
+                edges.size.0,
+                rows(&edges.top),
+                rows(&edges.bottom)
+            );
+        }
         out
     }
 
@@ -126,6 +140,7 @@ impl AtlasLayout {
             pages: Vec::new(),
             places: Vec::new(),
             masks: Vec::new(),
+            edges: Vec::new(),
         };
         for (i, line) in text.lines().enumerate() {
             let at = |e: String| format!("line {}: {e}", i + 1);
@@ -180,6 +195,38 @@ impl AtlasLayout {
                         alpha,
                     };
                     layout.masks.push((id, mask));
+                }
+                (_, ["edges", _, _, top, bottom]) => {
+                    let id = TextureId(number(1)?);
+                    let width = number(2)?;
+                    let place =
+                        layout.places.iter().find(|p| p.id == id).ok_or_else(|| {
+                            at(format!("{id:?} has no place line before its edges"))
+                        })?;
+                    let rows = |text: &str| -> Option<Vec<u16>> {
+                        let bytes = unhex(text).filter(|b| b.len() == width as usize * 2)?;
+                        let (pairs, _) = bytes.as_chunks::<2>();
+                        Some(pairs.iter().map(|&b| u16::from_be_bytes(b)).collect())
+                    };
+                    let (Some(top), Some(bottom)) = (rows(top), rows(bottom)) else {
+                        let digits = width * 4;
+                        return Err(at(format!(
+                            "edges {width} columns wide need {digits} hex digits a row"
+                        )));
+                    };
+                    if width != place.size.0 {
+                        let plural = if width == 1 { "column" } else { "columns" };
+                        return Err(at(format!(
+                            "edges {width} {plural} wide don't fit {id:?}'s {} columns",
+                            place.size.0
+                        )));
+                    }
+                    let edges = Edges {
+                        size: place.size,
+                        top,
+                        bottom,
+                    };
+                    layout.edges.push((id, edges));
                 }
                 _ => return Err(at(format!("unknown line `{line}`"))),
             }

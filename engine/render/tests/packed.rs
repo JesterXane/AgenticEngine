@@ -7,6 +7,7 @@ use engine_render::atlas::Placement;
 use engine_render::coverage::Mask;
 use engine_render::image::Image;
 use engine_render::ktx2::{self, Ktx2};
+use engine_render::lint::Edges;
 use engine_render::packed::{AtlasLayout, PackedPage, PageFile, PageFormat};
 use engine_render::scene::TextureId;
 use engine_render::wgpu;
@@ -157,7 +158,8 @@ fn a_bad_ktx2_says_what_is_wrong() {
 }
 
 fn layout() -> AtlasLayout {
-    let mask = Mask::from_image(&Image::new((2, 2), vec![255; 16]).unwrap(), 64);
+    let full = Image::new((2, 2), vec![255; 16]).unwrap();
+    let mask = Mask::from_image(&full, 64);
     AtlasLayout {
         name: "hero".into(),
         mip_levels: 4,
@@ -187,6 +189,7 @@ fn layout() -> AtlasLayout {
             },
         ],
         masks: vec![(TextureId(9), mask)],
+        edges: vec![(TextureId(9), Edges::from_image(&full))],
     }
 }
 
@@ -197,6 +200,8 @@ fn a_layout_round_trips_through_its_text() {
     assert!(text.contains("\npage 0 64 32 maps\n"), "{text}");
     assert!(text.contains("\nplace 7 0 16 16 24 10\n"), "{text}");
     assert!(text.contains("\nmask 9 2 2 ffffffff\n"), "{text}");
+    // Each column's highest then lowest opaque row, four hex digits each.
+    assert!(text.contains("\nedges 9 2 00000000 00010001\n"), "{text}");
     assert_eq!(AtlasLayout::parse(&text), Ok(layout()));
 }
 
@@ -216,6 +221,18 @@ fn a_bad_layout_says_which_line() {
         (
             "atlas a\npage 0 8 8\nmask 3 2 2 ff\n",
             "line 3: a 2x2 mask needs 4 bytes",
+        ),
+        (
+            "atlas a\npage 0 8 8\nedges 3 1 0000 0000\n",
+            "line 3: TextureId(3) has no place line before its edges",
+        ),
+        (
+            "atlas a\npage 0 8 8\nplace 3 0 0 0 2 2\nedges 3 2 0000 0000\n",
+            "line 4: edges 2 columns wide need 8 hex digits a row",
+        ),
+        (
+            "atlas a\npage 0 8 8\nplace 3 0 0 0 2 2\nedges 3 1 0000 0000\n",
+            "line 4: edges 1 column wide don't fit TextureId(3)'s 2 columns",
         ),
         ("atlas a\nsparkle\n", "line 2: unknown line `sparkle`"),
     ];

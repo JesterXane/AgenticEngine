@@ -1410,6 +1410,35 @@ fn packed_atlases_draw_like_runtime_atlases_in_every_format_the_device_has() {
 }
 
 #[test]
+fn atlases_keep_each_textures_edges_for_the_lint_until_unloaded() {
+    use engine_render::coverage::CoverageLookup;
+    use engine_render::image::Image;
+    use engine_render::lint::Edges;
+    use engine_render::packed::PageFormat;
+    use engine_render::scene::TextureId;
+    let disc = Image::decode_png(include_bytes!("data/packed/disc.png")).unwrap();
+    let wanted = Edges::from_image(&disc);
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+
+    let mut runtime = common::renderer(&gpu, 1);
+    common::add_runtime_fixture(&gpu, &mut runtime);
+    assert_eq!(
+        runtime.edges(TextureId(42)),
+        Some(&wanted),
+        "a runtime atlas"
+    );
+
+    let mut packed = common::renderer(&gpu, 1);
+    let layout = common::packed_layout();
+    let atlas = packed
+        .load_packed_atlas_as(&gpu, &layout, PageFormat::Png, &common::packed_file)
+        .unwrap();
+    assert_eq!(packed.edges(TextureId(42)), Some(&wanted), "a packed atlas");
+    assert!(packed.unload_atlas(atlas));
+    assert_eq!(packed.edges(TextureId(42)), None, "unloaded");
+}
+
+#[test]
 fn a_packed_atlas_with_a_missing_or_wrong_file_fails_clearly() {
     use engine_render::packed::PageFormat;
     let gpu = gpu(Rasterizer::Warp).unwrap();

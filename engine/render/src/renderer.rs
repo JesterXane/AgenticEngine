@@ -79,6 +79,7 @@ use crate::distortion::DISTORTION_INSTANCE_BYTES;
 use crate::finish::{COMPRESSION_START, DESATURATION, Finish, f16_bits};
 use crate::gpu::{Gpu, TARGET_FORMAT, Target};
 use crate::groups::{LayerGroup, blur_taps, guard_band, split, validate};
+use crate::lint::Edges;
 use crate::lut::{LUT_SIZE, Lut, LutId};
 use crate::motion::MOTION_TILE;
 use crate::packed::{AtlasLayout, PageFile, PageFormat};
@@ -2168,6 +2169,8 @@ pub struct Renderer {
     overlay_text: Option<String>,
     /// Each loaded texture's alpha mask, for the coverage report.
     masks: HashMap<TextureId, Mask>,
+    /// Each loaded texture's full-size edge profile, for the scene lint.
+    edges: HashMap<TextureId, Edges>,
     /// Whether frames draw as the overdraw heat map, and its count target.
     overdraw: bool,
     overdraw_target: Option<Offscreen>,
@@ -2526,6 +2529,7 @@ impl Renderer {
             overlay: None,
             overlay_text: None,
             masks: HashMap::new(),
+            edges: HashMap::new(),
             overdraw: false,
             overdraw_target: None,
             frame_cost: None,
@@ -3057,6 +3061,7 @@ impl Renderer {
         }
         for (id, image) in builder.images() {
             self.masks.insert(id, Mask::from_image(image, MASK_SIDE));
+            self.edges.insert(id, Edges::from_image(image));
         }
         self.atlases.push(Some(LoadedAtlas {
             pages: page_ids,
@@ -3174,6 +3179,9 @@ impl Renderer {
         for (id, mask) in &layout.masks {
             self.masks.insert(*id, mask.clone());
         }
+        for (id, edges) in &layout.edges {
+            self.edges.insert(*id, edges.clone());
+        }
         self.atlases.push(Some(LoadedAtlas {
             pages: page_ids,
             ids: layout.places.iter().map(|p| p.id).collect(),
@@ -3193,6 +3201,7 @@ impl Renderer {
         for id in loaded.ids {
             self.regions.remove(&id);
             self.masks.remove(&id);
+            self.edges.remove(&id);
         }
         true
     }
@@ -3596,6 +3605,41 @@ impl Renderer {
         settings: &CoverageSettings,
     ) -> CoverageReport {
         crate::coverage::coverage(frame, &self.groups, viewport, settings, self)
+    }
+
+    /// The scene lint on `frame` (`crate::lint`), through the renderer's layer groups, with its
+    /// loaded art's edges and shapes.
+    pub fn lint(
+        &self,
+        frame: &Frame,
+        viewport: (f64, f64),
+        spec: &crate::lint::LintSpec,
+        settings: &crate::lint::LintSettings,
+    ) -> crate::lint::Findings {
+        crate::lint::lint(frame, &self.groups, viewport, spec, settings, self)
+    }
+
+    /// The scene lint's pixel checks (`crate::lint::pixels`) on `frame` rendered as `rgba` at
+    /// `size`, through the renderer's layer groups.
+    pub fn lint_pixels(
+        &self,
+        rgba: &[u8],
+        size: (u32, u32),
+        frame: &Frame,
+        viewport: (f64, f64),
+        spec: &crate::lint::LintSpec,
+        settings: &crate::lint::LintSettings,
+    ) -> crate::lint::Findings {
+        crate::lint::pixels(
+            rgba,
+            size,
+            frame,
+            &self.groups,
+            viewport,
+            spec,
+            settings,
+            self,
+        )
     }
 
     /// The bytes of every offscreen target kept, MSAA targets included.
@@ -4858,6 +4902,10 @@ impl Renderer {
 impl CoverageLookup for Renderer {
     fn mask(&self, id: TextureId) -> Option<&Mask> {
         self.masks.get(&id)
+    }
+
+    fn edges(&self, id: TextureId) -> Option<&Edges> {
+        self.edges.get(&id)
     }
 
     fn triangles(&self, id: MeshId) -> Option<Vec<Triangle>> {

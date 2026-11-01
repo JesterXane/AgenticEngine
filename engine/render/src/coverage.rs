@@ -12,7 +12,8 @@
 use crate::color::Color;
 use crate::groups::{LayerGroup, split};
 use crate::image::Image;
-use crate::scene::{Frame, MeshId, TextId, TextureId, Visual};
+use crate::lint::Edges;
+use crate::scene::{DrawItem, Frame, MeshId, TextId, TextureId, Visual};
 use crate::transform::Affine;
 use engine_core::world::Handle;
 use std::ops::RangeInclusive;
@@ -98,6 +99,10 @@ pub trait CoverageLookup {
     /// A laid-out text's glyph boxes `[x, y, width, height]` in text units, and its color's
     /// alpha.
     fn glyph_boxes(&self, id: TextId) -> Option<(Vec<[f64; 4]>, f32)>;
+    /// A loaded texture's full-size edge profile, for the scene lint.
+    fn edges(&self, _id: TextureId) -> Option<&Edges> {
+        None
+    }
 }
 
 /// One drawn item's share of the frame.
@@ -281,26 +286,42 @@ fn item_cells(
     }
 }
 
-/// The report for `frame`, drawn through `groups` (checked by
-/// [`crate::groups::validate`]) over a `viewport`, its items' shapes from `lookup`.
-pub fn coverage(
+/// A drawn item placed on the coverage grid: the item, the view of the pass it's drawn in, its
+/// layer group (none for the screen pass), its kind, and its cells (row by row) with its alpha
+/// and brightness in each, the strongest of its parts there.
+pub(crate) struct Placed {
+    pub item: DrawItem,
+    pub view: Affine,
+    pub group: Option<usize>,
+    pub kind: &'static str,
+    pub cells: std::collections::BTreeMap<usize, (f64, f64)>,
+}
+
+/// The grid's size, every drawn item placed on it in draw order (groups back to front, then the
+/// screen pass), and each layer group's layers with the cells its items cover.
+pub(crate) struct Raster {
+    pub size: (u32, u32),
+    pub scale: f64,
+    pub placed: Vec<Placed>,
+    pub groups: Vec<(RangeInclusive<i32>, usize)>,
+}
+
+/// Places `frame`'s items on a grid `scale` of the `viewport`, through `groups`.
+pub(crate) fn rasterize(
     frame: &Frame,
     groups: &[LayerGroup],
     viewport: (f64, f64),
-    settings: &CoverageSettings,
+    scale: f64,
     lookup: &dyn CoverageLookup,
-) -> CoverageReport {
-    let scale = settings.scale.clamp(f64::MIN_POSITIVE, 1.0);
+) -> Raster {
+    let scale = scale.clamp(f64::MIN_POSITIVE, 1.0);
     let size = (
         ((viewport.0 * scale).ceil() as u32).max(1),
         ((viewport.1 * scale).ceil() as u32).max(1),
     );
     let grid = Grid { size, scale };
-    let cells = (size.0 * size.1) as usize;
-    let mut fragments: Vec<Vec<Fragment>> = vec![Vec::new(); cells];
-    let mut items = Vec::new();
-    let mut group_layers = Vec::new();
-
+    let mut placed = Vec::new();
+    let mut group_cells = Vec::new();
     let group_frames = split(frame, groups, viewport);
     let passes = group_frames
         .iter()
@@ -315,39 +336,73 @@ pub fn coverage(
             else {
                 continue;
             };
-            let index = items.len();
-            // One fragment a cell: the strongest of the item's parts there.
-            let mut best: std::collections::BTreeMap<usize, (f64, f64)> = Default::default();
+            let mut cells: std::collections::BTreeMap<usize, (f64, f64)> = Default::default();
             for ((x, y), alpha, brightness) in item_cells {
                 if alpha <= 0.0 && brightness <= 0.0 {
                     continue;
                 }
                 let cell = (y * size.0 + x) as usize;
-                let entry = best.entry(cell).or_insert((0.0, 0.0));
+                let entry = cells.entry(cell).or_insert((0.0, 0.0));
                 *entry = (entry.0.max(alpha), entry.1.max(brightness));
             }
-            for (&cell, &(alpha, brightness)) in &best {
-                fragments[cell].push(Fragment {
-                    item: index,
-                    alpha: alpha.min(1.0),
-                    weight: alpha.max(brightness.min(1.0)).min(1.0),
-                });
-            }
-            drawn += best.len();
-            items.push(ItemImpact {
-                node: item.node,
-                layer: item.layer,
-                kind,
+            drawn += cells.len();
+            placed.push(Placed {
+                item: item.clone(),
+                view: pass.view,
                 group,
-                covered: best.len() as f64 / cells as f64,
-                contribution: 0.0,
+                kind,
+                cells,
             });
         }
         if let Some(i) = group {
-            let layers = group_frames[i].group.layers.clone();
-            group_layers.push((layers, drawn as f64 / cells as f64));
+            group_cells.push((group_frames[i].group.layers.clone(), drawn));
         }
     }
+    Raster {
+        size,
+        scale,
+        placed,
+        groups: group_cells,
+    }
+}
+
+/// The report for `frame`, drawn through `groups` (checked by
+/// [`crate::groups::validate`]) over a `viewport`, its items' shapes from `lookup`.
+pub fn coverage(
+    frame: &Frame,
+    groups: &[LayerGroup],
+    viewport: (f64, f64),
+    settings: &CoverageSettings,
+    lookup: &dyn CoverageLookup,
+) -> CoverageReport {
+    let raster = rasterize(frame, groups, viewport, settings.scale, lookup);
+    let size = raster.size;
+    let cells = (size.0 * size.1) as usize;
+    let mut fragments: Vec<Vec<Fragment>> = vec![Vec::new(); cells];
+    let mut items = Vec::new();
+    for (index, placed) in raster.placed.iter().enumerate() {
+        // One fragment a cell: the strongest of the item's parts there.
+        for (&cell, &(alpha, brightness)) in &placed.cells {
+            fragments[cell].push(Fragment {
+                item: index,
+                alpha: alpha.min(1.0),
+                weight: alpha.max(brightness.min(1.0)).min(1.0),
+            });
+        }
+        items.push(ItemImpact {
+            node: placed.item.node,
+            layer: placed.item.layer,
+            kind: placed.kind,
+            group: placed.group,
+            covered: placed.cells.len() as f64 / cells as f64,
+            contribution: 0.0,
+        });
+    }
+    let group_layers: Vec<(RangeInclusive<i32>, f64)> = raster
+        .groups
+        .into_iter()
+        .map(|(layers, drawn)| (layers, drawn as f64 / cells as f64))
+        .collect();
 
     let mut contribution = vec![0.0; items.len()];
     let mut counts = Vec::with_capacity(cells);

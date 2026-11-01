@@ -19,8 +19,8 @@ use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 wasm_bindgen_test_configure!(run_in_browser);
 
 /// Recorded on Nov 1, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
-const DIORAMA_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xbb4265879130ad38)];
-const GRID_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x04139d7bab94b48f)];
+const DIORAMA_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xd5235a8fc3acc74b)];
+const GRID_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x268e46de30f25769)];
 
 fn renderer(gpu: &Gpu) -> Renderer {
     let mut renderer = Renderer::with_samples(gpu, 4).unwrap();

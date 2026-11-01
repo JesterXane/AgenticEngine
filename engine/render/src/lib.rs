@@ -18,6 +18,7 @@ pub mod image;
 pub mod ktx2;
 pub mod letters;
 pub mod light;
+pub mod lint;
 pub mod lut;
 pub mod motion;
 pub mod packed;

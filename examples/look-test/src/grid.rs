@@ -449,8 +449,8 @@ fn motion_blur(on: bool, time: f64) -> Side {
     side(scene, Vec::new())
 }
 
-/// `mesh` at `scale`, its origin at `at`, over ground whose top is at `ground_y`.
-fn mesh_scene(time: f64, mesh: MeshId, scale: f64, at: (f64, f64), ground_y: f64) -> Scene {
+/// `mesh` placed by `at`, over ground whose top is at `ground_y`.
+fn mesh_scene(time: f64, mesh: MeshId, at: Transform, ground_y: f64) -> Scene {
     let mut scene = tile_scene(time);
     let ground = sprite(GROUND, GROUND_TEXELS, 0.8, (0.5, 0.0), Color::WHITE);
     scene.add(Pass::World, None, 0, ground, Transform::at(0.0, ground_y));
@@ -458,19 +458,20 @@ fn mesh_scene(time: f64, mesh: MeshId, scale: f64, at: (f64, f64), ground_y: f64
         mesh,
         tint: Color::WHITE,
     };
-    let at = Transform {
-        translation: at,
-        rotation: 0.0,
-        scale: (scale, scale),
-    };
     scene.add(Pass::World, None, 30, visual, at);
     scene
 }
 
-/// The pen panels' view: the cart at twice its size, its back wheel in the middle, the wheels on
-/// the ground's lip (their bottom 32 units below the cart's origin, at twice that).
+/// The pen panels' view: the cart at twice its size, its back wheel in the middle, both wheels on
+/// the ground's rough lip (their bottom 32 units below the cart's origin, at twice that), tilted
+/// a little to its slope as the scene lint measured it.
 fn pen_closeup(time: f64, mesh: MeshId) -> Scene {
-    mesh_scene(time, mesh, 2.0, (-70.0, 48.0 - 32.0 * 2.0), 40.0)
+    let at = Transform {
+        translation: (-70.0, 44.76 - 32.0 * 2.0),
+        rotation: -0.0101,
+        scale: (2.0, 2.0),
+    };
+    mesh_scene(time, mesh, at, 40.0)
 }
 
 fn pen(on: bool, time: f64) -> Side {
@@ -523,16 +524,18 @@ fn overdraw(on: bool, time: f64) -> Side {
     }
 }
 
-/// Adds a tile's label at its top left (none on the overdraw view's tile, which would count it),
-/// a divider along its top, and down its left edge a pair divider or a faint tile divider.
+/// Adds a tile's label at its top left, a divider along its top, and down its left edge a pair
+/// divider or a faint tile divider; none on the overdraw view's tile.
 fn add_label(scene: &mut Scene, text: TextId, side: usize, overdraw: bool) {
-    if !overdraw {
-        let visual = Visual::Text {
-            text,
-            tint: Color::WHITE,
-        };
-        scene.add(Pass::Screen, None, 100, visual, Transform::at(8.0, 6.0));
+    // The overdraw view's tile draws neither: it would count them and paint them in heat colours.
+    if overdraw {
+        return;
     }
+    let visual = Visual::Text {
+        text,
+        tint: Color::WHITE,
+    };
+    scene.add(Pass::Screen, None, 100, visual, Transform::at(8.0, 6.0));
     let mesh = |mesh| Visual::Mesh {
         mesh,
         tint: Color::WHITE,

@@ -6,6 +6,7 @@
 use engine_render::atlas::{AtlasBuilder, MAX_PAGE, PageImage};
 use engine_render::coverage::Mask;
 use engine_render::image::Image;
+use engine_render::lint::Edges;
 use engine_render::packed::{AtlasLayout, PackedPage, PageFile, PageFormat};
 use engine_render::scene::TextureId;
 use std::path::Path;
@@ -317,10 +318,11 @@ pub fn run(manifest: &Path, out: &Path) -> Result<Vec<String>, String> {
 
     let mut builder = AtlasBuilder::new(parsed.mip_levels);
     builder.set_page_limit(parsed.page_limit);
-    let mut masks = Vec::new();
+    let (mut masks, mut edges) = (Vec::new(), Vec::new());
     for entry in &parsed.entries {
         let picture = image(&entry.path)?;
         masks.push((TextureId(entry.id), Mask::from_image(&picture, MASK_SIDE)));
+        edges.push((TextureId(entry.id), Edges::from_image(&picture)));
         match &entry.maps {
             Some([a, b]) => builder.add_lit(TextureId(entry.id), picture, [image(a)?, image(b)?]),
             None => builder.add(TextureId(entry.id), picture),
@@ -341,6 +343,7 @@ pub fn run(manifest: &Path, out: &Path) -> Result<Vec<String>, String> {
             .collect(),
         places: layout.places.clone(),
         masks,
+        edges,
     };
 
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -512,6 +515,11 @@ mod tests {
         );
         assert_eq!(layout.places.len(), 3);
         assert_eq!(layout.masks.len(), 3);
+        // Every image's edge profile, the same as the art's own.
+        assert_eq!(layout.edges.len(), 3);
+        let disc = Image::decode_png(&std::fs::read(fixture().join("disc.png")).unwrap()).unwrap();
+        let (_, edges) = layout.edges.iter().find(|(id, _)| id.0 == 42).unwrap();
+        assert_eq!(edges, &Edges::from_image(&disc));
         assert!(layout.pages.iter().any(|p| p.maps), "the lit stone's maps");
         let srgb = [
             wgpu::TextureFormat::Bc7RgbaUnormSrgb,
