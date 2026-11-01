@@ -10,7 +10,7 @@ use engine_render::color::Color;
 use engine_render::gpu::{Gpu, Target};
 use engine_render::present::{Presenter, alpha_mode, present_mode, surface_format};
 use engine_render::renderer::Renderer;
-use engine_render::scale::RenderScale;
+use engine_render::scale::{RenderScale, clamp_side};
 use engine_render::scene::Scene;
 use engine_render::wgpu;
 
@@ -128,6 +128,11 @@ impl Display {
     }
 
     /// The surface's new size in device pixels.
+    /// The surface's configured size.
+    pub(crate) fn size(&self) -> (u32, u32) {
+        (self.config.width, self.config.height)
+    }
+
     pub(crate) fn resize(&mut self, (width, height): (u32, u32)) {
         self.config.width = width.max(1);
         self.config.height = height.max(1);
@@ -147,7 +152,9 @@ impl Display {
         alpha: f64,
         viewport: &Viewport,
     ) -> Presented {
-        let size = self.scale.target_size(viewport.render_size());
+        // At most 4096 on the longer side; the presenter upscales (`DECISIONS.md`, "3b-P
+        // step 4").
+        let size = clamp_side(self.scale.target_size(viewport.render_size()));
         if self.target.as_ref().is_none_or(|t| t.size != size) {
             self.target = Some(Target::new(&self.gpu, size));
         }

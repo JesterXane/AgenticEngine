@@ -123,3 +123,21 @@ fn bad_costs_are_ignored() {
     frames(&mut scale, 29, 20.0);
     assert_eq!(scale.factor(), 1.0, "only real costs count toward the 30");
 }
+
+#[test]
+fn clamping_keeps_the_longer_side_at_most_4096_and_the_shape() {
+    use engine_render::scale::{MAX_SIDE, clamp_side};
+    assert_eq!(MAX_SIDE, 4096);
+    assert_eq!(
+        clamp_side((1920, 1080)),
+        (1920, 1080),
+        "small sizes unchanged"
+    );
+    assert_eq!(clamp_side((4096, 2304)), (4096, 2304));
+    assert_eq!(clamp_side((7680, 4320)), (4096, 2304), "8K to 4096 wide");
+    assert_eq!(clamp_side((5000, 5000)), (4096, 4096));
+    assert_eq!(clamp_side((3000, 6000)), (2048, 4096), "the taller side");
+    // Rounded down, never below a pixel.
+    assert_eq!(clamp_side((5000, 1)), (4096, 1));
+    assert_eq!(clamp_side((5000, 3)), (4096, 2));
+}

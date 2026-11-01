@@ -83,6 +83,12 @@ Tests: `tests/translate.rs`.
     - Timeouts, occlusion and validation errors skip the frame. A lost surface is made again on the same device.
     - A lost device is noticed through `Gpu::is_lost` (engine-render), which polls before reading the flag its lost callback sets: wgpu calls that callback when it maintains the device, and only once the device's queued work is done, not inside `Device::destroy` (wgpu-core 30.0.1, `device_destroy` and `Device::maintain`). Frames drawn before then render on the lost device without panicking. The display is then rebuilt and the game loads again.
 
+## The 4096 clamp (3b-P step 4)
+
+- **Web:** the canvas's backing store stays at most 4096 on its longer side (`engine_render::scale::clamp_side`, keeping its shape; the browser stretches it over the page): the host hands the surface and the runner the clamped size, and the translator scales pointer positions by the same factor (`Translator::set_surface_scale`).
+- **Native:** the window's surface keeps its full size (shrinking a swapchain below its window isn't portable), and the display clamps the size it renders the scene at; the presenter upscales.
+- **Every frame** the host also keeps the display's size with the window's: on the web the display starts asynchronously, and a resize landing meanwhile used to leave a 1x1 canvas.
+
 ## Failure screen (`unsupported`, 3b-P step 3)
 
 - **When:** on the web, the display doesn't start: the browser offers neither WebGPU nor WebGL2 (`StartError::NoBackend`, also when WebGPU is absent and the canvas refuses WebGL2), or an adapter's device or surface fails to open (`StartError::Failed`). A device lost mid-game is recreated as before (`DECISIONS.md`, "3b-P step 3, the no-GPU failure screen").
@@ -98,6 +104,7 @@ Once there is a display, each frame requests the next redraw and presenting pace
 - **`tests/window.rs`** (native, `harness = false`, since winit wants the main thread): opens a real window on the real GPU and draws a square. After 20 frames the game destroys its device, and the host must rebuild the display and call `load` again. It quits 80 frames after the reload. A watchdog fails it after 30 s. It needs a desktop session.
 - **`tests/gpu_choice.rs`:** (native and browser) the default preference, the backends each tries, and the URL query overriding the game's choice.
 - **`tests/unsupported.rs`:** (native and browser) the default wording, each failure's reason under the game's title, a game's own wording, and the errors' console text.
+- **`tests/browser_clamp.rs`:** in headless Chrome, a canvas made 5000 CSS pixels wide gets a backing store of `clamp_side` of its device size, 4096 wide.
 - **`tests/browser_unsupported.rs`:** in headless Chrome, with `navigator.gpu` hidden and canvases refusing WebGL through JavaScript, a game's start ends in the panel (title, reason, help) where the canvas was. Its own file, since a page starts one event loop.
 - **`tests/browser.rs`:** runs in headless Chrome (`wasm_bindgen_test_configure!(run_in_browser)`). It covers the localStorage backend, including a full-storage error, and a game run on the canvas, fed synthetic `KeyboardEvent`s, canvas blur and focus events, and a faked `navigator.getGamepads()` with one Standard Gamepad (gilrs reads the pad through structural getters). It checks steps, that the game loads once after the asynchronous start (on SwiftShader's Chrome the WebGPU detection finds no adapter and falls back to WebGL2; in the WebGPU step it gets the WebGPU tier), key press and release, a pad button press, stick up as −1, no steps while blurred, and steps after focus returns.
 - **Chrome for Testing 156.0.8078.80**, unpacked into `tools/chrome-for-testing/156.0.8078.80/` (git-ignored). `cargo xtask check` points wasm-bindgen-test-runner at it through `CHROMEDRIVER` and a capabilities file (`target/webdriver.json`). That file adds flags that stop headless Chrome from throttling animation frames: without them I measured 4 frames in 200 ms, and with them 49 in 1 s. SHA-256 of the win64 downloads (from https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.80/win64/):

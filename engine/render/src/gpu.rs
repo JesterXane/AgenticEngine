@@ -72,9 +72,11 @@ impl Gpu {
         };
         // Timestamp queries for GPU timing, where the adapter has them (none on WebGL2), and
         // rendering into the HDR scene format where the adapter can (`renderer::hdr_support`).
-        // BC and ASTC compressed textures for packed atlases (`crate::packed`), where it has them.
-        let compression =
-            wgpu::Features::TEXTURE_COMPRESSION_BC | wgpu::Features::TEXTURE_COMPRESSION_ASTC;
+        // BC, ASTC and ETC2 compressed textures for packed atlases (`crate::packed`), where it
+        // has them.
+        let compression = wgpu::Features::TEXTURE_COMPRESSION_BC
+            | wgpu::Features::TEXTURE_COMPRESSION_ASTC
+            | wgpu::Features::TEXTURE_COMPRESSION_ETC2;
         let required_features = crate::timing::timer_features(&adapter)
             | (adapter.features() & (wgpu::Features::RG11B10UFLOAT_RENDERABLE | compression));
         let (device, queue) = adapter

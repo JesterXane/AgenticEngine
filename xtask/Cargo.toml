@@ -21,4 +21,4 @@ engine-core = { path = "../engine/core" }
 png = "=0.18.1"
 # Texture compression for packed atlases, xtask only: BC7 (bc7enc-rdo) and ASTC (astcenc),
 # built with a C++ compiler (DECISIONS.md, "Texture compression").
-ctt = { version = "=0.6.1", default-features = false, features = ["encoder-bc7enc", "encoder-astcenc", "ispc-prebuilt"] }
+ctt = { version = "=0.6.1", default-features = false, features = ["encoder-bc7enc", "encoder-astcenc", "encoder-etcpak", "ispc-prebuilt"] }

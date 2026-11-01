@@ -13,6 +13,20 @@ use std::collections::VecDeque;
 /// The lowest factor dynamic resolution goes to, unless the game sets another.
 pub const DEFAULT_FLOOR: f64 = 0.5;
 
+/// The longest side a render target or a web canvas may have (`DECISIONS.md`, "3b-P step 4").
+pub const MAX_SIDE: u32 = 4096;
+
+/// `size` scaled down, keeping its shape, so its longer side is at most [`MAX_SIDE`]; each side
+/// rounded down and at least 1.
+pub fn clamp_side((w, h): (u32, u32)) -> (u32, u32) {
+    let longer = w.max(h);
+    if longer <= MAX_SIDE {
+        return (w, h);
+    }
+    let scaled = |v: u32| ((v as u64 * MAX_SIDE as u64 / longer as u64) as u32).max(1);
+    (scaled(w), scaled(h))
+}
+
 const STEP: f64 = 1.0 / 16.0;
 const DROP_FRAMES: usize = 30;
 const RAISE_FRAMES: usize = 120;

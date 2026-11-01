@@ -93,7 +93,7 @@ fn zstd_levels_are_decompressed() {
 }
 
 #[test]
-fn the_four_formats_we_write_are_read() {
+fn the_six_formats_we_write_are_read() {
     let astc = |channel| wgpu::TextureFormat::Astc {
         block: wgpu::AstcBlock::B4x4,
         channel,
@@ -103,6 +103,8 @@ fn the_four_formats_we_write_are_read() {
         (146, wgpu::TextureFormat::Bc7RgbaUnormSrgb),
         (157, astc(wgpu::AstcChannel::Unorm)),
         (158, astc(wgpu::AstcChannel::UnormSrgb)),
+        (151, wgpu::TextureFormat::Etc2Rgba8Unorm),
+        (152, wgpu::TextureFormat::Etc2Rgba8UnormSrgb),
     ];
     for (number, format) in cases {
         let read = ktx2::parse(&file(number, (4, 4), &[level(4, 4, 0)], false)).unwrap();
@@ -254,13 +256,23 @@ fn page_files_are_named_by_atlas_page_kind_and_format() {
         l.file(1, PageFile::MapB, PageFormat::Astc),
         "hero-1-b.astc.ktx2"
     );
+    assert_eq!(
+        l.file(0, PageFile::Color, PageFormat::Etc2),
+        "hero-0.etc2.ktx2"
+    );
 }
 
 #[test]
-fn a_device_gets_astc_then_bc7_then_pngs() {
+fn a_device_gets_astc_then_bc7_then_etc2_then_pngs() {
     let astc = wgpu::Features::TEXTURE_COMPRESSION_ASTC;
     let bc = wgpu::Features::TEXTURE_COMPRESSION_BC;
-    assert_eq!(PageFormat::choose(astc | bc, false), PageFormat::Astc);
+    let etc2 = wgpu::Features::TEXTURE_COMPRESSION_ETC2;
+    assert_eq!(
+        PageFormat::choose(astc | bc | etc2, false),
+        PageFormat::Astc
+    );
+    assert_eq!(PageFormat::choose(bc | etc2, false), PageFormat::Bc7);
+    assert_eq!(PageFormat::choose(etc2, false), PageFormat::Etc2);
     assert_eq!(PageFormat::choose(bc, false), PageFormat::Bc7);
     assert_eq!(
         PageFormat::choose(wgpu::Features::empty(), false),

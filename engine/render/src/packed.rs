@@ -42,11 +42,14 @@ pub enum PageFile {
 pub enum PageFormat {
     Astc,
     Bc7,
+    /// ETC2 RGBA8, the fallback for mobile GPUs without ASTC (`DECISIONS.md`, "3b-P step 4").
+    Etc2,
     Png,
 }
 
 impl PageFormat {
-    /// ASTC 4×4 where the device has it, else BC7, else PNGs; always PNGs for a raw atlas.
+    /// ASTC 4×4 where the device has it, else BC7, else ETC2, else PNGs; always PNGs for a raw
+    /// atlas.
     pub fn choose(features: wgpu::Features, raw: bool) -> PageFormat {
         if raw {
             PageFormat::Png
@@ -54,8 +57,31 @@ impl PageFormat {
             PageFormat::Astc
         } else if features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
             PageFormat::Bc7
+        } else if features.contains(wgpu::Features::TEXTURE_COMPRESSION_ETC2) {
+            PageFormat::Etc2
         } else {
             PageFormat::Png
+        }
+    }
+
+    /// The device feature its pages need; none for PNGs.
+    pub fn feature(self) -> Option<wgpu::Features> {
+        match self {
+            PageFormat::Astc => Some(wgpu::Features::TEXTURE_COMPRESSION_ASTC),
+            PageFormat::Bc7 => Some(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            PageFormat::Etc2 => Some(wgpu::Features::TEXTURE_COMPRESSION_ETC2),
+            PageFormat::Png => None,
+        }
+    }
+
+    /// Whether a KTX2 page's texture format is this format's.
+    pub fn holds(self, format: wgpu::TextureFormat) -> bool {
+        use wgpu::TextureFormat as F;
+        match self {
+            PageFormat::Astc => matches!(format, F::Astc { .. }),
+            PageFormat::Bc7 => matches!(format, F::Bc7RgbaUnorm | F::Bc7RgbaUnormSrgb),
+            PageFormat::Etc2 => matches!(format, F::Etc2Rgba8Unorm | F::Etc2Rgba8UnormSrgb),
+            PageFormat::Png => false,
         }
     }
 }
@@ -75,7 +101,7 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 }
 
 impl AtlasLayout {
-    /// A page file's name: `<name>-<page>[-a|-b].<png|bc7.ktx2|astc.ktx2>`.
+    /// A page file's name: `<name>-<page>[-a|-b].<png|bc7.ktx2|astc.ktx2|etc2.ktx2>`.
     pub fn file(&self, page: usize, which: PageFile, format: PageFormat) -> String {
         let kind = match which {
             PageFile::Color => "",
@@ -86,6 +112,7 @@ impl AtlasLayout {
             PageFormat::Png => "png",
             PageFormat::Bc7 => "bc7.ktx2",
             PageFormat::Astc => "astc.ktx2",
+            PageFormat::Etc2 => "etc2.ktx2",
         };
         format!("{}-{page}{kind}.{extension}", self.name)
     }

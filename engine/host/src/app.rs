@@ -123,6 +123,16 @@ impl<G: Game> App<G> {
         self.instance.borrow().clone()
     }
 
+    /// [`clamped_surface`] for a window `size`, with pointer positions scaled to match.
+    fn surface_size(&mut self, size: (u32, u32)) -> (u32, u32) {
+        let clamped = clamped_surface(size);
+        if size.0 > 0 {
+            self.translator
+                .set_surface_scale(clamped.0 as f64 / size.0 as f64);
+        }
+        clamped
+    }
+
     /// A surface on the window (natively) or its canvas (on the web).
     fn surface(&mut self) -> Option<wgpu::Surface<'static>> {
         let instance = self.instance()?;
@@ -155,7 +165,7 @@ impl<G: Game> App<G> {
         }
         let settings = runner.config().graphics.clone();
         let size = window.surface_size();
-        let size = (size.width, size.height);
+        let size = clamped_surface((size.width, size.height));
         let slot = self.display.clone();
         let creating = self.creating.clone();
         #[cfg(not(target_arch = "wasm32"))]
@@ -250,11 +260,20 @@ impl<G: Game> App<G> {
             self.loaded = false;
             self.create_display();
         }
+        let window_size = self.window.as_ref().map(|w| w.surface_size());
         let display = self.display.clone();
         let mut slot = display.borrow_mut();
         let (Some(display), Some(runner)) = (slot.as_mut(), self.runner.as_mut()) else {
             return;
         };
+        // On the web the display starts asynchronously, and a resize that lands meanwhile
+        // finds no display: keep its size with the window's every frame.
+        if let Some(size) = window_size {
+            let wanted = clamped_surface((size.width, size.height));
+            if wanted.0 > 0 && wanted.1 > 0 && display.size() != wanted {
+                display.resize(wanted);
+            }
+        }
         if !self.loaded {
             display.load(runner.game_mut());
             self.loaded = true;
@@ -304,7 +323,8 @@ impl<G: Game> ApplicationHandler for App<G> {
             }
         }
         let size = window.surface_size();
-        self.runner = Some(Runner::new(game, HostClock::new(), size.width, size.height));
+        let (width, height) = self.surface_size((size.width, size.height));
+        self.runner = Some(Runner::new(game, HostClock::new(), width, height));
         window.request_redraw();
         self.window = Some(Arc::from(window));
         self.create_display();
@@ -319,11 +339,12 @@ impl<G: Game> ApplicationHandler for App<G> {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::SurfaceResized(size) => {
+                let (width, height) = self.surface_size((size.width, size.height));
                 if let Some(runner) = &mut self.runner {
-                    runner.resize(size.width, size.height);
+                    runner.resize(width, height);
                 }
                 if let Some(display) = self.display.borrow_mut().as_mut() {
-                    display.resize((size.width, size.height));
+                    display.resize((width, height));
                 }
             }
             WindowEvent::Focused(focused) => {
@@ -381,6 +402,16 @@ impl<G: Game> ApplicationHandler for App<G> {
 }
 
 /// Reports a host error: on stderr natively, in the console on the web.
+/// The surface's size for a window `size` in device pixels: on the web clamped so the canvas
+/// stays at most 4096 on its longer side (`engine_render::scale::clamp_side`), natively the
+/// window's own (the display clamps its render target instead; `DECISIONS.md`, "3b-P step 4").
+fn clamped_surface(size: (u32, u32)) -> (u32, u32) {
+    #[cfg(target_arch = "wasm32")]
+    return engine_render::scale::clamp_side(size);
+    #[cfg(not(target_arch = "wasm32"))]
+    size
+}
+
 fn report(message: &str) {
     #[cfg(not(target_arch = "wasm32"))]
     eprintln!("{message}");

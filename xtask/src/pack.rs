@@ -283,6 +283,14 @@ fn encode(
             };
             (f, Encoder::Astcenc(Default::default()))
         }
+        (PageFormat::Etc2, _) => {
+            let f = if srgb {
+                Format::ETC2_R8G8B8A8_SRGB_BLOCK
+            } else {
+                Format::ETC2_R8G8B8A8_UNORM_BLOCK
+            };
+            (f, Encoder::Etcpak(Default::default()))
+        }
         (PageFormat::Png, _) => unreachable!("PNG pages aren't encoded by ctt"),
     };
     let settings = ConvertSettings {
@@ -366,7 +374,7 @@ pub fn run(manifest: &Path, out: &Path) -> Result<Vec<String>, String> {
             let png = Image::new(page.size, rgba.clone())?.encode_png()?;
             write(atlas.file(i, which, PageFormat::Png), &png)?;
             if !atlas.raw {
-                for format in [PageFormat::Bc7, PageFormat::Astc] {
+                for format in [PageFormat::Bc7, PageFormat::Astc, PageFormat::Etc2] {
                     let ktx2 = encode(rgba, page.size, srgb, levels, format)?;
                     write(atlas.file(i, which, format), &ktx2)?;
                 }
@@ -504,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fixture_packs_into_a_layout_pngs_and_both_ktx2_sets() {
+    fn the_fixture_packs_into_a_layout_pngs_and_every_ktx2_set() {
         let out = scratch("fixture");
         let written = run(&fixture().join("fixture.atlas"), &out).unwrap();
         let text = std::fs::read_to_string(out.join("fixture.layout")).unwrap();
@@ -527,6 +535,7 @@ mod tests {
                 block: wgpu::AstcBlock::B4x4,
                 channel: wgpu::AstcChannel::UnormSrgb,
             },
+            wgpu::TextureFormat::Etc2Rgba8UnormSrgb,
         ];
         for (i, page) in layout.pages.iter().enumerate() {
             assert_eq!((page.size.0 % 4, page.size.1 % 4), (0, 0));
@@ -537,7 +546,8 @@ mod tests {
                 kinds.extend([PageFile::MapA, PageFile::MapB]);
             }
             for which in kinds {
-                for (n, format) in [PageFormat::Bc7, PageFormat::Astc].into_iter().enumerate() {
+                let formats = [PageFormat::Bc7, PageFormat::Astc, PageFormat::Etc2];
+                for (n, format) in formats.into_iter().enumerate() {
                     let file = layout.file(i, which, format);
                     let bytes = std::fs::read(out.join(&file)).unwrap();
                     assert_eq!(
@@ -553,6 +563,7 @@ mod tests {
             }
         }
         assert!(written.contains(&"fixture-0.astc.ktx2".to_string()));
+        assert!(written.contains(&"fixture-0-b.etc2.ktx2".to_string()));
         let _ = std::fs::remove_dir_all(out);
     }
 

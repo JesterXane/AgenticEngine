@@ -485,3 +485,28 @@ fn stick_axes_map_with_up_negative() {
         assert_eq!(pad_axis(a, 1.0), None, "{a:?}");
     }
 }
+
+/// A clamped web canvas (`engine_render::scale::clamp_side`) is drawn into at a fraction of the
+/// page's device pixels: pointer positions are scaled down to it before the viewport.
+#[test]
+fn pointer_positions_follow_a_clamped_surface() {
+    let mut t = Translator::new();
+    t.set_surface_scale(0.5);
+    assert_eq!(
+        translate(
+            &mut t,
+            WindowEvent::PointerMoved {
+                device_id: None,
+                position: at(1280.0, 800.0),
+                primary: true,
+                source: PointerSource::Mouse,
+            }
+        ),
+        Some(InputEvent::PointerMoved {
+            id: MOUSE_ID,
+            kind: PointerKind::Mouse,
+            x: 480.0,
+            y: 270.0
+        })
+    );
+}

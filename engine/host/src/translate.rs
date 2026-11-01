@@ -113,6 +113,9 @@ fn mouse_button(button: WinitMouseButton) -> Option<MouseButton> {
 pub struct Translator {
     touches: BTreeMap<usize, u64>,
     next_touch_id: u64,
+    /// The surface's size against the window's in device pixels (below 1 for a clamped web
+    /// canvas, `engine_render::scale::clamp_side`).
+    surface_scale: f64,
 }
 
 impl Default for Translator {
@@ -126,7 +129,14 @@ impl Translator {
         Translator {
             touches: BTreeMap::new(),
             next_touch_id: FIRST_TOUCH_ID,
+            surface_scale: 1.0,
         }
+    }
+
+    /// Scales pointer positions by `scale` before the viewport: the surface's size against the
+    /// window's, below 1 when the web canvas is clamped.
+    pub fn set_surface_scale(&mut self, scale: f64) {
+        self.surface_scale = scale;
     }
 
     /// A finger's id, assigning one if it is new.
@@ -166,7 +176,8 @@ impl Translator {
         viewport: &Viewport,
         wheel_line_px: f64,
     ) -> Option<InputEvent> {
-        let logical = |p: &PhysicalPosition<f64>| viewport.to_logical(p.x, p.y);
+        let s = self.surface_scale;
+        let logical = |p: &PhysicalPosition<f64>| viewport.to_logical(p.x * s, p.y * s);
         match event {
             WindowEvent::KeyboardInput {
                 event,

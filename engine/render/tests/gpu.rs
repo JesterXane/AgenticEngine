@@ -1381,12 +1381,17 @@ const PACKED_GOLDENS_BC7: [(Rasterizer, u64); 2] = [
     (Rasterizer::Lavapipe, 0xb8a846894d3a9100),
 ];
 const PACKED_GOLDENS_ASTC: [(Rasterizer, u64); 0] = [];
+/// No native test rasterizer takes ETC2 (WARP and lavapipe, probed Nov 1).
+const PACKED_GOLDENS_ETC2: [(Rasterizer, u64); 0] = [];
 
 /// The most a channel of the packed scene may differ from the runtime atlas's when its pages
 /// are block-compressed: the worst measured with bc7enc (Nov 1, WARP), on the faintest texels of
 /// the disc's soft rim, where a 4x4 block runs from clear to opaque and BC7's alpha steps are
 /// coarse (`DECISIONS.md`, "Texture compression, two follow-ups"). Opaque art is far closer.
 const COMPRESSION_TOLERANCE: u8 = 24;
+/// ETC2's own (`DECISIONS.md`, "3b-P step 4, ETC2's tolerance"): measured 33 on SwiftShader, on
+/// soft alpha rims.
+const ETC2_TOLERANCE: u8 = 33;
 
 #[test]
 fn packed_atlases_draw_like_runtime_atlases_in_every_format_the_device_has() {
@@ -1396,7 +1401,8 @@ fn packed_atlases_draw_like_runtime_atlases_in_every_format_the_device_has() {
         let features = gpu.device.features();
         let bc = features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
         let astc = features.contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC);
-        eprintln!("{r:?}: BC {bc}, ASTC {astc}");
+        let etc2 = features.contains(wgpu::Features::TEXTURE_COMPRESSION_ETC2);
+        eprintln!("{r:?}: BC {bc}, ASTC {astc}, ETC2 {etc2}");
         let target = Target::new(&gpu, common::PACKED_SIZE);
         let mut renderer = common::renderer(&gpu, 4);
         common::add_runtime_fixture(&gpu, &mut renderer);
@@ -1408,6 +1414,7 @@ fn packed_atlases_draw_like_runtime_atlases_in_every_format_the_device_has() {
             (PageFormat::Png, true, None),
             (PageFormat::Bc7, bc, Some(&PACKED_GOLDENS_BC7[..])),
             (PageFormat::Astc, astc, Some(&PACKED_GOLDENS_ASTC[..])),
+            (PageFormat::Etc2, etc2, Some(&PACKED_GOLDENS_ETC2[..])),
         ];
         for (format, has, goldens) in formats {
             let mut renderer = common::renderer(&gpu, 4);
@@ -1425,7 +1432,12 @@ fn packed_atlases_draw_like_runtime_atlases_in_every_format_the_device_has() {
             match goldens {
                 None => assert_eq!(worst, 0, "{r:?}: PNG pages draw exactly as a runtime atlas"),
                 Some(goldens) => {
-                    if worst > COMPRESSION_TOLERANCE {
+                    let tolerance = if format == PageFormat::Etc2 {
+                        ETC2_TOLERANCE
+                    } else {
+                        COMPRESSION_TOLERANCE
+                    };
+                    if worst > tolerance {
                         let f = write_failure(&name, r, common::PACKED_SIZE, &rgba);
                         panic!("{r:?} {format:?}: off by {worst}{f}");
                     }

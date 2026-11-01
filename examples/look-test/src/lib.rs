@@ -84,6 +84,9 @@ pub fn packed_file(name: &str) -> Option<Vec<u8>> {
         "look-0.astc.ktx2" => include_bytes!("../assets/look-0.astc.ktx2"),
         "look-0-a.astc.ktx2" => include_bytes!("../assets/look-0-a.astc.ktx2"),
         "look-0-b.astc.ktx2" => include_bytes!("../assets/look-0-b.astc.ktx2"),
+        "look-0.etc2.ktx2" => include_bytes!("../assets/look-0.etc2.ktx2"),
+        "look-0-a.etc2.ktx2" => include_bytes!("../assets/look-0-a.etc2.ktx2"),
+        "look-0-b.etc2.ktx2" => include_bytes!("../assets/look-0-b.etc2.ktx2"),
         _ => return None,
     };
     Some(bytes.to_vec())

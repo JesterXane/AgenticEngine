@@ -325,6 +325,7 @@ const PACKED_GOLDENS_BC7: [(Rasterizer, u64); 2] = [
     (Rasterizer::WebGpu, 0xeb33c95e733bdfeb),
 ];
 const PACKED_GOLDENS_ASTC: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x18463ace5dfa0c27)];
+const PACKED_GOLDENS_ETC2: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xe6dd510d294f1a32)];
 
 #[wasm_bindgen_test]
 async fn packed_atlases_draw_like_runtime_atlases() {
@@ -333,6 +334,7 @@ async fn packed_atlases_draw_like_runtime_atlases() {
     let features = gpu.device.features();
     let bc = features.contains(engine_render::wgpu::Features::TEXTURE_COMPRESSION_BC);
     let astc = features.contains(engine_render::wgpu::Features::TEXTURE_COMPRESSION_ASTC);
+    let etc2 = features.contains(engine_render::wgpu::Features::TEXTURE_COMPRESSION_ETC2);
     let target = Target::new(&gpu, common::PACKED_SIZE);
     let mut renderer = common::renderer(&gpu, 4);
     common::add_runtime_fixture(&gpu, &mut renderer);
@@ -343,6 +345,7 @@ async fn packed_atlases_draw_like_runtime_atlases() {
         (PageFormat::Png, true, None),
         (PageFormat::Bc7, bc, Some(&PACKED_GOLDENS_BC7[..])),
         (PageFormat::Astc, astc, Some(&PACKED_GOLDENS_ASTC[..])),
+        (PageFormat::Etc2, etc2, Some(&PACKED_GOLDENS_ETC2[..])),
     ];
     for (format, has, goldens) in formats {
         let mut renderer = common::renderer(&gpu, 4);
@@ -358,8 +361,9 @@ async fn packed_atlases_draw_like_runtime_atlases() {
         match goldens {
             None => assert_eq!(worst, 0, "PNG pages draw exactly as a runtime atlas"),
             Some(goldens) => {
-                // As `COMPRESSION_TOLERANCE` in `tests/gpu.rs`.
-                assert!(worst <= 24, "{format:?}: off by {worst}");
+                // As `COMPRESSION_TOLERANCE` and `ETC2_TOLERANCE` in `tests/gpu.rs`.
+                let tolerance = if format == PageFormat::Etc2 { 33 } else { 24 };
+                assert!(worst <= tolerance, "{format:?}: off by {worst}");
                 let name = format!("packed-{format:?}").to_lowercase();
                 assert_pixels(&name, r, target.size, &rgba, goldens);
             }

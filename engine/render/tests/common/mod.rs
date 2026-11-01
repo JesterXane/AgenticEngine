@@ -2418,6 +2418,9 @@ pub fn packed_file(name: &str) -> Option<Vec<u8>> {
         "fixture-0.astc.ktx2" => include_bytes!("../data/packed/out/fixture-0.astc.ktx2"),
         "fixture-0-a.astc.ktx2" => include_bytes!("../data/packed/out/fixture-0-a.astc.ktx2"),
         "fixture-0-b.astc.ktx2" => include_bytes!("../data/packed/out/fixture-0-b.astc.ktx2"),
+        "fixture-0.etc2.ktx2" => include_bytes!("../data/packed/out/fixture-0.etc2.ktx2"),
+        "fixture-0-a.etc2.ktx2" => include_bytes!("../data/packed/out/fixture-0-a.etc2.ktx2"),
+        "fixture-0-b.etc2.ktx2" => include_bytes!("../data/packed/out/fixture-0-b.etc2.ktx2"),
         _ => return None,
     };
     Some(bytes.to_vec())

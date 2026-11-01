@@ -3093,11 +3093,7 @@ impl Renderer {
         format: PageFormat,
         files: &dyn Fn(&str) -> Option<Vec<u8>>,
     ) -> Result<AtlasHandle, String> {
-        let needs = match format {
-            PageFormat::Astc => Some(wgpu::Features::TEXTURE_COMPRESSION_ASTC),
-            PageFormat::Bc7 => Some(wgpu::Features::TEXTURE_COMPRESSION_BC),
-            PageFormat::Png => None,
-        };
+        let needs = format.feature();
         if needs.is_some_and(|f| !gpu.device.features().contains(f)) {
             return Err(format!("this device doesn't take {format:?} pages"));
         }
@@ -3140,8 +3136,7 @@ impl Renderer {
                 if ktx2.size != page.size {
                     return Err(at(format!("{:?}, not {:?}", ktx2.size, page.size)));
                 }
-                let astc = matches!(ktx2.format, wgpu::TextureFormat::Astc { .. });
-                if astc != (format == PageFormat::Astc) {
+                if !format.holds(ktx2.format) {
                     return Err(at(format!("{:?}, not {format:?}", ktx2.format)));
                 }
                 if ktx2.format.is_srgb() != srgb {

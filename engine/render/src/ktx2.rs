@@ -29,6 +29,8 @@ fn format(number: u32) -> Option<wgpu::TextureFormat> {
         146 => wgpu::TextureFormat::Bc7RgbaUnormSrgb,
         157 => astc(wgpu::AstcChannel::Unorm),
         158 => astc(wgpu::AstcChannel::UnormSrgb),
+        151 => wgpu::TextureFormat::Etc2Rgba8Unorm,
+        152 => wgpu::TextureFormat::Etc2Rgba8UnormSrgb,
         _ => return None,
     })
 }

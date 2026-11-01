@@ -140,6 +140,9 @@ pub fn load_labels(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                     PageFormat::Astc => "Packed ASTC 4x4: 1 byte a texel,
 looks the same"
                         .to_string(),
+                    PageFormat::Etc2 => "Packed ETC2: 1 byte a texel,
+looks the same"
+                        .to_string(),
                     PageFormat::Bc7 => "Packed BC7: 1 byte a texel,
 looks the same"
                         .to_string(),
