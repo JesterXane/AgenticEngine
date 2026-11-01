@@ -71,6 +71,10 @@ use crate::batch::{
 };
 use crate::bloom::{DOWNSAMPLE_WEIGHTS, TENT_WEIGHTS, mip_sizes};
 use crate::color::Color;
+use crate::coverage::{
+    CoverageLookup, CoverageReport, CoverageSettings, FrameCost, HEAT_STOPS, Mask, PassCost,
+    Triangle,
+};
 use crate::distortion::DISTORTION_INSTANCE_BYTES;
 use crate::finish::{COMPRESSION_START, DESATURATION, Finish, f16_bits};
 use crate::gpu::{Gpu, TARGET_FORMAT, Target};
@@ -980,6 +984,46 @@ struct Out {
 }
 "#;
 
+/// The overdraw view's count target: each drawn fragment adds 1/32 ([`COUNT_FS`]), so 8 bits
+/// count to 32.
+pub const COUNT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// The overdraw view's item entry point: a fragment counted, whatever it draws.
+const COUNT_FS: &str = r#"
+@fragment fn fs_count() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0 / 32.0);
+}
+"#;
+
+/// Colors the count target's layers by [`HEAT_STOPS`] (linear, blended between stops), as
+/// [`crate::coverage::heat`] does.
+fn heat_fs() -> String {
+    let mut body = String::new();
+    for pair in HEAT_STOPS.windows(2) {
+        let ((lo, a), (hi, z)) = (pair[0], pair[1]);
+        body += &format!(
+            "    if n >= {lo}.0 {{ c = mix(vec3<f32>({:?}, {:?}, {:?}), vec3<f32>({:?}, {:?}, {:?}), clamp((n - {lo}.0) / {}.0, 0.0, 1.0)); }}\n",
+            a[0],
+            a[1],
+            a[2],
+            z[0],
+            z[1],
+            z[2],
+            hi - lo
+        );
+    }
+    format!(
+        r#"
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {{
+    let count = textureLoad(source, vec2<i32>(in.position.xy), 0).r;
+    let n = min(round(count * 32.0), 32.0);
+    var c = vec3<f32>(0.0);
+{body}    return vec4<f32>(c, 1.0);
+}}
+"#
+    )
+}
+
 /// Draws the target as it is, sampled linearly (upscaling smaller group targets):
 /// premultiplied.
 const COMPOSITE_FS: &str = r#"
@@ -1394,6 +1438,12 @@ enum Kind {
     MotionTiles,
     MotionNeighbors,
     MotionBlur,
+    /// The item kinds counting fragments for the overdraw view, and its heat map.
+    CountSprites,
+    CountMeshes,
+    CountText,
+    CountRays,
+    Heat,
 }
 
 const ITEM_KINDS: [Kind; 4] = [Kind::Sprites, Kind::Meshes, Kind::Text, Kind::Rays];
@@ -1402,6 +1452,12 @@ const VELOCITY_KINDS: [Kind; 4] = [
     Kind::VelMeshes,
     Kind::VelText,
     Kind::VelRays,
+];
+const COUNT_KINDS: [Kind; 4] = [
+    Kind::CountSprites,
+    Kind::CountMeshes,
+    Kind::CountText,
+    Kind::CountRays,
 ];
 const LIGHT_KINDS: [Kind; 4] = [
     Kind::LightSprites,
@@ -1415,6 +1471,9 @@ const SIX_LIGHT_KINDS: [Kind; 4] = [
     Kind::SixPointLights,
     Kind::SixLightRays,
 ];
+
+/// A texture's coverage mask is at most this many texels a side.
+const MASK_SIDE: u32 = 64;
 
 /// The six-way light targets a group writes at once.
 const SIX_TARGETS: usize = 4;
@@ -1772,6 +1831,8 @@ struct Setup<'a> {
     six: bool,
     /// An item pass writing a velocity target beside its color.
     velocity: bool,
+    /// An item pass counting fragments (the overdraw view).
+    count: bool,
 }
 
 impl Resources<'_> {
@@ -1797,6 +1858,9 @@ impl Resources<'_> {
                         | Kind::VelSprites
                         | Kind::VelMeshes
                         | Kind::VelText
+                        | Kind::CountSprites
+                        | Kind::CountMeshes
+                        | Kind::CountText
                 );
                 if let (Some(light), true) = (setup.light, reads_light) {
                     pass.set_bind_group(2, light, &[]);
@@ -1808,12 +1872,16 @@ impl Resources<'_> {
             }
         };
         let items = setup.light.is_some();
-        let moving = |kind: Kind| match (setup.velocity, kind) {
-            (true, Kind::Sprites) => Kind::VelSprites,
-            (true, Kind::Meshes) => Kind::VelMeshes,
-            (true, Kind::Text) => Kind::VelText,
-            (true, Kind::Rays) => Kind::VelRays,
-            (_, kind) => kind,
+        let moving = |kind: Kind| match (setup.count, setup.velocity, kind) {
+            (true, _, Kind::Sprites) => Kind::CountSprites,
+            (true, _, Kind::Meshes) => Kind::CountMeshes,
+            (true, _, Kind::Text) => Kind::CountText,
+            (true, _, Kind::Rays) => Kind::CountRays,
+            (_, true, Kind::Sprites) => Kind::VelSprites,
+            (_, true, Kind::Meshes) => Kind::VelMeshes,
+            (_, true, Kind::Text) => Kind::VelText,
+            (_, true, Kind::Rays) => Kind::VelRays,
+            (_, _, kind) => kind,
         };
         let pick = |item: Kind, light: Kind, six: Kind| match (items, setup.six) {
             (true, _) => moving(item),
@@ -2077,6 +2145,13 @@ pub struct Renderer {
     gpu_history: VecDeque<f64>,
     overlay: Option<Overlay>,
     overlay_text: Option<String>,
+    /// Each loaded texture's alpha mask, for the coverage report.
+    masks: HashMap<TextureId, Mask>,
+    /// Whether frames draw as the overdraw heat map, and its count target.
+    overdraw: bool,
+    overdraw_target: Option<Offscreen>,
+    /// The last rendered frame's passes and target memory.
+    frame_cost: Option<FrameCost>,
 }
 
 /// How many frames the overlay averages.
@@ -2404,6 +2479,10 @@ impl Renderer {
             gpu_history: VecDeque::new(),
             overlay: None,
             overlay_text: None,
+            masks: HashMap::new(),
+            overdraw: false,
+            overdraw_target: None,
+            frame_cost: None,
         };
         for kind in ITEM_KINDS {
             renderer.pipeline(gpu, kind, TARGET_FORMAT, samples);
@@ -2526,7 +2605,16 @@ impl Renderer {
         };
         let light_layouts = |second| [Some(&self.globals_layout), Some(second)];
         // A six-way kind is its light kind into four targets, through its six-way entry point.
-        // A velocity kind is its item kind writing a velocity target too.
+        // A velocity kind is its item kind writing a velocity target too. A count kind is its
+        // item kind adding a count.
+        let asked = kind;
+        let (kind, count) = match kind {
+            Kind::CountSprites => (Kind::Sprites, true),
+            Kind::CountMeshes => (Kind::Meshes, true),
+            Kind::CountText => (Kind::Text, true),
+            Kind::CountRays => (Kind::Rays, true),
+            other => (other, false),
+        };
         let (kind, velocity) = match kind {
             Kind::VelSprites => (Kind::Sprites, true),
             Kind::VelMeshes => (Kind::Meshes, true),
@@ -2548,7 +2636,9 @@ impl Renderer {
             Kind::SixLightRays => (Kind::LightRays, true),
             other => (other, false),
         };
-        let key = if velocity {
+        let key = if count {
+            asked
+        } else if velocity {
             requested
         } else if six {
             match kind {
@@ -2562,16 +2652,19 @@ impl Renderer {
         };
         let source = match kind {
             Kind::Sprites | Kind::LightSprites => format!(
-                "{SPRITE_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}"
+                "{SPRITE_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}{COUNT_FS}"
             ),
-            Kind::Meshes | Kind::LightMeshes => {
-                format!("{MESH_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}")
+            Kind::Meshes | Kind::LightMeshes => format!(
+                "{MESH_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}{COUNT_FS}"
+            ),
+            Kind::Text => {
+                format!("{TEXT_SHADER}{LIGHT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}{COUNT_FS}")
             }
-            Kind::Text => format!("{TEXT_SHADER}{LIGHT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}"),
             Kind::PointLights => format!("{POINT_LIGHT_SHADER}{SIX_OUT_SHADER}"),
             Kind::Rays | Kind::LightRays => {
-                format!("{RAY_SHADER}{NOISE_SHADER}{SIX_OUT_SHADER}{VELOCITY_SHADER}")
+                format!("{RAY_SHADER}{NOISE_SHADER}{SIX_OUT_SHADER}{VELOCITY_SHADER}{COUNT_FS}")
             }
+            Kind::Heat => format!("{OFFSCREEN_SHADER}{}", heat_fs()),
             Kind::MotionTiles => format!("{OFFSCREEN_SHADER}{}", motion_max_fs(MOTION_TILE, 0)),
             Kind::MotionNeighbors => format!("{OFFSCREEN_SHADER}{}", motion_max_fs(1, 1)),
             Kind::MotionBlur => {
@@ -2588,8 +2681,12 @@ impl Renderer {
             | Kind::VelSprites
             | Kind::VelMeshes
             | Kind::VelText
-            | Kind::VelRays => {
-                unreachable!("six-way and velocity kinds map to their base kinds")
+            | Kind::VelRays
+            | Kind::CountSprites
+            | Kind::CountMeshes
+            | Kind::CountText
+            | Kind::CountRays => {
+                unreachable!("six-way, velocity and count kinds map to their base kinds")
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::Blur => format!("{OFFSCREEN_SHADER}{BLUR_FS}"),
@@ -2713,8 +2810,12 @@ impl Renderer {
             | Kind::VelSprites
             | Kind::VelMeshes
             | Kind::VelText
-            | Kind::VelRays => {
-                unreachable!("six-way and velocity kinds map to their base kinds")
+            | Kind::VelRays
+            | Kind::CountSprites
+            | Kind::CountMeshes
+            | Kind::CountText
+            | Kind::CountRays => {
+                unreachable!("six-way, velocity and count kinds map to their base kinds")
             }
             Kind::DistortProcedural | Kind::DistortTexture => PipelineDesc {
                 label: "distortion",
@@ -2803,6 +2904,17 @@ impl Renderer {
                     samples,
                 }
             }
+            Kind::Heat => PipelineDesc {
+                label: "overdraw",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: &[Some(&self.composite_layout), Some(&self.params_layout)],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
+                samples,
+            },
             Kind::Over | Kind::Blur => PipelineDesc {
                 label: if kind == Kind::Blur {
                     "blur"
@@ -2818,6 +2930,15 @@ impl Renderer {
                 blend: if kind == Kind::Over { over } else { None },
                 samples,
             },
+        };
+        let desc = if count {
+            PipelineDesc {
+                entry: "fs_count",
+                blend: Some(ADD),
+                ..desc
+            }
+        } else {
+            desc
         };
         let pipeline = if velocity {
             let velocity_target = wgpu::ColorTargetState {
@@ -2888,6 +3009,9 @@ impl Renderer {
                 },
             );
         }
+        for (id, image) in builder.images() {
+            self.masks.insert(id, Mask::from_image(image, MASK_SIDE));
+        }
         self.atlases.push(Some(LoadedAtlas {
             pages: page_ids,
             ids: layout.places.iter().map(|p| p.id).collect(),
@@ -2906,6 +3030,7 @@ impl Renderer {
         }
         for id in loaded.ids {
             self.regions.remove(&id);
+            self.masks.remove(&id);
         }
         true
     }
@@ -3282,6 +3407,66 @@ impl Renderer {
             .or_else(|| self.timings.and_then(|t| t.interval_ms))
     }
 
+    /// Whether frames draw as the overdraw heat map.
+    pub fn overdraw_view(&self) -> bool {
+        self.overdraw
+    }
+
+    /// Draws frames as the overdraw heat map, or normally: every item (each layer group's
+    /// through its own view, then the screen pass) counted, then each pixel colored by its
+    /// layers ([`crate::coverage::heat`]). Lights and distortions aren't counted.
+    pub fn set_overdraw_view(&mut self, on: bool) {
+        self.overdraw = on;
+    }
+
+    /// The last rendered frame's passes, the samples they wrote, and the memory of the
+    /// offscreen targets kept; none before the first frame.
+    pub fn last_frame_cost(&self) -> Option<&FrameCost> {
+        self.frame_cost.as_ref()
+    }
+
+    /// The coverage and overdraw report for `frame` through this renderer's layer groups, its
+    /// items' shapes from the loaded textures' masks, the added shapes and the laid-out texts.
+    pub fn coverage(
+        &self,
+        frame: &Frame,
+        viewport: (f64, f64),
+        settings: &CoverageSettings,
+    ) -> CoverageReport {
+        crate::coverage::coverage(frame, &self.groups, viewport, settings, self)
+    }
+
+    /// The bytes of every offscreen target kept, MSAA targets included.
+    fn target_memory(&self) -> u64 {
+        let bytes = |format: wgpu::TextureFormat, (w, h): (u32, u32), layers: u32| {
+            let texel = format.block_copy_size(None).unwrap_or(0) as u64;
+            w as u64 * h as u64 * layers as u64 * texel
+        };
+        let singles = [
+            &self.scene_target,
+            &self.scene_target_b,
+            &self.bloom_source,
+            &self.overdraw_target,
+        ];
+        let offscreens = self
+            .group_targets
+            .iter()
+            .chain(&self.group_scratch)
+            .chain(&self.group_offsets)
+            .chain(&self.bloom_mips)
+            .chain(singles)
+            .flatten()
+            .chain(self.group_motion.iter().flatten().flatten());
+        let mut total: u64 = offscreens.map(|t| bytes(t.format, t.size, 1)).sum();
+        for light in self.group_lights.iter().flatten() {
+            total += bytes(light.format, light.size, light.views.len() as u32);
+        }
+        for &(format, size) in self.msaa.keys() {
+            total += bytes(format, size, self.samples);
+        }
+        total
+    }
+
     /// Turns GPU timing on (the default where the adapter can) or off.
     pub fn set_gpu_timing(&mut self, enabled: bool) {
         self.gpu_timer.set_enabled(enabled);
@@ -3518,6 +3703,9 @@ impl Renderer {
         target: &Target,
         clear: Color,
     ) -> Stats {
+        if self.overdraw {
+            return self.render_overdraw(gpu, frame, viewport, target);
+        }
         let now = |clock: &Option<Box<dyn Clock>>| clock.as_ref().map(|c| c.now_ns());
         let start = now(&self.clock);
         // Without HDR, groups or lighting the frame draws straight into the target, as before
@@ -3606,16 +3794,7 @@ impl Renderer {
             last.end = batches.draws.len();
         }
         let after_batch = now(&self.clock);
-        for draw in batches.draws.iter().chain(&batches.light_draws) {
-            if let Source::Mesh { mesh, bucket } = draw.source {
-                let stored = &self.shapes[&mesh];
-                self.meshes.get_or_insert_with(mesh, bucket, || {
-                    let tolerance = bucket_tolerance(bucket);
-                    let data = tessellate(&stored.shape, &stored.rows, tolerance).ok()?;
-                    upload_mesh(gpu, &data.vertices, &data.indices)
-                });
-            }
-        }
+        self.upload_meshes(gpu, &batches);
 
         // Globals: the output's in slot 0, then each group's, then each group's light pass. Item
         // passes scale the light they read; light passes the light they write (8-bit light
@@ -3722,33 +3901,7 @@ impl Renderer {
         let final_slot = params_slots.len();
         params_slots.push(final_params(&finish, bloom_amount, graded.is_some()));
         self.params.write(gpu, &self.params_layout, &params_slots);
-        let mut bytes = Vec::with_capacity(batches.instances.len() * INSTANCE_BYTES as usize);
-        for instance in &batches.instances {
-            instance.write(&mut bytes);
-        }
-        upload_instances(gpu, &mut self.instances, &bytes, INSTANCE_BYTES);
-        let mut bytes =
-            Vec::with_capacity(batches.text_instances.len() * TEXT_INSTANCE_BYTES as usize);
-        for instance in &batches.text_instances {
-            instance.write(&mut bytes);
-        }
-        upload_instances(gpu, &mut self.text_instances, &bytes, TEXT_INSTANCE_BYTES);
-        let mut bytes = Vec::new();
-        for instance in &batches.light_instances {
-            instance.write(&mut bytes);
-        }
-        upload_instances(gpu, &mut self.light_instances, &bytes, LIGHT_INSTANCE_BYTES);
-        let mut bytes = Vec::new();
-        for instance in &batches.ray_instances {
-            instance.write(&mut bytes);
-        }
-        upload_instances(gpu, &mut self.ray_instances, &bytes, RAY_INSTANCE_BYTES);
-        let mut bytes = Vec::new();
-        for instance in &batches.distortion_instances {
-            instance.write(&mut bytes);
-        }
-        let stride = DISTORTION_INSTANCE_BYTES;
-        upload_instances(gpu, &mut self.distortion_instances, &bytes, stride);
+        self.upload_batches(gpu, &batches);
         let after_upload = now(&self.clock);
 
         let clear = wgpu::Color {
@@ -3956,6 +4109,7 @@ impl Renderer {
         };
         let slots = &self.params;
         let timer = &mut self.gpu_timer;
+        let mut costs = Vec::new();
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let group_targets = || self.group_targets[..groups.len()].iter().flatten();
         let transparent = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
@@ -3968,6 +4122,10 @@ impl Renderer {
                 .filter(|_| !light_runs[i].is_empty())
             {
                 Some(light) => {
+                    costs.push(PassCost {
+                        attachments: light.views.len() as u32,
+                        ..PassCost::new("light", light.size)
+                    });
                     let query = timer.begin_pass("frame", &mut encoder);
                     {
                         let mut pass = begin_light_pass(&mut encoder, &light.views, &query);
@@ -3978,6 +4136,7 @@ impl Renderer {
                             light: None,
                             six: light.six,
                             velocity: false,
+                            count: false,
                         };
                         let draws = &batches.light_draws[light_runs[i].clone()];
                         resources.draw(&mut pass, draws, &setup, timer, &query);
@@ -3989,6 +4148,12 @@ impl Renderer {
             };
             let msaa = (*samples > 1).then(|| &self.msaa[&(group_format, size)]);
             let motion = self.group_motion[i].as_ref().filter(|_| moving[i]);
+            costs.push(PassCost {
+                label: "layer group",
+                size,
+                samples: *samples,
+                attachments: if motion.is_some() { 2 } else { 1 },
+            });
             let query = timer.begin_pass("frame", &mut encoder);
             {
                 let label = "layer group";
@@ -4017,6 +4182,7 @@ impl Renderer {
                     light: Some(light),
                     six: false,
                     velocity: motion.is_some(),
+                    count: false,
                 };
                 resources.draw(&mut pass, draws, &setup, timer, &query);
             }
@@ -4040,6 +4206,7 @@ impl Renderer {
                     } else {
                         OFFSET_FORMAT
                     };
+                    costs.push(PassCost::new("motion", into.size));
                     let query = timer.begin_pass("frame", &mut encoder);
                     {
                         let mut pass = begin_pass(
@@ -4075,6 +4242,7 @@ impl Renderer {
                 let blur = &self.pipelines[&(Kind::Blur, group_format, 1)];
                 let directions = [(current, other, slot), (other, current, slot + 1)];
                 for (from, into, slot) in directions {
+                    costs.push(PassCost::new("blur", into.size));
                     let query = timer.begin_pass("frame", &mut encoder);
                     {
                         let mut pass =
@@ -4089,6 +4257,7 @@ impl Renderer {
             }
             // The group's distortions, added into its offset buffer.
             if let Some(offsets) = self.group_offsets[i].as_ref().filter(|_| distorts[i]) {
+                costs.push(PassCost::new("offsets", offsets.size));
                 let query = timer.begin_pass("frame", &mut encoder);
                 {
                     let mut pass = begin_pass(
@@ -4106,6 +4275,7 @@ impl Renderer {
                         light: None,
                         six: false,
                         velocity: false,
+                        count: false,
                     };
                     let draws = &batches.distortion_draws[distortion_runs[i].clone()];
                     resources.draw(&mut pass, draws, &setup, timer, &query);
@@ -4136,6 +4306,10 @@ impl Renderer {
                     .find(|&i| distorts[i])
                     .map_or(groups.len(), |i| i + 1);
                 let scene = scenes[scene_index].expect("the scene target");
+                costs.push(PassCost {
+                    attachments: if bloom_source.is_some() { 2 } else { 1 },
+                    ..PassCost::new("scene", scene.size)
+                });
                 let query = timer.begin_pass("frame", &mut encoder);
                 {
                     let load = if first {
@@ -4166,6 +4340,7 @@ impl Renderer {
                     let group = end - 1;
                     let offsets = self.group_offsets[group].as_ref().expect("its offsets");
                     let into = scenes[1 - scene_index].expect("the second scene target");
+                    costs.push(PassCost::new("distort", into.size));
                     let query = timer.begin_pass("frame", &mut encoder);
                     {
                         let mut pass = begin_pass(
@@ -4198,6 +4373,7 @@ impl Renderer {
                 .flatten()
                 .collect();
             let mut bloom_pass = |from: &Offscreen, into: &Offscreen, kind: Kind, slot: usize| {
+                costs.push(PassCost::new("bloom", into.size));
                 let query = timer.begin_pass("frame", &mut encoder);
                 {
                     let load = if kind == Kind::BloomUp {
@@ -4232,7 +4408,12 @@ impl Renderer {
             light: Some(&self.no_light.bind_group),
             six: false,
             velocity: false,
+            count: false,
         };
+        costs.push(PassCost {
+            samples: self.samples,
+            ..PassCost::new("frame", target.size)
+        });
         let frame_query = timer.begin_pass("frame", &mut encoder);
         {
             let load = wgpu::LoadOp::Clear(clear);
@@ -4289,6 +4470,7 @@ impl Renderer {
         timer.end_in_encoder(&mut encoder, frame_query);
         timer.resolve(&mut encoder);
         gpu.queue.submit([encoder.finish()]);
+        self.frame_cost = Some(FrameCost::new(costs, self.target_memory()));
         self.gpu_timer.end_frame(gpu);
         if let Some(g) = self.gpu_timer.latest() {
             push_history(&mut self.gpu_history, g.frame_ms);
@@ -4310,6 +4492,57 @@ impl Renderer {
             self.timings = Some(timings);
             self.last_start = Some(t0);
         }
+        self.age_caches();
+        batches.stats
+    }
+
+    /// Uploads the meshes `batches` draws that aren't uploaded at their buckets.
+    fn upload_meshes(&mut self, gpu: &Gpu, batches: &Batches) {
+        for draw in batches.draws.iter().chain(&batches.light_draws) {
+            if let Source::Mesh { mesh, bucket } = draw.source {
+                let stored = &self.shapes[&mesh];
+                self.meshes.get_or_insert_with(mesh, bucket, || {
+                    let tolerance = bucket_tolerance(bucket);
+                    let data = tessellate(&stored.shape, &stored.rows, tolerance).ok()?;
+                    upload_mesh(gpu, &data.vertices, &data.indices)
+                });
+            }
+        }
+    }
+
+    /// Uploads `batches`' instances into the instance buffers.
+    fn upload_batches(&mut self, gpu: &Gpu, batches: &Batches) {
+        let mut bytes = Vec::with_capacity(batches.instances.len() * INSTANCE_BYTES as usize);
+        for instance in &batches.instances {
+            instance.write(&mut bytes);
+        }
+        upload_instances(gpu, &mut self.instances, &bytes, INSTANCE_BYTES);
+        let mut bytes =
+            Vec::with_capacity(batches.text_instances.len() * TEXT_INSTANCE_BYTES as usize);
+        for instance in &batches.text_instances {
+            instance.write(&mut bytes);
+        }
+        upload_instances(gpu, &mut self.text_instances, &bytes, TEXT_INSTANCE_BYTES);
+        let mut bytes = Vec::new();
+        for instance in &batches.light_instances {
+            instance.write(&mut bytes);
+        }
+        upload_instances(gpu, &mut self.light_instances, &bytes, LIGHT_INSTANCE_BYTES);
+        let mut bytes = Vec::new();
+        for instance in &batches.ray_instances {
+            instance.write(&mut bytes);
+        }
+        upload_instances(gpu, &mut self.ray_instances, &bytes, RAY_INSTANCE_BYTES);
+        let mut bytes = Vec::new();
+        for instance in &batches.distortion_instances {
+            instance.write(&mut bytes);
+        }
+        let stride = DISTORTION_INSTANCE_BYTES;
+        upload_instances(gpu, &mut self.distortion_instances, &bytes, stride);
+    }
+
+    /// Ends a frame for the caches: meshes not drawn lately, and runtime text layouts.
+    fn age_caches(&mut self) {
         self.meshes.end_frame();
         #[cfg(feature = "runtime-text")]
         {
@@ -4320,7 +4553,156 @@ impl Renderer {
                 .layouts
                 .retain(|_, (_, used)| now - *used < EVICT_AFTER);
         }
+    }
+
+    /// The overdraw view ([`Self::set_overdraw_view`]): every item counted into
+    /// [`COUNT_FORMAT`] without MSAA, then colored by its layers into `target`.
+    fn render_overdraw(
+        &mut self,
+        gpu: &Gpu,
+        frame: &Frame,
+        viewport: (f64, f64),
+        target: &Target,
+    ) -> Stats {
+        let groups = if self.groups.is_empty() {
+            Vec::new()
+        } else {
+            split(frame, &self.groups, viewport)
+        };
+        let mut passes: Vec<&PassFrame> = groups.iter().map(|g| &g.frame.world).collect();
+        if groups.is_empty() {
+            passes.push(&frame.world);
+        }
+        passes.push(&frame.screen);
+        #[cfg(feature = "runtime-text")]
+        self.prepare_runtime_text(gpu, &passes);
+        let mut batches = Batches::default();
+        {
+            let region = |id: TextureId| self.regions.get(&id).copied();
+            let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
+            let text = |id: TextId, drawn: f64| {
+                let baked = self.texts.get(&id).map(|(t, first)| (t, *first));
+                #[cfg(feature = "runtime-text")]
+                let baked = baked.or_else(|| self.runtime.layout(id, drawn));
+                let _ = drawn;
+                baked
+            };
+            let added = batch_passes(&passes, frame.time, region, mesh_known, text);
+            batches.append(added);
+        }
+        self.push_overlay(&mut batches, viewport, target.size);
+        self.upload_meshes(gpu, &batches);
+        let rows = self.ramps.capacity as f32;
+        let globals: Vec<u8> = [viewport.0 as f32, viewport.1 as f32, rows, 1.0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        self.globals.write(gpu, &self.globals_layout, &[globals]);
+        let whole = params(ALL, [0.0; 2], 0.0, &[]);
+        self.params.write(gpu, &self.params_layout, &[whole]);
+        self.upload_batches(gpu, &batches);
+        let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+        let slot = &mut self.overdraw_target;
+        fit_offscreen(slot, gpu, layout, sampler, COUNT_FORMAT, target.size);
+        for kind in COUNT_KINDS {
+            self.pipeline(gpu, kind, COUNT_FORMAT, 1);
+        }
+        self.pipeline(gpu, Kind::Heat, TARGET_FORMAT, 1);
+
+        let resources = Resources {
+            pipelines: &self.pipelines,
+            globals: &self.globals.bind_group,
+            pages: &self.pages,
+            font_pages: &self.font_pages,
+            meshes: &self.meshes,
+            ramps: &self.ramps.bind_group,
+            instances: self.instances.as_ref().unwrap(),
+            text_instances: self.text_instances.as_ref().unwrap(),
+            light_instances: self.light_instances.as_ref().unwrap(),
+            ray_instances: self.ray_instances.as_ref().unwrap(),
+            distortion_instances: self.distortion_instances.as_ref().unwrap(),
+        };
+        let counts = self.overdraw_target.as_ref().expect("the count target");
+        let timer = &mut self.gpu_timer;
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+        let query = timer.begin_pass("frame", &mut encoder);
+        {
+            let mut pass = begin_pass(&mut encoder, "overdraw", &counts.view, None, clear, &query);
+            let setup = Setup {
+                format: COUNT_FORMAT,
+                samples: 1,
+                globals: self.globals.offset(0),
+                light: Some(&self.no_light.bind_group),
+                six: false,
+                velocity: false,
+                count: true,
+            };
+            resources.draw(&mut pass, &batches.draws, &setup, timer, &query);
+        }
+        timer.end_in_encoder(&mut encoder, query);
+        let query = timer.begin_pass("frame", &mut encoder);
+        {
+            let mut pass = begin_pass(&mut encoder, "frame", &target.view, None, clear, &query);
+            pass.set_pipeline(&self.pipelines[&(Kind::Heat, TARGET_FORMAT, 1)]);
+            pass.set_bind_group(0, &counts.bind_group, &[]);
+            pass.set_bind_group(1, &self.params.bind_group, &[self.params.offset(0)]);
+            pass.draw(0..3, 0..1);
+        }
+        timer.end_in_encoder(&mut encoder, query);
+        timer.resolve(&mut encoder);
+        gpu.queue.submit([encoder.finish()]);
+        let costs = vec![
+            PassCost::new("overdraw", target.size),
+            PassCost::new("frame", target.size),
+        ];
+        self.frame_cost = Some(FrameCost::new(costs, self.target_memory()));
+        self.gpu_timer.end_frame(gpu);
+        self.age_caches();
         batches.stats
+    }
+}
+
+/// The coverage report's shapes: loaded textures' masks, added shapes' triangles (solid paint
+/// alpha; a gradient counts as opaque) and laid-out texts' glyph boxes.
+impl CoverageLookup for Renderer {
+    fn mask(&self, id: TextureId) -> Option<&Mask> {
+        self.masks.get(&id)
+    }
+
+    fn triangles(&self, id: MeshId) -> Option<Vec<Triangle>> {
+        let stored = self.shapes.get(&id)?;
+        let data = tessellate(&stored.shape, &stored.rows, bucket_tolerance(0)).ok()?;
+        let (corners, _) = data.indices.as_chunks::<3>();
+        let triangles = corners.iter().map(|t| {
+            let v = t.map(|i| data.vertices[i as usize]);
+            let solid = v[0].mode[0] == 0.0;
+            Triangle {
+                points: v.map(|v| [v.position[0] as f64, v.position[1] as f64]),
+                alpha: if solid { v[0].paint[3] } else { 1.0 },
+            }
+        });
+        Some(triangles.collect())
+    }
+
+    fn glyph_boxes(&self, id: TextId) -> Option<(Vec<[f64; 4]>, f32)> {
+        let baked = self.texts.get(&id).map(|(t, _)| t);
+        // A runtime text's glyph boxes are the same at every size bucket.
+        #[cfg(feature = "runtime-text")]
+        let baked = baked.or_else(|| {
+            let runtime = &self.runtime.layouts;
+            runtime
+                .iter()
+                .find(|((text, _), _)| *text == id)
+                .map(|(_, (t, _))| t)
+        });
+        let layout = baked?;
+        let boxes = layout
+            .glyphs
+            .iter()
+            .map(|g| g.rect.map(|v| v as f64))
+            .collect();
+        Some((boxes, layout.color.a))
     }
 }
 

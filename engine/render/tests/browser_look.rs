@@ -1,0 +1,261 @@
+//! The look (Phase 3b) on SwiftShader's WebGL2 in headless Chrome, with the same pixel goldens as
+//! the native rasterizers (`tests/gpu.rs`). Split from `tests/browser.rs` so each file stays well
+//! inside the test runner's time limit.
+
+#![cfg(target_arch = "wasm32")]
+
+use engine_render::gpu::{Target, read_rgba};
+use engine_testkit::pixels::{Rasterizer, assert_pixels, gpu_swiftshader};
+use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+#[allow(
+    dead_code,
+    reason = "each browser test file draws its own part of the shared scenes"
+)]
+mod common;
+
+#[wasm_bindgen_test]
+async fn swiftshader_renders_hdr_and_renderers_start_with_it_on() {
+    use engine_render::renderer::{Renderer, hdr_support};
+    let gpu = gpu_swiftshader().await.unwrap();
+    for samples in [1, 4] {
+        hdr_support(&gpu, samples).unwrap();
+    }
+    assert!(Renderer::new(&gpu).hdr());
+}
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const GROUP_GOLDENS_HDR: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xf810240a1c53bcff)];
+const GROUP_GOLDENS_8BIT: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xc97b1ce5e2e529be)];
+
+/// Whether HDR is on, the golden's name and the goldens.
+type Mode<'a> = (bool, &'a str, &'a [(Rasterizer, u64)]);
+
+#[wasm_bindgen_test]
+async fn layer_groups_match_their_goldens_on_swiftshader_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "groups-hdr", &GROUP_GOLDENS_HDR),
+        (false, "groups-8bit", &GROUP_GOLDENS_8BIT),
+    ];
+    for (hdr, name, goldens) in modes {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::GROUP_SIZE);
+        let stats = common::draw_group_scene(&gpu, &mut renderer, &target);
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::check_group_scene(stats, &rgba).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let r = Rasterizer::SwiftShader;
+        assert_pixels(name, r, target.size, &rgba, goldens);
+    }
+}
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const LOOK_GOLDENS_HDR: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x63093639a63c7edf)];
+const LOOK_GOLDENS_8BIT: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xfb6fd814f0655837)];
+
+#[wasm_bindgen_test]
+async fn blur_and_fog_match_their_goldens_on_swiftshader_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "look-hdr", &LOOK_GOLDENS_HDR),
+        (false, "look-8bit", &LOOK_GOLDENS_8BIT),
+    ];
+    for (hdr, name, goldens) in modes {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::LOOK_SIZE);
+        let stats = common::draw_look_scene(&gpu, &mut renderer, &target, 0.5);
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::check_look_scene(stats, &rgba).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let r = Rasterizer::SwiftShader;
+        assert_pixels(name, r, target.size, &rgba, goldens);
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_full_scale_blurred_group_draws_with_msaa_on_swiftshader() {
+    for hdr in [true, false] {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::LOOK_SIZE);
+        for frame in 0..2 {
+            let stats = common::draw_look_scene(&gpu, &mut renderer, &target, 1.0);
+            let rgba = read_rgba(&gpu, &target).await.unwrap();
+            common::check_look_scene(stats, &rgba)
+                .unwrap_or_else(|e| panic!("hdr {hdr} frame {frame}: {e}"));
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+async fn meshes_and_text_are_fogged_like_sprites_on_swiftshader() {
+    for hdr in [true, false] {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        common::add_fogged_kinds(&gpu, &mut renderer);
+        let target = Target::new(&gpu, common::LOOK_SIZE);
+        let mut drawn = Vec::new();
+        for fogged in [false, true] {
+            common::draw_fogged_kinds(&gpu, &mut renderer, &target, fogged);
+            drawn.push(read_rgba(&gpu, &target).await.unwrap());
+        }
+        common::check_fogged_kinds(&drawn[0], &drawn[1])
+            .unwrap_or_else(|e| panic!("hdr {hdr}: {e}"));
+    }
+}
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const LIT_GOLDENS_HDR: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x332804271fd847ad)];
+const LIT_GOLDENS_8BIT: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xdb0cebcb938d501f)];
+
+#[wasm_bindgen_test]
+async fn lighting_matches_its_goldens_on_swiftshader_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "lit-hdr", &LIT_GOLDENS_HDR),
+        (false, "lit-8bit", &LIT_GOLDENS_8BIT),
+    ];
+    for (hdr, name, goldens) in modes {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::LIT_SIZE);
+        let stats = common::draw_lit_scene(&gpu, &mut renderer, &target);
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::check_lit_scene(stats, &rgba).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let r = Rasterizer::SwiftShader;
+        assert_pixels(name, r, target.size, &rgba, goldens);
+    }
+}
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const SIX_WAY_GOLDENS_HDR: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x22b14df2d93509a9)];
+const SIX_WAY_GOLDENS_8BIT: [(Rasterizer, u64); 1] =
+    [(Rasterizer::SwiftShader, 0x2bdb4464aa8d1e28)];
+
+#[wasm_bindgen_test]
+async fn six_way_light_maps_match_their_goldens_on_swiftshader_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "six-way-hdr", &SIX_WAY_GOLDENS_HDR),
+        (false, "six-way-8bit", &SIX_WAY_GOLDENS_8BIT),
+    ];
+    for (hdr, name, goldens) in modes {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::SIX_SIZE);
+        let stats = common::draw_six_way_scene(&gpu, &mut renderer, &target);
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::check_six_way_scene(stats, &rgba).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let r = Rasterizer::SwiftShader;
+        assert_pixels(name, r, target.size, &rgba, goldens);
+    }
+}
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const BLOOM_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xa68fd860f5a64cef)];
+
+#[wasm_bindgen_test]
+async fn bloom_matches_its_golden_on_swiftshader() {
+    let gpu = gpu_swiftshader().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 4);
+    renderer.set_hdr(&gpu, true).unwrap();
+    let target = Target::new(&gpu, common::BLOOM_SIZE);
+    common::draw_bloom_scene(&gpu, &mut renderer, &target, true);
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::check_bloom_scene(&rgba).unwrap();
+    let r = Rasterizer::SwiftShader;
+    assert_pixels("bloom", r, target.size, &rgba, &BLOOM_GOLDENS);
+}
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const FINISH_GOLDENS_HDR: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xf6ae15e9e639e189)];
+const FINISH_GOLDENS_8BIT: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xa2682cd67228bd2b)];
+
+#[wasm_bindgen_test]
+async fn the_final_pass_matches_its_goldens_on_swiftshader_in_hdr_and_8_bit() {
+    let modes: [Mode; 2] = [
+        (true, "finish-hdr", &FINISH_GOLDENS_HDR),
+        (false, "finish-8bit", &FINISH_GOLDENS_8BIT),
+    ];
+    for (hdr, name, goldens) in modes {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::FINISH_SIZE);
+        common::draw_finish_scene(&gpu, &mut renderer, &target);
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::check_finish_scene(hdr, &rgba).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let r = Rasterizer::SwiftShader;
+        assert_pixels(name, r, target.size, &rgba, goldens);
+    }
+}
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const MOTION_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xba200cb889757f17)];
+
+#[wasm_bindgen_test]
+async fn distortion_and_sway_match_their_golden_on_swiftshader() {
+    let mut drawn = Vec::new();
+    for distorted in [true, false] {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, true).unwrap();
+        let target = Target::new(&gpu, common::MOTION_SIZE);
+        common::draw_motion_scene(&gpu, &mut renderer, &target, distorted);
+        drawn.push(read_rgba(&gpu, &target).await.unwrap());
+    }
+    common::check_motion_scene(&drawn[0], &drawn[1]).unwrap();
+    let r = Rasterizer::SwiftShader;
+    assert_pixels("motion", r, common::MOTION_SIZE, &drawn[0], &MOTION_GOLDENS);
+}
+
+/// WebGL2 is the baseline tier: motion blur changes nothing there.
+#[wasm_bindgen_test]
+async fn motion_blur_is_native_only() {
+    let mut drawn = Vec::new();
+    for on in [true, false] {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, true).unwrap();
+        assert!(!renderer.motion_blur_supported());
+        let target = Target::new(&gpu, common::BLUR_SIZE);
+        common::draw_motion_blur_scene(&gpu, &mut renderer, &target, false, on);
+        drawn.push(read_rgba(&gpu, &target).await.unwrap());
+    }
+    assert!(drawn[0] == drawn[1]);
+}
+
+/// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const OVERDRAW_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xe02ff0dbaf193832)];
+
+#[wasm_bindgen_test]
+async fn the_overdraw_view_counts_layers_on_swiftshader() {
+    let gpu = gpu_swiftshader().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 4);
+    renderer.set_overdraw_view(true);
+    let target = Target::new(&gpu, common::OVERDRAW_SIZE);
+    common::draw_overdraw_scene(&gpu, &mut renderer, &target);
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::check_overdraw_scene(&rgba).unwrap();
+    let r = Rasterizer::SwiftShader;
+    assert_pixels("overdraw", r, target.size, &rgba, &OVERDRAW_GOLDENS);
+}
+
+#[wasm_bindgen_test]
+async fn hdr_keeps_light_above_white_until_the_output_on_swiftshader() {
+    use engine_render::renderer::Renderer;
+    for hdr in [true, false] {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::HDR_PROOF_SIZE);
+        common::draw_hdr_proof(&gpu, &mut renderer, &target);
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::check_hdr_proof(hdr, &rgba).unwrap();
+    }
+}

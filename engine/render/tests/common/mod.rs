@@ -1,5 +1,5 @@
 //! The scenes drawn by the pixel goldens in `tests/gpu.rs` (WARP, lavapipe) and
-//! `tests/browser.rs` (SwiftShader).
+//! `tests/browser.rs` and `tests/browser_look.rs` (SwiftShader).
 //!
 //! - The sprite scene: two atlases, overlapping sprites, a tint, a rotation, a checkerboard
 //!   shrunk to a quarter (mipmaps), and a screen-pass sprite.
@@ -24,6 +24,8 @@
 //!   blade.
 //! - The motion blur scenes: a square moving 20 pixels a step and a still one over a still
 //!   background, and a camera pan past a still square.
+//! - The overdraw scene: three opaque squares overlapping so their pixels draw 1, 2 and 3
+//!   layers, for the overdraw heatmap.
 //! - The finish scene: a grey strip from black to 4 times white, a reddish square graded by a
 //!   mix of a red-blue swap LUT and the identity, under exposure and a vignette, and a UI
 //!   square.
@@ -2195,6 +2197,47 @@ pub fn check_panned_blur(with: &[u8], without: &[u8]) -> Result<(), String> {
                 "the pan smears the still square: ({x}, {y}) is {:?} against {:?}",
                 at(with, x, y),
                 at(without, x, y)
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub const OVERDRAW_SIZE: (u32, u32) = (64, 32);
+const OVERDRAW_VIEWPORT: (f64, f64) = (64.0, 32.0);
+
+/// The overdraw scene in viewport pixels: 16-pixel white squares at x 4, 10 and 16 (y 4 to
+/// 20), on layers 0, 1 and 2. Returns the scene, for the CPU report to compare.
+pub fn draw_overdraw_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> Scene {
+    if renderer.region(WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (32.0, 16.0),
+        zoom: 1.0,
+    });
+    for (i, x) in [4.0, 10.0, 16.0].into_iter().enumerate() {
+        let square = white_sprite(16.0, 16.0, Color::WHITE);
+        scene.add(Pass::World, None, i as i32, square, Transform::at(x, 4.0));
+    }
+    let frame = scene.frame(1.0, OVERDRAW_VIEWPORT);
+    renderer.render(gpu, &frame, OVERDRAW_VIEWPORT, target, background());
+    scene
+}
+
+/// The squares cover x 4 to 20, 10 to 26 and 16 to 32: one layer at x 6, two at 12, three at
+/// 18, two at 22, one at 28, none at 40.
+pub fn check_overdraw_scene(rgba: &[u8]) -> Result<(), String> {
+    use engine_render::coverage::heat;
+    for (x, layers) in [(6, 1), (12, 2), (18, 3), (22, 2), (28, 1), (40, 0)] {
+        let got = pixel(rgba, OVERDRAW_SIZE.0, x, 12);
+        let want = heat(layers);
+        if (0..4).any(|c| got[c].abs_diff(want[c]) > 1) {
+            return Err(format!(
+                "{layers} layers at ({x}, 12): {got:?}, expected {want:?}"
             ));
         }
     }

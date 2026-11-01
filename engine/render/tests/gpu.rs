@@ -1117,6 +1117,109 @@ fn motion_blur_works_in_8_bit_and_follows_the_camera() {
     }
 }
 
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const OVERDRAW_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xe02ff0dbaf193832),
+    (Rasterizer::Lavapipe, 0xe02ff0dbaf193832),
+];
+
+#[test]
+fn the_overdraw_view_counts_layers_and_matches_its_golden() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        assert!(!renderer.overdraw_view());
+        renderer.set_overdraw_view(true);
+        let target = Target::new(&gpu, common::OVERDRAW_SIZE);
+        common::draw_overdraw_scene(&gpu, &mut renderer, &target);
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        common::check_overdraw_scene(&rgba).unwrap_or_else(|e| {
+            panic!(
+                "{r:?}: {e}{}",
+                write_failure("overdraw", r, common::OVERDRAW_SIZE, &rgba)
+            )
+        });
+        assert_pixels("overdraw", r, target.size, &rgba, &OVERDRAW_GOLDENS);
+    }
+}
+
+#[test]
+fn the_cpu_report_agrees_with_the_overdraw_view() {
+    use engine_render::coverage::CoverageSettings;
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, common::OVERDRAW_SIZE);
+    let scene = common::draw_overdraw_scene(&gpu, &mut renderer, &target);
+    let settings = CoverageSettings {
+        scale: 1.0,
+        ..CoverageSettings::DEFAULT
+    };
+    let frame = scene.frame(1.0, (64.0, 32.0));
+    let report = renderer.coverage(&frame, (64.0, 32.0), &settings);
+    let at = |x: u32| report.counts[(12 * 64 + x) as usize];
+    assert_eq!(
+        [at(6), at(12), at(18), at(22), at(28), at(40)],
+        [1, 2, 3, 2, 1, 0]
+    );
+    assert_eq!(report.peak, 3);
+    // The first square is mostly under the others: only x 4 to 10 of it shows.
+    assert!((report.items[0].contribution - 6.0 * 16.0 / 2048.0).abs() < 1e-9);
+}
+
+#[test]
+fn the_last_frames_cost_lists_its_passes_and_target_memory() {
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = common::renderer(&gpu, 4);
+    assert!(renderer.last_frame_cost().is_none());
+    let target = Target::new(&gpu, common::SIZE);
+    common::draw_sprite_scene(&gpu, &mut renderer, &target);
+    let cost = renderer.last_frame_cost().unwrap();
+    // 8-bit without groups: one pass straight into the target, through its 4x MSAA target.
+    let (w, h) = common::SIZE;
+    assert_eq!(cost.passes.len(), 1);
+    let pass = &cost.passes[0];
+    assert_eq!(
+        (pass.label, pass.size, pass.samples, pass.attachments),
+        ("frame", (w, h), 4, 1)
+    );
+    assert_eq!(cost.pixels, (w * h * 4) as u64);
+    assert_eq!(
+        cost.memory,
+        (w * h * 4 * 4) as u64,
+        "the MSAA target, 4 bytes a sample"
+    );
+
+    let mut renderer = common::renderer(&gpu, 4);
+    renderer.set_hdr(&gpu, true).unwrap();
+    let target = Target::new(&gpu, common::GROUP_SIZE);
+    common::draw_group_scene(&gpu, &mut renderer, &target);
+    let cost = renderer.last_frame_cost().unwrap();
+    let labels: Vec<&str> = cost.passes.iter().map(|p| p.label).collect();
+    assert_eq!(
+        labels,
+        [
+            "layer group",
+            "layer group",
+            "layer group",
+            "scene",
+            "frame"
+        ]
+    );
+    // The far group is drawn at half size without MSAA.
+    let (gw, gh) = common::GROUP_SIZE;
+    assert_eq!(
+        (cost.passes[0].size, cost.passes[0].samples),
+        ((gw / 2, gh / 2), 1)
+    );
+    let pixels: u64 = cost
+        .passes
+        .iter()
+        .map(|p| (p.size.0 * p.size.1 * p.samples * p.attachments) as u64)
+        .sum();
+    assert_eq!(cost.pixels, pixels);
+    assert!(cost.memory > (gw * gh * 8) as u64, "half floats and more");
+}
+
 #[test]
 fn hdr_keeps_light_above_white_until_the_output() {
     use engine_render::renderer::Renderer;

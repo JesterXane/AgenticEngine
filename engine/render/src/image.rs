@@ -79,6 +79,20 @@ impl Image {
     pub fn rgba(&self) -> &[u8] {
         &self.rgba
     }
+
+    /// The image as an 8-bit RGBA PNG (`png`), for reports such as the overdraw heatmap.
+    pub fn encode_png(&self) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, self.size.0, self.size.1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer
+            .write_image_data(&self.rgba)
+            .map_err(|e| e.to_string())?;
+        writer.finish().map_err(|e| e.to_string())?;
+        Ok(out)
+    }
 }
 
 /// Every (alpha, channel) pair premultiplied, computed once: 64 KiB.

@@ -113,6 +113,11 @@ impl AtlasBuilder {
         self.images.push((id, image, Some(maps)));
     }
 
+    /// Each added image by its id.
+    pub(crate) fn images(&self) -> impl Iterator<Item = (TextureId, &Image)> {
+        self.images.iter().map(|(id, image, _)| (*id, image))
+    }
+
     /// Mip levels below the full size.
     pub fn mip_levels(&self) -> u32 {
         self.mip_levels

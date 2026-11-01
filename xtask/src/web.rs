@@ -97,13 +97,26 @@ pub fn chrome_env(root: &Path) -> Result<Vec<(String, String)>, String> {
     std::fs::create_dir_all(root.join("target")).map_err(|e| e.to_string())?;
     std::fs::write(&json_path, webdriver_json(&chrome))
         .map_err(|e| format!("{}: {e}", json_path.display()))?;
-    Ok(vec![
+    Ok(runner_env(&driver, &json_path))
+}
+
+/// How long wasm-bindgen's runner waits for a whole test file, in seconds (its default is 20;
+/// `DECISIONS.md`, "Browser test time").
+const WASM_TEST_TIMEOUT: u64 = 120;
+
+/// The test runner's environment: the driver, its capabilities file and the time limit.
+fn runner_env(driver: &Path, json: &Path) -> Vec<(String, String)> {
+    vec![
         ("CHROMEDRIVER".into(), driver.to_string_lossy().into_owned()),
         (
             "WASM_BINDGEN_TEST_WEBDRIVER_JSON".into(),
-            json_path.to_string_lossy().into_owned(),
+            json.to_string_lossy().into_owned(),
         ),
-    ])
+        (
+            "WASM_BINDGEN_TEST_TIMEOUT".into(),
+            WASM_TEST_TIMEOUT.to_string(),
+        ),
+    ]
 }
 
 fn run(program: &str, args: &[&str]) -> Result<String, String> {
@@ -193,6 +206,18 @@ mod tests {
             assert!(json.contains(&format!("\"{arg}\"")), "{json}");
         }
         assert!(json.starts_with(r#"{"goog:chromeOptions":{"#), "{json}");
+    }
+
+    #[test]
+    fn the_browser_tests_get_the_driver_their_capabilities_and_two_minutes() {
+        let env = runner_env(Path::new("/d/chromedriver"), Path::new("/t/webdriver.json"));
+        let get = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+        assert_eq!(get("CHROMEDRIVER"), Some("/d/chromedriver"));
+        assert_eq!(
+            get("WASM_BINDGEN_TEST_WEBDRIVER_JSON"),
+            Some("/t/webdriver.json")
+        );
+        assert_eq!(get("WASM_BINDGEN_TEST_TIMEOUT"), Some("120"));
     }
 
     #[test]
