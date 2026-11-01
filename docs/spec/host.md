@@ -70,7 +70,7 @@ Tests: `tests/translate.rs`.
 
 - **Startup:**
     - Natively, the instance uses wgpu's primary backends (DX12 on Windows, Metal on macOS, Vulkan on Linux and Steam Deck) with the window's display handle. The surface is made on the window. The high-performance adapter is preferred, falling back to any. The host waits with its own tiny executor, since wgpu's native requests are ready at once.
-    - On the web, the display is created in a task spawned with `wasm-bindgen-futures`, which first makes the instance: `wgpu::util::new_instance_with_webgpu_detection` with WebGPU and WebGL2, dropping WebGPU when the browser has no adapter (`gpu_choice`). Frames run without drawing until it's ready. The tier and adapter are logged once it is (`engine-host: WebGpu tier on ...`).
+    - On the web, the display is created in a task spawned with `wasm-bindgen-futures`, which first makes the instance with WebGPU and WebGL2, dropping WebGPU when `wgpu::util::is_browser_webgpu_supported` finds no adapter (what `new_instance_with_webgpu_detection` does, done here so the host knows which it got; `gpu_choice`). Frames run without drawing until it's ready. The tier and adapter are logged once it is (`engine-host: WebGpu tier on ...`).
     - **`GraphicsConfig::preference`** (`GraphicsPreference::Auto`, the default, or `WebGl2`) picks the web backends; the page's URL query `gpu=webgl2` or `gpu=auto` (any case) overrides it (`gpu_choice::preference`). Native builds ignore it.
 - **Surface:** an sRGB format if offered (`engine_render::present::surface_format`), opaque alpha where offered, Fifo with vsync or AutoNoVsync without, two frames of latency, and wgpu's automatic color space. It's reconfigured on resize.
 - **Each frame,** after the steps and `draw`:
@@ -83,6 +83,11 @@ Tests: `tests/translate.rs`.
     - Timeouts, occlusion and validation errors skip the frame. A lost surface is made again on the same device.
     - A lost device is noticed through `Gpu::is_lost` (engine-render), which polls before reading the flag its lost callback sets: wgpu calls that callback when it maintains the device, and only once the device's queued work is done, not inside `Device::destroy` (wgpu-core 30.0.1, `device_destroy` and `Device::maintain`). Frames drawn before then render on the lost device without panicking. The display is then rebuilt and the game loads again.
 
+## Failure screen (`unsupported`, 3b-P step 3)
+
+- **When:** on the web, the display doesn't start: the browser offers neither WebGPU nor WebGL2 (`StartError::NoBackend`, also when WebGPU is absent and the canvas refuses WebGL2), or an adapter's device or surface fails to open (`StartError::Failed`). A device lost mid-game is recreated as before (`DECISIONS.md`, "3b-P step 3, the no-GPU failure screen").
+- **What:** the host logs the error and replaces the canvas with a panel (`id="engine-unsupported"`): "<title> can't run in this browser", the failure's reason, and what to try (`panel_lines`). The wording is `GraphicsConfig::unsupported` (`UnsupportedText`: `no_backend`, `no_device`, `help`), the engine's by default. Natively the error goes to the console.
+
 ## Native frame pacing
 
 Once there is a display, each frame requests the next redraw and presenting paces the loop: vsync with Fifo, as fast as it can without. Before then, frames are paced at the step rate with `ControlFlow::WaitUntil`.
@@ -92,6 +97,8 @@ Once there is a display, each frame requests the next redraw and presenting pace
 - **`tests/runner.rs` and `tests/translate.rs`:** natively and as Wasm in Node.
 - **`tests/window.rs`** (native, `harness = false`, since winit wants the main thread): opens a real window on the real GPU and draws a square. After 20 frames the game destroys its device, and the host must rebuild the display and call `load` again. It quits 80 frames after the reload. A watchdog fails it after 30 s. It needs a desktop session.
 - **`tests/gpu_choice.rs`:** (native and browser) the default preference, the backends each tries, and the URL query overriding the game's choice.
+- **`tests/unsupported.rs`:** (native and browser) the default wording, each failure's reason under the game's title, a game's own wording, and the errors' console text.
+- **`tests/browser_unsupported.rs`:** in headless Chrome, with `navigator.gpu` hidden and canvases refusing WebGL through JavaScript, a game's start ends in the panel (title, reason, help) where the canvas was. Its own file, since a page starts one event loop.
 - **`tests/browser.rs`:** runs in headless Chrome (`wasm_bindgen_test_configure!(run_in_browser)`). It covers the localStorage backend, including a full-storage error, and a game run on the canvas, fed synthetic `KeyboardEvent`s, canvas blur and focus events, and a faked `navigator.getGamepads()` with one Standard Gamepad (gilrs reads the pad through structural getters). It checks steps, that the game loads once after the asynchronous start (on SwiftShader's Chrome the WebGPU detection finds no adapter and falls back to WebGL2; in the WebGPU step it gets the WebGPU tier), key press and release, a pad button press, stick up as −1, no steps while blurred, and steps after focus returns.
 - **Chrome for Testing 156.0.8078.80**, unpacked into `tools/chrome-for-testing/156.0.8078.80/` (git-ignored). `cargo xtask check` points wasm-bindgen-test-runner at it through `CHROMEDRIVER` and a capabilities file (`target/webdriver.json`). That file adds flags that stop headless Chrome from throttling animation frames: without them I measured 4 frames in 200 ms, and with them 49 in 1 s. SHA-256 of the win64 downloads (from https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.80/win64/):
     - `chrome-win64.zip`: `16edb57d6107bf1c48a7c149b8d78b155fe614410093796dd72441fd6640540f`
@@ -100,7 +107,7 @@ Once there is a display, each frame requests the next redraw and presenting pace
 ## Demo (`examples/host-demo`)
 
 - **Natively** (`cargo run -p host-demo`): opens a window and prints jumps (Space or pad south), moves (WASD or left stick), clicks, focus changes and its view size. Escape quits.
-- **On the web,** `cargo xtask check` builds it with the wasm-bindgen 0.2.130 CLI into `target/host-demo-web/` (with `index.html`), then runs the Safari 15.0 gate on its final `host_demo_bg.wasm`. Serve that folder over HTTP to try it; the log goes to the console.
+- **On the web,** `cargo xtask check` builds it with the wasm-bindgen 0.2.130 CLI into `target/host-demo-web/` (with `index.html`), then runs the Safari 26 gate on its final `host_demo_bg.wasm`. Serve that folder over HTTP to try it; the log goes to the console.
 - Tests: `tests/demo.rs`.
 
 ## Open

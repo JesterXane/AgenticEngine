@@ -6,6 +6,8 @@ use crate::display::{Display, Presented};
 use crate::game::Game;
 use crate::runner::Runner;
 use crate::translate::{Translator, pad_event};
+#[cfg(target_arch = "wasm32")]
+use crate::unsupported::{StartError, panel_lines};
 use engine_render::wgpu;
 use gilrs::{Filter, Gilrs, GilrsBuilder};
 use std::cell::RefCell;
@@ -185,35 +187,47 @@ impl<G: Game> App<G> {
                 .and_then(|w| w.location().search().ok())
                 .unwrap_or_default();
             let chosen = crate::gpu_choice::preference(settings.preference, &query);
+            let title = runner.config().title.clone();
             let made = self.instance.clone();
             creating.set(true);
             let task = async move {
+                // WebGPU where the browser has an adapter (as
+                // `wgpu::util::new_instance_with_webgpu_detection` does), else WebGL2 alone;
+                // known here so a canvas refusing WebGL2 reads as no backend at all.
+                let mut backends = crate::gpu_choice::web_backends(chosen);
+                let webgpu = backends.contains(wgpu::Backends::BROWSER_WEBGPU)
+                    && wgpu::util::is_browser_webgpu_supported().await;
+                if !webgpu {
+                    backends.remove(wgpu::Backends::BROWSER_WEBGPU);
+                }
                 let existing = made.borrow().clone();
-                let instance = match existing {
-                    Some(instance) => instance,
-                    None => {
-                        let descriptor = wgpu::InstanceDescriptor {
-                            backends: crate::gpu_choice::web_backends(chosen),
-                            ..wgpu::InstanceDescriptor::new_without_display_handle()
-                        };
-                        let instance =
-                            wgpu::util::new_instance_with_webgpu_detection(descriptor).await;
-                        *made.borrow_mut() = Some(instance.clone());
-                        instance
-                    }
-                };
-                match instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)) {
+                let instance = existing.unwrap_or_else(|| {
+                    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                        backends,
+                        ..wgpu::InstanceDescriptor::new_without_display_handle()
+                    });
+                    *made.borrow_mut() = Some(instance.clone());
+                    instance
+                });
+                let target = wgpu::SurfaceTarget::Canvas(canvas.clone());
+                let started = match instance.create_surface(target) {
                     Ok(surface) => {
                         let clock = Box::new(HostClock::new());
-                        match Display::new(&instance, surface, size, &settings, clock).await {
-                            Ok(display) => {
-                                inform(&display.started());
-                                *slot.borrow_mut() = Some(display);
-                            }
-                            Err(error) => report(&format!("engine-host: no GPU display: {error}")),
-                        }
+                        Display::new(&instance, surface, size, &settings, clock).await
                     }
-                    Err(error) => report(&format!("engine-host: no surface: {error}")),
+                    Err(_) if !webgpu => Err(StartError::NoBackend),
+                    Err(error) => Err(StartError::Failed(format!("no surface: {error}"))),
+                };
+                match started {
+                    Ok(display) => {
+                        inform(&display.started());
+                        *slot.borrow_mut() = Some(display);
+                    }
+                    Err(error) => {
+                        report(&format!("engine-host: no GPU display: {error}"));
+                        let lines = panel_lines(&title, &settings.unsupported, &error);
+                        crate::unsupported::show_panel(&canvas, &lines);
+                    }
                 }
                 creating.set(false);
             };

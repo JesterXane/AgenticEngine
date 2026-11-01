@@ -1,6 +1,7 @@
 //! What a game gives the host.
 
 use crate::gpu_choice::GraphicsPreference;
+use crate::unsupported::UnsupportedText;
 use engine_platform::input::{ActionMap, InputFrame};
 use engine_platform::viewport::{Fit, Viewport};
 use engine_render::color::Color;
@@ -26,6 +27,8 @@ pub struct GraphicsConfig {
     pub hdr: bool,
     /// The web backend to try (`crate::gpu_choice`); the page's `?gpu=` query overrides it.
     pub preference: GraphicsPreference,
+    /// The failure screen's wording (`crate::unsupported`).
+    pub unsupported: UnsupportedText,
 }
 
 impl Default for GraphicsConfig {
@@ -39,6 +42,7 @@ impl Default for GraphicsConfig {
             bar_color: Color::BLACK,
             hdr: true,
             preference: GraphicsPreference::Auto,
+            unsupported: UnsupportedText::default(),
         }
     }
 }

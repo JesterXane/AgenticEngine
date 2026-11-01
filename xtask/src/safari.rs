@@ -1,11 +1,11 @@
-//! Safari 15.0 WebAssembly gate (Phase 1 step 3).
+//! Safari 26 WebAssembly gate (Phase 1 step 3, raised from Safari 15.0 in 3b-P step 3).
 //!
 //! Builds every engine crate's WebAssembly test binaries in release mode and validates each
-//! one with binaryen's `wasm-opt` against the features iOS Safari 15.0 has. Until a game's web
+//! one with binaryen's `wasm-opt` against the features Safari 26 has. Until a game's web
 //! build exists, those binaries are the release `.wasm` that contains the engine code.
 //!
 //! `wasm-opt` accepts whatever features a module declares in its `target_features` custom
-//! section, so a SIMD build passes a direct check. The gate removes that section first, then
+//! section, so a relaxed-SIMD build passes a direct check. The gate removes that section first, then
 //! validates with only [`FEATURE_FLAGS`]. It edits the bytes itself instead of having
 //! `wasm-opt` rewrite the module, because a rewrite can change the encoding: binaryen 132+
 //! emits compact imports when all features are on, which the Safari-only check cannot parse.
@@ -13,11 +13,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// rustc's default WebAssembly features, all in Safari 15.0
-/// (rustc: src/doc/rustc/src/platform-support/wasm32-unknown-unknown.md; Safari versions:
-/// WebAssembly/website features.json). Not allowed: SIMD (Safari 16.4), exceptions (15.2),
-/// threads, tail calls, GC and every later proposal.
-pub const FEATURE_FLAGS: [&str; 7] = [
+/// The WebAssembly features Safari 26 has (`DECISIONS.md`, question 24; the versions are in
+/// `docs/research/aaa-2d-features.md`, section 2.8): rustc's defaults, then SIMD (16.4),
+/// exception handling (15.2 and 18.4), threads (14.1; the page needs COOP and COEP headers to
+/// use them), tail calls (18.2), extended const (17.4) and GC (18.2). Not allowed: relaxed SIMD,
+/// memory64, multi-memory and every later proposal. Whether the build turns SIMD or threads on
+/// is a separate decision (question 25).
+pub const FEATURE_FLAGS: [&str; 13] = [
     "--mvp-features",
     "--enable-mutable-globals",
     "--enable-reference-types",
@@ -25,6 +27,12 @@ pub const FEATURE_FLAGS: [&str; 7] = [
     "--enable-nontrapping-float-to-int",
     "--enable-bulk-memory",
     "--enable-multivalue",
+    "--enable-simd",
+    "--enable-exception-handling",
+    "--enable-threads",
+    "--enable-tail-call",
+    "--enable-extended-const",
+    "--enable-gc",
 ];
 
 const HEADER: &[u8] = b"\0asm\x01\0\0\0";
@@ -198,15 +206,20 @@ mod tests {
     /// A module with one `() -> ()` function whose body is `code` (without the final `end`),
     /// one shared or plain memory, and the given trailing custom sections.
     fn module(code: &[u8], shared_memory: bool, trailing: &[Vec<u8>]) -> Vec<u8> {
-        let mut m = b"\0asm\x01\0\0\0".to_vec();
-        m.extend(section(1, &[1, 0x60, 0, 0]));
-        m.extend(section(3, &[1, 0]));
         let memory: &[u8] = if shared_memory {
             &[1, 0x03, 1, 1]
         } else {
             &[1, 0x00, 1]
         };
-        m.extend(section(5, memory));
+        module_with_memories(code, memory, trailing)
+    }
+
+    /// [`module`] with its memory section's body given.
+    fn module_with_memories(code: &[u8], memories: &[u8], trailing: &[Vec<u8>]) -> Vec<u8> {
+        let mut m = b"\0asm\x01\0\0\0".to_vec();
+        m.extend(section(1, &[1, 0x60, 0, 0]));
+        m.extend(section(3, &[1, 0]));
+        m.extend(section(5, memories));
         let body = [&[0u8][..], code, &[0x0b]].concat();
         m.extend(section(
             10,
@@ -225,6 +238,17 @@ mod tests {
     ];
     /// `atomic.fence`.
     const ATOMIC: &[u8] = &[0xfe, 0x03, 0x00];
+    /// Two `v128.const 0`, `i8x16.relaxed_swizzle` (0xfd 0x100), `drop`.
+    const RELAXED_SIMD: &[u8] = &[
+        0xfd, 0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfd, 0x0c, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfd, 0x80, 0x02, 0x1a,
+    ];
+    /// `return_call 0`: the function tail-calls itself.
+    const TAIL_CALL: &[u8] = &[0x12, 0x00];
+    /// One memory with 64-bit addresses.
+    const MEMORY64: &[u8] = &[1, 0x04, 1];
+    /// Two plain memories.
+    const TWO_MEMORIES: &[u8] = &[2, 0x00, 1, 0x00, 1];
 
     fn write_temp(name: &str, bytes: &[u8]) -> PathBuf {
         let dir = std::env::temp_dir().join("agentic-engine-safari-gate-tests");
@@ -239,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn allows_exactly_rustc_defaults_that_safari_15_has() {
+    fn allows_exactly_what_safari_26_has() {
         assert_eq!(
             FEATURE_FLAGS,
             [
@@ -250,6 +274,12 @@ mod tests {
                 "--enable-nontrapping-float-to-int",
                 "--enable-bulk-memory",
                 "--enable-multivalue",
+                "--enable-simd",
+                "--enable-exception-handling",
+                "--enable-threads",
+                "--enable-tail-call",
+                "--enable-extended-const",
+                "--enable-gc",
             ]
         );
     }
@@ -302,25 +332,35 @@ mod tests {
     }
 
     #[test]
-    fn gate_rejects_simd_even_when_the_module_declares_it() {
-        let m = module(SIMD, false, &[target_features(&["simd128"])]);
-        let error = gate("simd.wasm", &m).unwrap_err();
-        assert!(error.contains("v128.const"), "{error}");
+    fn gate_accepts_simd_threads_and_tail_calls() {
+        assert_eq!(gate("simd.wasm", &module(SIMD, false, &[])), Ok(()));
+        assert_eq!(gate("atomics.wasm", &module(ATOMIC, true, &[])), Ok(()));
+        assert_eq!(
+            gate("tail-call.wasm", &module(TAIL_CALL, false, &[])),
+            Ok(())
+        );
     }
 
     #[test]
-    fn gate_rejects_threads() {
-        let m = module(ATOMIC, true, &[target_features(&["atomics"])]);
-        let error = gate("atomics.wasm", &m).unwrap_err();
-        assert!(error.contains("require threads"), "{error}");
+    fn gate_rejects_relaxed_simd_even_when_the_module_declares_it() {
+        let declared = [target_features(&["relaxed-simd"])];
+        let m = module(RELAXED_SIMD, false, &declared);
+        assert!(gate("relaxed-simd.wasm", &m).is_err());
+    }
+
+    #[test]
+    fn gate_rejects_memory64_and_multiple_memories() {
+        assert!(gate("memory64.wasm", &module_with_memories(NOP, MEMORY64, &[])).is_err());
+        let two = module_with_memories(NOP, TWO_MEMORIES, &[]);
+        assert!(gate("multi-memory.wasm", &two).is_err());
     }
 
     /// Why the gate strips `target_features`: `wasm-opt` accepts the features a module declares,
-    /// so validating the file as built lets SIMD through.
+    /// so validating the file as built lets relaxed SIMD through.
     #[test]
-    fn checking_without_stripping_would_miss_simd() {
-        let m = module(SIMD, false, &[target_features(&["simd128"])]);
-        let path = write_temp("simd-unstripped.wasm", &m);
+    fn checking_without_stripping_would_miss_relaxed_simd() {
+        let m = module(RELAXED_SIMD, false, &[target_features(&["relaxed-simd"])]);
+        let path = write_temp("relaxed-simd-unstripped.wasm", &m);
         let status = std::process::Command::new("wasm-opt")
             .arg(&path)
             .args(FEATURE_FLAGS)
@@ -333,11 +373,17 @@ mod tests {
     /// The test modules are valid apart from the feature under test.
     #[test]
     fn test_modules_are_valid_with_all_features() {
-        for (name, code, shared) in [
-            ("all-simd.wasm", SIMD, false),
-            ("all-atomics.wasm", ATOMIC, true),
+        let plain: &[u8] = &[1, 0x00, 1];
+        let shared: &[u8] = &[1, 0x03, 1, 1];
+        for (name, code, memories) in [
+            ("all-simd.wasm", SIMD, plain),
+            ("all-atomics.wasm", ATOMIC, shared),
+            ("all-relaxed-simd.wasm", RELAXED_SIMD, plain),
+            ("all-tail-call.wasm", TAIL_CALL, plain),
+            ("all-memory64.wasm", NOP, MEMORY64),
+            ("all-multi-memory.wasm", NOP, TWO_MEMORIES),
         ] {
-            let path = write_temp(name, &module(code, shared, &[]));
+            let path = write_temp(name, &module_with_memories(code, memories, &[]));
             let status = std::process::Command::new("wasm-opt")
                 .arg(&path)
                 .arg("--all-features")

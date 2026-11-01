@@ -1,5 +1,5 @@
 //! The web side of `check`: the pinned Chrome for Testing that runs browser tests, and the
-//! demo's web build, checked against Safari 15.0 after `wasm-bindgen` (`DECISIONS.md`,
+//! demo's web build, checked against Safari 26 after `wasm-bindgen` (`DECISIONS.md`,
 //! "Window host").
 
 use std::path::{Path, PathBuf};

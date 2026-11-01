@@ -3,6 +3,7 @@
 //! the render scale's size, then presents it into the viewport's rectangle with bars around it.
 
 use crate::game::{Game, Graphics, GraphicsConfig};
+use crate::unsupported::StartError;
 use engine_platform::timing::Clock;
 use engine_platform::viewport::Viewport;
 use engine_render::color::Color;
@@ -43,7 +44,8 @@ impl Display {
         size: (u32, u32),
         settings: &GraphicsConfig,
         clock: Box<dyn Clock>,
-    ) -> Result<Display, String> {
+    ) -> Result<Display, StartError> {
+        let failed = |e: String| StartError::Failed(e);
         let options = |power_preference, force_fallback_adapter| wgpu::RequestAdapterOptions {
             power_preference,
             force_fallback_adapter,
@@ -58,11 +60,12 @@ impl Display {
             Err(_) => instance
                 .request_adapter(&options(wgpu::PowerPreference::None, true))
                 .await
-                .map_err(|e| format!("no GPU adapter: {e}"))?,
+                .map_err(|_| StartError::NoBackend)?,
         };
-        let gpu = Gpu::new(adapter).await?;
+        let gpu = Gpu::new(adapter).await.map_err(failed)?;
         let caps = surface.get_capabilities(&gpu.adapter);
-        let format = surface_format(&caps.formats).ok_or("the surface offers no formats")?;
+        let format = surface_format(&caps.formats)
+            .ok_or_else(|| failed("the surface offers no formats".into()))?;
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -77,9 +80,9 @@ impl Display {
         };
         surface.configure(&gpu.device, &config);
         // A new renderer renders HDR where the device can; the game may turn it off.
-        let mut renderer = Renderer::with_samples(&gpu, settings.samples)?;
+        let mut renderer = Renderer::with_samples(&gpu, settings.samples).map_err(failed)?;
         if !settings.hdr {
-            renderer.set_hdr(&gpu, false)?;
+            renderer.set_hdr(&gpu, false).map_err(failed)?;
         }
         renderer.set_clock(clock);
         let presenter = Presenter::new(&gpu, format);

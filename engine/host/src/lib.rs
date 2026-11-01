@@ -8,6 +8,7 @@ mod game;
 pub mod gpu_choice;
 mod runner;
 pub mod translate;
+pub mod unsupported;
 #[cfg(target_arch = "wasm32")]
 mod web_storage;
 

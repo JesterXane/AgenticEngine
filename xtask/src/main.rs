@@ -2,7 +2,7 @@
 //!
 //! `check` is the full suite (CLAUDE.md rule 5): formatting, clippy and every crate's tests,
 //! both natively and as WebAssembly (in Node, or in the pinned headless Chrome for browser
-//! tests), then the Safari 15.0 WebAssembly gate on the test binaries and on the demo's web
+//! tests), then the Safari 26 WebAssembly gate on the test binaries and on the demo's web
 //! build.
 
 mod font;
@@ -26,9 +26,9 @@ enum Action {
     Cargo(Vec<&'static str>),
     /// The same, with the pinned Chrome for Testing set up for browser tests on that GPU.
     CargoInChrome(BrowserGpu, Vec<&'static str>),
-    /// [`safari::run`]: release Wasm binaries validated against Safari 15.0's features.
+    /// [`safari::run`]: release Wasm binaries validated against Safari 26's features.
     SafariGate,
-    /// [`web::build_demo`] on a package, then its final `.wasm` through the Safari 15.0 gate.
+    /// [`web::build_demo`] on a package, then its final `.wasm` through the Safari 26 gate.
     WebDemo(&'static str),
 }
 
@@ -194,23 +194,23 @@ fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
         }
         Action::SafariGate => {
             eprintln!(
-                "==> {}: release Wasm binaries vs Safari 15.0 features",
+                "==> {}: release Wasm binaries vs Safari 26 features",
                 step.name
             );
             let passed = safari::run(cargo)?;
-            eprintln!("{passed} WebAssembly binaries use only Safari 15.0 features.");
+            eprintln!("{passed} WebAssembly binaries use only Safari 26 features.");
             Ok(())
         }
         Action::WebDemo(package) => {
             eprintln!(
-                "==> {}: {package} web build, its final .wasm vs Safari 15.0 features",
+                "==> {}: {package} web build, its final .wasm vs Safari 26 features",
                 step.name
             );
             let wasm = web::build_demo(cargo, &root(), package)?;
             safari::validate(&wasm, "wasm-opt")?;
             let bytes = std::fs::metadata(&wasm).map_err(|e| e.to_string())?.len();
             eprintln!(
-                "{} uses only Safari 15.0 features ({:.2} MiB).",
+                "{} uses only Safari 26 features ({:.2} MiB).",
                 wasm.display(),
                 bytes as f64 / (1024.0 * 1024.0)
             );

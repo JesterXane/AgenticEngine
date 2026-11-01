@@ -20,7 +20,7 @@ js-sys = "=0.3.107"
 wasm-bindgen = "=0.2.130"
 # Awaits the WebGL2 device before the loop starts (DECISIONS.md, "Window surface").
 wasm-bindgen-futures = "=0.4.80"
-web-sys = { version = "=0.3.107", features = ["console", "CssStyleDeclaration", "HtmlCanvasElement", "Location", "Performance", "Storage", "Window"] }
+web-sys = { version = "=0.3.107", features = ["console", "CssStyleDeclaration", "Document", "Element", "HtmlCanvasElement", "Location", "Node", "Performance", "Storage", "Window"] }
 
 [dev-dependencies]
 engine-testkit = { path = "../testkit" }
