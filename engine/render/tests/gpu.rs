@@ -586,6 +586,12 @@ fn gpu_timings_arrive_where_the_adapter_has_timestamps() {
         for _ in 0..8 {
             common::draw_shape_scene(&gpu, &mut renderer, &target);
         }
+        // Timings come back asynchronously, once the GPU has finished a frame: wait for it, so
+        // the check doesn't race the rasterizer, and let one more frame take them in.
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        common::draw_shape_scene(&gpu, &mut renderer, &target);
         match renderer.gpu_timings() {
             Some(t) => {
                 assert!(has, "{r:?}");
