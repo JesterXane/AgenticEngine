@@ -3,3 +3,9 @@
 assets/fonts/*.msdf.txt text eol=lf
 assets/fonts/*.png binary
 assets/fonts/*.ttf binary
+# The packed-atlas fixture must stay byte-identical to a fresh `cargo xtask pack-atlas` (xtask's
+# committed-fixture test), so its text files keep LF line endings on every checkout too.
+engine/render/tests/data/packed/**/*.layout text eol=lf
+engine/render/tests/data/packed/*.atlas text eol=lf
+engine/render/tests/data/packed/**/*.ktx2 binary
+engine/render/tests/data/packed/**/*.png binary
