@@ -280,6 +280,51 @@ async fn the_letters_scene_matches_its_golden_on_swiftshader() {
     assert_pixels("letters", r, target.size, &rgba, &LETTERS_GOLDENS);
 }
 
+/// Recorded on Nov 1, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const PACKED_GOLDENS_BC7: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x05ccac7df4eb030f)];
+const PACKED_GOLDENS_ASTC: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x18463ace5dfa0c27)];
+
+#[wasm_bindgen_test]
+async fn packed_atlases_draw_like_runtime_atlases_on_swiftshader() {
+    use engine_render::packed::PageFormat;
+    let gpu = gpu_swiftshader().await.unwrap();
+    let features = gpu.device.features();
+    let bc = features.contains(engine_render::wgpu::Features::TEXTURE_COMPRESSION_BC);
+    let astc = features.contains(engine_render::wgpu::Features::TEXTURE_COMPRESSION_ASTC);
+    let target = Target::new(&gpu, common::PACKED_SIZE);
+    let mut renderer = common::renderer(&gpu, 4);
+    common::add_runtime_fixture(&gpu, &mut renderer);
+    common::draw_packed_scene(&gpu, &mut renderer, &target);
+    let reference = read_rgba(&gpu, &target).await.unwrap();
+    let layout = common::packed_layout();
+    let formats = [
+        (PageFormat::Png, true, None),
+        (PageFormat::Bc7, bc, Some(&PACKED_GOLDENS_BC7[..])),
+        (PageFormat::Astc, astc, Some(&PACKED_GOLDENS_ASTC[..])),
+    ];
+    for (format, has, goldens) in formats {
+        let mut renderer = common::renderer(&gpu, 4);
+        let loaded = renderer.load_packed_atlas_as(&gpu, &layout, format, &common::packed_file);
+        if !has {
+            assert!(loaded.unwrap_err().contains("doesn't take"));
+            continue;
+        }
+        loaded.unwrap();
+        common::draw_packed_scene(&gpu, &mut renderer, &target);
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        let worst = common::worst_difference(&rgba, &reference);
+        match goldens {
+            None => assert_eq!(worst, 0, "PNG pages draw exactly as a runtime atlas"),
+            Some(goldens) => {
+                // As `COMPRESSION_TOLERANCE` in `tests/gpu.rs`.
+                assert!(worst <= 24, "{format:?}: off by {worst}");
+                let name = format!("packed-{format:?}").to_lowercase();
+                assert_pixels(&name, Rasterizer::SwiftShader, target.size, &rgba, goldens);
+            }
+        }
+    }
+}
+
 #[wasm_bindgen_test]
 async fn hdr_keeps_light_above_white_until_the_output_on_swiftshader() {
     use engine_render::renderer::Renderer;

@@ -8,6 +8,7 @@
 mod font;
 #[cfg(test)]
 mod lint_ban;
+mod pack;
 mod safari;
 mod sha256;
 mod tools;
@@ -44,10 +45,15 @@ enum Task {
         out: String,
         chars: Option<String>,
     },
+    /// [`pack::run`] on a manifest and an output folder.
+    PackAtlas {
+        manifest: String,
+        out: String,
+    },
 }
 
 const USAGE: &str = "usage: cargo xtask check | cargo xtask fetch-tools | \
-                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]]";
+                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir>";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -65,6 +71,10 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
                 chars: rest.first().cloned(),
             })
         }
+        [task, manifest, out] if task == "pack-atlas" => Ok(Task::PackAtlas {
+            manifest: manifest.clone(),
+            out: out.clone(),
+        }),
         _ => Err(USAGE.into()),
     }
 }
@@ -221,6 +231,18 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(Task::PackAtlas { manifest, out }) => {
+            match pack::run(std::path::Path::new(&manifest), std::path::Path::new(&out)) {
+                Ok(files) => {
+                    eprintln!("Packed {manifest} into {out}: {}.", files.join(", "));
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("FAILED: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Err(usage) => {
             eprintln!("{usage}");
             ExitCode::from(2)
@@ -270,6 +292,14 @@ mod tests {
             })
         );
         assert!(args(&["bake-font", "a.ttf"]).is_err());
+        assert_eq!(
+            args(&["pack-atlas", "art/hero.atlas", "assets/atlases"]),
+            Ok(Task::PackAtlas {
+                manifest: "art/hero.atlas".into(),
+                out: "assets/atlases".into(),
+            })
+        );
+        assert!(args(&["pack-atlas", "art/hero.atlas"]).is_err());
         assert!(args(&["bake-font", "a", "b", "c", "d"]).is_err());
     }
 

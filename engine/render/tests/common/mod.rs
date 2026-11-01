@@ -29,6 +29,9 @@
 //! - The pen scene: a hand-drawn circle with an ink outline and an edge shade, and a tapered
 //!   ink line, at a scene time that picks their boil frames.
 //! - The letters scene: "CUT 42" in cut-paper letters with the poster stack behind.
+//! - The packed scene: the packed-atlas fixture's three sprites (a gradient, a soft disc, a lit
+//!   stone) drawn from a packed atlas in a given page format, or from a runtime atlas of the
+//!   same art.
 //! - The finish scene: a grey strip from black to 4 times white, a reddish square graded by a
 //!   mix of a red-blue swap LUT and the identity, under exposure and a vignette, and a UI
 //!   square.
@@ -2396,4 +2399,102 @@ pub fn check_letters_scene(rgba: &[u8]) -> Result<(), String> {
         return Err(format!("the corner is {corner:?}, not the background"));
     }
     Ok(())
+}
+
+pub const PACKED_SIZE: (u32, u32) = (96, 40);
+const PACKED_VIEWPORT: (f64, f64) = (96.0, 40.0);
+const PACKED_IDS: [(u32, f64); 3] = [(41, 24.0), (42, 16.0), (43, 16.0)];
+
+/// The packed-atlas fixture's committed files, by name.
+pub fn packed_file(name: &str) -> Option<Vec<u8>> {
+    let bytes: &[u8] = match name {
+        "fixture.layout" => include_bytes!("../data/packed/out/fixture.layout"),
+        "fixture-0.png" => include_bytes!("../data/packed/out/fixture-0.png"),
+        "fixture-0-a.png" => include_bytes!("../data/packed/out/fixture-0-a.png"),
+        "fixture-0-b.png" => include_bytes!("../data/packed/out/fixture-0-b.png"),
+        "fixture-0.bc7.ktx2" => include_bytes!("../data/packed/out/fixture-0.bc7.ktx2"),
+        "fixture-0-a.bc7.ktx2" => include_bytes!("../data/packed/out/fixture-0-a.bc7.ktx2"),
+        "fixture-0-b.bc7.ktx2" => include_bytes!("../data/packed/out/fixture-0-b.bc7.ktx2"),
+        "fixture-0.astc.ktx2" => include_bytes!("../data/packed/out/fixture-0.astc.ktx2"),
+        "fixture-0-a.astc.ktx2" => include_bytes!("../data/packed/out/fixture-0-a.astc.ktx2"),
+        "fixture-0-b.astc.ktx2" => include_bytes!("../data/packed/out/fixture-0-b.astc.ktx2"),
+        _ => return None,
+    };
+    Some(bytes.to_vec())
+}
+
+/// The fixture's layout.
+pub fn packed_layout() -> engine_render::packed::AtlasLayout {
+    let text = packed_file("fixture.layout").unwrap();
+    engine_render::packed::AtlasLayout::parse(std::str::from_utf8(&text).unwrap()).unwrap()
+}
+
+/// The fixture's art as a runtime atlas (the same packer, borders and mip levels).
+pub fn add_runtime_fixture(gpu: &Gpu, renderer: &mut Renderer) {
+    let image = |bytes: &[u8]| Image::decode_png(bytes).unwrap();
+    let mut atlas = AtlasBuilder::new(2);
+    atlas.add(
+        TextureId(41),
+        image(include_bytes!("../data/packed/gradient.png")),
+    );
+    atlas.add(
+        TextureId(42),
+        image(include_bytes!("../data/packed/disc.png")),
+    );
+    let maps = [
+        image(include_bytes!("../data/packed/stone-a.png")),
+        image(include_bytes!("../data/packed/stone-b.png")),
+    ];
+    atlas.add_lit(
+        TextureId(43),
+        image(include_bytes!("../data/packed/stone.png")),
+        maps,
+    );
+    renderer.load_atlas(gpu, &atlas).unwrap();
+}
+
+/// The three sprites at full size, then each again at a third (drawing from the mips), over
+/// the background.
+pub fn draw_packed_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (48.0, 20.0),
+        zoom: 1.0,
+    });
+    for (i, (id, side)) in PACKED_IDS.into_iter().enumerate() {
+        let visual = |size: f64| {
+            Visual::Sprite(Sprite {
+                texture: TextureId(id),
+                source: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: side,
+                    height: side,
+                },
+                size: (size, size),
+                anchor: (0.0, 0.0),
+                tint: Color::WHITE,
+            })
+        };
+        let x = 4.0 + 30.0 * i as f64;
+        scene.add(Pass::World, None, 0, visual(side), Transform::at(x, 4.0));
+        scene.add(
+            Pass::World,
+            None,
+            0,
+            visual(side / 3.0),
+            Transform::at(x, 32.0),
+        );
+    }
+    let frame = scene.frame(1.0, PACKED_VIEWPORT);
+    renderer.render(gpu, &frame, PACKED_VIEWPORT, target, background());
+}
+
+/// The largest difference of any channel between two images.
+pub fn worst_difference(a: &[u8], b: &[u8]) -> u8 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| x.abs_diff(*y))
+        .max()
+        .unwrap_or(0)
 }

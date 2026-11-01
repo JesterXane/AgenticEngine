@@ -81,6 +81,7 @@ use crate::gpu::{Gpu, TARGET_FORMAT, Target};
 use crate::groups::{LayerGroup, blur_taps, guard_band, split, validate};
 use crate::lut::{LUT_SIZE, Lut, LutId};
 use crate::motion::MOTION_TILE;
+use crate::packed::{AtlasLayout, PageFile, PageFormat};
 use crate::pen::{boil_frame, hand, pen_seed};
 use crate::scene::{Frame, MeshId, PassFrame, TextId, TextureId, Visual};
 use crate::shapes::{
@@ -173,6 +174,14 @@ struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
 @group(1) @binding(1) var page_sampler: sampler;
 @group(1) @binding(2) var map_a: texture_2d<f32>;
 @group(1) @binding(3) var map_b: texture_2d<f32>;
+// Whether the page's color is straight (compressed pages: `crate::packed`) rather than
+// premultiplied; its color is premultiplied after sampling then.
+@group(1) @binding(4) var<uniform> page_alpha: vec4<f32>;
+
+fn page_color(uv: vec2<f32>) -> vec4<f32> {
+    let c = textureSample(page, page_sampler, uv);
+    return select(c, vec4(c.rgb * c.a, c.a), page_alpha.x > 0.5);
+}
 
 struct Instance {
     @location(0) linear: vec4<f32>,
@@ -232,7 +241,7 @@ fn shade(in: Out) -> vec4<f32> {
     // Taken here, in uniform control flow, so the maps can be sampled where lit.
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
-    let color = textureSample(page, page_sampler, in.uv) * in.tint;
+    let color = page_color(in.uv) * in.tint;
     let lit = lit_mapped(color, in.light, in.position, in.uv, dx, dy);
     return fogged(lit, in.fog, in.fog_ramp, in.y);
 }
@@ -285,13 +294,13 @@ fn lit_mapped(
 
 // A shape light: its color added into the light buffer.
 @fragment fn fs_light(in: Out) -> @location(0) vec4<f32> {
-    let color = textureSample(page, page_sampler, in.uv) * in.tint;
+    let color = page_color(in.uv) * in.tint;
     return vec4(color.rgb * globals.light, 0.0);
 }
 
 // The same into the six-way light targets: undirected.
 @fragment fn fs_light_six(in: Out) -> SixOut {
-    return undirected(textureSample(page, page_sampler, in.uv).rgb * in.tint.rgb);
+    return undirected(page_color(in.uv).rgb * in.tint.rgb);
 }
 "#;
 
@@ -808,6 +817,12 @@ struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var page: texture_2d<f32>;
 @group(1) @binding(1) var page_sampler: sampler;
+@group(1) @binding(4) var<uniform> page_alpha: vec4<f32>;
+
+fn page_color(uv: vec2<f32>) -> vec4<f32> {
+    let c = textureSample(page, page_sampler, uv);
+    return select(c, vec4(c.rgb * c.a, c.a), page_alpha.x > 0.5);
+}
 
 struct Instance {
     @location(0) linear: vec4<f32>,
@@ -878,7 +893,7 @@ fn encode(c: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment fn fs_texture(in: Out) -> @location(0) vec4<f32> {
-    let c = textureSample(page, page_sampler, in.uv);
+    let c = page_color(in.uv);
     let painted = encode(clamp(c.rgb / max(c.a, 0.00001), vec3(0.0), vec3(1.0)));
     let offset = (painted.rg * 255.0 - 128.0) / 127.0 * in.params.y * c.a;
     return vec4(offset, 0.0, 0.0);
@@ -2082,6 +2097,9 @@ pub struct Renderer {
     no_light: LightTarget,
     /// A 1×1 black texture: missing light buffers and map pages.
     black: wgpu::TextureView,
+    /// Each atlas page reads one: its color premultiplied (0), or straight (1, compressed
+    /// pages), premultiplied after sampling.
+    page_alpha: [wgpu::Buffer; 2],
     /// Atlas pages: color, sampler, and six-way maps A and B.
     sprite_page_layout: wgpu::BindGroupLayout,
     /// Renders map pages' mip levels (linear `Rgba8Unorm`).
@@ -2301,6 +2319,20 @@ impl Renderer {
             ],
         });
         let black = black_texture(gpu);
+        let page_alpha = [0.0f32, 1.0].map(|straight| {
+            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("page alpha"),
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bytes: Vec<u8> = [straight, 0.0, 0.0, 0.0]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
+            gpu.queue.write_buffer(&buffer, 0, &bytes);
+            buffer
+        });
         let lut_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -2331,6 +2363,16 @@ impl Renderer {
                     sampler_entry(1),
                     texture_entry(2, true),
                     texture_entry(3, true),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
                 ],
             });
         let page_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -2429,6 +2471,7 @@ impl Renderer {
             light_layout,
             no_light,
             black,
+            page_alpha,
             sprite_page_layout,
             map_mip_pipeline,
             globals,
@@ -2998,7 +3041,7 @@ impl Renderer {
                 maps.each_ref()
                     .map(|m| self.upload_texture(gpu, m, page.size, levels, LIGHT_FORMAT_8BIT))
             });
-            let uploaded = self.atlas_page(gpu, &color, maps.as_ref());
+            let uploaded = self.atlas_page(gpu, &color, maps.as_ref(), false);
             self.pages.push(Some(uploaded));
         }
         for place in &layout.places {
@@ -3014,6 +3057,122 @@ impl Renderer {
         }
         for (id, image) in builder.images() {
             self.masks.insert(id, Mask::from_image(image, MASK_SIDE));
+        }
+        self.atlases.push(Some(LoadedAtlas {
+            pages: page_ids,
+            ids: layout.places.iter().map(|p| p.id).collect(),
+        }));
+        Ok(AtlasHandle(self.atlases.len() - 1))
+    }
+
+    /// Loads an atlas packed by `cargo xtask pack-atlas`, its pages in the best format the
+    /// device takes ([`PageFormat::choose`]); `files` gives each page file's bytes by name.
+    pub fn load_packed_atlas(
+        &mut self,
+        gpu: &Gpu,
+        layout: &AtlasLayout,
+        files: &dyn Fn(&str) -> Option<Vec<u8>>,
+    ) -> Result<AtlasHandle, String> {
+        let format = PageFormat::choose(gpu.device.features(), layout.raw);
+        self.load_packed_atlas_as(gpu, layout, format, files)
+    }
+
+    /// [`Self::load_packed_atlas`] in `format`; fails if the device doesn't take it or a file
+    /// is missing or doesn't match the layout. Nothing is loaded on a failure.
+    pub fn load_packed_atlas_as(
+        &mut self,
+        gpu: &Gpu,
+        layout: &AtlasLayout,
+        format: PageFormat,
+        files: &dyn Fn(&str) -> Option<Vec<u8>>,
+    ) -> Result<AtlasHandle, String> {
+        let needs = match format {
+            PageFormat::Astc => Some(wgpu::Features::TEXTURE_COMPRESSION_ASTC),
+            PageFormat::Bc7 => Some(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            PageFormat::Png => None,
+        };
+        if needs.is_some_and(|f| !gpu.device.features().contains(f)) {
+            return Err(format!("this device doesn't take {format:?} pages"));
+        }
+        if layout.raw && format != PageFormat::Png {
+            return Err(format!("{} is raw: it has PNG pages only", layout.name));
+        }
+        for place in &layout.places {
+            if self.regions.contains_key(&place.id) {
+                return Err(format!("{:?} is already loaded", place.id));
+            }
+        }
+        let levels = layout.mip_levels + 1;
+        // Every page's textures first, so a bad file leaves nothing behind.
+        let mut textures = Vec::with_capacity(layout.pages.len());
+        for (i, page) in layout.pages.iter().enumerate() {
+            let read = |which: PageFile| -> Result<wgpu::Texture, String> {
+                let name = layout.file(i, which, format);
+                let bytes = files(&name).ok_or_else(|| format!("{name} is missing"))?;
+                let srgb = which == PageFile::Color;
+                let at = |e: String| format!("{name}: {e}");
+                if format == PageFormat::Png {
+                    let image = crate::image::Image::decode_png(&bytes).map_err(at)?;
+                    if image.size() != page.size {
+                        return Err(at(format!("{:?}, not {:?}", image.size(), page.size)));
+                    }
+                    let texture_format = if srgb {
+                        TARGET_FORMAT
+                    } else {
+                        LIGHT_FORMAT_8BIT
+                    };
+                    return Ok(self.upload_texture(
+                        gpu,
+                        image.rgba(),
+                        page.size,
+                        levels,
+                        texture_format,
+                    ));
+                }
+                let ktx2 = crate::ktx2::parse(&bytes).map_err(at)?;
+                if ktx2.size != page.size {
+                    return Err(at(format!("{:?}, not {:?}", ktx2.size, page.size)));
+                }
+                let astc = matches!(ktx2.format, wgpu::TextureFormat::Astc { .. });
+                if astc != (format == PageFormat::Astc) {
+                    return Err(at(format!("{:?}, not {format:?}", ktx2.format)));
+                }
+                if ktx2.format.is_srgb() != srgb {
+                    let wanted = if srgb { "sRGB" } else { "linear" };
+                    return Err(at(format!("{:?} where {wanted} belongs", ktx2.format)));
+                }
+                Ok(upload_compressed(gpu, &ktx2))
+            };
+            let color = read(PageFile::Color)?;
+            let maps = if page.maps {
+                Some([read(PageFile::MapA)?, read(PageFile::MapB)?])
+            } else {
+                None
+            };
+            textures.push((color, maps));
+        }
+        let mut page_ids = Vec::with_capacity(textures.len());
+        for (color, maps) in &textures {
+            page_ids.push(self.pages.len() as u32);
+            // Compressed pages store straight color (`DECISIONS.md`, "Texture compression,
+            // two follow-ups"); PNG pages are premultiplied, like runtime ones.
+            let straight = format != PageFormat::Png;
+            let uploaded = self.atlas_page(gpu, color, maps.as_ref(), straight);
+            self.pages.push(Some(uploaded));
+        }
+        for place in &layout.places {
+            let size = layout.pages[place.page].size;
+            self.regions.insert(
+                place.id,
+                Region {
+                    page: page_ids[place.page],
+                    origin: (place.origin.0 as f64, place.origin.1 as f64),
+                    page_size: (size.0 as f64, size.1 as f64),
+                },
+            );
+        }
+        for (id, mask) in &layout.masks {
+            self.masks.insert(*id, mask.clone());
         }
         self.atlases.push(Some(LoadedAtlas {
             pages: page_ids,
@@ -3637,11 +3796,14 @@ impl Renderer {
     }
 
     /// An atlas page's bind group: its color, the sampler, and its maps (black without).
+    /// An atlas page's bind group: its color (`straight` when unpremultiplied, as compressed
+    /// pages are), sampler and maps.
     fn atlas_page(
         &self,
         gpu: &Gpu,
         color: &wgpu::Texture,
         maps: Option<&[wgpu::Texture; 2]>,
+        straight: bool,
     ) -> Page {
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let color = view(color);
@@ -3669,6 +3831,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(b),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.page_alpha[straight as usize].as_entire_binding(),
                 },
             ],
         });
@@ -4728,6 +4894,43 @@ impl CoverageLookup for Renderer {
             .collect();
         Some((boxes, layout.color.a))
     }
+}
+
+/// A KTX2 page's texture, its levels written as they are (4×4 blocks of 16 bytes).
+fn upload_compressed(gpu: &Gpu, ktx2: &crate::ktx2::Ktx2) -> wgpu::Texture {
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("packed atlas page"),
+        size: extent(ktx2.size),
+        mip_level_count: ktx2.levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: ktx2.format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, data) in ktx2.levels.iter().enumerate() {
+        let level = level as u32;
+        let size = texture
+            .size()
+            .mip_level_size(level, wgpu::TextureDimension::D2)
+            .physical_size(ktx2.format);
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: level,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.width / 4 * 16),
+                rows_per_image: Some(size.height / 4),
+            },
+            size,
+        );
+    }
+    texture
 }
 
 /// The part of an instance buffer holding a draw's instances.

@@ -26,8 +26,11 @@ impl Gpu {
         let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
         // Timestamp queries for GPU timing, where the adapter has them (none on WebGL2), and
         // rendering into the HDR scene format where the adapter can (`renderer::hdr_support`).
+        // BC and ASTC compressed textures for packed atlases (`crate::packed`), where it has them.
+        let compression =
+            wgpu::Features::TEXTURE_COMPRESSION_BC | wgpu::Features::TEXTURE_COMPRESSION_ASTC;
         let required_features = crate::timing::timer_features(&adapter)
-            | (adapter.features() & wgpu::Features::RG11B10UFLOAT_RENDERABLE);
+            | (adapter.features() & (wgpu::Features::RG11B10UFLOAT_RENDERABLE | compression));
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("engine"),

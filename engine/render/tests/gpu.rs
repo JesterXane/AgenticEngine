@@ -1311,6 +1311,114 @@ fn the_letters_scene_matches_its_golden() {
     }
 }
 
+/// Recorded on Nov 1, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe: the packed scene from
+/// each compressed format the rasterizer has. Both take BC7 and neither takes ASTC (as the test
+/// logs), so ASTC is covered on SwiftShader (`tests/browser_look.rs`).
+const PACKED_GOLDENS_BC7: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x59260d52f88641a3),
+    (Rasterizer::Lavapipe, 0xb8a846894d3a9100),
+];
+const PACKED_GOLDENS_ASTC: [(Rasterizer, u64); 0] = [];
+
+/// The most a channel of the packed scene may differ from the runtime atlas's when its pages
+/// are block-compressed: the worst measured with bc7enc (Nov 1, WARP), on the faintest texels of
+/// the disc's soft rim, where a 4x4 block runs from clear to opaque and BC7's alpha steps are
+/// coarse (`DECISIONS.md`, "Texture compression, two follow-ups"). Opaque art is far closer.
+const COMPRESSION_TOLERANCE: u8 = 24;
+
+#[test]
+fn packed_atlases_draw_like_runtime_atlases_in_every_format_the_device_has() {
+    use engine_render::packed::PageFormat;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let features = gpu.device.features();
+        let bc = features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        let astc = features.contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC);
+        eprintln!("{r:?}: BC {bc}, ASTC {astc}");
+        let target = Target::new(&gpu, common::PACKED_SIZE);
+        let mut renderer = common::renderer(&gpu, 4);
+        common::add_runtime_fixture(&gpu, &mut renderer);
+        common::draw_packed_scene(&gpu, &mut renderer, &target);
+        let reference = block_on(read_rgba(&gpu, &target)).unwrap();
+
+        let layout = common::packed_layout();
+        let formats = [
+            (PageFormat::Png, true, None),
+            (PageFormat::Bc7, bc, Some(&PACKED_GOLDENS_BC7[..])),
+            (PageFormat::Astc, astc, Some(&PACKED_GOLDENS_ASTC[..])),
+        ];
+        for (format, has, goldens) in formats {
+            let mut renderer = common::renderer(&gpu, 4);
+            let loaded = renderer.load_packed_atlas_as(&gpu, &layout, format, &common::packed_file);
+            if !has {
+                let error = loaded.unwrap_err();
+                assert!(error.contains("doesn't take"), "{r:?} {format:?}: {error}");
+                continue;
+            }
+            loaded.unwrap();
+            common::draw_packed_scene(&gpu, &mut renderer, &target);
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            let worst = common::worst_difference(&rgba, &reference);
+            let name = format!("packed-{format:?}").to_lowercase();
+            match goldens {
+                None => assert_eq!(worst, 0, "{r:?}: PNG pages draw exactly as a runtime atlas"),
+                Some(goldens) => {
+                    if worst > COMPRESSION_TOLERANCE {
+                        let f = write_failure(&name, r, common::PACKED_SIZE, &rgba);
+                        panic!("{r:?} {format:?}: off by {worst}{f}");
+                    }
+                    assert_pixels(&name, r, target.size, &rgba, goldens);
+                }
+            }
+        }
+        // The automatic choice takes the best format the device has.
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer
+            .load_packed_atlas(&gpu, &layout, &common::packed_file)
+            .unwrap();
+        assert!(
+            renderer
+                .region(engine_render::scene::TextureId(43))
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn a_packed_atlas_with_a_missing_or_wrong_file_fails_clearly() {
+    use engine_render::packed::PageFormat;
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let layout = common::packed_layout();
+    let mut renderer = common::renderer(&gpu, 1);
+    let none = |_: &str| None;
+    let error = renderer
+        .load_packed_atlas_as(&gpu, &layout, PageFormat::Png, &none)
+        .unwrap_err();
+    assert_eq!(error, "fixture-0.png is missing");
+    // A map page given where the color page belongs: linear, not sRGB.
+    let swapped = |name: &str| {
+        let name = name.replace("fixture-0.bc7", "fixture-0-a.bc7");
+        common::packed_file(&name)
+    };
+    if gpu
+        .device
+        .features()
+        .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+    {
+        let error = renderer
+            .load_packed_atlas_as(&gpu, &layout, PageFormat::Bc7, &swapped)
+            .unwrap_err();
+        assert!(error.contains("fixture-0.bc7.ktx2"), "{error}");
+        assert!(error.contains("sRGB"), "{error}");
+    }
+    // Nothing was loaded by the failures, so the ids are still free.
+    renderer
+        .load_packed_atlas_as(&gpu, &layout, PageFormat::Png, &common::packed_file)
+        .unwrap();
+    let again = renderer.load_packed_atlas_as(&gpu, &layout, PageFormat::Png, &common::packed_file);
+    assert!(again.unwrap_err().contains("already loaded"));
+}
+
 #[test]
 fn hdr_keeps_light_above_white_until_the_output() {
     use engine_render::renderer::Renderer;

@@ -1,0 +1,576 @@
+//! `cargo xtask pack-atlas <manifest> <out dir>` (`DECISIONS.md`, "Texture compression"): packs
+//! a game's shipped art with the engine's own atlas packer, then writes a text layout, each page
+//! as a PNG (the raw fallback), and, unless the atlas is raw, each page as BC7 and ASTC 4×4 KTX2
+//! files, zstd-compressed level by level, encoded by ctt (bc7enc-rdo and astcenc).
+
+use engine_render::atlas::{AtlasBuilder, MAX_PAGE, PageImage};
+use engine_render::coverage::Mask;
+use engine_render::image::Image;
+use engine_render::packed::{AtlasLayout, PackedPage, PageFile, PageFormat};
+use engine_render::scene::TextureId;
+use std::path::Path;
+
+/// The coverage masks' largest side, as the renderer keeps them.
+const MASK_SIDE: u32 = 64;
+/// zstd's level for the KTX2 levels.
+const ZSTD_LEVEL: i32 = 19;
+
+#[derive(Debug, PartialEq)]
+struct Entry {
+    id: u32,
+    path: String,
+    maps: Option<[String; 2]>,
+}
+
+#[derive(Debug, PartialEq)]
+struct Manifest {
+    mip_levels: u32,
+    page_limit: u32,
+    raw: bool,
+    entries: Vec<Entry>,
+}
+
+/// Reads a manifest: `#` comments and blank lines; `mip_levels N` (default 4); `page_limit N`
+/// (default 4096); `raw`; `image <id> <path>`; `lit <id> <path> <map_a> <map_b>`.
+fn parse_manifest(text: &str) -> Result<Manifest, String> {
+    let mut manifest = Manifest {
+        mip_levels: engine_render::atlas::DEFAULT_MIP_LEVELS,
+        page_limit: MAX_PAGE,
+        raw: false,
+        entries: Vec::new(),
+    };
+    for (i, line) in text.lines().enumerate() {
+        let at = |e: String| format!("line {}: {e}", i + 1);
+        let line = line.split('#').next().unwrap_or("");
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let number = |word: &str| -> Result<u32, String> {
+            word.parse()
+                .map_err(|_| at(format!("`{word}` isn't a whole number")))
+        };
+        let mut add = |id: &str, path: &str, maps: Option<[String; 2]>| -> Result<(), String> {
+            let id = number(id)?;
+            if manifest.entries.iter().any(|e| e.id == id) {
+                return Err(at(format!("id {id} is listed twice")));
+            }
+            manifest.entries.push(Entry {
+                id,
+                path: path.into(),
+                maps,
+            });
+            Ok(())
+        };
+        match words.as_slice() {
+            [] => {}
+            ["mip_levels", n] => manifest.mip_levels = number(n)?,
+            ["page_limit", n] => manifest.page_limit = number(n)?,
+            ["raw"] => manifest.raw = true,
+            ["image", id, path] => add(id, path, None)?,
+            ["lit", id, path, a, b] => add(id, path, Some([a.to_string(), b.to_string()]))?,
+            _ => return Err(at(format!("unknown line `{}`", line.trim()))),
+        }
+    }
+    if manifest.entries.is_empty() {
+        return Err("the manifest lists no images".into());
+    }
+    Ok(manifest)
+}
+
+/// `page` with transparent texels added right and below up to multiples of 4, for 4×4 blocks.
+fn to_blocks(page: PageImage) -> PageImage {
+    let (w, h) = page.size;
+    let size = (w.next_multiple_of(4), h.next_multiple_of(4));
+    if size == page.size {
+        return page;
+    }
+    let grow = |rgba: &[u8]| {
+        let mut out = vec![0; size.0 as usize * size.1 as usize * 4];
+        for y in 0..h as usize {
+            let row = &rgba[y * w as usize * 4..(y + 1) * w as usize * 4];
+            out[y * size.0 as usize * 4..][..row.len()].copy_from_slice(row);
+        }
+        out
+    };
+    PageImage {
+        size,
+        rgba: grow(&page.rgba),
+        maps: page.maps.as_ref().map(|[a, b]| [grow(a), grow(b)]),
+    }
+}
+
+/// A stored sRGB texel's channels in linear light, as the GPU reads an sRGB texture (no
+/// premultiplying: the bytes are what they are), alpha linear.
+fn decode_texel([r, g, b, a]: [u8; 4]) -> [f32; 4] {
+    let c = engine_render::color::Color::srgb8(r, g, b, 255);
+    [c.r, c.g, c.b, a as f32 / 255.0]
+}
+
+/// Linear channels stored as sRGB bytes, as the GPU writes an sRGB target.
+fn encode_texel([r, g, b, a]: [f32; 4]) -> [u8; 4] {
+    engine_render::color::Color { r, g, b, a }.to_srgb8_premultiplied()
+}
+
+/// `rgba`'s mip chain, `levels` in all (the full size first), as the renderer makes it for
+/// runtime atlases (`MIP_SHADER`): each texel the average of the 2×2 below it, in linear light
+/// for sRGB color (premultiplied already), as stored for map data.
+fn mip_chain(rgba: &[u8], size: (u32, u32), levels: u32, srgb: bool) -> Vec<(Vec<u8>, (u32, u32))> {
+    let mut chain = vec![(rgba.to_vec(), size)];
+    for _ in 1..levels {
+        let (above, (w, h)) = chain.last().expect("the full size");
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut next = Vec::with_capacity(nw as usize * nh as usize * 4);
+        let at = |x: u32, y: u32| {
+            let i = ((y.min(h - 1) * w + x.min(w - 1)) * 4) as usize;
+            [above[i], above[i + 1], above[i + 2], above[i + 3]]
+        };
+        for y in 0..nh {
+            for x in 0..nw {
+                let four = [
+                    at(2 * x, 2 * y),
+                    at(2 * x + 1, 2 * y),
+                    at(2 * x, 2 * y + 1),
+                    at(2 * x + 1, 2 * y + 1),
+                ];
+                if srgb {
+                    let mut sum = [0.0f32; 4];
+                    for texel in four {
+                        let [r, g, b, a] = decode_texel(texel);
+                        for (s, v) in sum.iter_mut().zip([r, g, b, a]) {
+                            *s += v;
+                        }
+                    }
+                    next.extend(encode_texel(sum.map(|v| v / 4.0)));
+                } else {
+                    for c in 0..4 {
+                        let total: u32 = four.iter().map(|p| p[c] as u32).sum();
+                        next.push(((total + 2) / 4) as u8);
+                    }
+                }
+            }
+        }
+        chain.push((next, (nw, nh)));
+    }
+    chain
+}
+
+/// A color level, premultiplied in linear light and stored as sRGB, as straight sRGB color for a
+/// compressed page (`DECISIONS.md`, "Texture compression, two follow-ups"): each covered texel's
+/// color divided by its coverage; each clear texel the average color of its colored neighbours,
+/// ring by ring, still clear, so filtering across an edge doesn't pull in black. With nothing
+/// colored it stays clear black.
+fn straight_level(rgba: &[u8], (w, h): (u32, u32)) -> Vec<u8> {
+    let (w, h) = (w as usize, h as usize);
+    let (texels, _) = rgba.as_chunks::<4>();
+    let mut colors: Vec<Option<[f32; 3]>> = texels
+        .iter()
+        .map(|p| {
+            (p[3] > 0).then(|| {
+                let [r, g, b, a] = decode_texel(*p);
+                [r, g, b].map(|v| (v / a).min(1.0))
+            })
+        })
+        .collect();
+    loop {
+        let mut next = colors.clone();
+        let mut filled = false;
+        for y in 0..h {
+            for x in 0..w {
+                if colors[y * w + x].is_some() {
+                    continue;
+                }
+                let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+                for ny in y.saturating_sub(1)..(y + 2).min(h) {
+                    for nx in x.saturating_sub(1)..(x + 2).min(w) {
+                        if let Some(c) = colors[ny * w + nx] {
+                            (0..3).for_each(|i| sum[i] += c[i]);
+                            n += 1.0;
+                        }
+                    }
+                }
+                if n > 0.0 {
+                    next[y * w + x] = Some(sum.map(|v| v / n));
+                    filled = true;
+                }
+            }
+        }
+        colors = next;
+        if !filled {
+            break;
+        }
+    }
+    let mut out = Vec::with_capacity(rgba.len());
+    for (color, p) in colors.iter().zip(texels) {
+        match color {
+            Some([r, g, b]) => {
+                let [r, g, b, _] = encode_texel([*r, *g, *b, 1.0]);
+                out.extend([r, g, b, p[3]]);
+            }
+            None => out.extend([0, 0, 0, 0]),
+        }
+    }
+    out
+}
+
+/// `rgba` (premultiplied sRGB color, or linear map data) encoded as `format` with `levels` mip
+/// levels in all ([`mip_chain`]), as a zstd-compressed KTX2 file. Color levels are stored
+/// straight ([`straight_level`]); the renderer premultiplies them after sampling.
+fn encode(
+    rgba: &[u8],
+    size: (u32, u32),
+    srgb: bool,
+    levels: u32,
+    format: PageFormat,
+) -> Result<Vec<u8>, String> {
+    use ctt::encoders::Encoder;
+    use ctt::{
+        AlphaMode, ColorSpace, Container, ConvertSettings, Format, FormatDesc, ImageRef,
+        PipelineOutput, Quality, SurfaceRef, TargetFormat, TextureKind,
+    };
+    let mut chain = mip_chain(rgba, size, levels, srgb);
+    if srgb {
+        for (level, size) in &mut chain {
+            *level = straight_level(level, *size);
+        }
+    }
+    let surfaces = chain
+        .iter()
+        .map(|(data, (w, h))| SurfaceRef {
+            data,
+            width: *w,
+            height: *h,
+            depth: 1,
+            stride: w * 4,
+            slice_stride: 0,
+        })
+        .collect();
+    let (input, color_space) = if srgb {
+        (Format::R8G8B8A8_SRGB, ColorSpace::Srgb)
+    } else {
+        (Format::R8G8B8A8_UNORM, ColorSpace::Linear)
+    };
+    // Color is straight; map data's alpha isn't coverage, so it isn't weighted either way.
+    let image = ImageRef {
+        surfaces: vec![surfaces],
+        kind: TextureKind::Texture2D,
+        desc: FormatDesc {
+            format: input,
+            color_space,
+            alpha: if srgb {
+                AlphaMode::Straight
+            } else {
+                AlphaMode::Premultiplied
+            },
+        },
+    };
+    let (format, encoder) = match (format, srgb) {
+        (PageFormat::Bc7, _) => {
+            let settings = ctt::encoders::bc7enc::Bc7encSettings {
+                perceptual: srgb,
+                ..Default::default()
+            };
+            let f = if srgb {
+                Format::BC7_SRGB_BLOCK
+            } else {
+                Format::BC7_UNORM_BLOCK
+            };
+            (f, Encoder::Bc7enc(settings))
+        }
+        (PageFormat::Astc, _) => {
+            let f = if srgb {
+                Format::ASTC_4x4_SRGB_BLOCK
+            } else {
+                Format::ASTC_4x4_UNORM_BLOCK
+            };
+            (f, Encoder::Astcenc(Default::default()))
+        }
+        (PageFormat::Png, _) => unreachable!("PNG pages aren't encoded by ctt"),
+    };
+    let settings = ConvertSettings {
+        format: Some(TargetFormat::Compressed { format, encoder }),
+        container: Container::ktx2_zstd(ZSTD_LEVEL),
+        quality: Quality::Slow,
+        mipmap: false,
+        ..Default::default()
+    };
+    match ctt::convert(image, settings).map_err(|e| e.to_string())? {
+        PipelineOutput::Encoded(bytes) => Ok(bytes),
+        PipelineOutput::Raw(_) => Err("ctt returned a raw image, not a KTX2 file".into()),
+    }
+}
+
+/// Packs `manifest` into `out`: the layout, the PNG pages and (unless raw) the KTX2 pages.
+/// Returns the files written, by name.
+pub fn run(manifest: &Path, out: &Path) -> Result<Vec<String>, String> {
+    let read = |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+    let text = String::from_utf8(read(manifest)?)
+        .map_err(|_| format!("{}: not UTF-8 text", manifest.display()))?;
+    let parsed = parse_manifest(&text).map_err(|e| format!("{}: {e}", manifest.display()))?;
+    let name = manifest
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| format!("{}: no file name", manifest.display()))?
+        .to_string();
+    let dir = manifest.parent().unwrap_or(Path::new("."));
+    let image = |path: &str| {
+        let path = dir.join(path);
+        Image::decode_png(&read(&path)?).map_err(|e| format!("{}: {e}", path.display()))
+    };
+
+    let mut builder = AtlasBuilder::new(parsed.mip_levels);
+    builder.set_page_limit(parsed.page_limit);
+    let mut masks = Vec::new();
+    for entry in &parsed.entries {
+        let picture = image(&entry.path)?;
+        masks.push((TextureId(entry.id), Mask::from_image(&picture, MASK_SIDE)));
+        match &entry.maps {
+            Some([a, b]) => builder.add_lit(TextureId(entry.id), picture, [image(a)?, image(b)?]),
+            None => builder.add(TextureId(entry.id), picture),
+        }
+    }
+    let layout = builder.layout()?;
+    let pages: Vec<PageImage> = builder.pages(&layout).into_iter().map(to_blocks).collect();
+    let atlas = AtlasLayout {
+        name,
+        mip_levels: parsed.mip_levels,
+        raw: parsed.raw,
+        pages: pages
+            .iter()
+            .map(|p| PackedPage {
+                size: p.size,
+                maps: p.maps.is_some(),
+            })
+            .collect(),
+        places: layout.places.clone(),
+        masks,
+    };
+
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut written = Vec::new();
+    let mut write = |file: String, bytes: &[u8]| -> Result<(), String> {
+        let path = out.join(&file);
+        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        written.push(file);
+        Ok(())
+    };
+    write(format!("{}.layout", atlas.name), atlas.to_text().as_bytes())?;
+    let levels = parsed.mip_levels + 1;
+    for (i, page) in pages.iter().enumerate() {
+        let mut files = vec![(PageFile::Color, &page.rgba, true)];
+        if let Some([a, b]) = &page.maps {
+            files.push((PageFile::MapA, a, false));
+            files.push((PageFile::MapB, b, false));
+        }
+        for (which, rgba, srgb) in files {
+            let png = Image::new(page.size, rgba.clone())?.encode_png()?;
+            write(atlas.file(i, which, PageFormat::Png), &png)?;
+            if !atlas.raw {
+                for format in [PageFormat::Bc7, PageFormat::Astc] {
+                    let ktx2 = encode(rgba, page.size, srgb, levels, format)?;
+                    write(atlas.file(i, which, format), &ktx2)?;
+                }
+            }
+        }
+    }
+    Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_render::ktx2;
+    use engine_render::wgpu;
+
+    fn fixture() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/render/tests/data/packed")
+    }
+
+    /// A fresh empty folder under the system's temporary folder.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("xtask-pack-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_manifest_lists_images_settings_and_lit_art() {
+        let text = "# art\nmip_levels 2\npage_limit 1024\n\nimage 1 a.png # a comment\n\
+                    lit 2 b.png b-a.png b-b.png\n";
+        let m = parse_manifest(text).unwrap();
+        assert_eq!((m.mip_levels, m.page_limit, m.raw), (2, 1024, false));
+        assert_eq!(
+            m.entries,
+            [
+                Entry {
+                    id: 1,
+                    path: "a.png".into(),
+                    maps: None
+                },
+                Entry {
+                    id: 2,
+                    path: "b.png".into(),
+                    maps: Some(["b-a.png".into(), "b-b.png".into()])
+                },
+            ]
+        );
+        let defaults = parse_manifest("raw\nimage 3 c.png\n").unwrap();
+        assert_eq!((defaults.mip_levels, defaults.page_limit), (4, 4096));
+        assert!(defaults.raw);
+    }
+
+    #[test]
+    fn a_bad_manifest_says_which_line() {
+        let cases = [
+            ("image x a.png\n", "line 1: `x` isn't a whole number"),
+            (
+                "image 1 a.png\nimage 1 b.png\n",
+                "line 2: id 1 is listed twice",
+            ),
+            (
+                "image 1 a.png\nlit 2 b.png\n",
+                "line 2: unknown line `lit 2 b.png`",
+            ),
+            ("mip_levels 2\n", "the manifest lists no images"),
+        ];
+        for (text, wanted) in cases {
+            assert_eq!(parse_manifest(text).unwrap_err(), wanted, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn mips_average_as_the_renderers_mip_pass_does() {
+        use engine_render::color::Color;
+        // One opaque white texel and three clear ones: the stored (premultiplied) values
+        // average in linear light to a quarter, as the GPU's 2x2 box does.
+        let white = [255, 255, 255, 255];
+        let rgba = [white, [0; 4], [0; 4], [0; 4]].concat();
+        let chain = mip_chain(&rgba, (2, 2), 2, true);
+        let quarter = Color::linear(0.25, 0.25, 0.25, 1.0).to_srgb8_premultiplied();
+        assert_eq!(
+            chain[1],
+            (vec![quarter[0], quarter[1], quarter[2], 64], (1, 1))
+        );
+        // Map data averages as stored.
+        let data = [
+            [10, 20, 30, 40],
+            [11, 21, 31, 41],
+            [12, 22, 32, 42],
+            [13, 23, 33, 43],
+        ];
+        let chain = mip_chain(&data.concat(), (2, 2), 2, false);
+        assert_eq!(chain[1].0, [12, 22, 32, 42]);
+    }
+
+    #[test]
+    fn straight_levels_unpremultiply_and_bleed_into_clear_texels() {
+        use engine_render::color::Color;
+        // 3x1: opaque red, half-covered white (as stored: premultiplied in linear light), clear.
+        let half = Color::linear(1.0, 1.0, 1.0, 0.5).to_srgb8_premultiplied();
+        let rgba = [[255, 0, 0, 255], half, [0, 0, 0, 0]].concat();
+        let straight = straight_level(&rgba, (3, 1));
+        assert_eq!(
+            &straight[..4],
+            &[255, 0, 0, 255],
+            "opaque texels are unchanged"
+        );
+        assert_eq!(
+            &straight[4..8],
+            &[255, 255, 255, half[3]],
+            "white again, its alpha kept"
+        );
+        // The clear texel takes its one colored neighbour's color, and stays clear.
+        assert_eq!(&straight[8..], &[255, 255, 255, 0]);
+        // Clear texels farther away fill in, ring by ring.
+        let mut far = vec![0u8; 5 * 4];
+        far[..4].copy_from_slice(&[0, 0, 255, 255]);
+        assert_eq!(&straight_level(&far, (5, 1))[16..], &[0, 0, 255, 0]);
+        // With nothing colored, all stays clear black.
+        assert_eq!(straight_level(&[0; 8], (2, 1)), [0; 8]);
+    }
+
+    #[test]
+    fn pages_grow_to_whole_blocks() {
+        let page = PageImage {
+            size: (5, 2),
+            rgba: vec![9; 5 * 2 * 4],
+            maps: None,
+        };
+        let grown = to_blocks(page);
+        assert_eq!(grown.size, (8, 4));
+        assert_eq!(&grown.rgba[..20], &[9; 20]);
+        assert_eq!(&grown.rgba[20..32], &[0; 12], "transparent to the right");
+        assert_eq!(&grown.rgba[64..], &[0; 64], "and below");
+    }
+
+    #[test]
+    fn the_fixture_packs_into_a_layout_pngs_and_both_ktx2_sets() {
+        let out = scratch("fixture");
+        let written = run(&fixture().join("fixture.atlas"), &out).unwrap();
+        let text = std::fs::read_to_string(out.join("fixture.layout")).unwrap();
+        let layout = AtlasLayout::parse(&text).unwrap();
+        assert_eq!(
+            (layout.name.as_str(), layout.mip_levels, layout.raw),
+            ("fixture", 2, false)
+        );
+        assert_eq!(layout.places.len(), 3);
+        assert_eq!(layout.masks.len(), 3);
+        assert!(layout.pages.iter().any(|p| p.maps), "the lit stone's maps");
+        let srgb = [
+            wgpu::TextureFormat::Bc7RgbaUnormSrgb,
+            wgpu::TextureFormat::Astc {
+                block: wgpu::AstcBlock::B4x4,
+                channel: wgpu::AstcChannel::UnormSrgb,
+            },
+        ];
+        for (i, page) in layout.pages.iter().enumerate() {
+            assert_eq!((page.size.0 % 4, page.size.1 % 4), (0, 0));
+            let png = std::fs::read(out.join(layout.file(i, PageFile::Color, PageFormat::Png)));
+            assert_eq!(Image::decode_png(&png.unwrap()).unwrap().size(), page.size);
+            let mut kinds = vec![PageFile::Color];
+            if page.maps {
+                kinds.extend([PageFile::MapA, PageFile::MapB]);
+            }
+            for which in kinds {
+                for (n, format) in [PageFormat::Bc7, PageFormat::Astc].into_iter().enumerate() {
+                    let file = layout.file(i, which, format);
+                    let bytes = std::fs::read(out.join(&file)).unwrap();
+                    assert_eq!(
+                        u32::from_le_bytes(bytes[44..48].try_into().unwrap()),
+                        2,
+                        "zstd"
+                    );
+                    let read = ktx2::parse(&bytes).unwrap_or_else(|e| panic!("{file}: {e}"));
+                    assert_eq!(read.size, page.size, "{file}");
+                    assert_eq!(read.levels.len(), 3, "{file}: the full size and 2 mips");
+                    assert_eq!(read.format == srgb[n], which == PageFile::Color, "{file}");
+                }
+            }
+        }
+        assert!(written.contains(&"fixture-0.astc.ktx2".to_string()));
+        let _ = std::fs::remove_dir_all(out);
+    }
+
+    /// The packed fixture the GPU tests load is committed; a fresh pack must match it byte for
+    /// byte (ctt's encoders gave identical files run to run when it was packed).
+    #[test]
+    fn the_committed_fixture_matches_a_fresh_pack() {
+        let out = scratch("committed");
+        let written = run(&fixture().join("fixture.atlas"), &out).unwrap();
+        for file in written {
+            let fresh = std::fs::read(out.join(&file)).unwrap();
+            let committed = std::fs::read(fixture().join("out").join(&file))
+                .unwrap_or_else(|e| panic!("{file} isn't committed: {e}"));
+            assert!(
+                fresh == committed,
+                "{file} differs: run `cargo xtask pack-atlas                 engine/render/tests/data/packed/fixture.atlas engine/render/tests/data/packed/out`"
+            );
+        }
+        let _ = std::fs::remove_dir_all(out);
+    }
+
+    #[test]
+    fn a_raw_atlas_writes_only_pngs() {
+        let out = scratch("raw");
+        let written = run(&fixture().join("raw.atlas"), &out).unwrap();
+        assert_eq!(written, ["raw.layout", "raw-0.png"]);
+        let _ = std::fs::remove_dir_all(out);
+    }
+}

@@ -1,0 +1,5 @@
+# The packed-atlas test fixture (engine/render/tests/packed.rs, gpu.rs).
+mip_levels 2
+image 41 gradient.png
+image 42 disc.png
+lit 43 stone.png stone-a.png stone-b.png

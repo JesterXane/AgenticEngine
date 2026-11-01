@@ -19,6 +19,8 @@ engine-platform = { path = "../platform" }
 png = "=0.18.1"
 # Shape tessellation (DECISIONS.md, "Shapes").
 lyon_tessellation = "=1.0.23"
+# zstd levels of packed atlases' KTX2 pages (DECISIONS.md, "Texture compression").
+ruzstd = { version = "=0.9.1", default-features = false }
 # Runtime text: shaping, layout and glyph rasterization (DECISIONS.md, "Text, part b").
 cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "swash"], optional = true }
 

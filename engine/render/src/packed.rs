@@ -1,0 +1,189 @@
+//! Packed atlases (`DECISIONS.md`, "Texture compression"): shipped art packed offline by
+//! `cargo xtask pack-atlas` into pages encoded as BC7 and ASTC 4×4 KTX2 files and as PNGs for
+//! the raw fallback, described by a text layout. [`crate::renderer::Renderer::load_packed_atlas`]
+//! loads them, each page in the format the device takes ([`PageFormat::choose`]).
+
+use crate::atlas::Placement;
+use crate::coverage::Mask;
+use crate::scene::TextureId;
+
+/// One page: its size (multiples of 4) and whether it has light-map pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PackedPage {
+    pub size: (u32, u32),
+    pub maps: bool,
+}
+
+/// A packed atlas's layout: its name (the stem of its files), the mip levels below the full size,
+/// whether it ships only PNGs, its pages, each image's place, and each image's coverage mask.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AtlasLayout {
+    pub name: String,
+    pub mip_levels: u32,
+    pub raw: bool,
+    pub pages: Vec<PackedPage>,
+    pub places: Vec<Placement>,
+    pub masks: Vec<(TextureId, Mask)>,
+}
+
+/// Which of a page's images.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageFile {
+    Color,
+    MapA,
+    MapB,
+}
+
+/// How a page is stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageFormat {
+    Astc,
+    Bc7,
+    Png,
+}
+
+impl PageFormat {
+    /// ASTC 4×4 where the device has it, else BC7, else PNGs; always PNGs for a raw atlas.
+    pub fn choose(features: wgpu::Features, raw: bool) -> PageFormat {
+        if raw {
+            PageFormat::Png
+        } else if features.contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC) {
+            PageFormat::Astc
+        } else if features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
+            PageFormat::Bc7
+        } else {
+            PageFormat::Png
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
+}
+
+impl AtlasLayout {
+    /// A page file's name: `<name>-<page>[-a|-b].<png|bc7.ktx2|astc.ktx2>`.
+    pub fn file(&self, page: usize, which: PageFile, format: PageFormat) -> String {
+        let kind = match which {
+            PageFile::Color => "",
+            PageFile::MapA => "-a",
+            PageFile::MapB => "-b",
+        };
+        let extension = match format {
+            PageFormat::Png => "png",
+            PageFormat::Bc7 => "bc7.ktx2",
+            PageFormat::Astc => "astc.ktx2",
+        };
+        format!("{}-{page}{kind}.{extension}", self.name)
+    }
+
+    /// The layout as text, one fact a line: `atlas`, `mip_levels`, `raw` (when raw), each
+    /// `page <index> <width> <height> [maps]`, each `place <id> <page> <x> <y> <width>
+    /// <height>`, each `mask <id> <width> <height> <alpha as hex>`.
+    pub fn to_text(&self) -> String {
+        let mut out = format!("atlas {}\nmip_levels {}\n", self.name, self.mip_levels);
+        if self.raw {
+            out += "raw\n";
+        }
+        for (i, p) in self.pages.iter().enumerate() {
+            let maps = if p.maps { " maps" } else { "" };
+            out += &format!("page {i} {} {}{maps}\n", p.size.0, p.size.1);
+        }
+        for p in &self.places {
+            out += &format!(
+                "place {} {} {} {} {} {}\n",
+                p.id.0, p.page, p.origin.0, p.origin.1, p.size.0, p.size.1
+            );
+        }
+        for (id, mask) in &self.masks {
+            out += &format!(
+                "mask {} {} {} {}\n",
+                id.0,
+                mask.size.0,
+                mask.size.1,
+                hex(&mask.alpha)
+            );
+        }
+        out
+    }
+
+    /// Reads [`AtlasLayout::to_text`]'s text. Errors name the line.
+    pub fn parse(text: &str) -> Result<AtlasLayout, String> {
+        let mut layout = AtlasLayout {
+            name: String::new(),
+            mip_levels: 0,
+            raw: false,
+            pages: Vec::new(),
+            places: Vec::new(),
+            masks: Vec::new(),
+        };
+        for (i, line) in text.lines().enumerate() {
+            let at = |e: String| format!("line {}: {e}", i + 1);
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let number = |k: usize| -> Result<u32, String> {
+                let word = words.get(k).copied().unwrap_or("");
+                word.parse()
+                    .map_err(|_| at(format!("`{word}` isn't a whole number")))
+            };
+            match (i, words.as_slice()) {
+                (0, ["atlas", name]) => layout.name = name.to_string(),
+                (0, _) => return Err(at("the layout starts with `atlas <name>`".into())),
+                (_, []) => {}
+                (_, ["mip_levels", _]) => layout.mip_levels = number(1)?,
+                (_, ["raw"]) => layout.raw = true,
+                (_, ["page", _, _, _]) | (_, ["page", _, _, _, "maps"]) => {
+                    let index = number(1)? as usize;
+                    if index != layout.pages.len() {
+                        return Err(at(format!("page {index} comes out of order")));
+                    }
+                    layout.pages.push(PackedPage {
+                        size: (number(2)?, number(3)?),
+                        maps: words.len() == 5,
+                    });
+                }
+                (_, ["place", _, _, _, _, _, _]) => {
+                    let page = number(2)? as usize;
+                    if page >= layout.pages.len() {
+                        return Err(at(format!("page {page} isn't listed")));
+                    }
+                    layout.places.push(Placement {
+                        id: TextureId(number(1)?),
+                        page,
+                        origin: (number(3)?, number(4)?),
+                        size: (number(5)?, number(6)?),
+                    });
+                }
+                (_, ["mask", _, _, _, alpha]) => {
+                    let id = TextureId(number(1)?);
+                    let size = (number(2)?, number(3)?);
+                    let want = (size.0 * size.1) as usize;
+                    let alpha = unhex(alpha).filter(|a| a.len() == want).ok_or_else(|| {
+                        at(format!("a {}x{} mask needs {want} bytes", size.0, size.1))
+                    })?;
+                    let place =
+                        layout.places.iter().find(|p| p.id == id).ok_or_else(|| {
+                            at(format!("{id:?} has no place line before its mask"))
+                        })?;
+                    let mask = Mask {
+                        size,
+                        texture_size: place.size,
+                        alpha,
+                    };
+                    layout.masks.push((id, mask));
+                }
+                _ => return Err(at(format!("unknown line `{line}`"))),
+            }
+        }
+        Ok(layout)
+    }
+}
