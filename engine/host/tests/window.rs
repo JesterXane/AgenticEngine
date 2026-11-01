@@ -89,6 +89,7 @@ mod native {
                     Path::rect(-20.0, -20.0, 40.0, 40.0),
                     Paint::Solid(Color::WHITE),
                 )],
+                pen: None,
             };
             graphics
                 .renderer

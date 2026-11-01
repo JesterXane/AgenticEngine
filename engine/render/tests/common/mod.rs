@@ -26,6 +26,8 @@
 //!   background, and a camera pan past a still square.
 //! - The overdraw scene: three opaque squares overlapping so their pixels draw 1, 2 and 3
 //!   layers, for the overdraw heatmap.
+//! - The pen scene: a hand-drawn circle with an ink outline and an edge shade, and a tapered
+//!   ink line, at a scene time that picks their boil frames.
 //! - The finish scene: a grey strip from black to 4 times white, a reddish square graded by a
 //!   mix of a red-blue swap LUT and the identity, under exposure and a vignette, and a UI
 //!   square.
@@ -272,6 +274,7 @@ pub fn add_shapes(gpu: &Gpu, renderer: &mut Renderer) {
                 Paint::Solid(srgb(240, 240, 240)),
             ),
         ],
+        pen: None,
     };
     let orb = Shape {
         parts: vec![Part::fill(
@@ -283,6 +286,7 @@ pub fn add_shapes(gpu: &Gpu, renderer: &mut Renderer) {
                 spread: Spread::Reflect,
             },
         )],
+        pen: None,
     };
     let points: Vec<(f32, f32)> = (0..5)
         .map(|k| {
@@ -297,6 +301,7 @@ pub fn add_shapes(gpu: &Gpu, renderer: &mut Renderer) {
             style: Style::Fill(FillRule::EvenOdd),
             paint: Paint::Solid(srgb(40, 200, 60)),
         }],
+        pen: None,
     };
     let mut dashed = Stroke::new(3.0);
     dashed.cap = Cap::Square;
@@ -311,12 +316,14 @@ pub fn add_shapes(gpu: &Gpu, renderer: &mut Renderer) {
             dashed,
             Paint::Solid(srgb(255, 140, 0)),
         )],
+        pen: None,
     };
     let dot = Shape {
         parts: vec![Part::fill(
             Path::circle(0.0, 0.0, 2.0),
             Paint::Solid(Color::WHITE),
         )],
+        pen: None,
     };
     let stripes = Shape {
         parts: vec![Part::fill(
@@ -328,6 +335,7 @@ pub fn add_shapes(gpu: &Gpu, renderer: &mut Renderer) {
                 spread: Spread::Repeat,
             },
         )],
+        pen: None,
     };
     for (id, shape) in [
         (PANEL, panel),
@@ -905,6 +913,7 @@ pub fn draw_hdr_proof(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             Path::rect(0.0, 0.0, 64.0, 48.0),
             Paint::Solid(Color::linear(0.0, 0.0, 0.0, 0.5)),
         )],
+        pen: None,
     };
     renderer.add_shape(gpu, MeshId(40), veil).unwrap();
     renderer
@@ -1144,6 +1153,7 @@ pub fn add_fogged_kinds(gpu: &Gpu, renderer: &mut Renderer) {
             Path::rect(0.0, 0.0, 40.0, 30.0),
             Paint::Solid(Color::WHITE),
         )],
+        pen: None,
     };
     renderer.add_shape(gpu, FOGGED_PANEL, panel).unwrap();
     let page = Image::decode_png(PAGE).unwrap();
@@ -2240,6 +2250,89 @@ pub fn check_overdraw_scene(rgba: &[u8]) -> Result<(), String> {
                 "{layers} layers at ({x}, 12): {got:?}, expected {want:?}"
             ));
         }
+    }
+    Ok(())
+}
+
+pub const PEN_SIZE: (u32, u32) = (96, 64);
+const PEN_VIEWPORT: (f64, f64) = (96.0, 64.0);
+const PEN_CIRCLE: MeshId = MeshId(31);
+const PEN_LINE: MeshId = MeshId(32);
+const PEN_FILL: [u8; 4] = [240, 220, 170, 255];
+
+/// Registers the pen scene's shapes, in viewport pixels: a circle of radius 20 at (30, 32),
+/// filled cream with a 3-pixel dark ink outline and a black edge shade; a 4-pixel ink line from
+/// (56, 52) to (90, 12). Both drawn with the default pen.
+pub fn add_pen_shapes(gpu: &Gpu, renderer: &mut Renderer) {
+    use engine_render::pen::{EdgeShade, Pen};
+    let ink = Paint::Solid(Color::srgb8(60, 40, 30, 255));
+    {
+        let pen = Pen {
+            edge: Some(EdgeShade::new(Color::BLACK)),
+            ..Pen::DEFAULT
+        };
+        let circle = Path::circle(30.0, 32.0, 20.0);
+        let [r, g, b, a] = PEN_FILL;
+        let shape = Shape {
+            parts: vec![
+                Part::fill(circle.clone(), Paint::Solid(Color::srgb8(r, g, b, a))),
+                Part::stroke(circle, Stroke::new(3.0), ink.clone()),
+            ],
+            pen: Some(pen),
+        };
+        renderer.add_shape(gpu, PEN_CIRCLE, shape).unwrap();
+        let line = Path::polyline(&[(56.0, 52.0), (90.0, 12.0)]);
+        let shape = Shape {
+            parts: vec![Part::stroke(line, Stroke::new(4.0), ink)],
+            pen: Some(Pen::DEFAULT),
+        };
+        renderer.add_shape(gpu, PEN_LINE, shape).unwrap();
+    }
+}
+
+/// The pen scene ([`add_pen_shapes`]) at scene `time`.
+pub fn draw_pen_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target, time: f64) {
+    let mut scene = Scene::default();
+    untoned(&mut scene);
+    scene.set_time(time);
+    scene.teleport_view(View {
+        center: (48.0, 32.0),
+        zoom: 1.0,
+    });
+    let world = Pass::World;
+    scene.add(world, None, 0, mesh(PEN_CIRCLE), Transform::IDENTITY);
+    scene.add(world, None, 0, mesh(PEN_LINE), Transform::IDENTITY);
+    let frame = scene.frame(1.0, PEN_VIEWPORT);
+    renderer.render(gpu, &frame, PEN_VIEWPORT, target, background());
+}
+
+/// The circle's middle is its fill; just inside its top edge the shade darkens it; its ink
+/// crosses the column through its middle near the top; the line's middle is ink; a far corner
+/// is background.
+pub fn check_pen_scene(rgba: &[u8]) -> Result<(), String> {
+    let at = |x, y| pixel(rgba, PEN_SIZE.0, x, y);
+    let sum = |p: [u8; 4]| p[0] as u32 + p[1] as u32 + p[2] as u32;
+    let middle = at(30, 32);
+    if middle != PEN_FILL {
+        return Err(format!("the circle's middle is {middle:?}, not its fill"));
+    }
+    let shaded = at(30, 17);
+    if sum(shaded) >= sum(middle) {
+        return Err(format!("4 pixels inside the edge, {shaded:?} isn't shaded"));
+    }
+    let darkest = (8..16).map(|y| sum(at(30, y))).min().unwrap();
+    if darkest > 3 * 90 {
+        return Err(format!(
+            "no ink across the circle's top (darkest {darkest})"
+        ));
+    }
+    let line = at(73, 32);
+    if sum(line) > 3 * 90 {
+        return Err(format!("the line's middle is {line:?}, not ink"));
+    }
+    let corner = at(94, 62);
+    if corner != BACKGROUND {
+        return Err(format!("the corner is {corner:?}, not the background"));
     }
     Ok(())
 }

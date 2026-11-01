@@ -7,7 +7,7 @@ use engine_render::scene::MeshId;
 use engine_render::shapes::{
     BucketCache, Cap, Dash, EVICT_AFTER, FillRule, Join, MAX_BUCKET, MIN_BUCKET, MeshData, Paint,
     Part, Path, Polyline, RAMP_WIDTH, Shape, Spread, Stop, Stroke, TOLERANCE_PX, bucket,
-    bucket_tolerance, dash, ramp, tessellate,
+    bucket_scale, bucket_tolerance, dash, ramp, tessellate,
 };
 use std::f32::consts::{FRAC_PI_2, PI};
 #[cfg(target_arch = "wasm32")]
@@ -42,12 +42,14 @@ fn area(mesh: &MeshData) -> f32 {
 fn fill(path: Path) -> Shape {
     Shape {
         parts: vec![Part::fill(path, Paint::Solid(RED))],
+        pen: None,
     }
 }
 
 fn stroke(path: Path, stroke: Stroke) -> Shape {
     Shape {
         parts: vec![Part::stroke(path, stroke, Paint::Solid(RED))],
+        pen: None,
     }
 }
 
@@ -308,6 +310,7 @@ fn bad_strokes_dashes_and_gradients_are_rejected() {
                 spread: Spread::Pad,
             },
         )],
+        pen: None,
     };
     assert!(invalid(gradient(vec![])).contains("stop"));
     assert!(invalid(gradient(vec![stop(0.6, RED), stop(0.4, BLUE)])).contains("stop"));
@@ -322,6 +325,7 @@ fn bad_strokes_dashes_and_gradients_are_rejected() {
                 spread: Spread::Pad,
             },
         )],
+        pen: None,
     };
     assert!(invalid(flat).contains("gradient"));
     let dot = Shape {
@@ -334,6 +338,7 @@ fn bad_strokes_dashes_and_gradients_are_rejected() {
                 spread: Spread::Pad,
             },
         )],
+        pen: None,
     };
     assert!(invalid(dot).contains("radius"));
     assert_eq!(fill(Path::rect(0.0, 0.0, 1.0, 1.0)).validate(), Ok(()));
@@ -368,6 +373,7 @@ fn even_odd_leaves_the_middle_of_a_star_empty() {
             style: engine_render::shapes::Style::Fill(rule),
             paint: Paint::Solid(RED),
         }],
+        pen: None,
     };
     let non_zero = area(&mesh(&with(FillRule::NonZero)));
     let even_odd = area(&mesh(&with(FillRule::EvenOdd)));
@@ -430,6 +436,7 @@ fn linear_gradients_put_the_ramp_position_on_each_vertex() {
                 },
             ),
         ],
+        pen: None,
     };
     let m = tessellate(&shape, &[0, 7], 0.1).unwrap();
     let gradient: Vec<_> = m.vertices.iter().filter(|v| v.mode[0] == 1.0).collect();
@@ -452,6 +459,7 @@ fn radial_gradients_put_the_offset_from_the_center_on_each_vertex() {
                 spread: Spread::Repeat,
             },
         )],
+        pen: None,
     };
     let m = tessellate(&shape, &[3], 0.1).unwrap();
     for v in &m.vertices {
@@ -468,6 +476,7 @@ fn parts_share_one_index_space() {
             Part::fill(Path::rect(0.0, 0.0, 1.0, 1.0), Paint::Solid(RED)),
             Part::fill(Path::rect(5.0, 5.0, 2.0, 2.0), Paint::Solid(BLUE)),
         ],
+        pen: None,
     };
     let m = mesh(&shape);
     assert_eq!(area(&m), 5.0);
@@ -497,6 +506,32 @@ fn a_buckets_tolerance_keeps_curves_within_a_tenth_of_a_pixel() {
     assert_eq!(bucket_tolerance(0), 0.1);
     assert_eq!(bucket_tolerance(2), 0.025);
     assert_eq!(bucket_tolerance(-1), 0.2);
+}
+
+#[test]
+fn a_buckets_scale_is_its_power_of_two() {
+    assert_eq!(bucket_scale(0), 1.0);
+    assert_eq!(bucket_scale(3), 8.0);
+    assert_eq!(bucket_scale(-2), 0.25);
+}
+
+#[test]
+fn inserting_replaces_a_buckets_value_and_marks_it_used() {
+    let mut cache = BucketCache::default();
+    cache.get_or_insert_with(MeshId(1), 0, || "first");
+    cache.insert(MeshId(1), 0, "second");
+    assert_eq!(cache.get(MeshId(1), 0), Some(&"second"));
+    assert_eq!(cache.len(), 1);
+    for _ in 0..119 {
+        cache.end_frame();
+    }
+    cache.insert(MeshId(1), 0, "third");
+    cache.end_frame();
+    assert_eq!(
+        cache.get(MeshId(1), 0),
+        Some(&"third"),
+        "used when inserted"
+    );
 }
 
 #[test]

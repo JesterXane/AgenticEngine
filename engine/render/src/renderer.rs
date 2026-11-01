@@ -81,9 +81,11 @@ use crate::gpu::{Gpu, TARGET_FORMAT, Target};
 use crate::groups::{LayerGroup, blur_taps, guard_band, split, validate};
 use crate::lut::{LUT_SIZE, Lut, LutId};
 use crate::motion::MOTION_TILE;
+use crate::pen::{boil_frame, hand, pen_seed};
 use crate::scene::{Frame, MeshId, PassFrame, TextId, TextureId, Visual};
 use crate::shapes::{
-    BucketCache, MESH_VERTEX_BYTES, RAMP_WIDTH, Shape, bucket_tolerance, ramp, tessellate,
+    BucketCache, MESH_VERTEX_BYTES, RAMP_WIDTH, Shape, bucket_scale, bucket_tolerance, ramp,
+    tessellate,
 };
 use crate::text::{Font, FontId, TextLayout, TextSpec, layout};
 use crate::transform::Affine;
@@ -1811,7 +1813,7 @@ struct Resources<'a> {
     globals: &'a wgpu::BindGroup,
     pages: &'a [Option<Page>],
     font_pages: &'a [Page],
-    meshes: &'a BucketCache<Option<GpuMesh>>,
+    meshes: &'a BucketCache<(i64, Option<GpuMesh>)>,
     ramps: &'a wgpu::BindGroup,
     instances: &'a wgpu::Buffer,
     text_instances: &'a wgpu::Buffer,
@@ -1950,7 +1952,7 @@ impl Resources<'_> {
                     }
                 }
                 Source::Mesh { mesh, bucket } => {
-                    let Some(Some(gpu_mesh)) = self.meshes.get(mesh, bucket) else {
+                    let Some((_, Some(gpu_mesh))) = self.meshes.get(mesh, bucket) else {
                         timer.end_in_pass(pass, query);
                         continue;
                     };
@@ -2131,7 +2133,8 @@ pub struct Renderer {
     atlases: Vec<Option<LoadedAtlas>>,
     regions: HashMap<TextureId, Region>,
     shapes: HashMap<MeshId, StoredShape>,
-    meshes: BucketCache<Option<GpuMesh>>,
+    /// Each shape's mesh per zoom bucket, with the boil frame a pen shape was drawn for.
+    meshes: BucketCache<(i64, Option<GpuMesh>)>,
     ramps: Ramps,
     /// One MSAA color target per format and size, shared by the passes that draw into that
     /// format and size; those a frame doesn't use are dropped.
@@ -3794,7 +3797,7 @@ impl Renderer {
             last.end = batches.draws.len();
         }
         let after_batch = now(&self.clock);
-        self.upload_meshes(gpu, &batches);
+        self.upload_meshes(gpu, &batches, frame.time);
 
         // Globals: the output's in slot 0, then each group's, then each group's light pass. Item
         // passes scale the light they read; light passes the light they write (8-bit light
@@ -4496,16 +4499,37 @@ impl Renderer {
         batches.stats
     }
 
-    /// Uploads the meshes `batches` draws that aren't uploaded at their buckets.
-    fn upload_meshes(&mut self, gpu: &Gpu, batches: &Batches) {
+    /// Uploads the meshes `batches` draws that aren't uploaded at their buckets, and pen shapes
+    /// whose boil has moved on at scene `time` (drawn by hand at the bucket's scale).
+    fn upload_meshes(&mut self, gpu: &Gpu, batches: &Batches, time: f64) {
         for draw in batches.draws.iter().chain(&batches.light_draws) {
             if let Source::Mesh { mesh, bucket } = draw.source {
                 let stored = &self.shapes[&mesh];
-                self.meshes.get_or_insert_with(mesh, bucket, || {
-                    let tolerance = bucket_tolerance(bucket);
-                    let data = tessellate(&stored.shape, &stored.rows, tolerance).ok()?;
-                    upload_mesh(gpu, &data.vertices, &data.indices)
-                });
+                let boil = stored
+                    .shape
+                    .pen
+                    .map_or(0, |pen| boil_frame(mesh.0, time, pen.boil));
+                if let Some((made, _)) = self.meshes.get(mesh, bucket)
+                    && *made == boil
+                {
+                    self.meshes
+                        .get_or_insert_with(mesh, bucket, || unreachable!("cached"));
+                    continue;
+                }
+                let tolerance = bucket_tolerance(bucket);
+                let data = match &stored.shape.pen {
+                    Some(pen) => {
+                        let seed = pen_seed(mesh.0, boil);
+                        let (shape, from) = hand(&stored.shape, pen, seed, bucket_scale(bucket));
+                        let rows: Vec<u32> = from.iter().map(|&i| stored.rows[i]).collect();
+                        tessellate(&shape, &rows, tolerance)
+                    }
+                    None => tessellate(&stored.shape, &stored.rows, tolerance),
+                };
+                let uploaded = data
+                    .ok()
+                    .and_then(|data| upload_mesh(gpu, &data.vertices, &data.indices));
+                self.meshes.insert(mesh, bucket, (boil, uploaded));
             }
         }
     }
@@ -4591,7 +4615,7 @@ impl Renderer {
             batches.append(added);
         }
         self.push_overlay(&mut batches, viewport, target.size);
-        self.upload_meshes(gpu, &batches);
+        self.upload_meshes(gpu, &batches, frame.time);
         let rows = self.ramps.capacity as f32;
         let globals: Vec<u8> = [viewport.0 as f32, viewport.1 as f32, rows, 1.0]
             .iter()

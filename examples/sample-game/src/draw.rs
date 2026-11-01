@@ -269,6 +269,7 @@ fn player_shape() -> Shape {
             Part::fill(eyes, Paint::Solid(Color::WHITE)),
             Part::fill(pupils, Paint::Solid(srgb(30, 20, 40))),
         ],
+        pen: None,
     }
 }
 
@@ -293,6 +294,7 @@ fn enemy_shape() -> Shape {
             Part::fill(body, Paint::Solid(color)),
             Part::fill(eyes, Paint::Solid(srgb(255, 240, 220))),
         ],
+        pen: None,
     }
 }
 
@@ -316,6 +318,7 @@ fn spark_shape() -> Shape {
             ),
             Part::fill(Path::circle(c.0, c.1, 2.0), Paint::Solid(Color::WHITE)),
         ],
+        pen: None,
     }
 }
 

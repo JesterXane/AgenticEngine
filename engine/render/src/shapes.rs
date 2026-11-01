@@ -8,6 +8,7 @@
 //! [`EVICT_AFTER`] frames. Gradients are baked into 256-texel ramp rows ([`ramp`]).
 
 use crate::color::Color;
+use crate::pen::Pen;
 use crate::scene::MeshId;
 use lyon_tessellation::math::{Angle, point, vector};
 use lyon_tessellation::path::PathEvent;
@@ -182,7 +183,7 @@ impl Path {
         p
     }
 
-    fn points(&self) -> impl Iterator<Item = f32> + '_ {
+    pub(crate) fn points(&self) -> impl Iterator<Item = f32> + '_ {
         self.commands.iter().flat_map(|c| match *c {
             Command::Move(x, y) | Command::Line(x, y) => vec![x, y],
             Command::Quad(a, b, c, d) => vec![a, b, c, d],
@@ -387,11 +388,16 @@ impl Part {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shape {
     pub parts: Vec<Part>,
+    /// Drawn by hand with this pen ([`crate::pen`]), or exactly.
+    pub pen: Option<Pen>,
 }
 
 impl Shape {
     /// Checks the numbers lyon and the shaders rely on.
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(pen) = &self.pen {
+            pen.check()?;
+        }
         for (i, part) in self.parts.iter().enumerate() {
             let err = |e: String| Err(format!("part {i}: {e}"));
             if part.path.points().any(|v| !v.is_finite()) {
@@ -699,6 +705,11 @@ pub fn bucket(scale: f64) -> Option<i32> {
     Some(k)
 }
 
+/// A bucket's scale: 2^bucket pixels a shape unit.
+pub fn bucket_scale(bucket: i32) -> f64 {
+    power_of_two(bucket)
+}
+
 /// The tolerance in shape units that keeps curves within [`TOLERANCE_PX`] at a bucket's scale.
 pub fn bucket_tolerance(bucket: i32) -> f32 {
     TOLERANCE_PX / power_of_two(bucket) as f32
@@ -735,6 +746,11 @@ impl<T> BucketCache<T> {
             .or_insert_with(|| (make(), frame));
         entry.1 = frame;
         &entry.0
+    }
+
+    /// Sets the value for `(mesh, bucket)`, replacing any there. Marks it used.
+    pub fn insert(&mut self, mesh: MeshId, bucket: i32, value: T) {
+        self.entries.insert((mesh.0, bucket), (value, self.frame));
     }
 
     pub fn get(&self, mesh: MeshId, bucket: i32) -> Option<&T> {

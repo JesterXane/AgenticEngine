@@ -227,6 +227,7 @@ fn shapes_are_validated_and_their_ids_are_unique() {
             Path::rect(0.0, 0.0, 1.0, 1.0),
             Paint::Solid(Color::WHITE),
         )],
+        pen: None,
     };
     renderer.add_shape(&gpu, MeshId(1), square()).unwrap();
     let err = renderer.add_shape(&gpu, MeshId(1), square()).unwrap_err();
@@ -237,6 +238,7 @@ fn shapes_are_validated_and_their_ids_are_unique() {
             Stroke::new(-1.0),
             Paint::Solid(Color::WHITE),
         )],
+        pen: None,
     };
     assert!(renderer.add_shape(&gpu, MeshId(2), bad).is_err());
     assert!(renderer.remove_shape(MeshId(1)));
@@ -257,6 +259,7 @@ fn zoom_buckets_are_tessellated_on_use_and_freed_after_120_unused_frames() {
             Path::circle(0.0, 0.0, 4.0),
             Paint::Solid(Color::WHITE),
         )],
+        pen: None,
     };
     renderer.add_shape(&gpu, MeshId(9), circle).unwrap();
     let target = Target::new(&gpu, (16, 16));
@@ -1218,6 +1221,39 @@ fn the_last_frames_cost_lists_its_passes_and_target_memory() {
         .sum();
     assert_eq!(cost.pixels, pixels);
     assert!(cost.memory > (gw * gh * 8) as u64, "half floats and more");
+}
+
+/// Recorded on Nov 1, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const PEN_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x765020eef1afa9e3),
+    (Rasterizer::Lavapipe, 0x1ac352c80fc0df77),
+];
+
+#[test]
+fn the_pen_scene_matches_its_golden_and_boils() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        let target = Target::new(&gpu, common::PEN_SIZE);
+        common::add_pen_shapes(&gpu, &mut renderer);
+        common::draw_pen_scene(&gpu, &mut renderer, &target, 0.0);
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        common::check_pen_scene(&rgba).unwrap_or_else(|e| {
+            panic!(
+                "{r:?}: {e}{}",
+                write_failure("pen", r, common::PEN_SIZE, &rgba)
+            )
+        });
+        assert_pixels("pen", r, target.size, &rgba, &PEN_GOLDENS);
+        // The same moment draws the same (from the cached meshes); an eighth of a second later
+        // the wobble is new.
+        common::draw_pen_scene(&gpu, &mut renderer, &target, 0.0);
+        assert_eq!(block_on(read_rgba(&gpu, &target)).unwrap(), rgba);
+        common::draw_pen_scene(&gpu, &mut renderer, &target, 0.125);
+        let boiled = block_on(read_rgba(&gpu, &target)).unwrap();
+        assert_ne!(boiled, rgba, "{r:?}: the next boil frame");
+        common::check_pen_scene(&boiled).unwrap();
+    }
 }
 
 #[test]
