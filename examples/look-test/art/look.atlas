@@ -1,0 +1,8 @@
+# The look test's art, made by `cargo xtask gen-look-art` (examples/look-test).
+mip_levels 4
+image 101 hills.png
+lit 102 rock.png rock-a.png rock-b.png
+image 103 grass.png
+image 104 ground.png
+image 105 torch.png
+image 106 ember.png

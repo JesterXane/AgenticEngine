@@ -96,6 +96,7 @@ impl Target {
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -129,6 +130,52 @@ impl Target {
             ..Default::default()
         });
         gpu.queue.submit([encoder.finish()]);
+    }
+
+    /// Copies `source` (the same format) into this target with its top-left texel at `at`, for
+    /// composing frames from tiles (`DECISIONS.md`, "Host render hook"). Fails if it doesn't fit.
+    pub fn copy_from(&self, gpu: &Gpu, source: &Target, at: (u32, u32)) -> Result<(), String> {
+        let fits =
+            at.0.checked_add(source.size.0)
+                .is_some_and(|x| x <= self.size.0)
+                && at
+                    .1
+                    .checked_add(source.size.1)
+                    .is_some_and(|y| y <= self.size.1);
+        if !fits {
+            return Err(format!(
+                "a {:?} target at {at:?} doesn't fit in {:?}",
+                source.size, self.size
+            ));
+        }
+        if source.texture.format() != self.texture.format() {
+            return Err(format!(
+                "a {:?} target can't be copied into a {:?} one",
+                source.texture.format(),
+                self.texture.format()
+            ));
+        }
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_texture(
+            source.texture.as_image_copy(),
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: at.0,
+                    y: at.1,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: source.size.0,
+                height: source.size.1,
+                depth_or_array_layers: 1,
+            },
+        );
+        gpu.queue.submit([encoder.finish()]);
+        Ok(())
     }
 }
 

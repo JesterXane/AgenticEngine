@@ -8,6 +8,7 @@
 mod font;
 #[cfg(test)]
 mod lint_ban;
+mod look_art;
 mod pack;
 mod safari;
 mod sha256;
@@ -25,8 +26,8 @@ enum Action {
     CargoInChrome(Vec<&'static str>),
     /// [`safari::run`]: release Wasm binaries validated against Safari 15.0's features.
     SafariGate,
-    /// [`web::build_demo`], then its final `.wasm` through the Safari 15.0 gate.
-    WebDemo,
+    /// [`web::build_demo`] on a package, then its final `.wasm` through the Safari 15.0 gate.
+    WebDemo(&'static str),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -50,10 +51,12 @@ enum Task {
         manifest: String,
         out: String,
     },
+    /// [`look_art::run`]: the look test's art, painted and packed.
+    GenLookArt,
 }
 
 const USAGE: &str = "usage: cargo xtask check | cargo xtask fetch-tools | \
-                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir>";
+                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -71,6 +74,7 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
                 chars: rest.first().cloned(),
             })
         }
+        [task] if task == "gen-look-art" => Ok(Task::GenLookArt),
         [task, manifest, out] if task == "pack-atlas" => Ok(Task::PackAtlas {
             manifest: manifest.clone(),
             out: out.clone(),
@@ -130,7 +134,11 @@ fn check_steps() -> Vec<Step> {
         },
         Step {
             name: "web demo",
-            action: Action::WebDemo,
+            action: Action::WebDemo("host-demo"),
+        },
+        Step {
+            name: "look test web",
+            action: Action::WebDemo("look-test"),
         },
     ]
 }
@@ -179,12 +187,12 @@ fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
             eprintln!("{passed} WebAssembly binaries use only Safari 15.0 features.");
             Ok(())
         }
-        Action::WebDemo => {
+        Action::WebDemo(package) => {
             eprintln!(
-                "==> {}: host-demo web build, its final .wasm vs Safari 15.0 features",
+                "==> {}: {package} web build, its final .wasm vs Safari 15.0 features",
                 step.name
             );
-            let wasm = web::build_demo(cargo, &root())?;
+            let wasm = web::build_demo(cargo, &root(), package)?;
             safari::validate(&wasm, "wasm-opt")?;
             eprintln!("{} uses only Safari 15.0 features.", wasm.display());
             Ok(())
@@ -223,6 +231,23 @@ fn main() -> ExitCode {
             match font::run(&root(), &font, &out, chars.as_deref()) {
                 Ok(()) => {
                     eprintln!("Baked {font} into {out}.msdf.txt and its pages.");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("FAILED: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::GenLookArt) => {
+            let root = root();
+            let (art, packed) = (
+                root.join(look_art::ART_DIR),
+                root.join(look_art::PACKED_DIR),
+            );
+            match look_art::run(&art, &packed) {
+                Ok(files) => {
+                    eprintln!("Made the look test's art: {}.", files.join(", "));
                     ExitCode::SUCCESS
                 }
                 Err(error) => {
@@ -300,6 +325,7 @@ mod tests {
             })
         );
         assert!(args(&["pack-atlas", "art/hero.atlas"]).is_err());
+        assert_eq!(args(&["gen-look-art"]), Ok(Task::GenLookArt));
         assert!(args(&["bake-font", "a", "b", "c", "d"]).is_err());
     }
 
@@ -343,15 +369,17 @@ mod tests {
                 "test without runtime text",
                 "test wasm",
                 "safari gate",
-                "web demo"
+                "web demo",
+                "look test web"
             ]
         );
     }
 
     #[test]
-    fn the_last_steps_run_the_gate_then_the_web_demo() {
+    fn the_last_steps_run_the_gate_then_the_web_demos() {
         let mut steps = check_steps();
-        assert_eq!(steps.pop().unwrap().action, Action::WebDemo);
+        assert_eq!(steps.pop().unwrap().action, Action::WebDemo("look-test"));
+        assert_eq!(steps.pop().unwrap().action, Action::WebDemo("host-demo"));
         assert_eq!(steps.pop().unwrap().action, Action::SafariGate);
     }
 

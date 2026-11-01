@@ -204,9 +204,8 @@ impl<G: Game> App<G> {
             display.load(runner.game_mut());
             self.loaded = true;
         }
-        let game = runner.game();
-        let scene = game.scene();
-        let presented = display.frame(scene, frame.alpha, runner.viewport(), game.clear_color());
+        let viewport = *runner.viewport();
+        let presented = display.frame(runner.game_mut(), frame.alpha, &viewport);
         if presented == Presented::SurfaceLost {
             drop(slot);
             if let Some(surface) = self.surface()

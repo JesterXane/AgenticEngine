@@ -9,3 +9,10 @@ engine/render/tests/data/packed/**/*.layout text eol=lf
 engine/render/tests/data/packed/*.atlas text eol=lf
 engine/render/tests/data/packed/**/*.ktx2 binary
 engine/render/tests/data/packed/**/*.png binary
+# The look test's art and packed atlas must stay byte-identical to a fresh `cargo xtask
+# gen-look-art` (xtask's test), so the manifest and layout keep LF endings and the rest is binary.
+examples/look-test/art/*.atlas text eol=lf
+examples/look-test/art/*.png binary
+examples/look-test/assets/*.layout text eol=lf
+examples/look-test/assets/*.ktx2 binary
+examples/look-test/assets/*.png binary

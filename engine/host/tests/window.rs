@@ -1,5 +1,6 @@
 //! Native smoke test: opens a real window on the real GPU, runs the loop, renders and presents
-//! a scene, survives a forced device loss (the game loads again), and quits. winit needs the
+//! a scene, draws every other frame itself through `Game::render`, survives a forced device loss
+//! (the game loads again), and quits. winit needs the
 //! main thread on some platforms, so this test file has its own `main` (`harness = false`). It
 //! needs a desktop session. The browser host is tested in `tests/browser.rs`.
 
@@ -9,6 +10,7 @@ mod native {
     use engine_platform::input::{ActionMap, InputFrame};
     use engine_platform::viewport::{Fit, Viewport};
     use engine_render::color::Color;
+    use engine_render::gpu::Target;
     use engine_render::scene::{MeshId, Pass, Scene, Visual};
     use engine_render::shapes::{Paint, Part, Path, Shape};
     use engine_render::transform::Transform;
@@ -26,6 +28,11 @@ mod native {
         pub adapter: String,
         /// Whether the renderer the game loaded into renders HDR.
         pub hdr: Option<bool>,
+        /// Frames the game drew itself (`Game::render`), and the last target size it was given;
+        /// frames it drew itself after the device loss.
+        pub own_frames: u32,
+        pub own_target: Option<(u32, u32)>,
+        pub own_frames_reloaded: u32,
         device: Option<wgpu::Device>,
     }
 
@@ -81,6 +88,25 @@ mod native {
 
         fn clear_color(&self) -> Color {
             Color::srgb8(20, 40, 80, 255)
+        }
+
+        /// Every other frame: the scene drawn by the game itself, over a red clear.
+        fn render(&mut self, graphics: &mut Graphics, target: &Target) -> bool {
+            let mut stats = self.0.borrow_mut();
+            if stats.draws % 2 == 1 {
+                return false;
+            }
+            let frame = self.1.frame(1.0, (320.0, 180.0));
+            let red = Color::srgb8(120, 20, 20, 255);
+            graphics
+                .renderer
+                .render(graphics.gpu, &frame, (320.0, 180.0), target, red);
+            stats.own_frames += 1;
+            stats.own_target = Some(target.size);
+            if stats.loads >= 2 {
+                stats.own_frames_reloaded += 1;
+            }
+            true
         }
 
         fn load(&mut self, graphics: &mut Graphics) {
@@ -144,6 +170,16 @@ mod native {
             stats.hdr,
             Some(false),
             "the game's graphics settings turned HDR off"
+        );
+        assert!(
+            stats.own_frames > 0 && stats.own_frames < stats.draws,
+            "some frames, not all, drawn by the game itself: {stats:?}"
+        );
+        assert!(stats.own_frames_reloaded > 0, "and after the device loss");
+        let own = stats.own_target.expect("a target");
+        assert!(
+            own.0 > 0 && own.1 > 0,
+            "the host's offscreen target: {own:?}"
         );
         let viewport = stats.last_viewport.expect("a viewport");
         assert!(

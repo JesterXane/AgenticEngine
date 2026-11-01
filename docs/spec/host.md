@@ -10,6 +10,7 @@ Runs a game in a native window or a browser canvas: the fixed-step loop, input a
     - `step(&InputFrame)`: one fixed step.
     - `draw(alpha, &Viewport)`: called each frame before the host renders, for anything that isn't the scene.
     - `scene()`: the `Scene` the host renders (default none, which draws just the clear color). `clear_color()`: default black.
+    - `render(graphics, target) -> bool` (Nov 1, `DECISIONS.md`, "Host render hook"): called each frame after `draw`. False, the default, has the host render `scene()`. True means the game drew the frame itself into `target` (the host's offscreen target at the render scale's size), for example several scenes composed into one with `Target::copy_from`; the host presents it as usual. The window smoke test draws every other frame itself, including after its device loss.
     - `load(&mut Graphics)`: loads atlases, shapes and fonts into `graphics.renderer` with `graphics.gpu`, and can turn on the overlay. It's called once the GPU is ready, and again with a new renderer after a device loss.
     - `focus_changed(bool)`: shows or hides its pause screen.
     - `wants_quit()`: optional.

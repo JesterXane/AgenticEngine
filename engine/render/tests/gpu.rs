@@ -48,6 +48,31 @@ fn devices_get_the_webgl2_floor_with_the_adapters_texture_size() {
 }
 
 #[test]
+fn a_target_copies_into_part_of_another() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let tile = Target::new(&gpu, (4, 2));
+        tile.clear(&gpu, orange());
+        let big = Target::new(&gpu, (8, 4));
+        big.clear(&gpu, Color::BLACK);
+        big.copy_from(&gpu, &tile, (3, 1)).unwrap();
+        let rgba = block_on(read_rgba(&gpu, &big)).unwrap();
+        for (i, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (i % 8, i / 8);
+            let inside = (3..7).contains(&x) && (1..3).contains(&y);
+            let want = if inside {
+                [255, 128, 0, 255]
+            } else {
+                [0, 0, 0, 255]
+            };
+            assert_eq!(pixel, &want, "{r:?} ({x}, {y})");
+        }
+        let error = big.copy_from(&gpu, &tile, (6, 0)).unwrap_err();
+        assert!(error.contains("doesn't fit"), "{error}");
+    }
+}
+
+#[test]
 fn a_cleared_target_reads_back_its_color_with_unaligned_rows() {
     for r in NATIVE {
         let gpu = gpu(r).unwrap();

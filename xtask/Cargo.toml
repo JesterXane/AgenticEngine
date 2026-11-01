@@ -1,7 +1,7 @@
 [package]
 name = "xtask"
 version = "0.1.0"
-description = "Repo tasks: `cargo xtask check` runs the full suite; `bake-font` bakes MSDF fonts; `pack-atlas` packs and compresses shipped art"
+description = "Repo tasks: `cargo xtask check` runs the full suite; `bake-font` bakes MSDF fonts; `pack-atlas` packs and compresses shipped art; `gen-look-art` paints the look test's art"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
@@ -16,6 +16,8 @@ harfrust = "=0.15.0"
 nalgebra = "=0.34.2"
 # The packer the runtime uses for sprite atlases.
 engine-render = { path = "../engine/render", default-features = false }
+# Value noise for the look test's art (`gen-look-art`).
+engine-core = { path = "../engine/core" }
 png = "=0.18.1"
 # Texture compression for packed atlases, xtask only: BC7 (bc7enc-rdo) and ASTC (astcenc),
 # built with a C++ compiler (DECISIONS.md, "Texture compression").

@@ -3,7 +3,7 @@
 use engine_platform::input::{ActionMap, InputFrame};
 use engine_platform::viewport::{Fit, Viewport};
 use engine_render::color::Color;
-use engine_render::gpu::Gpu;
+use engine_render::gpu::{Gpu, Target};
 use engine_render::renderer::Renderer;
 use engine_render::scene::Scene;
 
@@ -83,6 +83,16 @@ pub trait Game: 'static {
     /// The scene the host renders each frame (none draws just the clear color).
     fn scene(&self) -> Option<&Scene> {
         None
+    }
+
+    /// Draws the frame itself into `target` (the host's offscreen target, at the render scale's
+    /// size, presented afterwards like any frame) and returns true; or returns false, the
+    /// default, for the host to render [`Game::scene`]. For frames made of several scenes or
+    /// targets, such as a grid of panels (`DECISIONS.md`, "Host render hook"). Called after
+    /// [`Game::draw`].
+    fn render(&mut self, graphics: &mut Graphics, target: &Target) -> bool {
+        let _ = (graphics, target);
+        false
     }
 
     /// The color behind the scene (linear, premultiplied).

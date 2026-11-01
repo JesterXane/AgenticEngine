@@ -125,23 +125,29 @@ impl Display {
         self.surface.configure(&self.gpu.device, &self.config);
     }
 
-    /// Renders `scene` (or nothing) at `alpha` and presents it.
-    pub(crate) fn frame(
+    /// Renders `game`'s frame at `alpha` (drawn by the game itself through [`Game::render`],
+    /// else its scene, or nothing) and presents it.
+    pub(crate) fn frame<G: Game>(
         &mut self,
-        scene: Option<&Scene>,
+        game: &mut G,
         alpha: f64,
         viewport: &Viewport,
-        clear: Color,
     ) -> Presented {
         let size = self.scale.target_size(viewport.render_size());
         if self.target.as_ref().is_none_or(|t| t.size != size) {
             self.target = Some(Target::new(&self.gpu, size));
         }
         let target = self.target.as_ref().expect("made above");
-        let logical = (viewport.width, viewport.height);
-        let frame = scene.unwrap_or(&self.empty).frame(alpha, logical);
-        self.renderer
-            .render(&self.gpu, &frame, logical, target, clear);
+        let mut graphics = Graphics {
+            gpu: &self.gpu,
+            renderer: &mut self.renderer,
+        };
+        if !game.render(&mut graphics, target) {
+            let logical = (viewport.width, viewport.height);
+            let frame = game.scene().unwrap_or(&self.empty).frame(alpha, logical);
+            self.renderer
+                .render(&self.gpu, &frame, logical, target, game.clear_color());
+        }
         if let Some(cost) = self.renderer.frame_cost_ms() {
             self.scale.observe(cost);
         }

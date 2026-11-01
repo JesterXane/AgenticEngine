@@ -135,9 +135,30 @@ fn run(program: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// Builds the demo for the web into `target/host-demo-web/` (wasm-bindgen's `web` target
-/// plus `index.html`) and returns its final `.wasm`.
-pub fn build_demo(cargo: &str, root: &Path) -> Result<PathBuf, String> {
+/// Where a web demo's build reads and writes: the crate's built `.wasm`, wasm-bindgen's output
+/// folder, the crate's page, and the final `.wasm` the Safari gate checks.
+#[derive(Debug, PartialEq)]
+pub struct DemoFiles {
+    pub built: PathBuf,
+    pub out: PathBuf,
+    pub page: PathBuf,
+    pub final_wasm: PathBuf,
+}
+
+pub fn demo_files(root: &Path, package: &str) -> DemoFiles {
+    let lib = package.replace('-', "_");
+    let out = root.join(format!("target/{package}-web"));
+    DemoFiles {
+        built: root.join(format!("target/wasm32-unknown-unknown/release/{lib}.wasm")),
+        page: root.join(format!("examples/{package}/web/index.html")),
+        final_wasm: out.join(format!("{lib}_bg.wasm")),
+        out,
+    }
+}
+
+/// Builds `package`'s web demo: its library as release WebAssembly, then wasm-bindgen's web
+/// bindings next to its page (`examples/<package>/web/index.html`). Returns the final `.wasm`.
+pub fn build_demo(cargo: &str, root: &Path, package: &str) -> Result<PathBuf, String> {
     let version = run("wasm-bindgen", &["--version"])?;
     if version.trim() != format!("wasm-bindgen {WASM_BINDGEN_VERSION}") {
         return Err(format!(
@@ -150,15 +171,14 @@ pub fn build_demo(cargo: &str, root: &Path) -> Result<PathBuf, String> {
         &[
             "build",
             "--package",
-            "host-demo",
+            package,
             "--lib",
             "--release",
             "--target",
             "wasm32-unknown-unknown",
         ],
     )?;
-    let built = root.join("target/wasm32-unknown-unknown/release/host_demo.wasm");
-    let out = root.join("target/host-demo-web");
+    let files = demo_files(root, package);
     run(
         "wasm-bindgen",
         &[
@@ -166,13 +186,13 @@ pub fn build_demo(cargo: &str, root: &Path) -> Result<PathBuf, String> {
             "web",
             "--no-typescript",
             "--out-dir",
-            &out.to_string_lossy(),
-            &built.to_string_lossy(),
+            &files.out.to_string_lossy(),
+            &files.built.to_string_lossy(),
         ],
     )?;
-    let page = root.join("examples/host-demo/web/index.html");
-    std::fs::copy(&page, out.join("index.html")).map_err(|e| format!("{}: {e}", page.display()))?;
-    Ok(out.join("host_demo_bg.wasm"))
+    std::fs::copy(&files.page, files.out.join("index.html"))
+        .map_err(|e| format!("{}: {e}", files.page.display()))?;
+    Ok(files.final_wasm)
 }
 
 #[cfg(test)]
@@ -218,6 +238,24 @@ mod tests {
             Some("/t/webdriver.json")
         );
         assert_eq!(get("WASM_BINDGEN_TEST_TIMEOUT"), Some("120"));
+    }
+
+    #[test]
+    fn a_web_demo_is_found_by_its_package_name() {
+        let files = demo_files(Path::new("/repo"), "look-test");
+        assert_eq!(
+            files.built,
+            Path::new("/repo/target/wasm32-unknown-unknown/release/look_test.wasm")
+        );
+        assert_eq!(files.out, Path::new("/repo/target/look-test-web"));
+        assert_eq!(
+            files.page,
+            Path::new("/repo/examples/look-test/web/index.html")
+        );
+        assert_eq!(
+            files.final_wasm,
+            Path::new("/repo/target/look-test-web/look_test_bg.wasm")
+        );
     }
 
     #[test]

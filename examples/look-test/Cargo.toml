@@ -1,0 +1,33 @@
+[package]
+name = "look-test"
+version = "0.1.0"
+description = "Phase 3b's gate: a diorama and a feature grid using every 3b look feature, natively and on the web"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Named apart from the library: on Windows both would otherwise write look_test.pdb.
+[[bin]]
+name = "look-test-window"
+path = "src/main.rs"
+
+[dependencies]
+# Deterministic sine and cosine for the camera and the cart.
+engine-core = { path = "../../engine/core" }
+engine-host = { path = "../../engine/host" }
+engine-platform = { path = "../../engine/platform" }
+# MSDF text only, so no runtime text in the web build.
+engine-render = { path = "../../engine/render", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+web-sys = { version = "=0.3.107", features = ["console"] }
+
+[dev-dependencies]
+engine-testkit = { path = "../../engine/testkit" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
