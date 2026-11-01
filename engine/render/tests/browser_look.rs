@@ -265,6 +265,21 @@ async fn the_pen_scene_matches_its_golden_and_boils_on_swiftshader() {
     assert_ne!(boiled, rgba, "the next boil frame");
 }
 
+/// Recorded on Nov 1, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+const LETTERS_GOLDENS: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0xe5031ff00ecd39b7)];
+
+#[wasm_bindgen_test]
+async fn the_letters_scene_matches_its_golden_on_swiftshader() {
+    let gpu = gpu_swiftshader().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 4);
+    let target = Target::new(&gpu, common::LETTERS_SIZE);
+    common::draw_letters_scene(&gpu, &mut renderer, &target);
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::check_letters_scene(&rgba).unwrap();
+    let r = Rasterizer::SwiftShader;
+    assert_pixels("letters", r, target.size, &rgba, &LETTERS_GOLDENS);
+}
+
 #[wasm_bindgen_test]
 async fn hdr_keeps_light_above_white_until_the_output_on_swiftshader() {
     use engine_render::renderer::Renderer;

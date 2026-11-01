@@ -286,6 +286,17 @@ Tests: `tests/coverage.rs` (headless: a hidden item contributes nothing, a veil 
 
 Tests: `tests/pen.rs` (headless: the defaults and checks, the hash and a wobbled square, a wobbled line at twice the scale, a ribbon and a ring against Meat Grinder's values, noise, the wobble's bounds and zoom, no seam, ink widths and tapers, boil frames, a fill and its outline alike, ink rings, tapered and dashed ribbons, small parts exact, the edge shade's place and alpha, validation). `tests/shapes.rs`: `bucket_scale`, `BucketCache::insert`. `tests/gpu.rs` and `tests/browser_look.rs`: the pen scene (a circle with an ink outline and edge shade, a tapered line) checked and matched to goldens on WARP, lavapipe and SwiftShader; the same moment draws the same from the cache; an eighth of a second later it differs.
 
+## Cut-paper letters (`letters`, Phase 3b step 11)
+
+- **What:** Meat Grinder's hand-cut poster letters (`src/letters.js`, and `handStack` in `src/render.js`) ported: heavy, condensed block capitals built from straight polygon strokes, each edge roughed as if cut by hand, each letter turned and lifted a little off true. Nothing random: the same text always cuts the same.
+- **`GLYPHS`:** Meat Grinder's table on a 100-tall grid (y down from the cap line to the baseline): 0 to 9, A to Z, '.', the apostrophe and space, each a width and strokes wound the same way so overlaps fill as one.
+- **`Lettering::DEFAULT`:** Meat Grinder's `lettering.hand`: cap height 0.72 of the size, tracking 6, edges cut into runs of at most 8 with each point nudged up to 2.2, letters turned up to 0.035 radians and lifted up to 2.5 (grid units).
+- **`hash(i, k)`:** Meat Grinder's letter hash (from its `zones.js`): the fraction of sin(i × 127.1 + k × 311.7) × 43758.5453, its sine from libm (`engine_core::math::sin`) so it's the same natively and in WebAssembly; it matches Meat Grinder's values under node. `line_seed(text)` folds the text's UTF-16 units (s × 31 + unit, mod 100003, from 7), from the text as given.
+- **`cut_line(text, size, lettering)`** gives a `CutLine` centered on (0, 0) in pixels: its width, size, letters (`CutLetter`: the character as given, left edge, width, roughed strokes) and `replaced` (characters with no glyph, drawn as spaces). Lowercase is cut as capitals. `fit_line(text, size, max_width, lettering)` shrinks a line to fit; `bottom_at(letter, x)` is the lowest edge straight down `x`, for drips and the like.
+- **`CutLine::to_shape(color, stack)`** is a `Shape` (no pen) of non-zero fills: with a `Stack` (`Stack::new(shadow, shadow_color, offset_color)`, offset share 0.5), the shadow copy `shadow` pixels down and right, then the offset copy part of the way to it, then the letters.
+
+Tests: `tests/letters.rs` (headless: the defaults, the glyph table and its winding, the hash and line seed, `cut_line("MEAT 42", 100)` against Meat Grinder's points, centering and repeatability, lowercase and replaced characters, `fit_line`, `bottom_at`, `to_shape` with and without a stack). `tests/gpu.rs` and `tests/browser_look.rs`: the letters scene ("CUT 42" with the stack), checked down the C's bottom bar (the letter, the red copy, the shadow) and matched to goldens on WARP, lavapipe and SwiftShader.
+
 ## Final pass (`finish`, `lut`, `renderer`, Phase 3b step 6)
 
 - **Order:** the scene plus bloom, times 2^`exposure`, tone mapped, encoded to sRGB and graded by a mix of two LUTs, vignetted, dithered. The screen pass (UI) draws after, untouched.

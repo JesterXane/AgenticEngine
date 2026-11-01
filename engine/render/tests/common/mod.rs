@@ -28,6 +28,7 @@
 //!   layers, for the overdraw heatmap.
 //! - The pen scene: a hand-drawn circle with an ink outline and an edge shade, and a tapered
 //!   ink line, at a scene time that picks their boil frames.
+//! - The letters scene: "CUT 42" in cut-paper letters with the poster stack behind.
 //! - The finish scene: a grey strip from black to 4 times white, a reddish square graded by a
 //!   mix of a red-blue swap LUT and the identity, under exposure and a vignette, and a UI
 //!   square.
@@ -2331,6 +2332,66 @@ pub fn check_pen_scene(rgba: &[u8]) -> Result<(), String> {
         return Err(format!("the line's middle is {line:?}, not ink"));
     }
     let corner = at(94, 62);
+    if corner != BACKGROUND {
+        return Err(format!("the corner is {corner:?}, not the background"));
+    }
+    Ok(())
+}
+
+pub const LETTERS_SIZE: (u32, u32) = (128, 48);
+const LETTERS_VIEWPORT: (f64, f64) = (128.0, 48.0);
+const LETTERS: MeshId = MeshId(33);
+const LETTER_CREAM: [u8; 4] = [240, 225, 190, 255];
+const LETTER_RED: [u8; 4] = [170, 20, 25, 255];
+const LETTER_SHADOW: [u8; 4] = [15, 10, 12, 255];
+
+/// "CUT 42" at 40 pixels, fit within 120, centered at (64, 24): cream letters over a blood-red
+/// copy 4 pixels down and right, over a near-black shadow 8 down and right.
+fn letters_line() -> engine_render::letters::CutLine {
+    use engine_render::letters::{Lettering, fit_line};
+    fit_line("CUT 42", 40.0, 120.0, &Lettering::DEFAULT)
+}
+
+pub fn draw_letters_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    use engine_render::letters::Stack;
+    let srgb = |[r, g, b, a]: [u8; 4]| Color::srgb8(r, g, b, a);
+    let stack = Stack::new(8.0, srgb(LETTER_SHADOW), srgb(LETTER_RED));
+    let shape = letters_line().to_shape(srgb(LETTER_CREAM), Some(stack));
+    renderer.add_shape(gpu, LETTERS, shape).unwrap();
+    let mut scene = Scene::default();
+    untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (64.0, 24.0),
+        zoom: 1.0,
+    });
+    let at = Transform::at(64.0, 24.0);
+    scene.add(Pass::World, None, 0, mesh(LETTERS), at);
+    let frame = scene.frame(1.0, LETTERS_VIEWPORT);
+    renderer.render(gpu, &frame, LETTERS_VIEWPORT, target, background());
+}
+
+/// Down the middle of the C's bottom bar (33 of its 56 units across): the letter, then the red
+/// copy just below it, then the shadow below that; the corner is background.
+pub fn check_letters_scene(rgba: &[u8]) -> Result<(), String> {
+    let line = letters_line();
+    let k = line.size * 0.72 / 100.0;
+    let c = &line.letters[0];
+    let x = (64.0 + c.x + 33.0 * k).round() as u32;
+    // The bar is 80 to 100 units down a letter centered on 50: its middle 40 units below the
+    // line's middle; the copies reach 4 and 8 pixels below its bottom edge (50 units down).
+    let bottom = 24.0 + 50.0 * k;
+    let checks = [
+        ("the letter", 24.0 + 40.0 * k, LETTER_CREAM),
+        ("the red copy", bottom + 2.0, LETTER_RED),
+        ("the shadow", bottom + 6.0, LETTER_SHADOW),
+    ];
+    for (name, y, want) in checks {
+        let got = pixel(rgba, LETTERS_SIZE.0, x, y.round() as u32);
+        if got != want {
+            return Err(format!("{name} at ({x}, {y:.1}) is {got:?}, not {want:?}"));
+        }
+    }
+    let corner = pixel(rgba, LETTERS_SIZE.0, 1, 1);
     if corner != BACKGROUND {
         return Err(format!("the corner is {corner:?}, not the background"));
     }

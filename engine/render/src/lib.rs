@@ -15,6 +15,7 @@ pub mod glyphs;
 pub mod gpu;
 pub mod groups;
 pub mod image;
+pub mod letters;
 pub mod light;
 pub mod lut;
 pub mod motion;

@@ -1287,6 +1287,30 @@ fn the_pen_scene_matches_its_golden_and_boils() {
     }
 }
 
+/// Recorded on Nov 1, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const LETTERS_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xa8628fae38d8846f),
+    (Rasterizer::Lavapipe, 0x9ffcbe74c7516d5f),
+];
+
+#[test]
+fn the_letters_scene_matches_its_golden() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        let target = Target::new(&gpu, common::LETTERS_SIZE);
+        common::draw_letters_scene(&gpu, &mut renderer, &target);
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        common::check_letters_scene(&rgba).unwrap_or_else(|e| {
+            panic!(
+                "{r:?}: {e}{}",
+                write_failure("letters", r, common::LETTERS_SIZE, &rgba)
+            )
+        });
+        assert_pixels("letters", r, target.size, &rgba, &LETTERS_GOLDENS);
+    }
+}
+
 #[test]
 fn hdr_keeps_light_above_white_until_the_output() {
     use engine_render::renderer::Renderer;
