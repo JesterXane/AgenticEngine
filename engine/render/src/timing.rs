@@ -50,6 +50,9 @@ pub(crate) type Query = Option<std::convert::Infallible>;
 pub(crate) struct GpuTimer {
     profiler: wgpu_profiler::GpuProfiler,
     enabled: bool,
+    /// The device was lost, or the profiler's readback failed: the profiler is never called
+    /// again (its buffers may be invalid), and timing stays off.
+    broken: bool,
     latest: Option<GpuTimings>,
 }
 
@@ -62,12 +65,13 @@ impl GpuTimer {
         GpuTimer {
             profiler,
             enabled: true,
+            broken: false,
             latest: None,
         }
     }
 
     pub(crate) fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
+        self.enabled = enabled && !self.broken;
         if !enabled {
             self.latest = None;
         }
@@ -116,12 +120,36 @@ impl GpuTimer {
     }
 
     pub(crate) fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        self.profiler.resolve_queries(encoder);
+        if !self.broken {
+            self.profiler.resolve_queries(encoder);
+        }
     }
 
-    /// Ends the frame after its submit and takes in any finished earlier frame.
+    /// Turns timing off for good: the profiler's resources can't be trusted any more.
+    fn break_down(&mut self) {
+        self.broken = true;
+        self.set_enabled(false);
+    }
+
+    /// Ends the frame after its submit and takes in any finished earlier frame. On a lost
+    /// device the profiler's new buffers are invalid without an error, so mapping them would be
+    /// a validation error (fatal by default): once the loss is seen, or the readback reports an
+    /// error before it is, timing turns off for good.
     pub(crate) fn end_frame(&mut self, gpu: &Gpu) {
-        if self.profiler.end_frame().is_err() {
+        if self.broken {
+            return;
+        }
+        if gpu.lost_seen() {
+            self.break_down();
+            return;
+        }
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let ended = self.profiler.end_frame();
+        if popped_error(scope).is_some() {
+            self.break_down();
+            return;
+        }
+        if ended.is_err() {
             return;
         }
         let period = gpu.queue.get_timestamp_period();
@@ -131,6 +159,19 @@ impl GpuTimer {
         {
             self.latest = Some(timings);
         }
+    }
+}
+
+/// The error an error scope caught. Natively wgpu resolves the pop at once (`ready`), so one
+/// poll answers it; a pending pop counts as no error.
+#[cfg(not(target_arch = "wasm32"))]
+fn popped_error(scope: wgpu::ErrorScopeGuard) -> Option<wgpu::Error> {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+    let mut pop = std::pin::pin!(scope.pop());
+    match pop.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(error) => error,
+        Poll::Pending => None,
     }
 }
 

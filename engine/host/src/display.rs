@@ -12,8 +12,6 @@ use engine_render::renderer::Renderer;
 use engine_render::scale::RenderScale;
 use engine_render::scene::Scene;
 use engine_render::wgpu;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What a frame needs from the window host afterwards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +31,6 @@ pub(crate) struct Display {
     target: Option<Target>,
     scale: RenderScale,
     bars: Color,
-    lost: Arc<AtomicBool>,
     empty: Scene,
 }
 
@@ -64,10 +61,6 @@ impl Display {
                 .map_err(|e| format!("no GPU adapter: {e}"))?,
         };
         let gpu = Gpu::new(adapter).await?;
-        let lost = Arc::new(AtomicBool::new(false));
-        let flag = lost.clone();
-        gpu.device
-            .set_device_lost_callback(move |_, _| flag.store(true, Ordering::SeqCst));
         let caps = surface.get_capabilities(&gpu.adapter);
         let format = surface_format(&caps.formats).ok_or("the surface offers no formats")?;
         let config = wgpu::SurfaceConfiguration {
@@ -103,7 +96,6 @@ impl Display {
             target: None,
             scale,
             bars: settings.bar_color,
-            lost,
             empty: Scene::default(),
         })
     }
@@ -116,12 +108,9 @@ impl Display {
         });
     }
 
-    /// True once the device is lost; the host then builds a new display. wgpu calls the lost
-    /// callback when it maintains the device, not inside `Device::destroy` (wgpu-core's
-    /// `device_destroy`), so this polls first.
+    /// True once the device is lost ([`Gpu::is_lost`]); the host then builds a new display.
     pub(crate) fn is_lost(&self) -> bool {
-        let _ = self.gpu.device.poll(wgpu::PollType::Poll);
-        self.lost.load(Ordering::SeqCst)
+        self.gpu.is_lost()
     }
 
     /// The surface's new size in device pixels.

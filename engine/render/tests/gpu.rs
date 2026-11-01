@@ -570,6 +570,37 @@ fn cpu_timings_come_from_the_engines_clock() {
 }
 
 #[test]
+fn a_lost_device_is_noticed_and_rendering_on_it_never_panics() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        common::add_shapes(&gpu, &mut renderer);
+        let target = Target::new(&gpu, common::SHAPE_SIZE);
+        for _ in 0..3 {
+            common::draw_shape_scene(&gpu, &mut renderer, &target);
+        }
+        assert!(!gpu.is_lost(), "{r:?}");
+        gpu.device.destroy();
+        // Frames drawn before anything polls the device: a host may not have noticed yet.
+        // wgpu makes new resources invalid without an error once the device is lost, so GPU
+        // timing's readback must not trip over them.
+        for _ in 0..4 {
+            common::draw_shape_scene(&gpu, &mut renderer, &target);
+        }
+        // wgpu reports the loss once the device's queued work is done (wgpu-core 30.0.1,
+        // `Device::maintain`): wait for it (a destroyed device may report an error instead).
+        let wait = wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(GPU_WAIT_LIMIT),
+        };
+        let _ = gpu.device.poll(wait);
+        assert!(gpu.is_lost(), "{r:?}: noticed once its work is done");
+        common::draw_shape_scene(&gpu, &mut renderer, &target);
+        assert!(renderer.gpu_timings().is_none(), "{r:?}: GPU timing is off");
+    }
+}
+
+#[test]
 fn gpu_timings_arrive_where_the_adapter_has_timestamps() {
     for r in NATIVE {
         let gpu = gpu(r).unwrap();

@@ -79,7 +79,7 @@ Tests: `tests/translate.rs`.
 - **Errors:**
     - An outdated surface is reconfigured and the frame skipped; a suboptimal one is used, then reconfigured.
     - Timeouts, occlusion and validation errors skip the frame. A lost surface is made again on the same device.
-    - A lost device is noticed by polling before the flag set by its lost callback is read: wgpu calls that callback when it maintains the device, not inside `Device::destroy` (wgpu-core 30.0.1, `device_destroy`). The display is then rebuilt and the game loads again.
+    - A lost device is noticed through `Gpu::is_lost` (engine-render), which polls before reading the flag its lost callback sets: wgpu calls that callback when it maintains the device, and only once the device's queued work is done, not inside `Device::destroy` (wgpu-core 30.0.1, `device_destroy` and `Device::maintain`). Frames drawn before then render on the lost device without panicking. The display is then rebuilt and the game loads again.
 
 ## Native frame pacing
 

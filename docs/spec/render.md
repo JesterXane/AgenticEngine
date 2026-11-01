@@ -50,6 +50,7 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
     - Native builds compile the DX12, Metal and Vulkan backends.
     - The web build compiles WebGL2 only.
 - **`Gpu::new(adapter)`** (async) opens a device with wgpu's WebGL2 limits (`Limits::downlevel_webgl2_defaults`), raised only to the adapter's texture sizes. Natively it also requests the timestamp-query features the adapter has, for GPU timing. WARP and lavapipe have all three. It also requests `RG11B10UFLOAT_RENDERABLE` where the adapter has it, for the HDR scene target. Code that runs natively therefore also fits the web floor: no storage buffers, 16 KiB uniform bindings.
+- **Device loss:** `Gpu::new` sets the device's lost callback; `gpu.is_lost()` polls and reports it. wgpu-core 30.0.1 calls that callback only once a lost device's queued work is done (`Device::maintain`), and meanwhile makes new resources invalid without an error. Rendering on a lost device doesn't panic: GPU timing, the one part that maps buffers each frame, turns itself off for good once the loss is seen or its readback fails inside a validation error scope.
 - **`Target::new(gpu, size)`** is an offscreen `Rgba8UnormSrgb` texture (`TARGET_FORMAT`), stored as sRGB and blended in linear light. `clear(gpu, color)` fills it.
 - **`read_rgba(gpu, target)`** (async) returns tightly packed sRGB RGBA bytes, top row first.
     - It copies with rows padded to wgpu's 256-byte alignment, then strips the padding.
@@ -57,7 +58,7 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
     - In the browser it polls between the page's tasks, using a `setTimeout` wake built from wasm-bindgen and web-sys, because a page can't block on WebGL. Blocking there timed out.
 
 Tests:
-- `tests/gpu.rs` (native, WARP and lavapipe) checks the pinned adapters, the WebGL2 limits, clear and readback with unaligned rows, and the triangle goldens.
+- `tests/gpu.rs` (native, WARP and lavapipe) checks the pinned adapters, the WebGL2 limits, clear and readback with unaligned rows, and the triangle goldens; and that frames rendered on a destroyed device, before anything notices, don't panic, that `is_lost` reports the loss once the queued work is done, and that GPU timing is then off.
 - `tests/browser.rs` (SwiftShader in headless Chrome) checks the same.
 
 ## Images (`image`, step 3)

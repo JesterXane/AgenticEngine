@@ -5,6 +5,8 @@
 //! floor (`DECISIONS.md`, "Render foundation (Phase 3a)": WebGL2 first, adapter texture limits).
 
 use crate::color::Color;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The format of render targets: 8-bit RGBA, stored as sRGB and blended in linear light.
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -14,6 +16,8 @@ pub struct Gpu {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    /// Set by the device's lost callback.
+    lost: Arc<AtomicBool>,
 }
 
 impl Gpu {
@@ -33,11 +37,30 @@ impl Gpu {
             })
             .await
             .map_err(|e| format!("could not open the device: {e}"))?;
+        // Once lost, wgpu makes new resources invalid without reporting an error ("surfaced via
+        // callback"), so the loss is only known through this callback.
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = lost.clone();
+        device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::SeqCst));
         Ok(Gpu {
             adapter,
             device,
             queue,
+            lost,
         })
+    }
+
+    /// True once the device is lost (it can't come back: open a new one). wgpu calls the lost
+    /// callback when it maintains the device, not inside `Device::destroy` (wgpu-core 30.0.1,
+    /// `device_destroy`), so this polls first.
+    pub fn is_lost(&self) -> bool {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        self.lost_seen()
+    }
+
+    /// Whether the lost callback has run, without polling.
+    pub(crate) fn lost_seen(&self) -> bool {
+        self.lost.load(Ordering::SeqCst)
     }
 }
 
