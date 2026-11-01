@@ -2498,3 +2498,134 @@ pub fn worst_difference(a: &[u8], b: &[u8]) -> u8 {
         .max()
         .unwrap_or(0)
 }
+
+/// The first compute test (`DECISIONS.md`, "3b-P step 2"): a kernel fills a storage buffer
+/// with `i * i + 7` for i in 0..256, read back.
+pub async fn compute_buffer(gpu: &Gpu) -> Vec<u32> {
+    use engine_render::wgpu;
+    const SHADER: &str = "
+@group(0) @binding(0) var<storage, read_write> out: array<u32>;
+@compute @workgroup_size(64)
+fn fill(@builtin(global_invocation_id) id: vec3<u32>) {
+    out[id.x] = id.x * id.x + 7u;
+}";
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("compute out"),
+        size: 256 * 4,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let module = gpu
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("compute buffer"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+    let pipeline = gpu
+        .device
+        .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("compute buffer"),
+            layout: None,
+            module: &module,
+            entry_point: Some("fill"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+    let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: buffer.as_entire_binding(),
+        }],
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(4, 1, 1);
+    }
+    gpu.queue.submit([encoder.finish()]);
+    let bytes = engine_render::gpu::read_buffer(gpu, &buffer).await.unwrap();
+    let (words, _) = bytes.as_chunks::<4>();
+    words.iter().map(|w| u32::from_le_bytes(*w)).collect()
+}
+
+/// A kernel writes a 16×16 `Rgba8Unorm` storage texture: each texel is
+/// `[16x, 16y, 16 (x xor y), 255]`, read back.
+pub async fn compute_texture(gpu: &Gpu) -> Vec<u8> {
+    use engine_render::wgpu;
+    const SHADER: &str = "
+@group(0) @binding(0) var out: texture_storage_2d<rgba8unorm, write>;
+@compute @workgroup_size(8, 8)
+fn paint(@builtin(global_invocation_id) id: vec3<u32>) {
+    let c = vec3<u32>(id.x * 16u, id.y * 16u, (id.x ^ id.y) * 16u);
+    textureStore(out, vec2<i32>(id.xy), vec4<f32>(vec3<f32>(c) / 255.0, 1.0));
+}";
+    let size = 16;
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("compute texture"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let module = gpu
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("compute texture"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+    let pipeline = gpu
+        .device
+        .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("compute texture"),
+            layout: None,
+            module: &module,
+            entry_point: Some("paint"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+    let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(&view),
+        }],
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(2, 2, 1);
+    }
+    gpu.queue.submit([encoder.finish()]);
+    let target = Target {
+        texture,
+        view,
+        size: (size, size),
+    };
+    engine_render::gpu::read_rgba(gpu, &target).await.unwrap()
+}
+
+/// What [`compute_texture`] should read back.
+pub fn compute_texture_expected() -> Vec<u8> {
+    let mut rgba = Vec::new();
+    for y in 0..16u32 {
+        for x in 0..16u32 {
+            rgba.extend([(x * 16) as u8, (y * 16) as u8, ((x ^ y) * 16) as u8, 255]);
+        }
+    }
+    rgba
+}

@@ -29,7 +29,7 @@ pub struct Capabilities {
     pub tier: Tier,
     /// `Rg16Float` targets render, blend and filter (distortion offsets, motion velocity).
     pub float_targets: bool,
-    /// The adapter runs compute shaders (the device's compute limits come in 3b-P step 2).
+    /// The device runs compute shaders with storage buffers (WebGPU and native).
     pub compute: bool,
     /// The device was opened with timestamp queries (GPU timing).
     pub timestamps: bool,
@@ -39,6 +39,15 @@ pub struct Capabilities {
     pub etc2: bool,
     /// Color targets a render pass may write at once.
     pub color_attachments: u32,
+}
+
+/// The tier of `adapter`'s backend.
+fn tier_of(adapter: &wgpu::Adapter) -> Tier {
+    match adapter.get_info().backend {
+        wgpu::Backend::BrowserWebGpu => Tier::WebGpu,
+        wgpu::Backend::Gl => Tier::WebGl2,
+        _ => Tier::Native,
+    }
 }
 
 /// An adapter with its device and queue.
@@ -51,9 +60,16 @@ pub struct Gpu {
 }
 
 impl Gpu {
-    /// Opens `adapter` with the WebGL2 limits, raised to its own texture sizes.
+    /// Opens `adapter`: on WebGL2 with the WebGL2 limits raised to its own texture sizes; on
+    /// WebGPU and natively with its own limits, so compute, storage buffers and storage
+    /// textures work there (`DECISIONS.md`, "3b-P step 2").
     pub async fn new(adapter: wgpu::Adapter) -> Result<Gpu, String> {
-        let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        let limits = match tier_of(&adapter) {
+            Tier::WebGl2 => {
+                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+            }
+            Tier::WebGpu | Tier::Native => adapter.limits(),
+        };
         // Timestamp queries for GPU timing, where the adapter has them (none on WebGL2), and
         // rendering into the HDR scene format where the adapter can (`renderer::hdr_support`).
         // BC and ASTC compressed textures for packed atlases (`crate::packed`), where it has them.
@@ -85,11 +101,7 @@ impl Gpu {
 
     /// The adapter's tier.
     pub fn tier(&self) -> Tier {
-        match self.adapter.get_info().backend {
-            wgpu::Backend::BrowserWebGpu => Tier::WebGpu,
-            wgpu::Backend::Gl => Tier::WebGl2,
-            _ => Tier::Native,
-        }
+        tier_of(&self.adapter)
     }
 
     /// What the opened device can do.
@@ -99,6 +111,7 @@ impl Gpu {
             .adapter
             .get_texture_format_features(wgpu::TextureFormat::Rg16Float);
         let features = self.device.features();
+        let limits = self.device.limits();
         Capabilities {
             tier: self.tier(),
             float_targets: float
@@ -109,12 +122,14 @@ impl Gpu {
                 .adapter
                 .get_downlevel_capabilities()
                 .flags
-                .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS),
+                .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
+                && limits.max_compute_workgroups_per_dimension > 0
+                && limits.max_storage_buffers_per_shader_stage > 0,
             timestamps: features.contains(wgpu::Features::TIMESTAMP_QUERY),
             bc: features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
             astc: features.contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC),
             etc2: features.contains(wgpu::Features::TEXTURE_COMPRESSION_ETC2),
-            color_attachments: self.device.limits().max_color_attachments,
+            color_attachments: limits.max_color_attachments,
         }
     }
 
@@ -327,6 +342,38 @@ async fn wait_for(gpu: &Gpu, done: &dyn Fn() -> bool) -> Result<(), String> {
         }
         Err("waiting for the GPU: gave up after 10,000 tasks".into())
     }
+}
+
+/// A buffer's bytes (it needs `COPY_SRC`), once the GPU has written them.
+pub async fn read_buffer(gpu: &Gpu, source: &wgpu::Buffer) -> Result<Vec<u8>, String> {
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("buffer readback"),
+        size: source.size(),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    encoder.copy_buffer_to_buffer(source, 0, &buffer, 0, source.size());
+    gpu.queue.submit([encoder.finish()]);
+    let slice = buffer.slice(..);
+    let result = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let sink = result.clone();
+    slice.map_async(wgpu::MapMode::Read, move |mapped| {
+        *sink.lock().unwrap() = Some(mapped);
+    });
+    wait_for(gpu, &|| result.lock().unwrap().is_some()).await?;
+    let mapped = result.lock().unwrap().take();
+    match mapped {
+        Some(Ok(())) => {}
+        Some(Err(e)) => return Err(format!("reading back: {e}")),
+        None => return Err("reading back: the buffer was not mapped".into()),
+    }
+    let bytes = slice
+        .get_mapped_range()
+        .map_err(|e| format!("reading back: {e}"))?
+        .to_vec();
+    buffer.unmap();
+    Ok(bytes)
 }
 
 /// The target's pixels as tightly packed sRGB RGBA bytes, top row first, once the GPU has

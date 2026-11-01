@@ -65,10 +65,25 @@ async fn web_devices_get_their_tiers_floor() {
             "WebGL2 has none"
         );
     } else {
-        // Asked for the WebGL2 floor, the browser's WebGPU device still reports 8 (observed
-        // Nov 1 in Chrome for Testing 156; 3b-P step 2 raises limits on purpose).
-        assert_eq!(limits.max_storage_buffers_per_shader_stage, 8);
+        // WebGPU opens with the adapter's own limits (3b-P step 2).
+        assert_eq!(limits, gpu.adapter.limits());
+        assert!(limits.max_compute_workgroups_per_dimension > 0);
     }
+}
+
+#[wasm_bindgen_test]
+async fn compute_runs_on_webgpu_and_not_on_webgl2() {
+    let (gpu, r) = browser_gpu().await.unwrap();
+    if r == Rasterizer::SwiftShader {
+        assert!(!gpu.capabilities().compute);
+        return;
+    }
+    assert!(gpu.capabilities().compute);
+    let words = common::compute_buffer(&gpu).await;
+    let wanted: Vec<u32> = (0..256).map(|i| i * i + 7).collect();
+    assert_eq!(words, wanted);
+    let texels = common::compute_texture(&gpu).await;
+    assert_eq!(texels, common::compute_texture_expected());
 }
 
 /// Recorded on Oct 30, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.

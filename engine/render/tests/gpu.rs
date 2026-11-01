@@ -26,24 +26,27 @@ fn the_pinned_rasterizers_are_the_ones_used() {
 }
 
 #[test]
-fn devices_get_the_webgl2_floor_with_the_adapters_texture_size() {
+fn native_devices_open_with_their_adapters_own_limits() {
     for r in NATIVE {
         let gpu = gpu(r).unwrap();
         let limits = gpu.device.limits();
-        let webgl2 = wgpu::Limits::downlevel_webgl2_defaults();
-        assert_eq!(
-            limits.max_uniform_buffer_binding_size,
-            webgl2.max_uniform_buffer_binding_size
-        );
-        assert_eq!(
-            limits.max_storage_buffers_per_shader_stage, 0,
-            "no storage buffers on WebGL2"
-        );
-        assert!(
-            limits.max_texture_dimension_2d >= 4096,
-            "{r:?}: {}",
-            limits.max_texture_dimension_2d
-        );
+        assert_eq!(limits, gpu.adapter.limits(), "{r:?}");
+        assert!(limits.max_storage_buffers_per_shader_stage > 0, "{r:?}");
+        assert!(limits.max_storage_textures_per_shader_stage > 0, "{r:?}");
+        assert!(limits.max_compute_workgroups_per_dimension > 0, "{r:?}");
+        assert!(limits.max_texture_dimension_2d >= 4096, "{r:?}");
+    }
+}
+
+#[test]
+fn compute_fills_a_storage_buffer_and_a_storage_texture_natively() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let words = block_on(common::compute_buffer(&gpu));
+        let wanted: Vec<u32> = (0..256).map(|i| i * i + 7).collect();
+        assert_eq!(words, wanted, "{r:?}");
+        let texels = block_on(common::compute_texture(&gpu));
+        assert_eq!(texels, common::compute_texture_expected(), "{r:?}");
     }
 }
 

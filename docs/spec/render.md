@@ -62,15 +62,17 @@ Tests:
 - `tests/gpu.rs` (native, WARP and lavapipe) checks the pinned adapters, the WebGL2 limits, clear and readback with unaligned rows, and the triangle goldens; and that frames rendered on a destroyed device, before anything notices, don't panic, that `is_lost` reports the loss once the queued work is done, and that GPU timing is then off.
 - `tests/browser.rs` (headless Chrome) checks the same on SwiftShader's WebGL2, and on WebGPU in `cargo xtask check`'s WebGPU step.
 
-## Tiers and capabilities (`gpu`, sub-phase 3b-P step 1)
+## Tiers and capabilities (`gpu`, sub-phase 3b-P steps 1 and 2)
 
 - **`Gpu::tier()`:** `WebGl2`, `WebGpu` or `Native`, from the adapter's backend; the only place that reads it (`DECISIONS.md`, "3b-P sequencing and step 1").
-- **`Gpu::capabilities()`:** the tier and what the opened device can do: `float_targets` (`Rg16Float` renders, blends and filters), `compute` (the adapter's downlevel flags; the device's compute limits come in step 2), `timestamps`, `bc`, `astc`, `etc2` (the device's features) and `color_attachments` (its limit).
+- **`Gpu::capabilities()`:** the tier and what the opened device can do: `float_targets` (`Rg16Float` renders, blends and filters), `compute` (the device runs compute shaders with storage buffers: WebGPU and native), `timestamps`, `bc`, `astc`, `etc2` (the device's features) and `color_attachments` (its limit).
 - **The renderer** keys distortion to `float_targets` and motion blur to "not WebGL2, with float targets and two color attachments" (`DECISIONS.md`, "Motion blur"). HDR keeps its own format probe (`hdr_support`).
-- **Web backends:** the web build compiles wgpu's WebGPU backend beside WebGL2; the host tries WebGPU first (`docs/spec/host.md`). Limits stay at the WebGL2 floor everywhere until step 2, but a browser's WebGPU device reports more than it was asked for (8 storage buffers a stage, observed in Chrome for Testing 156).
+- **Web backends:** the web build compiles wgpu's WebGPU backend beside WebGL2; the host tries WebGPU first (`docs/spec/host.md`).
+- **Limits** (step 2): WebGL2 devices open with the WebGL2 limits raised to the adapter's texture sizes; WebGPU and native devices with the adapter's own limits, so compute, storage buffers and storage textures work there (`DECISIONS.md`, "3b-P step 2"). There is no engine compute API yet: it comes with its first real user.
+- **`read_buffer(gpu, buffer)`** (async) reads a buffer (`COPY_SRC`) back once the GPU has written it, waiting like `read_rgba`.
 - **Portable WGSL:** Chrome's WGSL compiler rejects `*` mixed with `^` without parentheses, which wgpu's native compiler accepts; the rays shader's noise hash broke every lit WebGPU frame until parenthesized (the meaning is unchanged: the native goldens held).
 
-Tests: `tests/gpu.rs` (the native tier and its capabilities), `tests/browser.rs` (each web tier and its capabilities and limits), `tests/browser_look.rs` (motion blur off on WebGL2 and on on WebGPU). Every browser pixel test also has a WebGPU golden on the pinned GPU (`docs/spec/testkit.md`).
+Tests: `tests/gpu.rs` (the native tier and its capabilities, the adapter's own limits, and the first compute test: a kernel filling a storage buffer with `i * i + 7` and one writing a 16x16 `Rgba8Unorm` storage texture, read back exactly on WARP and lavapipe), `tests/browser.rs` (each web tier and its capabilities and limits, and the compute test on WebGPU, none on WebGL2), `tests/browser_look.rs` (motion blur off on WebGL2 and on on WebGPU). Every browser pixel test also has a WebGPU golden on the pinned GPU (`docs/spec/testkit.md`).
 
 ## Images (`image`, step 3)
 
