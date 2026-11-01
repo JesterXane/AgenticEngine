@@ -16,6 +16,7 @@ pub mod groups;
 pub mod image;
 pub mod light;
 pub mod lut;
+pub mod motion;
 pub mod present;
 pub mod ramp;
 pub mod renderer;

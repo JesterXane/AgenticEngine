@@ -51,6 +51,11 @@
 //!   composite stops after that group, and the scene so far is resampled through the offsets
 //!   into the other scene target before the rest composite there. Swaying sprites draw as
 //!   strips (`Source::SwayPage`), bent in the sprite shader.
+//! - **Motion blur** (`DECISIONS.md`, "Motion blur"; backends other than GL): a layer group
+//!   with moving sprites or meshes writes each pixel's step motion into an `Rg16Float` velocity
+//!   target beside its color (the item pipelines' velocity variants). Its 8×8 tiles' largest
+//!   motion, then each tile's neighbourhood's, picks the direction each pixel is blurred along
+//!   into the group's scratch target, before any depth-of-field blur ([`crate::motion`]).
 //! - **Final pass** (`DECISIONS.md`, "Final pass"): in HDR, and in 8-bit when the frame's finish
 //!   asks for exposure, a grade or a vignette (through an 8-bit scene target), the output pass
 //!   draws the scene through one shader: bloom added, exposure, tone mapping, a mix of two LUTs,
@@ -71,6 +76,7 @@ use crate::finish::{COMPRESSION_START, DESATURATION, Finish, f16_bits};
 use crate::gpu::{Gpu, TARGET_FORMAT, Target};
 use crate::groups::{LayerGroup, blur_taps, guard_band, split, validate};
 use crate::lut::{LUT_SIZE, Lut, LutId};
+use crate::motion::MOTION_TILE;
 use crate::scene::{Frame, MeshId, PassFrame, TextId, TextureId, Visual};
 use crate::shapes::{
     BucketCache, MESH_VERTEX_BYTES, RAMP_WIDTH, Shape, bucket_tolerance, ramp, tessellate,
@@ -171,6 +177,8 @@ struct Instance {
     @location(5) fog_ramp: vec4<f32>,
     @location(6) light: vec4<f32>,
     @location(7) sway: vec4<f32>,
+    @location(8) motion_linear: vec4<f32>,
+    @location(9) motion_offset: vec2<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -180,6 +188,7 @@ struct Out {
     @location(3) fog: vec4<f32>,
     @location(4) fog_ramp: vec4<f32>,
     @location(5) light: vec4<f32>,
+    @location(6) velocity: vec2<f32>,
 };
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
@@ -208,16 +217,26 @@ struct Out {
     out.fog = i.fog;
     out.fog_ramp = i.fog_ramp;
     out.light = i.light;
+    out.velocity = i.motion_linear.xy * corner.x + i.motion_linear.zw * corner.y
+        + i.motion_offset;
     return out;
 }
 
-@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+fn shade(in: Out) -> vec4<f32> {
     // Taken here, in uniform control flow, so the maps can be sampled where lit.
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
     let color = textureSample(page, page_sampler, in.uv) * in.tint;
     let lit = lit_mapped(color, in.light, in.position, in.uv, dx, dy);
     return fogged(lit, in.fog, in.fog_ramp, in.y);
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    return shade(in);
+}
+
+@fragment fn fs_velocity(in: Out) -> WithVelocity {
+    return with_velocity(shade(in), in.velocity);
 }
 
 // Lighting with six-way maps (crate::light::six_way_light): mapped texels (A's alpha 1) are
@@ -291,6 +310,8 @@ struct Instance {
     @location(6) fog: vec4<f32>,
     @location(7) fog_ramp: vec4<f32>,
     @location(8) light: vec4<f32>,
+    @location(9) motion_linear: vec4<f32>,
+    @location(10) motion_offset: vec2<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -301,6 +322,7 @@ struct Out {
     @location(4) fog: vec4<f32>,
     @location(5) fog_ramp: vec4<f32>,
     @location(6) light: vec4<f32>,
+    @location(7) velocity: vec2<f32>,
 };
 
 @vertex fn vs(v: Vertex, i: Instance) -> Out {
@@ -319,6 +341,8 @@ struct Out {
     out.fog = i.fog;
     out.fog_ramp = i.fog_ramp;
     out.light = i.light;
+    out.velocity = i.motion_linear.xy * v.position.x + i.motion_linear.zw * v.position.y
+        + i.motion_offset;
     return out;
 }
 
@@ -348,8 +372,16 @@ fn paint(in: Out) -> vec4<f32> {
     return color * in.tint;
 }
 
-@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+fn shade(in: Out) -> vec4<f32> {
     return fogged(lit(paint(in), in.light, in.position), in.fog, in.fog_ramp, in.y);
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    return shade(in);
+}
+
+@fragment fn fs_velocity(in: Out) -> WithVelocity {
+    return with_velocity(shade(in), in.velocity);
 }
 
 // A shape light: its color added into the light buffer.
@@ -419,7 +451,7 @@ fn median(a: f32, b: f32, c: f32) -> f32 {
     return max(min(a, b), min(max(a, b), c));
 }
 
-@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+fn shade(in: Out) -> vec4<f32> {
     let m = textureSample(page, page_sampler, in.uv).rgb;
     // params: range in texels, screen pixels per texel, outline width and blur in texels.
     let d = (median(m.r, m.g, m.b) - 0.5) * in.params.x;
@@ -428,6 +460,14 @@ fn median(a: f32, b: f32, c: f32) -> f32 {
     let edge = clamp((d + in.params.z) * slope + 0.5, 0.0, 1.0);
     let color = in.color * fill + in.outline * edge * (1.0 - in.color.a * fill);
     return fogged(lit(color, in.light, in.position), in.fog, in.fog_ramp, in.y);
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    return shade(in);
+}
+
+@fragment fn fs_velocity(in: Out) -> WithVelocity {
+    return with_velocity(shade(in), vec2(0.0));
 }
 "#;
 
@@ -646,7 +686,90 @@ fn intensity(in: Out) -> f32 {
 @fragment fn fs_light_six(in: Out) -> SixOut {
     return undirected(in.color.rgb * intensity(in));
 }
+
+@fragment fn fs_velocity(in: Out) -> WithVelocity {
+    return with_velocity(vec4(in.color.rgb * intensity(in), 0.0), vec2(0.0));
+}
 "#;
+
+/// The velocity target beside a blurred group's color: each pixel's step motion times its
+/// coverage, with its coverage as alpha, so blending it "over" lets the top item's motion win.
+/// Appended to the item shaders.
+const VELOCITY_SHADER: &str = r#"
+struct WithVelocity {
+    @location(0) color: vec4<f32>,
+    @location(1) velocity: vec4<f32>,
+};
+
+fn with_velocity(color: vec4<f32>, velocity: vec2<f32>) -> WithVelocity {
+    var out: WithVelocity;
+    out.color = color;
+    out.velocity = vec4(velocity * color.a, 0.0, color.a);
+    return out;
+}
+"#;
+
+/// The largest motion among a tile's pixels (`MOTION_TILE` a side), or among a tile and its
+/// eight neighbours (`reach` 1): the velocity each pixel blurs along.
+fn motion_max_fs(tile: u32, reach: i32) -> String {
+    format!(
+        r#"
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {{
+    let size = vec2<i32>(textureDimensions(source));
+    let base = vec2<i32>(in.position.xy) * {tile};
+    var best = vec2(0.0);
+    for (var y = -{reach}; y < {tile} + {reach}; y++) {{
+        for (var x = -{reach}; x < {tile} + {reach}; x++) {{
+            let p = clamp(base + vec2(x, y), vec2(0), size - 1);
+            let v = textureLoad(source, p, 0).rg;
+            if dot(v, v) > dot(best, best) {{
+                best = v;
+            }}
+        }}
+    }}
+    return vec4(best, 0.0, 0.0);
+}}
+"#
+    )
+}
+
+/// The blur along each pixel's dilated motion: `2 × count + 1` equal taps from -0.5 to 0.5 of
+/// `amount` (the shutter) times the motion, `step` the UV per viewport pixel. Still pixels copy
+/// exactly.
+const MOTION_BLUR_FS: &str = r#"
+@group(2) @binding(0) var tiles: texture_2d<f32>;
+@group(2) @binding(1) var tiles_sampler: sampler;
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let tile = vec2<i32>(in.position.xy) / TILE;
+    let last = vec2<i32>(textureDimensions(tiles)) - 1;
+    let v = textureLoad(tiles, min(tile, last), 0).rg * params.amount;
+    if dot(v, v) < 1.0 / 4096.0 {
+        return textureSampleLevel(source, source_sampler, in.uv, 0.0);
+    }
+    let n = i32(params.count);
+    var sum = vec4(0.0);
+    for (var i = -n; i <= n; i++) {
+        let t = f32(i) / f32(2 * n);
+        sum += textureSampleLevel(source, source_sampler, in.uv + v * t * params.step, 0.0);
+    }
+    return sum / f32(2 * n + 1);
+}
+"#;
+
+/// The motion blur's parameters: the group's UV per viewport pixel, the samples and the
+/// shutter.
+fn motion_params(viewport: (f64, f64), samples: u32, shutter: f64) -> Vec<u8> {
+    let mut values: Vec<f32> = ALL.to_vec();
+    values.extend([
+        1.0 / viewport.0 as f32,
+        1.0 / viewport.1 as f32,
+        samples as f32,
+        shutter as f32,
+    ]);
+    values.resize((PARAMS_BYTES / 4) as usize, 0.0);
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
 
 /// Value noise, appended to the ray and distortion shaders: an integer hash per cell, 0 to 1,
 /// blended smoothly between cells.
@@ -1262,9 +1385,24 @@ enum Kind {
     DistortTexture,
     /// The scene so far resampled through a group's offsets.
     Distort,
+    /// The item kinds writing a velocity target beside their color.
+    VelSprites,
+    VelMeshes,
+    VelText,
+    VelRays,
+    /// The velocity's tile maxima, their neighbourhood maxima, and the blur along them.
+    MotionTiles,
+    MotionNeighbors,
+    MotionBlur,
 }
 
 const ITEM_KINDS: [Kind; 4] = [Kind::Sprites, Kind::Meshes, Kind::Text, Kind::Rays];
+const VELOCITY_KINDS: [Kind; 4] = [
+    Kind::VelSprites,
+    Kind::VelMeshes,
+    Kind::VelText,
+    Kind::VelRays,
+];
 const LIGHT_KINDS: [Kind; 4] = [
     Kind::LightSprites,
     Kind::LightMeshes,
@@ -1543,6 +1681,43 @@ fn begin_scene_pass<'e>(
     })
 }
 
+/// Begins a moving group's pass into its color and velocity targets (each through its MSAA
+/// target when given), both cleared transparent.
+fn begin_velocity_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    (color, color_msaa): (&wgpu::TextureView, Option<&wgpu::TextureView>),
+    (velocity, velocity_msaa): (&wgpu::TextureView, Option<&wgpu::TextureView>),
+    query: &Query,
+) -> wgpu::RenderPass<'e> {
+    fn attachment<'a>(
+        view: &'a wgpu::TextureView,
+        msaa: Option<&'a wgpu::TextureView>,
+    ) -> Option<wgpu::RenderPassColorAttachment<'a>> {
+        let (view, resolve_target, store) = match msaa {
+            Some(msaa) => (msaa, Some(view), wgpu::StoreOp::Discard),
+            None => (view, None, wgpu::StoreOp::Store),
+        };
+        Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store,
+            },
+        })
+    }
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("layer group"),
+        timestamp_writes: GpuTimer::pass_writes(query),
+        color_attachments: &[
+            attachment(color, color_msaa),
+            attachment(velocity, velocity_msaa),
+        ],
+        ..Default::default()
+    })
+}
+
 /// Begins a light pass into `views`, each cleared black.
 fn begin_light_pass<'e>(
     encoder: &'e mut wgpu::CommandEncoder,
@@ -1595,6 +1770,8 @@ struct Setup<'a> {
     light: Option<&'a wgpu::BindGroup>,
     /// A light pass into the four six-way targets.
     six: bool,
+    /// An item pass writing a velocity target beside its color.
+    velocity: bool,
 }
 
 impl Resources<'_> {
@@ -1612,9 +1789,16 @@ impl Resources<'_> {
             if bound != Some(kind) {
                 pass.set_pipeline(&self.pipelines[&(kind, setup.format, setup.samples)]);
                 pass.set_bind_group(0, self.globals, &[setup.globals]);
-                if let (Some(light), Kind::Sprites | Kind::Meshes | Kind::Text) =
-                    (setup.light, kind)
-                {
+                let reads_light = matches!(
+                    kind,
+                    Kind::Sprites
+                        | Kind::Meshes
+                        | Kind::Text
+                        | Kind::VelSprites
+                        | Kind::VelMeshes
+                        | Kind::VelText
+                );
+                if let (Some(light), true) = (setup.light, reads_light) {
                     pass.set_bind_group(2, light, &[]);
                 }
                 bound = Some(kind);
@@ -1624,8 +1808,15 @@ impl Resources<'_> {
             }
         };
         let items = setup.light.is_some();
+        let moving = |kind: Kind| match (setup.velocity, kind) {
+            (true, Kind::Sprites) => Kind::VelSprites,
+            (true, Kind::Meshes) => Kind::VelMeshes,
+            (true, Kind::Text) => Kind::VelText,
+            (true, Kind::Rays) => Kind::VelRays,
+            (_, kind) => kind,
+        };
         let pick = |item: Kind, light: Kind, six: Kind| match (items, setup.six) {
-            (true, _) => item,
+            (true, _) => moving(item),
             (false, false) => light,
             (false, true) => six,
         };
@@ -1681,7 +1872,7 @@ impl Resources<'_> {
                 }
                 Source::Font(page) => {
                     if items {
-                        bind(pass, Kind::Text);
+                        bind(pass, moving(Kind::Text));
                         let page = &self.font_pages[page as usize];
                         pass.set_bind_group(1, &page.bind_group, &[]);
                         let stride = TEXT_INSTANCE_BYTES;
@@ -1843,6 +2034,10 @@ pub struct Renderer {
     group_lights: Vec<Option<LightTarget>>,
     /// Each distorting group's offset buffer, at half its target's size.
     group_offsets: Vec<Option<Offscreen>>,
+    /// Each moving group's velocity target, its tile maxima and their neighbourhood maxima.
+    group_motion: Vec<Option<[Offscreen; 3]>>,
+    /// Whether this backend has motion blur (not GL).
+    motion_blur: bool,
     /// The second scene target, which distortion resamples the scene into.
     scene_target_b: Option<Offscreen>,
     /// Whether the device renders, blends and filters offset buffers ([`OFFSET_FORMAT`]).
@@ -1939,6 +2134,20 @@ fn create_pipeline(gpu: &Gpu, desc: PipelineDesc) -> wgpu::RenderPipeline {
 
 /// A pipeline writing `targets` color targets of the same format and blend.
 fn create_pipeline_into(gpu: &Gpu, desc: PipelineDesc, targets: usize) -> wgpu::RenderPipeline {
+    let target = wgpu::ColorTargetState {
+        format: desc.format,
+        blend: desc.blend,
+        write_mask: wgpu::ColorWrites::ALL,
+    };
+    create_pipeline_with(gpu, desc, vec![Some(target); targets])
+}
+
+/// A pipeline writing `targets`.
+fn create_pipeline_with(
+    gpu: &Gpu,
+    desc: PipelineDesc,
+    targets: Vec<Option<wgpu::ColorTargetState>>,
+) -> wgpu::RenderPipeline {
     let device = &gpu.device;
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(desc.label),
@@ -1962,14 +2171,7 @@ fn create_pipeline_into(gpu: &Gpu, desc: PipelineDesc, targets: usize) -> wgpu::
             module: &module,
             entry_point: Some(desc.entry),
             compilation_options: Default::default(),
-            targets: &vec![
-                Some(wgpu::ColorTargetState {
-                    format: desc.format,
-                    blend: desc.blend,
-                    write_mask: wgpu::ColorWrites::ALL,
-                });
-                targets
-            ],
+            targets: &targets,
         }),
         primitive: wgpu::PrimitiveState {
             topology: desc.topology,
@@ -2163,6 +2365,8 @@ impl Renderer {
             group_scratch: Vec::new(),
             group_lights: Vec::new(),
             group_offsets: Vec::new(),
+            group_motion: Vec::new(),
+            motion_blur: gpu.adapter.get_info().backend != wgpu::Backend::Gl,
             scene_target_b: None,
             distortion: {
                 use wgpu::{TextureFormatFeatureFlags as Flags, TextureUsages as Usages};
@@ -2211,6 +2415,11 @@ impl Renderer {
         self.samples
     }
 
+    /// Whether motion blur draws: on backends other than GL (WebGL2 is the baseline tier).
+    pub fn motion_blur_supported(&self) -> bool {
+        self.motion_blur
+    }
+
     /// Whether frames render in HDR. A new renderer does where the device can
     /// ([`hdr_support`]).
     pub fn hdr(&self) -> bool {
@@ -2246,7 +2455,7 @@ impl Renderer {
         }
         let sprite_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-            5 => Float32x4, 6 => Float32x4, 7 => Float32x4
+            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x2
         ];
         let distortion_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
@@ -2292,6 +2501,16 @@ impl Renderer {
                 offset: 88,
                 shader_location: 8,
             },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 120,
+                shader_location: 9,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 136,
+                shader_location: 10,
+            },
         ];
         let text_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
@@ -2307,6 +2526,21 @@ impl Renderer {
         };
         let light_layouts = |second| [Some(&self.globals_layout), Some(second)];
         // A six-way kind is its light kind into four targets, through its six-way entry point.
+        // A velocity kind is its item kind writing a velocity target too.
+        let (kind, velocity) = match kind {
+            Kind::VelSprites => (Kind::Sprites, true),
+            Kind::VelMeshes => (Kind::Meshes, true),
+            Kind::VelText => (Kind::Text, true),
+            Kind::VelRays => (Kind::Rays, true),
+            other => (other, false),
+        };
+        let requested = match (velocity, kind) {
+            (true, Kind::Sprites) => Kind::VelSprites,
+            (true, Kind::Meshes) => Kind::VelMeshes,
+            (true, Kind::Text) => Kind::VelText,
+            (true, _) => Kind::VelRays,
+            (false, other) => other,
+        };
         let (kind, six) = match kind {
             Kind::SixLightSprites => (Kind::LightSprites, true),
             Kind::SixLightMeshes => (Kind::LightMeshes, true),
@@ -2314,7 +2548,9 @@ impl Renderer {
             Kind::SixLightRays => (Kind::LightRays, true),
             other => (other, false),
         };
-        let key = if six {
+        let key = if velocity {
+            requested
+        } else if six {
             match kind {
                 Kind::LightSprites => Kind::SixLightSprites,
                 Kind::LightMeshes => Kind::SixLightMeshes,
@@ -2325,15 +2561,22 @@ impl Renderer {
             kind
         };
         let source = match kind {
-            Kind::Sprites | Kind::LightSprites => {
-                format!("{SPRITE_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}")
-            }
+            Kind::Sprites | Kind::LightSprites => format!(
+                "{SPRITE_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}"
+            ),
             Kind::Meshes | Kind::LightMeshes => {
-                format!("{MESH_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}")
+                format!("{MESH_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}")
             }
-            Kind::Text => format!("{TEXT_SHADER}{LIGHT_SHADER}{FOG_SHADER}"),
+            Kind::Text => format!("{TEXT_SHADER}{LIGHT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}"),
             Kind::PointLights => format!("{POINT_LIGHT_SHADER}{SIX_OUT_SHADER}"),
-            Kind::Rays | Kind::LightRays => format!("{RAY_SHADER}{NOISE_SHADER}{SIX_OUT_SHADER}"),
+            Kind::Rays | Kind::LightRays => {
+                format!("{RAY_SHADER}{NOISE_SHADER}{SIX_OUT_SHADER}{VELOCITY_SHADER}")
+            }
+            Kind::MotionTiles => format!("{OFFSCREEN_SHADER}{}", motion_max_fs(MOTION_TILE, 0)),
+            Kind::MotionNeighbors => format!("{OFFSCREEN_SHADER}{}", motion_max_fs(1, 1)),
+            Kind::MotionBlur => {
+                format!("const TILE: i32 = {MOTION_TILE};\n{OFFSCREEN_SHADER}{MOTION_BLUR_FS}")
+            }
             Kind::DistortProcedural | Kind::DistortTexture => {
                 format!("{DISTORTION_SHADER}{NOISE_SHADER}")
             }
@@ -2341,8 +2584,12 @@ impl Renderer {
             Kind::SixLightSprites
             | Kind::SixLightMeshes
             | Kind::SixPointLights
-            | Kind::SixLightRays => {
-                unreachable!("six-way kinds map to their light kinds")
+            | Kind::SixLightRays
+            | Kind::VelSprites
+            | Kind::VelMeshes
+            | Kind::VelText
+            | Kind::VelRays => {
+                unreachable!("six-way and velocity kinds map to their base kinds")
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::Blur => format!("{OFFSCREEN_SHADER}{BLUR_FS}"),
@@ -2462,8 +2709,12 @@ impl Renderer {
             Kind::SixLightSprites
             | Kind::SixLightMeshes
             | Kind::SixPointLights
-            | Kind::SixLightRays => {
-                unreachable!("six-way kinds map to their light kinds")
+            | Kind::SixLightRays
+            | Kind::VelSprites
+            | Kind::VelMeshes
+            | Kind::VelText
+            | Kind::VelRays => {
+                unreachable!("six-way and velocity kinds map to their base kinds")
             }
             Kind::DistortProcedural | Kind::DistortTexture => PipelineDesc {
                 label: "distortion",
@@ -2486,6 +2737,25 @@ impl Renderer {
                 })],
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: Some(ADD),
+                samples,
+            },
+            Kind::MotionTiles | Kind::MotionNeighbors | Kind::MotionBlur => PipelineDesc {
+                label: "motion blur",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: if kind == Kind::MotionBlur {
+                    &[
+                        Some(&self.composite_layout),
+                        Some(&self.params_layout),
+                        Some(&self.composite_layout),
+                    ]
+                } else {
+                    &[Some(&self.composite_layout), Some(&self.params_layout)]
+                },
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
                 samples,
             },
             Kind::Distort => PipelineDesc {
@@ -2549,7 +2819,23 @@ impl Renderer {
                 samples,
             },
         };
-        let pipeline = if six {
+        let pipeline = if velocity {
+            let velocity_target = wgpu::ColorTargetState {
+                format: OFFSET_FORMAT,
+                blend: over,
+                write_mask: wgpu::ColorWrites::ALL,
+            };
+            let color = wgpu::ColorTargetState {
+                format: desc.format,
+                blend: desc.blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            };
+            let desc = PipelineDesc {
+                entry: "fs_velocity",
+                ..desc
+            };
+            create_pipeline_with(gpu, desc, vec![Some(color), Some(velocity_target)])
+        } else if six {
             let entry = if kind == Kind::PointLights {
                 "fs_six"
             } else {
@@ -3409,6 +3695,30 @@ impl Renderer {
                 params_slots.push(distort_params(viewport, layout.rect()));
             }
         }
+        // Motion blur: the groups whose sprites or meshes moved over the step.
+        let blur = frame.motion_blur;
+        let moving: Vec<bool> = (0..groups.len())
+            .map(|i| {
+                let draws = &batches.draws[runs[i].clone()];
+                self.motion_blur
+                    && blur.is_on()
+                    && draws.iter().any(|d| {
+                        matches!(
+                            d.source,
+                            Source::Page(_) | Source::SwayPage(_) | Source::Mesh { .. }
+                        ) && batches.instances[d.instances.start as usize..d.instances.end as usize]
+                            .iter()
+                            .any(|i| i.motion != [0.0; 6])
+                    })
+            })
+            .collect();
+        let mut motion_slots = vec![0; groups.len()];
+        for (i, layout) in layouts.iter().enumerate() {
+            if moving[i] {
+                motion_slots[i] = params_slots.len();
+                params_slots.push(motion_params(layout.viewport, blur.samples, blur.shutter));
+            }
+        }
         let final_slot = params_slots.len();
         params_slots.push(final_params(&finish, bloom_amount, graded.is_some()));
         self.params.write(gpu, &self.params_layout, &params_slots);
@@ -3464,6 +3774,9 @@ impl Renderer {
         if self.group_offsets.len() < groups.len() {
             self.group_offsets.resize_with(groups.len(), || None);
         }
+        if self.group_motion.len() < groups.len() {
+            self.group_motion.resize_with(groups.len(), || None);
+        }
         let light_format = if self.hdr {
             HDR_GROUP_FORMAT
         } else {
@@ -3488,7 +3801,21 @@ impl Renderer {
                 group_format,
                 size,
             );
-            if blur_slots[i].is_some() {
+            if moving[i] {
+                let tiles = (size.0.div_ceil(MOTION_TILE), size.1.div_ceil(MOTION_TILE));
+                let made = self.group_motion[i]
+                    .as_ref()
+                    .is_some_and(|[v, t, _]| v.size == size && t.size == tiles);
+                if !made {
+                    let fit = |size| {
+                        let mut slot = None;
+                        fit_offscreen(&mut slot, gpu, layout, sampler, OFFSET_FORMAT, size);
+                        slot.expect("an offscreen target")
+                    };
+                    self.group_motion[i] = Some([fit(size), fit(tiles), fit(tiles)]);
+                }
+            }
+            if blur_slots[i].is_some() || moving[i] {
                 fit_offscreen(
                     &mut self.group_scratch[i],
                     gpu,
@@ -3502,6 +3829,19 @@ impl Renderer {
             if samples > 1 {
                 self.msaa_view(gpu, group_format, size);
                 msaa_used.push((group_format, size));
+                if moving[i] {
+                    self.msaa_view(gpu, OFFSET_FORMAT, size);
+                    msaa_used.push((OFFSET_FORMAT, size));
+                }
+            }
+            if moving[i] {
+                for kind in VELOCITY_KINDS {
+                    self.pipeline(gpu, kind, group_format, samples);
+                }
+                for kind in [Kind::MotionTiles, Kind::MotionNeighbors] {
+                    self.pipeline(gpu, kind, OFFSET_FORMAT, 1);
+                }
+                self.pipeline(gpu, Kind::MotionBlur, group_format, 1);
             }
             for kind in ITEM_KINDS {
                 self.pipeline(gpu, kind, group_format, samples);
@@ -3619,6 +3959,7 @@ impl Renderer {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let group_targets = || self.group_targets[..groups.len()].iter().flatten();
         let transparent = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+        let mut results: Vec<&Offscreen> = Vec::with_capacity(groups.len());
         for (i, (offscreen, samples)) in group_targets().zip(&group_samples).enumerate() {
             let size = layouts[i].size();
             // The group's lights, added into its light buffer.
@@ -3636,6 +3977,7 @@ impl Renderer {
                             globals: self.globals.offset(1 + layouts.len() + i),
                             light: None,
                             six: light.six,
+                            velocity: false,
                         };
                         let draws = &batches.light_draws[light_runs[i].clone()];
                         resources.draw(&mut pass, draws, &setup, timer, &query);
@@ -3646,17 +3988,27 @@ impl Renderer {
                 None => &self.no_light.bind_group,
             };
             let msaa = (*samples > 1).then(|| &self.msaa[&(group_format, size)]);
+            let motion = self.group_motion[i].as_ref().filter(|_| moving[i]);
             let query = timer.begin_pass("frame", &mut encoder);
             {
                 let label = "layer group";
-                let mut pass = begin_pass(
-                    &mut encoder,
-                    label,
-                    &offscreen.view,
-                    msaa,
-                    transparent,
-                    &query,
-                );
+                let mut pass = match motion {
+                    Some([velocity, _, _]) => {
+                        let velocity_msaa =
+                            (*samples > 1).then(|| &self.msaa[&(OFFSET_FORMAT, size)]);
+                        let color = (&offscreen.view, msaa);
+                        let velocity = (&velocity.view, velocity_msaa);
+                        begin_velocity_pass(&mut encoder, color, velocity, &query)
+                    }
+                    None => begin_pass(
+                        &mut encoder,
+                        label,
+                        &offscreen.view,
+                        msaa,
+                        transparent,
+                        &query,
+                    ),
+                };
                 let draws = &batches.draws[runs[i].clone()];
                 let setup = Setup {
                     format: group_format,
@@ -3664,17 +4016,64 @@ impl Renderer {
                     globals: self.globals.offset(1 + i),
                     light: Some(light),
                     six: false,
+                    velocity: motion.is_some(),
                 };
                 resources.draw(&mut pass, draws, &setup, timer, &query);
             }
             timer.end_in_encoder(&mut encoder, query);
-            // The blur: across into the scratch target, then down back into the group's.
+            // The group's result: its target, or its scratch after a motion blur.
+            let mut current = offscreen;
+            // Motion blur: tile maxima, their neighbourhoods', then along them into the scratch.
+            if let Some([velocity, tiles, neighbors]) = motion {
+                let scratch = self.group_scratch[i]
+                    .as_ref()
+                    .expect("a moving group's scratch");
+                let slot = slots.offset(motion_slots[i]);
+                let passes = [
+                    (velocity, tiles, Kind::MotionTiles, None),
+                    (tiles, neighbors, Kind::MotionNeighbors, None),
+                    (offscreen, scratch, Kind::MotionBlur, Some(neighbors)),
+                ];
+                for (from, into, kind, tiles) in passes {
+                    let format = if kind == Kind::MotionBlur {
+                        group_format
+                    } else {
+                        OFFSET_FORMAT
+                    };
+                    let query = timer.begin_pass("frame", &mut encoder);
+                    {
+                        let mut pass = begin_pass(
+                            &mut encoder,
+                            "motion",
+                            &into.view,
+                            None,
+                            transparent,
+                            &query,
+                        );
+                        pass.set_pipeline(&self.pipelines[&(kind, format, 1)]);
+                        pass.set_bind_group(0, &from.bind_group, &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slot]);
+                        if let Some(tiles) = tiles {
+                            pass.set_bind_group(2, &tiles.bind_group, &[]);
+                        }
+                        pass.draw(0..3, 0..1);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                }
+                current = scratch;
+            }
+            // The blur: across into the other target, then down back.
             if let Some(slot) = blur_slots[i] {
                 let scratch = self.group_scratch[i]
                     .as_ref()
                     .expect("a blurred group's scratch");
+                let other = if std::ptr::eq(current, offscreen) {
+                    scratch
+                } else {
+                    offscreen
+                };
                 let blur = &self.pipelines[&(Kind::Blur, group_format, 1)];
-                let directions = [(offscreen, scratch, slot), (scratch, offscreen, slot + 1)];
+                let directions = [(current, other, slot), (other, current, slot + 1)];
                 for (from, into, slot) in directions {
                     let query = timer.begin_pass("frame", &mut encoder);
                     {
@@ -3706,16 +4105,18 @@ impl Renderer {
                         globals: self.globals.offset(1 + i),
                         light: None,
                         six: false,
+                        velocity: false,
                     };
                     let draws = &batches.distortion_draws[distortion_runs[i].clone()];
                     resources.draw(&mut pass, draws, &setup, timer, &query);
                 }
                 timer.end_in_encoder(&mut encoder, query);
             }
+            results.push(current);
         }
-        // Draws groups `range`'s targets (the inside of their guard bands) over the pass.
+        // Draws groups `range`'s results (the inside of their guard bands) over the pass.
         let composite = |pass: &mut wgpu::RenderPass, range: std::ops::Range<usize>| {
-            let targets = group_targets().zip(&composite_slots);
+            let targets = results.iter().copied().zip(&composite_slots);
             for (offscreen, slot) in targets.skip(range.start).take(range.len()) {
                 pass.set_bind_group(0, &offscreen.bind_group, &[]);
                 pass.set_bind_group(1, &slots.bind_group, &[slots.offset(*slot)]);
@@ -3830,6 +4231,7 @@ impl Renderer {
             globals: self.globals.offset(0),
             light: Some(&self.no_light.bind_group),
             six: false,
+            velocity: false,
         };
         let frame_query = timer.begin_pass("frame", &mut encoder);
         {

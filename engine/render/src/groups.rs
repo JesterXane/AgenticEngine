@@ -146,15 +146,19 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                 }
             }
             _ => {
-                let (group, view, matrix) = match index {
+                let (group, view, matrix, views) = match index {
                     Some(i) => {
-                        let view = groups[i].view(frame.view);
-                        (groups[i].clone(), view, view.matrix(viewport))
+                        let g = &groups[i];
+                        let view = g.view(frame.view);
+                        let step = |v: View| g.view(v).matrix(viewport);
+                        let views = (step(frame.views.0), step(frame.views.1));
+                        (g.clone(), view, view.matrix(viewport), views)
                     }
                     None => (
                         LayerGroup::new(item.layer..=item.layer),
                         frame.view,
                         frame.world.view,
+                        frame.world.views,
                     ),
                 };
                 out.push((
@@ -165,6 +169,7 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                         frame: Frame {
                             world: PassFrame {
                                 view: matrix,
+                                views,
                                 items: vec![item.clone()],
                                 fog: frame.world.fog.clone(),
                                 lighting: frame.world.lighting.clone(),
@@ -172,15 +177,18 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                             },
                             screen: PassFrame {
                                 view: Affine::IDENTITY,
+                                views: (Affine::IDENTITY, Affine::IDENTITY),
                                 items: Vec::new(),
                                 fog: Vec::new(),
                                 lighting: Vec::new(),
                                 wind: frame.screen.wind,
                             },
                             view,
+                            views: frame.views,
                             time: frame.time,
                             bloom: frame.bloom,
                             finish: frame.finish,
+                            motion_blur: frame.motion_blur,
                         },
                     },
                 ));

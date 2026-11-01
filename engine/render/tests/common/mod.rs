@@ -22,6 +22,8 @@
 //! - The motion scene: a striped background bent by a shockwave ring and left alone by a
 //!   neutral texture distortion in a back group, a front square over the ring, and a swaying
 //!   blade.
+//! - The motion blur scenes: a square moving 20 pixels a step and a still one over a still
+//!   background, and a camera pan past a still square.
 //! - The finish scene: a grey strip from black to 4 times white, a reddish square graded by a
 //!   mix of a red-blue swap LUT and the identity, under exposure and a vignette, and a UI
 //!   square.
@@ -2065,6 +2067,135 @@ pub fn check_motion_scene(with: &[u8], without: &[u8]) -> Result<(), String> {
     for (what, (x, y), white) in blade {
         if (at(with, x, y) == [255; 4]) != white {
             return Err(format!("{what}: ({x}, {y}) is {:?}", at(with, x, y)));
+        }
+    }
+    Ok(())
+}
+
+pub const BLUR_SIZE: (u32, u32) = (128, 72);
+const BLUR_VIEWPORT: (f64, f64) = (128.0, 72.0);
+
+/// A motion blur scene in viewport pixels, a step after the last, with motion blur at shutter
+/// 0.5 when `on`. Groups -10 to -1 (a dark grey background over the whole view, still) and 1
+/// to 10. Without `pan`: a white square moving from (20, 20) to (40, 20) over the step, and a
+/// still one at (100, 50). With `pan`: the camera pans 20 units right over the step past a
+/// still white square at world (60, 20) (drawn at (40, 20)).
+pub fn draw_motion_blur_scene(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    pan: bool,
+    on: bool,
+) {
+    use engine_render::groups::LayerGroup;
+    use engine_render::motion::MotionBlur;
+    if renderer.region(WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=-1), LayerGroup::new(1..=10)])
+        .unwrap();
+    let mut scene = Scene::default();
+    untoned(&mut scene);
+    if on {
+        scene.teleport_motion_blur(MotionBlur::new(0.5)).unwrap();
+    }
+    let start = View {
+        center: (64.0, 36.0),
+        zoom: 1.0,
+    };
+    scene.teleport_view(start);
+    let world = Pass::World;
+    let grey = Color::linear(0.05, 0.05, 0.05, 1.0);
+    let background = scene.add(
+        world,
+        None,
+        -5,
+        white_sprite(128.0, 72.0, grey),
+        Transform::IDENTITY,
+    );
+    let white = Color::WHITE;
+    let square = if pan {
+        scene.add(
+            world,
+            None,
+            5,
+            white_sprite(8.0, 8.0, white),
+            Transform::at(60.0, 20.0),
+        )
+    } else {
+        scene.add(
+            world,
+            None,
+            5,
+            white_sprite(8.0, 8.0, white),
+            Transform::at(100.0, 50.0),
+        );
+        scene.add(
+            world,
+            None,
+            5,
+            white_sprite(8.0, 8.0, white),
+            Transform::at(20.0, 20.0),
+        )
+    };
+    scene.begin_step();
+    if pan {
+        // The background moves with the camera, so it stays still on screen.
+        scene.set_transform(background, Transform::at(20.0, 0.0));
+        scene.set_view(View {
+            center: (84.0, 36.0),
+            ..start
+        });
+    } else {
+        scene.set_transform(square, Transform::at(40.0, 20.0));
+    }
+    let frame = scene.frame(1.0, BLUR_VIEWPORT);
+    renderer.render(gpu, &frame, BLUR_VIEWPORT, target, Color::BLACK);
+}
+
+/// With blur against without, for the moving square: it smears behind and ahead, while the
+/// still square and the still background are exact. Native only: WebGL2 has no motion blur.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check_motion_blur_scene(with: &[u8], without: &[u8]) -> Result<(), String> {
+    let at = |rgba: &[u8], x: u32, y: u32| pixel(rgba, BLUR_SIZE.0, x, y);
+    for (what, (x, y)) in [("behind", (37, 24)), ("ahead", (50, 24))] {
+        if at(with, x, y)[0] <= at(without, x, y)[0] + 20 {
+            return Err(format!(
+                "the moving square smears {what}: ({x}, {y}) is {:?} against {:?}",
+                at(with, x, y),
+                at(without, x, y)
+            ));
+        }
+    }
+    for y in (0..BLUR_SIZE.1).step_by(3) {
+        for x in (0..BLUR_SIZE.0).step_by(3) {
+            let near_mover = (16..72).contains(&x) && (8..40).contains(&y);
+            if !near_mover && at(with, x, y) != at(without, x, y) {
+                return Err(format!(
+                    "away from the moving square, ({x}, {y}) is {:?} against {:?}",
+                    at(with, x, y),
+                    at(without, x, y)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// With blur against without, for the pan: the still square's edges smear. Native only.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check_panned_blur(with: &[u8], without: &[u8]) -> Result<(), String> {
+    let at = |rgba: &[u8], x: u32, y: u32| pixel(rgba, BLUR_SIZE.0, x, y);
+    for (x, y) in [(37, 24), (50, 24)] {
+        if at(with, x, y)[0] <= at(without, x, y)[0] + 20 {
+            return Err(format!(
+                "the pan smears the still square: ({x}, {y}) is {:?} against {:?}",
+                at(with, x, y),
+                at(without, x, y)
+            ));
         }
     }
     Ok(())

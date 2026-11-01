@@ -411,6 +411,22 @@ async fn distortion_and_sway_match_their_golden_on_swiftshader() {
     assert_pixels("motion", r, common::MOTION_SIZE, &drawn[0], &MOTION_GOLDENS);
 }
 
+/// WebGL2 is the baseline tier: motion blur changes nothing there.
+#[wasm_bindgen_test]
+async fn motion_blur_is_native_only() {
+    let mut drawn = Vec::new();
+    for on in [true, false] {
+        let gpu = gpu_swiftshader().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, true).unwrap();
+        assert!(!renderer.motion_blur_supported());
+        let target = Target::new(&gpu, common::BLUR_SIZE);
+        common::draw_motion_blur_scene(&gpu, &mut renderer, &target, false, on);
+        drawn.push(read_rgba(&gpu, &target).await.unwrap());
+    }
+    assert!(drawn[0] == drawn[1]);
+}
+
 #[wasm_bindgen_test]
 async fn hdr_keeps_light_above_white_until_the_output_on_swiftshader() {
     use engine_render::renderer::Renderer;

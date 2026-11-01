@@ -34,7 +34,7 @@ use crate::transform::Affine;
 use std::ops::Range;
 
 /// The size of one instance in the vertex buffer (WebGL2 allows strides up to 255).
-pub const INSTANCE_BYTES: u64 = 120;
+pub const INSTANCE_BYTES: u64 = 144;
 
 /// One sprite or mesh as the GPU draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -55,6 +55,9 @@ pub struct Instance {
     /// A swaying sprite's free-end shift (over its width), stiffness, segments, and 1 if its
     /// top is free (all 0 without sway).
     pub sway: [f32; 4],
+    /// The step's motion in viewport pixels: the current step's affine less the previous
+    /// step's ([`crate::motion`]); all 0 for still items, lights and the screen pass.
+    pub motion: [f32; 6],
 }
 
 impl Instance {
@@ -73,6 +76,8 @@ impl Instance {
             &self.fog_ramp,
             &self.light,
             &self.sway,
+            &self.motion[..4],
+            &self.motion[4..],
         ];
         write_floats(
             bytes,
@@ -447,6 +452,7 @@ fn sprite_instance(
         fog_ramp: shading.fog_ramp,
         light: shading.light,
         sway: [0.0; 4],
+        motion: [0.0; 6],
     };
     Some((Source::Page(r.page), instance))
 }
@@ -468,6 +474,7 @@ fn mesh_instance(
         fog_ramp: shading.fog_ramp,
         light: shading.light,
         sway: [0.0; 4],
+        motion: [0.0; 6],
     };
     Some((Source::Mesh { mesh, bucket }, instance))
 }
@@ -618,6 +625,8 @@ pub fn batch_passes<'a>(
                     drawn
                 }
             };
+            let mut instance = instance;
+            instance.motion = item_motion(pass, item);
             let n = out.instances.len() as u32;
             out.instances.push(instance);
             push_draw(&mut out.draws, source, n);
@@ -696,6 +705,24 @@ fn push_light(
     let n = out.instances.len() as u32;
     out.instances.push(instance);
     push_draw(&mut out.light_draws, source, n);
+}
+
+/// A sprite's or mesh's step motion in viewport pixels: through the pass's views and the
+/// item's transforms at the previous and current steps.
+fn item_motion(pass: &PassFrame, item: &DrawItem) -> [f32; 6] {
+    let quad = match item.visual {
+        Visual::Sprite(sprite) => {
+            let (w, h) = sprite.size;
+            Affine {
+                m: [w, 0.0, 0.0, h, -sprite.anchor.0 * w, -sprite.anchor.1 * h],
+            }
+        }
+        _ => Affine::IDENTITY,
+    };
+    let at = |view: Affine, transform: Affine| view.then_local(transform).then_local(quad);
+    let previous = at(pass.views.0, item.previous);
+    let current = at(pass.views.1, item.current);
+    crate::motion::step_motion(previous, current).map(|v| v as f32)
 }
 
 /// Adds a distortion's instance and offset-buffer draw, or counts it skipped. Strengths and

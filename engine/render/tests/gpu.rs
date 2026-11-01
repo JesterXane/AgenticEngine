@@ -1058,6 +1058,63 @@ fn distortion_leaves_8_bit_alone() {
     }
 }
 
+/// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const MOTION_BLUR_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x50d484bdbf258586),
+    (Rasterizer::Lavapipe, 0xf17774eb4082e2f8),
+];
+
+/// A motion blur scene with blur on and off, in one renderer each.
+fn draw_motion_blur(r: Rasterizer, hdr: bool, pan: bool) -> [Vec<u8>; 2] {
+    let gpu = gpu(r).unwrap();
+    [true, false].map(|on| {
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::BLUR_SIZE);
+        common::draw_motion_blur_scene(&gpu, &mut renderer, &target, pan, on);
+        block_on(read_rgba(&gpu, &target)).unwrap()
+    })
+}
+
+#[test]
+fn the_native_tier_has_motion_blur() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        assert!(common::renderer(&gpu, 1).motion_blur_supported(), "{r:?}");
+    }
+}
+
+#[test]
+fn motion_blur_matches_its_golden() {
+    for r in NATIVE {
+        let [with, without] = draw_motion_blur(r, true, false);
+        common::check_motion_blur_scene(&with, &without).unwrap_or_else(|e| {
+            panic!(
+                "{r:?}: {e}{}",
+                write_failure("motion-blur", r, common::BLUR_SIZE, &with)
+            )
+        });
+        assert_pixels(
+            "motion-blur",
+            r,
+            common::BLUR_SIZE,
+            &with,
+            &MOTION_BLUR_GOLDENS,
+        );
+    }
+}
+
+#[test]
+fn motion_blur_works_in_8_bit_and_follows_the_camera() {
+    for r in NATIVE {
+        let [with, without] = draw_motion_blur(r, false, false);
+        common::check_motion_blur_scene(&with, &without)
+            .unwrap_or_else(|e| panic!("{r:?} 8-bit: {e}"));
+        let [with, without] = draw_motion_blur(r, true, true);
+        common::check_panned_blur(&with, &without).unwrap_or_else(|e| panic!("{r:?} pan: {e}"));
+    }
+}
+
 #[test]
 fn hdr_keeps_light_above_white_until_the_output() {
     use engine_render::renderer::Renderer;

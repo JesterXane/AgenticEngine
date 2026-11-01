@@ -24,6 +24,7 @@ use crate::distortion::Distortion;
 use crate::finish::Finish;
 use crate::fog::{self, FogRange};
 use crate::light::{Light, LightRange, Ray};
+use crate::motion::MotionBlur;
 use crate::ramp;
 use crate::sway::{Sway, Wind};
 use crate::transform::{Affine, Transform};
@@ -137,24 +138,27 @@ impl View {
     }
 }
 
-/// One thing to draw: its node, layer, transform into its pass's space, visual, lit amount and
-/// sway.
+/// One thing to draw: its node, layer, transform into its pass's space (interpolated, and at the
+/// previous and current steps, for motion blur), visual, lit amount and sway.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawItem {
     pub node: Handle,
     pub layer: i32,
     pub transform: Affine,
+    pub previous: Affine,
+    pub current: Affine,
     pub visual: Visual,
     pub lit: f32,
     pub sway: Option<Sway>,
 }
 
 /// A pass's items in draw order, the map from its space to logical viewport pixels, and its
-/// fog and ambient light ranges (none for the screen pass), and the wind (calm for the screen
-/// pass).
+/// fog and ambient light ranges (none for the screen pass), the wind (calm for the screen
+/// pass), and its views at the previous and current steps (identity for the screen pass).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PassFrame {
     pub view: Affine,
+    pub views: (Affine, Affine),
     pub items: Vec<DrawItem>,
     pub fog: Vec<FogRange>,
     pub lighting: Vec<LightRange>,
@@ -163,15 +167,18 @@ pub struct PassFrame {
 
 /// Everything a backend draws for one frame: the world pass, then the screen pass on top, the
 /// interpolated view the world pass was made with (layer groups see it through their parallax
-/// and zoom), the interpolated scene time in seconds, and the interpolated bloom and finish.
+/// and zoom) and the views at the previous and current steps, the interpolated scene time in
+/// seconds, and the interpolated bloom, finish and motion blur.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     pub world: PassFrame,
     pub screen: PassFrame,
     pub view: View,
+    pub views: (View, View),
     pub time: f64,
     pub bloom: Bloom,
     pub finish: Finish,
+    pub motion_blur: MotionBlur,
 }
 
 #[derive(Clone, Debug)]
@@ -206,6 +213,8 @@ pub struct Scene {
     finish_current: Finish,
     wind_previous: Wind,
     wind_current: Wind,
+    motion_previous: MotionBlur,
+    motion_current: MotionBlur,
 }
 
 impl Default for Scene {
@@ -231,6 +240,8 @@ impl Default for Scene {
             finish_current: Finish::DEFAULT,
             wind_previous: Wind::DEFAULT,
             wind_current: Wind::DEFAULT,
+            motion_previous: MotionBlur::OFF,
+            motion_current: MotionBlur::OFF,
         }
     }
 }
@@ -394,6 +405,7 @@ impl Scene {
         self.bloom_previous = self.bloom_current;
         self.finish_previous = self.finish_current;
         self.wind_previous = self.wind_current;
+        self.motion_previous = self.motion_current;
     }
 
     /// The world pass's new view, blended from the previous step's.
@@ -478,6 +490,26 @@ impl Scene {
         Ok(())
     }
 
+    /// The motion blur settings (off unless set; native tier only).
+    pub fn motion_blur(&self) -> MotionBlur {
+        self.motion_current
+    }
+
+    /// New motion blur settings (checked by [`MotionBlur::check`]), blended from the previous
+    /// step's (the samples cut).
+    pub fn set_motion_blur(&mut self, blur: MotionBlur) -> Result<(), String> {
+        blur.check()?;
+        self.motion_current = blur;
+        Ok(())
+    }
+
+    /// New motion blur settings, without blending.
+    pub fn teleport_motion_blur(&mut self, blur: MotionBlur) -> Result<(), String> {
+        self.set_motion_blur(blur)?;
+        self.motion_previous = blur;
+        Ok(())
+    }
+
     /// The final pass's settings ([`Finish::DEFAULT`] unless set).
     pub fn finish(&self) -> Finish {
         self.finish_current
@@ -498,7 +530,13 @@ impl Scene {
         Ok(())
     }
 
-    fn pass_frame(&self, pass: Pass, view: Affine, alpha: f64) -> PassFrame {
+    fn pass_frame(
+        &self,
+        pass: Pass,
+        view: Affine,
+        views: (Affine, Affine),
+        alpha: f64,
+    ) -> PassFrame {
         let (fog, lighting, wind) = match pass {
             Pass::World => (
                 fog::blend(&self.fog_previous, &self.fog_current, alpha),
@@ -509,18 +547,22 @@ impl Scene {
         };
         let mut items = Vec::new();
         // Depth-first, parents before children, in insertion order.
-        let mut stack: Vec<(Handle, Affine)> = self.roots[pass.index()]
+        // Each node's parent's transform interpolated, at the previous step and at the current.
+        let identity = (Affine::IDENTITY, Affine::IDENTITY, Affine::IDENTITY);
+        let mut stack: Vec<(Handle, (Affine, Affine, Affine))> = self.roots[pass.index()]
             .iter()
             .rev()
-            .map(|&h| (h, Affine::IDENTITY))
+            .map(|&h| (h, identity))
             .collect();
-        while let Some((handle, parent)) = stack.pop() {
+        while let Some((handle, (parent, parent_previous, parent_current))) = stack.pop() {
             let node = self.nodes.get(handle).expect("tree links stay valid");
             if !node.visible {
                 continue;
             }
             let local = Transform::lerp(&node.previous, &node.current, alpha);
             let transform = parent.then_local(local.matrix());
+            let previous = parent_previous.then_local(node.previous.matrix());
+            let current = parent_current.then_local(node.current.matrix());
             // Groups draw nothing, and the screen pass is never lit or bent.
             let world_only = matches!(node.visual, Visual::Light(_) | Visual::Distortion(_));
             let light = world_only && pass == Pass::Screen;
@@ -529,16 +571,20 @@ impl Scene {
                     node: handle,
                     layer: node.layer,
                     transform,
+                    previous,
+                    current,
                     visual: node.visual,
                     lit: node.lit,
                     sway: node.sway,
                 });
             }
-            stack.extend(node.children.iter().rev().map(|&h| (h, transform)));
+            let chain = (transform, previous, current);
+            stack.extend(node.children.iter().rev().map(|&h| (h, chain)));
         }
         items.sort_by_key(|item| item.layer);
         PassFrame {
             view,
+            views,
             items,
             fog,
             lighting,
@@ -558,12 +604,27 @@ impl Scene {
             zoom: f64::lerp(&self.view_previous.zoom, &self.view_current.zoom, alpha),
         };
         Frame {
-            world: self.pass_frame(Pass::World, view.matrix(viewport), alpha),
-            screen: self.pass_frame(Pass::Screen, Affine::IDENTITY, alpha),
+            world: self.pass_frame(
+                Pass::World,
+                view.matrix(viewport),
+                (
+                    self.view_previous.matrix(viewport),
+                    self.view_current.matrix(viewport),
+                ),
+                alpha,
+            ),
+            screen: self.pass_frame(
+                Pass::Screen,
+                Affine::IDENTITY,
+                (Affine::IDENTITY, Affine::IDENTITY),
+                alpha,
+            ),
             view,
+            views: (self.view_previous, self.view_current),
             time: f64::lerp(&self.time_previous, &self.time_current, alpha),
             bloom: Bloom::lerp(&self.bloom_previous, &self.bloom_current, alpha),
             finish: Finish::lerp(&self.finish_previous, &self.finish_current, alpha),
+            motion_blur: MotionBlur::lerp(&self.motion_previous, &self.motion_current, alpha),
         }
     }
 }
