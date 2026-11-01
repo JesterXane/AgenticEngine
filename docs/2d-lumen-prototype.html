@@ -1,0 +1,941 @@
+<title>2D Lumen Prototype</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: the live canvas is the hero; a control strip sits under it; notes follow in two columns that stack on phones */
+:root {
+  --bg: #EDEFF3;
+  --surface: #FFFFFF;
+  --ink: #181B22;
+  --muted: #586072;
+  --line: #D3D8E1;
+  --accent: #9C5A0E;
+  --accent-soft: #F6E7D2;
+  --accent-ink: #FFF8EE;
+  --stage: #07080C;
+  --display: "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E1016; --surface: #161922; --ink: #E5E8EF; --muted: #939BAD; --line: #2A2F3C;
+    --accent: #EBAA4C; --accent-soft: #33260F; --accent-ink: #1A1206; --stage: #04050A;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E1016; --surface: #161922; --ink: #E5E8EF; --muted: #939BAD; --line: #2A2F3C;
+  --accent: #EBAA4C; --accent-soft: #33260F; --accent-ink: #1A1206; --stage: #04050A;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: var(--body); font-size: 16px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1120px; margin: 0 auto; padding-block: 32px 64px; display: grid; gap: 28px; }
+.eyebrow { margin: 0; font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+h1 { margin: 4px 0 8px; font-family: var(--display); font-weight: 600; font-size: clamp(30px, 5vw, 44px); line-height: 1.05; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { margin: 0 0 10px; font-family: var(--display); font-weight: 600; font-size: 21px; line-height: 1.2; text-wrap: balance; }
+h3 { margin: 0 0 6px; font-family: var(--display); font-weight: 500; font-size: 17px; letter-spacing: 0.01em; }
+p { margin: 0; }
+.lede { max-width: 68ch; color: var(--muted); }
+
+.stage-wrap { display: grid; gap: 10px; }
+.stage { position: relative; background: var(--stage); border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 10; max-width: 100%; }
+#view { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.chip {
+  position: absolute; top: 12px; padding: 4px 10px; border-radius: 6px;
+  font-family: var(--mono); font-size: 12px; letter-spacing: 0.04em;
+  background: rgba(6, 7, 11, 0.72); color: #E9ECF2; pointer-events: none; white-space: nowrap;
+}
+.chip-left { left: 12px; }
+.chip-right { right: 12px; }
+.chip b { color: #F2B65C; font-weight: 500; }
+.split { position: absolute; top: 0; bottom: 0; width: 28px; margin-left: -14px; cursor: ew-resize; touch-action: none; outline: none; }
+.split::before { content: ""; position: absolute; top: 0; bottom: 0; left: 13px; width: 2px; background: rgba(240, 242, 248, 0.85); }
+.split-knob {
+  position: absolute; top: 50%; left: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%;
+  background: #EBAA4C; border: 2px solid #07080C; box-shadow: 0 0 0 1px rgba(240,242,248,0.6);
+}
+.split:focus-visible .split-knob { box-shadow: 0 0 0 3px #F5F7FB; }
+.fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: #E5E8EF; }
+.fallback p { max-width: 46ch; }
+.hint { font-size: 14px; color: var(--muted); }
+
+.controls {
+  display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-end;
+  padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+}
+.ctl { display: grid; gap: 6px; min-width: 0; }
+.ctl-label { font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button {
+  font: 500 14px/1 var(--body); padding: 9px 12px; border: 0; background: transparent; color: var(--ink); cursor: pointer;
+  border-right: 1px solid var(--line); white-space: nowrap;
+}
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.seg button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toggles { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.tog { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; user-select: none; }
+.tog input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+.range-row { display: flex; align-items: center; gap: 10px; }
+.range-row input { width: 150px; accent-color: var(--accent); }
+.range-row output { font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; min-width: 3.5ch; }
+.btn {
+  font: 500 14px/1 var(--body); padding: 9px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--ink);
+}
+.btn:hover { border-color: var(--accent); }
+.stats { font-family: var(--mono); font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+.compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.side { padding: 18px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.side ul, .side ol, .notes ul, .notes ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; }
+.side .tag { display: inline-block; margin-bottom: 8px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.side.gi .tag { color: var(--accent); }
+.notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+.notes > section { min-width: 0; }
+.notes li, .side li { max-width: 62ch; }
+code { font-family: var(--mono); font-size: 0.88em; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; }
+.res { font-family: var(--mono); font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 760px) {
+  .compare, .notes { grid-template-columns: 1fr; }
+  .wrap { padding-block: 20px 48px; gap: 22px; }
+  .chip { font-size: 11px; top: 8px; padding: 3px 8px; }
+  .chip-left { left: 8px; } .chip-right { right: 8px; }
+}
+</style>
+
+<main class="wrap">
+  <header>
+    <p class="eyebrow">WebGL2 · radiance cascades</p>
+    <h1>2D Lumen prototype</h1>
+    <p class="lede">One scene, two renderers. The left side lights it the way most 2D games do, with point lights. The right side uses 2D global illumination: every bright shape is a light, shadows soften with the size of the light, and light bounces off walls.</p>
+  </header>
+
+  <section class="stage-wrap" aria-label="Renderer comparison">
+    <div class="stage" id="stage">
+      <canvas id="view" aria-label="Top-down dungeon scene lit by both renderers"></canvas>
+      <div class="chip chip-left" id="chipL">Standard 2D lights</div>
+      <div class="chip chip-right" id="chipR"><b>2D GI</b> · radiance cascades</div>
+      <div class="split" id="split" role="slider" tabindex="0" aria-label="Comparison divider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"><span class="split-knob"></span></div>
+      <div class="fallback" id="fallback" hidden><p></p></div>
+    </div>
+    <p class="hint">Move over the scene to steer the lamp. Click or tap to drop a colored light (up to four). Drag the handle to move the divider.</p>
+  </section>
+
+  <section class="controls" aria-label="Renderer controls">
+    <div class="ctl">
+      <span class="ctl-label" id="lblView">View</span>
+      <div class="seg" id="segView" role="group" aria-labelledby="lblView">
+        <button type="button" id="view-split" data-v="0" aria-pressed="true">Split</button>
+        <button type="button" id="view-std" data-v="1" aria-pressed="false">Standard</button>
+        <button type="button" id="view-gi" data-v="2" aria-pressed="false">2D GI</button>
+      </div>
+    </div>
+    <div class="ctl">
+      <span class="ctl-label" id="lblShow">Show</span>
+      <div class="seg" id="segShow" role="group" aria-labelledby="lblShow">
+        <button type="button" id="show-final" data-v="0" aria-pressed="true">Final</button>
+        <button type="button" id="show-light" data-v="2" aria-pressed="false">Light only</button>
+        <button type="button" id="show-sdf" data-v="1" aria-pressed="false">Distance field</button>
+      </div>
+    </div>
+    <div class="ctl">
+      <span class="ctl-label" id="lblRes">GI resolution</span>
+      <div class="seg" id="segRes" role="group" aria-labelledby="lblRes">
+        <button type="button" id="res-high" data-v="512" aria-pressed="true">512 × 320</button>
+        <button type="button" id="res-low" data-v="256" aria-pressed="false">256 × 160</button>
+      </div>
+    </div>
+    <div class="ctl">
+      <label class="ctl-label" for="optExposure">Exposure</label>
+      <div class="range-row">
+        <input type="range" id="optExposure" min="0.3" max="2.5" step="0.05" value="1">
+        <output id="expOut" for="optExposure">1.00</output>
+      </div>
+    </div>
+    <div class="ctl">
+      <span class="ctl-label">Options</span>
+      <div class="toggles">
+        <label class="tog"><input type="checkbox" id="optBounce" checked><span>Bounce light</span></label>
+        <label class="tog"><input type="checkbox" id="optShadows" checked><span>Standard shadows</span></label>
+        <label class="tog"><input type="checkbox" id="optPause"><span>Pause motion</span></label>
+      </div>
+    </div>
+    <button type="button" class="btn" id="clearLights">Clear dropped lights</button>
+  </section>
+  <p class="stats" id="stats" aria-live="off">Starting renderer…</p>
+
+  <section class="compare" aria-label="How each side works">
+    <article class="side">
+      <span class="tag">Left · without GI</span>
+      <h2>Standard 2D lights</h2>
+      <p>Each light is a point with a radius. Brightness fades with distance, and one shadow ray per light checks whether a wall is in the way.</p>
+      <ul>
+        <li>The shape of a light doesn't matter. The neon strip and the fire pit are single points.</li>
+        <li>Shadows are hard-edged, whatever the light's size.</li>
+        <li>Walls are lit by distance alone. Light never bounces.</li>
+        <li>Cost grows with every light you add: lights × pixels × shadow steps.</li>
+      </ul>
+    </article>
+    <article class="side gi">
+      <span class="tag">Right · with GI</span>
+      <h2>2D GI (radiance cascades)</h2>
+      <p>Every pixel gathers light from all directions by marching rays through a distance field. Anything emissive is a light, whatever its shape.</p>
+      <ul>
+        <li>The neon strip lights along its whole length. Big lights give soft shadows.</li>
+        <li>Light bounces: the red wall tints the floor and the teal wall picks up the blue orb.</li>
+        <li>Walls are lit only on the faces that see a light.</li>
+        <li>Cost is fixed. Dropping four more lights doesn't change the cascade work.</li>
+      </ul>
+    </article>
+  </section>
+
+  <div class="notes">
+    <section>
+      <h2>What happens each frame</h2>
+      <ol>
+        <li><strong>Scene.</strong> Draw every shape into an emission + solid texture and an albedo texture. <span class="res" id="resScene">512 × 320</span></li>
+        <li><strong>Jump flood.</strong> Find the nearest wall for every texel in log₂(size) passes. <span class="res" id="resJfa">9 passes</span></li>
+        <li><strong>Distance field.</strong> Turn that into a distance per texel, used by both renderers for ray marching.</li>
+        <li><strong>Lighting.</strong> Standard: loop over lights with falloff and a shadow ray each. GI: 5 cascade passes from far to near, each tracing its distance band and merging the level above. <span class="res" id="resCasc">1024 × 640 each</span></li>
+        <li><strong>Light buffer.</strong> Average cascade 0's four directions into one value per texel. Next frame samples this at ray hits, which is where bounce light comes from.</li>
+        <li><strong>Display.</strong> Redraw shapes and floor tiles at full resolution, multiply by the upsampled light, tone map.</li>
+      </ol>
+    </section>
+    <section>
+      <h2>Taking it into your game</h2>
+      <ul>
+        <li>Swap the scene pass for your own sprite drawing: emitters write color into the emission texture, walls write 1 into its alpha and their color into the albedo texture. Every pass after that stays the same.</li>
+        <li>Run GI at half or quarter of your game's resolution. The display pass upsamples it, so the cost doesn't follow screen size.</li>
+        <li>Lights need high values (10 to 13 here) because a small light covers only a sliver of each pixel's view. Tone mapping keeps the bright spots from clipping.</li>
+        <li>Known artifacts: faint rings around small bright lights, and leaks through walls thinner than about 8 GI texels. The 256 × 160 setting makes both easier to see.</li>
+        <li>Requires WebGL2 with float render targets (<code>EXT_color_buffer_float</code>).</li>
+      </ul>
+    </section>
+  </div>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const canvas = document.getElementById("view");
+  const stage = document.getElementById("stage");
+  const fallback = document.getElementById("fallback");
+  const statsEl = document.getElementById("stats");
+
+  function fail(msg) {
+    fallback.hidden = false;
+    fallback.querySelector("p").textContent = msg;
+    statsEl.textContent = msg;
+  }
+
+  const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: "high-performance" });
+  if (!gl) { fail("This prototype needs WebGL2, and this browser did not provide it."); return; }
+  if (!gl.getExtension("EXT_color_buffer_float") && !gl.getExtension("EXT_color_buffer_half_float")) {
+    fail("This prototype needs floating-point render targets (EXT_color_buffer_float), which this browser or GPU does not offer.");
+    return;
+  }
+
+  // ---------- Shaders ----------
+  const HEAD = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n";
+  const VERT = "#version 300 es\nlayout(location=0) in vec2 aPos;\nvoid main(){ gl_Position = vec4(aPos, 0.0, 1.0); }\n";
+
+  // Scene description shared by the scene pass and the display pass. World is 512 x 320 units.
+  const SCENE_LIB = `
+#define MAXS 40
+#define MAXM 16
+uniform vec4 uShape[MAXS];      // box: cx, cy, hx, hy   circle: cx, cy, r, 0
+uniform vec4 uShapeInfo[MAXS];  // x: 0 box / 1 circle, y: material
+uniform int uShapeCount;
+uniform vec3 uMatAlb[MAXM];
+uniform vec3 uMatEm[MAXM];
+float sdBox(vec2 p, vec2 b){ vec2 d = abs(p) - b; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }
+float sceneDist(vec2 wp, out int mat){
+  float best = 1e9; mat = -1;
+  for (int i = 0; i < MAXS; i++){
+    if (i >= uShapeCount) break;
+    vec4 s = uShape[i];
+    vec4 info = uShapeInfo[i];
+    float d = info.x < 0.5 ? sdBox(wp - s.xy, s.zw) : length(wp - s.xy) - s.z;
+    if (d < best){ best = d; mat = int(info.y + 0.5); }
+  }
+  return best;
+}
+`;
+
+  // 1. Scene pass: emission + solid mask, and albedo
+  const FS_SCENE = HEAD + SCENE_LIB + `
+uniform float uScale;
+layout(location=0) out vec4 oScene;
+layout(location=1) out vec4 oAlb;
+void main(){
+  vec2 wp = gl_FragCoord.xy / uScale;
+  int m; float d = sceneDist(wp, m);
+  if (d <= 0.0 && m >= 0){ oScene = vec4(uMatEm[m], 1.0); oAlb = vec4(uMatAlb[m], 1.0); }
+  else { oScene = vec4(0.0); oAlb = vec4(0.0); }
+}`;
+
+  // 2. Jump flood seed + step
+  const FS_SEED = HEAD + `
+uniform sampler2D uScene;
+out vec4 o;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  o = texelFetch(uScene, p, 0).a > 0.5 ? vec4(vec2(p), 1.0, 0.0) : vec4(0.0);
+}`;
+  const FS_JFA = HEAD + `
+uniform sampler2D uSeed;
+uniform int uStep;
+uniform ivec2 uRes;
+out vec4 o;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec2 pf = vec2(p);
+  float best = 1e20; vec4 bs = vec4(0.0);
+  for (int y = -1; y <= 1; y++){
+    for (int x = -1; x <= 1; x++){
+      ivec2 q = p + ivec2(x, y) * uStep;
+      if (q.x < 0 || q.y < 0 || q.x >= uRes.x || q.y >= uRes.y) continue;
+      vec4 s = texelFetch(uSeed, q, 0);
+      if (s.z > 0.5){ vec2 dd = s.xy - pf; float d = dot(dd, dd); if (d < best){ best = d; bs = s; } }
+    }
+  }
+  o = bs;
+}`;
+  // 3. Distance field (in texels)
+  const FS_DIST = HEAD + `
+uniform sampler2D uSeed;
+out vec4 o;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec4 s = texelFetch(uSeed, p, 0);
+  o = vec4(s.z > 0.5 ? length(s.xy - vec2(p)) : 1e4, 0.0, 0.0, 1.0);
+}`;
+
+  // 4a. Standard point lights with one shadow ray each
+  const FS_STD = HEAD + `
+uniform sampler2D uScene;
+uniform sampler2D uSDF;
+uniform float uScale;
+uniform vec4 uLight[12];    // x, y (world), radius (world), intensity
+uniform vec3 uLightCol[12];
+uniform int uLightCount;
+uniform float uShadows;
+uniform float uAmbient;
+out vec4 o;
+float shadowRay(vec2 a, vec2 b){
+  vec2 v = b - a; float len = length(v);
+  if (len < 1.0) return 1.0;
+  vec2 dir = v / len;
+  float t = 1.0;
+  float res = 1.0;
+  for (int i = 0; i < 96; i++){
+    if (t >= len) return res;
+    ivec2 q = ivec2(a + dir * t);
+    float d = texelFetch(uSDF, q, 0).r;
+    if (d < 0.5){
+      vec3 e = texelFetch(uScene, q, 0).rgb;
+      if (e.r + e.g + e.b > 0.001){ t += 1.0; continue; }  // light shapes don't block light
+      return 0.0;
+    }
+    res = min(res, 28.0 * (d - 0.5) / t);   // slight edge softening so shadows don't stair-step
+    t += max(d - 1.0, 0.75);
+  }
+  return res;
+}
+void main(){
+  vec2 p = gl_FragCoord.xy;
+  bool solid = texelFetch(uScene, ivec2(p), 0).a > 0.5;
+  vec3 L = vec3(uAmbient);
+  for (int i = 0; i < 12; i++){
+    if (i >= uLightCount) break;
+    vec4 l = uLight[i];
+    vec2 lp = l.xy * uScale; float R = l.z * uScale;
+    float d = length(p - lp);
+    if (d >= R) continue;
+    float att = 1.0 - d / R; att *= att;
+    float sh = 1.0;
+    if (!solid && uShadows > 0.5) sh = shadowRay(p, lp);
+    L += uLightCol[i] * l.w * att * sh * (solid ? 0.75 : 1.0);
+  }
+  o = vec4(L, 1.0);
+}`;
+
+  // 4b. Radiance cascade pass. Direction-first layout: the texture is split into
+  // sqrt(rays) x sqrt(rays) tiles, one tile per direction, each holding every probe.
+  const FS_CASCADE = HEAD + `
+uniform sampler2D uScene;
+uniform sampler2D uAlb;
+uniform sampler2D uSDF;
+uniform sampler2D uPrev;   // last frame's light buffer, for bounce
+uniform sampler2D uUpper;  // cascade n+1, already merged
+uniform ivec2 uRes;        // GI resolution
+uniform int uN;
+uniform int uCount;
+uniform float uBase;       // length of cascade 0's interval in texels
+uniform float uBounce;
+out vec4 o;
+const float TAU = 6.28318530718;
+
+// rgb = radiance found in [t0, t1], a = 1 if the ray reached t1 without hitting anything
+vec4 march(vec2 org, vec2 dir, float t0, float t1){
+  vec2 res = vec2(uRes);
+  float t = t0;
+  for (int i = 0; i < 64; i++){
+    if (t > t1) return vec4(0.0, 0.0, 0.0, 1.0);
+    vec2 p = org + dir * t;
+    if (p.x < 0.0 || p.y < 0.0 || p.x >= res.x || p.y >= res.y) return vec4(0.0);
+    ivec2 ip = ivec2(p);
+    float d = texelFetch(uSDF, ip, 0).r;
+    if (d < 0.5){
+      vec3 e = texelFetch(uScene, ip, 0).rgb;
+      vec3 alb = texelFetch(uAlb, ip, 0).rgb;
+      vec3 b = texture(uPrev, (p - dir * 2.0) / res).rgb * alb * uBounce;
+      return vec4(e + b, 0.0);
+    }
+    t += max(d - 1.0, 0.5);
+  }
+  return vec4(0.0, 0.0, 0.0, 1.0);
+}
+
+void main(){
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  int n = uN;
+  ivec2 grid = uRes >> n;               // probes per axis
+  int tiles = 2 << n;                   // sqrt(ray count)
+  ivec2 tile = c / grid;
+  ivec2 pr = c - tile * grid;
+  int di = tile.y * tiles + tile.x;
+  float ang = (float(di) + 0.5) * TAU / float(tiles * tiles);
+  vec2 dir = vec2(cos(ang), sin(ang));
+  float sp = float(1 << n);             // probe spacing in texels
+  vec2 org = (vec2(pr) + 0.5) * sp;
+  float t0 = uBase * (float(1 << (2 * n)) - 1.0) / 3.0;
+  float t1 = uBase * (float(1 << (2 * n + 2)) - 1.0) / 3.0;
+  vec4 r = march(org, dir, t0, t1);
+
+  if (n < uCount - 1 && r.a > 0.0){
+    ivec2 ug = uRes >> (n + 1);
+    int ut = tiles * 2;
+    vec2 up = clamp(org / (sp * 2.0) - 0.5, vec2(0.0), vec2(ug) - 1.0);
+    vec2 texSize = vec2(uRes * 2);
+    vec3 acc = vec3(0.0);
+    for (int k = 0; k < 4; k++){
+      int ud = di * 4 + k;
+      ivec2 utile = ivec2(ud % ut, ud / ut);
+      acc += texture(uUpper, (vec2(utile * ug) + up + 0.5) / texSize).rgb;   // bilinear across 4 upper probes
+    }
+    r.rgb += r.a * acc * 0.25;
+  }
+  o = r;
+}`;
+
+  // 5. Average cascade 0's four directions into the light buffer
+  const FS_FLUENCE = HEAD + `
+uniform sampler2D uC0;
+uniform sampler2D uScene;
+uniform ivec2 uRes;
+out vec4 o;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  if (texelFetch(uScene, p, 0).a > 0.5){ o = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  vec3 s = texelFetch(uC0, p, 0).rgb
+         + texelFetch(uC0, p + ivec2(uRes.x, 0), 0).rgb
+         + texelFetch(uC0, p + ivec2(0, uRes.y), 0).rgb
+         + texelFetch(uC0, p + uRes, 0).rgb;
+  o = vec4(s * 0.25, 1.0);
+}`;
+
+  // 6. Display
+  const FS_DISPLAY = HEAD + SCENE_LIB + `
+uniform sampler2D uScene;
+uniform sampler2D uLight;
+uniform sampler2D uStd;
+uniform sampler2D uSDF;
+uniform vec2 uCanvas;
+uniform float uSplit;
+uniform int uView;     // 0 split, 1 standard, 2 GI
+uniform int uDebug;    // 0 final, 1 distance field, 2 light only
+uniform float uExposure;
+uniform float uTime;
+out vec4 o;
+const vec2 WORLD = vec2(512.0, 320.0);
+float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+vec3 floorAlb(vec2 wp){
+  vec2 g = wp / 32.0;
+  vec2 f = fract(g);
+  float h = hash(floor(g));
+  vec3 base = vec3(0.30, 0.285, 0.26) * (0.86 + 0.28 * h);
+  float e = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+  return mix(vec3(0.085, 0.08, 0.075), base, smoothstep(0.015, 0.05, e));
+}
+vec3 wallAlb(vec2 wp, vec3 alb){
+  vec2 b = wp / vec2(14.0, 7.0);
+  b.x += mod(floor(b.y), 2.0) * 0.5;
+  vec2 f = fract(b);
+  float e = min(min(f.x, 1.0 - f.x) * 2.0, min(f.y, 1.0 - f.y));
+  return alb * mix(0.55, 1.0, smoothstep(0.03, 0.12, e));
+}
+// Walls have no light of their own in the GI buffer; borrow it from the open floor next to them
+vec3 giWall(vec2 uv){
+  vec3 s = vec3(0.0); float ws = 0.0;
+  for (int k = 0; k < 8; k++){
+    float a = float(k) * 0.78539816;
+    vec2 dd = vec2(cos(a), sin(a));
+    for (int j = 1; j <= 4; j++){
+      float rw = float(j) * 3.0;
+      vec2 q = uv + dd * rw / WORLD;
+      if (texture(uScene, q).a < 0.5){ float w = 1.0 / rw; s += texture(uLight, q).rgb * w; ws += w; }
+    }
+  }
+  return ws > 0.0 ? s / ws * clamp(ws / 1.2, 0.0, 1.0) : vec3(0.0);
+}
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+
+void main(){
+  vec2 fc = gl_FragCoord.xy;
+  vec2 uv = fc / uCanvas;
+  vec2 wp = uv * WORLD;
+  bool gi = uView == 2 || (uView == 0 && uv.x >= uSplit);
+
+  if (uDebug == 1){
+    float sd = texture(uSDF, uv).r;
+    vec3 c = sd < 0.5 ? vec3(0.93, 0.62, 0.27)
+           : mix(vec3(0.05, 0.07, 0.12), vec3(0.30, 0.48, 0.70), 0.5 + 0.5 * cos(sd * 0.55)) * (0.35 + 0.65 * exp(-sd * 0.012));
+    o = vec4(c, 1.0); return;
+  }
+
+  int m; float d = sceneDist(wp, m);
+  float fw = WORLD.x / uCanvas.x;
+  float cov = clamp(0.5 - d / fw, 0.0, 1.0);
+  vec3 lightOpen = gi ? texture(uLight, uv).rgb : texture(uStd, uv).rgb;
+  vec3 floorC = uDebug == 2 ? vec3(0.55) : floorAlb(wp);
+  vec3 shapeC = vec3(0.0);
+  if (m >= 0){
+    vec3 em = uMatEm[m];
+    float emax = max(max(em.r, em.g), em.b);
+    if (emax > 0.001){
+      float core = clamp(-d / 5.0, 0.0, 1.0);
+      shapeC = (em / emax) * (1.1 + 2.4 * core * core);
+    } else {
+      vec3 wl = gi ? giWall(uv) : texture(uStd, uv).rgb;
+      vec3 alb = uDebug == 2 ? vec3(0.55) : wallAlb(wp, uMatAlb[m]);
+      shapeC = alb * (wl + 0.015);
+    }
+  }
+  vec3 col = mix(floorC * lightOpen, shapeC, cov);
+  col = pow(aces(col * uExposure), vec3(1.0 / 2.2));
+  col += (hash(fc + fract(uTime)) - 0.5) / 255.0;
+  o = vec4(col, 1.0);
+}`;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(s);
+      console.error(log, src);
+      throw new Error("Shader failed to compile: " + log);
+    }
+    return s;
+  }
+  const vs = compile(gl.VERTEX_SHADER, VERT);
+  function program(fsSrc) {
+    const p = gl.createProgram();
+    gl.attachShader(p, vs);
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fsSrc));
+    gl.bindAttribLocation(p, 0, "aPos");
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error("Program failed to link: " + gl.getProgramInfoLog(p));
+    const cache = new Map();
+    return {
+      p,
+      u(name) { if (!cache.has(name)) cache.set(name, gl.getUniformLocation(p, name)); return cache.get(name); },
+    };
+  }
+
+  let P;
+  try {
+    P = {
+      scene: program(FS_SCENE), seed: program(FS_SEED), jfa: program(FS_JFA), dist: program(FS_DIST),
+      std: program(FS_STD), cascade: program(FS_CASCADE), fluence: program(FS_FLUENCE), display: program(FS_DISPLAY),
+    };
+  } catch (e) {
+    fail("The GPU rejected one of the shaders: " + e.message);
+    return;
+  }
+
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  // ---------- Render targets ----------
+  function makeTex(w, h, filter) {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+  function makeFbo(texs) {
+    const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    texs.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
+    gl.drawBuffers(texs.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("Render target is incomplete");
+    return f;
+  }
+
+  const CASCADES = 5;
+  let R = null; // render resources
+  function allocate(w) {
+    const h = Math.round(w * 320 / 512);
+    if (R) {
+      R.textures.forEach((t) => gl.deleteTexture(t));
+      R.fbos.forEach((f) => gl.deleteFramebuffer(f));
+    }
+    const N = gl.NEAREST, L = gl.LINEAR;
+    const r = { w, h, scale: w / 512, base: Math.hypot(w, h) / ((Math.pow(4, CASCADES) - 1) / 3), textures: [], fbos: [] };
+    const tex = (ww, hh, f) => { const t = makeTex(ww, hh, f); r.textures.push(t); return t; };
+    const fbo = (ts) => { const f = makeFbo(ts); r.fbos.push(f); return f; };
+    r.scene = tex(w, h, N); r.alb = tex(w, h, N); r.sceneFbo = fbo([r.scene, r.alb]);
+    r.jfa = [tex(w, h, N), tex(w, h, N)]; r.jfaFbo = r.jfa.map((t) => fbo([t]));
+    r.sdf = tex(w, h, N); r.sdfFbo = fbo([r.sdf]);
+    r.std = tex(w, h, L); r.stdFbo = fbo([r.std]);
+    r.light = [tex(w, h, L), tex(w, h, L)]; r.lightFbo = r.light.map((t) => fbo([t]));
+    r.casc = [tex(w * 2, h * 2, L), tex(w * 2, h * 2, L)]; r.cascFbo = r.casc.map((t) => fbo([t]));
+    r.cur = 0;
+    gl.clearColor(0, 0, 0, 0);
+    r.lightFbo.concat(r.stdFbo).forEach((f) => { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clear(gl.COLOR_BUFFER_BIT); });
+    let passes = 0; for (let s = Math.max(w, h) >> 1; s >= 1; s >>= 1) passes++;
+    r.jfaPasses = passes;
+    R = r;
+    document.getElementById("resScene").textContent = `${w} × ${h}`;
+    document.getElementById("resJfa").textContent = `${passes} passes`;
+    document.getElementById("resCasc").textContent = `${w * 2} × ${h * 2} each`;
+  }
+  try { allocate(512); } catch (e) { fail("Could not create the render targets: " + e.message); return; }
+
+  // ---------- Scene ----------
+  const MAT = { stone: 1, red: 2, teal: 3, lamp: 4, blue: 5, neon: 6, magenta: 7, fire: 8, drop: 9 };
+  const matAlb = new Float32Array(16 * 3);
+  const matEm = new Float32Array(16 * 3);
+  const setAlb = (i, a) => matAlb.set(a, i * 3);
+  const setEm = (i, e, k) => matEm.set([e[0] * k, e[1] * k, e[2] * k], i * 3);
+  setAlb(MAT.stone, [0.34, 0.32, 0.29]);
+  setAlb(MAT.red, [0.72, 0.07, 0.04]);
+  setAlb(MAT.teal, [0.05, 0.44, 0.40]);
+
+  const HUE = {
+    lamp: [1.0, 0.78, 0.5], blue: [0.28, 0.52, 1.0], neon: [0.22, 1.0, 0.45], magenta: [1.0, 0.22, 0.78], fire: [1.0, 0.4, 0.08],
+  };
+  const DROP_HUES = [[0.25, 0.9, 1.0], [1.0, 0.76, 0.22], [0.62, 0.38, 1.0], [0.92, 0.94, 1.0]];
+
+  // [type, cx, cy, a, b, material]  type 0 = box (half sizes), 1 = circle (radius)
+  const STATIC = [
+    [0, 256, 6, 256, 6, MAT.stone], [0, 256, 314, 256, 6, MAT.stone],
+    [0, 6, 160, 6, 160, MAT.stone], [0, 506, 160, 6, 160, MAT.stone],
+    [0, 190, 71, 6, 59, MAT.stone], [0, 190, 245, 6, 63, MAT.stone],
+    [0, 72, 168, 44, 6, MAT.red],
+    [0, 243, 200, 47, 6, MAT.stone], [0, 368, 200, 38, 6, MAT.teal],
+    [0, 400, 70, 6, 58, MAT.stone],
+    [1, 92, 82, 14, 0, MAT.stone], [1, 98, 250, 12, 0, MAT.stone],
+    [1, 300, 138, 12, 0, MAT.stone], [1, 400, 258, 10, 0, MAT.stone],
+  ];
+
+  const state = {
+    lamp: { x: 132, y: 116 },
+    drops: [], dropSlot: 0,
+    view: 0, debug: 0, split: 0.5, exposure: 1, bounce: true, shadows: true,
+    paused: window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    t: 0,
+  };
+  document.getElementById("optPause").checked = state.paused;
+
+  const shapeArr = new Float32Array(40 * 4);
+  const infoArr = new Float32Array(40 * 4);
+  const lightArr = new Float32Array(12 * 4);
+  const lightCol = new Float32Array(12 * 3);
+  let shapeCount = 0, lightCount = 0;
+
+  function noise(t) { return Math.sin(t * 7.3) * 0.5 + Math.sin(t * 13.1 + 1.7) * 0.3 + Math.sin(t * 23.7 + 4.1) * 0.2; }
+
+  function buildScene() {
+    const t = state.t;
+    shapeCount = 0; lightCount = 0;
+    const addShape = (type, x, y, a, b, mat) => {
+      shapeArr.set([x, y, a, b], shapeCount * 4);
+      infoArr.set([type, mat, 0, 0], shapeCount * 4);
+      shapeCount++;
+    };
+    const addLight = (x, y, radius, intensity, hue) => {
+      lightArr.set([x, y, radius, intensity], lightCount * 4);
+      lightCol.set(hue, lightCount * 3);
+      lightCount++;
+    };
+    STATIC.forEach((s) => addShape(...s));
+
+    const flick = 0.86 + 0.14 * noise(t);
+    const orb = { x: 400 + 60 * Math.cos(t * 0.6), y: 258 + 34 * Math.sin(t * 0.6) };
+
+    setEm(MAT.lamp, HUE.lamp, 11.5);
+    setEm(MAT.blue, HUE.blue, 11.5);
+    setEm(MAT.neon, HUE.neon, 2.7);
+    setEm(MAT.magenta, HUE.magenta, 13);
+    setEm(MAT.fire, HUE.fire, 4.4 * flick);
+
+    addShape(1, state.lamp.x, state.lamp.y, 7, 0, MAT.lamp);
+    addShape(1, orb.x, orb.y, 6, 0, MAT.blue);
+    addShape(0, 243, 209, 34, 2.5, MAT.neon);
+    addShape(1, 455, 58, 5, 0, MAT.magenta);
+    addShape(0, 290, 62, 18, 11, MAT.fire);
+
+    addLight(state.lamp.x, state.lamp.y, 210, 1.15, HUE.lamp);
+    addLight(orb.x, orb.y, 190, 1.1, HUE.blue);
+    addLight(243, 209, 170, 1.0, HUE.neon);
+    addLight(455, 58, 150, 1.05, HUE.magenta);
+    addLight(290, 62, 180, 1.15 * flick, HUE.fire);
+
+    state.drops.forEach((d) => {
+      const mat = MAT.drop + d.slot;
+      setEm(mat, DROP_HUES[d.slot], 10);
+      addShape(1, d.x, d.y, 5, 0, mat);
+      addLight(d.x, d.y, 160, 1.0, DROP_HUES[d.slot]);
+    });
+  }
+
+  function setSceneUniforms(prog) {
+    gl.uniform4fv(prog.u("uShape"), shapeArr);
+    gl.uniform4fv(prog.u("uShapeInfo"), infoArr);
+    gl.uniform1i(prog.u("uShapeCount"), shapeCount);
+    gl.uniform3fv(prog.u("uMatAlb"), matAlb);
+    gl.uniform3fv(prog.u("uMatEm"), matEm);
+  }
+
+  function bindTex(prog, name, unit, tex) {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(prog.u(name), unit);
+  }
+  function draw(prog, fbo, w, h) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.viewport(0, 0, w, h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // ---------- Frame ----------
+  function render() {
+    const { w, h } = R;
+    const needStd = state.view !== 2;
+    const needGI = state.view !== 1;
+
+    // 1. Scene
+    gl.useProgram(P.scene.p);
+    setSceneUniforms(P.scene);
+    gl.uniform1f(P.scene.u("uScale"), R.scale);
+    draw(P.scene, R.sceneFbo, w, h);
+
+    // 2. Jump flood
+    gl.useProgram(P.seed.p);
+    bindTex(P.seed, "uScene", 0, R.scene);
+    draw(P.seed, R.jfaFbo[0], w, h);
+    let src = 0;
+    gl.useProgram(P.jfa.p);
+    gl.uniform2i(P.jfa.u("uRes"), w, h);
+    for (let s = Math.max(w, h) >> 1; s >= 1; s >>= 1) {
+      bindTex(P.jfa, "uSeed", 0, R.jfa[src]);
+      gl.uniform1i(P.jfa.u("uStep"), s);
+      draw(P.jfa, R.jfaFbo[1 - src], w, h);
+      src = 1 - src;
+    }
+
+    // 3. Distance field
+    gl.useProgram(P.dist.p);
+    bindTex(P.dist, "uSeed", 0, R.jfa[src]);
+    draw(P.dist, R.sdfFbo, w, h);
+
+    // 4a. Standard lights
+    if (needStd) {
+      gl.useProgram(P.std.p);
+      bindTex(P.std, "uScene", 0, R.scene);
+      bindTex(P.std, "uSDF", 1, R.sdf);
+      gl.uniform1f(P.std.u("uScale"), R.scale);
+      gl.uniform4fv(P.std.u("uLight"), lightArr);
+      gl.uniform3fv(P.std.u("uLightCol"), lightCol);
+      gl.uniform1i(P.std.u("uLightCount"), lightCount);
+      gl.uniform1f(P.std.u("uShadows"), state.shadows ? 1 : 0);
+      gl.uniform1f(P.std.u("uAmbient"), 0.012);
+      draw(P.std, R.stdFbo, w, h);
+    }
+
+    // 4b + 5. Radiance cascades, far to near, then the light buffer
+    if (needGI) {
+      const prev = R.light[1 - R.cur];
+      gl.useProgram(P.cascade.p);
+      bindTex(P.cascade, "uScene", 0, R.scene);
+      bindTex(P.cascade, "uAlb", 1, R.alb);
+      bindTex(P.cascade, "uSDF", 2, R.sdf);
+      bindTex(P.cascade, "uPrev", 3, prev);
+      gl.uniform2i(P.cascade.u("uRes"), w, h);
+      gl.uniform1i(P.cascade.u("uCount"), CASCADES);
+      gl.uniform1f(P.cascade.u("uBase"), R.base);
+      gl.uniform1f(P.cascade.u("uBounce"), state.bounce ? 1 : 0);
+      for (let n = CASCADES - 1; n >= 0; n--) {
+        bindTex(P.cascade, "uUpper", 4, R.casc[(n + 1) % 2]);
+        gl.uniform1i(P.cascade.u("uN"), n);
+        draw(P.cascade, R.cascFbo[n % 2], w * 2, h * 2);
+      }
+      gl.useProgram(P.fluence.p);
+      bindTex(P.fluence, "uC0", 0, R.casc[0]);
+      bindTex(P.fluence, "uScene", 1, R.scene);
+      gl.uniform2i(P.fluence.u("uRes"), w, h);
+      draw(P.fluence, R.lightFbo[R.cur], w, h);
+    }
+
+    // 6. Display
+    gl.useProgram(P.display.p);
+    setSceneUniforms(P.display);
+    bindTex(P.display, "uScene", 0, R.scene);
+    bindTex(P.display, "uLight", 1, R.light[R.cur]);
+    bindTex(P.display, "uStd", 2, R.std);
+    bindTex(P.display, "uSDF", 3, R.sdf);
+    gl.uniform2f(P.display.u("uCanvas"), canvas.width, canvas.height);
+    gl.uniform1f(P.display.u("uSplit"), state.split);
+    gl.uniform1i(P.display.u("uView"), state.view);
+    gl.uniform1i(P.display.u("uDebug"), state.debug);
+    gl.uniform1f(P.display.u("uExposure"), state.exposure);
+    gl.uniform1f(P.display.u("uTime"), state.t);
+    draw(P.display, null, canvas.width, canvas.height);
+
+    if (needGI) R.cur = 1 - R.cur;
+  }
+
+  // ---------- Sizing ----------
+  function resize() {
+    const cssW = stage.clientWidth;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = Math.max(2, Math.round(cssW * dpr));
+    const ph = Math.max(2, Math.round(pw * 10 / 16));
+    if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+  }
+  new ResizeObserver(resize).observe(stage);
+  resize();
+
+  // ---------- Input ----------
+  const splitEl = document.getElementById("split");
+  const chipL = document.getElementById("chipL");
+  const chipR = document.getElementById("chipR");
+
+  function toWorld(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width * 512, y: (1 - (e.clientY - r.top) / r.height) * 320 };
+  }
+  let downAt = null;
+  canvas.addEventListener("pointermove", (e) => {
+    const p = toWorld(e);
+    state.lamp.x = Math.min(500, Math.max(12, p.x));
+    state.lamp.y = Math.min(308, Math.max(12, p.y));
+  });
+  canvas.addEventListener("pointerdown", (e) => {
+    downAt = { x: e.clientX, y: e.clientY };
+    const p = toWorld(e);
+    if (e.pointerType !== "mouse") { state.lamp.x = p.x; state.lamp.y = p.y; }
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (!downAt) return;
+    const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y);
+    downAt = null;
+    if (moved > 6) return;
+    const p = toWorld(e);
+    const slot = state.dropSlot;
+    state.dropSlot = (slot + 1) % 4;
+    state.drops = state.drops.filter((d) => d.slot !== slot);
+    state.drops.push({ x: p.x, y: p.y, slot });
+  });
+
+  function setSplit(v) {
+    state.split = Math.min(0.98, Math.max(0.02, v));
+    splitEl.style.left = (state.split * 100) + "%";
+    splitEl.setAttribute("aria-valuenow", String(Math.round(state.split * 100)));
+  }
+  setSplit(0.5);
+  let dragging = false;
+  splitEl.addEventListener("pointerdown", (e) => { dragging = true; splitEl.setPointerCapture(e.pointerId); e.preventDefault(); });
+  splitEl.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const r = stage.getBoundingClientRect();
+    setSplit((e.clientX - r.left) / r.width);
+  });
+  const endDrag = () => { dragging = false; };
+  splitEl.addEventListener("pointerup", endDrag);
+  splitEl.addEventListener("pointercancel", endDrag);
+  splitEl.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") { setSplit(state.split - 0.03); e.preventDefault(); }
+    if (e.key === "ArrowRight") { setSplit(state.split + 0.03); e.preventDefault(); }
+  });
+
+  function segment(id, onPick) {
+    const root = document.getElementById(id);
+    root.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      root.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      onPick(Number(b.dataset.v));
+    });
+  }
+  function applyView() {
+    splitEl.hidden = state.view !== 0;
+    chipL.hidden = state.view === 2;
+    chipR.hidden = state.view === 1;
+  }
+  segment("segView", (v) => { state.view = v; applyView(); });
+  segment("segShow", (v) => { state.debug = v; });
+  segment("segRes", (v) => { if (v !== R.w) { try { allocate(v); } catch (e) { fail("Could not resize the render targets: " + e.message); } } });
+  applyView();
+
+  const expEl = document.getElementById("optExposure");
+  const expOut = document.getElementById("expOut");
+  expEl.addEventListener("input", () => { state.exposure = Number(expEl.value); expOut.textContent = state.exposure.toFixed(2); });
+  document.getElementById("optBounce").addEventListener("change", (e) => { state.bounce = e.target.checked; });
+  document.getElementById("optShadows").addEventListener("change", (e) => { state.shadows = e.target.checked; });
+  document.getElementById("optPause").addEventListener("change", (e) => { state.paused = e.target.checked; });
+  document.getElementById("clearLights").addEventListener("click", () => { state.drops = []; state.dropSlot = 0; });
+
+  // ---------- Loop ----------
+  let last = performance.now();
+  let avg = 16.7;
+  let statAt = 0;
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    avg = avg * 0.92 + (now - last) * 0.08;
+    last = now;
+    if (!state.paused) state.t += dt;
+    buildScene();
+    render();
+    if (now - statAt > 500) {
+      statAt = now;
+      statsEl.textContent = `GI ${R.w} × ${R.h} · ${CASCADES} cascades at ${R.w * 2} × ${R.h * 2} · ${lightCount} lights · ${avg.toFixed(1)} ms per frame`;
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
