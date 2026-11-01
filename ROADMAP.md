@@ -60,6 +60,8 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
 
 ## Phase 3: Look, juice, sound, and the agent pipeline
 
+**From Nov 1 on, every phase and sub-phase ends with a demo document** (`CLAUDE.md` rule 9): a Claude document showcasing what it added, with screenshots from real renders (before and after where it matters), linked here when made.
+
 **Decided** (Oct 30): five sub-phases (`DECISIONS.md`, "Phase 3 plan"); research in `reports/Phase 3 render audio asset stacks.md`.
 
 - **3a, render foundation** (`DECISIONS.md`, "Render foundation (Phase 3a)"). Steps:
@@ -89,6 +91,7 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
     11. **Done (Nov 1):** cut-paper letters (`engine/render/src/letters.rs`), ported from Meat Grinder's `letters.js`: its glyph table, roughed edges and off-true letters with its sine hash, laid out, fitted and made into vector shapes with the optional poster stack. Goldens on WARP, lavapipe and SwiftShader; the earlier goldens are unchanged.
     12. **Done (Nov 1):** texture compression (`engine/render/src/packed.rs`, `ktx2.rs`, `xtask/src/pack.rs`): `cargo xtask pack-atlas` packs shipped art into BC7 and ASTC 4×4 KTX2 pages (zstd, mips made like the GPU's, straight color with bleeding) plus PNG fallbacks and a text layout; the runtime reads them with its own KTX2 reader and ruzstd, picking ASTC, then BC7, then PNGs. Goldens on WARP and lavapipe (BC7) and SwiftShader (BC7 and ASTC); the earlier goldens are unchanged.
     - **Gate for 3b:** a look test scene using every 3b feature, with goldens and the coverage report within a budget.
+    - **Demo document for 3b** (`CLAUDE.md` rule 9): a Claude document showing every 3b feature in real renders, made once the gate is met.
     - Dropped for now: the film finish and ink figures with IK.
 - **3b-GI, 2D and 2.5D global illumination** (added Nov 1 at the owner's request; brief in `docs/2d-gi-brief.md`, reference prototype `docs/2d-lumen-prototype.html`). Runs after the 3b gate and before 3c: it builds on 3b's layer groups, HDR scene, light buffers, six-way light maps and final pass, 3c's particles and flashes should be able to emit into it, and the Phase 3 bar test should judge the look with it. Real-time GI of our own design for 2D and 2.5D, inspired by Lumen and built on radiance cascades over a 2D distance field, with quality first and cost flat in the number of lights. It must solve the prototype's known weaknesses: ringing, leaks through thin walls, off-screen lights popping in, the neighbor-sampling wall hack, shimmer under camera motion, fixed resolutions, and no normal or height support. Steps, in the brief's order:
     1. Engine findings from the code, with citations, and the owner's answers (checkpoint).
