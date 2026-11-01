@@ -109,6 +109,17 @@ impl Display {
     }
 
     /// True once the device is lost ([`Gpu::is_lost`]); the host then builds a new display.
+    /// A line naming the tier and adapter the display started on.
+    pub(crate) fn started(&self) -> String {
+        let info = self.gpu.adapter.get_info();
+        format!(
+            "engine-host: {:?} tier on {} ({:?})",
+            self.gpu.tier(),
+            info.name,
+            info.backend
+        )
+    }
+
     pub(crate) fn is_lost(&self) -> bool {
         self.gpu.is_lost()
     }

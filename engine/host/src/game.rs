@@ -1,5 +1,6 @@
 //! What a game gives the host.
 
+use crate::gpu_choice::GraphicsPreference;
 use engine_platform::input::{ActionMap, InputFrame};
 use engine_platform::viewport::{Fit, Viewport};
 use engine_render::color::Color;
@@ -23,10 +24,12 @@ pub struct GraphicsConfig {
     /// Render in HDR where the device can (`engine_render::renderer::hdr_support`); 8-bit
     /// otherwise.
     pub hdr: bool,
+    /// The web backend to try (`crate::gpu_choice`); the page's `?gpu=` query overrides it.
+    pub preference: GraphicsPreference,
 }
 
 impl Default for GraphicsConfig {
-    /// 4x MSAA, full quality, no dynamic resolution, vsync, black bars, HDR.
+    /// 4x MSAA, full quality, no dynamic resolution, vsync, black bars, HDR, WebGPU first.
     fn default() -> Self {
         GraphicsConfig {
             samples: 4,
@@ -35,6 +38,7 @@ impl Default for GraphicsConfig {
             vsync: true,
             bar_color: Color::BLACK,
             hdr: true,
+            preference: GraphicsPreference::Auto,
         }
     }
 }

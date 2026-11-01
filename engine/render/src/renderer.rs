@@ -77,7 +77,7 @@ use crate::coverage::{
 };
 use crate::distortion::DISTORTION_INSTANCE_BYTES;
 use crate::finish::{COMPRESSION_START, DESATURATION, Finish, f16_bits};
-use crate::gpu::{Gpu, TARGET_FORMAT, Target};
+use crate::gpu::{Gpu, TARGET_FORMAT, Target, Tier};
 use crate::groups::{LayerGroup, blur_taps, guard_band, split, validate};
 use crate::lint::Edges;
 use crate::lut::{LUT_SIZE, Lut, LutId};
@@ -791,7 +791,8 @@ fn motion_params(viewport: (f64, f64), samples: u32, shutter: f64) -> Vec<u8> {
 /// blended smoothly between cells.
 const NOISE_SHADER: &str = r#"
 fn cell_hash(cell: vec2<i32>) -> f32 {
-    var h = bitcast<u32>(cell.x) * 0x8da6b343u ^ bitcast<u32>(cell.y) * 0xd8163841u;
+    // WGSL needs the parentheses: Chrome's compiler rejects `*` mixed with `^` without them.
+    var h = (bitcast<u32>(cell.x) * 0x8da6b343u) ^ (bitcast<u32>(cell.y) * 0xd8163841u);
     h = (h ^ (h >> 13u)) * 0x5bd1e995u;
     h = h ^ (h >> 15u);
     return f32(h & 0xffffu) / 65535.0;
@@ -2125,11 +2126,13 @@ pub struct Renderer {
     group_offsets: Vec<Option<Offscreen>>,
     /// Each moving group's velocity target, its tile maxima and their neighbourhood maxima.
     group_motion: Vec<Option<[Offscreen; 3]>>,
-    /// Whether this backend has motion blur (not GL).
+    /// Whether the device has motion blur: not the WebGL2 tier, with float targets and two
+    /// color attachments.
     motion_blur: bool,
     /// The second scene target, which distortion resamples the scene into.
     scene_target_b: Option<Offscreen>,
-    /// Whether the device renders, blends and filters offset buffers ([`OFFSET_FORMAT`]).
+    /// Whether the device renders, blends and filters offset buffers ([`OFFSET_FORMAT`], the
+    /// float targets of [`crate::gpu::Capabilities`]).
     distortion: bool,
     distortion_instances: Option<wgpu::Buffer>,
     scene_target: Option<Offscreen>,
@@ -2458,6 +2461,7 @@ impl Renderer {
         let globals = Slots::new(gpu, &globals_layout, GLOBALS_BYTES, 1);
         let params = Slots::new(gpu, &params_layout, PARAMS_BYTES, 1);
         let ramps = Ramps::new(gpu, &ramp_layout, &ramp_sampler, 1);
+        let caps = gpu.capabilities();
         let mut renderer = Renderer {
             samples,
             pipelines: HashMap::new(),
@@ -2490,15 +2494,13 @@ impl Renderer {
             group_lights: Vec::new(),
             group_offsets: Vec::new(),
             group_motion: Vec::new(),
-            motion_blur: gpu.adapter.get_info().backend != wgpu::Backend::Gl,
+            // Motion blur skips the WebGL2 tier (`DECISIONS.md`, "Motion blur"); its velocity
+            // target is an `Rg16Float` buffer written beside the color one.
+            motion_blur: caps.tier != Tier::WebGl2
+                && caps.float_targets
+                && caps.color_attachments >= 2,
             scene_target_b: None,
-            distortion: {
-                use wgpu::{TextureFormatFeatureFlags as Flags, TextureUsages as Usages};
-                let f = gpu.adapter.get_texture_format_features(OFFSET_FORMAT);
-                f.allowed_usages
-                    .contains(Usages::RENDER_ATTACHMENT | Usages::TEXTURE_BINDING)
-                    && f.flags.contains(Flags::FILTERABLE | Flags::BLENDABLE)
-            },
+            distortion: caps.float_targets,
             distortion_instances: None,
             scene_target: None,
             bloom_source: None,

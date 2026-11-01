@@ -1138,6 +1138,40 @@ fn draw_motion_blur(r: Rasterizer, hdr: bool, pan: bool) -> [Vec<u8>; 2] {
 }
 
 #[test]
+fn native_adapters_are_the_native_tier_with_their_own_capabilities() {
+    use engine_render::gpu::Tier;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        assert_eq!(gpu.tier(), Tier::Native, "{r:?}");
+        let caps = gpu.capabilities();
+        let features = gpu.device.features();
+        assert_eq!(caps.tier, Tier::Native);
+        assert!(caps.compute, "{r:?}: native adapters run compute shaders");
+        assert!(caps.float_targets, "{r:?}");
+        assert_eq!(
+            caps.timestamps,
+            features.contains(wgpu::Features::TIMESTAMP_QUERY)
+        );
+        assert_eq!(
+            caps.bc,
+            features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+        );
+        assert_eq!(
+            caps.astc,
+            features.contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC)
+        );
+        assert_eq!(
+            caps.etc2,
+            features.contains(wgpu::Features::TEXTURE_COMPRESSION_ETC2)
+        );
+        assert_eq!(
+            caps.color_attachments,
+            gpu.device.limits().max_color_attachments
+        );
+    }
+}
+
+#[test]
 fn the_native_tier_has_motion_blur() {
     for r in NATIVE {
         let gpu = gpu(r).unwrap();

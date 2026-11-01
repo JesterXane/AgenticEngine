@@ -5,6 +5,7 @@ mod app;
 mod clock;
 mod display;
 mod game;
+pub mod gpu_choice;
 mod runner;
 pub mod translate;
 #[cfg(target_arch = "wasm32")]

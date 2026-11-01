@@ -16,14 +16,23 @@ pub const WASM_BINDGEN_VERSION: &str = "0.2.130";
 /// animation frames, which the host's loop needs. The last two make WebGL run on SwiftShader,
 /// the pinned software rasterizer for pixel goldens (`DECISIONS.md`, "Render foundation");
 /// Chrome no longer falls back to it on its own.
-pub const CHROME_ARGS: [&str; 6] = [
+pub const CHROME_ARGS: [&str; 4] = [
     "disable-background-timer-throttling",
     "disable-renderer-backgrounding",
     "disable-backgrounding-occluded-windows",
     "window-size=1280,800",
-    "enable-unsafe-swiftshader",
-    "use-angle=swiftshader",
 ];
+
+/// Chrome's flags forcing SwiftShader, for the WebGL2 run.
+pub const SWIFTSHADER_ARGS: [&str; 2] = ["enable-unsafe-swiftshader", "use-angle=swiftshader"];
+
+/// Which GPU a browser test run uses (`DECISIONS.md`, "3b-P step 1 details"): SwiftShader's
+/// WebGL2, or the machine's own GPU through WebGPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserGpu {
+    SwiftShader,
+    WebGpu,
+}
 
 /// Chrome for Testing's platform name for this machine.
 pub fn platform() -> &'static str {
@@ -68,10 +77,18 @@ fn json_string(s: &str) -> String {
     out
 }
 
-/// The capabilities file wasm-bindgen-test-runner reads (`WASM_BINDGEN_TEST_WEBDRIVER_JSON`).
-/// The runner adds its own `headless` flag to these.
-pub fn webdriver_json(chrome: &Path) -> String {
-    let args: Vec<String> = CHROME_ARGS.iter().map(|a| json_string(a)).collect();
+/// The capabilities file wasm-bindgen-test-runner reads (`WASM_BINDGEN_TEST_WEBDRIVER_JSON`),
+/// forcing SwiftShader for the WebGL2 run. The runner adds its own `headless` flag to these.
+pub fn webdriver_json(chrome: &Path, gpu: BrowserGpu) -> String {
+    let forced: &[&str] = match gpu {
+        BrowserGpu::SwiftShader => &SWIFTSHADER_ARGS,
+        BrowserGpu::WebGpu => &[],
+    };
+    let args: Vec<String> = CHROME_ARGS
+        .iter()
+        .chain(forced)
+        .map(|a| json_string(a))
+        .collect();
     format!(
         r#"{{"goog:chromeOptions":{{"binary":{},"args":[{}]}}}}"#,
         json_string(&chrome.to_string_lossy()),
@@ -79,9 +96,32 @@ pub fn webdriver_json(chrome: &Path) -> String {
     )
 }
 
-/// The environment for browser tests, after checking the pinned Chrome is unpacked and
-/// writing the capabilities file into `target/`.
-pub fn chrome_env(root: &Path) -> Result<Vec<(String, String)>, String> {
+/// Where a run's capabilities file goes.
+pub fn webdriver_path(root: &Path, gpu: BrowserGpu) -> std::path::PathBuf {
+    match gpu {
+        BrowserGpu::SwiftShader => root.join("target/webdriver.json"),
+        BrowserGpu::WebGpu => root.join("target/webdriver-webgpu.json"),
+    }
+}
+
+/// What a WebGPU run adds: the tests built for WebGPU (`engine_testkit::pixels::browser_webgpu`),
+/// in their own target folder so the two runs don't rebuild each other's tests.
+pub fn gpu_env(root: &Path, gpu: BrowserGpu) -> Vec<(String, String)> {
+    match gpu {
+        BrowserGpu::SwiftShader => Vec::new(),
+        BrowserGpu::WebGpu => vec![
+            ("ENGINE_BROWSER_GPU".into(), "webgpu".into()),
+            (
+                "CARGO_TARGET_DIR".into(),
+                root.join("target/webgpu").to_string_lossy().into_owned(),
+            ),
+        ],
+    }
+}
+
+/// The environment for browser tests on `gpu`, after checking the pinned Chrome is unpacked
+/// and writing the capabilities file into `target/`.
+pub fn chrome_env(root: &Path, gpu: BrowserGpu) -> Result<Vec<(String, String)>, String> {
     let platform = platform();
     let (chrome, driver) = chrome_paths(root, platform);
     if !chrome.is_file() || !driver.is_file() {
@@ -93,11 +133,13 @@ pub fn chrome_env(root: &Path) -> Result<Vec<(String, String)>, String> {
             dir = tools_dir(root).display()
         ));
     }
-    let json_path = root.join("target/webdriver.json");
+    let json_path = webdriver_path(root, gpu);
     std::fs::create_dir_all(root.join("target")).map_err(|e| e.to_string())?;
-    std::fs::write(&json_path, webdriver_json(&chrome))
+    std::fs::write(&json_path, webdriver_json(&chrome, gpu))
         .map_err(|e| format!("{}: {e}", json_path.display()))?;
-    Ok(runner_env(&driver, &json_path))
+    let mut env = runner_env(&driver, &json_path);
+    env.extend(gpu_env(root, gpu));
+    Ok(env)
 }
 
 /// How long wasm-bindgen's runner waits for a whole test file, in seconds (its default is 20;
@@ -217,15 +259,52 @@ mod tests {
 
     #[test]
     fn the_capabilities_name_the_binary_and_the_unthrottling_flags() {
-        let json = webdriver_json(Path::new(r"C:\tools\chrome.exe"));
-        assert!(
-            json.contains(r#""binary":"C:\\tools\\chrome.exe""#),
-            "{json}"
-        );
-        for arg in CHROME_ARGS {
-            assert!(json.contains(&format!("\"{arg}\"")), "{json}");
+        for gpu in [BrowserGpu::SwiftShader, BrowserGpu::WebGpu] {
+            let json = webdriver_json(Path::new(r"C:\tools\chrome.exe"), gpu);
+            assert!(
+                json.contains(r#""binary":"C:\\tools\\chrome.exe""#),
+                "{json}"
+            );
+            for arg in CHROME_ARGS {
+                assert!(json.contains(&format!("\"{arg}\"")), "{json}");
+            }
+            assert!(json.starts_with(r#"{"goog:chromeOptions":{"#), "{json}");
         }
-        assert!(json.starts_with(r#"{"goog:chromeOptions":{"#), "{json}");
+    }
+
+    #[test]
+    fn swiftshader_is_forced_only_for_the_webgl2_run() {
+        let chrome = Path::new("/c/chrome");
+        let webgl2 = webdriver_json(chrome, BrowserGpu::SwiftShader);
+        let webgpu = webdriver_json(chrome, BrowserGpu::WebGpu);
+        for arg in SWIFTSHADER_ARGS {
+            assert!(webgl2.contains(&format!("\"{arg}\"")), "{webgl2}");
+            assert!(!webgpu.contains(arg), "{webgpu}");
+        }
+    }
+
+    #[test]
+    fn the_webgpu_run_builds_its_tests_for_webgpu_in_their_own_target_folder() {
+        let root = Path::new("/repo");
+        let get = |env: &[(String, String)], key: &str| {
+            env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+        };
+        let webgl2 = gpu_env(root, BrowserGpu::SwiftShader);
+        assert_eq!(get(&webgl2, "ENGINE_BROWSER_GPU"), None);
+        assert_eq!(get(&webgl2, "CARGO_TARGET_DIR"), None);
+        let webgpu = gpu_env(root, BrowserGpu::WebGpu);
+        assert_eq!(
+            get(&webgpu, "ENGINE_BROWSER_GPU").as_deref(),
+            Some("webgpu")
+        );
+        assert_eq!(
+            get(&webgpu, "CARGO_TARGET_DIR").map(std::path::PathBuf::from),
+            Some(root.join("target/webgpu"))
+        );
+        assert_ne!(
+            webdriver_path(root, BrowserGpu::SwiftShader),
+            webdriver_path(root, BrowserGpu::WebGpu)
+        );
     }
 
     #[test]
@@ -260,7 +339,7 @@ mod tests {
 
     #[test]
     fn a_missing_chrome_says_where_to_get_it() {
-        let error = chrome_env(Path::new("/no/such/repo")).unwrap_err();
+        let error = chrome_env(Path::new("/no/such/repo"), BrowserGpu::SwiftShader).unwrap_err();
         assert!(error.contains(CHROME_VERSION), "{error}");
         assert!(
             error.contains("https://storage.googleapis.com/chrome-for-testing-public/"),

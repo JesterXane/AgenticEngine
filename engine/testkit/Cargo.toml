@@ -17,7 +17,11 @@ engine-render = { path = "../render", default-features = false }
 png = "=0.18.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "=0.3.107", features = ["OffscreenCanvas"] }
+web-sys = { version = "=0.3.107", features = ["console", "Navigator", "OffscreenCanvas", "Window"] }
+# The browser's own adapter info, for pinning WebGPU goldens (wgpu's is empty there).
+js-sys = "=0.3.107"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"

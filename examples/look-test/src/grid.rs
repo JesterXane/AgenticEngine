@@ -90,7 +90,7 @@ pub const PANELS: [Panel; 15] = [
     },
     Panel {
         name: "motion blur",
-        labels: ["Motion blur: still", "panning (native only)"],
+        labels: ["Motion blur: still", "panning (not on WebGL2)"],
         build: motion_blur,
     },
     Panel {

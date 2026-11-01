@@ -94,3 +94,77 @@ fn a_failure_writes_the_image_as_a_png() {
     assert_eq!(&buffer[..info.buffer_size()], &rgba[..]);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn webgpu_goldens_are_pinned_to_the_development_gpus_vendor_and_architecture() {
+    use engine_testkit::pixels::{WEBGPU_PIN, webgpu_rasterizer};
+    assert_eq!(WEBGPU_PIN, ("intel", "xe-lpg"));
+    assert_eq!(webgpu_rasterizer("intel", "xe-lpg"), Rasterizer::WebGpu);
+    assert_eq!(
+        webgpu_rasterizer("intel", "gen-12lp"),
+        Rasterizer::WebGpuUnpinned
+    );
+    assert_eq!(
+        webgpu_rasterizer("nvidia", "xe-lpg"),
+        Rasterizer::WebGpuUnpinned
+    );
+    assert_eq!(webgpu_rasterizer("", ""), Rasterizer::WebGpuUnpinned);
+}
+
+#[test]
+fn an_unpinned_webgpu_adapter_skips_its_goldens() {
+    let rgba = image();
+    let goldens = [(Rasterizer::Warp, 1)];
+    assert_eq!(
+        check_pixels(
+            "unpinned",
+            Rasterizer::WebGpuUnpinned,
+            (4, 3),
+            &rgba,
+            &goldens
+        ),
+        Ok(())
+    );
+    // The pinned one still needs its golden.
+    let error = check_pixels("pinned", Rasterizer::WebGpu, (4, 3), &rgba, &goldens).unwrap_err();
+    assert!(error.contains("no golden"), "{error}");
+}
+
+#[test]
+fn browser_tests_run_on_swiftshader_unless_built_for_webgpu() {
+    // `cargo test` sets no ENGINE_BROWSER_GPU; `cargo xtask check`'s WebGPU step sets "webgpu".
+    assert_eq!(
+        engine_testkit::pixels::browser_webgpu(),
+        option_env!("ENGINE_BROWSER_GPU") == Some("webgpu")
+    );
+}
+
+#[test]
+fn base64_matches_rfc_4648s_examples() {
+    use engine_testkit::pixels::base64;
+    // RFC 4648 section 10's test vectors.
+    let cases = [
+        ("", ""),
+        ("f", "Zg=="),
+        ("fo", "Zm8="),
+        ("foo", "Zm9v"),
+        ("foob", "Zm9vYg=="),
+        ("fooba", "Zm9vYmE="),
+        ("foobar", "Zm9vYmFy"),
+    ];
+    for (plain, encoded) in cases {
+        assert_eq!(base64(plain.as_bytes()), encoded, "{plain:?}");
+    }
+}
+
+/// In the browser a failure can't write a file, so it carries the image as a PNG data URL.
+#[cfg(target_arch = "wasm32")]
+#[test]
+fn a_browser_failure_carries_the_image_as_a_data_url() {
+    let rgba = image();
+    let error = check_pixels("data-url", Rasterizer::SwiftShader, (4, 3), &rgba, &[]).unwrap_err();
+    assert!(
+        error.contains("data:image/png;base64,iVBORw0KGgo"),
+        "{error}"
+    );
+}

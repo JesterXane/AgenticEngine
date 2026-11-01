@@ -31,7 +31,9 @@ struct App<G: Game> {
     game: Option<G>,
     runner: Option<Runner<G, HostClock>>,
     window: Option<Arc<dyn Window>>,
-    instance: Option<wgpu::Instance>,
+    /// Made at once natively; on the web by the first display task (WebGPU detection is
+    /// asynchronous).
+    instance: Rc<RefCell<Option<wgpu::Instance>>>,
     /// Filled once the GPU is ready: at once natively, asynchronously on the web.
     display: Rc<RefCell<Option<Display>>>,
     /// Whether the game has loaded into the current display.
@@ -60,7 +62,7 @@ impl<G: Game> App<G> {
             game: Some(game),
             runner: None,
             window: None,
-            instance: None,
+            instance: Rc::new(RefCell::new(None)),
             display: Rc::new(RefCell::new(None)),
             loaded: false,
             creating: Rc::new(std::cell::Cell::new(false)),
@@ -104,29 +106,19 @@ impl<G: Game> App<G> {
         }
     }
 
-    /// The wgpu instance: wgpu's primary native backends, or WebGL2 on the web.
+    /// The wgpu instance: wgpu's primary native backends, made at once; on the web, the one the
+    /// first display task made, or none before it.
     fn instance(&mut self) -> Option<wgpu::Instance> {
-        let window = self.window.clone()?;
-        Some(
-            self.instance
-                .get_or_insert_with(|| {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let descriptor = wgpu::InstanceDescriptor {
-                        backends: wgpu::Backends::PRIMARY,
-                        ..wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window))
-                    };
-                    #[cfg(target_arch = "wasm32")]
-                    let descriptor = {
-                        let _ = window;
-                        wgpu::InstanceDescriptor {
-                            backends: wgpu::Backends::GL,
-                            ..wgpu::InstanceDescriptor::new_without_display_handle()
-                        }
-                    };
-                    wgpu::Instance::new(descriptor)
-                })
-                .clone(),
-        )
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.instance.borrow().is_none() {
+            let window = self.window.clone()?;
+            let descriptor = wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::PRIMARY,
+                ..wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window))
+            };
+            *self.instance.borrow_mut() = Some(wgpu::Instance::new(descriptor));
+        }
+        self.instance.borrow().clone()
     }
 
     /// A surface on the window (natively) or its canvas (on the web).
@@ -149,7 +141,9 @@ impl<G: Game> App<G> {
         }
     }
 
-    /// Creates the display: at once natively, in a spawned task on the web.
+    /// Creates the display: at once natively, in a spawned task on the web, which first makes
+    /// the instance: WebGPU where the browser has an adapter, else WebGL2, unless the game or the
+    /// page's `?gpu=` query forces WebGL2 (`crate::gpu_choice`).
     fn create_display(&mut self) {
         let (Some(runner), Some(window)) = (&self.runner, &self.window) else {
             return;
@@ -160,24 +154,71 @@ impl<G: Game> App<G> {
         let settings = runner.config().graphics.clone();
         let size = window.surface_size();
         let size = (size.width, size.height);
-        let (Some(instance), Some(surface)) = (self.instance(), self.surface()) else {
-            return;
-        };
         let slot = self.display.clone();
         let creating = self.creating.clone();
-        creating.set(true);
-        let task = async move {
-            let clock = Box::new(HostClock::new());
-            match Display::new(&instance, surface, size, &settings, clock).await {
-                Ok(display) => *slot.borrow_mut() = Some(display),
-                Err(error) => report(&format!("engine-host: no GPU display: {error}")),
-            }
-            creating.set(false);
-        };
         #[cfg(not(target_arch = "wasm32"))]
-        crate::display::block_on(task);
+        {
+            let (Some(instance), Some(surface)) = (self.instance(), self.surface()) else {
+                return;
+            };
+            creating.set(true);
+            let task = async move {
+                let clock = Box::new(HostClock::new());
+                match Display::new(&instance, surface, size, &settings, clock).await {
+                    Ok(display) => {
+                        inform(&display.started());
+                        *slot.borrow_mut() = Some(display);
+                    }
+                    Err(error) => report(&format!("engine-host: no GPU display: {error}")),
+                }
+                creating.set(false);
+            };
+            crate::display::block_on(task);
+        }
         #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(task);
+        {
+            use winit::platform::web::WindowExtWeb;
+            let Some(canvas) = window.canvas().map(|canvas| canvas.clone()) else {
+                return;
+            };
+            let query = web_sys::window()
+                .and_then(|w| w.location().search().ok())
+                .unwrap_or_default();
+            let chosen = crate::gpu_choice::preference(settings.preference, &query);
+            let made = self.instance.clone();
+            creating.set(true);
+            let task = async move {
+                let existing = made.borrow().clone();
+                let instance = match existing {
+                    Some(instance) => instance,
+                    None => {
+                        let descriptor = wgpu::InstanceDescriptor {
+                            backends: crate::gpu_choice::web_backends(chosen),
+                            ..wgpu::InstanceDescriptor::new_without_display_handle()
+                        };
+                        let instance =
+                            wgpu::util::new_instance_with_webgpu_detection(descriptor).await;
+                        *made.borrow_mut() = Some(instance.clone());
+                        instance
+                    }
+                };
+                match instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)) {
+                    Ok(surface) => {
+                        let clock = Box::new(HostClock::new());
+                        match Display::new(&instance, surface, size, &settings, clock).await {
+                            Ok(display) => {
+                                inform(&display.started());
+                                *slot.borrow_mut() = Some(display);
+                            }
+                            Err(error) => report(&format!("engine-host: no GPU display: {error}")),
+                        }
+                    }
+                    Err(error) => report(&format!("engine-host: no surface: {error}")),
+                }
+                creating.set(false);
+            };
+            wasm_bindgen_futures::spawn_local(task);
+        }
     }
 
     fn frame(&mut self, event_loop: &dyn ActiveEventLoop) {
@@ -331,4 +372,12 @@ fn report(message: &str) {
     eprintln!("{message}");
     #[cfg(target_arch = "wasm32")]
     web_sys::console::error_1(&message.into());
+}
+
+/// Logs what isn't an error, such as the GPU the host started on.
+fn inform(message: &str) {
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("{message}");
+    #[cfg(target_arch = "wasm32")]
+    web_sys::console::log_1(&message.into());
 }

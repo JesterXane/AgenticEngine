@@ -15,6 +15,8 @@ mod sha256;
 mod tools;
 mod web;
 
+use web::BrowserGpu;
+
 use std::process::{Command, ExitCode};
 
 /// What one step of a task does.
@@ -22,8 +24,8 @@ use std::process::{Command, ExitCode};
 enum Action {
     /// A `cargo` invocation with these arguments.
     Cargo(Vec<&'static str>),
-    /// The same, with the pinned Chrome for Testing set up for browser tests.
-    CargoInChrome(Vec<&'static str>),
+    /// The same, with the pinned Chrome for Testing set up for browser tests on that GPU.
+    CargoInChrome(BrowserGpu, Vec<&'static str>),
     /// [`safari::run`]: release Wasm binaries validated against Safari 15.0's features.
     SafariGate,
     /// [`web::build_demo`] on a package, then its final `.wasm` through the Safari 15.0 gate.
@@ -126,7 +128,19 @@ fn check_steps() -> Vec<Step> {
         ),
         Step {
             name: "test wasm",
-            action: Action::CargoInChrome([&["test", "--workspace"][..], &WASM].concat()),
+            action: Action::CargoInChrome(
+                BrowserGpu::SwiftShader,
+                [&["test", "--workspace"][..], &WASM].concat(),
+            ),
+        },
+        // The same browser tests on the machine's GPU through WebGPU (`DECISIONS.md`, "3b-P
+        // step 1 details"); goldens are skipped with a notice off the pinned GPU.
+        Step {
+            name: "test wasm WebGPU",
+            action: Action::CargoInChrome(
+                BrowserGpu::WebGpu,
+                [&["test", "--workspace"][..], &WASM].concat(),
+            ),
         },
         Step {
             name: "safari gate",
@@ -174,8 +188,8 @@ fn run_cargo(
 fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
     match &step.action {
         Action::Cargo(args) => run_cargo(step.name, cargo, args, &[]),
-        Action::CargoInChrome(args) => {
-            let env = web::chrome_env(&root())?;
+        Action::CargoInChrome(gpu, args) => {
+            let env = web::chrome_env(&root(), *gpu)?;
             run_cargo(step.name, cargo, args, &env)
         }
         Action::SafariGate => {
@@ -194,7 +208,12 @@ fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
             );
             let wasm = web::build_demo(cargo, &root(), package)?;
             safari::validate(&wasm, "wasm-opt")?;
-            eprintln!("{} uses only Safari 15.0 features.", wasm.display());
+            let bytes = std::fs::metadata(&wasm).map_err(|e| e.to_string())?.len();
+            eprintln!(
+                "{} uses only Safari 15.0 features ({:.2} MiB).",
+                wasm.display(),
+                bytes as f64 / (1024.0 * 1024.0)
+            );
             Ok(())
         }
     }
@@ -282,7 +301,7 @@ mod tests {
     fn args_of(name: &str) -> Vec<&'static str> {
         match check_steps().into_iter().find(|s| s.name == name) {
             Some(Step {
-                action: Action::Cargo(args) | Action::CargoInChrome(args),
+                action: Action::Cargo(args) | Action::CargoInChrome(_, args),
                 ..
             }) => args,
             other => panic!("no cargo step named {name}: {other:?}"),
@@ -368,11 +387,26 @@ mod tests {
                 "test native",
                 "test without runtime text",
                 "test wasm",
+                "test wasm WebGPU",
                 "safari gate",
                 "web demo",
                 "look test web"
             ]
         );
+    }
+
+    #[test]
+    fn the_webgpu_step_runs_the_same_browser_tests_on_the_real_gpu() {
+        let steps = check_steps();
+        let find = |name: &str| steps.iter().find(|s| s.name == name).unwrap();
+        let (
+            Action::CargoInChrome(BrowserGpu::SwiftShader, webgl2),
+            Action::CargoInChrome(BrowserGpu::WebGpu, webgpu),
+        ) = (&find("test wasm").action, &find("test wasm WebGPU").action)
+        else {
+            panic!("both run in Chrome, on SwiftShader and on WebGPU");
+        };
+        assert_eq!(webgl2, webgpu);
     }
 
     #[test]
@@ -389,7 +423,10 @@ mod tests {
             .into_iter()
             .find(|s| s.name == "test wasm")
             .unwrap();
-        assert!(matches!(step.action, Action::CargoInChrome(_)));
+        assert!(matches!(
+            step.action,
+            Action::CargoInChrome(BrowserGpu::SwiftShader, _)
+        ));
     }
 
     #[test]

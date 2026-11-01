@@ -26,6 +26,33 @@ pub enum Rasterizer {
     Lavapipe,
     /// SwiftShader through WebGL2 in headless Chrome.
     SwiftShader,
+    /// The development GPU through WebGPU in headless Chrome: the browser reports its vendor
+    /// and architecture as [`WEBGPU_PIN`] (`DECISIONS.md`, "3b-P step 1, pinning WebGPU
+    /// goldens").
+    WebGpu,
+    /// Any other WebGPU adapter: its goldens are skipped with a notice.
+    WebGpuUnpinned,
+}
+
+/// The browser's report (`GPUAdapterInfo` vendor and architecture) of the GPU WebGPU goldens
+/// are recorded on.
+pub const WEBGPU_PIN: (&str, &str) = ("intel", "xe-lpg");
+
+/// [`Rasterizer::WebGpu`] for the pinned vendor and architecture, else
+/// [`Rasterizer::WebGpuUnpinned`].
+pub fn webgpu_rasterizer(vendor: &str, architecture: &str) -> Rasterizer {
+    if (vendor, architecture) == WEBGPU_PIN {
+        Rasterizer::WebGpu
+    } else {
+        Rasterizer::WebGpuUnpinned
+    }
+}
+
+/// Whether the browser tests were built to run on WebGPU on the machine's own GPU (`cargo xtask
+/// check`'s "test wasm WebGPU" step builds them with `ENGINE_BROWSER_GPU=webgpu`) rather than on
+/// SwiftShader's WebGL2.
+pub fn browser_webgpu() -> bool {
+    option_env!("ENGINE_BROWSER_GPU") == Some("webgpu")
 }
 
 impl Rasterizer {
@@ -34,6 +61,8 @@ impl Rasterizer {
             Rasterizer::Warp => "warp",
             Rasterizer::Lavapipe => "lavapipe",
             Rasterizer::SwiftShader => "swiftshader",
+            Rasterizer::WebGpu => "webgpu",
+            Rasterizer::WebGpuUnpinned => "webgpu-unpinned",
         }
     }
 }
@@ -76,13 +105,49 @@ fn write_png(test: &str, rasterizer: Rasterizer, size: (u32, u32), rgba: &[u8]) 
     }
 }
 
+/// In the browser there's no file to write: the image goes into the message as a PNG data URL,
+/// which a script can save from the test output.
 #[cfg(target_arch = "wasm32")]
-fn write_png(_: &str, _: Rasterizer, _: (u32, u32), _: &[u8]) -> String {
-    String::new()
+fn write_png(_: &str, _: Rasterizer, size: (u32, u32), rgba: &[u8]) -> String {
+    let png = engine_render::image::Image::new(size, rgba.to_vec()).and_then(|i| i.encode_png());
+    match png {
+        Ok(png) => format!("; image: data:image/png;base64,{}", base64(&png)),
+        Err(e) => format!("; could not encode the image: {e}"),
+    }
+}
+
+/// Standard base64 (RFC 4648), padded.
+pub fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// Prints a line the test output keeps.
+fn notice(message: &str) {
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("{message}");
+    #[cfg(target_arch = "wasm32")]
+    web_sys::console::log_1(&message.into());
 }
 
 /// Compares the image's hash with `rasterizer`'s golden in `goldens`. A missing golden is a
-/// failure too.
+/// failure too, except on an unpinned WebGPU adapter, which skips goldens with a notice.
 pub fn check_pixels(
     test: &str,
     rasterizer: Rasterizer,
@@ -91,6 +156,12 @@ pub fn check_pixels(
     goldens: &[(Rasterizer, u64)],
 ) -> Result<(), String> {
     let actual = pixel_hash(size, rgba);
+    if rasterizer == Rasterizer::WebGpuUnpinned {
+        notice(&format!(
+            "{test}: WebGPU goldens skipped, the adapter isn't {WEBGPU_PIN:?} (got {actual:#018x})"
+        ));
+        return Ok(());
+    }
     let golden = goldens.iter().find(|(r, _)| *r == rasterizer).map(|g| g.1);
     match golden {
         Some(expected) if expected == actual => Ok(()),
@@ -203,6 +274,67 @@ pub fn draw_test_triangle(gpu: &Gpu, target: &Target) {
         pass.draw(0..3, 0..1);
     }
     gpu.queue.submit([encoder.finish()]);
+}
+
+/// A device on the machine's own GPU through the browser's WebGPU, and its rasterizer: pinned
+/// ([`Rasterizer::WebGpu`]) when the browser reports [`WEBGPU_PIN`].
+#[cfg(target_arch = "wasm32")]
+pub async fn gpu_webgpu() -> Result<(Gpu, Rasterizer), String> {
+    use wasm_bindgen::JsCast;
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::BROWSER_WEBGPU,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        })
+        .await
+        .map_err(|e| format!("no WebGPU adapter: {e}"))?;
+    // wgpu's adapter info is empty on the browser backend; the browser's own is asked for.
+    let navigator = web_sys::window().ok_or("no window")?.navigator();
+    let gpu = js_sys::Reflect::get(&navigator, &"gpu".into()).map_err(|e| format!("{e:?}"))?;
+    let request = js_sys::Reflect::get(&gpu, &"requestAdapter".into())
+        .map_err(|e| format!("{e:?}"))?
+        .dyn_into::<js_sys::Function>()
+        .map_err(|e| format!("{e:?}"))?;
+    let options = js_sys::Object::new();
+    js_sys::Reflect::set(
+        &options,
+        &"powerPreference".into(),
+        &"high-performance".into(),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let promise = request
+        .call1(&gpu, &options)
+        .map_err(|e| format!("{e:?}"))?
+        .dyn_into::<js_sys::Promise>()
+        .map_err(|e| format!("{e:?}"))?;
+    let browser_adapter = wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let info =
+        js_sys::Reflect::get(&browser_adapter, &"info".into()).map_err(|e| format!("{e:?}"))?;
+    let field = |name: &str| {
+        js_sys::Reflect::get(&info, &name.into())
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default()
+    };
+    let rasterizer = webgpu_rasterizer(&field("vendor"), &field("architecture"));
+    Ok((Gpu::new(adapter).await?, rasterizer))
+}
+
+/// The browser tests' device: SwiftShader's WebGL2 by default, or the machine's GPU through
+/// WebGPU when built for it ([`browser_webgpu`]).
+#[cfg(target_arch = "wasm32")]
+pub async fn browser_gpu() -> Result<(Gpu, Rasterizer), String> {
+    if browser_webgpu() {
+        gpu_webgpu().await
+    } else {
+        Ok((gpu_swiftshader().await?, Rasterizer::SwiftShader))
+    }
 }
 
 /// A device on SwiftShader's WebGL2, through an offscreen canvas (a WebGL2 adapter needs a
@@ -342,8 +474,8 @@ mod native {
                     i.device_type == wgpu::DeviceType::Cpu && i.driver_info.contains(&mesa)
                 })?
             }
-            Rasterizer::SwiftShader => {
-                return Err("SwiftShader runs only in the browser build".into());
+            Rasterizer::SwiftShader | Rasterizer::WebGpu | Rasterizer::WebGpuUnpinned => {
+                return Err(format!("{rasterizer:?} runs only in the browser build"));
             }
         };
         block_on(Gpu::new(adapter))

@@ -22,8 +22,8 @@ const DIORAMA_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Lavapipe, 0xc98714ae586abf69),
 ];
 const GRID_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x4f309430604cbf38),
-    (Rasterizer::Lavapipe, 0x4a3a56c8c8dd8222),
+    (Rasterizer::Warp, 0xbe934a2d810cb8ce),
+    (Rasterizer::Lavapipe, 0x98ebcec3c1179729),
 ];
 
 fn renderer(gpu: &Gpu) -> Renderer {

@@ -67,7 +67,7 @@ Eight layers. Full tables with source files are in the research doc's "Engine bl
 
 1. **Platform:** fixed-step loop, canvas fit, action-based input (keys by `event.code`, pointer, gamepad), storage with namespaced keys and versions, font loading, quality tiers, debug overrides.
 2. **Core:** fat-struct world, system scheduler with declared reads and writes, event queues, timelines and tweens, scene stack, camera, deterministic math.
-3. **2D and 2.5D rendering:** WebGL2 renderer (the Canvas 2D fallback was dropped Nov 1 for a tested failure screen); depth layers and sorting; ink figures and IK; hand-drawn pen; cut-paper font; lighting; post-processing (bloom, layered depth-of-field blur, motion blur, color grading); film finish.
+3. **2D and 2.5D rendering:** WebGPU and WebGL2 renderer (in browsers WebGPU first, WebGL2 as the fallback, since 3b-P step 1; the Canvas 2D fallback was dropped Nov 1 for a tested failure screen); depth layers and sorting; ink figures and IK; hand-drawn pen; cut-paper font; lighting; post-processing (bloom, layered depth-of-field blur, motion blur, color grading); film finish.
 4. **Juice and FX:** particle emitters, splats, puddles, liquid, screen effects, spectacle kit.
 5. **Physics:** pixel-precise platformer movement (solids and actors), hitboxes and hurtboxes, broadphase grid, light rigid bodies, the XPBD soft-body engine (`engine/gore` from Meat Grinder) for ragdolls, tearing and liquid.
 6. **Audio:** buses and mixer, synth primitives, formant voices, positional sound, held loops, look-ahead sequencer, adaptive music, file playback.

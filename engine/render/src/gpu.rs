@@ -11,6 +11,36 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// The format of render targets: 8-bit RGBA, stored as sRGB and blended in linear light.
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
+/// Which code path the renderer takes (`DECISIONS.md`, "3b-P sequencing and step 1"): set once
+/// from the adapter's backend, the only place that reads it. [`Capabilities`] refine it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    /// WebGL2 in a browser.
+    WebGl2,
+    /// WebGPU in a browser.
+    WebGpu,
+    /// Vulkan, DX12 or Metal.
+    Native,
+}
+
+/// What an opened device can do, within its tier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    pub tier: Tier,
+    /// `Rg16Float` targets render, blend and filter (distortion offsets, motion velocity).
+    pub float_targets: bool,
+    /// The adapter runs compute shaders (the device's compute limits come in 3b-P step 2).
+    pub compute: bool,
+    /// The device was opened with timestamp queries (GPU timing).
+    pub timestamps: bool,
+    /// The device was opened with BC, ASTC or ETC2 compressed textures.
+    pub bc: bool,
+    pub astc: bool,
+    pub etc2: bool,
+    /// Color targets a render pass may write at once.
+    pub color_attachments: u32,
+}
+
 /// An adapter with its device and queue.
 pub struct Gpu {
     pub adapter: wgpu::Adapter,
@@ -51,6 +81,41 @@ impl Gpu {
             queue,
             lost,
         })
+    }
+
+    /// The adapter's tier.
+    pub fn tier(&self) -> Tier {
+        match self.adapter.get_info().backend {
+            wgpu::Backend::BrowserWebGpu => Tier::WebGpu,
+            wgpu::Backend::Gl => Tier::WebGl2,
+            _ => Tier::Native,
+        }
+    }
+
+    /// What the opened device can do.
+    pub fn capabilities(&self) -> Capabilities {
+        use wgpu::{TextureFormatFeatureFlags as Flags, TextureUsages as Usages};
+        let float = self
+            .adapter
+            .get_texture_format_features(wgpu::TextureFormat::Rg16Float);
+        let features = self.device.features();
+        Capabilities {
+            tier: self.tier(),
+            float_targets: float
+                .allowed_usages
+                .contains(Usages::RENDER_ATTACHMENT | Usages::TEXTURE_BINDING)
+                && float.flags.contains(Flags::FILTERABLE | Flags::BLENDABLE),
+            compute: self
+                .adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS),
+            timestamps: features.contains(wgpu::Features::TIMESTAMP_QUERY),
+            bc: features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            astc: features.contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC),
+            etc2: features.contains(wgpu::Features::TEXTURE_COMPRESSION_ETC2),
+            color_attachments: self.device.limits().max_color_attachments,
+        }
     }
 
     /// True once the device is lost (it can't come back: open a new one). wgpu calls the lost

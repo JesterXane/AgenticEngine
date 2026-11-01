@@ -92,6 +92,7 @@ mod host {
         ActionMap, AxisSource, Button, InputFrame, Key, PadAxis, PadButton, PadSlot,
     };
     use engine_platform::viewport::{Fit, Viewport};
+    use engine_render::gpu::Tier;
     use std::cell::RefCell;
     use std::rc::Rc;
     use wasm_bindgen::JsCast;
@@ -117,6 +118,7 @@ mod host {
         viewport: Option<Viewport>,
         loads: u32,
         adapter: String,
+        tier: Option<engine_render::gpu::Tier>,
         hdr: Option<bool>,
     }
 
@@ -177,6 +179,7 @@ mod host {
             let mut log = self.0.borrow_mut();
             log.loads += 1;
             log.adapter = graphics.gpu.adapter.get_info().name;
+            log.tier = Some(graphics.gpu.tier());
             log.hdr = Some(graphics.renderer.hdr());
         }
     }
@@ -259,14 +262,21 @@ mod host {
         let log = Rc::new(RefCell::new(Log::default()));
         run(Probe(log.clone())).expect("the event loop starts");
         wait_for(&log, "steps", |l| l.steps >= 10).await;
-        // The WebGL2 device comes up asynchronously, then the game loads once.
+        // The device comes up asynchronously, then the game loads once. The host tries WebGPU
+        // first: SwiftShader's Chrome has no WebGPU adapter, so it falls back to WebGL2 there;
+        // in the WebGPU step it gets the machine's GPU.
         wait_for(&log, "the GPU", |l| l.loads == 1).await;
-        assert!(
-            log.borrow().adapter.contains("SwiftShader"),
-            "{:?}",
-            log.borrow()
-        );
-        // HDR is on by default, and SwiftShader's WebGL2 renders it.
+        if engine_testkit::pixels::browser_webgpu() {
+            assert_eq!(log.borrow().tier, Some(Tier::WebGpu), "{:?}", log.borrow());
+        } else {
+            assert_eq!(log.borrow().tier, Some(Tier::WebGl2), "{:?}", log.borrow());
+            assert!(
+                log.borrow().adapter.contains("SwiftShader"),
+                "{:?}",
+                log.borrow()
+            );
+        }
+        // HDR is on by default, and both web tiers render it.
         assert_eq!(log.borrow().hdr, Some(true));
         {
             let log = log.borrow();

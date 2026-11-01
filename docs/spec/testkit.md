@@ -35,14 +35,17 @@ Tests:
 ## Pixel goldens (`pixels`)
 
 - **`pixel_hash(size, rgba)`** is XXH3-64 of the width, height and bytes.
-- **`check_pixels` and `assert_pixels`** compare against the golden for the test's `Rasterizer` (WARP, Lavapipe or SwiftShader).
+- **`check_pixels` and `assert_pixels`** compare against the golden for the test's `Rasterizer` (WARP, Lavapipe, SwiftShader, or WebGPU on the pinned GPU).
+    - `WebGpuUnpinned` (WebGPU on any other GPU) skips goldens with a notice, after the test's own sanity checks.
     - Goldens are exact, one per rasterizer, kept as constants in the test.
     - A missing golden fails, like a wrong one. The message gives the actual hash.
-    - Natively, the image is written as a PNG to `target/pixel-failures/<test>-<rasterizer>.png` (the `png` crate) for review.
+    - Natively, the image is written as a PNG to `target/pixel-failures/<test>-<rasterizer>.png` (the `png` crate) for review. In the browser, where there's no file to write, the message carries it as a PNG data URL (`; image: data:image/png;base64,...`, `base64` is RFC 4648's), for a script to save from the test output.
 - **`gpu(rasterizer)`** (native) opens the pinned rasterizer and checks its reported version. It fails with "run `cargo xtask fetch-tools`" if the tools are missing.
     - **WARP:** it copies `tools/warp/1.0.20/d3d10warp.dll` next to the test binary, where D3D12 loads it in place of Windows' own copy (as wgpu's CI does). It then requires the DX12 adapter "Microsoft Basic Render Driver" with driver `1.0.20.0`.
     - **Lavapipe:** it points `VK_DRIVER_FILES` at `tools/mesa/26.1.3/lvp_icd.x86_64.json` before any Vulkan instance exists. It then requires a CPU Vulkan adapter reporting Mesa 26.1.3.
 - **`gpu_swiftshader()`** (browser, async) creates a WebGL2 adapter through an `OffscreenCanvas` and requires it to be SwiftShader.
+- **`gpu_webgpu()`** (browser, async) opens the machine's GPU through WebGPU and names its rasterizer from the browser's own adapter info: `WebGpu` when it reports `WEBGPU_PIN` (`intel`, `xe-lpg`), else `WebGpuUnpinned` (`webgpu_rasterizer`). wgpu's `AdapterInfo` is empty on the browser backend, so the browser is asked (`DECISIONS.md`, "3b-P step 1, pinning WebGPU goldens").
+- **`browser_gpu()`** (browser, async) is every browser test's device: SwiftShader's WebGL2, or WebGPU when built with `ENGINE_BROWSER_GPU=webgpu` (`browser_webgpu()`), as `cargo xtask check`'s "test wasm WebGPU" step does: it runs the same tests with Chrome's SwiftShader flags left out, in its own target folder (`target/webgpu`). Without a WebGPU adapter at all, that step fails rather than skips.
 - **`block_on`** (native) runs wgpu's immediately ready futures.
 - **`draw_test_triangle` and `check_test_triangle`:** a fixed red, green and blue triangle with sanity checks (black corners, colored middle), so a golden is never recorded from a blank render.
 
