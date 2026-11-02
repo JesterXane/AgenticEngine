@@ -382,6 +382,24 @@ pub async fn read_buffer(gpu: &Gpu, source: &wgpu::Buffer) -> Result<Vec<u8>, St
     Ok(bytes)
 }
 
+/// A texture's bytes in GPU memory: every mip level's blocks (texels, or 4×4 blocks for a
+/// compressed format) times its layers and samples, at its format's block size. Drivers may
+/// pad or keep more (not counted).
+pub fn texture_bytes(texture: &wgpu::Texture) -> u64 {
+    let format = texture.format();
+    let block = format.block_copy_size(None).unwrap_or(0) as u64;
+    let (bw, bh) = format.block_dimensions();
+    let size = texture.size();
+    let layers = texture.depth_or_array_layers() as u64 * texture.sample_count() as u64;
+    (0..texture.mip_level_count())
+        .map(|level| {
+            let w = (size.width >> level).max(1);
+            let h = (size.height >> level).max(1);
+            w.div_ceil(bw) as u64 * h.div_ceil(bh) as u64 * block * layers
+        })
+        .sum()
+}
+
 /// The target's pixels as tightly packed sRGB RGBA bytes, top row first, once the GPU has
 /// drawn them.
 pub async fn read_rgba(gpu: &Gpu, target: &Target) -> Result<Vec<u8>, String> {

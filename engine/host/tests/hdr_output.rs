@@ -216,3 +216,19 @@ fn the_signal_can_be_forced_by_the_game_or_the_environment() {
     );
     assert_eq!(on_sdr.output, Output::Sdr);
 }
+
+#[test]
+fn a_swapchain_holds_latency_plus_one_images() {
+    use engine_host::hdr_output::swapchain_bytes;
+    // wgpu-hal 30.0.1: DX12 makes latency + 1 buffers, Metal latency + 1 drawables, Vulkan asks
+    // for at least latency + 1 images.
+    assert_eq!(
+        swapchain_bytes(TextureFormat::Bgra8UnormSrgb, (1920, 1080), 2),
+        1920 * 1080 * 4 * 3
+    );
+    // An scRGB surface is 8 bytes a pixel.
+    assert_eq!(
+        swapchain_bytes(TextureFormat::Rgba16Float, (2560, 1440), 2),
+        2560 * 1440 * 8 * 3
+    );
+}

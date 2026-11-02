@@ -72,8 +72,8 @@ use crate::batch::{
 use crate::bloom::{DOWNSAMPLE_WEIGHTS, TENT_WEIGHTS, mip_sizes};
 use crate::color::Color;
 use crate::coverage::{
-    CoverageLookup, CoverageReport, CoverageSettings, FrameCost, HEAT_STOPS, Mask, PassCost,
-    Triangle,
+    CoverageLookup, CoverageReport, CoverageSettings, FrameCost, GpuMemory, HEAT_STOPS, Mask,
+    PassCost, Triangle,
 };
 use crate::distortion::DISTORTION_INSTANCE_BYTES;
 use crate::finish::{COMPRESSION_START, DESATURATION, Finish, f16_bits};
@@ -1470,6 +1470,8 @@ struct Page {
     bind_group: wgpu::BindGroup,
     /// Whether the page has six-way light maps.
     maps: bool,
+    /// Its textures (color, then any maps), for [`Renderer::gpu_memory`].
+    textures: Vec<wgpu::Texture>,
 }
 
 struct LoadedAtlas {
@@ -3652,6 +3654,7 @@ impl Renderer {
         Page {
             bind_group,
             maps: false,
+            textures: vec![texture.clone()],
         }
     }
 
@@ -3751,6 +3754,45 @@ impl Renderer {
     }
 
     /// The bytes of every offscreen target kept, MSAA targets included.
+    /// The GPU memory this renderer holds, by kind (`DECISIONS.md`, "3b-P gate, traits 33 and
+    /// 34: accounting and API"). The output target it renders into is the caller's.
+    pub fn gpu_memory(&self) -> GpuMemory {
+        let pages = |pages: &mut dyn Iterator<Item = &Page>| -> u64 {
+            pages
+                .flat_map(|p| &p.textures)
+                .map(crate::gpu::texture_bytes)
+                .sum()
+        };
+        let buffer = |b: &Option<wgpu::Buffer>| b.as_ref().map_or(0, wgpu::Buffer::size);
+        let meshes = self
+            .meshes
+            .values()
+            .filter_map(|(_, mesh)| mesh.as_ref())
+            .map(|m| m.vertices.size() + m.indices.size())
+            .sum();
+        let view = |v: &wgpu::TextureView| crate::gpu::texture_bytes(v.texture());
+        let other = view(&self.black)
+            + view(&self.no_lut)
+            + self.no_light.views.iter().map(view).sum::<u64>()
+            + self.page_alpha.iter().map(wgpu::Buffer::size).sum::<u64>();
+        GpuMemory {
+            targets: self.target_memory(),
+            atlases: pages(&mut self.pages.iter().flatten()),
+            fonts: pages(&mut self.font_pages.iter()),
+            luts: self.luts.values().map(view).sum(),
+            ramps: crate::gpu::texture_bytes(&self.ramps.texture),
+            meshes,
+            buffers: buffer(&self.instances)
+                + buffer(&self.text_instances)
+                + buffer(&self.light_instances)
+                + buffer(&self.ray_instances)
+                + buffer(&self.distortion_instances)
+                + self.globals.buffer.size()
+                + self.params.buffer.size(),
+            other,
+        }
+    }
+
     fn target_memory(&self) -> u64 {
         let bytes = |format: wgpu::TextureFormat, (w, h): (u32, u32), layers: u32| {
             let texel = format.block_copy_size(None).unwrap_or(0) as u64;
@@ -3957,6 +3999,8 @@ impl Renderer {
         maps: Option<&[wgpu::Texture; 2]>,
         straight: bool,
     ) -> Page {
+        let mut textures = vec![color.clone()];
+        textures.extend(maps.into_iter().flatten().cloned());
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let color = view(color);
         let maps_views = maps.map(|[a, b]| [view(a), view(b)]);
@@ -3993,6 +4037,7 @@ impl Renderer {
         Page {
             bind_group,
             maps: maps.is_some(),
+            textures,
         }
     }
 

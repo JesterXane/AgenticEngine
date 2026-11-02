@@ -542,6 +542,61 @@ impl PassCost {
     }
 }
 
+/// The GPU memory a renderer holds, in bytes, by kind (`DECISIONS.md`, "3b-P gate, traits 33 and
+/// 34: accounting and API"): every texture at its real format's bytes with its mips, samples and
+/// layers ([`crate::gpu::texture_bytes`]), and every buffer at its size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GpuMemory {
+    /// Offscreen targets, MSAA targets included (what [`FrameCost::memory`] counts).
+    pub targets: u64,
+    /// Atlas pages: color and six-way light maps.
+    pub atlases: u64,
+    /// Font pages, baked and runtime.
+    pub fonts: u64,
+    /// Grading LUTs.
+    pub luts: u64,
+    /// The gradient ramp texture.
+    pub ramps: u64,
+    /// Tessellated shape meshes.
+    pub meshes: u64,
+    /// Instance and uniform buffers.
+    pub buffers: u64,
+    /// Fallback textures and small buffers every renderer keeps.
+    pub other: u64,
+}
+
+impl GpuMemory {
+    pub fn total(&self) -> u64 {
+        self.targets
+            + self.atlases
+            + self.fonts
+            + self.luts
+            + self.ramps
+            + self.meshes
+            + self.buffers
+            + self.other
+    }
+
+    /// Readable lines, in MiB: each kind, then the total.
+    pub fn lines(&self) -> Vec<String> {
+        let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
+        [
+            ("targets", self.targets),
+            ("atlases", self.atlases),
+            ("fonts", self.fonts),
+            ("LUTs", self.luts),
+            ("ramps", self.ramps),
+            ("meshes", self.meshes),
+            ("buffers", self.buffers),
+            ("other", self.other),
+            ("total", self.total()),
+        ]
+        .iter()
+        .map(|(kind, b)| format!("{kind}: {:.2} MiB", mib(*b)))
+        .collect()
+    }
+}
+
 /// A rendered frame's passes, the samples they write, and the memory of the offscreen targets
 /// the renderer keeps (MSAA targets included).
 #[derive(Clone, Debug, PartialEq, Eq)]

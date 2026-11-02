@@ -6,7 +6,7 @@
 use crate::game::GraphicsConfig;
 pub use crate::game::HdrSignal;
 use engine_render::hdr::{Levels, Output, choose_output, levels};
-use engine_render::wgpu::{Backends, DisplayHdrInfo, SurfaceFormatCapabilities};
+use engine_render::wgpu::{Backends, DisplayHdrInfo, SurfaceFormatCapabilities, TextureFormat};
 use winit::event::WindowEvent;
 
 /// The backends to try in order: on Windows DX12, then the other primary backends.
@@ -110,6 +110,15 @@ pub fn describe(plan: &OutputPlan, info: &DisplayHdrInfo) -> String {
             l.peak_nits
         ),
     }
+}
+
+/// A swapchain's bytes: `latency + 1` images of `size` in `format` (wgpu-hal 30.0.1: DX12
+/// makes `maximum_frame_latency + 1` buffers, Metal as many drawables, and Vulkan asks for at
+/// least that many images, so a driver may keep more). For GPU memory budgets (`DECISIONS.md`,
+/// "3b-P gate, traits 33 and 34: accounting and API").
+pub fn swapchain_bytes(format: TextureFormat, (width, height): (u32, u32), latency: u32) -> u64 {
+    let texel = format.block_copy_size(None).unwrap_or(0) as u64;
+    width as u64 * height as u64 * texel * (latency as u64 + 1)
 }
 
 /// Whether the window may now be on another display, or the display's mode may have changed:

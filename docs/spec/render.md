@@ -330,6 +330,23 @@ Tests: `tests/letters.rs` (headless: the defaults, the glyph table and its windi
 
 Tests: `tests/packed.rs` (headless: the KTX2 reader on hand-made files, plain and zstd, every format and error; the layout's text round trip and errors; file names; format choice). xtask (`pack.rs`): manifests and their errors, block padding, mips like the GPU's, straight levels with bleeding, packing the fixture (layout, PNGs, all three KTX2 sets with 3 levels each in the right formats), a raw atlas writing PNGs only, and the committed fixture matching a fresh pack. `tests/gpu.rs` (WARP, lavapipe; both take BC7, neither ASTC nor ETC2) and `tests/browser_look.rs` (SwiftShader takes all three; the Intel GPU's WebGPU only BC7): the fixture's sprites at full size and a third, from PNG pages exactly equal to a runtime atlas, and from each compressed format the device takes within 24 levels of it (33 for ETC2), with goldens; a format the device lacks is refused; a missing file, a map page in place of a color page, and loading twice fail clearly.
 
+## GPU memory (`coverage`, `gpu`, `renderer`, 3b-P gate)
+
+`DECISIONS.md`, "3b-P gate, traits 33 and 34: accounting and API".
+- **`gpu::texture_bytes(texture)`:** a texture's bytes, summing every mip level's blocks (texels, or 4×4 blocks for compressed formats, partial blocks rounded up) at the format's block size, times its layers and samples. Driver padding and copies are not counted.
+- **`Renderer::gpu_memory()`** returns `GpuMemory { targets, atlases, fonts, luts, ramps, meshes, buffers, other }`, with `total()` and `lines()`:
+    - targets is what `FrameCost::memory` counts, MSAA included;
+    - atlases and fonts are their pages' textures, which `Page` now keeps;
+    - luts are their 3D textures;
+    - ramps is the gradient ramp texture;
+    - meshes are the cached shapes' vertex and index buffers;
+    - buffers are the instance and uniform buffers;
+    - other is the fallback textures (black, no LUT, no light) and the page-alpha buffers.
+    The output target the caller renders into is not included.
+- The host's swapchain is counted by `engine_host::hdr_output::swapchain_bytes` (`docs/spec/host.md`).
+
+Tests: `tests/gpu_memory.rs` (WARP) covers the bytes of plain, mipmapped, MSAA, array and BC7 textures, and each kind growing and shrinking as atlases, LUTs, shapes and frames come and go. After a frame, the targets equal the frame cost's memory.
+
 ## Scene lint (`lint`, `renderer`, sub-phase 3b-lint)
 
 - **Why:** the 3b diorama first shipped floating grass, grass through the cart and floating arch feet that the builder's own look missed (`DECISIONS.md`, "Demo safeguards"). The lint checks demo scenes' composition automatically; its rules are the owner's (`DECISIONS.md`, "3b-lint, scene lint: approach" through "3b-lint's first findings").

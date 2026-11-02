@@ -773,6 +773,11 @@ impl<T> BucketCache<T> {
         self.entries.len()
     }
 
+    /// Every cached value.
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        self.entries.values().map(|(value, _)| value)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }

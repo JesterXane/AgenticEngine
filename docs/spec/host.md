@@ -79,6 +79,7 @@ Tests: `tests/translate.rs`.
     - **The display** configures the surface's format and colour space, the renderer's HDR output and an HDR presenter. Its targets take the renderer's `output_format()`. If the HDR presenter or renderer can't be made, it falls back to SDR.
     - **Startup line:** the host prints the output and what the display reports (`describe`), for example `engine-host: HDR output scRGB, paper white 240 nits, peak 1000 nits (display: HDR, peak 1000 nits, SDR white 240 nits)`.
     - **Re-checking:** after the window moves, gains focus, resizes or rescales (`display_may_have_changed`), the display looks again and reconfigures when the output or its levels changed, printing the new line.
+    - **Swapchain memory:** `swapchain_bytes(format, size, latency)` is latency + 1 images. Per wgpu-hal 30.0.1, DX12 makes `maximum_frame_latency + 1` buffers, Metal as many drawables, and Vulkan asks for at least that many images. For the GPU memory budget (3b-P gate, trait 34).
     - Tests: `tests/hdr_output.rs` (headless) covers the backend order, the plan, forcing, the line and the events. The window smoke test runs the whole path; on the development machine's SDR display it prints `SDR output (display: SDR, peak 331 nits, SDR white 80 nits)` on DX12.
 - **Each frame,** after the steps and `draw`:
     - The game loads first if it hasn't yet on this display.
