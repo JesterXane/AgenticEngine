@@ -7,7 +7,9 @@
 //! the length ℓ it runs inside each (`DECISIONS.md`, "3b-GI M1, two corrections"):
 //! - a texel with α > 0 passes (1 − α)^ℓ of the light behind it and adds its radiance (emission
 //!   plus reflected light) times 1 − (1 − α)^ℓ, so an opaque texel shows exactly its radiance;
-//! - a glow (α = 0) adds its emission × ℓ, light per unit length, and shades nothing;
+//!   opacity is per channel, so tinted glass passes tinted light;
+//! - a glow (α = 0 in every channel) adds its emission × ℓ, light per unit length, and shades
+//!   nothing;
 //! - a ray leaving the grid sees the sky through what's left.
 //!
 //! Fluence at a point is the radiance summed over the full circle of directions, sampled at
@@ -25,8 +27,8 @@ pub struct GiScene {
     pub emission: Vec<[f32; 3]>,
     /// The share of incoming light each occluding texel reflects, per channel.
     pub albedo: Vec<[f32; 3]>,
-    /// 0 (clear) to 1 (opaque).
-    pub opacity: Vec<f32>,
+    /// 0 (clear) to 1 (opaque), per channel.
+    pub opacity: Vec<[f32; 3]>,
     /// What rays leaving the grid see.
     pub sky: [f32; 3],
 }
@@ -39,7 +41,7 @@ impl GiScene {
             size: (w, h),
             emission: vec![[0.0; 3]; n],
             albedo: vec![[0.0; 3]; n],
-            opacity: vec![0.0; n],
+            opacity: vec![[0.0; 3]; n],
             sky: [0.0; 3],
         }
     }
@@ -106,7 +108,7 @@ fn radiance(
         },
     );
     let mut sum = [0.0f64; 3];
-    let mut transmit = 1.0f64;
+    let mut transmit = [1.0f64; 3];
     loop {
         // Into the next texel at `enter`, out of it at the nearer of the next boundaries.
         let enter = if t_x < t_y {
@@ -120,27 +122,27 @@ fn radiance(
         };
         let length = t_x.min(t_y) - enter;
         if cx < 0 || cy < 0 || cx >= w || cy >= h {
-            for (s, k) in sum.iter_mut().zip(scene.sky) {
-                *s += transmit * k as f64;
+            for (c, s) in sum.iter_mut().enumerate() {
+                *s += transmit[c] * scene.sky[c] as f64;
             }
             return sum;
         }
         let i = (cy * w + cx) as usize;
-        let alpha = scene.opacity[i] as f64;
+        let alpha = scene.opacity[i].map(f64::from);
         let emission = scene.emission[i].map(f64::from);
-        if alpha > 0.0 {
-            let pass = engine_core::math::pow(1.0 - alpha, length);
+        if alpha.iter().any(|&a| a > 0.0) {
             let bounce = reflected.map_or([0.0; 3], |r| r[i]);
             for c in 0..3 {
-                sum[c] += transmit * (emission[c] + bounce[c]) * (1.0 - pass);
+                let pass = engine_core::math::pow(1.0 - alpha[c], length);
+                sum[c] += transmit[c] * (emission[c] + bounce[c]) * (1.0 - pass);
+                transmit[c] *= pass;
             }
-            transmit *= pass;
         } else {
             for c in 0..3 {
-                sum[c] += transmit * emission[c] * length;
+                sum[c] += transmit[c] * emission[c] * length;
             }
         }
-        if transmit < 1e-9 {
+        if transmit.iter().all(|&t| t < 1e-9) {
             return sum;
         }
     }
@@ -177,7 +179,9 @@ pub fn trace(scene: &GiScene, rays: u32) -> Traced {
     let (w, h) = scene.size;
     let n = scene.opacity.len();
     let reflecting: Vec<usize> = (0..n)
-        .filter(|&i| scene.opacity[i] > 0.0 && scene.albedo[i].iter().any(|&a| a > 0.0))
+        .filter(|&i| {
+            scene.opacity[i].iter().any(|&o| o > 0.0) && scene.albedo[i].iter().any(|&a| a > 0.0)
+        })
         .collect();
     let center = |i: usize| ((i as u32 % w) as f64 + 0.5, (i as u32 / w) as f64 + 0.5);
     let mut reflected = vec![[0.0f64; 3]; n];

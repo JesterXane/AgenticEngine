@@ -56,10 +56,10 @@ Tests: `tests/pixels.rs`.
 ## GI reference (`gi_reference`, 3b-GI M1)
 
 `DECISIONS.md`, the "3b-GI M1" rows; `docs/design/2d-gi.md`, section 2. A deterministic 2D path tracer over a texel grid, the CPU reference that GI's GPU results are checked against.
-- **`GiScene { size, emission, albedo, opacity, sky }`:** linear RGB per texel, row by row from the top. `GiScene::new(size)` is clear and dark, and `index(x, y)` gives a texel's place.
+- **`GiScene { size, emission, albedo, opacity, sky }`:** linear RGB per texel, row by row from the top; opacity is per channel too, so tinted glass passes tinted light. `GiScene::new(size)` is clear and dark, and `index(x, y)` gives a texel's place.
 - **Transport:** a ray marches texel by texel (Amanatides and Woo's grid traversal), skipping the texel it starts in, and takes the length ℓ it runs inside each one.
     - A texel with opacity α > 0 passes (1 − α)^ℓ of the light behind it and adds its radiance (emission plus reflected light) times 1 − (1 − α)^ℓ, so an opaque texel shows exactly its radiance.
-    - A glow (α = 0) adds emission × ℓ and shades nothing.
+    - A glow (α = 0 in every channel) adds emission × ℓ and shades nothing.
     - A ray leaving the grid sees the sky through whatever transmittance is left.
 - **`fluence_at(scene, reflected, point, rays)`** sums radiance over `rays` evenly spaced directions, turned by a fixed offset hashed from the point's texel, times 2π / rays.
 - **`trace(scene, rays)`** gives `Traced { fluence, reflected, bounces }`. Each occluding texel with albedo reflects a · (its incoming fluence) / 2π in every direction. Bounces iterate (at most `MAX_BOUNCES`, 64) until total fluence over those texels changes by under 0.1%. Fluence is then taken at every texel's center. It's deterministic, bit for bit.
@@ -72,3 +72,32 @@ Tests: `tests/gi_reference.rs`, natively and in the browser (4 s there):
 - bounce adding light, converging, staying under the geometric bound, and being deterministic.
 
 The continuous 2L·asin(R/d) check at R = 64 runs in `cargo xtask gi-reference` (M1 step 3).
+
+## GI scenes (`gi_scenes`, 3b-GI M1 step 2a)
+
+`DECISIONS.md`, "3b-GI M1, the scene set", "tinted transmission" and "glass depth"; `docs/design/2d-gi.md`, 2.2 and 8.1. Rasterizing, and the standard 2D scenes as `GiScene`s.
+- **`coverage(size, shape)`** gives each texel's share of a `Shape` (disc, turned rectangle, or soft-edged disc), from 16×16 samples.
+- **`draw(scene, shape, paint)`** applies the decided occluder rule. `Paint { emission, albedo, alpha, color, mode }`:
+    - **Binary:** opaque where coverage × alpha ≥ 0.5.
+    - **Fractional:** opacity 1 − (1 − coverage × alpha) × color per channel.
+    - **Glow:** adds emission × coverage and never occludes.
+- **Scenes,** all rooms with 4-texel walls, so the sky never reaches inside; 128×128 unless noted:
+    - `closed_box(albedo)`;
+    - `thin_wall(thickness, offset, angle)`;
+    - `ringing_probe()` (256×256);
+    - `small_lights(n)`;
+    - `area_lights()`;
+    - `dense_occluders()`;
+    - `bleed_box(red)`;
+    - `switch_room(on)` (the lamp occludes either way);
+    - `lit_wall()`;
+    - `light_entry(center)`;
+    - the occluder set: `occluder_room()`, `soft_rock(mode)`, `glow_over_wall()`, `glass(mode)` (2 texels thick) and `threshold(alpha)`.
+
+Tests in `tests/gi_scenes.rs`, natively and in the browser (19 s there):
+- coverage;
+- each occluder rule;
+- every scene's size and closed walls;
+- each scene holding what its test needs;
+- the occluder set;
+- glass passing (0.5 × color)² per channel within 1%.

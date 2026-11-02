@@ -17,7 +17,7 @@ fn disc(scene: &mut GiScene, c: (f64, f64), r: f64, l: f32) -> Vec<(u32, u32)> {
             if dx * dx + dy * dy <= r * r {
                 let i = scene.index(x, y);
                 scene.emission[i] = [l; 3];
-                scene.opacity[i] = 1.0;
+                scene.opacity[i] = [1.0; 3];
                 texels.push((x, y));
             }
         }
@@ -98,7 +98,7 @@ fn ring(opacity: f32) -> GiScene {
     for i in 8..=24 {
         for (x, y) in [(i, 8), (i, 24), (8, i), (24, i)] {
             let at = scene.index(x, y);
-            scene.opacity[at] = opacity;
+            scene.opacity[at] = [opacity; 3];
         }
     }
     scene
@@ -151,13 +151,13 @@ fn bounce_adds_light_converges_and_is_deterministic() {
         for i in 0..24 {
             for (x, y) in [(i, 0), (i, 23), (0, i), (23, i)] {
                 let at = scene.index(x, y);
-                scene.opacity[at] = 1.0;
+                scene.opacity[at] = [1.0; 3];
                 scene.albedo[at] = [albedo; 3];
             }
         }
         let at = scene.index(12, 12);
         scene.emission[at] = [4.0; 3];
-        scene.opacity[at] = 1.0;
+        scene.opacity[at] = [1.0; 3];
         scene
     };
     let dark = trace(&build(0.0), 128);

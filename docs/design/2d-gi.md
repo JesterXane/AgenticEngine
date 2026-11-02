@@ -120,6 +120,7 @@ Justification (**Judgment**, each step checkable):
 **Decided (answer 5):** by default, a node occludes where its art's coverage, times its tint's alpha, is at least **0.5**, on layers the game marks as occluding. This is the same threshold the scene lint uses for "opaque" edges (`Edges::from_image`, half alpha: `docs/spec/render.md:336`). Then:
 - **Additive glows** (alpha 0, `Color::glow`) never occlude. They emit if the layer or node is marked emissive.
 - **Soft edges** are decided per node: **binary** (threshold, the default) or **fractional**, where alpha becomes partial transmittance, which the RC interval merge supports through β (R A.1).
+- **Tinted transmission (Decided Nov 2, 2026):** a fractional node of coverage × alpha = a passes (1 − a) × its straight color (art × tint, linear) per channel, so glass casts a shadow in its own color; what it reflects is unchanged (art × tint unless `.albedo(...)` overrides it).
 - **Lights and distortion nodes** never occlude.
 
 Alternatives considered and not chosen (kept for the record):
@@ -132,7 +133,7 @@ Alternatives considered and not chosen (kept for the record):
 - **thin walls** (Q2);
 - **soft-edged painted rock**, a disc whose alpha ramps from 1 to 0 over 12 px: binary and fractional modes each get a golden, and fractional must equal binary at its threshold within the merge's tolerance;
 - **alpha-0 glow** over a wall: the glow lights the wall and casts no shadow;
-- **semi-transparent glass** (alpha 0.5, tinted): binary gives a full shadow, fractional gives a 50% tinted shadow within 5% of the CPU reference;
+- **semi-transparent glass** (alpha 0.5, tinted, 2 texels thick): binary gives a full shadow, fractional a tinted shadow of (0.5 × color)² per channel (transmittance is per length; Decided Nov 2, 2026), within 5% of the CPU reference;
 - **an occluder exactly at the threshold** (alpha 0.5 and 0.49): it flips, with no flicker under a slow pan.
 
 ## 3. Performance bar
