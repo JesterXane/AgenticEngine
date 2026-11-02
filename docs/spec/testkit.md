@@ -63,7 +63,7 @@ Tests: `tests/pixels.rs`.
     - A ray leaving the grid sees the sky through whatever transmittance is left.
 - **`fluence_at(scene, reflected, point, rays)`** sums radiance over `rays` evenly spaced directions, turned by a fixed offset hashed from the point's texel, times 2π / rays.
 - **`radiance_bins(scene, reflected, point, rays_per_bin)`** gives the mean radiance in each of `BINS` (64) equal arcs, from the same rays `fluence_at` casts, so the bins times 2π / 64 add up to the fluence.
-- **`reflecting(scene)`** lists the texels that reflect (some opacity and albedo), and `texel_center(size, i)` gives a texel's middle.
+- **`reflecting(scene)`** lists the texels that reflect: occluding, with some albedo, and on a surface, meaning at least one free neighbour of 8 (outside the grid counts as free). Buried texels stay dark (`DECISIONS.md`, "3b-GI M1, after the first reference run"). `texel_center(size, i)` gives a texel's middle.
 - **`trace(scene, rays)`** gives `Traced { fluence, reflected, bounces, converged }`. Each occluding texel with albedo reflects a · (its incoming fluence) / 2π in every direction, and bounces iterate.
     - **Stopping (`DECISIONS.md`, "3b-GI M1 step 3" and "stopping on the remainder"):** the added light must shrink by a ratio r that is steady over 3 passes in total. Then the bounce stops, adding the geometric rest Δ·r / (1 − r) per texel, when either:
         - every texel's own ratio is within 1% of r, and that estimate settles within 0.1%; or
@@ -79,7 +79,8 @@ Tests: `tests/gi_reference.rs`, natively and in the browser (4 s there):
 - a glow adding light without shading;
 - bounce adding light, converging, staying under the geometric bound, and being deterministic;
 - bounce reaching the exact fixed point of its rays, solved directly, within 0.1% in small boxes: albedo 0.9 and 0.99, walls 3 thick, and a 10×10 block;
-- `lit_wall` converging at 32 rays.
+- `lit_wall` and a sphere room converging at 32 rays;
+- buried texels not reflecting.
 
 The continuous 2L·asin(R/d) check at R = 128 runs in `cargo xtask gi-reference` (M1 step 3).
 

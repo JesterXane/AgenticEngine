@@ -12,6 +12,8 @@
 //!   nothing;
 //! - a ray leaving the grid sees the sky through what's left.
 //!
+//! Only occluding texels on a surface (a free neighbour of 8) reflect; buried ones stay dark.
+//!
 //! Fluence at a point is the radiance summed over the full circle of directions, sampled at
 //! evenly spaced angles turned by a fixed offset for the point. An occluding texel reflects
 //! a · (its incoming fluence) / 2π in every direction, iterated bounce by bounce until the added
@@ -199,11 +201,21 @@ pub fn radiance_bins(
     bins
 }
 
-/// The texels that reflect light, in order: occluding (some opacity) with some albedo.
+/// The texels that reflect light, in order: occluding (some opacity) with some albedo, and not
+/// buried: at least one of the 8 neighbours is free (no opacity), outside the grid counting as
+/// free, since it's the sky. Buried texels are never seen from open space, and lit only through
+/// other wall texels they kept the bounce from finishing (`DECISIONS.md`, "3b-GI M1, after the
+/// first reference run").
 pub fn reflecting(scene: &GiScene) -> Vec<usize> {
+    let (w, h) = (scene.size.0 as i64, scene.size.1 as i64);
+    let occludes = |x: i64, y: i64| {
+        x >= 0 && y >= 0 && x < w && y < h && scene.opacity[(y * w + x) as usize] != [0.0; 3]
+    };
     (0..scene.opacity.len())
         .filter(|&i| {
-            scene.opacity[i].iter().any(|&o| o > 0.0) && scene.albedo[i].iter().any(|&a| a > 0.0)
+            let (x, y) = (i as i64 % w, i as i64 / w);
+            let surface = (-1..=1).any(|dy| (-1..=1).any(|dx| !occludes(x + dx, y + dy)));
+            surface && occludes(x, y) && scene.albedo[i].iter().any(|&a| a > 0.0)
         })
         .collect()
 }

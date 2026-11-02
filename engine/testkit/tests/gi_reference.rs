@@ -2,7 +2,7 @@
 //! tracer over a texel grid, checked against exact geometry and simple cases.
 
 use engine_core::math;
-use engine_testkit::gi_reference::{GiScene, Traced, fluence_at, trace};
+use engine_testkit::gi_reference::{GiScene, Traced, fluence_at, reflecting, trace};
 use std::f64::consts::{PI, TAU};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -221,9 +221,7 @@ fn box_with_block(albedo: f32) -> GiScene {
 /// K's columns come from lighting one wall texel at a time; the system is solved directly.
 fn exact_reflected(scene: &GiScene, rays: u32) -> Vec<(usize, f64)> {
     let w = scene.size.0;
-    let walls: Vec<usize> = (0..scene.opacity.len())
-        .filter(|&i| scene.albedo[i][0] > 0.0)
-        .collect();
+    let walls = reflecting(scene);
     let center = |i: usize| ((i as u32 % w) as f64 + 0.5, (i as u32 / w) as f64 + 0.5);
     let m = walls.len();
     let zero = vec![[0.0; 3]; scene.opacity.len()];
@@ -290,9 +288,10 @@ fn bounce_reaches_the_exact_fixed_point_of_its_rays() {
             traced.bounces
         );
         for (i, want) in exact_reflected(&scene, 64) {
+            // Texels on the grid's edge facing only the black sky and buried texels stay 0.
             let got = traced.reflected[i][0];
             assert!(
-                (got / want - 1.0).abs() <= 0.001,
+                got == want || (got / want - 1.0).abs() <= 0.001,
                 "albedo {albedo}, texel {i}: {got} against {want} after {} passes",
                 traced.bounces
             );
@@ -307,5 +306,30 @@ fn a_thick_wall_scene_converges_on_its_remainder() {
     // about 1e-14 (`DECISIONS.md`, "3b-GI M1, stopping on the remainder"). Few rays suffice to
     // show it.
     let traced = trace(&engine_testkit::gi_scenes::lit_wall(), 32);
+    assert!(traced.converged, "{} passes", traced.bounces);
+}
+
+#[test]
+fn buried_texels_dont_reflect() {
+    // `DECISIONS.md`, "3b-GI M1, after the first reference run": only occluding texels with a
+    // free neighbour (of 8; outside the grid is the sky, so free) reflect. Walls 3 thick: x = 0
+    // borders the grid's edge, x = 1 is buried, x = 2 faces the room.
+    let scene = small_box(20, 3, 0.9);
+    let list = reflecting(&scene);
+    let at = |x, y| scene.index(x, y);
+    assert!(list.contains(&at(0, 10)) && list.contains(&at(2, 10)));
+    assert!(!list.contains(&at(1, 10)) && !list.contains(&at(1, 1)));
+    let traced = trace(&scene, 64);
+    assert_eq!(traced.reflected[at(1, 10)], [0.0; 3]);
+    assert!(traced.reflected[at(2, 10)][0] > 0.0);
+}
+
+#[test]
+fn a_sphere_room_converges() {
+    // The white sphere's inner texels, lit only through other sphere texels, kept the bounce
+    // from finishing in 64 passes before buried texels stopped reflecting.
+    let scene =
+        engine_testkit::gi_scenes::sphere_room(engine_testkit::gi_scenes::SphereLights::Orbit(0));
+    let traced = trace(&scene, 32);
     assert!(traced.converged, "{} passes", traced.bounces);
 }
