@@ -1,0 +1,10 @@
+name: soft_rock_binary
+kind: field
+size: 128 128
+rays: 2048
+bounces: 13
+converged: true
+layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
+spots: 30 14; 34 50; 106 15; 86 55; 99 88; 123 101; 40 106; 58 72
+file: soft_rock_binary.fluence.bin 85de505b99ad1a7b
+file: soft_rock_binary.reflected.bin 91edebfe76c206ae

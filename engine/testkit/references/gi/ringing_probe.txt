@@ -1,0 +1,10 @@
+name: ringing_probe
+kind: field
+size: 256 256
+rays: 2048
+bounces: 1
+converged: true
+layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
+spots: 145 179; 170 126; 104 159; 235 206; 147 230; 160 123; 206 160; 239 202
+file: ringing_probe.fluence.bin 7d544049268899a5
+file: ringing_probe.reflected.bin 2d06800538d394c2

@@ -1,0 +1,10 @@
+name: threshold_0.49
+kind: field
+size: 128 128
+rays: 2048
+bounces: 10
+converged: true
+layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
+spots: 84 10; 63 117; 69 60; 98 15; 83 116; 6 24; 89 35; 110 92
+file: threshold_0.49.fluence.bin 4621c19ef989391e
+file: threshold_0.49.reflected.bin 3e00188aabe198eb

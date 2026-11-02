@@ -1,0 +1,10 @@
+name: dense_occluders
+kind: field
+size: 128 128
+rays: 8192
+bounces: 19
+converged: true
+layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
+spots: 64 31; 79 101; 103 107; 64 90; 66 104; 76 24; 89 46; 102 60
+file: dense_occluders.fluence.bin e37c577dd07b317e
+file: dense_occluders.reflected.bin 38ed19fdafd92871

@@ -16,3 +16,8 @@ examples/look-test/art/*.png binary
 examples/look-test/assets/*.layout text eol=lf
 examples/look-test/assets/*.ktx2 binary
 examples/look-test/assets/*.png binary
+# The 3b-GI references must stay byte-identical to the hashes in their manifests (`cargo xtask
+# gi-reference`; engine-testkit's tests/gi_references.rs), so the data is binary and the
+# manifests keep LF line endings.
+engine/testkit/references/gi/*.bin binary
+engine/testkit/references/gi/*.txt text eol=lf

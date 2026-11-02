@@ -1,0 +1,9 @@
+name: sphere_opposite
+kind: sphere-bins
+size: 5 64
+rays: 2048
+bounces: 11
+converged: true
+layout: RGB mean radiance per bin (64), per sphere texel (SPHERE_TEXELS order) at its read point
+spots: 29 16; 3 16; 26 8; 16 16; 16 6
+file: sphere_opposite.bin e15a3684605c2478

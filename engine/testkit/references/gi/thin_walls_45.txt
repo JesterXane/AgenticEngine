@@ -1,0 +1,9 @@
+name: thin_walls_45
+kind: thin-walls
+size: 240 1
+rays: 2048
+bounces: 0
+converged: true
+layout: RGB mean direct fluence over texels 88..104 x 56..72, per variant: thickness 0.5 to 4 by 0.25, then offset 0 to 15/16 (offset fastest); open: no wall
+spots: 
+file: thin_walls_45.bin f1c36ca1bfaaa7d9

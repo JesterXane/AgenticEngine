@@ -1,0 +1,10 @@
+name: heights
+kind: heights
+size: 128 128
+rays: 32768
+bounces: 0
+converged: true
+layout: visibility: the lamp's share per floor texel (256 samples), row by row; fluence: RGB 3D fluence at floor points (4i + 2.5, 4j + 2.5, 0), row by row, 256 azimuths × 128 elevations; spots are grid points
+spots: 22 25; 6 8; 17 15; 22 6; 21 6; 16 16; 12 2; 25 19
+file: heights.visibility.bin fadcb4d321b256f4
+file: heights.fluence.bin b20bb93f32f7a788

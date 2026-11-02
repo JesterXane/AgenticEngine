@@ -1,0 +1,10 @@
+name: soft_rock_fractional
+kind: field
+size: 128 128
+rays: 2048
+bounces: 10
+converged: true
+layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
+spots: 93 21; 7 75; 101 117; 60 89; 35 64; 66 39; 27 109; 57 114
+file: soft_rock_fractional.fluence.bin e259be63b46e69b0
+file: soft_rock_fractional.reflected.bin 34fa538ce99ee9f5

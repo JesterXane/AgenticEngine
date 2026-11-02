@@ -1,0 +1,10 @@
+name: glass_binary
+kind: field
+size: 128 128
+rays: 2048
+bounces: 11
+converged: true
+layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
+spots: 61 112; 122 24; 25 52; 120 18; 109 33; 20 61; 69 56; 83 120
+file: glass_binary.fluence.bin fb8f881d73425847
+file: glass_binary.reflected.bin d185b22f8be788b5

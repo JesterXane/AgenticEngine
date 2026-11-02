@@ -201,3 +201,11 @@ Mutations checked: true 3D length in place of unit-cube texels, and a layer neve
     - 3D ray counts split into azimuths × elevations as squarely as they can.
 
 Tests: `tests/gi_files.rs` (round trips, a changed byte failing its hash, bad manifests refused), and xtask's unit tests (the 0.5% rule, doubling, spot texels, the job list, the azimuth split, task parsing).
+
+**The committed references** (Nov 2, 2026): 36 under `engine/testkit/references/gi/`, 4.8 MB, made in about 10 minutes on 22 cores. `.gitattributes` keeps the data binary and the manifests LF, so the hashes hold on every checkout.
+- Most settled at 2,048 rays. The red bleed box needed 4,096, dense occluders 8,192, and heights 32,768.
+- Every bounce converged, in 8 to 32 passes.
+
+`tests/gi_references.rs` embeds them all with `include_bytes!`, natively and in the browser:
+- every file against its manifest's hash and its kind's size, every value finite and at least 0;
+- the 8 spot texels of the 0.9 closed box, the red bleed box and fractional glass, recomputed bit for bit from the committed reflected light.

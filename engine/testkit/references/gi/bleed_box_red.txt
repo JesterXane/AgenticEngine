@@ -1,0 +1,10 @@
+name: bleed_box_red
+kind: field
+size: 128 128
+rays: 4096
+bounces: 32
+converged: true
+layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
+spots: 31 23; 117 109; 98 32; 59 111; 86 41; 31 11; 66 116; 43 46
+file: bleed_box_red.fluence.bin 5528c46cfb4177cc
+file: bleed_box_red.reflected.bin 33189fe03aeb7b5c
