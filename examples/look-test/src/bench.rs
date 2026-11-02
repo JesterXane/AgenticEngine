@@ -548,6 +548,42 @@ where
     })
 }
 
+/// This machine's high-performance adapter, trying backends in the order games do
+/// (`engine_host::hdr_output::native_backends`: DX12 first on Windows).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn native_gpu() -> Result<Gpu, String> {
+    use engine_render::wgpu;
+    let mut last = String::from("no backends to try");
+    for backends in engine_host::hdr_output::native_backends(cfg!(windows)) {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = ready_block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }));
+        match adapter {
+            Ok(adapter) => return ready_block_on(Gpu::new(adapter)),
+            Err(e) => last = format!("no GPU adapter on {backends:?}: {e}"),
+        }
+    }
+    Err(last)
+}
+
+/// Runs a future whose parts are ready at once natively (wgpu's adapter and device requests).
+#[cfg(not(target_arch = "wasm32"))]
+fn ready_block_on<F: Future>(future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+        std::thread::yield_now();
+    }
+}
+
 /// What wgpu knows of a native adapter, and its key: its name and backend.
 pub fn native_device(gpu: &Gpu) -> (String, Vec<(String, String)>) {
     let info = gpu.adapter.get_info();

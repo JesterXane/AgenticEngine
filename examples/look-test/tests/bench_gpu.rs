@@ -50,3 +50,16 @@ fn a_short_run_measures_both_scenes_on_the_cpu_and_per_pass_on_the_gpu() {
     let text = report.to_text();
     assert_eq!(Report::parse(&text).unwrap().to_text(), text);
 }
+
+#[test]
+fn the_native_bench_opens_the_backend_games_open() {
+    use engine_render::wgpu::Backend;
+    // DX12 first on Windows, as the host does (`DECISIONS.md`, "3b-P gate follow-ups").
+    let gpu = look_test::bench::native_gpu().unwrap();
+    let backend = gpu.adapter.get_info().backend;
+    if cfg!(windows) {
+        assert_eq!(backend, Backend::Dx12);
+    } else {
+        assert_ne!(backend, Backend::Noop);
+    }
+}

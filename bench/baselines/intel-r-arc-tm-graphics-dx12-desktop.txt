@@ -1,0 +1,36 @@
+bench 1
+device intel-r-arc-tm-graphics-dx12
+info adapter Intel(R) Arc(TM) Graphics
+info backend Dx12
+info driver 32.0.101.8509
+info type IntegratedGpu
+info runs 5
+floor desktop 2560 1440
+frames 60 600
+startup 356.2403
+switch 192.3202
+scene diorama
+cpu 4.9852 8.6497
+gpu 10.2886 12.8327
+pass layer group 4.1603 4.7971
+pass motion 1.3887 1.6840
+pass blur 0.9523 1.2383
+pass light 1.0376 1.2499
+pass offsets 0.0373 0.0635
+pass scene 1.1088 1.6231
+pass distort 0.2584 0.3038
+pass bloom 0.4338 1.7060
+pass frame 0.8609 1.1827
+scene grid
+cpu 53.6723 66.8217
+gpu 0.2272 0.5735
+pass overdraw 0.0390 0.0552
+pass frame 0.0682 0.2221
+pass scene 0.0493 0.0954
+pass layer group 0.0943 0.1707
+pass blur 0.1354 0.2478
+pass light 0.0841 0.1454
+pass bloom 0.2545 0.4201
+pass offsets 0.0404 0.0566
+pass distort 0.0369 0.0547
+pass motion 0.1148 0.1959

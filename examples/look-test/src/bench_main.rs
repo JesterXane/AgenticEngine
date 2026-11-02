@@ -21,7 +21,8 @@ fn main() -> std::process::ExitCode {
 #[cfg(not(target_arch = "wasm32"))]
 fn bench() -> Result<bool, String> {
     use look_test::bench::{
-        BenchArgs, Report, baseline_path, compare, merge, native_device, result_path, run, summary,
+        BenchArgs, Report, baseline_path, compare, merge, native_device, native_gpu, result_path,
+        run, summary,
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -33,7 +34,7 @@ fn bench() -> Result<bool, String> {
             Report::parse(&text).map_err(|e| format!("{file}: {e}"))?
         }
         None => {
-            let gpu = open_gpu()?;
+            let gpu = native_gpu()?;
             let (key, info) = native_device(&gpu);
             let size = args.floor.size();
             let mut runs = Vec::new();
@@ -79,22 +80,6 @@ fn write(path: &std::path::Path, text: &str) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// This machine's high-performance adapter through wgpu's primary backends.
-#[cfg(not(target_arch = "wasm32"))]
-fn open_gpu() -> Result<engine_render::gpu::Gpu, String> {
-    use engine_render::wgpu;
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::PRIMARY,
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        ..Default::default()
-    }))
-    .map_err(|e| format!("no GPU adapter: {e}"))?;
-    block_on(engine_render::gpu::Gpu::new(adapter))
 }
 
 /// Runs a future whose parts are ready at once natively (wgpu's requests, the bench's pauses).
