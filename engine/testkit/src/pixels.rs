@@ -155,7 +155,21 @@ pub fn check_pixels(
     rgba: &[u8],
     goldens: &[(Rasterizer, u64)],
 ) -> Result<(), String> {
-    let actual = pixel_hash(size, rgba);
+    check_preview(test, rasterizer, size, rgba, rgba, goldens)
+}
+
+/// [`check_pixels`] for pixels that aren't 8-bit RGBA (a float target's bytes): `bytes` are
+/// hashed, and a failure's image is `preview`, the same pixels as 8-bit sRGB RGBA.
+pub fn check_preview(
+    test: &str,
+    rasterizer: Rasterizer,
+    size: (u32, u32),
+    bytes: &[u8],
+    preview: &[u8],
+    goldens: &[(Rasterizer, u64)],
+) -> Result<(), String> {
+    let rgba = preview;
+    let actual = pixel_hash(size, bytes);
     if rasterizer == Rasterizer::WebGpuUnpinned {
         notice(&format!(
             "{test}: WebGPU goldens skipped, the adapter isn't {WEBGPU_PIN:?} (got {actual:#018x})"

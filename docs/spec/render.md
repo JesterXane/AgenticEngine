@@ -363,6 +363,36 @@ Tests: `tests/finish.rs` (headless: `.cube` parsing with red fastest, the identi
 - **Finish scene** (4 samples, HDR and 8-bit goldens on WARP, lavapipe and SwiftShader): a grey strip from 0 to 4 times white and a reddish square, under +0.5 stops, a mix a quarter of the way from a red-blue swap LUT to the identity, and a black vignette, plus a red UI square. Each square's middle matches the CPU reference (exposure, `tone_map`, the resampled LUTs, `vignette_amount`) within 2 levels; the UI is untouched; the last square is darker toward the edge.
 - The scenes from before this step turn tone mapping and dither off (`common::untoned`), so they keep testing their own features and their goldens are unchanged.
 
+## HDR display output (`hdr`, `renderer`, `present`, sub-phase 3b-P step 6)
+
+`DECISIONS.md`, the "3b-P step 6" rows. Native only; the web stays SDR (open).
+- **Choosing (`hdr`):** `choose_output(formats, info, on)` gives `Output::{Sdr, Scrgb, Hdr10}`. On an HDR display it picks scRGB where the surface offers `Rgba16Float` with `ExtendedSrgbLinear`, else HDR10 where it offers `Rgb10a2Unorm` with `Bt2100Pq`. An HDR display is one whose wgpu `DisplayHdrInfo` coarse range says HDR, or whose EDR headroom can rise above 1 (macOS). `Output::surface()` gives the format and colour space.
+- **Levels:** `levels(info, edr, paper_white, peak)` gives `Levels { paper_white_nits, peak_nits, unit_nits }`.
+    - Paper white is the game's setting, else Windows' SDR-white level, else 80 nits; on macOS EDR, 100 nits (owner's choice, since macOS reports no nits).
+    - The peak is the game's setting, else the reported peak, else EDR headroom × paper white, else paper white. It is never under paper white.
+    - The unit (what scRGB's 1.0 means) is 80 nits, or paper white on EDR.
+- **PQ:** `pq_encode`/`pq_decode` use the constants of Rec. ITU-R BT.2100-3 (02/2025), Table 4 (`PQ_M1` … `PQ_C3`).
+- **The curve:** `eetf(signal, peak)` is Report ITU-R BT.2408-9 (03/2026) Annex 5's EETF, with LB 0, LW 10 000 and no black lift (b = 0). It is 1:1 below the knee KS = 1.5·maxLum − 0.5, then rolls off along the Hermite spline to the peak. `tone_map(c, paper, peak)` applies it in maxRGB: all three channels are scaled by what the curve does to the largest.
+- **In the final pass:** `Renderer::set_hdr_output(gpu, Some(levels))` needs HDR rendering, and `set_hdr` won't turn that off while HDR output is on. `output_format()` is then `HDR_OUTPUT_FORMAT` (`Rgba16Float`), into which the output pass and the screen pass draw: linear, 1.0 = paper white.
+    - The graded SDR colour (Neutral, LUTs, as before) is multiplied by `highlight_ratio(c, levels)`, which is max(EETF in maxRGB)/max(Neutral). It is 1 under Neutral's 0.76 knee, so mid-tones look as graded in SDR. The vignette comes after.
+    - There is no dither. The UI lands at paper white.
+- **Presenting:** `Presenter::hdr(gpu, output, &levels)` bakes the levels into its shader. An SDR output is an error.
+    - **scRGB:** multiplied by paper white ÷ unit.
+    - **HDR10:** `BT709_TO_BT2020` (Rec. ITU-R BT.2087-0, to its printed 4 decimals), × paper-white nits, PQ, plus a dither of −0.5 to 0.5 of a 10-bit code by interleaved gradient noise.
+    - The bars are encoded the same way, without the dither (`encode_scrgb`, `encode_hdr10`).
+- **Readback:** `gpu::read_pixels(gpu, target)` reads any format's texels (8 bytes a pixel for `Rgba16Float`), and `read_rgba` uses it. `finish::f16_value(bits)` reads half floats exactly.
+
+Tests:
+- `tests/hdr.rs` (headless):
+    - PQ against BT.2100's ends and BT.2408's "58%-PQ" at 203 nits.
+    - The EETF: 1:1 below the knee, the peak at the top, slope 1 through the knee, rising.
+    - maxRGB, the matrix, the output choice, the levels, the ratio and both encoders.
+- `tests/finish.rs`: the half-float reader.
+- `tests/gpu.rs` (WARP and lavapipe, goldens over the float bytes, failures written as an 8-bit preview by `testkit::pixels::check_preview`):
+    - The finish scene with HDR output at 200-nit paper white and a 1000-nit peak: each square against the CPU reference within 2%; the brightest above 1.5× paper white and under the peak; the UI exactly (1, 0, 0).
+    - Both presenter encodings against `encode_scrgb`/`encode_hdr10` (within half-float rounding, or one 10-bit code plus the dither), bars included.
+    - HDR output refused without HDR rendering. Every earlier golden is unchanged.
+
 ## Render scale (`scale`, step 6)
 
 - **`RenderScale::new(quality)`:** a factor from 0.5 to 1, rounded to 1/16. `target_size(viewport.render_size())` is the render target's size at the current factor (at least 1×1).

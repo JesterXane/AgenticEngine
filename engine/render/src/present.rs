@@ -1,9 +1,12 @@
 //! Presenting (`DECISIONS.md`, "Window surface"): the surface settings a host picks, and the
 //! [`Presenter`], which clears a surface to the bar color and draws a rendered target into the
-//! viewport's rectangle with linear filtering (upscaling a render-scaled target).
+//! viewport's rectangle with linear filtering (upscaling a render-scaled target). With HDR
+//! output (`DECISIONS.md`, "3b-P step 6 plan") it encodes the target's linear light, 1.0 =
+//! paper white, as scRGB or HDR10 ([`crate::hdr`]).
 
 use crate::color::Color;
 use crate::gpu::{Gpu, Target};
+use crate::hdr::{BT709_TO_BT2020, Levels, Output, encode_hdr10, encode_scrgb};
 use engine_platform::viewport::Rect;
 
 /// An sRGB format if the surface offers one (BGRA first, as most surfaces prefer it), else
@@ -69,8 +72,45 @@ struct Out {
 }
 "#;
 
+/// The HDR encoders: scRGB scales by paper white over its unit; HDR10 turns BT.709 into
+/// BT.2020 (Rec. ITU-R BT.2087-0), scales to nits, applies BT.2100's PQ and dithers by half a
+/// 10-bit code with interleaved gradient noise. `{scale}`, `{matrix}`, `{paper}` and the PQ
+/// constants are filled in per presenter.
+const HDR_SHADER: &str = r#"
+@fragment fn fs_scrgb(in: Out) -> @location(0) vec4<f32> {
+    return vec4(textureSample(source, source_sampler, in.uv).rgb * {scale}, 1.0);
+}
+
+fn pq_encode(nits: vec3<f32>) -> vec3<f32> {
+    let y = pow(clamp(nits / 10000.0, vec3(0.0), vec3(1.0)), vec3({m1}));
+    return pow(({c1} + {c2} * y) / (1.0 + {c3} * y), vec3({m2}));
+}
+
+fn ign(p: vec2<f32>) -> f32 {
+    let inner = 0.06711056 * floor(p.x) + 0.00583715 * floor(p.y);
+    return fract(52.9829189 * fract(inner));
+}
+
+@fragment fn fs_hdr10(in: Out) -> @location(0) vec4<f32> {
+    let c = textureSample(source, source_sampler, in.uv).rgb;
+    let wide = max({matrix} * c, vec3(0.0));
+    let n = (ign(in.position.xy) - 0.5) / 1023.0;
+    return vec4(clamp(pq_encode(wide * {paper}) + n, vec3(0.0), vec3(1.0)), 1.0);
+}
+"#;
+
+/// How a presenter encodes what it draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Encoding {
+    /// sRGB, by the surface's format or by `fs_encode`.
+    Sdr,
+    /// HDR output at these levels.
+    Hdr(Output, Levels),
+}
+
 pub struct Presenter {
     format: wgpu::TextureFormat,
+    encoding: Encoding,
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -79,6 +119,48 @@ pub struct Presenter {
 impl Presenter {
     /// A presenter for surfaces (or stand-in textures) of `format`.
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
+        let entry = if format.is_srgb() {
+            "fs_linear"
+        } else {
+            "fs_encode"
+        };
+        Presenter::build(gpu, format, PRESENT_SHADER.into(), entry, Encoding::Sdr)
+    }
+
+    /// A presenter for an HDR `output`'s surfaces at `levels`; an error for SDR.
+    pub fn hdr(gpu: &Gpu, output: Output, levels: &Levels) -> Result<Self, String> {
+        let (format, _) = output.surface().ok_or("SDR output has no HDR presenter")?;
+        let f = |v: f64| format!("{:?}", v as f32);
+        // WGSL's mat3x3 takes columns.
+        let m = BT709_TO_BT2020;
+        let columns: Vec<String> = (0..3)
+            .map(|c| format!("vec3({}, {}, {})", f(m[0][c]), f(m[1][c]), f(m[2][c])))
+            .collect();
+        let hdr = HDR_SHADER
+            .replace("{scale}", &f(levels.paper_white_nits / levels.unit_nits))
+            .replace("{matrix}", &format!("mat3x3<f32>({})", columns.join(", ")))
+            .replace("{paper}", &f(levels.paper_white_nits))
+            .replace("{m1}", &f(crate::hdr::PQ_M1))
+            .replace("{m2}", &f(crate::hdr::PQ_M2))
+            .replace("{c1}", &f(crate::hdr::PQ_C1))
+            .replace("{c2}", &f(crate::hdr::PQ_C2))
+            .replace("{c3}", &f(crate::hdr::PQ_C3));
+        let entry = match output {
+            Output::Hdr10 => "fs_hdr10",
+            _ => "fs_scrgb",
+        };
+        let source = format!("{PRESENT_SHADER}{hdr}");
+        let encoding = Encoding::Hdr(output, *levels);
+        Ok(Presenter::build(gpu, format, source, entry, encoding))
+    }
+
+    fn build(
+        gpu: &Gpu,
+        format: wgpu::TextureFormat,
+        source: String,
+        entry: &str,
+        encoding: Encoding,
+    ) -> Self {
         let device = &gpu.device;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("present"),
@@ -103,7 +185,7 @@ impl Presenter {
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("present"),
-            source: wgpu::ShaderSource::Wgsl(PRESENT_SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("present"),
@@ -121,11 +203,7 @@ impl Presenter {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some(if format.is_srgb() {
-                    "fs_linear"
-                } else {
-                    "fs_encode"
-                }),
+                entry_point: Some(entry),
                 compilation_options: Default::default(),
                 targets: &[Some(format.into())],
             }),
@@ -143,6 +221,7 @@ impl Presenter {
         });
         Presenter {
             format,
+            encoding,
             pipeline,
             layout,
             sampler,
@@ -164,10 +243,20 @@ impl Presenter {
         rect: Rect,
         bars: Color,
     ) {
-        let clear = if self.format.is_srgb() {
-            [bars.r, bars.g, bars.b, bars.a].map(|c| c as f64)
-        } else {
-            bars.to_srgb8_premultiplied().map(|c| c as f64 / 255.0)
+        let linear = [bars.r, bars.g, bars.b].map(f64::from);
+        let clear = match self.encoding {
+            Encoding::Hdr(Output::Hdr10, levels) => {
+                let [r, g, b] = encode_hdr10(linear, &levels);
+                [r, g, b, 1.0]
+            }
+            Encoding::Hdr(_, levels) => {
+                let [r, g, b] = encode_scrgb(linear, &levels);
+                [r, g, b, 1.0]
+            }
+            Encoding::Sdr if self.format.is_srgb() => {
+                [bars.r, bars.g, bars.b, bars.a].map(|c| c as f64)
+            }
+            Encoding::Sdr => bars.to_srgb8_premultiplied().map(|c| c as f64 / 255.0),
         };
         let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("present"),

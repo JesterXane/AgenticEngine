@@ -115,6 +115,22 @@ fn half_floats_round_to_nearest() {
     assert_eq!(f16_bits(0.333_333), 0x3555);
 }
 
+#[test]
+fn half_floats_read_back_to_their_values() {
+    use engine_render::finish::f16_value;
+    assert_eq!(f16_value(0x3c00), 1.0);
+    assert_eq!(f16_value(0x3800), 0.5);
+    assert_eq!(f16_value(0xc000), -2.0);
+    assert_eq!(f16_value(0x7bff), 65504.0);
+    assert_eq!(f16_value(0x3555), 0.333_251_95);
+    assert_eq!(f16_value(0x0001), 1.0 / 16_777_216.0);
+    assert_eq!(f16_value(0x7c00), f32::INFINITY);
+    assert!(f16_value(0x7e00).is_nan());
+    for bits in [0x0000u16, 0x0400, 0x3c01, 0x5640, 0x8001] {
+        assert_eq!(f16_bits(f16_value(bits)), bits, "{bits:#06x}");
+    }
+}
+
 // The tone curve, the dither and the vignette.
 
 #[test]

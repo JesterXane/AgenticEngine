@@ -25,6 +25,17 @@ pub struct GraphicsConfig {
     /// Render in HDR where the device can (`engine_render::renderer::hdr_support`); 8-bit
     /// otherwise.
     pub hdr: bool,
+    /// Output HDR to the display where it shows HDR and the surface offers scRGB or HDR10
+    /// (`crate::hdr_output`); natively, with HDR rendering.
+    pub hdr_output: bool,
+    /// HDR output's paper white in nits: where the scene's and the UI's 1.0 lands. `None` takes
+    /// the display's (Windows' SDR-white level; 100 nits assumed on macOS).
+    pub paper_white_nits: Option<f64>,
+    /// HDR output's peak in nits. `None` takes the display's reported peak or headroom.
+    pub peak_nits: Option<f64>,
+    /// Which HDR signal to send; `ENGINE_HDR_OUTPUT` overrides it natively
+    /// (`crate::hdr_output::signal`).
+    pub hdr_signal: HdrSignal,
     /// The web backend to try (`crate::gpu_choice`); the page's `?gpu=` query overrides it.
     pub preference: GraphicsPreference,
     /// The failure screen's wording (`crate::unsupported`).
@@ -32,7 +43,8 @@ pub struct GraphicsConfig {
 }
 
 impl Default for GraphicsConfig {
-    /// 4x MSAA, full quality, no dynamic resolution, vsync, black bars, HDR, WebGPU first.
+    /// 4x MSAA, full quality, no dynamic resolution, vsync, black bars, HDR rendering and
+    /// output at the display's levels, WebGPU first.
     fn default() -> Self {
         GraphicsConfig {
             samples: 4,
@@ -41,10 +53,28 @@ impl Default for GraphicsConfig {
             vsync: true,
             bar_color: Color::BLACK,
             hdr: true,
+            hdr_output: true,
+            paper_white_nits: None,
+            peak_nits: None,
+            hdr_signal: HdrSignal::Auto,
             preference: GraphicsPreference::Auto,
             unsupported: UnsupportedText::default(),
         }
     }
+}
+
+/// The HDR signal a game asks for (`DECISIONS.md`, "3b-P step 6, forcing the HDR signal").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum HdrSignal {
+    /// scRGB where the surface offers it, else HDR10.
+    #[default]
+    Auto,
+    /// scRGB where offered, else as `Auto`.
+    Scrgb,
+    /// HDR10 where offered, else as `Auto`.
+    Hdr10,
+    /// SDR always.
+    Sdr,
 }
 
 /// What a game may load into when the GPU is ready: its atlases, shapes and fonts, and the

@@ -78,3 +78,28 @@ async fn the_page_runs_a_short_bench_and_shows_its_report() {
         "{text}"
     );
 }
+
+#[wasm_bindgen_test]
+async fn each_frame_waits_only_until_the_gpu_is_done() {
+    use look_test::bench::run;
+    use look_test::bench_web::{open_gpu, pause};
+    // A bug: on WebGL2 the work-done callback only fires when the device is polled, and the
+    // wait didn't poll, so every frame sat through its whole limit (1000 pauses).
+    let gpu = open_gpu().await.unwrap();
+    let pauses = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let counted = pauses.clone();
+    let counting = move || {
+        counted.set(counted.get() + 1);
+        pause()
+    };
+    let scenes = run(&gpu, (64, 36), (1, 2), counting).await.unwrap();
+    assert_eq!(scenes.len(), 2);
+    // 6 frames wait on the GPU (2 scenes, each 1 warm-up, 1 settling, 2 measured; no timestamps
+    // on WebGL2 to flush for), plus 4 settles of 10 pauses. Hanging, each wait takes its 1000;
+    // SwiftShader takes about 90 a frame.
+    assert!(
+        pauses.get() < 3000,
+        "{} pauses for 2 scenes of 4 frames",
+        pauses.get()
+    );
+}

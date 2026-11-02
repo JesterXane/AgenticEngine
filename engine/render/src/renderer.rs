@@ -77,8 +77,9 @@ use crate::coverage::{
 };
 use crate::distortion::DISTORTION_INSTANCE_BYTES;
 use crate::finish::{COMPRESSION_START, DESATURATION, Finish, f16_bits};
-use crate::gpu::{Gpu, TARGET_FORMAT, Target, Tier};
+use crate::gpu::{Gpu, HDR_OUTPUT_FORMAT, TARGET_FORMAT, Target, Tier};
 use crate::groups::{LayerGroup, blur_taps, guard_band, split, validate};
+use crate::hdr::Levels;
 use crate::lint::Edges;
 use crate::lut::{LUT_SIZE, Lut, LutId};
 use crate::motion::MOTION_TILE;
@@ -1164,7 +1165,10 @@ fn bloom_up_fs() -> String {
 /// without its offset), encoded to sRGB and graded by a mix of two LUTs (sampled at texel
 /// centers), vignetted toward its color, and dithered by interleaved gradient noise in encoded
 /// space. `taps[0]` holds the exposure factor and the tone map, dither and grade switches;
-/// `taps[1]` the mix and the vignette's strength, radius and softness; `taps[2]` its color.
+/// `taps[1]` the mix and the vignette's strength, radius and softness; `taps[2]` its color;
+/// `taps[3]` HDR output's switch, paper white and peak in nits. With HDR output the graded
+/// colour is lifted by the highlight ratio ([`crate::hdr::highlight_ratio`]: the EETF of
+/// BT.2408-9 Annex 5 in maxRGB over Neutral) before the vignette, and isn't dithered.
 fn final_fs() -> String {
     let lut = LUT_SIZE as f32;
     format!(
@@ -1199,6 +1203,45 @@ fn neutral(c: vec3<f32>) -> vec3<f32> {{
     return c * pn / p * g + vec3(pn * (1.0 - g));
 }}
 
+// PQ (Rec. ITU-R BT.2100-3) and the EETF (Report ITU-R BT.2408-9 Annex 5): see `crate::hdr`.
+fn pq_encode(nits: f32) -> f32 {{
+    let y = pow(clamp(nits / 10000.0, 0.0, 1.0), {m1:?});
+    return pow(({c1:?} + {c2:?} * y) / (1.0 + {c3:?} * y), {m2:?});
+}}
+
+fn pq_decode(signal: f32) -> f32 {{
+    let e = pow(clamp(signal, 0.0, 1.0), 1.0 / {m2:?});
+    return pow(max(e - {c1:?}, 0.0) / ({c2:?} - {c3:?} * e), 1.0 / {m1:?}) * 10000.0;
+}}
+
+fn eetf(signal: f32, peak: f32) -> f32 {{
+    let black = pq_encode(0.0);
+    let range = 1.0 - black;
+    let e1 = clamp((signal - black) / range, 0.0, 1.0);
+    let max_lum = (pq_encode(peak) - black) / range;
+    let knee = 1.5 * max_lum - 0.5;
+    if knee >= 1.0 || e1 < knee {{
+        return signal;
+    }}
+    let t = (e1 - knee) / (1.0 - knee);
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee)
+        + (-2.0 * t3 + 3.0 * t2) * max_lum;
+    return e2 * range + black;
+}}
+
+fn highlight_ratio(c: vec3<f32>, n: vec3<f32>, paper: f32, peak: f32) -> f32 {{
+    let n_max = max(n.r, max(n.g, n.b));
+    let c_max = max(c.r, max(c.g, c.b));
+    if n_max <= 0.0 || c_max <= 0.0 {{
+        return 1.0;
+    }}
+    let nits = c_max * paper;
+    let h_max = pq_decode(eetf(pq_encode(nits), peak)) / paper;
+    return h_max / n_max;
+}}
+
 fn ign(p: vec2<f32>) -> f32 {{
     let inner = 0.06711056 * floor(p.x) + 0.00583715 * floor(p.y);
     return fract(52.9829189 * fract(inner));
@@ -1209,9 +1252,15 @@ fn ign(p: vec2<f32>) -> f32 {{
     let glow = textureSample(bloom_map, bloom_sampler, in.uv).rgb;
     let f = params.taps[0];
     let g = params.taps[1];
-    var c = (scene.rgb + glow * params.amount) * f.x;
+    let hdr = params.taps[3];
+    let exposed = (scene.rgb + glow * params.amount) * f.x;
+    var c = exposed;
+    var ratio = 1.0;
     if f.y > 0.5 {{
         c = neutral(c);
+        if hdr.x > 0.5 {{
+            ratio = highlight_ratio(exposed, c, hdr.y, hdr.z);
+        }}
     }}
     if f.w > 0.5 {{
         let coord = encode(clamp(c, vec3(0.0), vec3(1.0))) * ({lut:?} - 1.0) / {lut:?} + 0.5 / {lut:?};
@@ -1219,12 +1268,13 @@ fn ign(p: vec2<f32>) -> f32 {{
         let b = textureSampleLevel(lut_to, lut_sampler, coord, 0.0).rgb;
         c = decode(a + (b - a) * g.x);
     }}
+    c = c * ratio;
     if g.y > 0.0 {{
         let d = length((in.uv - 0.5) * 2.0);
         let t = clamp((d - g.z) / g.w, 0.0, 1.0);
         c = mix(c, params.taps[2].rgb, g.y * t * t * (3.0 - 2.0 * t));
     }}
-    if f.z > 0.5 {{
+    if f.z > 0.5 && hdr.x < 0.5 {{
         let n = (ign(in.position.xy) - 0.5) / 255.0;
         c = decode(clamp(encode(clamp(c, vec3(0.0), vec3(1.0))) + n, vec3(0.0), vec3(1.0)));
     }}
@@ -1234,11 +1284,16 @@ fn ign(p: vec2<f32>) -> f32 {{
         ks = COMPRESSION_START,
         kd = DESATURATION,
         lut = lut,
+        m1 = crate::hdr::PQ_M1 as f32,
+        m2 = crate::hdr::PQ_M2 as f32,
+        c1 = crate::hdr::PQ_C1 as f32,
+        c2 = crate::hdr::PQ_C2 as f32,
+        c3 = crate::hdr::PQ_C3 as f32,
     )
 }
 
-/// The final pass's parameters: the bloom amount and the finish's settings.
-fn final_params(finish: &Finish, bloom: f32, grade: bool) -> Vec<u8> {
+/// The final pass's parameters: the bloom amount, the finish's settings and HDR output's levels.
+fn final_params(finish: &Finish, bloom: f32, grade: bool, hdr: Option<&Levels>) -> Vec<u8> {
     let exposure = engine_core::math::exp2(finish.exposure) as f32;
     let switch = |on: bool| if on { 1.0 } else { 0.0 };
     let mix = finish.grade.map_or(0.0, |g| g.mix as f32);
@@ -1259,6 +1314,10 @@ fn final_params(finish: &Finish, bloom: f32, grade: bool) -> Vec<u8> {
     ]);
     values.extend([mix, vignette[0], vignette[1], vignette[2]]);
     values.extend([color[0], color[1], color[2], 0.0]);
+    values.extend(match hdr {
+        Some(l) => [1.0, l.paper_white_nits as f32, l.peak_nits as f32, 0.0],
+        None => [0.0; 4],
+    });
     values.resize((PARAMS_BYTES / 4) as usize, 0.0);
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
@@ -2115,6 +2174,8 @@ pub struct Renderer {
     light_instances: Option<wgpu::Buffer>,
     ray_instances: Option<wgpu::Buffer>,
     hdr: bool,
+    /// HDR display output's levels, when on: the output target is then `HDR_OUTPUT_FORMAT`.
+    hdr_output: Option<Levels>,
     groups: Vec<LayerGroup>,
     /// Each drawn group's target, by its place in the frame's groups; kept between frames.
     group_targets: Vec<Option<Offscreen>>,
@@ -2488,6 +2549,7 @@ impl Renderer {
             light_instances: None,
             ray_instances: None,
             hdr: hdr_support(gpu, samples).is_ok(),
+            hdr_output: None,
             groups: Vec::new(),
             group_targets: Vec::new(),
             group_scratch: Vec::new(),
@@ -2562,9 +2624,42 @@ impl Renderer {
     pub fn set_hdr(&mut self, gpu: &Gpu, on: bool) -> Result<(), String> {
         if on {
             hdr_support(gpu, self.samples)?;
+        } else if self.hdr_output.is_some() {
+            return Err("HDR output needs HDR rendering: turn HDR output off first".into());
         }
         self.hdr = on;
         Ok(())
+    }
+
+    /// HDR display output's levels, when it's on.
+    pub fn hdr_output(&self) -> Option<Levels> {
+        self.hdr_output
+    }
+
+    /// Turns HDR display output on at `levels`, or off (`DECISIONS.md`, "3b-P step 6 plan").
+    /// While on, frames render into `HDR_OUTPUT_FORMAT` targets: linear, 1.0 = paper white,
+    /// highlights lifted toward the peak by the EETF, the UI at paper white. It needs HDR
+    /// rendering ([`Renderer::hdr`]).
+    pub fn set_hdr_output(&mut self, gpu: &Gpu, levels: Option<Levels>) -> Result<(), String> {
+        if levels.is_some() {
+            if !self.hdr {
+                return Err("HDR output needs HDR rendering, which is off on this renderer".into());
+            }
+            for kind in ITEM_KINDS {
+                self.pipeline(gpu, kind, HDR_OUTPUT_FORMAT, self.samples);
+            }
+        }
+        self.hdr_output = levels;
+        Ok(())
+    }
+
+    /// The output target's format: `HDR_OUTPUT_FORMAT` with HDR output on, else `TARGET_FORMAT`.
+    pub fn output_format(&self) -> wgpu::TextureFormat {
+        if self.hdr_output.is_some() {
+            HDR_OUTPUT_FORMAT
+        } else {
+            TARGET_FORMAT
+        }
     }
 
     /// The layer groups, back to front.
@@ -3935,6 +4030,7 @@ impl Renderer {
         let finish = frame.finish;
         // 8-bit runs the final pass only when the finish asks for more than tone mapping.
         let finished = self.hdr || finish.needs_8_bit_pass();
+        let output_format = self.output_format();
         let direct = !self.hdr && self.groups.is_empty() && !lit && !finished;
         let mut groups = if direct {
             Vec::new()
@@ -4115,7 +4211,12 @@ impl Renderer {
             }
         }
         let final_slot = params_slots.len();
-        params_slots.push(final_params(&finish, bloom_amount, graded.is_some()));
+        params_slots.push(final_params(
+            &finish,
+            bloom_amount,
+            graded.is_some(),
+            self.hdr_output.as_ref(),
+        ));
         self.params.write(gpu, &self.params_layout, &params_slots);
         self.upload_batches(gpu, &batches);
         let after_upload = now(&self.clock);
@@ -4275,7 +4376,7 @@ impl Renderer {
                 size,
             );
             self.pipeline(gpu, Kind::Over, scene_format, 1);
-            self.pipeline(gpu, Kind::Final, TARGET_FORMAT, self.samples);
+            self.pipeline(gpu, Kind::Final, output_format, self.samples);
             if bloom_on {
                 let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
                 fit_offscreen(
@@ -4302,11 +4403,11 @@ impl Renderer {
                 }
             }
         } else if !direct {
-            self.pipeline(gpu, Kind::Over, TARGET_FORMAT, self.samples);
+            self.pipeline(gpu, Kind::Over, output_format, self.samples);
         }
         if self.samples > 1 {
-            self.msaa_view(gpu, TARGET_FORMAT, target.size);
-            msaa_used.push((TARGET_FORMAT, target.size));
+            self.msaa_view(gpu, output_format, target.size);
+            msaa_used.push((output_format, target.size));
         }
         self.msaa.retain(|key, _| msaa_used.contains(key));
 
@@ -4616,9 +4717,9 @@ impl Renderer {
         }
         // The output: the scene copied in HDR, the groups composited over the clear color in
         // 8-bit, or the whole frame drawn straight; then the screen pass.
-        let msaa = (self.samples > 1).then(|| &self.msaa[&(TARGET_FORMAT, target.size)]);
+        let msaa = (self.samples > 1).then(|| &self.msaa[&(output_format, target.size)]);
         let output = Setup {
-            format: TARGET_FORMAT,
+            format: output_format,
             samples: self.samples,
             globals: self.globals.offset(0),
             light: Some(&self.no_light.bind_group),
@@ -4670,14 +4771,14 @@ impl Renderer {
                         },
                     ],
                 });
-                pass.set_pipeline(&self.pipelines[&(Kind::Final, TARGET_FORMAT, self.samples)]);
+                pass.set_pipeline(&self.pipelines[&(Kind::Final, output_format, self.samples)]);
                 pass.set_bind_group(0, &scene.bind_group, &[]);
                 pass.set_bind_group(1, &slots.bind_group, &[slots.offset(final_slot)]);
                 pass.set_bind_group(2, glow, &[]);
                 pass.set_bind_group(3, &luts, &[]);
                 pass.draw(0..3, 0..1);
             } else if !direct {
-                pass.set_pipeline(&self.pipelines[&(Kind::Over, TARGET_FORMAT, self.samples)]);
+                pass.set_pipeline(&self.pipelines[&(Kind::Over, output_format, self.samples)]);
                 composite(&mut pass, 0..groups.len());
             }
             let draws = &batches.draws[runs.last().cloned().unwrap_or_default()];

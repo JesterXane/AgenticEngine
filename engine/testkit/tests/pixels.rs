@@ -168,3 +168,44 @@ fn a_browser_failure_carries_the_image_as_a_data_url() {
         "{error}"
     );
 }
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn float_pixels_hash_their_bytes_and_fail_with_an_8_bit_preview() {
+    use engine_testkit::pixels::check_preview;
+    // 4×3 pixels of 8 bytes each (as an Rgba16Float target reads back), and their preview.
+    let bytes: Vec<u8> = (0..4 * 3 * 8).map(|i| (i * 5) as u8).collect();
+    let preview = image();
+    let hash = pixel_hash((4, 3), &bytes);
+    let goldens = [(Rasterizer::Warp, hash)];
+    assert_eq!(
+        check_preview(
+            "float",
+            Rasterizer::Warp,
+            (4, 3),
+            &bytes,
+            &preview,
+            &goldens
+        ),
+        Ok(())
+    );
+    // The preview isn't what's hashed.
+    let wrong = [(Rasterizer::Warp, pixel_hash((4, 3), &preview))];
+    let error = check_preview(
+        "float-png",
+        Rasterizer::Warp,
+        (4, 3),
+        &bytes,
+        &preview,
+        &wrong,
+    )
+    .unwrap_err();
+    assert!(error.contains(&format!("{hash:#018x}")), "{error}");
+    let path = engine_testkit::pixels::failure_path("float-png", Rasterizer::Warp);
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()));
+    let mut reader = decoder.read_info().unwrap();
+    let mut buffer = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buffer).unwrap();
+    assert_eq!(&buffer[..info.buffer_size()], &preview[..]);
+    std::fs::remove_file(path).unwrap();
+}

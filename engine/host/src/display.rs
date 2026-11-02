@@ -1,6 +1,8 @@
 //! The window's GPU side (`DECISIONS.md`, "Window surface"): the surface, device, renderer,
 //! presenter and render scale. Each frame renders the game's scene into an offscreen target at
 //! the render scale's size, then presents it into the viewport's rectangle with bars around it.
+//! Natively the surface carries HDR where the display shows it (`crate::hdr_output`), looked
+//! at again when the window moves, refocuses, resizes or rescales.
 
 use crate::game::{Game, Graphics, GraphicsConfig};
 use crate::unsupported::StartError;
@@ -33,6 +35,12 @@ pub(crate) struct Display {
     scale: RenderScale,
     bars: Color,
     empty: Scene,
+    /// The game's graphics settings (HDR output's among them).
+    #[cfg(not(target_arch = "wasm32"))]
+    settings: GraphicsConfig,
+    /// The output the surface was last configured for, and its startup line.
+    #[cfg(not(target_arch = "wasm32"))]
+    output: Option<(crate::hdr_output::OutputPlan, String)>,
 }
 
 impl Display {
@@ -90,7 +98,8 @@ impl Display {
         if let Some(budget) = settings.dynamic_budget_ms {
             scale = scale.with_dynamic(budget);
         }
-        Ok(Display {
+        #[allow(unused_mut)]
+        let mut display = Display {
             gpu,
             surface,
             config,
@@ -100,7 +109,87 @@ impl Display {
             scale,
             bars: settings.bar_color,
             empty: Scene::default(),
-        })
+            #[cfg(not(target_arch = "wasm32"))]
+            settings: settings.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            output: None,
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        display.refresh_output();
+        Ok(display)
+    }
+
+    /// Looks at the display and the surface's formats again ([`crate::hdr_output::plan`]) and,
+    /// when the output or its levels changed, reconfigures the surface, the renderer and the
+    /// presenter; then returns the new startup line.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn refresh_output(&mut self) -> Option<String> {
+        use crate::hdr_output::{OutputPlan, describe, plan};
+        use engine_render::hdr::Output;
+        let caps = self.surface.get_capabilities(&self.gpu.adapter);
+        let info = self.surface.display_hdr_info(&self.gpu.adapter);
+        let edr = self.gpu.adapter.get_info().backend == wgpu::Backend::Metal;
+        let rendering_hdr = self.renderer.hdr();
+        let env = std::env::var("ENGINE_HDR_OUTPUT").ok();
+        let settings = GraphicsConfig {
+            hdr_signal: crate::hdr_output::signal(self.settings.hdr_signal, env.as_deref()),
+            ..self.settings.clone()
+        };
+        let mut chosen = plan(
+            &caps.format_capabilities,
+            &info,
+            &settings,
+            rendering_hdr,
+            edr,
+        );
+        if self.output.as_ref().is_some_and(|(p, _)| *p == chosen) {
+            return None;
+        }
+        let hdr = match (chosen.output.surface(), chosen.levels) {
+            (Some((format, space)), Some(levels)) => {
+                let presenter = Presenter::hdr(&self.gpu, chosen.output, &levels);
+                match (
+                    presenter,
+                    self.renderer.set_hdr_output(&self.gpu, Some(levels)),
+                ) {
+                    (Ok(presenter), Ok(())) => Some((format, space, presenter)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        match hdr {
+            Some((format, space, presenter)) => {
+                self.config.format = format;
+                self.config.color_space = space;
+                self.presenter = presenter;
+            }
+            None => {
+                chosen = OutputPlan {
+                    output: Output::Sdr,
+                    levels: None,
+                    requested: chosen.requested,
+                };
+                let _ = self.renderer.set_hdr_output(&self.gpu, None);
+                let format = surface_format(&caps.formats).unwrap_or(self.config.format);
+                self.config.format = format;
+                self.config.color_space = wgpu::SurfaceColorSpace::Auto;
+                self.presenter = Presenter::new(&self.gpu, format);
+            }
+        }
+        self.surface.configure(&self.gpu.device, &self.config);
+        self.target = None;
+        let line = describe(&chosen, &info);
+        self.output = Some((chosen, line.clone()));
+        Some(line)
+    }
+
+    /// The line naming the output the surface carries.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn output_line(&self) -> String {
+        self.output
+            .as_ref()
+            .map_or_else(String::new, |(_, line)| line.clone())
     }
 
     /// Lets the game load into this display's renderer.
@@ -155,8 +244,13 @@ impl Display {
         // At most 4096 on the longer side; the presenter upscales (`DECISIONS.md`, "3b-P
         // step 4").
         let size = clamp_side(self.scale.target_size(viewport.render_size()));
-        if self.target.as_ref().is_none_or(|t| t.size != size) {
-            self.target = Some(Target::new(&self.gpu, size));
+        let format = self.renderer.output_format();
+        if self
+            .target
+            .as_ref()
+            .is_none_or(|t| t.size != size || t.texture.format() != format)
+        {
+            self.target = Some(Target::with_format(&self.gpu, size, format));
         }
         let target = self.target.as_ref().expect("made above");
         let mut graphics = Graphics {

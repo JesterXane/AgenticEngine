@@ -1158,6 +1158,106 @@ fn the_final_pass_matches_its_goldens_in_hdr_and_8_bit() {
     }
 }
 
+/// Recorded on Nov 1, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe: the `Rgba16Float`
+/// bytes.
+const HDR_OUTPUT_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x623a468ad812029b),
+    (Rasterizer::Lavapipe, 0x35a4183f9152d3e3),
+];
+
+#[test]
+fn hdr_output_lifts_highlights_by_the_eetf_and_keeps_the_ui_at_paper_white() {
+    use engine_render::gpu::{HDR_OUTPUT_FORMAT, read_pixels};
+    use engine_testkit::pixels::check_preview;
+    let name = "hdr-output";
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, true).unwrap();
+        renderer
+            .set_hdr_output(&gpu, Some(common::HDR_LEVELS))
+            .unwrap();
+        let target = Target::with_format(&gpu, common::FINISH_SIZE, HDR_OUTPUT_FORMAT);
+        common::draw_finish_scene(&gpu, &mut renderer, &target);
+        let bytes = block_on(read_pixels(&gpu, &target)).unwrap();
+        let pixels = common::halves(&bytes);
+        let preview = common::preview(&pixels);
+        common::check_hdr_output(&pixels).unwrap_or_else(|e| {
+            panic!(
+                "{r:?} {name}: {e}{}",
+                write_failure(name, r, common::FINISH_SIZE, &preview)
+            )
+        });
+        let size = common::FINISH_SIZE;
+        if let Err(e) = check_preview(name, r, size, &bytes, &preview, &HDR_OUTPUT_GOLDENS) {
+            panic!("{e}");
+        }
+    }
+}
+
+/// Recorded on Nov 1, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
+const HDR_PRESENT_GOLDENS_SCRGB: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x9de30e07a44c509f),
+    (Rasterizer::Lavapipe, 0x9de30e07a44c509f),
+];
+const HDR_PRESENT_GOLDENS_HDR10: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x61fe05e3d7ed732b),
+    (Rasterizer::Lavapipe, 0x61fe05e3d7ed732b),
+];
+
+#[test]
+fn hdr_presenting_encodes_scrgb_and_hdr10_with_the_bars_encoded_too() {
+    use engine_render::hdr::Output;
+    use engine_testkit::pixels::check_preview;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        for (output, name, goldens) in [
+            (
+                Output::Scrgb,
+                "present-scrgb",
+                &HDR_PRESENT_GOLDENS_SCRGB[..],
+            ),
+            (
+                Output::Hdr10,
+                "present-hdr10",
+                &HDR_PRESENT_GOLDENS_HDR10[..],
+            ),
+        ] {
+            let (bytes, pixels) = common::present_hdr(&gpu, output);
+            common::check_present_hdr(output, &pixels)
+                .unwrap_or_else(|e| panic!("{r:?} {name}: {e}"));
+            let preview = common::preview(&pixels);
+            let size = common::HDR_PRESENT_SIZE;
+            if let Err(e) = check_preview(name, r, size, &bytes, &preview, goldens) {
+                panic!("{e}");
+            }
+        }
+        // SDR has no HDR presenter.
+        assert!(
+            engine_render::present::Presenter::hdr(&gpu, Output::Sdr, &common::HDR_LEVELS).is_err()
+        );
+    }
+}
+
+#[test]
+fn hdr_output_needs_float_rendering() {
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    renderer.set_hdr(&gpu, false).unwrap();
+    let error = renderer
+        .set_hdr_output(&gpu, Some(common::HDR_LEVELS))
+        .unwrap_err();
+    assert!(error.contains("HDR"), "{error}");
+    renderer.set_hdr_output(&gpu, None).unwrap();
+    // On, then float rendering turned off: refused while the output is HDR.
+    renderer.set_hdr(&gpu, true).unwrap();
+    renderer
+        .set_hdr_output(&gpu, Some(common::HDR_LEVELS))
+        .unwrap();
+    assert!(renderer.set_hdr(&gpu, false).is_err());
+    assert_eq!(renderer.hdr_output(), Some(common::HDR_LEVELS));
+}
+
 #[test]
 fn luts_are_checked_and_their_ids_are_unique() {
     use engine_render::lut::{Lut, LutId};

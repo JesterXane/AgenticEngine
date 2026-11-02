@@ -1925,6 +1925,211 @@ pub fn check_finish_scene(hdr: bool, rgba: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// The levels the HDR output tests use: 200-nit paper white, a 1000-nit peak, Windows' scRGB.
+pub const HDR_LEVELS: engine_render::hdr::Levels = engine_render::hdr::Levels {
+    paper_white_nits: 200.0,
+    peak_nits: 1000.0,
+    unit_nits: 80.0,
+};
+
+/// An `Rgba16Float` readback's pixels as floats.
+pub fn halves(bytes: &[u8]) -> Vec<[f32; 4]> {
+    use engine_render::finish::f16_value;
+    bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|p| std::array::from_fn(|i| f16_value(u16::from_le_bytes([p[i * 2], p[i * 2 + 1]]))))
+        .collect()
+}
+
+/// Float pixels (1.0 = paper white) as 8-bit sRGB for a failure's image: 0 to 4 times paper
+/// white shown as 0 to 1.
+pub fn preview(pixels: &[[f32; 4]]) -> Vec<u8> {
+    pixels
+        .iter()
+        .flat_map(|p| {
+            let [r, g, b, a] = *p;
+            let show = |v: f32| (encode((v / 4.0).clamp(0.0, 1.0)) * 255.0).round() as u8;
+            [
+                show(r),
+                show(g),
+                show(b),
+                (a.clamp(0.0, 1.0) * 255.0).round() as u8,
+            ]
+        })
+        .collect()
+}
+
+/// What the CPU reference gives `color` (linear) at `pixel` with HDR output at [`HDR_LEVELS`]:
+/// graded as in SDR, then lifted by the highlight ratio, then vignetted; linear, 1.0 = paper
+/// white.
+fn finished_hdr(color: [f32; 3], (x, y): (u32, u32)) -> [f32; 3] {
+    use engine_render::finish::{tone_map, vignette_amount};
+    use engine_render::hdr::highlight_ratio;
+    use engine_render::lut::{LUT_SIZE, Lut};
+    let f = finish();
+    let exposure = engine_core::math::exp2(f.exposure) as f32;
+    let exposed = color.map(|v| v * exposure);
+    let encoded = tone_map(exposed).map(|v| encode(v.clamp(0.0, 1.0)));
+    let grade = f.grade.unwrap();
+    let from = swap_lut().resample(LUT_SIZE).sample(encoded);
+    let to = Lut::identity(2).resample(LUT_SIZE).sample(encoded);
+    let mix = grade.mix as f32;
+    let graded: [f32; 3] = std::array::from_fn(|i| decode(from[i] + (to[i] - from[i]) * mix));
+    let ratio = highlight_ratio(exposed, &HDR_LEVELS);
+    let uv = (
+        (x as f32 + 0.5) / FINISH_SIZE.0 as f32,
+        (y as f32 + 0.5) / FINISH_SIZE.1 as f32,
+    );
+    let amount = vignette_amount(uv, &f.vignette.unwrap());
+    graded.map(|v| v * ratio * (1.0 - amount))
+}
+
+/// The finish scene drawn with HDR output: every square as the CPU reference says, within 2%
+/// (and 0.005); the strip's brightest squares above paper white, under the peak; the UI
+/// exactly paper-white red.
+pub fn check_hdr_output(pixels: &[[f32; 4]]) -> Result<(), String> {
+    let pixel = |x: u32, y: u32| pixels[(y * FINISH_SIZE.0 + x) as usize];
+    let mut checks: Vec<(String, (u32, u32), [f32; 3])> = STRIP
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| (format!("the strip at {v}"), (i as u32 * 16 + 8, 36), [v; 3]))
+        .collect();
+    checks.push(("the graded reddish square".into(), (64, 60), REDDISH));
+    for (what, (x, y), color) in checks {
+        let expected = finished_hdr(color, (x, y));
+        let [r, g, b, a] = pixel(x, y);
+        let ok = [r, g, b]
+            .iter()
+            .zip(expected)
+            .all(|(got, want)| (got - want).abs() <= 0.02 * want.abs() + 0.005);
+        if !ok || a != 1.0 {
+            return Err(format!(
+                "{what}: ({x}, {y}) is {:?}, expected about {expected:?}",
+                [r, g, b, a]
+            ));
+        }
+    }
+    let peak = (HDR_LEVELS.peak_nits / HDR_LEVELS.paper_white_nits) as f32;
+    let brightest = pixel(7 * 16 + 4, 36)[0];
+    if !(brightest > 1.5 && brightest <= peak) {
+        return Err(format!(
+            "the brightest square is {brightest} times paper white; expected above 1.5, at most {peak}"
+        ));
+    }
+    if pixel(104, 8) != [1.0, 0.0, 0.0, 1.0] {
+        return Err(format!("the UI is paper white: {:?}", pixel(104, 8)));
+    }
+    Ok(())
+}
+
+/// The HDR presenting test's surface: the source's 4 pixels at x 1 to 4, bars at x 0 and 5.
+pub const HDR_PRESENT_SIZE: (u32, u32) = (6, 1);
+/// The source's pixels (linear, 1.0 = paper white) and the bars' color.
+const HDR_SOURCE: [[f32; 3]; 4] = [[0.0; 3], [1.0; 3], [4.0, 2.0, 1.0], [0.5, 0.0, 0.25]];
+const HDR_BARS: [f32; 3] = [0.1, 0.2, 0.3];
+
+/// Presents [`HDR_SOURCE`] (an `Rgba16Float` target, as HDR output renders) through an HDR
+/// presenter for `output` at [`HDR_LEVELS`]: the surface's bytes, and its pixels as floats (the
+/// scRGB values, or HDR10's PQ codes over 1023).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn present_hdr(gpu: &Gpu, output: engine_render::hdr::Output) -> (Vec<u8>, Vec<[f32; 4]>) {
+    use engine_platform::viewport::Rect;
+    use engine_render::finish::f16_bits;
+    use engine_render::gpu::{HDR_OUTPUT_FORMAT, read_pixels};
+    use engine_render::present::Presenter;
+    let source = Target::with_format(gpu, (4, 1), HDR_OUTPUT_FORMAT);
+    let texels: Vec<u8> = HDR_SOURCE
+        .iter()
+        .flat_map(|c| [c[0], c[1], c[2], 1.0])
+        .flat_map(|v| f16_bits(v).to_le_bytes())
+        .collect();
+    gpu.queue.write_texture(
+        source.texture.as_image_copy(),
+        &texels,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * 8),
+            rows_per_image: Some(1),
+        },
+        wgpu::Extent3d {
+            width: 4,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    let (format, _) = output.surface().expect("an HDR output");
+    let surface = Target::with_format(gpu, HDR_PRESENT_SIZE, format);
+    let presenter = Presenter::hdr(gpu, output, &HDR_LEVELS).unwrap();
+    let [r, g, b] = HDR_BARS;
+    let rect = Rect {
+        x: 1,
+        y: 0,
+        width: 4,
+        height: 1,
+    };
+    presenter.present(gpu, &source, &surface, rect, Color::linear(r, g, b, 1.0));
+    let bytes = engine_testkit::pixels::block_on(read_pixels(gpu, &surface)).unwrap();
+    let pixels = match output {
+        engine_render::hdr::Output::Hdr10 => bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| {
+                let v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+                let code = |shift: u32| ((v >> shift) & 0x3ff) as f32 / 1023.0;
+                [code(0), code(10), code(20), (v >> 30) as f32 / 3.0]
+            })
+            .collect(),
+        _ => halves(&bytes),
+    };
+    (bytes, pixels)
+}
+
+/// Each pixel as the CPU reference encodes it: scRGB within half-float rounding; HDR10 within
+/// one code of PQ plus the dither (±0.5 code by interleaved gradient noise at the pixel), the
+/// bars cleared without dither.
+pub fn check_present_hdr(
+    output: engine_render::hdr::Output,
+    pixels: &[[f32; 4]],
+) -> Result<(), String> {
+    use engine_render::finish::ign;
+    use engine_render::hdr::{Output, encode_hdr10, encode_scrgb};
+    let f64s = |c: [f32; 3]| c.map(f64::from);
+    for (x, got) in pixels.iter().enumerate() {
+        let x = x as u32;
+        let (color, bar) = match x {
+            1..=4 => (HDR_SOURCE[x as usize - 1], false),
+            _ => (HDR_BARS, true),
+        };
+        let expected: [f64; 3] = match output {
+            Output::Scrgb => encode_scrgb(f64s(color), &HDR_LEVELS),
+            Output::Hdr10 => {
+                let dither = if bar {
+                    0.0
+                } else {
+                    (f64::from(ign(x, 0)) - 0.5) / 1023.0
+                };
+                encode_hdr10(f64s(color), &HDR_LEVELS).map(|v| (v + dither).clamp(0.0, 1.0))
+            }
+            Output::Sdr => unreachable!(),
+        };
+        let tolerance = |want: f64| match output {
+            Output::Hdr10 => 1.0 / 1023.0 + 1e-6,
+            _ => want.abs() / 1024.0 + 1e-6,
+        };
+        let ok = got[..3]
+            .iter()
+            .zip(expected)
+            .all(|(g, w)| (f64::from(*g) - w).abs() <= tolerance(w));
+        if !ok || got[3] != 1.0 {
+            return Err(format!("pixel {x}: {got:?}, expected about {expected:?}"));
+        }
+    }
+    Ok(())
+}
+
 pub const MOTION_SIZE: (u32, u32) = (128, 72);
 const MOTION_VIEWPORT: (f64, f64) = (128.0, 72.0);
 const STRIPED: TextureId = TextureId(40);

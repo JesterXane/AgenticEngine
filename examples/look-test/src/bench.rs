@@ -368,6 +368,9 @@ where
         gpu.queue
             .on_submitted_work_done(move || flag.store(true, Ordering::SeqCst));
         for _ in 0..1000 {
+            // WebGL2 runs the callback only when the device is polled; WebGPU's comes from
+            // the browser's own tasks.
+            let _ = gpu.device.poll(engine_render::wgpu::PollType::Poll);
             if done.load(Ordering::SeqCst) {
                 break;
             }

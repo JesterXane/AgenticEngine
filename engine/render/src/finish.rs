@@ -184,6 +184,22 @@ pub fn vignette_amount((u, v): (f32, f32), vignette: &Vignette) -> f32 {
     vignette.strength as f32 * t * t * (3.0 - 2.0 * t)
 }
 
+/// Half-float bits as an f32 (exactly: every half is an f32), for reading float targets back.
+pub fn f16_value(bits: u16) -> f32 {
+    let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exponent = ((bits >> 10) & 0x1f) as i32;
+    let mantissa = (bits & 0x3ff) as f32;
+    // 2^n, exactly, for the exponents halves have.
+    let two_to = |n: i32| f32::from_bits(((n + 127) as u32) << 23);
+    let magnitude = match exponent {
+        0 => mantissa * two_to(-24),
+        0x1f if mantissa == 0.0 => f32::INFINITY,
+        0x1f => f32::NAN,
+        e => (1.0 + mantissa / 1024.0) * two_to(e - 15),
+    };
+    sign * magnitude
+}
+
 /// An f32 as half-float bits, rounded to nearest (ties to even), for LUT textures. Values past
 /// the half range become infinity.
 pub fn f16_bits(value: f32) -> u16 {

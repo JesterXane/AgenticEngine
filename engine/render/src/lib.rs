@@ -14,6 +14,7 @@ pub mod fog;
 pub mod glyphs;
 pub mod gpu;
 pub mod groups;
+pub mod hdr;
 pub mod image;
 pub mod ktx2;
 pub mod letters;

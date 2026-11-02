@@ -42,6 +42,9 @@ struct App<G: Game> {
     loaded: bool,
     /// On the web, a display is being created.
     creating: Rc<std::cell::Cell<bool>>,
+    /// The native backends the instance is made for (`crate::hdr_output::native_backends`).
+    #[cfg(not(target_arch = "wasm32"))]
+    backends: wgpu::Backends,
     translator: Translator,
     gamepads: Option<Gilrs>,
     has_focus: bool,
@@ -68,6 +71,8 @@ impl<G: Game> App<G> {
             display: Rc::new(RefCell::new(None)),
             loaded: false,
             creating: Rc::new(std::cell::Cell::new(false)),
+            #[cfg(not(target_arch = "wasm32"))]
+            backends: crate::hdr_output::native_backends(cfg!(windows))[0],
             translator: Translator::new(),
             gamepads,
             has_focus: true,
@@ -108,14 +113,14 @@ impl<G: Game> App<G> {
         }
     }
 
-    /// The wgpu instance: wgpu's primary native backends, made at once; on the web, the one the
-    /// first display task made, or none before it.
+    /// The wgpu instance: natively for the backends being tried, made at once; on the web, the
+    /// one the first display task made, or none before it.
     fn instance(&mut self) -> Option<wgpu::Instance> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.instance.borrow().is_none() {
             let window = self.window.clone()?;
             let descriptor = wgpu::InstanceDescriptor {
-                backends: wgpu::Backends::PRIMARY,
+                backends: self.backends,
                 ..wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window))
             };
             *self.instance.borrow_mut() = Some(wgpu::Instance::new(descriptor));
@@ -168,24 +173,43 @@ impl<G: Game> App<G> {
         let size = clamped_surface((size.width, size.height));
         let slot = self.display.clone();
         let creating = self.creating.clone();
+        // Natively, each backend in turn: DX12 first on Windows, then the others
+        // (`crate::hdr_output::native_backends`).
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let (Some(instance), Some(surface)) = (self.instance(), self.surface()) else {
-                return;
-            };
+            let tries = crate::hdr_output::native_backends(cfg!(windows));
             creating.set(true);
-            let task = async move {
+            let mut failure = None;
+            for (i, backends) in tries.iter().enumerate() {
+                if self.backends != *backends {
+                    self.backends = *backends;
+                    *self.instance.borrow_mut() = None;
+                }
+                let (Some(instance), Some(surface)) = (self.instance(), self.surface()) else {
+                    continue;
+                };
                 let clock = Box::new(HostClock::new());
-                match Display::new(&instance, surface, size, &settings, clock).await {
+                let made = Display::new(&instance, surface, size, &settings, clock);
+                match crate::display::block_on(made) {
                     Ok(display) => {
                         inform(&display.started());
+                        inform(&display.output_line());
                         *slot.borrow_mut() = Some(display);
+                        failure = None;
+                        break;
                     }
-                    Err(error) => report(&format!("engine-host: no GPU display: {error}")),
+                    Err(error) if i + 1 < tries.len() => {
+                        inform(&format!(
+                            "engine-host: {backends:?} failed ({error}); trying the next"
+                        ));
+                    }
+                    Err(error) => failure = Some(error),
                 }
-                creating.set(false);
-            };
-            crate::display::block_on(task);
+            }
+            if let Some(error) = failure {
+                report(&format!("engine-host: no GPU display: {error}"));
+            }
+            creating.set(false);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -336,6 +360,13 @@ impl<G: Game> ApplicationHandler for App<G> {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::hdr_output::display_may_have_changed(&event)
+            && let Some(display) = self.display.borrow_mut().as_mut()
+            && let Some(line) = display.refresh_output()
+        {
+            inform(&line);
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::SurfaceResized(size) => {

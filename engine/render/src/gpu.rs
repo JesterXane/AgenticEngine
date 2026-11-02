@@ -10,6 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The format of render targets: 8-bit RGBA, stored as sRGB and blended in linear light.
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// The output target's format with HDR output on: linear, 1.0 = paper white
+/// ([`crate::renderer::Renderer::set_hdr_output`]).
+pub const HDR_OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Which code path the renderer takes (`DECISIONS.md`, "3b-P sequencing and step 1"): set once
 /// from the adapter's backend, the only place that reads it. [`Capabilities`] refine it.
@@ -381,8 +384,19 @@ pub async fn read_buffer(gpu: &Gpu, source: &wgpu::Buffer) -> Result<Vec<u8>, St
 /// The target's pixels as tightly packed sRGB RGBA bytes, top row first, once the GPU has
 /// drawn them.
 pub async fn read_rgba(gpu: &Gpu, target: &Target) -> Result<Vec<u8>, String> {
+    read_pixels(gpu, target).await
+}
+
+/// The target's pixels in its own format (8 bytes a pixel for `Rgba16Float`), tightly packed,
+/// top row first, once the GPU has drawn them.
+pub async fn read_pixels(gpu: &Gpu, target: &Target) -> Result<Vec<u8>, String> {
     let (width, height) = target.size;
-    let row = width * 4;
+    let texel = target
+        .texture
+        .format()
+        .block_copy_size(None)
+        .ok_or("reading back: the format has no texel size")?;
+    let row = width * texel;
     let padded = row.div_ceil(ROW_ALIGNMENT) * ROW_ALIGNMENT;
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("readback"),

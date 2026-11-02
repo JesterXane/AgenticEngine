@@ -6,6 +6,8 @@ mod clock;
 mod display;
 mod game;
 pub mod gpu_choice;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod hdr_output;
 mod runner;
 pub mod translate;
 pub mod unsupported;
@@ -14,7 +16,7 @@ mod web_storage;
 
 pub use app::run;
 pub use clock::HostClock;
-pub use game::{Config, Game, Graphics, GraphicsConfig};
+pub use game::{Config, Game, Graphics, GraphicsConfig, HdrSignal};
 pub use runner::Runner;
 #[cfg(target_arch = "wasm32")]
 pub use web_storage::LocalStorageBackend;
