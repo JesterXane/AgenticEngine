@@ -139,3 +139,26 @@ Tests in `tests/gi_heights.rs`, natively and in the browser (1 s there):
 - the heights scene.
 
 Mutations checked: columns reaching under the floor, and walls 20% short, each fail.
+
+## Layered GI (`gi_layers`, 3b-GI M1 step 2d)
+
+`DECISIONS.md`, "3b-GI M1 step 2d"; `docs/design/2d-gi.md`, 4.7 and 6.3. The true answer that the per-layer and thin-volume options (A to D) are measured against.
+- **`LayeredScene { size, layers, lamps, sky }`:**
+    - Each `Layer { depth, thickness, grid }` is a slab centered `depth` texels behind the playfield, holding a 2D-reference texel grid; each texel is a box through the slab.
+    - Lamps are spheres (`gi_heights::Lamp`), each tagged with its layer.
+- **Transport:** the 2D reference's rule inside each slab, with optical length measured with depth scaled by 1/T. A texel then acts as a unit cube: crossed in-plane or face-on, it passes (1 − α), and a glow seen face-on adds its emission once. Rays go in straight 3D lines. Direct light only. Rays leaving the cards' extent see the sky.
+- **`fluence_at(scene, point, azimuths, elevations)`** gives a `Fluence { by_layer, sky }` (with `total()`): the 3D fluence as in 2c, split by which layer's emitters it came from. The point's own texel is skipped inside a slab.
+- **The diorama:** `gi_scenes::layered_diorama()`, with 128×128 cards in slabs 8 thick at depths from parallax (camera 64 out).
+    - Background (depth 64): a rock wall with a cool glow.
+    - Playfield (depth 0): ground, two pillars and a warm lamp.
+    - Foreground (depth −10.7): fractional leaf bars.
+    - `LAYERED_RECEIVERS` reads free and fractional texels at their mid-plane, and the opaque background one unit in front of its face (design 4.5).
+
+Tests in `tests/gi_layers.rs`, natively and in the browser (14 s there):
+- a lamp against its exact solid angle in its own layer and another (1%);
+- the sky;
+- a wall shadowing its own layer;
+- a texel passing (1 − α) face-on and in-plane (1%);
+- the diorama: its depths, light crossing layers, and a pillar's shadow.
+
+Mutations checked: true 3D length in place of unit-cube texels, and a layer never shadowing itself, each fail.

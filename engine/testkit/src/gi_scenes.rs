@@ -565,3 +565,94 @@ pub fn height_walls() -> crate::gi_heights::HeightScene {
     });
     scene
 }
+
+/// The layered diorama's layers, back to front.
+pub const BACKGROUND: usize = 0;
+pub const PLAYFIELD: usize = 1;
+pub const FOREGROUND: usize = 2;
+
+/// The foreground's depth: parallax 1.2 with the camera 64 texels out, 64 / 1.2 − 64.
+const FOREGROUND_DEPTH: f64 = 64.0 / 1.2 - 64.0;
+
+/// The layered diorama's receivers: (what, x, y, depth). Free and fractional texels read at
+/// their layer's mid-plane; the opaque background reads one unit in front of its face
+/// (design 4.5; `DECISIONS.md`, "3b-GI M1 step 2d").
+pub const LAYERED_RECEIVERS: [(&str, [f64; 3]); 6] = [
+    ("playfield near the lamp", [64.5, 60.5, 0.0]),
+    ("playfield behind a pillar", [108.5, 76.5, 0.0]),
+    ("playfield ground", [64.5, 103.5, 0.0]),
+    ("background behind the lamp", [64.5, 72.5, 59.0]),
+    ("background behind a pillar", [92.5, 80.5, 59.0]),
+    (
+        "foreground leaf near the lamp",
+        [109.5, 72.5, FOREGROUND_DEPTH],
+    ),
+];
+
+/// Design 6.3's parallax diorama for the layered reference (`DECISIONS.md`, "3b-GI M1 step
+/// 2d"): 128×128 cards in slabs 8 thick at depths from parallax with the camera 64 texels out.
+/// - Background (parallax 0.5, depth 64): a rock wall (albedo 0.4) over the whole card, with a
+///   dim cool glow patch.
+/// - Playfield (depth 0): ground, two pillars, and a warm lamp of radius 3 at mid-height.
+/// - Foreground (parallax 1.2, depth −10.7): two dark leaf bars near the sides, fractional at
+///   alpha 0.6.
+pub fn layered_diorama() -> crate::gi_layers::LayeredScene {
+    use crate::gi_heights::Lamp;
+    use crate::gi_layers::{Layer, LayeredScene};
+    let card = |depth| Layer {
+        depth,
+        thickness: 8.0,
+        grid: GiScene::new((128, 128)),
+    };
+    let (mut back, mut play, mut front) = (card(64.0), card(0.0), card(FOREGROUND_DEPTH));
+    draw(
+        &mut back.grid,
+        &rect((64.0, 64.0), (128.0, 128.0)),
+        &Paint::solid(0.4),
+    );
+    let glow = Paint {
+        emission: [0.2, 0.35, 0.6],
+        ..Paint::solid(0.4)
+    };
+    let patch = Shape::Disc {
+        center: (96.0, 40.0),
+        radius: 8.0,
+    };
+    draw(&mut back.grid, &patch, &glow);
+    draw(
+        &mut play.grid,
+        &rect((64.0, 116.0), (128.0, 24.0)),
+        &Paint::solid(0.5),
+    );
+    for x in [36.0, 92.0] {
+        draw(
+            &mut play.grid,
+            &rect((x, 80.0), (8.0, 48.0)),
+            &Paint::solid(0.5),
+        );
+    }
+    let leaf = [0.35, 0.5, 0.3];
+    let leaves = Paint {
+        emission: [0.0; 3],
+        albedo: leaf,
+        alpha: 0.6,
+        color: leaf,
+        mode: Mode::Fractional,
+    };
+    for x in [14.0, 114.0] {
+        draw(&mut front.grid, &rect((x, 64.0), (10.0, 100.0)), &leaves);
+    }
+    LayeredScene {
+        size: (128, 128),
+        layers: vec![back, play, front],
+        lamps: vec![(
+            PLAYFIELD,
+            Lamp {
+                center: [64.0, 72.0, 0.0],
+                radius: 3.0,
+                radiance: [8.0, 4.8, 2.0],
+            },
+        )],
+        sky: [0.0; 3],
+    }
+}

@@ -2,6 +2,7 @@
 
 pub mod clock;
 pub mod gi_heights;
+pub mod gi_layers;
 pub mod gi_reference;
 pub mod gi_scenes;
 pub mod gi_sprites;
