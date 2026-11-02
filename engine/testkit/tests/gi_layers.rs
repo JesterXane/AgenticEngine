@@ -198,3 +198,78 @@ fn a_far_small_lamp_is_exact_with_few_rays() {
         }
     }
 }
+
+#[test]
+fn an_emitting_patch_lights_by_the_exact_angle_of_its_face() {
+    // `DECISIONS.md`, "3b-GI M1, layer light shapes": a layer's emitting texels are integrated
+    // over the cone of each light shape's bounding sphere, counting that shape once. A 4×4
+    // opaque emitting patch, seen face-on from a point on its axis d away, shows only its front
+    // face: Ω = 4·atan(ab / (2d·√(4d² + a² + b²))). Within 1%.
+    let mut scene = layered(&[32.0, 0.0]);
+    for y in 46..50 {
+        for x in 46..50 {
+            let grid = &mut scene.layers[0].grid;
+            let i = grid.index(x, y);
+            grid.opacity[i] = [1.0; 3];
+            grid.emission[i] = [1.0, 0.5, 0.25];
+        }
+    }
+    let face = |side: f64, d: f64| {
+        let a2 = side * side;
+        4.0 * engine_core::math::atan(a2 / (2.0 * d * (4.0 * d * d + 2.0 * a2).sqrt()))
+    };
+    let got = fluence_at(&scene, [48.0, 48.0, 0.0], 256, 256).by_layer[0];
+    for (c, l) in [1.0, 0.5, 0.25].iter().enumerate() {
+        let want = l * face(4.0, 28.0);
+        assert!(
+            (got[c] / want - 1.0).abs() <= 0.01,
+            "{got:?} against {want}"
+        );
+    }
+    // Off-axis, where the grid is sparse: a 2×2 patch in a layer 0.01 thick (so only its face
+    // shows) 64 deep and 80 to the side covers about 2e-4 sr, about one grid ray at 256 × 256.
+    // A rectangle [x1, x2] × [y1, y2] in a plane d away subtends F(x2, y2) − F(x1, y2) −
+    // F(x2, y1) + F(x1, y1), F(x, y) = atan(xy / (d·√(x² + y² + d²))). Within 1%.
+    let mut far = layered(&[64.0, 0.0]);
+    far.layers[0].thickness = 0.01;
+    for y in 47..49 {
+        for x in 90..92 {
+            let grid = &mut far.layers[0].grid;
+            let i = grid.index(x, y);
+            grid.opacity[i] = [1.0; 3];
+            grid.emission[i] = [1.0; 3];
+        }
+    }
+    let d = 64.0 - 0.005;
+    let f = |x: f64, y: f64| engine_core::math::atan(x * y / (d * (x * x + y * y + d * d).sqrt()));
+    let (x1, x2, y1, y2) = (80.0, 82.0, -1.0, 1.0);
+    let want = f(x2, y2) - f(x1, y2) - f(x2, y1) + f(x1, y1);
+    let got = fluence_at(&far, [10.0, 48.0, 0.0], 256, 256).by_layer[0][0];
+    assert!((got / want - 1.0).abs() <= 0.01, "{got} against {want}");
+}
+
+#[test]
+fn a_glow_seen_edge_on_lights_by_the_exact_angle_of_its_face() {
+    // `DECISIONS.md`, "3b-GI M1, layer light shapes": an opaque card with a 4×4 emitting patch,
+    // the point 1 unit in front of the card and 30 to 34 texels along it, as the background
+    // receivers see their card's glow. Only the patch's front face shows (its sides are against
+    // rock), so it subtends a rectangle d = 1 away: F(x2, y2) − F(x1, y2) − F(x2, y1) +
+    // F(x1, y1), F(x, y) = atan(xy / (d·√(x² + y² + d²))). Within 0.5%.
+    let mut scene = layered(&[32.0, 0.0]);
+    let grid = &mut scene.layers[0].grid;
+    for o in grid.opacity.iter_mut() {
+        *o = [1.0; 3];
+    }
+    for y in 46..50 {
+        for x in 60..64 {
+            let i = grid.index(x, y);
+            grid.emission[i] = [1.0; 3];
+        }
+    }
+    let p = [30.0, 48.0, 32.0 - 4.0 - 1.0];
+    let f = |x: f64, y: f64| engine_core::math::atan(x * y / ((x * x + y * y + 1.0).sqrt()));
+    let (x1, x2, y1, y2) = (30.0, 34.0, -2.0, 2.0);
+    let want = f(x2, y2) - f(x1, y2) - f(x2, y1) + f(x1, y1);
+    let got = fluence_at(&scene, p, 128, 128).by_layer[0][0];
+    assert!((got / want - 1.0).abs() <= 0.005, "{got} against {want}");
+}

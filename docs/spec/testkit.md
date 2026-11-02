@@ -161,7 +161,7 @@ Mutations checked: columns reaching under the floor, and walls 20% short, each f
     - Each `Layer { depth, thickness, grid }` is a slab centered `depth` texels behind the playfield, holding a 2D-reference texel grid; each texel is a box through the slab.
     - Lamps are spheres (`gi_heights::Lamp`), each tagged with its layer.
 - **Transport:** the 2D reference's rule inside each slab, with optical length measured with depth scaled by 1/T. A texel then acts as a unit cube: crossed in-plane or face-on, it passes (1 − α), and a glow seen face-on adds its emission once. Rays go in straight 3D lines. Direct light only. Rays leaving the cards' extent see the sky.
-- **`fluence_at(scene, point, azimuths, elevations)`** gives a `Fluence { by_layer, sky }` (with `total()`): the 3D fluence as in 2c, split by which layer's emitters it came from. Lamps' light comes over their cones, through the slabs in the way; the grid of directions brings the layers' emission and the sky. The point's own texel is skipped inside a slab.
+- **`fluence_at(scene, point, azimuths, elevations)`** gives a `Fluence { by_layer, sky }` (with `total()`): the 3D fluence as in 2c, split by which layer's emitters it came from. Lamps' light comes over their cones, through the slabs in the way. Each layer's emitting texels form light shapes (8-connected): opaque ones are integrated by area over their texel boxes' faces turned toward the point (evenly spaced points weighted by cos θ · area / r², faces against an opaque neighbour skipped), and other shapes over the cones of their bounding spheres, each counting only its own light (`DECISIONS.md`, "3b-GI M1, layer light shapes"). The grid of directions brings glows and the sky. The point's own texel is skipped inside a slab.
 - **The diorama:** `gi_scenes::layered_diorama()`, with 128×128 cards in slabs 8 thick at depths from parallax (camera 64 out).
     - Background (depth 64): a rock wall with a cool glow.
     - Playfield (depth 0): ground, two pillars and a warm lamp.
@@ -174,6 +174,7 @@ Tests in `tests/gi_layers.rs`, natively and in the browser (14 s there):
 - a wall shadowing its own layer;
 - a texel passing (1 − α) face-on, against an exact integral over the lamp's cone (0.2%), and in-plane (1%);
 - a far small lamp exactly (1e-9) with a coarse grid;
+- an emitting patch at the exact solid angle of its face, on its axis and far off it (1%), and seen edge-on from 1 unit in front of its card (0.5%);
 - the diorama: its depths, light crossing layers, and a pillar's shadow.
 
 Mutations checked: true 3D length in place of unit-cube texels, and a layer never shadowing itself, each fail.

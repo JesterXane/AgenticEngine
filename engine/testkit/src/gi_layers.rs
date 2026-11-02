@@ -13,7 +13,7 @@
 //! from.
 
 use crate::gi_heights::Lamp;
-use crate::gi_reference::GiScene;
+use crate::gi_reference::{Emitters, GiScene, emitters};
 use engine_core::math;
 use std::f64::consts::{PI, TAU};
 
@@ -56,6 +56,130 @@ impl Fluence {
     }
 }
 
+/// Which light a ray gathers (`DECISIONS.md`, "3b-GI M1, layer light shapes").
+#[derive(Clone, Copy)]
+enum Gather<'a> {
+    /// The sky, and texels' emission outside light shapes (glows); each layer's light shapes.
+    Grid(&'a [Emitters]),
+    /// Only lamp k's light (a sample of its cone).
+    Lamp(usize),
+    /// Only light shape k of layer `layer` (a sample of its bounding cone).
+    Shape(&'a [Emitters], usize, u32),
+    /// What's in the way of a point `distance` off on an opaque light shape's face in layer
+    /// `layer`, which shows `emission` there (a sample of the face).
+    Face {
+        layer: usize,
+        emission: [f64; 3],
+        distance: f64,
+    },
+}
+
+/// A texel box's face: a corner, its two edges, its outward normal, and the texel across it
+/// in the same layer (none for the faces parallel to the layer).
+type Face = ([f64; 3], [f64; 3], [f64; 3], [f64; 3], Option<(i64, i64)>);
+
+/// Adds an opaque light shape's light at `p` by area over its texel boxes' faces turned toward
+/// `p` (`DECISIONS.md`, "3b-GI M1, layer light shapes"): on each face, m × m evenly spaced
+/// points (m² about a quarter of `samples`, at least 4), each weighted by its solid angle,
+/// cos θ · area / r², through what's in the way. Faces against an opaque texel of the same
+/// layer are skipped: nothing reaches them.
+fn faces(
+    scene: &LayeredScene,
+    layer: usize,
+    shape: &[usize],
+    p: [f64; 3],
+    start: Option<usize>,
+    samples: u32,
+    out: &mut Fluence,
+) {
+    let l = &scene.layers[layer];
+    let grid = &l.grid;
+    let (w, h) = (grid.size.0 as i64, grid.size.1 as i64);
+    let (z0, t) = (l.depth - l.thickness / 2.0, l.thickness);
+    let m = ((samples as f64 / 4.0).sqrt().ceil() as u32).max(2);
+    let opaque = |x: i64, y: i64| {
+        x >= 0 && y >= 0 && x < w && y < h && grid.opacity[(y * w + x) as usize] == [1.0; 3]
+    };
+    for &i in shape {
+        let (x, y) = ((i as i64 % w), (i as i64 / w));
+        let (fx, fy) = (x as f64, y as f64);
+        let emission = grid.emission[i].map(f64::from);
+        let candidates: [Face; 6] = [
+            (
+                [fx, fy, z0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, -1.0],
+                None,
+            ),
+            (
+                [fx, fy, z0 + t],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                None,
+            ),
+            (
+                [fx, fy, z0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, t],
+                [-1.0, 0.0, 0.0],
+                Some((x - 1, y)),
+            ),
+            (
+                [fx + 1.0, fy, z0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, t],
+                [1.0, 0.0, 0.0],
+                Some((x + 1, y)),
+            ),
+            (
+                [fx, fy, z0],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, t],
+                [0.0, -1.0, 0.0],
+                Some((x, y - 1)),
+            ),
+            (
+                [fx, fy + 1.0, z0],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, t],
+                [0.0, 1.0, 0.0],
+                Some((x, y + 1)),
+            ),
+        ];
+        for (corner, u, v, n, across) in candidates {
+            if across.is_some_and(|(ax, ay)| opaque(ax, ay)) {
+                continue;
+            }
+            let facing: f64 = (0..3).map(|k| n[k] * (p[k] - corner[k])).sum();
+            if facing <= 0.0 {
+                continue;
+            }
+            let area = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt()
+                * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+                / (m * m) as f64;
+            for a in 0..m {
+                for b in 0..m {
+                    let (sa, sb) = ((a as f64 + 0.5) / m as f64, (b as f64 + 0.5) / m as f64);
+                    let q = [0, 1, 2].map(|k| corner[k] + u[k] * sa + v[k] * sb);
+                    let to = [0, 1, 2].map(|k| p[k] - q[k]);
+                    let r = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+                    let cos = (n[0] * to[0] + n[1] * to[1] + n[2] * to[2]) / r;
+                    let weight = cos * area / (r * r);
+                    let d = to.map(|v| -v / r);
+                    let mode = Gather::Face {
+                        layer,
+                        emission,
+                        distance: r,
+                    };
+                    gather(scene, p, d, start, mode, weight, out);
+                }
+            }
+        }
+    }
+}
+
 /// The layer whose slab holds depth `z`, if any.
 fn layer_at(scene: &LayeredScene, z: f64) -> Option<usize> {
     scene
@@ -85,7 +209,7 @@ fn gather(
     p: [f64; 3],
     d: [f64; 3],
     start: Option<usize>,
-    lamp_only: Option<usize>,
+    mode: Gather,
     weight: f64,
     out: &mut Fluence,
 ) {
@@ -97,11 +221,19 @@ fn gather(
         .filter_map(|(k, (layer, lamp))| hit(lamp, p, d).map(|t| (t, *layer, lamp.radiance, k)))
         .filter(|&(t, ..)| t < t_out)
         .min_by(|a, b| a.0.total_cmp(&b.0));
-    if lamp_only.is_some() && lamp.map(|l| l.3) != lamp_only {
+    if let Gather::Lamp(k) = mode
+        && lamp.map(|l| l.3) != Some(k)
+    {
         // Another lamp in front, or none met: this sample brings nothing.
         return;
     }
     let t_end = lamp.map_or(t_out, |(t, ..)| t);
+    // A face sample stops just short of its face; a lamp before it hides it.
+    let t_end = match mode {
+        Gather::Face { distance, .. } if t_end < distance => return,
+        Gather::Face { distance, .. } => distance * (1.0 - 1e-9),
+        _ => t_end,
+    };
     // The stretches of the ray inside each slab, nearest first.
     let mut segments: Vec<(f64, f64, usize)> = scene
         .layers
@@ -126,7 +258,6 @@ fn gather(
     let mut transmit = [1.0f64; 3];
     for (a, b, i) in segments {
         let skip = start == Some(i) && a == 0.0;
-        let emit = lamp_only.is_none();
         march(
             scene,
             i,
@@ -134,7 +265,7 @@ fn gather(
             d,
             (a, b),
             skip,
-            emit,
+            mode,
             weight,
             &mut transmit,
             out,
@@ -143,10 +274,16 @@ fn gather(
             return;
         }
     }
-    let (source, light) = match (lamp, lamp_only) {
-        (Some((_, layer, radiance, _)), Some(_)) => (Some(layer), radiance),
-        (Some(_), None) => return,
-        (None, _) => (None, scene.sky),
+    let (source, light) = match (mode, lamp) {
+        (Gather::Lamp(_), Some((_, layer, radiance, _))) => (Some(layer), radiance),
+        (Gather::Grid(_), None) => (None, scene.sky),
+        (
+            Gather::Face {
+                layer, emission, ..
+            },
+            _,
+        ) => (Some(layer), emission),
+        _ => return,
     };
     let sum = match source {
         Some(layer) => &mut out.by_layer[layer],
@@ -168,7 +305,7 @@ fn march(
     d: [f64; 3],
     (a, b): (f64, f64),
     skip: bool,
-    emit: bool,
+    mode: Gather,
     weight: f64,
     transmit: &mut [f64; 3],
     out: &mut Fluence,
@@ -214,7 +351,12 @@ fn march(
             let length = (t_next - t) * scale;
             let texel = (cy * w + cx) as usize;
             let alpha = grid.opacity[texel].map(f64::from);
-            let emission = if emit {
+            let emits = match mode {
+                Gather::Grid(shapes) => shapes[i].id[texel].is_none(),
+                Gather::Lamp(_) | Gather::Face { .. } => false,
+                Gather::Shape(shapes, layer, k) => i == layer && shapes[i].id[texel] == Some(k),
+            };
+            let emission = if emits {
                 grid.emission[texel].map(f64::from)
             } else {
                 [0.0; 3]
@@ -268,6 +410,7 @@ fn hit(lamp: &Lamp, p: [f64; 3], d: [f64; 3]) -> Option<f64> {
 /// texel `p` is in is skipped.
 pub fn fluence_at(scene: &LayeredScene, p: [f64; 3], azimuths: u32, elevations: u32) -> Fluence {
     let start = layer_at(scene, p[2]);
+    let shapes: Vec<Emitters> = scene.layers.iter().map(|l| emitters(&l.grid)).collect();
     let turn = crate::gi_reference::offset((p[0], p[1]));
     let mut out = Fluence {
         by_layer: vec![[0.0; 3]; scene.layers.len()],
@@ -280,7 +423,7 @@ pub fn fluence_at(scene: &LayeredScene, p: [f64; 3], azimuths: u32, elevations: 
         for i in 0..azimuths {
             let az = (i as f64 + turn) * TAU / azimuths as f64;
             let d = [flat * math::cos(az), flat * math::sin(az), up];
-            gather(scene, p, d, start, None, weight, &mut out);
+            gather(scene, p, d, start, Gather::Grid(&shapes), weight, &mut out);
         }
     }
     let samples = crate::gi_heights::lamp_samples(azimuths, elevations);
@@ -288,7 +431,42 @@ pub fn fluence_at(scene: &LayeredScene, p: [f64; 3], azimuths: u32, elevations: 
         let (directions, omega) = crate::gi_heights::lamp_cone(lamp, p, samples);
         let weight = omega / directions.len() as f64;
         for d in directions {
-            gather(scene, p, d, start, Some(k), weight, &mut out);
+            gather(scene, p, d, start, Gather::Lamp(k), weight, &mut out);
+        }
+    }
+    // Each layer's light shapes: opaque ones over their texel boxes' faces, by area; others
+    // over the cones of their bounding spheres (their texels' boxes through the slab), counting
+    // only that shape's emission.
+    for (layer, found) in shapes.iter().enumerate() {
+        let l = &scene.layers[layer];
+        let w = l.grid.size.0 as usize;
+        for (k, shape) in found.shapes.iter().enumerate() {
+            if shape.iter().all(|&i| l.grid.opacity[i] == [1.0; 3]) {
+                faces(scene, layer, shape, p, start, samples, &mut out);
+                continue;
+            }
+            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for &i in shape {
+                let (x, y) = ((i % w) as f64, (i / w) as f64);
+                lo = [lo[0].min(x), lo[1].min(y)];
+                hi = [hi[0].max(x + 1.0), hi[1].max(y + 1.0)];
+            }
+            let half = [
+                (hi[0] - lo[0]) / 2.0,
+                (hi[1] - lo[1]) / 2.0,
+                l.thickness / 2.0,
+            ];
+            let bound = Lamp {
+                center: [lo[0] + half[0], lo[1] + half[1], l.depth],
+                radius: (half[0] * half[0] + half[1] * half[1] + half[2] * half[2]).sqrt(),
+                radiance: [0.0; 3],
+            };
+            let (directions, omega) = crate::gi_heights::lamp_cone(&bound, p, samples);
+            let weight = omega / directions.len() as f64;
+            let mode = Gather::Shape(&shapes, layer, k as u32);
+            for d in directions {
+                gather(scene, p, d, start, mode, weight, &mut out);
+            }
         }
     }
     out
