@@ -1,8 +1,9 @@
 //! The GPU device, offscreen render targets and readback (Phase 3a step 2).
 //!
-//! Every device is created with wgpu's WebGL2 limits (`Limits::downlevel_webgl2_defaults`),
-//! raised only to the adapter's texture sizes, so code that runs natively also fits the web
-//! floor (`DECISIONS.md`, "Render foundation (Phase 3a)": WebGL2 first, adapter texture limits).
+//! WebGL2 devices are created with wgpu's WebGL2 limits (`Limits::downlevel_webgl2_defaults`),
+//! raised only to the adapter's texture sizes (`DECISIONS.md`, "Render foundation (Phase 3a)");
+//! WebGPU and native devices with the adapter's own limits, so compute and storage work there
+//! (`DECISIONS.md`, "3b-P step 2").
 
 use crate::color::Color;
 use std::sync::Arc;
