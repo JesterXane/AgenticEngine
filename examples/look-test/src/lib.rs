@@ -69,6 +69,9 @@ pub const CART: MeshId = MeshId(202);
 pub const CART_EXACT: MeshId = MeshId(203);
 pub const TITLE: MeshId = MeshId(204);
 pub const DUSK: LutId = LutId(1);
+/// The night diorama's sky and grade.
+pub const NIGHT_SKY: MeshId = MeshId(205);
+pub const NIGHT: LutId = LutId(2);
 pub const FONT: FontId = FontId(0);
 
 const METRICS: &str = include_str!("../../../assets/fonts/noto-sans.msdf.txt");
@@ -125,6 +128,59 @@ pub fn dusk_cube() -> String {
         }
     }
     text
+}
+
+/// A night grade as a `.cube` file: cool, shadows lifted toward blue, highlights kept warm.
+pub fn night_cube() -> String {
+    const N: usize = 17;
+    let mut text = String::from("TITLE \"night\"\nLUT_3D_SIZE 17\n");
+    for b in 0..N {
+        for g in 0..N {
+            for r in 0..N {
+                let [r, g, b] = [r, g, b].map(|v| v as f64 / (N - 1) as f64);
+                let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                let shade = 1.0 - luma;
+                let out = [r * 0.94, g * 0.97 + 0.015 * shade, b * 1.04 + 0.07 * shade]
+                    .map(|v| v.clamp(0.0, 1.0));
+                text += &format!("{:.6} {:.6} {:.6}\n", out[0], out[1], out[2]);
+            }
+        }
+    }
+    text
+}
+
+/// The night sky: near black above, a faint blue horizon, dark navy below.
+fn night_sky() -> Shape {
+    let (w, h) = VIEWPORT;
+    let stops = vec![
+        Stop {
+            offset: 0.0,
+            color: srgb(4, 6, 16),
+        },
+        Stop {
+            offset: 0.55,
+            color: srgb(26, 36, 70),
+        },
+        Stop {
+            offset: 0.75,
+            color: srgb(14, 18, 38),
+        },
+        Stop {
+            offset: 1.0,
+            color: srgb(6, 8, 18),
+        },
+    ];
+    let paint = Paint::Linear {
+        start: (0.0, -(h as f32) / 2.0),
+        end: (0.0, h as f32 / 2.0),
+        stops,
+        spread: Spread::Pad,
+    };
+    let rect = Path::rect(-(w as f32) / 2.0, -(h as f32) / 2.0, w as f32, h as f32);
+    Shape {
+        parts: vec![Part::fill(rect, paint)],
+        pen: None,
+    }
 }
 
 /// The sky: deep indigo above, a warm horizon, dusk violet below.
@@ -223,6 +279,8 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     renderer.add_shape(gpu, CART_EXACT, cart(None))?;
     renderer.add_shape(gpu, TITLE, title())?;
     renderer.add_lut(gpu, DUSK, &Lut::parse_cube(&dusk_cube())?)?;
+    renderer.add_shape(gpu, NIGHT_SKY, night_sky())?;
+    renderer.add_lut(gpu, NIGHT, &Lut::parse_cube(&night_cube())?)?;
     let page = Image::decode_png(FONT_PAGE)?;
     renderer.add_font(gpu, FONT, Font::parse(METRICS)?, &[page])?;
     grid::load_labels(gpu, renderer)?;
@@ -269,6 +327,8 @@ pub const TORCH_LAYER: i32 = -2;
 /// Coals lie behind the grass, so blades stand in front of their glow.
 pub const COAL_LAYER: i32 = -6;
 pub const FAR_LAYER: i32 = -150;
+/// The night diorama's mist hills, in their own group between the far hills and the middle.
+pub const MIST_LAYER: i32 = -80;
 pub const NEAR_LAYER: i32 = 150;
 
 /// The diorama's layer groups: a still, half-scale sky; far hills at a third of the camera's
@@ -291,6 +351,19 @@ pub fn diorama_groups() -> Vec<LayerGroup> {
     vec![sky, far, near]
 }
 
+/// The night diorama's groups: the day's, plus a half-scale, lightly blurred mist group between
+/// the far hills and the middle, at two thirds of the camera's motion.
+pub fn night_groups() -> Vec<LayerGroup> {
+    let mut groups = diorama_groups();
+    let mut mist = LayerGroup::new(-95..=-60);
+    mist.parallax = (0.65, 0.65);
+    mist.scale = 0.5;
+    mist.blur = 1.5;
+    mist.bloom = 0.0;
+    groups.insert(2, mist);
+    groups
+}
+
 /// The camera's x at `time`: a slow pan back and forth.
 pub fn camera_x(time: f64) -> f64 {
     90.0 * math::sin(time * 0.8)
@@ -311,6 +384,34 @@ pub fn far_fog() -> FogRange {
     }
 }
 
+/// The night's fog: navy over the far hills, thicker over the mist hills.
+pub fn night_fog() -> Vec<FogRange> {
+    let far = Fog {
+        color: srgb(24, 30, 60),
+        heights: (-80.0, 200.0),
+        amounts: (0.25, 0.6),
+        desaturate: 0.5,
+    };
+    let mist = Fog {
+        color: srgb(30, 40, 72),
+        heights: (-40.0, 180.0),
+        amounts: (0.3, 0.7),
+        desaturate: 0.4,
+    };
+    vec![
+        LayerRamp {
+            layers: -200..=-100,
+            near: far,
+            far,
+        },
+        LayerRamp {
+            layers: -95..=-60,
+            near: mist,
+            far: mist,
+        },
+    ]
+}
+
 /// Dim blue ambient light over the middle, so its lights read.
 pub fn mid_ambient() -> LightRange {
     let ambient = Color::linear(0.10, 0.10, 0.18, 1.0);
@@ -323,6 +424,10 @@ pub fn mid_ambient() -> LightRange {
 
 /// The torch's flame, in world units.
 pub const FLAME: (f64, f64) = (-300.0, 30.0);
+/// The night diorama's second torch, right of the arch: a little smaller and lower than the
+/// first, so the two don't repeat (its foot still buried below the ground's lip).
+pub const SECOND_FLAME: (f64, f64) = (430.0, 44.0);
+pub const SECOND_TORCH_SCALE: f64 = 1.8;
 /// The torch art's anchor: the middle of its head (texel 18 of 96 down).
 pub const TORCH_HEAD: (f64, f64) = (0.5, 0.1875);
 /// Glowing coals on the ground round the torch's foot (the post stands in front): their x from
@@ -351,6 +456,23 @@ pub fn spot_light() -> PointLight {
             outer: 0.42,
         }),
         height: 0.0,
+    }
+}
+
+/// Moonlight through the arch: the spot cooled and dimmed.
+pub fn moon_light() -> PointLight {
+    PointLight {
+        color: Color::linear(0.45, 0.55, 0.95, 1.0),
+        ..spot_light()
+    }
+}
+
+/// The moonlit shaft through the arch.
+pub fn moon_ray() -> Ray {
+    Ray {
+        color: Color::linear(0.22, 0.28, 0.46, 1.0),
+        dust: 0.45,
+        ..light_ray()
     }
 }
 
@@ -405,6 +527,18 @@ pub fn diorama_finish() -> Finish {
 /// The diorama at `time`: its nodes, its settings, and the camera stepping from `time - STEP`
 /// to `time` (so the frame carries the pan's motion).
 pub fn diorama(time: f64) -> Scene {
+    build(time, false)
+}
+
+/// The night diorama at `time` (`DECISIONS.md`, "3b-P gate, prewarming and the switch"): the
+/// day's art and layout under a night sky, moonlight through the arch, a second torch, mist
+/// hills in their own group ([`night_groups`]), night fog and ambient, stronger bloom and the
+/// night grade.
+pub fn diorama_night(time: f64) -> Scene {
+    build(time, true)
+}
+
+fn build(time: f64, night: bool) -> Scene {
     let mut scene = Scene::default();
     scene.teleport_view(View {
         center: (camera_x(time - STEP), 0.0),
@@ -417,7 +551,7 @@ pub fn diorama(time: f64) -> Scene {
 
     // The sky, still.
     let sky = Visual::Mesh {
-        mesh: SKY,
+        mesh: if night { NIGHT_SKY } else { SKY },
         tint: white,
     };
     scene.add(world, None, SKY_LAYER, sky, Transform::IDENTITY);
@@ -426,6 +560,13 @@ pub fn diorama(time: f64) -> Scene {
     // blurred by their group.
     let hills = sprite(HILLS, HILLS_TEXELS, 2.5, (0.5, 0.0), white);
     scene.add(world, None, FAR_LAYER, hills, at(0.0, -215.0));
+    if night {
+        // Mist hills: the same art, dark and lower, fogged in their own group.
+        let dark = Color::linear(0.05, 0.06, 0.1, 1.0);
+        // Wide enough to cover the mist group's view (two thirds of the camera's pan) edge to edge.
+        let mist = sprite(HILLS, HILLS_TEXELS, 3.0, (0.5, 0.0), dark);
+        scene.add(world, None, MIST_LAYER, mist, at(0.0, -150.0));
+    }
 
     // The middle, back to front: the arch, the grass and the torch, all planted behind the
     // ground's front edge (its grassy lip, 12 to 28 units below its top), then the ground with
@@ -439,8 +580,20 @@ pub fn diorama(time: f64) -> Scene {
     // Sunk below the lip: the art's rough bottom edge ends short of the sprite's base.
     scene.add(world, None, ARCH_LAYER, arch, at(80.0, 205.0));
     // Anchored at the middle of its head, so the flame sits on it; its foot is buried.
-    let torch = sprite(TORCH, TORCH_TEXELS, 2.0, TORCH_HEAD, white);
-    scene.add(world, None, TORCH_LAYER, torch, at(FLAME.0, FLAME.1));
+    let flames: &[(f64, f64)] = if night {
+        &[FLAME, SECOND_FLAME]
+    } else {
+        &[FLAME]
+    };
+    for &(fx, fy) in flames {
+        let scale = if (fx, fy) == SECOND_FLAME {
+            SECOND_TORCH_SCALE
+        } else {
+            2.0
+        };
+        let torch = sprite(TORCH, TORCH_TEXELS, scale, TORCH_HEAD, white);
+        scene.add(world, None, TORCH_LAYER, torch, at(fx, fy));
+    }
     let cart = Visual::Mesh {
         mesh: CART,
         tint: white,
@@ -484,15 +637,17 @@ pub fn diorama(time: f64) -> Scene {
 
     // Light: the torch (a hot core inside a wide glow), coals glowing on the ground and lighting
     // it, the spot and the ray through the arch.
-    let flame = Visual::Light(Light::Point(torch_light()));
-    scene.add(world, None, 50, flame, at(FLAME.0, FLAME.1));
-    for (scale, glow) in [
-        (2.5, Color::glow(1.8, 0.8, 0.28)),
-        (1.5, Color::glow(4.0, 2.1, 0.8)),
-    ] {
-        let visual = sprite(EMBER, EMBER_TEXELS, scale, (0.5, 0.5), glow);
-        let node = scene.add(world, None, 50, visual, at(FLAME.0, FLAME.1));
-        scene.set_lit(node, 0.0);
+    for &(fx, fy) in flames {
+        let flame = Visual::Light(Light::Point(torch_light()));
+        scene.add(world, None, 50, flame, at(fx, fy));
+        for (scale, glow) in [
+            (2.5, Color::glow(1.8, 0.8, 0.28)),
+            (1.5, Color::glow(4.0, 2.1, 0.8)),
+        ] {
+            let visual = sprite(EMBER, EMBER_TEXELS, scale, (0.5, 0.5), glow);
+            let node = scene.add(world, None, 50, visual, at(fx, fy));
+            scene.set_lit(node, 0.0);
+        }
     }
     for (dx, y, pool) in COALS {
         let at_coal = at(FLAME.0 + dx, y);
@@ -537,14 +692,19 @@ pub fn diorama(time: f64) -> Scene {
         rotation: 2.2,
         scale: (1.0, 1.0),
     };
+    let (spot_kind, ray) = if night {
+        (moon_light(), moon_ray())
+    } else {
+        (spot_light(), light_ray())
+    };
     scene.add(
         world,
         None,
         50,
-        Visual::Light(Light::Point(spot_light())),
+        Visual::Light(Light::Point(spot_kind)),
         spot,
     );
-    scene.add(world, None, 60, Visual::Ray(light_ray()), spot);
+    scene.add(world, None, 60, Visual::Ray(ray), spot);
     let haze_at = at(FLAME.0 - 35.0, FLAME.1 - 130.0);
     scene.add(world, None, 60, Visual::Distortion(haze()), haze_at);
 
@@ -562,14 +722,40 @@ pub fn diorama(time: f64) -> Scene {
     };
     scene.add(Pass::Screen, None, 0, title, at(VIEWPORT.0 / 2.0, 70.0));
 
-    scene.teleport_fog(vec![far_fog()]).expect("valid fog");
-    scene
-        .teleport_lighting(vec![mid_ambient()])
-        .expect("valid lighting");
-    scene.teleport_bloom(diorama_bloom()).expect("valid bloom");
-    scene
-        .teleport_finish(diorama_finish())
-        .expect("a valid finish");
+    if night {
+        scene.teleport_fog(night_fog()).expect("valid fog");
+        let ambient = Color::linear(0.035, 0.045, 0.09, 1.0);
+        let lighting = LayerRamp {
+            layers: -50..=99,
+            near: ambient,
+            far: ambient,
+        };
+        scene
+            .teleport_lighting(vec![lighting])
+            .expect("valid lighting");
+        scene
+            .teleport_bloom(Bloom::new(0.6, 0.9))
+            .expect("valid bloom");
+        let finish = Finish {
+            exposure: 0.1,
+            grade: Some(Grade::one(NIGHT)),
+            vignette: Some(Vignette {
+                strength: 0.55,
+                ..diorama_finish().vignette.expect("the day's vignette")
+            }),
+            ..diorama_finish()
+        };
+        scene.teleport_finish(finish).expect("a valid finish");
+    } else {
+        scene.teleport_fog(vec![far_fog()]).expect("valid fog");
+        scene
+            .teleport_lighting(vec![mid_ambient()])
+            .expect("valid lighting");
+        scene.teleport_bloom(diorama_bloom()).expect("valid bloom");
+        scene
+            .teleport_finish(diorama_finish())
+            .expect("a valid finish");
+    }
     scene
         .teleport_motion_blur(MotionBlur::new(0.5))
         .expect("valid motion blur");

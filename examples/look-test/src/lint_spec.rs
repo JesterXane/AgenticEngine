@@ -59,6 +59,11 @@ pub fn diorama_spec() -> LintSpec {
     )
 }
 
+/// The night diorama's spec: the day's, with the night sky as backdrop.
+pub fn diorama_night_spec() -> LintSpec {
+    diorama_spec().backdrop(Select::mesh(NIGHT_SKY))
+}
+
 /// The spec for the grid's panel named `panel`.
 pub fn grid_spec(panel: &str) -> LintSpec {
     let spec = common();
