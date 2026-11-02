@@ -125,14 +125,17 @@ pub struct Report {
     pub scenes: Vec<SceneResult>,
 }
 
-/// Checklist trait 2's measures (`DECISIONS.md`, "3b-P gate, trait 2: hitches"), wall time in
-/// milliseconds: from making the renderer, through the look test's load, to its first frame
-/// finished on the GPU; and the longest of the first [`SWITCH_FRAMES`] frames after switching
-/// from the diorama to the grid, each from its draw to the GPU being done. Reported, not
-/// checked, until the owner sets budgets.
+/// Checklist trait 2's measures (`DECISIONS.md`, "3b-P gate, trait 2: hitches" and "3b-P gate,
+/// prewarming plan"), wall time in milliseconds: from making the renderer, through the look
+/// test's load, to its first frame finished on the GPU; prewarming the night diorama
+/// ([`Renderer::prewarm`]) ahead of the switch, to the GPU being done; and the longest of the
+/// first [`SWITCH_FRAMES`] night frames after switching from the day, each from its draw to the
+/// GPU being done. Reported, not checked, until the switch meets its budget (2× the floor's
+/// frame).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hitches {
     pub startup_ms: f64,
+    pub prewarm_ms: f64,
     pub switch_ms: f64,
 }
 
@@ -162,8 +165,8 @@ impl Report {
         if let Some(h) = &self.hitches {
             let _ = writeln!(
                 out,
-                "startup {:.4}\nswitch {:.4}",
-                h.startup_ms, h.switch_ms
+                "startup {:.4}\nprewarm {:.4}\nswitch {:.4}",
+                h.startup_ms, h.prewarm_ms, h.switch_ms
             );
         }
         let line = |out: &mut String, name: &str, s: &Stat| {
@@ -198,6 +201,7 @@ impl Report {
         let hitches = |report: &mut Report| {
             *report.hitches.get_or_insert(Hitches {
                 startup_ms: 0.0,
+                prewarm_ms: 0.0,
                 switch_ms: 0.0,
             })
         };
@@ -238,6 +242,11 @@ impl Report {
                 (_, ["startup", ms]) => {
                     let mut h = hitches(&mut report);
                     h.startup_ms = number(ms)?;
+                    report.hitches = Some(h);
+                }
+                (_, ["prewarm", ms]) => {
+                    let mut h = hitches(&mut report);
+                    h.prewarm_ms = number(ms)?;
                     report.hitches = Some(h);
                 }
                 (_, ["switch", ms]) => {
@@ -385,11 +394,18 @@ where
     let grid_frame = |renderer: &mut Renderer, i: usize| {
         grid::render(gpu, renderer, &grid_target, GOLDEN_TIME + i as f64 * STEP)
     };
-    // The switch: the grid's first frames, each to the GPU being done.
+    // The switch: from the day to the night diorama, prewarmed first as a game would during a
+    // fade, then its first frames, each to the GPU being done.
+    renderer.set_groups(crate::night_groups())?;
+    let night = |i: usize| crate::diorama_night(GOLDEN_TIME + i as f64 * STEP).frame(1.0, VIEWPORT);
+    let start = clock.now_ns();
+    renderer.prewarm(gpu, &night(0), VIEWPORT, size);
+    finish(gpu, &mut pause).await;
+    let prewarm_ms = ms_since(start);
     let mut switch_ms: f64 = 0.0;
     for i in 0..SWITCH_FRAMES {
         let start = clock.now_ns();
-        grid_frame(&mut renderer, i)?;
+        renderer.render(gpu, &night(i), VIEWPORT, &target, Color::BLACK);
         finish(gpu, &mut pause).await;
         switch_ms = switch_ms.max(ms_since(start));
     }
@@ -409,6 +425,7 @@ where
         scenes,
         hitches: Hitches {
             startup_ms,
+            prewarm_ms,
             switch_ms,
         },
     })
@@ -724,13 +741,14 @@ pub fn merge(runs: &[Report]) -> Option<Report> {
         let values: Vec<f64> = hitches.iter().map(f).collect();
         stat(&values).map(|s| s.median)
     };
-    let hitches =
-        middle(|h| h.startup_ms)
-            .zip(middle(|h| h.switch_ms))
-            .map(|(startup_ms, switch_ms)| Hitches {
-                startup_ms,
-                switch_ms,
-            });
+    let hitches = middle(|h| h.startup_ms)
+        .zip(middle(|h| h.prewarm_ms))
+        .zip(middle(|h| h.switch_ms))
+        .map(|((startup_ms, prewarm_ms), switch_ms)| Hitches {
+            startup_ms,
+            prewarm_ms,
+            switch_ms,
+        });
     Some(Report {
         scenes,
         info,
@@ -774,6 +792,11 @@ pub fn summary(now: &Report, baseline: Option<&Report>) -> String {
     }
     if let Some(h) = &now.hitches {
         let _ = writeln!(out, "startup: {:.3} ms", h.startup_ms);
+        let _ = writeln!(
+            out,
+            "prewarm: {:.3} ms (the night diorama, ahead of the switch)",
+            h.prewarm_ms
+        );
         let _ = writeln!(
             out,
             "switch: {:.3} ms (longest of {SWITCH_FRAMES} frames after the switch)",

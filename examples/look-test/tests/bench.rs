@@ -66,6 +66,7 @@ fn report() -> Report {
         frames: (60, 600),
         hitches: Some(Hitches {
             startup_ms: 812.5,
+            prewarm_ms: 120.5,
             switch_ms: 41.25,
         }),
         scenes: vec![
@@ -337,14 +338,18 @@ fn startup_and_the_switch_round_trip_merge_and_show_in_the_summary() {
     // Trait 2 (`DECISIONS.md`, "3b-P gate, trait 2: hitches"): reported, not checked yet.
     let text = report().to_text();
     assert!(
-        text.contains("\nstartup 812.5000\nswitch 41.2500\n"),
+        text.contains("\nstartup 812.5000\nprewarm 120.5000\nswitch 41.2500\n"),
         "{text}"
     );
     assert_eq!(Report::parse(&text), Ok(report()));
     // Reports from before trait 2 have none.
     let old: String = text
         .lines()
-        .filter(|l| !l.starts_with("startup ") && !l.starts_with("switch "))
+        .filter(|l| {
+            !["startup ", "prewarm ", "switch "]
+                .iter()
+                .any(|k| l.starts_with(k))
+        })
         .map(|l| format!("{l}\n"))
         .collect();
     assert_eq!(Report::parse(&old).unwrap().hitches, None);
@@ -352,21 +357,28 @@ fn startup_and_the_switch_round_trip_merge_and_show_in_the_summary() {
     let mut runs = vec![report(), report(), report()];
     runs[0].hitches = Some(Hitches {
         startup_ms: 900.0,
+        prewarm_ms: 300.0,
         switch_ms: 10.0,
     });
     runs[1].hitches = Some(Hitches {
         startup_ms: 700.0,
+        prewarm_ms: 50.0,
         switch_ms: 90.0,
     });
     assert_eq!(
         merge(&runs).unwrap().hitches,
         Some(Hitches {
             startup_ms: 812.5,
+            prewarm_ms: 120.5,
             switch_ms: 41.25,
         })
     );
     let shown = summary(&report(), None);
     assert!(shown.contains("startup: 812.500 ms"), "{shown}");
+    assert!(
+        shown.contains("prewarm: 120.500 ms (the night diorama, ahead of the switch)"),
+        "{shown}"
+    );
     assert!(
         shown.contains("switch: 41.250 ms (longest of 10 frames after the switch)"),
         "{shown}"

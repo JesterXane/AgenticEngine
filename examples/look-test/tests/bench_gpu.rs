@@ -13,7 +13,7 @@ fn a_short_run_measures_both_scenes_on_the_cpu_and_per_pass_on_the_gpu() {
     // Trait 2: startup to the first finished frame, and the switch's longest frame.
     let hitches = measured.hitches;
     assert!(
-        hitches.startup_ms > 0.0 && hitches.switch_ms > 0.0,
+        hitches.startup_ms > 0.0 && hitches.prewarm_ms > 0.0 && hitches.switch_ms > 0.0,
         "{hitches:?}"
     );
     let scenes = measured.scenes;
