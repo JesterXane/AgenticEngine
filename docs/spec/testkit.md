@@ -63,8 +63,12 @@ Tests: `tests/pixels.rs`.
     - A ray leaving the grid sees the sky through whatever transmittance is left.
 - **`fluence_at(scene, reflected, point, rays)`** sums radiance over `rays` evenly spaced directions, turned by a fixed offset hashed from the point's texel, times 2π / rays.
 - **`radiance_bins(scene, reflected, point, rays_per_bin)`** gives the mean radiance in each of `BINS` (64) equal arcs, from the same rays `fluence_at` casts, so the bins times 2π / 64 add up to the fluence.
+- **`reflecting(scene)`** lists the texels that reflect (some opacity and albedo), and `texel_center(size, i)` gives a texel's middle.
 - **`trace(scene, rays)`** gives `Traced { fluence, reflected, bounces, converged }`. Each occluding texel with albedo reflects a · (its incoming fluence) / 2π in every direction, and bounces iterate.
-    - **Stopping (`DECISIONS.md`, "3b-GI M1 step 3"):** once the added light shrinks by a steady ratio r (over 3 passes in total, and within 1% in every texel), the geometric rest Δ·r / (1 − r) is added per texel. That happens once the estimate settles within 0.1%; `converged` is false if `MAX_BOUNCES` (64) comes first.
+    - **Stopping (`DECISIONS.md`, "3b-GI M1 step 3" and "stopping on the remainder"):** the added light must shrink by a ratio r that is steady over 3 passes in total. Then the bounce stops, adding the geometric rest Δ·r / (1 − r) per texel, when either:
+        - every texel's own ratio is within 1% of r, and that estimate settles within 0.1%; or
+        - every texel's leftover, with r the larger of the total's ratio and its own, is under 0.1% of its value (increments under 1e-12 of the value count as done). Inner texels of thick walls need this; `lit_wall` never settled texel by texel.
+    - `converged` is false if `MAX_BOUNCES` (64) comes first.
     - Fluence is then taken at every texel's center. It's deterministic, bit for bit.
     - In release, the 128² closed boxes at albedo 0.9 and 0.99 settle in 53 passes.
 
@@ -74,9 +78,10 @@ Tests: `tests/gi_reference.rs`, natively and in the browser (4 s there):
 - an opaque ring shutting light out, and a half-transparent ring against an independently integrated Beer–Lambert value, within 1%;
 - a glow adding light without shading;
 - bounce adding light, converging, staying under the geometric bound, and being deterministic;
-- bounce reaching the exact fixed point of its rays, solved directly on a small box, within 0.1% at albedo 0.9 and 0.99.
+- bounce reaching the exact fixed point of its rays, solved directly, within 0.1% in small boxes: albedo 0.9 and 0.99, walls 3 thick, and a 10×10 block;
+- `lit_wall` converging at 32 rays.
 
-The continuous 2L·asin(R/d) check at R = 64 runs in `cargo xtask gi-reference` (M1 step 3).
+The continuous 2L·asin(R/d) check at R = 128 runs in `cargo xtask gi-reference` (M1 step 3).
 
 ## GI scenes (`gi_scenes`, 3b-GI M1 step 2a)
 
@@ -166,3 +171,24 @@ Tests in `tests/gi_layers.rs`, natively and in the browser (14 s there):
 - the diorama: its depths, light crossing layers, and a pillar's shadow.
 
 Mutations checked: true 3D length in place of unit-cube texels, and a layer never shadowing itself, each fail.
+
+## GI reference files (`gi_files`, and `cargo xtask gi-reference`; 3b-GI M1 step 3b)
+
+`DECISIONS.md`, the "3b-GI M1 step 3" rows.
+- **Format:** data as little-endian f32 (`encode`, `decode`), and a `Manifest` per reference as `key: value` text with these keys:
+    - `name`, `kind` (`field`, `thin-walls`, `sphere-bins`, `heights` or `layers`) and `size`;
+    - `rays`, `bounces` and `converged`;
+    - `layout`, the values' order in words;
+    - `spots`;
+    - a `file` line per data file, with its hash: the engine's `StateHasher` over its bytes (`hash`). `Manifest::check` compares a file against it.
+- **`cargo xtask gi-reference [--only <name>]`** (it re-runs itself in release) writes to `engine/testkit/references/gi/`.
+    - First it checks the tracer against 2·asin(R/d) for a disc of radius 128 at 2R, 3R and 4R, within 1%: measured 0.543%.
+    - Then it runs 36 jobs, one thread per core. Each doubles its rays from 1,024 until its spot values change by under 0.5% (at most 65,536), and refuses an unconverged bounce.
+    - **20 full fields:** fluence per texel, and reflected light per reflecting texel, rounded to f32 before the final fluence pass. Spot texels are 8 lit free texels, Pcg32-drawn.
+    - **Thin walls** at 0°, 30° and 45° and open: each variant's mean direct fluence over texels 88..104 × 56..72.
+    - **10 sphere scenes:** 64 bins at the 5 sphere texels, bounce included.
+    - **Heights:** visibility per floor texel (256 samples), and 3D fluence on a 4-texel floor grid.
+    - **Layers:** the 6 receivers' fluence by source layer and sky.
+    - 3D ray counts split into azimuths × elevations as squarely as they can.
+
+Tests: `tests/gi_files.rs` (round trips, a changed byte failing its hash, bad manifests refused), and xtask's unit tests (the 0.5% rule, doubling, spot texels, the job list, the azimuth split, task parsing).

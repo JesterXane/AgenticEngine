@@ -60,7 +60,7 @@ fn subtended(texels: &[(u32, u32)], p: (f64, f64)) -> f64 {
 #[test]
 fn a_disc_lights_a_point_by_exactly_the_angle_its_texels_subtend() {
     // The tracer against exact geometry (`DECISIONS.md`, "3b-GI M1, two corrections"): within
-    // 0.2% from 8,192 rays. The continuous 2L·asin(R/d) is checked at R = 64 by `cargo xtask
+    // 0.2% from 8,192 rays. The continuous 2L·asin(R/d) is checked at R = 128 by `cargo xtask
     // gi-reference` in release.
     let mut scene = GiScene::new((160, 160));
     let center = (80.0, 80.0);
@@ -177,19 +177,42 @@ fn bounce_adds_light_converges_and_is_deterministic() {
     assert_eq!(again.fluence, grey.fluence, "deterministic, bit for bit");
 }
 
-/// A closed 24×24 box, walls one texel thick of `albedo`, a light of radiance 4 in the middle.
-fn small_box(albedo: f32) -> GiScene {
-    let mut scene = GiScene::new((24, 24));
-    for i in 0..24 {
-        for (x, y) in [(i, 0), (i, 23), (0, i), (23, i)] {
+/// A closed box `side` texels wide, walls `thick` texels thick of `albedo`, a light of radiance
+/// 4 in the middle.
+fn small_box(side: u32, thick: u32, albedo: f32) -> GiScene {
+    let mut scene = GiScene::new((side, side));
+    for y in 0..side {
+        for x in 0..side {
+            if x.min(y).min(side - 1 - x).min(side - 1 - y) < thick {
+                let at = scene.index(x, y);
+                scene.opacity[at] = [1.0; 3];
+                scene.albedo[at] = [albedo; 3];
+            }
+        }
+    }
+    let at = scene.index(side / 2, side / 2);
+    scene.emission[at] = [4.0; 3];
+    scene.opacity[at] = [1.0; 3];
+    scene
+}
+
+/// [`small_box`] 28 wide with one-texel walls, its light moved left, and a solid block 10×10
+/// of `albedo` right of the middle, as `lit_wall`'s thick wall.
+fn box_with_block(albedo: f32) -> GiScene {
+    let mut scene = small_box(28, 1, albedo);
+    let middle = scene.index(14, 14);
+    scene.emission[middle] = [0.0; 3];
+    scene.opacity[middle] = [0.0; 3];
+    let at = scene.index(5, 14);
+    scene.emission[at] = [4.0; 3];
+    scene.opacity[at] = [1.0; 3];
+    for y in 9..19 {
+        for x in 14..24 {
             let at = scene.index(x, y);
             scene.opacity[at] = [1.0; 3];
             scene.albedo[at] = [albedo; 3];
         }
     }
-    let at = scene.index(12, 12);
-    scene.emission[at] = [4.0; 3];
-    scene.opacity[at] = [1.0; 3];
     scene
 }
 
@@ -249,9 +272,17 @@ fn exact_reflected(scene: &GiScene, rays: u32) -> Vec<(usize, f64)> {
 #[test]
 fn bounce_reaches_the_exact_fixed_point_of_its_rays() {
     // `DECISIONS.md`, "3b-GI M1 step 3": with the geometric tail added, within 0.1% of the
-    // directly solved fixed point, even at albedo 0.99 (about 690 plain passes).
-    for albedo in [0.9, 0.99] {
-        let scene = small_box(albedo);
+    // directly solved fixed point, even at albedo 0.99 (about 690 plain passes). Thick walls'
+    // inner texels, lit only through other wall texels, settle at their own rates: the series
+    // stops on its remainder's size there (`lit_wall` never settled texel by texel).
+    let scenes = [
+        small_box(24, 1, 0.9),
+        small_box(24, 1, 0.99),
+        small_box(20, 3, 0.9),
+        box_with_block(0.5),
+    ];
+    for scene in scenes {
+        let albedo = scene.albedo[0][0];
         let traced = trace(&scene, 64);
         assert!(
             traced.converged,
@@ -267,4 +298,14 @@ fn bounce_reaches_the_exact_fixed_point_of_its_rays() {
             );
         }
     }
+}
+
+#[test]
+fn a_thick_wall_scene_converges_on_its_remainder() {
+    // `lit_wall`'s 16-texel wall: its inner texels, lit only through other wall texels, never
+    // settled texel by texel within MAX_BOUNCES, though each pass's added light had fallen to
+    // about 1e-14 (`DECISIONS.md`, "3b-GI M1, stopping on the remainder"). Few rays suffice to
+    // show it.
+    let traced = trace(&engine_testkit::gi_scenes::lit_wall(), 32);
+    assert!(traced.converged, "{} passes", traced.bounces);
 }

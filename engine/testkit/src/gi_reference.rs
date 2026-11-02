@@ -199,23 +199,35 @@ pub fn radiance_bins(
     bins
 }
 
+/// The texels that reflect light, in order: occluding (some opacity) with some albedo.
+pub fn reflecting(scene: &GiScene) -> Vec<usize> {
+    (0..scene.opacity.len())
+        .filter(|&i| {
+            scene.opacity[i].iter().any(|&o| o > 0.0) && scene.albedo[i].iter().any(|&a| a > 0.0)
+        })
+        .collect()
+}
+
+/// A texel's center, in texel units.
+pub fn texel_center(size: (u32, u32), i: usize) -> (f64, f64) {
+    (
+        (i as u32 % size.0) as f64 + 0.5,
+        (i as u32 / size.0) as f64 + 0.5,
+    )
+}
+
 /// The most bounce passes [`trace`] makes before giving up on converging.
 pub const MAX_BOUNCES: u32 = 64;
 
 /// Traces `scene` with `rays` directions a point: occluding texels' reflected light, bounce
-/// by bounce until the added light shrinks by a steady ratio (in total and in every texel), then
-/// with the geometric rest of
+/// by bounce until the added light shrinks by a steady ratio, in total and either in every
+/// texel or with every texel's rest under 0.1% of its value; then with the geometric rest of
 /// the series added once that estimate settles within 0.1%; then every texel's fluence at its
 /// center.
 pub fn trace(scene: &GiScene, rays: u32) -> Traced {
-    let w = scene.size.0;
     let n = scene.opacity.len();
-    let reflecting: Vec<usize> = (0..n)
-        .filter(|&i| {
-            scene.opacity[i].iter().any(|&o| o > 0.0) && scene.albedo[i].iter().any(|&a| a > 0.0)
-        })
-        .collect();
-    let center = |i: usize| ((i as u32 % w) as f64 + 0.5, (i as u32 / w) as f64 + 0.5);
+    let reflecting = reflecting(scene);
+    let center = |i: usize| texel_center(scene.size, i);
     let mut reflected = vec![[0.0f64; 3]; n];
     let mut bounces = 1;
     let mut converged = reflecting.is_empty();
@@ -254,22 +266,43 @@ pub fn trace(scene: &GiScene, rays: u32) -> Traced {
                     .map(|i| [0, 1, 2].map(|c| next[i][c] + (next[i][c] - reflected[i][c]) * tail))
                     .collect();
                 let estimate: f64 = reflecting.iter().flat_map(|&i| extrapolated[i]).sum();
-                // Steady over 3 passes in total, and in each texel's own increments, so the
-                // series' shape has settled too.
+                // The ratio is steady over 3 passes in total. Then either each texel's own
+                // increments are steady too (the series' shape has settled) and the estimate
+                // has, or what's left in every texel, |Δ|·r / (1 − r) with r the larger of the
+                // total's ratio and its own, is under 0.1% of its value: inner texels of thick
+                // walls, lit only through other wall texels, may never settle texel by texel
+                // (`DECISIONS.md`, "3b-GI M1, stopping on the remainder"). Increments at
+                // rounding noise, under 1e-12 of the value, count as done.
                 let each = reflecting.iter().all(|&i| {
                     (0..3).all(|c| {
                         let (now, before) = (next[i][c] - reflected[i][c], last_delta[i][c]);
                         before.abs() < 1e-12 * last_change || (now / before / r - 1.0).abs() <= 0.01
                     })
                 });
-                let steady = each
-                    && ratios.len() >= 3
+                let total_steady = ratios.len() >= 3
                     && ratios[ratios.len() - 3..]
                         .iter()
                         .all(|q| (q / r - 1.0).abs() <= 0.01);
+                let small = reflecting.iter().all(|&i| {
+                    (0..3).all(|c| {
+                        let (now, before) = (next[i][c] - reflected[i][c], last_delta[i][c]);
+                        let value = next[i][c].abs();
+                        if now.abs() <= 1e-12 * value {
+                            return true;
+                        }
+                        let own = if before == 0.0 {
+                            1.0
+                        } else {
+                            (now / before).abs()
+                        };
+                        let bound = r.max(own);
+                        bound < 1.0 && now.abs() * bound / (1.0 - bound) <= 0.001 * value
+                    })
+                });
                 let settled = (estimate - last_estimate).abs() <= 0.001 * estimate;
                 last_estimate = estimate;
-                if steady && settled {
+                let steady = total_steady && ((each && settled) || small);
+                if steady {
                     reflected = extrapolated;
                     converged = true;
                     break;

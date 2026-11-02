@@ -1,6 +1,7 @@
 //! Test stand-ins and harnesses for engine and game tests.
 
 pub mod clock;
+pub mod gi_files;
 pub mod gi_heights;
 pub mod gi_layers;
 pub mod gi_reference;

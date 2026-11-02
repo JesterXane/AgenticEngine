@@ -3547,6 +3547,7 @@ dependencies = [
  "ctt",
  "engine-core",
  "engine-render",
+ "engine-testkit",
  "fdsm",
  "fdsm-ttf-parser",
  "harfrust 0.15.0",

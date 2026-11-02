@@ -18,6 +18,8 @@ nalgebra = "=0.34.2"
 engine-render = { path = "../engine/render", default-features = false }
 # Value noise for the look test's art (`gen-look-art`).
 engine-core = { path = "../engine/core" }
+# The 3b-GI CPU references (`gi-reference`; DECISIONS.md, "3b-GI M1 step 3b plan").
+engine-testkit = { path = "../engine/testkit" }
 png = "=0.18.1"
 # Texture compression for packed atlases, xtask only: BC7 (bc7enc-rdo) and ASTC (astcenc),
 # built with a C++ compiler (DECISIONS.md, "Texture compression").

@@ -6,6 +6,7 @@
 //! build.
 
 mod font;
+mod gi_reference;
 #[cfg(test)]
 mod lint_ban;
 mod look_art;
@@ -60,9 +61,14 @@ enum Task {
     Bench(Vec<String>),
     /// [`web::package_itch`]: the look test's web build as an itch.io upload.
     PackageItch,
+    /// [`gi_reference::run`]: the 3b-GI CPU references (all, or `only` the one named), in
+    /// release.
+    GiReference {
+        only: Option<String>,
+    },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask fetch-tools |                      cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask fetch-tools |                      cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -83,6 +89,10 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         [task] if task == "gen-look-art" => Ok(Task::GenLookArt),
         [task, rest @ ..] if task == "bench" => Ok(Task::Bench(rest.to_vec())),
         [task] if task == "package-itch" => Ok(Task::PackageItch),
+        [task] if task == "gi-reference" => Ok(Task::GiReference { only: None }),
+        [task, flag, name] if task == "gi-reference" && flag == "--only" => Ok(Task::GiReference {
+            only: Some(name.clone()),
+        }),
         [task, manifest, out] if task == "pack-atlas" => Ok(Task::PackAtlas {
             manifest: manifest.clone(),
             out: out.clone(),
@@ -303,6 +313,38 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(Task::GiReference { only }) => {
+            if cfg!(debug_assertions) {
+                // Tracing wants release (`DECISIONS.md`, "3b-GI M1 step 3b plan").
+                let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+                let mut args = vec!["run", "--release", "-p", "xtask", "--", "gi-reference"];
+                if let Some(name) = &only {
+                    args.extend(["--only", name.as_str()]);
+                }
+                return match Command::new(cargo).args(args).status() {
+                    Ok(s) if s.success() => ExitCode::SUCCESS,
+                    Ok(_) => ExitCode::FAILURE,
+                    Err(error) => {
+                        eprintln!("FAILED: could not start cargo: {error}");
+                        ExitCode::FAILURE
+                    }
+                };
+            }
+            match gi_reference::run(&root(), only.as_deref()) {
+                Ok(lines) => {
+                    eprintln!(
+                        "Made {} GI references under {}.",
+                        lines.len() - 1,
+                        gi_reference::DIR
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("FAILED: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Task::GenLookArt) => {
             let root = root();
             let (art, packed) = (
@@ -400,6 +442,17 @@ mod tests {
         );
         assert_eq!(args(&["bench"]), Ok(Task::Bench(vec![])));
         assert_eq!(args(&["package-itch"]), Ok(Task::PackageItch));
+        assert_eq!(
+            args(&["gi-reference"]),
+            Ok(Task::GiReference { only: None })
+        );
+        assert_eq!(
+            args(&["gi-reference", "--only", "heights"]),
+            Ok(Task::GiReference {
+                only: Some("heights".into())
+            })
+        );
+        assert!(args(&["gi-reference", "--only"]).is_err());
         assert!(args(&["bake-font", "a", "b", "c", "d"]).is_err());
     }
 
