@@ -348,6 +348,15 @@ Tests: `tests/packed.rs` (headless: the KTX2 reader on hand-made files, plain an
 
 Tests: `tests/gpu_memory.rs` (WARP) covers the bytes of plain, mipmapped, MSAA, array and BC7 textures, and each kind growing and shrinking as atlases, LUTs, shapes and frames come and go. After a frame, the targets equal the frame cost's memory.
 
+## Prewarming (`renderer`, 3b-P gate)
+
+`DECISIONS.md`, "3b-P gate, prewarming and the switch".
+- **`Renderer::prewarm(gpu, frame, viewport, size)`** draws `frame` once into a temporary target of the output format at `size`, making every pipeline and target it needs. Call it ahead of a scene change (during a fade, for example), with the scene's layer groups already set.
+- **No trace:** timings, the frame interval and the frame cost are restored afterwards. The GPU timer is paused, so no queries are begun, while earlier frames' results still arrive and are kept; empty profiler frames are skipped.
+- **`pipeline_count()`** reports how many render pipelines have been made.
+- On the Intel Arc (DX12), the look grid's first frame after a switch took 133 ms cold, and 26 ms after a prewarm.
+- Tests: `prewarming_makes_a_frames_pipelines_and_targets_and_leaves_no_trace` (WARP). The first real frame after a prewarm makes no pipeline or target, and the timings and frame cost are unchanged.
+
 ## Scene lint (`lint`, `renderer`, sub-phase 3b-lint)
 
 - **Why:** the 3b diorama first shipped floating grass, grass through the cart and floating arch feet that the builder's own look missed (`DECISIONS.md`, "Demo safeguards"). The lint checks demo scenes' composition automatically; its rules are the owner's (`DECISIONS.md`, "3b-lint, scene lint: approach" through "3b-lint's first findings").

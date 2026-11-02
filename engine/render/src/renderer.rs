@@ -3941,6 +3941,27 @@ impl Renderer {
         self.meshes.len()
     }
 
+    /// How many render pipelines are made (each is made on first use).
+    pub fn pipeline_count(&self) -> usize {
+        self.pipelines.len()
+    }
+
+    /// Makes every pipeline and target `frame` needs at `size`, by drawing it once into a
+    /// temporary target of the output format (`DECISIONS.md`, "3b-P gate, prewarming and the
+    /// switch"), so its first real frame has nothing to make. Call it ahead of a scene change,
+    /// with the layer groups the scene will use set. Timings, GPU timings and the frame cost are
+    /// left as they were, so dynamic resolution and benchmarks don't see it.
+    pub fn prewarm(&mut self, gpu: &Gpu, frame: &Frame, viewport: (f64, f64), size: (u32, u32)) {
+        let target = Target::with_format(gpu, size, self.output_format());
+        let clock = self.clock.take();
+        let kept = (self.timings, self.last_start, self.frame_cost.clone());
+        self.gpu_timer.set_paused(true);
+        self.render(gpu, frame, viewport, &target, Color::BLACK);
+        self.gpu_timer.set_paused(false);
+        self.clock = clock;
+        (self.timings, self.last_start, self.frame_cost) = kept;
+    }
+
     /// Uploads a `format` page's full-size level and renders its mip levels from it (2×2 box
     /// filtered: in linear light for sRGB color, as stored for linear maps).
     fn upload_texture(

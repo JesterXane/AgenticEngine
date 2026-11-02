@@ -1330,6 +1330,60 @@ fn draw_motion_blur(r: Rasterizer, hdr: bool, pan: bool) -> [Vec<u8>; 2] {
 }
 
 #[test]
+fn prewarming_makes_a_frames_pipelines_and_targets_and_leaves_no_trace() {
+    use engine_render::bloom::Bloom;
+    // `DECISIONS.md`, "3b-P gate, prewarming plan": the next scene drawn once offscreen, so its
+    // first real frame makes nothing new, and timings and the frame cost don't see it.
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let viewport = (96.0, 64.0);
+    let size = (96, 64);
+    let plain = common::sprite_scene();
+    let mut glowing = common::sprite_scene();
+    glowing.teleport_bloom(Bloom::new(0.6, 0.8)).unwrap();
+    let mut renderer = common::renderer(&gpu, 4);
+    renderer.set_hdr(&gpu, true).unwrap();
+    renderer.set_clock(Box::new(common::SteppingClock::new(1_000_000)));
+    let target = Target::new(&gpu, size);
+    for _ in 0..2 {
+        renderer.render(
+            &gpu,
+            &plain.frame(1.0, viewport),
+            viewport,
+            &target,
+            Color::BLACK,
+        );
+    }
+    let before = (
+        renderer.timings(),
+        renderer.last_frame_cost().cloned(),
+        renderer.pipeline_count(),
+    );
+    renderer.prewarm(&gpu, &glowing.frame(1.0, viewport), viewport, size);
+    assert_eq!(renderer.timings(), before.0, "timings unchanged");
+    assert_eq!(
+        renderer.last_frame_cost().cloned(),
+        before.1,
+        "frame cost unchanged"
+    );
+    let warmed = (renderer.pipeline_count(), renderer.gpu_memory().targets);
+    assert!(warmed.0 > before.2, "bloom's pipelines were made");
+    renderer.render(
+        &gpu,
+        &glowing.frame(1.0, viewport),
+        viewport,
+        &target,
+        Color::BLACK,
+    );
+    assert_eq!(
+        (renderer.pipeline_count(), renderer.gpu_memory().targets),
+        warmed,
+        "the first real frame made nothing new"
+    );
+    // The CPU interval still runs from the last real frame (the stepping clock's reads only).
+    assert!(renderer.timings().unwrap().interval_ms.is_some());
+}
+
+#[test]
 fn motion_blur_can_be_turned_off_for_every_scene() {
     // A quality tier turns it off (`DECISIONS.md`, "3b-P gate, quality tiers in the API"): the
     // scene's motion blur is then ignored, with no motion passes or targets.

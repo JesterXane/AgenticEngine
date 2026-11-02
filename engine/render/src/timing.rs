@@ -42,6 +42,8 @@ pub(crate) type Query = Option<wgpu_profiler::GpuProfilerQuery>;
 pub(crate) struct GpuTimer {
     profiler: wgpu_profiler::GpuProfiler,
     enabled: bool,
+    /// No queries are begun while paused ([`GpuTimer::set_paused`]); results still arrive.
+    paused: bool,
     /// The device was lost, or the profiler's readback failed: the profiler is never called
     /// again (its buffers may be invalid), and timing stays off.
     broken: bool,
@@ -61,6 +63,7 @@ impl GpuTimer {
         GpuTimer {
             profiler,
             enabled: true,
+            paused: false,
             broken: false,
             latest: None,
             finished: std::collections::VecDeque::new(),
@@ -75,6 +78,12 @@ impl GpuTimer {
         }
     }
 
+    /// Pauses timing for frames that shouldn't be measured (a prewarm): no queries are begun,
+    /// and earlier frames' results still arrive and are kept.
+    pub(crate) fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
     pub(crate) fn latest(&self) -> Option<GpuTimings> {
         self.latest.clone()
     }
@@ -86,8 +95,7 @@ impl GpuTimer {
 
     /// A query timing a render pass, through the pass's timestamp writes.
     pub(crate) fn begin_pass(&mut self, label: &str, encoder: &mut wgpu::CommandEncoder) -> Query {
-        self.enabled
-            .then(|| self.profiler.begin_pass_query(label, encoder))
+        (self.enabled && !self.paused).then(|| self.profiler.begin_pass_query(label, encoder))
     }
 
     pub(crate) fn pass_writes(query: &Query) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
@@ -103,7 +111,7 @@ impl GpuTimer {
         pass: &mut wgpu::RenderPass,
         parent: &Query,
     ) -> Query {
-        self.enabled.then(|| {
+        (self.enabled && !self.paused).then(|| {
             self.profiler
                 .begin_query(label, pass)
                 .with_parent(parent.as_ref())
@@ -158,6 +166,7 @@ impl GpuTimer {
         let period = gpu.queue.get_timestamp_period();
         while let Some(results) = self.profiler.process_finished_frame(period) {
             if self.enabled
+                && !results.is_empty()
                 && let Some(timings) = parse(&results)
             {
                 if self.finished.len() == KEPT_FRAMES {
