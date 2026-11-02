@@ -3563,6 +3563,12 @@ impl Renderer {
 
     /// The latest finished frame's GPU timings (a few frames late); none on WebGL2, on
     /// adapters without timestamps, or with GPU timing off.
+    /// Every finished frame's GPU timings since the last call, oldest first (at most 4096 wait;
+    /// none where there is no GPU timing), for benchmarks.
+    pub fn take_gpu_timings(&mut self) -> Vec<GpuTimings> {
+        self.gpu_timer.take()
+    }
+
     pub fn gpu_timings(&self) -> Option<GpuTimings> {
         self.gpu_timer.latest()
     }
@@ -4336,7 +4342,7 @@ impl Renderer {
                         attachments: light.views.len() as u32,
                         ..PassCost::new("light", light.size)
                     });
-                    let query = timer.begin_pass("frame", &mut encoder);
+                    let query = timer.begin_pass("light", &mut encoder);
                     {
                         let mut pass = begin_light_pass(&mut encoder, &light.views, &query);
                         let setup = Setup {
@@ -4364,7 +4370,7 @@ impl Renderer {
                 samples: *samples,
                 attachments: if motion.is_some() { 2 } else { 1 },
             });
-            let query = timer.begin_pass("frame", &mut encoder);
+            let query = timer.begin_pass("layer group", &mut encoder);
             {
                 let label = "layer group";
                 let mut pass = match motion {
@@ -4417,7 +4423,7 @@ impl Renderer {
                         OFFSET_FORMAT
                     };
                     costs.push(PassCost::new("motion", into.size));
-                    let query = timer.begin_pass("frame", &mut encoder);
+                    let query = timer.begin_pass("motion", &mut encoder);
                     {
                         let mut pass = begin_pass(
                             &mut encoder,
@@ -4453,7 +4459,7 @@ impl Renderer {
                 let directions = [(current, other, slot), (other, current, slot + 1)];
                 for (from, into, slot) in directions {
                     costs.push(PassCost::new("blur", into.size));
-                    let query = timer.begin_pass("frame", &mut encoder);
+                    let query = timer.begin_pass("blur", &mut encoder);
                     {
                         let mut pass =
                             begin_pass(&mut encoder, "blur", &into.view, None, transparent, &query);
@@ -4468,7 +4474,7 @@ impl Renderer {
             // The group's distortions, added into its offset buffer.
             if let Some(offsets) = self.group_offsets[i].as_ref().filter(|_| distorts[i]) {
                 costs.push(PassCost::new("offsets", offsets.size));
-                let query = timer.begin_pass("frame", &mut encoder);
+                let query = timer.begin_pass("offsets", &mut encoder);
                 {
                     let mut pass = begin_pass(
                         &mut encoder,
@@ -4520,7 +4526,7 @@ impl Renderer {
                     attachments: if bloom_source.is_some() { 2 } else { 1 },
                     ..PassCost::new("scene", scene.size)
                 });
-                let query = timer.begin_pass("frame", &mut encoder);
+                let query = timer.begin_pass("scene", &mut encoder);
                 {
                     let load = if first {
                         wgpu::LoadOp::Clear(clear)
@@ -4551,7 +4557,7 @@ impl Renderer {
                     let offsets = self.group_offsets[group].as_ref().expect("its offsets");
                     let into = scenes[1 - scene_index].expect("the second scene target");
                     costs.push(PassCost::new("distort", into.size));
-                    let query = timer.begin_pass("frame", &mut encoder);
+                    let query = timer.begin_pass("distort", &mut encoder);
                     {
                         let mut pass = begin_pass(
                             &mut encoder,
@@ -4584,7 +4590,7 @@ impl Renderer {
                 .collect();
             let mut bloom_pass = |from: &Offscreen, into: &Offscreen, kind: Kind, slot: usize| {
                 costs.push(PassCost::new("bloom", into.size));
-                let query = timer.begin_pass("frame", &mut encoder);
+                let query = timer.begin_pass("bloom", &mut encoder);
                 {
                     let load = if kind == Kind::BloomUp {
                         wgpu::LoadOp::Load
@@ -4857,7 +4863,7 @@ impl Renderer {
         let timer = &mut self.gpu_timer;
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
-        let query = timer.begin_pass("frame", &mut encoder);
+        let query = timer.begin_pass("overdraw", &mut encoder);
         {
             let mut pass = begin_pass(&mut encoder, "overdraw", &counts.view, None, clear, &query);
             let setup = Setup {

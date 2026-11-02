@@ -1,0 +1,34 @@
+bench 1
+device intel-r-arc-tm-graphics-vulkan
+info adapter Intel(R) Arc(TM) Graphics
+info backend Vulkan
+info driver Intel Corporation 101.8509
+info type IntegratedGpu
+info runs 5
+floor desktop 2560 1440
+frames 60 600
+scene diorama
+cpu 1.4086 3.4280
+gpu 8.0784 10.8647
+pass layer group 2.9585 4.9064
+pass motion 1.3452 2.5306
+pass blur 0.7923 0.9271
+pass light 0.7749 0.8529
+pass offsets 0.0162 0.0289
+pass scene 0.7360 1.2922
+pass distort 0.2595 0.7841
+pass bloom 0.3210 0.4011
+pass frame 0.8429 1.1534
+scene grid
+cpu 12.3316 18.4001
+gpu 0.1187 0.1898
+pass layer group 0.0469 0.0791
+pass scene 0.0246 0.0419
+pass frame 0.0360 0.0828
+pass blur 0.0555 0.0719
+pass light 0.0545 0.0689
+pass bloom 0.0523 0.1234
+pass offsets 0.0076 0.0439
+pass distort 0.0190 0.0465
+pass motion 0.0447 0.0808
+pass overdraw 0.0308 0.0336

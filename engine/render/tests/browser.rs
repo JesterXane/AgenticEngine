@@ -242,7 +242,7 @@ const OVERLAY_GOLDENS: [(Rasterizer, u64); 2] = [
 ];
 
 #[wasm_bindgen_test]
-async fn the_overlay_matches_its_golden_and_the_web_has_no_gpu_timings() {
+async fn the_overlay_matches_its_golden_and_only_webgpu_has_gpu_timings() {
     let (gpu, r) = browser_gpu().await.unwrap();
     let mut renderer = common::renderer(&gpu, 1);
     let target = Target::new(&gpu, common::SIZE);
@@ -251,11 +251,30 @@ async fn the_overlay_matches_its_golden_and_the_web_has_no_gpu_timings() {
     let rgba = read_rgba(&gpu, &target).await.unwrap();
     common::check_overlay_scene(&rgba).unwrap();
     assert_pixels("overlay", r, target.size, &rgba, &OVERLAY_GOLDENS);
+    // GPU timings come back asynchronously: each readback waits on the GPU while letting the
+    // page run its tasks, the timer's own readbacks among them.
     renderer.set_gpu_timing(true);
     for _ in 0..8 {
         common::draw_sprite_scene(&gpu, &mut renderer, &target);
+        read_rgba(&gpu, &target).await.unwrap();
     }
-    assert!(renderer.gpu_timings().is_none());
+    let webgpu_timestamps = r != Rasterizer::SwiftShader
+        && gpu
+            .device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY);
+    match renderer.gpu_timings() {
+        Some(t) => {
+            assert!(webgpu_timestamps, "WebGL2 has no timestamps: {t:?}");
+            let labels: Vec<&str> = t.passes.iter().map(|(l, _)| l.as_str()).collect();
+            assert_eq!(labels, ["frame"]);
+            assert!(t.frame_ms >= 0.0);
+        }
+        None => assert!(
+            !webgpu_timestamps,
+            "WebGPU has timestamps but no GPU timings arrived"
+        ),
+    }
 }
 
 /// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.

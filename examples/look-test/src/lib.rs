@@ -14,6 +14,9 @@
 //! - bloom, the final pass (exposure, tone mapping, a dusk LUT, vignette, dither) and motion blur
 //!   from the camera's pan.
 
+pub mod bench;
+#[cfg(target_arch = "wasm32")]
+pub mod bench_web;
 pub mod grid;
 pub mod host;
 pub mod lint_spec;

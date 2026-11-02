@@ -1,0 +1,44 @@
+//! A short benchmark run on WARP (`DECISIONS.md`, "3b-P step 5" rows): both scenes come back
+//! with CPU, GPU and per-pass measures, and a report naming the device.
+
+#![cfg(not(target_arch = "wasm32"))]
+
+use engine_testkit::pixels::{Rasterizer, block_on, gpu};
+use look_test::bench::{Floor, Report, native_device, run};
+
+#[test]
+fn a_short_run_measures_both_scenes_on_the_cpu_and_per_pass_on_the_gpu() {
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let scenes = block_on(run(&gpu, (480, 270), (2, 5), || async {})).unwrap();
+    let names: Vec<&str> = scenes.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["diorama", "grid"]);
+    for scene in &scenes {
+        let cpu = scene.cpu.expect("CPU times");
+        assert!(cpu.median > 0.0 && cpu.p99 >= cpu.median, "{scene:?}");
+        let gpu_ms = scene.gpu.expect("WARP has timestamp queries");
+        assert!(gpu_ms.median > 0.0, "{scene:?}");
+        assert!(!scene.passes.is_empty(), "{scene:?}");
+    }
+    let labels: Vec<&str> = scenes[0].passes.iter().map(|(l, _)| l.as_str()).collect();
+    for pass in ["layer group", "scene", "bloom", "frame"] {
+        assert!(labels.contains(&pass), "the diorama's passes: {labels:?}");
+    }
+    let (key, info) = native_device(&gpu);
+    assert_eq!(key, "microsoft-basic-render-driver-dx12");
+    assert!(
+        info.iter()
+            .any(|(k, v)| k == "driver" && v.contains("1.0.20")),
+        "{info:?}"
+    );
+    let report = Report {
+        device: key,
+        info,
+        floor: Floor::Desktop,
+        size: (480, 270),
+        frames: (2, 5),
+        scenes,
+    };
+    // Reports keep 4 decimals: the text reads back to the same text.
+    let text = report.to_text();
+    assert_eq!(Report::parse(&text).unwrap().to_text(), text);
+}

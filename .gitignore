@@ -4,3 +4,5 @@ node_modules/
 Thumbs.db
 /target/
 /tools/
+# The timing harness's latest results; baselines in bench/baselines/ are kept.
+/bench/results/

@@ -145,11 +145,21 @@ fn say(line: &str) {
     web_sys::console::log_1(&line.into());
 }
 
-/// The web build's entry point: runs the look test in a canvas appended to the page.
+/// The web build's entry point: runs the look test in a canvas appended to the page, or with
+/// `?bench` the timing harness (`crate::bench_web`).
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-    if let Err(error) = engine_host::run(LookTest::new()) {
-        web_sys::console::error_1(&error.into());
+    let query = web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .unwrap_or_default();
+    match crate::bench_web::Query::parse(&query) {
+        Ok(Some(bench)) => wasm_bindgen_futures::spawn_local(crate::bench_web::page(bench)),
+        Ok(None) => {
+            if let Err(error) = engine_host::run(LookTest::new()) {
+                web_sys::console::error_1(&error.into());
+            }
+        }
+        Err(error) => web_sys::console::error_1(&error.into()),
     }
 }

@@ -629,6 +629,90 @@ fn a_lost_device_is_noticed_and_rendering_on_it_never_panics() {
 }
 
 #[test]
+fn gpu_timings_name_each_pass_of_an_hdr_group_frame() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        if !gpu
+            .device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY)
+        {
+            continue;
+        }
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, true).unwrap();
+        let target = Target::new(&gpu, common::GROUP_SIZE);
+        for _ in 0..8 {
+            common::draw_group_scene(&gpu, &mut renderer, &target);
+        }
+        let wait = wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(GPU_WAIT_LIMIT),
+        };
+        gpu.device.poll(wait).map_err(wait_error).unwrap();
+        common::draw_group_scene(&gpu, &mut renderer, &target);
+        let t = renderer.gpu_timings().expect("timings arrive");
+        let labels: Vec<&str> = t.passes.iter().map(|(l, _)| l.as_str()).collect();
+        // The same passes the frame's cost names, each once (repeats summed).
+        let cost = renderer.last_frame_cost().unwrap();
+        let mut named: Vec<&str> = Vec::new();
+        for pass in &cost.passes {
+            if !named.contains(&pass.label) {
+                named.push(pass.label);
+            }
+        }
+        assert_eq!(labels, named, "{r:?}");
+        assert!(
+            labels.contains(&"layer group") && labels.contains(&"scene"),
+            "{r:?}"
+        );
+        let sum: f64 = t.passes.iter().map(|(_, ms)| ms).sum();
+        assert!((sum - t.frame_ms).abs() < 1e-9, "{r:?}: {t:?}");
+    }
+}
+
+#[test]
+fn every_finished_frames_gpu_timings_can_be_taken_once() {
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        if !gpu
+            .device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY)
+        {
+            continue;
+        }
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, common::SIZE);
+        for _ in 0..6 {
+            common::draw_sprite_scene(&gpu, &mut renderer, &target);
+        }
+        let wait = wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(GPU_WAIT_LIMIT),
+        };
+        gpu.device.poll(wait).map_err(wait_error).unwrap();
+        common::draw_sprite_scene(&gpu, &mut renderer, &target);
+        let taken = renderer.take_gpu_timings();
+        assert!(
+            taken.len() >= 2,
+            "{r:?}: several finished frames, not just the latest: {}",
+            taken.len()
+        );
+        assert!(taken.len() <= 7, "{r:?}: at most one a frame");
+        assert_eq!(
+            taken.last().cloned(),
+            renderer.gpu_timings(),
+            "{r:?}: the latest last"
+        );
+        assert!(
+            renderer.take_gpu_timings().is_empty(),
+            "{r:?}: each taken once"
+        );
+    }
+}
+
+#[test]
 fn gpu_timings_arrive_where_the_adapter_has_timestamps() {
     for r in NATIVE {
         let gpu = gpu(r).unwrap();
@@ -664,6 +748,11 @@ fn gpu_timings_arrive_where_the_adapter_has_timestamps() {
                     assert!(t.sprites_ms > 0.0 && t.meshes_ms > 0.0, "{r:?}: {t:?}");
                 }
                 assert_eq!(renderer.frame_cost_ms(), Some(t.frame_ms));
+                // Each pass by its cost label; the frame is their sum.
+                let labels: Vec<&str> = t.passes.iter().map(|(l, _)| l.as_str()).collect();
+                assert_eq!(labels, ["frame"], "{r:?}: an 8-bit frame without groups");
+                let sum: f64 = t.passes.iter().map(|(_, ms)| ms).sum();
+                assert!((sum - t.frame_ms).abs() < 1e-9, "{r:?}: {t:?}");
             }
             None => {
                 assert!(!has, "{r:?} has timestamps but no GPU timings arrived");

@@ -55,10 +55,12 @@ enum Task {
     },
     /// [`look_art::run`]: the look test's art, painted and packed.
     GenLookArt,
+    /// The timing harness: `look-test-bench` in release with these arguments.
+    Bench(Vec<String>),
 }
 
 const USAGE: &str = "usage: cargo xtask check | cargo xtask fetch-tools | \
-                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art";
+                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>] [--frames <warm-up> <measured>] [--save] [--compare <file>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -77,6 +79,7 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
             })
         }
         [task] if task == "gen-look-art" => Ok(Task::GenLookArt),
+        [task, rest @ ..] if task == "bench" => Ok(Task::Bench(rest.to_vec())),
         [task, manifest, out] if task == "pack-atlas" => Ok(Task::PackAtlas {
             manifest: manifest.clone(),
             out: out.clone(),
@@ -258,6 +261,28 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(Task::Bench(args)) => {
+            // The look test's timing harness (`DECISIONS.md`, "3b-P step 5" rows), in release.
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            let base = [
+                "run",
+                "--release",
+                "-p",
+                "look-test",
+                "--bin",
+                "look-test-bench",
+                "--",
+            ];
+            let status = Command::new(cargo).args(base).args(&args).status();
+            match status {
+                Ok(s) if s.success() => ExitCode::SUCCESS,
+                Ok(_) => ExitCode::FAILURE,
+                Err(error) => {
+                    eprintln!("FAILED: could not start cargo: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Task::GenLookArt) => {
             let root = root();
             let (art, packed) = (
@@ -345,6 +370,15 @@ mod tests {
         );
         assert!(args(&["pack-atlas", "art/hero.atlas"]).is_err());
         assert_eq!(args(&["gen-look-art"]), Ok(Task::GenLookArt));
+        assert_eq!(
+            args(&["bench", "--floor", "deck", "--save"]),
+            Ok(Task::Bench(vec![
+                "--floor".into(),
+                "deck".into(),
+                "--save".into()
+            ]))
+        );
+        assert_eq!(args(&["bench"]), Ok(Task::Bench(vec![])));
         assert!(args(&["bake-font", "a", "b", "c", "d"]).is_err());
     }
 

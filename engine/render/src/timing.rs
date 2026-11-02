@@ -1,6 +1,7 @@
 //! Frame timing (`DECISIONS.md`, "Camera, render scale and timing"): CPU timings from the
-//! engine's `Clock`, and GPU timings from wgpu-profiler natively. WebGL2 has no timestamp
-//! queries, so the web build's GPU timer does nothing.
+//! engine's `Clock`, and GPU timings from wgpu-profiler wherever the device has timestamp
+//! queries: natively, and on WebGPU in browsers (3b-P step 5; Chrome rounds them to 100 µs).
+//! WebGL2 has none, so there the timer times nothing.
 
 use crate::gpu::Gpu;
 
@@ -17,36 +18,27 @@ pub struct FrameTimings {
     pub interval_ms: Option<f64>,
 }
 
-/// A frame's GPU time in milliseconds: its render passes (the output's, and with layer groups
-/// or HDR each group's and the scene's), and the sprite, mesh and text draws in them (summed;
-/// zero where the adapter can't time inside passes).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A frame's GPU time in milliseconds: all its render passes, each kind of pass by the label its
+/// cost names it by (`crate::coverage::PassCost`; repeats summed, in the order first drawn), and
+/// the sprite, mesh and text draws in them (summed; zero where the adapter can't time inside
+/// passes).
+#[derive(Clone, Debug, PartialEq)]
 pub struct GpuTimings {
     pub frame_ms: f64,
+    pub passes: Vec<(String, f64)>,
     pub sprites_ms: f64,
     pub meshes_ms: f64,
     pub text_ms: f64,
 }
 
 /// The device features GPU timing uses, where the adapter has them.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn timer_features(adapter: &wgpu::Adapter) -> wgpu::Features {
     adapter.features() & wgpu_profiler::GpuProfiler::ALL_WGPU_TIMER_FEATURES
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn timer_features(_: &wgpu::Adapter) -> wgpu::Features {
-    wgpu::Features::empty()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type Query = Option<wgpu_profiler::GpuProfilerQuery>;
-/// Always none: there is nothing to time on WebGL2.
-#[cfg(target_arch = "wasm32")]
-pub(crate) type Query = Option<std::convert::Infallible>;
 
 /// Scopes GPU work in a frame and collects the results a few frames later.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct GpuTimer {
     profiler: wgpu_profiler::GpuProfiler,
     enabled: bool,
@@ -54,9 +46,13 @@ pub(crate) struct GpuTimer {
     /// again (its buffers may be invalid), and timing stays off.
     broken: bool,
     latest: Option<GpuTimings>,
+    /// Finished frames not yet taken, oldest first, at most [`KEPT_FRAMES`].
+    finished: std::collections::VecDeque<GpuTimings>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+/// How many finished frames' timings wait to be taken before the oldest are dropped.
+const KEPT_FRAMES: usize = 4096;
+
 impl GpuTimer {
     pub(crate) fn new(gpu: &Gpu) -> Self {
         let settings = wgpu_profiler::GpuProfilerSettings::default();
@@ -67,6 +63,7 @@ impl GpuTimer {
             enabled: true,
             broken: false,
             latest: None,
+            finished: std::collections::VecDeque::new(),
         }
     }
 
@@ -74,11 +71,17 @@ impl GpuTimer {
         self.enabled = enabled && !self.broken;
         if !enabled {
             self.latest = None;
+            self.finished.clear();
         }
     }
 
     pub(crate) fn latest(&self) -> Option<GpuTimings> {
-        self.latest
+        self.latest.clone()
+    }
+
+    /// Every finished frame's timings since the last call, oldest first.
+    pub(crate) fn take(&mut self) -> Vec<GpuTimings> {
+        self.finished.drain(..).collect()
     }
 
     /// A query timing a render pass, through the pass's timestamp writes.
@@ -153,18 +156,22 @@ impl GpuTimer {
             return;
         }
         let period = gpu.queue.get_timestamp_period();
-        if let Some(results) = self.profiler.process_finished_frame(period)
-            && self.enabled
-            && let Some(timings) = parse(&results)
-        {
-            self.latest = Some(timings);
+        while let Some(results) = self.profiler.process_finished_frame(period) {
+            if self.enabled
+                && let Some(timings) = parse(&results)
+            {
+                if self.finished.len() == KEPT_FRAMES {
+                    self.finished.pop_front();
+                }
+                self.finished.push_back(timings.clone());
+                self.latest = Some(timings);
+            }
         }
     }
 }
 
 /// The error an error scope caught. Natively wgpu resolves the pop at once (`ready`), so one
-/// poll answers it; a pending pop counts as no error.
-#[cfg(not(target_arch = "wasm32"))]
+/// poll answers it; a pending pop (in a browser it resolves later) counts as no error.
 fn popped_error(scope: wgpu::ErrorScopeGuard) -> Option<wgpu::Error> {
     use std::future::Future;
     use std::task::{Context, Poll, Waker};
@@ -175,20 +182,27 @@ fn popped_error(scope: wgpu::ErrorScopeGuard) -> Option<wgpu::Error> {
     }
 }
 
-/// Sums the "frame" pass queries and their nested draws by kind.
-#[cfg(not(target_arch = "wasm32"))]
+/// Sums the frame's pass queries, by label, and their nested draws by kind.
 fn parse(results: &[wgpu_profiler::GpuTimerQueryResult]) -> Option<GpuTimings> {
     let ms = |r: &wgpu_profiler::GpuTimerQueryResult| {
         r.time.as_ref().map(|t| (t.end - t.start) * 1000.0)
     };
-    let frames: Vec<_> = results.iter().filter(|r| r.label == "frame").collect();
+    let mut passes: Vec<(String, f64)> = Vec::new();
+    for pass in results {
+        let v = ms(pass)?;
+        match passes.iter_mut().find(|(label, _)| *label == pass.label) {
+            Some((_, sum)) => *sum += v,
+            None => passes.push((pass.label.clone(), v)),
+        }
+    }
     let mut timings = GpuTimings {
-        frame_ms: frames.iter().map(|f| ms(f)).sum::<Option<f64>>()?,
+        frame_ms: passes.iter().map(|(_, v)| v).sum(),
+        passes,
         sprites_ms: 0.0,
         meshes_ms: 0.0,
         text_ms: 0.0,
     };
-    for draw in frames.iter().flat_map(|f| &f.nested_queries) {
+    for draw in results.iter().flat_map(|f| &f.nested_queries) {
         let Some(v) = ms(draw) else {
             continue;
         };
@@ -200,32 +214,4 @@ fn parse(results: &[wgpu_profiler::GpuTimerQueryResult]) -> Option<GpuTimings> {
         }
     }
     Some(timings)
-}
-
-/// WebGL2 has no timestamp queries: every method does nothing.
-#[cfg(target_arch = "wasm32")]
-pub(crate) struct GpuTimer;
-
-#[cfg(target_arch = "wasm32")]
-impl GpuTimer {
-    pub(crate) fn new(_: &Gpu) -> Self {
-        GpuTimer
-    }
-    pub(crate) fn set_enabled(&mut self, _: bool) {}
-    pub(crate) fn latest(&self) -> Option<GpuTimings> {
-        None
-    }
-    pub(crate) fn begin_pass(&mut self, _: &str, _: &mut wgpu::CommandEncoder) -> Query {
-        None
-    }
-    pub(crate) fn pass_writes(_: &Query) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-        None
-    }
-    pub(crate) fn begin(&mut self, _: &str, _: &mut wgpu::RenderPass, _: &Query) -> Query {
-        None
-    }
-    pub(crate) fn end_in_pass(&mut self, _: &mut wgpu::RenderPass, _: Query) {}
-    pub(crate) fn end_in_encoder(&mut self, _: &mut wgpu::CommandEncoder, _: Query) {}
-    pub(crate) fn resolve(&mut self, _: &mut wgpu::CommandEncoder) {}
-    pub(crate) fn end_frame(&mut self, _: &Gpu) {}
 }
