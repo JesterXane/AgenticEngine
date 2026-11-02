@@ -18,12 +18,12 @@ const NATIVE: [Rasterizer; 2] = [Rasterizer::Warp, Rasterizer::Lavapipe];
 
 /// Recorded on Nov 1, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
 const DIORAMA_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0xe2aedfff7ef0c429),
-    (Rasterizer::Lavapipe, 0xc98714ae586abf69),
+    (Rasterizer::Warp, 0x23d529a674eef312),
+    (Rasterizer::Lavapipe, 0x6eb723486d5856c2),
 ];
 const GRID_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0xbe934a2d810cb8ce),
-    (Rasterizer::Lavapipe, 0x98ebcec3c1179729),
+    (Rasterizer::Warp, 0x833fa79823510d51),
+    (Rasterizer::Lavapipe, 0x479da8e6c81302b4),
 ];
 
 fn renderer(gpu: &Gpu) -> Renderer {

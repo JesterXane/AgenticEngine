@@ -1125,12 +1125,12 @@ fn bloom_leaves_8_bit_alone() {
 
 /// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
 const FINISH_GOLDENS_HDR: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x9154348ddbe86de9),
-    (Rasterizer::Lavapipe, 0x7ae9b0d10348b419),
+    (Rasterizer::Warp, 0x7388a323523550d5),
+    (Rasterizer::Lavapipe, 0xff96a1034be3b23d),
 ];
 const FINISH_GOLDENS_8BIT: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x15eaaed48efa3916),
-    (Rasterizer::Lavapipe, 0x9b03bc33c5fdb72b),
+    (Rasterizer::Warp, 0x3e838699515efb2f),
+    (Rasterizer::Lavapipe, 0x6f7e79291e3eaa23),
 ];
 
 #[test]
@@ -1202,7 +1202,7 @@ const HDR_PRESENT_GOLDENS_SCRGB: [(Rasterizer, u64); 2] = [
 ];
 const HDR_PRESENT_GOLDENS_HDR10: [(Rasterizer, u64); 2] = [
     (Rasterizer::Warp, 0x61fe05e3d7ed732b),
-    (Rasterizer::Lavapipe, 0x61fe05e3d7ed732b),
+    (Rasterizer::Lavapipe, 0x2ccb7c6c24e6d3de),
 ];
 
 #[test]

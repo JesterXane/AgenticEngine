@@ -370,6 +370,8 @@ fn turned(x: f64, y: f64, rotation: f64) -> Transform {
 
 pub fn shape_scene() -> Scene {
     let mut scene = Scene::default();
+    // Untoned: 8-bit runs the final pass for the default dither since the 3b-P gate.
+    untoned(&mut scene);
     scene.teleport_view(View {
         center: (64.0, 48.0),
         zoom: 1.0,
@@ -517,6 +519,8 @@ pub fn add_texts(gpu: &Gpu, renderer: &mut Renderer) {
 
 pub fn text_scene() -> Scene {
     let mut scene = Scene::default();
+    // Untoned: 8-bit runs the final pass for the default dither since the 3b-P gate.
+    untoned(&mut scene);
     scene.teleport_view(View {
         center: (64.0, 48.0),
         zoom: 1.0,
@@ -640,6 +644,8 @@ pub fn add_runtime_texts(renderer: &mut Renderer) {
 #[cfg(feature = "runtime-text")]
 pub fn runtime_text_scene() -> Scene {
     let mut scene = Scene::default();
+    // Untoned: 8-bit runs the final pass for the default dither since the 3b-P gate.
+    untoned(&mut scene);
     scene.teleport_view(View {
         center: (64.0, 48.0),
         zoom: 1.0,
@@ -2094,7 +2100,7 @@ pub fn check_present_hdr(
     output: engine_render::hdr::Output,
     pixels: &[[f32; 4]],
 ) -> Result<(), String> {
-    use engine_render::finish::ign;
+    use engine_render::finish::{dither_offset, ign};
     use engine_render::hdr::{Output, encode_hdr10, encode_scrgb};
     let f64s = |c: [f32; 3]| c.map(f64::from);
     for (x, got) in pixels.iter().enumerate() {
@@ -2106,12 +2112,15 @@ pub fn check_present_hdr(
         let expected: [f64; 3] = match output {
             Output::Scrgb => encode_scrgb(f64s(color), &HDR_LEVELS),
             Output::Hdr10 => {
-                let dither = if bar {
-                    0.0
-                } else {
-                    (f64::from(ign(x, 0)) - 0.5) / 1023.0
-                };
-                encode_hdr10(f64s(color), &HDR_LEVELS).map(|v| (v + dither).clamp(0.0, 1.0))
+                let pq = encode_hdr10(f64s(color), &HDR_LEVELS);
+                pq.map(|v| {
+                    let dither = if bar {
+                        0.0
+                    } else {
+                        f64::from(dither_offset(ign(x, 0), v as f32, 1023.0)) / 1023.0
+                    };
+                    (v + dither).clamp(0.0, 1.0)
+                })
             }
             Output::Sdr => unreachable!(),
         };
@@ -2665,6 +2674,8 @@ pub fn add_runtime_fixture(gpu: &Gpu, renderer: &mut Renderer) {
 /// the background.
 pub fn draw_packed_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
     let mut scene = Scene::default();
+    // Untoned: 8-bit runs the final pass for the default dither since the 3b-P gate.
+    untoned(&mut scene);
     scene.teleport_view(View {
         center: (48.0, 20.0),
         zoom: 1.0,

@@ -73,8 +73,8 @@ struct Out {
 "#;
 
 /// The HDR encoders: scRGB scales by paper white over its unit; HDR10 turns BT.709 into
-/// BT.2020 (Rec. ITU-R BT.2087-0), scales to nits, applies BT.2100's PQ and dithers by half a
-/// 10-bit code with interleaved gradient noise. `{scale}`, `{matrix}`, `{paper}` and the PQ
+/// BT.2020 (Rec. ITU-R BT.2087-0), scales to nits, applies BT.2100's PQ and dithers by the
+/// triangular dither (`crate::finish::dither_offset`) in 10-bit codes. `{scale}`, `{matrix}`, `{paper}` and the PQ
 /// constants are filled in per presenter.
 const HDR_SHADER: &str = r#"
 @fragment fn fs_scrgb(in: Out) -> @location(0) vec4<f32> {
@@ -91,11 +91,21 @@ fn ign(p: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(inner));
 }
 
+// The triangular dither (`crate::finish::dither_offset`): levels of offset for `v` from `u`.
+fn dither(u: f32, v: vec3<f32>, levels: f32) -> vec3<f32> {
+    let tri = select(1.0 - sqrt(2.0 - 2.0 * u), sqrt(2.0 * u) - 1.0, u < 0.5);
+    let half = 0.5 / levels;
+    let low = clamp(v / half, vec3(0.0), vec3(1.0));
+    let high = 1.0 - clamp((v - (1.0 - half)) / half, vec3(0.0), vec3(1.0));
+    return mix(vec3(u - 0.5), vec3(tri), min(low, high));
+}
+
 @fragment fn fs_hdr10(in: Out) -> @location(0) vec4<f32> {
     let c = textureSample(source, source_sampler, in.uv).rgb;
     let wide = max({matrix} * c, vec3(0.0));
-    let n = (ign(in.position.xy) - 0.5) / 1023.0;
-    return vec4(clamp(pq_encode(wide * {paper}) + n, vec3(0.0), vec3(1.0)), 1.0);
+    let p = pq_encode(wide * {paper});
+    let n = dither(ign(in.position.xy), p, 1023.0) / 1023.0;
+    return vec4(clamp(p + n, vec3(0.0), vec3(1.0)), 1.0);
 }
 "#;
 

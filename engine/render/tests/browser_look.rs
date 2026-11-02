@@ -198,12 +198,12 @@ async fn bloom_matches_its_golden() {
 
 /// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
 const FINISH_GOLDENS_HDR: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0xf6ae15e9e639e189),
-    (Rasterizer::WebGpu, 0x4505c6e236aaab59),
+    (Rasterizer::SwiftShader, 0x055036655e20040c),
+    (Rasterizer::WebGpu, 0x6358e00d856cd8b1),
 ];
 const FINISH_GOLDENS_8BIT: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0xa2682cd67228bd2b),
-    (Rasterizer::WebGpu, 0x610e15a6f21d2281),
+    (Rasterizer::SwiftShader, 0x1f0e3e1ad57c39d3),
+    (Rasterizer::WebGpu, 0x270f45f88ee51c15),
 ];
 
 #[wasm_bindgen_test]

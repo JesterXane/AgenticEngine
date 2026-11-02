@@ -76,7 +76,7 @@ impl Finish {
 
     /// Whether 8-bit frames need the final pass: an exposure, a grade or a vignette.
     pub fn needs_8_bit_pass(&self) -> bool {
-        self.exposure != 0.0 || self.grade.is_some() || self.vignette.is_some()
+        self.exposure != 0.0 || self.grade.is_some() || self.vignette.is_some() || self.dither
     }
 
     /// Exposure finite; a grade's mix 0 to 1; a vignette's strength 0 to 1, radius at least 0,
@@ -170,6 +170,27 @@ pub fn ign(x: u32, y: u32) -> f32 {
     let inner = 0.06711056 * x as f32 + 0.00583715 * y as f32;
     let f = 52.9829189 * (inner - inner.floor());
     f - f.floor()
+}
+
+/// The dither's offset in levels for a value `v` (0 to 1, in the space it's quantized in) at
+/// `levels` levels (255 for 8 bits, 1023 for 10), from a noise value `u` in [0, 1) ([`ign`]).
+/// Triangular on [-1, 1) by the triangle's inverse CDF, blended to uniform `u - 0.5` within half
+/// a level of 0 and of 1 so black and white stay exact (Mikkel Gjøl, "Banding in Games: A Noisy
+/// Rant", rev. 5; `DECISIONS.md`, "3b-P gate, the triangular dither").
+pub fn dither_offset(u: f32, v: f32, levels: f32) -> f32 {
+    let u = f64::from(u);
+    let triangular = if u < 0.5 {
+        engine_core::math::sqrt(2.0 * u) - 1.0
+    } else {
+        1.0 - engine_core::math::sqrt(2.0 - 2.0 * u)
+    };
+    let uniform = u - 0.5;
+    let half = 0.5 / f64::from(levels);
+    let v = f64::from(v);
+    let low = (v / half).clamp(0.0, 1.0);
+    let high = 1.0 - ((v - (1.0 - half)) / half).clamp(0.0, 1.0);
+    let t = low.min(high);
+    (uniform + (triangular - uniform) * t) as f32
 }
 
 /// How far the vignette pulls a pixel at `uv` (0 to 1 across the screen) toward its color.

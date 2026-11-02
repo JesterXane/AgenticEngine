@@ -1163,8 +1163,8 @@ fn bloom_up_fs() -> String {
 /// The final pass ([`crate::finish`]): the scene plus the first bloom mip times the amount
 /// (bloom's strength over its mips), times the exposure, tone mapped (Khronos PBR Neutral
 /// without its offset), encoded to sRGB and graded by a mix of two LUTs (sampled at texel
-/// centers), vignetted toward its color, and dithered by interleaved gradient noise in encoded
-/// space. `taps[0]` holds the exposure factor and the tone map, dither and grade switches;
+/// centers), vignetted toward its color, and dithered in encoded space by the triangular dither
+/// (`crate::finish::dither_offset`) on interleaved gradient noise. `taps[0]` holds the exposure factor and the tone map, dither and grade switches;
 /// `taps[1]` the mix and the vignette's strength, radius and softness; `taps[2]` its color;
 /// `taps[3]` HDR output's switch, paper white and peak in nits. With HDR output the graded
 /// colour is lifted by the highlight ratio ([`crate::hdr::highlight_ratio`]: the EETF of
@@ -1247,6 +1247,15 @@ fn ign(p: vec2<f32>) -> f32 {{
     return fract(52.9829189 * fract(inner));
 }}
 
+// The triangular dither (`crate::finish::dither_offset`): levels of offset for `v` from `u`.
+fn dither(u: f32, v: vec3<f32>, levels: f32) -> vec3<f32> {{
+    let tri = select(1.0 - sqrt(2.0 - 2.0 * u), sqrt(2.0 * u) - 1.0, u < 0.5);
+    let half = 0.5 / levels;
+    let low = clamp(v / half, vec3(0.0), vec3(1.0));
+    let high = 1.0 - clamp((v - (1.0 - half)) / half, vec3(0.0), vec3(1.0));
+    return mix(vec3(u - 0.5), vec3(tri), min(low, high));
+}}
+
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {{
     let scene = textureSample(source, source_sampler, in.uv);
     let glow = textureSample(bloom_map, bloom_sampler, in.uv).rgb;
@@ -1275,8 +1284,9 @@ fn ign(p: vec2<f32>) -> f32 {{
         c = mix(c, params.taps[2].rgb, g.y * t * t * (3.0 - 2.0 * t));
     }}
     if f.z > 0.5 && hdr.x < 0.5 {{
-        let n = (ign(in.position.xy) - 0.5) / 255.0;
-        c = decode(clamp(encode(clamp(c, vec3(0.0), vec3(1.0))) + n, vec3(0.0), vec3(1.0)));
+        let e = encode(clamp(c, vec3(0.0), vec3(1.0)));
+        let n = dither(ign(in.position.xy), e, 255.0) / 255.0;
+        c = decode(clamp(e + n, vec3(0.0), vec3(1.0)));
     }}
     return vec4(c, scene.a);
 }}

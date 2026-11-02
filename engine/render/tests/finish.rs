@@ -205,6 +205,55 @@ fn the_vignette_hugs_the_edges_from_its_radius() {
     assert!((halfway - 0.4).abs() < 1e-6, "{halfway}");
 }
 
+#[test]
+fn the_dither_is_triangular_from_minus_1_to_1_level_and_uniform_at_black_and_white() {
+    use engine_render::finish::dither_offset;
+    // Gjøl, "Banding in Games", rev. 5: triangular noise on [-1, 1) levels, blending to ±0.5
+    // uniform noise within half a level of black and white (`DECISIONS.md`, "3b-P gate, the
+    // triangular dither"). Here over an even spread of the noise value u.
+    let n = 10_000;
+    let us: Vec<f32> = (0..n).map(|i| (i as f32 + 0.5) / n as f32).collect();
+    let mid: Vec<f32> = us.iter().map(|&u| dither_offset(u, 0.5, 255.0)).collect();
+    assert!(mid.iter().all(|d| (-1.0..1.0).contains(d)), "range");
+    let mean = mid.iter().sum::<f32>() / n as f32;
+    assert!(mean.abs() < 1e-4, "{mean}");
+    // A triangle on [-1, 1] holds 75% of its mass within ±0.5 (uniform noise would hold 100%).
+    let inner = mid.iter().filter(|d| d.abs() < 0.5).count() as f32 / n as f32;
+    assert!((inner - 0.75).abs() < 0.01, "{inner}");
+    // Monotonic in u: it's the triangle's inverse CDF.
+    assert!(mid.windows(2).all(|w| w[0] <= w[1]));
+    assert_eq!(dither_offset(0.5, 0.5, 255.0), 0.0);
+    // At black and white, uniform: u - 0.5.
+    for u in [0.0, 0.25, 0.9] {
+        assert_eq!(dither_offset(u, 0.0, 255.0), u - 0.5);
+        assert_eq!(dither_offset(u, 1.0, 255.0), u - 0.5);
+        assert_eq!(dither_offset(u, 1.0, 1023.0), u - 0.5);
+    }
+    // Black and white stay exact once rounded to a level and clamped.
+    let level = |v: f32, d: f32, levels: f32| (v * levels + d).round().clamp(0.0, levels);
+    for &u in &us {
+        assert_eq!(level(0.0, dither_offset(u, 0.0, 255.0), 255.0), 0.0);
+        assert_eq!(level(1.0, dither_offset(u, 1.0, 255.0), 255.0), 255.0);
+    }
+    // Unbiased between levels: a value 0.3 of the way from level 100 averages to it.
+    let v = (100.0 + 0.3) / 255.0;
+    let avg = us
+        .iter()
+        .map(|&u| level(v, dither_offset(u, v, 255.0), 255.0))
+        .sum::<f32>()
+        / n as f32;
+    assert!((avg - 100.3).abs() < 0.01, "{avg}");
+    // Every value is noisy, not only those near half a level (the "noise modulation" fix): a
+    // value right on a level still rounds away from it a quarter of the time... at least.
+    let on = 100.0 / 255.0;
+    let moved = us
+        .iter()
+        .filter(|&&u| level(on, dither_offset(u, on, 255.0), 255.0) != 100.0)
+        .count() as f32
+        / n as f32;
+    assert!(moved > 0.2, "{moved}");
+}
+
 // Settings.
 
 #[test]
@@ -212,7 +261,20 @@ fn the_default_finish_tone_maps_and_dithers_and_nothing_else() {
     let f = Finish::DEFAULT;
     assert_eq!((f.exposure, f.tone_map, f.dither), (0.0, true, true));
     assert!(f.grade.is_none() && f.vignette.is_none());
-    assert!(!f.needs_8_bit_pass());
+    // The dither alone runs 8-bit's final pass (`DECISIONS.md`, "3b-P gate, 8-bit with the
+    // dither alone"): before, 8-bit with the default finish drew undithered.
+    assert!(f.needs_8_bit_pass());
+    let plain = Finish {
+        tone_map: false,
+        dither: false,
+        ..Finish::DEFAULT
+    };
+    assert!(!plain.needs_8_bit_pass());
+    let tone_only = Finish {
+        dither: false,
+        ..Finish::DEFAULT
+    };
+    assert!(!tone_only.needs_8_bit_pass());
     assert!(Finish { exposure: 1.0, ..f }.needs_8_bit_pass());
     let graded = Finish {
         grade: Some(Grade::one(LutId(1))),

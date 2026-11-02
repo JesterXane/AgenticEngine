@@ -23,12 +23,12 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 /// Recorded on Nov 1, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
 const DIORAMA_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0xd5235a8fc3acc74b),
-    (Rasterizer::WebGpu, 0xd7fd1bdf42b82428),
+    (Rasterizer::SwiftShader, 0x4eedf66a0df51479),
+    (Rasterizer::WebGpu, 0x832f8180a67467fc),
 ];
 const GRID_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::WebGpu, 0x6811e0907a35c593),
-    (Rasterizer::SwiftShader, 0x0d65a3b4cce13bf7),
+    (Rasterizer::WebGpu, 0x08916d8964785a3f),
+    (Rasterizer::SwiftShader, 0xb49b958338600652),
 ];
 
 fn renderer(gpu: &Gpu) -> Renderer {

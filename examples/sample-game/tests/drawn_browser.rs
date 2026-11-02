@@ -17,20 +17,20 @@ wasm_bindgen_test_configure!(run_in_browser);
 /// (rasterizer, steps, hash); step 10_030 is step 30 at alpha 0.5. SwiftShader's recorded on
 /// Oct 31, 2026 in Chrome for Testing 156.0.8078.80.
 const GOLDENS: [(Rasterizer, usize, u64); 14] = [
-    (Rasterizer::SwiftShader, 1, 0xbdfb5ec5f4b6f553),
-    (Rasterizer::SwiftShader, 30, 0x675496229361fd28),
-    (Rasterizer::SwiftShader, 57, 0xafc8aba6d20a5172),
-    (Rasterizer::SwiftShader, 115, 0xd5c20c6d18effb82),
-    (Rasterizer::SwiftShader, 180, 0x7b9f55c49c9b330c),
-    (Rasterizer::SwiftShader, 415, 0x805fd57dbbcc50fc),
-    (Rasterizer::SwiftShader, 10_030, 0xc2496664d31802b8),
-    (Rasterizer::WebGpu, 1, 0x680f732a823f2ead),
-    (Rasterizer::WebGpu, 30, 0x082e88b86a21f67e),
-    (Rasterizer::WebGpu, 57, 0x7ec254b7514e9b06),
-    (Rasterizer::WebGpu, 115, 0x1465c1260b54f4b7),
-    (Rasterizer::WebGpu, 180, 0x0f3d7c5b49b121ea),
-    (Rasterizer::WebGpu, 415, 0x3ab782609faf7629),
-    (Rasterizer::WebGpu, 10030, 0xf38da95f39cebf46),
+    (Rasterizer::SwiftShader, 1, 0xac81db35958e2942),
+    (Rasterizer::SwiftShader, 30, 0xbf98ffc2441c734d),
+    (Rasterizer::SwiftShader, 57, 0x93871e2482207929),
+    (Rasterizer::SwiftShader, 115, 0x19996976a7b869dc),
+    (Rasterizer::SwiftShader, 180, 0x837410a9aec608a5),
+    (Rasterizer::SwiftShader, 415, 0xa1512daccd167f56),
+    (Rasterizer::SwiftShader, 10_030, 0x264724ae39561ae1),
+    (Rasterizer::WebGpu, 1, 0xa88366c3ff9cad6a),
+    (Rasterizer::WebGpu, 30, 0x2729cfae3603fe43),
+    (Rasterizer::WebGpu, 57, 0x225d516ab56b74e5),
+    (Rasterizer::WebGpu, 115, 0x0df679c0b9e15e14),
+    (Rasterizer::WebGpu, 180, 0x8b45e5e0415da645),
+    (Rasterizer::WebGpu, 415, 0xbae640c47adbd435),
+    (Rasterizer::WebGpu, 10030, 0x1ba5dd8121cb371f),
 ];
 
 #[wasm_bindgen_test]
