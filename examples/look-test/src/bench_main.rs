@@ -39,13 +39,15 @@ fn bench() -> Result<bool, String> {
             let mut runs = Vec::new();
             for i in 0..args.runs() {
                 println!("run {} of {}", i + 1, args.runs());
+                let measured = block_on(run(&gpu, size, args.frames, || async {}))?;
                 runs.push(Report {
                     device: args.device.clone().unwrap_or_else(|| key.clone()),
                     info: info.clone(),
                     floor: args.floor,
                     size,
                     frames: args.frames,
-                    scenes: block_on(run(&gpu, size, args.frames, || async {}))?,
+                    hitches: Some(measured.hitches),
+                    scenes: measured.scenes,
                 });
             }
             let report = merge(&runs).expect("at least one run");

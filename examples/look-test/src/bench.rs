@@ -120,7 +120,30 @@ pub struct Report {
     pub floor: Floor,
     pub size: (u32, u32),
     pub frames: (usize, usize),
+    /// Startup and the switch (none in reports from before checklist trait 2).
+    pub hitches: Option<Hitches>,
     pub scenes: Vec<SceneResult>,
+}
+
+/// Checklist trait 2's measures (`DECISIONS.md`, "3b-P gate, trait 2: hitches"), wall time in
+/// milliseconds: from making the renderer, through the look test's load, to its first frame
+/// finished on the GPU; and the longest of the first [`SWITCH_FRAMES`] frames after switching
+/// from the diorama to the grid, each from its draw to the GPU being done. Reported, not
+/// checked, until the owner sets budgets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hitches {
+    pub startup_ms: f64,
+    pub switch_ms: f64,
+}
+
+/// The frames after the switch whose longest is reported.
+pub const SWITCH_FRAMES: usize = 10;
+
+/// A bench run's measures: each scene's, and the hitches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Measured {
+    pub scenes: Vec<SceneResult>,
+    pub hitches: Hitches,
 }
 
 impl Report {
@@ -136,6 +159,13 @@ impl Report {
         let (w, h) = self.size;
         let _ = writeln!(out, "floor {} {w} {h}", self.floor.name());
         let _ = writeln!(out, "frames {} {}", self.frames.0, self.frames.1);
+        if let Some(h) = &self.hitches {
+            let _ = writeln!(
+                out,
+                "startup {:.4}\nswitch {:.4}",
+                h.startup_ms, h.switch_ms
+            );
+        }
         let line = |out: &mut String, name: &str, s: &Stat| {
             let _ = writeln!(out, "{name} {:.4} {:.4}", s.median, s.p99);
         };
@@ -162,7 +192,14 @@ impl Report {
             floor: Floor::Desktop,
             size: (0, 0),
             frames: (0, 0),
+            hitches: None,
             scenes: Vec::new(),
+        };
+        let hitches = |report: &mut Report| {
+            *report.hitches.get_or_insert(Hitches {
+                startup_ms: 0.0,
+                switch_ms: 0.0,
+            })
         };
         for (i, line) in text.lines().enumerate() {
             let at = |e: String| format!("line {}: {e}", i + 1);
@@ -197,6 +234,16 @@ impl Report {
                 }
                 (_, ["frames", warm, measured]) => {
                     report.frames = (whole(warm)? as usize, whole(measured)? as usize);
+                }
+                (_, ["startup", ms]) => {
+                    let mut h = hitches(&mut report);
+                    h.startup_ms = number(ms)?;
+                    report.hitches = Some(h);
+                }
+                (_, ["switch", ms]) => {
+                    let mut h = hitches(&mut report);
+                    h.switch_ms = number(ms)?;
+                    report.hitches = Some(h);
                 }
                 (_, ["scene", name]) => report.scenes.push(SceneResult {
                     name: name.to_string(),
@@ -299,12 +346,14 @@ pub async fn run<P, F>(
     size: (u32, u32),
     frames: (usize, usize),
     mut pause: P,
-) -> Result<Vec<SceneResult>, String>
+) -> Result<Measured, String>
 where
     P: FnMut() -> F,
     F: Future<Output = ()>,
 {
     let clock = HostClock::new();
+    let ms_since = |start: u64| clock.now_ns().saturating_sub(start) as f64 / 1e6;
+    let started = clock.now_ns();
     let mut renderer = Renderer::with_samples(gpu, 4)?;
     load(gpu, &mut renderer)?;
     renderer.set_gpu_timing(true);
@@ -316,6 +365,10 @@ where
         renderer.render(gpu, &frame, VIEWPORT, &target, Color::BLACK);
         Ok(())
     };
+    // Startup: to the first diorama frame finished on the GPU.
+    diorama_frame(&mut renderer, 0)?;
+    finish(gpu, &mut pause).await;
+    let startup_ms = ms_since(started);
     let scene = "diorama";
     let diorama = measure(
         scene,
@@ -332,6 +385,14 @@ where
     let grid_frame = |renderer: &mut Renderer, i: usize| {
         grid::render(gpu, renderer, &grid_target, GOLDEN_TIME + i as f64 * STEP)
     };
+    // The switch: the grid's first frames, each to the GPU being done.
+    let mut switch_ms: f64 = 0.0;
+    for i in 0..SWITCH_FRAMES {
+        let start = clock.now_ns();
+        grid_frame(&mut renderer, i)?;
+        finish(gpu, &mut pause).await;
+        switch_ms = switch_ms.max(ms_since(start));
+    }
     let renders = grid::PANELS.len() * 2 + 1;
     let grid = measure(
         "grid",
@@ -344,7 +405,13 @@ where
         grid_frame,
     );
     scenes.push(grid.await?);
-    Ok(scenes)
+    Ok(Measured {
+        scenes,
+        hitches: Hitches {
+            startup_ms,
+            switch_ms,
+        },
+    })
 }
 
 /// Waits for the GPU to finish the frame's work before the next frame starts, so frames don't
@@ -616,9 +683,22 @@ pub fn merge(runs: &[Report]) -> Option<Report> {
         .collect();
     let mut info = first.info.clone();
     info.push(("runs".into(), runs.len().to_string()));
+    let hitches: Vec<Hitches> = runs.iter().filter_map(|r| r.hitches).collect();
+    let middle = |f: fn(&Hitches) -> f64| {
+        let values: Vec<f64> = hitches.iter().map(f).collect();
+        stat(&values).map(|s| s.median)
+    };
+    let hitches =
+        middle(|h| h.startup_ms)
+            .zip(middle(|h| h.switch_ms))
+            .map(|(startup_ms, switch_ms)| Hitches {
+                startup_ms,
+                switch_ms,
+            });
     Some(Report {
         scenes,
         info,
+        hitches,
         ..first.clone()
     })
 }
@@ -654,6 +734,14 @@ pub fn summary(now: &Report, baseline: Option<&Report>) -> String {
             out,
             "no baseline for {}",
             file_name(now).trim_end_matches(".txt")
+        );
+    }
+    if let Some(h) = &now.hitches {
+        let _ = writeln!(out, "startup: {:.3} ms", h.startup_ms);
+        let _ = writeln!(
+            out,
+            "switch: {:.3} ms (longest of {SWITCH_FRAMES} frames after the switch)",
+            h.switch_ms
         );
     }
     let find = |scene: &str, measure: &str| -> Option<Stat> {

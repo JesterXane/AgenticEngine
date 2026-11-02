@@ -9,7 +9,14 @@ use look_test::bench::{Floor, Report, native_device, run};
 #[test]
 fn a_short_run_measures_both_scenes_on_the_cpu_and_per_pass_on_the_gpu() {
     let gpu = gpu(Rasterizer::Warp).unwrap();
-    let scenes = block_on(run(&gpu, (480, 270), (2, 5), || async {})).unwrap();
+    let measured = block_on(run(&gpu, (480, 270), (2, 5), || async {})).unwrap();
+    // Trait 2: startup to the first finished frame, and the switch's longest frame.
+    let hitches = measured.hitches;
+    assert!(
+        hitches.startup_ms > 0.0 && hitches.switch_ms > 0.0,
+        "{hitches:?}"
+    );
+    let scenes = measured.scenes;
     let names: Vec<&str> = scenes.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["diorama", "grid"]);
     for scene in &scenes {
@@ -36,6 +43,7 @@ fn a_short_run_measures_both_scenes_on_the_cpu_and_per_pass_on_the_gpu() {
         floor: Floor::Desktop,
         size: (480, 270),
         frames: (2, 5),
+        hitches: Some(hitches),
         scenes,
     };
     // Reports keep 4 decimals: the text reads back to the same text.

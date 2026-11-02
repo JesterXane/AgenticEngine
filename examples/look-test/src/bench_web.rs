@@ -217,13 +217,15 @@ async fn bench(query: &Query) -> Result<Report, String> {
             i + 1,
             query.runs
         ));
+        let measured = run(&gpu, size, query.frames, pause).await?;
         runs.push(Report {
             device: query.device.clone().unwrap_or_else(|| key.clone()),
             info: info.clone(),
             floor: query.floor,
             size,
             frames: query.frames,
-            scenes: run(&gpu, size, query.frames, pause).await?,
+            hitches: Some(measured.hitches),
+            scenes: measured.scenes,
         });
     }
     merge(&runs).ok_or_else(|| "no runs".to_string())

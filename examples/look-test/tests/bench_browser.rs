@@ -92,11 +92,11 @@ async fn each_frame_waits_only_until_the_gpu_is_done() {
         counted.set(counted.get() + 1);
         pause()
     };
-    let scenes = run(&gpu, (64, 36), (1, 2), counting).await.unwrap();
-    assert_eq!(scenes.len(), 2);
-    // 6 frames wait on the GPU (2 scenes, each 1 warm-up, 1 settling, 2 measured; no timestamps
-    // on WebGL2 to flush for), plus 4 settles of 10 pauses. Hanging, each wait takes its 1000;
-    // SwiftShader takes about 90 a frame.
+    let measured = run(&gpu, (64, 36), (1, 2), counting).await.unwrap();
+    assert_eq!(measured.scenes.len(), 2);
+    // 17 frames wait on the GPU (the startup frame, 2 scenes of 1 warm-up, 1 settling and 2
+    // measured, and the switch's 10; no timestamps on WebGL2 to flush for), plus 4 settles of 10
+    // pauses. Hanging, each wait takes its 1000; SwiftShader takes about 90 a frame.
     assert!(
         pauses.get() < 3000,
         "{} pauses for 2 scenes of 4 frames",

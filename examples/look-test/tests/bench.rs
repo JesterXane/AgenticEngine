@@ -1,6 +1,6 @@
 //! The benchmark's arithmetic, reports and regression check (`DECISIONS.md`, "3b-P step 5" rows).
 
-use look_test::bench::{Floor, Report, SceneResult, Stat, compare, device_key, stat};
+use look_test::bench::{Floor, Hitches, Report, SceneResult, Stat, compare, device_key, stat};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -64,6 +64,10 @@ fn report() -> Report {
         floor: Floor::Phone,
         size: (1920, 1080),
         frames: (60, 600),
+        hitches: Some(Hitches {
+            startup_ms: 812.5,
+            switch_ms: 41.25,
+        }),
         scenes: vec![
             SceneResult {
                 name: "diorama".into(),
@@ -325,4 +329,46 @@ fn saving_takes_five_runs_and_checking_three_unless_told() {
         2
     );
     assert!(BenchArgs::parse(&["--runs", "0"]).is_err());
+}
+
+#[test]
+fn startup_and_the_switch_round_trip_merge_and_show_in_the_summary() {
+    use look_test::bench::{merge, summary};
+    // Trait 2 (`DECISIONS.md`, "3b-P gate, trait 2: hitches"): reported, not checked yet.
+    let text = report().to_text();
+    assert!(
+        text.contains("\nstartup 812.5000\nswitch 41.2500\n"),
+        "{text}"
+    );
+    assert_eq!(Report::parse(&text), Ok(report()));
+    // Reports from before trait 2 have none.
+    let old: String = text
+        .lines()
+        .filter(|l| !l.starts_with("startup ") && !l.starts_with("switch "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_eq!(Report::parse(&old).unwrap().hitches, None);
+    // Runs merge to the median of each.
+    let mut runs = vec![report(), report(), report()];
+    runs[0].hitches = Some(Hitches {
+        startup_ms: 900.0,
+        switch_ms: 10.0,
+    });
+    runs[1].hitches = Some(Hitches {
+        startup_ms: 700.0,
+        switch_ms: 90.0,
+    });
+    assert_eq!(
+        merge(&runs).unwrap().hitches,
+        Some(Hitches {
+            startup_ms: 812.5,
+            switch_ms: 41.25,
+        })
+    );
+    let shown = summary(&report(), None);
+    assert!(shown.contains("startup: 812.500 ms"), "{shown}");
+    assert!(
+        shown.contains("switch: 41.250 ms (longest of 10 frames after the switch)"),
+        "{shown}"
+    );
 }
