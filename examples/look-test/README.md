@@ -16,6 +16,19 @@ Phase 3b's gate (`ROADMAP.md`; `DECISIONS.md`, "3b gate plan", "Host render hook
     - Its `index.html` is `web/itch.html`, a start screen whose buttons reload the page with `?look`, `?bench=phone`, `?bench=deck` or `?bench=desktop`, because itch.io shows the page in an iframe where no query can be typed.
     - Upload the zip to a Draft itch.io project as an HTML game ("This file will be played in the browser"), then open its secret link on each phone.
     - Not confirmed until the first phone run: whether WebGPU works inside itch.io's iframe. If it doesn't, the bench reports the `webgl2` tier.
+- **Steam Deck bench** (3b-P gate; `DECISIONS.md`, "3b-P gate plan"). The native bench is built on the Deck. Researched Nov 2; Valve's own help pages couldn't be read, so steps resting on other sources say so.
+    1. In Desktop Mode (Steam button › Power › Switch to Desktop; GamingOnLinux's guide, secondary), open Konsole.
+    2. **Option A (the system untouched):** run `cc --version` and `git --version`. Whether SteamOS 3.x ships a C linker and git is not confirmed, and the Rust book says Rust needs a linker ("If you get linker errors, you should install a C compiler", https://doc.rust-lang.org/book/ch01-01-installation.html). If both answer:
+        - install Rust with the Rust book's command, `curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh` (into `~/.cargo`, no root; rustup's docs);
+        - run `git clone <this repo>`, then `cd` into it and run `cargo xtask bench --floor deck --save`.
+        This uses the Deck's own Vulkan driver (RADV). That it's present for a non-game program is my inference, not confirmed.
+    3. **Option B (if option A lacks `cc` or fails to link):** Distrobox, preinstalled since SteamOS 3.5 per distrobox.it (https://distrobox.it/compatibility).
+        - `distrobox create --image docker.io/library/archlinux:latest --name arch`, then `distrobox enter arch` (https://distrobox.it/posts/steamdeck_guide);
+        - `sudo pacman -Syu --needed base-devel git vulkan-icd-loader vulkan-radeon vulkan-tools` (Arch's package pages);
+        - `vulkaninfo --summary` should name RADV VANGOGH (not confirmed inside a container; distrobox.it says AMD GPU support "is baked in");
+        - then install Rust and run the bench as in option A. The container shares the home folder, so `~/.cargo` is shared too.
+    4. **Option C (last resort):** `sudo steamos-readonly disable` and pacman. Valve's FAQ, seen only through a search engine's summary, says such installs may be removed by the next SteamOS update.
+    5. Send back `bench/baselines/<device>-deck.txt`. Its key and info name the GPU and driver.
 - **HDR output check** (3b-P step 6; `DECISIONS.md`, "3b-P step 6" rows), on a Windows machine with an HDR display:
     1. Turn on Windows Settings › System › Display › "Use HDR".
     2. Run `cargo run --release -p look-test --bin look-test-window`. The console should say `engine-host: Native tier on … (Dx12)`, then `engine-host: HDR output scRGB, paper white … nits, peak … nits (display: HDR, …)`. Bright things (the forge's glow, the bloom) should show brighter than white, and the UI and mid-tones should look as they do in SDR.
