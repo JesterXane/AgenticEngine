@@ -104,15 +104,30 @@ fn passed(mut scene: LayeredScene, p: [f64; 3], layer: usize, opacity: [f32; 3])
 #[test]
 fn a_texel_passes_one_minus_its_opacity_face_on_and_in_plane() {
     // Unit-cube texels (`DECISIONS.md`, "3b-GI M1 step 2d"): a card crossed face-on passes
-    // (1 − α), not (1 − α)^8. The lamp is small and far, so its rays cross the card within 0.4%
-    // of face-on.
+    // (1 − α), not (1 − α)^8. A ray at θ from face-on crosses the card 8 thick over an optical
+    // length √(1 + 64 tan²θ); the lamp straight ahead fills a cone up to asin(1/64), so the
+    // share passed is (1 − α)^ℓ averaged over that cone (even in solid angle), integrated here
+    // independently of the tracer, within 0.2%.
     let opacity = [0.5, 0.25, 0.75];
     let mut scene = layered(&[64.0, 32.0, 0.0]);
-    scene.lamps.push((2, lamp([48.0, 48.0, 0.0], 1.0)));
+    scene.lamps.push((2, lamp([48.5, 48.5, 0.0], 1.0)));
     let got = passed(scene, [48.5, 48.5, 64.0], 1, opacity);
+    let edge = (1.0 - 1.0 / (64.0f64 * 64.0)).sqrt();
+    let n = 100_000;
     for c in 0..3 {
-        let want = 1.0 - opacity[c] as f64;
-        assert!((got[c] / want - 1.0).abs() <= 0.01, "face-on {c}: {got:?}");
+        let base = 1.0 - opacity[c] as f64;
+        let want: f64 = (0..n)
+            .map(|k| {
+                let cos = 1.0 - (k as f64 + 0.5) / n as f64 * (1.0 - edge);
+                let tan2 = (1.0 - cos * cos) / (cos * cos);
+                engine_core::math::pow(base, (1.0 + 64.0 * tan2).sqrt()) / n as f64
+            })
+            .sum();
+        assert!((want / base - 1.0).abs() < 0.01, "about face-on: {want}");
+        assert!(
+            (got[c] / want - 1.0).abs() <= 0.002,
+            "face-on {c}: {got:?} against {want}"
+        );
     }
     // In-plane, a wall one texel thick between the lamp and the point passes the same.
     let mut scene = layered(&[0.0]);
@@ -164,4 +179,22 @@ fn the_diorama_holds_its_layers_and_lights_across_them() {
     // A pillar hides the lamp from the point behind it, in its own layer.
     assert_eq!(at("playfield behind a pillar").by_layer[pf], [0.0; 3]);
     assert_eq!(scenes::LAYERED_RECEIVERS.len(), 6);
+}
+
+#[test]
+fn a_far_small_lamp_is_exact_with_few_rays() {
+    // As in the height-field reference: an unblocked lamp gives exactly L·Ω from its own cone,
+    // in its layer and across empty layers, with a coarse grid of directions.
+    let mut scene = layered(&[48.0, 0.0]);
+    scene.lamps.push((1, lamp([20.0, 20.0, 0.0], 2.0)));
+    for p in [[80.5, 70.5, 0.0], [70.5, 30.5, 48.0]] {
+        let d2: f64 = (0..3)
+            .map(|k| (p[k] - [20.0, 20.0, 0.0][k]) * (p[k] - [20.0, 20.0, 0.0][k]))
+            .sum();
+        let omega = TAU * (1.0 - (1.0 - 4.0 / d2).sqrt());
+        let got = fluence_at(&scene, p, 32, 32).by_layer[1];
+        for (c, l) in [1.0, 0.5, 0.25].iter().enumerate() {
+            assert!((got[c] / (l * omega) - 1.0).abs() <= 1e-9, "{p:?}: {got:?}");
+        }
+    }
 }

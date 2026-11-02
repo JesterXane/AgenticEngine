@@ -143,3 +143,22 @@ fn the_heights_scene_holds_its_walls_and_lamp() {
     assert_eq!(visibility(&scene, [30.5, 64.5, 0.0], 0, 256), 0.0);
     assert_eq!(visibility(&scene, [64.5, 100.5, 0.0], 0, 256), 0.0);
 }
+
+#[test]
+fn a_far_small_lamp_is_exact_with_few_rays() {
+    // `DECISIONS.md`, "3b-GI M1, after the first reference run": a lamp's direct light is
+    // integrated over its own cone, so an unblocked lamp gives exactly L·Ω however small it
+    // looks, even with a coarse grid of directions (which only clips a far lamp's edge).
+    let mut scene = HeightScene::new((160, 160));
+    scene.lamps.push(lamp([20.0, 20.0, 16.0], 2.0));
+    for p in [[140.5, 130.5, 0.0], [80.5, 20.5, 16.0]] {
+        let d2: f64 = (0..3)
+            .map(|k| (p[k] - scene.lamps[0].center[k]) * (p[k] - scene.lamps[0].center[k]))
+            .sum();
+        let omega = TAU * (1.0 - (1.0 - 4.0 / d2).sqrt());
+        let got = fluence_at(&scene, p, 32, 32);
+        for (c, l) in [1.0, 0.5, 0.25].iter().enumerate() {
+            assert!((got[c] / (l * omega) - 1.0).abs() <= 1e-9, "{p:?}: {got:?}");
+        }
+    }
+}

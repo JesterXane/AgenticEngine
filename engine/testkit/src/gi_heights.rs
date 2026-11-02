@@ -124,7 +124,7 @@ fn blocked(scene: &HeightScene, top: f64, p: [f64; 3], d: [f64; 3], t_max: f64) 
 }
 
 /// The distance along the unit `d` from `p` to where it meets `lamp`, if it does (0 inside).
-fn hit(lamp: &Lamp, p: [f64; 3], d: [f64; 3]) -> Option<f64> {
+pub(crate) fn hit(lamp: &Lamp, p: [f64; 3], d: [f64; 3]) -> Option<f64> {
     let o = [
         p[0] - lamp.center[0],
         p[1] - lamp.center[1],
@@ -144,22 +144,77 @@ fn hit(lamp: &Lamp, p: [f64; 3], d: [f64; 3]) -> Option<f64> {
     }
 }
 
-/// The radiance arriving at `p` from the unit direction `d`.
+/// The radiance arriving at `p` from the unit direction `d`, lamps aside: a ray meeting a lamp
+/// brings nothing (its light is integrated over its cone, [`lamp_cone`]), but the lamp still
+/// hides what's behind it.
 fn radiance(scene: &HeightScene, top: f64, p: [f64; 3], d: [f64; 3]) -> [f64; 3] {
     let nearest = scene
         .lamps
         .iter()
-        .filter_map(|lamp| hit(lamp, p, d).map(|t| (t, lamp)))
-        .min_by(|a, b| a.0.total_cmp(&b.0));
-    let t_max = nearest.map_or(f64::INFINITY, |(t, _)| t);
-    if blocked(scene, top, p, d, t_max) {
+        .filter_map(|lamp| hit(lamp, p, d))
+        .min_by(|a, b| a.total_cmp(b));
+    if nearest.is_some() || blocked(scene, top, p, d, f64::INFINITY) {
         return [0.0; 3];
     }
-    nearest.map_or(scene.sky, |(_, lamp)| lamp.radiance)
+    scene.sky
 }
 
-/// The 3D fluence at `p`: radiance over the whole sphere of directions, at `azimuths` evenly
-/// spaced azimuths (turned by the 2D reference's fixed offset for the point's texel) times
+/// `samples` directions from `p` spread evenly over the cone `lamp` fills (a golden-angle
+/// spiral, even in solid angle), and that cone's solid angle (the whole sphere from inside the
+/// lamp). `DECISIONS.md`, "3b-GI M1, after the first reference run".
+pub(crate) fn lamp_cone(lamp: &Lamp, p: [f64; 3], samples: u32) -> (Vec<[f64; 3]>, f64) {
+    let to = [0, 1, 2].map(|k| lamp.center[k] - p[k]);
+    let distance = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+    let edge = if distance <= lamp.radius {
+        -1.0
+    } else {
+        let s = lamp.radius / distance;
+        (1.0 - s * s).sqrt()
+    };
+    let w = if distance > 0.0 {
+        to.map(|v| v / distance)
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let unit = |v: [f64; 3]| {
+        let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        v.map(|x| x / length)
+    };
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let helper = if w[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let u = unit(cross(w, helper));
+    let v = cross(w, u);
+    let golden = PI * (3.0 - 5f64.sqrt());
+    let directions = (0..samples)
+        .map(|k| {
+            let cos = 1.0 - (k as f64 + 0.5) / samples as f64 * (1.0 - edge);
+            let sin = (1.0 - cos * cos).max(0.0).sqrt();
+            let (c, s) = (math::cos(k as f64 * golden), math::sin(k as f64 * golden));
+            [0, 1, 2].map(|i| w[i] * cos + sin * (c * u[i] + s * v[i]))
+        })
+        .collect();
+    (directions, TAU * (1.0 - edge))
+}
+
+/// How many cone samples each lamp gets for a grid of `azimuths` × `elevations` directions.
+pub(crate) fn lamp_samples(azimuths: u32, elevations: u32) -> u32 {
+    (azimuths * elevations / 16).max(16)
+}
+
+/// The 3D fluence at `p`: each lamp's light over its own cone ([`lamp_cone`], with
+/// [`lamp_samples`] directions), and the rest (the sky) over the whole sphere of directions, at
+/// `azimuths` evenly spaced azimuths (turned by the 2D reference's fixed offset for the point's
+/// texel) times
 /// `elevations` evenly spaced elevations, each ring weighted by its cos(elevation) solid angle.
 pub fn fluence_at(scene: &HeightScene, p: [f64; 3], azimuths: u32, elevations: u32) -> [f64; 3] {
     let top = scene.tallest();
@@ -175,6 +230,24 @@ pub fn fluence_at(scene: &HeightScene, p: [f64; 3], azimuths: u32, elevations: u
             let l = radiance(scene, top, p, d);
             for c in 0..3 {
                 sum[c] += l[c] * weight;
+            }
+        }
+    }
+    // Each lamp's light over its own cone, where no column or nearer lamp is in the way.
+    for (k, lamp) in scene.lamps.iter().enumerate() {
+        let (directions, omega) = lamp_cone(lamp, p, lamp_samples(azimuths, elevations));
+        let weight = omega / directions.len() as f64;
+        for d in directions {
+            let t = hit(lamp, p, d).unwrap_or(0.0);
+            let nearer = scene
+                .lamps
+                .iter()
+                .enumerate()
+                .any(|(j, other)| j != k && hit(other, p, d).is_some_and(|u| u < t));
+            if !nearer && !blocked(scene, top, p, d, t) {
+                for (s, l) in sum.iter_mut().zip(lamp.radiance) {
+                    *s += l * weight;
+                }
             }
         }
     }

@@ -76,12 +76,16 @@ fn leave(o: f64, d: f64, max: f64) -> f64 {
 }
 
 /// Adds `weight` times the light arriving at `p` from the unit direction `d` to `out`, by
-/// source; the texel `p` starts in is skipped if it's inside layer `start`.
+/// source; the texel `p` starts in is skipped if it's inside layer `start`. With `lamp` none,
+/// the layers' emission and the sky: a ray meeting a lamp brings nothing, as lamps' light is
+/// integrated over their cones, though the lamp hides what's behind it. With `lamp` k, only
+/// lamp k's light, through what's in the way (a sample of its cone).
 fn gather(
     scene: &LayeredScene,
     p: [f64; 3],
     d: [f64; 3],
     start: Option<usize>,
+    lamp_only: Option<usize>,
     weight: f64,
     out: &mut Fluence,
 ) {
@@ -89,9 +93,14 @@ fn gather(
     let lamp = scene
         .lamps
         .iter()
-        .filter_map(|(layer, lamp)| hit(lamp, p, d).map(|t| (t, *layer, lamp.radiance)))
+        .enumerate()
+        .filter_map(|(k, (layer, lamp))| hit(lamp, p, d).map(|t| (t, *layer, lamp.radiance, k)))
         .filter(|&(t, ..)| t < t_out)
         .min_by(|a, b| a.0.total_cmp(&b.0));
+    if lamp_only.is_some() && lamp.map(|l| l.3) != lamp_only {
+        // Another lamp in front, or none met: this sample brings nothing.
+        return;
+    }
     let t_end = lamp.map_or(t_out, |(t, ..)| t);
     // The stretches of the ray inside each slab, nearest first.
     let mut segments: Vec<(f64, f64, usize)> = scene
@@ -117,14 +126,27 @@ fn gather(
     let mut transmit = [1.0f64; 3];
     for (a, b, i) in segments {
         let skip = start == Some(i) && a == 0.0;
-        march(scene, i, p, d, (a, b), skip, weight, &mut transmit, out);
+        let emit = lamp_only.is_none();
+        march(
+            scene,
+            i,
+            p,
+            d,
+            (a, b),
+            skip,
+            emit,
+            weight,
+            &mut transmit,
+            out,
+        );
         if transmit.iter().all(|&t| t < 1e-9) {
             return;
         }
     }
-    let (source, light) = match lamp {
-        Some((_, layer, radiance)) => (Some(layer), radiance),
-        None => (None, scene.sky),
+    let (source, light) = match (lamp, lamp_only) {
+        (Some((_, layer, radiance, _)), Some(_)) => (Some(layer), radiance),
+        (Some(_), None) => return,
+        (None, _) => (None, scene.sky),
     };
     let sum = match source {
         Some(layer) => &mut out.by_layer[layer],
@@ -136,7 +158,8 @@ fn gather(
 }
 
 /// The ray's stretch `span` inside layer `i`'s slab, texel by texel (Amanatides and Woo's
-/// traversal in x and y), its first texel skipped if `skip`.
+/// traversal in x and y), its first texel skipped if `skip`; texels' emission added if
+/// `emit`, their transmittance always.
 #[allow(clippy::too_many_arguments)]
 fn march(
     scene: &LayeredScene,
@@ -145,6 +168,7 @@ fn march(
     d: [f64; 3],
     (a, b): (f64, f64),
     skip: bool,
+    emit: bool,
     weight: f64,
     transmit: &mut [f64; 3],
     out: &mut Fluence,
@@ -190,7 +214,11 @@ fn march(
             let length = (t_next - t) * scale;
             let texel = (cy * w + cx) as usize;
             let alpha = grid.opacity[texel].map(f64::from);
-            let emission = grid.emission[texel].map(f64::from);
+            let emission = if emit {
+                grid.emission[texel].map(f64::from)
+            } else {
+                [0.0; 3]
+            };
             let sum = &mut out.by_layer[i];
             if alpha.iter().any(|&a| a > 0.0) {
                 for c in 0..3 {
@@ -232,8 +260,9 @@ fn hit(lamp: &Lamp, p: [f64; 3], d: [f64; 3]) -> Option<f64> {
     (-b + root >= 0.0).then(|| (-b - root).max(0.0))
 }
 
-/// The 3D fluence at `p` (x, y in texels, z a depth), by source: radiance over the whole
-/// sphere of directions at `azimuths` evenly spaced azimuths (turned by the 2D reference's
+/// The 3D fluence at `p` (x, y in texels, z a depth), by source: each lamp's light over its own
+/// cone (as the height-field reference's), and the rest over the whole sphere of directions at
+/// `azimuths` evenly spaced azimuths (turned by the 2D reference's
 /// fixed offset for the point's texel) times `elevations` evenly spaced elevations from the
 /// layers' plane, each ring weighted by its cos(elevation) solid angle. Inside a slab, the
 /// texel `p` is in is skipped.
@@ -251,7 +280,15 @@ pub fn fluence_at(scene: &LayeredScene, p: [f64; 3], azimuths: u32, elevations: 
         for i in 0..azimuths {
             let az = (i as f64 + turn) * TAU / azimuths as f64;
             let d = [flat * math::cos(az), flat * math::sin(az), up];
-            gather(scene, p, d, start, weight, &mut out);
+            gather(scene, p, d, start, None, weight, &mut out);
+        }
+    }
+    let samples = crate::gi_heights::lamp_samples(azimuths, elevations);
+    for (k, (_, lamp)) in scene.lamps.iter().enumerate() {
+        let (directions, omega) = crate::gi_heights::lamp_cone(lamp, p, samples);
+        let weight = omega / directions.len() as f64;
+        for d in directions {
+            gather(scene, p, d, start, Some(k), weight, &mut out);
         }
     }
     out

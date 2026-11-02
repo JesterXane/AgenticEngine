@@ -137,12 +137,12 @@ Tests in `tests/gi_sprites.rs`, natively and in the browser (9 s there):
 `DECISIONS.md`, "3b-GI M1 step 2c"; `docs/design/2d-gi.md`, 6.2. The true answer for top-down and isometric scenes.
 - **`HeightScene { size, heights, lamps, sky }`:** each texel holds a column from the floor (height 0) up to its height, in texels. `column(shape, height)` raises one where the shape covers at least half a texel. A `Lamp { center, radius, radiance }` is a sphere.
 - **Transport:** rays go in 3D and are blocked where they pass through a column. The starting texel is skipped. The floor neither occludes nor reflects, so a ray under it passes under the columns. Direct light only: columns are black, and a ray that meets nothing sees the sky.
-- **`fluence_at(scene, point, azimuths, elevations)`** sums radiance over the whole sphere of directions: evenly spaced azimuths (turned by the 2D reference's per-texel offset) times evenly spaced elevations, each ring weighted by its cos(elevation) solid angle.
+- **`fluence_at(scene, point, azimuths, elevations)`** integrates each lamp's light over its own cone: azimuths × elevations / 16 directions (at least 16), spread evenly in solid angle by a golden-angle spiral, where no column or nearer lamp is in the way. An unblocked lamp gives exactly L·Ω (`DECISIONS.md`, "3b-GI M1, after the first reference run"). The rest (the sky) comes from evenly spaced azimuths (turned by the 2D reference's per-texel offset) times evenly spaced elevations, each ring weighted by its cos(elevation) solid angle. Grid rays meeting a lamp bring nothing, but the lamp still blocks what's behind it.
 - **`visibility(scene, point, lamp, samples)`** is the share of a lamp the point sees, from points spread over its disc by a golden-angle spiral.
 - **The scene:** `gi_scenes::height_walls()` is design 6.2's top-down scene at 16 texels a unit. A lamp of radius 2 sits at height 16 in a room whose walls stand 64 tall, with walls of heights 8, 16 and 32, 12 texels out.
 
 Tests in `tests/gi_heights.rs`, natively and in the browser (1 s there):
-- a lamp against its exact solid angle, within 1%;
+- a lamp against its exact solid angle, within 1%, and a far small lamp exactly (1e-9) with a coarse grid;
 - the sky over the whole sphere;
 - walls casting the shadow their height gives: full shadow and full light where the lamp's extremes say, and a penumbra brightening with distance;
 - the floor neither occluding nor lighting (a lamp below it is seen under a column);
@@ -157,7 +157,7 @@ Mutations checked: columns reaching under the floor, and walls 20% short, each f
     - Each `Layer { depth, thickness, grid }` is a slab centered `depth` texels behind the playfield, holding a 2D-reference texel grid; each texel is a box through the slab.
     - Lamps are spheres (`gi_heights::Lamp`), each tagged with its layer.
 - **Transport:** the 2D reference's rule inside each slab, with optical length measured with depth scaled by 1/T. A texel then acts as a unit cube: crossed in-plane or face-on, it passes (1 − α), and a glow seen face-on adds its emission once. Rays go in straight 3D lines. Direct light only. Rays leaving the cards' extent see the sky.
-- **`fluence_at(scene, point, azimuths, elevations)`** gives a `Fluence { by_layer, sky }` (with `total()`): the 3D fluence as in 2c, split by which layer's emitters it came from. The point's own texel is skipped inside a slab.
+- **`fluence_at(scene, point, azimuths, elevations)`** gives a `Fluence { by_layer, sky }` (with `total()`): the 3D fluence as in 2c, split by which layer's emitters it came from. Lamps' light comes over their cones, through the slabs in the way; the grid of directions brings the layers' emission and the sky. The point's own texel is skipped inside a slab.
 - **The diorama:** `gi_scenes::layered_diorama()`, with 128×128 cards in slabs 8 thick at depths from parallax (camera 64 out).
     - Background (depth 64): a rock wall with a cool glow.
     - Playfield (depth 0): ground, two pillars and a warm lamp.
@@ -168,7 +168,8 @@ Tests in `tests/gi_layers.rs`, natively and in the browser (14 s there):
 - a lamp against its exact solid angle in its own layer and another (1%);
 - the sky;
 - a wall shadowing its own layer;
-- a texel passing (1 − α) face-on and in-plane (1%);
+- a texel passing (1 − α) face-on, against an exact integral over the lamp's cone (0.2%), and in-plane (1%);
+- a far small lamp exactly (1e-9) with a coarse grid;
 - the diorama: its depths, light crossing layers, and a pillar's shadow.
 
 Mutations checked: true 3D length in place of unit-cube texels, and a layer never shadowing itself, each fail.
