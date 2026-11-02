@@ -52,3 +52,23 @@ Tests:
 Tests: `tests/pixels.rs`.
 
 **Open:** the recording audio sink (Phase 3d).
+
+## GI reference (`gi_reference`, 3b-GI M1)
+
+`DECISIONS.md`, the "3b-GI M1" rows; `docs/design/2d-gi.md`, section 2. A deterministic 2D path tracer over a texel grid, the CPU reference that GI's GPU results are checked against.
+- **`GiScene { size, emission, albedo, opacity, sky }`:** linear RGB per texel, row by row from the top. `GiScene::new(size)` is clear and dark, and `index(x, y)` gives a texel's place.
+- **Transport:** a ray marches texel by texel (Amanatides and Woo's grid traversal), skipping the texel it starts in, and takes the length ℓ it runs inside each one.
+    - A texel with opacity α > 0 passes (1 − α)^ℓ of the light behind it and adds its radiance (emission plus reflected light) times 1 − (1 − α)^ℓ, so an opaque texel shows exactly its radiance.
+    - A glow (α = 0) adds emission × ℓ and shades nothing.
+    - A ray leaving the grid sees the sky through whatever transmittance is left.
+- **`fluence_at(scene, reflected, point, rays)`** sums radiance over `rays` evenly spaced directions, turned by a fixed offset hashed from the point's texel, times 2π / rays.
+- **`trace(scene, rays)`** gives `Traced { fluence, reflected, bounces }`. Each occluding texel with albedo reflects a · (its incoming fluence) / 2π in every direction. Bounces iterate (at most `MAX_BOUNCES`, 64) until total fluence over those texels changes by under 0.1%. Fluence is then taken at every texel's center. It's deterministic, bit for bit.
+
+Tests: `tests/gi_reference.rs`, natively and in the browser (4 s there):
+- an 8-texel disc against the exact angle its texel squares subtend, within 0.2% at 5 distances and 3 directions;
+- an empty grid and the sky;
+- an opaque ring shutting light out, and a half-transparent ring against an independently integrated Beer–Lambert value, within 1%;
+- a glow adding light without shading;
+- bounce adding light, converging, staying under the geometric bound, and being deterministic.
+
+The continuous 2L·asin(R/d) check at R = 64 runs in `cargo xtask gi-reference` (M1 step 3).

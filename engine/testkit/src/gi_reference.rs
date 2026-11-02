@@ -1,0 +1,215 @@
+//! The CPU reference for 3b-GI (`DECISIONS.md`, the "3b-GI M1" rows; `docs/design/2d-gi.md`,
+//! section 2): a deterministic 2D path tracer over a texel grid, the same description the GPU's
+//! input pass will make.
+//!
+//! Each texel has emission E, albedo a and opacity α, in linear light. A ray from a point marches
+//! texel by texel (Amanatides and Woo's grid traversal), the starting texel skipped, and takes
+//! the length ℓ it runs inside each (`DECISIONS.md`, "3b-GI M1, two corrections"):
+//! - a texel with α > 0 passes (1 − α)^ℓ of the light behind it and adds its radiance (emission
+//!   plus reflected light) times 1 − (1 − α)^ℓ, so an opaque texel shows exactly its radiance;
+//! - a glow (α = 0) adds its emission × ℓ, light per unit length, and shades nothing;
+//! - a ray leaving the grid sees the sky through what's left.
+//!
+//! Fluence at a point is the radiance summed over the full circle of directions, sampled at
+//! evenly spaced angles turned by a fixed offset for the point. An occluding texel reflects
+//! a · (its incoming fluence) / 2π in every direction, iterated bounce by bounce until total
+//! fluence changes by under 0.1%.
+
+use std::f64::consts::TAU;
+
+/// A GI scene as a texel grid, row by row from the top.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GiScene {
+    pub size: (u32, u32),
+    /// Radiance each texel emits, linear RGB.
+    pub emission: Vec<[f32; 3]>,
+    /// The share of incoming light each occluding texel reflects, per channel.
+    pub albedo: Vec<[f32; 3]>,
+    /// 0 (clear) to 1 (opaque).
+    pub opacity: Vec<f32>,
+    /// What rays leaving the grid see.
+    pub sky: [f32; 3],
+}
+
+impl GiScene {
+    /// A clear, dark grid with a black sky.
+    pub fn new((w, h): (u32, u32)) -> GiScene {
+        let n = w as usize * h as usize;
+        GiScene {
+            size: (w, h),
+            emission: vec![[0.0; 3]; n],
+            albedo: vec![[0.0; 3]; n],
+            opacity: vec![0.0; n],
+            sky: [0.0; 3],
+        }
+    }
+
+    pub fn index(&self, x: u32, y: u32) -> usize {
+        y as usize * self.size.0 as usize + x as usize
+    }
+}
+
+/// A traced scene: each texel's fluence at its center, each occluding texel's reflected
+/// radiance, and how many bounce passes converged it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Traced {
+    pub size: (u32, u32),
+    pub fluence: Vec<[f64; 3]>,
+    pub reflected: Vec<[f64; 3]>,
+    pub bounces: u32,
+}
+
+impl Traced {
+    pub fn index(&self, x: u32, y: u32) -> usize {
+        y as usize * self.size.0 as usize + x as usize
+    }
+}
+
+/// The angle offset for a point, in [0, 1) of one step: a fixed hash of its texel, so
+/// neighbours' directions don't line up.
+fn offset((x, y): (f64, f64)) -> f64 {
+    let v = 0.618_033_988_75 * x.floor() + 0.754_877_666_25 * y.floor();
+    v - v.floor()
+}
+
+/// The radiance arriving at `p` from direction `theta`, the starting texel skipped.
+fn radiance(
+    scene: &GiScene,
+    reflected: Option<&[[f64; 3]]>,
+    p: (f64, f64),
+    theta: f64,
+) -> [f64; 3] {
+    let (w, h) = (scene.size.0 as i64, scene.size.1 as i64);
+    let (dx, dy) = (engine_core::math::cos(theta), engine_core::math::sin(theta));
+    let (mut cx, mut cy) = (p.0.floor() as i64, p.1.floor() as i64);
+    let step_x = if dx > 0.0 { 1 } else { -1 };
+    let step_y = if dy > 0.0 { 1 } else { -1 };
+    let next = |c: i64, pos: f64, d: f64| {
+        if d == 0.0 {
+            f64::INFINITY
+        } else {
+            let edge = if d > 0.0 { c as f64 + 1.0 } else { c as f64 };
+            (edge - pos) / d
+        }
+    };
+    let (mut t_x, mut t_y) = (next(cx, p.0, dx), next(cy, p.1, dy));
+    let (dt_x, dt_y) = (
+        if dx == 0.0 {
+            f64::INFINITY
+        } else {
+            (1.0 / dx).abs()
+        },
+        if dy == 0.0 {
+            f64::INFINITY
+        } else {
+            (1.0 / dy).abs()
+        },
+    );
+    let mut sum = [0.0f64; 3];
+    let mut transmit = 1.0f64;
+    loop {
+        // Into the next texel at `enter`, out of it at the nearer of the next boundaries.
+        let enter = if t_x < t_y {
+            cx += step_x;
+            t_x += dt_x;
+            t_x - dt_x
+        } else {
+            cy += step_y;
+            t_y += dt_y;
+            t_y - dt_y
+        };
+        let length = t_x.min(t_y) - enter;
+        if cx < 0 || cy < 0 || cx >= w || cy >= h {
+            for (s, k) in sum.iter_mut().zip(scene.sky) {
+                *s += transmit * k as f64;
+            }
+            return sum;
+        }
+        let i = (cy * w + cx) as usize;
+        let alpha = scene.opacity[i] as f64;
+        let emission = scene.emission[i].map(f64::from);
+        if alpha > 0.0 {
+            let pass = engine_core::math::pow(1.0 - alpha, length);
+            let bounce = reflected.map_or([0.0; 3], |r| r[i]);
+            for c in 0..3 {
+                sum[c] += transmit * (emission[c] + bounce[c]) * (1.0 - pass);
+            }
+            transmit *= pass;
+        } else {
+            for c in 0..3 {
+                sum[c] += transmit * emission[c] * length;
+            }
+        }
+        if transmit < 1e-9 {
+            return sum;
+        }
+    }
+}
+
+/// The fluence at `p` (texel units, the grid's top left at 0, 0) from `rays` evenly spaced
+/// directions, given each texel's reflected radiance (none: direct light only).
+pub fn fluence_at(
+    scene: &GiScene,
+    reflected: Option<&[[f64; 3]]>,
+    p: (f64, f64),
+    rays: u32,
+) -> [f64; 3] {
+    let turn = offset(p);
+    let weight = TAU / rays as f64;
+    let mut sum = [0.0; 3];
+    for k in 0..rays {
+        let theta = (k as f64 + turn) * weight;
+        let l = radiance(scene, reflected, p, theta);
+        for c in 0..3 {
+            sum[c] += l[c] * weight;
+        }
+    }
+    sum
+}
+
+/// The most bounce passes [`trace`] makes before giving up on converging.
+pub const MAX_BOUNCES: u32 = 64;
+
+/// Traces `scene` with `rays` directions a point: occluding texels' reflected light, bounce
+/// by bounce until total fluence over them changes by under 0.1%, then every texel's fluence
+/// at its center.
+pub fn trace(scene: &GiScene, rays: u32) -> Traced {
+    let (w, h) = scene.size;
+    let n = scene.opacity.len();
+    let reflecting: Vec<usize> = (0..n)
+        .filter(|&i| scene.opacity[i] > 0.0 && scene.albedo[i].iter().any(|&a| a > 0.0))
+        .collect();
+    let center = |i: usize| ((i as u32 % w) as f64 + 0.5, (i as u32 / w) as f64 + 0.5);
+    let mut reflected = vec![[0.0f64; 3]; n];
+    let mut bounces = 1;
+    let mut last_total = 0.0;
+    if !reflecting.is_empty() {
+        for pass in 1..=MAX_BOUNCES {
+            bounces = pass;
+            let mut next = reflected.clone();
+            let mut total = 0.0;
+            for &i in &reflecting {
+                let phi = fluence_at(scene, Some(&reflected), center(i), rays);
+                for c in 0..3 {
+                    next[i][c] = scene.albedo[i][c] as f64 * phi[c] / TAU;
+                    total += phi[c];
+                }
+            }
+            reflected = next;
+            if pass > 1 && (total - last_total).abs() <= 0.001 * total.abs() {
+                break;
+            }
+            last_total = total;
+        }
+    }
+    let fluence = (0..n)
+        .map(|i| fluence_at(scene, Some(&reflected), center(i), rays))
+        .collect();
+    let _ = h;
+    Traced {
+        size: scene.size,
+        fluence,
+        reflected,
+        bounces,
+    }
+}
