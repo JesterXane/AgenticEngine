@@ -14,8 +14,8 @@
 //!
 //! Fluence at a point is the radiance summed over the full circle of directions, sampled at
 //! evenly spaced angles turned by a fixed offset for the point. An occluding texel reflects
-//! a · (its incoming fluence) / 2π in every direction, iterated bounce by bounce until total
-//! fluence changes by under 0.1%.
+//! a · (its incoming fluence) / 2π in every direction, iterated bounce by bounce until the added
+//! light shrinks by a steady ratio, when the geometric rest of the series is added.
 
 use std::f64::consts::TAU;
 
@@ -59,6 +59,8 @@ pub struct Traced {
     pub fluence: Vec<[f64; 3]>,
     pub reflected: Vec<[f64; 3]>,
     pub bounces: u32,
+    /// Whether the bounce settled before [`MAX_BOUNCES`] (always, with nothing to bounce off).
+    pub converged: bool,
 }
 
 impl Traced {
@@ -201,10 +203,12 @@ pub fn radiance_bins(
 pub const MAX_BOUNCES: u32 = 64;
 
 /// Traces `scene` with `rays` directions a point: occluding texels' reflected light, bounce
-/// by bounce until total fluence over them changes by under 0.1%, then every texel's fluence
-/// at its center.
+/// by bounce until the added light shrinks by a steady ratio (in total and in every texel), then
+/// with the geometric rest of
+/// the series added once that estimate settles within 0.1%; then every texel's fluence at its
+/// center.
 pub fn trace(scene: &GiScene, rays: u32) -> Traced {
-    let (w, h) = scene.size;
+    let w = scene.size.0;
     let n = scene.opacity.len();
     let reflecting: Vec<usize> = (0..n)
         .filter(|&i| {
@@ -214,34 +218,78 @@ pub fn trace(scene: &GiScene, rays: u32) -> Traced {
     let center = |i: usize| ((i as u32 % w) as f64 + 0.5, (i as u32 / w) as f64 + 0.5);
     let mut reflected = vec![[0.0f64; 3]; n];
     let mut bounces = 1;
-    let mut last_total = 0.0;
+    let mut converged = reflecting.is_empty();
     if !reflecting.is_empty() {
+        // Each pass adds the next bounce. Once the added light shrinks by a steady ratio r, the
+        // rest is a geometric series: Δ·r / (1 − r) per texel (`DECISIONS.md`, "3b-GI M1
+        // step 3").
+        let (mut ratios, mut last_change, mut last_estimate) = (Vec::new(), 0.0, f64::NAN);
+        let mut last_delta = vec![[0.0f64; 3]; n];
         for pass in 1..=MAX_BOUNCES {
             bounces = pass;
             let mut next = reflected.clone();
-            let mut total = 0.0;
             for &i in &reflecting {
                 let phi = fluence_at(scene, Some(&reflected), center(i), rays);
                 for c in 0..3 {
                     next[i][c] = scene.albedo[i][c] as f64 * phi[c] / TAU;
-                    total += phi[c];
                 }
             }
-            reflected = next;
-            if pass > 1 && (total - last_total).abs() <= 0.001 * total.abs() {
+            let change: f64 = reflecting
+                .iter()
+                .flat_map(|&i| (0..3).map(move |c| (i, c)))
+                .map(|(i, c)| (next[i][c] - reflected[i][c]).abs())
+                .sum();
+            if change == 0.0 {
+                reflected = next;
+                converged = true;
                 break;
             }
-            last_total = total;
+            if last_change > 0.0 {
+                ratios.push(change / last_change);
+            }
+            let r = ratios.last().copied().unwrap_or(0.0);
+            if r > 0.0 && r < 1.0 {
+                let tail = r / (1.0 - r);
+                let extrapolated: Vec<[f64; 3]> = (0..n)
+                    .map(|i| [0, 1, 2].map(|c| next[i][c] + (next[i][c] - reflected[i][c]) * tail))
+                    .collect();
+                let estimate: f64 = reflecting.iter().flat_map(|&i| extrapolated[i]).sum();
+                // Steady over 3 passes in total, and in each texel's own increments, so the
+                // series' shape has settled too.
+                let each = reflecting.iter().all(|&i| {
+                    (0..3).all(|c| {
+                        let (now, before) = (next[i][c] - reflected[i][c], last_delta[i][c]);
+                        before.abs() < 1e-12 * last_change || (now / before / r - 1.0).abs() <= 0.01
+                    })
+                });
+                let steady = each
+                    && ratios.len() >= 3
+                    && ratios[ratios.len() - 3..]
+                        .iter()
+                        .all(|q| (q / r - 1.0).abs() <= 0.01);
+                let settled = (estimate - last_estimate).abs() <= 0.001 * estimate;
+                last_estimate = estimate;
+                if steady && settled {
+                    reflected = extrapolated;
+                    converged = true;
+                    break;
+                }
+            }
+            for &i in &reflecting {
+                last_delta[i] = [0, 1, 2].map(|c| next[i][c] - reflected[i][c]);
+            }
+            reflected = next;
+            last_change = change;
         }
     }
     let fluence = (0..n)
         .map(|i| fluence_at(scene, Some(&reflected), center(i), rays))
         .collect();
-    let _ = h;
     Traced {
         size: scene.size,
         fluence,
         reflected,
         bounces,
+        converged,
     }
 }

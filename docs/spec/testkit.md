@@ -63,14 +63,18 @@ Tests: `tests/pixels.rs`.
     - A ray leaving the grid sees the sky through whatever transmittance is left.
 - **`fluence_at(scene, reflected, point, rays)`** sums radiance over `rays` evenly spaced directions, turned by a fixed offset hashed from the point's texel, times 2π / rays.
 - **`radiance_bins(scene, reflected, point, rays_per_bin)`** gives the mean radiance in each of `BINS` (64) equal arcs, from the same rays `fluence_at` casts, so the bins times 2π / 64 add up to the fluence.
-- **`trace(scene, rays)`** gives `Traced { fluence, reflected, bounces }`. Each occluding texel with albedo reflects a · (its incoming fluence) / 2π in every direction. Bounces iterate (at most `MAX_BOUNCES`, 64) until total fluence over those texels changes by under 0.1%. Fluence is then taken at every texel's center. It's deterministic, bit for bit.
+- **`trace(scene, rays)`** gives `Traced { fluence, reflected, bounces, converged }`. Each occluding texel with albedo reflects a · (its incoming fluence) / 2π in every direction, and bounces iterate.
+    - **Stopping (`DECISIONS.md`, "3b-GI M1 step 3"):** once the added light shrinks by a steady ratio r (over 3 passes in total, and within 1% in every texel), the geometric rest Δ·r / (1 − r) is added per texel. That happens once the estimate settles within 0.1%; `converged` is false if `MAX_BOUNCES` (64) comes first.
+    - Fluence is then taken at every texel's center. It's deterministic, bit for bit.
+    - In release, the 128² closed boxes at albedo 0.9 and 0.99 settle in 53 passes.
 
 Tests: `tests/gi_reference.rs`, natively and in the browser (4 s there):
 - an 8-texel disc against the exact angle its texel squares subtend, within 0.2% at 5 distances and 3 directions;
 - an empty grid and the sky;
 - an opaque ring shutting light out, and a half-transparent ring against an independently integrated Beer–Lambert value, within 1%;
 - a glow adding light without shading;
-- bounce adding light, converging, staying under the geometric bound, and being deterministic.
+- bounce adding light, converging, staying under the geometric bound, and being deterministic;
+- bounce reaching the exact fixed point of its rays, solved directly on a small box, within 0.1% at albedo 0.9 and 0.99.
 
 The continuous 2L·asin(R/d) check at R = 64 runs in `cargo xtask gi-reference` (M1 step 3).
 

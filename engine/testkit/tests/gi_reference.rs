@@ -165,6 +165,7 @@ fn bounce_adds_light_converges_and_is_deterministic() {
     let probe = |t: &Traced| t.fluence[t.index(6, 6)][0];
     assert!(probe(&grey) > probe(&dark) * 1.2, "bounce adds light");
     assert_eq!(dark.bounces, 1, "nothing to bounce off black walls");
+    assert!(dark.converged && grey.converged);
     assert!(
         grey.bounces > 1 && grey.bounces < 64,
         "{} bounces",
@@ -174,4 +175,96 @@ fn bounce_adds_light_converges_and_is_deterministic() {
     assert!(probe(&grey) < probe(&dark) / (1.0 - 0.7));
     let again = trace(&build(0.7), 128);
     assert_eq!(again.fluence, grey.fluence, "deterministic, bit for bit");
+}
+
+/// A closed 24×24 box, walls one texel thick of `albedo`, a light of radiance 4 in the middle.
+fn small_box(albedo: f32) -> GiScene {
+    let mut scene = GiScene::new((24, 24));
+    for i in 0..24 {
+        for (x, y) in [(i, 0), (i, 23), (0, i), (23, i)] {
+            let at = scene.index(x, y);
+            scene.opacity[at] = [1.0; 3];
+            scene.albedo[at] = [albedo; 3];
+        }
+    }
+    let at = scene.index(12, 12);
+    scene.emission[at] = [4.0; 3];
+    scene.opacity[at] = [1.0; 3];
+    scene
+}
+
+/// The exact fixed point of the bounce with `rays` rays, reflected = (a / 2π)(direct + K
+/// reflected), on the grey walls' first channel: the fluence is linear in reflected light, so
+/// K's columns come from lighting one wall texel at a time; the system is solved directly.
+fn exact_reflected(scene: &GiScene, rays: u32) -> Vec<(usize, f64)> {
+    let w = scene.size.0;
+    let walls: Vec<usize> = (0..scene.opacity.len())
+        .filter(|&i| scene.albedo[i][0] > 0.0)
+        .collect();
+    let center = |i: usize| ((i as u32 % w) as f64 + 0.5, (i as u32 / w) as f64 + 0.5);
+    let m = walls.len();
+    let zero = vec![[0.0; 3]; scene.opacity.len()];
+    let direct: Vec<f64> = walls
+        .iter()
+        .map(|&i| fluence_at(scene, Some(&zero), center(i), rays)[0])
+        .collect();
+    // Rows: (I − A K) x = A direct, augmented.
+    let mut rows = vec![vec![0.0; m + 1]; m];
+    for (r, &i) in walls.iter().enumerate() {
+        let a = scene.albedo[i][0] as f64 / TAU;
+        rows[r][r] += 1.0;
+        rows[r][m] = a * direct[r];
+    }
+    for (col, &j) in walls.iter().enumerate() {
+        let mut unit = zero.clone();
+        unit[j] = [1.0; 3];
+        for (r, &i) in walls.iter().enumerate() {
+            let k = fluence_at(scene, Some(&unit), center(i), rays)[0] - direct[r];
+            rows[r][col] -= scene.albedo[i][0] as f64 / TAU * k;
+        }
+    }
+    // Gaussian elimination with partial pivoting.
+    for c in 0..m {
+        let pivot = (c..m)
+            .max_by(|&a, &b| rows[a][c].abs().total_cmp(&rows[b][c].abs()))
+            .unwrap();
+        rows.swap(c, pivot);
+        let pivot_row = rows[c].clone();
+        for (r, row) in rows.iter_mut().enumerate() {
+            if r != c {
+                let f = row[c] / pivot_row[c];
+                for (v, p) in row[c..].iter_mut().zip(&pivot_row[c..]) {
+                    *v -= f * p;
+                }
+            }
+        }
+    }
+    walls
+        .iter()
+        .enumerate()
+        .map(|(r, &i)| (i, rows[r][m] / rows[r][r]))
+        .collect()
+}
+
+#[test]
+fn bounce_reaches_the_exact_fixed_point_of_its_rays() {
+    // `DECISIONS.md`, "3b-GI M1 step 3": with the geometric tail added, within 0.1% of the
+    // directly solved fixed point, even at albedo 0.99 (about 690 plain passes).
+    for albedo in [0.9, 0.99] {
+        let scene = small_box(albedo);
+        let traced = trace(&scene, 64);
+        assert!(
+            traced.converged,
+            "albedo {albedo}: {} passes",
+            traced.bounces
+        );
+        for (i, want) in exact_reflected(&scene, 64) {
+            let got = traced.reflected[i][0];
+            assert!(
+                (got / want - 1.0).abs() <= 0.001,
+                "albedo {albedo}, texel {i}: {got} against {want} after {} passes",
+                traced.bounces
+            );
+        }
+    }
 }
