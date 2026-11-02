@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgenticEngine look test</title>
+  <style>
+    /* The itch.io upload's start page (DECISIONS.md, "3b-P gate, itch.io packaging"): itch.io
+       shows this page in an iframe, so a URL query can't be typed; each button reloads the
+       page with its query, and with one the look test (or its bench) runs as it does locally. */
+    html, body { margin: 0; height: 100%; background: #0d0b14; overflow: hidden; }
+    #menu {
+      box-sizing: border-box; height: 100%; padding: 24px 16px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+      color: #f2ecdf; font: 16px/1.4 system-ui, sans-serif; text-align: center;
+    }
+    #menu h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; }
+    #menu p { margin: 0 0 8px; max-width: 32em; color: #c8bfd8; }
+    #menu a {
+      display: block; width: min(320px, 100%); padding: 14px 16px; border-radius: 10px;
+      background: #2a2340; color: #f2ecdf; text-decoration: none; font-weight: 600;
+    }
+    #menu a:hover, #menu a:focus { background: #3b3158; }
+    #menu a small { display: block; font-weight: 400; color: #c8bfd8; }
+  </style>
+</head>
+<body>
+  <div id="menu">
+    <h1>AgenticEngine look test</h1>
+    <p>The 3b look test, and its benchmark. A bench takes a few minutes; keep this tab in front, then copy or download the report it shows.</p>
+    <a href="?look">Look test<small>The diorama; Space switches to the feature grid</small></a>
+    <a href="?bench=phone">Bench: phone<small>1920×1080, the phone floor</small></a>
+    <a href="?bench=deck">Bench: deck<small>1280×800, the Steam Deck floor</small></a>
+    <a href="?bench=desktop">Bench: desktop<small>2560×1440, the desktop floor</small></a>
+  </div>
+  <script type="module">
+    if (location.search) {
+      document.getElementById('menu').remove();
+      document.body.style.overflow = location.search.startsWith('?bench') ? 'auto' : 'hidden';
+      const { default: init } = await import('./look_test.js');
+      init();
+    }
+  </script>
+</body>
+</html>

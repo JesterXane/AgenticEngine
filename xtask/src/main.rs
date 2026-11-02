@@ -14,6 +14,7 @@ mod safari;
 mod sha256;
 mod tools;
 mod web;
+mod zip;
 
 use web::BrowserGpu;
 
@@ -57,10 +58,11 @@ enum Task {
     GenLookArt,
     /// The timing harness: `look-test-bench` in release with these arguments.
     Bench(Vec<String>),
+    /// [`web::package_itch`]: the look test's web build as an itch.io upload.
+    PackageItch,
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask fetch-tools | \
-                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>] [--frames <warm-up> <measured>] [--save] [--compare <file>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask fetch-tools |                      cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -80,6 +82,7 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         }
         [task] if task == "gen-look-art" => Ok(Task::GenLookArt),
         [task, rest @ ..] if task == "bench" => Ok(Task::Bench(rest.to_vec())),
+        [task] if task == "package-itch" => Ok(Task::PackageItch),
         [task, manifest, out] if task == "pack-atlas" => Ok(Task::PackAtlas {
             manifest: manifest.clone(),
             out: out.clone(),
@@ -261,6 +264,23 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(Task::PackageItch) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web::package_itch(&cargo, &root()) {
+                Ok((path, size)) => {
+                    eprintln!(
+                        "Packed {} ({:.1} MB) for itch.io: upload it to the Draft project as an HTML game.",
+                        path.display(),
+                        size as f64 / 1e6
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("FAILED: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Task::Bench(args)) => {
             // The look test's timing harness (`DECISIONS.md`, "3b-P step 5" rows), in release.
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
@@ -379,6 +399,7 @@ mod tests {
             ]))
         );
         assert_eq!(args(&["bench"]), Ok(Task::Bench(vec![])));
+        assert_eq!(args(&["package-itch"]), Ok(Task::PackageItch));
         assert!(args(&["bake-font", "a", "b", "c", "d"]).is_err());
     }
 

@@ -199,6 +199,47 @@ pub fn demo_files(root: &Path, package: &str) -> DemoFiles {
     }
 }
 
+/// The itch.io upload's files (`DECISIONS.md`, "3b-P gate, itch.io packaging"), each name and
+/// where it comes from: the start page as `index.html`, then the look test's web bindings.
+pub fn itch_files(root: &Path) -> Vec<(String, PathBuf)> {
+    let files = demo_files(root, "look-test");
+    vec![
+        (
+            "index.html".into(),
+            root.join("examples/look-test/web/itch.html"),
+        ),
+        ("look_test.js".into(), files.out.join("look_test.js")),
+        ("look_test_bg.wasm".into(), files.final_wasm),
+    ]
+}
+
+/// Where the itch.io upload is written.
+pub fn itch_zip(root: &Path) -> PathBuf {
+    root.join("target/itch/look-test.zip")
+}
+
+/// Builds the look test's web demo and packs [`itch_files`] into [`itch_zip`] as a stored zip;
+/// returns the zip's path and size.
+pub fn package_itch(cargo: &str, root: &Path) -> Result<(PathBuf, usize), String> {
+    build_demo(cargo, root, "look-test")?;
+    let mut contents = Vec::new();
+    for (name, path) in itch_files(root) {
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        contents.push((name, bytes));
+    }
+    let entries: Vec<(&str, &[u8])> = contents
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let zip = crate::zip::stored_zip(&entries)?;
+    let out = itch_zip(root);
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(&out, &zip).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok((out, zip.len()))
+}
+
 /// Builds `package`'s web demo: its library as release WebAssembly, then wasm-bindgen's web
 /// bindings next to its page (`examples/<package>/web/index.html`). Returns the final `.wasm`.
 pub fn build_demo(cargo: &str, root: &Path, package: &str) -> Result<PathBuf, String> {
@@ -306,6 +347,42 @@ mod tests {
             webdriver_path(root, BrowserGpu::SwiftShader),
             webdriver_path(root, BrowserGpu::WebGpu)
         );
+    }
+
+    #[test]
+    fn the_itch_package_is_the_start_page_and_the_look_tests_bindings() {
+        // `DECISIONS.md`, "3b-P gate, itch.io packaging".
+        let files = itch_files(Path::new("/repo"));
+        let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["index.html", "look_test.js", "look_test_bg.wasm"]);
+        assert_eq!(
+            files[0].1,
+            Path::new("/repo/examples/look-test/web/itch.html")
+        );
+        assert_eq!(
+            files[1].1,
+            Path::new("/repo/target/look-test-web/look_test.js")
+        );
+        assert_eq!(
+            files[2].1,
+            Path::new("/repo/target/look-test-web/look_test_bg.wasm")
+        );
+        assert_eq!(
+            itch_zip(Path::new("/repo")),
+            Path::new("/repo/target/itch/look-test.zip")
+        );
+    }
+
+    #[test]
+    fn the_start_page_offers_the_look_test_and_each_benchs_floor() {
+        let page = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/look-test/web/itch.html"),
+        )
+        .unwrap();
+        for query in ["?look", "?bench=phone", "?bench=deck", "?bench=desktop"] {
+            assert!(page.contains(&format!("\"{query}\"")), "{query}");
+        }
+        assert!(page.contains("import('./look_test.js')"), "loads the build");
     }
 
     #[test]
