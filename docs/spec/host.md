@@ -66,6 +66,18 @@ Tests: `tests/translate.rs`.
     - Corrupt saves move to `agentic-save:<namespace>.corrupt-<n>`.
     - Storage is looked up on every call, so blocked storage (where reading `window.localStorage` throws), missing storage and full storage all become errors that the save store degrades on.
 
+## Quality tiers (`quality`, 3b-P gate)
+
+`DECISIONS.md`, the "3b-P gate, traits 33 and 34" rows and "3b-P gate, quality tiers in the API".
+- **`GraphicsConfig::quality`** takes `Quality::{Auto, High, Medium, Low}`, Auto by default:
+    - **High:** 4× MSAA, render scale 1, every effect.
+    - **Medium:** 4× MSAA, render scale 0.75, every effect.
+    - **Low:** 1× MSAA, render scale 0.75, no motion blur.
+    - **Auto** picks High natively (desktop, Deck), Medium on WebGPU (phones, WebGPU browsers) and Low on WebGL2.
+- **Overrides:** `samples`, `render_scale` and `motion_blur` are `Option`s. `None` takes the tier's value. `quality_settings(tier)` resolves them.
+- **The display** opens the renderer with the resolved samples and render scale, and turns motion blur off where the tier says so or the device lacks it (`Renderer::set_motion_blur`).
+- Tests: `tests/quality.rs` (natively and in the browser).
+
 ## Display (`display`)
 
 - **Startup:**

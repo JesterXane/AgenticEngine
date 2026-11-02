@@ -87,14 +87,19 @@ impl Display {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&gpu.device, &config);
+        // The quality tier's settings for this device, with the game's overrides.
+        let quality = settings.quality_settings(gpu.tier());
         // A new renderer renders HDR where the device can; the game may turn it off.
-        let mut renderer = Renderer::with_samples(&gpu, settings.samples).map_err(failed)?;
+        let mut renderer = Renderer::with_samples(&gpu, quality.samples).map_err(failed)?;
+        if !quality.motion_blur || !renderer.motion_blur_supported() {
+            renderer.set_motion_blur(false).map_err(failed)?;
+        }
         if !settings.hdr {
             renderer.set_hdr(&gpu, false).map_err(failed)?;
         }
         renderer.set_clock(clock);
         let presenter = Presenter::new(&gpu, format);
-        let mut scale = RenderScale::new(settings.quality);
+        let mut scale = RenderScale::new(quality.render_scale);
         if let Some(budget) = settings.dynamic_budget_ms {
             scale = scale.with_dynamic(budget);
         }

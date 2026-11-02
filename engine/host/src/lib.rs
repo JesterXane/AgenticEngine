@@ -8,6 +8,7 @@ mod game;
 pub mod gpu_choice;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hdr_output;
+pub mod quality;
 mod runner;
 pub mod translate;
 pub mod unsupported;

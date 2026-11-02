@@ -1330,6 +1330,36 @@ fn draw_motion_blur(r: Rasterizer, hdr: bool, pan: bool) -> [Vec<u8>; 2] {
 }
 
 #[test]
+fn motion_blur_can_be_turned_off_for_every_scene() {
+    // A quality tier turns it off (`DECISIONS.md`, "3b-P gate, quality tiers in the API"): the
+    // scene's motion blur is then ignored, with no motion passes or targets.
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let draw = |allowed: bool, on: bool| {
+        let mut renderer = common::renderer(&gpu, 4);
+        assert!(renderer.motion_blur(), "on by default where supported");
+        renderer.set_motion_blur(allowed).unwrap();
+        assert_eq!(renderer.motion_blur(), allowed);
+        let target = Target::new(&gpu, common::BLUR_SIZE);
+        common::draw_motion_blur_scene(&gpu, &mut renderer, &target, false, on);
+        let cost = renderer.last_frame_cost().unwrap().clone();
+        (block_on(read_rgba(&gpu, &target)).unwrap(), cost)
+    };
+    let (blurred, with) = draw(true, true);
+    let (off, without) = draw(false, true);
+    let (still, _) = draw(true, false);
+    assert!(blurred != still, "the scene blurs when allowed");
+    assert!(
+        off == still,
+        "turned off, it draws as if the scene had none"
+    );
+    let labels = |c: &engine_render::coverage::FrameCost| {
+        c.passes.iter().filter(|p| p.label == "motion").count()
+    };
+    assert!(labels(&with) > 0 && labels(&without) == 0);
+    assert!(without.memory < with.memory);
+}
+
+#[test]
 fn native_adapters_are_the_native_tier_with_their_own_capabilities() {
     use engine_render::gpu::Tier;
     for r in NATIVE {

@@ -2202,6 +2202,8 @@ pub struct Renderer {
     /// Whether the device has motion blur: not the WebGL2 tier, with float targets and two
     /// color attachments.
     motion_blur: bool,
+    /// Whether motion blur is turned on (`Renderer::set_motion_blur`); only where supported.
+    motion_blur_on: bool,
     /// The second scene target, which distortion resamples the scene into.
     scene_target_b: Option<Offscreen>,
     /// Whether the device renders, blends and filters offset buffers ([`OFFSET_FORMAT`], the
@@ -2573,6 +2575,7 @@ impl Renderer {
             motion_blur: caps.tier != Tier::WebGl2
                 && caps.float_targets
                 && caps.color_attachments >= 2,
+            motion_blur_on: true,
             scene_target_b: None,
             distortion: caps.float_targets,
             distortion_instances: None,
@@ -2623,6 +2626,22 @@ impl Renderer {
     /// Whether motion blur draws: on backends other than GL (WebGL2 is the baseline tier).
     pub fn motion_blur_supported(&self) -> bool {
         self.motion_blur
+    }
+
+    /// Whether scenes' motion blur draws: supported and not turned off.
+    pub fn motion_blur(&self) -> bool {
+        self.motion_blur && self.motion_blur_on
+    }
+
+    /// Turns motion blur on or off for every scene (`DECISIONS.md`, "3b-P gate, quality tiers in
+    /// the API"): off, scenes' motion blur settings are ignored and its passes and targets aren't
+    /// made. Turning it on fails where it isn't supported ([`Renderer::motion_blur_supported`]).
+    pub fn set_motion_blur(&mut self, on: bool) -> Result<(), String> {
+        if on && !self.motion_blur {
+            return Err("motion blur isn't supported on this device".into());
+        }
+        self.motion_blur_on = on;
+        Ok(())
     }
 
     /// Whether frames render in HDR. A new renderer does where the device can
@@ -4246,7 +4265,7 @@ impl Renderer {
         let moving: Vec<bool> = (0..groups.len())
             .map(|i| {
                 let draws = &batches.draws[runs[i].clone()];
-                self.motion_blur
+                self.motion_blur()
                     && blur.is_on()
                     && draws.iter().any(|d| {
                         matches!(

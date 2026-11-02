@@ -1,10 +1,12 @@
 //! What a game gives the host.
 
 use crate::gpu_choice::GraphicsPreference;
+use crate::quality::{Quality, QualitySettings};
 use crate::unsupported::UnsupportedText;
 use engine_platform::input::{ActionMap, InputFrame};
 use engine_platform::viewport::{Fit, Viewport};
 use engine_render::color::Color;
+use engine_render::gpu::Tier;
 use engine_render::gpu::{Gpu, Target};
 use engine_render::renderer::Renderer;
 use engine_render::scene::Scene;
@@ -12,10 +14,16 @@ use engine_render::scene::Scene;
 /// How the host draws (`DECISIONS.md`, "Window surface").
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraphicsConfig {
-    /// MSAA samples: 1 or 4.
-    pub samples: u32,
-    /// The render scale's quality factor, 0.5 to 1 (`engine_render::scale`).
-    pub quality: f64,
+    /// The quality tier (`crate::quality`): Auto picks High natively, Medium on WebGPU and Low
+    /// on WebGL2.
+    pub quality: Quality,
+    /// MSAA samples, 1 or 4; `None` takes the tier's.
+    pub samples: Option<u32>,
+    /// The render scale's quality factor, 0.5 to 1 (`engine_render::scale`); `None` takes the
+    /// tier's.
+    pub render_scale: Option<f64>,
+    /// Whether scenes' motion blur draws where the device has it; `None` takes the tier's.
+    pub motion_blur: Option<bool>,
     /// A frame budget in milliseconds turns on dynamic resolution.
     pub dynamic_budget_ms: Option<f64>,
     pub vsync: bool,
@@ -43,12 +51,14 @@ pub struct GraphicsConfig {
 }
 
 impl Default for GraphicsConfig {
-    /// 4x MSAA, full quality, no dynamic resolution, vsync, black bars, HDR rendering and
-    /// output at the display's levels, WebGPU first.
+    /// The Auto tier, no dynamic resolution, vsync, black bars, HDR rendering and output at the
+    /// display's levels, WebGPU first.
     fn default() -> Self {
         GraphicsConfig {
-            samples: 4,
-            quality: 1.0,
+            quality: Quality::Auto,
+            samples: None,
+            render_scale: None,
+            motion_blur: None,
             dynamic_budget_ms: None,
             vsync: true,
             bar_color: Color::BLACK,
@@ -59,6 +69,18 @@ impl Default for GraphicsConfig {
             hdr_signal: HdrSignal::Auto,
             preference: GraphicsPreference::Auto,
             unsupported: UnsupportedText::default(),
+        }
+    }
+}
+
+impl GraphicsConfig {
+    /// The tier's settings for a device of `tier`, with the game's overrides.
+    pub fn quality_settings(&self, tier: Tier) -> QualitySettings {
+        let preset = self.quality.settings(tier);
+        QualitySettings {
+            samples: self.samples.unwrap_or(preset.samples),
+            render_scale: self.render_scale.unwrap_or(preset.render_scale),
+            motion_blur: self.motion_blur.unwrap_or(preset.motion_blur),
         }
     }
 }
