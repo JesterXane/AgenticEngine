@@ -169,6 +169,34 @@ pub fn fluence_at(
     sum
 }
 
+/// How many angle bins [`radiance_bins`] splits the circle into (`DECISIONS.md`, "3b-GI M1, the
+/// scene set").
+pub const BINS: usize = 64;
+
+/// The mean radiance arriving at `p` within each of [`BINS`] equal arcs, bin k nominally
+/// k / BINS to (k + 1) / BINS of a turn (angles as [`fluence_at`]'s, y down). Each bin takes
+/// `rays_per_bin` of the rays [`fluence_at`] would cast with `rays_per_bin × BINS`, so the
+/// bins times 2π / BINS add up to that fluence.
+pub fn radiance_bins(
+    scene: &GiScene,
+    reflected: Option<&[[f64; 3]]>,
+    p: (f64, f64),
+    rays_per_bin: u32,
+) -> Vec<[f64; 3]> {
+    let rays = rays_per_bin * BINS as u32;
+    let turn = offset(p);
+    let step = TAU / rays as f64;
+    let mut bins = vec![[0.0; 3]; BINS];
+    for j in 0..rays {
+        let l = radiance(scene, reflected, p, (j as f64 + turn) * step);
+        let bin = &mut bins[(j / rays_per_bin) as usize];
+        for c in 0..3 {
+            bin[c] += l[c] / rays_per_bin as f64;
+        }
+    }
+    bins
+}
+
 /// The most bounce passes [`trace`] makes before giving up on converging.
 pub const MAX_BOUNCES: u32 = 64;
 

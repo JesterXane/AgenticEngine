@@ -3,6 +3,7 @@
 pub mod clock;
 pub mod gi_reference;
 pub mod gi_scenes;
+pub mod gi_sprites;
 pub mod input;
 pub mod pixels;
 pub mod render;

@@ -62,6 +62,7 @@ Tests: `tests/pixels.rs`.
     - A glow (α = 0 in every channel) adds emission × ℓ and shades nothing.
     - A ray leaving the grid sees the sky through whatever transmittance is left.
 - **`fluence_at(scene, reflected, point, rays)`** sums radiance over `rays` evenly spaced directions, turned by a fixed offset hashed from the point's texel, times 2π / rays.
+- **`radiance_bins(scene, reflected, point, rays_per_bin)`** gives the mean radiance in each of `BINS` (64) equal arcs, from the same rays `fluence_at` casts, so the bins times 2π / 64 add up to the fluence.
 - **`trace(scene, rays)`** gives `Traced { fluence, reflected, bounces }`. Each occluding texel with albedo reflects a · (its incoming fluence) / 2π in every direction. Bounces iterate (at most `MAX_BOUNCES`, 64) until total fluence over those texels changes by under 0.1%. Fluence is then taken at every texel's center. It's deterministic, bit for bit.
 
 Tests: `tests/gi_reference.rs`, natively and in the browser (4 s there):
@@ -101,3 +102,22 @@ Tests in `tests/gi_scenes.rs`, natively and in the browser (19 s there):
 - each scene holding what its test needs;
 - the occluder set;
 - glass passing (0.5 × color)² per channel within 1%.
+
+## Directional GI on sprites (`gi_sprites`, 3b-GI M1 step 2b)
+
+`DECISIONS.md`, "3b-GI M1 step 2b, directional light on sprites"; `docs/design/2d-gi.md`, 4.5 and 6.1.
+- **Shading:** each of the 64 bins acts as one of `lit_mapped`'s lights. Its weight is its share of the fluence, per channel, and its direction `toward(k, elevation)` is the bin's middle raised by e toward the viewer.
+    - `normal_shade(bins, n, e)` is Σ weight × max(0, n·d).
+    - `six_way_shade(bins, a, b, e)` is Σ weight × `six_way_light`'s half-axis rule, mixed toward flat by A's alpha.
+    - Both are ratios to the flat sprite's GI light, so they don't depend on GI's calibration.
+- **The sphere:** `engine-render`'s six-way test sphere, 32 texels (`sphere_normal`, and `sphere_maps` quantized to 8 bits as the GPU samples them), at the middle of `gi_scenes::sphere_room(SphereLights::{Orbit(k), Opposite, Strip})`.
+    - It occludes (white, albedo 1). Its texels read GI at `read_point`: one texel past its surface along their outward normal.
+    - `SPHERE_TEXELS` are the 5 texels the six-way test's 12 checks fall on.
+
+Tests in `tests/gi_sprites.rs`, natively and in the browser (9 s there):
+- the bins adding up to the fluence;
+- one bin shading exactly as `engine-render`'s `six_way_light` does for one point light;
+- even light shading by elevation (sin e face-on, cos e / π sideways);
+- the sphere scenes' sphere and lights;
+- the read points;
+- a lamp on the right lighting the right side, and none reaching the left side's edge.

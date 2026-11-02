@@ -486,3 +486,53 @@ pub fn threshold(alpha: f32) -> GiScene {
     draw(&mut scene, &rect((64.0, 64.0), (4.0, 40.0)), &paint);
     scene
 }
+
+/// The sphere scenes' lights (`DECISIONS.md`, "3b-GI M1 step 2b"; design 6.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SphereLights {
+    /// One lamp 32 texels from the sphere's middle at `k` × 45°, counted up from the right
+    /// (`k` from 0 to 7): the moving light.
+    Orbit(u32),
+    /// Lamps left and right.
+    Opposite,
+    /// A 40-texel strip above: a large area light.
+    Strip,
+}
+
+/// A 32-texel sphere (opaque, white: albedo 1, the art's color) at the middle of a grey room,
+/// under `lights`.
+pub fn sphere_room(lights: SphereLights) -> GiScene {
+    use crate::gi_sprites::{SPHERE_CENTER, SPHERE_ORIGIN, sphere_normal};
+    let mut scene = room(128, 0.5);
+    for y in 0..32 {
+        for x in 0..32 {
+            if sphere_normal(x, y).is_some() {
+                let i = scene.index(SPHERE_ORIGIN.0 as u32 + x, SPHERE_ORIGIN.1 as u32 + y);
+                scene.opacity[i] = [1.0; 3];
+                scene.albedo[i] = [1.0; 3];
+            }
+        }
+    }
+    let (cx, cy) = SPHERE_CENTER;
+    match lights {
+        SphereLights::Orbit(k) => {
+            let angle = (k as f64 * 45.0).to_radians();
+            lamp(
+                &mut scene,
+                (cx + 32.0 * math::cos(angle), cy - 32.0 * math::sin(angle)),
+            );
+        }
+        SphereLights::Opposite => {
+            lamp(&mut scene, (cx - 32.0, cy));
+            lamp(&mut scene, (cx + 32.0, cy));
+        }
+        SphereLights::Strip => {
+            draw(
+                &mut scene,
+                &rect((cx, 22.0), (40.0, 4.0)),
+                &Paint::light([2.0; 3]),
+            );
+        }
+    }
+    scene
+}
