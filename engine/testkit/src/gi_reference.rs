@@ -69,7 +69,7 @@ impl Traced {
 
 /// The angle offset for a point, in [0, 1) of one step: a fixed hash of its texel, so
 /// neighbours' directions don't line up.
-fn offset((x, y): (f64, f64)) -> f64 {
+pub(crate) fn offset((x, y): (f64, f64)) -> f64 {
     let v = 0.618_033_988_75 * x.floor() + 0.754_877_666_25 * y.floor();
     v - v.floor()
 }

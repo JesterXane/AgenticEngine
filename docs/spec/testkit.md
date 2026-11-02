@@ -121,3 +121,21 @@ Tests in `tests/gi_sprites.rs`, natively and in the browser (9 s there):
 - the sphere scenes' sphere and lights;
 - the read points;
 - a lamp on the right lighting the right side, and none reaching the left side's edge.
+
+## Height-field GI (`gi_heights`, 3b-GI M1 step 2c)
+
+`DECISIONS.md`, "3b-GI M1 step 2c"; `docs/design/2d-gi.md`, 6.2. The true answer for top-down and isometric scenes.
+- **`HeightScene { size, heights, lamps, sky }`:** each texel holds a column from the floor (height 0) up to its height, in texels. `column(shape, height)` raises one where the shape covers at least half a texel. A `Lamp { center, radius, radiance }` is a sphere.
+- **Transport:** rays go in 3D and are blocked where they pass through a column. The starting texel is skipped. The floor neither occludes nor reflects, so a ray under it passes under the columns. Direct light only: columns are black, and a ray that meets nothing sees the sky.
+- **`fluence_at(scene, point, azimuths, elevations)`** sums radiance over the whole sphere of directions: evenly spaced azimuths (turned by the 2D reference's per-texel offset) times evenly spaced elevations, each ring weighted by its cos(elevation) solid angle.
+- **`visibility(scene, point, lamp, samples)`** is the share of a lamp the point sees, from points spread over its disc by a golden-angle spiral.
+- **The scene:** `gi_scenes::height_walls()` is design 6.2's top-down scene at 16 texels a unit. A lamp of radius 2 sits at height 16 in a room whose walls stand 64 tall, with walls of heights 8, 16 and 32, 12 texels out.
+
+Tests in `tests/gi_heights.rs`, natively and in the browser (1 s there):
+- a lamp against its exact solid angle, within 1%;
+- the sky over the whole sphere;
+- walls casting the shadow their height gives: full shadow and full light where the lamp's extremes say, and a penumbra brightening with distance;
+- the floor neither occluding nor lighting (a lamp below it is seen under a column);
+- the heights scene.
+
+Mutations checked: columns reaching under the floor, and walls 20% short, each fail.

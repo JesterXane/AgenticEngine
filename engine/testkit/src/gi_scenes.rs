@@ -536,3 +536,32 @@ pub fn sphere_room(lights: SphereLights) -> GiScene {
     }
     scene
 }
+
+/// A texel inside each of the heights scene's walls, and the wall's height.
+pub const HEIGHT_WALLS: [((u32, u32), f64); 3] =
+    [((76, 64), 8.0), ((52, 64), 16.0), ((64, 76), 32.0)];
+
+/// Design 6.2's top-down scene at 16 texels a unit (`DECISIONS.md`, "3b-GI M1 step 2c"): a lamp
+/// of radius 2 at height 16 in the middle of a room whose walls stand 64 tall, and walls 4
+/// thick and 16 long, 12 texels out, of heights 8 (right), 16 (left) and 32 (below).
+pub fn height_walls() -> crate::gi_heights::HeightScene {
+    use crate::gi_heights::{HeightScene, Lamp};
+    let mut scene = HeightScene::new((128, 128));
+    for (center, size) in [
+        ((64.0, WALL / 2.0), (128.0, WALL)),
+        ((64.0, 128.0 - WALL / 2.0), (128.0, WALL)),
+        ((WALL / 2.0, 64.0), (WALL, 128.0)),
+        ((128.0 - WALL / 2.0, 64.0), (WALL, 128.0)),
+    ] {
+        scene.column(&rect(center, size), 64.0);
+    }
+    scene.column(&rect((76.0, 64.0), (4.0, 16.0)), 8.0);
+    scene.column(&rect((52.0, 64.0), (4.0, 16.0)), 16.0);
+    scene.column(&rect((64.0, 76.0), (16.0, 4.0)), 32.0);
+    scene.lamps.push(Lamp {
+        center: [64.0, 64.0, 16.0],
+        radius: 2.0,
+        radiance: [8.0; 3],
+    });
+    scene
+}
