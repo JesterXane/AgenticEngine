@@ -61,7 +61,8 @@ Tests: `tests/pixels.rs`.
     - A texel with opacity α > 0 passes (1 − α)^ℓ of the light behind it and adds its radiance (emission plus reflected light) times 1 − (1 − α)^ℓ, so an opaque texel shows exactly its radiance.
     - A glow (α = 0 in every channel) adds emission × ℓ and shades nothing.
     - A ray leaving the grid sees the sky through whatever transmittance is left.
-- **`fluence_at(scene, reflected, point, rays)`** sums radiance over `rays` evenly spaced directions, turned by a fixed offset hashed from the point's texel, times 2π / rays.
+- **`fluence_at(scene, reflected, point, rays)`** sums radiance over `rays` evenly spaced directions, turned by a fixed offset hashed from the point's texel, times 2π / rays. That grid brings reflected light, glows and the sky.
+- **Light shapes:** `emitters(scene)` groups emitting occluder texels (some opacity and emission) 8-connected into light shapes. Each shape's emission is integrated over the angle it spans from the point, at 16× the grid's density (at least 8 rays), counting only that shape's light; a point inside a shape samples the whole circle (`DECISIONS.md`, "3b-GI M1, 2D emitter spans"). `fluence_with` takes the shapes found once.
 - **`radiance_bins(scene, reflected, point, rays_per_bin)`** gives the mean radiance in each of `BINS` (64) equal arcs, from the same rays `fluence_at` casts, so the bins times 2π / 64 add up to the fluence.
 - **`reflecting(scene)`** lists the texels that reflect: occluding, with some albedo, and on a surface, meaning at least one free neighbour of 8 (outside the grid counts as free). Buried texels stay dark (`DECISIONS.md`, "3b-GI M1, after the first reference run"). `texel_center(size, i)` gives a texel's middle.
 - **`trace(scene, rays)`** gives `Traced { fluence, reflected, bounces, converged }`. Each occluding texel with albedo reflects a · (its incoming fluence) / 2π in every direction, and bounces iterate.
@@ -80,6 +81,9 @@ Tests: `tests/gi_reference.rs`, natively and in the browser (4 s there):
 - bounce adding light, converging, staying under the geometric bound, and being deterministic;
 - bounce reaching the exact fixed point of its rays, solved directly, within 0.1% in small boxes: albedo 0.9 and 0.99, walls 3 thick, and a 10×10 block;
 - `lit_wall` and a sphere room converging at 32 rays;
+- a 2×2 light 130 texels off at its exact angle (1e-3) with 256 rays;
+- a lamp seen through a 1-texel gap at its exact visible sliver (0.5%);
+- light shapes grouping 8-connected, glows excluded;
 - buried texels not reflecting.
 
 The continuous 2L·asin(R/d) check at R = 128 runs in `cargo xtask gi-reference` (M1 step 3).

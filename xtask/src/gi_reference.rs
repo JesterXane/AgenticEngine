@@ -17,7 +17,8 @@ use engine_testkit::gi_files::{Manifest, encode, hash};
 use engine_testkit::gi_heights::{self as heights, HeightScene};
 use engine_testkit::gi_layers::{self as layers, LayeredScene};
 use engine_testkit::gi_reference::{
-    BINS, GiScene, MAX_BOUNCES, fluence_at, radiance_bins, reflecting, texel_center, trace,
+    BINS, GiScene, MAX_BOUNCES, emitters, fluence_at, fluence_with, radiance_bins, reflecting,
+    texel_center, trace,
 };
 use engine_testkit::gi_scenes::{self as scenes, Mode, SphereLights};
 use engine_testkit::gi_sprites::{SPHERE_TEXELS, read_point};
@@ -157,8 +158,17 @@ fn field(name: &str, scene: &GiScene) -> Result<Reference, String> {
         .iter()
         .map(|r| r.map(|v| v as f32 as f64))
         .collect();
+    let lights = emitters(scene);
     let fluence: Vec<f32> = (0..scene.opacity.len())
-        .flat_map(|i| fluence_at(scene, Some(&rounded), texel_center(scene.size, i), rays))
+        .flat_map(|i| {
+            fluence_with(
+                scene,
+                &lights,
+                Some(&rounded),
+                texel_center(scene.size, i),
+                rays,
+            )
+        })
         .map(|v| v as f32)
         .collect();
     let reflected: Vec<f32> = reflecting(scene)

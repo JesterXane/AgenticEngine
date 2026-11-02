@@ -2,7 +2,7 @@
 //! tracer over a texel grid, checked against exact geometry and simple cases.
 
 use engine_core::math;
-use engine_testkit::gi_reference::{GiScene, Traced, fluence_at, reflecting, trace};
+use engine_testkit::gi_reference::{GiScene, Traced, emitters, fluence_at, reflecting, trace};
 use std::f64::consts::{PI, TAU};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -25,10 +25,10 @@ fn disc(scene: &mut GiScene, c: (f64, f64), r: f64, l: f32) -> Vec<(u32, u32)> {
     texels
 }
 
-/// The angle the union of `texels`' unit squares subtends seen from `p` (outside them), from
-/// each square's corners: each square spans the arc between its extreme corner angles, and the
-/// arcs are merged.
-fn subtended(texels: &[(u32, u32)], p: (f64, f64)) -> f64 {
+/// The arcs the union of `texels`' unit squares covers seen from `p` (outside them), merged:
+/// each square spans the arc between its extreme corner angles. Angles near ±π aren't handled,
+/// so the tests keep their texels away from the left of `p`.
+fn arcs(texels: &[(u32, u32)], p: (f64, f64)) -> Vec<(f64, f64)> {
     let mut arcs: Vec<(f64, f64)> = texels
         .iter()
         .map(|&(x, y)| {
@@ -44,17 +44,34 @@ fn subtended(texels: &[(u32, u32)], p: (f64, f64)) -> f64 {
         })
         .collect();
     arcs.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut total = 0.0;
-    let mut current = arcs[0];
-    for &(lo, hi) in &arcs[1..] {
-        if lo <= current.1 {
-            current.1 = current.1.max(hi);
-        } else {
-            total += current.1 - current.0;
-            current = (lo, hi);
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for (lo, hi) in arcs {
+        match merged.last_mut() {
+            Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
+            _ => merged.push((lo, hi)),
         }
     }
-    total + current.1 - current.0
+    merged
+}
+
+/// The angle the union of `texels`' unit squares subtends seen from `p`.
+fn subtended(texels: &[(u32, u32)], p: (f64, f64)) -> f64 {
+    arcs(texels, p).iter().map(|(lo, hi)| hi - lo).sum()
+}
+
+/// The angle of `emitters` seen from `p` past `blockers` (all nearer than the emitters).
+fn visible(emitters: &[(u32, u32)], blockers: &[(u32, u32)], p: (f64, f64)) -> f64 {
+    let hidden = arcs(blockers, p);
+    arcs(emitters, p)
+        .iter()
+        .map(|&(lo, hi)| {
+            let covered: f64 = hidden
+                .iter()
+                .map(|&(a, b)| (hi.min(b) - lo.max(a)).max(0.0))
+                .sum();
+            hi - lo - covered
+        })
+        .sum()
 }
 
 #[test]
@@ -332,4 +349,64 @@ fn a_sphere_room_converges() {
         engine_testkit::gi_scenes::sphere_room(engine_testkit::gi_scenes::SphereLights::Orbit(0));
     let traced = trace(&scene, 32);
     assert!(traced.converged, "{} passes", traced.bounces);
+}
+
+#[test]
+fn a_small_far_light_is_seen_at_its_exact_angle_with_few_rays() {
+    // `DECISIONS.md`, "3b-GI M1, 2D emitter spans": direct light from a light shape is
+    // integrated over the angle it spans, so a 2×2 light 130 texels off (0.015 rad, under one
+    // grid step at 256 rays) still lights the point by its exact angle.
+    let mut scene = GiScene::new((160, 40));
+    let mut light = Vec::new();
+    for (x, y) in [(150, 20), (151, 20), (150, 21), (151, 21)] {
+        let i = scene.index(x, y);
+        scene.emission[i] = [2.0; 3];
+        scene.opacity[i] = [1.0; 3];
+        light.push((x, y));
+    }
+    let p = (20.5, 20.5);
+    let want = 2.0 * subtended(&light, p);
+    let got = fluence_at(&scene, None, p, 256)[0];
+    assert!((got / want - 1.0).abs() <= 1e-3, "{got} against {want}");
+}
+
+#[test]
+fn a_lamp_seen_through_a_gap_lights_by_the_sliver_it_shows() {
+    // A disc lamp behind a wall with a one-texel gap: the point sees a sliver of it, about
+    // 0.02 rad. Against the exact visible angle of its texels past the wall's, within 0.5%.
+    let mut scene = GiScene::new((140, 80));
+    let lamp = disc(&mut scene, (120.0, 40.0), 6.0, 1.0);
+    let mut wall = Vec::new();
+    for y in (0..80).filter(|&y| y != 40) {
+        for x in 70..73 {
+            let i = scene.index(x, y);
+            scene.opacity[i] = [1.0; 3];
+            wall.push((x, y));
+        }
+    }
+    let p = (20.5, 40.5);
+    let want = visible(&lamp, &wall, p);
+    assert!(want > 0.005 && want < 0.03, "a sliver: {want}");
+    let got = fluence_at(&scene, None, p, 16384)[0];
+    assert!((got / want - 1.0).abs() <= 0.005, "{got} against {want}");
+}
+
+#[test]
+fn emitting_occluders_group_into_light_shapes() {
+    // 8-connected groups of texels with opacity and emission; glows (no opacity) aren't shapes.
+    let mut scene = GiScene::new((32, 32));
+    disc(&mut scene, (8.0, 8.0), 3.0, 1.0);
+    for (x, y) in [(20, 20), (21, 21), (25, 5)] {
+        let i = scene.index(x, y);
+        scene.emission[i] = [1.0; 3];
+        scene.opacity[i] = [1.0; 3];
+    }
+    let glow = scene.index(28, 28);
+    scene.emission[glow] = [1.0; 3];
+    let shapes = emitters(&scene).shapes;
+    let mut sizes: Vec<usize> = shapes.iter().map(|s| s.len()).collect();
+    sizes.sort();
+    assert_eq!(sizes.len(), 3, "the disc, a diagonal pair, a single texel");
+    assert_eq!(sizes[..2], [1, 2]);
+    assert!(shapes.iter().all(|s| !s.contains(&glow)));
 }

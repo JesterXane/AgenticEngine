@@ -19,7 +19,7 @@
 //! a · (its incoming fluence) / 2π in every direction, iterated bounce by bounce until the added
 //! light shrinks by a steady ratio, when the geometric rest of the series is added.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 /// A GI scene as a texel grid, row by row from the top.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,12 +78,22 @@ pub(crate) fn offset((x, y): (f64, f64)) -> f64 {
     v - v.floor()
 }
 
+/// Which light a ray gathers.
+#[derive(Clone, Copy)]
+enum Light<'a> {
+    /// Reflected light, glows and the sky: light shapes' emission comes from their spans.
+    Grid,
+    /// Only the emission of light shape `k` (a sample of its span).
+    Shape(&'a Emitters, u32),
+}
+
 /// The radiance arriving at `p` from direction `theta`, the starting texel skipped.
 fn radiance(
     scene: &GiScene,
     reflected: Option<&[[f64; 3]]>,
     p: (f64, f64),
     theta: f64,
+    light: Light,
 ) -> [f64; 3] {
     let (w, h) = (scene.size.0 as i64, scene.size.1 as i64);
     let (dx, dy) = (engine_core::math::cos(theta), engine_core::math::sin(theta));
@@ -125,23 +135,32 @@ fn radiance(
             t_y - dt_y
         };
         let length = t_x.min(t_y) - enter;
+        let grid = matches!(light, Light::Grid);
         if cx < 0 || cy < 0 || cx >= w || cy >= h {
-            for (c, s) in sum.iter_mut().enumerate() {
-                *s += transmit[c] * scene.sky[c] as f64;
+            if grid {
+                for (c, s) in sum.iter_mut().enumerate() {
+                    *s += transmit[c] * scene.sky[c] as f64;
+                }
             }
             return sum;
         }
         let i = (cy * w + cx) as usize;
         let alpha = scene.opacity[i].map(f64::from);
-        let emission = scene.emission[i].map(f64::from);
         if alpha.iter().any(|&a| a > 0.0) {
-            let bounce = reflected.map_or([0.0; 3], |r| r[i]);
+            // An occluder shows its reflected light to the grid, and its emission, if it's
+            // in a light shape, to that shape's samples.
+            let shown = match light {
+                Light::Grid => reflected.map_or([0.0; 3], |r| r[i]),
+                Light::Shape(e, k) if e.id[i] == Some(k) => scene.emission[i].map(f64::from),
+                Light::Shape(..) => [0.0; 3],
+            };
             for c in 0..3 {
                 let pass = engine_core::math::pow(1.0 - alpha[c], length);
-                sum[c] += transmit[c] * (emission[c] + bounce[c]) * (1.0 - pass);
+                sum[c] += transmit[c] * shown[c] * (1.0 - pass);
                 transmit[c] *= pass;
             }
-        } else {
+        } else if grid {
+            let emission = scene.emission[i].map(f64::from);
             for c in 0..3 {
                 sum[c] += transmit[c] * emission[c] * length;
             }
@@ -152,24 +171,98 @@ fn radiance(
     }
 }
 
+/// The angles light shape `shape` spans seen from `p`: its start and width. The whole circle
+/// if `p` is in one of its texels or it spans half a turn or more.
+fn span(scene: &GiScene, shape: &[usize], p: (f64, f64)) -> (f64, f64) {
+    let w = scene.size.0 as usize;
+    let at = |i: usize| ((i % w) as f64, (i / w) as f64);
+    let inside = shape.iter().any(|&i| at(i) == (p.0.floor(), p.1.floor()));
+    let (x0, y0) = at(shape[0]);
+    let reference = engine_core::math::atan2(y0 + 0.5 - p.1, x0 + 0.5 - p.0);
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &i in shape {
+        let (x, y) = at(i);
+        for (cx, cy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+            let a = engine_core::math::atan2(y + cy - p.1, x + cx - p.0);
+            let a = reference + (a - reference + PI).rem_euclid(TAU) - PI;
+            lo = lo.min(a);
+            hi = hi.max(a);
+        }
+    }
+    if inside || hi - lo >= PI {
+        (0.0, TAU)
+    } else {
+        (lo, hi - lo)
+    }
+}
+
+/// How many samples a span of `width` radians gets, against `rays` grid rays a turn: 16 times
+/// the grid's density, at least 8, at most 16 × `rays`.
+fn span_samples(width: f64, rays: u32) -> u32 {
+    let n = (16.0 * rays as f64 * width / TAU).ceil() as u32;
+    n.clamp(8, 16 * rays)
+}
+
+/// Calls `add(theta, radiance, weight)` for every ray of the fluence at `p`: `rays` evenly
+/// spaced directions for reflected light, glows and the sky, and each light shape's span
+/// sampled for its emission (`DECISIONS.md`, "3b-GI M1, 2D emitter spans"). Angles are turned
+/// by the point's fixed offset.
+fn each_ray(
+    scene: &GiScene,
+    emitters: &Emitters,
+    reflected: Option<&[[f64; 3]]>,
+    p: (f64, f64),
+    rays: u32,
+    mut add: impl FnMut(f64, [f64; 3], f64),
+) {
+    let turn = offset(p);
+    let step = TAU / rays as f64;
+    for k in 0..rays {
+        let theta = (k as f64 + turn) * step;
+        add(
+            theta,
+            radiance(scene, reflected, p, theta, Light::Grid),
+            step,
+        );
+    }
+    for (k, shape) in emitters.shapes.iter().enumerate() {
+        let (start, width) = span(scene, shape, p);
+        let n = span_samples(width, rays);
+        let weight = width / n as f64;
+        for j in 0..n {
+            let theta = start + (j as f64 + turn) * weight;
+            let light = Light::Shape(emitters, k as u32);
+            add(theta, radiance(scene, reflected, p, theta, light), weight);
+        }
+    }
+}
+
 /// The fluence at `p` (texel units, the grid's top left at 0, 0) from `rays` evenly spaced
-/// directions, given each texel's reflected radiance (none: direct light only).
+/// directions, given each texel's reflected radiance (none: direct light only); light shapes'
+/// emission over their spans.
 pub fn fluence_at(
     scene: &GiScene,
     reflected: Option<&[[f64; 3]]>,
     p: (f64, f64),
     rays: u32,
 ) -> [f64; 3] {
-    let turn = offset(p);
-    let weight = TAU / rays as f64;
+    fluence_with(scene, &emitters(scene), reflected, p, rays)
+}
+
+/// [`fluence_at`] with the scene's light shapes found once ([`emitters`]).
+pub fn fluence_with(
+    scene: &GiScene,
+    emitters: &Emitters,
+    reflected: Option<&[[f64; 3]]>,
+    p: (f64, f64),
+    rays: u32,
+) -> [f64; 3] {
     let mut sum = [0.0; 3];
-    for k in 0..rays {
-        let theta = (k as f64 + turn) * weight;
-        let l = radiance(scene, reflected, p, theta);
+    each_ray(scene, emitters, reflected, p, rays, |_, l, weight| {
         for c in 0..3 {
             sum[c] += l[c] * weight;
         }
-    }
+    });
     sum
 }
 
@@ -188,16 +281,21 @@ pub fn radiance_bins(
     rays_per_bin: u32,
 ) -> Vec<[f64; 3]> {
     let rays = rays_per_bin * BINS as u32;
-    let turn = offset(p);
-    let step = TAU / rays as f64;
+    let width = TAU / BINS as f64;
     let mut bins = vec![[0.0; 3]; BINS];
-    for j in 0..rays {
-        let l = radiance(scene, reflected, p, (j as f64 + turn) * step);
-        let bin = &mut bins[(j / rays_per_bin) as usize];
-        for c in 0..3 {
-            bin[c] += l[c] / rays_per_bin as f64;
-        }
-    }
+    each_ray(
+        scene,
+        &emitters(scene),
+        reflected,
+        p,
+        rays,
+        |theta, l, weight| {
+            let k = ((theta.rem_euclid(TAU) / width) as usize).min(BINS - 1);
+            for c in 0..3 {
+                bins[k][c] += l[c] * weight / width;
+            }
+        },
+    );
     bins
 }
 
@@ -220,6 +318,51 @@ pub fn reflecting(scene: &GiScene) -> Vec<usize> {
         .collect()
 }
 
+/// The scene's light shapes: 8-connected groups of emitting occluder texels (some opacity and
+/// some emission), each a list of texels; `id` gives each texel's shape, if any (`DECISIONS.md`,
+/// "3b-GI M1, 2D emitter spans"). Glows (no opacity) aren't shapes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Emitters {
+    pub shapes: Vec<Vec<usize>>,
+    pub id: Vec<Option<u32>>,
+}
+
+/// Finds `scene`'s light shapes.
+pub fn emitters(scene: &GiScene) -> Emitters {
+    let (w, h) = (scene.size.0 as i64, scene.size.1 as i64);
+    let emits = |i: usize| {
+        scene.opacity[i].iter().any(|&o| o > 0.0) && scene.emission[i].iter().any(|&e| e > 0.0)
+    };
+    let mut id = vec![None; scene.opacity.len()];
+    let mut shapes = Vec::new();
+    for first in 0..scene.opacity.len() {
+        if id[first].is_some() || !emits(first) {
+            continue;
+        }
+        let k = shapes.len() as u32;
+        let (mut shape, mut stack) = (Vec::new(), vec![first]);
+        id[first] = Some(k);
+        while let Some(i) = stack.pop() {
+            shape.push(i);
+            let (x, y) = (i as i64 % w, i as i64 / w);
+            for (dx, dy) in (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy))) {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < 0 || ny < 0 || nx >= w || ny >= h {
+                    continue;
+                }
+                let j = (ny * w + nx) as usize;
+                if id[j].is_none() && emits(j) {
+                    id[j] = Some(k);
+                    stack.push(j);
+                }
+            }
+        }
+        shape.sort();
+        shapes.push(shape);
+    }
+    Emitters { shapes, id }
+}
+
 /// A texel's center, in texel units.
 pub fn texel_center(size: (u32, u32), i: usize) -> (f64, f64) {
     (
@@ -239,6 +382,7 @@ pub const MAX_BOUNCES: u32 = 64;
 pub fn trace(scene: &GiScene, rays: u32) -> Traced {
     let n = scene.opacity.len();
     let reflecting = reflecting(scene);
+    let lights = emitters(scene);
     let center = |i: usize| texel_center(scene.size, i);
     let mut reflected = vec![[0.0f64; 3]; n];
     let mut bounces = 1;
@@ -253,7 +397,7 @@ pub fn trace(scene: &GiScene, rays: u32) -> Traced {
             bounces = pass;
             let mut next = reflected.clone();
             for &i in &reflecting {
-                let phi = fluence_at(scene, Some(&reflected), center(i), rays);
+                let phi = fluence_with(scene, &lights, Some(&reflected), center(i), rays);
                 for c in 0..3 {
                     next[i][c] = scene.albedo[i][c] as f64 * phi[c] / TAU;
                 }
@@ -328,7 +472,7 @@ pub fn trace(scene: &GiScene, rays: u32) -> Traced {
         }
     }
     let fluence = (0..n)
-        .map(|i| fluence_at(scene, Some(&reflected), center(i), rays))
+        .map(|i| fluence_with(scene, &lights, Some(&reflected), center(i), rays))
         .collect();
     Traced {
         size: scene.size,
