@@ -2,7 +2,9 @@
 //! tracer over a texel grid, checked against exact geometry and simple cases.
 
 use engine_core::math;
-use engine_testkit::gi_reference::{GiScene, Traced, emitters, fluence_at, reflecting, trace};
+use engine_testkit::gi_reference::{
+    GiScene, Traced, emitters, fluence_at, gathered, reflecting, surface_normal, trace,
+};
 use std::f64::consts::{PI, TAU};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -233,23 +235,23 @@ fn box_with_block(albedo: f32) -> GiScene {
     scene
 }
 
-/// The exact fixed point of the bounce with `rays` rays, reflected = (a / 2π)(direct + K
-/// reflected), on the grey walls' first channel: the fluence is linear in reflected light, so
+/// The exact fixed point of the bounce with `rays` rays, reflected = a (direct + K reflected),
+/// on the grey walls' first channel: what a wall texel gathers is linear in reflected light, so
 /// K's columns come from lighting one wall texel at a time; the system is solved directly.
 fn exact_reflected(scene: &GiScene, rays: u32) -> Vec<(usize, f64)> {
-    let w = scene.size.0;
     let walls = reflecting(scene);
-    let center = |i: usize| ((i as u32 % w) as f64 + 0.5, (i as u32 / w) as f64 + 0.5);
+    let lights = emitters(scene);
     let m = walls.len();
     let zero = vec![[0.0; 3]; scene.opacity.len()];
+    // What each wall texel gathers (reflected = albedo × gathered), linear in reflected light.
     let direct: Vec<f64> = walls
         .iter()
-        .map(|&i| fluence_at(scene, Some(&zero), center(i), rays)[0])
+        .map(|&i| gathered(scene, &lights, Some(&zero), i, rays)[0])
         .collect();
     // Rows: (I − A K) x = A direct, augmented.
     let mut rows = vec![vec![0.0; m + 1]; m];
     for (r, &i) in walls.iter().enumerate() {
-        let a = scene.albedo[i][0] as f64 / TAU;
+        let a = scene.albedo[i][0] as f64;
         rows[r][r] += 1.0;
         rows[r][m] = a * direct[r];
     }
@@ -257,8 +259,8 @@ fn exact_reflected(scene: &GiScene, rays: u32) -> Vec<(usize, f64)> {
         let mut unit = zero.clone();
         unit[j] = [1.0; 3];
         for (r, &i) in walls.iter().enumerate() {
-            let k = fluence_at(scene, Some(&unit), center(i), rays)[0] - direct[r];
-            rows[r][col] -= scene.albedo[i][0] as f64 / TAU * k;
+            let k = gathered(scene, &lights, Some(&unit), i, rays)[0] - direct[r];
+            rows[r][col] -= scene.albedo[i][0] as f64 * k;
         }
     }
     // Gaussian elimination with partial pivoting.
@@ -409,4 +411,56 @@ fn emitting_occluders_group_into_light_shapes() {
     assert_eq!(sizes.len(), 3, "the disc, a diagonal pair, a single texel");
     assert_eq!(sizes[..2], [1, 2]);
     assert!(shapes.iter().all(|s| !s.contains(&glow)));
+}
+
+#[test]
+fn a_furnace_box_glows_at_e_over_one_minus_a() {
+    // `DECISIONS.md`, "3b-GI M1, Lambertian walls": walls 2 thick that all emit E with albedo a
+    // fill the box with radiance E / (1 − a), so the fluence inside is 2πE / (1 − a), within 1%.
+    // Reflecting a·φ/2π from a full circle half of which faces into the wall gives E / (1 − a/2).
+    for albedo in [0.5, 0.9] {
+        let mut scene = small_box(24, 2, albedo);
+        for i in 0..scene.opacity.len() {
+            if scene.albedo[i][0] > 0.0 {
+                scene.emission[i] = [1.0; 3];
+            }
+        }
+        let middle = scene.index(12, 12);
+        scene.emission[middle] = [0.0; 3];
+        scene.opacity[middle] = [0.0; 3];
+        let traced = trace(&scene, 128);
+        assert!(traced.converged);
+        let want = TAU / (1.0 - albedo as f64);
+        for (x, y) in [(12, 12), (5, 9), (18, 4)] {
+            let got = traced.fluence[traced.index(x, y)][0];
+            assert!(
+                (got / want - 1.0).abs() <= 0.01,
+                "albedo {albedo} ({x}, {y}): {got} against {want}"
+            );
+        }
+    }
+}
+
+#[test]
+fn surface_normals_face_the_free_side() {
+    // A box with walls 2 thick, and a one-texel wall standing free inside it.
+    let mut scene = small_box(24, 2, 0.5);
+    for y in 8..16 {
+        let i = scene.index(12, y);
+        scene.opacity[i] = [1.0; 3];
+        scene.albedo[i] = [0.5; 3];
+    }
+    let normal = |x, y| surface_normal(&scene, scene.index(x, y));
+    let close = |n: Option<(f64, f64)>, want: (f64, f64)| {
+        n.is_some_and(|(a, b)| (a - want.0).abs() < 1e-12 && (b - want.1).abs() < 1e-12)
+    };
+    // The left wall's inner face points right, the top wall's down (y grows downward).
+    assert!(close(normal(1, 12), (1.0, 0.0)), "{:?}", normal(1, 12));
+    assert!(close(normal(12, 1), (0.0, 1.0)), "{:?}", normal(12, 1));
+    // The inner corner points diagonally into the room.
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    assert!(close(normal(1, 1), (h, h)), "{:?}", normal(1, 1));
+    // The grid's edge faces the sky outside; the free-standing wall is open on both sides.
+    assert!(close(normal(0, 12), (-1.0, 0.0)), "{:?}", normal(0, 12));
+    assert_eq!(normal(12, 12), None);
 }

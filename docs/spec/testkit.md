@@ -65,7 +65,7 @@ Tests: `tests/pixels.rs`.
 - **Light shapes:** `emitters(scene)` groups emitting occluder texels (some opacity and emission) 8-connected into light shapes. Each shape's emission is integrated over the angle it spans from the point, at 16× the grid's density (at least 8 rays), counting only that shape's light; a point inside a shape samples the whole circle (`DECISIONS.md`, "3b-GI M1, 2D emitter spans"). `fluence_with` takes the shapes found once.
 - **`radiance_bins(scene, reflected, point, rays_per_bin)`** gives the mean radiance in each of `BINS` (64) equal arcs, from the same rays `fluence_at` casts, so the bins times 2π / 64 add up to the fluence.
 - **`reflecting(scene)`** lists the texels that reflect: occluding, with some albedo, and on a surface, meaning at least one free neighbour of 8 (outside the grid counts as free). Buried texels stay dark (`DECISIONS.md`, "3b-GI M1, after the first reference run"). `texel_center(size, i)` gives a texel's middle.
-- **`trace(scene, rays)`** gives `Traced { fluence, reflected, bounces, converged }`. Each occluding texel with albedo reflects a · (its incoming fluence) / 2π in every direction, and bounces iterate.
+- **`trace(scene, rays)`** gives `Traced { fluence, reflected, bounces, converged }`. Each reflecting texel reflects albedo × `gathered(...)`: with a surface normal (`surface_normal`, toward its free neighbours of 8), the 2D Lambertian ½ ∫ L·max(0, cos θ to the normal), which is L under even light; open on opposite sides, φ / 2π (`DECISIONS.md`, "3b-GI M1, Lambertian walls"). Bounces iterate.
     - **Stopping (`DECISIONS.md`, "3b-GI M1 step 3" and "stopping on the remainder"):** the added light must shrink by a ratio r that is steady over 3 passes in total. Then the bounce stops, adding the geometric rest Δ·r / (1 − r) per texel, when either:
         - every texel's own ratio is within 1% of r, and that estimate settles within 0.1%; or
         - every texel's leftover, with r the larger of the total's ratio and its own, is under 0.1% of its value (increments under 1e-12 of the value count as done). Inner texels of thick walls need this; `lit_wall` never settled texel by texel.
@@ -84,7 +84,9 @@ Tests: `tests/gi_reference.rs`, natively and in the browser (4 s there):
 - a 2×2 light 130 texels off at its exact angle (1e-3) with 256 rays;
 - a lamp seen through a 1-texel gap at its exact visible sliver (0.5%);
 - light shapes grouping 8-connected, glows excluded;
-- buried texels not reflecting.
+- buried texels not reflecting;
+- a furnace box (walls emitting E at albedo 0.5 and 0.9) at radiance E / (1 − a) inside, within 1%;
+- surface normals: a flat face, an inner corner, the grid's edge, and none for a wall open on both sides.
 
 The continuous 2L·asin(R/d) check at R = 128 runs in `cargo xtask gi-reference` (M1 step 3).
 

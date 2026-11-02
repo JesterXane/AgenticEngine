@@ -16,7 +16,8 @@
 //!
 //! Fluence at a point is the radiance summed over the full circle of directions, sampled at
 //! evenly spaced angles turned by a fixed offset for the point. An occluding texel reflects
-//! a · (its incoming fluence) / 2π in every direction, iterated bounce by bounce until the added
+//! a · (½ ∫ L·max(0, cos to its surface normal)) in every direction, the 2D Lambertian rule
+//! (a · φ / 2π where it's open on opposite sides), iterated bounce by bounce until the added
 //! light shrinks by a steady ratio, when the geometric rest of the series is added.
 
 use std::f64::consts::{PI, TAU};
@@ -266,6 +267,55 @@ pub fn fluence_with(
     sum
 }
 
+/// The outward normal of occluding texel `i`, in the grid's directions (y down): the unit
+/// vectors toward its free neighbours (of 8; outside the grid counts as free) summed and
+/// normalized. None where they cancel, a texel open on opposite sides (`DECISIONS.md`, "3b-GI
+/// M1, Lambertian walls").
+pub fn surface_normal(scene: &GiScene, i: usize) -> Option<(f64, f64)> {
+    let (w, h) = (scene.size.0 as i64, scene.size.1 as i64);
+    let (x, y) = (i as i64 % w, i as i64 / w);
+    let free = |x: i64, y: i64| {
+        x < 0 || y < 0 || x >= w || y >= h || scene.opacity[(y * w + x) as usize] == [0.0; 3]
+    };
+    let (mut nx, mut ny) = (0.0, 0.0);
+    for (dx, dy) in (-1i64..=1).flat_map(|dy| (-1i64..=1).map(move |dx| (dx, dy))) {
+        if (dx, dy) != (0, 0) && free(x + dx, y + dy) {
+            let length = ((dx * dx + dy * dy) as f64).sqrt();
+            nx += dx as f64 / length;
+            ny += dy as f64 / length;
+        }
+    }
+    let length = (nx * nx + ny * ny).sqrt();
+    (length > 1e-9).then(|| (nx / length, ny / length))
+}
+
+/// What reflecting texel `i` gathers, so that it reflects albedo × this (`DECISIONS.md`,
+/// "3b-GI M1, Lambertian walls"): with a surface normal n, the 2D Lambertian rule,
+/// ½ ∫ L·max(0, cos(θ − n)) dθ, which is L under even light L; open on opposite sides, the
+/// mean over the full circle, φ / 2π. From the same rays as [`fluence_at`].
+pub fn gathered(
+    scene: &GiScene,
+    emitters: &Emitters,
+    reflected: Option<&[[f64; 3]]>,
+    i: usize,
+    rays: u32,
+) -> [f64; 3] {
+    let p = texel_center(scene.size, i);
+    let Some((nx, ny)) = surface_normal(scene, i) else {
+        return fluence_with(scene, emitters, reflected, p, rays).map(|v| v / TAU);
+    };
+    let mut sum = [0.0; 3];
+    each_ray(scene, emitters, reflected, p, rays, |theta, l, weight| {
+        let cos = engine_core::math::cos(theta) * nx + engine_core::math::sin(theta) * ny;
+        if cos > 0.0 {
+            for c in 0..3 {
+                sum[c] += l[c] * weight * cos / 2.0;
+            }
+        }
+    });
+    sum
+}
+
 /// How many angle bins [`radiance_bins`] splits the circle into (`DECISIONS.md`, "3b-GI M1, the
 /// scene set").
 pub const BINS: usize = 64;
@@ -397,9 +447,9 @@ pub fn trace(scene: &GiScene, rays: u32) -> Traced {
             bounces = pass;
             let mut next = reflected.clone();
             for &i in &reflecting {
-                let phi = fluence_with(scene, &lights, Some(&reflected), center(i), rays);
+                let g = gathered(scene, &lights, Some(&reflected), i, rays);
                 for c in 0..3 {
-                    next[i][c] = scene.albedo[i][c] as f64 * phi[c] / TAU;
+                    next[i][c] = scene.albedo[i][c] as f64 * g[c];
                 }
             }
             let change: f64 = reflecting
