@@ -624,7 +624,7 @@ fn cascades_cover_the_domain_by_fours() {
 #[test]
 fn shape_lights_and_rays_batch_as_emitters() {
     // `DECISIONS.md`, "3b-GI M3, part (b)": every shape light and light ray emits what it draws,
-    // on any GI layer kind; point lights wait for K2; a ray in the air still only draws.
+    // on any GI layer kind; point lights go to K2's table; a ray in the air only draws.
     let mut scene = Scene::default();
     scene.set_gi_layers(vec![GiLayers::none(0..=0)]).unwrap();
     let Visual::Sprite(cookie) = art(8.0, Color::linear(0.5, 0.25, 1.0, 1.0)) else {
@@ -660,8 +660,87 @@ fn shape_lights_and_rays_batch_as_emitters() {
     assert_eq!(b.instances[0].fog_ramp, [0.0, 0.0, 0.0, 3.0]);
     assert_eq!(b.ray_instances.len(), 1, "the light ray, not the air's");
     assert!(b.light_instances.is_empty(), "no point lights");
+    assert_eq!(b.gi_lights.len(), 1, "the point light, for the table");
     assert!(b.light_draws.is_empty(), "all in the inject pass's draws");
     let sources: Vec<Source> = b.draws.iter().map(|d| d.source).collect();
     assert!(sources.contains(&Source::Page(0)), "{sources:?}");
     assert!(sources.contains(&Source::Rays), "{sources:?}");
+}
+
+fn table_light(x: f32, y: f32) -> engine_render::batch::LightInstance {
+    engine_render::batch::LightInstance {
+        center: [x, y],
+        radius: 100.0,
+        core: 20.0,
+        color: [1.0, 0.5, 0.25, 0.0],
+        cone: [1.0, 0.0, -2.0, -1.0],
+    }
+}
+
+#[test]
+fn point_lights_cluster_by_touching_marks() {
+    // `DECISIONS.md`, "3b-GI M3, part (c), K2": a mark reaches 3 texels from its light each way
+    // (the disc's radius and a texel), and touching marks share consecutive rows, transitively.
+    use engine_render::gi::gi_light_table;
+    let lights = [
+        table_light(10.0, 10.0),   // a
+        table_light(30.0, 30.0),   // c, alone
+        table_light(13.0, 10.0),   // b touches a
+        table_light(18.0, 10.0),   // d touches b, not a
+        table_light(-50.0, -50.0), // outside the domain
+        table_light(50.0, 50.0),   // e, alone
+    ];
+    let table = gi_light_table(&lights, (64, 64));
+    let centers: Vec<[f32; 2]> = table.lights.iter().map(|l| l.center).collect();
+    assert_eq!(
+        centers,
+        [
+            [10.0, 10.0],
+            [13.0, 10.0],
+            [18.0, 10.0],
+            [30.0, 30.0],
+            [50.0, 50.0]
+        ]
+    );
+    assert_eq!(table.counts, [3, 3, 3, 1, 1]);
+    let marks: Vec<([f32; 4], f32)> = table.marks.iter().map(|m| (m.rect, m.index)).collect();
+    assert_eq!(
+        marks,
+        [
+            ([7.0, 7.0, 13.0, 13.0], 1.0),
+            ([10.0, 7.0, 16.0, 13.0], 1.0),
+            ([15.0, 7.0, 21.0, 13.0], 1.0),
+            ([27.0, 27.0, 33.0, 33.0], 4.0),
+            ([47.0, 47.0, 53.0, 53.0], 5.0),
+        ]
+    );
+    assert_eq!(table.skipped, 0);
+    // A row's bytes: centre, core, radius; colour, count; cone.
+    let row: Vec<f32> = table.row_bytes()[..48]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect();
+    assert_eq!(
+        row,
+        [
+            10.0, 10.0, 20.0, 100.0, 1.0, 0.5, 0.25, 3.0, 1.0, 0.0, -2.0, -1.0
+        ]
+    );
+}
+
+#[test]
+fn light_marks_stop_at_what_a_half_float_holds() {
+    use engine_render::gi::{GI_MAX_LIGHTS, gi_light_table};
+    assert_eq!(GI_MAX_LIGHTS, 2047);
+    let lights: Vec<_> = (0..2050)
+        .map(|k| table_light(10.0 * (k % 100) as f32 + 5.0, 10.0 * (k / 100) as f32 + 5.0))
+        .collect();
+    let table = gi_light_table(&lights, (1000, 1000));
+    assert_eq!(table.lights.len(), 2047);
+    assert_eq!(table.marks.len(), 2047);
+    assert_eq!(table.skipped, 3);
+    assert_eq!(table.marks[2046].index, 2047.0);
+    assert_eq!(table.row_bytes().len(), 2047 * 48);
 }

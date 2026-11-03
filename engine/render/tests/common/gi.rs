@@ -1306,3 +1306,84 @@ pub fn check_gi_mapped(frame: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// A plain scene with point lights at world `lights` for the K2 checks: nothing else occludes or
+/// emits, at `preset` and `zoom`, in a `viewport`-sized target.
+pub fn draw_gi_points(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    preset: GiPreset,
+    zoom: f64,
+    lights: &[engine_render::light::PointLight],
+    at: &[Transform],
+) {
+    use engine_render::light::Light;
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom,
+    });
+    for (light, place) in lights.iter().zip(at) {
+        let visual = Visual::Light(Light::Point(*light));
+        scene.add(Pass::World, None, 0, visual, *place);
+    }
+    let viewport = (target.size.0 as f64, target.size.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// Each light's mark is in emission's alpha as its cluster's first row + 1, its colour stays out
+/// of emission's rgb, and the field is inside it (`DECISIONS.md`, "3b-GI M3, part (c), K2"). The
+/// scene: two touching lights at world (-10, 0) and (-7, 0), one alone at (20, 10), at High.
+pub fn check_gi_marks(inputs: &GiInputData, distance: &[f32]) -> Result<(), String> {
+    let d = inputs.domain;
+    let at = |x: f64, y: f64| {
+        let tx = ((x - d.origin.0) / d.texel) as u32;
+        let ty = ((y - d.origin.1) / d.texel) as u32;
+        (ty * d.size.0 + tx) as usize
+    };
+    for (x, y, index) in [
+        (-10.0, 0.0, 1.0),
+        (-7.0, 0.0, 1.0),
+        (-12.5, 2.5, 1.0),
+        (20.0, 10.0, 3.0),
+        (22.5, 12.5, 3.0),
+    ] {
+        let i = at(x, y);
+        if inputs.emission[i][3] != index {
+            return Err(format!(
+                "({x}, {y}): alpha {}, not {index}",
+                inputs.emission[i][3]
+            ));
+        }
+        if inputs.emission[i][0] != 0.0 {
+            return Err(format!("({x}, {y}): rgb {:?}", inputs.emission[i]));
+        }
+        if distance[i] >= 0.0 {
+            return Err(format!("({x}, {y}): field {}", distance[i]));
+        }
+    }
+    for (x, y) in [(-13.5, 0.0), (0.0, 0.0), (20.0, 14.0)] {
+        let i = at(x, y);
+        if inputs.emission[i][3] != 0.0 || distance[i] < 0.0 {
+            return Err(format!(
+                "({x}, {y}) is marked: alpha {}, field {}",
+                inputs.emission[i][3], distance[i]
+            ));
+        }
+    }
+    Ok(())
+}

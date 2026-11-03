@@ -578,3 +578,28 @@ async fn gi_lights_mapped_art_flat_until_m7() {
     let rgba = read_rgba(&gpu, &target).await.unwrap();
     common::gi::check_gi_mapped(&rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
 }
+
+#[wasm_bindgen_test]
+async fn gi_point_lights_mark_emission_and_the_field() {
+    // As `tests/gpu.rs`'s.
+    use engine_render::gi::GiPreset;
+    use engine_render::light::PointLight;
+    use engine_render::transform::Transform;
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let light = PointLight::new(Color::linear(1.0, 1.0, 1.0, 1.0), 200.0, 40.0);
+    let at = [(-10.0, 0.0), (-7.0, 0.0), (20.0, 10.0)].map(|(x, y)| Transform::at(x, y));
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, common::gi::GI_SIZE);
+    common::gi::draw_gi_points(
+        &gpu,
+        &mut renderer,
+        &target,
+        GiPreset::High,
+        1.0,
+        &[light; 3],
+        &at,
+    );
+    let inputs = renderer.read_gi_inputs(&gpu, 0).await.unwrap();
+    let distance = renderer.read_gi_distance(&gpu, 0).await.unwrap();
+    common::gi::check_gi_marks(&inputs, &distance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+}

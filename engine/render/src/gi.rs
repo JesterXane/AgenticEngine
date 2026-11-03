@@ -188,6 +188,154 @@ pub fn cascades(size: (u32, u32), spacing: u32) -> Vec<Cascade> {
         .collect()
 }
 
+/// The radius of the disc a point or spot light is to a ray, in GI texels (`DECISIONS.md`, "3b-GI
+/// M3, base cascades").
+pub const GI_LIGHT_DISC: f32 = 2.0;
+
+/// How far a light's mark reaches each way, in GI texels: the disc and a texel, so every texel
+/// holding a point of the disc is marked.
+const GI_MARK_REACH: f32 = GI_LIGHT_DISC + 1.0;
+
+/// The most lights a domain's table holds: a mark's index is its row + 1, which a half float
+/// holds exactly up to 2048.
+pub const GI_MAX_LIGHTS: usize = 2047;
+
+/// The bytes of one [`GiMark`] in its vertex buffer.
+pub const GI_MARK_BYTES: u64 = 20;
+
+/// A light's square in emission's alpha, in GI texels: left, top, right and bottom, and its
+/// cluster's first row + 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GiMark {
+    pub rect: [f32; 4],
+    pub index: f32,
+}
+
+/// A domain's point and spot lights for K2 (`DECISIONS.md`, "3b-GI M3, part (c), K2"): lights in
+/// table order, with touching marks' lights on consecutive rows; each row's cluster's size; the
+/// marks to draw; and how many lights the table had no room for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GiLightTable {
+    pub lights: Vec<crate::batch::LightInstance>,
+    pub counts: Vec<u32>,
+    pub marks: Vec<GiMark>,
+    pub skipped: usize,
+}
+
+impl GiLightTable {
+    /// The table texture's rows, three `Rgba32Float` texels each: centre, core and radius; colour
+    /// and the cluster's size (on every row, read at its first); the cone.
+    pub fn row_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.lights.len() * 48);
+        for (l, count) in self.lights.iter().zip(&self.counts) {
+            let row = [
+                l.center[0],
+                l.center[1],
+                l.core,
+                l.radius,
+                l.color[0],
+                l.color[1],
+                l.color[2],
+                *count as f32,
+                l.cone[0],
+                l.cone[1],
+                l.cone[2],
+                l.cone[3],
+            ];
+            bytes.extend(row.iter().flat_map(|v| v.to_le_bytes()));
+        }
+        bytes
+    }
+
+    /// The marks' vertex-buffer bytes.
+    pub fn mark_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.marks.len() * GI_MARK_BYTES as usize);
+        for m in &self.marks {
+            let fields = [m.rect[0], m.rect[1], m.rect[2], m.rect[3], m.index];
+            bytes.extend(fields.iter().flat_map(|v| v.to_le_bytes()));
+        }
+        bytes
+    }
+}
+
+/// Builds a domain's table from its lights in GI texels: those whose marks reach a domain `size`
+/// texels across, up to [`GI_MAX_LIGHTS`], clustered by touching marks, each cluster in the order
+/// of its first light.
+pub fn gi_light_table(lights: &[crate::batch::LightInstance], size: (u32, u32)) -> GiLightTable {
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let reach = GI_MARK_REACH;
+    let inside: Vec<_> = lights
+        .iter()
+        .filter(|l| {
+            let [x, y] = l.center;
+            x + reach > 0.0 && y + reach > 0.0 && x - reach < w && y - reach < h
+        })
+        .collect();
+    let kept = &inside[..inside.len().min(GI_MAX_LIGHTS)];
+    // Union-find over a grid of mark-wide cells: touching marks are at most one cell apart.
+    let side = 2.0 * reach;
+    let cell = |l: &crate::batch::LightInstance| {
+        (
+            (l.center[0] / side).floor() as i32,
+            (l.center[1] / side).floor() as i32,
+        )
+    };
+    let mut parent: Vec<usize> = (0..kept.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    let mut cells: std::collections::HashMap<(i32, i32), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, l) in kept.iter().enumerate() {
+        let (cx, cy) = cell(l);
+        for ny in cy - 1..=cy + 1 {
+            for nx in cx - 1..=cx + 1 {
+                for &j in cells.get(&(nx, ny)).map_or(&[][..], |v| &v[..]) {
+                    let other = kept[j];
+                    let (dx, dy) = (l.center[0] - other.center[0], l.center[1] - other.center[1]);
+                    if dx.abs() < side && dy.abs() < side {
+                        let (a, b) = (root(&mut parent, i), root(&mut parent, j));
+                        // The smaller index leads, so clusters keep their first light's order.
+                        parent[a.max(b)] = a.min(b);
+                    }
+                }
+            }
+        }
+        cells.entry((cx, cy)).or_default().push(i);
+    }
+    let mut members: Vec<Vec<usize>> = vec![Vec::new(); kept.len()];
+    for i in 0..kept.len() {
+        let r = root(&mut parent, i);
+        members[r].push(i);
+    }
+    let mut table = GiLightTable {
+        skipped: inside.len() - kept.len(),
+        ..GiLightTable::default()
+    };
+    for cluster in members.iter().filter(|m| !m.is_empty()) {
+        let first = table.lights.len();
+        for &i in cluster {
+            let l = kept[i];
+            table.lights.push(*l);
+            table.counts.push(cluster.len() as u32);
+            table.marks.push(GiMark {
+                rect: [
+                    l.center[0] - reach,
+                    l.center[1] - reach,
+                    l.center[0] + reach,
+                    l.center[1] + reach,
+                ],
+                index: first as f32 + 1.0,
+            });
+        }
+    }
+    table
+}
+
 /// What rays leaving a domain see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GiSky {

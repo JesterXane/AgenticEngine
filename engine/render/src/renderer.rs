@@ -506,8 +506,8 @@ const GI_VIEW_FS: &str = r#"
 
 /// GI's distance field (`DECISIONS.md`, "3b-GI M2, part (c)"): a full-screen triangle with the
 /// offscreen params, the seeds' scalar type `{S}` (u32 in `Rg16Uint`, f32 in `Rg32Float`), and
-/// `NONE`, no seed. Inside means occluding (opacity, 1 − mean transmittance, ≥ 0.5) or emitting
-/// (`DECISIONS.md`, "3b-GI M3, the march"), so the march stops at emitters too.
+/// `NONE`, no seed. Inside means occluding (opacity, 1 − mean transmittance, ≥ 0.5), emitting, or
+/// marked by a light (`DECISIONS.md`, "3b-GI M3, the march"), so the march stops at them too.
 fn gi_field_shader(s: &str, stage: &str) -> String {
     let none = if s == "u32" { "65535u" } else { "65535.0" };
     format!(
@@ -531,7 +531,7 @@ struct Out {{
 }}
 const NONE: {s} = {none};
 fn solid(t: vec4<f32>, e: vec4<f32>) -> bool {{
-    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5 || any(e.rgb > vec3(0.0));
+    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5 || any(e.rgb > vec3(0.0)) || e.a > 0.0;
 }}
 {stage}
 "#
@@ -774,6 +774,40 @@ fn probe_mean(p: vec2<i32>, b: i32) -> vec4<f32> {
         sum += wx * wy * probe_mean(p, b);
     }
     return sum;
+}
+"#;
+
+/// K2's marks: a square per point or spot light, its cluster's first table row + 1 in emission's
+/// alpha, blended by max (`DECISIONS.md`, "3b-GI M3, part (c), K2").
+const GI_MARK_SHADER: &str = r#"
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+@group(0) @binding(0) var<uniform> globals: Globals;
+
+struct Instance {
+    @location(0) rect: vec4<f32>,
+    @location(1) index: f32,
+};
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) index: f32,
+};
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
+    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    let p = mix(i.rect.xy, i.rect.zw, corner);
+    var out: Out;
+    out.position = vec4(
+        p.x / globals.viewport.x * 2.0 - 1.0,
+        1.0 - p.y / globals.viewport.y * 2.0,
+        0.0,
+        1.0,
+    );
+    out.index = i.index;
+    return out;
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    return vec4(0.0, 0.0, 0.0, in.index);
 }
 "#;
 
@@ -2082,6 +2116,8 @@ enum Kind {
     GiSurface,
     /// The surface light upsampled into a group's light target.
     GiRead,
+    /// K2's marks in emission's alpha.
+    GiMarks,
 }
 
 /// Which of GI's inject targets a pipeline writes.
@@ -2142,6 +2178,20 @@ const ADD: wgpu::BlendState = wgpu::BlendState {
         src_factor: wgpu::BlendFactor::One,
         dst_factor: wgpu::BlendFactor::One,
         operation: wgpu::BlendOperation::Add,
+    },
+};
+
+/// Adds color and keeps the larger alpha (K2's marks, in GI's emission).
+const ADD_MAX_ALPHA: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Max,
     },
 };
 
@@ -2500,6 +2550,10 @@ struct GiInputs {
     /// The light on surfaces: irradiance, with occluders' texels taken from just outside.
     surface: Target,
     surface_bind: wgpu::BindGroup,
+    /// K2's light table, three texels a row, and this frame's marks.
+    light_table: wgpu::Texture,
+    marks: Option<wgpu::Buffer>,
+    mark_count: u32,
 }
 
 impl GiInputs {
@@ -2546,17 +2600,33 @@ impl GiInputs {
         });
         let distance = Target::with_format(gpu, size, wgpu::TextureFormat::R16Float);
         let distance_bind = bind(&distance);
+        let light_table = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("gi light table"),
+            size: extent((3, crate::gi::GI_MAX_LIGHTS as u32)),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let table_view = light_table.create_view(&Default::default());
         let field_bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gi cascade inputs"),
             layout: cascade_layout,
-            entries: &[&distance, &emission, &transmittance]
-                .iter()
-                .enumerate()
-                .map(|(k, t)| wgpu::BindGroupEntry {
-                    binding: k as u32,
-                    resource: wgpu::BindingResource::TextureView(&t.view),
-                })
-                .collect::<Vec<_>>(),
+            entries: &[
+                &distance.view,
+                &emission.view,
+                &transmittance.view,
+                &table_view,
+            ]
+            .iter()
+            .enumerate()
+            .map(|(k, view)| wgpu::BindGroupEntry {
+                binding: k as u32,
+                resource: wgpu::BindingResource::TextureView(view),
+            })
+            .collect::<Vec<_>>(),
         });
         let half = wgpu::TextureFormat::Rgba16Float;
         let cascades = [0, 1].map(|_| Target::with_format(gpu, cascade_size, half));
@@ -2589,6 +2659,9 @@ impl GiInputs {
             irradiance_bind,
             surface,
             surface_bind,
+            light_table,
+            marks: None,
+            mark_count: 0,
         }
     }
 }
@@ -3308,7 +3381,7 @@ impl Renderer {
         };
         let gi_cascade_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi cascade inputs"),
-            entries: &[gi_texture(0), gi_texture(1), gi_texture(2)],
+            entries: &[gi_texture(0), gi_texture(1), gi_texture(2), gi_texture(3)],
         });
         let gi_seed_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi seeds"),
@@ -3532,6 +3605,7 @@ impl Renderer {
         let distortion_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
         ];
+        let gi_mark_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32];
         let point_light_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4
         ];
@@ -3698,6 +3772,7 @@ impl Renderer {
             Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_INTEGRATE_FS}"),
             Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_SURFACE_FS}"),
             Kind::GiRead => format!("{OFFSCREEN_SHADER}{GI_READ_FS}"),
+            Kind::GiMarks => GI_MARK_SHADER.to_string(),
             Kind::GiFieldView => format!("{OFFSCREEN_SHADER}{GI_FIELD_VIEW_FS}"),
             Kind::GiSeed | Kind::GiJump | Kind::GiDistance => {
                 let s = if self.gi_seed_format == wgpu::TextureFormat::Rg16Uint {
@@ -3803,6 +3878,21 @@ impl Renderer {
                 })],
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: over,
+                samples,
+            },
+            Kind::GiMarks => PipelineDesc {
+                label: "gi marks",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: &[Some(&self.globals_layout)],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: crate::gi::GI_MARK_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &gi_mark_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: Some(ADD_MAX_ALPHA),
                 samples,
             },
             Kind::PointLights => PipelineDesc {
@@ -4929,6 +5019,12 @@ impl Renderer {
                 + buffer(&self.light_instances)
                 + buffer(&self.ray_instances)
                 + buffer(&self.distortion_instances)
+                + self
+                    .gi_inputs
+                    .iter()
+                    .flatten()
+                    .map(|g| buffer(&g.marks))
+                    .sum::<u64>()
                 + self.globals.buffer.size()
                 + self.params.buffer.size(),
             other,
@@ -4978,6 +5074,7 @@ impl Renderer {
             {
                 total += bytes(t.texture.format(), t.size, 1);
             }
+            total += crate::gpu::texture_bytes(&inputs.light_table);
         }
         total
     }
@@ -5373,6 +5470,7 @@ impl Renderer {
         }
         // GI's inject draws, after every pass's own.
         let mut gi_runs: Vec<Option<std::ops::Range<usize>>> = vec![None; groups.len()];
+        let mut gi_tables: Vec<crate::gi::GiLightTable> = vec![Default::default(); groups.len()];
         {
             let region = |id: TextureId| self.regions.get(&id).copied();
             let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
@@ -5394,6 +5492,7 @@ impl Renderer {
                         mesh_known,
                         text,
                     );
+                    gi_tables[i] = crate::gi::gi_light_table(&added.gi_lights, domain.size);
                     gi_runs[i] = Some(batches.append(added));
                 }
             }
@@ -5719,6 +5818,27 @@ impl Renderer {
             if let Some(inputs) = self.gi_inputs[i].as_mut() {
                 inputs.group = *index;
                 inputs.domain = *domain;
+                let table = &gi_tables[i];
+                inputs.mark_count = table.marks.len() as u32;
+                let stride = crate::gi::GI_MARK_BYTES;
+                upload_instances(gpu, &mut inputs.marks, &table.mark_bytes(), stride);
+                if !table.lights.is_empty() {
+                    gpu.queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &inputs.light_table,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        &table.row_bytes(),
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(48),
+                            rows_per_image: None,
+                        },
+                        extent((3, table.lights.len() as u32)),
+                    );
+                }
             }
             for &t in gi_targets {
                 for kind in [
@@ -5730,6 +5850,7 @@ impl Renderer {
                     self.pipeline(gpu, kind, gi_format(t), 1);
                 }
             }
+            self.pipeline(gpu, Kind::GiMarks, gi_emission, 1);
             self.pipeline(gpu, Kind::GiSeed, self.gi_seed_format, 1);
             self.pipeline(gpu, Kind::GiJump, self.gi_seed_format, 1);
             self.pipeline(gpu, Kind::GiDistance, wgpu::TextureFormat::R16Float, 1);
@@ -5968,6 +6089,24 @@ impl Renderer {
                             flat_maps: false,
                         };
                         resources.draw(&mut pass, draws, &setup, timer, &query);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                }
+                // K2's marks, into emission's alpha.
+                if let (Some(marks), n @ 1..) = (&inputs.marks, inputs.mark_count) {
+                    costs.push(PassCost::new("gi marks", inputs.emission.size));
+                    let query = timer.begin_pass("gi marks", &mut encoder);
+                    {
+                        let load = wgpu::LoadOp::Load;
+                        let view = &inputs.emission.view;
+                        let mut pass =
+                            begin_pass(&mut encoder, "gi marks", view, None, load, &query);
+                        let format = inputs.emission.texture.format();
+                        pass.set_pipeline(&self.pipelines[&(Kind::GiMarks, format, 1)]);
+                        pass.set_bind_group(0, &self.globals.bind_group, &[globals]);
+                        let bytes = n as u64 * crate::gi::GI_MARK_BYTES;
+                        pass.set_vertex_buffer(0, marks.slice(0..bytes));
+                        pass.draw(0..4, 0..n);
                     }
                     timer.end_in_encoder(&mut encoder, query);
                 }

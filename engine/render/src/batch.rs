@@ -255,6 +255,8 @@ pub struct Stats {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Batches {
+    /// GI's point and spot lights, in its domain's texels, for K2's table ([`crate::gi`]).
+    pub gi_lights: Vec<LightInstance>,
     pub instances: Vec<Instance>,
     pub text_instances: Vec<TextInstance>,
     pub light_instances: Vec<LightInstance>,
@@ -750,7 +752,7 @@ pub fn batch_gi<'a>(
 }
 
 /// Adds a light to GI's inject draws, emitting what it draws on any GI layer kind (`DECISIONS.md`,
-/// "3b-GI M3, part (b)"). Point lights enter through K2 instead.
+/// "3b-GI M3, part (b)"). Point lights go to K2's table instead.
 fn push_gi_light(
     out: &mut Batches,
     light: &Light,
@@ -765,7 +767,14 @@ fn push_gi_light(
         light: [0.0; 4],
     };
     let (source, instance) = match light {
-        Light::Point(_) => return,
+        Light::Point(point) => {
+            if point.check().is_err() {
+                out.stats.skipped += 1;
+            } else {
+                out.gi_lights.push(light_instance(point, node));
+            }
+            return;
+        }
         Light::Ray(ray) => {
             if ray.check().is_err() {
                 out.stats.skipped += 1;

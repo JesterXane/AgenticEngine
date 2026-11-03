@@ -2163,3 +2163,31 @@ fn gi_lights_mapped_art_flat_until_m7() {
         check_gi_mapped(&rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
     }
 }
+
+#[test]
+fn gi_point_lights_mark_emission_and_the_field() {
+    // `DECISIONS.md`, "3b-GI M3, part (c), K2".
+    use common::gi::{GI_SIZE, check_gi_marks, draw_gi_points};
+    use engine_render::gi::GiPreset;
+    use engine_render::light::PointLight;
+    use engine_render::transform::Transform;
+    let light = PointLight::new(Color::linear(1.0, 1.0, 1.0, 1.0), 200.0, 40.0);
+    let at = [(-10.0, 0.0), (-7.0, 0.0), (20.0, 10.0)].map(|(x, y)| Transform::at(x, y));
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        draw_gi_points(
+            &gpu,
+            &mut renderer,
+            &target,
+            GiPreset::High,
+            1.0,
+            &[light; 3],
+            &at,
+        );
+        let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
+        let distance = block_on(renderer.read_gi_distance(&gpu, 0)).unwrap();
+        check_gi_marks(&inputs, &distance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}

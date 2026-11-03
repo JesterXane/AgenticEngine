@@ -42,6 +42,7 @@ Decided (`DECISIONS.md`, "3b-GI M2" rows):
     - **Albedo** goes over, weighted by opacity, the mean of 1 − transmittance.
 - **Blending:** where the adapter has `DownlevelFlags::INDEPENDENT_BLEND` (`Capabilities::independent_blend`), one pass writes all three targets. Elsewhere one pass runs per target. Measured: true on WARP and lavapipe, false on SwiftShader's WebGL2.
 - **Lights (M3 part b):** every `Light::Sprite`, `Light::Mesh` and `Light::Ray` draws into emission with its tint, on any GI layer kind (`DECISIONS.md`, "3b-GI M3, part (b)"). Point and spot lights enter through K2 in part (c). `Visual::Ray` stays out, since it draws additively in the air.
+- **Point and spot lights (M3 part c, K2):** `gi::gi_light_table` puts a domain's lights in a table, clustering touching marks onto consecutive rows, up to 2,047 lights (any beyond are skipped and counted). A "gi marks" pass after the inject pass draws a square reaching 3 texels each way per light into emission's alpha, its cluster's first row + 1, blended by max. The field treats marked texels as solid, so rays stop there. The table is an `Rgba32Float` texture, three texels a row, written each frame (`DECISIONS.md`, "3b-GI M3, part (c), K2").
 - **`Renderer::read_gi_inputs(gpu, group)`** reads a group's targets back as `GiInputData { domain, emission, albedo, transmittance }`, for tests and debugging.
 
 ## The distance field, P2 to P4 (M2 part c1)
@@ -112,6 +113,7 @@ Tests:
     - no "light" pass in the frame's costs, and a "gi read" pass;
     - the guard at Medium: a wall one GI texel thick with a bright glow on its far side leaves its dark side unlit. Removing the guard reads 0.92 there against 0 further off;
     - a mapped sprite reads the same as a plain one.
+- **K2's table** (`tests/gi.rs`): touching marks cluster transitively, lights outside the domain drop, rows and marks in order, the cap at 2,047. **Its marks** (all four rasterizers): the index in emission's alpha, nothing in its rgb, and the field inside them.
 - **The refusal** without `Rgba16Float`.
 
 M2 is done (Nov 2, 2026). M3 parts (a) and (b) are done (Nov 3, 2026); next is (c): K2, the light table and the Karis calibration test.
