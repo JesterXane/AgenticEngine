@@ -201,6 +201,7 @@ fn the_bench_takes_a_floor_a_device_frames_save_and_compare() {
             runs: None,
             save: false,
             compare: None,
+            gi_lights: false,
         }
     );
     let args = [
@@ -382,5 +383,109 @@ fn startup_and_the_switch_round_trip_merge_and_show_in_the_summary() {
     assert!(
         shown.contains("switch: 41.250 ms (longest of 10 frames after the switch)"),
         "{shown}"
+    );
+}
+
+#[test]
+fn the_bench_takes_gi_lights() {
+    use look_test::bench::BenchArgs;
+    assert!(!BenchArgs::parse(&[]).unwrap().gi_lights);
+    assert!(BenchArgs::parse(&["--gi-lights"]).unwrap().gi_lights);
+}
+
+fn scene_with(name: &str, passes: &[(&str, f64)]) -> SceneResult {
+    SceneResult {
+        name: name.into(),
+        cpu: None,
+        gpu: None,
+        passes: passes
+            .iter()
+            .map(|(label, ms)| {
+                let stat = Stat {
+                    median: *ms,
+                    p99: *ms,
+                };
+                (label.to_string(), stat)
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn gi_lights_stay_within_m3s_gate() {
+    // `DECISIONS.md`, "3b-GI M3, part (e)": the cascades at 1,000 emitters at most 3× those of 1,
+    // and drawing the emitters at most 0.5 ms at 1,000.
+    use look_test::bench::gi_lights_misses;
+    let one = scene_with("gi-points-1", &[("gi cascade", 10.0), ("gi inject", 0.1)]);
+    let within = scene_with(
+        "gi-points-1000",
+        &[("gi cascade", 29.0), ("gi inject", 0.3), ("gi marks", 0.15)],
+    );
+    assert!(gi_lights_misses(&[one.clone(), within]).is_empty());
+    let slow = scene_with(
+        "gi-points-1000",
+        &[("gi cascade", 31.0), ("gi inject", 0.4), ("gi marks", 0.2)],
+    );
+    let misses = gi_lights_misses(&[one.clone(), slow]);
+    assert_eq!(misses.len(), 2, "{misses:?}");
+    assert!(misses[0].contains("gi cascade"), "{misses:?}");
+    assert!(misses[1].contains("emitters"), "{misses:?}");
+    // Moving lights are held against the points' 1.
+    let moving = scene_with("gi-moving-1000", &[("gi cascade", 31.0)]);
+    let misses = gi_lights_misses(&[one, moving]);
+    assert_eq!(misses.len(), 1, "{misses:?}");
+    assert!(misses[0].contains("gi-moving-1000"), "{misses:?}");
+}
+
+#[test]
+fn gi_light_rooms_are_seeded_and_counted() {
+    use engine_render::light::Light;
+    use engine_render::scene::Visual;
+    use look_test::bench::{GiLightKind, gi_light_scene};
+    let lights = |kind, n, time| {
+        let scene = gi_light_scene(kind, n, (1280.0, 720.0), time);
+        let frame = scene.frame(1.0, (1280.0, 720.0));
+        frame
+            .world
+            .items
+            .iter()
+            .filter_map(|item| match item.visual {
+                Visual::Light(Light::Point(_)) => Some(("point", item.transform.apply((0.0, 0.0)))),
+                Visual::Light(_) => Some(("shape", item.transform.apply((0.0, 0.0)))),
+                Visual::Sprite(s) if s.tint.a == 0.0 => {
+                    Some(("glow", item.transform.apply((0.0, 0.0))))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lights(GiLightKind::Point, 0, 0.0).len(), 0);
+    let points = lights(GiLightKind::Point, 100, 0.0);
+    assert_eq!(points.len(), 100);
+    assert!(points.iter().all(|p| p.0 == "point"));
+    assert_eq!(
+        points,
+        lights(GiLightKind::Point, 100, 1.0),
+        "seeded and still"
+    );
+    assert!(
+        lights(GiLightKind::Shape, 10, 0.0)
+            .iter()
+            .all(|p| p.0 == "shape")
+    );
+    assert!(
+        lights(GiLightKind::Emissive, 10, 0.0)
+            .iter()
+            .all(|p| p.0 == "glow")
+    );
+    assert_ne!(
+        lights(GiLightKind::Moving, 10, 0.0),
+        lights(GiLightKind::Moving, 10, 1.0)
+    );
+    // Inside the view, so inside the domain.
+    assert!(
+        points
+            .iter()
+            .all(|(_, (x, y))| x.abs() < 640.0 && y.abs() < 360.0)
     );
 }

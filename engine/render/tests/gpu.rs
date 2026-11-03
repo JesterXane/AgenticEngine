@@ -2086,8 +2086,8 @@ const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Lavapipe, 0xb40f2dfe1ed88b69),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x9fa75dde6bf3f98a),
-    (Rasterizer::Lavapipe, 0xe72cb7ce63eafd2a),
+    (Rasterizer::Warp, 0x6e711e771ba5fbd6),
+    (Rasterizer::Lavapipe, 0xc90183e467043aeb),
 ];
 
 #[test]
@@ -2172,7 +2172,7 @@ fn gi_point_lights_mark_emission_and_the_field() {
     use engine_render::light::PointLight;
     use engine_render::transform::Transform;
     let light = PointLight::new(Color::linear(1.0, 1.0, 1.0, 1.0), 200.0, 40.0);
-    let at = [(-10.0, 0.0), (-7.0, 0.0), (20.0, 10.0)].map(|(x, y)| Transform::at(x, y));
+    let at = [(-10.0, 0.0), (-7.0, 0.0), (30.0, 10.0)].map(|(x, y)| Transform::at(x, y));
     for r in NATIVE {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);

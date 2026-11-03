@@ -1374,9 +1374,9 @@ pub fn draw_gi_points_walled(
     renderer.render(gpu, &frame, viewport, target, Color::BLACK);
 }
 
-/// Each light's mark is in emission's alpha as its cluster's first row + 1, its colour stays out
-/// of emission's rgb, and the field is inside it (`DECISIONS.md`, "3b-GI M3, part (c), K2"). The
-/// scene: two touching lights at world (-10, 0) and (-7, 0), one alone at (20, 10), at High.
+/// Each light's mark is in emission's alpha as its cluster's first row + 1, and its colour stays out
+/// of emission's rgb, and the field stays out of it (`DECISIONS.md`, "3b-GI M3, part (e)"). The
+/// scene: two touching lights at world (-10, 0) and (-7, 0), one alone at (30, 10), at High.
 pub fn check_gi_marks(inputs: &GiInputData, distance: &[f32]) -> Result<(), String> {
     let d = inputs.domain;
     let at = |x: f64, y: f64| {
@@ -1388,8 +1388,8 @@ pub fn check_gi_marks(inputs: &GiInputData, distance: &[f32]) -> Result<(), Stri
         (-10.0, 0.0, 1.0),
         (-7.0, 0.0, 1.0),
         (-12.5, 2.5, 1.0),
-        (20.0, 10.0, 3.0),
-        (22.5, 12.5, 3.0),
+        (30.0, 10.0, 3.0),
+        (35.5, 15.5, 3.0),
     ] {
         let i = at(x, y);
         if inputs.emission[i][3] != index {
@@ -1401,16 +1401,16 @@ pub fn check_gi_marks(inputs: &GiInputData, distance: &[f32]) -> Result<(), Stri
         if inputs.emission[i][0] != 0.0 {
             return Err(format!("({x}, {y}): rgb {:?}", inputs.emission[i]));
         }
-        if distance[i] >= 0.0 {
-            return Err(format!("({x}, {y}): field {}", distance[i]));
+        if distance[i] < 0.0 {
+            return Err(format!("({x}, {y}): in the field, {}", distance[i]));
         }
     }
-    for (x, y) in [(-15.0, 0.0), (0.0, 0.0), (20.0, 15.0)] {
+    for (x, y) in [(-18.0, 0.0), (10.0, 0.0), (30.0, 18.0)] {
         let i = at(x, y);
-        if inputs.emission[i][3] != 0.0 || distance[i] < 0.0 {
+        if inputs.emission[i][3] != 0.0 {
             return Err(format!(
-                "({x}, {y}) is marked: alpha {}, field {}",
-                inputs.emission[i][3], distance[i]
+                "({x}, {y}) is marked: alpha {}",
+                inputs.emission[i][3]
             ));
         }
     }

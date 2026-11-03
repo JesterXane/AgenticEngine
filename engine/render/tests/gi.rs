@@ -679,14 +679,14 @@ fn table_light(x: f32, y: f32) -> engine_render::batch::LightInstance {
 
 #[test]
 fn point_lights_cluster_by_touching_marks() {
-    // `DECISIONS.md`, "3b-GI M3, K2's rays and bars": a mark reaches the disc and 1.5 × the spacing
-    // from its light each way, and touching marks share consecutive rows, transitively.
+    // `DECISIONS.md`, "3b-GI M3, part (e)": a mark reaches twice the light's range from it each
+    // way, and touching marks share consecutive rows, transitively.
     use engine_render::gi::gi_light_table;
     let lights = [
         table_light(10.0, 10.0),   // a
         table_light(30.0, 30.0),   // c, alone
         table_light(13.0, 10.0),   // b touches a
-        table_light(18.0, 10.0),   // d touches b, not a
+        table_light(18.0, 10.0),   // d touches a and b
         table_light(-50.0, -50.0), // outside the domain
         table_light(50.0, 50.0),   // e, alone
     ];
@@ -707,11 +707,11 @@ fn point_lights_cluster_by_touching_marks() {
     assert_eq!(
         marks,
         [
-            ([6.5, 6.5, 13.5, 13.5], 1.0),
-            ([9.5, 6.5, 16.5, 13.5], 1.0),
-            ([14.5, 6.5, 21.5, 13.5], 1.0),
-            ([26.5, 26.5, 33.5, 33.5], 4.0),
-            ([46.5, 46.5, 53.5, 53.5], 5.0),
+            ([3.9, 3.9, 16.1, 16.1], 1.0),
+            ([6.9, 3.9, 19.1, 16.1], 1.0),
+            ([11.9, 3.9, 24.1, 16.1], 1.0),
+            ([23.9, 23.9, 36.1, 36.1], 4.0),
+            ([43.9, 43.9, 56.1, 56.1], 5.0),
         ]
     );
     assert_eq!(table.skipped, 0);
@@ -735,9 +735,14 @@ fn light_marks_stop_at_what_a_half_float_holds() {
     use engine_render::gi::{GI_MAX_LIGHTS, gi_light_table};
     assert_eq!(GI_MAX_LIGHTS, 2047);
     let lights: Vec<_> = (0..2050)
-        .map(|k| table_light(10.0 * (k % 100) as f32 + 5.0, 10.0 * (k / 100) as f32 + 5.0))
+        .map(|k| {
+            table_light(
+                20.0 * (k % 100) as f32 + 10.0,
+                20.0 * (k / 100) as f32 + 10.0,
+            )
+        })
         .collect();
-    let table = gi_light_table(&lights, (1000, 1000), 1);
+    let table = gi_light_table(&lights, (2000, 2000), 1);
     assert_eq!(table.lights.len(), 2047);
     assert_eq!(table.marks.len(), 2047);
     assert_eq!(table.skipped, 3);
@@ -747,36 +752,44 @@ fn light_marks_stop_at_what_a_half_float_holds() {
 
 #[test]
 fn light_marks_reach_further_at_wider_spacing() {
-    use engine_render::gi::gi_light_table;
-    let table = gi_light_table(&[table_light(20.0, 20.0)], (64, 64), 2);
-    assert_eq!(table.marks[0].rect, [15.0, 15.0, 25.0, 25.0]);
-    // Lights 8 apart touch at spacing 2, and don't at spacing 1.
-    let pair = [table_light(20.0, 20.0), table_light(28.0, 20.0)];
+    use engine_render::gi::{gi_light_table, gi_mark_reach, gi_mark_step};
+    assert!((gi_mark_reach(1) - 6.1).abs() < 1e-5);
+    assert!((gi_mark_reach(2) - 8.2).abs() < 1e-5);
+    // The chord a ray at the light's range crosses in a mark, at least: 2 √(reach² − range²).
+    for spacing in [1, 2, 4] {
+        let reach = gi_mark_reach(spacing);
+        let range = reach / 2.0;
+        let chord = 2.0 * (reach * reach - range * range).sqrt();
+        assert!(gi_mark_step(spacing) <= chord, "{spacing}");
+    }
+    // Lights 14 apart touch at spacing 2, and don't at spacing 1.
+    let pair = [table_light(20.0, 20.0), table_light(34.0, 20.0)];
     assert_eq!(gi_light_table(&pair, (64, 64), 2).counts, [2, 2]);
     assert_eq!(gi_light_table(&pair, (64, 64), 1).counts, [1, 1]);
 }
 
 #[test]
-fn probes_sit_on_a_grid_fixed_in_the_world() {
-    // `DECISIONS.md`, "3b-GI M3, part (d)": whatever the domain's corner, a level's probes keep
-    // their world positions.
-    use engine_render::gi::{Domain, cascades};
-    let level = cascades((144, 96), 1)[2];
-    assert_eq!(level.spacing, 4);
-    let at = |x: f64, y: f64| {
-        level.placed(&Domain {
-            origin: (x, y),
-            texel: 1.0,
-            size: (144, 96),
-        })
-    };
-    assert_eq!(at(0.0, 0.0), ((0, 0), (36, 24)));
-    assert_eq!(at(1.0, 0.0), ((1, 0), (37, 24)));
-    assert_eq!(at(-1.0, 6.0), ((3, 2), (37, 25)));
-    let half = Domain {
-        origin: (6.0, -10.0),
-        texel: 2.0,
-        size: (144, 96),
-    };
-    assert_eq!(level.placed(&half), ((3, 3), (37, 25)));
+fn a_coarse_grid_says_how_far_marks_are() {
+    // `DECISIONS.md`, "3b-GI M3, part (e)": cells of 16 texels, each its Chebyshev distance in cells
+    // to the nearest marked cell.
+    use engine_render::gi::gi_light_table;
+    let table = gi_light_table(&[table_light(24.0, 24.0)], (80, 48), 1);
+    assert_eq!(table.grid_size, (5, 3));
+    #[rustfmt::skip]
+    assert_eq!(table.grid, [
+        1.0, 1.0, 1.0, 2.0, 3.0,
+        1.0, 0.0, 1.0, 2.0, 3.0,
+        1.0, 1.0, 1.0, 2.0, 3.0,
+    ]);
+    // A mark reaching past the far edge still counts; rounding up keeps a partial cell.
+    let table = gi_light_table(&[table_light(82.0, 2.0)], (81, 33), 1);
+    assert_eq!(table.grid_size, (6, 3));
+    #[rustfmt::skip]
+    assert_eq!(table.grid, [
+        4.0, 3.0, 2.0, 1.0, 0.0, 0.0,
+        4.0, 3.0, 2.0, 1.0, 1.0, 1.0,
+        4.0, 3.0, 2.0, 2.0, 2.0, 2.0,
+    ]);
+    // No lights: nothing to look for, and no bytes wanted.
+    assert!(gi_light_table(&[], (80, 48), 1).grid.is_empty());
 }

@@ -6,10 +6,17 @@
 use crate::{GOLDEN_TIME, STEP, VIEWPORT, diorama, diorama_groups, grid, load};
 use engine_host::HostClock;
 use engine_platform::timing::Clock;
+use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
+use engine_render::gi::{Gi, GiDomain, GiNode, GiPreset, GiSky};
 use engine_render::gpu::{Gpu, Target};
+use engine_render::groups::LayerGroup;
+use engine_render::image::Image;
+use engine_render::light::{Light, LightRange, PointLight};
 use engine_render::renderer::Renderer;
+use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
 use engine_render::timing::GpuTimings;
+use engine_render::transform::Transform;
 use std::fmt::Write as _;
 use std::future::Future;
 
@@ -388,6 +395,7 @@ where
         &clock,
         &mut pause,
         diorama_frame,
+        Repeats::First,
     );
     let mut scenes = vec![diorama.await?];
     let grid_target = Target::new(gpu, crate::SIZE);
@@ -419,6 +427,7 @@ where
         &clock,
         &mut pause,
         grid_frame,
+        Repeats::First,
     );
     scenes.push(grid.await?);
     Ok(Measured {
@@ -484,6 +493,14 @@ where
     }
 }
 
+/// What a pass label that's repeated in a frame measures: its first pass (the look test's scenes,
+/// whose baselines were recorded so), or all of them (GI's, which run many passes a label).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Repeats {
+    First,
+    Summed,
+}
+
 /// One scene's measures: `warm-up` frames, then the GPU settled and its timings so far dropped,
 /// then `measured` frames timed on the CPU, then a few more frames until every measured frame's
 /// `renders` GPU timings have arrived (where there are any).
@@ -497,6 +514,7 @@ async fn measure<P, F>(
     clock: &HostClock,
     pause: &mut P,
     mut frame: impl FnMut(&mut Renderer, usize) -> Result<(), String>,
+    repeats: Repeats,
 ) -> Result<SceneResult, String>
 where
     P: FnMut() -> F,
@@ -548,10 +566,11 @@ where
             let values: Vec<f64> = timings
                 .iter()
                 .filter_map(|t| {
-                    t.passes
-                        .iter()
-                        .find(|(l, _)| *l == label)
-                        .map(|(_, ms)| *ms)
+                    let mut same = t.passes.iter().filter(|(l, _)| *l == label);
+                    match repeats {
+                        Repeats::First => same.next().map(|(_, ms)| *ms),
+                        Repeats::Summed => same.map(|(_, ms)| *ms).reduce(|a, b| a + b),
+                    }
                 })
                 .collect();
             stat(&values).map(|s| (label, s))
@@ -632,11 +651,13 @@ pub struct BenchArgs {
     pub runs: Option<usize>,
     pub save: bool,
     pub compare: Option<String>,
+    /// Runs GI's 1-to-1,000-light scenes instead of the look test's (design 3.3).
+    pub gi_lights: bool,
 }
 
 impl BenchArgs {
     /// Reads `--floor <name>`, `--device <key>`, `--frames <warm-up> <measured>`, `--runs <n>`,
-    /// `--save` and `--compare <file>`.
+    /// `--save`, `--compare <file>` and `--gi-lights`.
     pub fn parse(args: &[&str]) -> Result<BenchArgs, String> {
         let mut parsed = BenchArgs {
             floor: Floor::Desktop,
@@ -645,6 +666,7 @@ impl BenchArgs {
             runs: None,
             save: false,
             compare: None,
+            gi_lights: false,
         };
         let mut rest = args.iter();
         while let Some(&arg) = rest.next() {
@@ -674,6 +696,7 @@ impl BenchArgs {
                 }
                 "--save" => parsed.save = true,
                 "--compare" => parsed.compare = Some(value()?.to_string()),
+                "--gi-lights" => parsed.gi_lights = true,
                 _ => return Err(format!("unknown argument `{arg}`")),
             }
         }
@@ -849,6 +872,256 @@ pub fn summary(now: &Report, baseline: Option<&Report>) -> String {
         for s in compare(now, baseline) {
             let _ = writeln!(out, "SLOWER: {} {} {}", s.scene, s.measure, s.which);
         }
+    }
+    out
+}
+
+/// What a [`gi_light_scene`]'s N emitters are (design 3.3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GiLightKind {
+    Point,
+    Shape,
+    Emissive,
+    /// Point lights whose positions change every frame.
+    Moving,
+}
+
+const GI_BENCH_WHITE: TextureId = TextureId(990);
+
+/// The light counts design 3.3 names, and 0 to show what K2's own rays cost.
+pub const GI_LIGHT_COUNTS: [usize; 5] = [0, 1, 10, 100, 1000];
+
+/// Design 3.3's scene: a room of dense occluders seen at one logical pixel a world unit, with `n`
+/// emitters at seeded positions and colors inside the view.
+pub fn gi_light_scene(kind: GiLightKind, n: usize, viewport: (f64, f64), time: f64) -> Scene {
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom: 1.0,
+    });
+    let dim = Color::linear(0.05, 0.05, 0.06, 1.0);
+    scene
+        .set_lighting(vec![LightRange::new(-10..=10, dim)])
+        .expect("a valid range");
+    let (w, h) = viewport;
+    let sprite = |size: (f64, f64), tint: Color| Sprite {
+        texture: GI_BENCH_WHITE,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 4.0,
+            height: 4.0,
+        },
+        size,
+        anchor: (0.0, 0.0),
+        tint,
+    };
+    // The floor, taking light and not in GI.
+    let floor = Visual::Sprite(sprite((3.0 * w, 3.0 * h), Color::WHITE));
+    let node = scene.add(
+        Pass::World,
+        None,
+        -1,
+        floor,
+        Transform::at(-1.5 * w, -1.5 * h),
+    );
+    scene
+        .set_gi(node, Some(GiNode::none()))
+        .expect("a valid node");
+    // Occluders: a block in every other cell of a grid over the domain.
+    let cell = (w / 16.0).max(16.0);
+    let grey = Color::linear(0.5, 0.5, 0.5, 1.0);
+    let (columns, rows) = ((1.5 * w / cell) as i32, (1.5 * h / cell) as i32);
+    for row in 0..rows {
+        for column in 0..columns {
+            if (row + column) % 2 == 0 {
+                let x = (column as f64 - columns as f64 / 2.0) * cell;
+                let y = (row as f64 - rows as f64 / 2.0) * cell;
+                let block = Visual::Sprite(sprite((cell / 3.0, cell / 3.0), grey));
+                scene.add(Pass::World, None, 0, block, Transform::at(x, y));
+            }
+        }
+    }
+    // The emitters, from a fixed linear congruential sequence.
+    let mut seed = 0x2545_f491u32;
+    let mut next = move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f64 / (1u32 << 24) as f64
+    };
+    for _ in 0..n {
+        let (mut x, mut y) = ((next() - 0.5) * w * 0.98, (next() - 0.5) * h * 0.98);
+        let color = Color::linear(
+            (0.2 + next()) as f32,
+            (0.2 + next()) as f32,
+            (0.2 + next()) as f32,
+            1.0,
+        );
+        let phase = next() * std::f64::consts::TAU;
+        if kind == GiLightKind::Moving {
+            let swing = 0.01 * w;
+            x = (x + swing * engine_core::math::sin(time + phase)).clamp(-0.49 * w, 0.49 * w);
+            y = (y + swing * engine_core::math::cos(time + phase)).clamp(-0.49 * h, 0.49 * h);
+        }
+        let at = Transform::at(x, y);
+        let visual = match kind {
+            GiLightKind::Point | GiLightKind::Moving => {
+                let (radius, core) = (w / 6.0, w / 48.0);
+                Visual::Light(Light::Point(PointLight::new(color, radius, core)))
+            }
+            GiLightKind::Shape => Visual::Light(Light::Sprite(sprite((8.0, 8.0), color))),
+            GiLightKind::Emissive => {
+                let glow = Color::glow(color.r, color.g, color.b);
+                Visual::Sprite(sprite((8.0, 8.0), glow))
+            }
+        };
+        scene.add(Pass::World, None, 0, visual, at);
+    }
+    scene
+}
+
+/// M3's gate on GI's light scaling (`DECISIONS.md`, "3b-GI M3, part (e)"), from a run's scenes: the
+/// cascades at 1,000 emitters at most 3× those of 1 (moving lights against still points' 1); the
+/// emitters' drawing at most 0.5 ms at 1,000. Empty when within it. M6 sets the final bar.
+pub fn gi_lights_misses(scenes: &[SceneResult]) -> Vec<String> {
+    let median = |scene: &SceneResult, label: &str| {
+        scene
+            .passes
+            .iter()
+            .find(|(l, _)| l == label)
+            .map(|(_, s)| s.median)
+    };
+    let mut misses = Vec::new();
+    for scene in scenes.iter().filter(|s| s.name.ends_with("-1000")) {
+        let base = scene.name.trim_end_matches("-1000");
+        let one = match base {
+            "gi-moving" => "gi-points-1".to_string(),
+            _ => format!("{base}-1"),
+        };
+        let Some(one) = scenes.iter().find(|s| s.name == one) else {
+            misses.push(format!("{}: no scene to compare with", scene.name));
+            continue;
+        };
+        let cascades = (median(scene, "gi cascade"), median(one, "gi cascade"));
+        if let (Some(now), Some(then)) = cascades
+            && now > 3.0 * then
+        {
+            misses.push(format!(
+                "{}: gi cascade {now:.3} ms against {then:.3} ms at 1",
+                scene.name
+            ));
+        }
+        let drawing =
+            median(scene, "gi inject").unwrap_or(0.0) + median(scene, "gi marks").unwrap_or(0.0);
+        if drawing > 0.5 {
+            misses.push(format!(
+                "{}: drawing the emitters {drawing:.3} ms, at most 0.5",
+                scene.name
+            ));
+        }
+    }
+    misses
+}
+
+/// Renders design 3.3's scenes at `size`, GI at `preset`, and measures them.
+pub async fn run_gi_lights<P, F>(
+    gpu: &Gpu,
+    size: (u32, u32),
+    preset: GiPreset,
+    frames: (usize, usize),
+    mut pause: P,
+) -> Result<Vec<SceneResult>, String>
+where
+    P: FnMut() -> F,
+    F: Future<Output = ()>,
+{
+    let clock = HostClock::new();
+    let mut renderer = Renderer::with_samples(gpu, 1)?;
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.add(GI_BENCH_WHITE, Image::new((4, 4), vec![255; 64])?);
+    renderer.load_atlas(gpu, &atlas)?;
+    renderer.set_gpu_timing(true);
+    renderer.set_groups(vec![LayerGroup::new(-10..=10)])?;
+    renderer.set_gi(Some(Gi {
+        preset,
+        domains: vec![GiDomain::group(0..=0)],
+        bounce: 1.0,
+        sky: GiSky::Ambient,
+    }))?;
+    let target = Target::new(gpu, size);
+    let viewport = (size.0 as f64, size.1 as f64);
+    let mut cases: Vec<(String, GiLightKind, usize)> = Vec::new();
+    for (name, kind) in [
+        ("gi-points", GiLightKind::Point),
+        ("gi-shapes", GiLightKind::Shape),
+        ("gi-sprites", GiLightKind::Emissive),
+    ] {
+        for n in GI_LIGHT_COUNTS {
+            if n > 0 || kind == GiLightKind::Point {
+                cases.push((format!("{name}-{n}"), kind, n));
+            }
+        }
+    }
+    cases.push(("gi-moving-1000".to_string(), GiLightKind::Moving, 1000));
+    let mut scenes = Vec::new();
+    for (name, kind, n) in cases {
+        println!("  {name}");
+        let frame = |renderer: &mut Renderer, i: usize| {
+            let scene = gi_light_scene(kind, n, viewport, i as f64 * STEP);
+            let frame = scene.frame(1.0, viewport);
+            renderer.render(gpu, &frame, viewport, &target, Color::BLACK);
+            Ok(())
+        };
+        let result = measure(
+            &name,
+            gpu,
+            &mut renderer,
+            frames,
+            1,
+            &clock,
+            &mut pause,
+            frame,
+            Repeats::Summed,
+        );
+        scenes.push(result.await?);
+    }
+    Ok(scenes)
+}
+
+/// A table of each scene's GI passes, for reading and for recording.
+pub fn gi_lights_table(scenes: &[SceneResult]) -> String {
+    const COLUMNS: [&str; 8] = [
+        "gi inject",
+        "gi marks",
+        "gi seed",
+        "gi jfa",
+        "gi distance",
+        "gi cascade",
+        "gi integrate",
+        "gi surface",
+    ];
+    let mut out = format!("{:<16}{:>9}{:>9}", "scene", "cpu", "gpu");
+    for c in COLUMNS {
+        let _ = write!(out, "{:>9}", &c[3..]);
+    }
+    out.push('\n');
+    for scene in scenes {
+        let med = |s: &Option<Stat>| s.map_or(0.0, |s| s.median);
+        let _ = write!(
+            out,
+            "{:<16}{:>9.2}{:>9.2}",
+            scene.name,
+            med(&scene.cpu),
+            med(&scene.gpu)
+        );
+        for c in COLUMNS {
+            let v = scene
+                .passes
+                .iter()
+                .find(|(l, _)| l == c)
+                .map_or(0.0, |(_, s)| s.median);
+            let _ = write!(out, "{v:>9.2}");
+        }
+        out.push('\n');
     }
     out
 }

@@ -212,6 +212,27 @@ pub const GI_LIGHT_DISC: f32 = 2.0;
 /// holds exactly up to 2048.
 pub const GI_MAX_LIGHTS: usize = 2047;
 
+/// How far off its central ray a direction's bin can take a light, at cascade 0's probe `spacing`:
+/// the disc, and half a bin's width at the end of an interval (t0 × π/3, with t0 the spacing).
+fn gi_light_range(spacing: u32) -> f32 {
+    GI_LIGHT_DISC + 1.05 * spacing as f32
+}
+
+/// How far a light's mark reaches each way, in GI texels: twice [`gi_light_range`], so a ray taking
+/// the light crosses at least [`gi_mark_step`] of the mark (`DECISIONS.md`, "3b-GI M3, part (e)").
+pub fn gi_mark_reach(spacing: u32) -> f32 {
+    2.0 * gi_light_range(spacing)
+}
+
+/// The longest step a ray for K2's lights may take and still land in every mark it should see: the
+/// shortest chord of a circle of the mark's half-width at the light's range, 2√3 × the range.
+pub fn gi_mark_step(spacing: u32) -> f32 {
+    3.4 * gi_light_range(spacing)
+}
+
+/// The side of a coarse grid's cell, in GI texels (`DECISIONS.md`, "3b-GI M3, part (e)").
+pub const GI_GRID_CELL: u32 = 16;
+
 /// The bytes of one [`GiMark`] in its vertex buffer.
 pub const GI_MARK_BYTES: u64 = 20;
 
@@ -232,9 +253,18 @@ pub struct GiLightTable {
     pub counts: Vec<u32>,
     pub marks: Vec<GiMark>,
     pub skipped: usize,
+    /// The coarse grid's size in cells, and each cell's Chebyshev distance in cells to the nearest
+    /// marked one, row by row (empty without lights).
+    pub grid_size: (u32, u32),
+    pub grid: Vec<f32>,
 }
 
 impl GiLightTable {
+    /// The coarse grid's `R32Float` bytes.
+    pub fn grid_bytes(&self) -> Vec<u8> {
+        self.grid.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
     /// The table texture's rows, three `Rgba32Float` texels each: centre, core and radius; colour
     /// and the cluster's size (on every row, read at its first); the cone.
     pub fn row_bytes(&self) -> Vec<u8> {
@@ -272,15 +302,14 @@ impl GiLightTable {
 
 /// Builds a domain's table from its lights in GI texels: those whose marks reach a domain `size`
 /// texels across, up to [`GI_MAX_LIGHTS`], clustered by touching marks, each cluster in the order
-/// of its first light. A mark reaches the disc and 1.5 × cascade 0's probe `spacing` each way, since
-/// a direction's bin covers the disc from up to about that far off its central ray.
+/// of its first light. A mark reaches [`gi_mark_reach`] each way.
 pub fn gi_light_table(
     lights: &[crate::batch::LightInstance],
     size: (u32, u32),
     spacing: u32,
 ) -> GiLightTable {
     let (w, h) = (size.0 as f32, size.1 as f32);
-    let reach = GI_LIGHT_DISC + 1.5 * spacing as f32;
+    let reach = gi_mark_reach(spacing);
     let inside: Vec<_> = lights
         .iter()
         .filter(|l| {
@@ -331,6 +360,7 @@ pub fn gi_light_table(
     }
     let mut table = GiLightTable {
         skipped: inside.len() - kept.len(),
+        grid_size: gi_grid_size(size),
         ..GiLightTable::default()
     };
     for cluster in members.iter().filter(|m| !m.is_empty()) {
@@ -350,7 +380,57 @@ pub fn gi_light_table(
             });
         }
     }
+    table.grid = gi_mark_grid(&table.marks, table.grid_size);
     table
+}
+
+/// A domain's coarse grid, in cells.
+pub fn gi_grid_size(size: (u32, u32)) -> (u32, u32) {
+    (size.0.div_ceil(GI_GRID_CELL), size.1.div_ceil(GI_GRID_CELL))
+}
+
+/// Each cell's Chebyshev distance in cells to the nearest cell a mark touches, by a forward and a
+/// backward sweep; empty without marks.
+fn gi_mark_grid(marks: &[GiMark], (w, h): (u32, u32)) -> Vec<f32> {
+    if marks.is_empty() {
+        return Vec::new();
+    }
+    let (w, h) = (w as i32, h as i32);
+    let cell = GI_GRID_CELL as f32;
+    let far = (w + h) as f32;
+    let mut grid = vec![far; (w * h) as usize];
+    for m in marks {
+        // The cells its square's texels fall in, clipped to the grid.
+        let low = |v: f32, n: i32| ((v / cell).floor() as i32).clamp(0, n - 1);
+        let high = |v: f32, n: i32| (((v - 1e-3) / cell).floor() as i32).clamp(0, n - 1);
+        for y in low(m.rect[1], h)..=high(m.rect[3], h) {
+            for x in low(m.rect[0], w)..=high(m.rect[2], w) {
+                grid[(y * w + x) as usize] = 0.0;
+            }
+        }
+    }
+    let at = |x: i32, y: i32| (y * w + x) as usize;
+    let mut relax = |x: i32, y: i32, neighbours: [(i32, i32); 4]| {
+        let mut best = grid[at(x, y)];
+        for (dx, dy) in neighbours {
+            let (nx, ny) = (x + dx, y + dy);
+            if nx >= 0 && ny >= 0 && nx < w && ny < h {
+                best = best.min(grid[at(nx, ny)] + 1.0);
+            }
+        }
+        grid[at(x, y)] = best;
+    };
+    for y in 0..h {
+        for x in 0..w {
+            relax(x, y, [(-1, -1), (0, -1), (1, -1), (-1, 0)]);
+        }
+    }
+    for y in (0..h).rev() {
+        for x in (0..w).rev() {
+            relax(x, y, [(1, 1), (0, 1), (-1, 1), (1, 0)]);
+        }
+    }
+    grid
 }
 
 /// What rays leaving a domain see.

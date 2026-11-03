@@ -28,6 +28,9 @@ fn bench() -> Result<bool, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let args = BenchArgs::parse(&args)?;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    if args.gi_lights {
+        return gi_lights(&args, &root);
+    }
     let report = match &args.compare {
         Some(file) => {
             let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
@@ -72,6 +75,52 @@ fn bench() -> Result<bool, String> {
     };
     print!("{}", summary(&report, baseline.as_ref()));
     Ok(baseline.is_none_or(|b| compare(&report, &b).is_empty()))
+}
+
+/// Design 3.3's 1-to-1,000-light scenes: High at the desktop floor, Medium at the others, as the
+/// design's tiers set them. Writes `<device>-<floor>-gi-lights.txt`; fails over M3's gate.
+#[cfg(not(target_arch = "wasm32"))]
+fn gi_lights(args: &look_test::bench::BenchArgs, root: &std::path::Path) -> Result<bool, String> {
+    use engine_render::gi::GiPreset;
+    use look_test::bench::{
+        Floor, Report, gi_lights_misses, gi_lights_table, merge, native_device, native_gpu,
+        run_gi_lights,
+    };
+    let gpu = native_gpu()?;
+    let (key, info) = native_device(&gpu);
+    let size = args.floor.size();
+    let preset = if args.floor == Floor::Desktop {
+        GiPreset::High
+    } else {
+        GiPreset::Medium
+    };
+    let runs_wanted = args.runs.unwrap_or(3);
+    let mut runs = Vec::new();
+    for i in 0..runs_wanted {
+        println!("run {} of {runs_wanted} at {preset:?}", i + 1);
+        let scenes = block_on(run_gi_lights(&gpu, size, preset, args.frames, || async {}))?;
+        runs.push(Report {
+            device: args.device.clone().unwrap_or_else(|| key.clone()),
+            info: info.clone(),
+            floor: args.floor,
+            size,
+            frames: args.frames,
+            hitches: None,
+            scenes,
+        });
+    }
+    let report = merge(&runs).expect("at least one run");
+    let name = format!("{}-{}-gi-lights.txt", report.device, report.floor.name());
+    let path = root.join("bench/results").join(name);
+    write(&path, &report.to_text())?;
+    println!("wrote {}", path.display());
+    print!("{}", gi_lights_table(&report.scenes));
+    let misses = gi_lights_misses(&report.scenes);
+    for miss in &misses {
+        println!("over M3's gate: {miss}");
+    }
+    println!("{} misses", misses.len());
+    Ok(misses.is_empty())
 }
 
 #[cfg(not(target_arch = "wasm32"))]

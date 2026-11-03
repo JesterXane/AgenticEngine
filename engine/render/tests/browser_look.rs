@@ -527,8 +527,8 @@ const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::WebGpu, 0xa081819fdb919faa),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0xfea75c37d621fdc1),
-    (Rasterizer::WebGpu, 0xd603337e7d66c3f6),
+    (Rasterizer::SwiftShader, 0xe7ebb6bbcc3b4b4a),
+    (Rasterizer::WebGpu, 0x80e91adcdec459c3),
 ];
 
 #[wasm_bindgen_test]
@@ -588,7 +588,7 @@ async fn gi_point_lights_mark_emission_and_the_field() {
     use engine_render::transform::Transform;
     let (gpu, r) = browser_gpu().await.unwrap();
     let light = PointLight::new(Color::linear(1.0, 1.0, 1.0, 1.0), 200.0, 40.0);
-    let at = [(-10.0, 0.0), (-7.0, 0.0), (20.0, 10.0)].map(|(x, y)| Transform::at(x, y));
+    let at = [(-10.0, 0.0), (-7.0, 0.0), (30.0, 10.0)].map(|(x, y)| Transform::at(x, y));
     let mut renderer = common::renderer(&gpu, 1);
     let target = Target::new(&gpu, common::gi::GI_SIZE);
     common::gi::draw_gi_points(

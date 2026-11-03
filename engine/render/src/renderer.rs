@@ -506,8 +506,8 @@ const GI_VIEW_FS: &str = r#"
 
 /// GI's distance field (`DECISIONS.md`, "3b-GI M2, part (c)"): a full-screen triangle with the
 /// offscreen params, the seeds' scalar type `{S}` (u32 in `Rg16Uint`, f32 in `Rg32Float`), and
-/// `NONE`, no seed. Inside means occluding (opacity, 1 − mean transmittance, ≥ 0.5), emitting, or
-/// marked by a light (`DECISIONS.md`, "3b-GI M3, the march"), so the march stops at them too.
+/// `NONE`, no seed. Inside means occluding (opacity, 1 − mean transmittance, ≥ 0.5) or emitting
+/// (`DECISIONS.md`, "3b-GI M3, the march"), so the march stops at emitters too.
 fn gi_field_shader(s: &str, stage: &str) -> String {
     let none = if s == "u32" { "65535u" } else { "65535.0" };
     format!(
@@ -531,7 +531,7 @@ struct Out {{
 }}
 const NONE: {s} = {none};
 fn solid(t: vec4<f32>, e: vec4<f32>) -> bool {{
-    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5 || any(e.rgb > vec3(0.0)) || e.a > 0.0;
+    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5 || any(e.rgb > vec3(0.0));
 }}
 {stage}
 "#
@@ -638,7 +638,7 @@ const GI_FIELD_VIEW_FS: &str = r#"
 /// taps[1] = (world units per GI texel, so a glow's light counts per world unit crossed; 0; how far
 /// this level's world-fixed probe grid lies before the domain's corner); taps[2] = (the same for
 /// the upper level; 1 where the domain has K2's lights, taken along their own rays,
-/// `cluster_light`; 0). A ray
+/// `cluster_light`; the longest step that can't pass a mark unseen). A ray
 /// marches through the field: far from anything it steps by the distance (less a texel's
 /// half-diagonal); within 1.5 texels it steps texel by texel along the grid, so it crosses every
 /// texel the CPU reference's traversal would; an occluder (opacity ≥ 0.5) returns its emission
@@ -652,6 +652,7 @@ const GI_CASCADE_FS: &str = r#"
 @group(2) @binding(1) var emission: texture_2d<f32>;
 @group(2) @binding(2) var transmittance: texture_2d<f32>;
 @group(2) @binding(3) var light_table: texture_2d<f32>;
+@group(2) @binding(4) var mark_grid: texture_2d<f32>;
 
 fn children(probe: vec2<i32>, j: i32, b: i32) -> vec4<f32> {
     let ub = 2 * b;
@@ -750,8 +751,22 @@ fn lights_along(
             break;
         }
         let d = textureLoad(field, texel, 0).r;
+        let mark = textureLoad(emission, texel, 0).a;
+        if mark > 0.5 {
+            let first = i32(mark + 0.5) - 1;
+            if first != seen {
+                sum += cluster_light(first, origin, theta, bin);
+                seen = first;
+            }
+        }
+        // No mark lies within the coarse grid's distance, less the cell the ray is in; past that
+        // a step of taps[2].w can't cross a mark it should see unseen.
+        let cells = textureLoad(mark_grid, texel / GRID_CELL, 0).r;
+        let clear = max(params.taps[2].w, (cells - 1.0) * f32(GRID_CELL));
         if d >= 1.5 {
-            t += d - 0.71;
+            // Always a last look at the interval's end, for a mark just before it.
+            let last = end - 1e-3;
+            t = select(min(t + min(d - 0.71, clear), last), end, t >= last);
             continue;
         }
         let edge = (floor(q) + toward - q) / dir;
@@ -762,14 +777,6 @@ fn lights_along(
         if d >= 0.0 {
             t = exit + 1e-4;
             continue;
-        }
-        let mark = textureLoad(emission, texel, 0).a;
-        if mark > 0.5 {
-            let first = i32(mark + 0.5) - 1;
-            if first != seen {
-                sum += cluster_light(first, origin, theta, bin);
-                seen = first;
-            }
         }
         let tr = textureLoad(transmittance, texel, 0);
         if 1.0 - (tr.r + tr.g + tr.b) / 3.0 >= 0.5 {
@@ -2693,8 +2700,9 @@ struct GiInputs {
     /// The light on surfaces: irradiance, with occluders' texels taken from just outside.
     surface: Target,
     surface_bind: wgpu::BindGroup,
-    /// K2's light table, three texels a row, and this frame's marks.
+    /// K2's light table, three texels a row, its coarse grid of marks, and this frame's marks.
     light_table: wgpu::Texture,
+    mark_grid: wgpu::Texture,
     marks: Option<wgpu::Buffer>,
     mark_count: u32,
 }
@@ -2754,6 +2762,17 @@ impl GiInputs {
             view_formats: &[],
         });
         let table_view = light_table.create_view(&Default::default());
+        let mark_grid = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("gi mark grid"),
+            size: extent(crate::gi::gi_grid_size(size)),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let grid_view = mark_grid.create_view(&Default::default());
         let field_bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gi cascade inputs"),
             layout: cascade_layout,
@@ -2762,6 +2781,7 @@ impl GiInputs {
                 &emission.view,
                 &transmittance.view,
                 &table_view,
+                &grid_view,
             ]
             .iter()
             .enumerate()
@@ -2803,6 +2823,7 @@ impl GiInputs {
             surface,
             surface_bind,
             light_table,
+            mark_grid,
             marks: None,
             mark_count: 0,
         }
@@ -3524,7 +3545,13 @@ impl Renderer {
         };
         let gi_cascade_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi cascade inputs"),
-            entries: &[gi_texture(0), gi_texture(1), gi_texture(2), gi_texture(3)],
+            entries: &[
+                gi_texture(0),
+                gi_texture(1),
+                gi_texture(2),
+                gi_texture(3),
+                gi_texture(4),
+            ],
         });
         let gi_seed_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi seeds"),
@@ -3912,8 +3939,9 @@ impl Renderer {
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
             Kind::GiCascade => format!(
-                "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\n{OFFSCREEN_SHADER}{GI_CASCADE_FS}",
-                crate::gi::GI_LIGHT_DISC
+                "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\nconst GRID_CELL: i32 = {};\n{OFFSCREEN_SHADER}{GI_CASCADE_FS}",
+                crate::gi::GI_LIGHT_DISC,
+                crate::gi::GI_GRID_CELL
             ),
             Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_INTEGRATE_FS}"),
             Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_SURFACE_FS}"),
@@ -5221,6 +5249,7 @@ impl Renderer {
                 total += bytes(t.texture.format(), t.size, 1);
             }
             total += crate::gpu::texture_bytes(&inputs.light_table);
+            total += crate::gpu::texture_bytes(&inputs.mark_grid);
         }
         total
     }
@@ -5742,7 +5771,8 @@ impl Renderer {
                     let amount = if above.is_some() { 1.0 } else { 0.0 };
                     let has_lights = if table.lights.is_empty() { 0.0 } else { 1.0 };
                     let unit = [domain.texel as f32, 0.0, offset.0 as f32, offset.1 as f32];
-                    let up_tap = [up_offset.0 as f32, up_offset.1 as f32, has_lights, 0.0];
+                    let step = crate::gi::gi_mark_step(gi_spacing);
+                    let up_tap = [up_offset.0 as f32, up_offset.1 as f32, has_lights, step];
                     params_slots.push(gi_params(
                         rect,
                         size,
@@ -5995,6 +6025,21 @@ impl Renderer {
                             rows_per_image: None,
                         },
                         extent((3, table.lights.len() as u32)),
+                    );
+                    gpu.queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &inputs.mark_grid,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        &table.grid_bytes(),
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(table.grid_size.0 * 4),
+                            rows_per_image: None,
+                        },
+                        extent(table.grid_size),
                     );
                 }
             }
