@@ -468,15 +468,19 @@ fn median(a: f32, b: f32, c: f32) -> f32 {
     return max(min(a, b), min(max(a, b), c));
 }
 
-fn shade(in: Out) -> vec4<f32> {
+// What the glyph draws, before lighting and fog.
+fn drawn(in: Out) -> vec4<f32> {
     let m = textureSample(page, page_sampler, in.uv).rgb;
     // params: range in texels, screen pixels per texel, outline width and blur in texels.
     let d = (median(m.r, m.g, m.b) - 0.5) * in.params.x;
     let slope = 1.0 / max(in.params.w, 1.0 / in.params.y);
     let fill = clamp(d * slope + 0.5, 0.0, 1.0);
     let edge = clamp((d + in.params.z) * slope + 0.5, 0.0, 1.0);
-    let color = in.color * fill + in.outline * edge * (1.0 - in.color.a * fill);
-    return fogged(lit(color, in.light, in.position), in.fog, in.fog_ramp, in.y);
+    return in.color * fill + in.outline * edge * (1.0 - in.color.a * fill);
+}
+
+fn shade(in: Out) -> vec4<f32> {
+    return fogged(lit(drawn(in), in.light, in.position), in.fog, in.fog_ramp, in.y);
 }
 
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
@@ -485,6 +489,90 @@ fn shade(in: Out) -> vec4<f32> {
 
 @fragment fn fs_velocity(in: Out) -> WithVelocity {
     return with_velocity(shade(in), vec2(0.0));
+}
+"#;
+
+/// What a sprite draws for GI's inject pass: its art at the mip level matching a GI texel's
+/// footprint (the instance's fog ramp's w), premultiplied, times its tint.
+const SPRITE_GI: &str = r#"
+fn gi_color(in: Out) -> vec4<f32> {
+    let c = textureSampleLevel(page, page_sampler, in.uv, in.fog_ramp.w);
+    return select(c, vec4(c.rgb * c.a, c.a), page_alpha.x > 0.5) * in.tint;
+}
+"#;
+
+/// What a mesh draws for GI's inject pass: its paint times its tint.
+const MESH_GI: &str = r#"
+fn gi_color(in: Out) -> vec4<f32> {
+    return paint(in);
+}
+"#;
+
+/// What a glyph draws for GI's inject pass.
+const TEXT_GI: &str = r#"
+fn gi_color(in: Out) -> vec4<f32> {
+    return drawn(in);
+}
+"#;
+
+/// GI's inject pass (`DECISIONS.md`, the "3b-GI M2" rows), after a kind's `gi_color` (what it
+/// draws, premultiplied, weighted by its coverage). The instance's fog fields carry its role
+/// ([`crate::batch::batch_gi`]): fog = [occlusion 0/1/2, threshold, emission 0/1/2, albedo
+/// overridden]; fog_ramp = [emitted color, mip level]; light = [albedo, 0]. Emission adds;
+/// transmittance multiplies (binary: 0 at coverage × alpha ≥ the threshold; fractional:
+/// (1 − a) × mix(1, the straight color, a)); albedo goes over, weighted by opacity, the mean
+/// of 1 − transmittance. `globals.light` scales emission (1/8 into an 8-bit target).
+const GI_FS: &str = r#"
+struct GiOut {
+    @location(0) emission: vec4<f32>,
+    @location(1) albedo: vec4<f32>,
+    @location(2) transmittance: vec4<f32>,
+};
+
+fn gi(in: Out) -> GiOut {
+    let c = gi_color(in);
+    let a = c.a;
+    let occlusion = round(in.fog.x);
+    let emits = round(in.fog.z);
+    var emission = vec3(0.0);
+    if emits == 1.0 {
+        emission = c.rgb;
+    } else if emits == 2.0 {
+        emission = in.fog_ramp.rgb * a;
+    }
+    var straight = vec3(0.0);
+    if a > 0.0 {
+        straight = c.rgb / a;
+    }
+    var t = vec3(1.0);
+    if occlusion == 1.0 && a >= in.fog.y {
+        t = vec3(0.0);
+    } else if occlusion == 2.0 && a > 0.0 {
+        t = (1.0 - a) * mix(vec3(1.0), straight, a);
+    }
+    let opacity = 1.0 - (t.r + t.g + t.b) / 3.0;
+    let albedo = select(straight, in.light.rgb, in.fog.w > 0.5);
+    var out: GiOut;
+    out.emission = vec4(emission * globals.light, 0.0);
+    out.albedo = vec4(albedo * opacity, opacity);
+    out.transmittance = vec4(t, 1.0);
+    return out;
+}
+
+@fragment fn fs_gi(in: Out) -> GiOut {
+    return gi(in);
+}
+
+@fragment fn fs_gi_emission(in: Out) -> @location(0) vec4<f32> {
+    return gi(in).emission;
+}
+
+@fragment fn fs_gi_albedo(in: Out) -> @location(0) vec4<f32> {
+    return gi(in).albedo;
+}
+
+@fragment fn fs_gi_transmittance(in: Out) -> @location(0) vec4<f32> {
+    return gi(in).transmittance;
 }
 "#;
 
@@ -1534,7 +1622,24 @@ enum Kind {
     CountText,
     CountRays,
     Heat,
+    /// The item kinds into GI's inject targets: all three at once, or one where a pipeline's
+    /// targets can't blend differently.
+    GiSprites(GiTarget),
+    GiMeshes(GiTarget),
+    GiText(GiTarget),
 }
+
+/// Which of GI's inject targets a pipeline writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum GiTarget {
+    All,
+    Emission,
+    Albedo,
+    Transmittance,
+}
+
+/// GI's albedo and transmittance targets, and its emission where `Rgba16Float` doesn't render.
+const GI_8BIT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 const ITEM_KINDS: [Kind; 4] = [Kind::Sprites, Kind::Meshes, Kind::Text, Kind::Rays];
 const VELOCITY_KINDS: [Kind; 4] = [
@@ -1581,6 +1686,20 @@ const ADD: wgpu::BlendState = wgpu::BlendState {
     alpha: wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::One,
         dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
+
+/// Multiplies the target by the source (GI's transmittance).
+const MULTIPLY: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::Src,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::SrcAlpha,
         operation: wgpu::BlendOperation::Add,
     },
 };
@@ -1895,6 +2014,73 @@ fn begin_light_pass<'e>(
     })
 }
 
+/// GI's inject targets for one layer group over its domain (`DECISIONS.md`, the "3b-GI M2"
+/// rows): emission (`Rgba16Float`, or `Rgba8Unorm` storing emission / 8), albedo weighted by
+/// opacity, and transmittance (`Rgba8Unorm`).
+struct GiInputs {
+    /// The group's index in [`Renderer::set_groups`].
+    group: usize,
+    domain: crate::gi::Domain,
+    emission: Target,
+    albedo: Target,
+    transmittance: Target,
+}
+
+impl GiInputs {
+    fn new(gpu: &Gpu, size: (u32, u32), emission: wgpu::TextureFormat) -> GiInputs {
+        GiInputs {
+            group: 0,
+            domain: crate::gi::Domain {
+                origin: (0.0, 0.0),
+                texel: 1.0,
+                size,
+            },
+            emission: Target::with_format(gpu, size, emission),
+            albedo: Target::with_format(gpu, size, GI_8BIT_FORMAT),
+            transmittance: Target::with_format(gpu, size, GI_8BIT_FORMAT),
+        }
+    }
+}
+
+/// A group's GI inputs read back ([`Renderer::read_gi_inputs`]): its domain, and per texel,
+/// top row first, its emission, its albedo premultiplied by its weight (in alpha), and its
+/// transmittance.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GiInputData {
+    pub domain: crate::gi::Domain,
+    pub emission: Vec<[f32; 4]>,
+    pub albedo: Vec<[f32; 4]>,
+    pub transmittance: Vec<[f32; 4]>,
+}
+
+/// Starts GI's inject pass into `targets`, each cleared to its color.
+fn begin_gi_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    targets: &[(&wgpu::TextureView, wgpu::Color)],
+    query: &Query,
+) -> wgpu::RenderPass<'e> {
+    let attachments: Vec<_> = targets
+        .iter()
+        .map(|&(view, clear)| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear),
+                    store: wgpu::StoreOp::Store,
+                },
+            })
+        })
+        .collect();
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("gi inject"),
+        timestamp_writes: GpuTimer::pass_writes(query),
+        color_attachments: &attachments,
+        ..Default::default()
+    })
+}
+
 /// What drawing a batch's draws reads.
 struct Resources<'a> {
     pipelines: &'a HashMap<PipelineKey, wgpu::RenderPipeline>,
@@ -1923,6 +2109,8 @@ struct Setup<'a> {
     velocity: bool,
     /// An item pass counting fragments (the overdraw view).
     count: bool,
+    /// GI's inject pass, into these targets.
+    gi: Option<GiTarget>,
 }
 
 impl Resources<'_> {
@@ -1951,6 +2139,9 @@ impl Resources<'_> {
                         | Kind::CountSprites
                         | Kind::CountMeshes
                         | Kind::CountText
+                        | Kind::GiSprites(_)
+                        | Kind::GiMeshes(_)
+                        | Kind::GiText(_)
                 );
                 if let (Some(light), true) = (setup.light, reads_light) {
                     pass.set_bind_group(2, light, &[]);
@@ -1973,8 +2164,14 @@ impl Resources<'_> {
             (_, true, Kind::Rays) => Kind::VelRays,
             (_, _, kind) => kind,
         };
+        let gi = |kind: Kind| match (setup.gi, kind) {
+            (Some(t), Kind::Sprites) => Kind::GiSprites(t),
+            (Some(t), Kind::Meshes) => Kind::GiMeshes(t),
+            (Some(t), Kind::Text) => Kind::GiText(t),
+            (_, kind) => kind,
+        };
         let pick = |item: Kind, light: Kind, six: Kind| match (items, setup.six) {
-            (true, _) => moving(item),
+            (true, _) => gi(moving(item)),
             (false, false) => light,
             (false, true) => six,
         };
@@ -2253,6 +2450,8 @@ pub struct Renderer {
     overdraw: bool,
     /// 2D global illumination's settings ([`crate::gi`]); none: off.
     gi: Option<crate::gi::Gi>,
+    /// Each layer group's GI inject targets, by its place in the frame.
+    gi_inputs: Vec<Option<GiInputs>>,
     overdraw_target: Option<Offscreen>,
     /// The last rendered frame's passes and target memory.
     frame_cost: Option<FrameCost>,
@@ -2613,6 +2812,7 @@ impl Renderer {
             edges: HashMap::new(),
             overdraw: false,
             gi: None,
+            gi_inputs: Vec::new(),
             overdraw_target: None,
             frame_cost: None,
         };
@@ -2789,6 +2989,12 @@ impl Renderer {
         // A velocity kind is its item kind writing a velocity target too. A count kind is its
         // item kind adding a count.
         let asked = kind;
+        let (kind, gi) = match kind {
+            Kind::GiSprites(t) => (Kind::Sprites, Some(t)),
+            Kind::GiMeshes(t) => (Kind::Meshes, Some(t)),
+            Kind::GiText(t) => (Kind::Text, Some(t)),
+            other => (other, None),
+        };
         let (kind, count) = match kind {
             Kind::CountSprites => (Kind::Sprites, true),
             Kind::CountMeshes => (Kind::Meshes, true),
@@ -2817,7 +3023,7 @@ impl Renderer {
             Kind::SixLightRays => (Kind::LightRays, true),
             other => (other, false),
         };
-        let key = if count {
+        let key = if count || gi.is_some() {
             asked
         } else if velocity {
             requested
@@ -2866,8 +3072,11 @@ impl Renderer {
             | Kind::CountSprites
             | Kind::CountMeshes
             | Kind::CountText
-            | Kind::CountRays => {
-                unreachable!("six-way, velocity and count kinds map to their base kinds")
+            | Kind::CountRays
+            | Kind::GiSprites(_)
+            | Kind::GiMeshes(_)
+            | Kind::GiText(_) => {
+                unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::Blur => format!("{OFFSCREEN_SHADER}{BLUR_FS}"),
@@ -2876,6 +3085,17 @@ impl Renderer {
             Kind::BloomDown => format!("{OFFSCREEN_SHADER}{BLOOM_COMMON}{}", bloom_down_fs()),
             Kind::BloomUp => format!("{OFFSCREEN_SHADER}{}", bloom_up_fs()),
             Kind::Final => format!("{OFFSCREEN_SHADER}{}", final_fs()),
+        };
+        let source = match gi {
+            Some(_) => {
+                let color = match kind {
+                    Kind::Sprites => SPRITE_GI,
+                    Kind::Meshes => MESH_GI,
+                    _ => TEXT_GI,
+                };
+                format!("{source}{color}{GI_FS}")
+            }
+            None => source,
         };
         let desc = match kind {
             Kind::Sprites | Kind::LightSprites => PipelineDesc {
@@ -2995,8 +3215,11 @@ impl Renderer {
             | Kind::CountSprites
             | Kind::CountMeshes
             | Kind::CountText
-            | Kind::CountRays => {
-                unreachable!("six-way, velocity and count kinds map to their base kinds")
+            | Kind::CountRays
+            | Kind::GiSprites(_)
+            | Kind::GiMeshes(_)
+            | Kind::GiText(_) => {
+                unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::DistortProcedural | Kind::DistortTexture => PipelineDesc {
                 label: "distortion",
@@ -3121,7 +3344,31 @@ impl Renderer {
         } else {
             desc
         };
-        let pipeline = if velocity {
+        let pipeline = if let Some(target) = gi {
+            let state = |format, blend| {
+                Some(wgpu::ColorTargetState {
+                    format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })
+            };
+            let (entry, targets) = match target {
+                GiTarget::All => (
+                    "fs_gi",
+                    vec![
+                        state(format, Some(ADD)),
+                        state(GI_8BIT_FORMAT, over),
+                        state(GI_8BIT_FORMAT, Some(MULTIPLY)),
+                    ],
+                ),
+                GiTarget::Emission => ("fs_gi_emission", vec![state(format, Some(ADD))]),
+                GiTarget::Albedo => ("fs_gi_albedo", vec![state(format, over)]),
+                GiTarget::Transmittance => {
+                    ("fs_gi_transmittance", vec![state(format, Some(MULTIPLY))])
+                }
+            };
+            create_pipeline_with(gpu, PipelineDesc { entry, ..desc }, targets)
+        } else if velocity {
             let velocity_target = wgpu::ColorTargetState {
                 format: OFFSET_FORMAT,
                 blend: over,
@@ -3711,6 +3958,49 @@ impl Renderer {
             .or_else(|| self.timings.and_then(|t| t.interval_ms))
     }
 
+    /// Layer group `group`'s GI inputs (its index in [`Renderer::set_groups`]) as the last frame
+    /// left them, for tests and debugging.
+    pub async fn read_gi_inputs(&self, gpu: &Gpu, group: usize) -> Result<GiInputData, String> {
+        let inputs = self
+            .gi_inputs
+            .iter()
+            .flatten()
+            .find(|g| g.group == group)
+            .ok_or_else(|| format!("layer group {group} has no GI inputs"))?;
+        let unorm = |bytes: Vec<u8>| -> Vec<[f32; 4]> {
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| c.map(|v| v as f32 / 255.0))
+                .collect()
+        };
+        let emission_bytes = crate::gpu::read_pixels(gpu, &inputs.emission).await?;
+        let emission = if inputs.emission.texture.format() == GI_8BIT_FORMAT {
+            unorm(emission_bytes)
+                .into_iter()
+                .map(|e| e.map(|v| v * 8.0))
+                .collect()
+        } else {
+            emission_bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|c| {
+                    [0, 1, 2, 3].map(|k| {
+                        crate::finish::f16_value(u16::from_le_bytes([c[2 * k], c[2 * k + 1]]))
+                    })
+                })
+                .collect()
+        };
+        Ok(GiInputData {
+            domain: inputs.domain,
+            emission,
+            albedo: unorm(crate::gpu::read_pixels(gpu, &inputs.albedo).await?),
+            transmittance: unorm(crate::gpu::read_pixels(gpu, &inputs.transmittance).await?),
+        })
+    }
+
     /// 2D global illumination's settings, if it's on.
     pub fn gi(&self) -> Option<&crate::gi::Gi> {
         self.gi.as_ref()
@@ -3856,6 +4146,11 @@ impl Renderer {
         }
         for &(format, size) in self.msaa.keys() {
             total += bytes(format, size, self.samples);
+        }
+        for inputs in self.gi_inputs.iter().flatten() {
+            for t in [&inputs.emission, &inputs.albedo, &inputs.transmittance] {
+                total += bytes(t.texture.format(), t.size, 1);
+            }
         }
         total
     }
@@ -4172,6 +4467,34 @@ impl Renderer {
                 }
             })
             .collect();
+        // Each group a GI domain names gets its own domain, from its own view (`crate::gi`).
+        let caps = gpu.capabilities();
+        let gi_domains: Vec<Option<(usize, crate::gi::Domain)>> = groups
+            .iter()
+            .map(|g| {
+                let gi = self.gi.as_ref()?;
+                if g.implicit {
+                    return None;
+                }
+                let index = self
+                    .groups
+                    .iter()
+                    .position(|l| l.layers == g.group.layers)?;
+                let named = gi
+                    .domains
+                    .iter()
+                    .any(|d| d.first <= index && index <= d.last);
+                let per_logical = target.size.0 as f64 / viewport.0;
+                let view = g.group.view(frame.view);
+                named.then(|| {
+                    let quality = gi.preset.quality();
+                    (
+                        index,
+                        crate::gi::domain(view, viewport, per_logical, quality),
+                    )
+                })
+            })
+            .collect();
         #[cfg(feature = "runtime-text")]
         {
             let mut passes: Vec<&PassFrame> = groups.iter().map(|g| &g.frame.world).collect();
@@ -4218,6 +4541,33 @@ impl Renderer {
         if let Some(last) = runs.last_mut() {
             last.end = batches.draws.len();
         }
+        // GI's inject draws, after every pass's own.
+        let mut gi_runs: Vec<Option<std::ops::Range<usize>>> = vec![None; groups.len()];
+        {
+            let region = |id: TextureId| self.regions.get(&id).copied();
+            let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
+            let text = |id: TextId, drawn: f64| {
+                let baked = self.texts.get(&id).map(|(t, first)| (t, *first));
+                #[cfg(feature = "runtime-text")]
+                let baked = baked.or_else(|| self.runtime.layout(id, drawn));
+                let _ = drawn;
+                baked
+            };
+            for (i, group) in groups.iter().enumerate() {
+                if let Some((_, domain)) = gi_domains[i] {
+                    let view = crate::gi::domain_view(&domain);
+                    let added = crate::batch::batch_gi(
+                        &group.frame.world,
+                        view,
+                        frame.time,
+                        region,
+                        mesh_known,
+                        text,
+                    );
+                    gi_runs[i] = Some(batches.append(added));
+                }
+            }
+        }
         let after_batch = now(&self.clock);
         self.upload_meshes(gpu, &batches, frame.time);
 
@@ -4232,9 +4582,17 @@ impl Renderer {
                 .flat_map(|v| v.to_le_bytes())
                 .collect()
         };
+        // Then each group's GI inject pass, over its domain's texels, scaling emission into an
+        // 8-bit target.
+        let gi_scale = if caps.half_float_targets { 1.0 } else { 0.125 };
+        let gi_slot = |d: &Option<(usize, crate::gi::Domain)>| match d {
+            Some((_, d)) => slot((d.size.0 as f64, d.size.1 as f64), gi_scale),
+            None => slot((1.0, 1.0), gi_scale),
+        };
         let globals: Vec<Vec<u8>> = std::iter::once(slot(viewport, read))
             .chain(layouts.iter().map(|l| slot(l.viewport, read)))
             .chain(layouts.iter().map(|l| slot(l.viewport, write)))
+            .chain(gi_domains.iter().map(gi_slot))
             .collect();
         self.globals.write(gpu, &self.globals_layout, &globals);
         // Offscreen parameters: the whole source in slot 0, then each group's composite and,
@@ -4365,6 +4723,50 @@ impl Renderer {
         } else {
             LIGHT_FORMAT_8BIT
         };
+        // GI's inject targets and pipelines: one pass where targets blend independently, else
+        // one pass per target (`DECISIONS.md`, "3b-GI M2, part (b) plan").
+        if self.gi_inputs.len() < groups.len() {
+            self.gi_inputs.resize_with(groups.len(), || None);
+        }
+        let gi_emission = if caps.half_float_targets {
+            wgpu::TextureFormat::Rgba16Float
+        } else {
+            GI_8BIT_FORMAT
+        };
+        let gi_targets: &[GiTarget] = if caps.independent_blend {
+            &[GiTarget::All]
+        } else {
+            &[
+                GiTarget::Emission,
+                GiTarget::Albedo,
+                GiTarget::Transmittance,
+            ]
+        };
+        let gi_format = |t: GiTarget| match t {
+            GiTarget::All | GiTarget::Emission => gi_emission,
+            GiTarget::Albedo | GiTarget::Transmittance => GI_8BIT_FORMAT,
+        };
+        for (i, d) in gi_domains.iter().enumerate() {
+            let Some((index, domain)) = d else {
+                self.gi_inputs[i] = None;
+                continue;
+            };
+            let fits = self.gi_inputs[i].as_ref().is_some_and(|g| {
+                g.emission.size == domain.size && g.emission.texture.format() == gi_emission
+            });
+            if !fits {
+                self.gi_inputs[i] = Some(GiInputs::new(gpu, domain.size, gi_emission));
+            }
+            if let Some(inputs) = self.gi_inputs[i].as_mut() {
+                inputs.group = *index;
+                inputs.domain = *domain;
+            }
+            for &t in gi_targets {
+                for kind in [Kind::GiSprites(t), Kind::GiMeshes(t), Kind::GiText(t)] {
+                    self.pipeline(gpu, kind, gi_format(t), 1);
+                }
+            }
+        }
         let mut msaa_used = Vec::new();
         let mut group_samples = Vec::with_capacity(groups.len());
         for (i, (group, layout)) in groups.iter().zip(&layouts).enumerate() {
@@ -4546,6 +4948,45 @@ impl Renderer {
         let mut results: Vec<&Offscreen> = Vec::with_capacity(groups.len());
         for (i, (offscreen, samples)) in group_targets().zip(&group_samples).enumerate() {
             let size = layouts[i].size();
+            // GI's inject pass: the group's GI items into its domain's targets, cleared to no
+            // emission, no albedo and full transmittance.
+            if let (Some(inputs), Some(run)) = (self.gi_inputs[i].as_ref(), gi_runs[i].clone()) {
+                let draws = &batches.draws[run];
+                let globals = self.globals.offset(1 + 2 * layouts.len() + i);
+                let all = [
+                    (&inputs.emission.view, wgpu::Color::TRANSPARENT),
+                    (&inputs.albedo.view, wgpu::Color::TRANSPARENT),
+                    (&inputs.transmittance.view, wgpu::Color::WHITE),
+                ];
+                for &t in gi_targets {
+                    let views = match t {
+                        GiTarget::All => &all[..],
+                        GiTarget::Emission => &all[0..1],
+                        GiTarget::Albedo => &all[1..2],
+                        GiTarget::Transmittance => &all[2..3],
+                    };
+                    costs.push(PassCost {
+                        attachments: views.len() as u32,
+                        ..PassCost::new("gi inject", inputs.emission.size)
+                    });
+                    let query = timer.begin_pass("gi inject", &mut encoder);
+                    {
+                        let mut pass = begin_gi_pass(&mut encoder, views, &query);
+                        let setup = Setup {
+                            format: gi_format(t),
+                            samples: 1,
+                            globals,
+                            light: Some(&self.no_light.bind_group),
+                            six: false,
+                            velocity: false,
+                            count: false,
+                            gi: Some(t),
+                        };
+                        resources.draw(&mut pass, draws, &setup, timer, &query);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                }
+            }
             // The group's lights, added into its light buffer.
             let light = match self.group_lights[i]
                 .as_ref()
@@ -4567,6 +5008,7 @@ impl Renderer {
                             six: light.six,
                             velocity: false,
                             count: false,
+                            gi: None,
                         };
                         let draws = &batches.light_draws[light_runs[i].clone()];
                         resources.draw(&mut pass, draws, &setup, timer, &query);
@@ -4613,6 +5055,7 @@ impl Renderer {
                     six: false,
                     velocity: motion.is_some(),
                     count: false,
+                    gi: None,
                 };
                 resources.draw(&mut pass, draws, &setup, timer, &query);
             }
@@ -4706,6 +5149,7 @@ impl Renderer {
                         six: false,
                         velocity: false,
                         count: false,
+                        gi: None,
                     };
                     let draws = &batches.distortion_draws[distortion_runs[i].clone()];
                     resources.draw(&mut pass, draws, &setup, timer, &query);
@@ -4839,6 +5283,7 @@ impl Renderer {
             six: false,
             velocity: false,
             count: false,
+            gi: None,
         };
         costs.push(PassCost {
             samples: self.samples,
@@ -5088,6 +5533,7 @@ impl Renderer {
                 six: false,
                 velocity: false,
                 count: true,
+                gi: None,
             };
             resources.draw(&mut pass, &batches.draws, &setup, timer, &query);
         }

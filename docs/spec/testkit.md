@@ -117,7 +117,7 @@ Tests in `tests/gi_scenes.rs`, natively and in the browser (19 s there):
 - every scene's size and closed walls;
 - each scene holding what its test needs;
 - the occluder set;
-- glass passing (0.5 × color)² per channel within 1%.
+- glass passing (0.5 × (0.5 + 0.5 × color))² per channel within 1%.
 
 ## Directional GI on sprites (`gi_sprites`, 3b-GI M1 step 2b)
 

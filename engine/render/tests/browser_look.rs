@@ -384,3 +384,15 @@ async fn hdr_keeps_light_above_white_until_the_output() {
         common::check_hdr_proof(hdr, &rgba).unwrap();
     }
 }
+
+#[wasm_bindgen_test]
+async fn gi_inputs_hold_the_occluder_set_as_the_cpu_reference_does() {
+    // As `tests/gpu.rs`'s; SwiftShader's WebGL2 has no independent blend, so P1 draws once per
+    // target there (`DECISIONS.md`, "3b-GI M2, part (b) plan").
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, common::gi::GI_SIZE);
+    common::gi::draw_gi_inputs_scene(&gpu, &mut renderer, &target);
+    let inputs = renderer.read_gi_inputs(&gpu, 0).await.unwrap();
+    common::gi::check_gi_inputs(&inputs).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+}

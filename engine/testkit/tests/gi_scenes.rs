@@ -162,7 +162,9 @@ fn the_occluder_set_shows_each_rule() {
     let glass_f = scenes::glass(Mode::Fractional);
     let at = glass_b.index(scenes::GLASS_TEXEL.0, scenes::GLASS_TEXEL.1);
     assert_eq!(glass_b.opacity[at], [1.0; 3]);
-    let want = scenes::GLASS_COLOR.map(|t| 1.0 - 0.5 * t);
+    // Transmittance (1 − a) × mix(1, color, a) at a = 0.5 (`DECISIONS.md`, "3b-GI M2, the
+    // continuous tint rule").
+    let want = scenes::GLASS_COLOR.map(|t| 1.0 - 0.5 * (0.5 + 0.5 * t));
     for (o, w) in glass_f.opacity[at].iter().zip(want) {
         assert!((o - w).abs() < 1e-6, "{:?}", glass_f.opacity[at]);
     }
@@ -182,7 +184,8 @@ fn glass_casts_a_shadow_in_its_own_color() {
     let open = fluence_at(&scenes::occluder_room(), None, probe, 2048);
     let through = fluence_at(&scenes::glass(Mode::Fractional), None, probe, 2048);
     for c in 0..3 {
-        let want = engine_core::math::pow(0.5 * scenes::GLASS_COLOR[c] as f64, 2.0);
+        let per_texel = 0.5 * (0.5 + 0.5 * scenes::GLASS_COLOR[c] as f64);
+        let want = engine_core::math::pow(per_texel, 2.0);
         let got = through[c] / open[c];
         assert!(
             (got / want - 1.0).abs() < 0.01,

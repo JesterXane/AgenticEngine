@@ -1424,6 +1424,10 @@ fn native_adapters_are_the_native_tier_with_their_own_capabilities() {
         assert_eq!(caps.tier, Tier::Native);
         assert!(caps.compute, "{r:?}: native adapters run compute shaders");
         assert!(caps.float_targets, "{r:?}");
+        // GI's inject pass (`DECISIONS.md`, "3b-GI M2"): one pass for all its targets, and
+        // emission in Rgba16Float.
+        assert!(caps.independent_blend, "{r:?}");
+        assert!(caps.half_float_targets, "{r:?}");
         assert_eq!(
             caps.timestamps,
             features.contains(wgpu::Features::TIMESTAMP_QUERY)
@@ -1870,4 +1874,23 @@ fn gi_settings_are_kept_and_checked() {
     assert_eq!(renderer.gi(), Some(&good));
     renderer.set_gi(None).unwrap();
     assert_eq!(renderer.gi(), None);
+}
+
+#[test]
+fn gi_inputs_hold_the_occluder_set_as_the_cpu_reference_does() {
+    // `DECISIONS.md`, "3b-GI M2" rows: P1 writes emission, albedo and transmittance per GI
+    // texel, coverage × alpha from the art's mip at a GI texel's footprint. Against the same art
+    // averaged on the CPU: transmittance within 4/255 (8-bit targets and mips), emission within
+    // 1% (half floats), and the albedo target's albedo × weight and weight (the opacity) within
+    // 4/255; binary texels within 0.1 of the threshold over non-uniform art are counted, not
+    // compared.
+    use common::gi::{GI_SIZE, check_gi_inputs, draw_gi_inputs_scene};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        draw_gi_inputs_scene(&gpu, &mut renderer, &target);
+        let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
+        check_gi_inputs(&inputs).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
 }

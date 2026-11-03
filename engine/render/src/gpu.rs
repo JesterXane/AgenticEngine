@@ -43,6 +43,12 @@ pub struct Capabilities {
     pub etc2: bool,
     /// Color targets a render pass may write at once.
     pub color_attachments: u32,
+    /// A pipeline's color targets may each blend differently (GI's inject pass writes its three
+    /// targets in one pass where they do: `DECISIONS.md`, "3b-GI M2, part (b) plan").
+    pub independent_blend: bool,
+    /// `Rgba16Float` targets render and blend at 1 sample (GI's emission; `Rgba8Unorm` storing
+    /// emission / 8 where they don't).
+    pub half_float_targets: bool,
 }
 
 /// The tier of `adapter`'s backend.
@@ -136,6 +142,19 @@ impl Gpu {
             astc: features.contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC),
             etc2: features.contains(wgpu::Features::TEXTURE_COMPRESSION_ETC2),
             color_attachments: limits.max_color_attachments,
+            independent_blend: self
+                .adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::INDEPENDENT_BLEND),
+            half_float_targets: {
+                let half = self
+                    .adapter
+                    .get_texture_format_features(wgpu::TextureFormat::Rgba16Float);
+                half.allowed_usages
+                    .contains(Usages::RENDER_ATTACHMENT | Usages::TEXTURE_BINDING)
+                    && half.flags.contains(Flags::BLENDABLE)
+            },
         }
     }
 

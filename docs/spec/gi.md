@@ -29,8 +29,28 @@ Decided (`DECISIONS.md`, "3b-GI M2" rows):
     - fog_ramp = [emitted color, mip level], the level being log2 of art texels per GI texel along the longer side, at least 0, for sprites;
     - light = [straight albedo, 0].
 
+## P1, the inject pass (M2 part b2)
+
+`DECISIONS.md`, the "3b-GI M2" rows, including "the continuous tint rule".
+- **Targets:** each layer group a domain names gets three targets over its domain, cached, and counted in `gpu_memory().targets`:
+    - emission: `Rgba16Float`, or `Rgba8Unorm` storing emission / 8 where `Capabilities::half_float_targets` is false;
+    - albedo: `Rgba8Unorm`, albedo × weight with the weight in alpha;
+    - transmittance: `Rgba8Unorm`.
+- **The pass:** a "gi inject" pass runs before the group's light and item passes. It clears to no emission, no albedo and full transmittance, then draws the group's `batch_gi` draws through the item kinds' vertex shaders and GI fragment entry points. Each kind's `gi_color` is what it draws, premultiplied and weighted by coverage: a sprite's art at the mip level matching a GI texel's footprint, times its tint; a mesh's paint; text's glyph color.
+    - **Emission** adds: a glow's drawn color, or an emitter's color × coverage × alpha.
+    - **Transmittance** multiplies: binary is 0 where a ≥ the threshold; fractional is (1 − a) × mix(1, straight color, a).
+    - **Albedo** goes over, weighted by opacity, the mean of 1 − transmittance.
+- **Blending:** where the adapter has `DownlevelFlags::INDEPENDENT_BLEND` (`Capabilities::independent_blend`), one pass writes all three targets. Elsewhere one pass runs per target. Measured: true on WARP and lavapipe, false on SwiftShader's WebGL2.
+- **`Renderer::read_gi_inputs(gpu, group)`** reads a group's targets back as `GiInputData { domain, emission, albedo, transmittance }`, for tests and debugging.
+
 Tests:
 - `engine-render`'s `tests/gi.rs`, natively and in the browser: presets, settings and node checks, range validation and the uncovered default, every role rule, the scene's storage, domains (coverage, whole texels, zoom rounding, panning), and GI batches (domain texels, role packing, mip levels, sway, overridden text, lights and none layers left out).
-- `tests/gpu.rs`: the renderer's setting kept and checked.
+- `tests/gpu.rs`: the renderer's setting kept and checked; the capabilities.
+- **The occluder set as the CPU reference sees it** (`tests/common/gi.rs`, on WARP, lavapipe and SwiftShader in `tests/browser_look.rs`): a soft rock, binary and fractional; tinted glass; the threshold at alpha 0.5 and 0.49; a glow; and an emitter. They're drawn from art painted at 16 texels per GI texel and read back against the same art averaged on the CPU:
+    - transmittance within 4/255;
+    - emission within 1%;
+    - albedo × weight and weight within 4/255.
 
-Proposed, to be built in M2's parts (b) and (c): P1's inject targets, the JFA distance field, and the `Occlusion`, `Emission` and `DistanceField` debug views (`DECISIONS.md`, "3b-GI M2, inputs and distance field").
+  Binary texels within 0.1 of the threshold over non-uniform art are counted (under 200), not compared.
+
+Still to be built in M2: the `Occlusion` and `Emission` debug views and goldens (part b3), the JFA distance field and the `DistanceField` view (part c) (`DECISIONS.md`, "3b-GI M2, inputs and distance field").

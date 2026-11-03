@@ -6,4 +6,4 @@ bounces: 0
 converged: true
 layout: per receiver (LAYERED_RECEIVERS order): RGB from each layer (back to front), then from the sky; 64 azimuths × 32 elevations
 spots: 0 0; 1 0; 2 0; 3 0; 4 0; 5 0
-file: layers.bin 720f3c55b68c3711
+file: layers.bin 611377c0eb4a6fe2

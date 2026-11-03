@@ -6,5 +6,5 @@ bounces: 11
 converged: true
 layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
 spots: 70 12; 10 109; 122 31; 113 77; 75 31; 4 12; 62 44; 77 62
-file: glass_fractional.fluence.bin f02f633df65aace1
-file: glass_fractional.reflected.bin 11e31355c8b1214b
+file: glass_fractional.fluence.bin c049cd68e6f0656f
+file: glass_fractional.reflected.bin 1703a747fc4c6f71

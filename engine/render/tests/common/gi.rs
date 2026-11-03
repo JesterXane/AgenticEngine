@@ -1,0 +1,321 @@
+//! The GI inject scene (`DECISIONS.md`, "3b-GI M2" rows): the CPU reference's occluder set
+//! (design 2.2) drawn as sprites from art painted at 16 texels per GI texel, and what the GI
+//! inputs must hold at each GI texel, computed on the CPU from the same art.
+
+use engine_render::atlas::AtlasBuilder;
+use engine_render::color::Color;
+use engine_render::gi::{Gi, GiDomain, GiNode, GiPreset, GiSky, Occlusion};
+use engine_render::gpu::{Gpu, Target};
+use engine_render::groups::LayerGroup;
+use engine_render::image::Image;
+use engine_render::renderer::{GiInputData, Renderer};
+use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+use engine_render::transform::Transform;
+use engine_testkit::gi_scenes::Shape;
+
+/// The viewport, in logical pixels, and the target, one pixel each: High's GI texel is then one
+/// world unit, and the domain the view plus 25% each side, from (-72, -48), 144 × 96.
+pub const GI_SIZE: (u32, u32) = (96, 64);
+
+/// Art texels per GI texel: mip level 4 covers one GI texel.
+const PER: u32 = 16;
+
+/// How a shape takes part.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    /// Its layer's rule: binary at 0.5.
+    Binary,
+    /// Transmittance, by override.
+    Fractional,
+    /// A glow (alpha-0 tint): emits what it draws.
+    Glow,
+    /// An emitter node of this color, binary by its layer.
+    Emitter([f32; 3]),
+}
+
+/// One shape: its art's id, its top-left in world units (GI texels), its size in GI texels, its
+/// alpha shape in its own GI texels, the art's alpha scale, its tint, and its part.
+pub struct GiShape {
+    pub id: TextureId,
+    pub at: (i32, i32),
+    pub size: (u32, u32),
+    pub shape: Shape,
+    pub alpha: f32,
+    pub tint: Color,
+    pub part: Part,
+}
+
+fn rect(w: f64, h: f64) -> Shape {
+    Shape::Rect {
+        center: (w / 2.0, h / 2.0),
+        size: (w, h),
+        angle: 0.0,
+    }
+}
+
+/// Design 2.2's occluder set, small: a soft-edged rock binary and fractional, tinted glass at
+/// alpha 0.5, the threshold at alpha 0.5 and 0.49, a glow, and an emitter.
+pub fn gi_shapes() -> Vec<GiShape> {
+    let grey = Color::linear(0.6, 0.6, 0.6, 1.0);
+    let rock = Shape::SoftDisc {
+        center: (8.0, 8.0),
+        radius: 8.0,
+        ramp: 5.0,
+    };
+    let shape = |id, at, size, shape, alpha, tint, part| GiShape {
+        id: TextureId(id),
+        at,
+        size,
+        shape,
+        alpha,
+        tint,
+        part,
+    };
+    vec![
+        shape(900, (-40, -20), (16, 16), rock, 1.0, grey, Part::Binary),
+        shape(901, (-40, 2), (16, 16), rock, 1.0, grey, Part::Fractional),
+        shape(
+            902,
+            (-16, -8),
+            (2, 12),
+            rect(2.0, 12.0),
+            0.5,
+            Color::linear(0.6, 0.8, 0.9, 1.0),
+            Part::Fractional,
+        ),
+        shape(
+            903,
+            (0, -14),
+            (2, 6),
+            rect(2.0, 6.0),
+            0.5,
+            grey,
+            Part::Binary,
+        ),
+        shape(
+            904,
+            (0, 4),
+            (2, 6),
+            rect(2.0, 6.0),
+            0.49,
+            grey,
+            Part::Binary,
+        ),
+        shape(
+            905,
+            (12, -14),
+            (8, 8),
+            Shape::Disc {
+                center: (4.0, 4.0),
+                radius: 4.0,
+            },
+            1.0,
+            Color::glow(1.0, 0.6, 0.2),
+            Part::Glow,
+        ),
+        shape(
+            906,
+            (12, 4),
+            (4, 4),
+            rect(4.0, 4.0),
+            1.0,
+            grey,
+            Part::Emitter([4.0, 1.2, 0.2]),
+        ),
+    ]
+}
+
+/// A shape's art: white, its alpha the shape's at each art texel's center times the scale.
+pub fn gi_art(s: &GiShape) -> Image {
+    let (w, h) = (s.size.0 * PER, s.size.1 * PER);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let p = ((x as f64 + 0.5) / PER as f64, (y as f64 + 0.5) / PER as f64);
+            let a = (255.0 * s.alpha as f64 * s.shape.alpha_at(p)).round() as u8;
+            rgba.extend([255, 255, 255, a]);
+        }
+    }
+    Image::new((w, h), rgba).unwrap()
+}
+
+/// Draws the GI scene: one layer group with GI at High, the shapes on layer 0.
+pub fn draw_gi_inputs_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    let shapes = gi_shapes();
+    let mut atlas = AtlasBuilder::new(4);
+    for s in &shapes {
+        atlas.add(s.id, gi_art(s));
+    }
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GiPreset::High,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom: 1.0,
+    });
+    for s in &shapes {
+        let (w, h) = (s.size.0 as f64, s.size.1 as f64);
+        let visual = Visual::Sprite(Sprite {
+            texture: s.id,
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: w * PER as f64,
+                height: h * PER as f64,
+            },
+            size: (w, h),
+            anchor: (0.0, 0.0),
+            tint: s.tint,
+        });
+        let at = Transform {
+            translation: (s.at.0 as f64, s.at.1 as f64),
+            ..Transform::IDENTITY
+        };
+        let node = scene.add(Pass::World, None, 0, visual, at);
+        let gi = match s.part {
+            Part::Fractional => Some(GiNode::occluder(Occlusion::Transmittance)),
+            Part::Emitter([r, g, b]) => Some(GiNode::emitter(Color::linear(r, g, b, 1.0))),
+            Part::Binary | Part::Glow => None,
+        };
+        scene.set_gi(node, gi).unwrap();
+    }
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// What one GI texel must hold: emission, the straight albedo where something occludes, and
+/// transmittance; `band` if a binary shape's coverage × alpha is within 0.1 of its threshold
+/// over non-uniform art, where box filters may differ (`DECISIONS.md`, "3b-GI M2").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Expected {
+    pub emission: [f32; 3],
+    pub albedo: Option<[f32; 3]>,
+    pub transmittance: [f32; 3],
+    pub band: bool,
+}
+
+/// The expected GI inputs over a domain at `origin`, `size` texels of one world unit, from the
+/// shapes' art: coverage × alpha is the mean of a GI texel's 16 × 16 art alphas.
+pub fn gi_expected(origin: (f64, f64), size: (u32, u32)) -> Vec<Expected> {
+    let clear = Expected {
+        emission: [0.0; 3],
+        albedo: None,
+        transmittance: [1.0; 3],
+        band: false,
+    };
+    let mut out = vec![clear; (size.0 * size.1) as usize];
+    for s in gi_shapes() {
+        let art = gi_art(&s);
+        let aw = (s.size.0 * PER) as usize;
+        for ty in 0..s.size.1 {
+            for tx in 0..s.size.0 {
+                let block: Vec<u8> = (0..PER * PER)
+                    .map(|k| {
+                        let (x, y) = (tx * PER + k % PER, ty * PER + k / PER);
+                        art.rgba()[(y as usize * aw + x as usize) * 4 + 3]
+                    })
+                    .collect();
+                let uniform = block.iter().all(|&b| b == block[0]);
+                let mean = block.iter().map(|&b| b as f64).sum::<f64>() / (PER * PER) as f64;
+                let a = (mean / 255.0) as f32 * s.tint.a;
+                let gx = (s.at.0 as f64 - origin.0) as i64 + tx as i64;
+                let gy = (s.at.1 as f64 - origin.1) as i64 + ty as i64;
+                let e = &mut out[(gy * size.0 as i64 + gx) as usize];
+                let straight = [s.tint.r, s.tint.g, s.tint.b].map(|c| c / s.tint.a.max(1e-6));
+                let binary = |e: &mut Expected| {
+                    e.band = !uniform && (a - 0.5).abs() <= 0.1;
+                    if a >= 0.5 {
+                        e.transmittance = [0.0; 3];
+                        e.albedo = Some(straight);
+                    }
+                };
+                match s.part {
+                    Part::Binary => binary(e),
+                    Part::Fractional => {
+                        if a > 0.0 {
+                            // (1 − a) × mix(1, color, a) (`DECISIONS.md`, "3b-GI M2, the
+                            // continuous tint rule").
+                            e.transmittance = straight.map(|c| (1.0 - a) * (1.0 - a + a * c));
+                            e.albedo = Some(straight);
+                        }
+                    }
+                    Part::Glow => {
+                        let glow = [s.tint.r, s.tint.g, s.tint.b];
+                        e.emission = glow.map(|c| c * (mean / 255.0) as f32);
+                    }
+                    Part::Emitter(color) => {
+                        binary(e);
+                        e.emission = color.map(|c| c * a);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Checks GI inputs read back from the scene against [`gi_expected`]: the domain; transmittance
+/// within 4/255 (8-bit targets and mips); emission within 1% (half floats); the albedo target's
+/// albedo × weight and weight (the opacity) within 4/255. Binary texels within 0.1 of the
+/// threshold over non-uniform art are counted, not compared, and must stay under 200.
+pub fn check_gi_inputs(inputs: &GiInputData) -> Result<(), String> {
+    if inputs.domain.origin != (-72.0, -48.0) || inputs.domain.size != (144, 96) {
+        return Err(format!("the domain is {:?}", inputs.domain));
+    }
+    let expected = gi_expected(inputs.domain.origin, inputs.domain.size);
+    let (mut band, mut failures) = (0, Vec::new());
+    for (i, e) in expected.iter().enumerate() {
+        let (x, y) = (i % 144, i / 144);
+        if e.band {
+            band += 1;
+            continue;
+        }
+        let (t, em, al) = (
+            inputs.transmittance[i],
+            inputs.emission[i],
+            inputs.albedo[i],
+        );
+        let opacity = 1.0 - e.transmittance.iter().sum::<f32>() / 3.0;
+        let want = e.albedo.unwrap_or([0.0; 3]).map(|c| c * opacity);
+        let mut bad = Vec::new();
+        for c in 0..3 {
+            if (t[c] - e.transmittance[c]).abs() > 4.0 / 255.0 {
+                bad.push(format!("T {:?} for {:?}", &t[..3], e.transmittance));
+            }
+            if (em[c] - e.emission[c]).abs() > 0.01 * e.emission[c] + 2e-3 {
+                bad.push(format!("E {:?} for {:?}", &em[..3], e.emission));
+            }
+            if (al[c] - want[c]).abs() > 4.0 / 255.0 {
+                bad.push(format!("albedo {al:?} for {want:?}"));
+            }
+        }
+        if (al[3] - opacity).abs() > 4.0 / 255.0 {
+            bad.push(format!("albedo weight {} for {opacity}", al[3]));
+        }
+        if !bad.is_empty() {
+            failures.push(format!("({x}, {y}): {}", bad.join("; ")));
+        }
+    }
+    if !failures.is_empty() {
+        return Err(format!(
+            "{} texels differ ({band} in the threshold band), first: {:?}",
+            failures.len(),
+            &failures[..failures.len().min(8)]
+        ));
+    }
+    if band >= 200 {
+        return Err(format!("{band} texels in the threshold band"));
+    }
+    Ok(())
+}

@@ -48,6 +48,15 @@ async fn the_browsers_device_is_its_tier_with_its_capabilities() {
         caps.float_targets,
         "distortion and motion buffers render on both web tiers"
     );
+    // GI's inject pass: emission renders in Rgba16Float on both web tiers; one pass for all its
+    // targets wherever the adapter blends them independently.
+    assert!(caps.half_float_targets);
+    let flags = gpu.adapter.get_downlevel_capabilities().flags;
+    assert_eq!(
+        caps.independent_blend,
+        flags.contains(engine_render::wgpu::DownlevelFlags::INDEPENDENT_BLEND)
+    );
+
     assert_eq!(
         caps.color_attachments,
         gpu.device.limits().max_color_attachments

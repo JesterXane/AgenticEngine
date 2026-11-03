@@ -34,7 +34,7 @@ pub enum Shape {
 
 impl Shape {
     /// The shape's alpha at a point: 1 inside, 0 outside, between on a soft edge.
-    fn alpha_at(&self, (x, y): (f64, f64)) -> f64 {
+    pub fn alpha_at(&self, (x, y): (f64, f64)) -> f64 {
         match *self {
             Shape::Disc { center, radius } => {
                 let (dx, dy) = (x - center.0, y - center.1);
@@ -134,8 +134,9 @@ pub struct Paint {
     pub emission: [f32; 3],
     pub albedo: [f32; 3],
     pub alpha: f32,
-    /// The node's straight color (art × tint, linear): a fractional node passes (1 − a) × this
-    /// per channel (`DECISIONS.md`, "3b-GI, tinted transmission").
+    /// The node's straight color (art × tint, linear): a fractional node passes
+    /// (1 − a) × mix(1, this, a) per channel (`DECISIONS.md`, "3b-GI M2, the continuous tint
+    /// rule").
     pub color: [f32; 3],
     pub mode: Mode,
 }
@@ -165,8 +166,8 @@ impl Paint {
 }
 
 /// Draws `shape` in `paint` over the texels it covers. Binary: opaque with the paint's emission
-/// and albedo where coverage × alpha ≥ 0.5. Fractional: opacity 1 − (1 − coverage × alpha) ×
-/// color per channel, with the paint's emission and albedo. Glow: emission × coverage added, opacity
+/// and albedo where coverage × alpha ≥ 0.5. Fractional: transmittance (1 − a) × mix(1, color, a)
+/// per channel, a = coverage × alpha, with the paint's emission and albedo. Glow: emission × coverage added, opacity
 /// and albedo kept.
 pub fn draw(scene: &mut GiScene, shape: &Shape, paint: &Paint) {
     for (i, &c) in coverage(scene.size, shape).iter().enumerate() {
@@ -183,7 +184,7 @@ pub fn draw(scene: &mut GiScene, shape: &Shape, paint: &Paint) {
                 }
             }
             Mode::Fractional => {
-                scene.opacity[i] = paint.color.map(|t| 1.0 - (1.0 - a) * t);
+                scene.opacity[i] = paint.color.map(|t| 1.0 - (1.0 - a) * (1.0 - a + a * t));
                 scene.emission[i] = paint.emission;
                 scene.albedo[i] = paint.albedo;
             }
@@ -458,7 +459,8 @@ pub const GLASS_PROBE: (f64, f64) = (96.5, 64.5);
 pub const GLASS_COLOR: [f32; 3] = [0.6, 0.8, 0.9];
 
 /// Section 2.2: a pane of tinted glass (alpha 0.5) 2 texels thick, the decided minimum, in
-/// `mode`: binary casts a full shadow; fractional passes (0.5 × color)² along its normal
+/// `mode`: binary casts a full shadow; fractional passes (0.5 × (0.5 + 0.5 × color))² along its
+/// normal
 /// (`DECISIONS.md`, "3b-GI, glass depth").
 pub fn glass(mode: Mode) -> GiScene {
     let mut scene = occluder_room();

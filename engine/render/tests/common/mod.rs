@@ -42,6 +42,8 @@
 //!   with its own lights (from the right, behind, both sides, the front with an emissive
 //!   mask), and a flat disc without maps.
 
+pub mod gi;
+
 use engine_render::atlas::AtlasBuilder;
 use engine_render::batch::Stats;
 use engine_render::color::Color;
