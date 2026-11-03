@@ -139,7 +139,7 @@ impl View {
 }
 
 /// One thing to draw: its node, layer, transform into its pass's space (interpolated, and at the
-/// previous and current steps, for motion blur), visual, lit amount and sway.
+/// previous and current steps, for motion blur), visual, lit amount, sway and GI override.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawItem {
     pub node: Handle,
@@ -150,11 +150,13 @@ pub struct DrawItem {
     pub visual: Visual,
     pub lit: f32,
     pub sway: Option<Sway>,
+    pub gi: Option<crate::gi::GiNode>,
 }
 
 /// A pass's items in draw order, the map from its space to logical viewport pixels, and its
 /// fog and ambient light ranges (none for the screen pass), the wind (calm for the screen
-/// pass), and its views at the previous and current steps (identity for the screen pass).
+/// pass), its views at the previous and current steps (identity for the screen pass), and its
+/// GI layer ranges (none for the screen pass).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PassFrame {
     pub view: Affine,
@@ -163,6 +165,7 @@ pub struct PassFrame {
     pub fog: Vec<FogRange>,
     pub lighting: Vec<LightRange>,
     pub wind: Wind,
+    pub gi_layers: Vec<crate::gi::GiLayers>,
 }
 
 /// Everything a backend draws for one frame: the world pass, then the screen pass on top, the
@@ -191,6 +194,7 @@ struct Node {
     visible: bool,
     lit: f32,
     sway: Option<Sway>,
+    gi: Option<crate::gi::GiNode>,
     previous: Transform,
     current: Transform,
 }
@@ -215,6 +219,7 @@ pub struct Scene {
     wind_current: Wind,
     motion_previous: MotionBlur,
     motion_current: MotionBlur,
+    gi_layers: Vec<crate::gi::GiLayers>,
 }
 
 impl Default for Scene {
@@ -242,6 +247,7 @@ impl Default for Scene {
             wind_current: Wind::DEFAULT,
             motion_previous: MotionBlur::OFF,
             motion_current: MotionBlur::OFF,
+            gi_layers: Vec::new(),
         }
     }
 }
@@ -275,6 +281,7 @@ impl Scene {
             visible: true,
             lit: 1.0,
             sway: None,
+            gi: None,
             previous: transform,
             current: transform,
         };
@@ -326,6 +333,19 @@ impl Scene {
             lit.clamp(0.0, 1.0)
         };
         self.update(handle, |n| n.lit = lit)
+    }
+
+    /// Sets or clears a node's GI override (checked by [`crate::gi::GiNode::check`]; none
+    /// follows its layer). Ok(false) for a stale handle.
+    pub fn set_gi(
+        &mut self,
+        handle: Handle,
+        gi: Option<crate::gi::GiNode>,
+    ) -> Result<bool, String> {
+        if let Some(gi) = gi {
+            gi.check()?;
+        }
+        Ok(self.update(handle, |n| n.gi = gi))
     }
 
     /// Sets or clears a sprite node's sway (checked by [`Sway::check`]); other visuals don't
@@ -438,6 +458,18 @@ impl Scene {
         Ok(())
     }
 
+    /// The world's GI layer ranges, back to front.
+    pub fn gi_layers(&self) -> &[crate::gi::GiLayers] {
+        &self.gi_layers
+    }
+
+    /// The world's new GI layer ranges (checked and sorted by [`crate::gi::validate`]), not
+    /// blended: a layer occludes or it doesn't. A bad range leaves them unchanged.
+    pub fn set_gi_layers(&mut self, ranges: Vec<crate::gi::GiLayers>) -> Result<(), String> {
+        self.gi_layers = crate::gi::validate(&ranges)?;
+        Ok(())
+    }
+
     /// The world's ambient light ranges, back to front.
     pub fn lighting(&self) -> &[LightRange] {
         &self.lighting_current
@@ -537,13 +569,14 @@ impl Scene {
         views: (Affine, Affine),
         alpha: f64,
     ) -> PassFrame {
-        let (fog, lighting, wind) = match pass {
+        let (fog, lighting, wind, gi_layers) = match pass {
             Pass::World => (
                 fog::blend(&self.fog_previous, &self.fog_current, alpha),
                 ramp::blend(&self.lighting_previous, &self.lighting_current, alpha),
                 Wind::lerp(&self.wind_previous, &self.wind_current, alpha),
+                self.gi_layers.clone(),
             ),
-            Pass::Screen => (Vec::new(), Vec::new(), Wind::DEFAULT),
+            Pass::Screen => (Vec::new(), Vec::new(), Wind::DEFAULT, Vec::new()),
         };
         let mut items = Vec::new();
         // Depth-first, parents before children, in insertion order.
@@ -576,6 +609,7 @@ impl Scene {
                     visual: node.visual,
                     lit: node.lit,
                     sway: node.sway,
+                    gi: node.gi,
                 });
             }
             let chain = (transform, previous, current);
@@ -589,6 +623,7 @@ impl Scene {
             fog,
             lighting,
             wind,
+            gi_layers,
         }
     }
 

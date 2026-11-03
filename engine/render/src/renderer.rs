@@ -2251,6 +2251,8 @@ pub struct Renderer {
     edges: HashMap<TextureId, Edges>,
     /// Whether frames draw as the overdraw heat map, and its count target.
     overdraw: bool,
+    /// 2D global illumination's settings ([`crate::gi`]); none: off.
+    gi: Option<crate::gi::Gi>,
     overdraw_target: Option<Offscreen>,
     /// The last rendered frame's passes and target memory.
     frame_cost: Option<FrameCost>,
@@ -2610,6 +2612,7 @@ impl Renderer {
             masks: HashMap::new(),
             edges: HashMap::new(),
             overdraw: false,
+            gi: None,
             overdraw_target: None,
             frame_cost: None,
         };
@@ -3706,6 +3709,21 @@ impl Renderer {
         self.gpu_timings()
             .map(|g| g.frame_ms)
             .or_else(|| self.timings.and_then(|t| t.interval_ms))
+    }
+
+    /// 2D global illumination's settings, if it's on.
+    pub fn gi(&self) -> Option<&crate::gi::Gi> {
+        self.gi.as_ref()
+    }
+
+    /// Turns 2D global illumination on with `gi` (checked by [`crate::gi::Gi::check`]), or
+    /// off. A bad setting is refused and changes nothing.
+    pub fn set_gi(&mut self, gi: Option<crate::gi::Gi>) -> Result<(), String> {
+        if let Some(gi) = &gi {
+            gi.check()?;
+        }
+        self.gi = gi;
+        Ok(())
     }
 
     /// Whether frames draw as the overdraw heat map.

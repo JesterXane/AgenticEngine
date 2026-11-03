@@ -1846,3 +1846,28 @@ fn waiting_for_the_gpu_is_limited_and_says_why_it_stopped() {
     let other = wait_error(wgpu::PollError::WrongSubmissionIndex(3, 2));
     assert!(other.starts_with("waiting for the GPU: "), "{other}");
 }
+
+#[test]
+fn gi_settings_are_kept_and_checked() {
+    // `DECISIONS.md`, "3b-GI M2": off by default; a bad setting is refused and changes nothing.
+    use engine_render::gi::{Gi, GiDomain, GiPreset, GiSky};
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    assert_eq!(renderer.gi(), None);
+    let good = Gi {
+        preset: GiPreset::Medium,
+        domains: vec![GiDomain::group(0..=1)],
+        bounce: 1.0,
+        sky: GiSky::Ambient,
+    };
+    renderer.set_gi(Some(good.clone())).unwrap();
+    assert_eq!(renderer.gi(), Some(&good));
+    let bad = Gi {
+        bounce: -1.0,
+        ..good.clone()
+    };
+    assert!(renderer.set_gi(Some(bad)).is_err());
+    assert_eq!(renderer.gi(), Some(&good));
+    renderer.set_gi(None).unwrap();
+    assert_eq!(renderer.gi(), None);
+}

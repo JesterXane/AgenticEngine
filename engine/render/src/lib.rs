@@ -11,6 +11,7 @@ pub mod coverage;
 pub mod distortion;
 pub mod finish;
 pub mod fog;
+pub mod gi;
 pub mod glyphs;
 pub mod gpu;
 pub mod groups;
