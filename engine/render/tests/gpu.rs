@@ -2086,8 +2086,8 @@ const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Lavapipe, 0x19b4369cadef08d7),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0xd77822ada9a88040),
-    (Rasterizer::Lavapipe, 0x8f2b443a985d95e0),
+    (Rasterizer::Warp, 0x4f515bc618debdda),
+    (Rasterizer::Lavapipe, 0xca866d543b5af256),
 ];
 
 #[test]
@@ -2189,5 +2189,76 @@ fn gi_point_lights_mark_emission_and_the_field() {
         let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
         let distance = block_on(renderer.read_gi_distance(&gpu, 0)).unwrap();
         check_gi_marks(&inputs, &distance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}
+
+#[test]
+fn gi_point_lights_follow_3bs_curve() {
+    // Design 4.6.1's calibration on K2 (`DECISIONS.md`, "3b-GI M3, K2's rays and bars").
+    use common::gi::{
+        GI_CALIBRATIONS, GI_LARGE_CALIBRATION, check_gi_calibration, draw_gi_calibration,
+        gi_calibration_report,
+    };
+    use engine_render::gi::GiPreset;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let run = |c: common::gi::GiCalibration, preset| {
+            let mut renderer = common::renderer(&gpu, 1);
+            let target = Target::new(&gpu, c.size);
+            draw_gi_calibration(&gpu, &mut renderer, &target, c, preset);
+            let d = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap().domain;
+            let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+            gi_calibration_report(c, d, &irradiance, |_| 1.0)
+        };
+        for c in GI_CALIBRATIONS.into_iter().chain([GI_LARGE_CALIBRATION]) {
+            let name = format!("{r:?} core {} at zoom {}", c.core, c.zoom);
+            check_gi_calibration(&name, &run(c, GiPreset::High)).unwrap_or_else(|e| panic!("{e}"));
+        }
+        // Medium is printed for M6, not gated.
+        let report = run(GI_CALIBRATIONS[0], GiPreset::Medium);
+        eprintln!("{r:?} GI calibration at Medium: {report:?}");
+        assert!(report.samples > 0);
+    }
+}
+
+#[test]
+fn gi_spots_keep_3bs_cone_away_from_its_edge() {
+    use common::gi::{check_gi_spot, draw_gi_spot};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, (320, 320));
+        draw_gi_spot(&gpu, &mut renderer, &target);
+        let d = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap().domain;
+        let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+        check_gi_spot(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}
+
+#[test]
+fn gi_walls_shadow_point_lights() {
+    use common::gi::{check_gi_wall, draw_gi_wall};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, (320, 320));
+        draw_gi_wall(&gpu, &mut renderer, &target);
+        let d = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap().domain;
+        let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+        check_gi_wall(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}
+
+#[test]
+fn gi_overlapping_lights_both_arrive() {
+    use common::gi::{check_gi_cluster, draw_gi_cluster};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, (320, 320));
+        draw_gi_cluster(&gpu, &mut renderer, &target);
+        let d = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap().domain;
+        let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+        check_gi_cluster(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
     }
 }

@@ -635,7 +635,8 @@ const GI_FIELD_VIEW_FS: &str = r#"
 /// of one probe. Params: rect = (probe spacing, block side, interval start, interval length);
 /// step = the domain's size; count = probes across; amount = 1 where a cascade lies above;
 /// taps[0] = (probes down, emission scale, the upper cascade's probes across and down);
-/// taps[1].x = world units per GI texel, so a glow's light counts per world unit crossed. A ray
+/// taps[1].x = world units per GI texel, so a glow's light counts per world unit crossed; taps[1].y
+/// = 1 where the domain has K2's lights, taken along their own rays (`cluster_light`). A ray
 /// marches through the field: far from anything it steps by the distance (less a texel's
 /// half-diagonal); within 1.5 texels it steps texel by texel along the grid, so it crosses every
 /// texel the CPU reference's traversal would; an occluder (opacity ≥ 0.5) returns its emission
@@ -648,6 +649,7 @@ const GI_CASCADE_FS: &str = r#"
 @group(2) @binding(0) var field: texture_2d<f32>;
 @group(2) @binding(1) var emission: texture_2d<f32>;
 @group(2) @binding(2) var transmittance: texture_2d<f32>;
+@group(2) @binding(3) var light_table: texture_2d<f32>;
 
 fn children(probe: vec2<i32>, j: i32, b: i32) -> vec4<f32> {
     let ub = 2 * b;
@@ -659,7 +661,114 @@ fn children(probe: vec2<i32>, j: i32, b: i32) -> vec4<f32> {
     return sum * 0.25;
 }
 
-// The light along the segment from `a` to `b`, and how much passes it.
+// K2 (`DECISIONS.md`, "3b-GI M3, K2's rays and bars"): what one direction of a probe takes from a
+// cluster. Each light gives color × falloff × cone at the probe × the share of this direction's bin
+// its disc covers × 2π / the disc's angle, so the bins average to 3b's light exactly. Levels hand a
+// light over along ramps of RAMP × the upper level's spacing around each interval's boundary: an
+// upper probe isn't where the point it lights is, and bilinear reproduces a ramp, so the levels'
+// shares still sum to 1 there.
+fn cluster_light(first: i32, origin: vec2<f32>, theta: f32, bin: f32) -> vec3<f32> {
+    let tau = 6.283185307179586;
+    let spacing = params.rect.x;
+    let start = params.rect.z;
+    let end = start + params.rect.w;
+    let count = i32(textureLoad(light_table, vec2(1, first), 0).a);
+    var sum = vec3(0.0);
+    for (var k = 0; k < count; k++) {
+        let row = first + k;
+        let place = textureLoad(light_table, vec2(0, row), 0);
+        let to_light = place.xy - origin;
+        let d = length(to_light);
+        // Levels hand over along ramps as wide as the upper level's probe spacing, so what the
+        // upper level's probes interpolate still sums to 1 with what the lower level holds.
+        var level = 1.0;
+        if start > 0.0 {
+            level = clamp((d - (start - RAMP * spacing)) / (2.0 * RAMP * spacing), 0.0, 1.0);
+        }
+        if params.amount > 0.5 {
+            level -= clamp((d - (end - 2.0 * RAMP * spacing)) / (4.0 * RAMP * spacing), 0.0, 1.0);
+        }
+        if level <= 0.0 {
+            continue;
+        }
+        var half = tau / 2.0;
+        if d > DISC {
+            half = asin(DISC / d);
+        }
+        var delta = atan2(to_light.y, to_light.x) - theta;
+        delta -= tau * round(delta / tau);
+        let overlap = min(bin / 2.0, delta + half) - max(-bin / 2.0, delta - half);
+        if overlap <= 0.0 {
+            continue;
+        }
+        let q = d / place.w;
+        let e = d / place.z;
+        let w = clamp(1.0 - q * q * q * q, 0.0, 1.0);
+        var f = w * w / (e * e + 1.0);
+        let cone = textureLoad(light_table, vec2(2, row), 0);
+        if d > 0.0 {
+            let c = dot(-to_light / d, cone.xy);
+            if c <= cone.z {
+                f = 0.0;
+            } else if c < cone.w {
+                f *= smoothstep(cone.z, cone.w, c);
+            }
+        }
+        sum += textureLoad(light_table, vec2(1, row), 0).rgb * f * level * (overlap / bin)
+            * (tau / (2.0 * half));
+    }
+    return sum;
+}
+
+// A probe's direction's light from K2's lights: its own straight ray through this interval and its
+// ramps, taking each cluster the first time it reaches its marks, until an occluder stops it.
+fn lights_along(origin: vec2<f32>, dir: vec2<f32>, theta: f32, bin: f32) -> vec3<f32> {
+    let size = params.step;
+    let from_t = max(params.rect.z - RAMP * params.rect.x, 0.0);
+    let a = origin + dir * from_t;
+    let end = params.rect.z + params.rect.w + 2.0 * RAMP * params.rect.x - from_t;
+    let toward = select(vec2(0.0), vec2(1.0), dir > vec2(0.0));
+    var sum = vec3(0.0);
+    var seen = -1;
+    var t = 0.0;
+    for (var n = 0; n < 4096; n++) {
+        if t >= end {
+            break;
+        }
+        let q = a + dir * t;
+        if q.x < 0.0 || q.y < 0.0 || q.x >= size.x || q.y >= size.y {
+            break;
+        }
+        let texel = vec2<i32>(floor(q));
+        let d = textureLoad(field, texel, 0).r;
+        if d >= 1.5 {
+            t += d - 0.71;
+            continue;
+        }
+        let edge = (floor(q) + toward - q) / dir;
+        let exit = t + max(min(select(1e9, edge.x, dir.x != 0.0), select(1e9, edge.y, dir.y != 0.0)), 1e-4);
+        if d >= 0.0 {
+            t = exit + 1e-4;
+            continue;
+        }
+        let mark = textureLoad(emission, texel, 0).a;
+        if mark > 0.5 {
+            let first = i32(mark + 0.5) - 1;
+            if first != seen {
+                sum += cluster_light(first, origin, theta, bin);
+                seen = first;
+            }
+        }
+        let tr = textureLoad(transmittance, texel, 0);
+        if 1.0 - (tr.r + tr.g + tr.b) / 3.0 >= 0.5 {
+            break;
+        }
+        t = exit + 1e-4;
+    }
+    return sum;
+}
+
+// The light along the segment from `a` to `b`, seen by the probe at `origin`, and how much passes.
 fn march(a: vec2<f32>, b: vec2<f32>) -> vec4<f32> {
     let size = params.step;
     let span = b - a;
@@ -724,8 +833,12 @@ fn march(a: vec2<f32>, b: vec2<f32>) -> vec4<f32> {
     let angle = (f32(j) + 0.5) * 6.283185307179586 / f32(b * b);
     let dir = vec2(cos(angle), sin(angle));
     let origin = (vec2<f32>(probe) + 0.5) * s;
+    var lights = vec3(0.0);
+    if params.taps[1].y > 0.5 {
+        lights = lights_along(origin, dir, angle, 6.283185307179586 / f32(b * b));
+    }
     if params.amount < 0.5 {
-        return march(origin + dir * start, origin + dir * end);
+        return march(origin + dir * start, origin + dir * end) + vec4(lights, 0.0);
     }
     let up = vec2<i32>(i32(params.taps[0].z), i32(params.taps[0].w));
     let g = origin / (2.0 * s) - 0.5;
@@ -742,7 +855,7 @@ fn march(a: vec2<f32>, b: vec2<f32>) -> vec4<f32> {
         let far = children(p, j, b);
         sum += wx * wy * vec4(near.rgb + near.a * far.rgb, near.a * far.a);
     }
-    return sum;
+    return sum + vec4(lights, 0.0);
 }
 "#;
 
@@ -3768,7 +3881,10 @@ impl Renderer {
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
-            Kind::GiCascade => format!("{OFFSCREEN_SHADER}{GI_CASCADE_FS}"),
+            Kind::GiCascade => format!(
+                "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\n{OFFSCREEN_SHADER}{GI_CASCADE_FS}",
+                crate::gi::GI_LIGHT_DISC
+            ),
             Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_INTEGRATE_FS}"),
             Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_SURFACE_FS}"),
             Kind::GiRead => format!("{OFFSCREEN_SHADER}{GI_READ_FS}"),
@@ -5492,7 +5608,9 @@ impl Renderer {
                         mesh_known,
                         text,
                     );
-                    gi_tables[i] = crate::gi::gi_light_table(&added.gi_lights, domain.size);
+                    let spacing = self.gi.as_ref().map_or(1, |g| g.preset.quality().spacing);
+                    gi_tables[i] =
+                        crate::gi::gi_light_table(&added.gi_lights, domain.size, spacing);
                     gi_runs[i] = Some(batches.append(added));
                 }
             }
@@ -5571,7 +5689,8 @@ impl Renderer {
         let gi_spacing = self.gi.as_ref().map_or(1, |g| g.preset.quality().spacing);
         let gi_cascade_slots: Vec<(Vec<usize>, usize)> = gi_domains
             .iter()
-            .map(|d| {
+            .zip(&gi_tables)
+            .map(|(d, table)| {
                 let Some((_, domain)) = d else {
                     return (Vec::new(), 0);
                 };
@@ -5594,7 +5713,8 @@ impl Renderer {
                         up.1 as f32,
                     ];
                     let amount = if above.is_some() { 1.0 } else { 0.0 };
-                    let unit = [domain.texel as f32, 0.0, 0.0, 0.0];
+                    let has_lights = if table.lights.is_empty() { 0.0 } else { 1.0 };
+                    let unit = [domain.texel as f32, has_lights, 0.0, 0.0];
                     params_slots.push(gi_params(
                         rect,
                         size,

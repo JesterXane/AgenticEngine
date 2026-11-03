@@ -1069,8 +1069,8 @@ pub fn check_gi_lit(
     Ok(())
 }
 
-/// A sealed room under strong ambient, with a point light inside (dark until K2), a sprite on a
-/// layer outside the ambient's range and a node set unlit, for [`check_gi_room`].
+/// A sealed room under strong ambient, with a red point light inside, a sprite on a layer outside
+/// the ambient's range and a node set unlit, for [`check_gi_room`].
 pub fn draw_gi_room(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
     use engine_render::light::{Light, LightRange, PointLight};
     let mut atlas = AtlasBuilder::new(4);
@@ -1111,7 +1111,8 @@ pub fn draw_gi_room(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
         });
         scene.add(Pass::World, None, 0, wall, Transform::at(x, y));
     }
-    let lamp = Visual::Light(Light::Point(PointLight::new(Color::WHITE, 30.0, 10.0)));
+    let red = Color::linear(1.0, 0.0, 0.0, 1.0);
+    let lamp = Visual::Light(Light::Point(PointLight::new(red, 30.0, 10.0)));
     scene.add(Pass::World, None, 0, lamp, Transform::at(0.0, 0.0));
     // Top-left of the view, out of the room: beyond the ambient's range, and set unlit.
     let tint = Color::linear(0.25, 0.25, 0.25, 1.0);
@@ -1128,15 +1129,15 @@ pub fn draw_gi_room(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
 }
 
 /// The sky reaches what it can see (`DECISIONS.md`, "3b-GI M3, base cascades"): none inside the
-/// sealed room, even with a point light there; what the room leaves outside; about half on a
-/// wall's outer face, since it faces away from half the sky. What ambient doesn't cover, or a node set unlit, keeps
-/// its color.
+/// sealed room (green stays 0 where the lamp is red); what the room leaves outside; about half on a
+/// wall's outer face, since it faces away from half the sky. The lamp lights the room on 3b's curve
+/// and doesn't get out. What ambient doesn't cover, or a node set unlit, keeps its color.
 pub fn check_gi_room(frame: &[u8]) -> Result<(), String> {
     let (w, _) = GI_SIZE;
     let at = |wx: i32, wy: i32| {
         let (x, y) = ((wx + 48) as usize, (wy + 32) as usize);
         let i = 4 * (y * w as usize + x);
-        Color::srgb8(frame[i], frame[i + 1], frame[i + 2], 255).r
+        Color::srgb8(frame[i], frame[i + 1], frame[i + 2], 255)
     };
     let near = |name: &str, got: f32, want: f32, within: f32| {
         if (got - want).abs() > within {
@@ -1144,12 +1145,15 @@ pub fn check_gi_room(frame: &[u8]) -> Result<(), String> {
         }
         Ok(())
     };
-    near("inside the room", at(0, 0), 0.0, 0.01)?;
+    near("the sky inside the room", at(8, 0).g, 0.0, 0.01)?;
+    // Its pixel's centre is 8.5 from the lamp.
+    let lamp = engine_render::light::falloff(8.5, 30.0, 10.0) as f32;
+    near("the lamp inside the room", at(8, 0).r, lamp, 0.05)?;
     // The room's corners span 55 of 360 degrees from here, so it sees 0.847 of the sky.
-    near("in the open", at(40, 26), 0.4236, 0.01)?;
-    near("beyond the ambient's range", at(-43, -27), 0.25, 0.02)?;
-    near("set unlit", at(-33, -27), 0.25, 0.02)?;
-    near("the outer face", at(0, -15), 0.25, 0.1)?;
+    near("in the open", at(40, 26).r, 0.4236, 0.01)?;
+    near("beyond the ambient's range", at(-43, -27).r, 0.25, 0.02)?;
+    near("set unlit", at(-33, -27).r, 0.25, 0.02)?;
+    near("the outer face", at(0, -15).r, 0.25, 0.1)?;
     Ok(())
 }
 
@@ -1318,7 +1322,25 @@ pub fn draw_gi_points(
     lights: &[engine_render::light::PointLight],
     at: &[Transform],
 ) {
+    draw_gi_points_walled(gpu, renderer, target, preset, zoom, lights, at, &[]);
+}
+
+/// [`draw_gi_points`] with opaque walls at world `walls` (left, top, width, height).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_gi_points_walled(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    preset: GiPreset,
+    zoom: f64,
+    lights: &[engine_render::light::PointLight],
+    at: &[Transform],
+    walls: &[(f64, f64, f64, f64)],
+) {
     use engine_render::light::Light;
+    let mut atlas = AtlasBuilder::new(4);
+    atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(gpu, &atlas).unwrap();
     renderer
         .set_groups(vec![LayerGroup::new(-10..=10)])
         .unwrap();
@@ -1339,6 +1361,13 @@ pub fn draw_gi_points(
     for (light, place) in lights.iter().zip(at) {
         let visual = Visual::Light(Light::Point(*light));
         scene.add(Pass::World, None, 0, visual, *place);
+    }
+    for &(x, y, across, down) in walls {
+        let wall = Visual::Sprite(Sprite {
+            size: (across, down),
+            ..white_sprite(1.0, Color::WHITE)
+        });
+        scene.add(Pass::World, None, 0, wall, Transform::at(x, y));
     }
     let viewport = (target.size.0 as f64, target.size.1 as f64);
     let frame = scene.frame(1.0, viewport);
@@ -1376,7 +1405,7 @@ pub fn check_gi_marks(inputs: &GiInputData, distance: &[f32]) -> Result<(), Stri
             return Err(format!("({x}, {y}): field {}", distance[i]));
         }
     }
-    for (x, y) in [(-13.5, 0.0), (0.0, 0.0), (20.0, 14.0)] {
+    for (x, y) in [(-15.0, 0.0), (0.0, 0.0), (20.0, 15.0)] {
         let i = at(x, y);
         if inputs.emission[i][3] != 0.0 || distance[i] < 0.0 {
             return Err(format!(
@@ -1386,4 +1415,318 @@ pub fn check_gi_marks(inputs: &GiInputData, distance: &[f32]) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+/// One light's K2 calibration: where it was drawn, how, and how far out to judge it.
+#[derive(Clone, Copy, Debug)]
+pub struct GiCalibration {
+    pub core: f64,
+    pub zoom: f64,
+    pub size: (u32, u32),
+    /// The smallest d / core judged.
+    pub nearest: f64,
+}
+
+/// The light every calibration uses: 2 white, its radius 8 × core, at a point off the GI grid.
+pub const GI_CALIBRATION_AT: (f64, f64) = (3.3, -2.6);
+
+/// How one calibration went (design 4.6.1): the samples at d / core of 0.25, 0.5, 1, 2, 4 and 8
+/// along 8 directions against 3b's falloff.
+#[derive(Clone, Debug)]
+pub struct GiCalibrationReport {
+    pub samples: usize,
+    pub misses: Vec<String>,
+    /// The largest relative error at each d / core.
+    pub worst: Vec<(f64, f64)>,
+}
+
+/// Irradiance at a world point, bilinear between texel centres.
+fn irradiance_at(d: engine_render::gi::Domain, irradiance: &[[f32; 4]], x: f64, y: f64) -> f64 {
+    let gx = (x - d.origin.0) / d.texel - 0.5;
+    let gy = (y - d.origin.1) / d.texel - 0.5;
+    let (tx, ty) = (gx.floor() as u32, gy.floor() as u32);
+    let (fx, fy) = (gx - gx.floor(), gy - gy.floor());
+    let at = |dx: u32, dy: u32| irradiance[((ty + dy) * d.size.0 + tx + dx) as usize][0] as f64;
+    (at(0, 0) * (1.0 - fx) + at(1, 0) * fx) * (1.0 - fy)
+        + (at(0, 1) * (1.0 - fx) + at(1, 1) * fx) * fy
+}
+
+/// Design 4.6.1's bar: within 5%, or 1/255 in linear light after tone mapping, whichever is larger
+/// (`DECISIONS.md`, "3b-GI M3, K2's rays and bars").
+fn within_calibration(got: f64, want: f64) -> bool {
+    let shown = |v: f64| engine_render::finish::tone_map([v as f32; 3])[0] as f64;
+    (got - want).abs() <= 0.05 * want || (shown(got) - shown(want)).abs() <= 1.0 / 255.0
+}
+
+/// Holds a calibration report to the bar.
+pub fn check_gi_calibration(name: &str, report: &GiCalibrationReport) -> Result<(), String> {
+    eprintln!("GI calibration, {name}: {report:?}");
+    if report.misses.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name}: {} of {}: {:?}",
+            report.misses.len(),
+            report.samples,
+            report.misses
+        ))
+    }
+}
+
+/// Draws one calibration's light at `preset`.
+pub fn draw_gi_calibration(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    c: GiCalibration,
+    preset: GiPreset,
+) {
+    let color = Color::linear(2.0, 2.0, 2.0, 1.0);
+    let light = engine_render::light::PointLight::new(color, 8.0 * c.core, c.core);
+    let at = Transform::at(GI_CALIBRATION_AT.0, GI_CALIBRATION_AT.1);
+    draw_gi_points(gpu, renderer, target, preset, c.zoom, &[light], &[at]);
+}
+
+/// The calibrations every rasterizer runs: the design's three cores, each about 16 GI texels by
+/// zoom, and core 8 texels from 0.5 × core out, where 0.25 × core lands inside the disc.
+pub const GI_CALIBRATIONS: [GiCalibration; 4] = [
+    GiCalibration {
+        core: 16.0,
+        zoom: 1.0,
+        size: (320, 320),
+        nearest: 0.25,
+    },
+    GiCalibration {
+        core: 64.0,
+        zoom: 0.25,
+        size: (320, 320),
+        nearest: 0.25,
+    },
+    GiCalibration {
+        core: 256.0,
+        zoom: 0.0625,
+        size: (320, 320),
+        nearest: 0.25,
+    },
+    GiCalibration {
+        core: 8.0,
+        zoom: 1.0,
+        size: (160, 160),
+        nearest: 0.5,
+    },
+];
+
+/// Core 64 GI texels at zoom 1, native only: its domain is about 1,500 wide.
+pub const GI_LARGE_CALIBRATION: GiCalibration = GiCalibration {
+    core: 64.0,
+    zoom: 1.0,
+    size: (1024, 1024),
+    nearest: 0.25,
+};
+
+/// The nearest-texel read of [`irradiance_at`]'s domain, for samples beside walls.
+fn nearest_at(d: engine_render::gi::Domain, irradiance: &[[f32; 4]], x: f64, y: f64) -> f64 {
+    let tx = ((x - d.origin.0) / d.texel) as u32;
+    let ty = ((y - d.origin.1) / d.texel) as u32;
+    irradiance[(ty * d.size.0 + tx) as usize][0] as f64
+}
+
+const GI_WALL_LIGHT_AT: (f64, f64) = (-10.0, 0.0);
+
+/// A light left of a tall wall, for [`check_gi_wall`]: core 16, radius 128, High.
+pub fn draw_gi_wall(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    let color = Color::linear(2.0, 2.0, 2.0, 1.0);
+    let light = engine_render::light::PointLight::new(color, 128.0, 16.0);
+    let at = Transform::at(GI_WALL_LIGHT_AT.0, GI_WALL_LIGHT_AT.1);
+    let walls = [(10.0, -300.0, 6.0, 600.0)];
+    draw_gi_points_walled(
+        gpu,
+        renderer,
+        target,
+        GiPreset::High,
+        1.0,
+        &[light],
+        &[at],
+        &walls,
+    );
+}
+
+/// Design 4.6.1's occluder check: behind the wall at most 1% of the open value; and in front of it,
+/// well off the wall, on the curve.
+pub fn check_gi_wall(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> Result<(), String> {
+    use engine_render::light::falloff;
+    let (lx, ly) = GI_WALL_LIGHT_AT;
+    let open = |x: f64, y: f64| {
+        let distance = ((x - lx) * (x - lx) + (y - ly) * (y - ly)).sqrt();
+        2.0 * falloff(distance, 128.0, 16.0)
+    };
+    let behind = [
+        (20.0, 0.0),
+        (24.0, 0.0),
+        (32.0, 0.0),
+        (32.0, 30.0),
+        (50.0, -40.0),
+        (80.0, 0.0),
+        (60.0, 60.0),
+    ];
+    for (x, y) in behind {
+        let got = nearest_at(d, irradiance, x, y);
+        if got > 0.01 * open(x, y) {
+            return Err(format!("behind, ({x}, {y}): {got} of {}", open(x, y)));
+        }
+    }
+    let got = irradiance_at(d, irradiance, -40.0, 0.0);
+    if !within_calibration(got, open(-40.0, 0.0)) {
+        return Err(format!("in front: {got} against {}", open(-40.0, 0.0)));
+    }
+    Ok(())
+}
+
+const GI_SPOT_AT: (f64, f64) = (-50.0, 0.0);
+const GI_SPOT_INNER: f64 = 20.0;
+const GI_SPOT_OUTER: f64 = 40.0;
+
+/// A spot along +x with a 20 to 40 degree cone, core 16, radius 128, High, for [`check_gi_spot`].
+pub fn draw_gi_spot(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    use engine_render::light::{Cone, PointLight};
+    let color = Color::linear(2.0, 2.0, 2.0, 1.0);
+    let spot = PointLight {
+        cone: Some(Cone {
+            inner: GI_SPOT_INNER.to_radians(),
+            outer: GI_SPOT_OUTER.to_radians(),
+        }),
+        ..PointLight::new(color, 128.0, 16.0)
+    };
+    let at = Transform::at(GI_SPOT_AT.0, GI_SPOT_AT.1);
+    draw_gi_points(gpu, renderer, target, GiPreset::High, 1.0, &[spot], &[at]);
+}
+
+/// A spot's cone, away from its edge (`DECISIONS.md`, "3b-GI M3, K2's rays and bars"): within the
+/// bar where the cone is more than a probe spacing from the inner edge, and at most 0.5% of the
+/// on-axis value (or 1/255) more than one past the outer. Edge values are printed for M5. The
+/// spacing is that of the level holding the sample's distance.
+pub fn check_gi_spot(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> Result<(), String> {
+    use engine_render::gi::cascades;
+    use engine_render::light::{Cone, cone_factor, falloff};
+    let levels = cascades(d.size, 1);
+    let cone = Cone {
+        inner: GI_SPOT_INNER.to_radians(),
+        outer: GI_SPOT_OUTER.to_radians(),
+    };
+    let (mut inside, mut outside) = (0, 0);
+    let mut edge = Vec::new();
+    for distance in [16.0, 32.0, 64.0] {
+        let level = levels
+            .iter()
+            .find(|c| distance < c.start + c.length)
+            .expect("a level holds it");
+        let margin = engine_core::math::atan(level.spacing as f64 / distance).to_degrees();
+        let on_axis = 2.0 * falloff(distance, 128.0, 16.0);
+        for degrees in [0, 5, 10, 15, 20, 30, 35, 40, 50, 60, 70, 90, 135, 180] {
+            let degrees = degrees as f64;
+            let a = degrees.to_radians();
+            let x = GI_SPOT_AT.0 + distance * engine_core::math::cos(a);
+            let y = GI_SPOT_AT.1 + distance * engine_core::math::sin(a);
+            let got = irradiance_at(d, irradiance, x, y);
+            let want = on_axis * cone_factor(Some(cone), a);
+            if degrees < GI_SPOT_INNER - margin {
+                inside += 1;
+                if !within_calibration(got, want) {
+                    return Err(format!(
+                        "inside, {degrees} at {distance}: {got} against {want}"
+                    ));
+                }
+            } else if degrees > GI_SPOT_OUTER + margin {
+                outside += 1;
+                let shown = engine_render::finish::tone_map([got as f32; 3])[0] as f64;
+                if got > 0.005 * on_axis && shown > 1.0 / 255.0 {
+                    return Err(format!(
+                        "outside, {degrees} at {distance}: {got} of {on_axis}"
+                    ));
+                }
+            } else {
+                edge.push(format!("{degrees} at {distance}: {got:.3} / {want:.3}"));
+            }
+        }
+    }
+    eprintln!("GI spot's edge, got / 3b: {}", edge.join(", "));
+    if inside < 6 || outside < 6 {
+        return Err(format!("{inside} samples inside, {outside} outside"));
+    }
+    Ok(())
+}
+
+/// Two lights close enough to share a cluster, and one alone for [`check_gi_cluster`]: core 16,
+/// radius 128, High, at (-1, 0) and (2, 0), both or the first only.
+pub fn draw_gi_cluster(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    let color = Color::linear(1.0, 1.0, 1.0, 1.0);
+    let light = engine_render::light::PointLight::new(color, 128.0, 16.0);
+    let at = [Transform::at(-1.0, 0.0), Transform::at(2.0, 0.0)];
+    draw_gi_points(gpu, renderer, target, GiPreset::High, 1.0, &[light; 2], &at);
+}
+
+/// Overlapping lights both arrive (`DECISIONS.md`, "3b-GI M3, part (c), K2"): the sum of their
+/// curves on the bar, at points around them.
+pub fn check_gi_cluster(
+    d: engine_render::gi::Domain,
+    irradiance: &[[f32; 4]],
+) -> Result<(), String> {
+    use engine_render::light::falloff;
+    let curve =
+        |x: f64, y: f64, lx: f64| falloff(((x - lx) * (x - lx) + y * y).sqrt(), 128.0, 16.0);
+    for (x, y) in [
+        (30.0, 0.0),
+        (-30.0, 0.0),
+        (0.0, 30.0),
+        (20.0, -20.0),
+        (-50.0, 40.0),
+    ] {
+        let want = curve(x, y, -1.0) + curve(x, y, 2.0);
+        let got = irradiance_at(d, irradiance, x, y);
+        if !within_calibration(got, want) {
+            return Err(format!("({x}, {y}): {got} against {want}"));
+        }
+    }
+    Ok(())
+}
+
+/// Judges a calibration's irradiance against 3b's curve; `factor` is what a spot's cone leaves.
+pub fn gi_calibration_report(
+    c: GiCalibration,
+    d: engine_render::gi::Domain,
+    irradiance: &[[f32; 4]],
+    factor: impl Fn(f64) -> f64,
+) -> GiCalibrationReport {
+    use engine_render::light::falloff;
+    let radius = 8.0 * c.core;
+    let mut report = GiCalibrationReport {
+        samples: 0,
+        misses: Vec::new(),
+        worst: Vec::new(),
+    };
+    for ratio in [0.25, 0.5, 1.0, 2.0, 4.0, 8.0] {
+        if ratio < c.nearest {
+            continue;
+        }
+        let mut worst: f64 = 0.0;
+        for k in 0..8 {
+            let angle = k as f64 * std::f64::consts::FRAC_PI_4;
+            let (dx, dy) = (engine_core::math::cos(angle), engine_core::math::sin(angle));
+            let at = ratio * c.core;
+            let (x, y) = (GI_CALIBRATION_AT.0 + dx * at, GI_CALIBRATION_AT.1 + dy * at);
+            let want = 2.0 * falloff(at, radius, c.core) * factor(angle);
+            let got = irradiance_at(d, irradiance, x, y);
+            report.samples += 1;
+            if want > 0.0 {
+                worst = worst.max((got - want).abs() / want);
+            }
+            if !within_calibration(got, want) {
+                report
+                    .misses
+                    .push(format!("d/core {ratio}, angle {k}: {got} against {want}"));
+            }
+        }
+        report.worst.push((ratio, worst));
+    }
+    report
 }

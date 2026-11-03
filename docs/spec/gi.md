@@ -42,7 +42,7 @@ Decided (`DECISIONS.md`, "3b-GI M2" rows):
     - **Albedo** goes over, weighted by opacity, the mean of 1 − transmittance.
 - **Blending:** where the adapter has `DownlevelFlags::INDEPENDENT_BLEND` (`Capabilities::independent_blend`), one pass writes all three targets. Elsewhere one pass runs per target. Measured: true on WARP and lavapipe, false on SwiftShader's WebGL2.
 - **Lights (M3 part b):** every `Light::Sprite`, `Light::Mesh` and `Light::Ray` draws into emission with its tint, on any GI layer kind (`DECISIONS.md`, "3b-GI M3, part (b)"). Point and spot lights enter through K2 in part (c). `Visual::Ray` stays out, since it draws additively in the air.
-- **Point and spot lights (M3 part c, K2):** `gi::gi_light_table` puts a domain's lights in a table, clustering touching marks onto consecutive rows, up to 2,047 lights (any beyond are skipped and counted). A "gi marks" pass after the inject pass draws a square reaching 3 texels each way per light into emission's alpha, its cluster's first row + 1, blended by max. The field treats marked texels as solid, so rays stop there. The table is an `Rgba32Float` texture, three texels a row, written each frame (`DECISIONS.md`, "3b-GI M3, part (c), K2").
+- **Point and spot lights (M3 part c, K2):** `gi::gi_light_table` puts a domain's lights in a table, clustering touching marks onto consecutive rows, up to 2,047 lights (any beyond are skipped and counted). A "gi marks" pass after the inject pass draws a square reaching the disc and 1.5 × the probe spacing each way per light into emission's alpha, its cluster's first row + 1, blended by max. The field treats marked texels as solid, so rays stop there. The table is an `Rgba32Float` texture, three texels a row, written each frame (`DECISIONS.md`, "3b-GI M3, part (c), K2").
 - **`Renderer::read_gi_inputs(gpu, group)`** reads a group's targets back as `GiInputData { domain, emission, albedo, transmittance }`, for tests and debugging.
 
 ## The distance field, P2 to P4 (M2 part c1)
@@ -64,6 +64,7 @@ Seeds are `Rg16Uint` where it renders (WARP, lavapipe, SwiftShader's WebGL2 and 
     - an occluder (opacity ≥ 0.5) returns its emission and blocks;
     - a glow adds emission × the length inside it, in world units, so presets and zoom agree (`DECISIONS.md`, "3b-GI M3, part (b)").
 - **The merge (the bilinear fix, `DECISIONS.md`, "3b-GI M3, the bilinear fix"):** for each of the four upper probes, the ray runs from this probe's interval start to where that probe's interval begins, and that probe's four child directions merge through it. Out: rgb light, a the transmittance to the sky beyond.
+- **K2's lights (M3 part c; `DECISIONS.md`, "3b-GI M3, K2's rays and bars"):** where a domain has lights, each direction of each probe also marches its own straight ray, not the bilinear fix's skewed ones, and takes each cluster the first time it reaches its marks. A light gives color × Karis(d) × cone × the share of that direction's bin its disc (radius 2 GI texels) covers × 2π / the disc's angle, so the bins average to 3b's light. Levels hand a light over along ramps of 2 × the level's spacing around each interval's boundary. Occluders stop the ray; lights never occlude.
 - **"gi integrate":** irradiance, `Rgba16Float` at the domain's size. Each texel takes the bilinear blend of cascade 0's probes, each the mean of its 4 directions: rgb the mean light, a the sky's visibility. `Renderer::read_gi_irradiance(gpu, group)` reads it back. All the targets are counted in GPU memory.
 
 - **"gi surface" (M3 part b, the first half of P7):** `Rgba16Float` at the domain's size. Free texels keep their irradiance. Occluder texels, where a probe sees nothing, walk out along the field's gradient by the depth and take the mean of the free texels in the 5×5 around where they land (`DECISIONS.md`, "3b-GI M3, wall speckle"). A walk leaving the domain sees what a ray leaving it does: no light, the whole sky. `Renderer::read_gi_surface(gpu, group)` reads it back. M4 adds the bounce and checks it against Q9.
@@ -73,7 +74,7 @@ Seeds are `Rg16Uint` where it renders (WARP, lavapipe, SwiftShader's WebGL2 and 
 `DECISIONS.md`, "3b-GI M3, part (b)" and "the read pass". A GI group has no 3b light pass.
 - **"gi read":** once per pixel, before the group's items, into a target of the group's size in the slot 3b's light buffer uses. It's the surface light, bilinear between GI texels, dropping samples inside something the pixel isn't in (design 3.2; "in" is the field's sign). Light goes in rgb, 1 − sky visibility in alpha, scaled as light targets are (light / 2 in 8-bit).
 - **Items** read that one texel with the same shaders as 3b: rgb × mix(1, gi.rgb + ambient(layer) × visibility, lit). 3b's lights leave alpha 0, so other groups see the whole sky and render as before. Layers with no ambient range, and nodes set unlit, keep their color.
-- **Until later parts:** point and spot lights give no light in a GI group until part (c)'s K2; six-way pages draw through a second bind group with black maps, so mapped art lights flat, until M7.
+- **Until later parts:** six-way pages draw through a second bind group with black maps, so mapped art lights flat, until M7.
 
 ## Debug views (M2 part b3)
 
@@ -109,11 +110,15 @@ Tests:
 - **Surfaces** (on all four rasterizers): free texels hold exactly their irradiance; each occluder texel lies within the range of free texels within its depth and 4 texels; occluder texels are lit, where before this pass they read 0; and at most 100 zigzags in the scene (87 on WARP; a single landing texel gives 189).
 - **The read** (on all four rasterizers, with goldens `gi-lit` and `gi-room`, recorded Nov 3, 2026):
     - pixels against the surface light and ambient: the white backdrop and the grey rock's middle, within 5/255 in linear light;
-    - a sealed room under ambient: black inside even with a point light there; 0.4236 in the open, where the room's corners span 55° of the sky; about half on a wall's outer face; a layer beyond the ambient's range and a node set unlit keep their color;
+    - a sealed room under ambient: no ambient inside, with its red lamp on 3b's curve within 0.05 and not getting out; 0.4236 in the open, where the room's corners span 55° of the sky; about half on a wall's outer face; a layer beyond the ambient's range and a node set unlit keep their color;
     - no "light" pass in the frame's costs, and a "gi read" pass;
     - the guard at Medium: a wall one GI texel thick with a bright glow on its far side leaves its dark side unlit. Removing the guard reads 0.92 there against 0 further off;
     - a mapped sprite reads the same as a plain one.
 - **K2's table** (`tests/gi.rs`): touching marks cluster transitively, lights outside the domain drop, rows and marks in order, the cap at 2,047. **Its marks** (all four rasterizers): the index in emission's alpha, nothing in its rgb, and the field inside them.
+- **K2's calibration** (design 4.6.1, gated on High; `DECISIONS.md`, "3b-GI M3, K2's rays and bars"): 3b's curve at d / core of 0.25, 0.5, 1, 2, 4 and 8 along 8 directions, within 5% or 1/255 in linear light after tone mapping. Core 16, 64 and 256 zoomed to about 16 GI texels, and core 8 texels from 0.5 × core, on all four rasterizers; core 64 texels at zoom 1 natively. Worst on WARP: 5.3%, and mostly under 2%. Medium is printed, not gated (worst 4.0% at core 16).
+- **Spots:** on the bar more than a probe spacing inside the inner edge, at most 0.5% of the on-axis value (or 1/255) more than one past the outer; edge values are printed for M5. Cone edges read soft at short range.
+- **Walls and clusters:** behind a tall wall at most 1% of the open value (0% on WARP); two lights sharing a cluster both arrive, on the sum of their curves.
+- **Near walls, not gated, for M5:** a light reads low on the lit side, 90–92% of 3b by 2 texels from a wall, 70% on the last free texel, then 109–126% on the wall's own first texels. The room's golden shows this as a thin band inside the walls.
 - **The refusal** without `Rgba16Float`.
 
-M2 is done (Nov 2, 2026). M3 parts (a) and (b) are done (Nov 3, 2026); next is (c): K2, the light table and the Karis calibration test.
+M2 is done (Nov 2, 2026). M3 parts (a), (b) and (c) are done (Nov 3, 2026); next is (d): Q3's pan test.

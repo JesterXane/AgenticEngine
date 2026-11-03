@@ -679,8 +679,8 @@ fn table_light(x: f32, y: f32) -> engine_render::batch::LightInstance {
 
 #[test]
 fn point_lights_cluster_by_touching_marks() {
-    // `DECISIONS.md`, "3b-GI M3, part (c), K2": a mark reaches 3 texels from its light each way
-    // (the disc's radius and a texel), and touching marks share consecutive rows, transitively.
+    // `DECISIONS.md`, "3b-GI M3, K2's rays and bars": a mark reaches the disc and 1.5 × the spacing
+    // from its light each way, and touching marks share consecutive rows, transitively.
     use engine_render::gi::gi_light_table;
     let lights = [
         table_light(10.0, 10.0),   // a
@@ -690,7 +690,7 @@ fn point_lights_cluster_by_touching_marks() {
         table_light(-50.0, -50.0), // outside the domain
         table_light(50.0, 50.0),   // e, alone
     ];
-    let table = gi_light_table(&lights, (64, 64));
+    let table = gi_light_table(&lights, (64, 64), 1);
     let centers: Vec<[f32; 2]> = table.lights.iter().map(|l| l.center).collect();
     assert_eq!(
         centers,
@@ -707,11 +707,11 @@ fn point_lights_cluster_by_touching_marks() {
     assert_eq!(
         marks,
         [
-            ([7.0, 7.0, 13.0, 13.0], 1.0),
-            ([10.0, 7.0, 16.0, 13.0], 1.0),
-            ([15.0, 7.0, 21.0, 13.0], 1.0),
-            ([27.0, 27.0, 33.0, 33.0], 4.0),
-            ([47.0, 47.0, 53.0, 53.0], 5.0),
+            ([6.5, 6.5, 13.5, 13.5], 1.0),
+            ([9.5, 6.5, 16.5, 13.5], 1.0),
+            ([14.5, 6.5, 21.5, 13.5], 1.0),
+            ([26.5, 26.5, 33.5, 33.5], 4.0),
+            ([46.5, 46.5, 53.5, 53.5], 5.0),
         ]
     );
     assert_eq!(table.skipped, 0);
@@ -737,10 +737,21 @@ fn light_marks_stop_at_what_a_half_float_holds() {
     let lights: Vec<_> = (0..2050)
         .map(|k| table_light(10.0 * (k % 100) as f32 + 5.0, 10.0 * (k / 100) as f32 + 5.0))
         .collect();
-    let table = gi_light_table(&lights, (1000, 1000));
+    let table = gi_light_table(&lights, (1000, 1000), 1);
     assert_eq!(table.lights.len(), 2047);
     assert_eq!(table.marks.len(), 2047);
     assert_eq!(table.skipped, 3);
     assert_eq!(table.marks[2046].index, 2047.0);
     assert_eq!(table.row_bytes().len(), 2047 * 48);
+}
+
+#[test]
+fn light_marks_reach_further_at_wider_spacing() {
+    use engine_render::gi::gi_light_table;
+    let table = gi_light_table(&[table_light(20.0, 20.0)], (64, 64), 2);
+    assert_eq!(table.marks[0].rect, [15.0, 15.0, 25.0, 25.0]);
+    // Lights 8 apart touch at spacing 2, and don't at spacing 1.
+    let pair = [table_light(20.0, 20.0), table_light(28.0, 20.0)];
+    assert_eq!(gi_light_table(&pair, (64, 64), 2).counts, [2, 2]);
+    assert_eq!(gi_light_table(&pair, (64, 64), 1).counts, [1, 1]);
 }

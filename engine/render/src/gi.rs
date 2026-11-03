@@ -192,10 +192,6 @@ pub fn cascades(size: (u32, u32), spacing: u32) -> Vec<Cascade> {
 /// M3, base cascades").
 pub const GI_LIGHT_DISC: f32 = 2.0;
 
-/// How far a light's mark reaches each way, in GI texels: the disc and a texel, so every texel
-/// holding a point of the disc is marked.
-const GI_MARK_REACH: f32 = GI_LIGHT_DISC + 1.0;
-
 /// The most lights a domain's table holds: a mark's index is its row + 1, which a half float
 /// holds exactly up to 2048.
 pub const GI_MAX_LIGHTS: usize = 2047;
@@ -260,10 +256,15 @@ impl GiLightTable {
 
 /// Builds a domain's table from its lights in GI texels: those whose marks reach a domain `size`
 /// texels across, up to [`GI_MAX_LIGHTS`], clustered by touching marks, each cluster in the order
-/// of its first light.
-pub fn gi_light_table(lights: &[crate::batch::LightInstance], size: (u32, u32)) -> GiLightTable {
+/// of its first light. A mark reaches the disc and 1.5 × cascade 0's probe `spacing` each way, since
+/// a direction's bin covers the disc from up to about that far off its central ray.
+pub fn gi_light_table(
+    lights: &[crate::batch::LightInstance],
+    size: (u32, u32),
+    spacing: u32,
+) -> GiLightTable {
     let (w, h) = (size.0 as f32, size.1 as f32);
-    let reach = GI_MARK_REACH;
+    let reach = GI_LIGHT_DISC + 1.5 * spacing as f32;
     let inside: Vec<_> = lights
         .iter()
         .filter(|l| {

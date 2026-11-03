@@ -527,8 +527,8 @@ const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::WebGpu, 0x8e61e04de1b13719),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0x636bdc2462a34f43),
-    (Rasterizer::WebGpu, 0xdfbe33b447765bfc),
+    (Rasterizer::SwiftShader, 0xddabffacf5ae0291),
+    (Rasterizer::WebGpu, 0x2da6235fec1bd74a),
 ];
 
 #[wasm_bindgen_test]
@@ -603,4 +603,46 @@ async fn gi_point_lights_mark_emission_and_the_field() {
     let inputs = renderer.read_gi_inputs(&gpu, 0).await.unwrap();
     let distance = renderer.read_gi_distance(&gpu, 0).await.unwrap();
     common::gi::check_gi_marks(&inputs, &distance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+}
+
+#[wasm_bindgen_test]
+async fn gi_point_lights_follow_3bs_curve() {
+    // As `tests/gpu.rs`'s, without the core too large for the software rasterizers here.
+    use common::gi::{
+        GI_CALIBRATIONS, check_gi_calibration, draw_gi_calibration, gi_calibration_report,
+    };
+    use engine_render::gi::GiPreset;
+    let (gpu, r) = browser_gpu().await.unwrap();
+    for c in GI_CALIBRATIONS {
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, c.size);
+        draw_gi_calibration(&gpu, &mut renderer, &target, c, GiPreset::High);
+        let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
+        let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+        let report = gi_calibration_report(c, d, &irradiance, |_| 1.0);
+        let name = format!("{r:?} core {} at zoom {}", c.core, c.zoom);
+        check_gi_calibration(&name, &report).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+#[wasm_bindgen_test]
+async fn gi_spots_walls_and_clusters() {
+    // As `tests/gpu.rs`'s three.
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let target = Target::new(&gpu, (320, 320));
+    let mut renderer = common::renderer(&gpu, 1);
+    common::gi::draw_gi_spot(&gpu, &mut renderer, &target);
+    let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
+    let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+    common::gi::check_gi_spot(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    let mut renderer = common::renderer(&gpu, 1);
+    common::gi::draw_gi_wall(&gpu, &mut renderer, &target);
+    let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
+    let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+    common::gi::check_gi_wall(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    let mut renderer = common::renderer(&gpu, 1);
+    common::gi::draw_gi_cluster(&gpu, &mut renderer, &target);
+    let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
+    let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+    common::gi::check_gi_cluster(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
 }
