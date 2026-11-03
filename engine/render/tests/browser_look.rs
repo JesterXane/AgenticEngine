@@ -582,6 +582,7 @@ async fn gi_lights_mapped_art_flat_until_m7() {
 #[wasm_bindgen_test]
 async fn gi_point_lights_mark_emission_and_the_field() {
     // As `tests/gpu.rs`'s.
+    use engine_render::color::Color;
     use engine_render::gi::GiPreset;
     use engine_render::light::PointLight;
     use engine_render::transform::Transform;
