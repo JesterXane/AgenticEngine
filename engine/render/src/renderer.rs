@@ -775,6 +775,51 @@ fn probe_mean(p: vec2<i32>, b: i32) -> vec4<f32> {
 }
 "#;
 
+/// The first half of P7 (`DECISIONS.md`, "3b-GI M3, part (b)"; design 4.5): free texels keep their
+/// irradiance. Inside an occluder a probe sees nothing, so its texels take the irradiance of the
+/// free texel just past the surface, walking out along the field's gradient by the depth; a walk
+/// leaving the domain sees what a ray leaving it does, no light and the whole sky.
+const GI_SURFACE_FS: &str = r#"
+@group(2) @binding(0) var field: texture_2d<f32>;
+@group(2) @binding(1) var emission: texture_2d<f32>;
+@group(2) @binding(2) var transmittance: texture_2d<f32>;
+
+fn blocked(p: vec2<i32>) -> bool {
+    let t = textureLoad(transmittance, p, 0);
+    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5;
+}
+
+fn depth(p: vec2<i32>, size: vec2<i32>) -> f32 {
+    return textureLoad(field, clamp(p, vec2(0), size - 1), 0).r;
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let size = vec2<i32>(textureDimensions(field));
+    var p = vec2<i32>(in.position.xy);
+    if !blocked(p) {
+        return textureLoad(source, p, 0);
+    }
+    var q = vec2<f32>(p) + 0.5;
+    for (var k = 0; k < 8; k++) {
+        var n = vec2(
+            depth(p + vec2(1, 0), size) - depth(p - vec2(1, 0), size),
+            depth(p + vec2(0, 1), size) - depth(p - vec2(0, 1), size),
+        );
+        let g = length(n);
+        n = select(vec2(1.0, 0.0), n / g, g > 0.0);
+        q += n * (max(-depth(p, size), 0.0) + 0.5);
+        p = vec2<i32>(floor(q));
+        if p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y {
+            return vec4(0.0, 0.0, 0.0, 1.0);
+        }
+        if !blocked(p) {
+            return textureLoad(source, p, 0);
+        }
+    }
+    return vec4(0.0);
+}
+"#;
+
 /// What a sprite draws for GI's inject pass: its art at the mip level matching a GI texel's
 /// footprint (the instance's fog ramp's w), premultiplied, times its tint.
 const SPRITE_GI: &str = r#"
@@ -1971,6 +2016,8 @@ enum Kind {
     /// The cascades, one level a pass, and their integration into irradiance.
     GiCascade,
     GiIntegrate,
+    /// Occluder texels take the light just past their surface.
+    GiSurface,
 }
 
 /// Which of GI's inject targets a pipeline writes.
@@ -2385,6 +2432,9 @@ struct GiInputs {
     cascades: [Target; 2],
     cascade_binds: [wgpu::BindGroup; 2],
     irradiance: Target,
+    irradiance_bind: wgpu::BindGroup,
+    /// The light on surfaces: irradiance, with occluders' texels taken from just outside.
+    surface: Target,
 }
 
 impl GiInputs {
@@ -2447,6 +2497,8 @@ impl GiInputs {
         let cascades = [0, 1].map(|_| Target::with_format(gpu, cascade_size, half));
         let cascade_binds = [0, 1].map(|k| bind(&cascades[k]));
         let irradiance = Target::with_format(gpu, size, half);
+        let irradiance_bind = bind(&irradiance);
+        let surface = Target::with_format(gpu, size, half);
         GiInputs {
             group: 0,
             domain: crate::gi::Domain {
@@ -2468,6 +2520,8 @@ impl GiInputs {
             cascades,
             cascade_binds,
             irradiance,
+            irradiance_bind,
+            surface,
         }
     }
 }
@@ -3572,6 +3626,7 @@ impl Renderer {
             Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
             Kind::GiCascade => format!("{OFFSCREEN_SHADER}{GI_CASCADE_FS}"),
             Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_INTEGRATE_FS}"),
+            Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_SURFACE_FS}"),
             Kind::GiFieldView => format!("{OFFSCREEN_SHADER}{GI_FIELD_VIEW_FS}"),
             Kind::GiSeed | Kind::GiJump | Kind::GiDistance => {
                 let s = if self.gi_seed_format == wgpu::TextureFormat::Rg16Uint {
@@ -3843,6 +3898,21 @@ impl Renderer {
                 } else {
                     &[Some(&self.composite_layout), Some(&self.params_layout)]
                 },
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
+                samples,
+            },
+            Kind::GiSurface => PipelineDesc {
+                label: "gi surface",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: &[
+                    Some(&self.composite_layout),
+                    Some(&self.params_layout),
+                    Some(&self.gi_cascade_layout),
+                ],
                 buffers: &[],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
@@ -4577,13 +4647,29 @@ impl Renderer {
         gpu: &Gpu,
         group: usize,
     ) -> Result<Vec<[f32; 4]>, String> {
+        self.read_gi_half(gpu, group, |g| &g.irradiance).await
+    }
+
+    /// Layer group `group`'s GI light on surfaces, as [`Renderer::read_gi_irradiance`]: free
+    /// texels' irradiance, and at an occluder's texels that of a free texel just past its surface.
+    pub async fn read_gi_surface(&self, gpu: &Gpu, group: usize) -> Result<Vec<[f32; 4]>, String> {
+        self.read_gi_half(gpu, group, |g| &g.surface).await
+    }
+
+    /// One of a group's `Rgba16Float` GI targets, read back.
+    async fn read_gi_half(
+        &self,
+        gpu: &Gpu,
+        group: usize,
+        target: impl Fn(&GiInputs) -> &Target,
+    ) -> Result<Vec<[f32; 4]>, String> {
         let inputs = self
             .gi_inputs
             .iter()
             .flatten()
             .find(|g| g.group == group)
             .ok_or_else(|| format!("layer group {group} has no GI inputs"))?;
-        let bytes = crate::gpu::read_pixels(gpu, &inputs.irradiance).await?;
+        let bytes = crate::gpu::read_pixels(gpu, target(inputs)).await?;
         Ok(bytes
             .as_chunks::<8>()
             .0
@@ -4808,6 +4894,7 @@ impl Renderer {
                 &inputs.cascades[0],
                 &inputs.cascades[1],
                 &inputs.irradiance,
+                &inputs.surface,
             ];
             for t in [&inputs.emission, &inputs.albedo, &inputs.transmittance]
                 .into_iter()
@@ -5552,6 +5639,7 @@ impl Renderer {
             self.pipeline(gpu, Kind::GiDistance, wgpu::TextureFormat::R16Float, 1);
             self.pipeline(gpu, Kind::GiCascade, wgpu::TextureFormat::Rgba16Float, 1);
             self.pipeline(gpu, Kind::GiIntegrate, wgpu::TextureFormat::Rgba16Float, 1);
+            self.pipeline(gpu, Kind::GiSurface, wgpu::TextureFormat::Rgba16Float, 1);
         }
         let mut msaa_used = Vec::new();
         let mut group_samples = Vec::with_capacity(groups.len());
@@ -5849,6 +5937,8 @@ impl Renderer {
                     &[below],
                     *integrate,
                 );
+                let binds = [&inputs.irradiance_bind, &inputs.field_bind];
+                field_pass("gi surface", &inputs.surface, Kind::GiSurface, &binds, 0);
             }
             // The group's lights, added into its light buffer.
             let light = match self.group_lights[i]

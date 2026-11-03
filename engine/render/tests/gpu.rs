@@ -2062,3 +2062,21 @@ fn gi_shape_lights_and_rays_emit_what_they_add_to_the_light_buffer() {
         check_gi_lights(&inputs, &frame).unwrap_or_else(|e| panic!("{r:?}: {e}"));
     }
 }
+
+#[test]
+fn gi_surfaces_take_the_light_just_outside() {
+    // `DECISIONS.md`, "3b-GI M3, part (b)": P7's first half, so solid art isn't black until M4.
+    use common::gi::{GI_SIZE, check_gi_surface, draw_gi_inputs_scene};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        draw_gi_inputs_scene(&gpu, &mut renderer, &target);
+        let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
+        let distance = block_on(renderer.read_gi_distance(&gpu, 0)).unwrap();
+        let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+        let surface = block_on(renderer.read_gi_surface(&gpu, 0)).unwrap();
+        check_gi_surface(&inputs, &distance, &irradiance, &surface)
+            .unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}

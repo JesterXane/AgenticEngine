@@ -65,6 +65,8 @@ Seeds are `Rg16Uint` where it renders (WARP, lavapipe, SwiftShader's WebGL2 and 
 - **The merge (the bilinear fix, `DECISIONS.md`, "3b-GI M3, the bilinear fix"):** for each of the four upper probes, the ray runs from this probe's interval start to where that probe's interval begins, and that probe's four child directions merge through it. Out: rgb light, a the transmittance to the sky beyond.
 - **"gi integrate":** irradiance, `Rgba16Float` at the domain's size. Each texel takes the bilinear blend of cascade 0's probes, each the mean of its 4 directions: rgb the mean light, a the sky's visibility. `Renderer::read_gi_irradiance(gpu, group)` reads it back. All the targets are counted in GPU memory.
 
+- **"gi surface" (M3 part b, the first half of P7):** `Rgba16Float` at the domain's size. Free texels keep their irradiance. Occluder texels, where a probe sees nothing, take that of the free texel just past the surface, walking out along the field's gradient by the depth. A walk leaving the domain sees what a ray leaving it does: no light, the whole sky. `Renderer::read_gi_surface(gpu, group)` reads it back. M4 adds the bounce and checks it against Q9.
+
 ## Debug views (M2 part b3)
 
 - **`Renderer::set_gi_debug(Option<GiDebug>)`**, like `set_overdraw_view`: each layer group with GI draws one of its inputs, through its own view, in place of its items. Groups without GI draw as usual, and a viewed group has no motion blur that frame.
@@ -96,6 +98,7 @@ Tests:
   Texels within 2 texels of a surface are counted, not held to the per-texel bar. Up to 2% may miss, and every miss is printed. On WARP today: a 3.8% mean and 2 misses of 376. Medium's figures are printed for M5 and M6, not gated (`DECISIONS.md`, "3b-GI M3, the intervals").
 - **A glow's brightness** at Medium and at zoom 2 against High, read at the same world points: within 25% and 5%. Without the world unit, Medium is 38% low and zoom 2 doubles.
 - **Shape lights and rays** (design 4.6's check, on all four rasterizers): a soft sprite, a gradient mesh and a dusty ray, drawn once through 3b's light buffer onto a white backdrop and once into emission on a `none` layer, agree at every pixel within 3/255 in linear light.
+- **Surfaces** (on all four rasterizers): free texels hold exactly their irradiance; each occluder texel holds that of a free texel within its depth and 2 texels; and occluder texels are lit, where before this pass they read 0.
 - **The refusal** without `Rgba16Float`.
 
 M2 is done (Nov 2, 2026). M3 part (a) is done; next is (b): P8, the GI groups' lighting from the irradiance.

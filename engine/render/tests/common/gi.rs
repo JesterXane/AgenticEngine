@@ -830,3 +830,57 @@ pub fn check_gi_lights(inputs: &GiInputData, frame: &[u8]) -> Result<(), String>
     }
     Ok(())
 }
+
+/// Checks the surface pass (`DECISIONS.md`, "3b-GI M3, part (b)"): free texels keep their
+/// irradiance; an occluder's texel holds that of a free texel just past its surface, so within
+/// its depth and 2 texels; and some occluder texels are lit, where a probe inside sees nothing.
+pub fn check_gi_surface(
+    inputs: &GiInputData,
+    distance: &[f32],
+    irradiance: &[[f32; 4]],
+    surface: &[[f32; 4]],
+) -> Result<(), String> {
+    let (w, h) = (inputs.domain.size.0 as i32, inputs.domain.size.1 as i32);
+    let opaque = |i: usize| {
+        let t = inputs.transmittance[i];
+        1.0 - (t[0] + t[1] + t[2]) / 3.0 >= 0.5
+    };
+    let same =
+        |a: [f32; 4], b: [f32; 4]| (0..4).all(|c| (a[c] - b[c]).abs() <= 0.01 + 0.02 * b[c].abs());
+    let mut lit = 0;
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) as usize;
+            if !opaque(i) {
+                if surface[i] != irradiance[i] {
+                    return Err(format!(
+                        "free ({x}, {y}): {:?} against {:?}",
+                        surface[i], irradiance[i]
+                    ));
+                }
+                continue;
+            }
+            if surface[i][0] > 0.01 {
+                lit += 1;
+            }
+            let reach = distance[i].abs().ceil() as i32 + 2;
+            let mut found = surface[i] == [0.0, 0.0, 0.0, 1.0];
+            for ny in (y - reach).max(0)..(y + reach + 1).min(h) {
+                for nx in (x - reach).max(0)..(x + reach + 1).min(w) {
+                    let n = (ny * w + nx) as usize;
+                    found = found || (!opaque(n) && same(surface[i], irradiance[n]));
+                }
+            }
+            if !found {
+                return Err(format!(
+                    "occluder ({x}, {y}), depth {}: {:?}",
+                    distance[i], surface[i]
+                ));
+            }
+        }
+    }
+    if lit < 100 {
+        return Err(format!("only {lit} occluder texels lit"));
+    }
+    Ok(())
+}
