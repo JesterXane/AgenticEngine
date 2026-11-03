@@ -12,7 +12,7 @@
 //! - Overrides win over the layer.
 
 use crate::color::Color;
-use crate::scene::{DrawItem, Visual};
+use crate::scene::{DrawItem, View, Visual};
 use std::ops::RangeInclusive;
 
 /// How a GI domain is sized and sampled.
@@ -68,6 +68,61 @@ impl GiDomain {
             first: *groups.start(),
             last: *groups.end(),
         }
+    }
+}
+
+/// Where a GI domain lies: its top-left corner and its texel's side in world units, and its size
+/// in texels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Domain {
+    pub origin: (f64, f64),
+    pub texel: f64,
+    pub size: (u32, u32),
+}
+
+/// The domain for a group seen through `view` in a viewport of `viewport` logical pixels, at
+/// `pixels_per_logical` output pixels each (`DECISIONS.md`, "3b-GI M2"; design 4.2). The texel
+/// is 1 / (zoom × pixels per logical pixel × scale) world units, with the zoom rounded to a power
+/// of two so zooming doesn't move the grid every frame. The domain covers the view plus the
+/// quality's margin on each side, its edges snapped outward to whole texels, so panning never
+/// moves the grid.
+pub fn domain(
+    view: View,
+    viewport: (f64, f64),
+    pixels_per_logical: f64,
+    quality: GiQuality,
+) -> Domain {
+    use engine_core::math::{exp2, log2};
+    let zoom = exp2(log2(view.zoom).round());
+    let texel = 1.0 / (zoom * pixels_per_logical * quality.scale as f64);
+    let reach = 0.5 + quality.margin as f64;
+    let axis = |center: f64, extent: f64| {
+        let half = extent / view.zoom * reach;
+        let start = ((center - half) / texel).floor();
+        let end = ((center + half) / texel).ceil();
+        (start * texel, (end - start) as u32)
+    };
+    let (x, w) = axis(view.center.0, viewport.0);
+    let (y, h) = axis(view.center.1, viewport.1);
+    Domain {
+        origin: (x, y),
+        texel,
+        size: (w, h),
+    }
+}
+
+/// The map from world units to `domain`'s texels, its top-left corner at 0, 0.
+pub fn domain_view(domain: &Domain) -> crate::transform::Affine {
+    let t = domain.texel;
+    crate::transform::Affine {
+        m: [
+            1.0 / t,
+            0.0,
+            0.0,
+            1.0 / t,
+            -domain.origin.0 / t,
+            -domain.origin.1 / t,
+        ],
     }
 }
 

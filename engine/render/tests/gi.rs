@@ -1,14 +1,15 @@
 //! 3b-GI's settings, per-layer ranges and per-node overrides, and which items occlude or emit
 //! (`DECISIONS.md`, "3b-GI M2" rows; `docs/design/2d-gi.md`, sections 2.2 and 7).
 
+use engine_render::batch::{Region, Source, batch_gi};
 use engine_render::color::Color;
 use engine_render::gi::{
     Emission, Gi, GiDomain, GiLayerKind, GiLayers, GiNode, GiPreset, GiQuality, GiSky, Occlusion,
-    Role, kind_at, role, validate,
+    Role, domain, domain_view, kind_at, role, validate,
 };
 use engine_render::light::{Light, PointLight, Ray};
 use engine_render::scene::{
-    DrawItem, MeshId, Pass, Rect, Scene, Sprite, TextId, TextureId, Visual,
+    DrawItem, MeshId, Pass, Rect, Scene, Sprite, TextId, TextureId, View, Visual,
 };
 use engine_render::transform::Transform;
 #[cfg(target_arch = "wasm32")]
@@ -309,4 +310,275 @@ fn the_scene_keeps_gi_ranges_and_overrides() {
     let overlapping = vec![GiLayers::none(0..=3), GiLayers::none(3..=4)];
     assert!(scene.set_gi_layers(overlapping).is_err());
     assert_eq!(scene.gi_layers(), &validate(&ranges).unwrap()[..]);
+}
+
+#[test]
+fn a_domain_covers_the_view_and_margin_on_whole_texels() {
+    // `DECISIONS.md`, "3b-GI M2": the view plus 25% each side, the origin on whole GI texels,
+    // the texel 1 / (zoom × pixels per logical pixel × scale) world units with the zoom rounded
+    // to a power of two (design 4.2).
+    let medium = GiPreset::Medium.quality();
+    let at = |center, zoom| View { center, zoom };
+    let d = domain(at((0.0, 0.0), 1.0), (320.0, 180.0), 1.0, medium);
+    assert_eq!(d.texel, 2.0);
+    assert_eq!(
+        d.origin,
+        (-240.0, -135.0 - 1.0),
+        "snapped down to whole texels"
+    );
+    assert_eq!(d.size, (240, 136));
+    // HiDPI halves the texel; High's full scale halves it again.
+    assert_eq!(
+        domain(at((0.0, 0.0), 1.0), (320.0, 180.0), 2.0, medium).texel,
+        1.0
+    );
+    let high = GiPreset::High.quality();
+    assert_eq!(
+        domain(at((0.0, 0.0), 1.0), (320.0, 180.0), 2.0, high).texel,
+        0.5
+    );
+    // Zooms rounding to the same power of two keep the texel: the grid doesn't move.
+    for zoom in [0.75, 1.1, 1.4] {
+        assert_eq!(
+            domain(at((0.0, 0.0), zoom), (320.0, 180.0), 1.0, medium).texel,
+            2.0
+        );
+    }
+    assert_eq!(
+        domain(at((0.0, 0.0), 1.5), (320.0, 180.0), 1.0, medium).texel,
+        1.0
+    );
+    assert_eq!(
+        domain(at((0.0, 0.0), 0.7), (320.0, 180.0), 1.0, medium).texel,
+        4.0
+    );
+    // Panning by any amount keeps the grid world-anchored and the view plus margin covered.
+    for (k, x) in [0.3, 1.7, 13.25, -101.9].into_iter().enumerate() {
+        let zoom = [1.0, 1.25, 0.8, 1.0][k];
+        let d = domain(at((x, x * 0.5), zoom), (320.0, 180.0), 1.0, medium);
+        for axis in 0..2 {
+            let (origin, size) = ([d.origin.0, d.origin.1][axis], [d.size.0, d.size.1][axis]);
+            let cells = origin / d.texel;
+            assert_eq!(cells, cells.round(), "{x}: on whole texels");
+            let (center, half) = ([x, x * 0.5][axis], [160.0, 90.0][axis] / zoom);
+            assert!(
+                origin <= center - 1.5 * half + 1e-9,
+                "{x}: covers the start"
+            );
+            assert!(
+                origin + size as f64 * d.texel >= center + 1.5 * half - 1e-9,
+                "covers the end"
+            );
+            assert!(
+                size as f64 * d.texel <= 3.0 * half + 2.0 * d.texel,
+                "no more than a texel spare"
+            );
+        }
+    }
+}
+
+/// A sprite of 64×64 art texels drawn `size` world units wide, at `tint`.
+fn art(size: f64, tint: Color) -> Visual {
+    Visual::Sprite(Sprite {
+        texture: TextureId(1),
+        source: Rect {
+            x: 64.0,
+            y: 0.0,
+            width: 64.0,
+            height: 64.0,
+        },
+        size: (size, size),
+        anchor: (0.0, 0.0),
+        tint,
+    })
+}
+
+fn region(_: TextureId) -> Option<Region> {
+    Some(Region {
+        page: 0,
+        origin: (0.0, 0.0),
+        page_size: (256.0, 256.0),
+    })
+}
+
+#[test]
+fn gi_batches_carry_each_item_in_domain_texels_with_its_role() {
+    // `DECISIONS.md`, "3b-GI M2, part (b) plan": only items with a role, mapped into the
+    // domain's texels; the fog, fog-ramp and light fields carry the role (GI items take no fog
+    // or ambient): fog = [occlusion (0 none, 1 binary, 2 transmittance), threshold, emission
+    // (0 none, 1 what it draws, 2 a color), 1 if albedo is overridden]; fog_ramp = [emission
+    // color, mip level]; light = [albedo, 0].
+    let mut scene = Scene::default();
+    scene.set_gi_layers(vec![GiLayers::none(5..=5)]).unwrap();
+    let place = |x, y| Transform {
+        translation: (x, y),
+        ..Transform::IDENTITY
+    };
+    let rock = scene.add(
+        Pass::World,
+        None,
+        0,
+        art(8.0, Color::WHITE),
+        place(10.0, 20.0),
+    );
+    let lava = scene.add(
+        Pass::World,
+        None,
+        1,
+        art(8.0, Color::WHITE),
+        place(0.0, 0.0),
+    );
+    let lava_color = Color::linear(4.0, 1.2, 0.2, 1.0);
+    scene
+        .set_gi(lava, Some(GiNode::emitter(lava_color)))
+        .unwrap();
+    let glass = scene.add(
+        Pass::World,
+        None,
+        2,
+        art(16.0, Color::WHITE),
+        place(0.0, 0.0),
+    );
+    let tinted = Color::linear(0.6, 0.8, 1.0, 1.0);
+    let pane = GiNode::occluder(Occlusion::Transmittance).albedo(tinted);
+    scene.set_gi(glass, Some(pane)).unwrap();
+    let _glow = scene.add(
+        Pass::World,
+        None,
+        3,
+        art(8.0, Color::glow(1.0, 0.5, 0.0)),
+        place(0.0, 0.0),
+    );
+    let light = Visual::Light(Light::Point(PointLight::new(Color::WHITE, 30.0, 10.0)));
+    let _lamp = scene.add(Pass::World, None, 4, light, place(0.0, 0.0));
+    let _hidden = scene.add(
+        Pass::World,
+        None,
+        5,
+        art(8.0, Color::WHITE),
+        place(0.0, 0.0),
+    );
+    let frame = scene.frame(1.0, VIEWPORT);
+    let d = domain(
+        View {
+            center: (0.0, 0.0),
+            zoom: 1.0,
+        },
+        VIEWPORT,
+        1.0,
+        GiPreset::Medium.quality(),
+    );
+    assert_eq!(d.texel, 2.0);
+    let b = batch_gi(
+        &frame.world,
+        domain_view(&d),
+        0.0,
+        region,
+        |_| true,
+        |_, _| None,
+    );
+    // The lamp (a light) and the sprite on the none layer are left out, in draw order.
+    assert_eq!(b.instances.len(), 4);
+    assert!(b.light_draws.is_empty() && b.light_instances.is_empty());
+    assert!(b.draws.iter().all(|d| d.source == Source::Page(0)));
+    let [rock_i, lava_i, glass_i, glow_i] = [0, 1, 2, 3].map(|k| b.instances[k]);
+    // The rock: 8 world units = 4 texels wide, its corner at (10, 20) - origin, over 2.
+    let (ox, oy) = d.origin;
+    let corner = [((10.0 - ox) / 2.0) as f32, ((20.0 - oy) / 2.0) as f32];
+    assert_eq!(rock_i.affine, [4.0, 0.0, 0.0, 4.0, corner[0], corner[1]]);
+    // 64 art texels over 4 GI texels: 16 a texel, mip level 4.
+    assert_eq!(rock_i.fog, [1.0, 0.5, 0.0, 0.0]);
+    assert_eq!(rock_i.fog_ramp, [0.0, 0.0, 0.0, 4.0]);
+    assert_eq!(rock_i.light, [0.0; 4]);
+    assert_eq!(rock_i.motion, [0.0; 6], "GI items don't move");
+    // Lava emits its color and occludes by its layer's rule.
+    assert_eq!(lava_i.fog, [1.0, 0.5, 2.0, 0.0]);
+    assert_eq!(lava_i.fog_ramp, [4.0, 1.2, 0.2, 4.0]);
+    // Glass: transmittance, its albedo overridden; 16 units = 8 texels, level 3.
+    assert_eq!(glass_i.fog, [2.0, 0.0, 0.0, 1.0]);
+    assert_eq!(glass_i.fog_ramp, [0.0, 0.0, 0.0, 3.0]);
+    assert_eq!(glass_i.light, [0.6, 0.8, 1.0, 0.0]);
+    // The glow emits what it draws and never occludes.
+    assert_eq!(glow_i.fog, [0.0, 0.0, 1.0, 0.0]);
+    let _ = rock;
+}
+
+#[test]
+fn gi_batches_keep_sway_and_draw_overridden_text() {
+    // Swaying sprites draw as they sway; text takes part only with an override, through its
+    // glyphs (`DECISIONS.md`, "3b-GI M2, part (b) plan").
+    use engine_render::sway::Sway;
+    let mut scene = Scene::default();
+    let grass = scene.add(
+        Pass::World,
+        None,
+        0,
+        art(8.0, Color::WHITE),
+        Transform::IDENTITY,
+    );
+    scene
+        .set_sway(grass, Some(Sway::new(4.0, 1.0, 64.0)))
+        .unwrap();
+    let text = Visual::Text {
+        text: TextId(0),
+        tint: Color::WHITE,
+    };
+    let _label = scene.add(Pass::World, None, 0, text, Transform::IDENTITY);
+    let sign = scene.add(Pass::World, None, 0, text, Transform::IDENTITY);
+    scene
+        .set_gi(
+            sign,
+            Some(GiNode::occluder(Occlusion::Binary { threshold: 0.5 })),
+        )
+        .unwrap();
+    let frame = scene.frame(1.0, VIEWPORT);
+    let d = domain(
+        View {
+            center: (0.0, 0.0),
+            zoom: 1.0,
+        },
+        VIEWPORT,
+        1.0,
+        GiPreset::Medium.quality(),
+    );
+    let layout = common_layout();
+    let b = batch_gi(
+        &frame.world,
+        domain_view(&d),
+        0.0,
+        region,
+        |_| true,
+        |_, _| Some((&layout, 0)),
+    );
+    assert_eq!(b.instances.len(), 1);
+    assert_eq!(b.draws[0].source, Source::SwayPage(0));
+    assert_ne!(b.instances[0].sway, [0.0; 4]);
+    // Only the overridden sign's glyphs, each carrying the binary rule.
+    assert_eq!(b.text_instances.len(), layout.glyphs.len());
+    assert!(
+        b.text_instances
+            .iter()
+            .all(|t| t.fog == [1.0, 0.5, 0.0, 0.0])
+    );
+}
+
+/// A two-glyph text layout.
+fn common_layout() -> engine_render::text::TextLayout {
+    use engine_render::text::{PlacedGlyph, TextLayout};
+    let glyph = |ch, x| PlacedGlyph {
+        ch,
+        rect: [x, 0.0, 8.0, 10.0],
+        page: 0,
+        uv: [0.0, 0.0, 0.1, 0.1],
+    };
+    TextLayout {
+        glyphs: vec![glyph('H', 0.0), glyph('i', 8.0)],
+        size: (16.0, 10.0),
+        lines: 1,
+        color: Color::WHITE,
+        outline: None,
+        shadow: None,
+        texels_per_unit: 4.0,
+        range: 4.0,
+    }
 }

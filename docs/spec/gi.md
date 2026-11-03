@@ -21,8 +21,16 @@ Decided (`DECISIONS.md`, "3b-GI M2" rows):
     - **Text** does nothing without an override.
     - **Emitter nodes** emit their color (`Emission::Color`) and occlude by their layer's rule.
 
+## Domains and GI batching (M2 part b1)
+
+- **`gi::domain(view, viewport, pixels_per_logical, quality)`** gives a `Domain { origin, texel, size }`. The texel is 1 / (zoom × pixels per logical pixel × scale) world units, with the zoom rounded to a power of two in log2. The domain covers the view plus the margin, its edges snapped outward to whole texels, so panning never moves the grid. `gi::domain_view(&domain)` maps world units to the domain's texels.
+- **`batch::batch_gi(pass, view, time, region, mesh_known, text)`** batches the items with a role through that view, without motion. Normal batching and GI batching share one item loop (`batch_items`), so sprites, swaying sprites, meshes and text batch the same way. GI items take no fog or ambient, so those fields carry the role:
+    - fog = [occlusion 0/1/2 (none, binary, transmittance), threshold, emission 0/1/2 (none, what it draws, a color), albedo overridden 0/1];
+    - fog_ramp = [emitted color, mip level], the level being log2 of art texels per GI texel along the longer side, at least 0, for sprites;
+    - light = [straight albedo, 0].
+
 Tests:
-- `engine-render`'s `tests/gi.rs`, natively and in the browser: presets, settings and node checks, range validation and the uncovered default, every role rule, and the scene's storage.
+- `engine-render`'s `tests/gi.rs`, natively and in the browser: presets, settings and node checks, range validation and the uncovered default, every role rule, the scene's storage, domains (coverage, whole texels, zoom rounding, panning), and GI batches (domain texels, role packing, mip levels, sway, overridden text, lights and none layers left out).
 - `tests/gpu.rs`: the renderer's setting kept and checked.
 
 Proposed, to be built in M2's parts (b) and (c): P1's inject targets, the JFA distance field, and the `Occlusion`, `Emission` and `DistanceField` debug views (`DECISIONS.md`, "3b-GI M2, inputs and distance field").

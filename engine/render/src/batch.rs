@@ -560,12 +560,49 @@ pub fn batch_passes<'a>(
 ) -> Batches {
     let mut out = Batches::default();
     for &pass in passes {
-        // A pass's lights batch after its items, so shape lights (sharing the sprite and mesh
-        // instances) never break the items' draws.
-        let mut lights = Vec::new();
+        let shade = |item: &DrawItem, _: &Affine| Some(shading(pass, item));
+        let lights = batch_items(
+            &mut out,
+            pass,
+            pass.view,
+            time,
+            &region,
+            &mesh_known,
+            &text,
+            &shade,
+            true,
+        );
+        for (light, node) in lights {
+            push_light(&mut out, &light, node, time, &region, &mesh_known);
+        }
+    }
+    finish_stats(&mut out);
+    out
+}
+
+/// Batches one pass's items seen through `view` into `out`, with each item's fog and lighting
+/// fields from `shade` (an item it gives none for is left out), and their motion when `moving`.
+/// Gives the pass's lights back, for the caller to batch after the items so shape lights
+/// (sharing the sprite and mesh instances) never break the items' draws.
+#[allow(clippy::too_many_arguments)]
+fn batch_items<'a>(
+    out: &mut Batches,
+    pass: &PassFrame,
+    view: Affine,
+    time: f64,
+    region: &impl Fn(TextureId) -> Option<Region>,
+    mesh_known: &impl Fn(MeshId) -> bool,
+    text: &impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
+    shade: &impl Fn(&DrawItem, &Affine) -> Option<Shading>,
+    moving: bool,
+) -> Vec<(Light, Affine)> {
+    let mut lights = Vec::new();
+    {
         for item in &pass.items {
-            let node = pass.view.then_local(item.transform);
-            let shading = shading(pass, item);
+            let node = view.then_local(item.transform);
+            let Some(shading) = shade(item, &node) else {
+                continue;
+            };
             let (source, instance) = match item.visual {
                 Visual::Group => continue,
                 Visual::Text { text: id, tint } => {
@@ -577,7 +614,7 @@ pub fn batch_passes<'a>(
                     if !(drawn.is_finite() && drawn > 0.0) {
                         continue;
                     }
-                    push_text(&mut out, laid_out, first_page, node, drawn, tint, shading);
+                    push_text(out, laid_out, first_page, node, drawn, tint, shading);
                     continue;
                 }
                 Visual::Ray(ray) => {
@@ -595,10 +632,10 @@ pub fn batch_passes<'a>(
                     continue;
                 }
                 Visual::Distortion(distortion) => {
-                    push_distortion(&mut out, &distortion, node, time, &region);
+                    push_distortion(out, &distortion, node, time, region);
                     continue;
                 }
-                Visual::Sprite(sprite) => match sprite_instance(&sprite, node, &region, shading) {
+                Visual::Sprite(sprite) => match sprite_instance(&sprite, node, region, shading) {
                     Some((Source::Page(page), mut instance)) if item.sway.is_some() => {
                         let sway = item.sway.unwrap();
                         let x = item.transform.apply((0.0, 0.0)).0;
@@ -626,15 +663,102 @@ pub fn batch_passes<'a>(
                 }
             };
             let mut instance = instance;
-            instance.motion = item_motion(pass, item);
+            if moving {
+                instance.motion = item_motion(pass, item);
+            }
             let n = out.instances.len() as u32;
             out.instances.push(instance);
             push_draw(&mut out.draws, source, n);
         }
-        for (light, node) in lights {
-            push_light(&mut out, &light, node, time, &region, &mesh_known);
-        }
     }
+    lights
+}
+
+/// Batches a GI domain's inject pass (`DECISIONS.md`, "3b-GI M2" rows): `pass`'s items that take
+/// part in GI ([`crate::gi::role`] under its GI ranges), seen through `view` (world units to the
+/// domain's texels, [`crate::gi::domain_view`]), without motion. GI items take no fog or ambient,
+/// so their fog, fog-ramp and light fields carry their role instead:
+/// - fog: occlusion (0 none, 1 binary, 2 transmittance), the binary threshold, emission (0 none,
+///   1 what it draws, 2 a color), and 1 if its albedo is overridden;
+/// - fog_ramp: the emitted color, and the mip level matching a GI texel's footprint (log2 of art
+///   texels per GI texel, at least 0; sprites only);
+/// - light: the overriding albedo (straight), and 0.
+pub fn batch_gi<'a>(
+    pass: &PassFrame,
+    view: Affine,
+    time: f64,
+    region: impl Fn(TextureId) -> Option<Region>,
+    mesh_known: impl Fn(MeshId) -> bool,
+    text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
+) -> Batches {
+    use crate::gi::{Emission, Occlusion, role};
+    let shade = |item: &DrawItem, node: &Affine| {
+        let r = role(item, &pass.gi_layers);
+        if r.occludes.is_none() && r.emits.is_none() {
+            return None;
+        }
+        let (occlusion, threshold) = match r.occludes {
+            None => (0.0, 0.0),
+            Some(Occlusion::Binary { threshold }) => (1.0, threshold),
+            Some(Occlusion::Transmittance) => (2.0, 0.0),
+        };
+        let (emission, color) = match r.emits {
+            None => (0.0, [0.0; 3]),
+            Some(Emission::Art) => (1.0, [0.0; 3]),
+            Some(Emission::Color(c)) => (2.0, [c.r, c.g, c.b]),
+        };
+        let straight = |c: crate::color::Color| {
+            let a = if c.a > 0.0 { c.a } else { 1.0 };
+            [c.r / a, c.g / a, c.b / a, 0.0]
+        };
+        Some(Shading {
+            fog: [
+                occlusion,
+                threshold,
+                emission,
+                r.albedo.map_or(0.0, |_| 1.0),
+            ],
+            fog_ramp: [color[0], color[1], color[2], gi_mip_level(item, node)],
+            light: r.albedo.map_or([0.0; 4], straight),
+        })
+    };
+    let mut out = Batches::default();
+    // Lights never take part in GI's inputs (3b lights become emitters in M3).
+    let _ = batch_items(
+        &mut out,
+        pass,
+        view,
+        time,
+        &region,
+        &mesh_known,
+        &text,
+        &shade,
+        false,
+    );
+    finish_stats(&mut out);
+    out
+}
+
+/// The mip level at which a sprite's art covers one GI texel's footprint: log2 of art texels per
+/// GI texel along its longer drawn side, at least 0 (0 for other visuals).
+fn gi_mip_level(item: &DrawItem, node: &Affine) -> f32 {
+    let Visual::Sprite(sprite) = item.visual else {
+        return 0.0;
+    };
+    let [a, b, c, d, ..] = node.m;
+    let (w, h) = sprite.size;
+    let across = (a * a + b * b).sqrt() * w;
+    let down = (c * c + d * d).sqrt() * h;
+    let per = (sprite.source.width / across).max(sprite.source.height / down);
+    if per.is_finite() && per > 1.0 {
+        engine_core::math::log2(per) as f32
+    } else {
+        0.0
+    }
+}
+
+/// Counts a batch's draws and instances into its stats.
+fn finish_stats(out: &mut Batches) {
     let all = || {
         out.draws
             .iter()
@@ -650,7 +774,6 @@ pub fn batch_passes<'a>(
         + out.light_instances.len()
         + out.ray_instances.len()
         + out.distortion_instances.len()) as u32;
-    out
 }
 
 /// Adds a light's instance and light draw, or counts it skipped.
