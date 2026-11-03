@@ -504,7 +504,8 @@ const GI_VIEW_FS: &str = r#"
 
 /// GI's distance field (`DECISIONS.md`, "3b-GI M2, part (c)"): a full-screen triangle with the
 /// offscreen params, the seeds' scalar type `{S}` (u32 in `Rg16Uint`, f32 in `Rg32Float`), and
-/// `NONE`, no seed. Inside means opacity (1 − mean transmittance) ≥ 0.5.
+/// `NONE`, no seed. Inside means occluding (opacity, 1 − mean transmittance, ≥ 0.5) or emitting
+/// (`DECISIONS.md`, "3b-GI M3, the march"), so the march stops at emitters too.
 fn gi_field_shader(s: &str, stage: &str) -> String {
     let none = if s == "u32" { "65535u" } else { "65535.0" };
     format!(
@@ -527,8 +528,8 @@ struct Out {{
     return out;
 }}
 const NONE: {s} = {none};
-fn opaque(t: vec4<f32>) -> bool {{
-    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5;
+fn solid(t: vec4<f32>, e: vec4<f32>) -> bool {{
+    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5 || any(e.rgb > vec3(0.0));
 }}
 {stage}
 "#
@@ -539,11 +540,12 @@ fn opaque(t: vec4<f32>) -> bool {{
 /// themselves; others hold no seed.
 const GI_SEED_FS: &str = r#"
 @group(0) @binding(0) var transmittance: texture_2d<f32>;
+@group(2) @binding(0) var emission: texture_2d<f32>;
 fn inside(p: vec2<i32>, size: vec2<i32>) -> bool {
     if p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y {
         return false;
     }
-    return opaque(textureLoad(transmittance, p, 0));
+    return solid(textureLoad(transmittance, p, 0), textureLoad(emission, p, 0));
 }
 @fragment fn fs(in: Out) -> @location(0) vec4<SEED> {
     let p = vec2<i32>(in.position.xy);
@@ -594,6 +596,7 @@ const GI_JUMP_FS: &str = r#"
 const GI_DISTANCE_FS: &str = r#"
 @group(0) @binding(0) var seeds: texture_2d<SEED>;
 @group(2) @binding(0) var transmittance: texture_2d<f32>;
+@group(3) @binding(0) var emission: texture_2d<f32>;
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
     let p = vec2<i32>(in.position.xy);
     let seed = textureLoad(seeds, p, 0).xy;
@@ -601,7 +604,7 @@ const GI_DISTANCE_FS: &str = r#"
     if seed.x != NONE {
         d = distance(vec2<f32>(p), vec2<f32>(seed));
     }
-    if opaque(textureLoad(transmittance, p, 0)) {
+    if solid(textureLoad(transmittance, p, 0), textureLoad(emission, p, 0)) {
         return vec4(-(d + 0.5), 0.0, 0.0, 1.0);
     }
     return vec4(d - 0.5, 0.0, 0.0, 1.0);
@@ -3580,11 +3583,16 @@ impl Renderer {
                 format,
                 source: &source,
                 layouts: match kind {
-                    Kind::GiSeed => &[Some(&self.composite_layout), Some(&self.params_layout)],
+                    Kind::GiSeed => &[
+                        Some(&self.composite_layout),
+                        Some(&self.params_layout),
+                        Some(&self.composite_layout),
+                    ],
                     Kind::GiJump => &[Some(&self.gi_seed_layout), Some(&self.params_layout)],
                     _ => &[
                         Some(&self.gi_seed_layout),
                         Some(&self.params_layout),
+                        Some(&self.composite_layout),
                         Some(&self.composite_layout),
                     ],
                 },
@@ -5400,15 +5408,22 @@ impl Renderer {
                         pass.set_pipeline(&self.pipelines[&(kind, format, 1)]);
                         pass.set_bind_group(0, binds[0], &[]);
                         pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
-                        if let Some(third) = binds.get(1) {
-                            pass.set_bind_group(2, *third, &[]);
+                        for (k, bind) in binds.iter().enumerate().skip(1) {
+                            pass.set_bind_group(k as u32 + 1, *bind, &[]);
                         }
                         pass.draw(0..3, 0..1);
                     }
                     timer.end_in_encoder(&mut encoder, query);
                 };
                 let trans = &inputs.transmittance_bind;
-                field_pass("gi seed", &inputs.seeds[0], Kind::GiSeed, &[trans], 0);
+                let emits = &inputs.emission_bind;
+                field_pass(
+                    "gi seed",
+                    &inputs.seeds[0],
+                    Kind::GiSeed,
+                    &[trans, emits],
+                    0,
+                );
                 let mut current = 0;
                 for &slot in &gi_jumps[i] {
                     let (from, into) = (&inputs.seed_binds[current], &inputs.seeds[1 - current]);
@@ -5416,13 +5431,8 @@ impl Renderer {
                     current = 1 - current;
                 }
                 let seeds = &inputs.seed_binds[current];
-                field_pass(
-                    "gi distance",
-                    &inputs.distance,
-                    Kind::GiDistance,
-                    &[seeds, trans],
-                    0,
-                );
+                let binds = [seeds, trans, emits];
+                field_pass("gi distance", &inputs.distance, Kind::GiDistance, &binds, 0);
             }
             // The group's lights, added into its light buffer.
             let light = match self.group_lights[i]

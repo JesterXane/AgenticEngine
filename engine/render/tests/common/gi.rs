@@ -376,8 +376,9 @@ pub fn check_gi_view(view: GiDebug, rgba: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks a group's distance field (`DECISIONS.md`, "3b-GI M2, part (c)") against the CPU's
-/// exact transform of the same frame's occupancy (inside where 1 − mean transmittance ≥ 0.5),
+/// Checks a group's distance field (`DECISIONS.md`, "3b-GI M2, part (c)" and "3b-GI M3, the
+/// march") against the CPU's exact transform of the same frame's occupancy (inside where
+/// 1 − mean transmittance ≥ 0.5 or anything is emitted),
 /// negated so free space is positive: within 1 texel everywhere. The scene's far floor must lie
 /// far: some texel at least 30 texels from every occluder.
 pub fn check_gi_distance(inputs: &GiInputData, distance: &[f32]) -> Result<(), String> {
@@ -385,12 +386,15 @@ pub fn check_gi_distance(inputs: &GiInputData, distance: &[f32]) -> Result<(), S
     if distance.len() != (w * h) as usize {
         return Err(format!("{} distances for {w} × {h} texels", distance.len()));
     }
+    // Inside: occluding (opacity ≥ 0.5) or emitting (`DECISIONS.md`, "3b-GI M3, the march").
     let coverage: Vec<u8> = inputs
         .transmittance
         .iter()
-        .map(|t| {
+        .zip(&inputs.emission)
+        .map(|(t, e)| {
             let opacity = 1.0 - (t[0] + t[1] + t[2]) / 3.0;
-            if opacity >= 0.5 { 255 } else { 0 }
+            let emits = e[0] > 0.0 || e[1] > 0.0 || e[2] > 0.0;
+            if opacity >= 0.5 || emits { 255 } else { 0 }
         })
         .collect();
     let exact = engine_render::glyphs::distance_field(&coverage, (w, h));

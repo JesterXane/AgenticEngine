@@ -403,8 +403,8 @@ const GI_OCCLUSION_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::WebGpu, 0x17fc257d59775a20),
 ];
 const GI_FIELD_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0x3daef1eaa68fa7dd),
-    (Rasterizer::WebGpu, 0x73989a835547f1e4),
+    (Rasterizer::SwiftShader, 0xa793c28ef5a35508),
+    (Rasterizer::WebGpu, 0xc4aaa29ce03afd84),
 ];
 const GI_EMISSION_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::SwiftShader, 0x5da4435b88639f9b),

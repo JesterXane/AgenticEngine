@@ -1901,8 +1901,8 @@ const GI_OCCLUSION_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Lavapipe, 0xd95311afdca6d188),
 ];
 const GI_FIELD_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x70291c2937687e88),
-    (Rasterizer::Lavapipe, 0x2a9d15c0d472bb52),
+    (Rasterizer::Warp, 0xb875f08d979296fb),
+    (Rasterizer::Lavapipe, 0xc07290f29e0a9b74),
 ];
 const GI_EMISSION_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Warp, 0x5da4435b88639f9b),
