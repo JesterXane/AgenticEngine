@@ -1969,3 +1969,38 @@ fn gi_distance_matches_the_exact_transform() {
         check_gi_distance(&inputs, &distance).unwrap_or_else(|e| panic!("{r:?}, float: {e}"));
     }
 }
+
+#[test]
+fn gi_irradiance_matches_the_cpu_reference() {
+    // P5-P6 (`DECISIONS.md`, "3b-GI M3" rows): vanilla radiance cascades against the CPU
+    // reference on the frame's own inputs, 15% a texel and 5% on average.
+    use common::gi::{GI_SIZE, check_gi_irradiance, draw_gi_inputs_scene};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        draw_gi_inputs_scene(&gpu, &mut renderer, &target);
+        let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
+        let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+        check_gi_irradiance(&inputs, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}
+
+#[test]
+fn gi_is_refused_where_half_floats_dont_render() {
+    // `DECISIONS.md`, "3b-GI M3": cascades need Rgba16Float until M6's packed encoding. None of
+    // the test rasterizers lacks it, so the device is made to look that way.
+    use engine_render::gi::{Gi, GiDomain, GiPreset, GiSky};
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    renderer.pretend_no_half_float_targets();
+    let gi = Gi {
+        preset: GiPreset::Medium,
+        domains: vec![GiDomain::group(0..=0)],
+        bounce: 1.0,
+        sky: GiSky::Ambient,
+    };
+    let error = renderer.set_gi(Some(gi)).unwrap_err();
+    assert!(error.contains("Rgba16Float"), "{error}");
+    assert_eq!(renderer.gi(), None);
+}

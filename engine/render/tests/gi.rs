@@ -5,7 +5,7 @@ use engine_render::batch::{Region, Source, batch_gi};
 use engine_render::color::Color;
 use engine_render::gi::{
     Emission, Gi, GiDomain, GiLayerKind, GiLayers, GiNode, GiPreset, GiQuality, GiSky, Occlusion,
-    Role, domain, domain_view, kind_at, role, validate,
+    Role, cascades, domain, domain_view, kind_at, role, validate,
 };
 use engine_render::light::{Light, PointLight, Ray};
 use engine_render::scene::{
@@ -580,5 +580,42 @@ fn common_layout() -> engine_render::text::TextLayout {
         shadow: None,
         texels_per_unit: 4.0,
         range: 4.0,
+    }
+}
+
+#[test]
+fn cascades_cover_the_domain_by_fours() {
+    // `DECISIONS.md`, "3b-GI M3" rows: 4 directions at cascade 0, each level 4× the directions
+    // (a block of 2^(i+1) texels a side per probe) and 2× the spacing, intervals t0 × 4^i end to
+    // end up to the domain's diagonal, N the fewest levels with t0 at most cascade 0's spacing.
+    for (size, spacing, levels) in [((144, 96), 1, 5), ((144, 96), 2, 5), ((480, 270), 1, 6)] {
+        let c = cascades(size, spacing);
+        assert_eq!(c.len(), levels, "{size:?} at {spacing}");
+        let (w, h) = (size.0 as f64, size.1 as f64);
+        let diagonal = (w * w + h * h).sqrt();
+        assert!(c[0].length <= spacing as f64, "t0 {}", c[0].length);
+        assert_eq!(c[0].start, 0.0);
+        for (i, level) in c.iter().enumerate() {
+            let scale = 1u32 << i;
+            assert_eq!(level.spacing, spacing * scale);
+            assert_eq!(level.block, 2 * scale);
+            assert_eq!(
+                level.probes,
+                (
+                    size.0.div_ceil(spacing * scale),
+                    size.1.div_ceil(spacing * scale)
+                )
+            );
+            assert!((level.length - c[0].length * (scale * scale) as f64).abs() < 1e-9);
+            if i > 0 {
+                let before = &c[i - 1];
+                assert!((level.start - (before.start + before.length)).abs() < 1e-9);
+            }
+        }
+        let top = c.last().unwrap();
+        assert!(
+            (top.start + top.length - diagonal).abs() < 1e-9,
+            "the top ends at the diagonal"
+        );
     }
 }

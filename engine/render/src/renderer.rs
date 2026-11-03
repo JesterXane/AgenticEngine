@@ -629,6 +629,151 @@ const GI_FIELD_VIEW_FS: &str = r#"
 }
 "#;
 
+/// P5: one cascade (`DECISIONS.md`, "3b-GI M3" rows), probe-first: each texel is one direction
+/// of one probe. Params: rect = (probe spacing, block side, interval start, interval length);
+/// step = the domain's size; count = probes across; amount = 1 where a cascade lies above;
+/// taps[0] = (probes down, emission scale, the upper cascade's probes across and down). A ray
+/// marches through the field: far from anything it steps by the distance (less a texel's
+/// half-diagonal); within 1.5 texels it steps texel by texel along the grid, so it crosses every
+/// texel the CPU reference's traversal would; an occluder (opacity ≥ 0.5) returns its emission
+/// and blocks; a glow adds emission × the length inside it. With a cascade above, the bilinear fix
+/// (`DECISIONS.md`, "3b-GI M3, the bilinear fix"; R A.2): for each of the four upper probes the
+/// merge blends, the ray runs from this probe's interval start to where that probe's interval
+/// begins, and that probe's four child directions are merged through it. Out: rgb light, a the
+/// transmittance to the sky beyond.
+const GI_CASCADE_FS: &str = r#"
+@group(2) @binding(0) var field: texture_2d<f32>;
+@group(2) @binding(1) var emission: texture_2d<f32>;
+@group(2) @binding(2) var transmittance: texture_2d<f32>;
+
+fn children(probe: vec2<i32>, j: i32, b: i32) -> vec4<f32> {
+    let ub = 2 * b;
+    var sum = vec4(0.0);
+    for (var k = 0; k < 4; k++) {
+        let jj = 4 * j + k;
+        sum += textureLoad(source, probe * ub + vec2(jj % ub, jj / ub), 0);
+    }
+    return sum * 0.25;
+}
+
+// The light along the segment from `a` to `b`, and how much passes it.
+fn march(a: vec2<f32>, b: vec2<f32>) -> vec4<f32> {
+    let size = params.step;
+    let span = b - a;
+    let end = length(span);
+    if end <= 0.0 {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    let dir = span / end;
+    // Where the ray leaves a texel: the nearer of its next x and y boundaries.
+    let toward = select(vec2(0.0), vec2(1.0), dir > vec2(0.0));
+    var light = vec3(0.0);
+    var through = 1.0;
+    var t = 0.0;
+    for (var n = 0; n < 4096; n++) {
+        if t >= end {
+            break;
+        }
+        let q = a + dir * t;
+        if q.x < 0.0 || q.y < 0.0 || q.x >= size.x || q.y >= size.y {
+            break;
+        }
+        let texel = vec2<i32>(floor(q));
+        let d = textureLoad(field, texel, 0).r;
+        // Far from anything, step by the distance; near, texel by texel along the grid, so no
+        // texel the ray crosses is missed (as the CPU reference's traversal).
+        if d >= 1.5 {
+            t += d - 0.71;
+            continue;
+        }
+        let edge = (floor(q) + toward - q) / dir;
+        let exit = t + max(min(select(1e9, edge.x, dir.x != 0.0), select(1e9, edge.y, dir.y != 0.0)), 1e-4);
+        if d >= 0.0 {
+            t = exit + 1e-4;
+            continue;
+        }
+        let tr = textureLoad(transmittance, texel, 0);
+        let e = textureLoad(emission, texel, 0).rgb * params.taps[0].y;
+        if 1.0 - (tr.r + tr.g + tr.b) / 3.0 >= 0.5 {
+            light += through * e;
+            through = 0.0;
+            break;
+        }
+        light += through * e * (min(exit, end) - t);
+        t = exit + 1e-4;
+    }
+    return vec4(light, through);
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let c = vec2<i32>(in.position.xy);
+    let s = params.rect.x;
+    let b = i32(params.rect.y);
+    let start = params.rect.z;
+    let end = start + params.rect.w;
+    let probes = vec2<i32>(i32(params.count), i32(params.taps[0].x));
+    let probe = c / b;
+    if probe.x >= probes.x || probe.y >= probes.y {
+        return vec4(0.0);
+    }
+    let local = c - probe * b;
+    let j = local.y * b + local.x;
+    let angle = (f32(j) + 0.5) * 6.283185307179586 / f32(b * b);
+    let dir = vec2(cos(angle), sin(angle));
+    let origin = (vec2<f32>(probe) + 0.5) * s;
+    if params.amount < 0.5 {
+        return march(origin + dir * start, origin + dir * end);
+    }
+    let up = vec2<i32>(i32(params.taps[0].z), i32(params.taps[0].w));
+    let g = origin / (2.0 * s) - 0.5;
+    let base = vec2<i32>(floor(g));
+    let f = g - floor(g);
+    var sum = vec4(0.0);
+    for (var k = 0; k < 4; k++) {
+        let o = vec2(k % 2, k / 2);
+        let p = clamp(base + o, vec2(0), up - 1);
+        let wx = select(1.0 - f.x, f.x, o.x == 1);
+        let wy = select(1.0 - f.y, f.y, o.y == 1);
+        let above = (vec2<f32>(p) + 0.5) * (2.0 * s);
+        let near = march(origin + dir * start, above + dir * end);
+        let far = children(p, j, b);
+        sum += wx * wy * vec4(near.rgb + near.a * far.rgb, near.a * far.a);
+    }
+    return sum;
+}
+"#;
+
+/// P6: each GI texel's irradiance from cascade 0, the mean of a probe's 4 directions,
+/// bilinear between probes: rgb the mean light, a the sky's visibility. Params: rect.xy = (probe
+/// spacing, block side); count, amount = probes across and down.
+const GI_INTEGRATE_FS: &str = r#"
+fn probe_mean(p: vec2<i32>, b: i32) -> vec4<f32> {
+    var sum = vec4(0.0);
+    for (var k = 0; k < 4; k++) {
+        sum += textureLoad(source, p * b + vec2(k % b, k / b), 0);
+    }
+    return sum * 0.25;
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let s = params.rect.x;
+    let b = i32(params.rect.y);
+    let probes = vec2<i32>(i32(params.count), i32(params.amount));
+    let g = in.position.xy / s - 0.5;
+    let base = vec2<i32>(floor(g));
+    let f = g - floor(g);
+    var sum = vec4(0.0);
+    for (var k = 0; k < 4; k++) {
+        let o = vec2(k % 2, k / 2);
+        let p = clamp(base + o, vec2(0), probes - 1);
+        let wx = select(1.0 - f.x, f.x, o.x == 1);
+        let wy = select(1.0 - f.y, f.y, o.y == 1);
+        sum += wx * wy * probe_mean(p, b);
+    }
+    return sum;
+}
+"#;
+
 /// What a sprite draws for GI's inject pass: its art at the mip level matching a GI texel's
 /// footprint (the instance's fog ramp's w), premultiplied, times its tint.
 const SPRITE_GI: &str = r#"
@@ -1581,6 +1726,17 @@ fn params(rect: [f32; 4], step: [f32; 2], amount: f32, taps: &[(f64, f64)]) -> V
 
 const ALL: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
+/// An offscreen params slot for GI's passes: as [`params`], with the first tap's four values
+/// given whole.
+fn gi_params(rect: [f32; 4], step: [f32; 2], count: f32, amount: f32, tap: [f32; 4]) -> Vec<u8> {
+    let mut values: Vec<f32> = rect.to_vec();
+    values.extend(step);
+    values.extend([count, amount]);
+    values.extend(tap);
+    values.extend([0.0; 4 * (BLUR_TAPS - 1)]);
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
 /// A uniform buffer of equal slots, one bound at a time with a dynamic offset; it grows to fit.
 struct Slots {
     size: u64,
@@ -1771,6 +1927,9 @@ enum Kind {
     GiSeed,
     GiJump,
     GiDistance,
+    /// The cascades, one level a pass, and their integration into irradiance.
+    GiCascade,
+    GiIntegrate,
 }
 
 /// Which of GI's inject targets a pipeline writes.
@@ -2179,6 +2338,12 @@ struct GiInputs {
     seed_binds: [wgpu::BindGroup; 2],
     distance: Target,
     distance_bind: wgpu::BindGroup,
+    /// The field, emission and transmittance bound for the cascades; the two cascade targets
+    /// (each the next's upper cascade), bound to be read; and the irradiance, bound to be read.
+    field_bind: wgpu::BindGroup,
+    cascades: [Target; 2],
+    cascade_binds: [wgpu::BindGroup; 2],
+    irradiance: Target,
 }
 
 impl GiInputs {
@@ -2189,6 +2354,7 @@ impl GiInputs {
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
         (seed_format, seed_layout): (wgpu::TextureFormat, &wgpu::BindGroupLayout),
+        (cascade_size, cascade_layout): ((u32, u32), &wgpu::BindGroupLayout),
     ) -> GiInputs {
         let emission = Target::with_format(gpu, size, emission);
         let albedo = Target::with_format(gpu, size, GI_8BIT_FORMAT);
@@ -2224,6 +2390,22 @@ impl GiInputs {
         });
         let distance = Target::with_format(gpu, size, wgpu::TextureFormat::R16Float);
         let distance_bind = bind(&distance);
+        let field_bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gi cascade inputs"),
+            layout: cascade_layout,
+            entries: &[&distance, &emission, &transmittance]
+                .iter()
+                .enumerate()
+                .map(|(k, t)| wgpu::BindGroupEntry {
+                    binding: k as u32,
+                    resource: wgpu::BindingResource::TextureView(&t.view),
+                })
+                .collect::<Vec<_>>(),
+        });
+        let half = wgpu::TextureFormat::Rgba16Float;
+        let cascades = [0, 1].map(|_| Target::with_format(gpu, cascade_size, half));
+        let cascade_binds = [0, 1].map(|k| bind(&cascades[k]));
+        let irradiance = Target::with_format(gpu, size, half);
         GiInputs {
             group: 0,
             domain: crate::gi::Domain {
@@ -2241,6 +2423,10 @@ impl GiInputs {
             seed_binds,
             distance,
             distance_bind,
+            field_bind,
+            cascades,
+            cascade_binds,
+            irradiance,
         }
     }
 }
@@ -2567,6 +2753,10 @@ pub struct Renderer {
     /// GI's JFA seed format and the layout binding a seed target.
     gi_seed_format: wgpu::TextureFormat,
     gi_seed_layout: wgpu::BindGroupLayout,
+    /// The layout binding a domain's field, emission and transmittance for its cascades.
+    gi_cascade_layout: wgpu::BindGroupLayout,
+    /// Whether this device renders `Rgba16Float`, which GI's cascades need (until M6).
+    gi_supported: bool,
     params_layout: wgpu::BindGroupLayout,
     light_layout: wgpu::BindGroupLayout,
     /// Read where a pass has no light buffer (all black).
@@ -2939,6 +3129,21 @@ impl Renderer {
         } else {
             wgpu::TextureFormat::Rg32Float
         };
+        // The cascades read the field, emission and transmittance together.
+        let gi_texture = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let gi_cascade_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gi cascade inputs"),
+            entries: &[gi_texture(0), gi_texture(1), gi_texture(2)],
+        });
         let gi_seed_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi seeds"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -2988,6 +3193,8 @@ impl Renderer {
             composite_sampler,
             gi_seed_format,
             gi_seed_layout,
+            gi_cascade_layout,
+            gi_supported: caps.half_float_targets,
             params_layout,
             light_layout,
             no_light,
@@ -3319,6 +3526,8 @@ impl Renderer {
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
+            Kind::GiCascade => format!("{OFFSCREEN_SHADER}{GI_CASCADE_FS}"),
+            Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_INTEGRATE_FS}"),
             Kind::GiFieldView => format!("{OFFSCREEN_SHADER}{GI_FIELD_VIEW_FS}"),
             Kind::GiSeed | Kind::GiJump | Kind::GiDistance => {
                 let s = if self.gi_seed_format == wgpu::TextureFormat::Rg16Uint {
@@ -3568,6 +3777,29 @@ impl Renderer {
                 format,
                 source: &source,
                 layouts: &[Some(&self.composite_layout), Some(&self.params_layout)],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
+                samples,
+            },
+            Kind::GiCascade | Kind::GiIntegrate => PipelineDesc {
+                label: if kind == Kind::GiCascade {
+                    "gi cascade"
+                } else {
+                    "gi integrate"
+                },
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: if kind == Kind::GiCascade {
+                    &[
+                        Some(&self.composite_layout),
+                        Some(&self.params_layout),
+                        Some(&self.gi_cascade_layout),
+                    ]
+                } else {
+                    &[Some(&self.composite_layout), Some(&self.params_layout)]
+                },
                 buffers: &[],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
@@ -4294,6 +4526,32 @@ impl Renderer {
         self.gi_debug = view;
     }
 
+    /// Layer group `group`'s GI irradiance (its index in [`Renderer::set_groups`]) as the last
+    /// frame left it, per GI texel, row by row: rgb the mean light over directions, a the sky's
+    /// visibility. For tests and debugging.
+    pub async fn read_gi_irradiance(
+        &self,
+        gpu: &Gpu,
+        group: usize,
+    ) -> Result<Vec<[f32; 4]>, String> {
+        let inputs = self
+            .gi_inputs
+            .iter()
+            .flatten()
+            .find(|g| g.group == group)
+            .ok_or_else(|| format!("layer group {group} has no GI inputs"))?;
+        let bytes = crate::gpu::read_pixels(gpu, &inputs.irradiance).await?;
+        Ok(bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| {
+                [0, 1, 2, 3]
+                    .map(|k| crate::finish::f16_value(u16::from_le_bytes([c[2 * k], c[2 * k + 1]])))
+            })
+            .collect())
+    }
+
     /// Puts GI's JFA seeds in `Rg32Float`, the fallback where `Rg16Uint` doesn't render, so tests
     /// can reach it on devices where it does.
     #[doc(hidden)]
@@ -4349,9 +4607,23 @@ impl Renderer {
     pub fn set_gi(&mut self, gi: Option<crate::gi::Gi>) -> Result<(), String> {
         if let Some(gi) = &gi {
             gi.check()?;
+            if !self.gi_supported {
+                return Err(
+                    "GI needs Rgba16Float targets, which this device can't render \
+                            (`DECISIONS.md`, \"3b-GI M3\")"
+                        .into(),
+                );
+            }
         }
         self.gi = gi;
         Ok(())
+    }
+
+    /// Makes this renderer act as if `Rgba16Float` didn't render, so tests can reach GI's
+    /// refusal on devices where it does.
+    #[doc(hidden)]
+    pub fn pretend_no_half_float_targets(&mut self) {
+        self.gi_supported = false;
     }
 
     /// Whether frames draw as the overdraw heat map.
@@ -4486,7 +4758,14 @@ impl Renderer {
             total += bytes(format, size, self.samples);
         }
         for inputs in self.gi_inputs.iter().flatten() {
-            let field = [&inputs.seeds[0], &inputs.seeds[1], &inputs.distance];
+            let field = [
+                &inputs.seeds[0],
+                &inputs.seeds[1],
+                &inputs.distance,
+                &inputs.cascades[0],
+                &inputs.cascades[1],
+                &inputs.irradiance,
+            ];
             for t in [&inputs.emission, &inputs.albedo, &inputs.transmittance]
                 .into_iter()
                 .chain(field)
@@ -4979,6 +5258,44 @@ impl Renderer {
                 slots
             })
             .collect();
+        // Each GI group's cascades, top first, and its integration (`DECISIONS.md`, "3b-GI M3").
+        let gi_emission_scale = if caps.half_float_targets { 1.0 } else { 8.0 };
+        let gi_spacing = self.gi.as_ref().map_or(1, |g| g.preset.quality().spacing);
+        let gi_cascade_slots: Vec<(Vec<usize>, usize)> = gi_domains
+            .iter()
+            .map(|d| {
+                let Some((_, domain)) = d else {
+                    return (Vec::new(), 0);
+                };
+                let levels = crate::gi::cascades(domain.size, gi_spacing);
+                let size = [domain.size.0 as f32, domain.size.1 as f32];
+                let mut slots = Vec::new();
+                for (i, c) in levels.iter().enumerate().rev() {
+                    let above = levels.get(i + 1);
+                    let up = above.map_or((0, 0), |a| a.probes);
+                    let rect = [
+                        c.spacing as f32,
+                        c.block as f32,
+                        c.start as f32,
+                        c.length as f32,
+                    ];
+                    let tap = [
+                        c.probes.1 as f32,
+                        gi_emission_scale,
+                        up.0 as f32,
+                        up.1 as f32,
+                    ];
+                    let amount = if above.is_some() { 1.0 } else { 0.0 };
+                    params_slots.push(gi_params(rect, size, c.probes.0 as f32, amount, tap));
+                    slots.push(params_slots.len() - 1);
+                }
+                let c = levels[0];
+                let rect = [c.spacing as f32, c.block as f32, 0.0, 0.0];
+                let (across, down) = (c.probes.0 as f32, c.probes.1 as f32);
+                params_slots.push(gi_params(rect, size, across, down, [0.0; 4]));
+                (slots, params_slots.len() - 1)
+            })
+            .collect();
         // A GI debug view's slot: the map from the group target's UV to its domain's, through
         // the group's view (a scale and a shift), and the view's scale.
         let gi_view_slots: Vec<Option<usize>> = groups
@@ -5141,13 +5458,29 @@ impl Renderer {
                 self.gi_inputs[i] = None;
                 continue;
             };
+            let spacing = self.gi.as_ref().map_or(1, |g| g.preset.quality().spacing);
+            let levels = crate::gi::cascades(domain.size, spacing);
+            let cascade_size = levels.iter().fold((1, 1), |(w, h), c| {
+                (w.max(c.probes.0 * c.block), h.max(c.probes.1 * c.block))
+            });
             let fits = self.gi_inputs[i].as_ref().is_some_and(|g| {
-                g.emission.size == domain.size && g.emission.texture.format() == gi_emission
+                g.emission.size == domain.size
+                    && g.emission.texture.format() == gi_emission
+                    && g.cascades[0].size == cascade_size
             });
             if !fits {
                 let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
                 let seeds = (self.gi_seed_format, &self.gi_seed_layout);
-                let inputs = GiInputs::new(gpu, domain.size, gi_emission, layout, sampler, seeds);
+                let cascade = (cascade_size, &self.gi_cascade_layout);
+                let inputs = GiInputs::new(
+                    gpu,
+                    domain.size,
+                    gi_emission,
+                    layout,
+                    sampler,
+                    seeds,
+                    cascade,
+                );
                 self.gi_inputs[i] = Some(inputs);
             }
             if let Some(inputs) = self.gi_inputs[i].as_mut() {
@@ -5162,6 +5495,8 @@ impl Renderer {
             self.pipeline(gpu, Kind::GiSeed, self.gi_seed_format, 1);
             self.pipeline(gpu, Kind::GiJump, self.gi_seed_format, 1);
             self.pipeline(gpu, Kind::GiDistance, wgpu::TextureFormat::R16Float, 1);
+            self.pipeline(gpu, Kind::GiCascade, wgpu::TextureFormat::Rgba16Float, 1);
+            self.pipeline(gpu, Kind::GiIntegrate, wgpu::TextureFormat::Rgba16Float, 1);
         }
         let mut msaa_used = Vec::new();
         let mut group_samples = Vec::with_capacity(groups.len());
@@ -5433,6 +5768,32 @@ impl Renderer {
                 let seeds = &inputs.seed_binds[current];
                 let binds = [seeds, trans, emits];
                 field_pass("gi distance", &inputs.distance, Kind::GiDistance, &binds, 0);
+                // The cascades, top first, each reading the one above from the other target;
+                // then the irradiance from cascade 0.
+                let (slots_down, integrate) = &gi_cascade_slots[i];
+                let mut written = 1;
+                for &slot in slots_down {
+                    let into = 1 - written;
+                    let above = &inputs.cascade_binds[written];
+                    let binds = [above, &inputs.field_bind];
+                    field_pass(
+                        "gi cascade",
+                        &inputs.cascades[into],
+                        Kind::GiCascade,
+                        &binds,
+                        slot,
+                    );
+                    written = into;
+                }
+                let below = &inputs.cascade_binds[written];
+                let into = &inputs.irradiance;
+                field_pass(
+                    "gi integrate",
+                    into,
+                    Kind::GiIntegrate,
+                    &[below],
+                    *integrate,
+                );
             }
             // The group's lights, added into its light buffer.
             let light = match self.group_lights[i]

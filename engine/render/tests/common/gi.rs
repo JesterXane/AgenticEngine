@@ -421,3 +421,118 @@ pub fn check_gi_distance(inputs: &GiInputData, distance: &[f32]) -> Result<(), S
     }
     Ok(())
 }
+
+/// Checks a group's irradiance (`DECISIONS.md`, "3b-GI M3" rows: rgb the mean emitted radiance,
+/// alpha the sky's visibility) against the CPU reference run on the same frame's inputs, direct
+/// light only (bounce is M4), occluders by the 0.5 rule. Every 6th texel in free space is sampled;
+/// where the reference is at least 1% of the brightest sample, each within 15% of it or 3% of the
+/// brightest, whichever is larger, and the mean absolute error within 7% of the mean
+/// (`DECISIONS.md`, "3b-GI M3, the accuracy bar"); visibility within 0.15 each and 0.05 on
+/// average. Samples within 2 texels of an occluder or emitter are counted, not held to the
+/// per-texel bar, as Q1 exempts texels near a source. Up to 2% of samples may exceed the
+/// per-texel bar, each printed (`DECISIONS.md`, "3b-GI M3, the residual"); sky misses may not.
+pub fn check_gi_irradiance(inputs: &GiInputData, irradiance: &[[f32; 4]]) -> Result<(), String> {
+    use engine_testkit::gi_reference::{GiScene, fluence_at};
+    let (w, h) = inputs.domain.size;
+    let mut scene = GiScene::new((w, h));
+    let mut free = vec![true; (w * h) as usize];
+    for (i, free) in free.iter_mut().enumerate() {
+        let t = inputs.transmittance[i];
+        let e = inputs.emission[i];
+        let opaque = 1.0 - (t[0] + t[1] + t[2]) / 3.0 >= 0.5;
+        scene.opacity[i] = if opaque { [1.0; 3] } else { [0.0; 3] };
+        scene.emission[i] = [e[0], e[1], e[2]];
+        *free = !opaque && e[0] <= 0.0 && e[1] <= 0.0 && e[2] <= 0.0;
+    }
+    let mut sky = scene.clone();
+    sky.emission = vec![[0.0; 3]; (w * h) as usize];
+    sky.sky = [1.0; 3];
+    let tau = std::f64::consts::TAU;
+    let mut samples = Vec::new();
+    for y in (3..h).step_by(6) {
+        for x in (3..w).step_by(6) {
+            let i = (y * w + x) as usize;
+            if !free[i] {
+                continue;
+            }
+            // Within 2 texels of an occluder or emitter: counted, not held to the per-texel bar
+            // (`DECISIONS.md`, "3b-GI M3, the accuracy bar").
+            let near = (-2i32..=2).any(|dy| {
+                (-2i32..=2).any(|dx| {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    dx * dx + dy * dy <= 4
+                        && nx >= 0
+                        && ny >= 0
+                        && (nx as u32) < w
+                        && (ny as u32) < h
+                        && !free[(ny as u32 * w + nx as u32) as usize]
+                })
+            });
+            let p = (x as f64 + 0.5, y as f64 + 0.5);
+            let light = fluence_at(&scene, None, p, 2048).map(|v| v / tau);
+            let seen = fluence_at(&sky, None, p, 2048)[0] / tau;
+            samples.push(((x, y), light, seen, irradiance[i], near));
+        }
+    }
+    let brightest = samples
+        .iter()
+        .map(|s| s.1[0].max(s.1[1]).max(s.1[2]))
+        .fold(0.0, f64::max);
+    let (mut error, mut total, mut lit) = (0.0, 0.0, 0);
+    let (mut sky_error, mut failures) = (0.0, Vec::new());
+    let mut exempt = 0;
+    let mut missed = Vec::new();
+    for &((x, y), light, seen, got, near) in &samples {
+        for c in 0..3 {
+            if light[c] >= 0.01 * brightest {
+                let e = (got[c] as f64 - light[c]).abs();
+                if e > (0.15 * light[c]).max(0.03 * brightest) && near {
+                    exempt += 1;
+                } else if e > (0.15 * light[c]).max(0.03 * brightest) {
+                    if !missed.contains(&(x, y)) {
+                        missed.push((x, y));
+                    }
+                    eprintln!(
+                        "GI irradiance miss: ({x}, {y}) channel {c}: {} against {}",
+                        got[c], light[c]
+                    );
+                }
+                error += e;
+                total += light[c];
+                lit += 1;
+            }
+        }
+        let e = (got[3] as f64 - seen).abs();
+        if e > 0.15 {
+            failures.push(format!("({x}, {y}) sky: {} against {seen}", got[3]));
+        }
+        sky_error += e;
+    }
+    eprintln!(
+        "GI irradiance: {} of {} samples over the per-texel bar ({exempt} more near surfaces)",
+        missed.len(),
+        samples.len()
+    );
+    if !failures.is_empty() || missed.len() as f64 > 0.02 * samples.len() as f64 {
+        return Err(format!(
+            "{} of {} samples over the bar ({exempt} more near surfaces), sky misses: {:?}",
+            missed.len(),
+            samples.len(),
+            &failures[..failures.len().min(6)]
+        ));
+    }
+    if lit == 0 || error > 0.07 * total {
+        return Err(format!(
+            "mean error {} of the mean {} ({lit} lit)",
+            error / lit.max(1) as f64,
+            total / lit.max(1) as f64
+        ));
+    }
+    if sky_error > 0.05 * samples.len() as f64 {
+        return Err(format!(
+            "mean sky error {}",
+            sky_error / samples.len() as f64
+        ));
+    }
+    Ok(())
+}

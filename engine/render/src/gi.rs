@@ -140,6 +140,54 @@ pub enum GiDebug {
     DistanceField,
 }
 
+/// One cascade of a domain (`DECISIONS.md`, "3b-GI M3" rows): its probe spacing in GI texels,
+/// the side of each probe's block of direction texels (its 4^(i+1) directions), how many probes
+/// across and down, and its interval, start and length in GI texels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cascade {
+    pub spacing: u32,
+    pub block: u32,
+    pub probes: (u32, u32),
+    pub start: f64,
+    pub length: f64,
+}
+
+/// A domain's cascades, cascade 0 first: 4 directions at `spacing`, each level 4× the
+/// directions and 2× the spacing, intervals t0 × 4^i end to end up to the diagonal, with
+/// t0 = diagonal × 3 / (4^N − 1) (the prototype's `allocate()`) and N the fewest levels with
+/// t0 at most `spacing`.
+pub fn cascades(size: (u32, u32), spacing: u32) -> Vec<Cascade> {
+    let (w, h) = (size.0 as f64, size.1 as f64);
+    let diagonal = (w * w + h * h).sqrt();
+    let spacing = spacing.max(1);
+    let mut levels = 1u32;
+    // 1 + 4 + … + 4^(n−1), the levels' lengths in units of t0.
+    let reach = |n: u32| ((1u64 << (2 * n)) - 1) as f64 / 3.0;
+    while diagonal / reach(levels) > spacing as f64 {
+        levels += 1;
+    }
+    let t0 = diagonal / reach(levels);
+    let mut start = 0.0;
+    (0..levels)
+        .map(|i| {
+            let scale = 1u32 << i;
+            let length = t0 * (scale * scale) as f64;
+            let cascade = Cascade {
+                spacing: spacing * scale,
+                block: 2 * scale,
+                probes: (
+                    size.0.div_ceil(spacing * scale),
+                    size.1.div_ceil(spacing * scale),
+                ),
+                start,
+                length,
+            };
+            start += length;
+            cascade
+        })
+        .collect()
+}
+
 /// What rays leaving a domain see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GiSky {
