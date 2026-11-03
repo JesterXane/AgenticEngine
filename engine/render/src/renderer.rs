@@ -635,8 +635,10 @@ const GI_FIELD_VIEW_FS: &str = r#"
 /// of one probe. Params: rect = (probe spacing, block side, interval start, interval length);
 /// step = the domain's size; count = probes across; amount = 1 where a cascade lies above;
 /// taps[0] = (probes down, emission scale, the upper cascade's probes across and down);
-/// taps[1].x = world units per GI texel, so a glow's light counts per world unit crossed; taps[1].y
-/// = 1 where the domain has K2's lights, taken along their own rays (`cluster_light`). A ray
+/// taps[1] = (world units per GI texel, so a glow's light counts per world unit crossed; 0; how far
+/// this level's world-fixed probe grid lies before the domain's corner); taps[2] = (the same for
+/// the upper level; 1 where the domain has K2's lights, taken along their own rays,
+/// `cluster_light`; 0). A ray
 /// marches through the field: far from anything it steps by the distance (less a texel's
 /// half-diagonal); within 1.5 texels it steps texel by texel along the grid, so it crosses every
 /// texel the CPU reference's traversal would; an occluder (opacity ≥ 0.5) returns its emission
@@ -722,10 +724,17 @@ fn cluster_light(first: i32, origin: vec2<f32>, theta: f32, bin: f32) -> vec3<f3
 
 // A probe's direction's light from K2's lights: its own straight ray through this interval and its
 // ramps, taking each cluster the first time it reaches its marks, until an occluder stops it.
-fn lights_along(origin: vec2<f32>, dir: vec2<f32>, theta: f32, bin: f32) -> vec3<f32> {
-    let size = params.step;
+fn lights_along(
+    base: vec2<i32>,
+    from_base: vec2<f32>,
+    origin: vec2<f32>,
+    dir: vec2<f32>,
+    theta: f32,
+    bin: f32,
+) -> vec3<f32> {
+    let size = vec2<i32>(params.step);
     let from_t = max(params.rect.z - RAMP * params.rect.x, 0.0);
-    let a = origin + dir * from_t;
+    let a = from_base + dir * from_t;
     let end = params.rect.z + params.rect.w + 2.0 * RAMP * params.rect.x - from_t;
     let toward = select(vec2(0.0), vec2(1.0), dir > vec2(0.0));
     var sum = vec3(0.0);
@@ -736,17 +745,20 @@ fn lights_along(origin: vec2<f32>, dir: vec2<f32>, theta: f32, bin: f32) -> vec3
             break;
         }
         let q = a + dir * t;
-        if q.x < 0.0 || q.y < 0.0 || q.x >= size.x || q.y >= size.y {
+        let texel = base + vec2<i32>(floor(q));
+        if texel.x < 0 || texel.y < 0 || texel.x >= size.x || texel.y >= size.y {
             break;
         }
-        let texel = vec2<i32>(floor(q));
         let d = textureLoad(field, texel, 0).r;
         if d >= 1.5 {
             t += d - 0.71;
             continue;
         }
         let edge = (floor(q) + toward - q) / dir;
-        let exit = t + max(min(select(1e9, edge.x, dir.x != 0.0), select(1e9, edge.y, dir.y != 0.0)), 1e-4);
+        let exit = t + max(
+            min(select(1e9, edge.x, dir.x != 0.0), select(1e9, edge.y, dir.y != 0.0)),
+            1e-4,
+        );
         if d >= 0.0 {
             t = exit + 1e-4;
             continue;
@@ -768,10 +780,11 @@ fn lights_along(origin: vec2<f32>, dir: vec2<f32>, theta: f32, bin: f32) -> vec3
     return sum;
 }
 
-// The light along the segment from `a` to `b`, seen by the probe at `origin`, and how much passes.
-fn march(a: vec2<f32>, b: vec2<f32>) -> vec4<f32> {
-    let size = params.step;
-    let span = b - a;
+// The light along a ray in coordinates local to `base`, a whole texel near its probe, from `a` to
+// `a + span`, and how much passes. Local coordinates keep its arithmetic the same wherever the
+// domain has moved (`DECISIONS.md`, "3b-GI M3, part (d)").
+fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
+    let size = vec2<i32>(params.step);
     let end = length(span);
     if end <= 0.0 {
         return vec4(0.0, 0.0, 0.0, 1.0);
@@ -787,10 +800,11 @@ fn march(a: vec2<f32>, b: vec2<f32>) -> vec4<f32> {
             break;
         }
         let q = a + dir * t;
-        if q.x < 0.0 || q.y < 0.0 || q.x >= size.x || q.y >= size.y {
+        let local = vec2<i32>(floor(q));
+        let texel = base + local;
+        if texel.x < 0 || texel.y < 0 || texel.x >= size.x || texel.y >= size.y {
             break;
         }
-        let texel = vec2<i32>(floor(q));
         let d = textureLoad(field, texel, 0).r;
         // Far from anything, step by the distance; near, texel by texel along the grid, so no
         // texel the ray crosses is missed (as the CPU reference's traversal).
@@ -799,7 +813,10 @@ fn march(a: vec2<f32>, b: vec2<f32>) -> vec4<f32> {
             continue;
         }
         let edge = (floor(q) + toward - q) / dir;
-        let exit = t + max(min(select(1e9, edge.x, dir.x != 0.0), select(1e9, edge.y, dir.y != 0.0)), 1e-4);
+        let exit = t + max(
+            min(select(1e9, edge.x, dir.x != 0.0), select(1e9, edge.y, dir.y != 0.0)),
+            1e-4,
+        );
         if d >= 0.0 {
             t = exit + 1e-4;
             continue;
@@ -832,26 +849,33 @@ fn march(a: vec2<f32>, b: vec2<f32>) -> vec4<f32> {
     let j = local.y * b + local.x;
     let angle = (f32(j) + 0.5) * 6.283185307179586 / f32(b * b);
     let dir = vec2(cos(angle), sin(angle));
-    let origin = (vec2<f32>(probe) + 0.5) * s;
+    // Probes sit on a grid fixed in the world: taps[1].zw is how far this level's grid lies before
+    // the domain's corner, in texels.
+    let offset = params.taps[1].zw;
+    let origin = (vec2<f32>(probe) + 0.5) * s - offset;
+    let base = vec2<i32>(floor(origin));
+    let from_base = origin - vec2<f32>(base);
     var lights = vec3(0.0);
-    if params.taps[1].y > 0.5 {
-        lights = lights_along(origin, dir, angle, 6.283185307179586 / f32(b * b));
+    if params.taps[2].z > 0.5 {
+        lights = lights_along(base, from_base, origin, dir, angle, 6.283185307179586 / f32(b * b));
     }
     if params.amount < 0.5 {
-        return march(origin + dir * start, origin + dir * end) + vec4(lights, 0.0);
+        return march(base, from_base + dir * start, dir * (end - start)) + vec4(lights, 0.0);
     }
     let up = vec2<i32>(i32(params.taps[0].z), i32(params.taps[0].w));
-    let g = origin / (2.0 * s) - 0.5;
-    let base = vec2<i32>(floor(g));
+    let up_offset = params.taps[2].xy;
+    let g = (origin + up_offset) / (2.0 * s) - 0.5;
+    let at = vec2<i32>(floor(g));
     let f = g - floor(g);
     var sum = vec4(0.0);
     for (var k = 0; k < 4; k++) {
         let o = vec2(k % 2, k / 2);
-        let p = clamp(base + o, vec2(0), up - 1);
+        let p = clamp(at + o, vec2(0), up - 1);
         let wx = select(1.0 - f.x, f.x, o.x == 1);
         let wy = select(1.0 - f.y, f.y, o.y == 1);
-        let above = (vec2<f32>(p) + 0.5) * (2.0 * s);
-        let near = march(origin + dir * start, above + dir * end);
+        let above = (vec2<f32>(p) + 0.5) * (2.0 * s) - up_offset;
+        let span = (above - origin) + dir * (end - start);
+        let near = march(base, from_base + dir * start, span);
         let far = children(p, j, b);
         sum += wx * wy * vec4(near.rgb + near.a * far.rgb, near.a * far.a);
     }
@@ -861,7 +885,8 @@ fn march(a: vec2<f32>, b: vec2<f32>) -> vec4<f32> {
 
 /// P6: each GI texel's irradiance from cascade 0, the mean of a probe's 4 directions,
 /// bilinear between probes: rgb the mean light, a the sky's visibility. Params: rect.xy = (probe
-/// spacing, block side); count, amount = probes across and down.
+/// spacing, block side); count, amount = probes across and down; taps[0].xy how far the probe grid
+/// lies before the domain's corner.
 const GI_INTEGRATE_FS: &str = r#"
 fn probe_mean(p: vec2<i32>, b: i32) -> vec4<f32> {
     var sum = vec4(0.0);
@@ -875,7 +900,7 @@ fn probe_mean(p: vec2<i32>, b: i32) -> vec4<f32> {
     let s = params.rect.x;
     let b = i32(params.rect.y);
     let probes = vec2<i32>(i32(params.count), i32(params.amount));
-    let g = in.position.xy / s - 0.5;
+    let g = (in.position.xy + params.taps[0].xy) / s - 0.5;
     let base = vec2<i32>(floor(g));
     let f = g - floor(g);
     var sum = vec4(0.0);
@@ -983,8 +1008,8 @@ fn depth(p: vec2<i32>, size: vec2<i32>) -> f32 {
 "#;
 
 /// P8's upsample (`DECISIONS.md`, "3b-GI M3, the read pass"): the surface light at each pixel of a
-/// group's target, bilinear between GI texels, dropping samples inside something the pixel isn't
-/// in (design 3.2; "in" is the field's sign). `source` is the surface light; `in.uv` the domain's
+/// group's target, bilinear between GI texels, dropping samples inside an occluder (opacity ≥ 0.5)
+/// the pixel isn't in (design 3.2). `source` is the surface light; `in.uv` the domain's
 /// UV (rect, as a debug view); step the domain's size; amount what the light target stores of
 /// light (1 / 2 in 8-bit). Out: rgb the light, a 1 − sky visibility, so a target of 3b's lights,
 /// whose alpha stays 0, reads as the whole sky.
@@ -993,11 +1018,16 @@ const GI_READ_FS: &str = r#"
 @group(2) @binding(1) var emission: texture_2d<f32>;
 @group(2) @binding(2) var transmittance: texture_2d<f32>;
 
+fn blocked(p: vec2<i32>) -> bool {
+    let t = textureLoad(transmittance, p, 0);
+    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5;
+}
+
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
     let size = vec2<i32>(params.step);
     let at = in.uv * params.step;
     let here = clamp(vec2<i32>(floor(at)), vec2(0), size - 1);
-    let inside = textureLoad(field, here, 0).r < 0.0;
+    let inside = blocked(here);
     let g = at - 0.5;
     let base = vec2<i32>(floor(g));
     let f = g - floor(g);
@@ -1010,7 +1040,7 @@ const GI_READ_FS: &str = r#"
         let w = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
         let c = textureLoad(source, p, 0);
         plain += w * c;
-        if inside || textureLoad(field, p, 0).r >= 0.0 {
+        if inside || !blocked(p) {
             kept += w * c;
             weight += w;
         }
@@ -2011,20 +2041,20 @@ fn params(rect: [f32; 4], step: [f32; 2], amount: f32, taps: &[(f64, f64)]) -> V
 
 const ALL: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
-/// An offscreen params slot for GI's passes: as [`params`], with the first two taps' values
+/// An offscreen params slot for GI's passes: as [`params`], with the first three taps' values
 /// given whole.
 fn gi_params(
     rect: [f32; 4],
     step: [f32; 2],
     count: f32,
     amount: f32,
-    taps: [[f32; 4]; 2],
+    taps: [[f32; 4]; 3],
 ) -> Vec<u8> {
     let mut values: Vec<f32> = rect.to_vec();
     values.extend(step);
     values.extend([count, amount]);
     values.extend(taps.into_iter().flatten());
-    values.extend([0.0; 4 * (BLUR_TAPS - 2)]);
+    values.extend([0.0; 4 * (BLUR_TAPS - 3)]);
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
@@ -5696,38 +5726,44 @@ impl Renderer {
                 };
                 let levels = crate::gi::cascades(domain.size, gi_spacing);
                 let size = [domain.size.0 as f32, domain.size.1 as f32];
+                let placed = |c: &crate::gi::Cascade| c.placed(domain);
                 let mut slots = Vec::new();
                 for (i, c) in levels.iter().enumerate().rev() {
                     let above = levels.get(i + 1);
-                    let up = above.map_or((0, 0), |a| a.probes);
+                    let (offset, probes) = placed(c);
+                    let (up_offset, up) = above.map_or(((0, 0), (0, 0)), placed);
                     let rect = [
                         c.spacing as f32,
                         c.block as f32,
                         c.start as f32,
                         c.length as f32,
                     ];
-                    let tap = [
-                        c.probes.1 as f32,
-                        gi_emission_scale,
-                        up.0 as f32,
-                        up.1 as f32,
-                    ];
+                    let tap = [probes.1 as f32, gi_emission_scale, up.0 as f32, up.1 as f32];
                     let amount = if above.is_some() { 1.0 } else { 0.0 };
                     let has_lights = if table.lights.is_empty() { 0.0 } else { 1.0 };
-                    let unit = [domain.texel as f32, has_lights, 0.0, 0.0];
+                    let unit = [domain.texel as f32, 0.0, offset.0 as f32, offset.1 as f32];
+                    let up_tap = [up_offset.0 as f32, up_offset.1 as f32, has_lights, 0.0];
                     params_slots.push(gi_params(
                         rect,
                         size,
-                        c.probes.0 as f32,
+                        probes.0 as f32,
                         amount,
-                        [tap, unit],
+                        [tap, unit, up_tap],
                     ));
                     slots.push(params_slots.len() - 1);
                 }
                 let c = levels[0];
+                let (offset, probes) = placed(&c);
                 let rect = [c.spacing as f32, c.block as f32, 0.0, 0.0];
-                let (across, down) = (c.probes.0 as f32, c.probes.1 as f32);
-                params_slots.push(gi_params(rect, size, across, down, [[0.0; 4]; 2]));
+                let (across, down) = (probes.0 as f32, probes.1 as f32);
+                let tap = [offset.0 as f32, offset.1 as f32, 0.0, 0.0];
+                params_slots.push(gi_params(
+                    rect,
+                    size,
+                    across,
+                    down,
+                    [tap, [0.0; 4], [0.0; 4]],
+                ));
                 (slots, params_slots.len() - 1)
             })
             .collect();
@@ -5769,7 +5805,7 @@ impl Renderer {
             .map(|(rect, d)| {
                 let (rect, (_, domain)) = ((*rect)?, d.as_ref()?);
                 let size = [domain.size.0 as f32, domain.size.1 as f32];
-                params_slots.push(gi_params(rect, size, 0.0, write, [[0.0; 4]; 2]));
+                params_slots.push(gi_params(rect, size, 0.0, write, [[0.0; 4]; 3]));
                 Some(params_slots.len() - 1)
             })
             .collect();
@@ -5913,7 +5949,9 @@ impl Renderer {
             let spacing = self.gi.as_ref().map_or(1, |g| g.preset.quality().spacing);
             let levels = crate::gi::cascades(domain.size, spacing);
             let cascade_size = levels.iter().fold((1, 1), |(w, h), c| {
-                (w.max(c.probes.0 * c.block), h.max(c.probes.1 * c.block))
+                // A level's grid can lie part of a probe before the domain's corner.
+                let (across, down) = (c.probes.0 + 1, c.probes.1 + 1);
+                (w.max(across * c.block), h.max(down * c.block))
             });
             let fits = self.gi_inputs[i].as_ref().is_some_and(|g| {
                 g.emission.size == domain.size

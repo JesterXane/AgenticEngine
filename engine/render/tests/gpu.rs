@@ -2082,12 +2082,12 @@ fn gi_surfaces_take_the_light_just_outside() {
 }
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x416d12716b492b9c),
-    (Rasterizer::Lavapipe, 0x19b4369cadef08d7),
+    (Rasterizer::Warp, 0xa5761eebf8548775),
+    (Rasterizer::Lavapipe, 0xb40f2dfe1ed88b69),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x4f515bc618debdda),
-    (Rasterizer::Lavapipe, 0xca866d543b5af256),
+    (Rasterizer::Warp, 0x9fa75dde6bf3f98a),
+    (Rasterizer::Lavapipe, 0xe72cb7ce63eafd2a),
 ];
 
 #[test]
@@ -2261,4 +2261,54 @@ fn gi_overlapping_lights_both_arrive() {
         let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
         check_gi_cluster(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
     }
+}
+
+#[test]
+fn gi_irradiance_holds_still_while_panning() {
+    // Q3 (`DECISIONS.md`, "3b-GI M3, part (d)"): bit-identical at world-fixed points on WARP, and
+    // within lavapipe's half-float noise in its sprites' emission.
+    use common::gi::{
+        GI_PAN_SPEEDS, GI_SIZE, GiPanReport, draw_gi_pan, gi_pan_center, gi_pan_domain,
+        gi_pan_draws,
+    };
+    let pan = |gpu: &engine_render::gpu::Gpu, speed: f64, frames: u32, untidy: bool| {
+        let mut renderer = common::renderer(gpu, 1);
+        let target = Target::new(gpu, GI_SIZE);
+        let mut report = GiPanReport::default();
+        for frame in (0..frames).filter(|f| gi_pan_draws(speed, *f)) {
+            let center = gi_pan_center(speed, frame);
+            draw_gi_pan(gpu, &mut renderer, &target, center, frame == 0, untidy);
+            let d = gi_pan_domain(center);
+            if frame == 0 {
+                let read = block_on(renderer.read_gi_inputs(gpu, 0)).unwrap().domain;
+                assert_eq!(read, d, "the renderer's domain");
+            }
+            let surface = block_on(renderer.read_gi_surface(gpu, 0)).unwrap();
+            report.add(d, block_on(renderer.read_gi_irradiance(gpu, 0)).unwrap());
+            report.add_frame(
+                center,
+                &block_on(read_rgba(gpu, &target)).unwrap(),
+                d,
+                &surface,
+            );
+        }
+        report
+    };
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let share = if r == Rasterizer::Lavapipe {
+            0.002
+        } else {
+            0.0
+        };
+        for (speed, frames) in GI_PAN_SPEEDS {
+            pan(&gpu, speed, frames, false)
+                .check(&format!("{r:?} at {speed}"), share)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    pan(&gpu, 1.0, 240, true)
+        .check("WARP, untidy positions", 0.001)
+        .unwrap_or_else(|e| panic!("{e}"));
 }

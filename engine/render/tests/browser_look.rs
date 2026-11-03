@@ -523,12 +523,12 @@ async fn gi_surfaces_take_the_light_just_outside() {
 }
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0xf9f49fe96fb29b74),
-    (Rasterizer::WebGpu, 0x8e61e04de1b13719),
+    (Rasterizer::SwiftShader, 0x4d7f99610c92f49e),
+    (Rasterizer::WebGpu, 0xa081819fdb919faa),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0xddabffacf5ae0291),
-    (Rasterizer::WebGpu, 0x2da6235fec1bd74a),
+    (Rasterizer::SwiftShader, 0xfea75c37d621fdc1),
+    (Rasterizer::WebGpu, 0xd603337e7d66c3f6),
 ];
 
 #[wasm_bindgen_test]
@@ -645,4 +645,31 @@ async fn gi_spots_walls_and_clusters() {
     let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
     let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
     common::gi::check_gi_cluster(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+}
+
+#[wasm_bindgen_test]
+async fn gi_irradiance_holds_still_while_panning() {
+    // As `tests/gpu.rs`'s: bit-identical on both.
+    use common::gi::{
+        GI_PAN_SPEEDS, GI_SIZE, GiPanReport, draw_gi_pan, gi_pan_center, gi_pan_domain,
+        gi_pan_draws,
+    };
+    let (gpu, r) = browser_gpu().await.unwrap();
+    for (speed, frames) in GI_PAN_SPEEDS {
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        let mut report = GiPanReport::default();
+        for frame in (0..frames).filter(|f| gi_pan_draws(speed, *f)) {
+            let center = gi_pan_center(speed, frame);
+            draw_gi_pan(&gpu, &mut renderer, &target, center, frame == 0, false);
+            let d = gi_pan_domain(center);
+            let surface = renderer.read_gi_surface(&gpu, 0).await.unwrap();
+            report.add(d, renderer.read_gi_irradiance(&gpu, 0).await.unwrap());
+            let rgba = read_rgba(&gpu, &target).await.unwrap();
+            report.add_frame(center, &rgba, d, &surface);
+        }
+        report
+            .check(&format!("{r:?} at {speed}"), 0.0)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
 }

@@ -755,3 +755,28 @@ fn light_marks_reach_further_at_wider_spacing() {
     assert_eq!(gi_light_table(&pair, (64, 64), 2).counts, [2, 2]);
     assert_eq!(gi_light_table(&pair, (64, 64), 1).counts, [1, 1]);
 }
+
+#[test]
+fn probes_sit_on_a_grid_fixed_in_the_world() {
+    // `DECISIONS.md`, "3b-GI M3, part (d)": whatever the domain's corner, a level's probes keep
+    // their world positions.
+    use engine_render::gi::{Domain, cascades};
+    let level = cascades((144, 96), 1)[2];
+    assert_eq!(level.spacing, 4);
+    let at = |x: f64, y: f64| {
+        level.placed(&Domain {
+            origin: (x, y),
+            texel: 1.0,
+            size: (144, 96),
+        })
+    };
+    assert_eq!(at(0.0, 0.0), ((0, 0), (36, 24)));
+    assert_eq!(at(1.0, 0.0), ((1, 0), (37, 24)));
+    assert_eq!(at(-1.0, 6.0), ((3, 2), (37, 25)));
+    let half = Domain {
+        origin: (6.0, -10.0),
+        texel: 2.0,
+        size: (144, 96),
+    };
+    assert_eq!(level.placed(&half), ((3, 3), (37, 25)));
+}

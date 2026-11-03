@@ -1730,3 +1730,259 @@ pub fn gi_calibration_report(
     }
     report
 }
+
+/// The ambient over [`draw_gi_pan`].
+const GI_PAN_AMBIENT: [f32; 3] = [0.2, 0.2, 0.25];
+
+/// Q3's pan scene: a static lit scene that stays inside the domain however [`gi_pan_center`] moves
+/// the view, so no light or occluder enters or leaves it. `untidy` places its objects at positions
+/// that aren't whole or dyadic numbers.
+pub fn draw_gi_pan(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    center: (f64, f64),
+    load: bool,
+    untidy: bool,
+) {
+    use engine_render::light::{LightRange, PointLight};
+    let glow = TextureId(916);
+    if load {
+        let disc = GiShape {
+            id: glow,
+            at: (0, 0),
+            size: (6, 6),
+            shape: Shape::Disc {
+                center: (3.0, 3.0),
+                radius: 3.0,
+            },
+            alpha: 1.0,
+            tint: Color::WHITE,
+            part: Part::Glow,
+        };
+        let mut atlas = AtlasBuilder::new(4);
+        atlas.add(glow, gi_art(&disc));
+        atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+        renderer
+            .set_groups(vec![LayerGroup::new(-10..=10)])
+            .unwrap();
+        renderer
+            .set_gi(Some(Gi {
+                preset: GiPreset::High,
+                domains: vec![GiDomain::group(0..=0)],
+                bounce: 1.0,
+                sky: GiSky::Ambient,
+            }))
+            .unwrap();
+    }
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View { center, zoom: 1.0 });
+    let [r, g, b] = GI_PAN_AMBIENT;
+    let dim = Color::linear(r, g, b, 1.0);
+    let place = |tidy: (f64, f64), other: (f64, f64)| {
+        let (x, y) = if untidy { other } else { tidy };
+        Transform::at(x, y)
+    };
+    scene
+        .set_lighting(vec![LightRange::new(-10..=10, dim)])
+        .unwrap();
+    add_backdrop(&mut scene);
+    let rock = Visual::Sprite(white_sprite(8.0, Color::linear(0.5, 0.5, 0.5, 1.0)));
+    let at = place((-10.0, -14.0), (-10.3, -14.7));
+    scene.add(Pass::World, None, 0, rock, at);
+    let lamp = Visual::Sprite(Sprite {
+        texture: glow,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: (6 * PER) as f64,
+            height: (6 * PER) as f64,
+        },
+        size: (6.0, 6.0),
+        anchor: (0.0, 0.0),
+        tint: Color::glow(2.0, 1.0, 0.5),
+    });
+    let at = place((8.0, -12.0), (8.13, -12.37));
+    let node = scene.add(Pass::World, None, 0, lamp, at);
+    scene.set_lit(node, 0.0);
+    let red = Color::linear(1.5, 0.5, 0.25, 1.0);
+    let point = engine_render::light::Light::Point(PointLight::new(red, 40.0, 8.0));
+    let at = place((-4.5, 9.25), (-4.3, 9.1));
+    scene.add(Pass::World, None, 0, Visual::Light(point), at);
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// The view's centre on frame `frame` of a pan at `speed` logical pixels a frame: back and forth
+/// along a 48-long diagonal, so the scene stays in the domain (`DECISIONS.md`, "3b-GI M3, part
+/// (d)").
+pub fn gi_pan_center(speed: f64, frame: u32) -> (f64, f64) {
+    let travel = speed * frame as f64;
+    let along = (travel + 24.0).rem_euclid(96.0);
+    let x = if along < 48.0 { along } else { 96.0 - along } - 24.0;
+    (x, x * 0.25)
+}
+
+/// One pan's running comparison (Q3): each frame's irradiance against the last's at the world-fixed
+/// texels both hold, past one coarsest-probe spacing from either domain's edge.
+#[derive(Clone, Debug, Default)]
+pub struct GiPanReport {
+    pub frames: u32,
+    pub texels: u64,
+    pub changed: u64,
+    pub largest: f32,
+    /// The largest change over the larger value, where that value is at least 0.01.
+    pub largest_share: f32,
+    pub first: Option<String>,
+    /// The largest difference between a backdrop pixel and the fixed surface light at its exact
+    /// world position, after tone mapping.
+    pub largest_shown: f32,
+    last: Option<(engine_render::gi::Domain, Vec<[f32; 4]>)>,
+}
+
+impl GiPanReport {
+    pub fn add(&mut self, d: engine_render::gi::Domain, irradiance: Vec<[f32; 4]>) {
+        use engine_render::gi::cascades;
+        self.frames += 1;
+        if let Some((old, before)) = &self.last {
+            let coarsest =
+                |d: &engine_render::gi::Domain| cascades(d.size, 1).last().unwrap().spacing as i64;
+            let edge = coarsest(&d).max(coarsest(old));
+            let at = |d: &engine_render::gi::Domain| {
+                (
+                    (d.origin.0 / d.texel).round() as i64,
+                    (d.origin.1 / d.texel).round() as i64,
+                    d.size.0 as i64,
+                    d.size.1 as i64,
+                )
+            };
+            let (ax, ay, aw, ah) = at(old);
+            let (bx, by, bw, bh) = at(&d);
+            for y in (ay + edge).max(by + edge)..(ay + ah - edge).min(by + bh - edge) {
+                for x in (ax + edge).max(bx + edge)..(ax + aw - edge).min(bx + bw - edge) {
+                    let was = before[((y - ay) * aw + x - ax) as usize];
+                    let now = irradiance[((y - by) * bw + x - bx) as usize];
+                    self.texels += 1;
+                    if was != now {
+                        self.changed += 1;
+                        for k in 0..4 {
+                            let change = (was[k] - now[k]).abs();
+                            self.largest = self.largest.max(change);
+                            let top = was[k].abs().max(now[k].abs());
+                            if top >= 0.01 {
+                                self.largest_share = self.largest_share.max(change / top);
+                            }
+                        }
+                        if self.first.is_none() {
+                            self.first = Some(format!(
+                                "frame {}, world texel ({x}, {y}): {was:?} then {now:?}",
+                                self.frames
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        self.last = Some((d, irradiance));
+    }
+
+    /// Q3's image clause (`DECISIONS.md`, "3b-GI M3, part (d)"): each backdrop pixel of a frame
+    /// against the surface light at its exact world position, through ambient and tone mapping.
+    pub fn add_frame(
+        &mut self,
+        center: (f64, f64),
+        frame: &[u8],
+        d: engine_render::gi::Domain,
+        surface: &[[f32; 4]],
+    ) {
+        let (w, h) = (GI_SIZE.0 as i32, GI_SIZE.1 as i32);
+        let shown = |c: [f32; 3]| engine_render::finish::tone_map(c);
+        for y in 0..h {
+            for x in 0..w {
+                let wx = x as f64 + 0.5 - w as f64 / 2.0 + center.0;
+                let wy = y as f64 + 0.5 - h as f64 / 2.0 + center.1;
+                // Clear of what the scene draws, and of its positions' two variants.
+                let on = |x0: f64, y0: f64, x1: f64, y1: f64| {
+                    wx > x0 - 3.0 && wx < x1 + 3.0 && wy > y0 - 3.0 && wy < y1 + 3.0
+                };
+                if on(-10.3, -14.7, -2.0, -6.0) || on(8.0, -12.37, 14.13, -6.0) {
+                    continue;
+                }
+                let gx = (wx - d.origin.0) / d.texel - 0.5;
+                let gy = (wy - d.origin.1) / d.texel - 0.5;
+                let (ix, iy) = (gx.floor() as usize, gy.floor() as usize);
+                let (fx, fy) = ((gx - gx.floor()) as f32, (gy - gy.floor()) as f32);
+                let at = |dx: usize, dy: usize| surface[(iy + dy) * d.size.0 as usize + ix + dx];
+                let mut g = [0.0; 4];
+                let (a, b, c, e) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
+                for k in 0..4 {
+                    g[k] = (a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy)
+                        + (c[k] * (1.0 - fx) + e[k] * fx) * fy;
+                }
+                // The sRGB frame clamps at 1.
+                let want = shown([0, 1, 2].map(|k| (g[k] + GI_PAN_AMBIENT[k] * g[3]).min(1.0)));
+                // The range the frame's byte could have rounded from, so the readout's own
+                // rounding isn't counted.
+                let i = 4 * (y * w + x) as usize;
+                let byte = [frame[i], frame[i + 1], frame[i + 2]];
+                let linear = |v: f32| {
+                    let v = (v / 255.0).clamp(0.0, 1.0);
+                    if v <= 0.04045 {
+                        v / 12.92
+                    } else {
+                        engine_core::math::pow(((v + 0.055) / 1.055) as f64, 2.4) as f32
+                    }
+                };
+                let low = shown(byte.map(|b| linear(b as f32 - 0.5)));
+                let high = shown(byte.map(|b| linear(b as f32 + 0.5)));
+                for k in 0..3 {
+                    let off = (want[k] - high[k]).max(low[k] - want[k]).max(0.0);
+                    self.largest_shown = self.largest_shown.max(off);
+                }
+            }
+        }
+    }
+
+    /// Q3's bar: no texel changed by more than `share` of its value (0 is bit-identical), and no
+    /// pixel off the fixed light by more than 2/255.
+    pub fn check(&self, name: &str, share: f32) -> Result<(), String> {
+        eprintln!(
+            "GI pan, {name}: {} of {} changed, largest {} ({} of its value), image {}",
+            self.changed, self.texels, self.largest, self.largest_share, self.largest_shown
+        );
+        if self.texels == 0 {
+            return Err(format!("{name}: nothing compared"));
+        }
+        if (share == 0.0 && self.changed > 0) || self.largest_share > share {
+            return Err(format!("{name}: {self:?}"));
+        }
+        if self.largest_shown > 2.0 / 255.0 {
+            return Err(format!(
+                "{name}: the image is off by {}",
+                self.largest_shown
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The speeds and frame counts Q3 pans at.
+pub const GI_PAN_SPEEDS: [(f64, u32); 5] =
+    [(0.1, 240), (0.25, 240), (0.5, 240), (1.0, 240), (32.0, 32)];
+
+/// The domain a pan's view has at `center`, as the renderer works it out.
+pub fn gi_pan_domain(center: (f64, f64)) -> engine_render::gi::Domain {
+    let view = View { center, zoom: 1.0 };
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    engine_render::gi::domain(view, viewport, 1.0, GiPreset::High.quality())
+}
+
+/// Whether a pan needs drawing on `frame`: when the domain moves, since between moves the frame's
+/// inputs are the same, and every 16th frame all the same.
+pub fn gi_pan_draws(speed: f64, frame: u32) -> bool {
+    let domain = |frame: u32| gi_pan_domain(gi_pan_center(speed, frame)).origin;
+    frame == 0 || frame.is_multiple_of(16) || domain(frame) != domain(frame - 1)
+}

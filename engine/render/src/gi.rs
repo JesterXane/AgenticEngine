@@ -152,6 +152,22 @@ pub struct Cascade {
     pub length: f64,
 }
 
+impl Cascade {
+    /// Where this level's probes sit in `domain`, on a grid fixed in the world (`DECISIONS.md`,
+    /// "3b-GI M3, part (d)"): how many texels before the domain's corner the grid's cell around
+    /// that corner starts, and how many probes across and down reach the domain's far edges.
+    pub fn placed(&self, domain: &Domain) -> ((u32, u32), (u32, u32)) {
+        let axis = |origin: f64, size: u32| {
+            let texels = (origin / domain.texel).round() as i64;
+            let offset = texels.rem_euclid(self.spacing as i64) as u32;
+            (offset, (size + offset).div_ceil(self.spacing))
+        };
+        let (ox, across) = axis(domain.origin.0, domain.size.0);
+        let (oy, down) = axis(domain.origin.1, domain.size.1);
+        ((ox, oy), (across, down))
+    }
+}
+
 /// A domain's cascades, cascade 0 first: 4 directions at `spacing`, each level 4× the
 /// directions and 2× the spacing, intervals t0 × 4^i end to end with t0 = `spacing`, and N the
 /// fewest levels reaching the diagonal; the top may overrun it, and its rays stop at the domain's

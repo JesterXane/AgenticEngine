@@ -58,6 +58,7 @@ Seeds are `Rg16Uint` where it renders (WARP, lavapipe, SwiftShader's WebGL2 and 
 
 `DECISIONS.md`, "3b-GI M3" rows. GI needs `Rgba16Float` targets until M6's packed encoding: `set_gi` refuses it where they don't render (`pretend_no_half_float_targets`, hidden, reaches the refusal in tests).
 - **Geometry (`gi::cascades(size, spacing)`):** cascade 0 has 4 directions at the preset's probe spacing. Each level up has 4× the directions (a block of 2^(i+1) × 2^(i+1) texels per probe) and 2× the spacing. The intervals are t0 × 4^i end to end with t0 = the spacing, and N is the fewest levels reaching the domain's diagonal; the top may overrun it, and its rays stop at the domain's edge (`DECISIONS.md`, "3b-GI M3, the intervals").
+- **World-fixed probes (M3 part d):** the domain snaps to whole texels, and each level's probes sit on that level's own grid fixed in the world (`Cascade::placed`), so panning never moves one. Rays are computed relative to a whole texel near their probe, so their arithmetic doesn't depend on where the domain is. Cascade targets hold one more probe row and column.
 - **"gi cascade", one pass a level, top first:** each texel is one direction of one probe, probe-first, ping-ponging between two `Rgba16Float` targets sized for the largest level. A ray marches the field:
     - far from anything, it steps by the distance less 0.71;
     - within 1.5 texels, it walks the grid texel by texel;
@@ -72,7 +73,7 @@ Seeds are `Rg16Uint` where it renders (WARP, lavapipe, SwiftShader's WebGL2 and 
 ## P8, the read (M3 part b)
 
 `DECISIONS.md`, "3b-GI M3, part (b)" and "the read pass". A GI group has no 3b light pass.
-- **"gi read":** once per pixel, before the group's items, into a target of the group's size in the slot 3b's light buffer uses. It's the surface light, bilinear between GI texels, dropping samples inside something the pixel isn't in (design 3.2; "in" is the field's sign). Light goes in rgb, 1 − sky visibility in alpha, scaled as light targets are (light / 2 in 8-bit).
+- **"gi read":** once per pixel, before the group's items, into a target of the group's size in the slot 3b's light buffer uses. It's the surface light, bilinear between GI texels, dropping samples inside an occluder (opacity ≥ 0.5) the pixel isn't in (design 3.2). Light goes in rgb, 1 − sky visibility in alpha, scaled as light targets are (light / 2 in 8-bit).
 - **Items** read that one texel with the same shaders as 3b: rgb × mix(1, gi.rgb + ambient(layer) × visibility, lit). 3b's lights leave alpha 0, so other groups see the whole sky and render as before. Layers with no ambient range, and nodes set unlit, keep their color.
 - **Until later parts:** six-way pages draw through a second bind group with black maps, so mapped art lights flat, until M7.
 
@@ -119,6 +120,7 @@ Tests:
 - **Spots:** on the bar more than a probe spacing inside the inner edge, at most 0.5% of the on-axis value (or 1/255) more than one past the outer; edge values are printed for M5. Cone edges read soft at short range.
 - **Walls and clusters:** behind a tall wall at most 1% of the open value (0% on WARP); two lights sharing a cluster both arrive, on the sum of their curves.
 - **Near walls, not gated, for M5:** a light reads low on the lit side, 90–92% of 3b by 2 texels from a wall, 70% on the last free texel, then 109–126% on the wall's own first texels. The room's golden shows this as a thin band inside the walls.
+- **Q3, the pan** (`DECISIONS.md`, "3b-GI M3, part (d)"): at 0.1, 0.25, 0.5, 1 and 32 logical pixels a frame, irradiance at world-fixed texels, past one coarsest-probe spacing from the domain's edge, is bit-identical on WARP, SwiftShader and WebGPU; lavapipe within 0.2% of a value (its sprites' emission varies by a half-float step with screen position); untidy positions on WARP within 0.1%. Each backdrop pixel matches the fixed surface light at its world position within 2/255 after tone mapping.
 - **The refusal** without `Rgba16Float`.
 
-M2 is done (Nov 2, 2026). M3 parts (a), (b) and (c) are done (Nov 3, 2026); next is (d): Q3's pan test.
+M2 is done (Nov 2, 2026). M3 parts (a) to (d) are done (Nov 3, 2026); next is (e): the 1-to-1,000-light bench.
