@@ -4,7 +4,7 @@
 
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
-use engine_render::gi::{Gi, GiDebug, GiDomain, GiNode, GiPreset, GiSky, Occlusion};
+use engine_render::gi::{Gi, GiDebug, GiDomain, GiLayers, GiNode, GiPreset, GiSky, Occlusion};
 use engine_render::gpu::{Gpu, Target};
 use engine_render::groups::LayerGroup;
 use engine_render::image::Image;
@@ -667,6 +667,166 @@ pub fn check_gi_glow_unit(
         if h <= 0.0 || (s - h).abs() > tolerance * h {
             return Err(format!("{name}, sample {i}: {s} against High's {h}"));
         }
+    }
+    Ok(())
+}
+
+/// Draws a soft shape light, a gradient mesh light and a dusty light ray. With `gi`, GI's inject
+/// pass reads them on a `none` layer; without, they go through 3b's light buffer onto a white
+/// backdrop under black ambient, so the frame shows the buffer's input.
+pub fn draw_gi_lights(gpu: &Gpu, renderer: &mut Renderer, target: &Target, gi: bool) {
+    use engine_render::light::{Light, LightRange, Ray};
+    use engine_render::scene::MeshId;
+    use engine_render::shapes;
+    let cookie = TextureId(910);
+    let white = TextureId(911);
+    let mut atlas = AtlasBuilder::new(4);
+    let soft = GiShape {
+        id: cookie,
+        at: (0, 0),
+        size: (24, 24),
+        shape: Shape::SoftDisc {
+            center: (12.0, 12.0),
+            radius: 12.0,
+            ramp: 8.0,
+        },
+        alpha: 1.0,
+        tint: Color::WHITE,
+        part: Part::Binary,
+    };
+    atlas.add(cookie, gi_art(&soft));
+    atlas.add(white, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    let mesh = MeshId(910);
+    let stop = |offset, v| shapes::Stop {
+        offset,
+        color: Color::linear(v, v, v, 1.0),
+    };
+    let gradient = shapes::Shape {
+        parts: vec![shapes::Part::fill(
+            shapes::Path::rect(0.0, 0.0, 20.0, 20.0),
+            shapes::Paint::Linear {
+                start: (0.0, 0.0),
+                end: (20.0, 0.0),
+                stops: vec![stop(0.0, 0.1), stop(1.0, 0.8)],
+                spread: shapes::Spread::Pad,
+            },
+        )],
+        pen: None,
+    };
+    renderer.add_shape(gpu, mesh, gradient).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    let settings = gi.then_some(Gi {
+        preset: GiPreset::High,
+        domains: vec![GiDomain::group(0..=0)],
+        bounce: 1.0,
+        sky: GiSky::Ambient,
+    });
+    renderer.set_gi(settings).unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom: 1.0,
+    });
+    let sprite = |texture, size: f64, art: f64, tint| Sprite {
+        texture,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: art,
+            height: art,
+        },
+        size: (size, size),
+        anchor: (0.0, 0.0),
+        tint,
+    };
+    if gi {
+        scene.set_gi_layers(vec![GiLayers::none(-10..=10)]).unwrap();
+    } else {
+        scene
+            .set_lighting(vec![LightRange::new(-10..=10, Color::BLACK)])
+            .unwrap();
+        let backdrop = Visual::Sprite(sprite(white, 200.0, 4.0, Color::WHITE));
+        scene.add(
+            Pass::World,
+            None,
+            -1,
+            backdrop,
+            Transform::at(-100.0, -100.0),
+        );
+    }
+    let tint = Color::linear(0.6, 0.4, 0.2, 1.0);
+    let art = (24 * PER) as f64;
+    let shape_light = Visual::Light(Light::Sprite(sprite(cookie, 24.0, art, tint)));
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        shape_light,
+        Transform::at(-44.0, -28.0),
+    );
+    let mesh_light = Visual::Light(Light::Mesh {
+        mesh,
+        tint: Color::WHITE,
+    });
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        mesh_light,
+        Transform::at(-10.0, -28.0),
+    );
+    let ray = Ray {
+        length: 60.0,
+        widths: (6.0, 14.0),
+        softness: 0.5,
+        color: Color::linear(0.7, 0.5, 0.3, 1.0),
+        dust: 0.6,
+        dust_scale: 5.0,
+        speed: 0.0,
+    };
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Ray(ray)),
+        Transform::at(-30.0, 16.0),
+    );
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// Shape lights and rays emit exactly what they add to 3b's light buffer (design 4.6): each
+/// pixel of `frame` (the [`draw_gi_lights`] scene without GI, sRGB bytes) against the same point
+/// of `inputs`' emission (with GI), in linear light within 3/255, which 8-bit light / 2 allows.
+pub fn check_gi_lights(inputs: &GiInputData, frame: &[u8]) -> Result<(), String> {
+    let d = inputs.domain;
+    let (w, h) = GI_SIZE;
+    let (left, top) = (-(w as f64) / 2.0, -(h as f64) / 2.0);
+    let mut lit = 0;
+    for y in 0..h {
+        for x in 0..w {
+            let i = 4 * (y * w + x) as usize;
+            let c = Color::srgb8(frame[i], frame[i + 1], frame[i + 2], 255);
+            let tx = ((x as f64 + left - d.origin.0) / d.texel) as u32;
+            let ty = ((y as f64 + top - d.origin.1) / d.texel) as u32;
+            let e = inputs.emission[(ty * d.size.0 + tx) as usize];
+            for (got, want) in [(e[0], c.r), (e[1], c.g), (e[2], c.b)] {
+                if (got - want).abs() > 3.0 / 255.0 {
+                    return Err(format!("({x}, {y}): emission {e:?} against {c:?}"));
+                }
+            }
+            if c.r > 0.05 {
+                lit += 1;
+            }
+        }
+    }
+    if lit < 500 {
+        return Err(format!("only {lit} pixels lit"));
     }
     Ok(())
 }

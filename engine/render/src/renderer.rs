@@ -805,6 +805,39 @@ fn gi_color(in: Out) -> vec4<f32> {
 /// transmittance multiplies (binary: 0 at coverage × alpha ≥ the threshold; fractional:
 /// (1 − a) × mix(1, the straight color, a)); albedo goes over, weighted by opacity, the mean
 /// of 1 − transmittance. `globals.light` scales emission (1/8 into an 8-bit target).
+/// What a ray draws for GI's inject pass: its light, into emission alone.
+const RAY_GI_FS: &str = r#"
+struct GiOut {
+    @location(0) emission: vec4<f32>,
+    @location(1) albedo: vec4<f32>,
+    @location(2) transmittance: vec4<f32>,
+};
+
+fn gi_emission(in: Out) -> vec4<f32> {
+    return vec4(in.color.rgb * intensity(in) * globals.light, 0.0);
+}
+
+@fragment fn fs_gi(in: Out) -> GiOut {
+    var out: GiOut;
+    out.emission = gi_emission(in);
+    out.albedo = vec4(0.0);
+    out.transmittance = vec4(1.0);
+    return out;
+}
+
+@fragment fn fs_gi_emission(in: Out) -> @location(0) vec4<f32> {
+    return gi_emission(in);
+}
+
+@fragment fn fs_gi_albedo(in: Out) -> @location(0) vec4<f32> {
+    return vec4(0.0);
+}
+
+@fragment fn fs_gi_transmittance(in: Out) -> @location(0) vec4<f32> {
+    return vec4(1.0);
+}
+"#;
+
 const GI_FS: &str = r#"
 struct GiOut {
     @location(0) emission: vec4<f32>,
@@ -1927,6 +1960,7 @@ enum Kind {
     GiSprites(GiTarget),
     GiMeshes(GiTarget),
     GiText(GiTarget),
+    GiRays(GiTarget),
     /// A GI debug view in place of a group's items: a target as it is, or the distance field.
     GiView,
     GiFieldView,
@@ -2564,6 +2598,7 @@ impl Resources<'_> {
             (Some(t), Kind::Sprites) => Kind::GiSprites(t),
             (Some(t), Kind::Meshes) => Kind::GiMeshes(t),
             (Some(t), Kind::Text) => Kind::GiText(t),
+            (Some(t), Kind::Rays) => Kind::GiRays(t),
             (_, kind) => kind,
         };
         let pick = |item: Kind, light: Kind, six: Kind| match (items, setup.six) {
@@ -3446,6 +3481,7 @@ impl Renderer {
             Kind::GiSprites(t) => (Kind::Sprites, Some(t)),
             Kind::GiMeshes(t) => (Kind::Meshes, Some(t)),
             Kind::GiText(t) => (Kind::Text, Some(t)),
+            Kind::GiRays(t) => (Kind::Rays, Some(t)),
             other => (other, None),
         };
         let (kind, count) = match kind {
@@ -3528,7 +3564,8 @@ impl Renderer {
             | Kind::CountRays
             | Kind::GiSprites(_)
             | Kind::GiMeshes(_)
-            | Kind::GiText(_) => {
+            | Kind::GiText(_)
+            | Kind::GiRays(_) => {
                 unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
@@ -3557,14 +3594,12 @@ impl Renderer {
             Kind::Final => format!("{OFFSCREEN_SHADER}{}", final_fs()),
         };
         let source = match gi {
-            Some(_) => {
-                let color = match kind {
-                    Kind::Sprites => SPRITE_GI,
-                    Kind::Meshes => MESH_GI,
-                    _ => TEXT_GI,
-                };
-                format!("{source}{color}{GI_FS}")
-            }
+            Some(_) => match kind {
+                Kind::Sprites => format!("{source}{SPRITE_GI}{GI_FS}"),
+                Kind::Meshes => format!("{source}{MESH_GI}{GI_FS}"),
+                Kind::Rays => format!("{source}{RAY_GI_FS}"),
+                _ => format!("{source}{TEXT_GI}{GI_FS}"),
+            },
             None => source,
         };
         let desc = match kind {
@@ -3688,7 +3723,8 @@ impl Renderer {
             | Kind::CountRays
             | Kind::GiSprites(_)
             | Kind::GiMeshes(_)
-            | Kind::GiText(_) => {
+            | Kind::GiText(_)
+            | Kind::GiRays(_) => {
                 unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::DistortProcedural | Kind::DistortTexture => PipelineDesc {
@@ -5502,7 +5538,12 @@ impl Renderer {
                 inputs.domain = *domain;
             }
             for &t in gi_targets {
-                for kind in [Kind::GiSprites(t), Kind::GiMeshes(t), Kind::GiText(t)] {
+                for kind in [
+                    Kind::GiSprites(t),
+                    Kind::GiMeshes(t),
+                    Kind::GiText(t),
+                    Kind::GiRays(t),
+                ] {
                     self.pipeline(gpu, kind, gi_format(t), 1);
                 }
             }

@@ -693,6 +693,10 @@ pub fn batch_gi<'a>(
 ) -> Batches {
     use crate::gi::{Emission, Occlusion, role};
     let shade = |item: &DrawItem, node: &Affine| {
+        // Lights come back from `batch_items`, to emit below.
+        if matches!(item.visual, Visual::Light(_)) {
+            return Some(Shading::default());
+        }
         let r = role(item, &pass.gi_layers);
         if r.occludes.is_none() && r.emits.is_none() {
             return None;
@@ -711,6 +715,10 @@ pub fn batch_gi<'a>(
             let a = if c.a > 0.0 { c.a } else { 1.0 };
             [c.r / a, c.g / a, c.b / a, 0.0]
         };
+        let level = match item.visual {
+            Visual::Sprite(sprite) => gi_mip_level(&sprite, node),
+            _ => 0.0,
+        };
         Some(Shading {
             fog: [
                 occlusion,
@@ -718,13 +726,12 @@ pub fn batch_gi<'a>(
                 emission,
                 r.albedo.map_or(0.0, |_| 1.0),
             ],
-            fog_ramp: [color[0], color[1], color[2], gi_mip_level(item, node)],
+            fog_ramp: [color[0], color[1], color[2], level],
             light: r.albedo.map_or([0.0; 4], straight),
         })
     };
     let mut out = Batches::default();
-    // Lights never take part in GI's inputs (3b lights become emitters in M3).
-    let _ = batch_items(
+    let lights = batch_items(
         &mut out,
         pass,
         view,
@@ -735,16 +742,69 @@ pub fn batch_gi<'a>(
         &shade,
         false,
     );
+    for (light, node) in &lights {
+        push_gi_light(&mut out, light, *node, time, &region, &mesh_known);
+    }
     finish_stats(&mut out);
     out
 }
 
+/// Adds a light to GI's inject draws, emitting what it draws on any GI layer kind (`DECISIONS.md`,
+/// "3b-GI M3, part (b)"). Point lights enter through K2 instead.
+fn push_gi_light(
+    out: &mut Batches,
+    light: &Light,
+    node: Affine,
+    time: f64,
+    region: &impl Fn(TextureId) -> Option<Region>,
+    mesh_known: &impl Fn(MeshId) -> bool,
+) {
+    let emits = |level| Shading {
+        fog: [0.0, 0.0, 1.0, 0.0],
+        fog_ramp: [0.0, 0.0, 0.0, level],
+        light: [0.0; 4],
+    };
+    let (source, instance) = match light {
+        Light::Point(_) => return,
+        Light::Ray(ray) => {
+            if ray.check().is_err() {
+                out.stats.skipped += 1;
+                return;
+            }
+            let n = out.ray_instances.len() as u32;
+            out.ray_instances.push(ray_instance(ray, node, time));
+            push_draw(&mut out.draws, Source::Rays, n);
+            return;
+        }
+        Light::Sprite(sprite) => {
+            let shading = emits(gi_mip_level(sprite, &node));
+            match sprite_instance(sprite, node, region, shading) {
+                Some(drawn) => drawn,
+                None => {
+                    out.stats.skipped += 1;
+                    return;
+                }
+            }
+        }
+        Light::Mesh { mesh, tint } => {
+            if !mesh_known(*mesh) {
+                out.stats.skipped += 1;
+                return;
+            }
+            match mesh_instance(*mesh, *tint, node, emits(0.0)) {
+                Some(drawn) => drawn,
+                None => return,
+            }
+        }
+    };
+    let n = out.instances.len() as u32;
+    out.instances.push(instance);
+    push_draw(&mut out.draws, source, n);
+}
+
 /// The mip level at which a sprite's art covers one GI texel's footprint: log2 of art texels per
 /// GI texel along its longer drawn side, at least 0 (0 for other visuals).
-fn gi_mip_level(item: &DrawItem, node: &Affine) -> f32 {
-    let Visual::Sprite(sprite) = item.visual else {
-        return 0.0;
-    };
+fn gi_mip_level(sprite: &Sprite, node: &Affine) -> f32 {
     let [a, b, c, d, ..] = node.m;
     let (w, h) = sprite.size;
     let across = (a * a + b * b).sqrt() * w;

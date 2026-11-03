@@ -41,6 +41,7 @@ Decided (`DECISIONS.md`, "3b-GI M2" rows):
     - **Transmittance** multiplies: binary is 0 where a ≥ the threshold; fractional is (1 − a) × mix(1, straight color, a).
     - **Albedo** goes over, weighted by opacity, the mean of 1 − transmittance.
 - **Blending:** where the adapter has `DownlevelFlags::INDEPENDENT_BLEND` (`Capabilities::independent_blend`), one pass writes all three targets. Elsewhere one pass runs per target. Measured: true on WARP and lavapipe, false on SwiftShader's WebGL2.
+- **Lights (M3 part b):** every `Light::Sprite`, `Light::Mesh` and `Light::Ray` draws into emission with its tint, on any GI layer kind (`DECISIONS.md`, "3b-GI M3, part (b)"). Point and spot lights enter through K2 in part (c). `Visual::Ray` stays out, since it draws additively in the air.
 - **`Renderer::read_gi_inputs(gpu, group)`** reads a group's targets back as `GiInputData { domain, emission, albedo, transmittance }`, for tests and debugging.
 
 ## The distance field, P2 to P4 (M2 part c1)
@@ -94,6 +95,7 @@ Tests:
 
   Texels within 2 texels of a surface are counted, not held to the per-texel bar. Up to 2% may miss, and every miss is printed. On WARP today: a 3.8% mean and 2 misses of 376. Medium's figures are printed for M5 and M6, not gated (`DECISIONS.md`, "3b-GI M3, the intervals").
 - **A glow's brightness** at Medium and at zoom 2 against High, read at the same world points: within 25% and 5%. Without the world unit, Medium is 38% low and zoom 2 doubles.
+- **Shape lights and rays** (design 4.6's check, on all four rasterizers): a soft sprite, a gradient mesh and a dusty ray, drawn once through 3b's light buffer onto a white backdrop and once into emission on a `none` layer, agree at every pixel within 3/255 in linear light.
 - **The refusal** without `Rgba16Float`.
 
 M2 is done (Nov 2, 2026). M3 part (a) is done; next is (b): P8, the GI groups' lighting from the irradiance.

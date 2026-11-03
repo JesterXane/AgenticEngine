@@ -2045,3 +2045,20 @@ fn gi_irradiance_at_medium_is_reported() {
         assert!(report.lit > 0, "{r:?}: {report:?}");
     }
 }
+
+#[test]
+fn gi_shape_lights_and_rays_emit_what_they_add_to_the_light_buffer() {
+    // Design 4.6's check, for `DECISIONS.md`, "3b-GI M3, part (b)".
+    use common::gi::{GI_SIZE, check_gi_lights, draw_gi_lights};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        draw_gi_lights(&gpu, &mut renderer, &target, false);
+        let frame = block_on(engine_render::gpu::read_pixels(&gpu, &target)).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        draw_gi_lights(&gpu, &mut renderer, &target, true);
+        let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
+        check_gi_lights(&inputs, &frame).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}

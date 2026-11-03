@@ -489,3 +489,20 @@ async fn gi_glow_brightness_doesnt_follow_scale_or_zoom() {
         .and_then(|_| check_gi_glow_unit("zoom 2", 0.05, &results[0], &results[2]))
         .unwrap_or_else(|e| panic!("{r:?}: {e}"));
 }
+
+#[wasm_bindgen_test]
+async fn gi_shape_lights_and_rays_emit_what_they_add_to_the_light_buffer() {
+    // As `tests/gpu.rs`'s.
+    use common::gi::{GI_SIZE, check_gi_lights, draw_gi_lights};
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, GI_SIZE);
+    draw_gi_lights(&gpu, &mut renderer, &target, false);
+    let frame = engine_render::gpu::read_pixels(&gpu, &target)
+        .await
+        .unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    draw_gi_lights(&gpu, &mut renderer, &target, true);
+    let inputs = renderer.read_gi_inputs(&gpu, 0).await.unwrap();
+    check_gi_lights(&inputs, &frame).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+}

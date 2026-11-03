@@ -620,3 +620,48 @@ fn cascades_cover_the_domain_by_fours() {
         assert!(top.start < diagonal, "no level lies wholly past it");
     }
 }
+
+#[test]
+fn shape_lights_and_rays_batch_as_emitters() {
+    // `DECISIONS.md`, "3b-GI M3, part (b)": every shape light and light ray emits what it draws,
+    // on any GI layer kind; point lights wait for K2; a ray in the air still only draws.
+    let mut scene = Scene::default();
+    scene.set_gi_layers(vec![GiLayers::none(0..=0)]).unwrap();
+    let Visual::Sprite(cookie) = art(8.0, Color::linear(0.5, 0.25, 1.0, 1.0)) else {
+        unreachable!()
+    };
+    let at = Transform::IDENTITY;
+    let lights = [
+        Visual::Light(Light::Sprite(cookie)),
+        Visual::Light(Light::Mesh {
+            mesh: MeshId(3),
+            tint: Color::WHITE,
+        }),
+        Visual::Light(Light::Ray(Ray::new(40.0, 8.0, Color::WHITE))),
+        Visual::Light(Light::Point(PointLight::new(Color::WHITE, 30.0, 10.0))),
+        Visual::Ray(Ray::new(40.0, 8.0, Color::WHITE)),
+    ];
+    for visual in lights {
+        scene.add(Pass::World, None, 0, visual, at);
+    }
+    let frame = scene.frame(1.0, (96.0, 64.0));
+    let b = batch_gi(
+        &frame.world,
+        engine_render::transform::Affine::IDENTITY,
+        0.0,
+        region,
+        |_| true,
+        |_, _| None,
+    );
+    assert_eq!(b.instances.len(), 2, "the cookie and the mesh");
+    assert_eq!(b.instances[0].fog, [0.0, 0.0, 1.0, 0.0], "emits its art");
+    assert_eq!(b.instances[1].fog, [0.0, 0.0, 1.0, 0.0], "emits its paint");
+    // 64 art texels over 8 GI texels: 8 a texel, mip level 3.
+    assert_eq!(b.instances[0].fog_ramp, [0.0, 0.0, 0.0, 3.0]);
+    assert_eq!(b.ray_instances.len(), 1, "the light ray, not the air's");
+    assert!(b.light_instances.is_empty(), "no point lights");
+    assert!(b.light_draws.is_empty(), "all in the inject pass's draws");
+    let sources: Vec<Source> = b.draws.iter().map(|d| d.source).collect();
+    assert!(sources.contains(&Source::Page(0)), "{sources:?}");
+    assert!(sources.contains(&Source::Rays), "{sources:?}");
+}
