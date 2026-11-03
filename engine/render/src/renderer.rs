@@ -33,7 +33,9 @@
 //!   rays add ([`LIGHT_FORMAT_8BIT`] stores light / 2 in 8-bit). The group's sprite, mesh and
 //!   text shaders then read it at their pixel: `rgb *= mix(1, ambient + light, lit)`, before
 //!   fog. A lit frame always draws through layer groups (an implicit one at least), so 8-bit
-//!   never draws it straight.
+//!   never draws it straight. A group with GI has no light pass: its light target holds GI's light
+//!   on surfaces, with what the pixel can't see of the sky in alpha (`DECISIONS.md`, "3b-GI M3, the
+//!   read pass").
 //! - **Six-way light maps** (`DECISIONS.md`, "Six-way painted light maps"): atlas pages with
 //!   lit art carry two map pages, bound beside the color page. A group with point lights that
 //!   draws such a page renders four light targets at once: undirected light, the point lights'
@@ -274,7 +276,7 @@ fn lit_mapped(
     let a = textureSampleGrad(map_a, page_sampler, uv, dx, dy);
     let b = textureSampleGrad(map_b, page_sampler, uv, dx, dy);
     let l = lights_at(position);
-    let undirected = light.rgb + l.u.rgb;
+    let undirected = ambient_seen(light.rgb, l) + l.u.rgb;
     let flat = undirected + l.c.rgb;
     var n = vec3(a.r - b.r, a.g - b.g, b.b - a.b);
     let size = length(n);
@@ -813,10 +815,61 @@ fn depth(p: vec2<i32>, size: vec2<i32>) -> f32 {
             return vec4(0.0, 0.0, 0.0, 1.0);
         }
         if !blocked(p) {
-            return textureLoad(source, p, 0);
+            // The free texels in the 5×5 around where it lands, so neighbours landing a texel apart along a
+            // stepped edge agree.
+            var sum = vec4(0.0);
+            var n = 0.0;
+            for (var dy = -2; dy <= 2; dy++) {
+                for (var dx = -2; dx <= 2; dx++) {
+                    let t = p + vec2(dx, dy);
+                    if t.x >= 0 && t.y >= 0 && t.x < size.x && t.y < size.y && !blocked(t) {
+                        sum += textureLoad(source, t, 0);
+                        n += 1.0;
+                    }
+                }
+            }
+            return sum / n;
         }
     }
     return vec4(0.0);
+}
+"#;
+
+/// P8's upsample (`DECISIONS.md`, "3b-GI M3, the read pass"): the surface light at each pixel of a
+/// group's target, bilinear between GI texels, dropping samples inside something the pixel isn't
+/// in (design 3.2; "in" is the field's sign). `source` is the surface light; `in.uv` the domain's
+/// UV (rect, as a debug view); step the domain's size; amount what the light target stores of
+/// light (1 / 2 in 8-bit). Out: rgb the light, a 1 − sky visibility, so a target of 3b's lights,
+/// whose alpha stays 0, reads as the whole sky.
+const GI_READ_FS: &str = r#"
+@group(2) @binding(0) var field: texture_2d<f32>;
+@group(2) @binding(1) var emission: texture_2d<f32>;
+@group(2) @binding(2) var transmittance: texture_2d<f32>;
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let size = vec2<i32>(params.step);
+    let at = in.uv * params.step;
+    let here = clamp(vec2<i32>(floor(at)), vec2(0), size - 1);
+    let inside = textureLoad(field, here, 0).r < 0.0;
+    let g = at - 0.5;
+    let base = vec2<i32>(floor(g));
+    let f = g - floor(g);
+    var kept = vec4(0.0);
+    var weight = 0.0;
+    var plain = vec4(0.0);
+    for (var k = 0; k < 4; k++) {
+        let o = vec2(k % 2, k / 2);
+        let p = clamp(base + o, vec2(0), size - 1);
+        let w = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
+        let c = textureLoad(source, p, 0);
+        plain += w * c;
+        if inside || textureLoad(field, p, 0).r >= 0.0 {
+            kept += w * c;
+            weight += w;
+        }
+    }
+    let c = select(plain, kept / max(weight, 1e-4), weight > 1e-4);
+    return vec4(c.rgb, 1.0 - c.a) * params.amount;
 }
 "#;
 
@@ -968,12 +1021,18 @@ fn lights_at(position: vec4<f32>) -> Lights {
     return l;
 }
 
+// The layer's ambient, as much as this pixel sees the sky: the light target's alpha is what it
+// doesn't see, 0 for 3b's lights (`DECISIONS.md`, "3b-GI M3, the read pass").
+fn ambient_seen(ambient: vec3<f32>, l: Lights) -> vec3<f32> {
+    return ambient * (1.0 - l.u.a);
+}
+
 fn lit(c: vec4<f32>, light: vec4<f32>, position: vec4<f32>) -> vec4<f32> {
     if light.w == 0.0 {
         return c;
     }
     let l = lights_at(position);
-    let sum = light.rgb + l.u.rgb + l.c.rgb;
+    let sum = ambient_seen(light.rgb, l) + l.u.rgb + l.c.rgb;
     return vec4(c.rgb * mix(vec3(1.0), sum, light.w), c.a);
 }
 "#;
@@ -1936,6 +1995,9 @@ struct Page {
     bind_group: wgpu::BindGroup,
     /// Whether the page has six-way light maps.
     maps: bool,
+    /// A page with maps, bound with none, as a GI group draws it until M7 (`DECISIONS.md`, "3b-GI
+    /// M3, part (b)").
+    flat: Option<wgpu::BindGroup>,
     /// Its textures (color, then any maps), for [`Renderer::gpu_memory`].
     textures: Vec<wgpu::Texture>,
 }
@@ -2018,6 +2080,8 @@ enum Kind {
     GiIntegrate,
     /// Occluder texels take the light just past their surface.
     GiSurface,
+    /// The surface light upsampled into a group's light target.
+    GiRead,
 }
 
 /// Which of GI's inject targets a pipeline writes.
@@ -2435,6 +2499,7 @@ struct GiInputs {
     irradiance_bind: wgpu::BindGroup,
     /// The light on surfaces: irradiance, with occluders' texels taken from just outside.
     surface: Target,
+    surface_bind: wgpu::BindGroup,
 }
 
 impl GiInputs {
@@ -2499,6 +2564,7 @@ impl GiInputs {
         let irradiance = Target::with_format(gpu, size, half);
         let irradiance_bind = bind(&irradiance);
         let surface = Target::with_format(gpu, size, half);
+        let surface_bind = bind(&surface);
         GiInputs {
             group: 0,
             domain: crate::gi::Domain {
@@ -2522,6 +2588,7 @@ impl GiInputs {
             irradiance,
             irradiance_bind,
             surface,
+            surface_bind,
         }
     }
 }
@@ -2595,6 +2662,8 @@ struct Setup<'a> {
     count: bool,
     /// GI's inject pass, into these targets.
     gi: Option<GiTarget>,
+    /// Draw pages with maps without them: an item pass in a GI group.
+    flat_maps: bool,
 }
 
 impl Resources<'_> {
@@ -2681,7 +2750,8 @@ impl Resources<'_> {
                         pass,
                         pick(Kind::Sprites, Kind::LightSprites, Kind::SixLightSprites),
                     );
-                    pass.set_bind_group(1, &page.bind_group, &[]);
+                    let flat = page.flat.as_ref().filter(|_| setup.flat_maps);
+                    pass.set_bind_group(1, flat.unwrap_or(&page.bind_group), &[]);
                     pass.set_vertex_buffer(
                         0,
                         instance_slice(self.instances, &draw.instances, INSTANCE_BYTES),
@@ -3627,6 +3697,7 @@ impl Renderer {
             Kind::GiCascade => format!("{OFFSCREEN_SHADER}{GI_CASCADE_FS}"),
             Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_INTEGRATE_FS}"),
             Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_SURFACE_FS}"),
+            Kind::GiRead => format!("{OFFSCREEN_SHADER}{GI_READ_FS}"),
             Kind::GiFieldView => format!("{OFFSCREEN_SHADER}{GI_FIELD_VIEW_FS}"),
             Kind::GiSeed | Kind::GiJump | Kind::GiDistance => {
                 let s = if self.gi_seed_format == wgpu::TextureFormat::Rg16Uint {
@@ -3903,8 +3974,12 @@ impl Renderer {
                 blend: None,
                 samples,
             },
-            Kind::GiSurface => PipelineDesc {
-                label: "gi surface",
+            Kind::GiSurface | Kind::GiRead => PipelineDesc {
+                label: if kind == Kind::GiRead {
+                    "gi read"
+                } else {
+                    "gi surface"
+                },
                 entry: "fs",
                 format,
                 source: &source,
@@ -4550,6 +4625,7 @@ impl Renderer {
         Page {
             bind_group,
             maps: false,
+            flat: None,
             textures: vec![texture.clone()],
         }
     }
@@ -5112,35 +5188,38 @@ impl Renderer {
             Some([a, b]) => [a, b],
             None => [&self.black, &self.black],
         };
-        let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("atlas page"),
-            layout: &self.sprite_page_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&color),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(a),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(b),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: self.page_alpha[straight as usize].as_entire_binding(),
-                },
-            ],
-        });
+        let bind = |a: &wgpu::TextureView, b: &wgpu::TextureView| {
+            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("atlas page"),
+                layout: &self.sprite_page_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&color),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(a),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(b),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: self.page_alpha[straight as usize].as_entire_binding(),
+                    },
+                ],
+            })
+        };
         Page {
-            bind_group,
+            bind_group: bind(a, b),
             maps: maps.is_some(),
+            flat: maps.is_some().then(|| bind(&self.black, &self.black)),
             textures,
         }
     }
@@ -5435,12 +5514,12 @@ impl Renderer {
             .collect();
         // A GI debug view's slot: the map from the group target's UV to its domain's, through
         // the group's view (a scale and a shift), and the view's scale.
-        let gi_view_slots: Vec<Option<usize>> = groups
+        let gi_maps: Vec<Option<[f32; 4]>> = groups
             .iter()
             .zip(&layouts)
             .zip(&gi_domains)
             .map(|((group, layout), d)| {
-                let (view, (_, domain)) = (self.gi_debug?, d.as_ref()?);
+                let (_, domain) = d.as_ref()?;
                 let [s, _, _, sy, tx, ty] = group.frame.world.view.m;
                 let extent = |n: u32| domain.texel * n as f64;
                 let (w, h) = (extent(domain.size.0), extent(domain.size.1));
@@ -5449,12 +5528,29 @@ impl Renderer {
                     (-tx / s - domain.origin.0) / w,
                     (-ty / sy - domain.origin.1) / h,
                 ];
+                Some([shift[0], shift[1], scale[0], scale[1]].map(|v| v as f32))
+            })
+            .collect();
+        let gi_view_slots: Vec<Option<usize>> = gi_maps
+            .iter()
+            .map(|rect| {
+                let (view, rect) = (self.gi_debug?, (*rect)?);
                 let amount = match view {
                     crate::gi::GiDebug::Emission if !caps.half_float_targets => 8.0,
                     _ => 1.0,
                 };
-                let rect = [shift[0], shift[1], scale[0], scale[1]].map(|v| v as f32);
                 params_slots.push(params(rect, [0.0; 2], amount, &[]));
+                Some(params_slots.len() - 1)
+            })
+            .collect();
+        // Each GI group's read of the surface light into its light target.
+        let gi_read_slots: Vec<Option<usize>> = gi_maps
+            .iter()
+            .zip(&gi_domains)
+            .map(|(rect, d)| {
+                let (rect, (_, domain)) = ((*rect)?, d.as_ref()?);
+                let size = [domain.size.0 as f32, domain.size.1 as f32];
+                params_slots.push(gi_params(rect, size, 0.0, write, [[0.0; 4]; 2]));
                 Some(params_slots.len() - 1)
             })
             .collect();
@@ -5714,7 +5810,8 @@ impl Renderer {
                     None => {}
                 }
             }
-            if !light_runs[i].is_empty() {
+            let reads_gi = gi_domains[i].is_some();
+            if reads_gi || !light_runs[i].is_empty() {
                 // Six-way when the group has point lights and draws a page with maps.
                 let points = batches.light_draws[light_runs[i].clone()]
                     .iter()
@@ -5727,7 +5824,7 @@ impl Renderer {
                         }
                         _ => false,
                     });
-                let six = points && mapped;
+                let six = points && mapped && !reads_gi;
                 let slot = &mut self.group_lights[i];
                 if slot
                     .as_ref()
@@ -5736,8 +5833,12 @@ impl Renderer {
                     let (layout, black) = (&self.light_layout, &self.black);
                     *slot = Some(light_targets(gpu, layout, black, light_format, size, six));
                 }
-                for kind in if six { SIX_LIGHT_KINDS } else { LIGHT_KINDS } {
-                    self.pipeline(gpu, kind, light_format, 1);
+                if reads_gi {
+                    self.pipeline(gpu, Kind::GiRead, light_format, 1);
+                } else {
+                    for kind in if six { SIX_LIGHT_KINDS } else { LIGHT_KINDS } {
+                        self.pipeline(gpu, kind, light_format, 1);
+                    }
                 }
             }
             if distorts[i] {
@@ -5864,6 +5965,7 @@ impl Renderer {
                             velocity: false,
                             count: false,
                             gi: Some(t),
+                            flat_maps: false,
                         };
                         resources.draw(&mut pass, draws, &setup, timer, &query);
                     }
@@ -5940,11 +6042,35 @@ impl Renderer {
                 let binds = [&inputs.irradiance_bind, &inputs.field_bind];
                 field_pass("gi surface", &inputs.surface, Kind::GiSurface, &binds, 0);
             }
-            // The group's lights, added into its light buffer.
+            // A GI group's light target holds the surface light, read once per pixel; another
+            // group's lights add into its light buffer.
+            let gi_read = match (&self.gi_inputs[i], gi_read_slots[i]) {
+                (Some(inputs), Some(slot)) => Some((inputs, slot)),
+                _ => None,
+            };
             let light = match self.group_lights[i]
                 .as_ref()
-                .filter(|_| !light_runs[i].is_empty())
+                .filter(|_| gi_read.is_some() || !light_runs[i].is_empty())
             {
+                Some(light) if gi_read.is_some() => {
+                    let (inputs, slot) = gi_read.unwrap();
+                    costs.push(PassCost::new("gi read", light.size));
+                    let query = timer.begin_pass("gi read", &mut encoder);
+                    {
+                        let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+                        let view = &light.views[0];
+                        let mut pass =
+                            begin_pass(&mut encoder, "gi read", view, None, clear, &query);
+                        let key = (Kind::GiRead, light_format, 1);
+                        pass.set_pipeline(&self.pipelines[&key]);
+                        pass.set_bind_group(0, &inputs.surface_bind, &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
+                        pass.set_bind_group(2, &inputs.field_bind, &[]);
+                        pass.draw(0..3, 0..1);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                    &light.bind_group
+                }
                 Some(light) => {
                     costs.push(PassCost {
                         attachments: light.views.len() as u32,
@@ -5962,6 +6088,7 @@ impl Renderer {
                             velocity: false,
                             count: false,
                             gi: None,
+                            flat_maps: false,
                         };
                         let draws = &batches.light_draws[light_runs[i].clone()];
                         resources.draw(&mut pass, draws, &setup, timer, &query);
@@ -6009,6 +6136,7 @@ impl Renderer {
                     velocity: motion.is_some(),
                     count: false,
                     gi: None,
+                    flat_maps: gi_read.is_some(),
                 };
                 let inputs = self.gi_inputs[i].as_ref();
                 match (self.gi_debug, inputs, gi_view_slots[i]) {
@@ -6119,6 +6247,7 @@ impl Renderer {
                         velocity: false,
                         count: false,
                         gi: None,
+                        flat_maps: false,
                     };
                     let draws = &batches.distortion_draws[distortion_runs[i].clone()];
                     resources.draw(&mut pass, draws, &setup, timer, &query);
@@ -6253,6 +6382,7 @@ impl Renderer {
             velocity: false,
             count: false,
             gi: None,
+            flat_maps: false,
         };
         costs.push(PassCost {
             samples: self.samples,
@@ -6503,6 +6633,7 @@ impl Renderer {
                 velocity: false,
                 count: true,
                 gi: None,
+                flat_maps: false,
             };
             resources.draw(&mut pass, &batches.draws, &setup, timer, &query);
         }

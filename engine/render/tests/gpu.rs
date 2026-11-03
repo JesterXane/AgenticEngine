@@ -2080,3 +2080,86 @@ fn gi_surfaces_take_the_light_just_outside() {
             .unwrap_or_else(|e| panic!("{r:?}: {e}"));
     }
 }
+
+const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x416d12716b492b9c),
+    (Rasterizer::Lavapipe, 0x19b4369cadef08d7),
+];
+const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xd77822ada9a88040),
+    (Rasterizer::Lavapipe, 0x8f2b443a985d95e0),
+];
+
+#[test]
+fn gi_groups_shade_by_the_light_on_surfaces() {
+    // P8 (`DECISIONS.md`, "3b-GI M3, part (b)" and "the read pass").
+    use common::gi::{GI_SIZE, check_gi_lit, draw_gi_lit_scene};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        draw_gi_lit_scene(&gpu, &mut renderer, &target);
+        let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
+        let surface = block_on(renderer.read_gi_surface(&gpu, 0)).unwrap();
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        let name = "gi-lit";
+        check_gi_lit(&inputs, &surface, &rgba)
+            .unwrap_or_else(|e| panic!("{r:?}: {e}{}", write_failure(name, r, GI_SIZE, &rgba)));
+        assert_pixels(name, r, GI_SIZE, &rgba, &GI_LIT_GOLDENS);
+    }
+}
+
+#[test]
+fn gi_ambient_reaches_what_sees_the_sky() {
+    // No 3b light pass in a GI group, and rays leaving the domain see the layer's ambient.
+    use common::gi::{GI_SIZE, check_gi_room, draw_gi_room};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        draw_gi_room(&gpu, &mut renderer, &target);
+        let labels: Vec<&str> = renderer
+            .last_frame_cost()
+            .unwrap()
+            .passes
+            .iter()
+            .map(|p| p.label)
+            .collect();
+        assert!(labels.contains(&"gi read"), "{labels:?}");
+        assert!(!labels.contains(&"light"), "{labels:?}");
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        let name = "gi-room";
+        check_gi_room(&rgba)
+            .unwrap_or_else(|e| panic!("{r:?}: {e}{}", write_failure(name, r, GI_SIZE, &rgba)));
+        assert_pixels(name, r, GI_SIZE, &rgba, &GI_ROOM_GOLDENS);
+    }
+}
+
+#[test]
+fn gi_read_keeps_a_walls_far_side_off_its_dark_side() {
+    // Design 3.2's occlusion-guarded upsample, at Medium.
+    use common::gi::{GI_SIZE, check_gi_guard, draw_gi_guard};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        draw_gi_guard(&gpu, &mut renderer, &target);
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        check_gi_guard(&rgba).unwrap_or_else(|e| {
+            panic!("{r:?}: {e}{}", write_failure("gi-guard", r, GI_SIZE, &rgba))
+        });
+    }
+}
+
+#[test]
+fn gi_lights_mapped_art_flat_until_m7() {
+    use common::gi::{GI_SIZE, check_gi_mapped, draw_gi_mapped};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        draw_gi_mapped(&gpu, &mut renderer, &target);
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        check_gi_mapped(&rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}

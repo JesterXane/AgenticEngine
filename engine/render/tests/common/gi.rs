@@ -174,35 +174,44 @@ pub fn draw_gi_inputs_scene_at(
         center: (0.0, 0.0),
         zoom: 1.0,
     });
-    for s in &shapes {
-        let (w, h) = (s.size.0 as f64, s.size.1 as f64);
-        let visual = Visual::Sprite(Sprite {
-            texture: s.id,
-            source: Rect {
-                x: 0.0,
-                y: 0.0,
-                width: w * PER as f64,
-                height: h * PER as f64,
-            },
-            size: (w, h),
-            anchor: (0.0, 0.0),
-            tint: s.tint,
-        });
-        let at = Transform {
-            translation: (s.at.0 as f64, s.at.1 as f64),
-            ..Transform::IDENTITY
-        };
-        let node = scene.add(Pass::World, None, 0, visual, at);
-        let gi = match s.part {
-            Part::Fractional => Some(GiNode::occluder(Occlusion::Transmittance)),
-            Part::Emitter([r, g, b]) => Some(GiNode::emitter(Color::linear(r, g, b, 1.0))),
-            Part::Binary | Part::Glow => None,
-        };
-        scene.set_gi(node, gi).unwrap();
-    }
+    add_gi_shapes(&mut scene, &shapes);
     let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
     let frame = scene.frame(1.0, viewport);
     renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// Adds the scene's shapes to `scene` on layer 0, giving each one's node.
+fn add_gi_shapes(scene: &mut Scene, shapes: &[GiShape]) -> Vec<engine_core::world::Handle> {
+    shapes
+        .iter()
+        .map(|s| {
+            let (w, h) = (s.size.0 as f64, s.size.1 as f64);
+            let visual = Visual::Sprite(Sprite {
+                texture: s.id,
+                source: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: w * PER as f64,
+                    height: h * PER as f64,
+                },
+                size: (w, h),
+                anchor: (0.0, 0.0),
+                tint: s.tint,
+            });
+            let at = Transform {
+                translation: (s.at.0 as f64, s.at.1 as f64),
+                ..Transform::IDENTITY
+            };
+            let node = scene.add(Pass::World, None, 0, visual, at);
+            let gi = match s.part {
+                Part::Fractional => Some(GiNode::occluder(Occlusion::Transmittance)),
+                Part::Emitter([r, g, b]) => Some(GiNode::emitter(Color::linear(r, g, b, 1.0))),
+                Part::Binary | Part::Glow => None,
+            };
+            scene.set_gi(node, gi).unwrap();
+            node
+        })
+        .collect()
 }
 
 /// What one GI texel must hold: emission, the straight albedo where something occludes, and
@@ -831,9 +840,12 @@ pub fn check_gi_lights(inputs: &GiInputData, frame: &[u8]) -> Result<(), String>
     Ok(())
 }
 
-/// Checks the surface pass (`DECISIONS.md`, "3b-GI M3, part (b)"): free texels keep their
-/// irradiance; an occluder's texel holds that of a free texel just past its surface, so within
-/// its depth and 2 texels; and some occluder texels are lit, where a probe inside sees nothing.
+/// Checks the surface pass (`DECISIONS.md`, "3b-GI M3, part (b)" and "wall speckle"): free texels
+/// keep their irradiance; an occluder's texel holds a mean of free texels' just past its surface,
+/// so within the range of those within its depth and 4 texels; some occluder texels are lit, where
+/// a probe inside sees nothing; and at most 100 zigzags (a texel brighter or darker than both its
+/// neighbours along a row or column by over 0.01, in red and sky visibility), which a single
+/// landing texel exceeds.
 pub fn check_gi_surface(
     inputs: &GiInputData,
     distance: &[f32],
@@ -845,8 +857,6 @@ pub fn check_gi_surface(
         let t = inputs.transmittance[i];
         1.0 - (t[0] + t[1] + t[2]) / 3.0 >= 0.5
     };
-    let same =
-        |a: [f32; 4], b: [f32; 4]| (0..4).all(|c| (a[c] - b[c]).abs() <= 0.01 + 0.02 * b[c].abs());
     let mut lit = 0;
     for y in 0..h {
         for x in 0..w {
@@ -863,24 +873,436 @@ pub fn check_gi_surface(
             if surface[i][0] > 0.01 {
                 lit += 1;
             }
-            let reach = distance[i].abs().ceil() as i32 + 2;
-            let mut found = surface[i] == [0.0, 0.0, 0.0, 1.0];
+            if surface[i] == [0.0, 0.0, 0.0, 1.0] {
+                continue;
+            }
+            let reach = distance[i].abs().ceil() as i32 + 4;
+            let (mut low, mut high) = ([f32::MAX; 4], [f32::MIN; 4]);
             for ny in (y - reach).max(0)..(y + reach + 1).min(h) {
                 for nx in (x - reach).max(0)..(x + reach + 1).min(w) {
                     let n = (ny * w + nx) as usize;
-                    found = found || (!opaque(n) && same(surface[i], irradiance[n]));
+                    if !opaque(n) {
+                        for c in 0..4 {
+                            low[c] = low[c].min(irradiance[n][c]);
+                            high[c] = high[c].max(irradiance[n][c]);
+                        }
+                    }
                 }
             }
-            if !found {
-                return Err(format!(
-                    "occluder ({x}, {y}), depth {}: {:?}",
-                    distance[i], surface[i]
-                ));
+            for c in 0..4 {
+                let margin = 0.01 + 0.02 * high[c].abs();
+                if surface[i][c] < low[c] - margin || surface[i][c] > high[c] + margin {
+                    return Err(format!(
+                        "occluder ({x}, {y}), depth {}: {:?} outside {low:?} to {high:?}",
+                        distance[i], surface[i]
+                    ));
+                }
             }
         }
     }
     if lit < 100 {
         return Err(format!("only {lit} occluder texels lit"));
+    }
+    let mut zigzags = 0;
+    let (uw, uh) = (w as usize, h as usize);
+    for y in 1..uh - 1 {
+        for x in 1..uw - 1 {
+            let i = y * uw + x;
+            if !opaque(i) {
+                continue;
+            }
+            for (a, b) in [(i - 1, i + 1), (i - uw, i + uw)] {
+                if !opaque(a) || !opaque(b) {
+                    continue;
+                }
+                for c in [0, 3] {
+                    let (l, m, r) = (surface[a][c], surface[i][c], surface[b][c]);
+                    if (m - l) * (m - r) > 0.0 && (m - l).abs().min((m - r).abs()) > 0.01 {
+                        zigzags += 1;
+                    }
+                }
+            }
+        }
+    }
+    if zigzags > 100 {
+        return Err(format!("{zigzags} zigzags on occluders, at most 100"));
+    }
+    Ok(())
+}
+
+/// The ambient over [`draw_gi_lit_scene`].
+pub const GI_LIT_AMBIENT: [f32; 3] = [0.10, 0.12, 0.18];
+const GI_WHITE: TextureId = TextureId(912);
+
+fn white_sprite(size: f64, tint: Color) -> Sprite {
+    Sprite {
+        texture: GI_WHITE,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 4.0,
+            height: 4.0,
+        },
+        size: (size, size),
+        anchor: (0.0, 0.0),
+        tint,
+    }
+}
+
+/// A backdrop that takes light and takes no part in GI.
+fn add_backdrop(scene: &mut Scene) {
+    let backdrop = Visual::Sprite(white_sprite(400.0, Color::WHITE));
+    let at = Transform::at(-200.0, -200.0);
+    let node = scene.add(Pass::World, None, -1, backdrop, at);
+    scene.set_gi(node, Some(GiNode::none())).unwrap();
+}
+
+/// GI's input scene over a white backdrop, under [`GI_LIT_AMBIENT`] (P8): the glow and the
+/// emitter unlit, so they read as themselves.
+pub fn draw_gi_lit_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    use engine_render::light::LightRange;
+    let shapes = gi_shapes();
+    let mut atlas = AtlasBuilder::new(4);
+    for s in &shapes {
+        atlas.add(s.id, gi_art(s));
+    }
+    atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GiPreset::High,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom: 1.0,
+    });
+    let [r, g, b] = GI_LIT_AMBIENT;
+    scene
+        .set_lighting(vec![LightRange::new(-10..=10, Color::linear(r, g, b, 1.0))])
+        .unwrap();
+    add_backdrop(&mut scene);
+    for (shape, node) in shapes.iter().zip(add_gi_shapes(&mut scene, &shapes)) {
+        if matches!(shape.part, Part::Glow | Part::Emitter(_)) {
+            scene.set_lit(node, 0.0);
+        }
+    }
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// Items shade by the surface light (`DECISIONS.md`, "3b-GI M3, part (b)"): rgb × (gi.rgb +
+/// ambient × gi.a), through the frame's sRGB bytes. White backdrop pixels clear of anything by 2
+/// texels, and the grey binary rock's solid middle, within 5/255 in linear light, which 8-bit
+/// light / 2 allows; light above 2 clamps in 8-bit and is skipped. High, so a pixel is a texel.
+pub fn check_gi_lit(
+    inputs: &GiInputData,
+    surface: &[[f32; 4]],
+    frame: &[u8],
+) -> Result<(), String> {
+    let d = inputs.domain;
+    let (w, h) = GI_SIZE;
+    let (left, top) = (-(w as f64) / 2.0, -(h as f64) / 2.0);
+    // Nothing draws within 2 texels, even what doesn't occlude.
+    let shapes = gi_shapes();
+    let open_at = |x: i32, y: i32| {
+        let (wx, wy) = (x + left as i32, y + top as i32);
+        !shapes.iter().any(|s| {
+            let (sw, sh) = (s.size.0 as i32, s.size.1 as i32);
+            wx >= s.at.0 - 2 && wx < s.at.0 + sw + 2 && wy >= s.at.1 - 2 && wy < s.at.1 + sh + 2
+        })
+    };
+    let [ar, ag, ab] = GI_LIT_AMBIENT;
+    let ambient = [ar, ag, ab];
+    let (mut free, mut rock, mut brighter) = (0, 0, 0);
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let i = 4 * (y as usize * w as usize + x as usize);
+            let c = Color::srgb8(frame[i], frame[i + 1], frame[i + 2], 255);
+            let got = [c.r, c.g, c.b];
+            let tx = ((x as f64 + left - d.origin.0) / d.texel) as i32;
+            let ty = ((y as f64 + top - d.origin.1) / d.texel) as i32;
+            let g = surface[(ty * d.size.0 as i32 + tx) as usize];
+            let light = [0, 1, 2].map(|k| g[k] + ambient[k] * g[3]);
+            let in_rock = (x - 16).pow(2) + (y - 20).pow(2) <= 4;
+            let open = open_at(x, y);
+            let albedo = if in_rock {
+                rock += 1;
+                0.6
+            } else if open {
+                free += 1;
+                1.0
+            } else {
+                continue;
+            };
+            for k in 0..3 {
+                if light[k] > 1.95 {
+                    continue;
+                }
+                let want = (albedo * light[k]).min(1.0);
+                if (got[k] - want).abs() > 5.0 / 255.0 {
+                    return Err(format!(
+                        "({x}, {y}) channel {k}: {} against {want} (light {g:?})",
+                        got[k]
+                    ));
+                }
+            }
+            if light[0] > 1.5 * ambient[0] {
+                brighter += 1;
+            }
+        }
+    }
+    if rock == 0 || free < 500 || brighter < 100 {
+        return Err(format!(
+            "{rock} rock, {free} free, {brighter} brighter than ambient"
+        ));
+    }
+    Ok(())
+}
+
+/// A sealed room under strong ambient, with a point light inside (dark until K2), a sprite on a
+/// layer outside the ambient's range and a node set unlit, for [`check_gi_room`].
+pub fn draw_gi_room(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    use engine_render::light::{Light, LightRange, PointLight};
+    let mut atlas = AtlasBuilder::new(4);
+    atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GiPreset::High,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom: 1.0,
+    });
+    let half = Color::linear(0.5, 0.5, 0.5, 1.0);
+    scene
+        .set_lighting(vec![LightRange::new(-10..=4, half)])
+        .unwrap();
+    add_backdrop(&mut scene);
+    // The room's walls, 4 thick: its inside runs from -16 to 16 across and -12 to 12 down.
+    for (x, y, across, down) in [
+        (-20.0, -16.0, 40.0, 4.0),
+        (-20.0, 12.0, 40.0, 4.0),
+        (-20.0, -16.0, 4.0, 32.0),
+        (16.0, -16.0, 4.0, 32.0),
+    ] {
+        let wall = Visual::Sprite(Sprite {
+            size: (across, down),
+            ..white_sprite(1.0, Color::WHITE)
+        });
+        scene.add(Pass::World, None, 0, wall, Transform::at(x, y));
+    }
+    let lamp = Visual::Light(Light::Point(PointLight::new(Color::WHITE, 30.0, 10.0)));
+    scene.add(Pass::World, None, 0, lamp, Transform::at(0.0, 0.0));
+    // Top-left of the view, out of the room: beyond the ambient's range, and set unlit.
+    let tint = Color::linear(0.25, 0.25, 0.25, 1.0);
+    let beyond = Visual::Sprite(white_sprite(6.0, tint));
+    let node = scene.add(Pass::World, None, 8, beyond, Transform::at(-46.0, -30.0));
+    scene.set_gi(node, Some(GiNode::none())).unwrap();
+    let unlit = Visual::Sprite(white_sprite(6.0, tint));
+    let node = scene.add(Pass::World, None, 0, unlit, Transform::at(-36.0, -30.0));
+    scene.set_gi(node, Some(GiNode::none())).unwrap();
+    scene.set_lit(node, 0.0);
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// The sky reaches what it can see (`DECISIONS.md`, "3b-GI M3, base cascades"): none inside the
+/// sealed room, even with a point light there; what the room leaves outside; about half on a
+/// wall's outer face, since it faces away from half the sky. What ambient doesn't cover, or a node set unlit, keeps
+/// its color.
+pub fn check_gi_room(frame: &[u8]) -> Result<(), String> {
+    let (w, _) = GI_SIZE;
+    let at = |wx: i32, wy: i32| {
+        let (x, y) = ((wx + 48) as usize, (wy + 32) as usize);
+        let i = 4 * (y * w as usize + x);
+        Color::srgb8(frame[i], frame[i + 1], frame[i + 2], 255).r
+    };
+    let near = |name: &str, got: f32, want: f32, within: f32| {
+        if (got - want).abs() > within {
+            return Err(format!("{name}: {got}, expected {want} within {within}"));
+        }
+        Ok(())
+    };
+    near("inside the room", at(0, 0), 0.0, 0.01)?;
+    // The room's corners span 55 of 360 degrees from here, so it sees 0.847 of the sky.
+    near("in the open", at(40, 26), 0.4236, 0.01)?;
+    near("beyond the ambient's range", at(-43, -27), 0.25, 0.02)?;
+    near("set unlit", at(-33, -27), 0.25, 0.02)?;
+    near("the outer face", at(0, -15), 0.25, 0.1)?;
+    Ok(())
+}
+
+/// A wall one GI texel thick at Medium with a bright glow to its right, so the wall's texels take
+/// bright light from the right, and a mapped sprite beside a plain one on the left's shadow-free
+/// side, for [`check_gi_guard`].
+pub fn draw_gi_guard(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    let glow = TextureId(913);
+    let mut atlas = AtlasBuilder::new(4);
+    let disc = GiShape {
+        id: glow,
+        at: (0, 0),
+        size: (16, 16),
+        shape: Shape::Disc {
+            center: (8.0, 8.0),
+            radius: 8.0,
+        },
+        alpha: 1.0,
+        tint: Color::WHITE,
+        part: Part::Glow,
+    };
+    atlas.add(glow, gi_art(&disc));
+    atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GiPreset::Medium,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom: 1.0,
+    });
+    scene
+        .set_lighting(vec![engine_render::light::LightRange::new(
+            -10..=10,
+            Color::BLACK,
+        )])
+        .unwrap();
+    add_backdrop(&mut scene);
+    let wall = Visual::Sprite(Sprite {
+        size: (2.0, 400.0),
+        ..white_sprite(1.0, Color::WHITE)
+    });
+    scene.add(Pass::World, None, 0, wall, Transform::at(-6.0, -200.0));
+    let lamp = Visual::Sprite(Sprite {
+        texture: glow,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: (16 * PER) as f64,
+            height: (16 * PER) as f64,
+        },
+        size: (16.0, 16.0),
+        anchor: (0.0, 0.0),
+        tint: Color::glow(4.0, 4.0, 4.0),
+    });
+    let node = scene.add(Pass::World, None, 0, lamp, Transform::at(8.0, -8.0));
+    scene.set_lit(node, 0.0);
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// Design 3.2's guard: the wall's texels hold bright light from its far side, which must not reach
+/// the pixels on its dark side. Each pixel in the row just left of the wall is no brighter than
+/// the row 4 further left, by 2/255; and light does arrive on the wall's right.
+pub fn check_gi_guard(frame: &[u8]) -> Result<(), String> {
+    let (w, h) = GI_SIZE;
+    let at = |wx: i32, wy: i32| {
+        let (x, y) = ((wx + w as i32 / 2) as usize, (wy + h as i32 / 2) as usize);
+        let i = 4 * (y * w as usize + x);
+        Color::srgb8(frame[i], frame[i + 1], frame[i + 2], 255).r
+    };
+    for y in [-20, -10, 0, 10, 20] {
+        let (beside, further) = (at(-7, y), at(-11, y));
+        if beside > further + 2.0 / 255.0 {
+            return Err(format!(
+                "row {y}: beside the wall {beside}, further off {further}"
+            ));
+        }
+    }
+    if at(-2, 0) < 0.1 {
+        return Err(format!("the lit side reads {}", at(-2, 0)));
+    }
+    Ok(())
+}
+
+/// Two sprites side by side under a glow, one with maps whose front map is half (so it would read
+/// half as bright if its maps were used), and a group with GI (`DECISIONS.md`, "3b-GI M3, part
+/// (b)": mapped art lights flat until M7).
+pub fn draw_gi_mapped(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    let (mapped, plain) = (TextureId(914), TextureId(915));
+    let solid = || Image::new((4, 4), vec![255; 64]).unwrap();
+    let flat_a = Image::new((4, 4), [128, 128, 128, 255].repeat(16)).unwrap();
+    let flat_b = Image::new((4, 4), [128, 128, 128, 0].repeat(16)).unwrap();
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.add_lit(mapped, solid(), [flat_a, flat_b]);
+    atlas.add(plain, solid());
+    atlas.add(GI_WHITE, solid());
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GiPreset::High,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom: 1.0,
+    });
+    let half = Color::linear(0.5, 0.5, 0.5, 1.0);
+    scene
+        .set_lighting(vec![engine_render::light::LightRange::new(-10..=10, half)])
+        .unwrap();
+    for (texture, x) in [(mapped, -12.0), (plain, 4.0)] {
+        let art = Visual::Sprite(Sprite {
+            texture,
+            ..white_sprite(8.0, Color::WHITE)
+        });
+        let node = scene.add(Pass::World, None, 0, art, Transform::at(x, -4.0));
+        scene.set_gi(node, Some(GiNode::none())).unwrap();
+    }
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// The mapped and plain sprites of [`draw_gi_mapped`] read the same, and lit.
+pub fn check_gi_mapped(frame: &[u8]) -> Result<(), String> {
+    let (w, h) = GI_SIZE;
+    let at = |wx: i32, wy: i32| {
+        let (x, y) = ((wx + w as i32 / 2) as usize, (wy + h as i32 / 2) as usize);
+        frame[4 * (y * w as usize + x)]
+    };
+    let (mapped, plain) = (at(-8, 0), at(8, 0));
+    if mapped.abs_diff(plain) > 1 || plain < 100 {
+        return Err(format!("mapped {mapped}, plain {plain}"));
     }
     Ok(())
 }

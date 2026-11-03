@@ -521,3 +521,60 @@ async fn gi_surfaces_take_the_light_just_outside() {
     common::gi::check_gi_surface(&inputs, &distance, &irradiance, &surface)
         .unwrap_or_else(|e| panic!("{r:?}: {e}"));
 }
+
+const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::SwiftShader, 0xf9f49fe96fb29b74),
+    (Rasterizer::WebGpu, 0x8e61e04de1b13719),
+];
+const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::SwiftShader, 0x636bdc2462a34f43),
+    (Rasterizer::WebGpu, 0xdfbe33b447765bfc),
+];
+
+#[wasm_bindgen_test]
+async fn gi_groups_shade_by_the_light_on_surfaces() {
+    // As `tests/gpu.rs`'s.
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, common::gi::GI_SIZE);
+    common::gi::draw_gi_lit_scene(&gpu, &mut renderer, &target);
+    let inputs = renderer.read_gi_inputs(&gpu, 0).await.unwrap();
+    let surface = renderer.read_gi_surface(&gpu, 0).await.unwrap();
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::gi::check_gi_lit(&inputs, &surface, &rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    assert_pixels("gi-lit", r, common::gi::GI_SIZE, &rgba, &GI_LIT_GOLDENS);
+}
+
+#[wasm_bindgen_test]
+async fn gi_ambient_reaches_what_sees_the_sky() {
+    // As `tests/gpu.rs`'s.
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, common::gi::GI_SIZE);
+    common::gi::draw_gi_room(&gpu, &mut renderer, &target);
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::gi::check_gi_room(&rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    assert_pixels("gi-room", r, common::gi::GI_SIZE, &rgba, &GI_ROOM_GOLDENS);
+}
+
+#[wasm_bindgen_test]
+async fn gi_read_keeps_a_walls_far_side_off_its_dark_side() {
+    // As `tests/gpu.rs`'s.
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, common::gi::GI_SIZE);
+    common::gi::draw_gi_guard(&gpu, &mut renderer, &target);
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::gi::check_gi_guard(&rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+}
+
+#[wasm_bindgen_test]
+async fn gi_lights_mapped_art_flat_until_m7() {
+    // As `tests/gpu.rs`'s.
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, common::gi::GI_SIZE);
+    common::gi::draw_gi_mapped(&gpu, &mut renderer, &target);
+    let rgba = read_rgba(&gpu, &target).await.unwrap();
+    common::gi::check_gi_mapped(&rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+}

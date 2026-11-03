@@ -65,7 +65,14 @@ Seeds are `Rg16Uint` where it renders (WARP, lavapipe, SwiftShader's WebGL2 and 
 - **The merge (the bilinear fix, `DECISIONS.md`, "3b-GI M3, the bilinear fix"):** for each of the four upper probes, the ray runs from this probe's interval start to where that probe's interval begins, and that probe's four child directions merge through it. Out: rgb light, a the transmittance to the sky beyond.
 - **"gi integrate":** irradiance, `Rgba16Float` at the domain's size. Each texel takes the bilinear blend of cascade 0's probes, each the mean of its 4 directions: rgb the mean light, a the sky's visibility. `Renderer::read_gi_irradiance(gpu, group)` reads it back. All the targets are counted in GPU memory.
 
-- **"gi surface" (M3 part b, the first half of P7):** `Rgba16Float` at the domain's size. Free texels keep their irradiance. Occluder texels, where a probe sees nothing, take that of the free texel just past the surface, walking out along the field's gradient by the depth. A walk leaving the domain sees what a ray leaving it does: no light, the whole sky. `Renderer::read_gi_surface(gpu, group)` reads it back. M4 adds the bounce and checks it against Q9.
+- **"gi surface" (M3 part b, the first half of P7):** `Rgba16Float` at the domain's size. Free texels keep their irradiance. Occluder texels, where a probe sees nothing, walk out along the field's gradient by the depth and take the mean of the free texels in the 5×5 around where they land (`DECISIONS.md`, "3b-GI M3, wall speckle"). A walk leaving the domain sees what a ray leaving it does: no light, the whole sky. `Renderer::read_gi_surface(gpu, group)` reads it back. M4 adds the bounce and checks it against Q9.
+
+## P8, the read (M3 part b)
+
+`DECISIONS.md`, "3b-GI M3, part (b)" and "the read pass". A GI group has no 3b light pass.
+- **"gi read":** once per pixel, before the group's items, into a target of the group's size in the slot 3b's light buffer uses. It's the surface light, bilinear between GI texels, dropping samples inside something the pixel isn't in (design 3.2; "in" is the field's sign). Light goes in rgb, 1 − sky visibility in alpha, scaled as light targets are (light / 2 in 8-bit).
+- **Items** read that one texel with the same shaders as 3b: rgb × mix(1, gi.rgb + ambient(layer) × visibility, lit). 3b's lights leave alpha 0, so other groups see the whole sky and render as before. Layers with no ambient range, and nodes set unlit, keep their color.
+- **Until later parts:** point and spot lights give no light in a GI group until part (c)'s K2; six-way pages draw through a second bind group with black maps, so mapped art lights flat, until M7.
 
 ## Debug views (M2 part b3)
 
@@ -98,7 +105,13 @@ Tests:
   Texels within 2 texels of a surface are counted, not held to the per-texel bar. Up to 2% may miss, and every miss is printed. On WARP today: a 3.8% mean and 2 misses of 376. Medium's figures are printed for M5 and M6, not gated (`DECISIONS.md`, "3b-GI M3, the intervals").
 - **A glow's brightness** at Medium and at zoom 2 against High, read at the same world points: within 25% and 5%. Without the world unit, Medium is 38% low and zoom 2 doubles.
 - **Shape lights and rays** (design 4.6's check, on all four rasterizers): a soft sprite, a gradient mesh and a dusty ray, drawn once through 3b's light buffer onto a white backdrop and once into emission on a `none` layer, agree at every pixel within 3/255 in linear light.
-- **Surfaces** (on all four rasterizers): free texels hold exactly their irradiance; each occluder texel holds that of a free texel within its depth and 2 texels; and occluder texels are lit, where before this pass they read 0.
+- **Surfaces** (on all four rasterizers): free texels hold exactly their irradiance; each occluder texel lies within the range of free texels within its depth and 4 texels; occluder texels are lit, where before this pass they read 0; and at most 100 zigzags in the scene (87 on WARP; a single landing texel gives 189).
+- **The read** (on all four rasterizers, with goldens `gi-lit` and `gi-room`, recorded Nov 3, 2026):
+    - pixels against the surface light and ambient: the white backdrop and the grey rock's middle, within 5/255 in linear light;
+    - a sealed room under ambient: black inside even with a point light there; 0.4236 in the open, where the room's corners span 55° of the sky; about half on a wall's outer face; a layer beyond the ambient's range and a node set unlit keep their color;
+    - no "light" pass in the frame's costs, and a "gi read" pass;
+    - the guard at Medium: a wall one GI texel thick with a bright glow on its far side leaves its dark side unlit. Removing the guard reads 0.92 there against 0 further off;
+    - a mapped sprite reads the same as a plain one.
 - **The refusal** without `Rgba16Float`.
 
-M2 is done (Nov 2, 2026). M3 part (a) is done; next is (b): P8, the GI groups' lighting from the irradiance.
+M2 is done (Nov 2, 2026). M3 parts (a) and (b) are done (Nov 3, 2026); next is (c): K2, the light table and the Karis calibration test.
