@@ -608,6 +608,24 @@ const GI_DISTANCE_FS: &str = r#"
 }
 "#;
 
+/// The DistanceField view (`DECISIONS.md`, "3b-GI M2, part (c)"): outside occluders, grey rising
+/// with distance, saturating at 48 GI texels, with a darker line every 8; inside, red deepening
+/// with depth (over 16 texels).
+const GI_FIELD_VIEW_FS: &str = r#"
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let d = textureSampleLevel(source, source_sampler, in.uv, 0.0).r;
+    if d < 0.0 {
+        let depth = min(-d / 16.0, 1.0);
+        return vec4(0.3 + 0.6 * depth, 0.05, 0.05, 1.0);
+    }
+    var grey = min(d / 48.0, 1.0);
+    if fract(d / 8.0) < 0.1 {
+        grey = grey * 0.5;
+    }
+    return vec4(vec3(grey), 1.0);
+}
+"#;
+
 /// What a sprite draws for GI's inject pass: its art at the mip level matching a GI texel's
 /// footprint (the instance's fog ramp's w), premultiplied, times its tint.
 const SPRITE_GI: &str = r#"
@@ -1743,8 +1761,9 @@ enum Kind {
     GiSprites(GiTarget),
     GiMeshes(GiTarget),
     GiText(GiTarget),
-    /// A GI debug view in place of a group's items.
+    /// A GI debug view in place of a group's items: a target as it is, or the distance field.
     GiView,
+    GiFieldView,
     /// The distance field: seeds, a JFA step, and the signed distance.
     GiSeed,
     GiJump,
@@ -2151,10 +2170,12 @@ struct GiInputs {
     albedo_bind: wgpu::BindGroup,
     /// The transmittance bound to be read (the distance field's passes).
     transmittance_bind: wgpu::BindGroup,
-    /// The JFA's two seed targets, each bound to be read, and the signed distance in GI texels.
+    /// The JFA's two seed targets, each bound to be read, and the signed distance in GI texels,
+    /// bound to be drawn.
     seeds: [Target; 2],
     seed_binds: [wgpu::BindGroup; 2],
     distance: Target,
+    distance_bind: wgpu::BindGroup,
 }
 
 impl GiInputs {
@@ -2199,6 +2220,7 @@ impl GiInputs {
             })
         });
         let distance = Target::with_format(gpu, size, wgpu::TextureFormat::R16Float);
+        let distance_bind = bind(&distance);
         GiInputs {
             group: 0,
             domain: crate::gi::Domain {
@@ -2215,6 +2237,7 @@ impl GiInputs {
             seeds,
             seed_binds,
             distance,
+            distance_bind,
         }
     }
 }
@@ -3293,6 +3316,7 @@ impl Renderer {
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
+            Kind::GiFieldView => format!("{OFFSCREEN_SHADER}{GI_FIELD_VIEW_FS}"),
             Kind::GiSeed | Kind::GiJump | Kind::GiDistance => {
                 let s = if self.gi_seed_format == wgpu::TextureFormat::Rg16Uint {
                     "u32"
@@ -3569,10 +3593,10 @@ impl Renderer {
                 blend: None,
                 samples,
             },
-            Kind::Over | Kind::Blur | Kind::GiView => PipelineDesc {
+            Kind::Over | Kind::Blur | Kind::GiView | Kind::GiFieldView => PipelineDesc {
                 label: match kind {
                     Kind::Blur => "blur",
-                    Kind::GiView => "gi view",
+                    Kind::GiView | Kind::GiFieldView => "gi view",
                     _ => "composite",
                 },
                 entry: "fs",
@@ -5195,8 +5219,14 @@ impl Renderer {
             for kind in ITEM_KINDS {
                 self.pipeline(gpu, kind, group_format, samples);
             }
-            if self.gi_debug.is_some() && gi_domains[i].is_some() {
-                self.pipeline(gpu, Kind::GiView, group_format, samples);
+            if gi_domains[i].is_some() {
+                match self.gi_debug {
+                    Some(crate::gi::GiDebug::DistanceField) => {
+                        self.pipeline(gpu, Kind::GiFieldView, group_format, samples);
+                    }
+                    Some(_) => self.pipeline(gpu, Kind::GiView, group_format, samples),
+                    None => {}
+                }
             }
             if !light_runs[i].is_empty() {
                 // Six-way when the group has point lights and draws a page with maps.
@@ -5467,12 +5497,14 @@ impl Renderer {
                 let inputs = self.gi_inputs[i].as_ref();
                 match (self.gi_debug, inputs, gi_view_slots[i]) {
                     (Some(view), Some(inputs), Some(slot)) => {
-                        let key = (Kind::GiView, group_format, *samples);
-                        pass.set_pipeline(&self.pipelines[&key]);
-                        let source = match view {
-                            crate::gi::GiDebug::Occlusion => &inputs.albedo_bind,
-                            crate::gi::GiDebug::Emission => &inputs.emission_bind,
+                        let (kind, source) = match view {
+                            crate::gi::GiDebug::Occlusion => (Kind::GiView, &inputs.albedo_bind),
+                            crate::gi::GiDebug::Emission => (Kind::GiView, &inputs.emission_bind),
+                            crate::gi::GiDebug::DistanceField => {
+                                (Kind::GiFieldView, &inputs.distance_bind)
+                            }
                         };
+                        pass.set_pipeline(&self.pipelines[&(kind, group_format, *samples)]);
                         pass.set_bind_group(0, source, &[]);
                         pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
                         pass.draw(0..3, 0..1);

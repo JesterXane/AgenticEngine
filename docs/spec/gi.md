@@ -58,6 +58,7 @@ Seeds are `Rg16Uint` where it renders (WARP, lavapipe, SwiftShader's WebGL2 and 
 - **The views:**
     - `GiDebug::Occlusion` shows the albedo target: albedo × (1 − mean transmittance), black where clear.
     - `GiDebug::Emission` shows emission, scaled back up where it's stored as emission / 8.
+    - `GiDebug::DistanceField` shows the signed distance: outside, grey rising with distance, saturating at 48 GI texels, with a darker line every 8; inside, red deepening over 16 texels (`Kind::GiFieldView`).
     - Both go through the normal composite and final pass.
 - **How it draws:** one full-screen triangle (`Kind::GiView`). Its params map the group target's UV to the domain's through the group's view, a scale and a shift.
 
@@ -71,6 +72,7 @@ Tests:
 
   Binary texels within 0.1 of the threshold over non-uniform art are counted (under 200), not compared.
 - **The distance field of that scene** against the CPU's exact transform (`glyphs::distance_field`, negated) of the same frame's occupancy: within 1 texel everywhere, with some free texel at least 30 away. On WARP and lavapipe (with integer and forced float seeds), SwiftShader and WebGPU. A JFA without its long jumps fails it.
-- **The debug views of that scene,** untoned: sanity checks at set pixels (the rocks' and emitter's grey, the glow's orange, the clamped emitter, black where clear) and goldens on WARP, lavapipe, SwiftShader and WebGPU (`tests/gpu.rs`, `tests/browser_look.rs`), recorded Nov 2, 2026.
+- **The three debug views of that scene,** untoned: sanity checks at set pixels (the rocks' and emitter's grey, the glow's orange, the clamped emitter, black where clear; red inside the rock, light grey on the far floor, dark grey beside the rock) and goldens on WARP, lavapipe, SwiftShader and WebGPU (`tests/gpu.rs`, `tests/browser_look.rs`), recorded Nov 2, 2026.
 
-Still to be built in M2: the `DistanceField` view (part c2) (`DECISIONS.md`, "3b-GI M2, inputs and distance field").
+
+M2 is done (Nov 2, 2026). Next is M3: the base cascades, P5 and P6.

@@ -135,6 +135,9 @@ pub enum GiDebug {
     Occlusion,
     /// Emission, through the normal final pass.
     Emission,
+    /// The signed distance field: outside, grey rising with distance (saturating at 48 GI
+    /// texels) with a darker line every 8; inside, red deepening with depth.
+    DistanceField,
 }
 
 /// What rays leaving a domain see.

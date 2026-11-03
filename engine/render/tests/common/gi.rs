@@ -325,12 +325,30 @@ pub fn check_gi_inputs(inputs: &GiInputData) -> Result<(), String> {
 /// group's items, one pixel per GI texel (the pixel at (x, y) sees world (x − 48, y − 32)):
 /// Occlusion shows albedo × (1 − transmittance), the rocks and the emitter's grey (linear 0.6,
 /// sRGB 203), black where clear; Emission shows the glow's orange and the emitter's light,
-/// clamped by the 8-bit target, black elsewhere.
+/// clamped by the 8-bit target, black elsewhere; DistanceField shows red inside occluders and
+/// grey rising with distance outside.
 pub fn check_gi_view(view: GiDebug, rgba: &[u8]) -> Result<(), String> {
     let pixel = |x: u32, y: u32| {
         let i = ((y * GI_SIZE.0 + x) * 4) as usize;
         [rgba[i], rgba[i + 1], rgba[i + 2]]
     };
+    if view == GiDebug::DistanceField {
+        let grey = |p: [u8; 3]| p[0] == p[1] && p[1] == p[2];
+        let inside = pixel(16, 20);
+        if !(inside[0] > 76 && inside[0] > 2 * inside[1] && inside[1] == inside[2]) {
+            return Err(format!("inside the binary rock: {inside:?}, expected red"));
+        }
+        // The open floor, about 31 texels from the nearest occluder, and a free texel just
+        // right of the binary rock's edge.
+        let (far, near) = (pixel(78, 4), pixel(25, 20));
+        if !(grey(far) && far[0] > 150) {
+            return Err(format!("the far floor: {far:?}, expected light grey"));
+        }
+        if !(grey(near) && near[0] < 100) {
+            return Err(format!("beside the rock: {near:?}, expected dark grey"));
+        }
+        return Ok(());
+    }
     let near = |got: [u8; 3], want: [u8; 3]| got.iter().zip(want).all(|(&g, w)| g.abs_diff(w) <= 4);
     let checks: Vec<(&str, (u32, u32), [u8; 3])> = match view {
         GiDebug::Occlusion => vec![
@@ -345,6 +363,7 @@ pub fn check_gi_view(view: GiDebug, rgba: &[u8]) -> Result<(), String> {
             ("the binary rock, dark", (16, 20), [0; 3]),
             ("clear floor", (78, 4), [0; 3]),
         ],
+        GiDebug::DistanceField => unreachable!("checked above"),
     };
     for (what, (x, y), want) in checks {
         let got = pixel(x, y);

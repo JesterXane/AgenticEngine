@@ -1900,6 +1900,10 @@ const GI_OCCLUSION_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Warp, 0x2ba560f6612f459e),
     (Rasterizer::Lavapipe, 0xd95311afdca6d188),
 ];
+const GI_FIELD_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x70291c2937687e88),
+    (Rasterizer::Lavapipe, 0x2a9d15c0d472bb52),
+];
 const GI_EMISSION_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Warp, 0x5da4435b88639f9b),
     (Rasterizer::Lavapipe, 0xd2a88e75ece18ada),
@@ -1921,6 +1925,11 @@ fn gi_debug_views_draw_each_gi_groups_inputs_in_place() {
                 GiDebug::Emission,
                 "gi-view-emission",
                 &GI_EMISSION_GOLDENS[..],
+            ),
+            (
+                GiDebug::DistanceField,
+                "gi-view-field",
+                &GI_FIELD_GOLDENS[..],
             ),
         ] {
             let mut renderer = common::renderer(&gpu, 1);
