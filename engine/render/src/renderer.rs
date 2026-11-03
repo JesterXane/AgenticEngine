@@ -632,7 +632,8 @@ const GI_FIELD_VIEW_FS: &str = r#"
 /// P5: one cascade (`DECISIONS.md`, "3b-GI M3" rows), probe-first: each texel is one direction
 /// of one probe. Params: rect = (probe spacing, block side, interval start, interval length);
 /// step = the domain's size; count = probes across; amount = 1 where a cascade lies above;
-/// taps[0] = (probes down, emission scale, the upper cascade's probes across and down). A ray
+/// taps[0] = (probes down, emission scale, the upper cascade's probes across and down);
+/// taps[1].x = world units per GI texel, so a glow's light counts per world unit crossed. A ray
 /// marches through the field: far from anything it steps by the distance (less a texel's
 /// half-diagonal); within 1.5 texels it steps texel by texel along the grid, so it crosses every
 /// texel the CPU reference's traversal would; an occluder (opacity ≥ 0.5) returns its emission
@@ -699,7 +700,7 @@ fn march(a: vec2<f32>, b: vec2<f32>) -> vec4<f32> {
             through = 0.0;
             break;
         }
-        light += through * e * (min(exit, end) - t);
+        light += through * e * (min(exit, end) - t) * params.taps[1].x;
         t = exit + 1e-4;
     }
     return vec4(light, through);
@@ -1726,14 +1727,20 @@ fn params(rect: [f32; 4], step: [f32; 2], amount: f32, taps: &[(f64, f64)]) -> V
 
 const ALL: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
-/// An offscreen params slot for GI's passes: as [`params`], with the first tap's four values
+/// An offscreen params slot for GI's passes: as [`params`], with the first two taps' values
 /// given whole.
-fn gi_params(rect: [f32; 4], step: [f32; 2], count: f32, amount: f32, tap: [f32; 4]) -> Vec<u8> {
+fn gi_params(
+    rect: [f32; 4],
+    step: [f32; 2],
+    count: f32,
+    amount: f32,
+    taps: [[f32; 4]; 2],
+) -> Vec<u8> {
     let mut values: Vec<f32> = rect.to_vec();
     values.extend(step);
     values.extend([count, amount]);
-    values.extend(tap);
-    values.extend([0.0; 4 * (BLUR_TAPS - 1)]);
+    values.extend(taps.into_iter().flatten());
+    values.extend([0.0; 4 * (BLUR_TAPS - 2)]);
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
@@ -5286,13 +5293,20 @@ impl Renderer {
                         up.1 as f32,
                     ];
                     let amount = if above.is_some() { 1.0 } else { 0.0 };
-                    params_slots.push(gi_params(rect, size, c.probes.0 as f32, amount, tap));
+                    let unit = [domain.texel as f32, 0.0, 0.0, 0.0];
+                    params_slots.push(gi_params(
+                        rect,
+                        size,
+                        c.probes.0 as f32,
+                        amount,
+                        [tap, unit],
+                    ));
                     slots.push(params_slots.len() - 1);
                 }
                 let c = levels[0];
                 let rect = [c.spacing as f32, c.block as f32, 0.0, 0.0];
                 let (across, down) = (c.probes.0 as f32, c.probes.1 as f32);
-                params_slots.push(gi_params(rect, size, across, down, [0.0; 4]));
+                params_slots.push(gi_params(rect, size, across, down, [[0.0; 4]; 2]));
                 (slots, params_slots.len() - 1)
             })
             .collect();

@@ -55,12 +55,12 @@ Seeds are `Rg16Uint` where it renders (WARP, lavapipe, SwiftShader's WebGL2 and 
 ## The cascades, P5 and P6 (M3 part a)
 
 `DECISIONS.md`, "3b-GI M3" rows. GI needs `Rgba16Float` targets until M6's packed encoding: `set_gi` refuses it where they don't render (`pretend_no_half_float_targets`, hidden, reaches the refusal in tests).
-- **Geometry (`gi::cascades(size, spacing)`):** cascade 0 has 4 directions at the preset's probe spacing. Each level up has 4× the directions (a block of 2^(i+1) × 2^(i+1) texels per probe) and 2× the spacing. The intervals are t0 × 4^i end to end, reaching the domain's diagonal, with t0 = diagonal × 3 / (4^N − 1) and N the fewest levels with t0 at most the spacing.
+- **Geometry (`gi::cascades(size, spacing)`):** cascade 0 has 4 directions at the preset's probe spacing. Each level up has 4× the directions (a block of 2^(i+1) × 2^(i+1) texels per probe) and 2× the spacing. The intervals are t0 × 4^i end to end with t0 = the spacing, and N is the fewest levels reaching the domain's diagonal; the top may overrun it, and its rays stop at the domain's edge (`DECISIONS.md`, "3b-GI M3, the intervals").
 - **"gi cascade", one pass a level, top first:** each texel is one direction of one probe, probe-first, ping-ponging between two `Rgba16Float` targets sized for the largest level. A ray marches the field:
     - far from anything, it steps by the distance less 0.71;
     - within 1.5 texels, it walks the grid texel by texel;
     - an occluder (opacity ≥ 0.5) returns its emission and blocks;
-    - a glow adds emission × the length inside it.
+    - a glow adds emission × the length inside it, in world units, so presets and zoom agree (`DECISIONS.md`, "3b-GI M3, part (b)").
 - **The merge (the bilinear fix, `DECISIONS.md`, "3b-GI M3, the bilinear fix"):** for each of the four upper probes, the ray runs from this probe's interval start to where that probe's interval begins, and that probe's four child directions merge through it. Out: rgb light, a the transmittance to the sky beyond.
 - **"gi integrate":** irradiance, `Rgba16Float` at the domain's size. Each texel takes the bilinear blend of cascade 0's probes, each the mean of its 4 directions: rgb the mean light, a the sky's visibility. `Renderer::read_gi_irradiance(gpu, group)` reads it back. All the targets are counted in GPU memory.
 
@@ -87,12 +87,13 @@ Tests:
 - **The three debug views of that scene,** untoned: sanity checks at set pixels (the rocks' and emitter's grey, the glow's orange, the clamped emitter, black where clear; red inside the rock, light grey on the far floor, dark grey beside the rock) and goldens on WARP, lavapipe, SwiftShader and WebGPU (`tests/gpu.rs`, `tests/browser_look.rs`), recorded Nov 2, 2026.
 
 
-- **The cascades' geometry** (`tests/gi.rs`): levels by fours, spacing and block doubling, probes covering the domain, intervals end to end up to the diagonal, t0 at most the spacing.
+- **The cascades' geometry** (`tests/gi.rs`): levels by fours, spacing and block doubling, probes covering the domain, intervals end to end from t0 = the spacing, reaching the diagonal with no level wholly past it.
 - **Irradiance against the CPU reference** on the same frame's inputs (occluders by the 0.5 rule; on WARP, lavapipe, SwiftShader and WebGPU). Every 6th free texel is checked:
-    - each within 15% or 3% of the brightest sample, the mean within 7%;
+    - each within 15% or 3% of the brightest sample, the mean within 5%;
     - sky visibility within 0.15, and 0.05 on average.
 
-  Texels within 2 texels of a surface are counted, not held to the per-texel bar. Up to 2% may miss, and every miss is printed (3 texels today, all behind the short 2-texel bar). A brute-force march matches the reference to 0.12%, so the misses are the method's (`DECISIONS.md`, "3b-GI M3, the residual").
+  Texels within 2 texels of a surface are counted, not held to the per-texel bar. Up to 2% may miss, and every miss is printed. On WARP today: a 3.8% mean and 2 misses of 376. Medium's figures are printed for M5 and M6, not gated (`DECISIONS.md`, "3b-GI M3, the intervals").
+- **A glow's brightness** at Medium and at zoom 2 against High, read at the same world points: within 25% and 5%. Without the world unit, Medium is 38% low and zoom 2 doubles.
 - **The refusal** without `Rgba16Float`.
 
 M2 is done (Nov 2, 2026). M3 part (a) is done; next is (b): P8, the GI groups' lighting from the irradiance.

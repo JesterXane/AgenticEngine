@@ -465,3 +465,27 @@ async fn gi_irradiance_matches_the_cpu_reference() {
     let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
     common::gi::check_gi_irradiance(&inputs, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
 }
+
+#[wasm_bindgen_test]
+async fn gi_glow_brightness_doesnt_follow_scale_or_zoom() {
+    // As `tests/gpu.rs`'s.
+    use common::gi::{GI_SIZE, check_gi_glow_unit, draw_gi_glow, gi_glow_samples};
+    use engine_render::gi::GiPreset;
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let mut results = Vec::new();
+    for (preset, zoom) in [
+        (GiPreset::High, 1.0),
+        (GiPreset::Medium, 1.0),
+        (GiPreset::High, 2.0),
+    ] {
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        draw_gi_glow(&gpu, &mut renderer, &target, preset, zoom);
+        let inputs = renderer.read_gi_inputs(&gpu, 0).await.unwrap();
+        let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+        results.push(gi_glow_samples(&inputs, &irradiance));
+    }
+    check_gi_glow_unit("Medium", 0.25, &results[0], &results[1])
+        .and_then(|_| check_gi_glow_unit("zoom 2", 0.05, &results[0], &results[2]))
+        .unwrap_or_else(|e| panic!("{r:?}: {e}"));
+}

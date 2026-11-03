@@ -141,6 +141,16 @@ pub fn gi_art(s: &GiShape) -> Image {
 
 /// Draws the GI scene: one layer group with GI at High, the shapes on layer 0.
 pub fn draw_gi_inputs_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    draw_gi_inputs_scene_at(gpu, renderer, target, GiPreset::High);
+}
+
+/// [`draw_gi_inputs_scene`] at `preset`.
+pub fn draw_gi_inputs_scene_at(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    preset: GiPreset,
+) {
     let shapes = gi_shapes();
     let mut atlas = AtlasBuilder::new(4);
     for s in &shapes {
@@ -152,7 +162,7 @@ pub fn draw_gi_inputs_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target)
         .unwrap();
     renderer
         .set_gi(Some(Gi {
-            preset: GiPreset::High,
+            preset,
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
             sky: GiSky::Ambient,
@@ -422,16 +432,28 @@ pub fn check_gi_distance(inputs: &GiInputData, distance: &[f32]) -> Result<(), S
     Ok(())
 }
 
-/// Checks a group's irradiance (`DECISIONS.md`, "3b-GI M3" rows: rgb the mean emitted radiance,
-/// alpha the sky's visibility) against the CPU reference run on the same frame's inputs, direct
+/// How a group's irradiance compares with the CPU reference, for [`check_gi_irradiance`]:
+/// sampled texels over the per-texel bar, those exempted near surfaces, the mean absolute light
+/// error over the mean, how many lit channels that covers, and sky visibility's misses and mean.
+#[derive(Clone, Debug)]
+pub struct GiIrradianceReport {
+    pub samples: usize,
+    pub missed: usize,
+    pub exempt: usize,
+    pub mean_error: f64,
+    pub lit: usize,
+    pub sky_misses: Vec<String>,
+    pub sky_mean: f64,
+}
+
+/// Compares a group's irradiance (`DECISIONS.md`, "3b-GI M3" rows: rgb the mean emitted radiance,
+/// alpha the sky's visibility) with the CPU reference run on the same frame's inputs, direct
 /// light only (bounce is M4), occluders by the 0.5 rule. Every 6th texel in free space is sampled;
-/// where the reference is at least 1% of the brightest sample, each within 15% of it or 3% of the
-/// brightest, whichever is larger, and the mean absolute error within 7% of the mean
-/// (`DECISIONS.md`, "3b-GI M3, the accuracy bar"); visibility within 0.15 each and 0.05 on
-/// average. Samples within 2 texels of an occluder or emitter are counted, not held to the
-/// per-texel bar, as Q1 exempts texels near a source. Up to 2% of samples may exceed the
-/// per-texel bar, each printed (`DECISIONS.md`, "3b-GI M3, the residual"); sky misses may not.
-pub fn check_gi_irradiance(inputs: &GiInputData, irradiance: &[[f32; 4]]) -> Result<(), String> {
+/// where the reference is at least 1% of the brightest sample, the bar is 15% of it or 3% of the
+/// brightest, whichever is larger. Samples within 2 texels of an occluder or emitter are counted,
+/// not held to it, as Q1 exempts texels near a source. Every miss is printed. A glow's emission
+/// counts per world unit, an opaque emitter's once.
+pub fn gi_irradiance_report(inputs: &GiInputData, irradiance: &[[f32; 4]]) -> GiIrradianceReport {
     use engine_testkit::gi_reference::{GiScene, fluence_at};
     let (w, h) = inputs.domain.size;
     let mut scene = GiScene::new((w, h));
@@ -441,7 +463,12 @@ pub fn check_gi_irradiance(inputs: &GiInputData, irradiance: &[[f32; 4]]) -> Res
         let e = inputs.emission[i];
         let opaque = 1.0 - (t[0] + t[1] + t[2]) / 3.0 >= 0.5;
         scene.opacity[i] = if opaque { [1.0; 3] } else { [0.0; 3] };
-        scene.emission[i] = [e[0], e[1], e[2]];
+        let u = if opaque {
+            1.0
+        } else {
+            inputs.domain.texel as f32
+        };
+        scene.emission[i] = [e[0] * u, e[1] * u, e[2] * u];
         *free = !opaque && e[0] <= 0.0 && e[1] <= 0.0 && e[2] <= 0.0;
     }
     let mut sky = scene.clone();
@@ -508,31 +535,138 @@ pub fn check_gi_irradiance(inputs: &GiInputData, irradiance: &[[f32; 4]]) -> Res
         }
         sky_error += e;
     }
+    GiIrradianceReport {
+        samples: samples.len(),
+        missed: missed.len(),
+        exempt,
+        mean_error: error / total.max(f64::MIN_POSITIVE),
+        lit,
+        sky_misses: failures,
+        sky_mean: sky_error / samples.len().max(1) as f64,
+    }
+}
+
+/// Holds High's irradiance to M3's bar (`DECISIONS.md`, "3b-GI M3, the intervals"): at most 2% of
+/// samples over [`gi_irradiance_report`]'s per-texel bar, the mean within 5%, sky visibility within
+/// 0.15 each and 0.05 on average.
+pub fn check_gi_irradiance(inputs: &GiInputData, irradiance: &[[f32; 4]]) -> Result<(), String> {
+    let r = gi_irradiance_report(inputs, irradiance);
     eprintln!(
-        "GI irradiance: {} of {} samples over the per-texel bar ({exempt} more near surfaces)",
-        missed.len(),
-        samples.len()
+        "GI irradiance: {} of {} over the bar ({} more near surfaces), mean {:.1}%",
+        r.missed,
+        r.samples,
+        r.exempt,
+        100.0 * r.mean_error
     );
-    if !failures.is_empty() || missed.len() as f64 > 0.02 * samples.len() as f64 {
-        return Err(format!(
-            "{} of {} samples over the bar ({exempt} more near surfaces), sky misses: {:?}",
-            missed.len(),
-            samples.len(),
-            &failures[..failures.len().min(6)]
-        ));
+    if !r.sky_misses.is_empty() || r.missed as f64 > 0.02 * r.samples as f64 {
+        return Err(format!("over the bar: {r:?}"));
     }
-    if lit == 0 || error > 0.07 * total {
-        return Err(format!(
-            "mean error {} of the mean {} ({lit} lit)",
-            error / lit.max(1) as f64,
-            total / lit.max(1) as f64
-        ));
+    if r.lit == 0 || r.mean_error > 0.05 {
+        return Err(format!("mean error: {r:?}"));
     }
-    if sky_error > 0.05 * samples.len() as f64 {
-        return Err(format!(
-            "mean sky error {}",
-            sky_error / samples.len() as f64
-        ));
+    if r.sky_mean > 0.05 {
+        return Err(format!("mean sky error: {r:?}"));
+    }
+    Ok(())
+}
+
+/// Draws the scene's glow alone at `preset` and `zoom` for [`check_gi_glow_unit`].
+pub fn draw_gi_glow(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    preset: GiPreset,
+    zoom: f64,
+) {
+    let shape = gi_shapes()
+        .into_iter()
+        .find(|s| s.part == Part::Glow)
+        .expect("the scene's glow");
+    let mut atlas = AtlasBuilder::new(4);
+    atlas.add(shape.id, gi_art(&shape));
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom,
+    });
+    let (w, h) = (shape.size.0 as f64, shape.size.1 as f64);
+    let visual = Visual::Sprite(Sprite {
+        texture: shape.id,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: w * PER as f64,
+            height: h * PER as f64,
+        },
+        size: (w, h),
+        anchor: (0.0, 0.0),
+        tint: shape.tint,
+    });
+    let at = Transform {
+        translation: (shape.at.0 as f64, shape.at.1 as f64),
+        ..Transform::IDENTITY
+    };
+    scene.add(Pass::World, None, 0, visual, at);
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// World points around the glow where [`check_gi_glow_unit`] compares irradiance.
+const GLOW_SAMPLES: [(f64, f64); 6] = [
+    (6.0, -10.0),
+    (26.0, -10.0),
+    (16.0, 0.0),
+    (16.0, -18.5),
+    (8.0, -2.0),
+    (24.0, -2.0),
+];
+
+/// The red irradiance at [`GLOW_SAMPLES`], through the domain `inputs` was drawn in.
+pub fn gi_glow_samples(inputs: &GiInputData, irradiance: &[[f32; 4]]) -> Vec<f64> {
+    let d = inputs.domain;
+    GLOW_SAMPLES
+        .iter()
+        .map(|&(x, y)| {
+            // Bilinear between texel centres, so each domain is read at the same world point.
+            let gx = (x - d.origin.0) / d.texel - 0.5;
+            let gy = (y - d.origin.1) / d.texel - 0.5;
+            let (tx, ty) = (gx.floor() as u32, gy.floor() as u32);
+            let (fx, fy) = (gx - gx.floor(), gy - gy.floor());
+            let at =
+                |dx: u32, dy: u32| irradiance[((ty + dy) * d.size.0 + tx + dx) as usize][0] as f64;
+            (at(0, 0) * (1.0 - fx) + at(1, 0) * fx) * (1.0 - fy)
+                + (at(0, 1) * (1.0 - fx) + at(1, 1) * fx) * fy
+        })
+        .collect()
+}
+
+/// A glow's light is the same at any GI scale and zoom (`DECISIONS.md`, "3b-GI M3, part (b)"):
+/// its emission counts per world unit crossed, so `samples` must be within `tolerance` of
+/// `high`'s, each. Dropping the unit makes Medium's 38% low and doubles zoom 2's.
+pub fn check_gi_glow_unit(
+    name: &str,
+    tolerance: f64,
+    high: &[f64],
+    samples: &[f64],
+) -> Result<(), String> {
+    for (i, (&h, &s)) in high.iter().zip(samples).enumerate() {
+        if h <= 0.0 || (s - h).abs() > tolerance * h {
+            return Err(format!("{name}, sample {i}: {s} against High's {h}"));
+        }
     }
     Ok(())
 }

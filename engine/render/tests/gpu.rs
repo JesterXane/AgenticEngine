@@ -2004,3 +2004,44 @@ fn gi_is_refused_where_half_floats_dont_render() {
     assert!(error.contains("Rgba16Float"), "{error}");
     assert_eq!(renderer.gi(), None);
 }
+
+#[test]
+fn gi_glow_brightness_doesnt_follow_scale_or_zoom() {
+    // `DECISIONS.md`, "3b-GI M3, part (b)": a glow's emission counts per world unit crossed.
+    use common::gi::{GI_SIZE, check_gi_glow_unit, draw_gi_glow, gi_glow_samples};
+    use engine_render::gi::GiPreset;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let glow = |preset, zoom| {
+            let mut renderer = common::renderer(&gpu, 1);
+            let target = Target::new(&gpu, GI_SIZE);
+            draw_gi_glow(&gpu, &mut renderer, &target, preset, zoom);
+            let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
+            let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+            gi_glow_samples(&inputs, &irradiance)
+        };
+        let high = glow(GiPreset::High, 1.0);
+        check_gi_glow_unit("Medium", 0.25, &high, &glow(GiPreset::Medium, 1.0))
+            .and_then(|_| check_gi_glow_unit("zoom 2", 0.05, &high, &glow(GiPreset::High, 2.0)))
+            .unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}
+
+#[test]
+fn gi_irradiance_at_medium_is_reported() {
+    // `DECISIONS.md`, "3b-GI M3, the intervals": Medium's error is printed for M5 and M6, not
+    // held to M3's bar (the scene's 2-unit bars are 1 GI texel wide there).
+    use common::gi::{GI_SIZE, draw_gi_inputs_scene_at, gi_irradiance_report};
+    use engine_render::gi::GiPreset;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        draw_gi_inputs_scene_at(&gpu, &mut renderer, &target, GiPreset::Medium);
+        let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
+        let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+        let report = gi_irradiance_report(&inputs, &irradiance);
+        eprintln!("{r:?} at Medium: {report:?}");
+        assert!(report.lit > 0, "{r:?}: {report:?}");
+    }
+}

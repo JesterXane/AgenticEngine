@@ -153,20 +153,20 @@ pub struct Cascade {
 }
 
 /// A domain's cascades, cascade 0 first: 4 directions at `spacing`, each level 4× the
-/// directions and 2× the spacing, intervals t0 × 4^i end to end up to the diagonal, with
-/// t0 = diagonal × 3 / (4^N − 1) (the prototype's `allocate()`) and N the fewest levels with
-/// t0 at most `spacing`.
+/// directions and 2× the spacing, intervals t0 × 4^i end to end with t0 = `spacing`, and N the
+/// fewest levels reaching the diagonal; the top may overrun it, and its rays stop at the domain's
+/// edge (`DECISIONS.md`, "3b-GI M3, the intervals").
 pub fn cascades(size: (u32, u32), spacing: u32) -> Vec<Cascade> {
     let (w, h) = (size.0 as f64, size.1 as f64);
     let diagonal = (w * w + h * h).sqrt();
     let spacing = spacing.max(1);
-    let mut levels = 1u32;
+    let t0 = spacing as f64;
     // 1 + 4 + … + 4^(n−1), the levels' lengths in units of t0.
     let reach = |n: u32| ((1u64 << (2 * n)) - 1) as f64 / 3.0;
-    while diagonal / reach(levels) > spacing as f64 {
+    let mut levels = 1u32;
+    while t0 * reach(levels) < diagonal {
         levels += 1;
     }
-    let t0 = diagonal / reach(levels);
     let mut start = 0.0;
     (0..levels)
         .map(|i| {

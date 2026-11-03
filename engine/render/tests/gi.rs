@@ -587,13 +587,13 @@ fn common_layout() -> engine_render::text::TextLayout {
 fn cascades_cover_the_domain_by_fours() {
     // `DECISIONS.md`, "3b-GI M3" rows: 4 directions at cascade 0, each level 4× the directions
     // (a block of 2^(i+1) texels a side per probe) and 2× the spacing, intervals t0 × 4^i end to
-    // end up to the domain's diagonal, N the fewest levels with t0 at most cascade 0's spacing.
+    // end with t0 = cascade 0's spacing, N the fewest levels reaching the domain's diagonal.
     for (size, spacing, levels) in [((144, 96), 1, 5), ((144, 96), 2, 5), ((480, 270), 1, 6)] {
         let c = cascades(size, spacing);
         assert_eq!(c.len(), levels, "{size:?} at {spacing}");
         let (w, h) = (size.0 as f64, size.1 as f64);
         let diagonal = (w * w + h * h).sqrt();
-        assert!(c[0].length <= spacing as f64, "t0 {}", c[0].length);
+        assert_eq!(c[0].length, spacing as f64, "t0 is the spacing");
         assert_eq!(c[0].start, 0.0);
         for (i, level) in c.iter().enumerate() {
             let scale = 1u32 << i;
@@ -614,8 +614,9 @@ fn cascades_cover_the_domain_by_fours() {
         }
         let top = c.last().unwrap();
         assert!(
-            (top.start + top.length - diagonal).abs() < 1e-9,
-            "the top ends at the diagonal"
+            top.start + top.length >= diagonal,
+            "the top reaches the diagonal"
         );
+        assert!(top.start < diagonal, "no level lies wholly past it");
     }
 }
