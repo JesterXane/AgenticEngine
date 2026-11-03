@@ -1894,3 +1894,45 @@ fn gi_inputs_hold_the_occluder_set_as_the_cpu_reference_does() {
         check_gi_inputs(&inputs).unwrap_or_else(|e| panic!("{r:?}: {e}"));
     }
 }
+
+/// The GI debug views' goldens (`DECISIONS.md`, "3b-GI M2").
+const GI_OCCLUSION_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x2ba560f6612f459e),
+    (Rasterizer::Lavapipe, 0xd95311afdca6d188),
+];
+const GI_EMISSION_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x5da4435b88639f9b),
+    (Rasterizer::Lavapipe, 0xd2a88e75ece18ada),
+];
+
+#[test]
+fn gi_debug_views_draw_each_gi_groups_inputs_in_place() {
+    use common::gi::{GI_SIZE, check_gi_view, draw_gi_inputs_scene};
+    use engine_render::gi::GiDebug;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        for (view, name, goldens) in [
+            (
+                GiDebug::Occlusion,
+                "gi-view-occlusion",
+                &GI_OCCLUSION_GOLDENS[..],
+            ),
+            (
+                GiDebug::Emission,
+                "gi-view-emission",
+                &GI_EMISSION_GOLDENS[..],
+            ),
+        ] {
+            let mut renderer = common::renderer(&gpu, 1);
+            assert_eq!(renderer.gi_debug(), None);
+            renderer.set_gi_debug(Some(view));
+            assert_eq!(renderer.gi_debug(), Some(view));
+            let target = Target::new(&gpu, GI_SIZE);
+            draw_gi_inputs_scene(&gpu, &mut renderer, &target);
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            check_gi_view(view, &rgba)
+                .unwrap_or_else(|e| panic!("{r:?}: {e}{}", write_failure(name, r, GI_SIZE, &rgba)));
+            assert_pixels(name, r, GI_SIZE, &rgba, goldens);
+        }
+    }
+}

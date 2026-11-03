@@ -4,7 +4,7 @@
 
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
-use engine_render::gi::{Gi, GiDomain, GiNode, GiPreset, GiSky, Occlusion};
+use engine_render::gi::{Gi, GiDebug, GiDomain, GiNode, GiPreset, GiSky, Occlusion};
 use engine_render::gpu::{Gpu, Target};
 use engine_render::groups::LayerGroup;
 use engine_render::image::Image;
@@ -159,6 +159,7 @@ pub fn draw_gi_inputs_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target)
         }))
         .unwrap();
     let mut scene = Scene::default();
+    super::untoned(&mut scene);
     scene.teleport_view(View {
         center: (0.0, 0.0),
         zoom: 1.0,
@@ -316,6 +317,42 @@ pub fn check_gi_inputs(inputs: &GiInputData) -> Result<(), String> {
     }
     if band >= 200 {
         return Err(format!("{band} texels in the threshold band"));
+    }
+    Ok(())
+}
+
+/// Checks a debug view of the GI scene (`DECISIONS.md`, "3b-GI M2"), drawn in place of the
+/// group's items, one pixel per GI texel (the pixel at (x, y) sees world (x − 48, y − 32)):
+/// Occlusion shows albedo × (1 − transmittance), the rocks and the emitter's grey (linear 0.6,
+/// sRGB 203), black where clear; Emission shows the glow's orange and the emitter's light,
+/// clamped by the 8-bit target, black elsewhere.
+pub fn check_gi_view(view: GiDebug, rgba: &[u8]) -> Result<(), String> {
+    let pixel = |x: u32, y: u32| {
+        let i = ((y * GI_SIZE.0 + x) * 4) as usize;
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    };
+    let near = |got: [u8; 3], want: [u8; 3]| got.iter().zip(want).all(|(&g, w)| g.abs_diff(w) <= 4);
+    let checks: Vec<(&str, (u32, u32), [u8; 3])> = match view {
+        GiDebug::Occlusion => vec![
+            ("the binary rock", (16, 20), [203; 3]),
+            ("the emitter, occluding", (62, 38), [203; 3]),
+            ("clear floor", (78, 4), [0; 3]),
+            ("the glow, which never occludes", (64, 22), [0; 3]),
+        ],
+        GiDebug::Emission => vec![
+            ("the glow's middle", (64, 22), [255, 203, 124]),
+            ("the emitter, clamped", (62, 38), [255, 255, 124]),
+            ("the binary rock, dark", (16, 20), [0; 3]),
+            ("clear floor", (78, 4), [0; 3]),
+        ],
+    };
+    for (what, (x, y), want) in checks {
+        let got = pixel(x, y);
+        if !near(got, want) {
+            return Err(format!(
+                "{view:?}, {what} at ({x}, {y}): {got:?}, expected about {want:?}"
+            ));
+        }
     }
     Ok(())
 }

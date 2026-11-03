@@ -396,3 +396,39 @@ async fn gi_inputs_hold_the_occluder_set_as_the_cpu_reference_does() {
     let inputs = renderer.read_gi_inputs(&gpu, 0).await.unwrap();
     common::gi::check_gi_inputs(&inputs).unwrap_or_else(|e| panic!("{r:?}: {e}"));
 }
+
+/// The GI debug views' goldens.
+const GI_OCCLUSION_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::SwiftShader, 0xb21db9cf0d64f9c8),
+    (Rasterizer::WebGpu, 0x17fc257d59775a20),
+];
+const GI_EMISSION_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::SwiftShader, 0x5da4435b88639f9b),
+    (Rasterizer::WebGpu, 0x9f8aff4bcff0221f),
+];
+
+#[wasm_bindgen_test]
+async fn gi_debug_views_draw_each_gi_groups_inputs_in_place() {
+    use engine_render::gi::GiDebug;
+    let (gpu, r) = browser_gpu().await.unwrap();
+    for (view, name, goldens) in [
+        (
+            GiDebug::Occlusion,
+            "gi-view-occlusion",
+            &GI_OCCLUSION_GOLDENS[..],
+        ),
+        (
+            GiDebug::Emission,
+            "gi-view-emission",
+            &GI_EMISSION_GOLDENS[..],
+        ),
+    ] {
+        let mut renderer = common::renderer(&gpu, 1);
+        renderer.set_gi_debug(Some(view));
+        let target = Target::new(&gpu, common::gi::GI_SIZE);
+        common::gi::draw_gi_inputs_scene(&gpu, &mut renderer, &target);
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::gi::check_gi_view(view, &rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+        assert_pixels(name, r, common::gi::GI_SIZE, &rgba, goldens);
+    }
+}

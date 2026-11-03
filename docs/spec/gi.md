@@ -43,6 +43,15 @@ Decided (`DECISIONS.md`, "3b-GI M2" rows):
 - **Blending:** where the adapter has `DownlevelFlags::INDEPENDENT_BLEND` (`Capabilities::independent_blend`), one pass writes all three targets. Elsewhere one pass runs per target. Measured: true on WARP and lavapipe, false on SwiftShader's WebGL2.
 - **`Renderer::read_gi_inputs(gpu, group)`** reads a group's targets back as `GiInputData { domain, emission, albedo, transmittance }`, for tests and debugging.
 
+## Debug views (M2 part b3)
+
+- **`Renderer::set_gi_debug(Option<GiDebug>)`**, like `set_overdraw_view`: each layer group with GI draws one of its inputs, through its own view, in place of its items. Groups without GI draw as usual, and a viewed group has no motion blur that frame.
+- **The views:**
+    - `GiDebug::Occlusion` shows the albedo target: albedo × (1 − mean transmittance), black where clear.
+    - `GiDebug::Emission` shows emission, scaled back up where it's stored as emission / 8.
+    - Both go through the normal composite and final pass.
+- **How it draws:** one full-screen triangle (`Kind::GiView`). Its params map the group target's UV to the domain's through the group's view, a scale and a shift.
+
 Tests:
 - `engine-render`'s `tests/gi.rs`, natively and in the browser: presets, settings and node checks, range validation and the uncovered default, every role rule, the scene's storage, domains (coverage, whole texels, zoom rounding, panning), and GI batches (domain texels, role packing, mip levels, sway, overridden text, lights and none layers left out).
 - `tests/gpu.rs`: the renderer's setting kept and checked; the capabilities.
@@ -52,5 +61,6 @@ Tests:
     - albedo × weight and weight within 4/255.
 
   Binary texels within 0.1 of the threshold over non-uniform art are counted (under 200), not compared.
+- **The debug views of that scene,** untoned: sanity checks at set pixels (the rocks' and emitter's grey, the glow's orange, the clamped emitter, black where clear) and goldens on WARP, lavapipe, SwiftShader and WebGPU (`tests/gpu.rs`, `tests/browser_look.rs`), recorded Nov 2, 2026.
 
-Still to be built in M2: the `Occlusion` and `Emission` debug views and goldens (part b3), the JFA distance field and the `DistanceField` view (part c) (`DECISIONS.md`, "3b-GI M2, inputs and distance field").
+Still to be built in M2: the JFA distance field and the `DistanceField` view (part c) (`DECISIONS.md`, "3b-GI M2, inputs and distance field").

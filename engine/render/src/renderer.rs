@@ -492,6 +492,16 @@ fn shade(in: Out) -> vec4<f32> {
 }
 "#;
 
+/// GI's debug views ([`Renderer::set_gi_debug`]): one of a group's GI targets over its domain,
+/// mapped through the group's view by the params' rect, scaled by `amount` (an 8-bit emission
+/// target stores emission / 8), opaque.
+const GI_VIEW_FS: &str = r#"
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let c = textureSampleLevel(source, source_sampler, in.uv, 0.0);
+    return vec4(c.rgb * params.amount, 1.0);
+}
+"#;
+
 /// What a sprite draws for GI's inject pass: its art at the mip level matching a GI texel's
 /// footprint (the instance's fog ramp's w), premultiplied, times its tint.
 const SPRITE_GI: &str = r#"
@@ -1627,6 +1637,8 @@ enum Kind {
     GiSprites(GiTarget),
     GiMeshes(GiTarget),
     GiText(GiTarget),
+    /// A GI debug view in place of a group's items.
+    GiView,
 }
 
 /// Which of GI's inject targets a pipeline writes.
@@ -2024,10 +2036,38 @@ struct GiInputs {
     emission: Target,
     albedo: Target,
     transmittance: Target,
+    /// The emission and albedo targets bound to be drawn (the debug views).
+    emission_bind: wgpu::BindGroup,
+    albedo_bind: wgpu::BindGroup,
 }
 
 impl GiInputs {
-    fn new(gpu: &Gpu, size: (u32, u32), emission: wgpu::TextureFormat) -> GiInputs {
+    fn new(
+        gpu: &Gpu,
+        size: (u32, u32),
+        emission: wgpu::TextureFormat,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+    ) -> GiInputs {
+        let emission = Target::with_format(gpu, size, emission);
+        let albedo = Target::with_format(gpu, size, GI_8BIT_FORMAT);
+        let bind = |target: &Target| {
+            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("gi view"),
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&target.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ],
+            })
+        };
+        let (emission_bind, albedo_bind) = (bind(&emission), bind(&albedo));
         GiInputs {
             group: 0,
             domain: crate::gi::Domain {
@@ -2035,9 +2075,11 @@ impl GiInputs {
                 texel: 1.0,
                 size,
             },
-            emission: Target::with_format(gpu, size, emission),
-            albedo: Target::with_format(gpu, size, GI_8BIT_FORMAT),
+            emission,
+            albedo,
             transmittance: Target::with_format(gpu, size, GI_8BIT_FORMAT),
+            emission_bind,
+            albedo_bind,
         }
     }
 }
@@ -2452,6 +2494,8 @@ pub struct Renderer {
     gi: Option<crate::gi::Gi>,
     /// Each layer group's GI inject targets, by its place in the frame.
     gi_inputs: Vec<Option<GiInputs>>,
+    /// The GI debug view drawn in place of GI groups' items, if any.
+    gi_debug: Option<crate::gi::GiDebug>,
     overdraw_target: Option<Offscreen>,
     /// The last rendered frame's passes and target memory.
     frame_cost: Option<FrameCost>,
@@ -2813,6 +2857,7 @@ impl Renderer {
             overdraw: false,
             gi: None,
             gi_inputs: Vec::new(),
+            gi_debug: None,
             overdraw_target: None,
             frame_cost: None,
         };
@@ -3079,6 +3124,7 @@ impl Renderer {
                 unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
+            Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
             Kind::Blur => format!("{OFFSCREEN_SHADER}{BLUR_FS}"),
             Kind::OverBloom => format!("{OFFSCREEN_SHADER}{COMPOSITE_BLOOM_FS}"),
             Kind::BloomFirst => format!("{OFFSCREEN_SHADER}{BLOOM_COMMON}{BLOOM_FIRST_FS}"),
@@ -3319,11 +3365,11 @@ impl Renderer {
                 blend: None,
                 samples,
             },
-            Kind::Over | Kind::Blur => PipelineDesc {
-                label: if kind == Kind::Blur {
-                    "blur"
-                } else {
-                    "composite"
+            Kind::Over | Kind::Blur | Kind::GiView => PipelineDesc {
+                label: match kind {
+                    Kind::Blur => "blur",
+                    Kind::GiView => "gi view",
+                    _ => "composite",
                 },
                 entry: "fs",
                 format,
@@ -4001,6 +4047,17 @@ impl Renderer {
         })
     }
 
+    /// The GI debug view, if one is on.
+    pub fn gi_debug(&self) -> Option<crate::gi::GiDebug> {
+        self.gi_debug
+    }
+
+    /// Draws each layer group with GI as one of its GI inputs, through its own view, in place
+    /// of its items (`DECISIONS.md`, "3b-GI M2"), or normally. Groups without GI draw as usual.
+    pub fn set_gi_debug(&mut self, view: Option<crate::gi::GiDebug>) {
+        self.gi_debug = view;
+    }
+
     /// 2D global illumination's settings, if it's on.
     pub fn gi(&self) -> Option<&crate::gi::Gi> {
         self.gi.as_ref()
@@ -4616,6 +4673,31 @@ impl Renderer {
                 blur_slots.push(None);
             }
         }
+        // A GI debug view's slot: the map from the group target's UV to its domain's, through
+        // the group's view (a scale and a shift), and the view's scale.
+        let gi_view_slots: Vec<Option<usize>> = groups
+            .iter()
+            .zip(&layouts)
+            .zip(&gi_domains)
+            .map(|((group, layout), d)| {
+                let (view, (_, domain)) = (self.gi_debug?, d.as_ref()?);
+                let [s, _, _, sy, tx, ty] = group.frame.world.view.m;
+                let extent = |n: u32| domain.texel * n as f64;
+                let (w, h) = (extent(domain.size.0), extent(domain.size.1));
+                let scale = [layout.viewport.0 / (s * w), layout.viewport.1 / (sy * h)];
+                let shift = [
+                    (-tx / s - domain.origin.0) / w,
+                    (-ty / sy - domain.origin.1) / h,
+                ];
+                let amount = match view {
+                    crate::gi::GiDebug::Emission if !caps.half_float_targets => 8.0,
+                    _ => 1.0,
+                };
+                let rect = [shift[0], shift[1], scale[0], scale[1]].map(|v| v as f32);
+                params_slots.push(params(rect, [0.0; 2], amount, &[]));
+                Some(params_slots.len() - 1)
+            })
+            .collect();
         // Bloom: its first downsample, the downsamples down the chain, the upsamples back up
         // (from the smallest), and the output copy.
         let bloom = frame.bloom;
@@ -4662,7 +4744,9 @@ impl Renderer {
         let moving: Vec<bool> = (0..groups.len())
             .map(|i| {
                 let draws = &batches.draws[runs[i].clone()];
-                self.motion_blur()
+                let viewed = self.gi_debug.is_some() && gi_domains[i].is_some();
+                !viewed
+                    && self.motion_blur()
                     && blur.is_on()
                     && draws.iter().any(|d| {
                         matches!(
@@ -4755,7 +4839,9 @@ impl Renderer {
                 g.emission.size == domain.size && g.emission.texture.format() == gi_emission
             });
             if !fits {
-                self.gi_inputs[i] = Some(GiInputs::new(gpu, domain.size, gi_emission));
+                let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+                let inputs = GiInputs::new(gpu, domain.size, gi_emission, layout, sampler);
+                self.gi_inputs[i] = Some(inputs);
             }
             if let Some(inputs) = self.gi_inputs[i].as_mut() {
                 inputs.group = *index;
@@ -4830,6 +4916,9 @@ impl Renderer {
             }
             for kind in ITEM_KINDS {
                 self.pipeline(gpu, kind, group_format, samples);
+            }
+            if self.gi_debug.is_some() && gi_domains[i].is_some() {
+                self.pipeline(gpu, Kind::GiView, group_format, samples);
             }
             if !light_runs[i].is_empty() {
                 // Six-way when the group has point lights and draws a page with maps.
@@ -5057,7 +5146,21 @@ impl Renderer {
                     count: false,
                     gi: None,
                 };
-                resources.draw(&mut pass, draws, &setup, timer, &query);
+                let inputs = self.gi_inputs[i].as_ref();
+                match (self.gi_debug, inputs, gi_view_slots[i]) {
+                    (Some(view), Some(inputs), Some(slot)) => {
+                        let key = (Kind::GiView, group_format, *samples);
+                        pass.set_pipeline(&self.pipelines[&key]);
+                        let source = match view {
+                            crate::gi::GiDebug::Occlusion => &inputs.albedo_bind,
+                            crate::gi::GiDebug::Emission => &inputs.emission_bind,
+                        };
+                        pass.set_bind_group(0, source, &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
+                        pass.draw(0..3, 0..1);
+                    }
+                    _ => resources.draw(&mut pass, draws, &setup, timer, &query),
+                }
             }
             timer.end_in_encoder(&mut encoder, query);
             // The group's result: its target, or its scratch after a motion blur.

@@ -126,6 +126,17 @@ pub fn domain_view(domain: &Domain) -> crate::transform::Affine {
     }
 }
 
+/// A GI debug view ([`crate::renderer::Renderer::set_gi_debug`]), drawn in place of each GI
+/// group's items through its own view (`DECISIONS.md`, "3b-GI M2").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GiDebug {
+    /// Albedo where texels occlude, scaled by 1 − transmittance (the albedo target); black where
+    /// clear.
+    Occlusion,
+    /// Emission, through the normal final pass.
+    Emission,
+}
+
 /// What rays leaving a domain see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GiSky {
