@@ -474,9 +474,9 @@ async fn gi_glow_brightness_doesnt_follow_scale_or_zoom() {
     let (gpu, r) = browser_gpu().await.unwrap();
     let mut results = Vec::new();
     for (preset, zoom) in [
-        (GiPreset::High, 1.0),
+        (common::gi::GI_FULL, 1.0),
         (GiPreset::Medium, 1.0),
-        (GiPreset::High, 2.0),
+        (common::gi::GI_FULL, 2.0),
     ] {
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
@@ -523,12 +523,12 @@ async fn gi_surfaces_take_the_light_just_outside() {
 }
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0x4d7f99610c92f49e),
-    (Rasterizer::WebGpu, 0xa081819fdb919faa),
+    (Rasterizer::SwiftShader, 0xc1e7d35dc259d85b),
+    (Rasterizer::WebGpu, 0xd70ba46f863c3477),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0xe7ebb6bbcc3b4b4a),
-    (Rasterizer::WebGpu, 0x80e91adcdec459c3),
+    (Rasterizer::SwiftShader, 0x4453ef9020d38e9c),
+    (Rasterizer::WebGpu, 0x02f3e8422cb18106),
 ];
 
 #[wasm_bindgen_test]
@@ -583,7 +583,6 @@ async fn gi_lights_mapped_art_flat_until_m7() {
 async fn gi_point_lights_mark_emission_and_the_field() {
     // As `tests/gpu.rs`'s.
     use engine_render::color::Color;
-    use engine_render::gi::GiPreset;
     use engine_render::light::PointLight;
     use engine_render::transform::Transform;
     let (gpu, r) = browser_gpu().await.unwrap();
@@ -595,7 +594,7 @@ async fn gi_point_lights_mark_emission_and_the_field() {
         &gpu,
         &mut renderer,
         &target,
-        GiPreset::High,
+        common::gi::GI_FULL,
         1.0,
         &[light; 3],
         &at,
@@ -611,12 +610,11 @@ async fn gi_point_lights_follow_3bs_curve() {
     use common::gi::{
         GI_CALIBRATIONS, check_gi_calibration, draw_gi_calibration, gi_calibration_report,
     };
-    use engine_render::gi::GiPreset;
     let (gpu, r) = browser_gpu().await.unwrap();
     for c in GI_CALIBRATIONS {
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, c.size);
-        draw_gi_calibration(&gpu, &mut renderer, &target, c, GiPreset::High);
+        draw_gi_calibration(&gpu, &mut renderer, &target, c, common::gi::GI_FULL);
         let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
         let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
         let report = gi_calibration_report(c, d, &irradiance, |_| 1.0);
@@ -640,6 +638,8 @@ async fn gi_spots_walls_and_clusters() {
     let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
     let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
     common::gi::check_gi_wall(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    let distance = renderer.read_gi_distance(&gpu, 0).await.unwrap();
+    common::gi::check_gi_field_reach(&distance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
     let mut renderer = common::renderer(&gpu, 1);
     common::gi::draw_gi_cluster(&gpu, &mut renderer, &target);
     let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
@@ -672,4 +672,16 @@ async fn gi_irradiance_holds_still_while_panning() {
             .check(&format!("{r:?} at {speed}"), 0.0)
             .unwrap_or_else(|e| panic!("{e}"));
     }
+}
+
+#[wasm_bindgen_test]
+async fn gi_walls_inside_a_lights_mark_still_shadow_it() {
+    // As `tests/gpu.rs`'s.
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, (320, 320));
+    common::gi::draw_gi_close_wall(&gpu, &mut renderer, &target);
+    let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
+    let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+    common::gi::check_gi_close_wall(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
 }

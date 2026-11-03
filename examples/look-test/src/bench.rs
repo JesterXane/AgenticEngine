@@ -1087,9 +1087,10 @@ where
     Ok(scenes)
 }
 
-/// A table of each scene's GI passes, for reading and for recording.
+/// A table of each scene's GI passes, for reading and for recording: the CPU, the whole frame's GPU,
+/// all of GI's passes together (what the budgets are for), then each.
 pub fn gi_lights_table(scenes: &[SceneResult]) -> String {
-    const COLUMNS: [&str; 8] = [
+    const COLUMNS: [&str; 9] = [
         "gi inject",
         "gi marks",
         "gi seed",
@@ -1098,28 +1099,32 @@ pub fn gi_lights_table(scenes: &[SceneResult]) -> String {
         "gi cascade",
         "gi integrate",
         "gi surface",
+        "gi read",
     ];
-    let mut out = format!("{:<16}{:>9}{:>9}", "scene", "cpu", "gpu");
+    let mut out = format!("{:<16}{:>8}{:>8}{:>8}", "scene", "cpu", "gpu", "gi");
     for c in COLUMNS {
         let _ = write!(out, "{:>9}", &c[3..]);
     }
     out.push('\n');
     for scene in scenes {
         let med = |s: &Option<Stat>| s.map_or(0.0, |s| s.median);
+        let pass = |c: &str| {
+            scene
+                .passes
+                .iter()
+                .find(|(l, _)| l == c)
+                .map_or(0.0, |(_, s)| s.median)
+        };
+        let total: f64 = COLUMNS.iter().map(|c| pass(c)).sum();
         let _ = write!(
             out,
-            "{:<16}{:>9.2}{:>9.2}",
+            "{:<16}{:>8.2}{:>8.2}{total:>8.2}",
             scene.name,
             med(&scene.cpu),
             med(&scene.gpu)
         );
         for c in COLUMNS {
-            let v = scene
-                .passes
-                .iter()
-                .find(|(l, _)| l == c)
-                .map_or(0.0, |(_, s)| s.median);
-            let _ = write!(out, "{v:>9.2}");
+            let _ = write!(out, "{:>9.2}", pass(c));
         }
         out.push('\n');
     }

@@ -602,9 +602,9 @@ const GI_DISTANCE_FS: &str = r#"
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
     let p = vec2<i32>(in.position.xy);
     let seed = textureLoad(seeds, p, 0).xy;
-    var d = 65504.0;
+    var d = JFA_FAR;
     if seed.x != NONE {
-        d = distance(vec2<f32>(p), vec2<f32>(seed));
+        d = min(distance(vec2<f32>(p), vec2<f32>(seed)), JFA_FAR);
     }
     if solid(textureLoad(transmittance, p, 0), textureLoad(emission, p, 0)) {
         return vec4(-(d + 0.5), 0.0, 0.0, 1.0);
@@ -642,7 +642,8 @@ const GI_FIELD_VIEW_FS: &str = r#"
 /// marches through the field: far from anything it steps by the distance (less a texel's
 /// half-diagonal); within 1.5 texels it steps texel by texel along the grid, so it crosses every
 /// texel the CPU reference's traversal would; an occluder (opacity ≥ 0.5) returns its emission
-/// and blocks; a glow adds emission × the length inside it. With a cascade above, the bilinear fix
+/// and blocks; a glow adds emission × the length inside it. Levels from FIX_UNDER up merge plainly
+/// (`DECISIONS.md`, "3b-GI, the cost spike"). Below it, with a cascade above, the bilinear fix
 /// (`DECISIONS.md`, "3b-GI M3, the bilinear fix"; R A.2): for each of the four upper probes the
 /// merge blends, the ray runs from this probe's interval start to where that probe's interval
 /// begins, and that probe's four child directions are merged through it. Out: rgb light, a the
@@ -664,13 +665,56 @@ fn children(probe: vec2<i32>, j: i32, b: i32) -> vec4<f32> {
     return sum * 0.25;
 }
 
-// K2 (`DECISIONS.md`, "3b-GI M3, K2's rays and bars"): what one direction of a probe takes from a
-// cluster. Each light gives color × falloff × cone at the probe × the share of this direction's bin
-// its disc covers × 2π / the disc's angle, so the bins average to 3b's light exactly. Levels hand a
-// light over along ramps of RAMP × the upper level's spacing around each interval's boundary: an
-// upper probe isn't where the point it lights is, and bilinear reproduces a ramp, so the levels'
-// shares still sum to 1 there.
-fn cluster_light(first: i32, origin: vec2<f32>, theta: f32, bin: f32) -> vec3<f32> {
+// Whether an occluder (opacity ≥ 0.5) lies on the ray from `a`, local to `base`, by `to_t` along it.
+fn blocked_along(base: vec2<i32>, a: vec2<f32>, dir: vec2<f32>, from_t: f32, to_t: f32) -> bool {
+    let size = vec2<i32>(params.step);
+    let toward = select(vec2(0.0), vec2(1.0), dir > vec2(0.0));
+    var t = from_t;
+    for (var n = 0; n < 4096; n++) {
+        if t >= to_t {
+            return false;
+        }
+        let q = a + dir * t;
+        let texel = base + vec2<i32>(floor(q));
+        if texel.x < 0 || texel.y < 0 || texel.x >= size.x || texel.y >= size.y {
+            return false;
+        }
+        let d = textureLoad(field, texel, 0).r;
+        if d >= 1.5 {
+            t += d - 0.71;
+            continue;
+        }
+        let edge = (floor(q) + toward - q) / dir;
+        let exit = t + max(
+            min(select(1e9, edge.x, dir.x != 0.0), select(1e9, edge.y, dir.y != 0.0)),
+            1e-4,
+        );
+        if d < 0.0 {
+            let tr = textureLoad(transmittance, texel, 0);
+            if 1.0 - (tr.r + tr.g + tr.b) / 3.0 >= 0.5 {
+                return true;
+            }
+        }
+        t = exit + 1e-4;
+    }
+    return false;
+}
+
+// K2 (`DECISIONS.md`, "3b-GI M3, K2's rays and bars" and "the cost spike"): what one direction of a
+// probe takes from a cluster. Each light gives color × falloff × cone at the probe × the share of
+// this direction's bin its disc covers × 2π / the disc's angle, so the bins average to 3b's light
+// exactly, if nothing blocks the ray on its way to the light. Levels hand a light over along ramps of
+// RAMP × the upper level's spacing around each interval's boundary: an upper probe isn't where the
+// point it lights is, and bilinear reproduces a ramp, so the levels' shares still sum to 1 there.
+fn cluster_light(
+    first: i32,
+    base: vec2<i32>,
+    from_base: vec2<f32>,
+    origin: vec2<f32>,
+    dir: vec2<f32>,
+    theta: f32,
+    bin: f32,
+) -> vec3<f32> {
     let tau = 6.283185307179586;
     let spacing = params.rect.x;
     let start = params.rect.z;
@@ -682,8 +726,6 @@ fn cluster_light(first: i32, origin: vec2<f32>, theta: f32, bin: f32) -> vec3<f3
         let place = textureLoad(light_table, vec2(0, row), 0);
         let to_light = place.xy - origin;
         let d = length(to_light);
-        // Levels hand over along ramps as wide as the upper level's probe spacing, so what the
-        // upper level's probes interpolate still sums to 1 with what the lower level holds.
         var level = 1.0;
         if start > 0.0 {
             level = clamp((d - (start - RAMP * spacing)) / (2.0 * RAMP * spacing), 0.0, 1.0);
@@ -717,14 +759,19 @@ fn cluster_light(first: i32, origin: vec2<f32>, theta: f32, bin: f32) -> vec3<f3
                 f *= smoothstep(cone.z, cone.w, c);
             }
         }
+        if f <= 0.0 || blocked_along(base, from_base, dir, 0.0, max(dot(to_light, dir), 0.0)) {
+            continue;
+        }
         sum += textureLoad(light_table, vec2(1, row), 0).rgb * f * level * (overlap / bin)
             * (tau / (2.0 * half));
     }
     return sum;
 }
 
-// A probe's direction's light from K2's lights: its own straight ray through this interval and its
-// ramps, taking each cluster the first time it reaches its marks, until an occluder stops it.
+// A probe's direction's light from K2's lights: through this interval and its ramps it walks only
+// the coarse grid and the marks, taking each cluster the first time it reaches its marks, so a ray
+// near no light reads no field. No mark lies within the grid's distance, less the cell the ray is
+// in; past that a step of taps[2].w can't cross a mark it should see unseen.
 fn lights_along(
     base: vec2<i32>,
     from_base: vec2<f32>,
@@ -737,7 +784,7 @@ fn lights_along(
     let from_t = max(params.rect.z - RAMP * params.rect.x, 0.0);
     let a = from_base + dir * from_t;
     let end = params.rect.z + params.rect.w + 2.0 * RAMP * params.rect.x - from_t;
-    let toward = select(vec2(0.0), vec2(1.0), dir > vec2(0.0));
+    let last = end - 1e-3;
     var sum = vec3(0.0);
     var seen = -1;
     var t = 0.0;
@@ -745,44 +792,22 @@ fn lights_along(
         if t >= end {
             break;
         }
-        let q = a + dir * t;
-        let texel = base + vec2<i32>(floor(q));
+        let texel = base + vec2<i32>(floor(a + dir * t));
         if texel.x < 0 || texel.y < 0 || texel.x >= size.x || texel.y >= size.y {
             break;
         }
-        let d = textureLoad(field, texel, 0).r;
         let mark = textureLoad(emission, texel, 0).a;
         if mark > 0.5 {
             let first = i32(mark + 0.5) - 1;
             if first != seen {
-                sum += cluster_light(first, origin, theta, bin);
+                sum += cluster_light(first, base, from_base, origin, dir, theta, bin);
                 seen = first;
             }
         }
-        // No mark lies within the coarse grid's distance, less the cell the ray is in; past that
-        // a step of taps[2].w can't cross a mark it should see unseen.
         let cells = textureLoad(mark_grid, texel / GRID_CELL, 0).r;
         let clear = max(params.taps[2].w, (cells - 1.0) * f32(GRID_CELL));
-        if d >= 1.5 {
-            // Always a last look at the interval's end, for a mark just before it.
-            let last = end - 1e-3;
-            t = select(min(t + min(d - 0.71, clear), last), end, t >= last);
-            continue;
-        }
-        let edge = (floor(q) + toward - q) / dir;
-        let exit = t + max(
-            min(select(1e9, edge.x, dir.x != 0.0), select(1e9, edge.y, dir.y != 0.0)),
-            1e-4,
-        );
-        if d >= 0.0 {
-            t = exit + 1e-4;
-            continue;
-        }
-        let tr = textureLoad(transmittance, texel, 0);
-        if 1.0 - (tr.r + tr.g + tr.b) / 3.0 >= 0.5 {
-            break;
-        }
-        t = exit + 1e-4;
+        // Always a last look at the interval's end, for a mark just before it.
+        t = select(min(t + clear, last), end, t >= last);
     }
     return sum;
 }
@@ -875,6 +900,19 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
     let at = vec2<i32>(floor(g));
     let f = g - floor(g);
     var sum = vec4(0.0);
+    // From FIX_UNDER up, a plain merge: one ray, the upper probes' average through it.
+    if s >= FIX_UNDER {
+        let near = march(base, from_base + dir * start, dir * (end - start));
+        var far = vec4(0.0);
+        for (var k = 0; k < 4; k++) {
+            let o = vec2(k % 2, k / 2);
+            let p = clamp(at + o, vec2(0), up - 1);
+            let wx = select(1.0 - f.x, f.x, o.x == 1);
+            let wy = select(1.0 - f.y, f.y, o.y == 1);
+            far += wx * wy * children(p, j, b);
+        }
+        return vec4(near.rgb + near.a * far.rgb, near.a * far.a) + vec4(lights, 0.0);
+    }
     for (var k = 0; k < 4; k++) {
         let o = vec2(k % 2, k / 2);
         let p = clamp(at + o, vec2(0), up - 1);
@@ -3939,9 +3977,10 @@ impl Renderer {
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
             Kind::GiCascade => format!(
-                "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\nconst GRID_CELL: i32 = {};\n{OFFSCREEN_SHADER}{GI_CASCADE_FS}",
+                "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\nconst GRID_CELL: i32 = {};\nconst FIX_UNDER: f32 = {:?};\n{OFFSCREEN_SHADER}{GI_CASCADE_FS}",
                 crate::gi::GI_LIGHT_DISC,
-                crate::gi::GI_GRID_CELL
+                crate::gi::GI_GRID_CELL,
+                crate::gi::GI_FIX_UNDER as f32
             ),
             Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_INTEGRATE_FS}"),
             Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_SURFACE_FS}"),
@@ -3959,7 +3998,8 @@ impl Renderer {
                     Kind::GiJump => GI_JUMP_FS,
                     _ => GI_DISTANCE_FS,
                 };
-                gi_field_shader(s, &stage.replace("SEED", s))
+                let far = format!("{:?}", crate::gi::GI_FIELD_REACH as f32);
+                gi_field_shader(s, &stage.replace("SEED", s).replace("JFA_FAR", &far))
             }
             Kind::Blur => format!("{OFFSCREEN_SHADER}{BLUR_FS}"),
             Kind::OverBloom => format!("{OFFSCREEN_SHADER}{COMPOSITE_BLOOM_FS}"),
@@ -5731,7 +5771,7 @@ impl Renderer {
                     return Vec::new();
                 };
                 let side = domain.size.0.max(domain.size.1).max(2);
-                let mut k = side.next_power_of_two() / 2;
+                let mut k = (side.next_power_of_two() / 2).min(crate::gi::GI_FIELD_REACH);
                 let mut slots = Vec::new();
                 while k >= 1 {
                     params_slots.push(params(ALL, [0.0; 2], k as f32, &[]));

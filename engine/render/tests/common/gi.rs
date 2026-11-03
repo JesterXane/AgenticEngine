@@ -13,7 +13,7 @@ use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
 use engine_render::transform::Transform;
 use engine_testkit::gi_scenes::Shape;
 
-/// The viewport, in logical pixels, and the target, one pixel each: High's GI texel is then one
+/// The viewport, in logical pixels, and the target, one pixel each: full scale's GI texel is then one
 /// world unit, and the domain the view plus 25% each side, from (-72, -48), 144 × 96.
 pub const GI_SIZE: (u32, u32) = (96, 64);
 
@@ -139,9 +139,9 @@ pub fn gi_art(s: &GiShape) -> Image {
     Image::new((w, h), rgba).unwrap()
 }
 
-/// Draws the GI scene: one layer group with GI at High, the shapes on layer 0.
+/// Draws the GI scene: one layer group with GI at full scale, the shapes on layer 0.
 pub fn draw_gi_inputs_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
-    draw_gi_inputs_scene_at(gpu, renderer, target, GiPreset::High);
+    draw_gi_inputs_scene_at(gpu, renderer, target, GI_FULL);
 }
 
 /// [`draw_gi_inputs_scene`] at `preset`.
@@ -419,6 +419,9 @@ pub fn check_gi_distance(inputs: &GiInputData, distance: &[f32]) -> Result<(), S
     let exact = engine_render::glyphs::distance_field(&coverage, (w, h));
     let mut worst = (0.0f32, 0usize);
     for (i, (&got, &e)) in distance.iter().zip(&exact).enumerate() {
+        // The JFA reaches GI_FIELD_REACH; beyond, the field reads that far.
+        let reach = engine_render::gi::GI_FIELD_REACH as f32;
+        let e = e.max(-reach);
         let error = (got + e).abs();
         if error > worst.0 {
             worst = (error, i);
@@ -555,7 +558,7 @@ pub fn gi_irradiance_report(inputs: &GiInputData, irradiance: &[[f32; 4]]) -> Gi
     }
 }
 
-/// Holds High's irradiance to M3's bar (`DECISIONS.md`, "3b-GI M3, the intervals"): at most 2% of
+/// Holds full scale's irradiance to M3's bar (`DECISIONS.md`, "3b-GI M3, the intervals"): at most 2% of
 /// samples over [`gi_irradiance_report`]'s per-texel bar, the mean within 5%, sky visibility within
 /// 0.15 each and 0.05 on average.
 pub fn check_gi_irradiance(inputs: &GiInputData, irradiance: &[[f32; 4]]) -> Result<(), String> {
@@ -674,7 +677,7 @@ pub fn check_gi_glow_unit(
 ) -> Result<(), String> {
     for (i, (&h, &s)) in high.iter().zip(samples).enumerate() {
         if h <= 0.0 || (s - h).abs() > tolerance * h {
-            return Err(format!("{name}, sample {i}: {s} against High's {h}"));
+            return Err(format!("{name}, sample {i}: {s} against full scale's {h}"));
         }
     }
     Ok(())
@@ -728,7 +731,7 @@ pub fn draw_gi_lights(gpu: &Gpu, renderer: &mut Renderer, target: &Target, gi: b
         .set_groups(vec![LayerGroup::new(-10..=10)])
         .unwrap();
     let settings = gi.then_some(Gi {
-        preset: GiPreset::High,
+        preset: GI_FULL,
         domains: vec![GiDomain::group(0..=0)],
         bounce: 1.0,
         sky: GiSky::Ambient,
@@ -973,7 +976,7 @@ pub fn draw_gi_lit_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
         .unwrap();
     renderer
         .set_gi(Some(Gi {
-            preset: GiPreset::High,
+            preset: GI_FULL,
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
             sky: GiSky::Ambient,
@@ -1003,7 +1006,7 @@ pub fn draw_gi_lit_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
 /// Items shade by the surface light (`DECISIONS.md`, "3b-GI M3, part (b)"): rgb × (gi.rgb +
 /// ambient × gi.a), through the frame's sRGB bytes. White backdrop pixels clear of anything by 2
 /// texels, and the grey binary rock's solid middle, within 5/255 in linear light, which 8-bit
-/// light / 2 allows; light above 2 clamps in 8-bit and is skipped. High, so a pixel is a texel.
+/// light / 2 allows; light above 2 clamps in 8-bit and is skipped. Full scale, so a pixel is a texel.
 pub fn check_gi_lit(
     inputs: &GiInputData,
     surface: &[[f32; 4]],
@@ -1081,7 +1084,7 @@ pub fn draw_gi_room(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
         .unwrap();
     renderer
         .set_gi(Some(Gi {
-            preset: GiPreset::High,
+            preset: GI_FULL,
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
             sky: GiSky::Ambient,
@@ -1268,7 +1271,7 @@ pub fn draw_gi_mapped(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
         .unwrap();
     renderer
         .set_gi(Some(Gi {
-            preset: GiPreset::High,
+            preset: GI_FULL,
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
             sky: GiSky::Ambient,
@@ -1310,6 +1313,14 @@ pub fn check_gi_mapped(frame: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// One GI texel a pixel: what these checks compare with their CPU references at, and where M3's
+/// accuracy bar was set (`DECISIONS.md`, "3b-GI, the cost spike").
+pub const GI_FULL: GiPreset = GiPreset::Custom(engine_render::gi::GiQuality {
+    scale: 1.0,
+    spacing: 1,
+    margin: 0.25,
+});
 
 /// A plain scene with point lights at world `lights` for the K2 checks: nothing else occludes or
 /// emits, at `preset` and `zoom`, in a `viewport`-sized target.
@@ -1376,7 +1387,7 @@ pub fn draw_gi_points_walled(
 
 /// Each light's mark is in emission's alpha as its cluster's first row + 1, and its colour stays out
 /// of emission's rgb, and the field stays out of it (`DECISIONS.md`, "3b-GI M3, part (e)"). The
-/// scene: two touching lights at world (-10, 0) and (-7, 0), one alone at (30, 10), at High.
+/// scene: two touching lights at world (-10, 0) and (-7, 0), one alone at (30, 10), at full scale.
 pub fn check_gi_marks(inputs: &GiInputData, distance: &[f32]) -> Result<(), String> {
     let d = inputs.domain;
     let at = |x: f64, y: f64| {
@@ -1539,16 +1550,7 @@ pub fn draw_gi_wall(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
     let light = engine_render::light::PointLight::new(color, 128.0, 16.0);
     let at = Transform::at(GI_WALL_LIGHT_AT.0, GI_WALL_LIGHT_AT.1);
     let walls = [(10.0, -300.0, 6.0, 600.0)];
-    draw_gi_points_walled(
-        gpu,
-        renderer,
-        target,
-        GiPreset::High,
-        1.0,
-        &[light],
-        &[at],
-        &walls,
-    );
+    draw_gi_points_walled(gpu, renderer, target, GI_FULL, 1.0, &[light], &[at], &walls);
 }
 
 /// Design 4.6.1's occluder check: behind the wall at most 1% of the open value; and in front of it,
@@ -1586,7 +1588,7 @@ const GI_SPOT_AT: (f64, f64) = (-50.0, 0.0);
 const GI_SPOT_INNER: f64 = 20.0;
 const GI_SPOT_OUTER: f64 = 40.0;
 
-/// A spot along +x with a 20 to 40 degree cone, core 16, radius 128, High, for [`check_gi_spot`].
+/// A spot along +x with a 20 to 40 degree cone, core 16, radius 128, full scale, for [`check_gi_spot`].
 pub fn draw_gi_spot(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
     use engine_render::light::{Cone, PointLight};
     let color = Color::linear(2.0, 2.0, 2.0, 1.0);
@@ -1598,7 +1600,7 @@ pub fn draw_gi_spot(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
         ..PointLight::new(color, 128.0, 16.0)
     };
     let at = Transform::at(GI_SPOT_AT.0, GI_SPOT_AT.1);
-    draw_gi_points(gpu, renderer, target, GiPreset::High, 1.0, &[spot], &[at]);
+    draw_gi_points(gpu, renderer, target, GI_FULL, 1.0, &[spot], &[at]);
 }
 
 /// A spot's cone, away from its edge (`DECISIONS.md`, "3b-GI M3, K2's rays and bars"): within the
@@ -1657,12 +1659,12 @@ pub fn check_gi_spot(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> R
 }
 
 /// Two lights close enough to share a cluster, and one alone for [`check_gi_cluster`]: core 16,
-/// radius 128, High, at (-1, 0) and (2, 0), both or the first only.
+/// radius 128, full scale, at (-1, 0) and (2, 0), both or the first only.
 pub fn draw_gi_cluster(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
     let color = Color::linear(1.0, 1.0, 1.0, 1.0);
     let light = engine_render::light::PointLight::new(color, 128.0, 16.0);
     let at = [Transform::at(-1.0, 0.0), Transform::at(2.0, 0.0)];
-    draw_gi_points(gpu, renderer, target, GiPreset::High, 1.0, &[light; 2], &at);
+    draw_gi_points(gpu, renderer, target, GI_FULL, 1.0, &[light; 2], &at);
 }
 
 /// Overlapping lights both arrive (`DECISIONS.md`, "3b-GI M3, part (c), K2"): the sum of their
@@ -1769,7 +1771,7 @@ pub fn draw_gi_pan(
             .unwrap();
         renderer
             .set_gi(Some(Gi {
-                preset: GiPreset::High,
+                preset: GI_FULL,
                 domains: vec![GiDomain::group(0..=0)],
                 bounce: 1.0,
                 sky: GiSky::Ambient,
@@ -1977,7 +1979,7 @@ pub const GI_PAN_SPEEDS: [(f64, u32); 5] =
 pub fn gi_pan_domain(center: (f64, f64)) -> engine_render::gi::Domain {
     let view = View { center, zoom: 1.0 };
     let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
-    engine_render::gi::domain(view, viewport, 1.0, GiPreset::High.quality())
+    engine_render::gi::domain(view, viewport, 1.0, GI_FULL.quality())
 }
 
 /// Whether a pan needs drawing on `frame`: when the domain moves, since between moves the frame's
@@ -1985,4 +1987,49 @@ pub fn gi_pan_domain(center: (f64, f64)) -> engine_render::gi::Domain {
 pub fn gi_pan_draws(speed: f64, frame: u32) -> bool {
     let domain = |frame: u32| gi_pan_domain(gi_pan_center(speed, frame)).origin;
     frame == 0 || frame.is_multiple_of(16) || domain(frame) != domain(frame - 1)
+}
+
+/// A light 3 texels from a tall wall 2 thick, all inside the reach of its own mark, for
+/// [`check_gi_close_wall`].
+pub fn draw_gi_close_wall(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    let color = Color::linear(2.0, 2.0, 2.0, 1.0);
+    let light = engine_render::light::PointLight::new(color, 128.0, 16.0);
+    let at = Transform::at(7.0, 0.0);
+    let walls = [(10.0, -300.0, 2.0, 600.0)];
+    draw_gi_points_walled(gpu, renderer, target, GI_FULL, 1.0, &[light], &[at], &walls);
+}
+
+/// A wall inside a light's mark still blocks it: behind the wall at most 1% of the open value.
+pub fn check_gi_close_wall(
+    d: engine_render::gi::Domain,
+    irradiance: &[[f32; 4]],
+) -> Result<(), String> {
+    use engine_render::light::falloff;
+    for (x, y) in [
+        (13.5, 0.0),
+        (15.5, 0.0),
+        (13.5, 4.0),
+        (24.0, 0.0),
+        (50.0, -30.0),
+    ] {
+        let distance = ((x - 7.0f64) * (x - 7.0) + y * y).sqrt();
+        let open = 2.0 * falloff(distance, 128.0, 16.0);
+        let got = nearest_at(d, irradiance, x, y);
+        if got > 0.01 * open {
+            return Err(format!("behind, ({x}, {y}): {got} of {open}"));
+        }
+    }
+    Ok(())
+}
+
+/// The field reads no further than its reach (`DECISIONS.md`, "3b-GI, the cost spike"): the wall
+/// scene's domain is far wider than it, so some texels read exactly the reach, and none more.
+pub fn check_gi_field_reach(distance: &[f32]) -> Result<(), String> {
+    // Outside, the field measures from a seed texel's edge, half a texel in.
+    let reach = engine_render::gi::GI_FIELD_REACH as f32 - 0.5;
+    let furthest = distance.iter().cloned().fold(f32::MIN, f32::max);
+    if furthest != reach {
+        return Err(format!("the furthest texel reads {furthest}, not {reach}"));
+    }
+    Ok(())
 }

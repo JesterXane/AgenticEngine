@@ -43,7 +43,8 @@ fn gi(preset: GiPreset) -> Gi {
 
 #[test]
 fn presets_carry_the_decided_scales_and_spacings() {
-    // `DECISIONS.md`: Low 1/4, Medium 1/2 with probe spacing 2, High full scale; Low and High
+    // `DECISIONS.md`, "3b-GI, the cost spike": Low 1/4, Medium 1/2 with probe spacing 2, High 1/2 with
+    // probes 1 apart; Low and High
     // space probes 1 apart; every domain is the view plus 25% each side.
     let q = |scale, spacing| GiQuality {
         scale,
@@ -52,7 +53,7 @@ fn presets_carry_the_decided_scales_and_spacings() {
     };
     assert_eq!(GiPreset::Low.quality(), q(0.25, 1));
     assert_eq!(GiPreset::Medium.quality(), q(0.5, 2));
-    assert_eq!(GiPreset::High.quality(), q(1.0, 1));
+    assert_eq!(GiPreset::High.quality(), q(0.5, 1));
     let custom = q(0.75, 3);
     assert_eq!(GiPreset::Custom(custom).quality(), custom);
 }
@@ -327,14 +328,18 @@ fn a_domain_covers_the_view_and_margin_on_whole_texels() {
         "snapped down to whole texels"
     );
     assert_eq!(d.size, (240, 136));
-    // HiDPI halves the texel; High's full scale halves it again.
+    // HiDPI halves the texel; full scale halves it again.
     assert_eq!(
         domain(at((0.0, 0.0), 1.0), (320.0, 180.0), 2.0, medium).texel,
         1.0
     );
-    let high = GiPreset::High.quality();
+    let full = GiQuality {
+        scale: 1.0,
+        spacing: 1,
+        margin: 0.25,
+    };
     assert_eq!(
-        domain(at((0.0, 0.0), 1.0), (320.0, 180.0), 2.0, high).texel,
+        domain(at((0.0, 0.0), 1.0), (320.0, 180.0), 2.0, full).texel,
         0.5
     );
     // Zooms rounding to the same power of two keep the texel: the grid doesn't move.

@@ -33,7 +33,7 @@ pub enum GiPreset {
     Low,
     /// GI scale 1/2, probes 2 apart.
     Medium,
-    /// Full scale, probes 1 apart.
+    /// GI scale 1/2, probes 1 apart (`DECISIONS.md`, "3b-GI, the cost spike").
     High,
     Custom(GiQuality),
 }
@@ -48,7 +48,7 @@ impl GiPreset {
         match *self {
             GiPreset::Low => preset(0.25, 1),
             GiPreset::Medium => preset(0.5, 2),
-            GiPreset::High => preset(1.0, 1),
+            GiPreset::High => preset(0.5, 1),
             GiPreset::Custom(quality) => quality,
         }
     }
@@ -229,6 +229,14 @@ pub fn gi_mark_reach(spacing: u32) -> f32 {
 pub fn gi_mark_step(spacing: u32) -> f32 {
     3.4 * gi_light_range(spacing)
 }
+
+/// Cascade levels with probe spacing under this many GI texels merge with the bilinear fix, those
+/// from it up plainly (`DECISIONS.md`, "3b-GI, the cost spike").
+pub const GI_FIX_UNDER: u32 = 8;
+
+/// The JFA's longest jump, in GI texels; what lies further reads as this far (`DECISIONS.md`, "3b-GI,
+/// the cost spike").
+pub const GI_FIELD_REACH: u32 = 64;
 
 /// The side of a coarse grid's cell, in GI texels (`DECISIONS.md`, "3b-GI M3, part (e)").
 pub const GI_GRID_CELL: u32 = 16;

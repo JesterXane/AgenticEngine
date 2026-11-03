@@ -2020,17 +2020,19 @@ fn gi_glow_brightness_doesnt_follow_scale_or_zoom() {
             let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
             gi_glow_samples(&inputs, &irradiance)
         };
-        let high = glow(GiPreset::High, 1.0);
+        let high = glow(common::gi::GI_FULL, 1.0);
         check_gi_glow_unit("Medium", 0.25, &high, &glow(GiPreset::Medium, 1.0))
-            .and_then(|_| check_gi_glow_unit("zoom 2", 0.05, &high, &glow(GiPreset::High, 2.0)))
+            .and_then(|_| {
+                check_gi_glow_unit("zoom 2", 0.05, &high, &glow(common::gi::GI_FULL, 2.0))
+            })
             .unwrap_or_else(|e| panic!("{r:?}: {e}"));
     }
 }
 
 #[test]
 fn gi_irradiance_at_medium_is_reported() {
-    // `DECISIONS.md`, "3b-GI M3, the intervals": Medium's error is printed for M5 and M6, not
-    // held to M3's bar (the scene's 2-unit bars are 1 GI texel wide there).
+    // `DECISIONS.md`, "3b-GI M3, the intervals" and "the cost spike": Medium's and High's errors are
+    // printed for M5 and M6, not held to M3's bar (the scene's 2-unit bars are 1 GI texel wide there).
     use common::gi::{GI_SIZE, draw_gi_inputs_scene_at, gi_irradiance_report};
     use engine_render::gi::GiPreset;
     for r in NATIVE {
@@ -2042,6 +2044,13 @@ fn gi_irradiance_at_medium_is_reported() {
         let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
         let report = gi_irradiance_report(&inputs, &irradiance);
         eprintln!("{r:?} at Medium: {report:?}");
+        assert!(report.lit > 0, "{r:?}: {report:?}");
+        let mut renderer = common::renderer(&gpu, 1);
+        draw_gi_inputs_scene_at(&gpu, &mut renderer, &target, GiPreset::High);
+        let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
+        let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+        let report = gi_irradiance_report(&inputs, &irradiance);
+        eprintln!("{r:?} at High: {report:?}");
         assert!(report.lit > 0, "{r:?}: {report:?}");
     }
 }
@@ -2082,12 +2091,12 @@ fn gi_surfaces_take_the_light_just_outside() {
 }
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0xa5761eebf8548775),
-    (Rasterizer::Lavapipe, 0xb40f2dfe1ed88b69),
+    (Rasterizer::Warp, 0x8b45291069c54006),
+    (Rasterizer::Lavapipe, 0xaf1bd3469e0991b8),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x6e711e771ba5fbd6),
-    (Rasterizer::Lavapipe, 0xc90183e467043aeb),
+    (Rasterizer::Warp, 0x23630dd05aa259ab),
+    (Rasterizer::Lavapipe, 0x07b2aed8d24d8934),
 ];
 
 #[test]
@@ -2168,7 +2177,6 @@ fn gi_lights_mapped_art_flat_until_m7() {
 fn gi_point_lights_mark_emission_and_the_field() {
     // `DECISIONS.md`, "3b-GI M3, part (c), K2".
     use common::gi::{GI_SIZE, check_gi_marks, draw_gi_points};
-    use engine_render::gi::GiPreset;
     use engine_render::light::PointLight;
     use engine_render::transform::Transform;
     let light = PointLight::new(Color::linear(1.0, 1.0, 1.0, 1.0), 200.0, 40.0);
@@ -2181,7 +2189,7 @@ fn gi_point_lights_mark_emission_and_the_field() {
             &gpu,
             &mut renderer,
             &target,
-            GiPreset::High,
+            common::gi::GI_FULL,
             1.0,
             &[light; 3],
             &at,
@@ -2212,9 +2220,15 @@ fn gi_point_lights_follow_3bs_curve() {
         };
         for c in GI_CALIBRATIONS.into_iter().chain([GI_LARGE_CALIBRATION]) {
             let name = format!("{r:?} core {} at zoom {}", c.core, c.zoom);
-            check_gi_calibration(&name, &run(c, GiPreset::High)).unwrap_or_else(|e| panic!("{e}"));
+            check_gi_calibration(&name, &run(c, common::gi::GI_FULL))
+                .unwrap_or_else(|e| panic!("{e}"));
         }
-        // Medium is printed for M6, not gated.
+        // The High preset is gated; Medium is printed for M6.
+        check_gi_calibration(
+            &format!("{r:?} at High"),
+            &run(GI_CALIBRATIONS[0], GiPreset::High),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         let report = run(GI_CALIBRATIONS[0], GiPreset::Medium);
         eprintln!("{r:?} GI calibration at Medium: {report:?}");
         assert!(report.samples > 0);
@@ -2246,6 +2260,8 @@ fn gi_walls_shadow_point_lights() {
         let d = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap().domain;
         let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
         check_gi_wall(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+        let distance = block_on(renderer.read_gi_distance(&gpu, 0)).unwrap();
+        common::gi::check_gi_field_reach(&distance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
     }
 }
 
@@ -2311,4 +2327,18 @@ fn gi_irradiance_holds_still_while_panning() {
     pan(&gpu, 1.0, 240, true)
         .check("WARP, untidy positions", 0.001)
         .unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn gi_walls_inside_a_lights_mark_still_shadow_it() {
+    use common::gi::{check_gi_close_wall, draw_gi_close_wall};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, (320, 320));
+        draw_gi_close_wall(&gpu, &mut renderer, &target);
+        let d = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap().domain;
+        let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+        check_gi_close_wall(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
 }
