@@ -43,6 +43,15 @@ Decided (`DECISIONS.md`, "3b-GI M2" rows):
 - **Blending:** where the adapter has `DownlevelFlags::INDEPENDENT_BLEND` (`Capabilities::independent_blend`), one pass writes all three targets. Elsewhere one pass runs per target. Measured: true on WARP and lavapipe, false on SwiftShader's WebGL2.
 - **`Renderer::read_gi_inputs(gpu, group)`** reads a group's targets back as `GiInputData { domain, emission, albedo, transmittance }`, for tests and debugging.
 
+## The distance field, P2 to P4 (M2 part c1)
+
+`DECISIONS.md`, "3b-GI M2, part (c)". After the inject pass, each GI group runs these full-screen passes:
+- **"gi seed":** inside texels (opacity, 1 − mean transmittance, at least 0.5) with a free 8-neighbour seed themselves; outside the domain counts as free.
+- **"gi jfa":** log2(max(W, H)) halving jump steps, then one at 1, ping-ponging between two seed targets.
+- **"gi distance":** the signed distance in GI texels into `R16Float`. Outside it's |p − seed| − 0.5; inside it's −(|p − seed| + 0.5).
+
+Seeds are `Rg16Uint` where it renders (WARP, lavapipe, SwiftShader's WebGL2 and WebGPU all do, measured), else `Rg32Float`; `use_float_gi_seeds` (hidden) forces the fallback for tests. Every target is counted in GPU memory. `Renderer::read_gi_distance(gpu, group)` reads the field back.
+
 ## Debug views (M2 part b3)
 
 - **`Renderer::set_gi_debug(Option<GiDebug>)`**, like `set_overdraw_view`: each layer group with GI draws one of its inputs, through its own view, in place of its items. Groups without GI draw as usual, and a viewed group has no motion blur that frame.
@@ -61,6 +70,7 @@ Tests:
     - albedo × weight and weight within 4/255.
 
   Binary texels within 0.1 of the threshold over non-uniform art are counted (under 200), not compared.
+- **The distance field of that scene** against the CPU's exact transform (`glyphs::distance_field`, negated) of the same frame's occupancy: within 1 texel everywhere, with some free texel at least 30 away. On WARP and lavapipe (with integer and forced float seeds), SwiftShader and WebGPU. A JFA without its long jumps fails it.
 - **The debug views of that scene,** untoned: sanity checks at set pixels (the rocks' and emitter's grey, the glow's orange, the clamped emitter, black where clear) and goldens on WARP, lavapipe, SwiftShader and WebGPU (`tests/gpu.rs`, `tests/browser_look.rs`), recorded Nov 2, 2026.
 
-Still to be built in M2: the JFA distance field and the `DistanceField` view (part c) (`DECISIONS.md`, "3b-GI M2, inputs and distance field").
+Still to be built in M2: the `DistanceField` view (part c2) (`DECISIONS.md`, "3b-GI M2, inputs and distance field").

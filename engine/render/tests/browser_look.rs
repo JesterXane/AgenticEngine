@@ -432,3 +432,15 @@ async fn gi_debug_views_draw_each_gi_groups_inputs_in_place() {
         assert_pixels(name, r, common::gi::GI_SIZE, &rgba, goldens);
     }
 }
+
+#[wasm_bindgen_test]
+async fn gi_distance_matches_the_exact_transform() {
+    // As `tests/gpu.rs`'s.
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, common::gi::GI_SIZE);
+    common::gi::draw_gi_inputs_scene(&gpu, &mut renderer, &target);
+    let inputs = renderer.read_gi_inputs(&gpu, 0).await.unwrap();
+    let distance = renderer.read_gi_distance(&gpu, 0).await.unwrap();
+    common::gi::check_gi_distance(&inputs, &distance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+}

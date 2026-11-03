@@ -1936,3 +1936,27 @@ fn gi_debug_views_draw_each_gi_groups_inputs_in_place() {
         }
     }
 }
+
+#[test]
+fn gi_distance_matches_the_exact_transform() {
+    // P2-P4 (`DECISIONS.md`, "3b-GI M2, part (c)"): one JFA from boundary seeds, within 1 texel
+    // of the CPU's exact transform of the same frame's occupancy.
+    use common::gi::{GI_SIZE, check_gi_distance, draw_gi_inputs_scene};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, GI_SIZE);
+        draw_gi_inputs_scene(&gpu, &mut renderer, &target);
+        let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
+        let distance = block_on(renderer.read_gi_distance(&gpu, 0)).unwrap();
+        check_gi_distance(&inputs, &distance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+        // The Rg32Float fallback, where Rg16Uint doesn't render (none of the four rasterizers
+        // here), forced.
+        let mut float = common::renderer(&gpu, 1);
+        float.use_float_gi_seeds(&gpu);
+        draw_gi_inputs_scene(&gpu, &mut float, &target);
+        let inputs = block_on(float.read_gi_inputs(&gpu, 0)).unwrap();
+        let distance = block_on(float.read_gi_distance(&gpu, 0)).unwrap();
+        check_gi_distance(&inputs, &distance).unwrap_or_else(|e| panic!("{r:?}, float: {e}"));
+    }
+}

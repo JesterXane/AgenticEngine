@@ -502,6 +502,112 @@ const GI_VIEW_FS: &str = r#"
 }
 "#;
 
+/// GI's distance field (`DECISIONS.md`, "3b-GI M2, part (c)"): a full-screen triangle with the
+/// offscreen params, the seeds' scalar type `{S}` (u32 in `Rg16Uint`, f32 in `Rg32Float`), and
+/// `NONE`, no seed. Inside means opacity (1 − mean transmittance) ≥ 0.5.
+fn gi_field_shader(s: &str, stage: &str) -> String {
+    let none = if s == "u32" { "65535u" } else { "65535.0" };
+    format!(
+        r#"
+struct Params {{
+    rect: vec4<f32>,
+    step: vec2<f32>,
+    count: f32,
+    amount: f32,
+    taps: array<vec4<f32>, 9>,
+}};
+@group(1) @binding(0) var<uniform> params: Params;
+struct Out {{
+    @builtin(position) position: vec4<f32>,
+}};
+@vertex fn vs(@builtin(vertex_index) v: u32) -> Out {{
+    let p = vec2<f32>(f32((v << 1u) & 2u), f32(v & 2u));
+    var out: Out;
+    out.position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    return out;
+}}
+const NONE: {s} = {none};
+fn opaque(t: vec4<f32>) -> bool {{
+    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5;
+}}
+{stage}
+"#
+    )
+}
+
+/// P2: inside texels with a free 8-neighbour (outside the domain counts as free) seed
+/// themselves; others hold no seed.
+const GI_SEED_FS: &str = r#"
+@group(0) @binding(0) var transmittance: texture_2d<f32>;
+fn inside(p: vec2<i32>, size: vec2<i32>) -> bool {
+    if p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y {
+        return false;
+    }
+    return opaque(textureLoad(transmittance, p, 0));
+}
+@fragment fn fs(in: Out) -> @location(0) vec4<SEED> {
+    let p = vec2<i32>(in.position.xy);
+    let size = vec2<i32>(textureDimensions(transmittance));
+    if inside(p, size) {
+        for (var dy = -1; dy <= 1; dy++) {
+            for (var dx = -1; dx <= 1; dx++) {
+                if !inside(p + vec2(dx, dy), size) {
+                    return vec4<SEED>(SEED(p.x), SEED(p.y), SEED(0), SEED(0));
+                }
+            }
+        }
+    }
+    return vec4<SEED>(NONE, NONE, SEED(0), SEED(0));
+}
+"#;
+
+/// P3: one JFA step, `params.amount` texels: the nearest of the seeds at the 9 offsets.
+const GI_JUMP_FS: &str = r#"
+@group(0) @binding(0) var seeds: texture_2d<SEED>;
+@fragment fn fs(in: Out) -> @location(0) vec4<SEED> {
+    let p = vec2<i32>(in.position.xy);
+    let size = vec2<i32>(textureDimensions(seeds));
+    let k = i32(params.amount);
+    var best = vec2<SEED>(NONE, NONE);
+    var nearest = 1e30;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let q = p + vec2(dx, dy) * k;
+            if q.x >= 0 && q.y >= 0 && q.x < size.x && q.y < size.y {
+                let seed = textureLoad(seeds, q, 0).xy;
+                if seed.x != NONE {
+                    let d = distance(vec2<f32>(p), vec2<f32>(seed));
+                    if d < nearest {
+                        nearest = d;
+                        best = seed;
+                    }
+                }
+            }
+        }
+    }
+    return vec4<SEED>(best, SEED(0), SEED(0));
+}
+"#;
+
+/// P4: the signed distance in GI texels, the edge halfway between a seed and its free
+/// neighbour: outside |p − seed| − 0.5, inside −(|p − seed| + 0.5).
+const GI_DISTANCE_FS: &str = r#"
+@group(0) @binding(0) var seeds: texture_2d<SEED>;
+@group(2) @binding(0) var transmittance: texture_2d<f32>;
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(in.position.xy);
+    let seed = textureLoad(seeds, p, 0).xy;
+    var d = 65504.0;
+    if seed.x != NONE {
+        d = distance(vec2<f32>(p), vec2<f32>(seed));
+    }
+    if opaque(textureLoad(transmittance, p, 0)) {
+        return vec4(-(d + 0.5), 0.0, 0.0, 1.0);
+    }
+    return vec4(d - 0.5, 0.0, 0.0, 1.0);
+}
+"#;
+
 /// What a sprite draws for GI's inject pass: its art at the mip level matching a GI texel's
 /// footprint (the instance's fog ramp's w), premultiplied, times its tint.
 const SPRITE_GI: &str = r#"
@@ -1639,6 +1745,10 @@ enum Kind {
     GiText(GiTarget),
     /// A GI debug view in place of a group's items.
     GiView,
+    /// The distance field: seeds, a JFA step, and the signed distance.
+    GiSeed,
+    GiJump,
+    GiDistance,
 }
 
 /// Which of GI's inject targets a pipeline writes.
@@ -2039,6 +2149,12 @@ struct GiInputs {
     /// The emission and albedo targets bound to be drawn (the debug views).
     emission_bind: wgpu::BindGroup,
     albedo_bind: wgpu::BindGroup,
+    /// The transmittance bound to be read (the distance field's passes).
+    transmittance_bind: wgpu::BindGroup,
+    /// The JFA's two seed targets, each bound to be read, and the signed distance in GI texels.
+    seeds: [Target; 2],
+    seed_binds: [wgpu::BindGroup; 2],
+    distance: Target,
 }
 
 impl GiInputs {
@@ -2048,6 +2164,7 @@ impl GiInputs {
         emission: wgpu::TextureFormat,
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
+        (seed_format, seed_layout): (wgpu::TextureFormat, &wgpu::BindGroupLayout),
     ) -> GiInputs {
         let emission = Target::with_format(gpu, size, emission);
         let albedo = Target::with_format(gpu, size, GI_8BIT_FORMAT);
@@ -2068,6 +2185,20 @@ impl GiInputs {
             })
         };
         let (emission_bind, albedo_bind) = (bind(&emission), bind(&albedo));
+        let transmittance = Target::with_format(gpu, size, GI_8BIT_FORMAT);
+        let transmittance_bind = bind(&transmittance);
+        let seeds = [0, 1].map(|_| Target::with_format(gpu, size, seed_format));
+        let seed_binds = [0, 1].map(|k| {
+            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("gi seeds"),
+                layout: seed_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&seeds[k].view),
+                }],
+            })
+        });
+        let distance = Target::with_format(gpu, size, wgpu::TextureFormat::R16Float);
         GiInputs {
             group: 0,
             domain: crate::gi::Domain {
@@ -2077,9 +2208,13 @@ impl GiInputs {
             },
             emission,
             albedo,
-            transmittance: Target::with_format(gpu, size, GI_8BIT_FORMAT),
+            transmittance,
             emission_bind,
             albedo_bind,
+            transmittance_bind,
+            seeds,
+            seed_binds,
+            distance,
         }
     }
 }
@@ -2403,6 +2538,9 @@ pub struct Renderer {
     sampler: wgpu::Sampler,
     ramp_sampler: wgpu::Sampler,
     composite_sampler: wgpu::Sampler,
+    /// GI's JFA seed format and the layout binding a seed target.
+    gi_seed_format: wgpu::TextureFormat,
+    gi_seed_layout: wgpu::BindGroupLayout,
     params_layout: wgpu::BindGroupLayout,
     light_layout: wgpu::BindGroupLayout,
     /// Read where a pass has no light buffer (all black).
@@ -2764,6 +2902,34 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        // GI's JFA seeds: integer texel coordinates where `Rg16Uint` renders, else `Rg32Float`
+        // (`DECISIONS.md`, "3b-GI M2").
+        let uint = gpu
+            .adapter
+            .get_texture_format_features(wgpu::TextureFormat::Rg16Uint);
+        let usages = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        let gi_seed_format = if uint.allowed_usages.contains(usages) {
+            wgpu::TextureFormat::Rg16Uint
+        } else {
+            wgpu::TextureFormat::Rg32Float
+        };
+        let gi_seed_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gi seeds"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: if gi_seed_format == wgpu::TextureFormat::Rg16Uint {
+                        wgpu::TextureSampleType::Uint
+                    } else {
+                        wgpu::TextureSampleType::Float { filterable: false }
+                    },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
         let no_bloom = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("no bloom"),
             layout: &composite_layout,
@@ -2794,6 +2960,8 @@ impl Renderer {
             sampler,
             ramp_sampler,
             composite_sampler,
+            gi_seed_format,
+            gi_seed_layout,
             params_layout,
             light_layout,
             no_light,
@@ -3125,6 +3293,19 @@ impl Renderer {
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
+            Kind::GiSeed | Kind::GiJump | Kind::GiDistance => {
+                let s = if self.gi_seed_format == wgpu::TextureFormat::Rg16Uint {
+                    "u32"
+                } else {
+                    "f32"
+                };
+                let stage = match kind {
+                    Kind::GiSeed => GI_SEED_FS,
+                    Kind::GiJump => GI_JUMP_FS,
+                    _ => GI_DISTANCE_FS,
+                };
+                gi_field_shader(s, &stage.replace("SEED", s))
+            }
             Kind::Blur => format!("{OFFSCREEN_SHADER}{BLUR_FS}"),
             Kind::OverBloom => format!("{OFFSCREEN_SHADER}{COMPOSITE_BLOOM_FS}"),
             Kind::BloomFirst => format!("{OFFSCREEN_SHADER}{BLOOM_COMMON}{BLOOM_FIRST_FS}"),
@@ -3360,6 +3541,29 @@ impl Renderer {
                 format,
                 source: &source,
                 layouts: &[Some(&self.composite_layout), Some(&self.params_layout)],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
+                samples,
+            },
+            Kind::GiSeed | Kind::GiJump | Kind::GiDistance => PipelineDesc {
+                label: match kind {
+                    Kind::GiSeed => "gi seed",
+                    Kind::GiJump => "gi jfa",
+                    _ => "gi distance",
+                },
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: match kind {
+                    Kind::GiSeed => &[Some(&self.composite_layout), Some(&self.params_layout)],
+                    Kind::GiJump => &[Some(&self.gi_seed_layout), Some(&self.params_layout)],
+                    _ => &[
+                        Some(&self.gi_seed_layout),
+                        Some(&self.params_layout),
+                        Some(&self.composite_layout),
+                    ],
+                },
                 buffers: &[],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
@@ -4058,6 +4262,51 @@ impl Renderer {
         self.gi_debug = view;
     }
 
+    /// Puts GI's JFA seeds in `Rg32Float`, the fallback where `Rg16Uint` doesn't render, so tests
+    /// can reach it on devices where it does.
+    #[doc(hidden)]
+    pub fn use_float_gi_seeds(&mut self, gpu: &Gpu) {
+        self.gi_seed_format = wgpu::TextureFormat::Rg32Float;
+        self.gi_seed_layout =
+            gpu.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("gi seeds"),
+                    entries: &[wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    }],
+                });
+        self.pipelines.retain(|(kind, ..), _| {
+            !matches!(kind, Kind::GiSeed | Kind::GiJump | Kind::GiDistance)
+        });
+        self.gi_inputs.clear();
+    }
+
+    /// Layer group `group`'s signed distance field (its index in [`Renderer::set_groups`]) as the
+    /// last frame left it, in GI texels, row by row: positive outside occluders, negative
+    /// inside. For tests and debugging.
+    pub async fn read_gi_distance(&self, gpu: &Gpu, group: usize) -> Result<Vec<f32>, String> {
+        let inputs = self
+            .gi_inputs
+            .iter()
+            .flatten()
+            .find(|g| g.group == group)
+            .ok_or_else(|| format!("layer group {group} has no GI inputs"))?;
+        let bytes = crate::gpu::read_pixels(gpu, &inputs.distance).await?;
+        Ok(bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| crate::finish::f16_value(u16::from_le_bytes(*b)))
+            .collect())
+    }
+
     /// 2D global illumination's settings, if it's on.
     pub fn gi(&self) -> Option<&crate::gi::Gi> {
         self.gi.as_ref()
@@ -4205,7 +4454,11 @@ impl Renderer {
             total += bytes(format, size, self.samples);
         }
         for inputs in self.gi_inputs.iter().flatten() {
-            for t in [&inputs.emission, &inputs.albedo, &inputs.transmittance] {
+            let field = [&inputs.seeds[0], &inputs.seeds[1], &inputs.distance];
+            for t in [&inputs.emission, &inputs.albedo, &inputs.transmittance]
+                .into_iter()
+                .chain(field)
+            {
                 total += bytes(t.texture.format(), t.size, 1);
             }
         }
@@ -4673,6 +4926,27 @@ impl Renderer {
                 blur_slots.push(None);
             }
         }
+        // The JFA's steps for each GI group: log2(max(W, H)) halving jumps, then one more at 1
+        // ("JFA+1"), each its own slot.
+        let gi_jumps: Vec<Vec<usize>> = gi_domains
+            .iter()
+            .map(|d| {
+                let Some((_, domain)) = d else {
+                    return Vec::new();
+                };
+                let side = domain.size.0.max(domain.size.1).max(2);
+                let mut k = side.next_power_of_two() / 2;
+                let mut slots = Vec::new();
+                while k >= 1 {
+                    params_slots.push(params(ALL, [0.0; 2], k as f32, &[]));
+                    slots.push(params_slots.len() - 1);
+                    k /= 2;
+                }
+                params_slots.push(params(ALL, [0.0; 2], 1.0, &[]));
+                slots.push(params_slots.len() - 1);
+                slots
+            })
+            .collect();
         // A GI debug view's slot: the map from the group target's UV to its domain's, through
         // the group's view (a scale and a shift), and the view's scale.
         let gi_view_slots: Vec<Option<usize>> = groups
@@ -4840,7 +5114,8 @@ impl Renderer {
             });
             if !fits {
                 let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
-                let inputs = GiInputs::new(gpu, domain.size, gi_emission, layout, sampler);
+                let seeds = (self.gi_seed_format, &self.gi_seed_layout);
+                let inputs = GiInputs::new(gpu, domain.size, gi_emission, layout, sampler, seeds);
                 self.gi_inputs[i] = Some(inputs);
             }
             if let Some(inputs) = self.gi_inputs[i].as_mut() {
@@ -4852,6 +5127,9 @@ impl Renderer {
                     self.pipeline(gpu, kind, gi_format(t), 1);
                 }
             }
+            self.pipeline(gpu, Kind::GiSeed, self.gi_seed_format, 1);
+            self.pipeline(gpu, Kind::GiJump, self.gi_seed_format, 1);
+            self.pipeline(gpu, Kind::GiDistance, wgpu::TextureFormat::R16Float, 1);
         }
         let mut msaa_used = Vec::new();
         let mut group_samples = Vec::with_capacity(groups.len());
@@ -5075,6 +5353,46 @@ impl Renderer {
                     }
                     timer.end_in_encoder(&mut encoder, query);
                 }
+                // The distance field: seeds, the JFA's steps between the two seed targets, then
+                // the signed distance.
+                let mut field_pass = |label: &'static str,
+                                      into: &Target,
+                                      kind: Kind,
+                                      binds: &[&wgpu::BindGroup],
+                                      slot: usize| {
+                    costs.push(PassCost::new(label, into.size));
+                    let query = timer.begin_pass(label, &mut encoder);
+                    {
+                        let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+                        let mut pass =
+                            begin_pass(&mut encoder, label, &into.view, None, clear, &query);
+                        let format = into.texture.format();
+                        pass.set_pipeline(&self.pipelines[&(kind, format, 1)]);
+                        pass.set_bind_group(0, binds[0], &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
+                        if let Some(third) = binds.get(1) {
+                            pass.set_bind_group(2, *third, &[]);
+                        }
+                        pass.draw(0..3, 0..1);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                };
+                let trans = &inputs.transmittance_bind;
+                field_pass("gi seed", &inputs.seeds[0], Kind::GiSeed, &[trans], 0);
+                let mut current = 0;
+                for &slot in &gi_jumps[i] {
+                    let (from, into) = (&inputs.seed_binds[current], &inputs.seeds[1 - current]);
+                    field_pass("gi jfa", into, Kind::GiJump, &[from], slot);
+                    current = 1 - current;
+                }
+                let seeds = &inputs.seed_binds[current];
+                field_pass(
+                    "gi distance",
+                    &inputs.distance,
+                    Kind::GiDistance,
+                    &[seeds, trans],
+                    0,
+                );
             }
             // The group's lights, added into its light buffer.
             let light = match self.group_lights[i]

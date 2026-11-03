@@ -356,3 +356,45 @@ pub fn check_gi_view(view: GiDebug, rgba: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Checks a group's distance field (`DECISIONS.md`, "3b-GI M2, part (c)") against the CPU's
+/// exact transform of the same frame's occupancy (inside where 1 − mean transmittance ≥ 0.5),
+/// negated so free space is positive: within 1 texel everywhere. The scene's far floor must lie
+/// far: some texel at least 30 texels from every occluder.
+pub fn check_gi_distance(inputs: &GiInputData, distance: &[f32]) -> Result<(), String> {
+    let (w, h) = inputs.domain.size;
+    if distance.len() != (w * h) as usize {
+        return Err(format!("{} distances for {w} × {h} texels", distance.len()));
+    }
+    let coverage: Vec<u8> = inputs
+        .transmittance
+        .iter()
+        .map(|t| {
+            let opacity = 1.0 - (t[0] + t[1] + t[2]) / 3.0;
+            if opacity >= 0.5 { 255 } else { 0 }
+        })
+        .collect();
+    let exact = engine_render::glyphs::distance_field(&coverage, (w, h));
+    let mut worst = (0.0f32, 0usize);
+    for (i, (&got, &e)) in distance.iter().zip(&exact).enumerate() {
+        let error = (got + e).abs();
+        if error > worst.0 {
+            worst = (error, i);
+        }
+    }
+    if worst.0 > 1.0 {
+        let i = worst.1;
+        return Err(format!(
+            "at ({}, {}) the distance is {}, the exact transform {}",
+            i as u32 % w,
+            i as u32 / w,
+            distance[i],
+            -exact[i]
+        ));
+    }
+    let far = distance.iter().cloned().fold(f32::MIN, f32::max);
+    if far < 30.0 {
+        return Err(format!("the farthest free texel is only {far} away"));
+    }
+    Ok(())
+}
