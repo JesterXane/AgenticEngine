@@ -98,3 +98,15 @@ Tests: `tests/enable.rs`.
 - **Cost:** each distinct value holds at least one chunk per archetype using it, and these stay until the world drops, so a game minting new const values keeps growing.
 
 Tests: `tests/shared.rs`.
+
+## Sparse sets (`sparse`, Phase 0 step 6)
+
+- **`Component::STORAGE`:** `Storage::Chunked` (the default) or `Storage::Sparse`, which suits a component added and removed often.
+- **How it's stored:** a dense array of values and entities, plus an index from entity slot to dense position in pages of 4,096 slots (my judgment), so a set touching few slots allocates few pages. No `unsafe`.
+- **Same calls:** `spawn`, `insert`, `remove`, `get`, `get_mut` and `despawn` all work with no change at the call site. A sparse component stays out of the archetype's signature, so adding or removing it never moves the row and never works out a transition.
+- **Limits lifted:** a sparse component has no size limit and no over-1 KB lint, since moving the cold part to sparse is the lint's own advice.
+- **Visiting:** `for_each_sparse::<T>(|entity, value| ...)` goes through the dense array, in deterministic order. It isn't insertion order, since removal is by swap-remove. `sparse_len::<T>()` counts them. `for_each_chunk` naming a sparse component panics and points here; Phase 1's queries will join the two.
+- **Refused:** sparse and `ENABLEABLE` together (`EcsError::SparseEnableable`), since enable bits live in chunks. `is_enabled` is always `Some(true)` for a sparse value that exists.
+- **Cost:** every despawn checks every sparse type, so a despawn grows with how many sparse types exist.
+
+Tests: `tests/sparse.rs`.

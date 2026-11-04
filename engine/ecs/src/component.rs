@@ -17,6 +17,19 @@ pub trait Component: Send + Sync + 'static {
     /// Whether [`crate::world::World::set_enabled`] can turn it on and off without moving the
     /// row. It costs one bit per row, per chunk.
     const ENABLEABLE: bool = false;
+
+    /// Where its values live. Sparse suits a component added and removed often.
+    const STORAGE: Storage = Storage::Chunked;
+}
+
+/// Where a component's values live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Storage {
+    /// In a column of its archetype's chunks: fast to iterate, but adding or removing it moves the
+    /// row to another archetype.
+    Chunked,
+    /// In a sparse set: adding and removing it are O(1) and move nothing, but iterating is slower.
+    Sparse,
 }
 
 /// A type with one value per chunk rather than per entity, such as a chunk's bounds. Every new
@@ -55,6 +68,8 @@ pub struct ComponentInfo {
     pub per_chunk: bool,
     /// Chunks are grouped by this component's value.
     pub const_shared: bool,
+    /// In a sparse set, so never in an archetype's signature.
+    pub sparse: bool,
 }
 
 /// The plan's proposed line for a size lint: past it, a component cuts chunk capacity enough to
@@ -69,6 +84,8 @@ pub struct Components {
     by_type: HashMap<TypeId, ComponentId>,
     infos: Vec<ComponentInfo>,
     lints: Vec<String>,
+    /// Sparse components in the bundle being planned, which aren't in its signature.
+    sparse_in_bundle: Vec<ComponentId>,
 }
 
 impl Components {
@@ -78,6 +95,7 @@ impl Components {
             by_type: HashMap::new(),
             infos: Vec::new(),
             lints: Vec::new(),
+            sparse_in_bundle: Vec::new(),
         }
     }
 
@@ -89,18 +107,23 @@ impl Components {
         }
         let name = std::any::type_name::<T>();
         let spec = CellSpec::of::<T>();
-        if spec.size() == 0 && std::mem::needs_drop::<T>() {
+        if T::STORAGE == Storage::Chunked && spec.size() == 0 && std::mem::needs_drop::<T>() {
             return Err(EcsError::ZeroSizedDrop { name });
         }
+        let sparse = T::STORAGE == Storage::Sparse;
+        if sparse && T::ENABLEABLE {
+            return Err(EcsError::SparseEnableable { name });
+        }
         let id = ComponentId(u32::try_from(self.infos.len()).expect("under 2^32 components"));
-        if spec.size() > 0 && ChunkLayout::new(self.chunk_bytes, &[(id, spec)]).is_err() {
+        if !sparse && spec.size() > 0 && ChunkLayout::new(self.chunk_bytes, &[(id, spec)]).is_err()
+        {
             return Err(EcsError::ComponentTooLarge {
                 name,
                 size: spec.size(),
                 chunk_bytes: self.chunk_bytes,
             });
         }
-        if spec.size() > LINT_BYTES {
+        if !sparse && spec.size() > LINT_BYTES {
             self.lints.push(format!(
                 "component `{name}` is {} bytes, over the {LINT_BYTES}-byte line, which cuts chunk \
                  capacity; split it into hot and cold parts or store the cold part sparse",
@@ -114,6 +137,7 @@ impl Components {
             enableable: T::ENABLEABLE,
             per_chunk: false,
             const_shared: false,
+            sparse,
         });
         Ok(id)
     }
@@ -153,6 +177,7 @@ impl Components {
             enableable: false,
             per_chunk: true,
             const_shared: false,
+            sparse: false,
         });
         Ok(id)
     }
@@ -178,6 +203,7 @@ impl Components {
                 enableable: false,
                 per_chunk: false,
                 const_shared: false,
+                sparse: false,
             },
         )
     }
@@ -192,8 +218,23 @@ impl Components {
                 enableable: false,
                 per_chunk: false,
                 const_shared: true,
+                sparse: false,
             },
         )
+    }
+
+    /// Whether a sparse component has already been seen in the bundle being planned.
+    pub(crate) fn is_sparse_in_bundle(&self, id: ComponentId) -> bool {
+        self.sparse_in_bundle.contains(&id)
+    }
+
+    pub(crate) fn mark_sparse_in_bundle(&mut self, id: ComponentId) {
+        self.sparse_in_bundle.push(id);
+    }
+
+    /// Call when a bundle's plan is done.
+    pub(crate) fn clear_sparse_in_bundle(&mut self) {
+        self.sparse_in_bundle.clear();
     }
 
     /// The type's id, if it has been registered.

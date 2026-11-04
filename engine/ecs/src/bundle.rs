@@ -1,9 +1,13 @@
 //! A set of components spawned together: one component or a tuple of them.
 
 use crate::archetype::GroupKey;
-use crate::component::{ChunkComponent, Component, ComponentId, Components, SharedComponent};
+use crate::component::{
+    ChunkComponent, Component, ComponentId, Components, SharedComponent, Storage,
+};
+use crate::entity::Entity;
 use crate::error::EcsError;
 use crate::shared::SharedStores;
+use crate::sparse::SparseSets;
 use crate::storage::RowWriter;
 use std::any::TypeId;
 use std::marker::PhantomData;
@@ -25,12 +29,26 @@ pub trait BundleItem: Send + Sync + 'static {
 
 impl<T: Component> BundleItem for T {
     fn register(components: &mut Components, out: &mut Vec<ComponentId>) -> Result<(), EcsError> {
-        out.push(components.register::<T>()?);
+        let id = components.register::<T>()?;
+        if T::STORAGE == Storage::Sparse {
+            assert!(
+                !components.is_sparse_in_bundle(id),
+                "a bundle names `{}` twice",
+                std::any::type_name::<T>()
+            );
+            components.mark_sparse_in_bundle(id);
+        } else {
+            out.push(id);
+        }
         Ok(())
     }
 
     fn write(self, writer: &mut BundleWriter<'_, '_>) {
-        writer.put(self);
+        if T::STORAGE == Storage::Sparse {
+            writer.sparse.insert(writer.entity, self);
+        } else {
+            writer.put(self);
+        }
     }
 }
 
@@ -122,6 +140,9 @@ pub struct BundleWriter<'a, 'b> {
     pub(crate) columns: &'b [u32],
     pub(crate) next: usize,
     pub(crate) shared: &'b mut SharedStores,
+    pub(crate) sparse: &'b mut SparseSets,
+    /// The entity being made, for sparse values, which are filed by entity.
+    pub(crate) entity: Entity,
 }
 
 impl BundleWriter<'_, '_> {

@@ -3,10 +3,13 @@
 
 use crate::archetype::{Archetype, GroupKey};
 use crate::bundle::{Bundle, BundleWriter, ConstShared, NO_COLUMN, PerChunk, Shared};
-use crate::component::{ChunkComponent, Component, ComponentId, Components, SharedComponent};
+use crate::component::{
+    ChunkComponent, Component, ComponentId, Components, SharedComponent, Storage,
+};
 use crate::entity::{Entities, Entity, Location};
 use crate::error::EcsError;
 use crate::shared::{SharedRef, SharedStores};
+use crate::sparse::SparseSets;
 use crate::storage::{ChunkFetch, Doomed, EnableMask, RowWriter, tag_value, take_tag};
 use std::any::TypeId;
 use std::collections::HashMap;
@@ -59,6 +62,7 @@ pub struct World {
     /// Const-shared values, kept apart so editing an equal shared value can't change them: a
     /// chunk's group is fixed by its value.
     const_values: SharedStores,
+    sparse: SparseSets,
     transitions_computed: u64,
 }
 
@@ -87,6 +91,7 @@ impl World {
             bundles: HashMap::new(),
             shared: SharedStores::default(),
             const_values: SharedStores::default(),
+            sparse: SparseSets::default(),
             transitions_computed: 0,
         })
     }
@@ -144,6 +149,10 @@ impl World {
             Ok(id) => id,
             Err(error) => panic!("{error}"),
         };
+        if T::STORAGE == Storage::Sparse {
+            self.sparse.insert(entity, value);
+            return true;
+        }
         let from = at.archetype();
         if self.archetypes[from as usize].has(id) {
             let archetype = &mut self.archetypes[from as usize];
@@ -176,6 +185,9 @@ impl World {
     /// nothing, if the handle is stale or the entity has none.
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
         let at = self.entities.location(entity)?;
+        if T::STORAGE == Storage::Sparse {
+            return self.sparse.remove::<T>(entity);
+        }
         let id = self.components.id_of(TypeId::of::<T>())?;
         let from = at.archetype();
         if !self.archetypes[from as usize].has(id) {
@@ -507,7 +519,11 @@ impl World {
 
     fn plan_bundle<B: Bundle>(&mut self) {
         let mut items = Vec::new();
-        if let Err(error) = B::register(&mut self.components, &mut items) {
+        // Cleared first as well: a caught panic from an earlier plan can leave it full.
+        self.components.clear_sparse_in_bundle();
+        let registered = B::register(&mut self.components, &mut items);
+        self.components.clear_sparse_in_bundle();
+        if let Err(error) = registered {
             panic!("{error}");
         }
         for (i, id) in items.iter().enumerate() {
@@ -552,14 +568,16 @@ impl World {
         };
         let chunk_index = archetype.open_chunk(group);
         let (chunk, layout) = archetype.chunk_and_layout(chunk_index);
+        let entity = self.entities.alloc();
         let mut writer = BundleWriter {
             row: chunk.begin_row(layout),
             columns: &plan.columns,
             next: 0,
             shared: &mut self.shared,
+            sparse: &mut self.sparse,
+            entity,
         };
         bundle.write(&mut writer);
-        let entity = self.entities.alloc();
         let row = writer.row.finish(entity);
         archetype.row_added(chunk_index);
         self.entities
@@ -580,6 +598,7 @@ impl World {
         if let Some(moved) = moved {
             self.entities.set_location(moved, at);
         }
+        self.sparse.discard(entity);
         self.entities.free(entity);
         true
     }
@@ -589,6 +608,9 @@ impl World {
     /// A tag has no column, so it reads back as its one possible value.
     pub fn get<T: Component>(&self, entity: Entity) -> Option<&T> {
         let at = self.entities.location(entity)?;
+        if T::STORAGE == Storage::Sparse {
+            return self.sparse.get::<T>(entity);
+        }
         let id = self.components.id_of(TypeId::of::<T>())?;
         let archetype = &self.archetypes[at.archetype() as usize];
         if !archetype.has(id) {
@@ -607,6 +629,9 @@ impl World {
     /// An entity's component to change, if the handle is live and the entity has one with a column.
     pub fn get_mut<T: Component>(&mut self, entity: Entity) -> Option<&mut T> {
         let at = self.entities.location(entity)?;
+        if T::STORAGE == Storage::Sparse {
+            return self.sparse.get_mut::<T>(entity);
+        }
         let id = self.components.id_of(TypeId::of::<T>())?;
         let archetype = &mut self.archetypes[at.archetype() as usize];
         let column = archetype.layout().column_of(id)?;
@@ -645,6 +670,9 @@ impl World {
     /// on or off (my judgment: the bit is for queries to skip rows, and the data stays there).
     pub fn is_enabled<T: Component>(&self, entity: Entity) -> Option<bool> {
         let at = self.entities.location(entity)?;
+        if T::STORAGE == Storage::Sparse {
+            return self.sparse.get::<T>(entity).map(|_| true);
+        }
         let id = self.components.id_of(TypeId::of::<T>())?;
         let archetype = &self.archetypes[at.archetype() as usize];
         if !archetype.has(id) {
@@ -786,10 +814,31 @@ impl World {
     fn fetch_ids<F: ChunkFetch>(&self) -> Option<Vec<ComponentId>> {
         let mut type_ids = Vec::new();
         F::type_ids(&mut type_ids);
-        type_ids
+        let ids: Option<Vec<ComponentId>> = type_ids
             .into_iter()
             .map(|type_id| self.components.id_of(type_id))
-            .collect()
+            .collect();
+        for id in ids.iter().flatten() {
+            let info = self.components.info(*id);
+            assert!(
+                !info.sparse,
+                "`{}` is stored sparse, so it has no column; use for_each_sparse",
+                info.name
+            );
+        }
+        ids
+    }
+
+    /// Visits every value of a sparse component with its entity, in the dense array's order, which
+    /// is deterministic but not insertion order, since removal is by swap-remove. Phase 1's queries
+    /// will join these with chunks.
+    pub fn for_each_sparse<T: Component>(&mut self, visit: impl FnMut(Entity, &mut T)) {
+        self.sparse.for_each::<T>(visit);
+    }
+
+    /// How many entities have a value of a sparse component.
+    pub fn sparse_len<T: Component>(&self) -> u32 {
+        self.sparse.len::<T>()
     }
 
     /// Every chunk's fill, in archetype and creation order. An archetype with no chunks yet gets

@@ -16,6 +16,8 @@ pub enum EcsError {
     ZeroSizedDrop { name: &'static str },
     /// A chunk component with no bytes would hold nothing.
     ZeroSizedChunkComponent { name: &'static str },
+    /// Enable bits live in chunks, and a sparse component isn't in one.
+    SparseEnableable { name: &'static str },
 }
 
 impl fmt::Display for EcsError {
@@ -41,6 +43,10 @@ impl fmt::Display for EcsError {
             EcsError::ZeroSizedChunkComponent { name } => write!(
                 f,
                 "chunk component `{name}` is zero-sized, so it would hold nothing; use a tag"
+            ),
+            EcsError::SparseEnableable { name } => write!(
+                f,
+                "component `{name}` is both sparse and ENABLEABLE, but enable bits live in chunks;                  add and remove it instead, which is already cheap for a sparse component"
             ),
         }
     }
