@@ -2,12 +2,12 @@
 //! `#![deny(unsafe_code)]` stops it everywhere else unless a module opts out, so this also checks
 //! which modules opt out, and that every block carries a SAFETY comment.
 
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(not(any(target_arch = "wasm32", miri)))]
 
 use std::path::{Path, PathBuf};
 
 /// The modules allowed to hold `unsafe`, relative to `src/`. Each is a file or a folder.
-const ALLOWED: [&str; 0] = [];
+const ALLOWED: [&str; 1] = ["storage"];
 
 fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {

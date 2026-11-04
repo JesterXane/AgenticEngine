@@ -32,6 +32,8 @@ enum Action {
     SafariGate,
     /// [`web::build_demo`] on a package, then its final `.wasm` through the Safari 26 gate.
     WebDemo(&'static str),
+    /// [`miri_args`]: the ECS crate's tests under Miri (`DECISIONS.md`, "ECS safety tools").
+    Miri,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -43,6 +45,8 @@ struct Step {
 #[derive(Debug, PartialEq, Eq)]
 enum Task {
     Check,
+    /// [`ecs_steps`]: the checks for a commit on the ECS track (`DECISIONS.md`, "ECS track scope").
+    CheckEcs,
     FetchTools,
     /// [`font::run`] on a font, an output stem and an optional character file.
     BakeFont {
@@ -68,11 +72,12 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask fetch-tools |                      cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask fetch-tools |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
         [task] if task == "check" => Ok(Task::Check),
+        [task] if task == "check-ecs" => Ok(Task::CheckEcs),
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         [task] if task == "bake-font" => Ok(Task::BakeFont {
             font: font::NOTO_SANS.into(),
@@ -159,6 +164,10 @@ fn check_steps() -> Vec<Step> {
             ),
         },
         Step {
+            name: "miri ecs",
+            action: Action::Miri,
+        },
+        Step {
             name: "safari gate",
             action: Action::SafariGate,
         },
@@ -169,6 +178,50 @@ fn check_steps() -> Vec<Step> {
         Step {
             name: "look test web",
             action: Action::WebDemo("look-test"),
+        },
+    ]
+}
+
+/// The nightly used only for Miri, since the pinned stable toolchain has no Miri component.
+const MIRI_TOOLCHAIN: &str = "nightly-2026-11-01";
+
+/// `rustup`'s arguments for the ECS crate's tests under Miri.
+fn miri_args() -> [&'static str; 7] {
+    [
+        "run",
+        MIRI_TOOLCHAIN,
+        "cargo",
+        "miri",
+        "test",
+        "--package",
+        "engine-ecs",
+    ]
+}
+
+/// The checks for a commit on the ECS track: the ECS crate alone, with Miri over its `unsafe`.
+fn ecs_steps() -> Vec<Step> {
+    const ECS: [&str; 2] = ["--package", "engine-ecs"];
+    const WASM: [&str; 2] = ["--target", "wasm32-unknown-unknown"];
+    const DENY_WARNINGS: [&str; 3] = ["--", "-D", "warnings"];
+    let cargo = |name, parts: &[&[&'static str]]| Step {
+        name,
+        action: Action::Cargo(parts.concat()),
+    };
+    vec![
+        cargo("format ecs", &[&["fmt"], &ECS, &["--check"]]),
+        cargo(
+            "clippy ecs native",
+            &[&["clippy"], &ECS, &["--all-targets"], &DENY_WARNINGS],
+        ),
+        cargo(
+            "clippy ecs wasm",
+            &[&["clippy"], &ECS, &["--all-targets"], &WASM, &DENY_WARNINGS],
+        ),
+        cargo("test ecs native", &[&["test"], &ECS]),
+        cargo("test ecs wasm", &[&["test"], &ECS, &WASM]),
+        Step {
+            name: "miri ecs",
+            action: Action::Miri,
         },
     ]
 }
@@ -232,6 +285,31 @@ fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
             );
             Ok(())
         }
+        Action::Miri => {
+            let args = miri_args();
+            eprintln!("==> {}: rustup {}", step.name, args.join(" "));
+            // Cargo sets these for the toolchain that started this task; Miri needs its own.
+            let status = Command::new("rustup")
+                .args(args)
+                .env_remove("RUSTUP_TOOLCHAIN")
+                .env_remove("CARGO")
+                .env_remove("RUSTC")
+                .status()
+                .map_err(|e| {
+                    format!(
+                        "could not start rustup: {e}; install Miri with `rustup toolchain install \
+                         {MIRI_TOOLCHAIN} --profile minimal --component miri,rust-src`"
+                    )
+                })?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{status}; if Miri is missing, run `rustup toolchain install {MIRI_TOOLCHAIN} \
+                     --profile minimal --component miri,rust-src`"
+                ))
+            }
+        }
     }
 }
 
@@ -252,6 +330,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse_task(&args) {
         Ok(Task::Check) => run(&check_steps()),
+        Ok(Task::CheckEcs) => run(&ecs_steps()),
         Ok(Task::FetchTools) => match tools::fetch_all(&root()) {
             Ok(_) => {
                 eprintln!("All tools are installed.");
@@ -496,9 +575,56 @@ mod tests {
                 "test without runtime text",
                 "test wasm",
                 "test wasm WebGPU",
+                "miri ecs",
                 "safari gate",
                 "web demo",
                 "look test web"
+            ]
+        );
+    }
+
+    #[test]
+    fn check_ecs_runs_only_the_ecs_crates_checks_and_miri() {
+        assert_eq!(parse_task(&["check-ecs".into()]), Ok(Task::CheckEcs));
+        let steps = ecs_steps();
+        let names: Vec<_> = steps.iter().map(|s| s.name).collect();
+        assert_eq!(
+            names,
+            [
+                "format ecs",
+                "clippy ecs native",
+                "clippy ecs wasm",
+                "test ecs native",
+                "test ecs wasm",
+                "miri ecs"
+            ]
+        );
+        for step in &steps {
+            match &step.action {
+                Action::Cargo(args) => {
+                    let at = args.iter().position(|a| *a == "--package").unwrap();
+                    assert_eq!(args[at + 1], "engine-ecs", "{}", step.name);
+                    assert!(!args.contains(&"--workspace"), "{}", step.name);
+                }
+                Action::Miri => {}
+                other => panic!("{} runs {other:?}", step.name),
+            }
+        }
+    }
+
+    #[test]
+    fn miri_runs_on_the_pinned_nightly_on_the_ecs_crate_only() {
+        assert_eq!(MIRI_TOOLCHAIN, "nightly-2026-11-01");
+        assert_eq!(
+            miri_args(),
+            [
+                "run",
+                "nightly-2026-11-01",
+                "cargo",
+                "miri",
+                "test",
+                "--package",
+                "engine-ecs"
             ]
         );
     }

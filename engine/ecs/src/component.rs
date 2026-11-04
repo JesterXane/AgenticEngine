@@ -1,0 +1,104 @@
+//! Declaring components and the registry that gives each one an id (`DECISIONS.md`, "ECS
+//! component declarations").
+//!
+//! A component is any `Send + Sync + 'static` type with `impl Component for T {}`. A zero-sized
+//! one is a tag: it is in its archetype's signature but has no column.
+
+use crate::error::EcsError;
+use crate::storage::{CellSpec, ChunkLayout};
+use std::any::TypeId;
+use std::collections::HashMap;
+
+/// A type entities can have. The derive arrives with Phase 3's schema work.
+pub trait Component: Send + Sync + 'static {}
+
+/// A component type's number in one world, in registration order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ComponentId(u32);
+
+impl ComponentId {
+    pub fn from_index(index: u32) -> ComponentId {
+        ComponentId(index)
+    }
+
+    pub fn index(self) -> u32 {
+        self.0
+    }
+}
+
+/// What the registry knows about one component type.
+#[derive(Clone, Copy, Debug)]
+pub struct ComponentInfo {
+    pub name: &'static str,
+    pub spec: CellSpec,
+}
+
+/// The plan's proposed line for a size lint: past it, a component cuts chunk capacity enough to
+/// be worth splitting.
+const LINT_BYTES: u64 = 1024;
+
+/// The component types one world knows.
+#[derive(Debug)]
+pub struct Components {
+    chunk_bytes: u32,
+    /// Looked up, never iterated, so its order can't reach the simulation.
+    by_type: HashMap<TypeId, ComponentId>,
+    infos: Vec<ComponentInfo>,
+    lints: Vec<String>,
+}
+
+impl Components {
+    pub fn new(chunk_bytes: u32) -> Components {
+        Components {
+            chunk_bytes,
+            by_type: HashMap::new(),
+            infos: Vec::new(),
+            lints: Vec::new(),
+        }
+    }
+
+    /// The type's id, adding it on first sight. Fails if it can never be stored.
+    pub fn register<T: Component>(&mut self) -> Result<ComponentId, EcsError> {
+        let type_id = TypeId::of::<T>();
+        if let Some(id) = self.by_type.get(&type_id) {
+            return Ok(*id);
+        }
+        let name = std::any::type_name::<T>();
+        let spec = CellSpec::of::<T>();
+        if spec.size() == 0 && std::mem::needs_drop::<T>() {
+            return Err(EcsError::ZeroSizedDrop { name });
+        }
+        let id = ComponentId(u32::try_from(self.infos.len()).expect("under 2^32 components"));
+        if spec.size() > 0 && ChunkLayout::new(self.chunk_bytes, &[(id, spec)]).is_err() {
+            return Err(EcsError::ComponentTooLarge {
+                name,
+                size: spec.size(),
+                chunk_bytes: self.chunk_bytes,
+            });
+        }
+        if spec.size() > LINT_BYTES {
+            self.lints.push(format!(
+                "component `{name}` is {} bytes, over the {LINT_BYTES}-byte line, which cuts chunk \
+                 capacity; split it into hot and cold parts or store the cold part sparse",
+                spec.size()
+            ));
+        }
+        self.by_type.insert(type_id, id);
+        self.infos.push(ComponentInfo { name, spec });
+        Ok(id)
+    }
+
+    /// The type's id, if it has been registered.
+    pub fn id_of(&self, type_id: TypeId) -> Option<ComponentId> {
+        self.by_type.get(&type_id).copied()
+    }
+
+    pub fn info(&self, id: ComponentId) -> &ComponentInfo {
+        &self.infos[id.0 as usize]
+    }
+
+    /// Warnings about registered components, for agents and tools.
+    pub fn lints(&self) -> &[String] {
+        &self.lints
+    }
+}

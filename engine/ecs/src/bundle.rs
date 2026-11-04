@@ -1,0 +1,103 @@
+//! A set of components spawned together: one component or a tuple of them.
+
+use crate::component::{Component, ComponentId, Components};
+use crate::error::EcsError;
+use crate::storage::RowWriter;
+
+/// Marks an item with no column of its own, such as a tag.
+pub(crate) const NO_COLUMN: u32 = u32::MAX;
+
+/// One component in a bundle.
+pub trait BundleItem: Send + Sync + 'static {
+    /// Adds this item's id to `out`.
+    fn register(components: &mut Components, out: &mut Vec<ComponentId>) -> Result<(), EcsError>;
+
+    /// Writes this item's value in the next planned place.
+    fn write(self, writer: &mut BundleWriter<'_, '_>);
+}
+
+impl<T: Component> BundleItem for T {
+    fn register(components: &mut Components, out: &mut Vec<ComponentId>) -> Result<(), EcsError> {
+        out.push(components.register::<T>()?);
+        Ok(())
+    }
+
+    fn write(self, writer: &mut BundleWriter<'_, '_>) {
+        writer.put(self);
+    }
+}
+
+/// Writes a bundle's items in order, each to the column planned for it.
+#[derive(Debug)]
+pub struct BundleWriter<'a, 'b> {
+    pub(crate) row: RowWriter<'a>,
+    pub(crate) columns: &'b [u32],
+    pub(crate) next: usize,
+}
+
+impl BundleWriter<'_, '_> {
+    fn put<T: 'static>(&mut self, value: T) {
+        let column = self.columns[self.next];
+        self.next += 1;
+        if column != NO_COLUMN {
+            self.row.write(column, value);
+        }
+    }
+}
+
+/// What [`crate::world::World::spawn`] takes.
+pub trait Bundle: Send + Sync + 'static {
+    /// The items' ids, in the order `write` writes them.
+    fn register(components: &mut Components, out: &mut Vec<ComponentId>) -> Result<(), EcsError>;
+
+    fn write(self, writer: &mut BundleWriter<'_, '_>);
+}
+
+impl<T: BundleItem> Bundle for T {
+    fn register(components: &mut Components, out: &mut Vec<ComponentId>) -> Result<(), EcsError> {
+        T::register(components, out)
+    }
+
+    fn write(self, writer: &mut BundleWriter<'_, '_>) {
+        BundleItem::write(self, writer);
+    }
+}
+
+impl Bundle for () {
+    fn register(_: &mut Components, _: &mut Vec<ComponentId>) -> Result<(), EcsError> {
+        Ok(())
+    }
+
+    fn write(self, _: &mut BundleWriter<'_, '_>) {}
+}
+
+macro_rules! tuple_bundle {
+    ($($name:ident $index:tt),+) => {
+        impl<$($name: BundleItem),+> Bundle for ($($name,)+) {
+            fn register(
+                components: &mut Components,
+                out: &mut Vec<ComponentId>,
+            ) -> Result<(), EcsError> {
+                $($name::register(components, out)?;)+
+                Ok(())
+            }
+
+            fn write(self, writer: &mut BundleWriter<'_, '_>) {
+                $(BundleItem::write(self.$index, writer);)+
+            }
+        }
+    };
+}
+
+tuple_bundle!(A 0);
+tuple_bundle!(A 0, B 1);
+tuple_bundle!(A 0, B 1, C 2);
+tuple_bundle!(A 0, B 1, C 2, D 3);
+tuple_bundle!(A 0, B 1, C 2, D 3, E 4);
+tuple_bundle!(A 0, B 1, C 2, D 3, E 4, F 5);
+tuple_bundle!(A 0, B 1, C 2, D 3, E 4, F 5, G 6);
+tuple_bundle!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+tuple_bundle!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8);
+tuple_bundle!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9);
+tuple_bundle!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10);
+tuple_bundle!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11);

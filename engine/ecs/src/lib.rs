@@ -6,4 +6,10 @@
 
 #![deny(unsafe_code)]
 
+pub mod archetype;
+pub mod bundle;
+pub mod component;
 pub mod entity;
+pub mod error;
+pub mod storage;
+pub mod world;

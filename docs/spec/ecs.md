@@ -15,3 +15,28 @@ The engine's entity system, from the owner's plan (`docs/design/ecs.md`). **Deci
     - A slot whose generation reaches `u32::MAX` is retired rather than wrapped, so a new handle never equals an old one (my judgment, kept from `engine_core::world`).
 
 Tests: `tests/entity.rs`, `tests/unsafe_policy.rs`.
+
+## Components (`component`, `bundle`, Phase 0 step 2)
+
+- **`Component`:** `impl Component for T {}` on any `Send + Sync + 'static` type. The derive comes with Phase 3.
+- **Tags:** a zero-sized component is a tag, in its archetype's signature with no column. `get` reads it back; `get_mut` returns `None`. A zero-sized type that needs dropping is refused, since it has no storage to drop.
+- **`Components`:** gives each type a `ComponentId`, in registration order, per world. `World::register` adds one ahead of its first use and returns an error if it can never be stored; `spawn` registers too, but panics on that error.
+- **Size rules:** a component over 1,024 bytes adds a line to `World::lints()` (the plan's proposal, confirmed Nov 4). One too big for a single row in a chunk is `EcsError::ComponentTooLarge`. Components that fit alone but not together panic when their archetype is first made.
+- **`Bundle`:** what `spawn` takes: one component, `()`, or a tuple of up to 12. Naming a component twice panics. Each bundle type's archetype and column plan is computed once.
+
+## Chunks (`storage`, `archetype`, Phase 0 step 2)
+
+- **`storage`** is the only module that may hold `unsafe`. Everything it exports is safe to call and checks what it must: a column read checks the type, a new row joins its chunk only once every column is written, and a visit naming a column twice panics. `cargo xtask check-ecs` runs the crate's tests under Miri on `nightly-2026-11-01`.
+- **Layout of a block** (`ChunkLayout`): a 64-byte header, one 8-byte change tick per column (zero until Phase 2 uses them), the entity array, then each column on a 64-byte boundary, or its type's alignment if larger. An archetype has at most 128 columns (my judgment).
+- **Capacity** is the most rows that fit, found by placing the columns. The plan's formula, (16,384 − 64) ÷ (8 + sizes), leaves out ticks and padding, so it is an upper limit: its 582-row example really holds fewer (`tests/chunk_layout.rs` checks the range).
+- **Chunk size:** `WorldConfig::chunk_bytes`, default 16,384. A power of two from 4 KiB to 256 KiB (my judgment: this keeps every row number inside a `Location`). `World::with_config` refuses anything else. Step 8 measures the choice.
+- **Rows:** `0..len` are live. Despawn uses swap-remove, so the last row fills the gap (`DECISIONS.md`, "ECS row order"). The swap happens first and the length drops before any value is dropped, so a panicking `Drop` leaks instead of dropping twice.
+- **`Archetype`:** one exact set of components and its chunks, in creation order. New rows fill the newest chunk with room. A chunk that empties stays attached, ready to fill again (my judgment: freeing it would cost an allocation on the next spawn).
+
+## World (`world`, Phase 0 step 2)
+
+- `spawn`, `despawn`, `contains`, `len`, `location`, `get` and `get_mut`. A stale handle reads as gone everywhere, and `despawn` on one returns false.
+- `for_each_chunk::<(&mut A, &B)>(|entities, (a, b)| ...)` visits every non-empty chunk that has those columns, archetypes and chunks in creation order, with one slice per column. It's a stand-in until Phase 1's queries, and it scans every archetype on each call.
+- `chunk_stats()` lists each chunk's fill, for overlays and tests.
+
+Tests: `tests/chunk_layout.rs`, `tests/world.rs`.

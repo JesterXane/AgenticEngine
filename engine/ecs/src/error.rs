@@ -1,0 +1,43 @@
+//! What the ECS can refuse, each with a message saying what to do about it.
+
+use std::fmt;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EcsError {
+    /// A world's chunk size must be a power of two from 4 KiB to 256 KiB.
+    BadChunkSize { chunk_bytes: u32 },
+    /// One component needs more than a chunk for a single row.
+    ComponentTooLarge {
+        name: &'static str,
+        size: u64,
+        chunk_bytes: u32,
+    },
+    /// A zero-sized component is a tag with no storage, so its drop could never run.
+    ZeroSizedDrop { name: &'static str },
+}
+
+impl fmt::Display for EcsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EcsError::BadChunkSize { chunk_bytes } => write!(
+                f,
+                "chunk size {chunk_bytes} must be a power of two from 4096 to 262144 bytes"
+            ),
+            EcsError::ComponentTooLarge {
+                name,
+                size,
+                chunk_bytes,
+            } => write!(
+                f,
+                "component `{name}` is {size} bytes and does not fit a {chunk_bytes}-byte chunk; \
+                 split it into hot and cold parts"
+            ),
+            EcsError::ZeroSizedDrop { name } => write!(
+                f,
+                "zero-sized component `{name}` needs dropping, but a tag has no storage to drop"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EcsError {}
