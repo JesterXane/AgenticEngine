@@ -1177,6 +1177,52 @@ impl World {
         self.visit_scratch = scratch;
     }
 
+    /// As [`World::for_each_chunk`], over chunks with a chunk component `C`, giving its value to
+    /// change, so a system can decide from it whether to touch the rows at all.
+    pub fn for_each_chunk_with<F: ChunkFetch, C: ChunkComponent>(
+        &mut self,
+        mut visit: impl for<'a> FnMut(&'a [Entity], F::Item<'a>, &'a mut C),
+    ) {
+        let Some(mut scratch) = self.begin_visit::<F>() else {
+            return;
+        };
+        let Some(id) = self.components.id_of(TypeId::of::<PerChunk<C>>()) else {
+            return;
+        };
+        let VisitScratch { ids, columns, .. } = &mut scratch;
+        for archetype in &mut self.archetypes {
+            let Some(slot) = archetype.layout().per_chunk_of(id) else {
+                continue;
+            };
+            columns.clear();
+            columns.extend(ids.iter().map_while(|id| archetype.layout().column_of(*id)));
+            if columns.len() != ids.len() {
+                continue;
+            }
+            let (chunks, layout) = archetype.chunks_and_layout();
+            for chunk in chunks {
+                if !chunk.is_empty() {
+                    let (entities, item, value) =
+                        chunk.fetch_with_value::<F, C>(layout, columns, slot);
+                    visit(entities, item, value);
+                }
+            }
+        }
+        self.visit_scratch = scratch;
+    }
+
+    /// The const-shared value of a chunk's group, even while the chunk is empty, for tools drawing
+    /// [`World::chunk_stats`]. `None` if that chunk's archetype has no such component.
+    pub fn chunk_const_shared<T: SharedComponent>(&self, archetype: u32, chunk: u32) -> Option<&T> {
+        let id = self.components.id_of(TypeId::of::<ConstShared<T>>())?;
+        let archetype = self.archetypes.get(archetype as usize)?;
+        let (_, reference) = archetype
+            .chunk_key(chunk)
+            .iter()
+            .find(|(component, _)| *component == id)?;
+        self.const_values.get::<T>(SharedRef(*reference))
+    }
+
     /// As [`World::for_each_chunk`], over archetypes with component `M` as well, giving `M`'s enable
     /// bits for the chunk's rows. `M` may be a tag. Phase 1's queries will skip off rows for you.
     pub fn for_each_chunk_masked<F: ChunkFetch, M: Component>(

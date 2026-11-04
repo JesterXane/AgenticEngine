@@ -1,0 +1,27 @@
+[package]
+name = "ecs-swarm"
+version = "0.1.0"
+description = "ECS Phase 0's showcase: 100,000 entities spawn, move and despawn on screen, with chunk occupancy and frame times beside them."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Named apart from the library: on Windows both would otherwise write ecs_swarm.pdb.
+[[bin]]
+name = "ecs-swarm-window"
+path = "src/main.rs"
+
+# Real renders of the swarm at each stage.
+[[bin]]
+name = "ecs-swarm-shots"
+path = "src/shots.rs"
+
+[dependencies]
+engine-core = { path = "../../engine/core" }
+engine-ecs = { path = "../../engine/ecs" }
+engine-host = { path = "../../engine/host" }
+engine-platform = { path = "../../engine/platform" }
+engine-render = { path = "../../engine/render", default-features = false }
+
+[dev-dependencies]
+engine-testkit = { path = "../../engine/testkit" }

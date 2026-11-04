@@ -345,3 +345,42 @@ fn a_zero_sized_chunk_component_panics() {
     let mut world = World::new();
     world.spawn(PerChunk::<Nothing>::new());
 }
+
+#[test]
+fn a_visit_gets_rows_and_the_chunk_component_together() {
+    let mut world = World::new();
+    let first = world.spawn((Health(0), PerChunk::<Bounds>::new()));
+    let capacity = world.chunk_stats()[0].capacity;
+    let mut last = first;
+    for i in 1..=capacity {
+        last = world.spawn((Health(i), PerChunk::<Bounds>::new()));
+    }
+    world.spawn(Health(999));
+    world.chunk_component_mut::<Bounds>(last).unwrap().max = 50.0;
+
+    let mut touched = 0;
+    let mut visits = 0;
+    world.for_each_chunk_with::<&mut Health, Bounds>(|_, healths, bounds| {
+        visits += 1;
+        // The chunk's value says whether its rows need touching at all.
+        if bounds.max > 10.0 {
+            for health in healths {
+                health.0 += 1000;
+                touched += 1;
+            }
+        }
+        bounds.min = 1.0;
+    });
+    assert_eq!(visits, 2, "only chunks with the component");
+    assert_eq!(touched, 1);
+    assert_eq!(world.get::<Health>(last), Some(&Health(capacity + 1000)));
+    assert_eq!(world.get::<Health>(first), Some(&Health(0)));
+    assert_eq!(world.chunk_component::<Bounds>(first).unwrap().min, 1.0);
+}
+
+#[test]
+fn a_visit_for_a_chunk_component_nobody_has_does_nothing() {
+    let mut world = World::new();
+    world.spawn(Health(1));
+    world.for_each_chunk_with::<&Health, Bounds>(|_, _, _| panic!("nothing should match"));
+}

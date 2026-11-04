@@ -574,6 +574,23 @@ impl Chunk {
         (unsafe { &mut *value }, self.entities(layout))
     }
 
+    /// As [`ChunkFetch::fetch`], with a chunk component's value as well, to change. Panics if the
+    /// slot doesn't hold `T`.
+    pub fn fetch_with_value<'a, F: ChunkFetch, T: 'static>(
+        &'a mut self,
+        layout: &'a ChunkLayout,
+        columns: &[u32],
+        slot: u32,
+    ) -> (&'a [Entity], F::Item<'a>, &'a mut T) {
+        let slot = layout.checked_slot::<T>(slot);
+        let value = self.at(slot.offset).cast::<T>();
+        let (entities, item) = F::fetch(self, layout, columns);
+        // SAFETY: the type was checked and the value lives as long as the chunk. Its slot lies apart
+        // from the columns and entities that `fetch` borrows, and this borrow of the chunk is the
+        // only one, so nothing else reaches it for `'a`.
+        (entities, item, unsafe { &mut *value })
+    }
+
     /// As [`ChunkFetch::fetch`], with one component's enable bits as well.
     pub fn fetch_masked<'a, F: ChunkFetch>(
         &'a mut self,

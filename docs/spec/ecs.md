@@ -159,3 +159,15 @@ Measured rather than assumed. A first run missed four scenarios, with commands a
 - **Bulk spawn** fills one chunk at a time.
 
 Tests: `benches/ecs-compare/src/lib.rs` (medians, targets, paired ratios, baselines), `tests/fast_hash.rs`.
+
+## Swarm (`examples/ecs-swarm`, Phase 0 step 9)
+
+Phase 0's showcase: 100,000 entities spawn, move and despawn on screen, with chunk occupancy and frame times beside them. Run it with `cargo run -p ecs-swarm --bin ecs-swarm-window --release`; Space pauses. `--bin ecs-swarm-shots` writes a still per stage.
+
+- **Script:** spawn to 100,000 in about 100 steps, hold, drain to 30,000, stay low, regrow, then repeat from the drain. Regrowing reuses the chunks draining emptied.
+- **Each storage class has a job:** columns for `Position`, `Velocity` and `Life`; enable bits for the `Glow` tag; a sparse set for `Burst`; shared `Stats`, retuned with one write through an anchor entity; const-shared `Flock`, which groups chunks; the chunk component `Turn`, which lets most chunks skip aging their rows; and commands for expiry and replacement.
+- **Two ECS calls it added:** `for_each_chunk_with::<F, C>`, a visit with a chunk component's value to change, and `chunk_const_shared::<T>(archetype, chunk)`, a chunk's const value even while it's empty.
+- **Render state stays out of the simulation:** dot nodes are pooled and take rows in order, so they teleport each step.
+- **Known limit, measured Nov 4:** at 100,000 entities the ECS step takes about 1 ms and the scene sync about 4 ms, but `Renderer::render` takes about 70 ms of CPU for 100,000 scene nodes on the development laptop, so the window runs well below 60 fps. That's the renderer's per-node cost, which the plan's Phase 6 dirty-chunk extraction is aimed at. MSAA is off here: it cost about 55 to 72 ms of GPU time against about 2.5 ms without, and soft dots gain nothing from it.
+
+Tests: `examples/ecs-swarm/tests/swarm.rs` (the script and each storage class, headless), `tests/draw.rs` (the scene, the numbers shown, and a real render on WARP).

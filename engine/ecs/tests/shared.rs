@@ -397,3 +397,46 @@ fn editing_a_shared_value_never_changes_an_equal_const_value() {
     assert_eq!(world.shared_value_count::<Team>(), 1);
     assert_eq!(world.const_value_count::<Team>(), 1);
 }
+
+#[test]
+fn a_chunks_const_value_can_be_read_even_while_it_is_empty() {
+    let mut world = World::new();
+    let red = world.spawn((Health(1), ConstShared::new(Team(1))));
+    let blue = world.spawn((Health(2), ConstShared::new(Team(2))));
+    let at = world.location(blue).unwrap();
+    world.despawn(blue);
+
+    assert_eq!(
+        world.chunk_const_shared::<Team>(at.archetype(), at.chunk()),
+        Some(&Team(2))
+    );
+    let at_red = world.location(red).unwrap();
+    assert_eq!(
+        world.chunk_const_shared::<Team>(at_red.archetype(), at_red.chunk()),
+        Some(&Team(1))
+    );
+    assert_eq!(
+        world.chunk_const_shared::<Stats>(at.archetype(), at.chunk()),
+        None
+    );
+}
+
+#[test]
+fn chunk_stats_can_name_each_chunks_const_value() {
+    let mut world = World::new();
+    world.spawn((Health(1), ConstShared::new(Team(7))));
+    let plain = world.spawn(Health(2));
+    let names: Vec<_> = world
+        .chunk_stats()
+        .iter()
+        .map(|s| {
+            world
+                .chunk_const_shared::<Team>(s.archetype, s.chunk)
+                .copied()
+        })
+        .collect();
+    assert_eq!(names.len(), 2);
+    assert!(names.contains(&Some(Team(7))));
+    assert!(names.contains(&None));
+    assert!(world.contains(plain));
+}
