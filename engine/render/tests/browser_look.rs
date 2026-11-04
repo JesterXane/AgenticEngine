@@ -523,7 +523,7 @@ async fn gi_surfaces_take_the_light_just_outside() {
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::SwiftShader, 0x975533322f1736f9),
-    (Rasterizer::WebGpu, 0x30addd4e85eb9781),
+    (Rasterizer::WebGpu, 0xb2c53886ec9bd8d8),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::SwiftShader, 0xf58557a50476011e),

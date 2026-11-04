@@ -3,6 +3,8 @@
 # `cargo install wasm-bindgen-cli --version <that version> --locked`).
 [target.wasm32-unknown-unknown]
 runner = "wasm-bindgen-test-runner"
+# Safari 26 has SIMD (`DECISIONS.md`, "Older open questions answered"). Replay goldens hold on both targets.
+rustflags = ["-C", "target-feature=+simd128"]
 
 [alias]
 xtask = "run --quiet --package xtask --"

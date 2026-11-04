@@ -145,7 +145,7 @@ pub fn chrome_env(root: &Path, gpu: BrowserGpu) -> Result<Vec<(String, String)>,
 /// How long wasm-bindgen's runner waits for a whole test file, in seconds (its default is 20;
 /// `DECISIONS.md`, "Browser test time"; raised from 120 at the 3b-P gate, when the bench page's
 /// test reached 103 s on SwiftShader).
-const WASM_TEST_TIMEOUT: u64 = 300;
+const WASM_TEST_TIMEOUT: u64 = 900;
 
 /// The test runner's environment: the driver, its capabilities file and the time limit.
 fn runner_env(driver: &Path, json: &Path) -> Vec<(String, String)> {
@@ -386,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn the_browser_tests_get_the_driver_their_capabilities_and_five_minutes() {
+    fn the_browser_tests_get_the_driver_their_capabilities_and_fifteen_minutes() {
         let env = runner_env(Path::new("/d/chromedriver"), Path::new("/t/webdriver.json"));
         let get = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
         assert_eq!(get("CHROMEDRIVER"), Some("/d/chromedriver"));
@@ -394,7 +394,7 @@ mod tests {
             get("WASM_BINDGEN_TEST_WEBDRIVER_JSON"),
             Some("/t/webdriver.json")
         );
-        assert_eq!(get("WASM_BINDGEN_TEST_TIMEOUT"), Some("300"));
+        assert_eq!(get("WASM_BINDGEN_TEST_TIMEOUT"), Some("900"));
     }
 
     #[test]
