@@ -127,7 +127,7 @@ From the AAA 2D/2.5D research (`DECISIONS.md`, "AAA 2D/2.5D research checkpoint"
 
 **Decided** (`DECISIONS.md`, "ECS replaces the fat-struct world", "ECS placement"): the `engine-ecs` crate, built on branch `ecs` beside 3b-GI, from the owner's plan (`docs/design/ecs.md`). Eight phases, each ending at a gate with a demo document, a native example and the owner's sign-off. Phase 6, the engine port, waits until 3b-GI's gate. After Phase 7: a user guide and an overarching demo of the whole ECS (the owner's request, Nov 4). This track's cost isn't in the capacity figure above.
 
-- **ECS Phase 0, core storage.** Steps in `DECISIONS.md`, "ECS Phase 0 plan". Gate: insert, iterate and add/remove within targets against `bevy_ecs`; Miri clean; fuzzed command sequences pass. **Built Nov 4, awaiting the owner's sign-off:** all nine steps, `examples/ecs-swarm` (`docs/spec/ecs.md`). Demo document: to be linked.
+- **ECS Phase 0, core storage.** Steps in `DECISIONS.md`, "ECS Phase 0 plan". Gate: insert, iterate and add/remove within targets against `bevy_ecs`; Miri clean; fuzzed command sequences pass. **Built Nov 4, awaiting the owner's sign-off:** all nine steps, `examples/ecs-swarm` (`docs/spec/ecs.md`). Demo document: [ECS Phase 0: core storage](https://claude.ai/artifact/7wyB6fAJxAbSBLVbgeU6BE).
 - **ECS Phases 1 to 7:** queries and scheduler; change detection and relationships; reflection and snapshots; agent API; hot reload; engine port; scale and platform proof. Each gets its own step plan and design questions when reached.
 
 ## Phase 4: Physics and behavior
