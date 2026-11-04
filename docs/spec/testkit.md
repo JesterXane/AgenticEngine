@@ -8,7 +8,7 @@ Public test stand-ins and harnesses for engine and game tests (`DECISIONS.md`, "
 
 - `replay(&mut state, &inputs, every, step)` applies inputs in order. It returns `(step, hash)` checkpoints before the first input, after every `every` inputs, and after the last input, using `engine-core`'s `StateHash`.
 - `assert_golden(&checkpoints, &GOLDEN)` panics on a mismatch. The message names the first differing checkpoint and lists every actual checkpoint. `first_mismatch` returns the same message without panicking.
-- Goldens are constants in the test. The same test runs natively and as WebAssembly (`cargo xtask check`), so both builds must reach the same hashes. Changing a golden needs a commit-message line saying what behavior changed and why (CLAUDE.md rule 5).
+- Goldens are constants in the test. The same test runs natively and as WebAssembly (`cargo xtask check`). Today both builds reach the same hashes. They no longer have to (`DECISIONS.md`, "Web and native no longer have to match"), so when they first diverge, each target gets its own golden. Each build must always reproduce its own. Changing a golden needs a commit-message line saying what behavior changed and why (CLAUDE.md rule 5).
 
 Tests:
 - `tests/replay.rs` covers checkpoint placement and mismatch messages.

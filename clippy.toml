@@ -1,5 +1,6 @@
 # Rust's transcendental float methods vary "by platform, Rust version" (std docs) and differ
-# between native and WebAssembly builds here, which breaks bit-identical replays. Use
+# between native and WebAssembly builds here, so replays and goldens wouldn't hold across machines,
+# architectures or compiler upgrades (`DECISIONS.md`, "Native comes first"). Use
 # engine_core::math instead. Code that may use them (for example rendering) opts out per
 # function with #[expect(clippy::disallowed_methods, reason = "...")].
 # Allowed: sqrt (correctly rounded) and mul_add (one rounding by definition).
