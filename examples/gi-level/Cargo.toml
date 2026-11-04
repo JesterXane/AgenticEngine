@@ -1,0 +1,26 @@
+[package]
+name = "gi-level"
+version = "0.1.0"
+description = "A sample cavern showing where 3b-GI stands: every kind of GI light, walls and bounce, drawn from shapes made in code."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Named apart from the library: on Windows both would otherwise write gi_level.pdb.
+[[bin]]
+name = "gi-level-window"
+path = "src/main.rs"
+
+# Real renders of the level, with GI on and off.
+[[bin]]
+name = "gi-level-shots"
+path = "src/shots.rs"
+
+[dependencies]
+engine-core = { path = "../../engine/core" }
+engine-host = { path = "../../engine/host" }
+engine-platform = { path = "../../engine/platform" }
+engine-render = { path = "../../engine/render", default-features = false }
+
+[dev-dependencies]
+engine-testkit = { path = "../../engine/testkit" }
