@@ -2,9 +2,9 @@ name: lit_wall
 kind: field
 size: 128 128
 rays: 2048
-bounces: 16
+bounces: 15
 converged: true
 layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
 spots: 25 117; 18 51; 107 86; 28 12; 112 5; 5 57; 90 21; 75 97
-file: lit_wall.fluence.bin 51516756c7c23e2c
-file: lit_wall.reflected.bin 7ccf8aba9cd596c0
+file: lit_wall.fluence.bin 9b331ef7623e1465
+file: lit_wall.reflected.bin 41c9786397aa7c6b

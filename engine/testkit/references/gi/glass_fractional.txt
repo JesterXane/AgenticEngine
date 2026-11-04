@@ -2,9 +2,9 @@ name: glass_fractional
 kind: field
 size: 128 128
 rays: 2048
-bounces: 11
+bounces: 10
 converged: true
 layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
 spots: 70 12; 10 109; 122 31; 113 77; 75 31; 4 12; 62 44; 77 62
-file: glass_fractional.fluence.bin c049cd68e6f0656f
-file: glass_fractional.reflected.bin 1703a747fc4c6f71
+file: glass_fractional.fluence.bin 56a6d7b1053a3179
+file: glass_fractional.reflected.bin 9afdebbf9e317b7f

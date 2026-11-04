@@ -464,3 +464,37 @@ fn surface_normals_face_the_free_side() {
     assert!(close(normal(0, 12), (-1.0, 0.0)), "{:?}", normal(0, 12));
     assert_eq!(normal(12, 12), None);
 }
+
+#[test]
+fn a_wall_gathers_light_at_grazing_angles() {
+    // A wall's gather starts at its surface, so light well off its normal isn't blocked by the wall's
+    // own neighbouring texels: a disc lamp of radius r and radiance L at distance d, at angle θ off
+    // the normal, gathers L × (r / d) × cos θ, the 2D Lambertian rule.
+    use engine_testkit::gi_reference::{emitters, gathered};
+    use engine_testkit::gi_scenes::{Paint, Shape, draw};
+    let mut scene = GiScene::new((128, 128));
+    let wall = Shape::Rect {
+        center: (108.0, 64.0),
+        size: (8.0, 120.0),
+        angle: 0.0,
+    };
+    draw(&mut scene, &wall, &Paint::solid(0.5));
+    let lamp = Shape::Disc {
+        center: (70.0, 64.0),
+        radius: 4.0,
+    };
+    draw(&mut scene, &lamp, &Paint::light([8.0; 3]));
+    let found = emitters(&scene);
+    for y in [64u32, 44, 24, 12] {
+        let i = (y * 128 + 104) as usize;
+        let got = gathered(&scene, &found, None, i, 2048)[0];
+        // From the texel's middle on the surface: x = 104, y + 0.5.
+        let (dx, dy) = (104.0 - 70.0, y as f64 + 0.5 - 64.0);
+        let d2 = dx * dx + dy * dy;
+        let want = 8.0 * 4.0 * dx / d2;
+        assert!(
+            (got - want).abs() < 0.12 * want,
+            "y {y}: {got} against {want}"
+        );
+    }
+}

@@ -2,9 +2,9 @@ name: bleed_box_grey
 kind: field
 size: 128 128
 rays: 2048
-bounces: 30
+bounces: 23
 converged: true
 layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
-spots: 46 28; 98 109; 41 116; 103 73; 36 85; 73 117; 75 100; 91 78
-file: bleed_box_grey.fluence.bin f3de1acee2ab6dc7
-file: bleed_box_grey.reflected.bin f8e748f9709eb6c8
+spots: 45 63; 39 107; 93 8; 51 50; 87 11; 71 70; 38 94; 68 67
+file: bleed_box_grey.fluence.bin 812bbb74746f5fd1
+file: bleed_box_grey.reflected.bin 9bff27ce4d313bad

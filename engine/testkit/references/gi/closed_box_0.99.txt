@@ -2,9 +2,9 @@ name: closed_box_0.99
 kind: field
 size: 128 128
 rays: 2048
-bounces: 9
+bounces: 6
 converged: true
 layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
 spots: 33 119; 96 112; 65 40; 75 111; 24 44; 13 95; 52 110; 102 32
-file: closed_box_0.99.fluence.bin 9ce2e681004abd3a
-file: closed_box_0.99.reflected.bin cd0e43ffe1a6c2cc
+file: closed_box_0.99.fluence.bin ae0aaec302be7fc9
+file: closed_box_0.99.reflected.bin de4927bb33f3c564

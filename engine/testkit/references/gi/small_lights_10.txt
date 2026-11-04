@@ -2,9 +2,9 @@ name: small_lights_10
 kind: field
 size: 128 128
 rays: 2048
-bounces: 10
+bounces: 8
 converged: true
 layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
 spots: 53 28; 44 100; 17 7; 105 56; 109 41; 30 17; 28 99; 13 73
-file: small_lights_10.fluence.bin 7d75d80c0f060f6f
-file: small_lights_10.reflected.bin 02518b126ca40937
+file: small_lights_10.fluence.bin cbf8f0dcb4b464cf
+file: small_lights_10.reflected.bin 23d238d6b97cc8e5

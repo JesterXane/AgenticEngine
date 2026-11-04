@@ -2,9 +2,9 @@ name: area_lights
 kind: field
 size: 128 128
 rays: 2048
-bounces: 10
+bounces: 8
 converged: true
 layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
 spots: 91 48; 93 54; 40 11; 117 44; 83 54; 12 116; 85 59; 66 70
-file: area_lights.fluence.bin 15c28bd65f61aea8
-file: area_lights.reflected.bin e0e7a559de4429fa
+file: area_lights.fluence.bin fe21172c54c3efa3
+file: area_lights.reflected.bin 6935cde86af5802d

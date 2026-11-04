@@ -6,5 +6,5 @@ bounces: 14
 converged: true
 layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
 spots: 39 114; 116 76; 29 95; 93 111; 121 81; 5 80; 47 30; 91 8
-file: switch_on.fluence.bin 6b690147546f8a99
-file: switch_on.reflected.bin 917f76ed1711cf7e
+file: switch_on.fluence.bin fd1aa314f3285c2c
+file: switch_on.reflected.bin 38f020ab75a376da

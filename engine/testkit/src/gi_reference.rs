@@ -292,7 +292,8 @@ pub fn surface_normal(scene: &GiScene, i: usize) -> Option<(f64, f64)> {
 /// What reflecting texel `i` gathers, so that it reflects albedo × this (`DECISIONS.md`,
 /// "3b-GI M1, Lambertian walls"): with a surface normal n, the 2D Lambertian rule,
 /// ½ ∫ L·max(0, cos(θ − n)) dθ, which is L under even light L; open on opposite sides, the
-/// mean over the full circle, φ / 2π. From the same rays as [`fluence_at`].
+/// mean over the full circle, φ / 2π. From the same rays as [`fluence_at`], starting at the texel's
+/// surface.
 pub fn gathered(
     scene: &GiScene,
     emitters: &Emitters,
@@ -304,6 +305,10 @@ pub fn gathered(
     let Some((nx, ny)) = surface_normal(scene, i) else {
         return fluence_with(scene, emitters, reflected, p, rays).map(|v| v / TAU);
     };
+    // From the surface: rays from the texel's middle would cross its neighbours first, and light
+    // over 45° off the normal would never arrive.
+    let out = (0.5 + 1e-6) / nx.abs().max(ny.abs());
+    let p = (p.0 + nx * out, p.1 + ny * out);
     let mut sum = [0.0; 3];
     each_ray(scene, emitters, reflected, p, rays, |theta, l, weight| {
         let cos = engine_core::math::cos(theta) * nx + engine_core::math::sin(theta) * ny;
@@ -482,13 +487,14 @@ pub fn trace(scene: &GiScene, rays: u32) -> Traced {
                 let each = reflecting.iter().all(|&i| {
                     (0..3).all(|c| {
                         let (now, before) = (next[i][c] - reflected[i][c], last_delta[i][c]);
-                        before.abs() < 1e-12 * last_change || (now / before / r - 1.0).abs() <= 0.01
+                        before.abs() < 1e-12 * last_change
+                            || (now / before / r - 1.0).abs() <= 0.005
                     })
                 });
                 let total_steady = ratios.len() >= 3
                     && ratios[ratios.len() - 3..]
                         .iter()
-                        .all(|q| (q / r - 1.0).abs() <= 0.01);
+                        .all(|q| (q / r - 1.0).abs() <= 0.005);
                 let small = reflecting.iter().all(|&i| {
                     (0..3).all(|c| {
                         let (now, before) = (next[i][c] - reflected[i][c], last_delta[i][c]);
@@ -505,7 +511,7 @@ pub fn trace(scene: &GiScene, rays: u32) -> Traced {
                         bound < 1.0 && now.abs() * bound / (1.0 - bound) <= 0.001 * value
                     })
                 });
-                let settled = (estimate - last_estimate).abs() <= 0.001 * estimate;
+                let settled = (estimate - last_estimate).abs() <= 0.0005 * estimate;
                 last_estimate = estimate;
                 let steady = total_steady && ((each && settled) || small);
                 if steady {

@@ -2,9 +2,9 @@ name: glow_over_wall
 kind: field
 size: 128 128
 rays: 2048
-bounces: 12
+bounces: 11
 converged: true
 layout: fluence: RGB per texel, row by row from the top; reflected: RGB per reflecting texel (engine_testkit::gi_reference::reflecting), in order
 spots: 101 59; 21 89; 45 112; 102 62; 75 86; 38 107; 84 112; 53 109
-file: glow_over_wall.fluence.bin 2dff30c715226b64
-file: glow_over_wall.reflected.bin 8caceb7331346b04
+file: glow_over_wall.fluence.bin 19a053e7695ec61e
+file: glow_over_wall.reflected.bin ab139a3f60f91e79

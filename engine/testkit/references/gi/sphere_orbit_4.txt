@@ -2,8 +2,8 @@ name: sphere_orbit_4
 kind: sphere-bins
 size: 5 64
 rays: 2048
-bounces: 16
+bounces: 12
 converged: true
 layout: RGB mean radiance per bin (64), per sphere texel (SPHERE_TEXELS order) at its read point
 spots: 29 16; 3 16; 26 8; 16 16; 16 6
-file: sphere_orbit_4.bin ee0ef330f6fee48c
+file: sphere_orbit_4.bin 249d132f1f9d3c95
