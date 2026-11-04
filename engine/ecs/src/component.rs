@@ -4,13 +4,22 @@
 //! A component is any `Send + Sync + 'static` type with `impl Component for T {}`. A zero-sized
 //! one is a tag: it is in its archetype's signature but has no column.
 
+use crate::bundle::PerChunk;
 use crate::error::EcsError;
-use crate::storage::{CellSpec, ChunkLayout};
+use crate::storage::{CellSpec, ChunkLayout, LayoutSpec};
 use std::any::TypeId;
 use std::collections::HashMap;
 
 /// A type entities can have. The derive arrives with Phase 3's schema work.
-pub trait Component: Send + Sync + 'static {}
+pub trait Component: Send + Sync + 'static {
+    /// Whether [`crate::world::World::set_enabled`] can turn it on and off without moving the
+    /// row. It costs one bit per row, per chunk.
+    const ENABLEABLE: bool = false;
+}
+
+/// A type with one value per chunk rather than per entity, such as a chunk's bounds. Every new
+/// chunk starts with the default. Entities ask for one with [`crate::bundle::PerChunk`].
+pub trait ChunkComponent: Default + Send + Sync + 'static {}
 
 /// A component type's number in one world, in registration order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -31,6 +40,9 @@ impl ComponentId {
 pub struct ComponentInfo {
     pub name: &'static str,
     pub spec: CellSpec,
+    pub enableable: bool,
+    /// One value per chunk, rather than a value per row.
+    pub per_chunk: bool,
 }
 
 /// The plan's proposed line for a size lint: past it, a component cuts chunk capacity enough to
@@ -84,7 +96,50 @@ impl Components {
             ));
         }
         self.by_type.insert(type_id, id);
-        self.infos.push(ComponentInfo { name, spec });
+        self.infos.push(ComponentInfo {
+            name,
+            spec,
+            enableable: T::ENABLEABLE,
+            per_chunk: false,
+        });
+        Ok(id)
+    }
+
+    /// A chunk component's id, adding it on first sight. It is a different component from `T` as
+    /// a row component, so a type can be both.
+    pub fn register_per_chunk<T: ChunkComponent>(&mut self) -> Result<ComponentId, EcsError> {
+        let type_id = TypeId::of::<PerChunk<T>>();
+        if let Some(id) = self.by_type.get(&type_id) {
+            return Ok(*id);
+        }
+        let name = std::any::type_name::<T>();
+        let spec = CellSpec::per_chunk_of::<T>();
+        if spec.size() == 0 {
+            return Err(EcsError::ZeroSizedChunkComponent { name });
+        }
+        let id = ComponentId(u32::try_from(self.infos.len()).expect("under 2^32 components"));
+        let fits = ChunkLayout::build(
+            self.chunk_bytes,
+            &LayoutSpec {
+                columns: &[],
+                enableable: &[],
+                per_chunk: &[(id, spec)],
+            },
+        );
+        if fits.is_err() {
+            return Err(EcsError::ComponentTooLarge {
+                name,
+                size: spec.size(),
+                chunk_bytes: self.chunk_bytes,
+            });
+        }
+        self.by_type.insert(type_id, id);
+        self.infos.push(ComponentInfo {
+            name,
+            spec,
+            enableable: false,
+            per_chunk: true,
+        });
         Ok(id)
     }
 

@@ -1,8 +1,9 @@
 //! A set of components spawned together: one component or a tuple of them.
 
-use crate::component::{Component, ComponentId, Components};
+use crate::component::{ChunkComponent, Component, ComponentId, Components};
 use crate::error::EcsError;
 use crate::storage::RowWriter;
+use std::marker::PhantomData;
 
 /// Marks an item with no column of its own, such as a tag.
 pub(crate) const NO_COLUMN: u32 = u32::MAX;
@@ -24,6 +25,34 @@ impl<T: Component> BundleItem for T {
 
     fn write(self, writer: &mut BundleWriter<'_, '_>) {
         writer.put(self);
+    }
+}
+
+/// Asks for a chunk component in a bundle: the entity's chunk then has one `T`, shared by its rows
+/// and starting as the default.
+#[derive(Debug)]
+pub struct PerChunk<T>(PhantomData<fn() -> T>);
+
+impl<T> PerChunk<T> {
+    pub fn new() -> PerChunk<T> {
+        PerChunk(PhantomData)
+    }
+}
+
+impl<T> Default for PerChunk<T> {
+    fn default() -> PerChunk<T> {
+        PerChunk::new()
+    }
+}
+
+impl<T: ChunkComponent> BundleItem for PerChunk<T> {
+    fn register(components: &mut Components, out: &mut Vec<ComponentId>) -> Result<(), EcsError> {
+        out.push(components.register_per_chunk::<T>()?);
+        Ok(())
+    }
+
+    fn write(self, writer: &mut BundleWriter<'_, '_>) {
+        writer.next += 1;
     }
 }
 

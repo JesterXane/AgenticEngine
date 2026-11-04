@@ -1,13 +1,15 @@
 //! One fixed block of memory holding an archetype's rows (`docs/design/ecs.md`, "Archetypes and
 //! chunks").
 //!
-//! The block is laid out as: a 64-byte header; one change tick per column; the entity array; then
-//! one column per component, each on a 64-byte boundary or its type's alignment if larger.
+//! The block is laid out as: a 64-byte header; one change tick per column; one enable bitmask per
+//! enableable component; one value per chunk component; the entity array; then one column per
+//! component, each on a 64-byte boundary or its type's alignment if larger.
 //!
 //! Rows `0..len` hold live values and everything past them is uninitialized. Removal is by
 //! swap-remove (`DECISIONS.md`, "ECS row order").
 
-use crate::component::{Component, ComponentId};
+use super::fetch::ChunkFetch;
+use crate::component::{ChunkComponent, Component, ComponentId};
 use crate::entity::Entity;
 use std::alloc::{self, Layout};
 use std::any::TypeId;
@@ -39,6 +41,11 @@ unsafe fn drop_cell<T>(cell: *mut u8) {
     unsafe { cell.cast::<T>().drop_in_place() }
 }
 
+unsafe fn init_cell<T: Default>(cell: *mut u8) {
+    // SAFETY: the caller passes an uninitialized, aligned place for a `T`.
+    unsafe { cell.cast::<T>().write(T::default()) }
+}
+
 /// The size, alignment, identity and drop of a component's values, with its type erased.
 #[derive(Clone, Copy, Debug)]
 pub struct CellSpec {
@@ -46,6 +53,8 @@ pub struct CellSpec {
     align: u32,
     type_id: TypeId,
     drop: Option<unsafe fn(*mut u8)>,
+    /// How a chunk component's value starts; row components have none.
+    init: Option<unsafe fn(*mut u8)>,
 }
 
 impl CellSpec {
@@ -55,6 +64,18 @@ impl CellSpec {
             align: align_of::<T>() as u32,
             type_id: TypeId::of::<T>(),
             drop: std::mem::needs_drop::<T>().then_some(drop_cell::<T> as unsafe fn(*mut u8)),
+            init: None,
+        }
+    }
+
+    /// The spec of a chunk component, whose value starts as its default in every new chunk.
+    pub fn per_chunk_of<T: ChunkComponent>() -> CellSpec {
+        CellSpec {
+            size: size_of::<T>() as u64,
+            align: align_of::<T>() as u32,
+            type_id: TypeId::of::<T>(),
+            drop: std::mem::needs_drop::<T>().then_some(drop_cell::<T> as unsafe fn(*mut u8)),
+            init: Some(init_cell::<T> as unsafe fn(*mut u8)),
         }
     }
 
@@ -117,12 +138,27 @@ pub enum LayoutError {
     TooManyColumns { columns: u32 },
 }
 
+/// What goes in a chunk, besides its rows' entities.
+#[derive(Clone, Copy, Debug)]
+pub struct LayoutSpec<'a> {
+    /// Sorted by component, none zero-sized.
+    pub columns: &'a [(ComponentId, CellSpec)],
+    /// Sorted. Each gets a bitmask, whether or not it has a column.
+    pub enableable: &'a [ComponentId],
+    /// Sorted, none zero-sized: one value per chunk.
+    pub per_chunk: &'a [(ComponentId, CellSpec)],
+}
+
 /// How one archetype divides its chunks.
 #[derive(Clone, Debug)]
 pub struct ChunkLayout {
     bytes: u32,
     block_align: u32,
     capacity: u32,
+    enable_offset: u32,
+    enable_words: u32,
+    enableable: Box<[ComponentId]>,
+    per_chunk: Box<[Column]>,
     entities_offset: u32,
     columns: Box<[Column]>,
 }
@@ -131,87 +167,137 @@ fn align_up(value: u64, align: u64) -> u64 {
     value.next_multiple_of(align)
 }
 
-/// Where the columns fall for `rows` rows, or `None` if they don't fit.
-fn place_columns(
-    bytes: u32,
+/// Where everything falls for a number of rows.
+struct Placement {
+    enable_offset: u32,
+    enable_words: u32,
+    per_chunk: Vec<u32>,
     entities_offset: u32,
-    rows: u32,
-    columns: &[(ComponentId, CellSpec)],
-) -> Option<Vec<u32>> {
-    let mut at = u64::from(entities_offset) + 8 * u64::from(rows);
-    let mut offsets = Vec::with_capacity(columns.len());
-    for (_, spec) in columns {
-        at = align_up(at, u64::from(COLUMN_ALIGN.max(spec.align)));
-        offsets.push(u32::try_from(at).ok()?);
-        at += spec.size * u64::from(rows);
+    columns: Vec<u32>,
+}
+
+/// Where everything falls for `rows` rows, or `None` if it doesn't fit.
+fn place(bytes: u32, spec: &LayoutSpec<'_>, rows: u32) -> Option<Placement> {
+    let mut at = u64::from(HEADER_BYTES) + 8 * spec.columns.len() as u64;
+    at = align_up(at, 8);
+    let enable_offset = u32::try_from(at).ok()?;
+    let enable_words = rows.div_ceil(64);
+    at += 8 * u64::from(enable_words) * spec.enableable.len() as u64;
+
+    let mut per_chunk = Vec::with_capacity(spec.per_chunk.len());
+    for (_, cell) in spec.per_chunk {
+        at = align_up(at, u64::from(cell.align));
+        per_chunk.push(u32::try_from(at).ok()?);
+        at += cell.size;
     }
-    (at <= u64::from(bytes)).then_some(offsets)
+
+    at = align_up(at, 8);
+    let entities_offset = u32::try_from(at).ok()?;
+    at += 8 * u64::from(rows);
+
+    let mut columns = Vec::with_capacity(spec.columns.len());
+    for (_, cell) in spec.columns {
+        at = align_up(at, u64::from(COLUMN_ALIGN.max(cell.align)));
+        columns.push(u32::try_from(at).ok()?);
+        at += cell.size * u64::from(rows);
+    }
+    (at <= u64::from(bytes)).then_some(Placement {
+        enable_offset,
+        enable_words,
+        per_chunk,
+        entities_offset,
+        columns,
+    })
+}
+
+fn sorted(ids: impl Iterator<Item = ComponentId> + Clone) -> bool {
+    ids.clone().zip(ids.skip(1)).all(|(a, b)| a < b)
 }
 
 impl ChunkLayout {
-    /// `columns` are sorted by component and none is zero-sized.
+    /// A layout with only columns. `columns` are sorted by component and none is zero-sized.
     pub fn new(
         bytes: u32,
         columns: &[(ComponentId, CellSpec)],
     ) -> Result<ChunkLayout, LayoutError> {
-        if columns.len() as u64 > u64::from(MAX_COLUMNS) {
+        ChunkLayout::build(
+            bytes,
+            &LayoutSpec {
+                columns,
+                enableable: &[],
+                per_chunk: &[],
+            },
+        )
+    }
+
+    pub fn build(bytes: u32, spec: &LayoutSpec<'_>) -> Result<ChunkLayout, LayoutError> {
+        if spec.columns.len() as u64 > u64::from(MAX_COLUMNS) {
             return Err(LayoutError::TooManyColumns {
-                columns: columns.len() as u32,
+                columns: spec.columns.len() as u32,
             });
         }
         assert!(
-            columns.windows(2).all(|w| w[0].0 < w[1].0),
-            "columns are sorted by component, with no repeats"
+            sorted(spec.columns.iter().map(|c| c.0))
+                && sorted(spec.enableable.iter().copied())
+                && sorted(spec.per_chunk.iter().map(|c| c.0)),
+            "a layout's lists are sorted by component, with no repeats"
         );
         assert!(
-            columns.iter().all(|(_, spec)| spec.size > 0),
-            "a zero-sized component has no column"
+            spec.columns
+                .iter()
+                .chain(spec.per_chunk)
+                .all(|(_, c)| c.size > 0),
+            "a zero-sized component has no storage in a chunk"
         );
 
-        let ticks = 8 * columns.len() as u64;
-        let entities_offset = u32::try_from(align_up(u64::from(HEADER_BYTES) + ticks, 8))
-            .expect("under 2^32 bytes of ticks");
-        let row_bytes = 8 + columns.iter().map(|(_, s)| s.size).sum::<u64>();
+        let row_bytes = 8 + spec.columns.iter().map(|(_, c)| c.size).sum::<u64>();
         let too_large = LayoutError::RowTooLarge {
             row_bytes,
             chunk_bytes: bytes,
         };
+        // The most rows ignoring masks and padding, which can only lower it.
         let room = u64::from(bytes)
-            .checked_sub(u64::from(entities_offset))
+            .checked_sub(u64::from(HEADER_BYTES))
             .ok_or(too_large.clone())?;
-        // The most rows ignoring padding; padding can only lower it.
         let mut rows = u32::try_from(room / row_bytes).unwrap_or(u32::MAX);
-        let offsets = loop {
+        let placement = loop {
             if rows == 0 {
                 return Err(too_large);
             }
-            if let Some(offsets) = place_columns(bytes, entities_offset, rows, columns) {
-                break offsets;
+            if let Some(placement) = place(bytes, spec, rows) {
+                break placement;
             }
             rows -= 1;
         };
 
-        let block_align = columns
+        let block_align = spec
+            .columns
             .iter()
-            .map(|(_, spec)| spec.align)
+            .chain(spec.per_chunk)
+            .map(|(_, cell)| cell.align)
             .fold(COLUMN_ALIGN, u32::max);
-        let columns = columns
-            .iter()
-            .zip(offsets)
-            .map(|((component, spec), offset)| Column {
-                component: *component,
-                spec: *spec,
-                offset,
-                // It fits below `bytes`, which is a u32, since rows is at least 1.
-                size: spec.size as u32,
-            })
-            .collect();
+        let to_columns = |list: &[(ComponentId, CellSpec)], offsets: Vec<u32>| -> Box<[Column]> {
+            list.iter()
+                .zip(offsets)
+                .map(|((component, cell), offset)| Column {
+                    component: *component,
+                    spec: *cell,
+                    offset,
+                    // It fits below `bytes`, which is a u32, since rows is at least 1.
+                    size: cell.size as u32,
+                })
+                .collect()
+        };
         Ok(ChunkLayout {
             bytes,
             block_align,
             capacity: rows,
-            entities_offset,
-            columns,
+            enable_offset: placement.enable_offset,
+            enable_words: placement.enable_words,
+            enableable: spec.enableable.into(),
+            per_chunk: to_columns(spec.per_chunk, placement.per_chunk),
+            entities_offset: placement.entities_offset,
+            columns: to_columns(spec.columns, placement.columns),
         })
     }
 
@@ -236,6 +322,27 @@ impl ChunkLayout {
         &self.columns[index as usize]
     }
 
+    /// How many enableable components have a bitmask here.
+    pub fn enable_count(&self) -> u32 {
+        self.enableable.len() as u32
+    }
+
+    /// The index of a component's enable bitmask, by binary search.
+    pub fn enable_of(&self, component: ComponentId) -> Option<u32> {
+        self.enableable
+            .binary_search(&component)
+            .ok()
+            .map(|i| i as u32)
+    }
+
+    /// The index of a chunk component's value, by binary search.
+    pub fn per_chunk_of(&self, component: ComponentId) -> Option<u32> {
+        self.per_chunk
+            .binary_search_by_key(&component, |c| c.component)
+            .ok()
+            .map(|i| i as u32)
+    }
+
     /// The index of a component's column, by binary search.
     pub fn column_of(&self, component: ComponentId) -> Option<u32> {
         self.columns
@@ -247,6 +354,17 @@ impl ChunkLayout {
     fn memory(&self) -> Layout {
         Layout::from_size_align(self.bytes as usize, self.block_align as usize)
             .expect("a chunk's size is a checked power of two, and so is its alignment")
+    }
+
+    /// Panics unless chunk-component slot `index` holds `T`.
+    fn checked_slot<T: 'static>(&self, index: u32) -> &Column {
+        let slot = &self.per_chunk[index as usize];
+        assert!(
+            slot.spec.type_id == TypeId::of::<T>(),
+            "chunk component {index} does not hold {}",
+            std::any::type_name::<T>()
+        );
+        slot
     }
 
     /// Panics unless column `index` holds `T`.
@@ -284,10 +402,19 @@ impl Chunk {
         let Some(block) = NonNull::new(raw) else {
             alloc::handle_alloc_error(memory);
         };
-        // SAFETY: the header and ticks end at `entities_offset`, inside the new block, and
-        // all-zero bytes are a valid header and valid ticks.
+        // SAFETY: the header, ticks and masks end before `entities_offset`, inside the new block,
+        // and all-zero bytes are valid for each.
         unsafe { block.write_bytes(0, layout.entities_offset as usize) };
-        Chunk { block }
+        let chunk = Chunk { block };
+        for slot in &layout.per_chunk {
+            let init = slot
+                .spec
+                .init
+                .expect("a chunk component's spec has an init");
+            // SAFETY: the slot is inside the block, aligned for its type and uninitialized.
+            unsafe { init(chunk.at(slot.offset)) };
+        }
+        chunk
     }
 
     fn header(&self) -> *mut Header {
@@ -356,6 +483,94 @@ impl Chunk {
         }
     }
 
+    /// The first of a mask's words. Panics unless `mask` is below the layout's enable count.
+    fn mask_words(&self, layout: &ChunkLayout, mask: u32) -> *mut u64 {
+        assert!(mask < layout.enable_count(), "no enable mask {mask}");
+        // SAFETY: the masks lie end to end from `enable_offset`, inside the block, on an 8-byte
+        // boundary.
+        unsafe {
+            self.at(layout.enable_offset)
+                .cast::<u64>()
+                .add(mask as usize * layout.enable_words as usize)
+        }
+    }
+
+    /// Whether a live row's component is on. Panics if the row isn't live.
+    pub fn is_enabled(&self, layout: &ChunkLayout, mask: u32, row: u32) -> bool {
+        assert!(row < self.len(), "row {row} is not live");
+        // SAFETY: the row is below the capacity, so its word is inside the mask, which is
+        // initialized (zeroed when the chunk was made).
+        let word = unsafe { self.mask_words(layout, mask).add(row as usize / 64).read() };
+        word >> (row % 64) & 1 == 1
+    }
+
+    /// Turns a live row's component on or off. Panics if the row isn't live.
+    pub fn set_enabled(&mut self, layout: &ChunkLayout, mask: u32, row: u32, on: bool) {
+        assert!(row < self.len(), "row {row} is not live");
+        self.write_bit(layout, mask, row, on);
+    }
+
+    fn write_bit(&mut self, layout: &ChunkLayout, mask: u32, row: u32, on: bool) {
+        assert!(
+            row < layout.capacity,
+            "row {row} is past the chunk's capacity"
+        );
+        // SAFETY: the row is below the capacity, so its word is inside the mask, which is
+        // initialized; `&mut self` gives exclusive access.
+        unsafe {
+            let word = self.mask_words(layout, mask).add(row as usize / 64);
+            let bit = 1u64 << (row % 64);
+            word.write(if on {
+                word.read() | bit
+            } else {
+                word.read() & !bit
+            });
+        }
+    }
+
+    /// A chunk component's value. Panics if the slot doesn't hold `T`.
+    pub fn per_chunk<T: 'static>(&self, layout: &ChunkLayout, slot: u32) -> &T {
+        let slot = layout.checked_slot::<T>(slot);
+        // SAFETY: the type was checked, and the value was made with the chunk and lives as long.
+        unsafe { &*self.at(slot.offset).cast::<T>() }
+    }
+
+    /// A chunk component's value, to change. Panics if the slot doesn't hold `T`.
+    pub fn per_chunk_mut<T: 'static>(&mut self, layout: &ChunkLayout, slot: u32) -> &mut T {
+        let slot = layout.checked_slot::<T>(slot);
+        // SAFETY: as in `per_chunk`, with `&mut self` for exclusive access.
+        unsafe { &mut *self.at(slot.offset).cast::<T>() }
+    }
+
+    /// A chunk component's value to change, and the chunk's entities.
+    pub fn per_chunk_and_entities<'a, T: 'static>(
+        &'a mut self,
+        layout: &'a ChunkLayout,
+        slot: u32,
+    ) -> (&'a mut T, &'a [Entity]) {
+        let slot = layout.checked_slot::<T>(slot);
+        let value = self.at(slot.offset).cast::<T>();
+        // SAFETY: as in `per_chunk_mut`; the slot and the entity array don't overlap.
+        (unsafe { &mut *value }, self.entities(layout))
+    }
+
+    /// As [`ChunkFetch::fetch`], with one component's enable bits as well.
+    pub fn fetch_masked<'a, F: ChunkFetch>(
+        &'a mut self,
+        layout: &'a ChunkLayout,
+        columns: &[u32],
+        mask: u32,
+    ) -> (&'a [Entity], F::Item<'a>, EnableMask<'a>) {
+        let len = self.len() as usize;
+        // SAFETY: the mask's words are initialized and lie apart from the columns and entities
+        // that `fetch` borrows, and nothing writes them while this borrow of the chunk lasts.
+        let words = unsafe {
+            std::slice::from_raw_parts(self.mask_words(layout, mask), layout.enable_words as usize)
+        };
+        let (entities, item) = F::fetch(self, layout, columns);
+        (entities, item, EnableMask { words, len })
+    }
+
     pub(super) fn base(&mut self) -> NonNull<u8> {
         self.block
     }
@@ -402,6 +617,12 @@ impl Chunk {
                 entity
             }
         });
+        if row != last {
+            for mask in 0..layout.enable_count() {
+                let on = self.is_enabled(layout, mask, last);
+                self.write_bit(layout, mask, row, on);
+            }
+        }
         for column in &layout.columns {
             if row != last {
                 // SAFETY: both cells are live and in different rows, so they don't overlap.
@@ -466,6 +687,12 @@ impl Chunk {
         }
         write(&mut writer);
         let new_row = writer.finish(entity);
+        for (mask, component) in layout.enableable.iter().enumerate() {
+            if let Some(dst_mask) = dst_layout.enable_of(*component) {
+                let on = self.is_enabled(layout, mask as u32, row);
+                dst.write_bit(dst_layout, dst_mask, new_row, on);
+            }
+        }
         let moved = self.swap_out(layout, row);
         let row = self.len();
         (
@@ -493,9 +720,55 @@ impl Chunk {
                 }
             }
         }
+        for slot in &layout.per_chunk {
+            if let Some(drop) = slot.spec.drop {
+                // SAFETY: the value was made with the chunk, and this is the chunk's last use.
+                unsafe { drop(self.at(slot.offset)) };
+            }
+        }
         // SAFETY: the block came from `alloc` with this layout's memory and isn't used again,
         // since this call takes the chunk by value.
         unsafe { alloc::dealloc(self.block.as_ptr(), layout.memory()) };
+    }
+}
+
+/// One component's enable bits across a chunk's live rows.
+#[derive(Clone, Copy, Debug)]
+pub struct EnableMask<'a> {
+    words: &'a [u64],
+    len: usize,
+}
+
+impl EnableMask<'_> {
+    /// How many live rows the mask covers.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Whether a live row's component is on. Panics if the row isn't live.
+    pub fn is_enabled(&self, row: usize) -> bool {
+        assert!(row < self.len, "row {row} is not live");
+        self.words[row / 64] >> (row % 64) & 1 == 1
+    }
+
+    /// The live rows whose component is on, in order.
+    pub fn enabled_rows(&self) -> impl Iterator<Item = usize> + '_ {
+        let len = self.len;
+        self.words.iter().enumerate().flat_map(move |(i, word)| {
+            let mut bits = *word;
+            std::iter::from_fn(move || {
+                let at = bits.trailing_zeros() as usize;
+                (bits != 0).then(|| {
+                    bits &= bits - 1;
+                    i * 64 + at
+                })
+            })
+            .take_while(move |row| *row < len)
+        })
     }
 }
 
@@ -574,6 +847,9 @@ impl RowWriter<'_> {
         let row = self.chunk.len();
         // SAFETY: `begin_row` checked there's room for this row.
         unsafe { self.chunk.entity_at(self.layout, row).write(entity) };
+        for mask in 0..self.layout.enable_count() {
+            self.chunk.write_bit(self.layout, mask, row, true);
+        }
         self.chunk.set_len(row + 1);
         row
     }

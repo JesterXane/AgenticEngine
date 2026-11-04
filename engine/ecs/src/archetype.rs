@@ -2,7 +2,7 @@
 //! ecs.md`, "Archetypes and chunks").
 
 use crate::component::{ComponentId, Components};
-use crate::storage::{Chunk, ChunkLayout, LayoutError};
+use crate::storage::{Chunk, ChunkLayout, LayoutError, LayoutSpec};
 
 #[derive(Debug)]
 pub struct Archetype {
@@ -45,14 +45,31 @@ impl Archetype {
         components: &Components,
         chunk_bytes: u32,
     ) -> Result<Archetype, LayoutError> {
-        let columns: Vec<_> = signature
+        let of = |per_chunk: bool| -> Vec<_> {
+            signature
+                .iter()
+                .map(|id| (*id, components.info(*id)))
+                .filter(|(_, info)| info.per_chunk == per_chunk && info.spec.size() > 0)
+                .map(|(id, info)| (id, info.spec))
+                .collect()
+        };
+        let (columns, per_chunk) = (of(false), of(true));
+        let enableable: Vec<_> = signature
             .iter()
-            .map(|id| (*id, components.info(*id).spec))
-            .filter(|(_, spec)| spec.size() > 0)
+            .copied()
+            .filter(|id| components.info(*id).enableable)
             .collect();
+        let layout = ChunkLayout::build(
+            chunk_bytes,
+            &LayoutSpec {
+                columns: &columns,
+                enableable: &enableable,
+                per_chunk: &per_chunk,
+            },
+        )?;
         Ok(Archetype {
             signature,
-            layout: ChunkLayout::new(chunk_bytes, &columns)?,
+            layout,
             chunks: Vec::new(),
             open: Vec::new(),
             add_edges: Vec::new(),

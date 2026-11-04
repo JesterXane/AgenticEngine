@@ -50,3 +50,23 @@ Tests: `tests/chunk_layout.rs`, `tests/world.rs`.
 - **Where it can't be tested yet:** with one component per call, no move drops a value during the move. Coalesced commands (step 7) will, and step 7 tests a panicking `Drop` there.
 
 Tests: `tests/moves.rs`.
+
+## Enable bits (Phase 0 step 4)
+
+- **`Component::ENABLEABLE`** (default false) gives the component one bit per row in every chunk of its archetypes, tags included, since the plan's own examples (stunned, visible, selected) are mostly tags.
+- **`set_enabled::<T>(entity, on)`** flips the bit. The row doesn't move, no transition is worked out and the value stays. A stale handle or a missing component returns false. A `T` not marked `ENABLEABLE` panics.
+- **`is_enabled::<T>(entity)`** returns `None` if the handle is stale or the entity has none, and `Some(true)` for a component not marked `ENABLEABLE`.
+- **New values start on.** A row keeps its bits when swap-remove moves it and when it moves between archetypes that both have the component.
+- **`get` ignores the bit** and reads the value whether on or off (my judgment: the bit is for queries to skip rows, and the data stays there).
+- **`for_each_chunk_masked::<F, M>`** visits like `for_each_chunk` and passes an `EnableMask` for `M`, with `is_enabled(row)` and `enabled_rows()`. It's a stand-in until Phase 1's queries skip off rows themselves.
+- **Cost:** each enableable component takes `ceil(rows / 64)` 8-byte words per chunk, which comes out of row capacity.
+
+## Chunk components (Phase 0 step 4)
+
+- **`ChunkComponent`:** `impl ChunkComponent for T {}` on a `Default + Send + Sync + 'static` type. Every new chunk starts with `T::default()`.
+- **Asking for one:** include `PerChunk::<T>::new()` in a bundle. It is part of the archetype's signature but has no column. A type can be both a row component and a chunk component, and the two are separate.
+- **Reading:** `chunk_component::<T>(entity)`, `chunk_component_mut::<T>(entity)`, and `for_each_chunk_component::<T>(|value, entities| ...)`, which lets a system test the value before touching any row.
+- **Lifetime:** the value stays with its chunk. A row moving away leaves it behind, and the row's new chunk has its own. A chunk that empties keeps its value until it fills again (my judgment, following the rule that an emptied chunk stays attached). Dropped when the chunk is destroyed.
+- **Refused:** a zero-sized chunk component, which would hold nothing (`EcsError::ZeroSizedChunkComponent`).
+
+Tests: `tests/enable.rs`.

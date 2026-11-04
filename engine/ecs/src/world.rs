@@ -2,11 +2,11 @@
 //! "Entities and storage").
 
 use crate::archetype::Archetype;
-use crate::bundle::{Bundle, BundleWriter, NO_COLUMN};
-use crate::component::{Component, ComponentId, Components};
+use crate::bundle::{Bundle, BundleWriter, NO_COLUMN, PerChunk};
+use crate::component::{ChunkComponent, Component, ComponentId, Components};
 use crate::entity::{Entities, Entity, Location};
 use crate::error::EcsError;
-use crate::storage::{ChunkFetch, tag_value, take_tag};
+use crate::storage::{ChunkFetch, EnableMask, tag_value, take_tag};
 use std::any::TypeId;
 use std::collections::HashMap;
 
@@ -349,6 +349,96 @@ impl World {
             .get_mut(at.row() as usize)
     }
 
+    /// Turns an entity's component on or off without moving its row or changing its value. New
+    /// components start on. Returns false, doing nothing, if the handle is stale or the entity has
+    /// none. Panics if `T` isn't marked `ENABLEABLE`.
+    pub fn set_enabled<T: Component>(&mut self, entity: Entity, on: bool) -> bool {
+        assert!(
+            T::ENABLEABLE,
+            "`{}` isn't marked ENABLEABLE, so it can't be turned off",
+            std::any::type_name::<T>()
+        );
+        let Some(at) = self.entities.location(entity) else {
+            return false;
+        };
+        let Some(id) = self.components.id_of(TypeId::of::<T>()) else {
+            return false;
+        };
+        let archetype = &mut self.archetypes[at.archetype() as usize];
+        let Some(mask) = archetype.layout().enable_of(id) else {
+            return false;
+        };
+        let (chunk, layout) = archetype.chunk_and_layout(at.chunk());
+        chunk.set_enabled(layout, mask, at.row(), on);
+        true
+    }
+
+    /// Whether an entity's component is on: `None` if the handle is stale or the entity has none.
+    /// A component not marked `ENABLEABLE` is always on. [`World::get`] reads a value whether it is
+    /// on or off (my judgment: the bit is for queries to skip rows, and the data stays there).
+    pub fn is_enabled<T: Component>(&self, entity: Entity) -> Option<bool> {
+        let at = self.entities.location(entity)?;
+        let id = self.components.id_of(TypeId::of::<T>())?;
+        let archetype = &self.archetypes[at.archetype() as usize];
+        if !archetype.has(id) {
+            return None;
+        }
+        Some(match archetype.layout().enable_of(id) {
+            Some(mask) => {
+                archetype
+                    .chunk(at.chunk())
+                    .is_enabled(archetype.layout(), mask, at.row())
+            }
+            None => true,
+        })
+    }
+
+    /// The value of a chunk component on an entity's chunk, if its archetype has one.
+    pub fn chunk_component<T: ChunkComponent>(&self, entity: Entity) -> Option<&T> {
+        let at = self.entities.location(entity)?;
+        let id = self.components.id_of(TypeId::of::<PerChunk<T>>())?;
+        let archetype = &self.archetypes[at.archetype() as usize];
+        let slot = archetype.layout().per_chunk_of(id)?;
+        Some(
+            archetype
+                .chunk(at.chunk())
+                .per_chunk::<T>(archetype.layout(), slot),
+        )
+    }
+
+    /// The value of a chunk component on an entity's chunk to change, if its archetype has one.
+    pub fn chunk_component_mut<T: ChunkComponent>(&mut self, entity: Entity) -> Option<&mut T> {
+        let at = self.entities.location(entity)?;
+        let id = self.components.id_of(TypeId::of::<PerChunk<T>>())?;
+        let archetype = &mut self.archetypes[at.archetype() as usize];
+        let slot = archetype.layout().per_chunk_of(id)?;
+        let (chunk, layout) = archetype.chunk_and_layout(at.chunk());
+        Some(chunk.per_chunk_mut::<T>(layout, slot))
+    }
+
+    /// Visits every non-empty chunk with this chunk component, giving its value and the chunk's
+    /// entities, so a system can test the value before touching any row.
+    pub fn for_each_chunk_component<T: ChunkComponent>(
+        &mut self,
+        mut visit: impl FnMut(&mut T, &[Entity]),
+    ) {
+        let Some(id) = self.components.id_of(TypeId::of::<PerChunk<T>>()) else {
+            return;
+        };
+        for archetype in &mut self.archetypes {
+            let Some(slot) = archetype.layout().per_chunk_of(id) else {
+                continue;
+            };
+            let (chunks, layout) = archetype.chunks_and_layout();
+            for chunk in chunks {
+                if !chunk.is_empty() {
+                    let (value, entities) = chunk.per_chunk_and_entities::<T>(layout, slot);
+                    visit(value, entities);
+                }
+            }
+        }
+    }
+
     /// How many columns a live entity's archetype has, tags not counted.
     pub fn column_count(&self, entity: Entity) -> Option<u32> {
         let at = self.entities.location(entity)?;
@@ -367,16 +457,9 @@ impl World {
         &mut self,
         mut visit: impl for<'a> FnMut(&'a [Entity], F::Item<'a>),
     ) {
-        let mut type_ids = Vec::new();
-        F::type_ids(&mut type_ids);
-        let mut ids = Vec::with_capacity(type_ids.len());
-        for type_id in type_ids {
-            match self.components.id_of(type_id) {
-                Some(id) => ids.push(id),
-                // Never registered, so no entity has it.
-                None => return,
-            }
-        }
+        let Some(ids) = self.fetch_ids::<F>() else {
+            return;
+        };
         let mut columns = Vec::with_capacity(ids.len());
         for archetype in &mut self.archetypes {
             columns.clear();
@@ -392,6 +475,54 @@ impl World {
                 }
             }
         }
+    }
+
+    /// As [`World::for_each_chunk`], over archetypes with component `M` as well, giving `M`'s enable
+    /// bits for the chunk's rows. `M` may be a tag. Phase 1's queries will skip off rows for you.
+    pub fn for_each_chunk_masked<F: ChunkFetch, M: Component>(
+        &mut self,
+        mut visit: impl for<'a> FnMut(&'a [Entity], F::Item<'a>, EnableMask<'a>),
+    ) {
+        assert!(
+            M::ENABLEABLE,
+            "`{}` isn't marked ENABLEABLE, so it has no enable bits",
+            std::any::type_name::<M>()
+        );
+        let Some(ids) = self.fetch_ids::<F>() else {
+            return;
+        };
+        let Some(masked) = self.components.id_of(TypeId::of::<M>()) else {
+            return;
+        };
+        let mut columns = Vec::with_capacity(ids.len());
+        for archetype in &mut self.archetypes {
+            let Some(mask) = archetype.layout().enable_of(masked) else {
+                continue;
+            };
+            columns.clear();
+            columns.extend(ids.iter().map_while(|id| archetype.layout().column_of(*id)));
+            if columns.len() != ids.len() {
+                continue;
+            }
+            let (chunks, layout) = archetype.chunks_and_layout();
+            for chunk in chunks {
+                if !chunk.is_empty() {
+                    let (entities, item, bits) = chunk.fetch_masked::<F>(layout, &columns, mask);
+                    visit(entities, item, bits);
+                }
+            }
+        }
+    }
+
+    /// The ids of the components a visit names, or `None` if one was never registered, in which
+    /// case no entity has it.
+    fn fetch_ids<F: ChunkFetch>(&self) -> Option<Vec<ComponentId>> {
+        let mut type_ids = Vec::new();
+        F::type_ids(&mut type_ids);
+        type_ids
+            .into_iter()
+            .map(|type_id| self.components.id_of(type_id))
+            .collect()
     }
 
     /// Every chunk's fill, in archetype and creation order. An archetype with no chunks yet gets

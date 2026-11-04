@@ -14,6 +14,8 @@ pub enum EcsError {
     },
     /// A zero-sized component is a tag with no storage, so its drop could never run.
     ZeroSizedDrop { name: &'static str },
+    /// A chunk component with no bytes would hold nothing.
+    ZeroSizedChunkComponent { name: &'static str },
 }
 
 impl fmt::Display for EcsError {
@@ -35,6 +37,10 @@ impl fmt::Display for EcsError {
             EcsError::ZeroSizedDrop { name } => write!(
                 f,
                 "zero-sized component `{name}` needs dropping, but a tag has no storage to drop"
+            ),
+            EcsError::ZeroSizedChunkComponent { name } => write!(
+                f,
+                "chunk component `{name}` is zero-sized, so it would hold nothing; use a tag"
             ),
         }
     }
