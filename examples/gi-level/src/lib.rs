@@ -439,6 +439,7 @@ pub fn gi(preset: GiPreset) -> Gi {
         domains: vec![GiDomain::group(1..=1)],
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,
+        disc_budget: engine_render::gi::GI_DISC_BUDGET,
         sky: GiSky::Above,
     }
 }

@@ -693,7 +693,108 @@ pub fn batch_gi<'a>(
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
 ) -> Batches {
+    batch_gi_discs(
+        pass,
+        view,
+        time,
+        region,
+        mesh_known,
+        text,
+        |_| None,
+        |_| None,
+        0,
+    )
+}
+
+/// The disc a small glowing `item` becomes, if it does (`DECISIONS.md`, "3b-GI, small glowing
+/// shapes"): the whole of an image or a shape whose bounds and art are known, not swaying, not partly
+/// transmitting, and small enough in GI texels. It keeps the total light it emits.
+fn gi_disc(
+    item: &DrawItem,
+    node: &Affine,
+    view: &Affine,
+    role: &crate::gi::Role,
+    art_of: &impl Fn(TextureId) -> Option<crate::gi::GiArt>,
+    mesh_art_of: &impl Fn(MeshId) -> Option<crate::gi::GiArt>,
+) -> Option<LightInstance> {
+    use crate::gi::{Emission, Occlusion, gi_glow_as_disc, gi_small_disc, gi_small_opaque_disc};
+    let emits = role.emits?;
+    if item.sway.is_some() || matches!(role.occludes, Some(Occlusion::Transmittance)) {
+        return None;
+    }
+    // Its rectangle in its own units, its tint, and its art.
+    let (x, y, w, h, tint, art) = match item.visual {
+        Visual::Sprite(s) => {
+            let art = art_of(s.texture)?;
+            let whole = s.source.x == 0.0
+                && s.source.y == 0.0
+                && s.source.width == art.bounds[2] as f64
+                && s.source.height == art.bounds[3] as f64;
+            if !whole {
+                return None;
+            }
+            let (w, h) = s.size;
+            (-s.anchor.0 * w, -s.anchor.1 * h, w, h, s.tint, art)
+        }
+        Visual::Mesh { mesh, tint } => {
+            let art = mesh_art_of(mesh)?;
+            let [x, y, w, h] = art.bounds.map(f64::from);
+            (x, y, w, h, tint, art)
+        }
+        _ => return None,
+    };
+    let [a, b, c, d, _, _] = node.m;
+    let radius = match emits {
+        Emission::Color(_) => {
+            let across = ((a * a + b * b).sqrt() * w) as f32;
+            let down = ((c * c + d * d).sqrt() * h) as f32;
+            gi_small_opaque_disc(across, down, art.coverage)?
+        }
+        Emission::Art => gi_small_disc(((a * d - b * c).abs() * w * h) as f32 * art.coverage)?,
+    };
+    let center = node.apply((x + w / 2.0, y + h / 2.0));
+    let color = match emits {
+        Emission::Color(color) => [color.r, color.g, color.b],
+        Emission::Art => {
+            let unit = 1.0 / scale(&view.m) as f32;
+            let glow = |e: f32, mean: f32| gi_glow_as_disc(e * mean, radius, unit);
+            [
+                glow(tint.r, art.mean[0]),
+                glow(tint.g, art.mean[1]),
+                glow(tint.b, art.mean[2]),
+            ]
+        }
+    };
+    if color.iter().all(|v| *v <= 0.0) {
+        return None;
+    }
+    Some(LightInstance {
+        center: [center.0 as f32, center.1 as f32],
+        radius: 1.0e6,
+        // A negative core marks a disc, of that radius.
+        core: -radius,
+        color: [color[0], color[1], color[2], 0.0],
+        cone: [1.0, 0.0, -2.0, -1.0],
+    })
+}
+
+/// [`batch_gi`], with up to `budget` small glowing shapes becoming analytic discs in
+/// [`Batches::gi_lights`], in scene order (`DECISIONS.md`, "3b-GI, small glowing shapes"). They then
+/// neither draw into emission nor block light.
+#[allow(clippy::too_many_arguments)]
+pub fn batch_gi_discs<'a>(
+    pass: &PassFrame,
+    view: Affine,
+    time: f64,
+    region: impl Fn(TextureId) -> Option<Region>,
+    mesh_known: impl Fn(MeshId) -> bool,
+    text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
+    art_of: impl Fn(TextureId) -> Option<crate::gi::GiArt>,
+    mesh_art_of: impl Fn(MeshId) -> Option<crate::gi::GiArt>,
+    budget: usize,
+) -> Batches {
     use crate::gi::{Emission, Occlusion, role};
+    let discs = std::cell::RefCell::new(Vec::new());
     let shade = |item: &DrawItem, node: &Affine| {
         // Lights come back from `batch_items`, to emit below.
         if matches!(item.visual, Visual::Light(_)) {
@@ -701,6 +802,12 @@ pub fn batch_gi<'a>(
         }
         let r = role(item, &pass.gi_layers);
         if r.occludes.is_none() && r.emits.is_none() {
+            return None;
+        }
+        if discs.borrow().len() < budget
+            && let Some(disc) = gi_disc(item, node, &view, &r, &art_of, &mesh_art_of)
+        {
+            discs.borrow_mut().push(disc);
             return None;
         }
         let (occlusion, threshold) = match r.occludes {
@@ -747,6 +854,7 @@ pub fn batch_gi<'a>(
     for (light, node) in &lights {
         push_gi_light(&mut out, light, *node, time, &region, &mesh_known);
     }
+    out.gi_lights.extend(discs.into_inner());
     finish_stats(&mut out);
     out
 }

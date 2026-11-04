@@ -730,6 +730,7 @@ async fn gi_grid_with(
         domains: vec![GiDomain::group(0..=0)],
         bounce: 1.0,
         rim,
+        disc_budget: 0,
         sky,
     };
     let grid = GiGrid::load_gi(gpu, &mut renderer, scene, settings);
@@ -740,6 +741,24 @@ async fn gi_grid_with(
     let surface = renderer.read_gi_surface(gpu, 0).await.unwrap();
     let irradiance = renderer.read_gi_irradiance(gpu, 0).await.unwrap();
     (grid.domain(), surface, irradiance)
+}
+
+#[wasm_bindgen_test]
+async fn gi_small_glowing_shapes_dont_ring() {
+    // As `tests/gpu.rs`'s.
+    use common::gi::{check_gi_disc, draw_gi_small_emitter, gi_disc_curve, gi_profile, gi_ringing};
+    use engine_render::gi::GI_DISC_BUDGET;
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, (256, 256));
+    let at = (128.0, 128.0);
+    draw_gi_small_emitter(&gpu, &mut renderer, &target, at, 2.0, GI_DISC_BUDGET, &[]);
+    let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
+    let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+    let curve = |x: f64| gi_disc_curve(2.0, x);
+    let profile = gi_profile(d, &irradiance, (128.0, 128.0), 4, 110, curve);
+    check_gi_disc(&format!("{r:?}"), gi_ringing(d, &irradiance), profile)
+        .unwrap_or_else(|e| panic!("{e}"));
 }
 
 #[wasm_bindgen_test]
@@ -781,6 +800,7 @@ async fn gi_meets_q1_q2_and_q4() {
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
             rim: GI_RIM,
+            disc_budget: 0,
             sky: GiSky::Ambient,
         };
         let grid = GiGrid::load_gi(&gpu, &mut renderer, scene, settings);

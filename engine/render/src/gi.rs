@@ -411,6 +411,75 @@ pub fn gi_entry_fade(center: [f32; 2], size: (u32, u32), margin: f32) -> f32 {
     along(center[0], size.0).min(along(center[1], size.1))
 }
 
+/// How many small glowing shapes become discs per domain by default (`DECISIONS.md`, "3b-GI, small
+/// glowing shapes"). A judgment: each costs like a point light, and M6 measures it.
+pub const GI_DISC_BUDGET: usize = 256;
+
+/// What an atlas image or a shape holds, for sizing a disc: the share of its bounds it covers, and
+/// its mean linear colour where it covers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GiArt {
+    /// Its bounds in its own units: x, y, width, height.
+    pub bounds: [f32; 4],
+    pub coverage: f32,
+    pub mean: [f32; 3],
+}
+
+impl GiArt {
+    /// An image's coverage and mean, from at most about 4,096 of its pixels.
+    pub fn of_image(image: &crate::image::Image) -> GiArt {
+        let (w, h) = image.size();
+        let stride = ((w as usize * h as usize) / 4096).max(1);
+        let (mut alpha, mut sum, mut n) = (0.0f32, [0.0f32; 3], 0.0f32);
+        for pixel in image.rgba().as_chunks::<4>().0.iter().step_by(stride) {
+            let c = Color::srgb8(pixel[0], pixel[1], pixel[2], 255);
+            let a = pixel[3] as f32 / 255.0;
+            alpha += a;
+            sum[0] += c.r * a;
+            sum[1] += c.g * a;
+            sum[2] += c.b * a;
+            n += 1.0;
+        }
+        let mean = if alpha > 0.0 {
+            sum.map(|v| v / alpha)
+        } else {
+            [0.0; 3]
+        };
+        GiArt {
+            bounds: [0.0, 0.0, w as f32, h as f32],
+            coverage: alpha / n.max(1.0),
+            mean,
+        }
+    }
+}
+
+/// The radius of the disc a small glow becomes, keeping its area, since a glow's light follows its
+/// area. In GI texels, and at most [`GI_LIGHT_DISC`], so the marks' reach and walk
+/// ([`gi_mark_reach`], [`gi_mark_step`]) hold for it as they do for point lights. None for a shape too
+/// big or covering nothing.
+pub fn gi_small_disc(area: f32) -> Option<f32> {
+    if area <= 0.0 || !area.is_finite() {
+        return None;
+    }
+    let radius = (area / std::f32::consts::PI).sqrt();
+    (radius <= GI_LIGHT_DISC).then_some(radius)
+}
+
+/// The radius of the disc a small opaque emitter becomes, keeping its mean width, since an opaque
+/// shape's light follows how wide it looks, on average perimeter / π for a convex shape. From a
+/// rectangle `w` by `h` in GI texels, scaled for the share of it `coverage` fills. As
+/// [`gi_small_disc`], at most [`GI_LIGHT_DISC`].
+pub fn gi_small_opaque_disc(w: f32, h: f32, coverage: f32) -> Option<f32> {
+    let radius = (w + h) / std::f32::consts::PI * coverage.max(0.0).sqrt();
+    (radius > 0.0 && radius.is_finite() && radius <= GI_LIGHT_DISC).then_some(radius)
+}
+
+/// A glow's radiance as a disc: a glow adds emission × the length through it × `world_per_texel`, and
+/// a disc of this radius has a mean chord of π × radius / 2 texels, so the two emit the same total.
+pub fn gi_glow_as_disc(emission: f32, radius: f32, world_per_texel: f32) -> f32 {
+    emission * std::f32::consts::FRAC_PI_2 * radius * world_per_texel
+}
+
 /// A domain's coarse grid, in cells.
 pub fn gi_grid_size(size: (u32, u32)) -> (u32, u32) {
     (size.0.div_ceil(GI_GRID_CELL), size.1.div_ceil(GI_GRID_CELL))
@@ -499,6 +568,10 @@ pub struct Gi {
     /// How far light reaches into rock, in world units, at least 0. Rock keeps a lit edge this wide
     /// and is dark inside it.
     pub rim: f32,
+    /// How many small glowing shapes per domain become analytic discs each frame
+    /// ([`gi_small_disc`]), in scene order; past it they draw into emission, where they can ring. 0
+    /// turns discs off. See [`GI_DISC_BUDGET`].
+    pub disc_budget: usize,
     pub sky: GiSky,
 }
 

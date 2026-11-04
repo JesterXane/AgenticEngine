@@ -166,6 +166,7 @@ pub fn draw_gi_inputs_scene_at(
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -607,6 +608,7 @@ pub fn draw_gi_glow(
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -737,6 +739,7 @@ pub fn draw_gi_lights(gpu: &Gpu, renderer: &mut Renderer, target: &Target, gi: b
         domains: vec![GiDomain::group(0..=0)],
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,
+        disc_budget: 0,
         sky: GiSky::Ambient,
     });
     renderer.set_gi(settings).unwrap();
@@ -950,6 +953,7 @@ pub fn draw_gi_lit_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1059,6 +1063,7 @@ pub fn draw_gi_room(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1162,6 +1167,7 @@ pub fn draw_gi_guard(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1248,6 +1254,7 @@ pub fn draw_gi_mapped(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1354,6 +1361,7 @@ pub fn draw_gi_points_seen(
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1766,6 +1774,7 @@ pub fn draw_gi_pan(
                 domains: vec![GiDomain::group(0..=0)],
                 bounce: 1.0,
                 rim: engine_render::gi::GI_RIM,
+                disc_budget: 0,
                 sky: GiSky::Ambient,
             }))
             .unwrap();
@@ -2050,6 +2059,7 @@ impl GiGrid {
             domains: vec![GiDomain::group(0..=0)],
             bounce,
             rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
             sky: GiSky::Ambient,
         };
         GiGrid::load_gi(gpu, renderer, scene, gi)
@@ -2597,6 +2607,8 @@ fn gi_shown(v: f64) -> f64 {
 /// (the largest, the mean, and how many samples are over 5%, of how many).
 #[derive(Clone, Copy, Debug)]
 pub struct GiRinging {
+    /// The total over every sample against the reference's: 1 emits the same light.
+    pub total: f64,
     pub rise: f64,
     pub worst: f64,
     pub mean: f64,
@@ -2606,7 +2618,9 @@ pub struct GiRinging {
 
 pub fn gi_ringing(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> GiRinging {
     let reference = gi_field!("ringing_probe", "fluence");
+    let (mut got_sum, mut want_sum) = (0.0f64, 0.0f64);
     let mut report = GiRinging {
+        total: 0.0,
         rise: 0.0,
         worst: 0.0,
         mean: 0.0,
@@ -2623,6 +2637,8 @@ pub fn gi_ringing(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> GiRi
             let want = reference[3 * (y.floor() as usize * 256 + x.floor() as usize)] as f64
                 / std::f64::consts::TAU;
             let error = (got as f64 - want).abs() / want.max(1e-6);
+            got_sum += got as f64;
+            want_sum += want;
             report.worst = report.worst.max(error);
             report.mean += error;
             report.samples += 1;
@@ -2637,6 +2653,7 @@ pub fn gi_ringing(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> GiRi
         }
     }
     report.mean /= report.samples as f64;
+    report.total = got_sum / want_sum;
     report
 }
 
@@ -2669,7 +2686,12 @@ pub fn gi_profile(
         for r in from..to {
             let at = (center.0 + dx * r as f64, center.1 + dy * r as f64);
             let got = gi_texel_at(d, irradiance, at)[0];
-            let expect = want(r as f64);
+            // What that whole texel should hold: its own centre's distance, not the sample point's.
+            let middle =
+                |v: f64, origin: f64| origin + (((v - origin) / d.texel).floor() + 0.5) * d.texel;
+            let (mx, my) = (middle(at.0, d.origin.0), middle(at.1, d.origin.1));
+            let (ox, oy) = (mx - center.0, my - center.1);
+            let expect = want((ox * ox + oy * oy).sqrt());
             let error = (got as f64 - expect).abs() / expect.max(1e-6);
             worst = worst.max(error);
             mean += error;
@@ -2792,4 +2814,88 @@ pub fn check_gi_leak(
         100.0 * worst
     );
     Ok(())
+}
+
+/// A small emitter at `at` in a dark 256-square view around it, its size in GI texels at full scale.
+pub fn draw_gi_small_emitter(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    at: (f64, f64),
+    size: f64,
+    budget: usize,
+    walls: &[(f64, f64, f64, f64)],
+) {
+    let mut atlas = AtlasBuilder::new(4);
+    atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GI_FULL,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            rim: engine_render::gi::GI_RIM,
+            disc_budget: budget,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (128.0, 128.0),
+        zoom: 1.0,
+    });
+    let sprite = Visual::Sprite(Sprite {
+        size: (size, size),
+        anchor: (0.5, 0.5),
+        ..white_sprite(1.0, Color::WHITE)
+    });
+    let node = scene.add(Pass::World, None, 0, sprite, Transform::at(at.0, at.1));
+    let glow = Color::linear(8.0, 8.0, 8.0, 1.0);
+    scene.set_gi(node, Some(GiNode::emitter(glow))).unwrap();
+    for &(x, y, across, down) in walls {
+        let wall = Visual::Sprite(Sprite {
+            size: (across, down),
+            ..white_sprite(1.0, Color::WHITE)
+        });
+        scene.add(Pass::World, None, 0, wall, Transform::at(x, y));
+    }
+    let viewport = (target.size.0 as f64, target.size.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// A small glowing shape as a disc, against the reference (`DECISIONS.md`, "3b-GI, small glowing
+/// shapes"): no visible rise, and the same total light within 5%. The reference is a square, whose
+/// width differs by direction as a disc's can't, so its per-direction errors are printed, not held.
+/// `profile` is [`gi_profile`] against the disc's exact curve, held as point lights are.
+pub fn check_gi_disc(name: &str, r: GiRinging, profile: [f64; 4]) -> Result<(), String> {
+    eprintln!(
+        "GI disc {name}: rise {:.2}/255, total {:.3} of the reference, per direction worst {:.1}%, \
+         mean {:.1}%; own curve worst {:.1}%, mean {:.1}%",
+        r.rise,
+        r.total,
+        100.0 * r.worst,
+        100.0 * r.mean,
+        100.0 * profile[1],
+        100.0 * profile[2]
+    );
+    if r.rise > 1.0 || (r.total - 1.0).abs() > 0.05 || profile[0] > 1.0 {
+        return Err(format!("{name}: {r:?}; {profile:?}; bars 1/255 and 5%"));
+    }
+    if profile[2] > 0.05 || profile[1] > 0.10 {
+        return Err(format!(
+            "{name}: its own curve: {profile:?}; bars 5% and 10%"
+        ));
+    }
+    Ok(())
+}
+
+/// The light from an opaque square `size` wide as its disc, radiance 8, at distance `r`.
+pub fn gi_disc_curve(size: f64, r: f64) -> f64 {
+    let radius = 2.0 * size / std::f64::consts::PI;
+    8.0 * 2.0 * engine_core::math::asin(radius / r) / std::f64::consts::TAU
 }

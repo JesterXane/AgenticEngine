@@ -93,6 +93,7 @@ fn renderer(gpu: &Gpu) -> Result<Renderer, String> {
         domains: vec![GiDomain::group(0..=0)],
         bounce: 1.0,
         rim: GI_RIM,
+        disc_budget: engine_render::gi::GI_DISC_BUDGET,
         sky: GiSky::Above,
     }))?;
     Ok(renderer)

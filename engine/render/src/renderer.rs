@@ -742,9 +742,14 @@ fn cluster_light(
         if level <= 0.0 {
             continue;
         }
+        // A negative core marks a small glowing shape's disc, of that radius: each direction takes
+        // the share of its bin the disc covers, as a disc of that radiance, with no falloff
+        // (`DECISIONS.md`, "3b-GI, small glowing shapes").
+        let is_disc = place.z < 0.0;
+        let disc = select(DISC, -place.z, is_disc);
         var half = tau / 2.0;
-        if d > DISC {
-            half = asin(DISC / d);
+        if d > disc {
+            half = asin(disc / d);
         }
         var delta = atan2(to_light.y, to_light.x) - theta;
         delta -= tau * round(delta / tau);
@@ -755,7 +760,7 @@ fn cluster_light(
         let q = d / place.w;
         let e = d / place.z;
         let w = clamp(1.0 - q * q * q * q, 0.0, 1.0);
-        var f = w * w / (e * e + 1.0);
+        var f = select(w * w / (e * e + 1.0), 1.0, is_disc);
         let cone = textureLoad(light_table, vec2(2, row), 0);
         if d > 0.0 {
             let c = dot(-to_light / d, cone.xy);
@@ -769,7 +774,7 @@ fn cluster_light(
             continue;
         }
         sum += textureLoad(light_table, vec2(1, row), 0).rgb * f * level * (overlap / bin)
-            * (tau / (2.0 * half));
+            * select(tau / (2.0 * half), 1.0, is_disc);
     }
     return sum;
 }
@@ -2257,6 +2262,54 @@ const ALL: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 /// An offscreen params slot for GI's passes: as [`params`], with the first four taps' values
 /// given whole.
+/// A shape's art for GI's discs: its bounds, the share of them its triangles cover (overlapping
+/// parts count twice, a judgment for small shapes), and its parts' mean colour.
+fn gi_mesh_art(shape: &Shape, mesh: &crate::shapes::MeshData) -> crate::gi::GiArt {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for v in &mesh.vertices {
+        x0 = x0.min(v.position[0]);
+        y0 = y0.min(v.position[1]);
+        x1 = x1.max(v.position[0]);
+        y1 = y1.max(v.position[1]);
+    }
+    let mut area = 0.0;
+    for tri in mesh.indices.as_chunks::<3>().0 {
+        let at = |i: u32| mesh.vertices[i as usize].position;
+        let (a, b, c) = (at(tri[0]), at(tri[1]), at(tri[2]));
+        area += ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0;
+    }
+    let (w, h) = ((x1 - x0).max(0.0), (y1 - y0).max(0.0));
+    let mut sum = [0.0f32; 3];
+    let mut n = 0.0f32;
+    for part in &shape.parts {
+        let mut add = |c: Color| {
+            let a = if c.a > 0.0 { c.a } else { 1.0 };
+            sum[0] += c.r / a;
+            sum[1] += c.g / a;
+            sum[2] += c.b / a;
+            n += 1.0;
+        };
+        match &part.paint {
+            crate::shapes::Paint::Solid(c) => add(*c),
+            crate::shapes::Paint::Linear { stops, .. }
+            | crate::shapes::Paint::Radial { stops, .. } => {
+                for stop in stops {
+                    add(stop.color);
+                }
+            }
+        }
+    }
+    crate::gi::GiArt {
+        bounds: [x0, y0, w, h],
+        coverage: if w * h > 0.0 {
+            (area / (w * h)).min(1.0)
+        } else {
+            0.0
+        },
+        mean: sum.map(|v| v / n.max(1.0)),
+    }
+}
+
 fn gi_params(
     rect: [f32; 4],
     step: [f32; 2],
@@ -3456,6 +3509,9 @@ pub struct Renderer {
     atlases: Vec<Option<LoadedAtlas>>,
     regions: HashMap<TextureId, Region>,
     shapes: HashMap<MeshId, StoredShape>,
+    /// Images' and shapes' art, for sizing GI's discs. Packed pages' images aren't known here.
+    gi_art: HashMap<TextureId, crate::gi::GiArt>,
+    gi_mesh_art: HashMap<MeshId, crate::gi::GiArt>,
     /// Each shape's mesh per zoom bucket, with the boil frame a pen shape was drawn for.
     meshes: BucketCache<(i64, Option<GpuMesh>)>,
     ramps: Ramps,
@@ -3886,6 +3942,8 @@ impl Renderer {
             atlases: Vec::new(),
             regions: HashMap::new(),
             shapes: HashMap::new(),
+            gi_art: HashMap::new(),
+            gi_mesh_art: HashMap::new(),
             meshes: BucketCache::default(),
             ramps,
             msaa: HashMap::new(),
@@ -4655,6 +4713,7 @@ impl Renderer {
             );
         }
         for (id, image) in builder.images() {
+            self.gi_art.insert(id, crate::gi::GiArt::of_image(image));
             self.masks.insert(id, Mask::from_image(image, MASK_SIDE));
             self.edges.insert(id, Edges::from_image(image));
         }
@@ -4789,6 +4848,7 @@ impl Renderer {
             self.pages[page as usize] = None;
         }
         for id in loaded.ids {
+            self.gi_art.remove(&id);
             self.regions.remove(&id);
             self.masks.remove(&id);
             self.edges.remove(&id);
@@ -4822,7 +4882,8 @@ impl Renderer {
             return Err(format!("{id:?} is already added"));
         }
         shape.validate()?;
-        tessellate(&shape, &[], bucket_tolerance(0))?;
+        let mesh = tessellate(&shape, &[], bucket_tolerance(0))?;
+        self.gi_mesh_art.insert(id, gi_mesh_art(&shape, &mesh));
         let mut rows = Vec::new();
         for part in &shape.parts {
             rows.push(match part.paint.stops() {
@@ -4843,6 +4904,7 @@ impl Renderer {
         let Some(stored) = self.shapes.remove(&id) else {
             return false;
         };
+        self.gi_mesh_art.remove(&id);
         for (part, row) in stored.shape.parts.iter().zip(stored.rows) {
             if part.paint.stops().is_some() {
                 self.ramps.rows[row as usize] = None;
@@ -5910,13 +5972,17 @@ impl Renderer {
             for (i, group) in groups.iter().enumerate() {
                 if let Some((_, domain)) = gi_domains[i] {
                     let view = crate::gi::domain_view(&domain);
-                    let added = crate::batch::batch_gi(
+                    let budget = self.gi.as_ref().map_or(0, |g| g.disc_budget);
+                    let added = crate::batch::batch_gi_discs(
                         &group.frame.world,
                         view,
                         frame.time,
                         region,
                         mesh_known,
                         text,
+                        |id| self.gi_art.get(&id).copied(),
+                        |id| self.gi_mesh_art.get(&id).copied(),
+                        budget,
                     );
                     let quality = self.gi.as_ref().map(|g| g.preset.quality());
                     let spacing = quality.map_or(1, |q| q.spacing);

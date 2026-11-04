@@ -1863,6 +1863,7 @@ fn gi_settings_are_kept_and_checked() {
         domains: vec![GiDomain::group(0..=1)],
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,
+        disc_budget: 0,
         sky: GiSky::Ambient,
     };
     renderer.set_gi(Some(good.clone())).unwrap();
@@ -2000,6 +2001,7 @@ fn gi_is_refused_where_half_floats_dont_render() {
         domains: vec![GiDomain::group(0..=0)],
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,
+        disc_budget: 0,
         sky: GiSky::Ambient,
     };
     let error = renderer.set_gi(Some(gi)).unwrap_err();
@@ -2439,6 +2441,7 @@ fn gi_grid_with(
         domains: vec![GiDomain::group(0..=0)],
         bounce: 1.0,
         rim,
+        disc_budget: 0,
         sky,
     };
     let grid = GiGrid::load_gi(gpu, &mut renderer, scene, settings);
@@ -2589,6 +2592,7 @@ fn gi_grid_preset(
         domains: vec![GiDomain::group(0..=0)],
         bounce: 1.0,
         rim: GI_RIM,
+        disc_budget: 0,
         sky: GiSky::Ambient,
     };
     let grid = GiGrid::load_gi(gpu, &mut renderer, scene, settings);
@@ -2657,6 +2661,61 @@ fn gi_walls_stop_light_however_far_behind_them() {
                 let label = format!("{r:?} {name}, {thickness} thick");
                 check_gi_leak(&label, d, &walled, &open).unwrap_or_else(|e| panic!("{e}"));
             }
+        }
+    }
+}
+
+#[test]
+fn gi_small_glowing_shapes_dont_ring() {
+    // `DECISIONS.md`, "3b-GI, small glowing shapes". With no discs the same shape rings, so this test
+    // can tell the two apart.
+    let _turn = heavy_gi_turn();
+    use common::gi::{check_gi_disc, draw_gi_small_emitter, gi_disc_curve, gi_profile, gi_ringing};
+    use engine_render::gi::GI_DISC_BUDGET;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let read = |budget: usize| {
+            let mut renderer = common::renderer(&gpu, 1);
+            let target = Target::new(&gpu, (256, 256));
+            let at = (128.0, 128.0);
+            draw_gi_small_emitter(&gpu, &mut renderer, &target, at, 2.0, budget, &[]);
+            let d = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap().domain;
+            let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+            let curve = |x: f64| gi_disc_curve(2.0, x);
+            let profile = gi_profile(d, &irradiance, (128.0, 128.0), 4, 110, curve);
+            (gi_ringing(d, &irradiance), profile)
+        };
+        let (without, _) = read(0);
+        assert!(without.rise > 1.0, "{r:?}: no ringing to fix: {without:?}");
+        let (with, profile) = read(GI_DISC_BUDGET);
+        check_gi_disc(&format!("{r:?}"), with, profile).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+#[test]
+fn gi_walls_shadow_small_glowing_shapes() {
+    let _turn = heavy_gi_turn();
+    use common::gi::{draw_gi_small_emitter, gi_texel_at};
+    use engine_render::gi::GI_DISC_BUDGET;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, (256, 256));
+        let at = (64.0, 128.0);
+        let wall = [(96.0, -200.0, 2.0, 700.0)];
+        draw_gi_small_emitter(&gpu, &mut renderer, &target, at, 2.0, GI_DISC_BUDGET, &wall);
+        let d = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap().domain;
+        let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+        assert!(
+            gi_texel_at(d, &irradiance, (80.0, 128.0))[0] > 0.05,
+            "{r:?}: in front"
+        );
+        for x in [110.0, 150.0, 220.0] {
+            assert_eq!(
+                gi_texel_at(d, &irradiance, (x, 128.0))[0],
+                0.0,
+                "{r:?}: behind, at {x}"
+            );
         }
     }
 }

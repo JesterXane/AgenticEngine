@@ -5,11 +5,12 @@ The design is `docs/design/2d-gi.md`; the decisions are `DECISIONS.md`'s "3b-GI"
 ## Settings and roles (`engine_render::gi`, M2 part a)
 
 Decided (`DECISIONS.md`, "3b-GI M2" rows):
-- **`Renderer::set_gi(Option<Gi>)`**, with `Gi { preset, domains, bounce, rim, sky }`, checked by `Gi::check`. A bad setting is refused and changes nothing; none turns GI off (the default).
+- **`Renderer::set_gi(Option<Gi>)`**, with `Gi { preset, domains, bounce, rim, disc_budget, sky }`, checked by `Gi::check`. A bad setting is refused and changes nothing; none turns GI off (the default).
     - **Presets:** `GiPreset::{Low, Medium, High, Custom(GiQuality { scale, spacing, margin })}`. Low is scale 1/4 with probes 1 apart; Medium 1/2, probes 2 apart; High 1/2, probes 1 apart (`DECISIONS.md`, "3b-GI, the cost spike"; full scale stays reachable through `Custom`). Each reaches 25% past the view on every side.
     - **Domains:** `GiDomain::group(range)` gives each layer group in the range its own domain. Ranges must be non-empty and not overlap.
     - **Bounce:** `bounce`, at least 0, scales reflected light.
     - **Rim:** `rim`, in world units and at least 0, is how far light reaches into rock (`GI_RIM`, 10, by default; `DECISIONS.md`, "3b-GI, rock and sky").
+    - **Discs:** `disc_budget` (`GI_DISC_BUDGET`, 256, by default; 0 turns them off) is how many small glowing shapes per domain become analytic discs each frame, in scene order. See "Small glowing shapes" below.
     - **Sky:** `GiSky::Ambient` lets rays leaving any side of the domain see the layer's ambient, which suits outdoor scenes. `GiSky::Above` lets only rays leaving through the top see it, which suits caves. A cave taller than the view still takes sky from above until its roof comes into range.
 - **`Scene::set_gi_layers(Vec<GiLayers>)`**: sorted, overlap refused, not blended. Kinds:
     - `occluding(r)`, also what uncovered layers do: occludes, and glows and emitter nodes emit;
@@ -22,6 +23,15 @@ Decided (`DECISIONS.md`, "3b-GI M2" rows):
     - **Glows** (tint alpha 0) never occlude, and emit what they draw (`Emission::Art`) on layers other than `none`.
     - **Text** does nothing without an override.
     - **Emitter nodes** emit their color (`Emission::Color`) and occlude by their layer's rule.
+
+## Small glowing shapes (`DECISIONS.md`, "3b-GI, small glowing shapes")
+
+A small emitter is narrower than one ray's angle where cascade levels hand over, so it makes a blocky pattern. So an emitter node or glow becomes an analytic disc when:
+- it's a shape, or a sprite showing the whole of an image loaded through `load_atlas`. Packed pages' images and part of an image aren't known, and stay as they were;
+- it doesn't sway or partly transmit;
+- as a disc in GI texels its radius is at most `GI_LIGHT_DISC` (2), so the marks' reach holds for it. An opaque emitter keeps its mean width (`gi_small_opaque_disc`), and a glow keeps its area (`gi_small_disc`), since that's what each one's light follows.
+
+The disc goes in K2's table with a negative core marking it. Each direction takes the share of its bin the disc covers, at the shape's radiance, with no falloff and no window. A glow becomes the disc emitting the same total (`gi_glow_as_disc`). A disc neither draws into emission nor blocks light, and walls shadow it as they do point lights. Lights drawn as shapes (`Light::Sprite`, `Light::Mesh`) aren't converted. Past the budget, shapes draw into emission as before and can show the pattern. A shape crossing the size limit, or the budget's edge, changes path, which can show as a small step.
 
 ## Domains and GI batching (M2 part b1)
 

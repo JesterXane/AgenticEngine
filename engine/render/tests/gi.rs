@@ -38,6 +38,7 @@ fn gi(preset: GiPreset) -> Gi {
         domains: vec![GiDomain::group(1..=3)],
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,
+        disc_budget: 0,
         sky: GiSky::Ambient,
     }
 }
@@ -841,6 +842,7 @@ fn a_rim_must_be_finite_and_not_negative() {
         domains: vec![GiDomain::group(0..=0)],
         bounce: 1.0,
         rim,
+        disc_budget: 0,
         sky: GiSky::Above,
     };
     assert!(settings(GI_RIM).check().is_ok());
@@ -889,4 +891,137 @@ fn a_light_fades_in_across_the_margin() {
     assert_eq!(last, 1.0);
     // With no margin there's nothing to fade across.
     assert_eq!(gi_entry_fade([0.5, 60.0], size, 0.0), 1.0);
+}
+
+#[test]
+fn a_small_shape_keeps_its_area_as_a_disc_and_a_big_one_doesnt_become_one() {
+    use engine_render::gi::{GI_LIGHT_DISC, gi_small_disc, gi_small_opaque_disc};
+    // An opaque square 2 wide looks 8 / π wide on average.
+    let opaque = gi_small_opaque_disc(2.0, 2.0, 1.0).unwrap();
+    assert!((2.0 * opaque - 8.0 / std::f32::consts::PI).abs() < 1e-5);
+    // Filling a quarter of its bounds, it's half as wide.
+    let quarter = gi_small_opaque_disc(2.0, 2.0, 0.25).unwrap();
+    assert!((quarter - opaque / 2.0).abs() < 1e-5);
+    assert_eq!(gi_small_opaque_disc(8.0, 8.0, 1.0), None);
+    assert_eq!(gi_small_opaque_disc(2.0, 2.0, 0.0), None);
+    let r = gi_small_disc(4.0).unwrap();
+    assert!((std::f32::consts::PI * r * r - 4.0).abs() < 1e-5);
+    let limit = std::f32::consts::PI * GI_LIGHT_DISC * GI_LIGHT_DISC;
+    assert!(gi_small_disc(limit * 0.99).is_some());
+    assert_eq!(gi_small_disc(limit * 1.01), None);
+    assert_eq!(gi_small_disc(0.0), None);
+    assert_eq!(gi_small_disc(f32::NAN), None);
+}
+
+#[test]
+fn a_glow_as_a_disc_emits_the_same_total() {
+    // A glow's total is emission × area × the world's units per texel. A disc of radiance L and
+    // radius R subtends 2R over distance r, as a glow's total subtends over 2π r.
+    use engine_render::gi::gi_glow_as_disc;
+    let (emission, radius, unit) = (3.0f32, 1.5f32, 2.0f32);
+    let area = std::f32::consts::PI * radius * radius;
+    let disc = gi_glow_as_disc(emission, radius, unit) * 2.0 * radius;
+    assert!((disc - emission * area * unit).abs() < 1e-4);
+}
+
+#[test]
+fn an_images_art_is_its_coverage_and_its_mean_where_it_covers() {
+    use engine_render::gi::GiArt;
+    use engine_render::image::Image;
+    // Half transparent black, half opaque white.
+    let mut rgba = vec![0u8; 4 * 4];
+    rgba[8..16].copy_from_slice(&[255; 8]);
+    let art = GiArt::of_image(&Image::new((2, 2), rgba).unwrap());
+    assert_eq!(art.bounds, [0.0, 0.0, 2.0, 2.0]);
+    assert_eq!(art.coverage, 0.5);
+    assert_eq!(art.mean, [1.0; 3]);
+    let none = GiArt::of_image(&Image::new((1, 1), vec![0; 4]).unwrap());
+    assert_eq!(none.coverage, 0.0);
+    assert_eq!(none.mean, [0.0; 3]);
+}
+
+#[test]
+fn small_glowing_shapes_become_discs_up_to_the_budget() {
+    use engine_render::batch::batch_gi_discs;
+    use engine_render::color::Color;
+    use engine_render::gi::{GiArt, GiNode, GiPreset, domain, domain_view};
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+    use engine_render::sway::Sway;
+    use engine_render::transform::Transform;
+    let mut scene = Scene::default();
+    let sprite = |size: f64, source: f64| {
+        Visual::Sprite(Sprite {
+            texture: TextureId(1),
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: source,
+                height: source,
+            },
+            size: (size, size),
+            anchor: (0.5, 0.5),
+            tint: Color::WHITE,
+        })
+    };
+    let glow = GiNode::emitter(Color::linear(2.0, 3.0, 4.0, 1.0));
+    let mut add = |visual, x: f64| {
+        let node = scene.add(Pass::World, None, 0, visual, Transform::at(x, 0.0));
+        scene.set_gi(node, Some(glow)).unwrap();
+        node
+    };
+    // Small and whole; small and whole again; too big; only part of its image.
+    add(sprite(2.0, 4.0), 10.0);
+    add(sprite(3.0, 4.0), 20.0);
+    add(sprite(40.0, 4.0), 30.0);
+    add(sprite(2.0, 2.0), 40.0);
+    let swaying = add(sprite(2.0, 4.0), 50.0);
+    scene
+        .set_sway(swaying, Some(Sway::new(1.0, 1.0, 10.0)))
+        .unwrap();
+    let view = View {
+        center: (0.0, 0.0),
+        zoom: 1.0,
+    };
+    let quality = GiPreset::High.quality();
+    let d = domain(view, (960.0, 540.0), 2.0, quality);
+    let frame = scene.frame(1.0, (960.0, 540.0));
+    let run = |budget| {
+        batch_gi_discs(
+            &frame.world,
+            domain_view(&d),
+            0.0,
+            region,
+            |_| true,
+            |_, _| None,
+            |_| {
+                Some(GiArt {
+                    bounds: [0.0, 0.0, 4.0, 4.0],
+                    coverage: 1.0,
+                    mean: [1.0; 3],
+                })
+            },
+            |_| None,
+            budget,
+        )
+    };
+    // All five draw with no budget.
+    let none = run(0);
+    assert_eq!((none.instances.len(), none.gi_lights.len()), (5, 0));
+    // The two small whole ones become discs, in scene order, and leave the draws.
+    let some = run(10);
+    assert_eq!((some.instances.len(), some.gi_lights.len()), (3, 2));
+    let disc = some.gi_lights[0];
+    assert_eq!(disc.color, [2.0, 3.0, 4.0, 0.0]);
+    // 2 world units are 2 GI texels at High on a 2× target.
+    let radius = -disc.core;
+    assert!(
+        (radius - 4.0 / std::f32::consts::PI).abs() < 1e-3,
+        "{radius}"
+    );
+    let texel = |x: f64| ((x - d.origin.0) / d.texel) as f32;
+    assert!((disc.center[0] - texel(10.0)).abs() < 1e-3);
+    // Past the budget the rest stay as they were.
+    let one = run(1);
+    assert_eq!((one.instances.len(), one.gi_lights.len()), (4, 1));
+    assert_eq!(one.gi_lights[0].center, disc.center);
 }
