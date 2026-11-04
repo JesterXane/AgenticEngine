@@ -1,5 +1,8 @@
 //! The sample level: what's in it is where it should be, its setup is valid, and GI lights it where
 //! GI should, on a real (software) rasterizer. It isn't a gate yet, so it holds no goldens.
+//! Native only: the test kit's `gpu` and `block_on` don't exist on WebAssembly.
+
+#![cfg(not(target_arch = "wasm32"))]
 
 use engine_render::color::Color;
 use engine_render::gi::{GI_RIM, GiPreset, GiSky};
