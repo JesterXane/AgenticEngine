@@ -1,0 +1,9 @@
+//! The engine's archetype ECS (`docs/design/ecs.md`; `docs/spec/ecs.md`).
+//!
+//! No window or GPU code lives here, so all of it runs headless. `unsafe` is denied across the
+//! crate and allowed only in the modules named in `tests/unsafe_policy.rs` (`DECISIONS.md`, "ECS
+//! crate and `unsafe`").
+
+#![deny(unsafe_code)]
+
+pub mod entity;

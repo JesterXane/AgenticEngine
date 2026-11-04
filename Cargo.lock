@@ -485,6 +485,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-ecs"
+version = "0.1.0"
+dependencies = [
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "engine-host"
 version = "0.1.0"
 dependencies = [
