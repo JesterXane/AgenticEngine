@@ -123,6 +123,13 @@ From the AAA 2D/2.5D research (`DECISIONS.md`, "AAA 2D/2.5D research checkpoint"
 - **Audio** evaluated fully by the research (section 4.15); 3d above is the result (question 14 stays open).
 - **Capacity (measured, research section 4.0):** a 3b-size step every 0.5 to 2.5 attended hours; the plan above is about 125 to 140 engine steps before the GI milestones, device verification and the game's content, which the research says fits at 15 hours a week with steps under about 1.5 hours and not at 10 hours a week (section 5.5).
 
+## ECS track (parallel, decided Nov 4)
+
+**Decided** (`DECISIONS.md`, "ECS replaces the fat-struct world", "ECS placement"): the `engine-ecs` crate, built on branch `ecs` beside 3b-GI, from the owner's plan (`docs/design/ecs.md`). Eight phases, each ending at a gate with a demo document, a native example and the owner's sign-off. Phase 6, the engine port, waits until 3b-GI's gate. After Phase 7: a user guide and an overarching demo of the whole ECS (the owner's request, Nov 4). This track's cost isn't in the capacity figure above.
+
+- **ECS Phase 0, core storage.** Steps in `DECISIONS.md`, "ECS Phase 0 plan". Gate: insert, iterate and add/remove within targets against `bevy_ecs`; Miri clean; fuzzed command sequences pass.
+- **ECS Phases 1 to 7:** queries and scheduler; change detection and relationships; reflection and snapshots; agent API; hot reload; engine port; scale and platform proof. Each gets its own step plan and design questions when reached.
+
 ## Phase 4: Physics and behavior
 
 Port `engine/gore` (fix its README test command); platformer movement layer; hitboxes and hurtboxes; broadphase grid; decision systems and pathfinding; neural-net brain with offline training.
