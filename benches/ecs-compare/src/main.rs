@@ -12,7 +12,7 @@
 
 use ecs_compare::{
     REGRESSION, Target, device_key, format_baseline, median, meets, paired_ratio, parse_baseline,
-    regressions,
+    passes_for, regressions,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -138,13 +138,16 @@ fn batch_bevy(n: u64) -> f64 {
 }
 
 fn iterate_ours(world: &mut engine_ecs::world::World, n: u64) -> f64 {
-    time(n, || {
-        world.for_each_chunk::<(&mut ours::Position, &ours::Velocity)>(|_, (ps, vs)| {
-            for (p, v) in ps.iter_mut().zip(vs) {
-                p.0 += v.0;
-                p.1 += v.1;
-            }
-        });
+    let passes = passes_for(n);
+    time(n * passes, || {
+        for _ in 0..passes {
+            world.for_each_chunk::<(&mut ours::Position, &ours::Velocity)>(|_, (ps, vs)| {
+                for (p, v) in ps.iter_mut().zip(vs) {
+                    p.0 += v.0;
+                    p.1 += v.1;
+                }
+            });
+        }
     })
 }
 
@@ -153,19 +156,25 @@ fn iterate_bevy(
     query: &mut bevy_ecs::query::QueryState<(&'static mut bv::Position, &'static bv::Velocity)>,
     n: u64,
 ) -> f64 {
-    time(n, || {
-        for (mut p, v) in query.iter_mut(world) {
-            p.0 += v.0;
-            p.1 += v.1;
+    let passes = passes_for(n);
+    time(n * passes, || {
+        for _ in 0..passes {
+            for (mut p, v) in query.iter_mut(world) {
+                p.0 += v.0;
+                p.1 += v.1;
+            }
         }
     })
 }
 
 fn iterate_hecs(world: &mut hecs::World, n: u64) -> f64 {
-    time(n, || {
-        for (p, v) in world.query_mut::<(&mut he::Position, &he::Velocity)>() {
-            p.0 += v.0;
-            p.1 += v.1;
+    let passes = passes_for(n);
+    time(n * passes, || {
+        for _ in 0..passes {
+            for (p, v) in world.query_mut::<(&mut he::Position, &he::Velocity)>() {
+                p.0 += v.0;
+                p.1 += v.1;
+            }
         }
     })
 }
@@ -314,6 +323,16 @@ fragmented!(A B C D E F G H I J K L M N O P Q R S T U V W X Y Z);
 /// 26 archetypes of 20 entities each.
 const FRAGMENTED_ROWS: u64 = 26 * 20;
 
+/// Times enough passes over the fragmented world for the clock to resolve them.
+fn fragmented_sample(mut pass: impl FnMut()) -> f64 {
+    let passes = passes_for(FRAGMENTED_ROWS);
+    time(FRAGMENTED_ROWS * passes, || {
+        for _ in 0..passes {
+            pass();
+        }
+    })
+}
+
 /// One scenario's samples from each ECS, in nanoseconds per operation.
 #[derive(Default)]
 struct Samples {
@@ -452,7 +471,7 @@ fn run_all(rounds: u32) -> Vec<Scenario> {
                         });
                     };
                     pass();
-                    s.ours.push(time(FRAGMENTED_ROWS, pass));
+                    s.ours.push(fragmented_sample(pass));
                 },
                 &mut || {
                     let mut pass = || {
@@ -461,7 +480,7 @@ fn run_all(rounds: u32) -> Vec<Scenario> {
                         }
                     };
                     pass();
-                    s.bevy.push(time(FRAGMENTED_ROWS, pass));
+                    s.bevy.push(fragmented_sample(pass));
                 },
                 &mut || {
                     let mut pass = || {
@@ -470,7 +489,7 @@ fn run_all(rounds: u32) -> Vec<Scenario> {
                         }
                     };
                     pass();
-                    s.hecs.push(time(FRAGMENTED_ROWS, pass));
+                    s.hecs.push(fragmented_sample(pass));
                 },
             ],
         );

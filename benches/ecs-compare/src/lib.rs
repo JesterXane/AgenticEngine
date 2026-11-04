@@ -17,6 +17,17 @@ pub const FLOOR: f64 = 1.10;
 /// A change slowing a scenario past this times its baseline fails the gate.
 pub const REGRESSION: f64 = 1.05;
 
+/// How many passes over `rows` rows one timed sample takes, so that a sample touches at least
+/// [`SAMPLE_ROWS`] rows. Windows' clock ticks every 100 ns (measured here: a 520-row pass took 400 or
+/// 500 ns and nothing between), so a short pass can't be told apart from a slightly longer one.
+pub fn passes_for(rows: u64) -> u64 {
+    SAMPLE_ROWS.div_ceil(rows).max(1)
+}
+
+/// The fewest rows a timed iteration sample touches: at about 1 ns a row, that's 100,000 ns, or a
+/// thousand clock ticks, so one tick is 0.1% of a sample.
+pub const SAMPLE_ROWS: u64 = 100_000;
+
 /// The middle value, or the mean of the middle two.
 pub fn median(samples: &[f64]) -> f64 {
     assert!(!samples.is_empty(), "a median needs samples");
@@ -100,6 +111,17 @@ pub fn device_key(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_pass_is_repeated_until_a_sample_is_long_enough() {
+        assert_eq!(passes_for(520), 193);
+        assert_eq!(passes_for(10_000), 10);
+        assert_eq!(passes_for(100_000), 1);
+        assert_eq!(passes_for(1_000_000), 1);
+        for rows in [1, 520, 10_000, 99_999] {
+            assert!(rows * passes_for(rows) >= SAMPLE_ROWS);
+        }
+    }
 
     #[test]
     fn a_median_takes_the_middle_or_the_mean_of_two() {
