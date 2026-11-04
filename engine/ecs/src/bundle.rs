@@ -1,6 +1,7 @@
 //! A set of components spawned together: one component or a tuple of them.
 
 use crate::archetype::GroupKey;
+use crate::commands::{CommandItem, ConstItem, Pended, PerChunkItem, RowItem, SharedItem};
 use crate::component::{
     ChunkComponent, Component, ComponentId, Components, SharedComponent, Storage,
 };
@@ -25,6 +26,9 @@ pub trait BundleItem: Send + Sync + 'static {
 
     /// Writes this item's value in the next planned place.
     fn write(self, writer: &mut BundleWriter<'_, '_>);
+
+    /// This item with its type erased, for a command buffer.
+    fn into_item(self) -> Box<dyn CommandItem>;
 }
 
 impl<T: Component> BundleItem for T {
@@ -49,6 +53,10 @@ impl<T: Component> BundleItem for T {
         } else {
             writer.put(self);
         }
+    }
+
+    fn into_item(self) -> Box<dyn CommandItem> {
+        Box::new(RowItem(self))
     }
 }
 
@@ -78,6 +86,10 @@ impl<T: ChunkComponent> BundleItem for PerChunk<T> {
     fn write(self, writer: &mut BundleWriter<'_, '_>) {
         writer.next += 1;
     }
+
+    fn into_item(self) -> Box<dyn CommandItem> {
+        Box::new(PerChunkItem::<T>(PhantomData))
+    }
 }
 
 /// Gives an entity a shared value in a bundle. Equal values are stored once, and each row holds a
@@ -100,6 +112,10 @@ impl<T: SharedComponent> BundleItem for Shared<T> {
     fn write(self, writer: &mut BundleWriter<'_, '_>) {
         let reference = writer.shared.intern(self.0);
         writer.put(reference);
+    }
+
+    fn into_item(self) -> Box<dyn CommandItem> {
+        Box::new(SharedItem(Pended::Value(self.0)))
     }
 }
 
@@ -130,6 +146,10 @@ impl<T: SharedComponent> BundleItem for ConstShared<T> {
 
     fn write(self, writer: &mut BundleWriter<'_, '_>) {
         writer.next += 1;
+    }
+
+    fn into_item(self) -> Box<dyn CommandItem> {
+        Box::new(ConstItem(self.0))
     }
 }
 
@@ -164,6 +184,9 @@ pub trait Bundle: Send + Sync + 'static {
     fn prepare(&mut self, components: &Components, stores: &mut SharedStores, key: &mut GroupKey);
 
     fn write(self, writer: &mut BundleWriter<'_, '_>);
+
+    /// This bundle's items with their types erased, for a command buffer.
+    fn into_items(self, out: &mut Vec<Box<dyn CommandItem>>);
 }
 
 impl<T: BundleItem> Bundle for T {
@@ -178,6 +201,10 @@ impl<T: BundleItem> Bundle for T {
     fn write(self, writer: &mut BundleWriter<'_, '_>) {
         BundleItem::write(self, writer);
     }
+
+    fn into_items(self, out: &mut Vec<Box<dyn CommandItem>>) {
+        out.push(self.into_item());
+    }
 }
 
 impl Bundle for () {
@@ -188,6 +215,8 @@ impl Bundle for () {
     fn prepare(&mut self, _: &Components, _: &mut SharedStores, _: &mut GroupKey) {}
 
     fn write(self, _: &mut BundleWriter<'_, '_>) {}
+
+    fn into_items(self, _: &mut Vec<Box<dyn CommandItem>>) {}
 }
 
 macro_rules! tuple_bundle {
@@ -212,6 +241,10 @@ macro_rules! tuple_bundle {
 
             fn write(self, writer: &mut BundleWriter<'_, '_>) {
                 $(BundleItem::write(self.$index, writer);)+
+            }
+
+            fn into_items(self, out: &mut Vec<Box<dyn CommandItem>>) {
+                $(out.push(self.$index.into_item());)+
             }
         }
     };

@@ -58,6 +58,15 @@ impl ComponentId {
     }
 }
 
+/// How often a component has been added to and removed from entities that already existed, which
+/// is what decides whether it suits sparse storage (`docs/design/ecs.md`, G1). Spawning, despawning
+/// and replacing a value don't count (my judgment: only these cost a move for a chunked component).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Churn {
+    pub adds: u64,
+    pub removes: u64,
+}
+
 /// What the registry knows about one component type.
 #[derive(Clone, Copy, Debug)]
 pub struct ComponentInfo {
@@ -70,6 +79,7 @@ pub struct ComponentInfo {
     pub const_shared: bool,
     /// In a sparse set, so never in an archetype's signature.
     pub sparse: bool,
+    pub churn: Churn,
 }
 
 /// The plan's proposed line for a size lint: past it, a component cuts chunk capacity enough to
@@ -138,6 +148,7 @@ impl Components {
             per_chunk: false,
             const_shared: false,
             sparse,
+            churn: Churn::default(),
         });
         Ok(id)
     }
@@ -178,6 +189,7 @@ impl Components {
             per_chunk: true,
             const_shared: false,
             sparse: false,
+            churn: Churn::default(),
         });
         Ok(id)
     }
@@ -204,6 +216,7 @@ impl Components {
                 per_chunk: false,
                 const_shared: false,
                 sparse: false,
+                churn: Churn::default(),
             },
         )
     }
@@ -219,6 +232,7 @@ impl Components {
                 per_chunk: false,
                 const_shared: true,
                 sparse: false,
+                churn: Churn::default(),
             },
         )
     }
@@ -240,6 +254,16 @@ impl Components {
     /// The type's id, if it has been registered.
     pub fn id_of(&self, type_id: TypeId) -> Option<ComponentId> {
         self.by_type.get(&type_id).copied()
+    }
+
+    /// Counts a component added to an entity that already existed.
+    pub(crate) fn count_add(&mut self, id: ComponentId) {
+        self.infos[id.0 as usize].churn.adds += 1;
+    }
+
+    /// Counts a component removed from an entity that stays.
+    pub(crate) fn count_remove(&mut self, id: ComponentId) {
+        self.infos[id.0 as usize].churn.removes += 1;
     }
 
     pub fn info(&self, id: ComponentId) -> &ComponentInfo {

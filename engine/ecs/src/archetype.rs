@@ -178,6 +178,11 @@ impl Archetype {
         group
     }
 
+    /// The const-shared values a group's rows all have.
+    pub fn group_key(&self, group: u32) -> &GroupKey {
+        &self.groups[group as usize].key
+    }
+
     /// The const-shared values a chunk's rows all have.
     pub fn chunk_key(&self, chunk: u32) -> &GroupKey {
         &self.groups[self.chunk_groups[chunk as usize] as usize].key

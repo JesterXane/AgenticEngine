@@ -110,3 +110,29 @@ Tests: `tests/shared.rs`.
 - **Cost:** every despawn checks every sparse type, so a despawn grows with how many sparse types exist.
 
 Tests: `tests/sparse.rs`.
+
+## Commands (`commands`, Phase 0 step 7)
+
+**Decided** Nov 4 (`DECISIONS.md`, "ECS buffered spawn").
+
+- **`CommandBuffer`:** records `spawn`, `insert` (a value, `Shared`, `ConstShared` or `PerChunk`), `remove`, `remove_shared`, `remove_const_shared`, `remove_per_chunk` and `despawn`. It is `Send`, and each worker can hold its own with no locks.
+- **`Pending`:** what `spawn` returns, usable as a target in that buffer only; another buffer panics. `world.apply(&mut buffer)` returns an `Applied`, and `applied.entity(pending)` gives the real `Entity`, or `None` if the same buffers also despawned it.
+- **Coalescing:** every command for a target folds into its final state, so an entity moves at most once (`row_moves()` counts moves).
+    - A later change to a component replaces an earlier one, and the earlier value is dropped.
+    - Changes that cancel out move nothing.
+    - A despawn wins over every other command for that target, before or after.
+    - A new entity is placed once, directly in its final archetype.
+- **Order:** targets apply in the order they were first named, and entities are numbered in the order they were recorded. `apply_all(&mut [&mut a, &mut b])` treats several buffers as one, in the order given. Deterministic mode's "sorted by system order, then entity" arrives with Phase 1's scheduler.
+- **A stale handle** in a command does nothing, and its value is dropped.
+- **Values** are boxed per command (my judgment: safe and simple until step 8's benchmarks say otherwise).
+
+## Bulk spawn and churn (Phase 0 step 7)
+
+- **`spawn_batch(iterator)`** makes many entities of one bundle type, looking its plan up once. Chunks fill in order.
+- **`churn::<T>()`** counts a component's adds and removes on entities that already existed, including through commands and for sparse components. Spawning, despawning and replacing a value don't count (my judgment: only these cost a chunked component a move). Rates and sparse recommendations come with Phase 1's profiler.
+
+## Seeded fuzzing (Phase 0 step 7)
+
+`tests/fuzz_commands.rs` drives a world with PCG32-chosen spawns, despawns, moves, toggles, sparse and shared changes and command bursts, checking every entity against a plain model every 50 steps, along with a live-value count that catches a value dropped twice or never. It runs 24 seeds of 6,000 steps natively and on Wasm, and 3 seeds of 300 steps under Miri. A failure names its seed and step, so it replays exactly. A second test checks that one seed gives one layout.
+
+Tests: `tests/commands.rs`, `tests/fuzz_commands.rs`.

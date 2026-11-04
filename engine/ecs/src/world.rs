@@ -3,8 +3,9 @@
 
 use crate::archetype::{Archetype, GroupKey};
 use crate::bundle::{Bundle, BundleWriter, ConstShared, NO_COLUMN, PerChunk, Shared};
+use crate::commands::{Change, CommandItem};
 use crate::component::{
-    ChunkComponent, Component, ComponentId, Components, SharedComponent, Storage,
+    ChunkComponent, Churn, Component, ComponentId, Components, SharedComponent, Storage,
 };
 use crate::entity::{Entities, Entity, Location};
 use crate::error::EcsError;
@@ -64,6 +65,7 @@ pub struct World {
     const_values: SharedStores,
     sparse: SparseSets,
     transitions_computed: u64,
+    row_moves: u64,
 }
 
 impl Default for World {
@@ -93,7 +95,20 @@ impl World {
             const_values: SharedStores::default(),
             sparse: SparseSets::default(),
             transitions_computed: 0,
+            row_moves: 0,
         })
+    }
+
+    /// How many times a row has moved to another chunk. Coalesced commands move a row at most once.
+    pub fn row_moves(&self) -> u64 {
+        self.row_moves
+    }
+
+    /// How often a component has been added to and removed from existing entities.
+    pub fn churn<T: Component>(&self) -> Churn {
+        self.components
+            .id_of(TypeId::of::<T>())
+            .map_or(Churn::default(), |id| self.components.info(id).churn)
     }
 
     /// How many archetypes exist.
@@ -150,7 +165,9 @@ impl World {
             Err(error) => panic!("{error}"),
         };
         if T::STORAGE == Storage::Sparse {
-            self.sparse.insert(entity, value);
+            if self.sparse.insert(entity, value).is_none() {
+                self.components.count_add(id);
+            }
             return true;
         }
         let from = at.archetype();
@@ -163,8 +180,9 @@ impl World {
             }
             return true;
         }
+        self.components.count_add(id);
         let to = self.added(from, id);
-        let group = self.target_group(at, to, None);
+        let group = self.target_group(at, to, &[]);
         let column = self.archetypes[to as usize].layout().column_of(id);
         self.relocate(
             entity,
@@ -186,15 +204,20 @@ impl World {
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
         let at = self.entities.location(entity)?;
         if T::STORAGE == Storage::Sparse {
-            return self.sparse.remove::<T>(entity);
+            let value = self.sparse.remove::<T>(entity)?;
+            if let Some(id) = self.components.id_of(TypeId::of::<T>()) {
+                self.components.count_remove(id);
+            }
+            return Some(value);
         }
         let id = self.components.id_of(TypeId::of::<T>())?;
         let from = at.archetype();
         if !self.archetypes[from as usize].has(id) {
             return None;
         }
+        self.components.count_remove(id);
         let to = self.removed(from, id);
-        let group = self.target_group(at, to, None);
+        let group = self.target_group(at, to, &[]);
         let column = self.archetypes[from as usize].layout().column_of(id);
         Some(self.relocate(
             entity,
@@ -210,7 +233,7 @@ impl World {
     }
 
     /// The group an entity at `at` joins in archetype `to`: the values it keeps, plus `added`.
-    fn target_group(&mut self, at: Location, to: u32, added: Option<(ComponentId, u32)>) -> u32 {
+    fn target_group(&mut self, at: Location, to: u32, added: &[(ComponentId, u32)]) -> u32 {
         let from = &self.archetypes[at.archetype() as usize];
         let target = &self.archetypes[to as usize];
         if !target.is_grouped() {
@@ -219,10 +242,12 @@ impl World {
         let mut key: GroupKey = from
             .chunk_key(at.chunk())
             .iter()
-            .filter(|(id, _)| Some(*id) != added.map(|a| a.0) && target.const_shared().contains(id))
+            .filter(|(id, _)| {
+                !added.iter().any(|(new, _)| new == id) && target.const_shared().contains(id)
+            })
             .copied()
             .collect();
-        key.extend(added);
+        key.extend_from_slice(added);
         key.sort_unstable();
         self.archetypes[to as usize].group_for(key)
     }
@@ -239,6 +264,7 @@ impl World {
         write: impl FnOnce(&mut RowWriter<'_>),
         finish: impl FnOnce(Doomed<'_>) -> R,
     ) -> R {
+        self.row_moves += 1;
         let from = at.archetype();
         if from == to {
             let archetype = &mut self.archetypes[from as usize];
@@ -302,13 +328,13 @@ impl World {
         let reference = self.shared.intern(value);
         let id = self.components.register_shared::<T>();
         let from = at.archetype();
-        if let Some(column) = self.archetypes[from as usize].layout().column_of(id) {
-            let (chunk, layout) = self.archetypes[from as usize].chunk_and_layout(at.chunk());
-            chunk.column_mut::<SharedRef>(layout, column)[at.row() as usize] = reference;
+        if self.archetypes[from as usize].has(id) {
+            self.repoint_shared::<T>(entity, reference);
             return true;
         }
+        self.components.count_add(id);
         let to = self.added(from, id);
-        let group = self.target_group(at, to, None);
+        let group = self.target_group(at, to, &[]);
         let column = self.archetypes[to as usize]
             .layout()
             .column_of(id)
@@ -322,6 +348,26 @@ impl World {
             discard,
         );
         true
+    }
+
+    /// Points an entity that has a shared component at another of its values.
+    pub(crate) fn repoint_shared<T: SharedComponent>(
+        &mut self,
+        entity: Entity,
+        reference: SharedRef,
+    ) {
+        let at = self.entities.location(entity).expect("the entity is live");
+        let id = self
+            .components
+            .id_of(TypeId::of::<Shared<T>>())
+            .expect("the entity has this component");
+        let archetype = &mut self.archetypes[at.archetype() as usize];
+        let column = archetype
+            .layout()
+            .column_of(id)
+            .expect("a shared component has a column");
+        let (chunk, layout) = archetype.chunk_and_layout(at.chunk());
+        chunk.column_mut::<SharedRef>(layout, column)[at.row() as usize] = reference;
     }
 
     /// Edits a shared value for every entity sharing it. If the edit makes it equal another value,
@@ -357,10 +403,166 @@ impl World {
         if !self.archetypes[from as usize].has(id) {
             return false;
         }
+        self.components.count_remove(id);
         let to = self.removed(from, id);
-        let group = self.target_group(at, to, None);
+        let group = self.target_group(at, to, &[]);
         self.relocate(entity, at, to, group, |_| {}, discard);
         true
+    }
+
+    /// The final state of a commanded entity's changes: one move at most, then what stays in place.
+    pub(crate) fn apply_changes(&mut self, entity: Entity, changes: Vec<Change>) {
+        let Some(at) = self.entities.location(entity) else {
+            return;
+        };
+        let from = at.archetype();
+        let mut set = Vec::new();
+        let mut direct: Vec<Box<dyn CommandItem>> = Vec::new();
+        let mut sparse_removals = Vec::new();
+        let mut gone = Vec::new();
+        for change in changes {
+            match change {
+                Change::Set(mut item) => {
+                    let id = item.register(&mut self.components);
+                    if item.is_sparse() {
+                        direct.push(item);
+                    } else {
+                        let value = item.prepare(&mut self.shared, &mut self.const_values);
+                        set.push((id, value, item));
+                    }
+                }
+                Change::Remove(removal) => match removal.sparse {
+                    Some(remove) => sparse_removals.push(remove),
+                    None => {
+                        if let Some(id) = self.components.id_of(removal.key)
+                            && self.archetypes[from as usize].has(id)
+                        {
+                            gone.push(id);
+                        }
+                    }
+                },
+            }
+        }
+
+        let source = &self.archetypes[from as usize];
+        let mut signature = source.signature().to_vec();
+        signature.retain(|id| !gone.contains(id));
+        for (id, _, _) in &set {
+            if !source.has(*id) {
+                signature.push(*id);
+            }
+        }
+        signature.sort_unstable();
+        let to = if signature == source.signature() {
+            from
+        } else {
+            self.archetype_for(signature)
+        };
+        let values: Vec<(ComponentId, u32)> = set
+            .iter()
+            .filter_map(|(id, value, _)| value.map(|value| (*id, value)))
+            .collect();
+        let group = self.target_group(at, to, &values);
+        let source = &self.archetypes[from as usize];
+        let same_key = to == from
+            && self.archetypes[to as usize].group_key(group) == source.chunk_key(at.chunk());
+
+        for id in &gone {
+            self.components.count_remove(*id);
+        }
+        let mut new_items = Vec::new();
+        for (id, _, item) in set {
+            if self.archetypes[from as usize].has(id) {
+                direct.push(item);
+            } else {
+                self.components.count_add(id);
+                let column = self.archetypes[to as usize].layout().column_of(id);
+                new_items.push((column, item));
+            }
+        }
+        if !same_key {
+            self.relocate(
+                entity,
+                at,
+                to,
+                group,
+                |writer| {
+                    for (column, item) in new_items {
+                        item.write_new(writer, column);
+                    }
+                },
+                discard,
+            );
+        }
+        for item in direct {
+            item.apply_direct(self, entity);
+        }
+        for remove in sparse_removals {
+            remove(self, entity);
+        }
+    }
+
+    /// Makes a commanded entity in its final archetype, so it is placed once. A removal among a new
+    /// entity's changes names nothing it has, since a later change replaced any earlier one.
+    pub(crate) fn spawn_changes(&mut self, changes: Vec<Change>) -> Entity {
+        let mut set = Vec::new();
+        let mut sparse = Vec::new();
+        for change in changes {
+            if let Change::Set(mut item) = change {
+                let id = item.register(&mut self.components);
+                if item.is_sparse() {
+                    sparse.push(item);
+                } else {
+                    let value = item.prepare(&mut self.shared, &mut self.const_values);
+                    set.push((id, value, item));
+                }
+            }
+        }
+        let to = self.archetype_for(set.iter().map(|(id, _, _)| *id).collect());
+        let archetype = &mut self.archetypes[to as usize];
+        let group = if archetype.is_grouped() {
+            let mut key: GroupKey = set
+                .iter()
+                .filter_map(|(id, value, _)| value.map(|value| (*id, value)))
+                .collect();
+            key.sort_unstable();
+            archetype.group_for(key)
+        } else {
+            0
+        };
+        let chunk_index = archetype.open_chunk(group);
+        let columns: Vec<_> = set
+            .iter()
+            .map(|(id, _, _)| archetype.layout().column_of(*id))
+            .collect();
+        let (chunk, layout) = archetype.chunk_and_layout(chunk_index);
+        let mut row = chunk.begin_row(layout);
+        for ((_, _, item), column) in set.into_iter().zip(columns) {
+            item.write_new(&mut row, column);
+        }
+        let entity = self.entities.alloc();
+        let row = row.finish(entity);
+        archetype.row_added(chunk_index);
+        self.entities
+            .set_location(entity, Location::new(to, chunk_index, row));
+        for item in sparse {
+            item.apply_direct(self, entity);
+        }
+        entity
+    }
+
+    /// Makes many entities with one bundle type. Chunks fill in order, and the bundle's plan is
+    /// looked up once. Panics as [`World::spawn`] does.
+    pub fn spawn_batch<B: Bundle>(&mut self, bundles: impl IntoIterator<Item = B>) -> Vec<Entity> {
+        let bundles = bundles.into_iter();
+        let mut made = Vec::with_capacity(bundles.size_hint().0);
+        if !self.bundles.contains_key(&TypeId::of::<B>()) {
+            self.plan_bundle::<B>();
+        }
+        for bundle in bundles {
+            made.push(self.spawn_planned(bundle));
+        }
+        made
     }
 
     /// How many distinct values of a shared component are stored, including any no entity uses.
@@ -402,7 +604,10 @@ impl World {
         } else {
             self.added(from, id)
         };
-        let group = self.target_group(at, to, Some((id, reference)));
+        let group = self.target_group(at, to, &[(id, reference)]);
+        if to != from {
+            self.components.count_add(id);
+        }
         self.relocate(entity, at, to, group, |_| {}, discard);
         true
     }
@@ -552,10 +757,14 @@ impl World {
 
     /// Makes an entity with these components. Panics if a component can't be stored or the bundle
     /// names one twice.
-    pub fn spawn<B: Bundle>(&mut self, mut bundle: B) -> Entity {
+    pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Entity {
         if !self.bundles.contains_key(&TypeId::of::<B>()) {
             self.plan_bundle::<B>();
         }
+        self.spawn_planned(bundle)
+    }
+
+    fn spawn_planned<B: Bundle>(&mut self, mut bundle: B) -> Entity {
         let plan = &self.bundles[&TypeId::of::<B>()];
         let archetype = &mut self.archetypes[plan.archetype as usize];
         let group = if plan.grouped {
