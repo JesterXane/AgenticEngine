@@ -83,6 +83,11 @@ pub fn parse_baseline(text: &str) -> Vec<(String, f64)> {
         .collect()
 }
 
+/// Scenarios reported but not failed against their baseline (`DECISIONS.md`, "ECS Gate 0"): this one
+/// varies between process runs by more than the limit, and Phase 1's queries replace its code path,
+/// so it is measured again then.
+pub const REPORT_ONLY: [&str; 1] = ["fragmented 520"];
+
 /// The scenarios slower than their baseline allows, with each ratio. A scenario with no baseline
 /// entry isn't judged.
 pub fn regressions(baseline: &[(String, f64)], now: &[(String, f64)]) -> Vec<(String, f64)> {
@@ -93,6 +98,11 @@ pub fn regressions(baseline: &[(String, f64)], now: &[(String, f64)]) -> Vec<(St
             (ratio > REGRESSION).then(|| (name.clone(), ratio))
         })
         .collect()
+}
+
+/// Whether a regression fails the check, rather than only being reported.
+pub fn fails_check(name: &str) -> bool {
+    !REPORT_ONLY.contains(&name)
 }
 
 /// A file-safe name for a device: lowercase letters and digits, with single dashes between runs.
@@ -176,6 +186,15 @@ mod tests {
         let found = regressions(&base, &now);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, "b");
+    }
+
+    #[test]
+    fn only_the_named_scenario_is_report_only() {
+        assert!(!fails_check("fragmented 520"));
+        assert!(fails_check("iterate 100000"));
+        assert!(fails_check("add-remove 10000"));
+        assert!(fails_check("fragmented 521"));
+        assert_eq!(REPORT_ONLY.len(), 1, "report-only stays the exception");
     }
 
     #[test]

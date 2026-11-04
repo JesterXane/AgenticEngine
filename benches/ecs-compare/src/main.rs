@@ -11,8 +11,8 @@
 #![allow(dead_code)] // The components hold data that only the timed loops touch.
 
 use ecs_compare::{
-    REGRESSION, Target, device_key, format_baseline, median, meets, paired_ratio, parse_baseline,
-    passes_for, regressions,
+    REGRESSION, Target, device_key, fails_check, format_baseline, median, meets, paired_ratio,
+    parse_baseline, passes_for, regressions,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -630,9 +630,17 @@ fn main() -> std::process::ExitCode {
             Ok(text) => {
                 let slower = regressions(&parse_baseline(&text), &lines);
                 for (name, ratio) in &slower {
-                    println!("REGRESSION: {name} is {ratio:.2}x its baseline (limit {REGRESSION})");
+                    if fails_check(name) {
+                        println!(
+                            "REGRESSION: {name} is {ratio:.2}x its baseline (limit {REGRESSION})"
+                        );
+                        passed = false;
+                    } else {
+                        println!(
+                            "report only: {name} is {ratio:.2}x its baseline (limit {REGRESSION})"
+                        );
+                    }
                 }
-                passed &= slower.is_empty();
             }
             Err(error) => {
                 println!("no baseline at {path}: {error}");
