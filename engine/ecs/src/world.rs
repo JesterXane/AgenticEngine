@@ -838,7 +838,7 @@ impl World {
 
     /// How many entities have a value of a sparse component.
     pub fn sparse_len<T: Component>(&self) -> u32 {
-        self.sparse.len::<T>()
+        self.sparse.count::<T>()
     }
 
     /// Every chunk's fill, in archetype and creation order. An archetype with no chunks yet gets

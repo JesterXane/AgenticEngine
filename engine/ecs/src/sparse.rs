@@ -156,7 +156,7 @@ impl SparseSets {
     }
 
     /// How many entities have a value of `T`.
-    pub fn len<T: Component>(&self) -> u32 {
+    pub fn count<T: Component>(&self) -> u32 {
         self.set::<T>().map_or(0, |set| set.values.len() as u32)
     }
 
