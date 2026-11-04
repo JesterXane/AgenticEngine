@@ -2091,8 +2091,8 @@ fn gi_surfaces_take_the_light_just_outside() {
 }
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0xa7b1495f53d086db),
-    (Rasterizer::Lavapipe, 0x59225ff1f83ef718),
+    (Rasterizer::Warp, 0xe6819a1a25aeee27),
+    (Rasterizer::Lavapipe, 0x78ee38c68b0acfd9),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Warp, 0x2df072b05e68b1a6),
@@ -2456,6 +2456,209 @@ fn gi_grid_with(
         None => grid.domain(),
     };
     (domain, surface, irradiance)
+}
+
+/// Q4's run: brightness at the view's left edge, frame by frame, as a point light comes toward it
+/// from outside the domain, by moving the light (`pan` false) or the camera (`pan` true).
+fn gi_entry_run(gpu: &engine_render::gpu::Gpu, radius: f64, pan: bool) -> Vec<f64> {
+    use common::gi::{draw_gi_points_seen, gi_texel_at};
+    use engine_render::color::Color;
+    use engine_render::light::PointLight;
+    use engine_render::transform::Transform;
+    let preset = engine_render::gi::GiPreset::Custom(engine_render::gi::GiQuality {
+        scale: 1.0,
+        spacing: 2,
+        margin: 0.25,
+    });
+    let light = PointLight::new(Color::linear(2.0, 2.0, 2.0, 1.0), radius, 16.0);
+    let mut values = Vec::new();
+    // Until the light is 2 × its core from the sample: closer, the curve itself is steep.
+    for frame in 0..=40 {
+        let x = -320.0 + 4.0 * frame as f64;
+        let (center, at, sample) = if pan {
+            ((-x, 0.0), Transform::at(0.0, 0.0), (-x - 127.0, 0.0))
+        } else {
+            ((0.0, 0.0), Transform::at(x, 0.0), (-127.0, 0.0))
+        };
+        let mut renderer = common::renderer(gpu, 1);
+        let target = Target::new(gpu, (256, 144));
+        // A speck keeps the group in GI while the light is off the domain.
+        let speck = [(center.0 + 100.0, 60.0, 2.0, 2.0)];
+        draw_gi_points_seen(
+            gpu,
+            &mut renderer,
+            &target,
+            preset,
+            center,
+            1.0,
+            &[light],
+            &[at],
+            &speck,
+        );
+        let d = block_on(renderer.read_gi_inputs(gpu, 0)).unwrap().domain;
+        let irradiance = block_on(renderer.read_gi_irradiance(gpu, 0)).unwrap();
+        values.push(gi_texel_at(d, &irradiance, sample)[0] as f64);
+    }
+    values
+}
+
+#[test]
+fn gi_lights_enter_from_off_screen_without_popping() {
+    let _turn = heavy_gi_turn();
+    use common::gi::check_gi_entry;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        for radius in [64.0, 192.0] {
+            for pan in [false, true] {
+                let name = format!("{r:?} radius {radius}, panning {pan}");
+                check_gi_entry(&name, &gi_entry_run(&gpu, radius, pan))
+                    .unwrap_or_else(|e| panic!("{e}"));
+            }
+        }
+    }
+}
+
+/// The two probe spacings Q1 and Q2 are held to, at GI texels one world unit wide.
+fn gi_m5_presets() -> [(&'static str, engine_render::gi::GiPreset); 2] {
+    use engine_render::gi::{GiPreset, GiQuality};
+    [
+        ("spacing 1", common::gi::GI_FULL),
+        (
+            "spacing 2",
+            GiPreset::Custom(GiQuality {
+                scale: 1.0,
+                spacing: 2,
+                margin: 0.25,
+            }),
+        ),
+    ]
+}
+
+#[test]
+fn gi_point_lights_dont_ring() {
+    // Q1 (`DECISIONS.md`, "3b-GI M5"). A small glowing shape's numbers are printed, not gated.
+    let _turn = heavy_gi_turn();
+    use common::gi::{check_gi_point_profile, draw_gi_points_walled, gi_profile, gi_ringing};
+    use engine_render::color::Color;
+    use engine_render::light::PointLight;
+    use engine_render::transform::Transform;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        for (name, preset) in gi_m5_presets() {
+            let mut renderer = common::renderer(&gpu, 1);
+            let target = Target::new(&gpu, (256, 256));
+            let light = PointLight::new(Color::linear(2.0, 2.0, 2.0, 1.0), 256.0, 8.0);
+            let at = Transform::at(0.0, 0.0);
+            draw_gi_points_walled(
+                &gpu,
+                &mut renderer,
+                &target,
+                preset,
+                1.0,
+                &[light],
+                &[at],
+                &[],
+            );
+            let d = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap().domain;
+            let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+            let want = |x: f64| 2.0 * engine_render::light::falloff(x, 256.0, 8.0);
+            let profile = gi_profile(d, &irradiance, (0.0, 0.0), 3, 110, want);
+            check_gi_point_profile(&format!("{r:?} {name}"), profile)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let (d, _, irradiance) =
+                gi_grid_preset(&gpu, &engine_testkit::gi_scenes::ringing_probe(), preset);
+            eprintln!(
+                "GI Q1 {r:?} {name}, a 2×2 glowing shape: {:?}",
+                gi_ringing(d, &irradiance)
+            );
+        }
+    }
+}
+
+/// A grid scene's domain, surface light and irradiance after a few frames at `preset`.
+fn gi_grid_preset(
+    gpu: &engine_render::gpu::Gpu,
+    scene: &engine_testkit::gi_reference::GiScene,
+    preset: engine_render::gi::GiPreset,
+) -> (engine_render::gi::Domain, Vec<[f32; 4]>, Vec<[f32; 4]>) {
+    use common::gi::GiGrid;
+    use engine_render::gi::{GI_RIM, Gi, GiDomain, GiSky};
+    let mut renderer = common::renderer(gpu, 1);
+    let settings = Gi {
+        preset,
+        domains: vec![GiDomain::group(0..=0)],
+        bounce: 1.0,
+        rim: GI_RIM,
+        sky: GiSky::Ambient,
+    };
+    let grid = GiGrid::load_gi(gpu, &mut renderer, scene, settings);
+    let target = Target::new(gpu, grid.size);
+    for _ in 0..3 {
+        grid.draw(gpu, &mut renderer, &target);
+    }
+    let surface = block_on(renderer.read_gi_surface(gpu, 0)).unwrap();
+    let irradiance = block_on(renderer.read_gi_irradiance(gpu, 0)).unwrap();
+    (grid.domain(), surface, irradiance)
+}
+
+/// Q2 over these thicknesses and offsets (in sixteenths of a texel), at all three angles.
+fn gi_thin_walls_hold(r: Rasterizer, thicknesses: &[f64], offsets: &[u32]) {
+    use common::gi::{check_gi_thin_wall, gi_thin_region};
+    use engine_testkit::gi_scenes::thin_wall;
+    let gpu = gpu(r).unwrap();
+    for (name, preset) in gi_m5_presets() {
+        let region = |thickness: f64, offset: f64, angle: f64| {
+            let scene = thin_wall(thickness, offset, angle);
+            let (d, _, irradiance) = gi_grid_preset(&gpu, &scene, preset);
+            gi_thin_region(d, &irradiance)
+        };
+        let open = region(0.0, 0.0, 0.0);
+        let thick = region(16.0, 0.0, 0.0);
+        for angle in [0.0, 30.0, 45.0] {
+            for &thickness in thicknesses {
+                for &offset in offsets {
+                    let got = region(thickness, offset as f64 / 16.0, angle);
+                    let label = format!("{r:?} {name}, {thickness} thick, {offset}/16, {angle}°");
+                    check_gi_thin_wall(&label, got, thick, open).unwrap_or_else(|e| panic!("{e}"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn gi_walls_at_the_minimum_thickness_dont_leak() {
+    // Q2's check on a sample of its cases; the whole grid is the ignored test below.
+    let _turn = heavy_gi_turn();
+    for r in NATIVE {
+        gi_thin_walls_hold(r, &[2.0, 2.25, 3.0], &[0, 8]);
+    }
+}
+
+#[test]
+#[ignore = "Q2's whole grid takes many minutes; run by hand when the march changes"]
+fn gi_walls_at_the_minimum_thickness_dont_leak_anywhere() {
+    let thicknesses: Vec<f64> = (0..9).map(|k| 2.0 + 0.25 * k as f64).collect();
+    let offsets: Vec<u32> = (0..16).collect();
+    gi_thin_walls_hold(Rasterizer::Warp, &thicknesses, &offsets);
+}
+
+#[test]
+fn gi_walls_stop_light_however_far_behind_them() {
+    // Q2 at every distance (`DECISIONS.md`, "3b-GI M5").
+    let _turn = heavy_gi_turn();
+    use common::gi::{check_gi_leak, gi_far_wall};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        for (name, preset) in gi_m5_presets() {
+            let (d, _, open) = gi_grid_preset(&gpu, &gi_far_wall(0.0), preset);
+            for thickness in [2.0, 8.0] {
+                let (_, _, walled) = gi_grid_preset(&gpu, &gi_far_wall(thickness), preset);
+                let label = format!("{r:?} {name}, {thickness} thick");
+                check_gi_leak(&label, d, &walled, &open).unwrap_or_else(|e| panic!("{e}"));
+            }
+        }
+    }
 }
 
 #[test]

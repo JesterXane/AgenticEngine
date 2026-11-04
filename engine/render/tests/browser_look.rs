@@ -522,8 +522,8 @@ async fn gi_surfaces_take_the_light_just_outside() {
 }
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0xccb251ec1c20b0e8),
-    (Rasterizer::WebGpu, 0x666cc22e5c487e5c),
+    (Rasterizer::SwiftShader, 0x975533322f1736f9),
+    (Rasterizer::WebGpu, 0x30addd4e85eb9781),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::SwiftShader, 0xf58557a50476011e),
@@ -740,6 +740,88 @@ async fn gi_grid_with(
     let surface = renderer.read_gi_surface(gpu, 0).await.unwrap();
     let irradiance = renderer.read_gi_irradiance(gpu, 0).await.unwrap();
     (grid.domain(), surface, irradiance)
+}
+
+#[wasm_bindgen_test]
+async fn gi_meets_q1_q2_and_q4() {
+    // As `tests/gpu.rs`'s, at spacing 1 and on a sample of its cases.
+    use common::gi::gi_texel_at;
+    use common::gi::{GI_FULL, GiGrid, check_gi_entry, check_gi_leak, check_gi_point_profile};
+    use common::gi::{draw_gi_points_seen, draw_gi_points_walled, gi_far_wall, gi_profile};
+    use engine_render::color::Color;
+    use engine_render::gi::{GI_RIM, Gi, GiDomain, GiPreset, GiQuality, GiSky};
+    use engine_render::light::PointLight;
+    use engine_render::transform::Transform;
+    let (gpu, r) = browser_gpu().await.unwrap();
+    // Q1: a point light doesn't ring.
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, (256, 256));
+    let light = PointLight::new(Color::linear(2.0, 2.0, 2.0, 1.0), 256.0, 8.0);
+    let at = Transform::at(0.0, 0.0);
+    draw_gi_points_walled(
+        &gpu,
+        &mut renderer,
+        &target,
+        GI_FULL,
+        1.0,
+        &[light],
+        &[at],
+        &[],
+    );
+    let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
+    let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+    let want = |x: f64| 2.0 * engine_render::light::falloff(x, 256.0, 8.0);
+    let profile = gi_profile(d, &irradiance, (0.0, 0.0), 3, 110, want);
+    check_gi_point_profile(&format!("{r:?}"), profile).unwrap_or_else(|e| panic!("{e}"));
+    // Q2: a wall stops light however far behind it.
+    let settled = async |scene: &engine_testkit::gi_reference::GiScene| {
+        let mut renderer = common::renderer(&gpu, 1);
+        let settings = Gi {
+            preset: GI_FULL,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            rim: GI_RIM,
+            sky: GiSky::Ambient,
+        };
+        let grid = GiGrid::load_gi(&gpu, &mut renderer, scene, settings);
+        let target = Target::new(&gpu, grid.size);
+        grid.draw(&gpu, &mut renderer, &target);
+        let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+        (grid.domain(), irradiance)
+    };
+    let (d, open) = settled(&gi_far_wall(0.0)).await;
+    let (_, walled) = settled(&gi_far_wall(2.0)).await;
+    check_gi_leak(&format!("{r:?}"), d, &walled, &open).unwrap_or_else(|e| panic!("{e}"));
+    // Q4: a light with a radius wider than the margin doesn't pop as it enters.
+    let preset = GiPreset::Custom(GiQuality {
+        scale: 1.0,
+        spacing: 2,
+        margin: 0.25,
+    });
+    let light = PointLight::new(Color::linear(2.0, 2.0, 2.0, 1.0), 192.0, 16.0);
+    let mut values = Vec::new();
+    for frame in 28..=40 {
+        let x = -320.0 + 4.0 * frame as f64;
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, (256, 144));
+        let at = Transform::at(x, 0.0);
+        let speck = [(100.0, 60.0, 2.0, 2.0)];
+        draw_gi_points_seen(
+            &gpu,
+            &mut renderer,
+            &target,
+            preset,
+            (0.0, 0.0),
+            1.0,
+            &[light],
+            &[at],
+            &speck,
+        );
+        let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
+        let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+        values.push(gi_texel_at(d, &irradiance, (-127.0, 0.0))[0] as f64);
+    }
+    check_gi_entry(&format!("{r:?}"), &values).unwrap_or_else(|e| panic!("{e}"));
 }
 
 #[wasm_bindgen_test]

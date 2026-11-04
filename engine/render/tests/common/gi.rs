@@ -1322,6 +1322,25 @@ pub fn draw_gi_points_walled(
     at: &[Transform],
     walls: &[(f64, f64, f64, f64)],
 ) {
+    let center = (0.0, 0.0);
+    draw_gi_points_seen(
+        gpu, renderer, target, preset, center, zoom, lights, at, walls,
+    );
+}
+
+/// As [`draw_gi_points_walled`], with the view at `center`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_gi_points_seen(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    preset: GiPreset,
+    center: (f64, f64),
+    zoom: f64,
+    lights: &[engine_render::light::PointLight],
+    at: &[Transform],
+    walls: &[(f64, f64, f64, f64)],
+) {
     use engine_render::light::Light;
     let mut atlas = AtlasBuilder::new(4);
     atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
@@ -1340,10 +1359,7 @@ pub fn draw_gi_points_walled(
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom,
-    });
+    scene.teleport_view(View { center, zoom });
     for (light, place) in lights.iter().zip(at) {
         let visual = Visual::Light(Light::Point(*light));
         scene.add(Pass::World, None, 0, visual, *place);
@@ -2227,9 +2243,9 @@ pub fn gi_box(albedo: f32) -> (engine_testkit::gi_reference::GiScene, f64) {
     (scene, want)
 }
 
-/// Q5 as `DECISIONS.md`, "3b-GI M4, the bars" has it: the free mean rises from black and stays finite
-/// and under the reference, and, given `within`, settles that near it (box 0.9). The irradiance's last
-/// read is `last`.
+/// Q5 as `DECISIONS.md`, "3b-GI M4, the bars" and "3b-GI M5" have it: the free mean rises from black
+/// and stays finite. Given `within`, it settles that near the reference on either side (box 0.9);
+/// without, it never goes over it (the stress case). The read is `last`.
 pub fn check_gi_box(
     name: &str,
     totals: &[f64],
@@ -2250,13 +2266,17 @@ pub fn check_gi_box(
             return Err(format!("{name}: fell from {} to {}", pair[0], pair[1]));
         }
     }
-    if totals.iter().any(|t| *t > want * 1.001) {
-        return Err(format!("{name}: over the reference's {want}: {totals:?}"));
-    }
-    if let Some(within) = within
-        && (end - want).abs() > within * want
-    {
-        return Err(format!("{name}: {end} against {want}"));
+    match within {
+        Some(within) => {
+            if (end - want).abs() > within * want {
+                return Err(format!("{name}: {end} against {want}"));
+            }
+        }
+        None => {
+            if totals.iter().any(|t| *t > want * 1.001) {
+                return Err(format!("{name}: over the reference's {want}: {totals:?}"));
+            }
+        }
     }
     Ok(())
 }
@@ -2558,5 +2578,218 @@ pub fn check_gi_tunnel_sky(
     if under < 0.1 {
         return Err(format!("with Above, the gap should show sky: {under}"));
     }
+    Ok(())
+}
+
+/// A linear value as it shows after tone mapping and sRGB encoding, in 1/255, unrounded.
+fn gi_shown(v: f64) -> f64 {
+    let c = engine_render::finish::tone_map([v as f32; 3])[0].clamp(0.0, 1.0) as f64;
+    let encoded = if c <= 0.0031308 {
+        12.92 * c
+    } else {
+        1.055 * engine_core::math::pow(c, 1.0 / 2.4) - 0.055
+    };
+    encoded * 255.0
+}
+
+/// Q1's numbers: along 16 rays from the probe's light, the largest rise in the tone-mapped, encoded
+/// profile in 1/255, and the relative error against the reference outside 2 texels from the source
+/// (the largest, the mean, and how many samples are over 5%, of how many).
+#[derive(Clone, Copy, Debug)]
+pub struct GiRinging {
+    pub rise: f64,
+    pub worst: f64,
+    pub mean: f64,
+    pub over: usize,
+    pub samples: usize,
+}
+
+pub fn gi_ringing(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> GiRinging {
+    let reference = gi_field!("ringing_probe", "fluence");
+    let mut report = GiRinging {
+        rise: 0.0,
+        worst: 0.0,
+        mean: 0.0,
+        over: 0,
+        samples: 0,
+    };
+    for k in 0..16 {
+        let angle = (k as f64 + 0.5) * std::f64::consts::TAU / 16.0;
+        let (dx, dy) = (engine_core::math::cos(angle), engine_core::math::sin(angle));
+        let mut last: Option<f64> = None;
+        for r in 3..110 {
+            let (x, y) = (128.0 + dx * r as f64, 128.0 + dy * r as f64);
+            let got = gi_texel_at(d, irradiance, (x, y))[0];
+            let want = reference[3 * (y.floor() as usize * 256 + x.floor() as usize)] as f64
+                / std::f64::consts::TAU;
+            let error = (got as f64 - want).abs() / want.max(1e-6);
+            report.worst = report.worst.max(error);
+            report.mean += error;
+            report.samples += 1;
+            if error > 0.05 {
+                report.over += 1;
+            }
+            let v = gi_shown(got as f64);
+            if let Some(before) = last {
+                report.rise = report.rise.max(v - before);
+            }
+            last = Some(v);
+        }
+    }
+    report.mean /= report.samples as f64;
+    report
+}
+
+/// The mean of `field`'s red over the thin walls' probe region.
+pub fn gi_thin_region(d: engine_render::gi::Domain, field: &[[f32; 4]]) -> f64 {
+    let mut sum = 0.0;
+    for y in 56..72 {
+        for x in 88..104 {
+            sum += gi_texel_at(d, field, (x as f64 + 0.5, y as f64 + 0.5))[0] as f64;
+        }
+    }
+    sum / 256.0
+}
+
+/// A profile's numbers along 16 rays from `center`, against `want(distance)`: the largest rise after
+/// tone mapping and encoding in 1/255, and the relative error (largest, mean, share over 5%).
+pub fn gi_profile(
+    d: engine_render::gi::Domain,
+    irradiance: &[[f32; 4]],
+    center: (f64, f64),
+    from: u32,
+    to: u32,
+    want: impl Fn(f64) -> f64,
+) -> [f64; 4] {
+    let (mut rise, mut worst, mut mean, mut over, mut n) = (0.0f64, 0.0f64, 0.0, 0.0, 0.0);
+    for k in 0..16 {
+        let angle = (k as f64 + 0.5) * std::f64::consts::TAU / 16.0;
+        let (dx, dy) = (engine_core::math::cos(angle), engine_core::math::sin(angle));
+        let mut last: Option<f64> = None;
+        for r in from..to {
+            let at = (center.0 + dx * r as f64, center.1 + dy * r as f64);
+            let got = gi_texel_at(d, irradiance, at)[0];
+            let expect = want(r as f64);
+            let error = (got as f64 - expect).abs() / expect.max(1e-6);
+            worst = worst.max(error);
+            mean += error;
+            n += 1.0;
+            if error > 0.05 {
+                over += 1.0;
+            }
+            let v = gi_shown(got as f64);
+            if let Some(before) = last {
+                rise = rise.max(v - before);
+            }
+            last = Some(v);
+        }
+    }
+    [rise, worst, mean / n, over / n]
+}
+
+/// Q1 (`DECISIONS.md`, "3b-GI M5"), from [`gi_profile`]'s numbers along a point light's rays: no
+/// visible rise, mean error at most 5%, worst at most 10%.
+pub fn check_gi_point_profile(name: &str, profile: [f64; 4]) -> Result<(), String> {
+    let [rise, worst, mean, over] = profile;
+    eprintln!(
+        "GI Q1 {name}: rise {rise:.2}/255, worst {:.1}%, mean {:.1}%, over 5% {:.0}%",
+        100.0 * worst,
+        100.0 * mean,
+        100.0 * over
+    );
+    if rise > 1.0 || mean > 0.05 || worst > 0.10 {
+        return Err(format!(
+            "{name}: rise {rise}, mean {mean}, worst {worst}; bars 1/255, 5%, 10%"
+        ));
+    }
+    Ok(())
+}
+
+/// Q2: a thin wall's probe region gets at most 1% of the open value, and shows at most 1/255 above
+/// a thick wall's after tone mapping and encoding.
+pub fn check_gi_thin_wall(name: &str, got: f64, thick: f64, open: f64) -> Result<(), String> {
+    if got > 0.01 * open || gi_shown(got) - gi_shown(thick) > 1.0 {
+        return Err(format!(
+            "{name}: {got} behind it, {thick} behind a thick wall, {open} open"
+        ));
+    }
+    Ok(())
+}
+
+/// Q4 (`DECISIONS.md`, "3b-GI M5"): brightness at a fixed point, frame by frame: no step above 3 × the
+/// mean of the steps either side, so a pop stands out and a smooth rise, however steep, doesn't.
+/// Steps of at most 0.002 are too small to see, and count as that much next to another step.
+pub fn check_gi_entry(name: &str, values: &[f64]) -> Result<(), String> {
+    let floor = 0.002;
+    if values.iter().all(|v| *v < 0.01) {
+        return Err(format!("{name}: the light never arrived: {values:?}"));
+    }
+    let steps: Vec<f64> = values.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+    let mut worst = 0.0f64;
+    for i in 1..steps.len().saturating_sub(1) {
+        if steps[i] > floor {
+            let around = (steps[i - 1] + steps[i + 1]) / 2.0;
+            worst = worst.max(steps[i] / around.max(floor));
+        }
+    }
+    eprintln!("GI Q4 {name}: the worst step is {worst:.2} × those either side");
+    if worst > 3.0 {
+        return Err(format!(
+            "{name}: a step {worst} × those either side: {values:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// A lamp at x 64, and a wall at x 96 `thickness` thick across a 512-wide grid (none at 0), for
+/// [`check_gi_leak`]: how far behind a wall its shadow holds.
+pub fn gi_far_wall(thickness: f64) -> engine_testkit::gi_reference::GiScene {
+    use engine_testkit::gi_scenes::{Paint, Shape, draw};
+    let mut scene = engine_testkit::gi_reference::GiScene::new((512, 512));
+    let lamp = Shape::Disc {
+        center: (64.0, 256.0),
+        radius: 3.0,
+    };
+    draw(&mut scene, &lamp, &Paint::light([8.0; 3]));
+    if thickness > 0.0 {
+        let wall = Shape::Rect {
+            center: (96.0, 256.0),
+            size: (thickness, 512.0),
+            angle: 0.0,
+        };
+        draw(&mut scene, &wall, &Paint::solid(0.0));
+    }
+    scene
+}
+
+/// Q2 at every distance (`DECISIONS.md`, "3b-GI M5"): behind the wall no band of texels takes more
+/// than 1% of what it takes with the wall gone. A plain merge once let 63% through here.
+pub fn check_gi_leak(
+    name: &str,
+    d: engine_render::gi::Domain,
+    walled: &[[f32; 4]],
+    open: &[[f32; 4]],
+) -> Result<(), String> {
+    let band = |field: &[[f32; 4]], x: u32| {
+        let sum: f64 = (240..272)
+            .map(|y| gi_texel_at(d, field, (x as f64 + 0.5, y as f64 + 0.5))[0] as f64)
+            .sum();
+        sum / 32.0
+    };
+    let mut worst = 0.0f64;
+    for x in 104..500 {
+        let (got, without) = (band(walled, x), band(open, x));
+        worst = worst.max(got / without);
+        if got > 0.01 * without {
+            return Err(format!(
+                "{name}: {} behind the wall, {got} against {without} with none",
+                x as i64 - 96
+            ));
+        }
+    }
+    eprintln!(
+        "GI Q2 {name}: at most {:.3}% behind the wall",
+        100.0 * worst
+    );
     Ok(())
 }

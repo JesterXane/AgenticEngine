@@ -394,6 +394,23 @@ pub fn gi_light_table(
     table
 }
 
+/// How much of a point or spot light reaches GI, by where it is in a domain `size` texels wide and
+/// tall with this margin: all of it anywhere in the view, none at the domain's edge or beyond, and
+/// rising smoothly across the margin, so a light with a radius wider than the margin doesn't pop as
+/// it enters (`DECISIONS.md`, "3b-GI M5").
+pub fn gi_entry_fade(center: [f32; 2], size: (u32, u32), margin: f32) -> f32 {
+    if margin <= 0.0 {
+        return 1.0;
+    }
+    let along = |at: f32, side: u32| {
+        let side = side as f32;
+        let width = side * margin / (1.0 + 2.0 * margin);
+        let t = (at.min(side - at) / width).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    along(center[0], size.0).min(along(center[1], size.1))
+}
+
 /// A domain's coarse grid, in cells.
 pub fn gi_grid_size(size: (u32, u32)) -> (u32, u32) {
     (size.0.div_ceil(GI_GRID_CELL), size.1.div_ceil(GI_GRID_CELL))

@@ -645,7 +645,8 @@ const GI_FIELD_VIEW_FS: &str = r#"
 /// and shows what it reflects (`reflected`), and blocks; a glow adds emission × the length inside it.
 /// With the sky only above (taps[1].y), a ray leaving by any other side passes nothing.
 /// A merge leaves out upper probes inside occluders. Levels from FIX_UNDER up merge plainly
-/// (`DECISIONS.md`, "3b-GI, the cost spike"). Below it, with a cascade above, the bilinear fix
+/// (`DECISIONS.md`, "3b-GI, the cost spike"), marching the step from where the ray ended to where
+/// each upper probe's ray starts ("3b-GI M5": without this, 63% of the light passed a wall). Below it, with a cascade above, the bilinear fix
 /// (`DECISIONS.md`, "3b-GI M3, the bilinear fix"; R A.2): for each of the four upper probes the
 /// merge blends, the ray runs from this probe's interval start to where that probe's interval
 /// begins, and that probe's four child directions are merged through it. Out: rgb light, a the
@@ -658,6 +659,8 @@ const GI_CASCADE_FS: &str = r#"
 @group(2) @binding(4) var mark_grid: texture_2d<f32>;
 @group(3) @binding(0) var last_surface: texture_2d<f32>;
 @group(3) @binding(1) var gi_albedo: texture_2d<f32>;
+
+var<private> own_light: f32 = 1.0;
 
 fn children(probe: vec2<i32>, j: i32, b: i32) -> vec4<f32> {
     let ub = 2 * b;
@@ -878,8 +881,15 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
             continue;
         }
         let tr = textureLoad(transmittance, texel, 0);
-        let e = textureLoad(emission, texel, 0).rgb * params.taps[0].y;
+        // The step between a plain merge's ray and an upper probe's isn't on any direction's own ray,
+        // so what glows there isn't this direction's light, and an emitter there leaves that probe
+        // merging plainly. A wall that doesn't glow still blocks and reflects.
+        let glow = textureLoad(emission, texel, 0).rgb * params.taps[0].y;
+        let e = glow * own_light;
         if 1.0 - (tr.r + tr.g + tr.b) / 3.0 >= 0.5 {
+            if own_light < 0.5 && max(glow.r, max(glow.g, glow.b)) > 0.0 {
+                return vec4(0.0, 0.0, 0.0, 1.0);
+            }
             light += through * (e + reflected(texel));
             through = 0.0;
             break;
@@ -947,10 +957,35 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
     // From FIX_UNDER up, a plain merge: one ray, the upper probes' average through it.
     if s >= FIX_UNDER {
         let near = march(base, from_base + dir * start, dir * (end - start));
+        if near.a <= 0.0 {
+            return near + vec4(lights, 0.0);
+        }
+        // An upper probe's ray starts away from where this one ends. A wall between the two would let
+        // light through, so that step is marched too, and a wall on it shows what it reflects, as the
+        // bilinear fix's rays do. With nothing within reach of where this ray ends there can be no
+        // such wall, and no more to read.
+        let ended = from_base + dir * end;
+        let ended_texel = base + vec2<i32>(floor(ended));
+        let size = vec2<i32>(params.step);
+        var clear = true;
+        if ended_texel.x >= 0 && ended_texel.y >= 0 && ended_texel.x < size.x && ended_texel.y < size.y {
+            clear = textureLoad(field, ended_texel, 0).r >= 1.5 * up_spacing;
+        }
         var far = vec4(0.0);
         for (var k = 0; k < 4; k++) {
-            if w[k] > 0.0 {
-                far += w[k] * children(clamp(at + vec2(k % 2, k / 2), vec2(0), up - 1), j, b);
+            if w[k] <= 0.0 {
+                continue;
+            }
+            let p = clamp(at + vec2(k % 2, k / 2), vec2(0), up - 1);
+            let above = children(p, j, b);
+            if clear {
+                far += w[k] * above;
+            } else {
+                let across = (vec2<f32>(p) + 0.5) * up_spacing - up_offset - origin;
+                own_light = 0.0;
+                let step = march(base, ended, across);
+                own_light = 1.0;
+                far += w[k] * vec4(step.rgb + step.a * above.rgb, step.a * above.a);
             }
         }
         return vec4(near.rgb + near.a * far.rgb, near.a * far.a) + vec4(lights, 0.0);
@@ -5883,9 +5918,23 @@ impl Renderer {
                         mesh_known,
                         text,
                     );
-                    let spacing = self.gi.as_ref().map_or(1, |g| g.preset.quality().spacing);
-                    gi_tables[i] =
-                        crate::gi::gi_light_table(&added.gi_lights, domain.size, spacing);
+                    let quality = self.gi.as_ref().map(|g| g.preset.quality());
+                    let spacing = quality.map_or(1, |q| q.spacing);
+                    let margin = quality.map_or(0.0, |q| q.margin);
+                    // Lights fade in across the margin, so none pops as it enters.
+                    let lights: Vec<_> = added
+                        .gi_lights
+                        .iter()
+                        .map(|light| {
+                            let fade = crate::gi::gi_entry_fade(light.center, domain.size, margin);
+                            let mut light = *light;
+                            light.color[0] *= fade;
+                            light.color[1] *= fade;
+                            light.color[2] *= fade;
+                            light
+                        })
+                        .collect();
+                    gi_tables[i] = crate::gi::gi_light_table(&lights, domain.size, spacing);
                     gi_runs[i] = Some(batches.append(added));
                 }
             }

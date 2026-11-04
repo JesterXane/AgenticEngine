@@ -16,6 +16,11 @@ path = "src/main.rs"
 name = "gi-level-shots"
 path = "src/shots.rs"
 
+# M5's demo renders: three simple rooms.
+[[bin]]
+name = "gi-level-m5-shots"
+path = "src/m5_shots.rs"
+
 [dependencies]
 engine-core = { path = "../../engine/core" }
 engine-host = { path = "../../engine/host" }

@@ -864,3 +864,29 @@ fn a_rims_fade_is_in_world_units_and_stays_within_the_fields_reach() {
         (GI_RIM_START, GI_FIELD_REACH as f32 - 1.0)
     );
 }
+
+#[test]
+fn a_light_fades_in_across_the_margin() {
+    use engine_render::gi::gi_entry_fade;
+    // A domain 160 by 120 at a 25% margin: a view of 106.67 by 80, margins 26.67 and 20 wide.
+    let (size, margin) = ((160, 120), 0.25);
+    // Anywhere in the view, all of it, up to its edge.
+    assert_eq!(gi_entry_fade([80.0, 60.0], size, margin), 1.0);
+    assert_eq!(gi_entry_fade([27.0, 60.0], size, margin), 1.0);
+    assert_eq!(gi_entry_fade([133.0, 100.0], size, margin), 1.0);
+    // At the domain's edge and beyond, none.
+    assert_eq!(gi_entry_fade([0.0, 60.0], size, margin), 0.0);
+    assert_eq!(gi_entry_fade([-5.0, 60.0], size, margin), 0.0);
+    assert_eq!(gi_entry_fade([80.0, 125.0], size, margin), 0.0);
+    // In between it rises without a step, whichever side it comes from.
+    let mut last = 0.0;
+    for k in 1..=27 {
+        let fade = gi_entry_fade([k as f32, 60.0], size, margin);
+        assert!(fade >= last && fade - last < 0.1, "{k}: {last} to {fade}");
+        assert_eq!(fade, gi_entry_fade([160.0 - k as f32, 60.0], size, margin));
+        last = fade;
+    }
+    assert_eq!(last, 1.0);
+    // With no margin there's nothing to fade across.
+    assert_eq!(gi_entry_fade([0.5, 60.0], size, 0.0), 1.0);
+}
