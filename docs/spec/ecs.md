@@ -40,3 +40,13 @@ Tests: `tests/entity.rs`, `tests/unsafe_policy.rs`.
 - `chunk_stats()` lists each chunk's fill, for overlays and tests.
 
 Tests: `tests/chunk_layout.rs`, `tests/world.rs`.
+
+## Moves (Phase 0 step 3)
+
+- **`insert(entity, value)`** moves the row to the archetype with that component. If the entity already has it, the value is replaced in place and nothing moves. A stale handle returns false and drops `value`.
+- **`remove::<T>(entity)`** moves the row to the archetype without it and returns the value, or `None` if the handle is stale or the entity has none.
+- **Edges:** each archetype records the archetype reached by adding or removing each component, indexed directly by component id. A transition and its reverse are worked out once (`transitions_computed()`). Reaching one component set by different routes gives the same archetype.
+- **Order inside a move** (`Chunk::move_row`): copy shared columns to a new row in the target chunk, write the new value, make that row live, then swap the old row out of its chunk. Values the target has no column for stay just past the old chunk's length in a `Doomed`, dropped only after the world has updated every location, so a panicking `Drop` can't leave a location wrong.
+- **Where it can't be tested yet:** with one component per call, no move drops a value during the move. Coalesced commands (step 7) will, and step 7 tests a panicking `Drop` there.
+
+Tests: `tests/moves.rs`.

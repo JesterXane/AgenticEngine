@@ -15,6 +15,28 @@ pub struct Archetype {
     /// Chunks with room; the last is filled first. Only the last can fill, so a chunk is here
     /// exactly when it has room.
     open: Vec<u32>,
+    /// The archetype reached by adding the component with this index, or [`NO_EDGE`] until
+    /// computed. Indexed directly, since a transition is the hot path of add and remove.
+    add_edges: Vec<u32>,
+    /// The same for removing a component.
+    remove_edges: Vec<u32>,
+}
+
+const NO_EDGE: u32 = u32::MAX;
+
+fn edge(edges: &[u32], component: ComponentId) -> Option<u32> {
+    edges
+        .get(component.index() as usize)
+        .copied()
+        .filter(|to| *to != NO_EDGE)
+}
+
+fn set_edge(edges: &mut Vec<u32>, component: ComponentId, to: u32) {
+    let at = component.index() as usize;
+    if edges.len() <= at {
+        edges.resize(at + 1, NO_EDGE);
+    }
+    edges[at] = to;
 }
 
 impl Archetype {
@@ -33,7 +55,27 @@ impl Archetype {
             layout: ChunkLayout::new(chunk_bytes, &columns)?,
             chunks: Vec::new(),
             open: Vec::new(),
+            add_edges: Vec::new(),
+            remove_edges: Vec::new(),
         })
+    }
+
+    /// The archetype adding this component leads to, if computed yet.
+    pub fn add_edge(&self, component: ComponentId) -> Option<u32> {
+        edge(&self.add_edges, component)
+    }
+
+    /// The archetype removing this component leads to, if computed yet.
+    pub fn remove_edge(&self, component: ComponentId) -> Option<u32> {
+        edge(&self.remove_edges, component)
+    }
+
+    pub fn set_add_edge(&mut self, component: ComponentId, to: u32) {
+        set_edge(&mut self.add_edges, component, to);
+    }
+
+    pub fn set_remove_edge(&mut self, component: ComponentId, to: u32) {
+        set_edge(&mut self.remove_edges, component, to);
     }
 
     pub fn signature(&self) -> &[ComponentId] {

@@ -70,11 +70,20 @@ impl CellSpec {
 /// A zero-sized component's value, for an entity that has it. Panics if `T` has a size. Only
 /// [`Component`]s qualify: spawning one proves a value was made, which is what lets a tag with a
 /// private constructor be read back.
-pub fn tag_value<'a, T: Component>() -> &'a T {
+pub(crate) fn tag_value<'a, T: Component>() -> &'a T {
     assert!(size_of::<T>() == 0, "only a zero-sized component is a tag");
     // SAFETY: `T` has no bytes to read, and a dangling pointer is aligned and valid for zero
     // bytes.
     unsafe { NonNull::<T>::dangling().as_ref() }
+}
+
+/// A zero-sized component's value by value, for an entity losing it. Panics if `T` has a size.
+pub(crate) fn take_tag<T: Component>() -> T {
+    assert!(size_of::<T>() == 0, "only a zero-sized component is a tag");
+    // SAFETY: `T` has no bytes to read, a dangling pointer is aligned and valid for zero bytes,
+    // and the entity having the tag proves a value was made. A tag can't need dropping
+    // (`Components::register` refuses one that does), so nothing is duplicated.
+    unsafe { NonNull::<T>::dangling().read() }
 }
 
 /// One component's place in a chunk.
@@ -365,6 +374,23 @@ impl Chunk {
     /// Removes a row, dropping its values, and moves the last row into its place. Returns the
     /// entity that moved, if one did. Panics if the row isn't live.
     pub fn swap_remove(&mut self, layout: &ChunkLayout, row: u32) -> Option<Entity> {
+        let moved = self.swap_out(layout, row);
+        let last = self.len();
+        for column in &layout.columns {
+            if let Some(drop) = column.spec.drop {
+                // SAFETY: the doomed value is live, now in the last row, past the new length, so
+                // nothing will read or drop it again.
+                unsafe { drop(self.cell(column, last)) };
+            }
+        }
+        moved
+    }
+
+    /// Swaps a row with the last and shortens the chunk by one, so the row's values sit just past
+    /// the new length, still live, for the caller to deal with. The length drops before any value
+    /// is dropped, so a panicking drop leaks the rest rather than dropping twice. Returns the
+    /// entity that moved, if one did. Panics if the row isn't live.
+    fn swap_out(&mut self, layout: &ChunkLayout, row: u32) -> Option<Entity> {
         let len = self.len();
         assert!(row < len, "row {row} is not live in a chunk of {len}");
         let last = len - 1;
@@ -378,8 +404,7 @@ impl Chunk {
         });
         for column in &layout.columns {
             if row != last {
-                // SAFETY: both cells are live and in different rows, so they don't overlap. The
-                // swap leaves the doomed value in the last row, where the loop below drops it.
+                // SAFETY: both cells are live and in different rows, so they don't overlap.
                 unsafe {
                     std::ptr::swap_nonoverlapping(
                         self.cell(column, row),
@@ -389,16 +414,70 @@ impl Chunk {
                 }
             }
         }
-        // Out of range first: a panicking drop then leaks the rest rather than dropping twice.
         self.set_len(last);
-        for column in &layout.columns {
-            if let Some(drop) = column.spec.drop {
-                // SAFETY: the doomed value is live, now in the last row, past the new length, so
-                // nothing will read or drop it again.
-                unsafe { drop(self.cell(column, last)) };
+        moved
+    }
+
+    /// Moves a row to a new row of `dst`, whose layout may differ. Columns both layouts share are
+    /// moved. `write` fills in what only `dst` has. Then the row is swapped out of this chunk.
+    ///
+    /// Returns the new row, the entity that took the old row if one did, and the values only
+    /// this chunk had, which are dropped when that [`Doomed`] goes away, so the caller can
+    /// finish its bookkeeping first. Panics if `write` writes a shared column or misses one of
+    /// `dst`'s, leaving this chunk's row as it was.
+    pub fn move_row<'a>(
+        &'a mut self,
+        layout: &'a ChunkLayout,
+        row: u32,
+        dst: &mut Chunk,
+        dst_layout: &ChunkLayout,
+        write: impl FnOnce(&mut RowWriter<'_>),
+    ) -> (u32, Option<Entity>, Doomed<'a>) {
+        let len = self.len();
+        assert!(row < len, "row {row} is not live in a chunk of {len}");
+        // SAFETY: the row is live, so its entity slot is initialized.
+        let entity = unsafe { self.entity_at(layout, row).read() };
+        let mut writer = dst.begin_row(dst_layout);
+        let dst_row = writer.chunk.len();
+        let mut doomed = 0u128;
+        for (index, column) in layout.columns.iter().enumerate() {
+            match dst_layout.column_of(column.component) {
+                Some(dst_index) => {
+                    let dst_column = dst_layout.column(dst_index);
+                    assert!(
+                        column.spec.type_id == dst_column.spec.type_id,
+                        "one component id, two types"
+                    );
+                    // SAFETY: the source cell is live; the destination cell is in a new row, so
+                    // it's uninitialized and in another block; both hold the same type. The
+                    // source's copy stops counting when it is swapped out below, and until the
+                    // row finishes the destination's doesn't count, so neither can drop twice.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            self.cell(column, row),
+                            writer.chunk.cell(dst_column, dst_row),
+                            column.size as usize,
+                        );
+                    }
+                    writer.written |= 1u128 << dst_index;
+                }
+                None => doomed |= 1u128 << index,
             }
         }
-        moved
+        write(&mut writer);
+        let new_row = writer.finish(entity);
+        let moved = self.swap_out(layout, row);
+        let row = self.len();
+        (
+            new_row,
+            moved,
+            Doomed {
+                chunk: self,
+                layout,
+                row,
+                columns: doomed,
+            },
+        )
     }
 
     /// Drops every live value and frees the block.
@@ -417,6 +496,46 @@ impl Chunk {
         // SAFETY: the block came from `alloc` with this layout's memory and isn't used again,
         // since this call takes the chunk by value.
         unsafe { alloc::dealloc(self.block.as_ptr(), layout.memory()) };
+    }
+}
+
+/// The values a moved row left behind, just past its old chunk's length. They are dropped when
+/// this goes away, and [`Doomed::take`] claims one first.
+#[derive(Debug)]
+pub struct Doomed<'a> {
+    chunk: &'a mut Chunk,
+    layout: &'a ChunkLayout,
+    row: u32,
+    /// A bit per column still holding a live value here.
+    columns: u128,
+}
+
+impl Doomed<'_> {
+    /// The value left in a column. Panics if the column doesn't hold `T` or has no value here.
+    pub fn take<T: 'static>(&mut self, index: u32) -> T {
+        let column = self.layout.checked_column::<T>(index);
+        let bit = 1u128 << index;
+        assert!(self.columns & bit != 0, "column {index} has no value here");
+        self.columns &= !bit;
+        // SAFETY: the bit says the cell is live, the type was checked, and clearing the bit means
+        // nothing here will read or drop it again.
+        unsafe { self.chunk.cell(column, self.row).cast::<T>().read() }
+    }
+}
+
+impl Drop for Doomed<'_> {
+    fn drop(&mut self) {
+        for (index, column) in self.layout.columns.iter().enumerate() {
+            let bit = 1u128 << index;
+            if self.columns & bit != 0 {
+                self.columns &= !bit;
+                if let Some(drop) = column.spec.drop {
+                    // SAFETY: the bit says the cell is live, and clearing it means no later pass
+                    // drops it again, even if this drop panics.
+                    unsafe { drop(self.chunk.cell(column, self.row)) };
+                }
+            }
+        }
     }
 }
 

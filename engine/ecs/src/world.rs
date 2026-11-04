@@ -6,7 +6,7 @@ use crate::bundle::{Bundle, BundleWriter, NO_COLUMN};
 use crate::component::{Component, ComponentId, Components};
 use crate::entity::{Entities, Entity, Location};
 use crate::error::EcsError;
-use crate::storage::{ChunkFetch, tag_value};
+use crate::storage::{ChunkFetch, tag_value, take_tag};
 use std::any::TypeId;
 use std::collections::HashMap;
 
@@ -52,6 +52,7 @@ pub struct World {
     /// Looked up, never iterated, so their order can't reach the simulation.
     by_signature: HashMap<Box<[ComponentId]>, u32>,
     bundles: HashMap<TypeId, BundlePlan>,
+    transitions_computed: u64,
 }
 
 impl Default for World {
@@ -77,6 +78,127 @@ impl World {
             archetypes: Vec::new(),
             by_signature: HashMap::new(),
             bundles: HashMap::new(),
+            transitions_computed: 0,
+        })
+    }
+
+    /// How many archetypes exist.
+    pub fn archetype_count(&self) -> u32 {
+        self.archetypes.len() as u32
+    }
+
+    /// How many add or remove transitions have been worked out. Each is worked out once, and its
+    /// reverse comes with it.
+    pub fn transitions_computed(&self) -> u64 {
+        self.transitions_computed
+    }
+
+    /// The archetype that `from` becomes when `component` is added, computed on first use.
+    fn added(&mut self, from: u32, component: ComponentId) -> u32 {
+        if let Some(to) = self.archetypes[from as usize].add_edge(component) {
+            return to;
+        }
+        let mut signature = self.archetypes[from as usize].signature().to_vec();
+        signature.push(component);
+        let to = self.archetype_for(signature);
+        self.link(from, component, to);
+        to
+    }
+
+    /// The archetype that `from` becomes when `component` is removed, computed on first use.
+    fn removed(&mut self, from: u32, component: ComponentId) -> u32 {
+        if let Some(to) = self.archetypes[from as usize].remove_edge(component) {
+            return to;
+        }
+        let mut signature = self.archetypes[from as usize].signature().to_vec();
+        signature.retain(|id| *id != component);
+        let to = self.archetype_for(signature);
+        self.link(to, component, from);
+        to
+    }
+
+    /// Records the transition both ways: `smaller` plus `component` is `larger`.
+    fn link(&mut self, smaller: u32, component: ComponentId, larger: u32) {
+        self.archetypes[smaller as usize].set_add_edge(component, larger);
+        self.archetypes[larger as usize].set_remove_edge(component, smaller);
+        self.transitions_computed += 1;
+    }
+
+    /// Gives an entity a component, moving its row if it didn't have one and replacing the value
+    /// if it did. Returns false, dropping `value`, if the handle is stale. Panics if the component
+    /// can't be stored.
+    pub fn insert<T: Component>(&mut self, entity: Entity, value: T) -> bool {
+        let Some(at) = self.entities.location(entity) else {
+            return false;
+        };
+        let id = match self.components.register::<T>() {
+            Ok(id) => id,
+            Err(error) => panic!("{error}"),
+        };
+        let from = at.archetype();
+        if self.archetypes[from as usize].has(id) {
+            let archetype = &mut self.archetypes[from as usize];
+            // A tag has no column and its one value has nothing to replace.
+            if let Some(column) = archetype.layout().column_of(id) {
+                let (chunk, layout) = archetype.chunk_and_layout(at.chunk());
+                chunk.column_mut::<T>(layout, column)[at.row() as usize] = value;
+            }
+            return true;
+        }
+        let to = self.added(from, id);
+        let [source, target] = self
+            .archetypes
+            .get_disjoint_mut([from as usize, to as usize])
+            .expect("adding a component leads to another archetype");
+        let target_chunk = target.open_chunk();
+        let target_column = target.layout().column_of(id);
+        let (dst, dst_layout) = target.chunk_and_layout(target_chunk);
+        source.row_removing(at.chunk());
+        let (src, src_layout) = source.chunk_and_layout(at.chunk());
+        let (row, moved, doomed) = src.move_row(src_layout, at.row(), dst, dst_layout, |writer| {
+            if let Some(column) = target_column {
+                writer.write(column, value);
+            }
+        });
+        target.row_added(target_chunk);
+        self.entities
+            .set_location(entity, Location::new(to, target_chunk, row));
+        if let Some(moved) = moved {
+            self.entities.set_location(moved, at);
+        }
+        drop(doomed);
+        true
+    }
+
+    /// Takes a component off an entity, moving its row, and returns it. Returns `None`, doing
+    /// nothing, if the handle is stale or the entity has none.
+    pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
+        let at = self.entities.location(entity)?;
+        let id = self.components.id_of(TypeId::of::<T>())?;
+        let from = at.archetype();
+        if !self.archetypes[from as usize].has(id) {
+            return None;
+        }
+        let to = self.removed(from, id);
+        let [source, target] = self
+            .archetypes
+            .get_disjoint_mut([from as usize, to as usize])
+            .expect("removing a component leads to another archetype");
+        let source_column = source.layout().column_of(id);
+        let target_chunk = target.open_chunk();
+        let (dst, dst_layout) = target.chunk_and_layout(target_chunk);
+        source.row_removing(at.chunk());
+        let (src, src_layout) = source.chunk_and_layout(at.chunk());
+        let (row, moved, mut doomed) = src.move_row(src_layout, at.row(), dst, dst_layout, |_| {});
+        target.row_added(target_chunk);
+        self.entities
+            .set_location(entity, Location::new(to, target_chunk, row));
+        if let Some(moved) = moved {
+            self.entities.set_location(moved, at);
+        }
+        Some(match source_column {
+            Some(column) => doomed.take::<T>(column),
+            None => take_tag::<T>(),
         })
     }
 

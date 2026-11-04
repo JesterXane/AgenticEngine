@@ -9,7 +9,7 @@ mod chunk;
 mod fetch;
 
 pub use chunk::{
-    CellSpec, Chunk, ChunkLayout, Column, HEADER_BYTES, LayoutError, MAX_COLUMNS, RowWriter,
-    tag_value,
+    CellSpec, Chunk, ChunkLayout, Column, Doomed, HEADER_BYTES, LayoutError, MAX_COLUMNS, RowWriter,
 };
+pub(crate) use chunk::{tag_value, take_tag};
 pub use fetch::{ChunkFetch, ChunkParam};
