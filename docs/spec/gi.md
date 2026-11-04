@@ -5,10 +5,12 @@ The design is `docs/design/2d-gi.md`; the decisions are `DECISIONS.md`'s "3b-GI"
 ## Settings and roles (`engine_render::gi`, M2 part a)
 
 Decided (`DECISIONS.md`, "3b-GI M2" rows):
-- **`Renderer::set_gi(Option<Gi>)`**, with `Gi { preset, domains, bounce, sky }`, checked by `Gi::check`. A bad setting is refused and changes nothing; none turns GI off (the default).
+- **`Renderer::set_gi(Option<Gi>)`**, with `Gi { preset, domains, bounce, rim, sky }`, checked by `Gi::check`. A bad setting is refused and changes nothing; none turns GI off (the default).
     - **Presets:** `GiPreset::{Low, Medium, High, Custom(GiQuality { scale, spacing, margin })}`. Low is scale 1/4 with probes 1 apart; Medium 1/2, probes 2 apart; High 1/2, probes 1 apart (`DECISIONS.md`, "3b-GI, the cost spike"; full scale stays reachable through `Custom`). Each reaches 25% past the view on every side.
     - **Domains:** `GiDomain::group(range)` gives each layer group in the range its own domain. Ranges must be non-empty and not overlap.
-    - **Bounce and sky:** `bounce` (at least 0) and `sky` (`GiSky::Ambient`) are stored now and used from M3/M4.
+    - **Bounce:** `bounce`, at least 0, scales reflected light.
+    - **Rim:** `rim`, in world units and at least 0, is how far light reaches into rock (`GI_RIM`, 10, by default; `DECISIONS.md`, "3b-GI, rock and sky").
+    - **Sky:** `GiSky::Ambient` lets rays leaving any side of the domain see the layer's ambient, which suits outdoor scenes. `GiSky::Above` lets only rays leaving through the top see it, which suits caves. A cave taller than the view still takes sky from above until its roof comes into range.
 - **`Scene::set_gi_layers(Vec<GiLayers>)`**: sorted, overlap refused, not blended. Kinds:
     - `occluding(r)`, also what uncovered layers do: occludes, and glows and emitter nodes emit;
     - `emissive_only(r)`: emits, never occludes;
@@ -68,7 +70,7 @@ Seeds are `Rg16Uint` where it renders (WARP, lavapipe, SwiftShader's WebGL2 and 
 - **K2's lights (M3 part c; `DECISIONS.md`, "3b-GI M3, K2's rays and bars" and "the cost spike"):** where a domain has lights, each direction of each probe also walks its own straight ray, not the bilinear fix's skewed ones, through the coarse grid and the marks only: it skips empty grid cells in big steps, steps at most 3.4 × the light's range near a mark (the shortest chord of a mark it should see), and always looks at its interval's end. On reaching a cluster it takes each light whose disc (radius 2 GI texels) overlaps the direction's bin: color × Karis(d) × cone × that share of the bin × 2π / the disc's angle, so the bins average to 3b's light, if the field shows no occluder on the way to the light. Levels hand a light over along ramps of 2 × the level's spacing around each interval's boundary. Lights never occlude. A ray near no light reads no field.
 - **"gi integrate":** irradiance, `Rgba16Float` at the domain's size. Each texel takes the bilinear blend of cascade 0's probes, each the mean of its 4 directions: rgb the mean light, a the sky's visibility. `Renderer::read_gi_irradiance(gpu, group)` reads it back. All the targets are counted in GPU memory.
 
-- **"gi surface", P7 (M3 part b, M4; `DECISIONS.md`, "3b-GI M4, bounce and surfaces"):** `Rgba16Float` at the domain's size. Free texels keep their irradiance. Occluder texels, where a probe sees nothing, walk out along the field's gradient by the depth and gather cascade 1's 16 directions, bilinear between its probes, by their cosines to the surface's way out, over the cosines' sum: even light L gathers L. A walk leaving the domain sees what a ray leaving it does: no light, the whole sky. `Renderer::read_gi_surface(gpu, group)` reads it back.
+- **"gi surface", P7 (M3 part b, M4; `DECISIONS.md`, "3b-GI M4, bounce and surfaces"):** `Rgba16Float` at the domain's size. Free texels keep their irradiance. Occluder texels, where a probe sees nothing, walk out along the field's gradient by the depth and gather cascade 1's 16 directions, bilinear between its probes, by their cosines to the surface's way out, over the cosines' sum: even light L gathers L. A walk leaving the domain sees what a ray leaving it does: no light, and the sky if it's there. Light and sky fade with depth into the occluder, by `gi_rim_texels(rim, texel)`: from 2 GI texels in, so the surface values rays and bounce read keep their value, to the rim in world units, at most the field's reach less one. Below the fade, a texel keeps only its own emission, so rock goes dark and a glowing occluder stays lit (`DECISIONS.md`, "3b-GI, rock and sky"). `Renderer::read_gi_surface(gpu, group)` reads it back.
 - **Bounce (M4):** in the next frame's cascades, an opaque texel a ray hits shows its emission plus the surface light × its albedo × `Gi::bounce`, from the last frame's texels, shifted by the domain's whole-texel move. History starts again when the domain's size or texel changes. Bounce n arrives on frame n, so an albedo of 0.8 is within 5% by frame 15.
 
 ## P8, the read (M3 part b)
@@ -115,6 +117,9 @@ Tests:
     - pixels against the surface light and ambient: the white backdrop and the grey rock's middle, within 5/255 in linear light;
     - a sealed room under ambient: no ambient inside, with its red lamp on 3b's curve within 0.05 and not getting out; 0.4236 in the open, where the room's corners span 55° of the sky; all of it on a wall's outer face, by the Lambertian gather (0.5 within 0.1 on that grey); a layer beyond the ambient's range and a node set unlit keep their color;
     - no "light" pass in the frame's costs, and a "gi read" pass;
+    - rock's rim (`gi_rock_keeps_a_lit_rim_in_world_units`): a lit face with sky, partly lit inside the rim, and exactly nothing past it, at the same world depth at zooms 1 and 2;
+    - a glowing block's middle reads its own emission and no sky, and rock past the field's reach reads exactly nothing;
+    - `GiSky::Above`: the open grid's middle sees 0.25 of the sky within 0.04 (0.273 on WARP; `Ambient` sees 1), a tunnel open at both ends sees none (`Ambient` sees over 0.08), and a gap in its roof lets sky in;
     - the guard at Medium: a wall one GI texel thick with a bright glow on its far side leaves its dark side unlit. Removing the guard reads 0.92 there against 0 further off;
     - a mapped sprite reads the same as a plain one.
 - **K2's table** (`tests/gi.rs`): touching marks cluster transitively, lights outside the domain drop, rows and marks in order, the cap at 2,047, the marks' reach and step, the coarse grid's distances. **Its marks** (all four rasterizers): the index in emission's alpha, nothing in its rgb, and the field unaffected.

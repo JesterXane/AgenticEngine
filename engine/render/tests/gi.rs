@@ -37,6 +37,7 @@ fn gi(preset: GiPreset) -> Gi {
         preset,
         domains: vec![GiDomain::group(1..=3)],
         bounce: 1.0,
+        rim: engine_render::gi::GI_RIM,
         sky: GiSky::Ambient,
     }
 }
@@ -830,4 +831,36 @@ fn a_domains_size_doesnt_change_while_panning() {
             "{t}: {d:?}"
         );
     }
+}
+
+#[test]
+fn a_rim_must_be_finite_and_not_negative() {
+    use engine_render::gi::{GI_RIM, Gi, GiDomain, GiPreset, GiSky};
+    let settings = |rim| Gi {
+        preset: GiPreset::Medium,
+        domains: vec![GiDomain::group(0..=0)],
+        bounce: 1.0,
+        rim,
+        sky: GiSky::Above,
+    };
+    assert!(settings(GI_RIM).check().is_ok());
+    assert!(settings(0.0).check().is_ok());
+    for bad in [-1.0, f32::NAN, f32::INFINITY] {
+        assert!(settings(bad).check().is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_rims_fade_is_in_world_units_and_stays_within_the_fields_reach() {
+    use engine_render::gi::{GI_FIELD_REACH, GI_RIM_START, gi_rim_texels};
+    assert_eq!(gi_rim_texels(10.0, 1.0), (GI_RIM_START, 10.0));
+    assert_eq!(gi_rim_texels(10.0, 0.5), (GI_RIM_START, 20.0));
+    assert_eq!(gi_rim_texels(10.0, 2.0), (GI_RIM_START, 5.0));
+    // A rim too small to span still fades after the surface texels.
+    assert_eq!(gi_rim_texels(0.0, 1.0), (GI_RIM_START, GI_RIM_START + 1.0));
+    // Past the field's reach it can't tell depths apart.
+    assert_eq!(
+        gi_rim_texels(100_000.0, 1.0),
+        (GI_RIM_START, GI_FIELD_REACH as f32 - 1.0)
+    );
 }

@@ -522,8 +522,8 @@ async fn gi_surfaces_take_the_light_just_outside() {
 }
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0x99a10801f14f1d9e),
-    (Rasterizer::WebGpu, 0xed1f906eff5b95a0),
+    (Rasterizer::SwiftShader, 0xccb251ec1c20b0e8),
+    (Rasterizer::WebGpu, 0x666cc22e5c487e5c),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::SwiftShader, 0xf58557a50476011e),
@@ -713,6 +713,55 @@ async fn settle_gi_grid(
     let surface = renderer.read_gi_surface(gpu, 0).await.unwrap();
     let irradiance = renderer.read_gi_irradiance(gpu, 0).await.unwrap();
     (totals, surface, irradiance)
+}
+
+/// One grid scene's domain, surface light and irradiance after a few frames with these settings.
+async fn gi_grid_with(
+    gpu: &engine_render::gpu::Gpu,
+    scene: &engine_testkit::gi_reference::GiScene,
+    rim: f32,
+    sky: engine_render::gi::GiSky,
+) -> (engine_render::gi::Domain, Vec<[f32; 4]>, Vec<[f32; 4]>) {
+    use common::gi::{GI_FULL, GiGrid};
+    use engine_render::gi::{Gi, GiDomain};
+    let mut renderer = common::renderer(gpu, 1);
+    let settings = Gi {
+        preset: GI_FULL,
+        domains: vec![GiDomain::group(0..=0)],
+        bounce: 1.0,
+        rim,
+        sky,
+    };
+    let grid = GiGrid::load_gi(gpu, &mut renderer, scene, settings);
+    let target = Target::new(gpu, grid.size);
+    for _ in 0..6 {
+        grid.draw(gpu, &mut renderer, &target);
+    }
+    let surface = renderer.read_gi_surface(gpu, 0).await.unwrap();
+    let irradiance = renderer.read_gi_irradiance(gpu, 0).await.unwrap();
+    (grid.domain(), surface, irradiance)
+}
+
+#[wasm_bindgen_test]
+async fn gi_rock_keeps_a_rim_and_the_sky_can_stay_above() {
+    // As `tests/gpu.rs`'s, without the zoomed rim.
+    use common::gi::{check_gi_deep_rock, check_gi_glowing_rock, check_gi_open_sky};
+    use common::gi::{check_gi_rim, check_gi_tunnel_sky, gi_deep_rock, gi_glowing_rock};
+    use common::gi::{gi_open, gi_rock, gi_tunnel, gi_tunnel_with_gap};
+    use engine_render::gi::GiSky;
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let (d, surface, _) = gi_grid_with(&gpu, &gi_rock(), 10.0, GiSky::Ambient).await;
+    check_gi_rim(d, &surface, 10.0).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    let (d, surface, _) = gi_grid_with(&gpu, &gi_glowing_rock(), 4.0, GiSky::Ambient).await;
+    check_gi_glowing_rock(d, &surface).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    let (d, surface, _) = gi_grid_with(&gpu, &gi_deep_rock(), 100_000.0, GiSky::Ambient).await;
+    check_gi_deep_rock(d, &surface).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    let (d, _, irradiance) = gi_grid_with(&gpu, &gi_open(), 10.0, GiSky::Above).await;
+    check_gi_open_sky(d, &irradiance, 0.25).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    let (d, _, ambient) = gi_grid_with(&gpu, &gi_tunnel(), 10.0, GiSky::Ambient).await;
+    let (_, _, above) = gi_grid_with(&gpu, &gi_tunnel(), 10.0, GiSky::Above).await;
+    let (_, _, gap) = gi_grid_with(&gpu, &gi_tunnel_with_gap(), 10.0, GiSky::Above).await;
+    check_gi_tunnel_sky(d, &ambient, &above, &gap).unwrap_or_else(|e| panic!("{r:?}: {e}"));
 }
 
 #[wasm_bindgen_test]

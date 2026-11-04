@@ -1045,6 +1045,7 @@ where
         preset,
         domains: vec![GiDomain::group(0..=0)],
         bounce: 1.0,
+        rim: engine_render::gi::GI_RIM,
         sky: GiSky::Ambient,
     }))?;
     let target = Target::new(gpu, size);

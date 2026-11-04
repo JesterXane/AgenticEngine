@@ -446,8 +446,30 @@ fn gi_mark_grid(marks: &[GiMark], (w, h): (u32, u32)) -> Vec<f32> {
 /// What rays leaving a domain see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GiSky {
-    /// The layer's ambient light (decided; used from M3).
+    /// The layer's ambient light, through every side of the domain (decided; used from M3).
     Ambient,
+    /// The layer's ambient light, only for rays leaving through the domain's top: for caves, whose
+    /// off-screen ends would otherwise let sky in (`DECISIONS.md`, "3b-GI, rock and sky"). A cave
+    /// taller than the view still takes sky from above until its roof comes into range.
+    Above,
+}
+
+/// How far light reaches into rock by default, in world units (`DECISIONS.md`, "3b-GI, rock and sky").
+pub const GI_RIM: f32 = 10.0;
+
+/// How many GI texels in from a surface light starts to fade: the surface texels rays and bounce
+/// read keep their value.
+pub const GI_RIM_START: f32 = 2.0;
+
+/// Where surface light begins and ends its fade into rock, in GI texels, for a rim of `rim` world
+/// units on texels `texel` world units wide. The end is past the start, and inside the distance
+/// field's reach, which can't tell depths beyond it apart.
+pub fn gi_rim_texels(rim: f32, texel: f64) -> (f32, f32) {
+    let reach = GI_FIELD_REACH as f32 - 1.0;
+    (
+        GI_RIM_START,
+        (rim / texel as f32).clamp(GI_RIM_START + 1.0, reach),
+    )
 }
 
 /// The renderer's GI settings.
@@ -457,11 +479,14 @@ pub struct Gi {
     pub domains: Vec<GiDomain>,
     /// How much of bounced light counts, at least 0 (0: direct light only; used from M4).
     pub bounce: f32,
+    /// How far light reaches into rock, in world units, at least 0. Rock keeps a lit edge this wide
+    /// and is dark inside it.
+    pub rim: f32,
     pub sky: GiSky,
 }
 
 impl Gi {
-    /// At least one domain, none empty or overlapping; bounce finite and at least 0; a custom
+    /// At least one domain, none empty or overlapping; bounce and rim finite and at least 0; a custom
     /// preset's scale above 0 and at most 1, spacing at least 1, margin finite and at least 0.
     pub fn check(&self) -> Result<(), String> {
         if !(self.bounce.is_finite() && self.bounce >= 0.0) {
@@ -469,6 +494,9 @@ impl Gi {
                 "GI bounce {} isn't finite and at least 0",
                 self.bounce
             ));
+        }
+        if !(self.rim.is_finite() && self.rim >= 0.0) {
+            return Err(format!("GI rim {} isn't finite and at least 0", self.rim));
         }
         if self.domains.is_empty() {
             return Err("GI needs at least one domain".into());

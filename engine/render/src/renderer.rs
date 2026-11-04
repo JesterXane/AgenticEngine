@@ -643,6 +643,7 @@ const GI_FIELD_VIEW_FS: &str = r#"
 /// half-diagonal); within 1.5 texels it steps texel by texel along the grid, so it crosses every
 /// texel the CPU reference's traversal would; an occluder (opacity ≥ 0.5) returns its emission
 /// and shows what it reflects (`reflected`), and blocks; a glow adds emission × the length inside it.
+/// With the sky only above (taps[1].y), a ray leaving by any other side passes nothing.
 /// A merge leaves out upper probes inside occluders. Levels from FIX_UNDER up merge plainly
 /// (`DECISIONS.md`, "3b-GI, the cost spike"). Below it, with a cascade above, the bilinear fix
 /// (`DECISIONS.md`, "3b-GI M3, the bilinear fix"; R A.2): for each of the four upper probes the
@@ -854,6 +855,10 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
         let local = vec2<i32>(floor(q));
         let texel = base + local;
         if texel.x < 0 || texel.y < 0 || texel.x >= size.x || texel.y >= size.y {
+            // With the sky only above (taps[1].y), one leaving by any other side finds none.
+            if params.taps[1].y > 0.5 && texel.y >= 0 {
+                through = 0.0;
+            }
             break;
         }
         let d = textureLoad(field, texel, 0).r;
@@ -1069,7 +1074,9 @@ struct Out {
 /// the field's gradient by the depth, and gather from the free texels in the 5×5 around where they
 /// land: each probe's directions from cascade 0 (group 3), weighted by the cosine to the way out, the
 /// 2D Lambertian rule, so what looks back at the wall doesn't feed it. A walk leaving the domain sees
-/// what a ray leaving it does, no light and the whole sky. Params as P6's.
+/// what a ray leaving it does, no light and the sky if it's there. Light fades with depth into the
+/// rock, leaving a lit rim (`DECISIONS.md`, "3b-GI, rock and sky"). Params as P6's, with taps[1] =
+/// (where the fade begins and ends in texels, the emission's scale, 1 with the sky only above).
 const GI_SURFACE_FS: &str = r#"
 @group(2) @binding(0) var field: texture_2d<f32>;
 @group(2) @binding(1) var emission: texture_2d<f32>;
@@ -1104,12 +1111,9 @@ fn gather(probe: vec2<i32>, n: vec2<f32>) -> vec4<f32> {
     return sum / weight;
 }
 
-@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
-    let size = vec2<i32>(textureDimensions(field));
-    var p = vec2<i32>(in.position.xy);
-    if !blocked(p) {
-        return textureLoad(source, p, 0);
-    }
+// The light on an occluder's texel, gathered where it walks out to.
+fn walked(start: vec2<i32>, size: vec2<i32>) -> vec4<f32> {
+    var p = start;
     var q = vec2<f32>(p) + 0.5;
     var out = vec2(0.0);
     for (var k = 0; k < 8; k++) {
@@ -1130,6 +1134,10 @@ fn gather(probe: vec2<i32>, n: vec2<f32>) -> vec4<f32> {
         q += n * (max(-depth(p, size), 0.0) + 0.5);
         p = vec2<i32>(floor(q));
         if p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y {
+            // With the sky only above (taps[1].w), one leaving by any other side finds none.
+            if params.taps[1].w > 0.5 && p.y >= 0 {
+                return vec4(0.0);
+            }
             return vec4(0.0, 0.0, 0.0, 1.0);
         }
         if !blocked(p) {
@@ -1159,6 +1167,22 @@ fn gather(probe: vec2<i32>, n: vec2<f32>) -> vec4<f32> {
         }
     }
     return vec4(0.0);
+}
+
+// Light reaches a rim into rock, fading with depth from taps[1].x to taps[1].y texels; what lies
+// deeper has no light and no sky but what it emits itself (`DECISIONS.md`, "3b-GI, rock and sky").
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let size = vec2<i32>(textureDimensions(field));
+    let p = vec2<i32>(in.position.xy);
+    if !blocked(p) {
+        return textureLoad(source, p, 0);
+    }
+    let fade = 1.0 - smoothstep(params.taps[1].x, params.taps[1].y, -depth(p, size));
+    let own = vec4(textureLoad(emission, p, 0).rgb * params.taps[1].z, 0.0);
+    if fade <= 0.0 {
+        return own;
+    }
+    return walked(p, size) * fade + own * (1.0 - fade);
 }
 "#;
 
@@ -5966,6 +5990,10 @@ impl Renderer {
                     ],
                     _ => [0.0; 4],
                 };
+                let sky_above = match self.gi.as_ref().map(|g| g.sky) {
+                    Some(crate::gi::GiSky::Above) => 1.0,
+                    _ => 0.0,
+                };
                 let mut slots = Vec::new();
                 for (i, c) in levels.iter().enumerate().rev() {
                     let above = levels.get(i + 1);
@@ -5980,7 +6008,12 @@ impl Renderer {
                     let tap = [probes.1 as f32, gi_emission_scale, up.0 as f32, up.1 as f32];
                     let amount = if above.is_some() { 1.0 } else { 0.0 };
                     let has_lights = if table.lights.is_empty() { 0.0 } else { 1.0 };
-                    let unit = [domain.texel as f32, 0.0, offset.0 as f32, offset.1 as f32];
+                    let unit = [
+                        domain.texel as f32,
+                        sky_above,
+                        offset.0 as f32,
+                        offset.1 as f32,
+                    ];
                     let step = crate::gi::gi_mark_step(gi_spacing);
                     let up_tap = [up_offset.0 as f32, up_offset.1 as f32, has_lights, step];
                     params_slots.push(gi_params(
@@ -6011,12 +6044,15 @@ impl Renderer {
                 let (offset, probes) = placed(&c);
                 let rect = [c.spacing as f32, c.block as f32, 0.0, 0.0];
                 let tap = [offset.0 as f32, offset.1 as f32, 0.0, 0.0];
+                let rim = self.gi.as_ref().map_or(crate::gi::GI_RIM, |g| g.rim);
+                let (fade_from, fade_to) = crate::gi::gi_rim_texels(rim, domain.texel);
+                let fade = [fade_from, fade_to, gi_emission_scale, sky_above];
                 params_slots.push(gi_params(
                     rect,
                     size,
                     probes.0 as f32,
                     probes.1 as f32,
-                    [tap, [0.0; 4], [0.0; 4], [0.0; 4]],
+                    [tap, fade, [0.0; 4], [0.0; 4]],
                 ));
                 (slots, integrate, params_slots.len() - 1)
             })

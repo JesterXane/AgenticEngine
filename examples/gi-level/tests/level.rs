@@ -2,7 +2,7 @@
 //! GI should, on a real (software) rasterizer. It isn't a gate yet, so it holds no goldens.
 
 use engine_render::color::Color;
-use engine_render::gi::GiPreset;
+use engine_render::gi::{GI_RIM, GiPreset, GiSky};
 use engine_render::gpu::{Target, read_rgba};
 use engine_render::light::Light;
 use engine_render::renderer::Renderer;
@@ -119,6 +119,13 @@ fn seen(center: (f64, f64), world: (f64, f64)) -> (f64, f64) {
 }
 
 #[test]
+fn the_level_is_a_cave_whose_sky_comes_from_above_with_rock_dark_inside() {
+    let settings = gi(GiPreset::Medium);
+    assert_eq!(settings.sky, GiSky::Above);
+    assert_eq!(settings.rim, GI_RIM);
+}
+
+#[test]
 fn gi_lights_the_level_where_it_should() {
     let gpu = gpu(Rasterizer::Warp).unwrap();
     let size = (480, 270);
@@ -160,6 +167,16 @@ fn gi_lights_the_level_where_it_should() {
     // Under the gap the sky comes in: bluer and brighter than deep in the left of the room.
     let center = ((GAP.0 + GAP.1) / 2.0, 0.0);
     let rgba = draw(&mut renderer, center);
+    // Rock goes dark inside its lit edge.
+    let inside = patch(
+        &rgba,
+        size,
+        seen(
+            center,
+            (center.0 + 200.0, floor_at(center.0 + 200.0) + 60.0),
+        ),
+    );
+    assert!(inside.iter().all(|v| *v < 0.01), "deep rock: {inside:?}");
     let under = patch(
         &rgba,
         size,

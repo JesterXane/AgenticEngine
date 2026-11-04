@@ -165,6 +165,7 @@ pub fn draw_gi_inputs_scene_at(
             preset,
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
+            rim: engine_render::gi::GI_RIM,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -605,6 +606,7 @@ pub fn draw_gi_glow(
             preset,
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
+            rim: engine_render::gi::GI_RIM,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -734,6 +736,7 @@ pub fn draw_gi_lights(gpu: &Gpu, renderer: &mut Renderer, target: &Target, gi: b
         preset: GI_FULL,
         domains: vec![GiDomain::group(0..=0)],
         bounce: 1.0,
+        rim: engine_render::gi::GI_RIM,
         sky: GiSky::Ambient,
     });
     renderer.set_gi(settings).unwrap();
@@ -946,6 +949,7 @@ pub fn draw_gi_lit_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             preset: GI_FULL,
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
+            rim: engine_render::gi::GI_RIM,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1054,6 +1058,7 @@ pub fn draw_gi_room(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             preset: GI_FULL,
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
+            rim: engine_render::gi::GI_RIM,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1156,6 +1161,7 @@ pub fn draw_gi_guard(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             preset: GiPreset::Medium,
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
+            rim: engine_render::gi::GI_RIM,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1241,6 +1247,7 @@ pub fn draw_gi_mapped(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             preset: GI_FULL,
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
+            rim: engine_render::gi::GI_RIM,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1327,6 +1334,7 @@ pub fn draw_gi_points_walled(
             preset,
             domains: vec![GiDomain::group(0..=0)],
             bounce: 1.0,
+            rim: engine_render::gi::GI_RIM,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1741,6 +1749,7 @@ pub fn draw_gi_pan(
                 preset: GI_FULL,
                 domains: vec![GiDomain::group(0..=0)],
                 bounce: 1.0,
+                rim: engine_render::gi::GI_RIM,
                 sky: GiSky::Ambient,
             }))
             .unwrap();
@@ -2010,6 +2019,7 @@ pub fn check_gi_field_reach(distance: &[f32]) -> Result<(), String> {
 pub struct GiGrid {
     pub size: (u32, u32),
     classes: Vec<([f32; 3], [f32; 3], TextureId)>,
+    quality: engine_render::gi::GiQuality,
 }
 
 impl GiGrid {
@@ -2018,6 +2028,23 @@ impl GiGrid {
         renderer: &mut Renderer,
         scene: &engine_testkit::gi_reference::GiScene,
         bounce: f32,
+    ) -> GiGrid {
+        let gi = Gi {
+            preset: GI_FULL,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce,
+            rim: engine_render::gi::GI_RIM,
+            sky: GiSky::Ambient,
+        };
+        GiGrid::load_gi(gpu, renderer, scene, gi)
+    }
+
+    /// As [`GiGrid::load`], with these GI settings.
+    pub fn load_gi(
+        gpu: &Gpu,
+        renderer: &mut Renderer,
+        scene: &engine_testkit::gi_reference::GiScene,
+        gi: Gi,
     ) -> GiGrid {
         let (w, h) = scene.size;
         let mut classes: Vec<([f32; 3], [f32; 3], TextureId)> = Vec::new();
@@ -2048,17 +2075,12 @@ impl GiGrid {
         renderer
             .set_groups(vec![LayerGroup::new(-10..=10)])
             .unwrap();
-        renderer
-            .set_gi(Some(Gi {
-                preset: GI_FULL,
-                domains: vec![GiDomain::group(0..=0)],
-                bounce,
-                sky: GiSky::Ambient,
-            }))
-            .unwrap();
+        let quality = gi.preset.quality();
+        renderer.set_gi(Some(gi)).unwrap();
         GiGrid {
             size: scene.size,
             classes,
+            quality,
         }
     }
 
@@ -2069,7 +2091,13 @@ impl GiGrid {
             center: (w / 2.0, h / 2.0),
             zoom: 1.0,
         };
-        engine_render::gi::domain(view, (w, h), 1.0, GI_FULL.quality())
+        engine_render::gi::domain(view, (w, h), 1.0, self.quality)
+    }
+
+    /// The domain a frame of this scene has through `view`.
+    pub fn domain_of(&self, view: View) -> engine_render::gi::Domain {
+        let (w, h) = (self.size.0 as f64, self.size.1 as f64);
+        engine_render::gi::domain(view, (w, h), 1.0, self.quality)
     }
 
     /// Draws one frame.
@@ -2357,6 +2385,178 @@ pub fn check_gi_furnace(
     let face = surface[gi_grid_index(d, 3, 64)][0] as f64;
     if (mean - 1.0).abs() > 0.02 || (face - 1.0).abs() > 0.02 {
         return Err(format!("room {mean}, wall {face}"));
+    }
+    Ok(())
+}
+
+/// One GI texel of `field` (as `Renderer::read_gi_surface` returns it) at a world point.
+pub fn gi_texel_at(
+    d: engine_render::gi::Domain,
+    field: &[[f32; 4]],
+    world: (f64, f64),
+) -> [f32; 4] {
+    let x = ((world.0 - d.origin.0) / d.texel).floor() as usize;
+    let y = ((world.1 - d.origin.1) / d.texel).floor() as usize;
+    field[y * d.size.0 as usize + x]
+}
+
+fn gi_fill(
+    scene: &mut engine_testkit::gi_reference::GiScene,
+    x: std::ops::Range<u32>,
+    y: std::ops::Range<u32>,
+    albedo: f32,
+    emission: f32,
+) {
+    let w = scene.size.0;
+    for py in y {
+        for px in x.clone() {
+            let i = (py * w + px) as usize;
+            scene.opacity[i] = [1.0; 3];
+            scene.albedo[i] = [albedo; 3];
+            scene.emission[i] = [emission; 3];
+        }
+    }
+}
+
+/// A block of rock (x and y 40 to 88, albedo 0.5) in the open, lit by a small lamp on its left.
+pub fn gi_rock() -> engine_testkit::gi_reference::GiScene {
+    let mut scene = engine_testkit::gi_reference::GiScene::new((128, 128));
+    gi_fill(&mut scene, 40..88, 40..88, 0.5, 0.0);
+    gi_fill(&mut scene, 12..16, 62..66, 0.0, 6.0);
+    scene
+}
+
+/// A block 16 wide that glows.
+pub fn gi_glowing_rock() -> engine_testkit::gi_reference::GiScene {
+    let mut scene = engine_testkit::gi_reference::GiScene::new((128, 128));
+    gi_fill(&mut scene, 40..88, 40..88, 0.5, 2.0);
+    scene
+}
+
+/// Rock 224 wide, so its middle lies past the distance field's reach, with a lamp on its left.
+pub fn gi_deep_rock() -> engine_testkit::gi_reference::GiScene {
+    let mut scene = engine_testkit::gi_reference::GiScene::new((256, 256));
+    gi_fill(&mut scene, 16..240, 0..256, 0.5, 0.0);
+    gi_fill(&mut scene, 4..8, 124..128, 0.0, 6.0);
+    scene
+}
+
+/// An open grid, but for a speck in its bottom corner, since a group with nothing in it has no GI.
+pub fn gi_open() -> engine_testkit::gi_reference::GiScene {
+    let mut scene = engine_testkit::gi_reference::GiScene::new((128, 128));
+    gi_fill(&mut scene, 1..2, 126..127, 0.5, 0.0);
+    scene
+}
+
+/// A roof and a floor across the grid, open at both ends: a tunnel.
+pub fn gi_tunnel() -> engine_testkit::gi_reference::GiScene {
+    let mut scene = engine_testkit::gi_reference::GiScene::new((128, 128));
+    gi_fill(&mut scene, 0..128, 40..48, 0.5, 0.0);
+    gi_fill(&mut scene, 0..128, 80..88, 0.5, 0.0);
+    scene
+}
+
+/// The tunnel with a gap in its roof, above the grid's middle.
+pub fn gi_tunnel_with_gap() -> engine_testkit::gi_reference::GiScene {
+    let mut scene = engine_testkit::gi_reference::GiScene::new((128, 128));
+    gi_fill(&mut scene, 0..52, 40..48, 0.5, 0.0);
+    gi_fill(&mut scene, 76..128, 40..48, 0.5, 0.0);
+    gi_fill(&mut scene, 0..128, 80..88, 0.5, 0.0);
+    scene
+}
+
+/// Rock's lit edge: at `rim` world units across zooms, a lit face, partly lit just inside, and past
+/// the rim no light and no sky. `d` the frame's domain, `surface` its surface light.
+pub fn check_gi_rim(
+    d: engine_render::gi::Domain,
+    surface: &[[f32; 4]],
+    rim: f64,
+) -> Result<(), String> {
+    let at = |depth: f64| gi_texel_at(d, surface, (40.0 + depth, 64.0));
+    let face = at(0.25);
+    if face[0] < 0.01 || face[3] < 0.01 {
+        return Err(format!("the face should be lit and see sky: {face:?}"));
+    }
+    let inside = at(rim * 0.75);
+    if inside[0] <= 0.0 || inside[0] >= face[0] {
+        return Err(format!("within the rim: {inside:?}, the face {face:?}"));
+    }
+    for depth in [rim + d.texel, rim + 8.0, 24.0] {
+        let past = at(depth);
+        if past != [0.0; 4] {
+            return Err(format!("{depth} into the rock: {past:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// The whole surface light of a glowing block's middle is its own emission, with no sky.
+pub fn check_gi_glowing_rock(
+    d: engine_render::gi::Domain,
+    surface: &[[f32; 4]],
+) -> Result<(), String> {
+    let middle = gi_texel_at(d, surface, (64.0, 64.0));
+    if (middle[0] - 2.0).abs() > 0.02 || middle[3] != 0.0 {
+        return Err(format!(
+            "the glow's middle: {middle:?}, expected 2 and no sky"
+        ));
+    }
+    Ok(())
+}
+
+/// Past the field's reach rock reads nothing, however wide the rim.
+pub fn check_gi_deep_rock(
+    d: engine_render::gi::Domain,
+    surface: &[[f32; 4]],
+) -> Result<(), String> {
+    for x in [90.0, 128.0, 166.0] {
+        let got = gi_texel_at(d, surface, (x, 128.0));
+        if got != [0.0; 4] {
+            return Err(format!("deep rock at {x}: {got:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// With `GiSky::Above`, an open square domain's middle sees the quarter of directions that leave
+/// through its top, and with `GiSky::Ambient` all of them.
+pub fn check_gi_open_sky(
+    d: engine_render::gi::Domain,
+    irradiance: &[[f32; 4]],
+    want: f32,
+) -> Result<(), String> {
+    let got = gi_texel_at(d, irradiance, (64.0, 64.0))[3];
+    eprintln!("GI sky in the open: {got}, expected {want}");
+    if (got - want).abs() > 0.04 {
+        return Err(format!("the sky in the open: {got}, expected {want}"));
+    }
+    Ok(())
+}
+
+/// A tunnel's middle sees sky through its open ends with `GiSky::Ambient`, and none with
+/// `GiSky::Above`; a gap in its roof lets sky in with either.
+pub fn check_gi_tunnel_sky(
+    d: engine_render::gi::Domain,
+    ambient: &[[f32; 4]],
+    above: &[[f32; 4]],
+    gap: &[[f32; 4]],
+) -> Result<(), String> {
+    let middle = (20.0, 64.0);
+    let ends = gi_texel_at(d, ambient, middle)[3];
+    if ends < 0.08 {
+        return Err(format!(
+            "with Ambient, the tunnel's ends should show sky: {ends}"
+        ));
+    }
+    let closed = gi_texel_at(d, above, middle)[3];
+    if closed > 0.002 {
+        return Err(format!(
+            "with Above, the tunnel's ends showed sky: {closed}"
+        ));
+    }
+    let under = gi_texel_at(d, gap, (64.0, 64.0))[3];
+    if under < 0.1 {
+        return Err(format!("with Above, the gap should show sky: {under}"));
     }
     Ok(())
 }
