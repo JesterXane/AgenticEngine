@@ -9,7 +9,7 @@
    - **Red, green, refactor:** for every feature or bug fix, write a failing test first, then the code to pass it, then clean up. A bug fix starts with a test that reproduces the bug.
    - **Logic tests** run with `cargo test`. Engine logic stays in plain crates that run headless, with no window or GPU, so it can be tested directly.
    - **Drawing and audio tests** use stand-ins: a recording render backend that logs draw commands, and a recording audio sink. Pixel-level checks render offscreen, natively and in headless Chrome for the web build.
-   - **Replay test:** the native and WebAssembly builds must reach identical state hashes from the same inputs.
+   - **Replay test:** each build reaches the same state hashes from the same inputs, every run. Native and WebAssembly may differ from each other (decided Nov 4); today's shared goldens stay until they first diverge, then each target gets its own.
    - **Golden hashes** live as constants in test code. Changing one means simulation behavior changed: the commit message must say what changed and why.
    - During development, run only the test files affected by the change. Run the full suite (`cargo xtask check`) before every commit. Never skip, weaken, or delete a test to get a pass.
 6. **Facts need sources.** When you state a fact about a browser, an API, another engine or a paper, cite the page you opened. If you couldn't confirm it, say "not confirmed". Label your own design ideas and judgments as such.

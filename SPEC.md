@@ -41,7 +41,7 @@ Research behind this spec: the Claude Doc "Agentic Indie Engine: AI-Built Styliz
 
 ## Language and runtime
 
-**Decided** (Oct 30): **Rust**, rendering through **wgpu**. Steam builds are native (Vulkan, Metal, D3D12). Browser builds are WebAssembly on a WebGL2 baseline, with WebGPU as an upgrade where present. Steam builds may add native-only effects above that baseline. Simulation replays must be bit-identical across the web and native builds. Consoles are not a near-term target. The study behind the choice, with sources, is `reports/Engine language and platform choice.md`. Meat Grinder's JavaScript becomes a reference for techniques; its code is not ported line for line.
+**Decided** (Oct 30): **Rust**, rendering through **wgpu**. Steam builds are native (Vulkan, Metal, D3D12). Browser builds are WebAssembly on a WebGL2 baseline, with WebGPU as an upgrade where present. Steam builds may add native-only effects above that baseline. Each build reproduces its own simulation replays exactly; web and native may differ from each other, and native PC games should look better (**Decided** Nov 4, replacing bit-identical replays across builds; `DECISIONS.md`). Consoles are not a near-term target. The study behind the choice, with sources, is `reports/Engine language and platform choice.md`. Meat Grinder's JavaScript becomes a reference for techniques; its code is not ported line for line.
 
 **Decided** (Oct 30): the platform layer is winit (windows, keyboard, pointer, web canvas) plus gilrs (gamepads), with Valve's Steam Input API on Steam builds.
 
