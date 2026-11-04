@@ -202,6 +202,7 @@ fn the_bench_takes_a_floor_a_device_frames_save_and_compare() {
             save: false,
             compare: None,
             gi_lights: false,
+            preset: None,
         }
     );
     let args = [
@@ -488,4 +489,15 @@ fn gi_light_rooms_are_seeded_and_counted() {
             .iter()
             .all(|(_, (x, y))| x.abs() < 640.0 && y.abs() < 360.0)
     );
+}
+
+#[test]
+fn the_bench_takes_a_gi_preset_by_name() {
+    use engine_render::gi::GiPreset;
+    use look_test::bench::BenchArgs;
+    assert_eq!(BenchArgs::parse(&[]).unwrap().preset, None);
+    let parsed = BenchArgs::parse(&["--gi-lights", "--preset", "ultra"]).unwrap();
+    assert_eq!(parsed.preset, Some(GiPreset::Ultra));
+    assert!(BenchArgs::parse(&["--preset", "huge"]).is_err());
+    assert!(BenchArgs::parse(&["--preset"]).is_err());
 }

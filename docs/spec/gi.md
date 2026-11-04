@@ -6,7 +6,7 @@ The design is `docs/design/2d-gi.md`; the decisions are `DECISIONS.md`'s "3b-GI"
 
 Decided (`DECISIONS.md`, "3b-GI M2" rows):
 - **`Renderer::set_gi(Option<Gi>)`**, with `Gi { preset, domains, bounce, rim, disc_budget, sky }`, checked by `Gi::check`. A bad setting is refused and changes nothing; none turns GI off (the default).
-    - **Presets:** `GiPreset::{Low, Medium, High, Custom(GiQuality { scale, spacing, margin })}`. Low is scale 1/4 with probes 1 apart; Medium 1/2, probes 2 apart; High 1/2, probes 1 apart (`DECISIONS.md`, "3b-GI, the cost spike"; full scale stays reachable through `Custom`). Each reaches 25% past the view on every side.
+    - **Presets:** `GiPreset::{Low, Medium, High, Ultra, Custom(GiQuality { scale, spacing, margin })}`. Ultra is full scale with probes 1 apart, native, for GPUs above the desktop floor (`DECISIONS.md`, "Native comes first"). Low is scale 1/4 with probes 1 apart; Medium 1/2, probes 2 apart; High 1/2, probes 1 apart (`DECISIONS.md`, "3b-GI, the cost spike"; full scale stays reachable through `Custom`). Each reaches 25% past the view on every side.
     - **Domains:** `GiDomain::group(range)` gives each layer group in the range its own domain. Ranges must be non-empty and not overlap.
     - **Bounce:** `bounce`, at least 0, scales reflected light.
     - **Rim:** `rim`, in world units and at least 0, is how far light reaches into rock (`GI_RIM`, 10, by default; `DECISIONS.md`, "3b-GI, rock and sky").

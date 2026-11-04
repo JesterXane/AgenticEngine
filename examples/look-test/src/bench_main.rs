@@ -89,11 +89,11 @@ fn gi_lights(args: &look_test::bench::BenchArgs, root: &std::path::Path) -> Resu
     let gpu = native_gpu()?;
     let (key, info) = native_device(&gpu);
     let size = args.floor.size();
-    let preset = if args.floor == Floor::Desktop {
+    let preset = args.preset.unwrap_or(if args.floor == Floor::Desktop {
         GiPreset::High
     } else {
         GiPreset::Medium
-    };
+    });
     let runs_wanted = args.runs.unwrap_or(3);
     let mut runs = Vec::new();
     for i in 0..runs_wanted {

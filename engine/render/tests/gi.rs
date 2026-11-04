@@ -1025,3 +1025,14 @@ fn small_glowing_shapes_become_discs_up_to_the_budget() {
     assert_eq!((one.instances.len(), one.gi_lights.len()), (4, 1));
     assert_eq!(one.gi_lights[0].center, disc.center);
 }
+
+#[test]
+fn ultra_is_full_scale_with_probes_one_apart() {
+    use engine_render::gi::GiPreset;
+    let quality = GiPreset::Ultra.quality();
+    assert_eq!(
+        (quality.scale, quality.spacing, quality.margin),
+        (1.0, 1, 0.25)
+    );
+    assert_eq!(GiPreset::High.quality().scale, 0.5);
+}

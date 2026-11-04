@@ -653,11 +653,26 @@ pub struct BenchArgs {
     pub compare: Option<String>,
     /// Runs GI's 1-to-1,000-light scenes instead of the look test's (design 3.3).
     pub gi_lights: bool,
+    /// `--gi-lights`' preset, overriding the floor's: low, medium, high or ultra.
+    pub preset: Option<GiPreset>,
+}
+
+/// A GI preset by its name.
+pub fn gi_preset_named(name: &str) -> Result<GiPreset, String> {
+    match name {
+        "low" => Ok(GiPreset::Low),
+        "medium" => Ok(GiPreset::Medium),
+        "high" => Ok(GiPreset::High),
+        "ultra" => Ok(GiPreset::Ultra),
+        _ => Err(format!(
+            "`{name}` isn't a preset: low, medium, high or ultra"
+        )),
+    }
 }
 
 impl BenchArgs {
     /// Reads `--floor <name>`, `--device <key>`, `--frames <warm-up> <measured>`, `--runs <n>`,
-    /// `--save`, `--compare <file>` and `--gi-lights`.
+    /// `--save`, `--compare <file>`, `--gi-lights` and `--preset <name>`.
     pub fn parse(args: &[&str]) -> Result<BenchArgs, String> {
         let mut parsed = BenchArgs {
             floor: Floor::Desktop,
@@ -667,6 +682,7 @@ impl BenchArgs {
             save: false,
             compare: None,
             gi_lights: false,
+            preset: None,
         };
         let mut rest = args.iter();
         while let Some(&arg) = rest.next() {
@@ -697,6 +713,7 @@ impl BenchArgs {
                 "--save" => parsed.save = true,
                 "--compare" => parsed.compare = Some(value()?.to_string()),
                 "--gi-lights" => parsed.gi_lights = true,
+                "--preset" => parsed.preset = Some(gi_preset_named(value()?)?),
                 _ => return Err(format!("unknown argument `{arg}`")),
             }
         }
@@ -1023,6 +1040,20 @@ pub fn gi_lights_misses(scenes: &[SceneResult]) -> Vec<String> {
 }
 
 /// Renders design 3.3's scenes at `size`, GI at `preset`, and measures them.
+/// What GI's scenes held in offscreen targets, for design 3.4's memory budgets. Native only: the web
+/// page reports through its own table.
+fn say_gi_memory(preset: GiPreset, size: (u32, u32), targets: u64) {
+    #[cfg(not(target_arch = "wasm32"))]
+    println!(
+        "gi memory at {preset:?}, {}x{}: {:.1} MiB in targets",
+        size.0,
+        size.1,
+        targets as f64 / (1024.0 * 1024.0)
+    );
+    #[cfg(target_arch = "wasm32")]
+    let _ = (preset, size, targets);
+}
+
 pub async fn run_gi_lights<P, F>(
     gpu: &Gpu,
     size: (u32, u32),
@@ -1086,6 +1117,8 @@ where
         );
         scenes.push(result.await?);
     }
+    let memory = renderer.gpu_memory();
+    say_gi_memory(preset, size, memory.targets);
     Ok(scenes)
 }
 

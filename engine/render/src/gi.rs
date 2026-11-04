@@ -35,6 +35,9 @@ pub enum GiPreset {
     Medium,
     /// GI scale 1/2, probes 1 apart (`DECISIONS.md`, "3b-GI, the cost spike").
     High,
+    /// Full scale, probes 1 apart: native, for GPUs above the desktop floor (`DECISIONS.md`, "Native
+    /// comes first").
+    Ultra,
     Custom(GiQuality),
 }
 
@@ -49,6 +52,7 @@ impl GiPreset {
             GiPreset::Low => preset(0.25, 1),
             GiPreset::Medium => preset(0.5, 2),
             GiPreset::High => preset(0.5, 1),
+            GiPreset::Ultra => preset(1.0, 1),
             GiPreset::Custom(quality) => quality,
         }
     }
