@@ -7,6 +7,7 @@
 //! world drops.
 
 use crate::component::{Component, SharedComponent};
+use crate::fast_hash::FastMap;
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
@@ -72,7 +73,7 @@ impl<T: SharedComponent> Store<T> {
 #[derive(Default)]
 pub struct SharedStores {
     /// Looked up by type, never iterated, so its order can't reach the simulation.
-    stores: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    stores: FastMap<TypeId, Box<dyn Any + Send + Sync>>,
     lints: Vec<String>,
 }
 

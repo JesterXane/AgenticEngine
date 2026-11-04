@@ -136,3 +136,26 @@ Tests: `tests/sparse.rs`.
 `tests/fuzz_commands.rs` drives a world with PCG32-chosen spawns, despawns, moves, toggles, sparse and shared changes and command bursts, checking every entity against a plain model every 50 steps, along with a live-value count that catches a value dropped twice or never. It runs 24 seeds of 6,000 steps natively and on Wasm, and 3 seeds of 300 steps under Miri. A failure names its seed and step, so it replays exactly. A second test checks that one seed gives one layout.
 
 Tests: `tests/commands.rs`, `tests/fuzz_commands.rs`.
+
+## Benchmarks (`benches/ecs-compare`, Phase 0 step 8)
+
+**Decided** Nov 4 (`DECISIONS.md`, "ECS benchmarks").
+
+- **`cargo xtask bench-ecs`** times `engine-ecs` against `bevy_ecs =0.20.1` and `hecs =0.11.2` on the same machine. The crate is its own workspace, listed under `exclude`, so those libraries never reach a game or the full suite. Flags: `--rounds <n>` (default 101), `--save`, `--check`, `--device <name>`, `--chunks`.
+- **Method:** each round times every ECS once, starting from a different one each round. Iteration gets an untimed warm pass. Commands run a warm-up cycle first, so buffers have the capacity a game's would by its second frame. A scenario's ratio to `bevy_ecs` is the median of each round's own ratio, so a slow stretch of the machine hits both sides. The target compares that ratio.
+- **Targets:** "Match" passes at 1.10x or below, reading the plan's "match or beat" together with its 10% floor (my reading). "Beat" passes below 1.00x. The add-and-remove target is split in three: plain add and remove must match, while enable bits and coalesced commands must beat, since those are what the plan credits.
+- **Baselines:** `--save` writes `benches/ecs-compare/baselines/<device>.txt`, and `--check` fails a scenario more than 5% slower than it. Timings on one laptop vary, so run it at phase gates, not on every commit.
+- **What the numbers don't yet show:** `bevy_ecs` keeps change-detection ticks on `&mut` access and this ECS doesn't until Phase 2, so the iterate and add-remove leads will narrow. `for_each_chunk` is a stand-in until Phase 1's queries. The comparison is on one Windows laptop, single-threaded, with other work on the machine.
+
+## Speed work the benchmarks led to (Phase 0 step 8)
+
+Measured rather than assumed. A first run missed four scenarios, with commands at 5.25x.
+
+- **`#[inline]`** on small hot functions, so a game calling them from another crate needn't turn on link-time optimization. This sped up nearly every scenario.
+- **`fast_hash`:** a multiply-and-rotate hash for internal lookups by small keys, in place of the default hash.
+- **Commands hold no boxes:** one boxed value cost 68 ns here, so values wait in one `Vec` per value type inside the buffer.
+- **Fold tables:** a flat per-slot table replaces hashing for existing entities, kept in the world so a frame reuses the last one's capacity. The last transition worked out is cached, since a run of entities usually changes the same way.
+- **Moves:** one walk pairs the two sorted column lists, and only values that must survive are swapped.
+- **Bulk spawn** fills one chunk at a time.
+
+Tests: `benches/ecs-compare/src/lib.rs` (medians, targets, paired ratios, baselines), `tests/fast_hash.rs`.

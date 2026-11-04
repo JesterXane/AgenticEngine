@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["engine/core", "engine/ecs", "engine/host", "engine/platform", "engine/render", "engine/testkit", "examples/host-demo", "examples/gi-level", "examples/look-test", "examples/sample-game", "xtask"]
+# Its own workspace, so the libraries it compares against never reach a game or the full suite.
+exclude = ["benches/ecs-compare"]
 
 [workspace.package]
 edition = "2024"

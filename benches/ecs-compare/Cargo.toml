@@ -1,0 +1,20 @@
+# The ECS benchmarks against other ECSs (`DECISIONS.md`, "ECS benchmarks"). Its own workspace, listed
+# under `exclude` in the root manifest, so these libraries never reach a game or the full suite.
+# Run with `cargo xtask bench-ecs`.
+[package]
+name = "ecs-compare"
+version = "0.1.0"
+description = "Times engine-ecs against bevy_ecs and hecs on the same machine"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[workspace]
+
+[dependencies]
+engine-ecs = { path = "../../engine/ecs" }
+bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std"] }
+hecs = "=0.11.2"
+
+[profile.release]
+debug = false

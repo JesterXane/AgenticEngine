@@ -6,8 +6,8 @@
 
 use crate::component::Component;
 use crate::entity::Entity;
+use crate::fast_hash::FastMap;
 use std::any::{Any, TypeId};
-use std::collections::HashMap;
 
 /// Slots per page of the index, so a set touching few slots allocates few pages (my judgment).
 const PAGE_SLOTS: usize = 4096;
@@ -102,7 +102,7 @@ pub struct SparseSets {
     /// In first-use order, which is the order a despawn drops them in.
     sets: Vec<Box<dyn AnySet>>,
     /// Looked up, never iterated, so its order can't reach the simulation.
-    by_type: HashMap<TypeId, usize>,
+    by_type: FastMap<TypeId, usize>,
 }
 
 impl std::fmt::Debug for SparseSets {

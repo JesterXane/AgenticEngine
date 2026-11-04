@@ -270,6 +270,64 @@ fn commands_on_a_handle_that_went_stale_do_nothing() {
 }
 
 #[test]
+fn a_stale_handle_and_the_live_one_in_its_slot_stay_separate() {
+    let drops = Arc::new(AtomicUsize::new(0));
+    let mut world = World::new();
+    let stale = world.spawn(Health(1));
+    world.despawn(stale);
+    let live = world.spawn(Health(2));
+    assert_eq!(stale.index(), live.index());
+
+    let mut buffer = CommandBuffer::new();
+    buffer.insert(live, Armor(1));
+    buffer.insert(stale, Counted(drops.clone()));
+    buffer.insert(live, Speed(2));
+    buffer.insert(stale, Armor(9));
+    buffer.despawn(stale);
+    world.apply(&mut buffer);
+
+    assert!(world.contains(live));
+    assert_eq!(world.get::<Armor>(live), Some(&Armor(1)));
+    assert_eq!(world.get::<Speed>(live), Some(&Speed(2)));
+    assert_eq!(world.get::<Counted>(live).map(|_| ()), None);
+    assert_eq!(count(&drops), 1);
+}
+
+#[test]
+fn a_buffer_can_be_applied_many_times() {
+    let mut world = World::new();
+    let e = world.spawn(Health(1));
+    let mut buffer = CommandBuffer::new();
+    for i in 0..5 {
+        buffer.insert(e, Armor(i));
+        world.apply(&mut buffer);
+        assert_eq!(world.get::<Armor>(e), Some(&Armor(i)));
+        buffer.remove::<Armor>(e);
+        world.apply(&mut buffer);
+        assert_eq!(world.get::<Armor>(e), None);
+    }
+    assert_eq!(world.row_moves(), 10);
+}
+
+#[test]
+fn one_buffer_can_go_to_two_worlds() {
+    // Component ids are per world, so nothing about a buffer may carry a world's ids across.
+    let mut first = World::new();
+    first.register::<Speed>().unwrap();
+    let a = first.spawn(Health(1));
+    let mut second = World::new();
+    let b = second.spawn(Armor(1));
+
+    let mut buffer = CommandBuffer::new();
+    buffer.insert(a, Armor(5));
+    first.apply(&mut buffer);
+    buffer.insert(b, Armor(6));
+    second.apply(&mut buffer);
+    assert_eq!(first.get::<Armor>(a), Some(&Armor(5)));
+    assert_eq!(second.get::<Armor>(b), Some(&Armor(6)));
+}
+
+#[test]
 fn commands_reach_every_storage_kind() {
     let mut world = World::new();
     let existing = world.spawn(Health(1));

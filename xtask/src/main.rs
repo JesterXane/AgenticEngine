@@ -63,6 +63,8 @@ enum Task {
     GenLookArt,
     /// The timing harness: `look-test-bench` in release with these arguments.
     Bench(Vec<String>),
+    /// `ecs-compare` in release with these arguments (`DECISIONS.md`, "ECS benchmarks").
+    BenchEcs(Vec<String>),
     /// [`web::package_itch`]: the look test's web build as an itch.io upload.
     PackageItch,
     /// [`gi_reference::run`]: the 3b-GI CPU references (all, or `only` the one named), in
@@ -72,7 +74,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask fetch-tools |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -93,6 +95,7 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         }
         [task] if task == "gen-look-art" => Ok(Task::GenLookArt),
         [task, rest @ ..] if task == "bench" => Ok(Task::Bench(rest.to_vec())),
+        [task, rest @ ..] if task == "bench-ecs" => Ok(Task::BenchEcs(rest.to_vec())),
         [task] if task == "package-itch" => Ok(Task::PackageItch),
         [task] if task == "gi-reference" => Ok(Task::GiReference { only: None }),
         [task, flag, name] if task == "gi-reference" && flag == "--only" => Ok(Task::GiReference {
@@ -331,6 +334,28 @@ fn main() -> ExitCode {
     match parse_task(&args) {
         Ok(Task::Check) => run(&check_steps()),
         Ok(Task::CheckEcs) => run(&ecs_steps()),
+        Ok(Task::BenchEcs(args)) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            let manifest = root().join("benches/ecs-compare/Cargo.toml");
+            let status = Command::new(cargo)
+                .args(["run", "--release", "--manifest-path"])
+                .arg(manifest)
+                .env("CARGO_TARGET_DIR", root().join("target/ecs-compare"))
+                .arg("--")
+                .args(args)
+                .status();
+            match status {
+                Ok(status) if status.success() => ExitCode::SUCCESS,
+                Ok(status) => {
+                    eprintln!("FAILED: bench-ecs: {status}");
+                    ExitCode::FAILURE
+                }
+                Err(error) => {
+                    eprintln!("FAILED: could not start cargo: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Task::FetchTools) => match tools::fetch_all(&root()) {
             Ok(_) => {
                 eprintln!("All tools are installed.");
@@ -610,6 +635,18 @@ mod tests {
                 other => panic!("{} runs {other:?}", step.name),
             }
         }
+    }
+
+    #[test]
+    fn bench_ecs_passes_its_arguments_along() {
+        assert_eq!(
+            parse_task(&["bench-ecs".into(), "--rounds".into(), "3".into()]),
+            Ok(Task::BenchEcs(vec!["--rounds".into(), "3".into()]))
+        );
+        assert_eq!(
+            parse_task(&["bench-ecs".into()]),
+            Ok(Task::BenchEcs(vec![]))
+        );
     }
 
     #[test]

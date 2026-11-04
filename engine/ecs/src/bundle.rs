@@ -1,7 +1,7 @@
 //! A set of components spawned together: one component or a tuple of them.
 
 use crate::archetype::GroupKey;
-use crate::commands::{CommandItem, ConstItem, Pended, PerChunkItem, RowItem, SharedItem};
+use crate::commands::{ConstItem, ItemRef, ItemStores, Pended, PerChunkItem, RowItem, SharedItem};
 use crate::component::{
     ChunkComponent, Component, ComponentId, Components, SharedComponent, Storage,
 };
@@ -27,8 +27,8 @@ pub trait BundleItem: Send + Sync + 'static {
     /// Writes this item's value in the next planned place.
     fn write(self, writer: &mut BundleWriter<'_, '_>);
 
-    /// This item with its type erased, for a command buffer.
-    fn into_item(self) -> Box<dyn CommandItem>;
+    /// Files this item in a command buffer's waiting values.
+    fn record(self, items: &mut ItemStores) -> ItemRef;
 }
 
 impl<T: Component> BundleItem for T {
@@ -55,8 +55,8 @@ impl<T: Component> BundleItem for T {
         }
     }
 
-    fn into_item(self) -> Box<dyn CommandItem> {
-        Box::new(RowItem(self))
+    fn record(self, items: &mut ItemStores) -> ItemRef {
+        items.push(RowItem(self))
     }
 }
 
@@ -87,8 +87,8 @@ impl<T: ChunkComponent> BundleItem for PerChunk<T> {
         writer.next += 1;
     }
 
-    fn into_item(self) -> Box<dyn CommandItem> {
-        Box::new(PerChunkItem::<T>(PhantomData))
+    fn record(self, items: &mut ItemStores) -> ItemRef {
+        items.push(PerChunkItem::<T>(PhantomData))
     }
 }
 
@@ -114,8 +114,8 @@ impl<T: SharedComponent> BundleItem for Shared<T> {
         writer.put(reference);
     }
 
-    fn into_item(self) -> Box<dyn CommandItem> {
-        Box::new(SharedItem(Pended::Value(self.0)))
+    fn record(self, items: &mut ItemStores) -> ItemRef {
+        items.push(SharedItem(Pended::Value(self.0)))
     }
 }
 
@@ -148,8 +148,8 @@ impl<T: SharedComponent> BundleItem for ConstShared<T> {
         writer.next += 1;
     }
 
-    fn into_item(self) -> Box<dyn CommandItem> {
-        Box::new(ConstItem(self.0))
+    fn record(self, items: &mut ItemStores) -> ItemRef {
+        items.push(ConstItem(self.0))
     }
 }
 
@@ -185,8 +185,8 @@ pub trait Bundle: Send + Sync + 'static {
 
     fn write(self, writer: &mut BundleWriter<'_, '_>);
 
-    /// This bundle's items with their types erased, for a command buffer.
-    fn into_items(self, out: &mut Vec<Box<dyn CommandItem>>);
+    /// Files this bundle's items in a command buffer's waiting values, handing each to `out`.
+    fn record(self, items: &mut ItemStores, out: &mut dyn FnMut(ItemRef));
 }
 
 impl<T: BundleItem> Bundle for T {
@@ -202,8 +202,8 @@ impl<T: BundleItem> Bundle for T {
         BundleItem::write(self, writer);
     }
 
-    fn into_items(self, out: &mut Vec<Box<dyn CommandItem>>) {
-        out.push(self.into_item());
+    fn record(self, items: &mut ItemStores, out: &mut dyn FnMut(ItemRef)) {
+        out(BundleItem::record(self, items));
     }
 }
 
@@ -216,7 +216,7 @@ impl Bundle for () {
 
     fn write(self, _: &mut BundleWriter<'_, '_>) {}
 
-    fn into_items(self, _: &mut Vec<Box<dyn CommandItem>>) {}
+    fn record(self, _: &mut ItemStores, _: &mut dyn FnMut(ItemRef)) {}
 }
 
 macro_rules! tuple_bundle {
@@ -243,8 +243,8 @@ macro_rules! tuple_bundle {
                 $(BundleItem::write(self.$index, writer);)+
             }
 
-            fn into_items(self, out: &mut Vec<Box<dyn CommandItem>>) {
-                $(out.push(self.$index.into_item());)+
+            fn record(self, items: &mut ItemStores, out: &mut dyn FnMut(ItemRef)) {
+                $(out(BundleItem::record(self.$index, items));)+
             }
         }
     };

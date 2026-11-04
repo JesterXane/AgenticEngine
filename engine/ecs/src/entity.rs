@@ -20,21 +20,25 @@ pub struct Entity {
 
 impl Entity {
     /// The slot this handle names.
+    #[inline]
     pub fn index(self) -> u32 {
         self.index
     }
 
     /// How many times that slot had been freed when this handle was made.
+    #[inline]
     pub fn generation(self) -> u32 {
         self.generation
     }
 
     /// The handle as one number: the index in the low half, the generation in the high half.
+    #[inline]
     pub fn to_bits(self) -> u64 {
         u64::from(self.index) | (u64::from(self.generation) << 32)
     }
 
     /// The handle [`Entity::to_bits`] made.
+    #[inline]
     pub fn from_bits(bits: u64) -> Entity {
         Entity {
             index: bits as u32,
@@ -64,6 +68,7 @@ impl Location {
     pub const UNPLACED: Location = Location(u64::MAX);
 
     /// Panics if a part is past its `MAX_` constant.
+    #[inline]
     pub fn new(archetype: u32, chunk: u32, row: u32) -> Location {
         assert!(
             archetype <= Location::MAX_ARCHETYPE,
@@ -84,14 +89,17 @@ impl Location {
         )
     }
 
+    #[inline]
     pub fn archetype(self) -> u32 {
         (self.0 >> (ROW_BITS + CHUNK_BITS)) as u32
     }
 
+    #[inline]
     pub fn chunk(self) -> u32 {
         ((self.0 >> ROW_BITS) & u64::from(Location::MAX_CHUNK)) as u32
     }
 
+    #[inline]
     pub fn row(self) -> u32 {
         (self.0 & u64::from(Location::MAX_ROW)) as u32
     }
@@ -124,6 +132,12 @@ impl Entities {
         self.live == 0
     }
 
+    /// Makes room for this many more handles, for a bulk spawn.
+    pub fn reserve(&mut self, additional: usize) {
+        self.generations.reserve(additional);
+        self.locations.reserve(additional);
+    }
+
     /// A new handle, [`Location::UNPLACED`] until [`Entities::set_location`].
     pub fn alloc(&mut self) -> Entity {
         self.live += 1;
@@ -143,7 +157,28 @@ impl Entities {
         }
     }
 
+    /// A new handle already at `location`, for a caller that knows where its row will be.
+    #[inline]
+    pub fn alloc_at(&mut self, location: Location) -> Entity {
+        self.live += 1;
+        if let Some(index) = self.free.pop() {
+            self.locations[index as usize] = location;
+            return Entity {
+                index,
+                generation: self.generations[index as usize],
+            };
+        }
+        let index = u32::try_from(self.generations.len()).expect("fewer than 2^32 entity slots");
+        self.generations.push(0);
+        self.locations.push(location);
+        Entity {
+            index,
+            generation: 0,
+        }
+    }
+
     /// Whether the handle is still live.
+    #[inline]
     pub fn contains(&self, entity: Entity) -> bool {
         entity.generation != RETIRED
             && self.generations.get(entity.index as usize) == Some(&entity.generation)
@@ -164,12 +199,14 @@ impl Entities {
     }
 
     /// Where a live handle's entity is; `None` if the handle is stale.
+    #[inline]
     pub fn location(&self, entity: Entity) -> Option<Location> {
         self.contains(entity)
             .then(|| self.locations[entity.index as usize])
     }
 
     /// Records where a live handle's entity now is. Panics if the handle is stale.
+    #[inline]
     pub fn set_location(&mut self, entity: Entity, location: Location) {
         assert!(
             self.contains(entity),

@@ -302,6 +302,7 @@ impl ChunkLayout {
     }
 
     /// How many rows one chunk holds.
+    #[inline]
     pub fn capacity(&self) -> u32 {
         self.capacity
     }
@@ -314,20 +315,24 @@ impl ChunkLayout {
         self.block_align
     }
 
+    #[inline]
     pub fn column_count(&self) -> u32 {
         self.columns.len() as u32
     }
 
+    #[inline]
     pub fn column(&self, index: u32) -> &Column {
         &self.columns[index as usize]
     }
 
     /// How many enableable components have a bitmask here.
+    #[inline]
     pub fn enable_count(&self) -> u32 {
         self.enableable.len() as u32
     }
 
     /// The index of a component's enable bitmask, by binary search.
+    #[inline]
     pub fn enable_of(&self, component: ComponentId) -> Option<u32> {
         self.enableable
             .binary_search(&component)
@@ -344,6 +349,7 @@ impl ChunkLayout {
     }
 
     /// The index of a component's column, by binary search.
+    #[inline]
     pub fn column_of(&self, component: ComponentId) -> Option<u32> {
         self.columns
             .binary_search_by_key(&component, |c| c.component)
@@ -368,6 +374,7 @@ impl ChunkLayout {
     }
 
     /// Panics unless column `index` holds `T`.
+    #[inline]
     pub(super) fn checked_column<T: 'static>(&self, index: u32) -> &Column {
         let column = self.column(index);
         assert!(
@@ -417,31 +424,37 @@ impl Chunk {
         chunk
     }
 
+    #[inline]
     fn header(&self) -> *mut Header {
         self.block.cast::<Header>().as_ptr()
     }
 
     /// How many rows are live.
+    #[inline]
     pub fn len(&self) -> u32 {
         // SAFETY: the block starts with a header, written when it was made.
         unsafe { (*self.header()).len }
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    #[inline]
     fn set_len(&mut self, len: u32) {
         // SAFETY: as in `len`, with `&mut self` for exclusive access.
         unsafe { (*self.header()).len = len }
     }
 
+    #[inline]
     fn at(&self, offset: u32) -> *mut u8 {
         // SAFETY: every offset comes from the layout this block was made with, so it's inside
         // the block.
         unsafe { self.block.as_ptr().add(offset as usize) }
     }
 
+    #[inline]
     fn cell(&self, column: &Column, row: u32) -> *mut u8 {
         // SAFETY: rows are below the capacity, so the cell is inside its column.
         unsafe {
@@ -450,6 +463,7 @@ impl Chunk {
         }
     }
 
+    #[inline]
     fn entity_at(&self, layout: &ChunkLayout, row: u32) -> *mut Entity {
         // SAFETY: rows are below the capacity, so the slot is inside the entity array.
         unsafe {
@@ -460,6 +474,7 @@ impl Chunk {
     }
 
     /// The entities of the live rows, in row order.
+    #[inline]
     pub fn entities(&self, layout: &ChunkLayout) -> &[Entity] {
         // SAFETY: rows `0..len` of the entity array are initialized, and the pointer is aligned
         // since the array starts on an 8-byte boundary.
@@ -467,6 +482,7 @@ impl Chunk {
     }
 
     /// A column's live values. Panics if it doesn't hold `T`.
+    #[inline]
     pub fn column<T: 'static>(&self, layout: &ChunkLayout, index: u32) -> &[T] {
         let column = layout.checked_column::<T>(index);
         // SAFETY: the type was checked; rows `0..len` are initialized; the column's offset meets
@@ -475,6 +491,7 @@ impl Chunk {
     }
 
     /// A column's live values, to change. Panics if it doesn't hold `T`.
+    #[inline]
     pub fn column_mut<T: 'static>(&mut self, layout: &ChunkLayout, index: u32) -> &mut [T] {
         let column = layout.checked_column::<T>(index);
         // SAFETY: as in `column`, with `&mut self` for exclusive access.
@@ -496,6 +513,7 @@ impl Chunk {
     }
 
     /// Whether a live row's component is on. Panics if the row isn't live.
+    #[inline]
     pub fn is_enabled(&self, layout: &ChunkLayout, mask: u32, row: u32) -> bool {
         assert!(row < self.len(), "row {row} is not live");
         // SAFETY: the row is below the capacity, so its word is inside the mask, which is
@@ -505,11 +523,13 @@ impl Chunk {
     }
 
     /// Turns a live row's component on or off. Panics if the row isn't live.
+    #[inline]
     pub fn set_enabled(&mut self, layout: &ChunkLayout, mask: u32, row: u32, on: bool) {
         assert!(row < self.len(), "row {row} is not live");
         self.write_bit(layout, mask, row, on);
     }
 
+    #[inline]
     fn write_bit(&mut self, layout: &ChunkLayout, mask: u32, row: u32, on: bool) {
         assert!(
             row < layout.capacity,
@@ -571,15 +591,18 @@ impl Chunk {
         (entities, item, EnableMask { words, len })
     }
 
+    #[inline]
     pub(super) fn base(&mut self) -> NonNull<u8> {
         self.block
     }
 
     /// Starts writing a new row after the last one. Panics if the chunk is full. The row joins
     /// the chunk only at [`RowWriter::finish`].
+    #[inline]
     pub fn begin_row<'a>(&'a mut self, layout: &'a ChunkLayout) -> RowWriter<'a> {
         assert!(self.len() < layout.capacity, "the chunk is full");
         RowWriter {
+            row: self.len(),
             chunk: self,
             layout,
             written: 0,
@@ -589,7 +612,13 @@ impl Chunk {
     /// Removes a row, dropping its values, and moves the last row into its place. Returns the
     /// entity that moved, if one did. Panics if the row isn't live.
     pub fn swap_remove(&mut self, layout: &ChunkLayout, row: u32) -> Option<Entity> {
-        let moved = self.swap_out(layout, row);
+        let needs_drop = layout
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, column)| column.spec.drop.is_some())
+            .fold(0u128, |bits, (index, _)| bits | 1u128 << index);
+        let moved = self.swap_out(layout, row, needs_drop);
         let last = self.len();
         for column in &layout.columns {
             if let Some(drop) = column.spec.drop {
@@ -601,11 +630,12 @@ impl Chunk {
         moved
     }
 
-    /// Swaps a row with the last and shortens the chunk by one, so the row's values sit just past
-    /// the new length, still live, for the caller to deal with. The length drops before any value
-    /// is dropped, so a panicking drop leaks the rest rather than dropping twice. Returns the
-    /// entity that moved, if one did. Panics if the row isn't live.
-    fn swap_out(&mut self, layout: &ChunkLayout, row: u32) -> Option<Entity> {
+    /// Moves the last row into `row` and shortens the chunk by one. Columns with a bit in `keep`
+    /// are swapped instead, so the old values sit just past the new length, still live, for the
+    /// caller to deal with; other columns' old values must already have been moved out. The length
+    /// drops before any value is dropped, so a panicking drop leaks the rest rather than dropping
+    /// twice. Returns the entity that moved, if one did. Panics if the row isn't live.
+    fn swap_out(&mut self, layout: &ChunkLayout, row: u32, keep: u128) -> Option<Entity> {
         let len = self.len();
         assert!(row < len, "row {row} is not live in a chunk of {len}");
         let last = len - 1;
@@ -623,15 +653,19 @@ impl Chunk {
                 self.write_bit(layout, mask, row, on);
             }
         }
-        for column in &layout.columns {
-            if row != last {
-                // SAFETY: both cells are live and in different rows, so they don't overlap.
+        if row != last {
+            for (index, column) in layout.columns.iter().enumerate() {
+                let (at, end) = (self.cell(column, row), self.cell(column, last));
+                let size = column.size as usize;
+                // SAFETY: both cells are live and in different rows, so they don't overlap. A
+                // column that stops counting its old value is overwritten with the last row's,
+                // which then stops counting at the last row.
                 unsafe {
-                    std::ptr::swap_nonoverlapping(
-                        self.cell(column, row),
-                        self.cell(column, last),
-                        column.size as usize,
-                    );
+                    if keep & (1u128 << index) != 0 {
+                        std::ptr::swap_nonoverlapping(at, end, size);
+                    } else {
+                        std::ptr::copy_nonoverlapping(end, at, size);
+                    }
                 }
             }
         }
@@ -659,12 +693,23 @@ impl Chunk {
         // SAFETY: the row is live, so its entity slot is initialized.
         let entity = unsafe { self.entity_at(layout, row).read() };
         let mut writer = dst.begin_row(dst_layout);
-        let dst_row = writer.chunk.len();
+        let dst_row = writer.row;
         let mut doomed = 0u128;
+        // Both lists are sorted by component, so one walk pairs them.
+        let mut dst_index = 0;
         for (index, column) in layout.columns.iter().enumerate() {
-            match dst_layout.column_of(column.component) {
-                Some(dst_index) => {
-                    let dst_column = dst_layout.column(dst_index);
+            while dst_index < dst_layout.columns.len()
+                && dst_layout.columns[dst_index].component < column.component
+            {
+                dst_index += 1;
+            }
+            let shared = dst_layout
+                .columns
+                .get(dst_index)
+                .is_some_and(|d| d.component == column.component);
+            match shared {
+                true => {
+                    let dst_column = &dst_layout.columns[dst_index];
                     assert!(
                         column.spec.type_id == dst_column.spec.type_id,
                         "one component id, two types"
@@ -682,7 +727,7 @@ impl Chunk {
                     }
                     writer.written |= 1u128 << dst_index;
                 }
-                None => doomed |= 1u128 << index,
+                false => doomed |= 1u128 << index,
             }
         }
         write(&mut writer);
@@ -693,7 +738,7 @@ impl Chunk {
                 dst.write_bit(dst_layout, dst_mask, new_row, on);
             }
         }
-        let moved = self.swap_out(layout, row);
+        let moved = self.swap_out(layout, row, doomed);
         let row = self.len();
         (
             new_row,
@@ -828,24 +873,33 @@ impl Drop for Doomed<'_> {
 pub struct RowWriter<'a> {
     chunk: &'a mut Chunk,
     layout: &'a ChunkLayout,
+    /// The new row's number: the chunk's length until it finishes.
+    row: u32,
     written: u128,
 }
 
 impl RowWriter<'_> {
+    /// The new row's number, once it finishes.
+    #[inline]
+    pub fn row(&self) -> u32 {
+        self.row
+    }
+
     /// Panics if the column doesn't hold `T` or was already written.
+    #[inline]
     pub fn write<T: 'static>(&mut self, index: u32, value: T) {
         let column = self.layout.checked_column::<T>(index);
         let bit = 1u128 << index;
         assert!(self.written & bit == 0, "column {index} was written twice");
-        let row = self.chunk.len();
         // SAFETY: `begin_row` checked there's room for this row, the type was checked, and the
         // cell is uninitialized, so nothing is overwritten. If the row never finishes, the value
         // leaks, which is safe.
-        unsafe { self.chunk.cell(column, row).cast::<T>().write(value) };
+        unsafe { self.chunk.cell(column, self.row).cast::<T>().write(value) };
         self.written |= bit;
     }
 
     /// Makes the row live and returns its number. Panics unless every column was written.
+    #[inline]
     pub fn finish(self, entity: Entity) -> u32 {
         let columns = self.layout.column_count();
         let all = if columns == 128 {
@@ -854,7 +908,7 @@ impl RowWriter<'_> {
             (1u128 << columns) - 1
         };
         assert!(self.written == all, "a new row is missing a column");
-        let row = self.chunk.len();
+        let row = self.row;
         // SAFETY: `begin_row` checked there's room for this row.
         unsafe { self.chunk.entity_at(self.layout, row).write(entity) };
         for mask in 0..self.layout.enable_count() {

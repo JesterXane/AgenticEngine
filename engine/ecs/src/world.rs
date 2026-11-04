@@ -3,17 +3,17 @@
 
 use crate::archetype::{Archetype, GroupKey};
 use crate::bundle::{Bundle, BundleWriter, ConstShared, NO_COLUMN, PerChunk, Shared};
-use crate::commands::{Change, CommandItem};
+use crate::commands::{Change, Fold, ItemRef, Kind, Waiting};
 use crate::component::{
     ChunkComponent, Churn, Component, ComponentId, Components, SharedComponent, Storage,
 };
 use crate::entity::{Entities, Entity, Location};
 use crate::error::EcsError;
+use crate::fast_hash::FastMap;
 use crate::shared::{SharedRef, SharedStores};
 use crate::sparse::SparseSets;
 use crate::storage::{ChunkFetch, Doomed, EnableMask, RowWriter, tag_value, take_tag};
 use std::any::TypeId;
-use std::collections::HashMap;
 
 /// Settings passed in when a world is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,8 +57,8 @@ pub struct World {
     components: Components,
     archetypes: Vec<Archetype>,
     /// Looked up, never iterated, so their order can't reach the simulation.
-    by_signature: HashMap<Box<[ComponentId]>, u32>,
-    bundles: HashMap<TypeId, BundlePlan>,
+    by_signature: FastMap<Box<[ComponentId]>, u32>,
+    bundles: FastMap<TypeId, BundlePlan>,
     shared: SharedStores,
     /// Const-shared values, kept apart so editing an equal shared value can't change them: a
     /// chunk's group is fixed by its value.
@@ -66,6 +66,58 @@ pub struct World {
     sparse: SparseSets,
     transitions_computed: u64,
     row_moves: u64,
+    /// Tables `apply_all` reuses from one sync point to the next.
+    pub(crate) fold: Fold,
+    /// Lists a visit reuses, so a visit costs no allocation.
+    visit_scratch: VisitScratch,
+    /// Lists `apply_changes` and `spawn_changes` reuse, so a command costs no allocation here.
+    pub(crate) scratch: Scratch,
+}
+
+#[derive(Debug, Default)]
+struct VisitScratch {
+    type_ids: Vec<TypeId>,
+    ids: Vec<ComponentId>,
+    columns: Vec<u32>,
+}
+
+/// A commanded value about to be stored: its component, a const value's reference, its buffer and
+/// its place there.
+type SetItem = (ComponentId, Option<u32>, u32, ItemRef);
+
+/// Where a commanded value goes once its entity's move is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Placement {
+    /// The entity already has this component, so the value replaces what's there.
+    Direct,
+    /// The entity gains it, in this column of the target, if it has one.
+    New(Option<u32>),
+}
+
+/// The lists commanded changes reuse, and the last transition worked out, since a run of entities
+/// usually changes the same way.
+#[derive(Default)]
+pub(crate) struct Scratch {
+    set: Vec<SetItem>,
+    direct: Vec<(u32, ItemRef)>,
+    sparse_removals: Vec<fn(&mut World, Entity)>,
+    gone: Vec<ComponentId>,
+    signature: Vec<ComponentId>,
+    values: GroupKey,
+    new_items: Vec<(Option<u32>, u32, ItemRef)>,
+    set_ids: Vec<ComponentId>,
+    last_from: u32,
+    last_set: Vec<ComponentId>,
+    last_gone: Vec<ComponentId>,
+    last_to: u32,
+    last_placements: Vec<Placement>,
+    last_valid: bool,
+}
+
+impl std::fmt::Debug for Scratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Scratch").finish_non_exhaustive()
+    }
 }
 
 impl Default for World {
@@ -89,13 +141,16 @@ impl World {
             entities: Entities::new(),
             components: Components::new(bytes),
             archetypes: Vec::new(),
-            by_signature: HashMap::new(),
-            bundles: HashMap::new(),
+            by_signature: FastMap::default(),
+            bundles: FastMap::default(),
             shared: SharedStores::default(),
             const_values: SharedStores::default(),
             sparse: SparseSets::default(),
             transitions_computed: 0,
             row_moves: 0,
+            fold: Fold::default(),
+            visit_scratch: VisitScratch::default(),
+            scratch: Scratch::default(),
         })
     }
 
@@ -411,119 +466,194 @@ impl World {
     }
 
     /// The final state of a commanded entity's changes: one move at most, then what stays in place.
-    pub(crate) fn apply_changes(&mut self, entity: Entity, changes: Vec<Change>) {
+    pub(crate) fn apply_changes(
+        &mut self,
+        entity: Entity,
+        changes: &[Change],
+        waiting: &mut Waiting<'_>,
+        scratch: &mut Scratch,
+    ) {
         let Some(at) = self.entities.location(entity) else {
             return;
         };
         let from = at.archetype();
-        let mut set = Vec::new();
-        let mut direct: Vec<Box<dyn CommandItem>> = Vec::new();
-        let mut sparse_removals = Vec::new();
-        let mut gone = Vec::new();
+        scratch.set_ids.clear();
         for change in changes {
-            match change {
-                Change::Set(mut item) => {
-                    let id = item.register(&mut self.components);
-                    if item.is_sparse() {
-                        direct.push(item);
+            match *change {
+                Change::Set { buffer, item } => {
+                    let Kind {
+                        component,
+                        sparse,
+                        needs_prepare,
+                    } = waiting.kind(buffer, item, &mut self.components);
+                    if sparse {
+                        scratch.direct.push((buffer, item));
                     } else {
-                        let value = item.prepare(&mut self.shared, &mut self.const_values);
-                        set.push((id, value, item));
+                        let value = if needs_prepare {
+                            waiting.prepare(buffer, item, &mut self.shared, &mut self.const_values)
+                        } else {
+                            None
+                        };
+                        scratch.set.push((component, value, buffer, item));
+                        scratch.set_ids.push(component);
                     }
                 }
                 Change::Remove(removal) => match removal.sparse {
-                    Some(remove) => sparse_removals.push(remove),
+                    Some(remove) => scratch.sparse_removals.push(remove),
                     None => {
                         if let Some(id) = self.components.id_of(removal.key)
                             && self.archetypes[from as usize].has(id)
                         {
-                            gone.push(id);
+                            scratch.gone.push(id);
                         }
                     }
                 },
             }
         }
 
-        let source = &self.archetypes[from as usize];
-        let mut signature = source.signature().to_vec();
-        signature.retain(|id| !gone.contains(id));
-        for (id, _, _) in &set {
-            if !source.has(*id) {
-                signature.push(*id);
+        let same_as_last = scratch.last_valid
+            && scratch.last_from == from
+            && scratch.last_set == scratch.set_ids
+            && scratch.last_gone == scratch.gone;
+        if !same_as_last {
+            let source = &self.archetypes[from as usize];
+            scratch.signature.clear();
+            scratch.signature.extend_from_slice(source.signature());
+            scratch.signature.retain(|id| !scratch.gone.contains(id));
+            for id in &scratch.set_ids {
+                if !source.has(*id) {
+                    scratch.signature.push(*id);
+                }
             }
+            scratch.signature.sort_unstable();
+            let to = if scratch.signature == source.signature() {
+                from
+            } else {
+                self.archetype_for_slice(&scratch.signature)
+            };
+            let (source, target) = (
+                &self.archetypes[from as usize],
+                &self.archetypes[to as usize],
+            );
+            scratch.last_placements.clear();
+            for id in &scratch.set_ids {
+                scratch.last_placements.push(if source.has(*id) {
+                    Placement::Direct
+                } else {
+                    Placement::New(target.layout().column_of(*id))
+                });
+            }
+            scratch.last_from = from;
+            scratch.last_to = to;
+            scratch.last_set.clone_from(&scratch.set_ids);
+            scratch.last_gone.clone_from(&scratch.gone);
+            scratch.last_valid = true;
         }
-        signature.sort_unstable();
-        let to = if signature == source.signature() {
-            from
-        } else {
-            self.archetype_for(signature)
-        };
-        let values: Vec<(ComponentId, u32)> = set
-            .iter()
-            .filter_map(|(id, value, _)| value.map(|value| (*id, value)))
-            .collect();
-        let group = self.target_group(at, to, &values);
-        let source = &self.archetypes[from as usize];
-        let same_key = to == from
-            && self.archetypes[to as usize].group_key(group) == source.chunk_key(at.chunk());
+        let to = scratch.last_to;
 
-        for id in &gone {
+        let grouped = self.archetypes[from as usize].is_grouped()
+            || self.archetypes[to as usize].is_grouped();
+        let (group, stays) = if grouped {
+            scratch.values.clear();
+            scratch.values.extend(
+                scratch
+                    .set
+                    .iter()
+                    .filter_map(|(id, value, _, _)| value.map(|value| (*id, value))),
+            );
+            let group = self.target_group(at, to, &scratch.values);
+            let stays = to == from
+                && self.archetypes[to as usize].group_key(group)
+                    == self.archetypes[from as usize].chunk_key(at.chunk());
+            (group, stays)
+        } else {
+            (0, to == from)
+        };
+
+        for id in &scratch.gone {
             self.components.count_remove(*id);
         }
-        let mut new_items = Vec::new();
-        for (id, _, item) in set {
-            if self.archetypes[from as usize].has(id) {
-                direct.push(item);
-            } else {
-                self.components.count_add(id);
-                let column = self.archetypes[to as usize].layout().column_of(id);
-                new_items.push((column, item));
+        scratch.gone.clear();
+        let Scratch {
+            set,
+            direct,
+            new_items,
+            last_placements,
+            ..
+        } = &mut *scratch;
+        for ((id, _, buffer, item), placement) in set.drain(..).zip(last_placements.iter()) {
+            match *placement {
+                Placement::Direct => direct.push((buffer, item)),
+                Placement::New(column) => {
+                    self.components.count_add(id);
+                    new_items.push((column, buffer, item));
+                }
             }
         }
-        if !same_key {
+        if !stays {
             self.relocate(
                 entity,
                 at,
                 to,
                 group,
                 |writer| {
-                    for (column, item) in new_items {
-                        item.write_new(writer, column);
+                    for (column, buffer, item) in new_items.drain(..) {
+                        waiting.write_new(buffer, item, writer, column);
                     }
                 },
                 discard,
             );
         }
-        for item in direct {
-            item.apply_direct(self, entity);
+        for at in 0..scratch.direct.len() {
+            let (buffer, item) = scratch.direct[at];
+            waiting.apply_direct(buffer, item, self, entity);
         }
-        for remove in sparse_removals {
-            remove(self, entity);
+        scratch.direct.clear();
+        for at in 0..scratch.sparse_removals.len() {
+            (scratch.sparse_removals[at])(self, entity);
         }
+        scratch.sparse_removals.clear();
     }
 
     /// Makes a commanded entity in its final archetype, so it is placed once. A removal among a new
     /// entity's changes names nothing it has, since a later change replaced any earlier one.
-    pub(crate) fn spawn_changes(&mut self, changes: Vec<Change>) -> Entity {
-        let mut set = Vec::new();
-        let mut sparse = Vec::new();
+    pub(crate) fn spawn_changes(
+        &mut self,
+        changes: &[Change],
+        waiting: &mut Waiting<'_>,
+        scratch: &mut Scratch,
+    ) -> Entity {
         for change in changes {
-            if let Change::Set(mut item) = change {
-                let id = item.register(&mut self.components);
-                if item.is_sparse() {
-                    sparse.push(item);
+            if let Change::Set { buffer, item } = *change {
+                let Kind {
+                    component,
+                    sparse,
+                    needs_prepare,
+                } = waiting.kind(buffer, item, &mut self.components);
+                if sparse {
+                    scratch.direct.push((buffer, item));
                 } else {
-                    let value = item.prepare(&mut self.shared, &mut self.const_values);
-                    set.push((id, value, item));
+                    let value = if needs_prepare {
+                        waiting.prepare(buffer, item, &mut self.shared, &mut self.const_values)
+                    } else {
+                        None
+                    };
+                    scratch.set.push((component, value, buffer, item));
                 }
             }
         }
-        let to = self.archetype_for(set.iter().map(|(id, _, _)| *id).collect());
+        scratch.signature.clear();
+        scratch
+            .signature
+            .extend(scratch.set.iter().map(|(id, _, _, _)| *id));
+        scratch.signature.sort_unstable();
+        let to = self.archetype_for_slice(&scratch.signature);
         let archetype = &mut self.archetypes[to as usize];
         let group = if archetype.is_grouped() {
-            let mut key: GroupKey = set
+            let mut key: GroupKey = scratch
+                .set
                 .iter()
-                .filter_map(|(id, value, _)| value.map(|value| (*id, value)))
+                .filter_map(|(id, value, _, _)| value.map(|value| (*id, value)))
                 .collect();
             key.sort_unstable();
             archetype.group_for(key)
@@ -531,23 +661,25 @@ impl World {
             0
         };
         let chunk_index = archetype.open_chunk(group);
-        let columns: Vec<_> = set
-            .iter()
-            .map(|(id, _, _)| archetype.layout().column_of(*id))
-            .collect();
+        let Scratch { set, new_items, .. } = &mut *scratch;
+        for (id, _, buffer, item) in set.drain(..) {
+            new_items.push((archetype.layout().column_of(id), buffer, item));
+        }
         let (chunk, layout) = archetype.chunk_and_layout(chunk_index);
         let mut row = chunk.begin_row(layout);
-        for ((_, _, item), column) in set.into_iter().zip(columns) {
-            item.write_new(&mut row, column);
+        for (column, buffer, item) in new_items.drain(..) {
+            waiting.write_new(buffer, item, &mut row, column);
         }
         let entity = self.entities.alloc();
         let row = row.finish(entity);
         archetype.row_added(chunk_index);
         self.entities
             .set_location(entity, Location::new(to, chunk_index, row));
-        for item in sparse {
-            item.apply_direct(self, entity);
+        for at in 0..scratch.direct.len() {
+            let (buffer, item) = scratch.direct[at];
+            waiting.apply_direct(buffer, item, self, entity);
         }
+        scratch.direct.clear();
         entity
     }
 
@@ -555,13 +687,25 @@ impl World {
     /// looked up once. Panics as [`World::spawn`] does.
     pub fn spawn_batch<B: Bundle>(&mut self, bundles: impl IntoIterator<Item = B>) -> Vec<Entity> {
         let bundles = bundles.into_iter();
-        let mut made = Vec::with_capacity(bundles.size_hint().0);
+        let expected = bundles.size_hint().0;
+        let mut made = Vec::with_capacity(expected);
+        self.entities.reserve(expected);
         if !self.bundles.contains_key(&TypeId::of::<B>()) {
             self.plan_bundle::<B>();
         }
-        for bundle in bundles {
-            made.push(self.spawn_planned(bundle));
+        let plan = self
+            .bundles
+            .remove(&TypeId::of::<B>())
+            .expect("the bundle was just planned");
+        if plan.grouped {
+            // Each row's values may pick a different chunk.
+            for bundle in bundles {
+                made.push(self.spawn_with(&plan, bundle));
+            }
+        } else {
+            self.fill_chunks(&plan, bundles, &mut made);
         }
+        self.bundles.insert(TypeId::of::<B>(), plan);
         made
     }
 
@@ -627,13 +771,13 @@ impl World {
         &mut self,
         mut visit: impl for<'a> FnMut(&'a [Entity], F::Item<'a>, &'a C),
     ) {
-        let Some(ids) = self.fetch_ids::<F>() else {
+        let Some(mut scratch) = self.begin_visit::<F>() else {
             return;
         };
         let Some(id) = self.components.id_of(TypeId::of::<ConstShared<C>>()) else {
             return;
         };
-        let mut columns = Vec::with_capacity(ids.len());
+        let VisitScratch { ids, columns, .. } = &mut scratch;
         for archetype in &mut self.archetypes {
             if !archetype.has(id) {
                 continue;
@@ -660,11 +804,12 @@ impl World {
                         .const_values
                         .get::<C>(SharedRef(reference))
                         .expect("a group's value is stored");
-                    let (entities, item) = F::fetch(chunk, layout, &columns);
+                    let (entities, item) = F::fetch(chunk, layout, columns);
                     visit(entities, item, value);
                 }
             }
         }
+        self.visit_scratch = scratch;
     }
 
     /// How many entities are live.
@@ -702,7 +847,12 @@ impl World {
 
     fn archetype_for(&mut self, mut signature: Vec<ComponentId>) -> u32 {
         signature.sort_unstable();
-        if let Some(index) = self.by_signature.get(signature.as_slice()) {
+        self.archetype_for_slice(&signature)
+    }
+
+    /// The archetype with this sorted signature, made if new.
+    fn archetype_for_slice(&mut self, signature: &[ComponentId]) -> u32 {
+        if let Some(index) = self.by_signature.get(signature) {
             return *index;
         }
         let index = u32::try_from(self.archetypes.len()).expect("under 2^32 archetypes");
@@ -764,8 +914,52 @@ impl World {
         self.spawn_planned(bundle)
     }
 
-    fn spawn_planned<B: Bundle>(&mut self, mut bundle: B) -> Entity {
-        let plan = &self.bundles[&TypeId::of::<B>()];
+    /// Fills one chunk at a time from an ungrouped bundle's values, so the chunk is looked up once
+    /// per chunk rather than once per row.
+    fn fill_chunks<B: Bundle>(
+        &mut self,
+        plan: &BundlePlan,
+        bundles: impl Iterator<Item = B>,
+        made: &mut Vec<Entity>,
+    ) {
+        let mut bundles = bundles.peekable();
+        let archetype = &mut self.archetypes[plan.archetype as usize];
+        while bundles.peek().is_some() {
+            let chunk_index = archetype.open_chunk(0);
+            let (chunk, layout) = archetype.chunk_and_layout(chunk_index);
+            let room = layout.capacity() - chunk.len();
+            for bundle in bundles.by_ref().take(room as usize) {
+                let row = chunk.begin_row(layout);
+                let entity =
+                    self.entities
+                        .alloc_at(Location::new(plan.archetype, chunk_index, row.row()));
+                let mut writer = BundleWriter {
+                    row,
+                    columns: &plan.columns,
+                    next: 0,
+                    shared: &mut self.shared,
+                    sparse: &mut self.sparse,
+                    entity,
+                };
+                bundle.write(&mut writer);
+                writer.row.finish(entity);
+                made.push(entity);
+            }
+            archetype.chunk_filled(chunk_index);
+        }
+    }
+
+    fn spawn_planned<B: Bundle>(&mut self, bundle: B) -> Entity {
+        let plan = self
+            .bundles
+            .remove(&TypeId::of::<B>())
+            .expect("the bundle was just planned");
+        let entity = self.spawn_with(&plan, bundle);
+        self.bundles.insert(TypeId::of::<B>(), plan);
+        entity
+    }
+
+    fn spawn_with<B: Bundle>(&mut self, plan: &BundlePlan, mut bundle: B) -> Entity {
         let archetype = &mut self.archetypes[plan.archetype as usize];
         let group = if plan.grouped {
             let mut key = GroupKey::new();
@@ -777,9 +971,12 @@ impl World {
         };
         let chunk_index = archetype.open_chunk(group);
         let (chunk, layout) = archetype.chunk_and_layout(chunk_index);
-        let entity = self.entities.alloc();
+        let row = chunk.begin_row(layout);
+        let entity = self
+            .entities
+            .alloc_at(Location::new(plan.archetype, chunk_index, row.row()));
         let mut writer = BundleWriter {
-            row: chunk.begin_row(layout),
+            row,
             columns: &plan.columns,
             next: 0,
             shared: &mut self.shared,
@@ -787,10 +984,8 @@ impl World {
             entity,
         };
         bundle.write(&mut writer);
-        let row = writer.row.finish(entity);
+        writer.row.finish(entity);
         archetype.row_added(chunk_index);
-        self.entities
-            .set_location(entity, Location::new(plan.archetype, chunk_index, row));
         entity
     }
 
@@ -961,10 +1156,10 @@ impl World {
         &mut self,
         mut visit: impl for<'a> FnMut(&'a [Entity], F::Item<'a>),
     ) {
-        let Some(ids) = self.fetch_ids::<F>() else {
+        let Some(mut scratch) = self.begin_visit::<F>() else {
             return;
         };
-        let mut columns = Vec::with_capacity(ids.len());
+        let VisitScratch { ids, columns, .. } = &mut scratch;
         for archetype in &mut self.archetypes {
             columns.clear();
             columns.extend(ids.iter().map_while(|id| archetype.layout().column_of(*id)));
@@ -974,11 +1169,12 @@ impl World {
             let (chunks, layout) = archetype.chunks_and_layout();
             for chunk in chunks {
                 if !chunk.is_empty() {
-                    let (entities, item) = F::fetch(chunk, layout, &columns);
+                    let (entities, item) = F::fetch(chunk, layout, columns);
                     visit(entities, item);
                 }
             }
         }
+        self.visit_scratch = scratch;
     }
 
     /// As [`World::for_each_chunk`], over archetypes with component `M` as well, giving `M`'s enable
@@ -992,13 +1188,13 @@ impl World {
             "`{}` isn't marked ENABLEABLE, so it has no enable bits",
             std::any::type_name::<M>()
         );
-        let Some(ids) = self.fetch_ids::<F>() else {
+        let Some(mut scratch) = self.begin_visit::<F>() else {
             return;
         };
         let Some(masked) = self.components.id_of(TypeId::of::<M>()) else {
             return;
         };
-        let mut columns = Vec::with_capacity(ids.len());
+        let VisitScratch { ids, columns, .. } = &mut scratch;
         for archetype in &mut self.archetypes {
             let Some(mask) = archetype.layout().enable_of(masked) else {
                 continue;
@@ -1011,31 +1207,39 @@ impl World {
             let (chunks, layout) = archetype.chunks_and_layout();
             for chunk in chunks {
                 if !chunk.is_empty() {
-                    let (entities, item, bits) = chunk.fetch_masked::<F>(layout, &columns, mask);
+                    let (entities, item, bits) = chunk.fetch_masked::<F>(layout, columns, mask);
                     visit(entities, item, bits);
                 }
             }
         }
+        self.visit_scratch = scratch;
     }
 
-    /// The ids of the components a visit names, or `None` if one was never registered, in which
-    /// case no entity has it.
-    fn fetch_ids<F: ChunkFetch>(&self) -> Option<Vec<ComponentId>> {
-        let mut type_ids = Vec::new();
-        F::type_ids(&mut type_ids);
-        let ids: Option<Vec<ComponentId>> = type_ids
-            .into_iter()
-            .map(|type_id| self.components.id_of(type_id))
-            .collect();
-        for id in ids.iter().flatten() {
-            let info = self.components.info(*id);
-            assert!(
-                !info.sparse,
-                "`{}` is stored sparse, so it has no column; use for_each_sparse",
-                info.name
-            );
+    /// Takes the reused lists with the components a visit names filled in, or `None` if one was
+    /// never registered, in which case no entity has it. Panics if one is sparse.
+    fn begin_visit<F: ChunkFetch>(&mut self) -> Option<VisitScratch> {
+        let mut scratch = std::mem::take(&mut self.visit_scratch);
+        scratch.type_ids.clear();
+        scratch.ids.clear();
+        F::type_ids(&mut scratch.type_ids);
+        for type_id in &scratch.type_ids {
+            match self.components.id_of(*type_id) {
+                Some(id) => {
+                    let info = self.components.info(id);
+                    assert!(
+                        !info.sparse,
+                        "`{}` is stored sparse, so it has no column; use for_each_sparse",
+                        info.name
+                    );
+                    scratch.ids.push(id);
+                }
+                None => {
+                    self.visit_scratch = scratch;
+                    return None;
+                }
+            }
         }
-        ids
+        Some(scratch)
     }
 
     /// Visits every value of a sparse component with its entity, in the dense array's order, which

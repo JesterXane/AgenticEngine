@@ -1,0 +1,166 @@
+//! Judging timings: medians, the plan's targets and baselines (`docs/design/ecs.md`, "Performance
+//! targets and benchmark plan"; `DECISIONS.md`, "ECS benchmarks").
+
+/// What one scenario must do against `bevy_ecs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// "Match or beat". Within [`FLOOR`] counts as a match, since the plan's floor is that no
+    /// scenario is more than 10% slower (my reading of the two together).
+    Match,
+    /// Faster, with no allowance.
+    Beat,
+}
+
+/// No scenario may be slower than this times `bevy_ecs`.
+pub const FLOOR: f64 = 1.10;
+
+/// A change slowing a scenario past this times its baseline fails the gate.
+pub const REGRESSION: f64 = 1.05;
+
+/// The middle value, or the mean of the middle two.
+pub fn median(samples: &[f64]) -> f64 {
+    assert!(!samples.is_empty(), "a median needs samples");
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mid = sorted.len() / 2;
+    if sorted.len().is_multiple_of(2) {
+        (sorted[mid - 1] + sorted[mid]) / 2.0
+    } else {
+        sorted[mid]
+    }
+}
+
+/// The median, over rounds, of one side's time divided by the other's from the same round. A slow
+/// stretch of the machine then hits both sides of a ratio, where a ratio of two medians can land one
+/// side's stretch in the middle of its samples and not the other's.
+pub fn paired_ratio(ours: &[f64], theirs: &[f64]) -> f64 {
+    assert_eq!(ours.len(), theirs.len(), "a round times both sides");
+    let ratios: Vec<f64> = ours.iter().zip(theirs).map(|(a, b)| a / b).collect();
+    median(&ratios)
+}
+
+/// Whether a ratio to `bevy_ecs` meets its target.
+pub fn meets(target: Target, ratio: f64) -> bool {
+    match target {
+        Target::Match => ratio <= FLOOR,
+        Target::Beat => ratio < 1.0,
+    }
+}
+
+/// One line of a report: a scenario's name and its time in nanoseconds per operation.
+pub fn format_baseline(lines: &[(String, f64)]) -> String {
+    let mut text = String::new();
+    for (name, ns) in lines {
+        text.push_str(&format!("{name} {ns:.3}\n"));
+    }
+    text
+}
+
+/// Reads [`format_baseline`]'s text. Panics on a malformed line, since a baseline is committed.
+pub fn parse_baseline(text: &str) -> Vec<(String, f64)> {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let (name, ns) = line
+                .rsplit_once(' ')
+                .expect("a baseline line has two parts");
+            (
+                name.to_owned(),
+                ns.parse().expect("a baseline time is a number"),
+            )
+        })
+        .collect()
+}
+
+/// The scenarios slower than their baseline allows, with each ratio. A scenario with no baseline
+/// entry isn't judged.
+pub fn regressions(baseline: &[(String, f64)], now: &[(String, f64)]) -> Vec<(String, f64)> {
+    now.iter()
+        .filter_map(|(name, ns)| {
+            let (_, base) = baseline.iter().find(|(b, _)| b == name)?;
+            let ratio = ns / base;
+            (ratio > REGRESSION).then(|| (name.clone(), ratio))
+        })
+        .collect()
+}
+
+/// A file-safe name for a device: lowercase letters and digits, with single dashes between runs.
+pub fn device_key(name: &str) -> String {
+    let mut key = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            key.push(c.to_ascii_lowercase());
+        } else if !key.ends_with('-') && !key.is_empty() {
+            key.push('-');
+        }
+    }
+    key.trim_end_matches('-').to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_median_takes_the_middle_or_the_mean_of_two() {
+        assert_eq!(median(&[3.0, 1.0, 2.0]), 2.0);
+        assert_eq!(median(&[4.0, 1.0, 2.0, 3.0]), 2.5);
+        assert_eq!(median(&[5.0]), 5.0);
+    }
+
+    #[test]
+    fn matching_allows_ten_percent_and_beating_allows_nothing() {
+        assert!(meets(Target::Match, 0.90));
+        assert!(meets(Target::Match, 1.09));
+        assert!(!meets(Target::Match, 1.11));
+        assert!(meets(Target::Beat, 0.99));
+        assert!(!meets(Target::Beat, 1.0));
+    }
+
+    #[test]
+    fn a_slow_stretch_hitting_both_sides_leaves_the_paired_ratio_alone() {
+        // Ours is always 0.9x, but rounds 3 to 5 ran on a slow stretch.
+        let bevy = [100.0, 100.0, 200.0, 200.0, 200.0];
+        let ours: Vec<f64> = bevy.iter().map(|b| b * 0.9).collect();
+        assert!((paired_ratio(&ours, &bevy) - 0.9).abs() < 1e-9);
+        // A ratio of medians can't see that once the stretches line up unevenly.
+        let shifted = [90.0, 180.0, 180.0, 180.0, 90.0];
+        assert!(median(&shifted) / median(&[100.0, 100.0, 100.0, 200.0, 100.0]) > 1.7);
+    }
+
+    #[test]
+    #[should_panic(expected = "a round times both sides")]
+    fn a_paired_ratio_needs_as_many_samples_on_each_side() {
+        paired_ratio(&[1.0], &[1.0, 2.0]);
+    }
+
+    #[test]
+    fn a_baseline_round_trips_through_text() {
+        let lines = vec![
+            ("insert 10000".to_owned(), 12.5),
+            ("iterate 100".to_owned(), 0.75),
+        ];
+        assert_eq!(parse_baseline(&format_baseline(&lines)), lines);
+    }
+
+    #[test]
+    fn only_a_scenario_past_five_percent_is_a_regression() {
+        let base = vec![("a".to_owned(), 100.0), ("b".to_owned(), 100.0)];
+        let now = vec![
+            ("a".to_owned(), 104.0),
+            ("b".to_owned(), 106.0),
+            ("new".to_owned(), 999.0),
+        ];
+        let found = regressions(&base, &now);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "b");
+    }
+
+    #[test]
+    fn a_device_key_is_safe_in_a_file_name() {
+        assert_eq!(
+            device_key("Intel(R) Core(TM) Ultra 7 155H"),
+            "intel-r-core-tm-ultra-7-155h"
+        );
+    }
+}

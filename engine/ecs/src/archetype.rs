@@ -2,8 +2,8 @@
 //! ecs.md`, "Archetypes and chunks").
 
 use crate::component::{ComponentId, Components};
+use crate::fast_hash::FastMap;
 use crate::storage::{Chunk, ChunkLayout, LayoutError, LayoutSpec};
-use std::collections::HashMap;
 
 /// Which const-shared values a chunk's rows all have: each component and its value's reference,
 /// sorted by component.
@@ -31,7 +31,7 @@ pub struct Archetype {
     /// Group 0 has the empty key, the only group of an archetype with no const-shared component.
     groups: Vec<Group>,
     /// Looked up, never iterated, so its order can't reach the simulation.
-    group_index: HashMap<GroupKey, u32>,
+    group_index: FastMap<GroupKey, u32>,
     /// The signature's const-shared components, sorted.
     const_shared: Box<[ComponentId]>,
     /// The archetype reached by adding the component with this index, or [`NO_EDGE`] until
@@ -43,6 +43,7 @@ pub struct Archetype {
 
 const NO_EDGE: u32 = u32::MAX;
 
+#[inline]
 fn edge(edges: &[u32], component: ComponentId) -> Option<u32> {
     edges
         .get(component.index() as usize)
@@ -100,7 +101,7 @@ impl Archetype {
                 key: Vec::new(),
                 open: Vec::new(),
             }],
-            group_index: HashMap::from([(Vec::new(), 0)]),
+            group_index: FastMap::from_iter([(Vec::new(), 0)]),
             const_shared,
             add_edges: Vec::new(),
             remove_edges: Vec::new(),
@@ -108,11 +109,13 @@ impl Archetype {
     }
 
     /// The archetype adding this component leads to, if computed yet.
+    #[inline]
     pub fn add_edge(&self, component: ComponentId) -> Option<u32> {
         edge(&self.add_edges, component)
     }
 
     /// The archetype removing this component leads to, if computed yet.
+    #[inline]
     pub fn remove_edge(&self, component: ComponentId) -> Option<u32> {
         edge(&self.remove_edges, component)
     }
@@ -129,10 +132,12 @@ impl Archetype {
         &self.signature
     }
 
+    #[inline]
     pub fn has(&self, component: ComponentId) -> bool {
         self.signature.binary_search(&component).is_ok()
     }
 
+    #[inline]
     pub fn layout(&self) -> &ChunkLayout {
         &self.layout
     }
@@ -141,20 +146,24 @@ impl Archetype {
         &self.chunks
     }
 
+    #[inline]
     pub fn chunk(&self, index: u32) -> &Chunk {
         &self.chunks[index as usize]
     }
 
     /// The chunk and layout together, so a caller can write to one while reading the other.
+    #[inline]
     pub fn chunk_and_layout(&mut self, index: u32) -> (&mut Chunk, &ChunkLayout) {
         (&mut self.chunks[index as usize], &self.layout)
     }
 
+    #[inline]
     pub fn chunks_and_layout(&mut self) -> (&mut [Chunk], &ChunkLayout) {
         (&mut self.chunks, &self.layout)
     }
 
     /// Whether this archetype's chunks are grouped by const-shared values.
+    #[inline]
     pub fn is_grouped(&self) -> bool {
         !self.const_shared.is_empty()
     }
@@ -189,6 +198,7 @@ impl Archetype {
     }
 
     /// The chunk the group's next row goes in, made if none has room.
+    #[inline]
     pub fn open_chunk(&mut self, group: u32) -> u32 {
         if let Some(index) = self.groups[group as usize].open.last() {
             return *index;
@@ -201,6 +211,7 @@ impl Archetype {
     }
 
     /// Call after adding a row to [`Archetype::open_chunk`]'s chunk.
+    #[inline]
     pub fn row_added(&mut self, chunk: u32) {
         if self.chunks[chunk as usize].len() == self.layout.capacity() {
             let group = self.chunk_groups[chunk as usize] as usize;
@@ -209,7 +220,13 @@ impl Archetype {
         }
     }
 
+    /// Call after adding rows to [`Archetype::open_chunk`]'s chunk in bulk.
+    pub fn chunk_filled(&mut self, chunk: u32) {
+        self.row_added(chunk);
+    }
+
     /// Call before removing a row from a chunk.
+    #[inline]
     pub fn row_removing(&mut self, chunk: u32) {
         if self.chunks[chunk as usize].len() == self.layout.capacity() {
             let group = self.chunk_groups[chunk as usize] as usize;

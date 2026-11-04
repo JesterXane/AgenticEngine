@@ -12,6 +12,7 @@ pub mod commands;
 pub mod component;
 pub mod entity;
 pub mod error;
+pub mod fast_hash;
 pub mod shared;
 pub mod sparse;
 pub mod storage;

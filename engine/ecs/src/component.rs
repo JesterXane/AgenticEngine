@@ -6,10 +6,10 @@
 
 use crate::bundle::{ConstShared, PerChunk, Shared};
 use crate::error::EcsError;
+use crate::fast_hash::FastMap;
 use crate::shared::SharedRef;
 use crate::storage::{CellSpec, ChunkLayout, LayoutSpec};
 use std::any::TypeId;
-use std::collections::HashMap;
 use std::hash::Hash;
 
 /// A type entities can have. The derive arrives with Phase 3's schema work.
@@ -53,6 +53,7 @@ impl ComponentId {
         ComponentId(index)
     }
 
+    #[inline]
     pub fn index(self) -> u32 {
         self.0
     }
@@ -91,7 +92,7 @@ const LINT_BYTES: u64 = 1024;
 pub struct Components {
     chunk_bytes: u32,
     /// Looked up, never iterated, so its order can't reach the simulation.
-    by_type: HashMap<TypeId, ComponentId>,
+    by_type: FastMap<TypeId, ComponentId>,
     infos: Vec<ComponentInfo>,
     lints: Vec<String>,
     /// Sparse components in the bundle being planned, which aren't in its signature.
@@ -102,7 +103,7 @@ impl Components {
     pub fn new(chunk_bytes: u32) -> Components {
         Components {
             chunk_bytes,
-            by_type: HashMap::new(),
+            by_type: FastMap::default(),
             infos: Vec::new(),
             lints: Vec::new(),
             sparse_in_bundle: Vec::new(),
@@ -252,20 +253,24 @@ impl Components {
     }
 
     /// The type's id, if it has been registered.
+    #[inline]
     pub fn id_of(&self, type_id: TypeId) -> Option<ComponentId> {
         self.by_type.get(&type_id).copied()
     }
 
     /// Counts a component added to an entity that already existed.
+    #[inline]
     pub(crate) fn count_add(&mut self, id: ComponentId) {
         self.infos[id.0 as usize].churn.adds += 1;
     }
 
     /// Counts a component removed from an entity that stays.
+    #[inline]
     pub(crate) fn count_remove(&mut self, id: ComponentId) {
         self.infos[id.0 as usize].churn.removes += 1;
     }
 
+    #[inline]
     pub fn info(&self, id: ComponentId) -> &ComponentInfo {
         &self.infos[id.0 as usize]
     }
