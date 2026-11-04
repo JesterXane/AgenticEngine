@@ -84,8 +84,8 @@ pub struct Domain {
 /// `pixels_per_logical` output pixels each (`DECISIONS.md`, "3b-GI M2"; design 4.2). The texel
 /// is 1 / (zoom × pixels per logical pixel × scale) world units, with the zoom rounded to a power
 /// of two so zooming doesn't move the grid every frame. The domain covers the view plus the
-/// quality's margin on each side, its edges snapped outward to whole texels, so panning never
-/// moves the grid.
+/// quality's margin on each side, its corner snapped to whole texels and its size the same wherever
+/// the view is, so panning never moves the grid or remakes its targets.
 pub fn domain(
     view: View,
     viewport: (f64, f64),
@@ -99,8 +99,10 @@ pub fn domain(
     let axis = |center: f64, extent: f64| {
         let half = extent / view.zoom * reach;
         let start = ((center - half) / texel).floor();
-        let end = ((center + half) / texel).ceil();
-        (start * texel, (end - start) as u32)
+        // One texel more than the span needs, whatever the camera's position: a size that changed as
+        // it panned would drop the domain's targets and bounce history.
+        let size = (2.0 * half / texel).ceil() as u32 + 1;
+        (start * texel, size)
     };
     let (x, w) = axis(view.center.0, viewport.0);
     let (y, h) = axis(view.center.1, viewport.1);

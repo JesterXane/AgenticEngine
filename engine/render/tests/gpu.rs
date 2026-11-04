@@ -1902,7 +1902,7 @@ const GI_OCCLUSION_GOLDENS: [(Rasterizer, u64); 2] = [
 ];
 const GI_FIELD_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Warp, 0xb875f08d979296fb),
-    (Rasterizer::Lavapipe, 0xc07290f29e0a9b74),
+    (Rasterizer::Lavapipe, 0xd9ad59911e3afc04),
 ];
 const GI_EMISSION_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Warp, 0x5da4435b88639f9b),
@@ -2074,7 +2074,7 @@ fn gi_shape_lights_and_rays_emit_what_they_add_to_the_light_buffer() {
 
 #[test]
 fn gi_surfaces_take_the_light_just_outside() {
-    // `DECISIONS.md`, "3b-GI M3, part (b)": P7's first half, so solid art isn't black until M4.
+    // `DECISIONS.md`, "3b-GI M3, part (b)" and "3b-GI M4": P7, so solid art isn't black.
     use common::gi::{GI_SIZE, check_gi_surface, draw_gi_inputs_scene};
     for r in NATIVE {
         let gpu = gpu(r).unwrap();
@@ -2082,21 +2082,19 @@ fn gi_surfaces_take_the_light_just_outside() {
         let target = Target::new(&gpu, GI_SIZE);
         draw_gi_inputs_scene(&gpu, &mut renderer, &target);
         let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
-        let distance = block_on(renderer.read_gi_distance(&gpu, 0)).unwrap();
         let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
         let surface = block_on(renderer.read_gi_surface(&gpu, 0)).unwrap();
-        check_gi_surface(&inputs, &distance, &irradiance, &surface)
-            .unwrap_or_else(|e| panic!("{r:?}: {e}"));
+        check_gi_surface(&inputs, &irradiance, &surface).unwrap_or_else(|e| panic!("{r:?}: {e}"));
     }
 }
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x8b45291069c54006),
-    (Rasterizer::Lavapipe, 0xaf1bd3469e0991b8),
+    (Rasterizer::Warp, 0xcdee48ccda37c332),
+    (Rasterizer::Lavapipe, 0x95c68386894ccdb5),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x23630dd05aa259ab),
-    (Rasterizer::Lavapipe, 0x07b2aed8d24d8934),
+    (Rasterizer::Warp, 0x2df072b05e68b1a6),
+    (Rasterizer::Lavapipe, 0xb7980e9b96f44456),
 ];
 
 #[test]
@@ -2202,6 +2200,7 @@ fn gi_point_lights_mark_emission_and_the_field() {
 
 #[test]
 fn gi_point_lights_follow_3bs_curve() {
+    let _turn = heavy_gi_turn();
     // Design 4.6.1's calibration on K2 (`DECISIONS.md`, "3b-GI M3, K2's rays and bars").
     use common::gi::{
         GI_CALIBRATIONS, GI_LARGE_CALIBRATION, check_gi_calibration, draw_gi_calibration,
@@ -2281,11 +2280,12 @@ fn gi_overlapping_lights_both_arrive() {
 
 #[test]
 fn gi_irradiance_holds_still_while_panning() {
+    let _turn = heavy_gi_turn();
     // Q3 (`DECISIONS.md`, "3b-GI M3, part (d)"): bit-identical at world-fixed points on WARP, and
     // within lavapipe's half-float noise in its sprites' emission.
     use common::gi::{
-        GI_PAN_SPEEDS, GI_SIZE, GiPanReport, draw_gi_pan, gi_pan_center, gi_pan_domain,
-        gi_pan_draws,
+        GI_PAN_SETTLE, GI_PAN_SPEEDS, GI_SIZE, GiPanReport, draw_gi_pan, gi_pan_center,
+        gi_pan_domain, gi_pan_draws,
     };
     let pan = |gpu: &engine_render::gpu::Gpu, speed: f64, frames: u32, untidy: bool| {
         let mut renderer = common::renderer(gpu, 1);
@@ -2293,7 +2293,15 @@ fn gi_irradiance_holds_still_while_panning() {
         let mut report = GiPanReport::default();
         for frame in (0..frames).filter(|f| gi_pan_draws(speed, *f)) {
             let center = gi_pan_center(speed, frame);
-            draw_gi_pan(gpu, &mut renderer, &target, center, frame == 0, untidy);
+            // Bounce settles first: Q3 is about a steady scene.
+            if frame == 0 {
+                draw_gi_pan(gpu, &mut renderer, &target, center, true, untidy);
+                for _ in 0..GI_PAN_SETTLE {
+                    draw_gi_pan(gpu, &mut renderer, &target, center, false, untidy);
+                    let _ = block_on(read_rgba(gpu, &target));
+                }
+            }
+            draw_gi_pan(gpu, &mut renderer, &target, center, false, untidy);
             let d = gi_pan_domain(center);
             if frame == 0 {
                 let read = block_on(renderer.read_gi_inputs(gpu, 0)).unwrap().domain;
@@ -2341,4 +2349,178 @@ fn gi_walls_inside_a_lights_mark_still_shadow_it() {
         let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
         check_gi_close_wall(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
     }
+}
+
+/// The heaviest GI tests take turns: at once on a software rasterizer, a frame of one could wait past
+/// `GPU_WAIT_LIMIT` behind the others.
+fn heavy_gi_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Draws `frames` frames of a reference scene, giving each frame's free mean and the last surface and
+/// irradiance. Each frame waits on the GPU, so they can't queue past its time limit.
+fn settle_gi_grid(
+    gpu: &engine_render::gpu::Gpu,
+    scene: &engine_testkit::gi_reference::GiScene,
+    frames: usize,
+) -> (Vec<f64>, Vec<[f32; 4]>, Vec<[f32; 4]>) {
+    use common::gi::{GiGrid, gi_free_mean};
+    let mut renderer = common::renderer(gpu, 1);
+    let grid = GiGrid::load(gpu, &mut renderer, scene, 1.0);
+    let target = Target::new(gpu, grid.size);
+    let mut totals = Vec::new();
+    for _ in 0..frames {
+        grid.draw(gpu, &mut renderer, &target);
+        let irradiance = block_on(renderer.read_gi_irradiance(gpu, 0)).unwrap();
+        totals.push(gi_free_mean(scene, grid.domain(), &irradiance));
+    }
+    let surface = block_on(renderer.read_gi_surface(gpu, 0)).unwrap();
+    let irradiance = block_on(renderer.read_gi_irradiance(gpu, 0)).unwrap();
+    (totals, surface, irradiance)
+}
+
+#[test]
+fn gi_bounce_settles_in_a_closed_box() {
+    let _turn = heavy_gi_turn();
+    // Q5 (`DECISIONS.md`, "3b-GI M4, the bars").
+    use common::gi::{check_gi_box, gi_box};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let (scene, want) = gi_box(0.9);
+        let (totals, _, irradiance) = settle_gi_grid(&gpu, &scene, 60);
+        check_gi_box(
+            &format!("{r:?} 0.9"),
+            &totals,
+            want,
+            Some(0.08),
+            &irradiance,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    // The stress case: stable, its level printed. It's steady by frame 100.
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let (scene, want) = gi_box(0.99);
+    let (totals, _, irradiance) = settle_gi_grid(&gpu, &scene, 100);
+    check_gi_box("Warp 0.99", &totals, want, None, &irradiance).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn gi_walls_match_the_reference_on_both_faces() {
+    let _turn = heavy_gi_turn();
+    // Q9.
+    use common::gi::{GiGrid, check_gi_lit_wall};
+    use engine_testkit::gi_scenes::lit_wall;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let scene = lit_wall();
+        let mut renderer = common::renderer(&gpu, 1);
+        let d = GiGrid::load(&gpu, &mut renderer, &scene, 1.0).domain();
+        let (_, surface, _) = settle_gi_grid(&gpu, &scene, 25);
+        check_gi_lit_wall(d, &surface).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}
+
+#[test]
+fn gi_bounce_carries_a_walls_colour() {
+    let _turn = heavy_gi_turn();
+    // Q6, and no bounce at all at 0.
+    use common::gi::{GiGrid, check_gi_bleed};
+    use engine_testkit::gi_scenes::bleed_box;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let scene = bleed_box(true);
+        let mut renderer = common::renderer(&gpu, 1);
+        let d = GiGrid::load(&gpu, &mut renderer, &scene, 1.0).domain();
+        let (_, red, _) = settle_gi_grid(&gpu, &scene, 25);
+        let (_, grey, _) = settle_gi_grid(&gpu, &bleed_box(false), 25);
+        check_gi_bleed(d, &red, &grey).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+        // The white wall sees the lamp only through bounce.
+        let mut renderer = common::renderer(&gpu, 1);
+        let grid = GiGrid::load(&gpu, &mut renderer, &scene, 0.0);
+        let target = Target::new(&gpu, grid.size);
+        for _ in 0..3 {
+            grid.draw(&gpu, &mut renderer, &target);
+            let _ = block_on(read_rgba(&gpu, &target));
+        }
+        let surface = block_on(renderer.read_gi_surface(&gpu, 0)).unwrap();
+        let (tx, ty) = ((23.0 - d.origin.0) as u32, (64.0 - d.origin.1) as u32);
+        let at = surface[(ty * d.size.0 + tx) as usize];
+        assert_eq!(at[0], 0.0, "{r:?}: no bounce at 0: {at:?}");
+    }
+}
+
+#[test]
+fn gi_light_follows_its_switch() {
+    let _turn = heavy_gi_turn();
+    // Q8.
+    use common::gi::{GiGrid, check_gi_switch, gi_free_mean};
+    use engine_testkit::gi_scenes::switch_room;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let scene = switch_room(true);
+        let mut renderer = common::renderer(&gpu, 1);
+        let grid = GiGrid::load(&gpu, &mut renderer, &scene, 1.0);
+        let target = Target::new(&gpu, grid.size);
+        let mut run = |lit: bool, frames: usize| -> Vec<f64> {
+            (0..frames)
+                .map(|_| {
+                    grid.draw_lit(&gpu, &mut renderer, &target, lit);
+                    let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+                    gi_free_mean(&scene, grid.domain(), &irradiance)
+                })
+                .collect()
+        };
+        let on = run(true, 30);
+        let off = run(false, 16);
+        check_gi_switch(&on, &off).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}
+
+#[test]
+fn gi_walls_gather_even_light() {
+    // The Lambertian gather's normalization.
+    use common::gi::{GiGrid, check_gi_furnace, gi_furnace};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let grid = GiGrid::load(&gpu, &mut renderer, &gi_furnace(), 1.0);
+        let target = Target::new(&gpu, grid.size);
+        grid.draw(&gpu, &mut renderer, &target);
+        let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+        let surface = block_on(renderer.read_gi_surface(&gpu, 0)).unwrap();
+        check_gi_furnace(grid.domain(), &irradiance, &surface)
+            .unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}
+
+#[test]
+fn gi_history_starts_again_when_the_grid_changes() {
+    // Design 4.2: last frame's light is only reused where the texels still line up. After a zoom that
+    // changes the texel, a frame matches a new renderer's first frame.
+    use common::gi::GiGrid;
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::View;
+    use engine_testkit::gi_scenes::lit_wall;
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let scene = lit_wall();
+    let view = |zoom| View {
+        center: (64.0, 64.0),
+        zoom,
+    };
+    let frame = |renderer: &mut Renderer, grid: &GiGrid, zoom: f64, target: &Target| {
+        grid.draw_zoomed(&gpu, renderer, target, view(zoom));
+        block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap()
+    };
+    let mut seasoned = common::renderer(&gpu, 1);
+    let grid = GiGrid::load(&gpu, &mut seasoned, &scene, 1.0);
+    let target = Target::new(&gpu, grid.size);
+    for _ in 0..4 {
+        frame(&mut seasoned, &grid, 1.0, &target);
+    }
+    let after = frame(&mut seasoned, &grid, 2.0, &target);
+    let mut fresh = common::renderer(&gpu, 1);
+    let grid = GiGrid::load(&gpu, &mut fresh, &scene, 1.0);
+    let first = frame(&mut fresh, &grid, 2.0, &target);
+    assert_eq!(after, first);
 }

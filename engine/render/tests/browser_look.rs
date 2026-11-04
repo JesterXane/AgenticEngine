@@ -399,7 +399,7 @@ async fn gi_inputs_hold_the_occluder_set_as_the_cpu_reference_does() {
 
 /// The GI debug views' goldens.
 const GI_OCCLUSION_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0xb21db9cf0d64f9c8),
+    (Rasterizer::SwiftShader, 0x39e6485416a84c39),
     (Rasterizer::WebGpu, 0x17fc257d59775a20),
 ];
 const GI_FIELD_GOLDENS: [(Rasterizer, u64); 2] = [
@@ -515,20 +515,19 @@ async fn gi_surfaces_take_the_light_just_outside() {
     let target = Target::new(&gpu, common::gi::GI_SIZE);
     common::gi::draw_gi_inputs_scene(&gpu, &mut renderer, &target);
     let inputs = renderer.read_gi_inputs(&gpu, 0).await.unwrap();
-    let distance = renderer.read_gi_distance(&gpu, 0).await.unwrap();
     let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
     let surface = renderer.read_gi_surface(&gpu, 0).await.unwrap();
-    common::gi::check_gi_surface(&inputs, &distance, &irradiance, &surface)
+    common::gi::check_gi_surface(&inputs, &irradiance, &surface)
         .unwrap_or_else(|e| panic!("{r:?}: {e}"));
 }
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0xc1e7d35dc259d85b),
-    (Rasterizer::WebGpu, 0xd70ba46f863c3477),
+    (Rasterizer::SwiftShader, 0x99a10801f14f1d9e),
+    (Rasterizer::WebGpu, 0xed1f906eff5b95a0),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0x4453ef9020d38e9c),
-    (Rasterizer::WebGpu, 0x02f3e8422cb18106),
+    (Rasterizer::SwiftShader, 0xf58557a50476011e),
+    (Rasterizer::WebGpu, 0x58101e8bb180f998),
 ];
 
 #[wasm_bindgen_test]
@@ -651,8 +650,8 @@ async fn gi_spots_walls_and_clusters() {
 async fn gi_irradiance_holds_still_while_panning() {
     // As `tests/gpu.rs`'s: bit-identical on both.
     use common::gi::{
-        GI_PAN_SPEEDS, GI_SIZE, GiPanReport, draw_gi_pan, gi_pan_center, gi_pan_domain,
-        gi_pan_draws,
+        GI_PAN_SETTLE, GI_PAN_SPEEDS, GI_SIZE, GiPanReport, draw_gi_pan, gi_pan_center,
+        gi_pan_domain, gi_pan_draws,
     };
     let (gpu, r) = browser_gpu().await.unwrap();
     for (speed, frames) in GI_PAN_SPEEDS {
@@ -661,7 +660,15 @@ async fn gi_irradiance_holds_still_while_panning() {
         let mut report = GiPanReport::default();
         for frame in (0..frames).filter(|f| gi_pan_draws(speed, *f)) {
             let center = gi_pan_center(speed, frame);
-            draw_gi_pan(&gpu, &mut renderer, &target, center, frame == 0, false);
+            // Bounce settles first: Q3 is about a steady scene.
+            if frame == 0 {
+                draw_gi_pan(&gpu, &mut renderer, &target, center, true, false);
+                for _ in 0..GI_PAN_SETTLE {
+                    draw_gi_pan(&gpu, &mut renderer, &target, center, false, false);
+                    let _ = read_rgba(&gpu, &target).await;
+                }
+            }
+            draw_gi_pan(&gpu, &mut renderer, &target, center, false, false);
             let d = gi_pan_domain(center);
             let surface = renderer.read_gi_surface(&gpu, 0).await.unwrap();
             report.add(d, renderer.read_gi_irradiance(&gpu, 0).await.unwrap());
@@ -684,4 +691,85 @@ async fn gi_walls_inside_a_lights_mark_still_shadow_it() {
     let d = renderer.read_gi_inputs(&gpu, 0).await.unwrap().domain;
     let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
     common::gi::check_gi_close_wall(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+}
+
+/// As `tests/gpu.rs`'s: a reference scene's frames, each frame's free mean, and the last surface and
+/// irradiance.
+async fn settle_gi_grid(
+    gpu: &engine_render::gpu::Gpu,
+    scene: &engine_testkit::gi_reference::GiScene,
+    frames: usize,
+) -> (Vec<f64>, Vec<[f32; 4]>, Vec<[f32; 4]>) {
+    use common::gi::{GiGrid, gi_free_mean};
+    let mut renderer = common::renderer(gpu, 1);
+    let grid = GiGrid::load(gpu, &mut renderer, scene, 1.0);
+    let target = Target::new(gpu, grid.size);
+    let mut totals = Vec::new();
+    for _ in 0..frames {
+        grid.draw(gpu, &mut renderer, &target);
+        let irradiance = renderer.read_gi_irradiance(gpu, 0).await.unwrap();
+        totals.push(gi_free_mean(scene, grid.domain(), &irradiance));
+    }
+    let surface = renderer.read_gi_surface(gpu, 0).await.unwrap();
+    let irradiance = renderer.read_gi_irradiance(gpu, 0).await.unwrap();
+    (totals, surface, irradiance)
+}
+
+#[wasm_bindgen_test]
+async fn gi_bounce_meets_q5_q6_and_q9() {
+    // As `tests/gpu.rs`'s, without the slow 0.99 stress case.
+    use common::gi::{GiGrid, check_gi_bleed, check_gi_box, check_gi_furnace, check_gi_lit_wall};
+    use common::gi::{gi_box, gi_furnace};
+    use engine_testkit::gi_scenes::{bleed_box, lit_wall};
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let (scene, want) = gi_box(0.9);
+    let (totals, _, irradiance) = settle_gi_grid(&gpu, &scene, 50).await;
+    check_gi_box(
+        &format!("{r:?} 0.9"),
+        &totals,
+        want,
+        Some(0.08),
+        &irradiance,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let scene = lit_wall();
+    let mut renderer = common::renderer(&gpu, 1);
+    let d = GiGrid::load(&gpu, &mut renderer, &scene, 1.0).domain();
+    let (_, surface, _) = settle_gi_grid(&gpu, &scene, 25).await;
+    check_gi_lit_wall(d, &surface).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    let (_, red, _) = settle_gi_grid(&gpu, &bleed_box(true), 25).await;
+    let (_, grey, _) = settle_gi_grid(&gpu, &bleed_box(false), 25).await;
+    check_gi_bleed(d, &red, &grey).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    let mut renderer = common::renderer(&gpu, 1);
+    let grid = GiGrid::load(&gpu, &mut renderer, &gi_furnace(), 1.0);
+    let target = Target::new(&gpu, grid.size);
+    grid.draw(&gpu, &mut renderer, &target);
+    let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+    let surface = renderer.read_gi_surface(&gpu, 0).await.unwrap();
+    check_gi_furnace(grid.domain(), &irradiance, &surface).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+}
+
+#[wasm_bindgen_test]
+async fn gi_light_follows_its_switch() {
+    // As `tests/gpu.rs`'s.
+    use common::gi::{GiGrid, check_gi_switch, gi_free_mean};
+    use engine_testkit::gi_scenes::switch_room;
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let scene = switch_room(true);
+    let mut renderer = common::renderer(&gpu, 1);
+    let grid = GiGrid::load(&gpu, &mut renderer, &scene, 1.0);
+    let target = Target::new(&gpu, grid.size);
+    let mut on = Vec::new();
+    for _ in 0..30 {
+        grid.draw_lit(&gpu, &mut renderer, &target, true);
+        let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+        on.push(gi_free_mean(&scene, grid.domain(), &irradiance));
+    }
+    let mut off = Vec::new();
+    for _ in 0..16 {
+        grid.draw_lit(&gpu, &mut renderer, &target, false);
+        let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+        off.push(gi_free_mean(&scene, grid.domain(), &irradiance));
+    }
+    check_gi_switch(&on, &off).unwrap_or_else(|e| panic!("{r:?}: {e}"));
 }

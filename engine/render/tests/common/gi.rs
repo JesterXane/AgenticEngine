@@ -290,7 +290,7 @@ pub fn gi_expected(origin: (f64, f64), size: (u32, u32)) -> Vec<Expected> {
 /// albedo × weight and weight (the opacity) within 4/255. Binary texels within 0.1 of the
 /// threshold over non-uniform art are counted, not compared, and must stay under 200.
 pub fn check_gi_inputs(inputs: &GiInputData) -> Result<(), String> {
-    if inputs.domain.origin != (-72.0, -48.0) || inputs.domain.size != (144, 96) {
+    if inputs.domain.origin != (-72.0, -48.0) || inputs.domain.size != (145, 97) {
         return Err(format!("the domain is {:?}", inputs.domain));
     }
     let expected = gi_expected(inputs.domain.origin, inputs.domain.size);
@@ -843,27 +843,26 @@ pub fn check_gi_lights(inputs: &GiInputData, frame: &[u8]) -> Result<(), String>
     Ok(())
 }
 
-/// Checks the surface pass (`DECISIONS.md`, "3b-GI M3, part (b)" and "wall speckle"): free texels
-/// keep their irradiance; an occluder's texel holds a mean of free texels' just past its surface,
-/// so within the range of those within its depth and 4 texels; some occluder texels are lit, where
-/// a probe inside sees nothing; and at most 100 zigzags (a texel brighter or darker than both its
-/// neighbours along a row or column by over 0.01, in red and sky visibility), which a single
-/// landing texel exceeds.
+/// Checks the surface pass (`DECISIONS.md`, "3b-GI M3, part (b)" and "wall speckle", and "3b-GI M4"):
+/// free texels keep their irradiance; some occluder texels are lit, where a probe inside sees nothing;
+/// and at most 100 zigzags (a texel brighter or darker than both its neighbours along a row or column
+/// by over 0.01, in red and sky visibility), which a single landing texel exceeded. What they hold is
+/// checked against the reference by Q9.
 pub fn check_gi_surface(
     inputs: &GiInputData,
-    distance: &[f32],
     irradiance: &[[f32; 4]],
     surface: &[[f32; 4]],
 ) -> Result<(), String> {
-    let (w, h) = (inputs.domain.size.0 as i32, inputs.domain.size.1 as i32);
+    let (w, h) = (inputs.domain.size.0 as usize, inputs.domain.size.1 as usize);
     let opaque = |i: usize| {
         let t = inputs.transmittance[i];
         1.0 - (t[0] + t[1] + t[2]) / 3.0 >= 0.5
     };
     let mut lit = 0;
+    let mut zigzags = 0;
     for y in 0..h {
         for x in 0..w {
-            let i = (y * w + x) as usize;
+            let i = y * w + x;
             if !opaque(i) {
                 if surface[i] != irradiance[i] {
                     return Err(format!(
@@ -876,45 +875,10 @@ pub fn check_gi_surface(
             if surface[i][0] > 0.01 {
                 lit += 1;
             }
-            if surface[i] == [0.0, 0.0, 0.0, 1.0] {
+            if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
                 continue;
             }
-            let reach = distance[i].abs().ceil() as i32 + 4;
-            let (mut low, mut high) = ([f32::MAX; 4], [f32::MIN; 4]);
-            for ny in (y - reach).max(0)..(y + reach + 1).min(h) {
-                for nx in (x - reach).max(0)..(x + reach + 1).min(w) {
-                    let n = (ny * w + nx) as usize;
-                    if !opaque(n) {
-                        for c in 0..4 {
-                            low[c] = low[c].min(irradiance[n][c]);
-                            high[c] = high[c].max(irradiance[n][c]);
-                        }
-                    }
-                }
-            }
-            for c in 0..4 {
-                let margin = 0.01 + 0.02 * high[c].abs();
-                if surface[i][c] < low[c] - margin || surface[i][c] > high[c] + margin {
-                    return Err(format!(
-                        "occluder ({x}, {y}), depth {}: {:?} outside {low:?} to {high:?}",
-                        distance[i], surface[i]
-                    ));
-                }
-            }
-        }
-    }
-    if lit < 100 {
-        return Err(format!("only {lit} occluder texels lit"));
-    }
-    let mut zigzags = 0;
-    let (uw, uh) = (w as usize, h as usize);
-    for y in 1..uh - 1 {
-        for x in 1..uw - 1 {
-            let i = y * uw + x;
-            if !opaque(i) {
-                continue;
-            }
-            for (a, b) in [(i - 1, i + 1), (i - uw, i + uw)] {
+            for (a, b) in [(i - 1, i + 1), (i - w, i + w)] {
                 if !opaque(a) || !opaque(b) {
                     continue;
                 }
@@ -926,6 +890,9 @@ pub fn check_gi_surface(
                 }
             }
         }
+    }
+    if lit < 100 {
+        return Err(format!("only {lit} occluder texels lit"));
     }
     if zigzags > 100 {
         return Err(format!("{zigzags} zigzags on occluders, at most 100"));
@@ -1132,8 +1099,8 @@ pub fn draw_gi_room(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
 }
 
 /// The sky reaches what it can see (`DECISIONS.md`, "3b-GI M3, base cascades"): none inside the
-/// sealed room (green stays 0 where the lamp is red); what the room leaves outside; about half on a
-/// wall's outer face, since it faces away from half the sky. The lamp lights the room on 3b's curve
+/// sealed room (green stays 0 where the lamp is red); what the room leaves outside; all of it on a
+/// wall's outer face, by the Lambertian gather (`DECISIONS.md`, "3b-GI M4"). The lamp lights the room on 3b's curve
 /// and doesn't get out. What ambient doesn't cover, or a node set unlit, keeps its color.
 pub fn check_gi_room(frame: &[u8]) -> Result<(), String> {
     let (w, _) = GI_SIZE;
@@ -1156,7 +1123,7 @@ pub fn check_gi_room(frame: &[u8]) -> Result<(), String> {
     near("in the open", at(40, 26).r, 0.4236, 0.01)?;
     near("beyond the ambient's range", at(-43, -27).r, 0.25, 0.02)?;
     near("set unlit", at(-33, -27).r, 0.25, 0.02)?;
-    near("the outer face", at(0, -15).r, 0.25, 0.1)?;
+    near("the outer face", at(0, -15).r, 0.5, 0.1)?;
     Ok(())
 }
 
@@ -1971,6 +1938,9 @@ impl GiPanReport {
     }
 }
 
+/// Frames a pan's scene settles before it starts, since its bounce would otherwise still be rising.
+pub const GI_PAN_SETTLE: u32 = 40;
+
 /// The speeds and frame counts Q3 pans at.
 pub const GI_PAN_SPEEDS: [(f64, u32); 5] =
     [(0.1, 240), (0.25, 240), (0.5, 240), (1.0, 240), (32.0, 32)];
@@ -2030,6 +2000,363 @@ pub fn check_gi_field_reach(distance: &[f32]) -> Result<(), String> {
     let furthest = distance.iter().cloned().fold(f32::MIN, f32::max);
     if furthest != reach {
         return Err(format!("the furthest texel reads {furthest}, not {reach}"));
+    }
+    Ok(())
+}
+
+/// A CPU-reference scene's texels grouped by what they are: one class per distinct albedo and
+/// emission among occluding texels, and a white mask of each, drawn 1:1 at full scale, so the GPU
+/// sees exactly the reference's grid (binary scenes only).
+pub struct GiGrid {
+    pub size: (u32, u32),
+    classes: Vec<([f32; 3], [f32; 3], TextureId)>,
+}
+
+impl GiGrid {
+    pub fn load(
+        gpu: &Gpu,
+        renderer: &mut Renderer,
+        scene: &engine_testkit::gi_reference::GiScene,
+        bounce: f32,
+    ) -> GiGrid {
+        let (w, h) = scene.size;
+        let mut classes: Vec<([f32; 3], [f32; 3], TextureId)> = Vec::new();
+        let mut masks: Vec<Vec<u8>> = Vec::new();
+        for i in 0..(w * h) as usize {
+            if scene.opacity[i][0] < 0.5 {
+                continue;
+            }
+            let (albedo, emission) = (scene.albedo[i], scene.emission[i]);
+            let k = match classes
+                .iter()
+                .position(|c| c.0 == albedo && c.1 == emission)
+            {
+                Some(k) => k,
+                None => {
+                    classes.push((albedo, emission, TextureId(920 + classes.len() as u32)));
+                    masks.push(vec![0; (w * h * 4) as usize]);
+                    classes.len() - 1
+                }
+            };
+            masks[k][4 * i..4 * i + 4].copy_from_slice(&[255; 4]);
+        }
+        let mut atlas = AtlasBuilder::new(0);
+        for (class, mask) in classes.iter().zip(masks) {
+            atlas.add(class.2, Image::new((w, h), mask).unwrap());
+        }
+        renderer.load_atlas(gpu, &atlas).unwrap();
+        renderer
+            .set_groups(vec![LayerGroup::new(-10..=10)])
+            .unwrap();
+        renderer
+            .set_gi(Some(Gi {
+                preset: GI_FULL,
+                domains: vec![GiDomain::group(0..=0)],
+                bounce,
+                sky: GiSky::Ambient,
+            }))
+            .unwrap();
+        GiGrid {
+            size: scene.size,
+            classes,
+        }
+    }
+
+    /// The domain a frame of this scene has.
+    pub fn domain(&self) -> engine_render::gi::Domain {
+        let (w, h) = (self.size.0 as f64, self.size.1 as f64);
+        let view = View {
+            center: (w / 2.0, h / 2.0),
+            zoom: 1.0,
+        };
+        engine_render::gi::domain(view, (w, h), 1.0, GI_FULL.quality())
+    }
+
+    /// Draws one frame.
+    pub fn draw(&self, gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+        self.draw_lit(gpu, renderer, target, true);
+    }
+
+    /// Draws one frame, `lit` false leaving the emitters dark, as a lamp switched off.
+    pub fn draw_lit(&self, gpu: &Gpu, renderer: &mut Renderer, target: &Target, lit: bool) {
+        let (w, h) = (self.size.0 as f64, self.size.1 as f64);
+        let view = View {
+            center: (w / 2.0, h / 2.0),
+            zoom: 1.0,
+        };
+        self.draw_view(gpu, renderer, target, lit, view);
+    }
+
+    /// Draws one lit frame through `view`.
+    pub fn draw_zoomed(&self, gpu: &Gpu, renderer: &mut Renderer, target: &Target, view: View) {
+        self.draw_view(gpu, renderer, target, true, view);
+    }
+
+    fn draw_view(
+        &self,
+        gpu: &Gpu,
+        renderer: &mut Renderer,
+        target: &Target,
+        lit: bool,
+        view: View,
+    ) {
+        let (w, h) = (self.size.0 as f64, self.size.1 as f64);
+        let mut scene = Scene::default();
+        super::untoned(&mut scene);
+        scene.teleport_view(view);
+        for &(albedo, emission, texture) in &self.classes {
+            let visual = Visual::Sprite(Sprite {
+                texture,
+                source: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: w,
+                    height: h,
+                },
+                size: (w, h),
+                anchor: (0.0, 0.0),
+                tint: Color::WHITE,
+            });
+            let node = scene.add(Pass::World, None, 0, visual, Transform::IDENTITY);
+            let [ar, ag, ab] = albedo;
+            let reflects = Color::linear(ar, ag, ab, 1.0);
+            let [er, eg, eb] = emission;
+            let gi = if er > 0.0 || eg > 0.0 || eb > 0.0 {
+                let shines = if lit { 1.0 } else { 0.0 };
+                GiNode::emitter(Color::linear(er * shines, eg * shines, eb * shines, 1.0))
+            } else {
+                GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
+            };
+            scene.set_gi(node, Some(gi.albedo(reflects))).unwrap();
+        }
+        let viewport = (w, h);
+        let frame = scene.frame(1.0, viewport);
+        renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+    }
+}
+
+/// A reference's field, by name.
+macro_rules! gi_field {
+    ($name:literal, $kind:literal) => {
+        engine_testkit::gi_files::decode(include_bytes!(concat!(
+            "../../../testkit/references/gi/",
+            $name,
+            ".",
+            $kind,
+            ".bin"
+        )))
+        .unwrap()
+    };
+}
+
+/// The mean irradiance over `scene`'s free texels, in red: the GPU's, read through `d`.
+pub fn gi_free_mean(
+    scene: &engine_testkit::gi_reference::GiScene,
+    d: engine_render::gi::Domain,
+    irradiance: &[[f32; 4]],
+) -> f64 {
+    let (w, h) = scene.size;
+    let (mut sum, mut n) = (0.0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            if scene.opacity[(y * w + x) as usize][0] < 0.5 {
+                sum += irradiance[gi_grid_index(d, x, y)][0] as f64;
+                n += 1;
+            }
+        }
+    }
+    sum / n as f64
+}
+
+/// A reference scene's texel in a domain's arrays.
+fn gi_grid_index(d: engine_render::gi::Domain, x: u32, y: u32) -> usize {
+    let tx = (x as f64 - d.origin.0) as u32;
+    let ty = (y as f64 - d.origin.1) as u32;
+    (ty * d.size.0 + tx) as usize
+}
+
+/// The same mean from a reference's fluence.
+fn gi_reference_mean(scene: &engine_testkit::gi_reference::GiScene, fluence: &[f32]) -> f64 {
+    let (mut sum, mut n) = (0.0, 0);
+    for i in 0..scene.opacity.len() {
+        if scene.opacity[i][0] < 0.5 {
+            sum += (fluence[3 * i] / std::f32::consts::TAU) as f64;
+            n += 1;
+        }
+    }
+    sum / n as f64
+}
+
+/// The closed box at `albedo`, 0.9 or 0.99 (Q5).
+pub fn gi_box(albedo: f32) -> (engine_testkit::gi_reference::GiScene, f64) {
+    let scene = engine_testkit::gi_scenes::closed_box(albedo);
+    let fluence = if albedo == 0.9 {
+        gi_field!("closed_box_0.9", "fluence")
+    } else {
+        gi_field!("closed_box_0.99", "fluence")
+    };
+    let want = gi_reference_mean(&scene, &fluence);
+    (scene, want)
+}
+
+/// Q5 as `DECISIONS.md`, "3b-GI M4, the bars" has it: the free mean rises from black and stays finite
+/// and under the reference, and, given `within`, settles that near it (box 0.9). The irradiance's last
+/// read is `last`.
+pub fn check_gi_box(
+    name: &str,
+    totals: &[f64],
+    want: f64,
+    within: Option<f64>,
+    last: &[[f32; 4]],
+) -> Result<(), String> {
+    let end = totals[totals.len() - 1];
+    eprintln!(
+        "GI box {name}: {end} against {want}, {:+.1}%",
+        100.0 * (end / want - 1.0)
+    );
+    if !last.iter().flatten().all(|v| v.is_finite()) {
+        return Err(format!("{name}: not finite"));
+    }
+    for pair in totals.windows(2) {
+        if pair[1] < pair[0] - 1e-3 {
+            return Err(format!("{name}: fell from {} to {}", pair[0], pair[1]));
+        }
+    }
+    if totals.iter().any(|t| *t > want * 1.001) {
+        return Err(format!("{name}: over the reference's {want}: {totals:?}"));
+    }
+    if let Some(within) = within
+        && (end - want).abs() > within * want
+    {
+        return Err(format!("{name}: {end} against {want}"));
+    }
+    Ok(())
+}
+
+/// The mean over a wall face's texels of what they reflect, per channel, the GPU's then the
+/// reference's: reflecting texels in column `x`, rows `ys`.
+fn gi_face(
+    scene: &engine_testkit::gi_reference::GiScene,
+    d: engine_render::gi::Domain,
+    surface: &[[f32; 4]],
+    reflected: &[f32],
+    x: u32,
+    ys: std::ops::Range<u32>,
+) -> ([f64; 2], [f64; 2]) {
+    let w = scene.size.0;
+    let (mut got, mut want, mut n) = ([0.0; 2], [0.0; 2], 0.0);
+    for (k, &i) in engine_testkit::gi_reference::reflecting(scene)
+        .iter()
+        .enumerate()
+    {
+        let (tx, ty) = (i as u32 % w, i as u32 / w);
+        if tx == x && ys.contains(&ty) {
+            let s = surface[gi_grid_index(d, tx, ty)];
+            for c in 0..2 {
+                got[c] += s[c] as f64 * scene.albedo[i][c] as f64;
+                want[c] += reflected[3 * k + c] as f64;
+            }
+            n += 1.0;
+        }
+    }
+    (got.map(|v| v / n), want.map(|v| v / n))
+}
+
+/// Q9: `lit_wall`'s lit and unlit faces, each within 10% of the reference on average (design 4.5).
+pub fn check_gi_lit_wall(d: engine_render::gi::Domain, surface: &[[f32; 4]]) -> Result<(), String> {
+    let scene = engine_testkit::gi_scenes::lit_wall();
+    let reflected = gi_field!("lit_wall", "reflected");
+    for (name, x) in [("lit", 56), ("unlit", 71)] {
+        let (got, want) = gi_face(&scene, d, surface, &reflected, x, 36..92);
+        eprintln!("GI Q9 {name} face: {} against {}", got[0], want[0]);
+        if (got[0] - want[0]).abs() > 0.1 * want[0] {
+            return Err(format!("{name} face: {} against {}", got[0], want[0]));
+        }
+    }
+    Ok(())
+}
+
+/// Q6: the white wall's bounce through a red wall has the reference's red over green within 10%, and
+/// through a grey one none at all, within 1/255.
+pub fn check_gi_bleed(
+    d: engine_render::gi::Domain,
+    red: &[[f32; 4]],
+    grey: &[[f32; 4]],
+) -> Result<(), String> {
+    use engine_testkit::gi_scenes::bleed_box;
+    let (got, want) = gi_face(
+        &bleed_box(true),
+        d,
+        red,
+        &gi_field!("bleed_box_red", "reflected"),
+        23,
+        32..96,
+    );
+    let (ratio, wanted) = (got[0] / got[1], want[0] / want[1]);
+    eprintln!("GI Q6: red over green {ratio} against {wanted}");
+    if ratio <= 1.0 || (ratio - wanted).abs() > 0.1 * wanted {
+        return Err(format!("red over green {ratio} against {wanted}"));
+    }
+    let (got, want) = gi_face(
+        &bleed_box(false),
+        d,
+        grey,
+        &gi_field!("bleed_box_grey", "reflected"),
+        23,
+        32..96,
+    );
+    if want[0] != want[1] || (got[0] - got[1]).abs() > 1.0 / 255.0 {
+        return Err(format!("grey: {got:?}, reference {want:?}"));
+    }
+    Ok(())
+}
+
+/// Q8: light comes on and goes off with its lamp in the same frame, and the rest of it is within 5%
+/// of steady by frame 15 (answer 7). `on`'s totals from black, `off`'s after it.
+pub fn check_gi_switch(on: &[f64], off: &[f64]) -> Result<(), String> {
+    let steady = on[on.len() - 1];
+    eprintln!("GI Q8: on {on:?}, off {off:?}");
+    if on[0] <= 0.1 * steady {
+        return Err(format!("on: frame 0 reads {}, of {steady}", on[0]));
+    }
+    if (on[15] - steady).abs() > 0.05 * steady {
+        return Err(format!("on: frame 15 reads {}, of {steady}", on[15]));
+    }
+    if off[0] > steady - 0.9 * on[0] {
+        return Err(format!(
+            "off: frame 0 reads {}, of {steady} with {} direct",
+            off[0], on[0]
+        ));
+    }
+    if off[15] > 0.05 * steady {
+        return Err(format!("off: frame 15 reads {}, of {steady}", off[15]));
+    }
+    Ok(())
+}
+
+/// A room whose walls all glow 1, reflecting nothing: even light L must gather L on the walls and read
+/// L in the room, within 2% (the Lambertian gather's normalization).
+pub fn gi_furnace() -> engine_testkit::gi_reference::GiScene {
+    let mut scene = engine_testkit::gi_scenes::room(128, 0.0);
+    for i in 0..scene.opacity.len() {
+        if scene.opacity[i][0] >= 0.5 {
+            scene.emission[i] = [1.0; 3];
+        }
+    }
+    scene
+}
+
+/// [`gi_furnace`]'s check.
+pub fn check_gi_furnace(
+    d: engine_render::gi::Domain,
+    irradiance: &[[f32; 4]],
+    surface: &[[f32; 4]],
+) -> Result<(), String> {
+    let scene = gi_furnace();
+    let mean = gi_free_mean(&scene, d, irradiance);
+    let face = surface[gi_grid_index(d, 3, 64)][0] as f64;
+    if (mean - 1.0).abs() > 0.02 || (face - 1.0).abs() > 0.02 {
+        return Err(format!("room {mean}, wall {face}"));
     }
     Ok(())
 }

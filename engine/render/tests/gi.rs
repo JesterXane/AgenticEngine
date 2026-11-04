@@ -327,7 +327,7 @@ fn a_domain_covers_the_view_and_margin_on_whole_texels() {
         (-240.0, -135.0 - 1.0),
         "snapped down to whole texels"
     );
-    assert_eq!(d.size, (240, 136));
+    assert_eq!(d.size, (241, 136));
     // HiDPI halves the texel; full scale halves it again.
     assert_eq!(
         domain(at((0.0, 0.0), 1.0), (320.0, 180.0), 2.0, medium).texel,
@@ -797,4 +797,37 @@ fn a_coarse_grid_says_how_far_marks_are() {
     ]);
     // No lights: nothing to look for, and no bytes wanted.
     assert!(gi_light_table(&[], (80, 48), 1).grid.is_empty());
+}
+
+#[test]
+fn a_domains_size_doesnt_change_while_panning() {
+    // Its targets and its bounce history depend on it: a size that changed by a texel as the camera
+    // panned would drop both every few frames.
+    use engine_render::gi::domain;
+    use engine_render::scene::View;
+    let quality = GiPreset::Medium.quality();
+    let size = |center| domain(View { center, zoom: 1.0 }, (320.0, 180.0), 1.0, quality).size;
+    let first = size((0.0, 0.0));
+    for k in 0..400 {
+        let t = k as f64 * 0.137;
+        assert_eq!(size((t, -t * 0.61)), first, "at {t}");
+    }
+    // And it still covers the view plus its margin, wherever the view is.
+    for k in 0..400 {
+        let t = k as f64 * 0.137;
+        let d = domain(
+            View {
+                center: (t, 0.0),
+                zoom: 1.0,
+            },
+            (320.0, 180.0),
+            1.0,
+            quality,
+        );
+        assert!(d.origin.0 <= t - 240.0, "{t}: {d:?}");
+        assert!(
+            d.origin.0 + d.size.0 as f64 * d.texel >= t + 240.0,
+            "{t}: {d:?}"
+        );
+    }
 }
