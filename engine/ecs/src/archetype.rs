@@ -3,6 +3,20 @@
 
 use crate::component::{ComponentId, Components};
 use crate::storage::{Chunk, ChunkLayout, LayoutError, LayoutSpec};
+use std::collections::HashMap;
+
+/// Which const-shared values a chunk's rows all have: each component and its value's reference,
+/// sorted by component.
+pub type GroupKey = Vec<(ComponentId, u32)>;
+
+/// The chunks of an archetype whose rows share one set of const-shared values.
+#[derive(Debug)]
+struct Group {
+    key: GroupKey,
+    /// Chunks with room; the last is filled first. Only the last can fill, so a chunk is here
+    /// exactly when it has room.
+    open: Vec<u32>,
+}
 
 #[derive(Debug)]
 pub struct Archetype {
@@ -12,9 +26,14 @@ pub struct Archetype {
     /// In creation order. A chunk that empties stays here, ready to fill again (my judgment:
     /// freeing it would cost an allocation on the next spawn).
     chunks: Vec<Chunk>,
-    /// Chunks with room; the last is filled first. Only the last can fill, so a chunk is here
-    /// exactly when it has room.
-    open: Vec<u32>,
+    /// Each chunk's group, by chunk index.
+    chunk_groups: Vec<u32>,
+    /// Group 0 has the empty key, the only group of an archetype with no const-shared component.
+    groups: Vec<Group>,
+    /// Looked up, never iterated, so its order can't reach the simulation.
+    group_index: HashMap<GroupKey, u32>,
+    /// The signature's const-shared components, sorted.
+    const_shared: Box<[ComponentId]>,
     /// The archetype reached by adding the component with this index, or [`NO_EDGE`] until
     /// computed. Indexed directly, since a transition is the hot path of add and remove.
     add_edges: Vec<u32>,
@@ -54,6 +73,11 @@ impl Archetype {
                 .collect()
         };
         let (columns, per_chunk) = (of(false), of(true));
+        let const_shared = signature
+            .iter()
+            .copied()
+            .filter(|id| components.info(*id).const_shared)
+            .collect();
         let enableable: Vec<_> = signature
             .iter()
             .copied()
@@ -71,7 +95,13 @@ impl Archetype {
             signature,
             layout,
             chunks: Vec::new(),
-            open: Vec::new(),
+            chunk_groups: Vec::new(),
+            groups: vec![Group {
+                key: Vec::new(),
+                open: Vec::new(),
+            }],
+            group_index: HashMap::from([(Vec::new(), 0)]),
+            const_shared,
             add_edges: Vec::new(),
             remove_edges: Vec::new(),
         })
@@ -124,30 +154,71 @@ impl Archetype {
         (&mut self.chunks, &self.layout)
     }
 
-    /// The chunk the next row goes in, made if none has room.
-    pub fn open_chunk(&mut self) -> u32 {
-        if let Some(index) = self.open.last() {
+    /// Whether this archetype's chunks are grouped by const-shared values.
+    pub fn is_grouped(&self) -> bool {
+        !self.const_shared.is_empty()
+    }
+
+    /// The signature's const-shared components, sorted.
+    pub fn const_shared(&self) -> &[ComponentId] {
+        &self.const_shared
+    }
+
+    /// The group with this key, sorted by component, made if new.
+    pub fn group_for(&mut self, key: GroupKey) -> u32 {
+        if let Some(group) = self.group_index.get(&key) {
+            return *group;
+        }
+        let group = u32::try_from(self.groups.len()).expect("under 2^32 groups");
+        self.groups.push(Group {
+            key: key.clone(),
+            open: Vec::new(),
+        });
+        self.group_index.insert(key, group);
+        group
+    }
+
+    /// The const-shared values a chunk's rows all have.
+    pub fn chunk_key(&self, chunk: u32) -> &GroupKey {
+        &self.groups[self.chunk_groups[chunk as usize] as usize].key
+    }
+
+    /// The chunk the group's next row goes in, made if none has room.
+    pub fn open_chunk(&mut self, group: u32) -> u32 {
+        if let Some(index) = self.groups[group as usize].open.last() {
             return *index;
         }
         let index = u32::try_from(self.chunks.len()).expect("under 2^32 chunks");
         self.chunks.push(Chunk::new(&self.layout));
-        self.open.push(index);
+        self.chunk_groups.push(group);
+        self.groups[group as usize].open.push(index);
         index
     }
 
     /// Call after adding a row to [`Archetype::open_chunk`]'s chunk.
     pub fn row_added(&mut self, chunk: u32) {
-        debug_assert_eq!(self.open.last(), Some(&chunk));
         if self.chunks[chunk as usize].len() == self.layout.capacity() {
-            self.open.pop();
+            let group = self.chunk_groups[chunk as usize] as usize;
+            debug_assert_eq!(self.groups[group].open.last(), Some(&chunk));
+            self.groups[group].open.pop();
         }
     }
 
     /// Call before removing a row from a chunk.
     pub fn row_removing(&mut self, chunk: u32) {
         if self.chunks[chunk as usize].len() == self.layout.capacity() {
-            self.open.push(chunk);
+            let group = self.chunk_groups[chunk as usize] as usize;
+            self.groups[group].open.push(chunk);
         }
+    }
+
+    /// Two different chunks to change at once, and the layout they share.
+    pub fn two_chunks(&mut self, a: u32, b: u32) -> (&mut Chunk, &mut Chunk, &ChunkLayout) {
+        let [a, b] = self
+            .chunks
+            .get_disjoint_mut([a as usize, b as usize])
+            .expect("two different chunks");
+        (a, b, &self.layout)
     }
 }
 

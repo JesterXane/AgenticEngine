@@ -70,3 +70,31 @@ Tests: `tests/moves.rs`.
 - **Refused:** a zero-sized chunk component, which would hold nothing (`EcsError::ZeroSizedChunkComponent`).
 
 Tests: `tests/enable.rs`.
+
+## Shared components (`shared`, Phase 0 step 5)
+
+**Decided** Nov 4 (`DECISIONS.md`, "ECS shared components").
+
+- **`SharedComponent`:** `impl SharedComponent for T {}` on an `Eq + Hash + Send + Sync + 'static` type.
+- **`Shared::new(value)`** in a bundle gives an entity a shared value. Each row holds a 4-byte reference in a column, and equal values handed in are stored once.
+- **Reading and changing:**
+    - `shared::<T>(entity)` reads the value.
+    - `update_shared::<T>(entity, |value| ...)` edits it for everyone sharing it. If that makes it equal another value, the two stay separate and can diverge again. New values are matched against the edited contents.
+    - `set_shared(entity, value)` repoints only that entity, or gives it a shared value if it had none. Repointing moves nothing.
+    - `remove_shared::<T>(entity)` takes the reference off, moving the row.
+- **Lifetime:** values stay until the world drops, even with no entity using them. `shared_value_count::<T>()` makes growth visible, and past 1,024 distinct values of one type `lints()` warns once.
+
+## Const-shared components (Phase 0 step 5)
+
+- **`ConstShared::new(value)`** in a bundle also groups chunks by the value: every row in a chunk has it, so the value costs no column and a visit reads it once per chunk.
+- **Groups:** an archetype's chunks are divided into groups, each with a key listing its const-shared values. Group 0, with the empty key, is the only group of an ungrouped archetype. Each group fills its own chunks, and a gap in one group's chunk is refilled only by that group's rows. Phase 1's LOD bands can use the same grouping.
+- **Reading and changing:**
+    - `const_shared::<T>(entity)` reads the value.
+    - `for_each_chunk_const::<F, C>(|entities, item, value| ...)` visits with the value once per chunk.
+    - `set_const_shared(entity, value)` moves the row to a chunk of rows with the same values, in the same archetype if it already has the component. Setting the value it already has moves nothing.
+    - `remove_const_shared::<T>(entity)` takes it off, moving the row.
+- **Moves keep it:** a row moving to another archetype joins the group with the values it keeps. Several const kinds group by all their values together.
+- **Separate from `Shared`:** const values have their own store, so editing an equal `Shared` value can't change them (`const_value_count::<T>()`). A type can be used both ways at once.
+- **Cost:** each distinct value holds at least one chunk per archetype using it, and these stay until the world drops, so a game minting new const values keeps growing.
+
+Tests: `tests/shared.rs`.

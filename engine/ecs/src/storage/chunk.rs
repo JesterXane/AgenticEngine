@@ -707,6 +707,16 @@ impl Chunk {
         )
     }
 
+    /// A [`Doomed`] holding nothing, for a move whose columns all came along.
+    pub fn nothing_doomed<'a>(&'a mut self, layout: &'a ChunkLayout) -> Doomed<'a> {
+        Doomed {
+            row: self.len(),
+            chunk: self,
+            layout,
+            columns: 0,
+        }
+    }
+
     /// Drops every live value and frees the block.
     pub fn destroy(mut self, layout: &ChunkLayout) {
         let len = self.len();

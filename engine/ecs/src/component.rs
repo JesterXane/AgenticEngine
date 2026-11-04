@@ -4,11 +4,13 @@
 //! A component is any `Send + Sync + 'static` type with `impl Component for T {}`. A zero-sized
 //! one is a tag: it is in its archetype's signature but has no column.
 
-use crate::bundle::PerChunk;
+use crate::bundle::{ConstShared, PerChunk, Shared};
 use crate::error::EcsError;
+use crate::shared::SharedRef;
 use crate::storage::{CellSpec, ChunkLayout, LayoutSpec};
 use std::any::TypeId;
 use std::collections::HashMap;
+use std::hash::Hash;
 
 /// A type entities can have. The derive arrives with Phase 3's schema work.
 pub trait Component: Send + Sync + 'static {
@@ -20,6 +22,14 @@ pub trait Component: Send + Sync + 'static {
 /// A type with one value per chunk rather than per entity, such as a chunk's bounds. Every new
 /// chunk starts with the default. Entities ask for one with [`crate::bundle::PerChunk`].
 pub trait ChunkComponent: Default + Send + Sync + 'static {}
+
+/// A type whose values many entities can share, deduplicated by value. Entities ask for one with
+/// [`crate::bundle::Shared`], or with [`crate::bundle::ConstShared`] to group chunks by it as well.
+pub trait SharedComponent: Eq + Hash + Send + Sync + 'static {}
+
+/// A const-shared component's mark in a signature: the value itself lives in the chunk's group.
+struct ConstMark;
+impl Component for ConstMark {}
 
 /// A component type's number in one world, in registration order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -43,6 +53,8 @@ pub struct ComponentInfo {
     pub enableable: bool,
     /// One value per chunk, rather than a value per row.
     pub per_chunk: bool,
+    /// Chunks are grouped by this component's value.
+    pub const_shared: bool,
 }
 
 /// The plan's proposed line for a size lint: past it, a component cuts chunk capacity enough to
@@ -101,6 +113,7 @@ impl Components {
             spec,
             enableable: T::ENABLEABLE,
             per_chunk: false,
+            const_shared: false,
         });
         Ok(id)
     }
@@ -139,8 +152,48 @@ impl Components {
             spec,
             enableable: false,
             per_chunk: true,
+            const_shared: false,
         });
         Ok(id)
+    }
+
+    fn add(&mut self, type_id: TypeId, info: ComponentInfo) -> ComponentId {
+        if let Some(id) = self.by_type.get(&type_id) {
+            return *id;
+        }
+        let id = ComponentId(u32::try_from(self.infos.len()).expect("under 2^32 components"));
+        self.by_type.insert(type_id, id);
+        self.infos.push(info);
+        id
+    }
+
+    /// A shared component's id: a column of references to its values. It is a different component
+    /// from `T` as a row component or a const-shared one.
+    pub fn register_shared<T: SharedComponent>(&mut self) -> ComponentId {
+        self.add(
+            TypeId::of::<Shared<T>>(),
+            ComponentInfo {
+                name: std::any::type_name::<T>(),
+                spec: CellSpec::of::<SharedRef>(),
+                enableable: false,
+                per_chunk: false,
+                const_shared: false,
+            },
+        )
+    }
+
+    /// A const-shared component's id: no column, since the value belongs to the chunk's group.
+    pub fn register_const_shared<T: SharedComponent>(&mut self) -> ComponentId {
+        self.add(
+            TypeId::of::<ConstShared<T>>(),
+            ComponentInfo {
+                name: std::any::type_name::<T>(),
+                spec: CellSpec::of::<ConstMark>(),
+                enableable: false,
+                per_chunk: false,
+                const_shared: true,
+            },
+        )
     }
 
     /// The type's id, if it has been registered.
