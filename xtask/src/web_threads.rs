@@ -32,7 +32,7 @@ fn threaded_rustflags() -> String {
 }
 
 /// `rustup`'s arguments for the threaded build.
-fn threaded_build_args(toolchain: &str) -> Vec<String> {
+fn threaded_build_args(toolchain: &str, package: &str) -> Vec<String> {
     [
         "run",
         toolchain,
@@ -40,7 +40,7 @@ fn threaded_build_args(toolchain: &str) -> Vec<String> {
         "build",
         "-Zbuild-std=std,panic_abort",
         "--package",
-        "ecs-swarm",
+        package,
         "--lib",
         "--release",
         "--target",
@@ -228,7 +228,10 @@ impl Driver {
         let args = web::CHROME_ARGS
             .iter()
             .map(|arg| format!("\"{arg}\""))
-            .chain(["\"headless=new\"".to_owned()])
+            .chain([
+                "\"headless=new\"".to_owned(),
+                "\"window-size=1920,1080\"".to_owned(),
+            ])
             .collect::<Vec<_>>()
             .join(",");
         let capabilities = format!(
@@ -273,6 +276,65 @@ impl Driver {
     }
 }
 
+impl Driver {
+    fn execute(&self, script: &str) -> Result<Option<String>, String> {
+        let response = driver_request(
+            self.port,
+            "POST",
+            &format!("/session/{}/execute/sync", self.session),
+            &format!(r#"{{"script":"{script}","args":[]}}"#),
+        )?;
+        Ok(json_string_field(&response, "value"))
+    }
+
+    /// Opens a page running a crowd, waits for its steps and saves what it shows. Returns the steps it
+    /// reached and which build it is.
+    fn screenshot_after_steps(
+        &self,
+        url: &str,
+        steps: u64,
+        path: &Path,
+    ) -> Result<(u64, String), String> {
+        let session = &self.session;
+        driver_request(
+            self.port,
+            "POST",
+            &format!("/session/{session}/url"),
+            &format!(r#"{{"url":"{url}"}}"#),
+        )?;
+        let begun = Instant::now();
+        let reached = loop {
+            let report = self.execute("return window.__ecsCheck ?? null")?;
+            if let Some(report) = report {
+                return Err(format!("{url}: {report}"));
+            }
+            let found = self
+                .execute("return window.__crowd ? String(window.__crowd.steps_run()) : null")?
+                .and_then(|text| text.parse::<f64>().ok())
+                .map_or(0, |steps| steps as u64);
+            if found >= steps {
+                break found;
+            }
+            if begun.elapsed().as_secs() > 300 {
+                return Err(format!("{url} reached only step {found}"));
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        };
+        let build = self
+            .execute("return String(window.__crowdBuild)")?
+            .unwrap_or_default();
+        let response = driver_request(
+            self.port,
+            "GET",
+            &format!("/session/{session}/screenshot"),
+            "",
+        )?;
+        let image = json_string_field(&response, "value").ok_or("no screenshot came back")?;
+        std::fs::write(path, decode_base64(&image)?).map_err(|e| e.to_string())?;
+        Ok((reached, build))
+    }
+}
+
 impl Drop for Driver {
     fn drop(&mut self) {
         let path = format!("/session/{}", self.session);
@@ -282,7 +344,7 @@ impl Drop for Driver {
 }
 
 /// Runs `wasm-bindgen` on a built wasm file, into `out`.
-fn bind(built: &Path, out: &Path) -> Result<PathBuf, String> {
+fn bind(built: &Path, out: &Path, lib: &str) -> Result<PathBuf, String> {
     let status = Command::new("wasm-bindgen")
         .args(["--target", "web", "--no-typescript", "--out-dir"])
         .arg(out)
@@ -292,15 +354,16 @@ fn bind(built: &Path, out: &Path) -> Result<PathBuf, String> {
     if !status.success() {
         return Err(format!("wasm-bindgen: {status}"));
     }
-    Ok(out.join("ecs_swarm_bg.wasm"))
+    Ok(out.join(format!("{lib}_bg.wasm")))
 }
 
-/// Builds both web builds into `target/ecs-swarm-web`, with the page and scripts, and checks each against
-/// the Safari 26 gate.
-pub fn build(cargo: &str, root: &Path, toolchain: &str) -> Result<PathBuf, String> {
-    let out = root.join("target/ecs-swarm-web");
+/// Builds a package's two web builds into `target/<package>-web`, with its page and the scripts, and
+/// checks each against the Safari 26 gate.
+pub fn build(cargo: &str, root: &Path, toolchain: &str, package: &str) -> Result<PathBuf, String> {
+    let out = root.join(format!("target/{package}-web"));
+    let lib = package.replace('-', "_");
     let status = Command::new(cargo)
-        .args(["build", "--package", "ecs-swarm", "--lib", "--release"])
+        .args(["build", "--package", package, "--lib", "--release"])
         .args(["--target", "wasm32-unknown-unknown"])
         .status()
         .map_err(|e| e.to_string())?;
@@ -309,7 +372,7 @@ pub fn build(cargo: &str, root: &Path, toolchain: &str) -> Result<PathBuf, Strin
     }
     let threaded_target = root.join("target/wasm-threads");
     let status = Command::new("rustup")
-        .args(threaded_build_args(toolchain))
+        .args(threaded_build_args(toolchain, package))
         .env("RUSTFLAGS", threaded_rustflags())
         .env("CARGO_TARGET_DIR", &threaded_target)
         // Cargo sets these for the toolchain that started this task; the nightly needs its own.
@@ -321,19 +384,89 @@ pub fn build(cargo: &str, root: &Path, toolchain: &str) -> Result<PathBuf, Strin
     if !status.success() {
         return Err(format!("the threaded build: {status}"));
     }
-    let release = Path::new("wasm32-unknown-unknown/release/ecs_swarm.wasm");
-    let single = bind(&root.join("target").join(release), &out.join("single"))?;
-    let threaded = bind(&threaded_target.join(release), &out.join("threaded"))?;
+    let release = PathBuf::from(format!("wasm32-unknown-unknown/release/{lib}.wasm"));
+    let single = bind(
+        &root.join("target").join(&release),
+        &out.join("single"),
+        &lib,
+    )?;
+    let threaded = bind(&threaded_target.join(&release), &out.join("threaded"), &lib)?;
     safari::validate(&single, "wasm-opt")?;
     safari::validate(&threaded, "wasm-opt")?;
+    let page = format!("examples/{package}/web/index.html");
     for (from, to) in [
-        ("examples/ecs-swarm/web/index.html", "index.html"),
+        (page.as_str(), "index.html"),
         ("engine/host/web/ecs-loader.js", "ecs-loader.js"),
         ("engine/host/web/ecs-worker.js", "ecs-worker.js"),
     ] {
         std::fs::copy(root.join(from), out.join(to)).map_err(|e| format!("{from}: {e}"))?;
     }
     Ok(out)
+}
+
+/// Decodes standard base64, which is how chromedriver hands back a screenshot.
+fn decode_base64(text: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut count) = (0u32, 0u32);
+    for byte in text.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            _ => return Err(format!("{byte} isn't base64")),
+        };
+        bits = (bits << 6) | u32::from(value);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+            bits &= (1 << count) - 1;
+        }
+    }
+    Ok(out)
+}
+
+/// Builds the crowd's two web builds, checks they reach one hash, and has each draw the running crowd in
+/// the pinned Chrome, saving what it drew in `folder` (`DECISIONS.md`, "ECS on the web, step 8").
+pub fn run_crowd(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Result<(), String> {
+    let out = build(cargo, root, toolchain, "ecs-crowd")?;
+    let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
+    let isolated = serve(out.clone(), true)?;
+    let plain = serve(out, false)?;
+    let driver = Driver::start(&chromedriver, &chrome)?;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+
+    let threaded = driver.report_of(&format!("http://127.0.0.1:{isolated}/?check"))?;
+    eprintln!("isolated page: {threaded}");
+    let single = driver.report_of(&format!("http://127.0.0.1:{plain}/?check"))?;
+    eprintln!("plain page: {single}");
+    if report_field(&threaded, "build") != Some("threaded")
+        || report_field(&single, "build") != Some("single")
+    {
+        return Err("a page loaded the wrong build".to_owned());
+    }
+    if report_field(&threaded, "hash").is_none()
+        || report_field(&threaded, "hash") != report_field(&single, "hash")
+    {
+        return Err(format!("the builds disagree: {threaded} and {single}"));
+    }
+    eprintln!(
+        "Both builds reached hash {}.",
+        report_field(&single, "hash").unwrap_or("")
+    );
+
+    for (name, port) in [("threaded", isolated), ("single", plain)] {
+        let (steps, text) = driver.screenshot_after_steps(
+            &format!("http://127.0.0.1:{port}/"),
+            240,
+            &folder.join(format!("{name}.png")),
+        )?;
+        eprintln!("{name}: drew the crowd at step {steps}: {text}");
+    }
+    Ok(())
 }
 
 /// Compares what a page reported with what it should have, returning its hash.
@@ -368,7 +501,7 @@ fn expect_report(label: &str, report: &str, build: &str) -> Result<u64, String> 
 /// Builds both web builds and runs them: threaded on an isolated page, single-thread on a plain page, and
 /// falling back when the threaded build can't load. All three have to agree on the hash.
 pub fn run(cargo: &str, root: &Path, toolchain: &str) -> Result<(), String> {
-    let out = build(cargo, root, toolchain)?;
+    let out = build(cargo, root, toolchain, "ecs-swarm")?;
     let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
     let isolated = serve(out.clone(), true)?;
     let plain = serve(out, false)?;
@@ -424,8 +557,9 @@ mod tests {
 
     #[test]
     fn the_threaded_build_is_on_the_toolchain_it_was_given_with_build_std() {
-        let args = threaded_build_args("nightly-x");
+        let args = threaded_build_args("nightly-x", "some-game");
         assert_eq!(&args[..2], ["run", "nightly-x"]);
+        assert!(args.contains(&"some-game".to_owned()));
         assert!(args.contains(&"-Zbuild-std=std,panic_abort".to_owned()));
     }
 
@@ -489,6 +623,14 @@ mod tests {
     fn a_response_with_no_length_ends_with_its_connection() {
         let mut closed = std::io::Cursor::new(b"HTTP/1.1 200 OK\r\n\r\nhello".as_slice());
         assert_eq!(read_response(&mut closed).as_deref(), Ok("hello"));
+    }
+
+    #[test]
+    fn base64_decodes_with_and_without_padding() {
+        assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(decode_base64("aGVsbG8h").unwrap(), b"hello!");
+        assert_eq!(decode_base64("").unwrap(), b"");
+        assert!(decode_base64("a?").is_err());
     }
 
     #[test]

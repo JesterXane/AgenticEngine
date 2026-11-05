@@ -13,4 +13,4 @@ mod sync;
 pub use pool::set_thread_starter;
 #[cfg(not(loom))]
 pub(crate) use pool::thread_starter_count;
-pub use pool::{Pool, TaskCell, ThreadStarter, ThreadTask, mark_worker_failed};
+pub use pool::{Pool, TaskCell, ThreadStarter, ThreadTask, current_worker, mark_worker_failed};

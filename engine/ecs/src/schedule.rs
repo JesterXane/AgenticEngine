@@ -1404,6 +1404,8 @@ fn note_run(entry: &mut Entry, world_profiles: bool, began: u64, ran: bool) {
             entry.numbers.runs += 1;
             entry.numbers.last_ns = took;
             entry.numbers.total_ns += took;
+            entry.numbers.last_began_ns = began;
+            entry.numbers.last_worker = crate::executor::current_worker();
         } else {
             entry.numbers.skipped += 1;
         }

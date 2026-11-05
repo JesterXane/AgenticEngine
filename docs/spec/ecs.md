@@ -396,7 +396,7 @@ Tests: `tests/thread_check.rs` in `ecs-swarm`, `started_elsewhere` in `engine-ec
 
 `WorldConfig { profile: true, .. }` collects per-system numbers. Off by default, a system pays one branch. `schedule.profile(&world)` or `phases.profile(&world)` gives a `Profile`, which reads as text with `to_string()`. `reset_profile(&mut world)` starts a new window.
 
-- **Per system** (`SystemProfile`): runs, skipped (a condition turned it down), last and total time, chunks and rows its queries visited, commands recorded including from chunk visits, and its phase. Time can include helping with other work while its chunks finish, and on the web it comes from `performance.now`, which `engine_host::web_threads::install()` gives it.
+- **Per system** (`SystemProfile`): runs, skipped (a condition turned it down), last and total time, when its last run began and which worker ran it (which place it on a timeline), chunks and rows its queries visited, commands recorded including from chunk visits, and its phase. Time can include helping with other work while its chunks finish, and on the web it comes from `performance.now`, which `engine_host::web_threads::install()` gives it.
 - **Applying commands:** `sync_ns`, across sync points and ends of runs.
 - **Occupancy:** chunks holding rows, chunks kept empty, rows, capacity, and `fill()`.
 - **Churn** (`ComponentChurn`), always counted: adds, removes, rows holding it now, and rows visited by systems' queries naming it. Row components only: the shared kinds and per-chunk values have no storage to choose. Lifetime counters stay in `world.churn::<T>()`.
@@ -434,3 +434,21 @@ Measured on an Intel Core Ultra 7 155H, 22 logical cores of three kinds, Windows
 **What G1's thresholds weigh,** ns: a chunked read 0.6, a sparse read 3.8, a move 38, a sparse change 10, in the final run. For rows read once a step at 60 Hz, sparse breaks even at 4.6 to 7.0 changes per row per second, or 9 to 13 visits per change, across runs. The starting thresholds are 1 and 100, which the owner decides on at Gate 1.
 
 **`update_bands`** over 100,000 rows takes about 6 ms a run with the default maximum counts, since it sorts them. A game has to run it far less than every step.
+
+## The showcase: Same frame twice (`examples/ecs-crowd`, Phase 1 step 11)
+
+The plan's Phase 1 showcase (`docs/design/ecs.md`, "Build order"). A crowd of 100,000 rows wanders a field while a camera moves through it, and the bands follow the camera. Swarm stays as Phase 0's showcase, with its golden.
+
+- `cargo run -p ecs-crowd --bin ecs-crowd-window --release`: the crowd in a window. Space pauses it.
+- `cargo run -p ecs-crowd --bin ecs-crowd-shots --release -- <folder>`: real renders at four stages, then the same frame reached on one thread and on every core, compared pixel by pixel. It fails if they differ.
+- `cargo xtask web-crowd <folder>`: both web builds of it in the pinned Chrome, with their hashes compared, saving what each draws.
+
+**What's on screen:** a dot per row colored by band; the camera and each band's limit; each band's rows with its declared and measured rate; the last step's systems in lanes, one per thread, placed by when they ran; and the world hash, thread count, chunk occupancy and timings.
+
+**The schedule** uses all of Phase 1: phases, ordered and side-by-side systems, a run condition, rates per band and the shared LOD system. `update_bands` runs four times a second, since each pass looks at every row.
+
+**Its math** is `engine_core::math`, so native and both web builds reach one hash: `WEB_CHECK_GOLDEN` in `tests/crowd.rs`, which `cargo xtask web-crowd` prints from the browser.
+
+**What's left out of its hash:** `Tally` and `DotList`, which are made for display, as `lints()` says.
+
+Tests: `tests/crowd.rs` in `ecs-crowd`.

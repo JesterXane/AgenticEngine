@@ -18,7 +18,7 @@ pub fn set_clock(now_ms: fn() -> f64) {
 
 /// Now, in nanoseconds since some fixed moment. On the web with no clock set, it stays at zero.
 #[inline]
-pub(crate) fn now_ns() -> u64 {
+pub fn now_ns() -> u64 {
     if let Some(now_ms) = CLOCK.get() {
         return (now_ms() * 1e6) as u64;
     }
@@ -64,6 +64,10 @@ pub struct SystemProfile {
     /// Its run's time, which can include helping with other work while it waits for its chunks.
     pub last_ns: u64,
     pub total_ns: u64,
+    /// When its last run began, from [`now_ns`], and which worker ran it. With `last_ns`, these place it
+    /// on a timeline, one lane per worker.
+    pub last_began_ns: u64,
+    pub last_worker: u32,
     /// Chunks its queries visited, and their live rows.
     pub chunks: u64,
     pub rows: u64,

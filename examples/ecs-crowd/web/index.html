@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ECS Crowd: Same frame twice</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <script type="module">
+    // Runs the crowd, or with `?check`, a smaller one to compare hashes, reporting on `window.__ecsCheck`
+    // for `cargo xtask web-crowd`. The running crowd is on `window.__crowd`, for it to wait on.
+    import { loadEngine } from './ecs-loader.js';
+
+    const params = new URLSearchParams(location.search);
+    const report = (fields) => {
+      window.__ecsCheck = Object.entries(fields).map(([k, v]) => `${k}=${v}`).join(';');
+    };
+    const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+    try {
+      const { glue, build, reason } = await loadEngine('ecs_crowd');
+      if (params.has('check')) {
+        const threads = glue.prepare_check();
+        const begun = performance.now();
+        while (glue.check_threads_started() < threads && performance.now() - begun < 30000) {
+          await pause(5);
+        }
+        const started = glue.check_threads_started();
+        const before = performance.now();
+        const hash = glue.run_check();
+        report({
+          build,
+          reason,
+          threads,
+          started,
+          ms: (performance.now() - before).toFixed(1),
+          hash,
+        });
+      } else {
+        window.__crowd = glue;
+        window.__crowdBuild = build;
+        glue.start_crowd();
+      }
+    } catch (error) {
+      // winit's web event loop returns control by throwing, which isn't a failure.
+      if (!String(error).includes('Using exceptions for control flow')) {
+        report({ error });
+      }
+    }
+  </script>
+</body>
+</html>

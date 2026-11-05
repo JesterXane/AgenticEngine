@@ -67,6 +67,14 @@ pub struct LodInput {
 
 impl Component for LodInput {}
 
+impl StateHash for LodInput {
+    fn hash_state(&self, hasher: &mut StateHasher) {
+        self.distance.hash_state(hasher);
+        self.visible.hash_state(hasher);
+        self.importance.hash_state(hasher);
+    }
+}
+
 /// The shared LOD system's settings, as a resource. The formula is the owner's choice of my proposal.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LodSettings {
@@ -89,6 +97,15 @@ impl Default for LodSettings {
             invisible_drop: 1,
             margin: 0.10,
         }
+    }
+}
+
+impl StateHash for LodSettings {
+    fn hash_state(&self, hasher: &mut StateHasher) {
+        self.limits.hash_state(hasher);
+        self.max_counts.hash_state(hasher);
+        self.invisible_drop.hash_state(hasher);
+        self.margin.hash_state(hasher);
     }
 }
 

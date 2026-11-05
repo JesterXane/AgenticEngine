@@ -167,6 +167,17 @@ std::thread_local! {
     static CURRENT: Cell<*const Local> = const { Cell::new(std::ptr::null()) };
 }
 
+/// Which worker of its pool this thread is, or 0 if it's in none, as whoever calls in becomes worker 0.
+pub fn current_worker() -> u32 {
+    let current = CURRENT.with(Cell::get);
+    if current.is_null() {
+        return 0;
+    }
+    // SAFETY: a non-null pointer is this thread's `Local`, on its stack below this call, set by `Current`,
+    // which clears it before that `Local` goes away.
+    unsafe { (*current).index as u32 }
+}
+
 /// Sets this thread's worker for a scope, and restores the last one even on a panic.
 struct Current {
     previous: *const Local,

@@ -59,6 +59,10 @@ enum Task {
     LoomEcs,
     /// The ECS's two web builds, run in the pinned Chrome (`DECISIONS.md`, "ECS on the web, step 8").
     WebEcs,
+    /// The ECS crowd's two web builds, drawing in the pinned Chrome, saving what they drew in a folder.
+    WebCrowd {
+        folder: String,
+    },
     FetchTools,
     /// [`font::run`] on a font, an output stem and an optional character file.
     BakeFont {
@@ -86,7 +90,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -95,6 +99,9 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         [task] if task == "miri-ecs" => Ok(Task::MiriEcs),
         [task] if task == "loom-ecs" => Ok(Task::LoomEcs),
         [task] if task == "web-ecs" => Ok(Task::WebEcs),
+        [task, folder] if task == "web-crowd" => Ok(Task::WebCrowd {
+            folder: folder.clone(),
+        }),
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         [task] if task == "bake-font" => Ok(Task::BakeFont {
             font: font::NOTO_SANS.into(),
@@ -406,6 +413,21 @@ fn main() -> ExitCode {
             name: "web ecs",
             action: Action::WebEcs,
         }]),
+        Ok(Task::WebCrowd { folder }) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_crowd(
+                &cargo,
+                &root(),
+                MIRI_TOOLCHAIN,
+                std::path::Path::new(&folder),
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: web crowd: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Task::BenchEcs(args)) => {
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
             let manifest = root().join("benches/ecs-compare/Cargo.toml");
@@ -680,6 +702,17 @@ mod tests {
                 "look test web"
             ]
         );
+    }
+
+    #[test]
+    fn the_crowds_web_run_takes_a_folder() {
+        assert_eq!(
+            parse_task(&["web-crowd".into(), "out".into()]),
+            Ok(Task::WebCrowd {
+                folder: "out".into()
+            })
+        );
+        assert!(parse_task(&["web-crowd".into()]).is_err());
     }
 
     #[test]

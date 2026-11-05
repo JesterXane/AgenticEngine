@@ -122,6 +122,74 @@ fn it_times_systems() {
 }
 
 #[test]
+fn one_thread_runs_everything_on_worker_zero_in_order() {
+    fn first(mut q: Query<&mut Health>) {
+        q.for_each(|h| h.0 += 1);
+    }
+    fn second(mut q: Query<&mut Health>) {
+        q.for_each(|h| h.0 += 1);
+    }
+    let mut world = World::with_config(WorldConfig {
+        profile: true,
+        threads: Threads::Exactly(1),
+        ..WorldConfig::default()
+    })
+    .unwrap();
+    world.spawn(Health(1));
+    let mut schedule = Schedule::new();
+    schedule.add(first);
+    schedule.add(second.after("first"));
+    schedule.build(&mut world).unwrap();
+    schedule.run(&mut world);
+    let profile = schedule.profile(&world);
+    let (one, two) = (system(&profile, "first"), system(&profile, "second"));
+    assert_eq!((one.last_worker, two.last_worker), (0, 0));
+    assert!(two.last_began_ns >= one.last_began_ns);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn systems_side_by_side_overlap_on_different_workers() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    #[derive(Default)]
+    struct Arrived(AtomicU32);
+    fn wait_for_both(arrived: &Arrived) {
+        arrived.0.fetch_add(1, Ordering::SeqCst);
+        let began = std::time::Instant::now();
+        while arrived.0.load(Ordering::SeqCst) < 2 {
+            assert!(began.elapsed().as_secs() < 30, "they never overlapped");
+            std::thread::yield_now();
+        }
+    }
+    fn one(arrived: Res<Arrived>) {
+        wait_for_both(&arrived);
+    }
+    fn two(arrived: Res<Arrived>) {
+        wait_for_both(&arrived);
+    }
+    let mut world = World::with_config(WorldConfig {
+        profile: true,
+        threads: Threads::Exactly(2),
+        ..WorldConfig::default()
+    })
+    .unwrap();
+    world.insert_resource(Arrived::default());
+    let mut schedule = Schedule::new();
+    schedule.add(one);
+    schedule.add(two);
+    schedule.build(&mut world).unwrap();
+    schedule.run(&mut world);
+    let profile = schedule.profile(&world);
+    let (a, b) = (system(&profile, "one"), system(&profile, "two"));
+    assert_ne!(a.last_worker, b.last_worker);
+    let end = |s: &SystemProfile| s.last_began_ns + s.last_ns;
+    assert!(
+        a.last_began_ns < end(b) && b.last_began_ns < end(a),
+        "{a:?} {b:?}"
+    );
+}
+
+#[test]
 fn a_condition_that_fails_counts_as_skipped() {
     let mut world = profiled();
     world.insert_resource(false);

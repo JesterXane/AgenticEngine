@@ -25,8 +25,11 @@ pub fn install() -> bool {
 mod web_clock {
     use wasm_bindgen::prelude::*;
 
-    // `performance` is there on a page and in a worker alike.
-    #[wasm_bindgen(inline_js = "export function ecs_now_ms() { return performance.now(); }")]
+    // `performance` is there on a page and in a worker alike. `now` alone counts from when each of those
+    // began, so adding `timeOrigin` is what makes one thread's time comparable with another's.
+    #[wasm_bindgen(
+        inline_js = "export function ecs_now_ms() { return performance.timeOrigin + performance.now(); }"
+    )]
     extern "C" {
         fn ecs_now_ms() -> f64;
     }
