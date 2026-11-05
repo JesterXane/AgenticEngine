@@ -26,7 +26,7 @@ Tests: `tests/entity.rs`, `tests/unsafe_policy.rs`.
 
 ## Chunks (`storage`, `archetype`, Phase 0 step 2)
 
-- **`storage`** is the only module that may hold `unsafe`. Everything it exports is safe to call and checks what it must: a column read checks the type, a new row joins its chunk only once every column is written, and a visit naming a column twice panics. `cargo xtask check-ecs` runs the crate's tests under Miri on `nightly-2026-11-01`.
+- **`storage`** is the only module that may hold `unsafe`. Everything it exports is safe to call and checks what it must: a column read checks the type, a new row joins its chunk only once every column is written, and a visit naming a column twice panics. `cargo xtask miri-ecs` runs the crate's tests under Miri on `nightly-2026-11-01`, at the end of each phase and in the full suite.
 - **Layout of a block** (`ChunkLayout`): a 64-byte header, one 8-byte change tick per column (zero until Phase 2 uses them), the entity array, then each column on a 64-byte boundary, or its type's alignment if larger. An archetype has at most 128 columns (my judgment).
 - **Capacity** is the most rows that fit, found by placing the columns. The plan's formula, (16,384 − 64) ÷ (8 + sizes), leaves out ticks and padding, so it is an upper limit: its 582-row example really holds fewer (`tests/chunk_layout.rs` checks the range).
 - **Chunk size:** `WorldConfig::chunk_bytes`, default 16,384. A power of two from 4 KiB to 256 KiB (my judgment: this keeps every row number inside a `Location`). `World::with_config` refuses anything else. Step 8 measures the choice.

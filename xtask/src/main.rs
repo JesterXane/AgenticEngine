@@ -47,6 +47,9 @@ enum Task {
     Check,
     /// [`ecs_steps`]: the checks for a commit on the ECS track (`DECISIONS.md`, "ECS track scope").
     CheckEcs,
+    /// The ECS crate's tests under Miri, which run at the end of a phase (`DECISIONS.md`, "ECS safety
+    /// tools").
+    MiriEcs,
     FetchTools,
     /// [`font::run`] on a font, an output stem and an optional character file.
     BakeFont {
@@ -74,12 +77,13 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
         [task] if task == "check" => Ok(Task::Check),
         [task] if task == "check-ecs" => Ok(Task::CheckEcs),
+        [task] if task == "miri-ecs" => Ok(Task::MiriEcs),
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         [task] if task == "bake-font" => Ok(Task::BakeFont {
             font: font::NOTO_SANS.into(),
@@ -201,7 +205,7 @@ fn miri_args() -> [&'static str; 7] {
     ]
 }
 
-/// The checks for a commit on the ECS track: the ECS crate alone, with Miri over its `unsafe`.
+/// The checks for a commit on the ECS track: the ECS crate alone. Miri runs at the end of a phase.
 fn ecs_steps() -> Vec<Step> {
     const ECS: [&str; 2] = ["--package", "engine-ecs"];
     const WASM: [&str; 2] = ["--target", "wasm32-unknown-unknown"];
@@ -222,10 +226,6 @@ fn ecs_steps() -> Vec<Step> {
         ),
         cargo("test ecs native", &[&["test"], &ECS]),
         cargo("test ecs wasm", &[&["test"], &ECS, &WASM]),
-        Step {
-            name: "miri ecs",
-            action: Action::Miri,
-        },
     ]
 }
 
@@ -334,6 +334,10 @@ fn main() -> ExitCode {
     match parse_task(&args) {
         Ok(Task::Check) => run(&check_steps()),
         Ok(Task::CheckEcs) => run(&ecs_steps()),
+        Ok(Task::MiriEcs) => run(&[Step {
+            name: "miri ecs",
+            action: Action::Miri,
+        }]),
         Ok(Task::BenchEcs(args)) => {
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
             let manifest = root().join("benches/ecs-compare/Cargo.toml");
@@ -609,7 +613,14 @@ mod tests {
     }
 
     #[test]
-    fn check_ecs_runs_only_the_ecs_crates_checks_and_miri() {
+    fn miri_runs_on_its_own_at_a_phases_end_and_in_the_full_suite() {
+        assert_eq!(parse_task(&["miri-ecs".into()]), Ok(Task::MiriEcs));
+        assert!(check_steps().iter().any(|s| s.action == Action::Miri));
+        assert!(!ecs_steps().iter().any(|s| s.action == Action::Miri));
+    }
+
+    #[test]
+    fn check_ecs_runs_only_the_ecs_crates_checks() {
         assert_eq!(parse_task(&["check-ecs".into()]), Ok(Task::CheckEcs));
         let steps = ecs_steps();
         let names: Vec<_> = steps.iter().map(|s| s.name).collect();
@@ -620,8 +631,7 @@ mod tests {
                 "clippy ecs native",
                 "clippy ecs wasm",
                 "test ecs native",
-                "test ecs wasm",
-                "miri ecs"
+                "test ecs wasm"
             ]
         );
         for step in &steps {
@@ -631,7 +641,6 @@ mod tests {
                     assert_eq!(args[at + 1], "engine-ecs", "{}", step.name);
                     assert!(!args.contains(&"--workspace"), "{}", step.name);
                 }
-                Action::Miri => {}
                 other => panic!("{} runs {other:?}", step.name),
             }
         }
