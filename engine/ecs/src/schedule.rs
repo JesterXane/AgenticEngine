@@ -8,9 +8,10 @@
 //! A system gets the world through a shared reference, as parallel systems will in step 5. Values are
 //! reached through the raw memory behind it, which the build's access checks keep from overlapping.
 
-use crate::commands::{CommandBuffer, Commands};
+use crate::commands::{CommandBuffer, Commands, CommandsState};
 use crate::component::{ComponentId, Components};
 use crate::dsl::short_name;
+use crate::executor::TaskCell;
 use crate::query::{Query, QueryData, QueryFilter, QueryPlan, QueryState};
 use crate::world::World;
 use std::any::TypeId;
@@ -403,21 +404,21 @@ impl<T: Send + Sync + 'static> SystemParam for ResMut<'_, T> {
 }
 
 impl SystemParam for Commands<'_> {
-    type State = CommandBuffer;
+    type State = CommandsState;
     type Item<'w, 's> = Commands<'s>;
 
-    fn init(_: &mut World, access: &mut SystemAccess) -> CommandBuffer {
+    fn init(_: &mut World, access: &mut SystemAccess) -> CommandsState {
         access.commands = true;
-        CommandBuffer::new()
+        CommandsState::default()
     }
 
     #[inline]
-    fn fetch<'s>(_: &World, buffer: &'s mut CommandBuffer) -> Commands<'s> {
-        Commands::new(buffer)
+    fn fetch<'s>(_: &World, state: &'s mut CommandsState) -> Commands<'s> {
+        Commands::new(state)
     }
 
-    fn buffers<'a>(buffer: &'a mut CommandBuffer, out: &mut Vec<&'a mut CommandBuffer>) {
-        out.push(buffer);
+    fn buffers<'a>(state: &'a mut CommandsState, out: &mut Vec<&'a mut CommandBuffer>) {
+        state.buffers(out);
     }
 }
 
@@ -691,7 +692,7 @@ struct Entry {
     access: SystemAccess,
 }
 
-/// One thing a built schedule does.
+/// One thing a built schedule does on one thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Run(u32),
@@ -699,10 +700,28 @@ enum Step {
     Sync,
 }
 
+/// One thing a built schedule does on many threads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Stage {
+    /// Systems between sync points, each after those it has an order with. These never fight over
+    /// data, since any two that do have a path between them: a stage holds a run of the order, so a
+    /// path between two of its systems stays inside it.
+    Systems {
+        /// Entries, ascending.
+        entries: Vec<u32>,
+        /// By place in `entries`.
+        successors: Vec<Vec<u32>>,
+        waiting: Vec<u32>,
+    },
+    Exclusive(u32),
+    Sync,
+}
+
 #[derive(Debug)]
 struct Built {
     world: u64,
     steps: Vec<Step>,
+    stages: Vec<Stage>,
     sync_points: u32,
     /// Pairs that fight over data but opted out of ordering, in words.
     either_order: Vec<String>,
@@ -799,19 +818,20 @@ impl Schedule {
             )
         });
         let mut either_order = Vec::new();
+        let mut clashing = Vec::new();
         let mut built = None;
         if let Some((order, edges)) = order
             && names_ok
         {
             let follows = reach(&order, &edges);
-            either_order = self.check_ambiguity(world, &follows, &waived, &mut errors);
-            built = Some((order, follows));
+            (either_order, clashing) = self.check_ambiguity(world, &follows, &waived, &mut errors);
+            built = Some((order, edges, follows));
         }
         if !errors.is_empty() {
             return Err(errors);
         }
-        let (order, follows) = built.expect("no errors means an order");
-        self.finish(world, &order, &follows, either_order);
+        let (order, edges, follows) = built.expect("no errors means an order");
+        self.finish(world, &order, &edges, &follows, &clashing, either_order);
         Ok(())
     }
 
@@ -842,17 +862,18 @@ impl Schedule {
     }
 
     /// Reports each pair that fights over data with no order between them, in the order added, and
-    /// returns the waived ones in words.
+    /// returns the waived ones in words and by index, which still can't run at once.
     fn check_ambiguity(
         &self,
         world: &World,
         follows: &[Vec<bool>],
         waived: &BTreeSet<(usize, usize)>,
         errors: &mut Vec<ScheduleError>,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, Vec<(usize, usize)>) {
         let mut by_added: Vec<usize> = (0..self.entries.len()).collect();
         by_added.sort_by_key(|i| self.entries[*i].added);
         let mut either_order = Vec::new();
+        let mut clashing = Vec::new();
         for (place, a) in by_added.iter().enumerate() {
             for b in &by_added[place + 1..] {
                 if follows[*a][*b] || follows[*b][*a] {
@@ -864,6 +885,7 @@ impl Schedule {
                     continue;
                 }
                 if waived.contains(&((*a).min(*b), (*a).max(*b))) {
+                    clashing.push((*a, *b));
                     either_order.push(format!(
                         "either order: {}, {} over {}",
                         first.name,
@@ -879,7 +901,7 @@ impl Schedule {
                 }
             }
         }
-        either_order
+        (either_order, clashing)
     }
 
     /// Initializes each system's parameters and checks them.
@@ -1030,7 +1052,9 @@ impl Schedule {
         &mut self,
         world: &World,
         order: &[usize],
+        edges: &[Vec<usize>],
         follows: &[Vec<bool>],
+        clashing: &[(usize, usize)],
         either_order: Vec<String>,
     ) {
         let count = order.len();
@@ -1051,6 +1075,11 @@ impl Schedule {
                 waiting.push(*old);
             }
         }
+        let exclusive: Vec<bool> = order
+            .iter()
+            .map(|old| matches!(self.entries[*old].body, Body::Exclusive(_)))
+            .collect();
+        let stages = stages_of(&steps, &exclusive, order, edges, clashing);
         let mut entries: Vec<Option<Entry>> = std::mem::take(&mut self.entries)
             .into_iter()
             .map(Some)
@@ -1062,12 +1091,14 @@ impl Schedule {
         self.built = Some(Built {
             world: world.id,
             steps,
+            stages,
             sync_points,
             either_order,
         });
     }
 
-    /// Runs every system once, applying commands at the sync points and at the end.
+    /// Runs every system once, applying commands at the sync points and at the end. On many threads,
+    /// systems with no order between them run at once, and on one they run in the built order.
     pub fn run(&mut self, world: &mut World) {
         let built = self
             .built
@@ -1079,21 +1110,16 @@ impl Schedule {
         );
         let Schedule { entries, built, .. } = self;
         let built = built.as_ref().expect("checked above");
-        for step in &built.steps {
-            match step {
-                Step::Sync => apply_commands(entries, world),
-                Step::Run(index) => {
-                    let Entry { body, place, .. } = &mut entries[*index as usize];
-                    let mut proceed = true;
-                    for condition in &mut place.conditions {
-                        proceed &= condition.run(world);
-                    }
-                    if proceed {
-                        match body {
-                            Body::System(system) => system.run(world),
-                            Body::Exclusive(system) => system(world),
-                        }
-                    }
+        if world.threads() > 1 {
+            run_stages(&built.stages, entries, world);
+        } else {
+            for step in &built.steps {
+                match step {
+                    Step::Sync => apply_commands(entries, world),
+                    Step::Run(index) => match &mut entries[*index as usize].body {
+                        Body::Exclusive(_) => run_exclusive(&mut entries[*index as usize], world),
+                        Body::System(_) => run_system(&mut entries[*index as usize], world),
+                    },
                 }
             }
         }
@@ -1167,6 +1193,123 @@ impl Entry {
         }
         self.access.clashes_with(&other.access, components)
     }
+}
+
+/// Whether all of an entry's run conditions hold. All of them run, each time.
+fn conditions_hold(entry: &mut Entry, world: &World) -> bool {
+    let mut proceed = true;
+    for condition in &mut entry.place.conditions {
+        proceed &= condition.run(world);
+    }
+    proceed
+}
+
+/// Runs a system that isn't exclusive, if its conditions hold.
+fn run_system(entry: &mut Entry, world: &World) {
+    if conditions_hold(entry, world)
+        && let Body::System(system) = &mut entry.body
+    {
+        system.run(world);
+    }
+}
+
+/// Runs an exclusive system, if its conditions hold.
+fn run_exclusive(entry: &mut Entry, world: &mut World) {
+    if conditions_hold(entry, world)
+        && let Body::Exclusive(system) = &mut entry.body
+    {
+        system(world);
+    }
+}
+
+/// Runs a schedule's stages across the world's threads.
+fn run_stages(stages: &[Stage], entries: &mut [Entry], world: &mut World) {
+    for stage in stages {
+        match stage {
+            Stage::Sync => apply_commands(entries, world),
+            Stage::Exclusive(index) => run_exclusive(&mut entries[*index as usize], world),
+            Stage::Systems {
+                entries: members,
+                successors,
+                waiting,
+            } => {
+                if let [only] = members.as_slice() {
+                    run_system(&mut entries[*only as usize], world);
+                    continue;
+                }
+                // Each cell holds a member's entry, and the graph runs each node once.
+                let mut wanted = members.iter().copied().peekable();
+                let cells: Vec<TaskCell<&mut Entry>> = entries
+                    .iter_mut()
+                    .enumerate()
+                    .filter(|(index, _)| wanted.next_if_eq(&(*index as u32)).is_some())
+                    .map(|(_, entry)| TaskCell::new(entry))
+                    .collect();
+                let world: &World = world;
+                let pool = world
+                    .pool()
+                    .expect("this runs only with more than one thread");
+                pool.run_graph(successors, waiting, &|node| {
+                    run_system(cells[node].exclusive(), world);
+                });
+            }
+        }
+    }
+}
+
+/// Splits a built order into what can run on many threads: runs of systems between sync points and
+/// exclusive systems, each with the orders inside it, plus an order for each pair that accepted either
+/// order but clashes, in the order they were built, so those two can't run at once.
+fn stages_of(
+    steps: &[Step],
+    exclusive: &[bool],
+    order: &[usize],
+    edges: &[Vec<usize>],
+    clashing: &[(usize, usize)],
+) -> Vec<Stage> {
+    let mut stages = Vec::new();
+    let mut run: Vec<u32> = Vec::new();
+    let flush = |run: &mut Vec<u32>, stages: &mut Vec<Stage>| {
+        if run.is_empty() {
+            return;
+        }
+        let members = std::mem::take(run);
+        let mut successors = vec![Vec::new(); members.len()];
+        let mut waiting = vec![0u32; members.len()];
+        for (from, a) in members.iter().enumerate() {
+            let old_a = order[*a as usize];
+            for (to, b) in members.iter().enumerate().skip(from + 1) {
+                let old_b = order[*b as usize];
+                let ordered = edges[old_a].contains(&old_b)
+                    || clashing.contains(&(old_a, old_b))
+                    || clashing.contains(&(old_b, old_a));
+                if ordered {
+                    successors[from].push(to as u32);
+                    waiting[to] += 1;
+                }
+            }
+        }
+        stages.push(Stage::Systems {
+            entries: members,
+            successors,
+            waiting,
+        });
+    };
+    for step in steps {
+        match step {
+            Step::Sync => {
+                flush(&mut run, &mut stages);
+                stages.push(Stage::Sync);
+            }
+            Step::Run(index) if exclusive[*index as usize] => {
+                flush(&mut run, &mut stages);
+                stages.push(Stage::Exclusive(*index));
+            }
+            Step::Run(index) => run.push(*index),
+        }
+    }
+    flush(&mut run, &mut stages);
+    stages
 }
 
 /// Applies every command recorded so far, in system order, as one batch.

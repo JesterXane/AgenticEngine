@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 /// The modules allowed to hold `unsafe`, relative to `src/`. Each is a file or a folder.
-const ALLOWED: [&str; 1] = ["storage"];
+const ALLOWED: [&str; 2] = ["executor", "storage"];
 
 fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {

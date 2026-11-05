@@ -8,6 +8,7 @@
 
 use crate::archetype::{Archetype, GroupKey};
 use crate::bundle::PerChunk;
+use crate::commands::{CommandBuffer, Commands};
 use crate::component::{ChunkComponent, Component, ComponentId, Components, SharedComponent};
 use crate::entity::Entity;
 use crate::shared::{SharedRef, SharedStores};
@@ -167,6 +168,8 @@ pub struct QueryState<D: QueryData, F: QueryFilter = ()> {
     matched: Vec<Matched<D, F>>,
     /// Per tested archetype, its place in `matched`, or `NOT_MATCHED`.
     by_archetype: Vec<u32>,
+    /// A parallel visit's chunks, by place in `matched` and chunk number, kept to reuse its memory.
+    chunk_list: Vec<(u32, u32)>,
     /// Archetypes below this number have been tested.
     next_archetype: u32,
     tested: u64,
@@ -180,6 +183,9 @@ impl<D: QueryData, F: QueryFilter> std::fmt::Debug for QueryState<D, F> {
             .finish_non_exhaustive()
     }
 }
+
+/// How many tasks a parallel visit splits into per worker, at most.
+const TASKS_PER_THREAD: usize = 8;
 
 /// In [`QueryState::by_archetype`], an archetype this query doesn't match.
 const NOT_MATCHED: u32 = u32::MAX;
@@ -223,6 +229,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             plan: QueryPlan::from_terms(terms),
             matched: Vec::new(),
             by_archetype: Vec::new(),
+            chunk_list: Vec::new(),
             next_archetype: 0,
             tested: 0,
         };
@@ -284,6 +291,79 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
     ) {
         self.update(world);
         self.visit_chunks(world, visit);
+    }
+
+    /// Visits each non-empty chunk of the matching archetypes, across this world's threads. Which
+    /// chunk runs when isn't fixed, so a visit mustn't depend on it.
+    pub fn par_for_each_chunk(
+        &mut self,
+        world: &mut World,
+        visit: impl for<'a> Fn(ChunkView<'a, D, F>) + Sync,
+    ) {
+        self.update(world);
+        self.visit_chunks_parallel(world, |_, chunk| visit(chunk));
+    }
+
+    /// Lists the non-empty chunks, in the order a plain visit reaches them.
+    fn list_chunks(&mut self, world: &World) {
+        let mut list = std::mem::take(&mut self.chunk_list);
+        list.clear();
+        for (place, matched) in self.matched.iter().enumerate() {
+            let archetype = &world.archetypes[matched.archetype as usize];
+            for (number, chunk) in archetype.chunks().iter().enumerate() {
+                if !chunk.is_empty() {
+                    list.push((place as u32, number as u32));
+                }
+            }
+        }
+        self.chunk_list = list;
+    }
+
+    /// Runs `visit` with each non-empty chunk and its place in the list, across the world's threads.
+    /// It holds this query mutably, so no other visit of it overlaps, and each chunk goes to one task,
+    /// so the views' rows don't overlap each other. As with `visit_chunks`, its caller holds the world
+    /// mutably or runs as a system, whose access a schedule's build checked.
+    fn visit_chunks_parallel(
+        &mut self,
+        world: &World,
+        visit: impl for<'a> Fn(usize, ChunkView<'a, D, F>) + Sync,
+    ) {
+        self.list_chunks(world);
+        let this = &*self;
+        let count = this.chunk_list.len();
+        let visit_one = |place: usize| {
+            let (matched, number) = this.chunk_list[place];
+            let matched = &this.matched[matched as usize];
+            let archetype = &world.archetypes[matched.archetype as usize];
+            visit(
+                place,
+                ChunkView {
+                    chunk: archetype.chunk(number),
+                    layout: archetype.layout(),
+                    key: archetype.chunk_key(number),
+                    components: &world.components,
+                    const_values: &world.const_values,
+                    sparse: &world.sparse,
+                    plan: &this.plan,
+                    data: &matched.data,
+                    filter: &matched.filter,
+                },
+            );
+        };
+        match world.pool() {
+            Some(pool) if count > 1 => {
+                // More tasks than workers, so a slow chunk doesn't hold others up, but not one per
+                // chunk, since a chunk can take less time than stealing it (my judgment; step 10
+                // measures it).
+                let tasks = count.min(pool.threads() * TASKS_PER_THREAD);
+                pool.parallel_for(tasks, &|task| {
+                    for place in (count * task / tasks)..(count * (task + 1) / tasks) {
+                        visit_one(place);
+                    }
+                });
+            }
+            _ => (0..count).for_each(visit_one),
+        }
     }
 
     fn visit_rows(&self, world: &World, mut visit: impl for<'a> FnMut(D::Row<'a>)) {
@@ -373,6 +453,29 @@ impl<'w, 's, D: QueryData, F: QueryFilter> Query<'w, 's, D, F> {
     /// Visits each non-empty chunk of the matching archetypes, in creation order.
     pub fn for_each_chunk(&mut self, visit: impl for<'a> FnMut(ChunkView<'a, D, F>)) {
         self.state.visit_chunks(self.world, visit);
+    }
+
+    /// Visits each non-empty chunk of the matching archetypes, across this world's threads. Which
+    /// chunk runs when isn't fixed, so a visit mustn't depend on it.
+    pub fn par_for_each_chunk(&mut self, visit: impl for<'a> Fn(ChunkView<'a, D, F>) + Sync) {
+        self.state
+            .visit_chunks_parallel(self.world, |_, chunk| visit(chunk));
+    }
+
+    /// As [`Query::par_for_each_chunk`], with a command buffer for each chunk. They apply after the
+    /// system's own commands, in the order a plain visit reaches their chunks, so the result is the same
+    /// on any number of threads.
+    pub fn par_for_each_chunk_with(
+        &mut self,
+        commands: &mut Commands<'_>,
+        visit: impl for<'a> Fn(ChunkView<'a, D, F>, &mut CommandBuffer) + Sync,
+    ) {
+        self.state.list_chunks(self.world);
+        let buffers = commands.chunk_buffers(self.state.chunk_list.len());
+        self.state
+            .visit_chunks_parallel(self.world, |place, chunk| {
+                visit(chunk, buffers[place].exclusive());
+            });
     }
 
     /// One entity's row, if it's alive and qualifies. Looking it up is O(1).

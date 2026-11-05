@@ -46,9 +46,9 @@ struct Log(Vec<&'static str>);
 struct Bounds(u32);
 impl ChunkComponent for Bounds {}
 
-/// The plan's own example, but for the name of its chunk visit.
+/// The plan's own example.
 fn movement(mut q: Query<(&mut Position, &Velocity), Without<Frozen>>, time: Res<Time>) {
-    q.for_each_chunk(|mut chunk| {
+    q.par_for_each_chunk(|mut chunk| {
         for (pos, vel) in chunk.iter_mut() {
             pos.0 += vel.0 * time.dt;
         }

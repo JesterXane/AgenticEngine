@@ -234,9 +234,14 @@ fn an_over_aligned_component_is_stored_aligned() {
 
 #[test]
 fn the_chunk_size_can_be_chosen() {
-    let mut small = World::with_config(WorldConfig { chunk_bytes: 4096 }).unwrap();
+    let mut small = World::with_config(WorldConfig {
+        chunk_bytes: 4096,
+        ..WorldConfig::default()
+    })
+    .unwrap();
     small.spawn(Health(1));
     let mut large = World::with_config(WorldConfig {
+        threads: engine_ecs::world::Threads::Exactly(1),
         chunk_bytes: 65_536,
     })
     .unwrap();
@@ -248,7 +253,10 @@ fn the_chunk_size_can_be_chosen() {
 #[test]
 fn a_bad_chunk_size_is_an_error() {
     for chunk_bytes in [0, 100, 2048, 5000, 1 << 19] {
-        let result = World::with_config(WorldConfig { chunk_bytes });
+        let result = World::with_config(WorldConfig {
+            chunk_bytes,
+            ..WorldConfig::default()
+        });
         assert!(
             matches!(result, Err(EcsError::BadChunkSize { .. })),
             "{chunk_bytes}"

@@ -251,7 +251,7 @@ schedule.run(&mut world);
 
 **Per-chunk access.** `ChunkRef<T>` and `ChunkMut<T>` sit with the filters: `Query<&Health, ChunkMut<Bounds>>`. They declare access and change no matching, so `per_chunk` still returns `None` for a chunk without one.
 
-Running systems in parallel comes with step 5. Set-wide orders and conditions aren't built: a set is a name for its members.
+Set-wide orders and conditions aren't built: a set is a name for its members.
 
 Tests: `tests/system.rs`, and `undeclared` in `tests/query.rs`.
 
@@ -262,7 +262,7 @@ Tests: `tests/system.rs`, and `undeclared` in `tests/query.rs`.
 **Ambiguity.** Two systems in one schedule with no order between them, directly or through others, whose access clashes fail the build with `ScheduleError::Ambiguity`, naming both and everything they fight over. Every such pair is reported.
 
 - **A clash** is a write beside a read or write of one component, per-chunk value or resource, including what run conditions read. Two reads aren't one. Queries kept in different archetypes by a filter don't clash, which only a plain component can do; enable bits and sparse sets tell rows apart, not archetypes.
-- **Opting out, per pair:** `a.ambiguous_with("b")`, from either side, accepts either order. Against a set, it covers each pair with its members. The pair still runs in the order added, it won't run at once in step 5, and `describe` lists it as `either order: a, b over Log`.
+- **Opting out, per pair:** `a.ambiguous_with("b")`, from either side, accepts either order. Against a set, it covers each pair with its members. The pair still runs in the built order and never at once, and `describe` lists it as `either order: a, b over Log`.
 - **Commands aren't a clash** (my judgment): they apply in system order at a sync point, so the result is settled, and no data is reached while the systems run.
 - **Exclusive systems** clash with any other exclusive system, and with any system that has a query, a resource or commands, reported over `the whole world`. A system with no parameters has no quarrel with one (my judgment).
 - **A bad name holds the check back:** an unknown or repeated name leaves orders out, which would report ambiguities that aren't there, so those errors come first.
@@ -285,3 +285,33 @@ phases.run_frame(&mut world); // each frame: presentation, frame end
 - **`describe(&world)`** gives every phase in order.
 
 Tests: `tests/phases.rs`.
+
+## The parallel executor (`executor`, Phase 1 step 5)
+
+**Decided** Nov 4 (`DECISIONS.md`, "ECS thread pool" and "ECS executor").
+
+**Threads.** `WorldConfig { threads: Threads::PerCore | Threads::Exactly(n), .. }`, counting the thread that calls in. `Exactly(0)` is refused. `world.threads()` reads it. A world starts its pool the first time something runs in parallel, so a world that never does costs no threads, and dropping the world joins them. One thread starts nothing and runs the built order. On Wasm it's one thread until step 8.
+
+**Systems.** `Schedule::run` splits at sync points and exclusive systems. Between them, systems with no order between them run at once, on any worker. Any two that fight over data have a path between them, since the build refuses them otherwise, and a pair that opted out gets an order in its built place. A stage is a run of the built order, so a path between two of its systems stays inside it.
+
+**Chunks.** `Query::par_for_each_chunk(|mut chunk| ...)` and `QueryState::par_for_each_chunk(&mut world, ...)` run a chunk visit across the workers. The closure is `Fn + Sync`, so the compiler refuses a `ResMut` in it. A visit splits into at most eight tasks per worker (my judgment, for step 10 to measure).
+
+**Commands from chunks.** `Query::par_for_each_chunk_with(&mut commands, |mut chunk, buffer| ...)` gives each chunk its own `CommandBuffer`, with no locks. They apply after the system's own commands, in the order a plain visit reaches their chunks, so the result is the same on any thread count, with no sorting. This amends the plan's per-worker buffers. A buffer allocates nothing until used, and keeps its memory for the next run.
+
+**Panics.** A panic in a task or system carries on from the caller of `run` or the visit, after the tasks already running finish. Tasks not yet started in that job are skipped. The pool and world stay usable.
+
+**Work stealing.** Each worker has a Chase-Lev deque (`executor/deque.rs`), and whoever calls in is worker 0, helping run tasks while it waits. An idle worker spins, then sleeps until new work is published; both the spin count and the task split are my judgment until step 10. In a new process, starting a thread was measured at a 2.9 ms median and up to 50 ms on Windows (100 runs alone, 1,600 under load, Intel Core Ultra 7 155H), so a world's first parallel visit can run mostly on the caller. No lost wakeup appeared in those runs.
+
+- **The memory orders** are Figure 1 of Lê, Pop, Cohen and Zappa Nardelli, PPoPP 2013 (https://fzn.fr/readings/ppopp13.pdf), read from the PDF. Two differences, both noted in the file: Rust has no `consume`, so that load is acquire, and indices are signed, since the figure's `size_t` would wrap on an empty deque.
+- **Old arrays** stay until the deque is dropped, never reused, as the paper's proof assumes.
+- **`resize`** isn't in the figure. Its store releases, which the paper's proof relies on.
+
+**How it's checked.**
+
+- **`tests/executor.rs`:** real threads, including 400,000 items raced by an owner and seven thieves, each coming back exactly once.
+- **`tests/parallel.rs`:** systems side by side, overlap checks, and one result on 1, 2, 4 and 8 threads.
+- **`tests/loom_executor.rs`, with `cargo xtask loom-ecs`:** each interleaving of small models, at up to 3 preemptions for the pool. Loom's docs say it can't model every reordering relaxed orderings allow (https://docs.rs/loom/0.7.2/loom/), so the orders rest on the paper's proof, and loom checks the logic. Loom builds only under `--cfg loom`.
+- **Loom's limit on SeqCst:** its `match_load_to_stores` (loom 0.7.2, `src/rt/atomic.rs`) lets a SeqCst load return an older store unless both stores are SeqCst, and an atomic's initial value isn't. It reported a lost wakeup that way, so `Pool::new` makes them SeqCst under loom.
+- **Miri** runs over all of this at the phase's gate.
+
+`loom-ecs` and `miri-ecs` run at each phase's gate and in the full suite, not in `check-ecs`.

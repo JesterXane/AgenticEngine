@@ -9,12 +9,14 @@ use crate::component::{
 };
 use crate::entity::{Entities, Entity, Location};
 use crate::error::EcsError;
+use crate::executor::Pool;
 use crate::fast_hash::FastMap;
 use crate::resource::Resources;
 use crate::shared::{SharedRef, SharedStores};
 use crate::sparse::SparseSets;
 use crate::storage::{Doomed, RowWriter, SyncCell, tag_value, take_tag};
 use std::any::TypeId;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Settings passed in when a world is made.
@@ -23,12 +25,38 @@ pub struct WorldConfig {
     /// A chunk's size in bytes: a power of two from 4 KiB to 256 KiB (the range is my judgment;
     /// 256 KiB keeps every row number inside a [`Location`]).
     pub chunk_bytes: u32,
+    /// How many threads this world's systems and chunk visits run on.
+    pub threads: Threads,
+}
+
+/// How many threads a world runs on, counting the one that calls it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Threads {
+    /// One per core.
+    #[default]
+    PerCore,
+    /// This many. One starts no threads and runs everything in order.
+    Exactly(u32),
+}
+
+impl Threads {
+    /// The number to use, which is one on Wasm until threads arrive there (Phase 1 step 8).
+    fn resolve(self) -> u32 {
+        if cfg!(target_arch = "wasm32") {
+            return 1;
+        }
+        match self {
+            Threads::PerCore => std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
+            Threads::Exactly(count) => count,
+        }
+    }
 }
 
 impl Default for WorldConfig {
     fn default() -> WorldConfig {
         WorldConfig {
             chunk_bytes: 16_384,
+            threads: Threads::PerCore,
         }
     }
 }
@@ -71,6 +99,9 @@ pub struct World {
     pub(crate) const_values: SharedStores,
     pub(crate) sparse: SparseSets,
     pub(crate) resources: Resources,
+    threads: u32,
+    /// Started the first time something runs in parallel, so a world that never does costs no threads.
+    pool: OnceLock<Pool>,
     transitions_computed: u64,
     row_moves: u64,
     /// Tables `apply_all` reuses from one sync point to the next.
@@ -134,6 +165,9 @@ impl World {
         if !bytes.is_power_of_two() || !(4096..=262_144).contains(&bytes) {
             return Err(EcsError::BadChunkSize { chunk_bytes: bytes });
         }
+        if config.threads == Threads::Exactly(0) {
+            return Err(EcsError::NoThreads);
+        }
         Ok(World {
             id: NEXT_WORLD.fetch_add(1, Ordering::Relaxed),
             config,
@@ -146,6 +180,8 @@ impl World {
             const_values: SharedStores::default(),
             sparse: SparseSets::default(),
             resources: Resources::default(),
+            threads: config.threads.resolve(),
+            pool: OnceLock::new(),
             transitions_computed: 0,
             row_moves: 0,
             fold: Fold::default(),
@@ -781,6 +817,16 @@ impl World {
     /// Where a live entity is.
     pub fn location(&self, entity: Entity) -> Option<Location> {
         self.entities.location(entity)
+    }
+
+    /// How many threads this world runs on, counting the one that calls it.
+    pub fn threads(&self) -> u32 {
+        self.threads
+    }
+
+    /// The thread pool, started if this is its first use, or `None` on one thread.
+    pub(crate) fn pool(&self) -> Option<&Pool> {
+        (self.threads > 1).then(|| self.pool.get_or_init(|| Pool::new(self.threads as usize)))
     }
 
     /// Sets a resource, one value per type, returning the old value.

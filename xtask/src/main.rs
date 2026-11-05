@@ -34,6 +34,8 @@ enum Action {
     WebDemo(&'static str),
     /// [`miri_args`]: the ECS crate's tests under Miri (`DECISIONS.md`, "ECS safety tools").
     Miri,
+    /// The ECS executor's loom checks.
+    Loom,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -50,6 +52,8 @@ enum Task {
     /// The ECS crate's tests under Miri, which run at the end of a phase (`DECISIONS.md`, "ECS safety
     /// tools").
     MiriEcs,
+    /// The ECS executor's loom checks (`DECISIONS.md`, "ECS executor").
+    LoomEcs,
     FetchTools,
     /// [`font::run`] on a font, an output stem and an optional character file.
     BakeFont {
@@ -77,13 +81,14 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
         [task] if task == "check" => Ok(Task::Check),
         [task] if task == "check-ecs" => Ok(Task::CheckEcs),
         [task] if task == "miri-ecs" => Ok(Task::MiriEcs),
+        [task] if task == "loom-ecs" => Ok(Task::LoomEcs),
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         [task] if task == "bake-font" => Ok(Task::BakeFont {
             font: font::NOTO_SANS.into(),
@@ -175,6 +180,10 @@ fn check_steps() -> Vec<Step> {
             action: Action::Miri,
         },
         Step {
+            name: "loom ecs",
+            action: Action::Loom,
+        },
+        Step {
             name: "safari gate",
             action: Action::SafariGate,
         },
@@ -191,6 +200,19 @@ fn check_steps() -> Vec<Step> {
 
 /// The nightly used only for Miri, since the pinned stable toolchain has no Miri component.
 const MIRI_TOOLCHAIN: &str = "nightly-2026-11-01";
+
+/// `cargo`'s arguments for the ECS executor's loom checks, as loom's docs set them out
+/// (<https://docs.rs/loom/0.7.2/loom/>).
+fn loom_args() -> [&'static str; 6] {
+    [
+        "test",
+        "--package",
+        "engine-ecs",
+        "--test",
+        "loom_executor",
+        "--release",
+    ]
+}
 
 /// `rustup`'s arguments for the ECS crate's tests under Miri.
 fn miri_args() -> [&'static str; 7] {
@@ -288,6 +310,26 @@ fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
             );
             Ok(())
         }
+        Action::Loom => {
+            let args = loom_args();
+            eprintln!(
+                "==> {}: RUSTFLAGS=\"--cfg loom\" cargo {}",
+                step.name,
+                args.join(" ")
+            );
+            // In its own folder, since the flag rebuilds everything.
+            let status = Command::new(cargo)
+                .args(args)
+                .env("RUSTFLAGS", "--cfg loom")
+                .env("CARGO_TARGET_DIR", root().join("target").join("loom"))
+                .status()
+                .map_err(|e| format!("could not start cargo: {e}"))?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(status.to_string())
+            }
+        }
         Action::Miri => {
             let args = miri_args();
             eprintln!("==> {}: rustup {}", step.name, args.join(" "));
@@ -337,6 +379,10 @@ fn main() -> ExitCode {
         Ok(Task::MiriEcs) => run(&[Step {
             name: "miri ecs",
             action: Action::Miri,
+        }]),
+        Ok(Task::LoomEcs) => run(&[Step {
+            name: "loom ecs",
+            action: Action::Loom,
         }]),
         Ok(Task::BenchEcs(args)) => {
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
@@ -605,10 +651,22 @@ mod tests {
                 "test wasm",
                 "test wasm WebGPU",
                 "miri ecs",
+                "loom ecs",
                 "safari gate",
                 "web demo",
                 "look test web"
             ]
+        );
+    }
+
+    #[test]
+    fn loom_runs_on_its_own_at_a_phases_end_and_in_the_full_suite() {
+        assert_eq!(parse_task(&["loom-ecs".into()]), Ok(Task::LoomEcs));
+        assert!(check_steps().iter().any(|s| s.action == Action::Loom));
+        assert!(!ecs_steps().iter().any(|s| s.action == Action::Loom));
+        assert!(
+            loom_args().contains(&"--release"),
+            "loom's docs recommend it"
         );
     }
 

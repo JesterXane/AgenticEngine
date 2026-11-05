@@ -13,6 +13,7 @@ pub mod component;
 pub mod dsl;
 pub mod entity;
 pub mod error;
+pub mod executor;
 pub mod fast_hash;
 pub mod query;
 mod resource;

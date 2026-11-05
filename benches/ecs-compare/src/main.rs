@@ -550,7 +550,10 @@ fn compare_chunks(rounds: u32) {
         "chunk bytes | insert ns | iterate ns | add-remove ns | rows per chunk | chunks | MiB"
     );
     for chunk_bytes in [4096, 8192, 16_384, 32_768, 65_536] {
-        let config = engine_ecs::world::WorldConfig { chunk_bytes };
+        let config = engine_ecs::world::WorldConfig {
+            chunk_bytes,
+            ..Default::default()
+        };
         let (mut insert, mut iterate, mut moves) = (Vec::new(), Vec::new(), Vec::new());
         let mut shape = (0, 0);
         for _ in 0..rounds {

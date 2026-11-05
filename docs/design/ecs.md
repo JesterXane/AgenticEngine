@@ -177,9 +177,9 @@ The same query as an agent writes it: `Position, Velocity, !Frozen`. The DSL fol
 
 ## Structural changes and commands
 
-Structural changes never happen mid-iteration. Systems record them in per-thread command buffers, which are merged and applied at sync points, so each entity moves archetypes at most once per batch.
+Structural changes never happen mid-iteration. Systems record them in command buffers, per system and per chunk (amended from "per-thread" on Nov 4, `DECISIONS.md`, "ECS executor"), which are merged and applied at sync points, so each entity moves archetypes at most once per batch.
 
-- **Per-worker buffers** need no locks while systems run.
+- **Per-chunk buffers** need no locks while systems run, and merge in chunk order, so the result doesn't depend on which worker ran which chunk (amended from "per-worker" on Nov 4).
 - **Coalescing:** several adds and removes on the same entity collapse into one final signature and one move, instead of a move per operation.
 - **Bulk spawn** writes straight into fresh chunks.
 - **Sync points** are inserted by the scheduler only where a later system needs the result of earlier commands.

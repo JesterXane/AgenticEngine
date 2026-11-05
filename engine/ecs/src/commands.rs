@@ -15,6 +15,7 @@ use crate::component::{
     ChunkComponent, Component, ComponentId, Components, SharedComponent, Storage,
 };
 use crate::entity::Entity;
+use crate::executor::TaskCell;
 use crate::fast_hash::FastMap;
 use crate::shared::{SharedRef, SharedStores};
 use crate::storage::RowWriter;
@@ -475,16 +476,47 @@ impl CommandBuffer {
     }
 }
 
+/// A system's command buffers: its own, and one per chunk for what its parallel visits record.
+#[derive(Debug, Default)]
+pub struct CommandsState {
+    own: CommandBuffer,
+    chunks: Vec<TaskCell<CommandBuffer>>,
+    /// How many of `chunks` have been handed out since the last sync point.
+    used: usize,
+}
+
+impl CommandsState {
+    /// Every buffer that may hold commands, in the order they apply: the system's own, then its chunks'.
+    pub(crate) fn buffers<'a>(&'a mut self, out: &mut Vec<&'a mut CommandBuffer>) {
+        out.push(&mut self.own);
+        let used = std::mem::take(&mut self.used);
+        out.extend(self.chunks[..used].iter_mut().map(TaskCell::get_mut));
+    }
+}
+
 /// Records structural changes from a system, applied at the next sync point or when the run ends.
 /// It has every method of [`CommandBuffer`].
 #[derive(Debug)]
 pub struct Commands<'s> {
-    buffer: &'s mut CommandBuffer,
+    state: &'s mut CommandsState,
 }
 
 impl<'s> Commands<'s> {
-    pub(crate) fn new(buffer: &'s mut CommandBuffer) -> Commands<'s> {
-        Commands { buffer }
+    pub(crate) fn new(state: &'s mut CommandsState) -> Commands<'s> {
+        Commands { state }
+    }
+
+    /// The next `count` chunk buffers, in chunk order, each for one chunk's visit.
+    pub(crate) fn chunk_buffers(&mut self, count: usize) -> &[TaskCell<CommandBuffer>] {
+        let state = &mut *self.state;
+        let start = state.used;
+        state.used += count;
+        if state.chunks.len() < state.used {
+            state
+                .chunks
+                .resize_with(state.used, || TaskCell::new(CommandBuffer::new()));
+        }
+        &state.chunks[start..state.used]
     }
 }
 
@@ -493,14 +525,14 @@ impl std::ops::Deref for Commands<'_> {
 
     #[inline]
     fn deref(&self) -> &CommandBuffer {
-        self.buffer
+        &self.state.own
     }
 }
 
 impl std::ops::DerefMut for Commands<'_> {
     #[inline]
     fn deref_mut(&mut self) -> &mut CommandBuffer {
-        self.buffer
+        &mut self.state.own
     }
 }
 

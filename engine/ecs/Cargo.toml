@@ -8,6 +8,13 @@ publish.workspace = true
 
 [dependencies]
 
+# Built only under `--cfg loom` (`cargo xtask loom-ecs`; `DECISIONS.md`, "ECS executor").
+[target.'cfg(loom)'.dependencies]
+loom = "=0.7.2"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)'] }
+
 [dev-dependencies]
 # PCG32 for the seeded command fuzzer (`DECISIONS.md`, "ECS safety tools").
 engine-core = { path = "../core" }
