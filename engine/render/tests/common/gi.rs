@@ -1459,7 +1459,7 @@ pub fn gi_direction_error(
     (sum / n.max(1) as f64, worst, n)
 }
 
-/// Natively the mapped sprite of [`draw_gi_mapped`] takes half the plain sprite's light, in linear.
+/// The mapped sprite of [`draw_gi_mapped`] takes half the plain sprite's light, in linear.
 pub fn check_gi_mapped_native(frame: &[u8]) -> Result<(), String> {
     let (w, h) = GI_SIZE;
     let at = |wx: i32, wy: i32| {
@@ -1482,21 +1482,6 @@ pub fn check_gi_mapped_native(frame: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// The mapped and plain sprites of [`draw_gi_mapped`] read the same, and lit: the web's, for now.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub fn check_gi_mapped(frame: &[u8]) -> Result<(), String> {
-    let (w, h) = GI_SIZE;
-    let at = |wx: i32, wy: i32| {
-        let (x, y) = ((wx + w as i32 / 2) as usize, (wy + h as i32 / 2) as usize);
-        frame[4 * (y * w as usize + x)]
-    };
-    let (mapped, plain) = (at(-8, 0), at(8, 0));
-    if mapped.abs_diff(plain) > 1 || plain < 100 {
-        return Err(format!("mapped {mapped}, plain {plain}"));
-    }
-    Ok(())
-}
-
 /// One GI texel a pixel: what these checks compare with their CPU references at, and where M3's
 /// accuracy bar was set (`DECISIONS.md`, "3b-GI, the cost spike").
 pub const GI_FULL: GiPreset = GiPreset::Custom(engine_render::gi::GiQuality {
@@ -1513,7 +1498,7 @@ pub const GI_FULL: GiPreset = GiPreset::Custom(engine_render::gi::GiQuality {
 /// budget (`DECISIONS.md`, "3b-GI M6, memory budgets and comparisons"). Desktop has none.
 pub const GI_MEMORY_BUDGETS: [(&str, GiPreset, (u32, u32), f64); 3] = [
     ("WebGL2", GiPreset::Low, (1920, 1080), 48.0),
-    ("phone", GiPreset::Medium, (1920, 1080), 90.0),
+    ("phone", GiPreset::Medium, (1920, 1080), 72.0),
     ("Deck", GiPreset::Medium, (1280, 800), 96.0),
 ];
 

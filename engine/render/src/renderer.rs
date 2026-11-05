@@ -1431,8 +1431,8 @@ fn gi(in: Out) -> GiOut {
 }
 "#;
 
-/// What a mapped sprite in a GI group reads for GI's direction, natively (`DECISIONS.md`, "3b-GI M7,
-/// reading cascade 1"): cascade 1's directions, between its probes, per pixel. A pixel in an occluder
+/// What a mapped sprite in a GI group reads for GI's direction (`DECISIONS.md`, "3b-GI M7, reading
+/// cascade 1"): cascade 1's directions, between its probes, per pixel. A pixel in an occluder
 /// walks out along the field first, as the surface pass does. Each direction's share of the light,
 /// per colour, times the art's response to it, is the ratio to flat light (design 6.1, "3b-GI M1
 /// step 2b").
@@ -2716,7 +2716,7 @@ enum Kind {
     GiDistance,
     /// The cascades, one level a pass, and their integration into irradiance.
     GiCascade,
-    /// Sprites with maps in a GI group, natively, reading GI's direction; and writing velocity too.
+    /// Sprites with maps in a GI group, reading GI's direction; and writing velocity too.
     DirSprites,
     VelDirSprites,
     /// K2's lights over a cascade level, additively.
@@ -3427,7 +3427,7 @@ struct Setup<'a> {
     gi: Option<GiTarget>,
     /// Draw pages with maps without them: an item pass in a GI group.
     flat_maps: bool,
-    /// What a page with maps reads for GI's direction, natively. Then it draws with them.
+    /// What a page with maps reads for GI's direction. Then it draws with them.
     direction: Option<&'a wgpu::BindGroup>,
 }
 
@@ -6968,7 +6968,7 @@ impl Renderer {
                     msaa_used.push((OFFSET_FORMAT, size));
                 }
             }
-            if gi_domains[i].is_some() && gpu.tier() == Tier::Native {
+            if gi_domains[i].is_some() {
                 self.pipeline(gpu, Kind::DirSprites, group_format, samples);
                 if moving[i] {
                     self.pipeline(gpu, Kind::VelDirSprites, group_format, samples);
@@ -7360,10 +7360,10 @@ impl Renderer {
                     gi: None,
                     flat_maps: gi_read.is_some(),
                     direction: match gi_read {
-                        Some((inputs, _)) if gpu.tier() == Tier::Native => {
+                        Some((inputs, _)) => {
                             Some(&inputs.direction_binds[inputs.direction_cascade()])
                         }
-                        _ => None,
+                        None => None,
                     },
                 };
                 let inputs = self.gi_inputs[i].as_ref();

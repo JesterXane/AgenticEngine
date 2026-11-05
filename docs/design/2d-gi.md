@@ -17,7 +17,7 @@ No engine code was written. No measurements were run on the engine. The memory e
 
 1. **Frame share:** about 24% of each floor's frame (4.0 ms phones, 2.7 ms Deck OLED, 4.0 ms Deck LCD, 2.0 ms RTX 3060 at 1440p), and a GI on/off GPU ratio of at most 1.35 on the Intel Arc (section 3.1).
 2. **Resolution, changed from the proposal:** presets and the occlusion-guarded upsample as proposed, Medium (GI scale 1/2, probe spacing 2) on phones and Deck, but **desktop High runs GI at full scale (GI scale 1)**. Memory and time at full scale are re-checked in sections 3.1, 3.4 and 10, with new questions at the end.
-3. **Memory budgets:** 90 MiB phones, 48 MiB WebGL2 browsers, 96 MiB Deck, enforced by a test; no fixed budget on desktop (`DECISIONS.md`, "3b-GI M6, memory budgets and comparisons" and "3b-GI M7, directional light on sprites", Nov 5, replaces 64 MiB phones and 256 MiB desktop).
+3. **Memory budgets:** 72 MiB phones, 48 MiB WebGL2 browsers, 96 MiB Deck, enforced by a test; no fixed budget on desktop (`DECISIONS.md`, "3b-GI M6, memory budgets and comparisons" and "3b-GI M7, directional light on sprites", Nov 5, replaces 64 MiB phones and 256 MiB desktop).
 4. **Minimum occluder thickness:** 2 GI texels (section 2.1).
 5. **Occluders:** as proposed (section 2.2).
 6. **API:** per-layer GI ranges plus per-node `set_gi`; every light an emitter (section 7).
@@ -506,7 +506,7 @@ Each scene renders a **fixed frame sequence** from a cleared GI history: frame 0
 3a. **Desktop High at full scale may fit neither budget (Judgment, from estimates and cited timings, not measured).** Memory: the plain full-scale configuration is about 807 MiB, or about 997 MiB with directional output, against 256 MiB. Only a 10% margin with probe spacing 2 and pre-averaging fits (212.6 MiB), and only without directional output (section 3.4). Time: 8.3 million GI texels in 2.0 ms on an RTX 3060 looks unlikely beside the cited 2D timings (section 3.1). What gives is decided (answers 16 and 17): memory is decided at M6 from measurements, and on missing 2.0 ms High falls back to GI scale 1/2.
 4. **Half precision.** Precision loss in dim and HDR scenes and in JFA coordinates (R A.6; section 5.2).
 5. **Bounce feedback.** Stability at high albedo, and the response-time target against noise (Q5, Q8).
-6. **Directional representation.** Decided Nov 5, 2026 from prototype 1: 8 bins per colour on native, harmonics per colour on web and phones (`DECISIONS.md`, "3b-GI M7, directional light on sprites").
+6. **Directional representation.** Decided Nov 5, 2026 from prototype 1: every build reads cascade 1's 16 directions directly (`DECISIONS.md`, "3b-GI M7, reading cascade 1" and "one read for every build").
 7. **Height-aware occlusion.** Merged intervals carry no height (section 6.2, option a): unproven.
 8. **Cost per domain.** Every GI domain multiplies cost (section 4.7); parallax-heavy scenes may need option B or D.
 9. **Merge artifacts.** Every published fix trades rays, memory or another artifact (R A.4b).

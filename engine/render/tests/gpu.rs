@@ -2209,9 +2209,9 @@ fn gi_read_keeps_a_walls_far_side_off_its_dark_side() {
 
 #[test]
 fn gi_lights_art_facing_the_viewer_by_the_lights_elevation() {
-    // Flat maps face the viewer, so natively their light comes through the front map and the sine of
+    // Flat maps face the viewer, so their light comes through the front map and the sine of
     // GI's elevation, set to 30 degrees here: half at both, against the plain sprite (`DECISIONS.md`, "3b-GI M7,
-    // reading cascade 1"). The web still lights it flat.
+    // reading cascade 1").
     use common::gi::{GI_SIZE, check_gi_mapped_native, draw_gi_mapped};
     for r in NATIVE {
         let gpu = gpu(r).unwrap();

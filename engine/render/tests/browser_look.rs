@@ -568,14 +568,35 @@ async fn gi_read_keeps_a_walls_far_side_off_its_dark_side() {
 }
 
 #[wasm_bindgen_test]
-async fn gi_lights_mapped_art_flat_until_m7() {
+async fn gi_lights_normal_art_from_the_lights_direction() {
+    // As `tests/gpu.rs`'s.
+    use common::gi::{GI_DIRECTION_SIZE, GiSphereArt, draw_gi_direction, gi_direction_error};
+    let (gpu, r) = browser_gpu().await.unwrap();
+    let lamps = [((60.0, 0.0), [0.8, 0.8, 0.8])];
+    let target = Target::new(&gpu, GI_DIRECTION_SIZE);
+    let mut frames = Vec::new();
+    for art in [GiSphereArt::Plain, GiSphereArt::Normal] {
+        let mut renderer = common::renderer(&gpu, 1);
+        draw_gi_direction(&gpu, &mut renderer, &target, art, 30.0, &lamps);
+        frames.push(read_rgba(&gpu, &target).await.unwrap());
+    }
+    let lambert = |n: [f64; 3], d: [f64; 3]| (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]).max(0.0);
+    let (mean, worst, n) = gi_direction_error(&frames[1], &frames[0], &lamps, 30.0, lambert);
+    wasm_bindgen_test::console_log!("{r:?}: mean {mean:.3} worst {worst:.3} of {n}");
+    assert!(n > 500, "{r:?}: {n} texels read");
+    assert!(mean <= 0.02, "{r:?}: mean {mean}");
+    assert!(worst <= 0.08, "{r:?}: worst {worst}");
+}
+
+#[wasm_bindgen_test]
+async fn gi_lights_art_facing_the_viewer_by_the_lights_elevation() {
     // As `tests/gpu.rs`'s.
     let (gpu, r) = browser_gpu().await.unwrap();
     let mut renderer = common::renderer(&gpu, 1);
     let target = Target::new(&gpu, common::gi::GI_SIZE);
     common::gi::draw_gi_mapped(&gpu, &mut renderer, &target);
     let rgba = read_rgba(&gpu, &target).await.unwrap();
-    common::gi::check_gi_mapped(&rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    common::gi::check_gi_mapped_native(&rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
 }
 
 #[wasm_bindgen_test]
