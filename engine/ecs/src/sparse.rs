@@ -200,6 +200,15 @@ impl SparseSets {
         }
     }
 
+    /// Visits every value to read it, in the dense array's order.
+    pub(crate) fn for_each_shared<T: Component>(&self, mut visit: impl FnMut(Entity, &T)) {
+        if let Some(set) = self.set::<T>() {
+            for (entity, value) in set.entities.iter().zip(&set.values) {
+                visit(*entity, value.shared());
+            }
+        }
+    }
+
     /// Whether an entity has a value of the sparse type with this id, with the type erased.
     pub(crate) fn contains_erased(&self, type_id: TypeId, entity: Entity) -> bool {
         self.by_type

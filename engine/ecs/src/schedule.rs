@@ -1315,16 +1315,27 @@ fn stages_of(
 /// Applies every command recorded so far, in system order, as one batch.
 fn apply_commands(entries: &mut [Entry], world: &mut World) {
     let mut buffers = Vec::new();
-    for entry in entries {
+    let mut groups = Vec::new();
+    for (index, entry) in entries.iter_mut().enumerate() {
         if entry.access.commands
             && let Body::System(system) = &mut entry.body
         {
             system.buffers(&mut buffers);
+            groups.resize(buffers.len(), index as u32);
         }
     }
-    buffers.retain(|buffer| !buffer.is_empty());
+    let mut kept = groups.iter();
+    let mut groups_kept = Vec::new();
+    buffers.retain(|buffer| {
+        let group = *kept.next().expect("one group per buffer");
+        if buffer.is_empty() {
+            return false;
+        }
+        groups_kept.push(group);
+        true
+    });
     if !buffers.is_empty() {
-        world.apply_all(&mut buffers);
+        world.apply_groups(&mut buffers, Some(&groups_kept));
     }
 }
 

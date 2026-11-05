@@ -315,3 +315,29 @@ Tests: `tests/phases.rs`.
 - **Miri** runs over all of this at the phase's gate.
 
 `loom-ecs` and `miri-ecs` run at each phase's gate and in the full suite, not in `check-ecs`.
+
+## Deterministic mode and the world hash (`hash`, Phase 1 step 6)
+
+**Decided** Nov 4 and 5 (`DECISIONS.md`, "ECS deterministic mode" and "ECS determinism, step 6"). The guarantee holds for one binary on one platform (`docs/design/ecs.md`).
+
+**Every world is repeatable.** The same inputs give the same state on any thread count, flag or no flag: chunk buffers merge in chunk order, and a system's commands apply in its built place. Nothing iterates a hash map.
+
+**The flag.** `WorldConfig { deterministic: true, .. }`, off by default, applies each sync point's commands by system, then entity. A system's spawns follow its entities in the order recorded, since they have no entity yet, and a target two systems touch goes with the first. Parallel stays on. With it off, commands apply by system, then chunk, then as recorded. The sort moves rows, not values: `sorting_changes_where_rows_go_and_not_what_they_hold` compares both on random commands. `World::apply_all` counts each buffer as a system. The cost is a sort per sync point, only when on.
+
+**The hash.** `world.state_hash()` goes in storage order: archetypes, chunks and rows, then sparse sets and resources in the order registered. It always covers each row's entity and each chunk's length, so row order changes it. Beyond that, a game opts in:
+
+| Call | Adds |
+| --- | --- |
+| `register_hashed::<T>()` | each row's value and enable bit, a tag's presence, or a sparse set's values |
+| `register_hashed_shared::<T>()` | each row's `Shared<T>` value |
+| `register_hashed_const_shared::<T>()` | each row's `ConstShared<T>` value |
+| `register_hashed_per_chunk::<T>()` | each chunk's `PerChunk<T>` value |
+| `register_hashed_resource::<T>()` | a resource, and whether it's set |
+
+All take a type with the engine's `StateHash`, so floats go by their bits. Registering twice changes nothing. Registration order is part of the result, since a component's number is.
+
+**The lint.** Once anything is opted in, `world.lints()` names each component and resource that isn't.
+
+**Repeat runs.** `tests/determinism.rs` runs a busy schedule with commands, chunks and sparse values on 1, 2, 3, 4, 8 and 16 threads, twice each, with the flag off and on, against golden hashes. Swarm keeps its own hash and golden for now.
+
+Tests: `tests/determinism.rs`.

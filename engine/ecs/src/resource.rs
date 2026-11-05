@@ -9,6 +9,8 @@ use std::any::{Any, TypeId};
 #[derive(Default)]
 pub(crate) struct Resources {
     by_type: FastMap<TypeId, Box<dyn Any + Send + Sync>>,
+    /// What's set, in the order first set, for lints.
+    names: Vec<(TypeId, &'static str)>,
 }
 
 impl std::fmt::Debug for Resources {
@@ -27,13 +29,20 @@ impl Resources {
         }
         self.by_type
             .insert(TypeId::of::<T>(), Box::new(SyncCell::new(value)));
+        self.names
+            .push((TypeId::of::<T>(), std::any::type_name::<T>()));
         None
     }
 
     pub(crate) fn remove<T: Send + Sync + 'static>(&mut self) -> Option<T> {
         let boxed = self.by_type.remove(&TypeId::of::<T>())?;
+        self.names.retain(|(id, _)| *id != TypeId::of::<T>());
         let cell = boxed.downcast::<SyncCell<T>>().ok()?;
         Some(cell.into_inner())
+    }
+
+    pub(crate) fn names(&self) -> &[(TypeId, &'static str)] {
+        &self.names
     }
 
     pub(crate) fn contains(&self, id: TypeId) -> bool {

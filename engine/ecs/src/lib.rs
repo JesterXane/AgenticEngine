@@ -15,6 +15,7 @@ pub mod entity;
 pub mod error;
 pub mod executor;
 pub mod fast_hash;
+mod hash;
 pub mod query;
 mod resource;
 pub mod schedule;

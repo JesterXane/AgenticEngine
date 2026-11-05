@@ -11,6 +11,7 @@ use crate::entity::{Entities, Entity, Location};
 use crate::error::EcsError;
 use crate::executor::Pool;
 use crate::fast_hash::FastMap;
+use crate::hash::Hashed;
 use crate::resource::Resources;
 use crate::shared::{SharedRef, SharedStores};
 use crate::sparse::SparseSets;
@@ -27,6 +28,10 @@ pub struct WorldConfig {
     pub chunk_bytes: u32,
     /// How many threads this world's systems and chunk visits run on.
     pub threads: Threads,
+    /// Applies each sync point's commands by system, then entity, for lockstep or rollback. Every
+    /// world is repeatable on any thread count; this also stops results depending on how rows are
+    /// arranged across chunks (`DECISIONS.md`, "ECS determinism, step 6").
+    pub deterministic: bool,
 }
 
 /// How many threads a world runs on, counting the one that calls it.
@@ -57,6 +62,7 @@ impl Default for WorldConfig {
         WorldConfig {
             chunk_bytes: 16_384,
             threads: Threads::PerCore,
+            deterministic: false,
         }
     }
 }
@@ -99,6 +105,7 @@ pub struct World {
     pub(crate) const_values: SharedStores,
     pub(crate) sparse: SparseSets,
     pub(crate) resources: Resources,
+    pub(crate) hashed: Hashed,
     threads: u32,
     /// Started the first time something runs in parallel, so a world that never does costs no threads.
     pool: OnceLock<Pool>,
@@ -180,6 +187,7 @@ impl World {
             const_values: SharedStores::default(),
             sparse: SparseSets::default(),
             resources: Resources::default(),
+            hashed: Hashed::default(),
             threads: config.threads.resolve(),
             pool: OnceLock::new(),
             transitions_computed: 0,
@@ -819,6 +827,11 @@ impl World {
         self.entities.location(entity)
     }
 
+    /// Whether commands apply by system, then entity.
+    pub fn is_deterministic(&self) -> bool {
+        self.config.deterministic
+    }
+
     /// How many threads this world runs on, counting the one that calls it.
     pub fn threads(&self) -> u32 {
         self.threads
@@ -860,6 +873,7 @@ impl World {
         let mut lints = self.components.lints().to_vec();
         lints.extend_from_slice(self.shared.lints());
         lints.extend_from_slice(self.const_values.lints());
+        lints.extend(self.hash_lints());
         lints
     }
 

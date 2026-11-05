@@ -307,6 +307,11 @@ impl Components {
         &self.infos[id.0 as usize]
     }
 
+    /// Every registered component, in registration order.
+    pub fn ids(&self) -> impl Iterator<Item = ComponentId> {
+        (0..self.infos.len()).map(|i| ComponentId(i as u32))
+    }
+
     /// The registered components with this short name or full path, in registration order.
     pub fn by_name(&self, name: &str) -> Vec<ComponentId> {
         (0..self.infos.len())

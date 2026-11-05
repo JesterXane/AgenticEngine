@@ -242,6 +242,7 @@ fn the_chunk_size_can_be_chosen() {
     small.spawn(Health(1));
     let mut large = World::with_config(WorldConfig {
         threads: engine_ecs::world::Threads::Exactly(1),
+        deterministic: false,
         chunk_bytes: 65_536,
     })
     .unwrap();

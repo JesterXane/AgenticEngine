@@ -624,6 +624,8 @@ struct Node {
 /// A target's commands folded into its final state.
 struct Plan {
     target: Target,
+    /// The buffer that first named this target.
+    first_buffer: u32,
     despawned: bool,
     first: u32,
     last: u32,
@@ -645,6 +647,10 @@ pub(crate) struct Fold {
     nodes: Vec<Node>,
     /// The last target named, since commands for one entity usually come together.
     last: Option<(Target, usize)>,
+    /// The buffer being read, which a new plan records as its first.
+    buffer: u32,
+    /// The plans in the order a deterministic world applies them.
+    sorted: Vec<u32>,
 }
 
 impl std::fmt::Debug for Fold {
@@ -677,9 +683,26 @@ impl Fold {
         plan
     }
 
+    /// Orders the plans by system, then entity, with a system's spawns after its entities in the order
+    /// recorded, since they have no entity yet. A target two systems touch goes with the first.
+    fn sort_plans(&mut self, groups: Option<&[u32]>) {
+        let plans = &self.plans;
+        self.sorted.clear();
+        self.sorted.extend(0..plans.len() as u32);
+        self.sorted.sort_by_key(|at| {
+            let plan = &plans[*at as usize];
+            let group = groups.map_or(plan.first_buffer, |g| g[plan.first_buffer as usize]);
+            match plan.target {
+                Target::Existing(entity) => (group, 0u8, entity.index(), entity.generation()),
+                Target::Pending(_) => (group, 1u8, *at, 0),
+            }
+        });
+    }
+
     fn new_plan(&mut self, target: Target) -> u32 {
         self.plans.push(Plan {
             target,
+            first_buffer: self.buffer,
             despawned: false,
             first: END,
             last: END,
@@ -786,12 +809,23 @@ impl World {
     /// Applies several buffers as one, in the order given, and empties them. All of one target's
     /// commands fold together across them, so it moves at most once.
     pub fn apply_all(&mut self, buffers: &mut [&mut CommandBuffer]) -> Applied {
+        self.apply_groups(buffers, None)
+    }
+
+    /// As [`World::apply_all`], with each buffer's system, so a deterministic world can apply by system,
+    /// then entity. With no groups, each buffer counts as its own system.
+    pub(crate) fn apply_groups(
+        &mut self,
+        buffers: &mut [&mut CommandBuffer],
+        groups: Option<&[u32]>,
+    ) -> Applied {
         let mut fold = std::mem::take(&mut self.fold);
         fold.clear();
         let total: usize = buffers.iter().map(|b| b.commands.len()).sum();
         fold.nodes.reserve(total);
         for (index, buffer) in buffers.iter_mut().enumerate() {
             let index = index as u32;
+            fold.buffer = index;
             buffer.calls = 0;
             for command in buffer.commands.drain(..) {
                 match command {
@@ -827,7 +861,15 @@ impl World {
         let mut scratch = std::mem::take(&mut self.scratch);
         let mut applied = Applied::default();
         let mut changes = Vec::new();
-        for at in 0..fold.plans.len() {
+        if self.is_deterministic() {
+            fold.sort_plans(groups);
+        }
+        for place in 0..fold.plans.len() {
+            let at = if self.is_deterministic() {
+                fold.sorted[place] as usize
+            } else {
+                place
+            };
             let (target, despawned, first) = {
                 let plan = &fold.plans[at];
                 (plan.target, plan.despawned, plan.first)
