@@ -2112,8 +2112,8 @@ const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Lavapipe, 0x78ee38c68b0acfd9),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x2df072b05e68b1a6),
-    (Rasterizer::Lavapipe, 0xb7980e9b96f44456),
+    (Rasterizer::Warp, 0xce6376b3818aa722),
+    (Rasterizer::Lavapipe, 0x064f95f4f3fae5e6),
 ];
 
 #[test]
@@ -2214,6 +2214,42 @@ fn gi_point_lights_mark_emission_and_the_field() {
         let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
         let distance = block_on(renderer.read_gi_distance(&gpu, 0)).unwrap();
         check_gi_marks(&inputs, &distance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}
+
+#[test]
+fn gi_lights_take_a_pass_only_where_there_are_lights() {
+    // Having the lights' code in the main pass cost 2.9 ms with no lights on the Arc, so it draws
+    // separately (`DECISIONS.md`, "3b-GI M6, lights in their own pass").
+    use common::gi::{GI_SIZE, draw_gi_lit_scene, draw_gi_points};
+    use engine_render::light::PointLight;
+    use engine_render::transform::Transform;
+    let count = |renderer: &engine_render::renderer::Renderer, label: &str| {
+        let cost = renderer.last_frame_cost().unwrap();
+        cost.passes.iter().filter(|p| p.label == label).count()
+    };
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let target = Target::new(&gpu, GI_SIZE);
+
+        let mut dark = common::renderer(&gpu, 1);
+        draw_gi_lit_scene(&gpu, &mut dark, &target);
+        assert!(count(&dark, "gi cascade") > 0, "{r:?}");
+        assert_eq!(count(&dark, "gi lights"), 0, "{r:?}: no lights, no pass");
+
+        let light = PointLight::new(Color::linear(1.0, 1.0, 1.0, 1.0), 200.0, 40.0);
+        let mut lit = common::renderer(&gpu, 1);
+        draw_gi_points(
+            &gpu,
+            &mut lit,
+            &target,
+            common::gi::GI_FULL,
+            1.0,
+            &[light],
+            &[Transform::at(0.0, 0.0)],
+        );
+        let levels = count(&lit, "gi cascade");
+        assert_eq!(count(&lit, "gi lights"), levels, "{r:?}: one per level");
     }
 }
 
@@ -2750,13 +2786,18 @@ fn gi_auto_starts_where_this_machine_settled_last_time() {
 
 #[test]
 fn gi_top_levels_stop_walls_and_gather_even_light() {
-    // The knobs above Ultra: the bilinear fix everywhere and more rays per direction.
+    // The knobs above Ultra: the bilinear fix everywhere and more rays per direction. At probe spacing
+    // 2, since spacing 1 with 2 or more rays passes the 60 s GPU wait on WARP. The knobs don't depend
+    // on spacing, and wider spacing is what makes light leak, so it's the harder case for the wall.
     let _turn = heavy_gi_turn();
     use common::gi::{check_gi_furnace, check_gi_leak, gi_far_wall, gi_furnace};
-    use engine_render::gi::{GiPreset, gi_auto_level};
+    use engine_render::gi::{GiPreset, GiQuality, gi_auto_level};
     let gpu = gpu(Rasterizer::Warp).unwrap();
     for level in [4, 5, 6] {
-        let preset = GiPreset::Custom(gi_auto_level(level));
+        let preset = GiPreset::Custom(GiQuality {
+            spacing: 2,
+            ..gi_auto_level(level)
+        });
         let (d, _, open) = gi_grid_preset(&gpu, &gi_far_wall(0.0), preset);
         let (_, _, walled) = gi_grid_preset(&gpu, &gi_far_wall(2.0), preset);
         check_gi_leak(&format!("level {level}"), d, &walled, &open)

@@ -1018,7 +1018,12 @@ pub fn gi_lights_misses(scenes: &[SceneResult]) -> Vec<String> {
             misses.push(format!("{}: no scene to compare with", scene.name));
             continue;
         };
-        let cascades = (median(scene, "gi cascade"), median(one, "gi cascade"));
+        // The cascades with their lights, which draw in their own pass.
+        let traced = |s: &SceneResult| {
+            let lights = median(s, "gi lights").unwrap_or(0.0);
+            median(s, "gi cascade").map(|cascade| cascade + lights)
+        };
+        let cascades = (traced(scene), traced(one));
         if let (Some(now), Some(then)) = cascades
             && now > 3.0 * then
         {
@@ -1125,7 +1130,7 @@ where
 /// A table of each scene's GI passes, for reading and for recording: the CPU, the whole frame's GPU,
 /// all of GI's passes together (what the budgets are for), then each.
 pub fn gi_lights_table(scenes: &[SceneResult]) -> String {
-    const COLUMNS: [&str; 9] = [
+    const COLUMNS: [&str; 10] = [
         "gi inject",
         "gi marks",
         "gi seed",
@@ -1135,6 +1140,7 @@ pub fn gi_lights_table(scenes: &[SceneResult]) -> String {
         "gi integrate",
         "gi surface",
         "gi read",
+        "gi lights",
     ];
     let mut out = format!("{:<16}{:>8}{:>8}{:>8}", "scene", "cpu", "gpu", "gi");
     for c in COLUMNS {

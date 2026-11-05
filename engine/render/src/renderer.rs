@@ -637,8 +637,8 @@ const GI_FIELD_VIEW_FS: &str = r#"
 /// taps[0] = (probes down, emission scale, the upper cascade's probes across and down);
 /// taps[1] = (world units per GI texel, so a glow's light counts per world unit crossed; 0; how far
 /// this level's world-fixed probe grid lies before the domain's corner); taps[2] = (the same for
-/// the upper level; 1 where the domain has K2's lights, taken along their own rays,
-/// `cluster_light`; the longest step that can't pass a mark unseen). A ray
+/// the upper level; 0; the longest step that can't pass a mark unseen). K2's lights, taken along
+/// their own rays by `cluster_light`, draw in their own pass, `fs_lights`. A ray
 /// marches through the field: far from anything it steps by the distance (less a texel's
 /// half-diagonal); within 1.5 texels it steps texel by texel along the grid, so it crosses every
 /// texel the CPU reference's traversal would; an occluder (opacity ≥ 0.5) returns its emission
@@ -926,12 +926,8 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
     let origin = (vec2<f32>(probe) + 0.5) * s - offset;
     let base = vec2<i32>(floor(origin));
     let from_base = origin - vec2<f32>(base);
-    var lights = vec3(0.0);
-    if params.taps[2].z > 0.5 {
-        lights = lights_along(base, from_base, dir, angle, 6.283185307179586 / f32(b * b));
-    }
     if params.amount < 0.5 {
-        return near_rays(base, from_base, dir, angle, 6.283185307179586 / f32(b * b), start, end - start, vec2(0.0)) + vec4(lights, 0.0);
+        return near_rays(base, from_base, dir, angle, 6.283185307179586 / f32(b * b), start, end - start, vec2(0.0));
     }
     let up = vec2<i32>(i32(params.taps[0].z), i32(params.taps[0].w));
     let up_offset = params.taps[2].xy;
@@ -963,7 +959,7 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
     if s >= params.taps[4].x {
         let near = near_rays(base, from_base, dir, angle, 6.283185307179586 / f32(b * b), start, end - start, vec2(0.0));
         if near.a <= 0.0 {
-            return near + vec4(lights, 0.0);
+            return near;
         }
         // An upper probe's ray starts away from where this one ends. A wall between the two would let
         // light through, so that step is marched too, and a wall on it shows what it reflects, as the
@@ -993,7 +989,7 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
                 far += w[k] * vec4(step.rgb + step.a * above.rgb, step.a * above.a);
             }
         }
-        return vec4(near.rgb + near.a * far.rgb, near.a * far.a) + vec4(lights, 0.0);
+        return vec4(near.rgb + near.a * far.rgb, near.a * far.a);
     }
     var sum = vec4(0.0);
     for (var k = 0; k < 4; k++) {
@@ -1006,7 +1002,7 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
         let far = children(p, j, b);
         sum += w[k] * vec4(near.rgb + near.a * far.rgb, near.a * far.a);
     }
-    return sum + vec4(lights, 0.0);
+    return sum;
 }
 
 // This direction's ray over its interval; at more than 1 ray a direction (taps[4].y), their mean,
@@ -1032,6 +1028,28 @@ fn near_rays(
         sum += march(base, from_base + d * start, extra + d * length);
     }
     return sum / f32(rays);
+}
+
+// K2's lights alone, added over a level the main pass has drawn (`DECISIONS.md`, "3b-GI M6, lights in
+// their own pass"). A separate entry, so the main pass carries none of this code: having it there cost
+// about 2.9 ms at Medium 1080p on the Arc even with no lights.
+@fragment fn fs_lights(in: Out) -> @location(0) vec4<f32> {
+    let c = vec2<i32>(in.position.xy);
+    let s = params.rect.x;
+    let b = i32(params.rect.y);
+    let probes = vec2<i32>(i32(params.count), i32(params.taps[0].x));
+    let probe = c / b;
+    if probe.x >= probes.x || probe.y >= probes.y {
+        return vec4(0.0);
+    }
+    let local = c - probe * b;
+    let j = local.y * b + local.x;
+    let bin = 6.283185307179586 / f32(b * b);
+    let angle = (f32(j) + 0.5) * bin;
+    let dir = vec2(cos(angle), sin(angle));
+    let origin = (vec2<f32>(probe) + 0.5) * s - params.taps[1].zw;
+    let base = vec2<i32>(floor(origin));
+    return vec4(lights_along(base, origin - vec2<f32>(base), dir, angle, bin), 0.0);
 }
 
 fn opaque_near(q: vec2<f32>) -> bool {
@@ -2558,6 +2576,8 @@ enum Kind {
     GiDistance,
     /// The cascades, one level a pass, and their integration into irradiance.
     GiCascade,
+    /// K2's lights over a cascade level, additively.
+    GiCascadeLights,
     GiIntegrate,
     /// Occluder texels take the light just past their surface.
     GiSurface,
@@ -4281,7 +4301,7 @@ impl Renderer {
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
-            Kind::GiCascade => format!(
+            Kind::GiCascade | Kind::GiCascadeLights => format!(
                 "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\nconst GRID_CELL: i32 = {};\n{OFFSCREEN_SHADER}{GI_CASCADE_FS}",
                 crate::gi::GI_LIGHT_DISC,
                 crate::gi::GI_GRID_CELL
@@ -4557,6 +4577,22 @@ impl Renderer {
                 buffers: &[],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
+                samples,
+            },
+            Kind::GiCascadeLights => PipelineDesc {
+                label: "gi lights",
+                entry: "fs_lights",
+                format,
+                source: &source,
+                layouts: &[
+                    Some(&self.composite_layout),
+                    Some(&self.params_layout),
+                    Some(&self.gi_cascade_layout),
+                    Some(&self.gi_bounce_layout),
+                ],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: Some(ADD),
                 samples,
             },
             Kind::GiCascade | Kind::GiIntegrate => PipelineDesc {
@@ -6209,9 +6245,8 @@ impl Renderer {
         let gi_spacing = self.gi.as_ref().map_or(1, |g| g.preset.quality().spacing);
         let gi_cascade_slots: Vec<(Vec<usize>, usize, usize)> = gi_domains
             .iter()
-            .zip(&gi_tables)
             .enumerate()
-            .map(|(group, (d, table))| {
+            .map(|(group, d)| {
                 let i = &group;
                 let Some((_, domain)) = d else {
                     return (Vec::new(), 0, 0);
@@ -6259,7 +6294,6 @@ impl Renderer {
                     ];
                     let tap = [probes.1 as f32, gi_emission_scale, up.0 as f32, up.1 as f32];
                     let amount = if above.is_some() { 1.0 } else { 0.0 };
-                    let has_lights = if table.lights.is_empty() { 0.0 } else { 1.0 };
                     let unit = [
                         domain.texel as f32,
                         sky_above,
@@ -6267,7 +6301,7 @@ impl Renderer {
                         offset.1 as f32,
                     ];
                     let step = crate::gi::gi_mark_step(gi_spacing);
-                    let up_tap = [up_offset.0 as f32, up_offset.1 as f32, has_lights, step];
+                    let up_tap = [up_offset.0 as f32, up_offset.1 as f32, 0.0, step];
                     params_slots.push(gi_params_more(
                         rect,
                         size,
@@ -6575,6 +6609,12 @@ impl Renderer {
             self.pipeline(gpu, Kind::GiJump, self.gi_seed_format, 1);
             self.pipeline(gpu, Kind::GiDistance, wgpu::TextureFormat::R16Float, 1);
             self.pipeline(gpu, Kind::GiCascade, wgpu::TextureFormat::Rgba16Float, 1);
+            self.pipeline(
+                gpu,
+                Kind::GiCascadeLights,
+                wgpu::TextureFormat::Rgba16Float,
+                1,
+            );
             self.pipeline(gpu, Kind::GiIntegrate, wgpu::TextureFormat::Rgba16Float, 1);
             self.pipeline(gpu, Kind::GiSurface, wgpu::TextureFormat::Rgba16Float, 1);
         }
@@ -6840,9 +6880,14 @@ impl Renderer {
                     costs.push(PassCost::new(label, into.size));
                     let query = timer.begin_pass(label, &mut encoder);
                     {
-                        let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+                        // Lights add over the level the main pass just drew.
+                        let load = if kind == Kind::GiCascadeLights {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                        };
                         let mut pass =
-                            begin_pass(&mut encoder, label, &into.view, None, clear, &query);
+                            begin_pass(&mut encoder, label, &into.view, None, load, &query);
                         let format = into.texture.format();
                         pass.set_pipeline(&self.pipelines[&(kind, format, 1)]);
                         pass.set_bind_group(0, binds[0], &[]);
@@ -6887,6 +6932,15 @@ impl Renderer {
                         &binds,
                         slot,
                     );
+                    if !gi_tables[i].lights.is_empty() {
+                        field_pass(
+                            "gi lights",
+                            &inputs.cascades[into],
+                            Kind::GiCascadeLights,
+                            &binds,
+                            slot,
+                        );
+                    }
                     written = into;
                 }
                 let below = &inputs.cascade_binds[written];

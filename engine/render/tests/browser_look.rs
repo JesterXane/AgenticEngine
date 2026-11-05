@@ -526,8 +526,8 @@ const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::WebGpu, 0xb2c53886ec9bd8d8),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0xf58557a50476011e),
-    (Rasterizer::WebGpu, 0x58101e8bb180f998),
+    (Rasterizer::SwiftShader, 0xfd3d869921689bf4),
+    (Rasterizer::WebGpu, 0xc852677aa7369182),
 ];
 
 #[wasm_bindgen_test]
