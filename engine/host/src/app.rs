@@ -29,6 +29,8 @@ pub fn run<G: Game>(game: G) -> Result<(), String> {
 }
 
 struct App<G: Game> {
+    /// Frames since the display's refresh rate was last read.
+    refresh_frames: u32,
     /// Moved into the runner once the window exists.
     game: Option<G>,
     runner: Option<Runner<G, HostClock>>,
@@ -70,6 +72,7 @@ impl<G: Game> App<G> {
             instance: Rc::new(RefCell::new(None)),
             display: Rc::new(RefCell::new(None)),
             loaded: false,
+            refresh_frames: 0,
             creating: Rc::new(std::cell::Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             backends: crate::hdr_output::native_backends(cfg!(windows))[0],
@@ -290,6 +293,13 @@ impl<G: Game> App<G> {
         let (Some(display), Some(runner)) = (slot.as_mut(), self.runner.as_mut()) else {
             return;
         };
+        // GI's automatic quality fills up to the display's refresh rate.
+        self.refresh_frames = self.refresh_frames.wrapping_add(1);
+        if self.refresh_frames % 120 == 1
+            && let Some(hz) = refresh_hz(self.window.as_deref())
+        {
+            display.set_frame_period_ms(1000.0 / hz);
+        }
         // On the web the display starts asynchronously, and a resize that lands meanwhile
         // finds no display: keep its size with the window's every frame.
         if let Some(size) = window_size {
@@ -433,6 +443,12 @@ impl<G: Game> ApplicationHandler for App<G> {
 }
 
 /// Reports a host error: on stderr natively, in the console on the web.
+/// The refresh rate of the display the window is on, if it says.
+fn refresh_hz(window: Option<&dyn winit::window::Window>) -> Option<f64> {
+    let mode = window?.current_monitor()?.current_video_mode()?;
+    Some(mode.refresh_rate_millihertz()?.get() as f64 / 1000.0)
+}
+
 /// The surface's size for a window `size` in device pixels: on the web clamped so the canvas
 /// stays at most 4096 on its longer side (`engine_render::scale::clamp_side`), natively the
 /// window's own (the display clamps its render target instead; `DECISIONS.md`, "3b-P step 4").

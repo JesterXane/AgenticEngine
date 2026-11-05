@@ -15,7 +15,9 @@ fn frames(scale: &mut RenderScale, n: usize, ms: f64) {
 fn quality_is_kept_from_half_to_one_in_sixteenths() {
     assert_eq!(RenderScale::new(0.73).quality(), 0.75);
     assert_eq!(RenderScale::new(0.2).quality(), 0.5);
-    assert_eq!(RenderScale::new(1.5).quality(), 1.0);
+    // Native may supersample; the host keeps the web at 1 or under.
+    assert_eq!(RenderScale::new(1.5).quality(), 1.5);
+    assert_eq!(RenderScale::new(9.0).quality(), 2.0);
     assert_eq!(RenderScale::new(f64::NAN).quality(), 1.0);
     assert_eq!(
         RenderScale::new(0.75).factor(),
@@ -140,4 +142,19 @@ fn clamping_keeps_the_longer_side_at_most_4096_and_the_shape() {
     // Rounded down, never below a pixel.
     assert_eq!(clamp_side((5000, 1)), (4096, 1));
     assert_eq!(clamp_side((5000, 3)), (4096, 2));
+}
+
+#[test]
+fn a_supersampled_target_is_bigger_than_the_output() {
+    assert_eq!(
+        RenderScale::new(1.5).target_size((1920, 1080)),
+        (2880, 1620)
+    );
+}
+
+#[test]
+fn clamping_to_a_devices_own_limit_keeps_8k_whole() {
+    use engine_render::scale::clamp_side_to;
+    assert_eq!(clamp_side_to((7680, 4320), 16384), (7680, 4320));
+    assert_eq!(clamp_side_to((7680, 4320), 3840), (3840, 2160));
 }

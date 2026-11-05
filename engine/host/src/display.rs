@@ -9,10 +9,10 @@ use crate::unsupported::StartError;
 use engine_platform::timing::Clock;
 use engine_platform::viewport::Viewport;
 use engine_render::color::Color;
-use engine_render::gpu::{Gpu, Target};
+use engine_render::gpu::{Gpu, Target, Tier};
 use engine_render::present::{Presenter, alpha_mode, present_mode, surface_format};
 use engine_render::renderer::Renderer;
-use engine_render::scale::{RenderScale, clamp_side};
+use engine_render::scale::{RenderScale, clamp_side, clamp_side_to};
 use engine_render::scene::Scene;
 use engine_render::wgpu;
 
@@ -26,6 +26,8 @@ pub(crate) enum Presented {
 }
 
 pub(crate) struct Display {
+    /// The automatic GI level stored for this GPU, so it's written only when it changes.
+    gi_level_stored: Option<usize>,
     gpu: Gpu,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
@@ -99,12 +101,18 @@ impl Display {
         }
         renderer.set_clock(clock);
         let presenter = Presenter::new(&gpu, format);
-        let mut scale = RenderScale::new(quality.render_scale);
+        // Only native supersamples (`DECISIONS.md`, "Web-era caps come off native").
+        let render_scale = match gpu.capabilities().tier {
+            Tier::Native => quality.render_scale,
+            Tier::WebGl2 | Tier::WebGpu => quality.render_scale.min(1.0),
+        };
+        let mut scale = RenderScale::new(render_scale);
         if let Some(budget) = settings.dynamic_budget_ms {
             scale = scale.with_dynamic(budget);
         }
         #[allow(unused_mut)]
         let mut display = Display {
+            gi_level_stored: None,
             gpu,
             surface,
             config,
@@ -198,7 +206,15 @@ impl Display {
     }
 
     /// Lets the game load into this display's renderer.
+    /// The display's frame period, for GI's automatic quality.
+    pub(crate) fn set_frame_period_ms(&mut self, period_ms: f64) {
+        self.renderer.set_frame_period_ms(period_ms);
+    }
+
     pub(crate) fn load<G: Game>(&mut self, game: &mut G) {
+        let device = self.gpu.adapter.get_info().name;
+        self.gi_level_stored = load_gi_level(&device);
+        self.renderer.set_gi_auto_stored(self.gi_level_stored);
         game.load(&mut Graphics {
             gpu: &self.gpu,
             renderer: &mut self.renderer,
@@ -246,9 +262,15 @@ impl Display {
         alpha: f64,
         viewport: &Viewport,
     ) -> Presented {
-        // At most 4096 on the longer side; the presenter upscales (`DECISIONS.md`, "3b-P
-        // step 4").
-        let size = clamp_side(self.scale.target_size(viewport.render_size()));
+        // Within what the device takes, and 4096 on the web; the presenter fits it to the window
+        // (`DECISIONS.md`, "Web-era caps come off native").
+        let wanted = self.scale.target_size(viewport.render_size());
+        let size = match self.gpu.capabilities().tier {
+            Tier::Native => {
+                clamp_side_to(wanted, self.gpu.device.limits().max_texture_dimension_2d)
+            }
+            Tier::WebGl2 | Tier::WebGpu => clamp_side(wanted),
+        };
         let format = self.renderer.output_format();
         if self
             .target
@@ -270,6 +292,12 @@ impl Display {
         }
         if let Some(cost) = self.renderer.frame_cost_ms() {
             self.scale.observe(cost);
+        }
+        if let Some(level) = self.renderer.gi_auto_level_to_store()
+            && self.gi_level_stored != Some(level)
+        {
+            self.gi_level_stored = Some(level);
+            store_gi_level(&self.gpu.adapter.get_info().name, level);
         }
         let (texture, suboptimal) = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
@@ -305,5 +333,34 @@ pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
             return value;
         }
         std::thread::yield_now();
+    }
+}
+
+/// The GI level stored for this GPU.
+fn load_gi_level(device: &str) -> Option<usize> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut backend =
+            engine_platform::storage::FileBackend::new(crate::gi_store::native_dir()?);
+        crate::gi_store::load(&mut backend, device)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut backend = crate::web_storage::LocalStorageBackend::new();
+        crate::gi_store::load(&mut backend, device)
+    }
+}
+
+/// Stores the GI level this GPU settled on.
+fn store_gi_level(device: &str, level: usize) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(dir) = crate::gi_store::native_dir() {
+        let mut backend = engine_platform::storage::FileBackend::new(dir);
+        crate::gi_store::store(&mut backend, device, level);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut backend = crate::web_storage::LocalStorageBackend::new();
+        crate::gi_store::store(&mut backend, device, level);
     }
 }

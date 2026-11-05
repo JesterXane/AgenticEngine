@@ -1301,6 +1301,8 @@ pub const GI_FULL: GiPreset = GiPreset::Custom(engine_render::gi::GiQuality {
     scale: 1.0,
     spacing: 1,
     margin: 0.25,
+    rays: 1,
+    fix_under: engine_render::gi::GI_FIX_UNDER,
 });
 
 /// A plain scene with point lights at world `lights` for the K2 checks: nothing else occludes or

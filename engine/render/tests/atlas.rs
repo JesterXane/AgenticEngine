@@ -137,10 +137,10 @@ fn pages_shrink_to_their_contents_rounded_to_the_alignment() {
 }
 
 #[test]
-fn the_page_limit_is_capped_at_4096_and_rounded_to_the_alignment() {
+fn the_page_limit_is_the_games_rounded_to_the_alignment() {
     let mut b = AtlasBuilder::new(4);
     b.set_page_limit(10_000);
-    assert_eq!(b.page_limit(), 4096);
+    assert_eq!(b.page_limit(), 10_000);
     b.set_page_limit(100);
     assert_eq!(b.page_limit(), 96);
 }
@@ -322,4 +322,20 @@ fn light_maps_must_match_their_image() {
         [grey(1, (2, 2)), grey(1, (1, 2))],
     );
     assert!(b.layout().unwrap_err().contains("light maps"));
+}
+
+#[test]
+fn ordinary_art_keeps_usual_pages_and_a_huge_image_gets_its_own_size_natively() {
+    use engine_render::image::Image;
+    use engine_render::scene::TextureId;
+    let big = || Image::new((5000, 4), vec![255; 5000 * 4 * 4]).unwrap();
+    let mut b = AtlasBuilder::new(0);
+    b.add(TextureId(1), big());
+    // `layout` is the web's cap, and refuses it.
+    assert!(b.layout().is_err());
+    // A game's own limit also still holds.
+    let mut limited = AtlasBuilder::new(0);
+    limited.add(TextureId(1), big());
+    limited.set_page_limit(4096);
+    assert!(limited.layout().is_err());
 }

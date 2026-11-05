@@ -14,7 +14,8 @@
 use crate::image::{Image, premultiply};
 use crate::scene::TextureId;
 
-/// The largest atlas page, on every platform (`DECISIONS.md`, "Render foundation").
+/// The usual atlas page, and the largest on the web. Natively, one image bigger than this gets a page
+/// its size, up to the device's limit (`DECISIONS.md`, "Web-era caps come off native").
 pub const MAX_PAGE: u32 = 4096;
 
 /// Mip levels below the full size unless the game picks another count: down to 1/16.
@@ -84,6 +85,8 @@ impl LightMaps {
 pub struct AtlasBuilder {
     mip_levels: u32,
     page_limit: u32,
+    /// Whether the game chose the limit, which then holds even against a bigger image.
+    page_limit_set: bool,
     images: Vec<(TextureId, Image, Option<[Image; 2]>)>,
 }
 
@@ -98,9 +101,11 @@ impl AtlasBuilder {
         let mut builder = AtlasBuilder {
             mip_levels,
             page_limit: MAX_PAGE,
+            page_limit_set: false,
             images: Vec::new(),
         };
         builder.set_page_limit(MAX_PAGE);
+        builder.page_limit_set = false;
         builder
     }
 
@@ -132,10 +137,11 @@ impl AtlasBuilder {
         self.page_limit
     }
 
-    /// Caps pages at `limit` (at most [`MAX_PAGE`]), rounded down to the alignment.
+    /// Caps pages at `limit`, rounded down to the alignment. A device can still cap them lower.
     pub fn set_page_limit(&mut self, limit: u32) {
         let pad = self.padding();
-        self.page_limit = limit.min(MAX_PAGE) / pad * pad;
+        self.page_limit = limit / pad * pad;
+        self.page_limit_set = true;
     }
 
     fn cell(&self, size: (u32, u32)) -> (u32, u32) {
@@ -151,7 +157,23 @@ impl AtlasBuilder {
     /// [`AtlasBuilder::layout`] with pages also capped at `cap` (a device's limit).
     pub(crate) fn layout_within(&self, cap: u32) -> Result<Layout, String> {
         let pad = self.padding();
-        let limit = self.page_limit.min(cap / pad * pad);
+        // Pages stay the usual size unless the game set another, but an image bigger than that gets
+        // a page its own size, if the device takes it.
+        let largest = self
+            .images
+            .iter()
+            .map(|(_, image, _)| {
+                let (w, h) = self.cell(image.size());
+                w.max(h)
+            })
+            .max()
+            .unwrap_or(0);
+        let wanted = if self.page_limit_set {
+            self.page_limit
+        } else {
+            self.page_limit.max(largest)
+        };
+        let limit = wanted.min(cap / pad * pad);
         if pad > limit / 3 {
             return Err(format!(
                 "{} mip levels need {pad}-texel borders, too wide for {limit}-texel pages",

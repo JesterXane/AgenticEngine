@@ -10,6 +10,7 @@ Decided (`DECISIONS.md`, "3b-GI M2" rows):
     - **Domains:** `GiDomain::group(range)` gives each layer group in the range its own domain. Ranges must be non-empty and not overlap.
     - **Bounce:** `bounce`, at least 0, scales reflected light.
     - **Rim:** `rim`, in world units and at least 0, is how far light reaches into rock (`GI_RIM`, 10, by default; `DECISIONS.md`, "3b-GI, rock and sky").
+    - **Auto:** `GiPreset::Auto` follows the machine with no game code. See "Automatic quality" below.
     - **Discs:** `disc_budget` (`GI_DISC_BUDGET`, 256, by default; 0 turns them off) is how many small glowing shapes per domain become analytic discs each frame, in scene order. See "Small glowing shapes" below.
     - **Sky:** `GiSky::Ambient` lets rays leaving any side of the domain see the layer's ambient, which suits outdoor scenes. `GiSky::Above` lets only rays leaving through the top see it, which suits caves. A cave taller than the view still takes sky from above until its roof comes into range.
 - **`Scene::set_gi_layers(Vec<GiLayers>)`**: sorted, overlap refused, not blended. Kinds:
@@ -23,6 +24,17 @@ Decided (`DECISIONS.md`, "3b-GI M2" rows):
     - **Glows** (tint alpha 0) never occlude, and emit what they draw (`Emission::Art`) on layers other than `none`.
     - **Text** does nothing without an override.
     - **Emitter nodes** emit their color (`Emission::Color`) and occlude by their layer's rule.
+
+## Automatic quality (`DECISIONS.md`, "GI follows the machine")
+
+`GiPreset::Auto` starts from the device's type (`gi_auto_start`: WebGL2 Low, WebGPU Medium; natively software Low, integrated Medium, discrete High), or from the level stored for this GPU by an earlier run. The renderer then steers by its own GPU timers against the display's refresh rate, which the host passes in:
+- **The ladder** (`gi_auto_level`) has no fixed top. Levels 0 to 3 are Low, Medium, High and Ultra. Then the bilinear fix on every level (`GiQuality::fix_under`), 2 and 4 rays per direction (`GiQuality::rays`), a 50% margin, and rising GI resolution, up to 4 times the output's.
+- **Climbing:** it moves up when the next level is predicted to fit in 90% of the frame's period, from GI's measured time and `gi_auto_cost`, and fits `gi_auto_memory_cap`: 8 GiB on a discrete GPU, 2 GiB on others, 512 MiB on the web and software, cautious guesses since wgpu reports no video memory that was found.
+- **First run:** with nothing stored it climbs every 8 frames until it stops, which is the short first-run measurement. The host then stores the level per GPU (`engine_host::gi_store`).
+- **After that:** it climbs after 120 spare frames and backs off after 30 frames over, waiting 180 frames after any change. A level that ran over isn't tried again for 1,800 frames, doubling each time it runs over again, up to 32 times that.
+- **Where there are no GPU timers,** WebGL2 among them, it stays where it started.
+
+A change of resolution drops bounce history, so light rebuilds over several frames. Rays and merge changes don't.
 
 ## Small glowing shapes (`DECISIONS.md`, "3b-GI, small glowing shapes")
 

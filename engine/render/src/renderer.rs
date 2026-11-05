@@ -931,7 +931,7 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
         lights = lights_along(base, from_base, dir, angle, 6.283185307179586 / f32(b * b));
     }
     if params.amount < 0.5 {
-        return march(base, from_base + dir * start, dir * (end - start)) + vec4(lights, 0.0);
+        return near_rays(base, from_base, dir, angle, 6.283185307179586 / f32(b * b), start, end - start, vec2(0.0)) + vec4(lights, 0.0);
     }
     let up = vec2<i32>(i32(params.taps[0].z), i32(params.taps[0].w));
     let up_offset = params.taps[2].xy;
@@ -960,8 +960,8 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
         w = plain;
     }
     // From FIX_UNDER up, a plain merge: one ray, the upper probes' average through it.
-    if s >= FIX_UNDER {
-        let near = march(base, from_base + dir * start, dir * (end - start));
+    if s >= params.taps[4].x {
+        let near = near_rays(base, from_base, dir, angle, 6.283185307179586 / f32(b * b), start, end - start, vec2(0.0));
         if near.a <= 0.0 {
             return near + vec4(lights, 0.0);
         }
@@ -1002,12 +1002,36 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
         }
         let p = clamp(at + vec2(k % 2, k / 2), vec2(0), up - 1);
         let above = (vec2<f32>(p) + 0.5) * up_spacing - up_offset;
-        let span = (above - origin) + dir * (end - start);
-        let near = march(base, from_base + dir * start, span);
+        let near = near_rays(base, from_base, dir, angle, 6.283185307179586 / f32(b * b), start, end - start, above - origin);
         let far = children(p, j, b);
         sum += w[k] * vec4(near.rgb + near.a * far.rgb, near.a * far.a);
     }
     return sum + vec4(lights, 0.0);
+}
+
+// This direction's ray over its interval; at more than 1 ray a direction (taps[4].y), their mean,
+// spread evenly across its bin.
+fn near_rays(
+    base: vec2<i32>,
+    from_base: vec2<f32>,
+    dir: vec2<f32>,
+    angle: f32,
+    bin: f32,
+    start: f32,
+    length: f32,
+    extra: vec2<f32>,
+) -> vec4<f32> {
+    let rays = i32(params.taps[4].y);
+    if rays <= 1 {
+        return march(base, from_base + dir * start, extra + dir * length);
+    }
+    var sum = vec4(0.0);
+    for (var i = 0; i < rays; i++) {
+        let a = angle + bin * ((f32(i) + 0.5) / f32(rays) - 0.5);
+        let d = vec2(cos(a), sin(a));
+        sum += march(base, from_base + d * start, extra + d * length);
+    }
+    return sum / f32(rays);
 }
 
 fn opaque_near(q: vec2<f32>) -> bool {
@@ -2317,11 +2341,24 @@ fn gi_params(
     amount: f32,
     taps: [[f32; 4]; 4],
 ) -> Vec<u8> {
+    gi_params_more(rect, step, count, amount, taps, [0.0; 4])
+}
+
+/// [`gi_params`], with a fifth tap.
+fn gi_params_more(
+    rect: [f32; 4],
+    step: [f32; 2],
+    count: f32,
+    amount: f32,
+    taps: [[f32; 4]; 4],
+    fifth: [f32; 4],
+) -> Vec<u8> {
     let mut values: Vec<f32> = rect.to_vec();
     values.extend(step);
     values.extend([count, amount]);
     values.extend(taps.into_iter().flatten());
-    values.extend([0.0; 4 * (BLUR_TAPS - 4)]);
+    values.extend(fifth);
+    values.extend([0.0; 4 * (BLUR_TAPS - 5)]);
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
@@ -3510,6 +3547,14 @@ pub struct Renderer {
     regions: HashMap<TextureId, Region>,
     shapes: HashMap<MeshId, StoredShape>,
     /// Images' and shapes' art, for sizing GI's discs. Packed pages' images aren't known here.
+    /// GI's automatic quality, when its preset is Auto; its current level is in `gi`'s preset.
+    gi_auto: Option<crate::gi::GiAuto>,
+    /// A level stored for this machine by an earlier run.
+    gi_auto_stored: Option<usize>,
+    gi_device: (Tier, wgpu::DeviceType),
+    gi_max_side: u32,
+    /// The display's frame period, for GI's automatic quality.
+    frame_period_ms: f32,
     gi_art: HashMap<TextureId, crate::gi::GiArt>,
     gi_mesh_art: HashMap<MeshId, crate::gi::GiArt>,
     /// Each shape's mesh per zoom bucket, with the boil frame a pen shape was drawn for.
@@ -3942,6 +3987,11 @@ impl Renderer {
             atlases: Vec::new(),
             regions: HashMap::new(),
             shapes: HashMap::new(),
+            gi_auto: None,
+            gi_auto_stored: None,
+            gi_device: (caps.tier, gpu.adapter.get_info().device_type),
+            gi_max_side: gpu.device.limits().max_texture_dimension_2d,
+            frame_period_ms: 1000.0 / 60.0,
             gi_art: HashMap::new(),
             gi_mesh_art: HashMap::new(),
             meshes: BucketCache::default(),
@@ -4232,10 +4282,9 @@ impl Renderer {
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
             Kind::GiCascade => format!(
-                "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\nconst GRID_CELL: i32 = {};\nconst FIX_UNDER: f32 = {:?};\n{OFFSCREEN_SHADER}{GI_CASCADE_FS}",
+                "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\nconst GRID_CELL: i32 = {};\n{OFFSCREEN_SHADER}{GI_CASCADE_FS}",
                 crate::gi::GI_LIGHT_DISC,
-                crate::gi::GI_GRID_CELL,
-                crate::gi::GI_FIX_UNDER as f32
+                crate::gi::GI_GRID_CELL
             ),
             Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_INTEGRATE_FS}"),
             Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_SURFACE_FS}"),
@@ -4674,10 +4723,14 @@ impl Renderer {
         self.pipelines.insert((key, format, samples), pipeline);
     }
 
-    /// The largest page this device takes: [`MAX_PAGE`], or less if the device's textures are
+    /// The largest page this device takes: natively its own limit; on the web [`MAX_PAGE`], or less if the device's textures are
     /// smaller.
     pub fn page_limit(gpu: &Gpu) -> u32 {
-        MAX_PAGE.min(gpu.device.limits().max_texture_dimension_2d)
+        let device = gpu.device.limits().max_texture_dimension_2d;
+        match gpu.capabilities().tier {
+            Tier::Native => device,
+            Tier::WebGl2 | Tier::WebGpu => MAX_PAGE.min(device),
+        }
     }
 
     /// Packs and uploads `builder`'s images, with pages capped at [`Self::page_limit`].
@@ -5397,8 +5450,74 @@ impl Renderer {
                 );
             }
         }
+        let mut gi = gi;
+        self.gi_auto = None;
+        if let Some(settings) = &mut gi
+            && settings.preset == crate::gi::GiPreset::Auto
+        {
+            let start = self
+                .gi_auto_stored
+                .unwrap_or_else(|| crate::gi::gi_auto_start(self.gi_device.0, self.gi_device.1));
+            settings.preset = crate::gi::GiPreset::Custom(crate::gi::gi_auto_level(start));
+            self.gi_auto = Some(crate::gi::GiAuto::new(start, self.gi_auto_stored.is_none()));
+            // It steers by GPU time. Where there are no timers it stays where it started.
+            self.gpu_timer.set_enabled(true);
+        }
         self.gi = gi;
         Ok(())
+    }
+
+    /// The quality GI is using now.
+    pub fn gi_quality(&self) -> Option<crate::gi::GiQuality> {
+        self.gi.as_ref().map(|g| g.preset.quality())
+    }
+
+    /// The automatic level GI is at, if its preset is Auto.
+    pub fn gi_auto_level(&self) -> Option<usize> {
+        self.gi_auto.map(|a| a.level())
+    }
+
+    /// The level to store for this machine, once a first run has settled.
+    pub fn gi_auto_level_to_store(&self) -> Option<usize> {
+        self.gi_auto.filter(|a| a.settled()).map(|a| a.level())
+    }
+
+    /// A level stored by an earlier run on this machine: GI's Auto starts there, with no first run.
+    /// Takes effect at the next [`Renderer::set_gi`].
+    pub fn set_gi_auto_stored(&mut self, level: Option<usize>) {
+        self.gi_auto_stored = level;
+    }
+
+    /// The display's frame period, which GI's Auto fills up to. Above 0, else ignored.
+    pub fn set_frame_period_ms(&mut self, period_ms: f64) {
+        if period_ms.is_finite() && period_ms > 0.0 {
+            self.frame_period_ms = period_ms as f32;
+        }
+    }
+
+    /// Feeds GI's Auto one frame's timings on a target of `size`, and applies any change of level.
+    /// `Renderer::render` does this from its own GPU timers.
+    pub fn gi_auto_observe(&mut self, frame_ms: f32, gi_ms: f32, size: (u32, u32)) {
+        let Some(auto) = &mut self.gi_auto else {
+            return;
+        };
+        let (tier, device) = self.gi_device;
+        let (cap, max_side) = (
+            crate::gi::gi_auto_memory_cap(tier, device),
+            self.gi_max_side,
+        );
+        let fits = |level: usize| {
+            let q = crate::gi::gi_auto_level(level);
+            let longest = size.0.max(size.1) as f32 * q.scale * (1.0 + 2.0 * q.margin);
+            // A cascade target is about twice the domain across, over its spacing.
+            crate::gi::gi_auto_memory(q, size) <= cap
+                && 2.0 * longest / q.spacing as f32 <= max_side as f32
+        };
+        if let Some(level) = auto.observe(frame_ms, gi_ms, self.frame_period_ms, fits)
+            && let Some(gi) = &mut self.gi
+        {
+            gi.preset = crate::gi::GiPreset::Custom(crate::gi::gi_auto_level(level));
+        }
     }
 
     /// Makes this renderer act as if `Rgba16Float` didn't render, so tests can reach GI's
@@ -5954,6 +6073,17 @@ impl Renderer {
         }
         self.push_overlay(&mut batches, viewport, target.size);
         if let Some(last) = runs.last_mut() {
+            if self.gi_auto.is_some()
+                && let Some(timings) = self.gpu_timer.latest()
+            {
+                let gi_ms: f64 = timings
+                    .passes
+                    .iter()
+                    .filter(|(label, _)| label.starts_with("gi "))
+                    .map(|(_, ms)| *ms)
+                    .sum();
+                self.gi_auto_observe(timings.frame_ms as f32, gi_ms as f32, target.size);
+            }
             last.end = batches.draws.len();
         }
         // GI's inject draws, after every pass's own.
@@ -6109,6 +6239,13 @@ impl Renderer {
                     Some(crate::gi::GiSky::Above) => 1.0,
                     _ => 0.0,
                 };
+                let knobs =
+                    self.gi
+                        .as_ref()
+                        .map_or([crate::gi::GI_FIX_UNDER as f32, 1.0, 0.0, 0.0], |g| {
+                            let q = g.preset.quality();
+                            [q.fix_under as f32, q.rays as f32, 0.0, 0.0]
+                        });
                 let mut slots = Vec::new();
                 for (i, c) in levels.iter().enumerate().rev() {
                     let above = levels.get(i + 1);
@@ -6131,12 +6268,13 @@ impl Renderer {
                     ];
                     let step = crate::gi::gi_mark_step(gi_spacing);
                     let up_tap = [up_offset.0 as f32, up_offset.1 as f32, has_lights, step];
-                    params_slots.push(gi_params(
+                    params_slots.push(gi_params_more(
                         rect,
                         size,
                         probes.0 as f32,
                         amount,
                         [tap, unit, up_tap, bounce],
+                        knobs,
                     ));
                     slots.push(params_slots.len() - 1);
                 }

@@ -744,6 +744,34 @@ async fn gi_grid_with(
 }
 
 #[wasm_bindgen_test]
+async fn gi_auto_starts_low_on_the_web() {
+    // `DECISIONS.md`, "GI follows the machine": web defaults to Medium or Low.
+    use common::gi::{GiGrid, gi_rock};
+    use engine_render::gi::{GI_RIM, Gi, GiDomain, GiPreset, GiSky};
+    use engine_render::gpu::Tier;
+    let (gpu, _) = browser_gpu().await.unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let settings = Gi {
+        preset: GiPreset::Auto,
+        domains: vec![GiDomain::group(0..=0)],
+        bounce: 1.0,
+        rim: GI_RIM,
+        disc_budget: 0,
+        sky: GiSky::Ambient,
+    };
+    let grid = GiGrid::load_gi(&gpu, &mut renderer, &gi_rock(), settings);
+    let want = match gpu.capabilities().tier {
+        Tier::WebGl2 => 0,
+        _ => 1,
+    };
+    assert_eq!(renderer.gi_auto_level(), Some(want));
+    let target = Target::new(&gpu, grid.size);
+    grid.draw(&gpu, &mut renderer, &target);
+    let irradiance = renderer.read_gi_irradiance(&gpu, 0).await.unwrap();
+    assert!(irradiance.iter().flatten().all(|v| v.is_finite()));
+}
+
+#[wasm_bindgen_test]
 async fn gi_small_glowing_shapes_dont_ring() {
     // As `tests/gpu.rs`'s.
     use common::gi::{check_gi_disc, draw_gi_small_emitter, gi_disc_curve, gi_profile, gi_ringing};
@@ -817,6 +845,8 @@ async fn gi_meets_q1_q2_and_q4() {
         scale: 1.0,
         spacing: 2,
         margin: 0.25,
+        rays: 1,
+        fix_under: engine_render::gi::GI_FIX_UNDER,
     });
     let light = PointLight::new(Color::linear(2.0, 2.0, 2.0, 1.0), 192.0, 16.0);
     let mut values = Vec::new();

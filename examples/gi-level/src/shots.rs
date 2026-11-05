@@ -9,6 +9,7 @@ use engine_render::image::Image;
 use engine_render::light::LightRange;
 use engine_render::renderer::Renderer;
 use engine_render::wgpu;
+use gi_level::level as level_scene;
 use gi_level::{SIZE, STEP, VIEWPORT, gi, groups, level, load};
 use std::future::Future;
 
@@ -62,6 +63,34 @@ fn run() -> Result<(), String> {
     let gpu = device()?;
     println!("rendering on {}", gpu.adapter.get_info().name);
     let target = Target::new(&gpu, SIZE);
+    // `gi-level-shots <folder> ladder`: one view at each level of GI's automatic ladder.
+    if std::env::args().nth(2).as_deref() == Some("ladder") {
+        for level in 0..=6 {
+            let mut renderer = Renderer::with_samples(&gpu, 4)?;
+            load(&gpu, &mut renderer)?;
+            renderer.set_groups(groups())?;
+            let quality = engine_render::gi::gi_auto_level(level);
+            renderer.set_gi(Some(gi(GiPreset::Custom(quality))))?;
+            let begun = std::time::Instant::now();
+            const FRAMES: usize = 8;
+            for i in 0..FRAMES {
+                let scene = level_scene((-60.0, -10.0), 1.0, 4.0 + i as f64 * STEP);
+                let frame = scene.frame(1.0, VIEWPORT);
+                renderer.render(&gpu, &frame, VIEWPORT, &target, Color::BLACK);
+                block_on(read_rgba(&gpu, &target))?;
+            }
+            let rgba = block_on(read_rgba(&gpu, &target))?;
+            let png = Image::new(SIZE, rgba)?.encode_png()?;
+            let path = format!("{folder}/level{level}.png");
+            std::fs::write(&path, png).map_err(|e| e.to_string())?;
+            let ms = begun.elapsed().as_secs_f64() * 1000.0 / FRAMES as f64;
+            let mib = renderer.gpu_memory().targets as f64 / (1024.0 * 1024.0);
+            println!(
+                "level {level}: {quality:?}, {ms:.0} ms a frame with readback, {mib:.0} MiB in targets"
+            );
+        }
+        return Ok(());
+    }
     for (with_gi, with_sky, suffix) in [
         (true, true, "gi"),
         (true, false, "gi-no-sky"),

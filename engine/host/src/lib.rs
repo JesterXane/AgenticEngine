@@ -5,6 +5,7 @@ mod app;
 mod clock;
 mod display;
 mod game;
+mod gi_store;
 pub mod gpu_choice;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hdr_output;

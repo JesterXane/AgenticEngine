@@ -24,6 +24,8 @@ pub struct GiLevel {
     gi_on: bool,
     /// Whether the renderer's GI needs setting to `gi_on`.
     gi_changed: bool,
+    /// The automatic GI level last reported, to show what this machine picks.
+    gi_level: Option<usize>,
     scene: Scene,
 }
 
@@ -35,6 +37,7 @@ impl GiLevel {
             center,
             gi_on: true,
             gi_changed: false,
+            gi_level: None,
             scene: level(center, 1.0, 0.0),
         }
     }
@@ -112,23 +115,45 @@ impl Game for GiLevel {
         let mut set_up = || -> Result<(), String> {
             load(graphics.gpu, graphics.renderer)?;
             graphics.renderer.set_groups(groups())?;
-            graphics.renderer.set_gi(Some(gi(GiPreset::Medium)))
+            graphics.renderer.set_gi(Some(gi(GiPreset::Auto)))
         };
         if let Err(error) = set_up() {
-            eprintln!("gi-level: could not load: {error}");
+            say(&format!("gi-level: could not load: {error}"));
         }
     }
 
     fn render(&mut self, graphics: &mut Graphics, _target: &Target) -> bool {
         if self.gi_changed {
             self.gi_changed = false;
-            let settings = self.gi_on.then(|| gi(GiPreset::Medium));
+            let settings = self.gi_on.then(|| gi(GiPreset::Auto));
             if let Err(error) = graphics.renderer.set_gi(settings) {
-                eprintln!("gi-level: {error}");
+                say(&format!("gi-level: {error}"));
             }
+        }
+        let level = graphics.renderer.gi_auto_level();
+        if level != self.gi_level {
+            self.gi_level = level;
+            let quality = graphics.renderer.gi_quality();
+            say(&format!("gi-level: GI level {level:?}: {quality:?}"));
         }
         false
     }
 
     fn focus_changed(&mut self, _focused: bool) {}
+}
+
+fn say(line: &str) {
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("{line}");
+    #[cfg(target_arch = "wasm32")]
+    web_sys::console::log_1(&line.into());
+}
+
+/// The web build's entry point: runs the level in a canvas appended to the page.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+    if let Err(error) = engine_host::run(GiLevel::new()) {
+        web_sys::console::error_1(&error.into());
+    }
 }

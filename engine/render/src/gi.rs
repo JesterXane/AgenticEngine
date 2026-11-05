@@ -18,12 +18,17 @@ use std::ops::RangeInclusive;
 /// How a GI domain is sized and sampled.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GiQuality {
-    /// GI texels per output pixel, above 0 and at most 1.
+    /// GI texels per output pixel, above 0 and at most 4.
     pub scale: f32,
     /// Cascade 0's probe spacing in GI texels, at least 1 (used from M3).
     pub spacing: u32,
     /// How far the domain reaches past the view on each side, as a share of the view, at least 0.
     pub margin: f32,
+    /// Rays each direction of each probe averages, at least 1. More soften small emitters' ringing.
+    pub rays: u32,
+    /// Cascade levels with probe spacing under this use the bilinear fix, the rest a plain merge
+    /// ([`GI_FIX_UNDER`] by default). [`GI_FIX_ALWAYS`] fixes every level.
+    pub fix_under: u32,
 }
 
 /// A quality preset (`DECISIONS.md`, "3b-GI design approvals" and "3b-GI M2, part (a)").
@@ -38,6 +43,10 @@ pub enum GiPreset {
     /// Full scale, probes 1 apart: native, for GPUs above the desktop floor (`DECISIONS.md`, "Native
     /// comes first").
     Ultra,
+    /// Follows the machine (`DECISIONS.md`, "GI follows the machine"): the renderer starts from the
+    /// device's type or a stored level, then climbs into spare frame time and backs off when it runs
+    /// over. See [`gi_auto_level`] and [`GiAuto`].
+    Auto,
     Custom(GiQuality),
 }
 
@@ -47,12 +56,16 @@ impl GiPreset {
             scale,
             spacing,
             margin: 0.25,
+            rays: 1,
+            fix_under: GI_FIX_UNDER,
         };
         match *self {
             GiPreset::Low => preset(0.25, 1),
             GiPreset::Medium => preset(0.5, 2),
             GiPreset::High => preset(0.5, 1),
             GiPreset::Ultra => preset(1.0, 1),
+            // The renderer replaces Auto with a level as it's set; alone, it reads as Medium.
+            GiPreset::Auto => preset(0.5, 2),
             GiPreset::Custom(quality) => quality,
         }
     }
@@ -415,6 +428,228 @@ pub fn gi_entry_fade(center: [f32; 2], size: (u32, u32), margin: f32) -> f32 {
     along(center[0], size.0).min(along(center[1], size.1))
 }
 
+/// A `fix_under` above any probe spacing: the bilinear fix on every level.
+pub const GI_FIX_ALWAYS: u32 = 1 << 24;
+
+/// The quality at `level` on the automatic ladder, which has no top (`DECISIONS.md`, "GI follows the
+/// machine"). 0 to 3 are Low, Medium, High and Ultra. Above them: the bilinear fix on every level, then
+/// 2 and 4 rays per direction, then a wider margin, then rising GI resolution, up to 4 times the
+/// output's. What stops a machine is its frame time and [`gi_auto_memory_cap`].
+pub fn gi_auto_level(level: usize) -> GiQuality {
+    let q = |scale, spacing, margin, rays, fix_under| GiQuality {
+        scale,
+        spacing,
+        margin,
+        rays,
+        fix_under,
+    };
+    match level {
+        0 => q(0.25, 1, 0.25, 1, GI_FIX_UNDER),
+        1 => q(0.5, 2, 0.25, 1, GI_FIX_UNDER),
+        2 => q(0.5, 1, 0.25, 1, GI_FIX_UNDER),
+        3 => q(1.0, 1, 0.25, 1, GI_FIX_UNDER),
+        4 => q(1.0, 1, 0.25, 1, GI_FIX_ALWAYS),
+        5 => q(1.0, 1, 0.25, 2, GI_FIX_ALWAYS),
+        6 => q(1.0, 1, 0.25, 4, GI_FIX_ALWAYS),
+        7 => q(1.0, 1, 0.5, 4, GI_FIX_ALWAYS),
+        n => q(
+            (1.0 + 0.25 * (n - 7) as f32).min(4.0),
+            1,
+            0.5,
+            4,
+            GI_FIX_ALWAYS,
+        ),
+    }
+}
+
+/// A quality's rough GPU cost against others: texels over probes, times rays, times what the bilinear
+/// fix on every level adds (about 2.5×, measured in "3b-GI, the cost spike"). Measured on the Arc,
+/// High at 1440p costs 6× Medium at 1080p and Ultra 4.8× High; this reads 7.1× and 4×.
+pub fn gi_auto_cost(q: GiQuality) -> f32 {
+    let reach = q.scale * (1.0 + 2.0 * q.margin) / q.spacing as f32;
+    let fix = if q.fix_under >= GI_FIX_ALWAYS {
+        2.5
+    } else {
+        1.0
+    };
+    reach * reach * q.rays as f32 * fix
+}
+
+/// Where a machine with no stored level starts: its type sets a safe level, and it climbs from there.
+pub fn gi_auto_start(tier: crate::gpu::Tier, device: wgpu::DeviceType) -> usize {
+    use crate::gpu::Tier;
+    match (tier, device) {
+        (Tier::WebGl2, _) => 0,
+        (Tier::WebGpu, _) => 1,
+        (Tier::Native, wgpu::DeviceType::Cpu) => 0,
+        (Tier::Native, wgpu::DeviceType::DiscreteGpu) => 2,
+        (Tier::Native, _) => 1,
+    }
+}
+
+/// About what GI's targets take at `q` on an output of `size`, in bytes: two cascade targets of
+/// 8-byte texels and about 4 directions a probe, and about 45 bytes a texel of inputs and outputs.
+/// At Ultra and 1440p this reads 904 MiB, where 945.5 MiB was measured with the frame's other targets.
+pub fn gi_auto_memory(q: GiQuality, size: (u32, u32)) -> u64 {
+    let across = q.scale as f64 * (1.0 + 2.0 * q.margin as f64);
+    let texels = size.0 as f64 * size.1 as f64 * across * across;
+    let spacing = q.spacing as f64;
+    (texels * (4.0 * 8.0 * 2.0 / (spacing * spacing) + 45.0)) as u64
+}
+
+/// The most GI's targets may take on this kind of device. A judgment: wgpu's adapter info has no
+/// video-memory figure that was found, so these are cautious guesses by type.
+pub fn gi_auto_memory_cap(tier: crate::gpu::Tier, device: wgpu::DeviceType) -> u64 {
+    use crate::gpu::Tier;
+    const MIB: u64 = 1024 * 1024;
+    match (tier, device) {
+        (Tier::WebGl2 | Tier::WebGpu, _) | (Tier::Native, wgpu::DeviceType::Cpu) => 512 * MIB,
+        (Tier::Native, wgpu::DeviceType::DiscreteGpu) => 8192 * MIB,
+        (Tier::Native, _) => 2048 * MIB,
+    }
+}
+
+/// How much of a frame's period GI may plan to fill: the rest is room for spikes.
+const GI_AUTO_USABLE: f32 = 0.9;
+/// Frames over or under before a change, normally and during the first run.
+const GI_AUTO_DOWN_FRAMES: u32 = 30;
+const GI_AUTO_UP_FRAMES: u32 = 120;
+const GI_AUTO_FIRST_FRAMES: u32 = 8;
+/// Frames to wait after a change, for the timers to catch up and the light to rebuild.
+const GI_AUTO_WAIT_FRAMES: u32 = 180;
+const GI_AUTO_FIRST_WAIT_FRAMES: u32 = 12;
+/// Frames before first trying again a level that ran over. Each time it runs over again this doubles,
+/// up to [`GI_AUTO_RETRY_MAX`], so a level that won't hold doesn't rebuild the light every so often.
+const GI_AUTO_RETRY_FRAMES: u32 = 1800;
+const GI_AUTO_RETRY_MAX: u32 = 1800 * 32;
+
+/// GI's automatic quality: plain logic, with no GPU (`DECISIONS.md`, "GI follows the machine"). Each
+/// frame it's told the GPU's time, GI's share of it and the display's period. It climbs when the next
+/// level is predicted to fit, and backs off after sustained frames over, then leaves that level alone
+/// for a while. A first run climbs quickly until it stops, which is the short first-run measurement,
+/// and [`GiAuto::settled`] says when its level is worth storing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GiAuto {
+    level: usize,
+    first_run: bool,
+    settled: bool,
+    over: u32,
+    spare: u32,
+    wait: u32,
+    /// A level that ran over, and how many frames before it's tried again.
+    blocked: Option<(usize, u32)>,
+    /// How long the next block lasts.
+    retry: u32,
+    /// The level last blocked, so a stretch at it resets the wait.
+    last_blocked: usize,
+}
+
+impl GiAuto {
+    /// From `level`; `first_run` when no level was stored for this machine.
+    pub fn new(level: usize, first_run: bool) -> GiAuto {
+        GiAuto {
+            level,
+            first_run,
+            settled: !first_run,
+            over: 0,
+            spare: 0,
+            wait: 0,
+            blocked: None,
+            retry: GI_AUTO_RETRY_FRAMES,
+            last_blocked: usize::MAX,
+        }
+    }
+
+    pub fn level(&self) -> usize {
+        self.level
+    }
+
+    /// Whether the first run has finished, so the level can be stored.
+    pub fn settled(&self) -> bool {
+        self.settled
+    }
+
+    fn settle(&mut self) {
+        self.first_run = false;
+        self.settled = true;
+    }
+
+    /// One frame's timings, in milliseconds. `fits` says whether a level's memory fits this device.
+    /// Returns the new level when it changes.
+    pub fn observe(
+        &mut self,
+        frame_ms: f32,
+        gi_ms: f32,
+        period_ms: f32,
+        fits: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        if let Some((level, left)) = self.blocked {
+            self.blocked = (left > 1).then(|| (level, left - 1));
+        }
+        if self.wait > 0 {
+            self.wait -= 1;
+            return None;
+        }
+        let first = self.first_run;
+        let change_wait = if first {
+            GI_AUTO_FIRST_WAIT_FRAMES
+        } else {
+            GI_AUTO_WAIT_FRAMES
+        };
+        if frame_ms > period_ms {
+            self.spare = 0;
+            self.over += 1;
+            let needed = if first {
+                GI_AUTO_FIRST_FRAMES
+            } else {
+                GI_AUTO_DOWN_FRAMES
+            };
+            if self.over >= needed && self.level > 0 {
+                self.retry = if self.last_blocked == self.level {
+                    (self.retry * 2).min(GI_AUTO_RETRY_MAX)
+                } else {
+                    GI_AUTO_RETRY_FRAMES
+                };
+                self.last_blocked = self.level;
+                self.blocked = Some((self.level, self.retry));
+                self.level -= 1;
+                self.over = 0;
+                self.wait = change_wait;
+                if first {
+                    self.settle();
+                }
+                return Some(self.level);
+            }
+            return None;
+        }
+        self.over = 0;
+        let next = self.level + 1;
+        let ratio = gi_auto_cost(gi_auto_level(next)) / gi_auto_cost(gi_auto_level(self.level));
+        let predicted = frame_ms + gi_ms * (ratio - 1.0);
+        let open = self.blocked.is_none_or(|(level, _)| next < level);
+        if predicted <= period_ms * GI_AUTO_USABLE && open && fits(next) {
+            self.spare += 1;
+            let needed = if first {
+                GI_AUTO_FIRST_FRAMES
+            } else {
+                GI_AUTO_UP_FRAMES
+            };
+            if self.spare >= needed {
+                self.level = next;
+                self.spare = 0;
+                self.wait = change_wait;
+                return Some(next);
+            }
+        } else {
+            self.spare = 0;
+            if first {
+                self.settle();
+            }
+        }
+        None
+    }
+}
+
 /// How many small glowing shapes become discs per domain by default (`DECISIONS.md`, "3b-GI, small
 /// glowing shapes"). A judgment: each costs like a point light, and M6 measures it.
 pub const GI_DISC_BUDGET: usize = 256;
@@ -606,8 +841,14 @@ impl Gi {
             }
         }
         let q = self.preset.quality();
-        if !(q.scale > 0.0 && q.scale <= 1.0) {
-            return Err(format!("GI scale {} isn't above 0 and at most 1", q.scale));
+        if !(q.scale > 0.0 && q.scale <= 4.0) {
+            return Err(format!("GI scale {} isn't above 0 and at most 4", q.scale));
+        }
+        if q.rays < 1 {
+            return Err("GI needs at least 1 ray per direction".into());
+        }
+        if q.fix_under < 1 {
+            return Err("GI's fix_under must be at least 1".into());
         }
         if q.spacing < 1 {
             return Err("GI probe spacing must be at least 1".into());

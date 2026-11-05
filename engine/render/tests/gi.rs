@@ -52,6 +52,8 @@ fn presets_carry_the_decided_scales_and_spacings() {
         scale,
         spacing,
         margin: 0.25,
+        rays: 1,
+        fix_under: engine_render::gi::GI_FIX_UNDER,
     };
     assert_eq!(GiPreset::Low.quality(), q(0.25, 1));
     assert_eq!(GiPreset::Medium.quality(), q(0.5, 2));
@@ -83,10 +85,16 @@ fn settings_are_checked() {
             scale,
             spacing,
             margin,
+            rays: 1,
+            fix_under: engine_render::gi::GI_FIX_UNDER,
         })
     };
     assert!(gi(custom(0.0, 1, 0.25)).check().is_err(), "scale above 0");
-    assert!(gi(custom(1.5, 1, 0.25)).check().is_err(), "scale at most 1");
+    assert!(gi(custom(4.5, 1, 0.25)).check().is_err(), "scale at most 4");
+    assert!(
+        gi(custom(1.5, 1, 0.25)).check().is_ok(),
+        "above the output is allowed"
+    );
     assert!(
         gi(custom(0.5, 0, 0.25)).check().is_err(),
         "spacing at least 1"
@@ -339,6 +347,8 @@ fn a_domain_covers_the_view_and_margin_on_whole_texels() {
         scale: 1.0,
         spacing: 1,
         margin: 0.25,
+        rays: 1,
+        fix_under: engine_render::gi::GI_FIX_UNDER,
     };
     assert_eq!(
         domain(at((0.0, 0.0), 1.0), (320.0, 180.0), 2.0, full).texel,
@@ -1035,4 +1045,168 @@ fn ultra_is_full_scale_with_probes_one_apart() {
         (1.0, 1, 0.25)
     );
     assert_eq!(GiPreset::High.quality().scale, 0.5);
+}
+
+#[test]
+fn the_auto_ladder_starts_at_the_presets_and_keeps_getting_dearer() {
+    use engine_render::gi::{GiPreset, gi_auto_cost, gi_auto_level};
+    assert_eq!(gi_auto_level(0), GiPreset::Low.quality());
+    assert_eq!(gi_auto_level(1), GiPreset::Medium.quality());
+    assert_eq!(gi_auto_level(2), GiPreset::High.quality());
+    assert_eq!(gi_auto_level(3), GiPreset::Ultra.quality());
+    let mut last = 0.0;
+    for level in 0..16 {
+        let cost = gi_auto_cost(gi_auto_level(level));
+        // Low and Medium cost about the same, so the bottom is allowed a tie.
+        assert!(cost >= last, "level {level}: {last} to {cost}");
+        last = cost;
+    }
+    assert!(
+        gi_auto_level(100).scale <= 4.0,
+        "valid however high it goes"
+    );
+}
+
+#[test]
+fn every_auto_level_is_a_valid_setting() {
+    use engine_render::gi::{Gi, GiDomain, GiPreset, GiSky, gi_auto_level};
+    for level in 0..32 {
+        let settings = Gi {
+            preset: GiPreset::Custom(gi_auto_level(level)),
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            rim: 10.0,
+            disc_budget: 0,
+            sky: GiSky::Above,
+        };
+        assert!(settings.check().is_ok(), "level {level}");
+    }
+}
+
+#[test]
+fn a_machine_starts_from_its_type_and_the_web_stays_low() {
+    use engine_render::gi::gi_auto_start;
+    use engine_render::gpu::Tier;
+    use engine_render::wgpu::DeviceType as D;
+    assert_eq!(gi_auto_start(Tier::WebGl2, D::DiscreteGpu), 0);
+    assert_eq!(gi_auto_start(Tier::WebGpu, D::DiscreteGpu), 1);
+    assert_eq!(gi_auto_start(Tier::Native, D::Cpu), 0);
+    assert_eq!(gi_auto_start(Tier::Native, D::IntegratedGpu), 1);
+    assert_eq!(gi_auto_start(Tier::Native, D::DiscreteGpu), 2);
+}
+
+#[test]
+fn the_memory_estimate_is_near_what_was_measured() {
+    use engine_render::gi::{GiPreset, gi_auto_memory};
+    let mib = |q, size| gi_auto_memory(q, size) as f64 / (1024.0 * 1024.0);
+    // Measured with the frame's other targets: 945.5 MiB, 297.6 MiB.
+    let ultra = mib(GiPreset::Ultra.quality(), (2560, 1440));
+    assert!((800.0..1000.0).contains(&ultra), "{ultra}");
+    let high = mib(GiPreset::High.quality(), (2560, 1440));
+    assert!((200.0..300.0).contains(&high), "{high}");
+}
+
+mod gi_auto {
+    use engine_render::gi::GiAuto;
+    const PERIOD: f32 = 1000.0 / 60.0;
+
+    fn run(auto: &mut GiAuto, frames: usize, frame_ms: f32, gi_ms: f32) -> Vec<usize> {
+        (0..frames)
+            .filter_map(|_| auto.observe(frame_ms, gi_ms, PERIOD, |_| true))
+            .collect()
+    }
+
+    #[test]
+    fn a_first_run_climbs_quickly_until_nothing_more_fits() {
+        let mut auto = GiAuto::new(1, true);
+        assert!(!auto.settled());
+        // Lots of spare time: several levels within a second or so.
+        let changes = run(&mut auto, 60, 2.0, 0.5);
+        assert!(changes.len() >= 2, "{changes:?}");
+        assert!(!auto.settled());
+        // The next level is predicted not to fit: that's its level.
+        let level = auto.level();
+        run(&mut auto, 40, 14.0, 13.0);
+        assert_eq!(auto.level(), level);
+        assert!(auto.settled());
+    }
+
+    #[test]
+    fn a_stored_level_climbs_only_slowly() {
+        let mut auto = GiAuto::new(2, false);
+        assert!(auto.settled());
+        assert_eq!(run(&mut auto, 100, 2.0, 0.5), Vec::<usize>::new());
+        assert_eq!(run(&mut auto, 30, 2.0, 0.5), vec![3]);
+    }
+
+    #[test]
+    fn it_never_climbs_into_a_level_predicted_not_to_fit() {
+        // At level 2, GI is most of a nearly full frame, and level 3 costs 4 times as much.
+        let mut auto = GiAuto::new(2, false);
+        assert_eq!(run(&mut auto, 1000, 8.0, 6.0), Vec::<usize>::new());
+        // With the same frame but little of it in GI, it may.
+        assert_eq!(run(&mut auto, 130, 8.0, 0.5), vec![3]);
+    }
+
+    #[test]
+    fn sustained_overruns_back_off_and_a_spike_doesnt() {
+        let mut auto = GiAuto::new(4, false);
+        assert_eq!(run(&mut auto, 5, 30.0, 20.0), Vec::<usize>::new());
+        run(&mut auto, 3, 5.0, 1.0);
+        assert_eq!(
+            run(&mut auto, 29, 30.0, 20.0),
+            Vec::<usize>::new(),
+            "the count restarted"
+        );
+        assert_eq!(run(&mut auto, 1, 30.0, 20.0), vec![3]);
+    }
+
+    #[test]
+    fn a_level_that_ran_over_waits_before_being_tried_again() {
+        let mut auto = GiAuto::new(3, false);
+        run(&mut auto, 30, 30.0, 20.0);
+        assert_eq!(auto.level(), 2);
+        // Plenty of spare time, but not long enough.
+        assert_eq!(run(&mut auto, 1000, 1.0, 0.1), Vec::<usize>::new());
+        // Long enough.
+        assert!(run(&mut auto, 1000, 1.0, 0.1).contains(&3));
+    }
+
+    #[test]
+    fn a_level_that_keeps_running_over_is_tried_less_often() {
+        // Frames until it climbs back into level 3, after running over there each time.
+        let until_retry = |auto: &mut GiAuto| {
+            let mut frames = 0;
+            while auto.level() < 3 {
+                auto.observe(1.0, 0.1, PERIOD, |_| true);
+                frames += 1;
+                assert!(frames < 100_000, "it never came back");
+            }
+            frames
+        };
+        let mut auto = GiAuto::new(3, false);
+        run(&mut auto, 30, 30.0, 20.0);
+        let first = until_retry(&mut auto);
+        run(&mut auto, 180, 5.0, 0.1);
+        run(&mut auto, 30, 30.0, 20.0);
+        let second = until_retry(&mut auto);
+        assert!(second as f32 > 1.5 * first as f32, "{first} then {second}");
+    }
+
+    #[test]
+    fn it_stays_within_what_the_device_can_hold() {
+        let mut auto = GiAuto::new(2, true);
+        for _ in 0..1000 {
+            auto.observe(1.0, 0.1, PERIOD, |level| level <= 3);
+        }
+        assert_eq!(auto.level(), 3);
+        assert!(auto.settled());
+    }
+
+    #[test]
+    fn it_doesnt_go_below_the_bottom() {
+        let mut auto = GiAuto::new(0, false);
+        assert_eq!(run(&mut auto, 200, 50.0, 40.0), Vec::<usize>::new());
+        assert_eq!(auto.level(), 0);
+    }
 }

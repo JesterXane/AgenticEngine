@@ -324,11 +324,26 @@ fn pages_are_capped_by_the_device() {
     for r in NATIVE {
         let gpu = gpu(r).unwrap();
         let limit = Renderer::page_limit(&gpu);
-        assert_eq!(
-            limit,
-            MAX_PAGE.min(gpu.device.limits().max_texture_dimension_2d)
-        );
+        // Natively, the device's own limit (`DECISIONS.md`, "Web-era caps come off native").
+        assert_eq!(limit, gpu.device.limits().max_texture_dimension_2d);
+        assert!(limit >= MAX_PAGE);
     }
+}
+
+#[test]
+fn an_image_bigger_than_the_usual_page_loads_natively() {
+    use engine_render::atlas::AtlasBuilder;
+    use engine_render::image::Image;
+    use engine_render::scene::TextureId;
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.add(
+        TextureId(7),
+        Image::new((5000, 4), vec![255; 5000 * 4 * 4]).unwrap(),
+    );
+    renderer.load_atlas(&gpu, &atlas).unwrap();
+    assert!(renderer.region(TextureId(7)).is_some());
 }
 
 /// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
@@ -2472,6 +2487,8 @@ fn gi_entry_run(gpu: &engine_render::gpu::Gpu, radius: f64, pan: bool) -> Vec<f6
         scale: 1.0,
         spacing: 2,
         margin: 0.25,
+        rays: 1,
+        fix_under: engine_render::gi::GI_FIX_UNDER,
     });
     let light = PointLight::new(Color::linear(2.0, 2.0, 2.0, 1.0), radius, 16.0);
     let mut values = Vec::new();
@@ -2532,6 +2549,8 @@ fn gi_m5_presets() -> [(&'static str, engine_render::gi::GiPreset); 2] {
                 scale: 1.0,
                 spacing: 2,
                 margin: 0.25,
+                rays: 1,
+                fix_under: engine_render::gi::GI_FIX_UNDER,
             }),
         ),
     ]
@@ -2662,6 +2681,88 @@ fn gi_walls_stop_light_however_far_behind_them() {
                 check_gi_leak(&label, d, &walled, &open).unwrap_or_else(|e| panic!("{e}"));
             }
         }
+    }
+}
+
+#[test]
+fn gi_auto_starts_from_the_device_and_changes_level_from_its_timings() {
+    // `DECISIONS.md`, "GI follows the machine".
+    let _turn = heavy_gi_turn();
+    use common::gi::{GiGrid, gi_rock};
+    use engine_render::gi::{GI_RIM, Gi, GiDomain, GiPreset, GiSky, gi_auto_level};
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let settings = Gi {
+        preset: GiPreset::Auto,
+        domains: vec![GiDomain::group(0..=0)],
+        bounce: 1.0,
+        rim: GI_RIM,
+        disc_budget: 0,
+        sky: GiSky::Ambient,
+    };
+    let grid = GiGrid::load_gi(&gpu, &mut renderer, &gi_rock(), settings);
+    // WARP is a software device, so it starts at the bottom.
+    assert_eq!(renderer.gi_auto_level(), Some(0));
+    assert_eq!(renderer.gi_quality(), Some(gi_auto_level(0)));
+    // Plenty of spare time: it climbs, and rendering carries on at each level.
+    let target = Target::new(&gpu, grid.size);
+    renderer.set_frame_period_ms(1000.0 / 60.0);
+    for _ in 0..200 {
+        renderer.gi_auto_observe(1.0, 0.1, grid.size);
+    }
+    let climbed = renderer.gi_auto_level().unwrap();
+    assert!(climbed > 0, "it should have climbed");
+    assert_eq!(renderer.gi_quality(), Some(gi_auto_level(climbed)));
+    renderer.set_gpu_timing(false);
+    grid.draw(&gpu, &mut renderer, &target);
+    let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+    assert!(irradiance.iter().flatten().all(|v| v.is_finite()));
+    // Then frames run over: it backs off.
+    for _ in 0..40 {
+        renderer.gi_auto_observe(40.0, 30.0, grid.size);
+    }
+    assert!(renderer.gi_auto_level().unwrap() < climbed);
+    assert!(
+        renderer.gi_auto_level_to_store().is_some(),
+        "and its first run is over"
+    );
+}
+
+#[test]
+fn gi_auto_starts_where_this_machine_settled_last_time() {
+    use common::gi::{GiGrid, gi_rock};
+    use engine_render::gi::{GI_RIM, Gi, GiDomain, GiPreset, GiSky, gi_auto_level};
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    renderer.set_gi_auto_stored(Some(3));
+    let settings = Gi {
+        preset: GiPreset::Auto,
+        domains: vec![GiDomain::group(0..=0)],
+        bounce: 1.0,
+        rim: GI_RIM,
+        disc_budget: 0,
+        sky: GiSky::Ambient,
+    };
+    GiGrid::load_gi(&gpu, &mut renderer, &gi_rock(), settings);
+    assert_eq!(renderer.gi_quality(), Some(gi_auto_level(3)));
+    assert_eq!(renderer.gi_auto_level_to_store(), Some(3));
+}
+
+#[test]
+fn gi_top_levels_stop_walls_and_gather_even_light() {
+    // The knobs above Ultra: the bilinear fix everywhere and more rays per direction.
+    let _turn = heavy_gi_turn();
+    use common::gi::{check_gi_furnace, check_gi_leak, gi_far_wall, gi_furnace};
+    use engine_render::gi::{GiPreset, gi_auto_level};
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    for level in [4, 5, 6] {
+        let preset = GiPreset::Custom(gi_auto_level(level));
+        let (d, _, open) = gi_grid_preset(&gpu, &gi_far_wall(0.0), preset);
+        let (_, _, walled) = gi_grid_preset(&gpu, &gi_far_wall(2.0), preset);
+        check_gi_leak(&format!("level {level}"), d, &walled, &open)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let (d, surface, irradiance) = gi_grid_preset(&gpu, &gi_furnace(), preset);
+        check_gi_furnace(d, &irradiance, &surface).unwrap_or_else(|e| panic!("level {level}: {e}"));
     }
 }
 

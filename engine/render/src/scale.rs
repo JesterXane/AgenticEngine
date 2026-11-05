@@ -16,14 +16,24 @@ pub const DEFAULT_FLOOR: f64 = 0.5;
 /// The longest side a render target or a web canvas may have (`DECISIONS.md`, "3b-P step 4").
 pub const MAX_SIDE: u32 = 4096;
 
+/// The largest quality factor: native may supersample (`DECISIONS.md`, "Web-era caps come off native").
+pub const MAX_QUALITY: f64 = 2.0;
+
 /// `size` scaled down, keeping its shape, so its longer side is at most [`MAX_SIDE`]; each side
-/// rounded down and at least 1.
-pub fn clamp_side((w, h): (u32, u32)) -> (u32, u32) {
+/// rounded down and at least 1. For the web; natively the device's own limit applies, through
+/// [`clamp_side_to`].
+pub fn clamp_side(size: (u32, u32)) -> (u32, u32) {
+    clamp_side_to(size, MAX_SIDE)
+}
+
+/// `size` scaled down, keeping its shape, so its longer side is at most `limit`; each side rounded
+/// down and at least 1.
+pub fn clamp_side_to((w, h): (u32, u32), limit: u32) -> (u32, u32) {
     let longer = w.max(h);
-    if longer <= MAX_SIDE {
+    if longer <= limit {
         return (w, h);
     }
-    let scaled = |v: u32| ((v as u64 * MAX_SIDE as u64 / longer as u64) as u32).max(1);
+    let scaled = |v: u32| ((v as u64 * limit as u64 / longer as u64) as u32).max(1);
     (scaled(w), scaled(h))
 }
 
@@ -54,11 +64,11 @@ pub struct RenderScale {
 }
 
 impl RenderScale {
-    /// A fixed factor: `quality` rounded to 1/16 and kept from 0.5 to 1 (1 if it isn't a
+    /// A fixed factor: `quality` rounded to 1/16 and kept from 0.5 to [`MAX_QUALITY`] (1 if it isn't a
     /// number).
     pub fn new(quality: f64) -> Self {
         let quality = if quality.is_finite() {
-            sixteenths_nearest(quality.clamp(0.5, 1.0))
+            sixteenths_nearest(quality.clamp(0.5, MAX_QUALITY))
         } else {
             1.0
         };

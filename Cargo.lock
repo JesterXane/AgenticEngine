@@ -749,6 +749,8 @@ dependencies = [
  "engine-platform",
  "engine-render",
  "engine-testkit",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
