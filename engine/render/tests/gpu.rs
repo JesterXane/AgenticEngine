@@ -1907,6 +1907,7 @@ fn gi_settings_are_kept_and_checked() {
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,
         disc_budget: 0,
+        elevation: engine_render::gi::GI_ELEVATION,
         sky: GiSky::Ambient,
     };
     renderer.set_gi(Some(good.clone())).unwrap();
@@ -2045,6 +2046,7 @@ fn gi_is_refused_where_half_floats_dont_render() {
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,
         disc_budget: 0,
+        elevation: engine_render::gi::GI_ELEVATION,
         sky: GiSky::Ambient,
     };
     let error = renderer.set_gi(Some(gi)).unwrap_err();
@@ -2206,15 +2208,18 @@ fn gi_read_keeps_a_walls_far_side_off_its_dark_side() {
 }
 
 #[test]
-fn gi_lights_mapped_art_flat_until_m7() {
-    use common::gi::{GI_SIZE, check_gi_mapped, draw_gi_mapped};
+fn gi_lights_art_facing_the_viewer_by_the_lights_elevation() {
+    // Flat maps face the viewer, so natively their light comes through the front map and the sine of
+    // GI's elevation: half at both today, against the plain sprite (`DECISIONS.md`, "3b-GI M7,
+    // reading cascade 1"). The web still lights it flat.
+    use common::gi::{GI_SIZE, check_gi_mapped_native, draw_gi_mapped};
     for r in NATIVE {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
         draw_gi_mapped(&gpu, &mut renderer, &target);
         let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
-        check_gi_mapped(&rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+        check_gi_mapped_native(&rgba).unwrap_or_else(|e| panic!("{r:?}: {e}"));
     }
 }
 
@@ -2279,6 +2284,110 @@ fn gi_fits_its_memory_budgets() {
             "{who}: {preset:?} takes {mib:.1} MiB of {budget}"
         );
     }
+}
+
+/// The sphere's frame as `art` under `lamps`.
+fn gi_direction_frame(
+    gpu: &engine_render::gpu::Gpu,
+    art: common::gi::GiSphereArt,
+    elevation: f32,
+    lamps: &[common::gi::GiLamp],
+) -> Vec<u8> {
+    let mut renderer = common::renderer(gpu, 1);
+    let target = Target::new(gpu, common::gi::GI_DIRECTION_SIZE);
+    common::gi::draw_gi_direction(gpu, &mut renderer, &target, art, elevation, lamps);
+    block_on(read_rgba(gpu, &target)).unwrap()
+}
+
+#[test]
+fn gi_lights_normal_art_from_the_lights_direction() {
+    // `DECISIONS.md`, "3b-GI M7, reading cascade 1".
+    use common::gi::{GiSphereArt, gi_direction_error};
+    let lambert = |n: [f64; 3], d: [f64; 3]| (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]).max(0.0);
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        for lamps in [
+            vec![((60.0, 0.0), [0.8, 0.8, 0.8])],
+            vec![((-40.0, -40.0), [0.8, 0.8, 0.8])],
+        ] {
+            for elevation in [30.0, 60.0] {
+                let plain = gi_direction_frame(&gpu, GiSphereArt::Plain, elevation, &lamps);
+                let art = gi_direction_frame(&gpu, GiSphereArt::Normal, elevation, &lamps);
+                let (mean, worst, n) = gi_direction_error(&art, &plain, &lamps, elevation, lambert);
+                println!("{r:?} {lamps:?} at {elevation}: mean {mean:.3} worst {worst:.3} of {n}");
+                assert!(n > 500, "{r:?}: {n} texels read");
+                assert!(mean <= 0.02, "{r:?} {lamps:?}: mean {mean}");
+                assert!(worst <= 0.08, "{r:?} {lamps:?}: worst {worst}");
+            }
+        }
+    }
+}
+
+#[test]
+fn gi_lights_six_way_art_by_the_half_axis_rule() {
+    use common::gi::{GiSphereArt, gi_direction_error};
+    let half_axis = |n: [f64; 3], d: [f64; 3]| {
+        (0..3)
+            .map(|i| n[i].max(0.0) * d[i].max(0.0) + (-n[i]).max(0.0) * (-d[i]).max(0.0))
+            .sum::<f64>()
+    };
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let lamps = [((60.0, 0.0), [0.8, 0.8, 0.8])];
+    let plain = gi_direction_frame(&gpu, GiSphereArt::Plain, 30.0, &lamps);
+    let art = gi_direction_frame(&gpu, GiSphereArt::SixWay, 30.0, &lamps);
+    let (mean, worst, n) = gi_direction_error(&art, &plain, &lamps, 30.0, half_axis);
+    println!("six-way: mean {mean:.3} worst {worst:.3} of {n}");
+    assert!(n > 500, "{n} texels read");
+    assert!(mean <= 0.02, "mean {mean}");
+    assert!(worst <= 0.08, "worst {worst}");
+}
+
+#[test]
+fn gi_lights_art_that_blocks_light_from_outside_itself() {
+    // A sphere that blocks light can't see through itself: each pixel reads outside its surface.
+    use common::gi::{GiSphereArt, draw_gi_direction_blocking, gi_direction_error};
+    let lambert = |n: [f64; 3], d: [f64; 3]| (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]).max(0.0);
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let lamps = [((60.0, 0.0), [0.8, 0.8, 0.8])];
+    let frame = |art| {
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, common::gi::GI_DIRECTION_SIZE);
+        draw_gi_direction_blocking(&gpu, &mut renderer, &target, art, 30.0, &lamps);
+        block_on(read_rgba(&gpu, &target)).unwrap()
+    };
+    let (plain, art) = (frame(GiSphereArt::Plain), frame(GiSphereArt::Normal));
+    let (mean, worst, n) = gi_direction_error(&art, &plain, &lamps, 30.0, lambert);
+    println!("blocking: mean {mean:.3} worst {worst:.3} of {n}");
+    assert!(n > 200, "{n} texels read");
+    assert!(mean <= 0.05, "mean {mean}");
+    assert!(worst <= 0.18, "worst {worst}");
+}
+
+#[test]
+fn gi_keeps_two_colours_apart_on_normal_art() {
+    // Red from the left and blue from the right: each colour follows its own lamp.
+    use common::gi::{GiSphereArt, gi_direction_error};
+    let lambert = |n: [f64; 3], d: [f64; 3]| (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]).max(0.0);
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let lamps = [
+        ((-60.0, 0.0), [0.9, 0.0, 0.0]),
+        ((60.0, 0.0), [0.0, 0.0, 0.9]),
+    ];
+    let plain = gi_direction_frame(&gpu, GiSphereArt::Plain, 30.0, &lamps);
+    let art = gi_direction_frame(&gpu, GiSphereArt::Normal, 30.0, &lamps);
+    let (mean, worst, n) = gi_direction_error(&art, &plain, &lamps, 30.0, lambert);
+    println!("two colours: mean {mean:.3} worst {worst:.3} of {n}");
+    assert!(mean <= 0.02, "mean {mean}");
+    assert!(worst <= 0.08, "worst {worst}");
+    // The sphere's left edge is red and its right edge blue.
+    let (w, h) = common::gi::GI_DIRECTION_SIZE;
+    let texel = |x: u32| {
+        let at = (4 * ((h / 2) * w + w / 2 - 16 + x)) as usize;
+        [art[at], art[at + 2]]
+    };
+    let (left, right) = (texel(3), texel(28));
+    assert!(left[0] > 2 * left[1].max(1), "left {left:?}");
+    assert!(right[1] > 2 * right[0].max(1), "right {right:?}");
 }
 
 #[test]
@@ -2557,6 +2666,7 @@ fn gi_grid_with(
         bounce: 1.0,
         rim,
         disc_budget: 0,
+        elevation: engine_render::gi::GI_ELEVATION,
         sky,
     };
     let grid = GiGrid::load_gi(gpu, &mut renderer, scene, settings);
@@ -2712,6 +2822,7 @@ fn gi_grid_preset(
         bounce: 1.0,
         rim: GI_RIM,
         disc_budget: 0,
+        elevation: engine_render::gi::GI_ELEVATION,
         sky: GiSky::Ambient,
     };
     let grid = GiGrid::load_gi(gpu, &mut renderer, scene, settings);
@@ -2798,6 +2909,7 @@ fn gi_auto_starts_from_the_device_and_changes_level_from_its_timings() {
         bounce: 1.0,
         rim: GI_RIM,
         disc_budget: 0,
+        elevation: engine_render::gi::GI_ELEVATION,
         sky: GiSky::Ambient,
     };
     let grid = GiGrid::load_gi(&gpu, &mut renderer, &gi_rock(), settings);
@@ -2841,6 +2953,7 @@ fn gi_auto_starts_where_this_machine_settled_last_time() {
         bounce: 1.0,
         rim: GI_RIM,
         disc_budget: 0,
+        elevation: engine_render::gi::GI_ELEVATION,
         sky: GiSky::Ambient,
     };
     GiGrid::load_gi(&gpu, &mut renderer, &gi_rock(), settings);

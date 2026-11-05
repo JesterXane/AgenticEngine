@@ -167,6 +167,7 @@ pub fn draw_gi_inputs_scene_at(
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -609,6 +610,7 @@ pub fn draw_gi_glow(
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -740,6 +742,7 @@ pub fn draw_gi_lights(gpu: &Gpu, renderer: &mut Renderer, target: &Target, gi: b
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,
         disc_budget: 0,
+        elevation: engine_render::gi::GI_ELEVATION,
         sky: GiSky::Ambient,
     });
     renderer.set_gi(settings).unwrap();
@@ -954,6 +957,7 @@ pub fn draw_gi_lit_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1064,6 +1068,7 @@ pub fn draw_gi_room(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1168,6 +1173,7 @@ pub fn draw_gi_guard(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1255,6 +1261,7 @@ pub fn draw_gi_mapped(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1281,7 +1288,202 @@ pub fn draw_gi_mapped(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
     renderer.render(gpu, &frame, viewport, target, Color::BLACK);
 }
 
-/// The mapped and plain sprites of [`draw_gi_mapped`] read the same, and lit.
+/// What art [`draw_gi_direction`] draws its sphere as.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GiSphereArt {
+    Plain,
+    Normal,
+    SixWay,
+}
+
+/// A lamp at world (x, y), and its colour.
+pub type GiLamp = ((f64, f64), [f32; 3]);
+
+/// [`GI_DIRECTION_SIZE`]'s middle holds a 32-texel sphere, top-left at world (-16, -16), under point
+/// lamps at `lamps`, and walls at world (left, top, width, height) if any. It doesn't block light.
+pub const GI_DIRECTION_SIZE: (u32, u32) = (160, 160);
+
+pub fn draw_gi_direction(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    art: GiSphereArt,
+    elevation: f32,
+    lamps: &[GiLamp],
+) {
+    draw_gi_sphere(gpu, renderer, target, art, elevation, lamps, false);
+}
+
+/// [`draw_gi_direction`] with a sphere that blocks light.
+pub fn draw_gi_direction_blocking(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    art: GiSphereArt,
+    elevation: f32,
+    lamps: &[GiLamp],
+) {
+    draw_gi_sphere(gpu, renderer, target, art, elevation, lamps, true);
+}
+
+fn draw_gi_sphere(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    art: GiSphereArt,
+    elevation: f32,
+    lamps: &[GiLamp],
+    blocks: bool,
+) {
+    use engine_render::light::{Light, LightRange, PointLight};
+    let sphere = TextureId(930);
+    let (disc, mut atlas) = (super::sphere_disc(), AtlasBuilder::new(0));
+    match art {
+        GiSphereArt::Plain => atlas.add(sphere, disc),
+        GiSphereArt::SixWay => atlas.add_lit(sphere, disc, super::sphere_light_maps()),
+        GiSphereArt::Normal => atlas
+            .add_normal(sphere, disc, super::sphere_normal_map(), None)
+            .unwrap(),
+    }
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GI_FULL,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 0.0,
+            rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
+            elevation,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom: 1.0,
+    });
+    let black = Color::linear(0.0, 0.0, 0.0, 1.0);
+    scene
+        .set_lighting(vec![LightRange::new(-10..=10, black)])
+        .unwrap();
+    let image = Visual::Sprite(Sprite {
+        texture: sphere,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 32.0,
+            height: 32.0,
+        },
+        ..white_sprite(32.0, Color::WHITE)
+    });
+    let node = scene.add(Pass::World, None, 0, image, Transform::at(-16.0, -16.0));
+    if !blocks {
+        scene.set_gi(node, Some(GiNode::none())).unwrap();
+    }
+    for &((x, y), c) in lamps {
+        let color = Color::linear(c[0], c[1], c[2], 1.0);
+        let lamp = Visual::Light(Light::Point(PointLight::new(color, 400.0, 40.0)));
+        scene.add(Pass::World, None, 0, lamp, Transform::at(x, y));
+    }
+    let viewport = (target.size.0 as f64, target.size.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// How far each texel of the sphere is from what `response` to each lamp's true direction expects,
+/// as a ratio to the plain sprite's light in each colour: its mean and worst over the texels with
+/// enough light to read. `mapped` and `plain` are [`draw_gi_direction`]'s frames.
+pub fn gi_direction_error(
+    mapped: &[u8],
+    plain: &[u8],
+    lamps: &[GiLamp],
+    elevation: f32,
+    response: impl Fn([f64; 3], [f64; 3]) -> f64,
+) -> (f64, f64, usize) {
+    let linear = |v: u8| {
+        let c = v as f64 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            engine_core::math::pow((c + 0.055) / 1.055, 2.4)
+        }
+    };
+    let (w, h) = GI_DIRECTION_SIZE;
+    let e = (elevation as f64).to_radians();
+    let (mut sum, mut worst, mut n) = (0.0f64, 0.0f64, 0usize);
+    for ty in 0..32u32 {
+        for tx in 0..32u32 {
+            let Some(normal) = super::sphere_normal(tx, ty) else {
+                continue;
+            };
+            let (px, py) = (w / 2 - 16 + tx, h / 2 - 16 + ty);
+            let at = (4 * (py * w + px)) as usize;
+            let world = (
+                px as f64 + 0.5 - w as f64 / 2.0,
+                py as f64 + 0.5 - h as f64 / 2.0,
+            );
+            for c in 0..3 {
+                let flat = linear(plain[at + c]);
+                if flat < 0.05 {
+                    continue;
+                }
+                // Each lamp's share of this colour, by its falloff against distance from here.
+                let (mut total, mut shaded) = (0.0, 0.0);
+                for &((lx, ly), color) in lamps {
+                    let (dx, dy) = (lx - world.0, ly - world.1);
+                    let length = (dx * dx + dy * dy).sqrt();
+                    let flat = engine_core::math::cos(e);
+                    let d = [
+                        flat * dx / length,
+                        -flat * dy / length,
+                        engine_core::math::sin(e),
+                    ];
+                    let weight = color[c] as f64 / length;
+                    total += weight;
+                    shaded += weight * response(normal, d);
+                }
+                if total <= 0.0 {
+                    continue;
+                }
+                let error = (linear(mapped[at + c]) / flat - shaded / total).abs();
+                sum += error;
+                worst = worst.max(error);
+                n += 1;
+            }
+        }
+    }
+    (sum / n.max(1) as f64, worst, n)
+}
+
+/// Natively the mapped sprite of [`draw_gi_mapped`] takes half the plain sprite's light, in linear.
+pub fn check_gi_mapped_native(frame: &[u8]) -> Result<(), String> {
+    let (w, h) = GI_SIZE;
+    let at = |wx: i32, wy: i32| {
+        let (x, y) = ((wx + w as i32 / 2) as usize, (wy + h as i32 / 2) as usize);
+        frame[4 * (y * w as usize + x)]
+    };
+    let linear = |v: u8| {
+        let c = v as f64 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            engine_core::math::pow((c + 0.055) / 1.055, 2.4)
+        }
+    };
+    let (mapped, plain) = (at(-8, 0), at(8, 0));
+    let ratio = linear(mapped) / linear(plain);
+    if !(0.42..=0.58).contains(&ratio) || plain < 100 {
+        return Err(format!("mapped {mapped}, plain {plain}, ratio {ratio:.3}"));
+    }
+    Ok(())
+}
+
+/// The mapped and plain sprites of [`draw_gi_mapped`] read the same, and lit: the web's, for now.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn check_gi_mapped(frame: &[u8]) -> Result<(), String> {
     let (w, h) = GI_SIZE;
     let at = |wx: i32, wy: i32| {
@@ -1372,6 +1574,7 @@ pub fn draw_gi_points_seen(
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1785,6 +1988,7 @@ pub fn draw_gi_pan(
                 bounce: 1.0,
                 rim: engine_render::gi::GI_RIM,
                 disc_budget: 0,
+                elevation: engine_render::gi::GI_ELEVATION,
                 sky: GiSky::Ambient,
             }))
             .unwrap();
@@ -2070,6 +2274,7 @@ impl GiGrid {
             bounce,
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
             sky: GiSky::Ambient,
         };
         GiGrid::load_gi(gpu, renderer, scene, gi)
@@ -2849,6 +3054,7 @@ pub fn draw_gi_small_emitter(
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
             disc_budget: budget,
+            elevation: engine_render::gi::GI_ELEVATION,
             sky: GiSky::Ambient,
         }))
         .unwrap();

@@ -287,6 +287,7 @@ fn lit_mapped(
     } else {
         n = n / size;
     }
+    // GI_DIRECTION_HOOK
     let shade = dot(max(n, vec3(0.0)), l.plus.rgb) + dot(max(-n, vec3(0.0)), l.minus.rgb);
     var directional = vec3(0.0);
     if l.c.a > 0.0 {
@@ -1427,6 +1428,140 @@ fn gi(in: Out) -> GiOut {
 
 @fragment fn fs_gi_transmittance(in: Out) -> @location(0) vec4<f32> {
     return gi(in).transmittance;
+}
+"#;
+
+/// What a mapped sprite in a GI group reads for GI's direction, natively (`DECISIONS.md`, "3b-GI M7,
+/// reading cascade 1"): cascade 1's directions, between its probes, per pixel. A pixel in an occluder
+/// walks out along the field first, as the surface pass does. Each direction's share of the light,
+/// per colour, times the art's response to it, is the ratio to flat light (design 6.1, "3b-GI M1
+/// step 2b").
+const HOOK_WGSL: &str = r#"
+    let directed = gi_directed(position, n, normal_art);
+    let seen = ambient_seen(light.rgb, l) * b.b + l.u.rgb * directed;
+    let toward = flat + (seen - flat) * a.a;
+    return vec4(c.rgb * mix(vec3(1.0), toward, abs(light.w) * (1.0 - b.a * a.a)), c.a);
+"#;
+
+const GI_DIRECTION_FS: &str = r#"
+struct GiDirection {
+    rect: vec4<f32>,
+    size: vec2<f32>,
+    spacing: f32,
+    block: f32,
+    probes: vec2<f32>,
+    offset: vec2<f32>,
+    elevation: vec2<f32>,
+    unused: vec2<f32>,
+};
+@group(3) @binding(0) var dir_cascade: texture_2d<f32>;
+@group(3) @binding(1) var dir_field: texture_2d<f32>;
+@group(3) @binding(2) var dir_transmittance: texture_2d<f32>;
+@group(3) @binding(3) var<uniform> dir: GiDirection;
+
+fn dir_blocked(p: vec2<i32>) -> bool {
+    let t = textureLoad(dir_transmittance, p, 0);
+    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5;
+}
+
+fn dir_depth(p: vec2<i32>, size: vec2<i32>) -> f32 {
+    return textureLoad(dir_field, clamp(p, vec2(0), size - 1), 0).r;
+}
+
+// Where a pixel in an occluder walks out to, or a negative position if it doesn't.
+fn dir_walk(start: vec2<i32>, size: vec2<i32>) -> vec2<f32> {
+    var p = start;
+    var q = vec2<f32>(p) + 0.5;
+    for (var k = 0; k < 8; k++) {
+        var n = vec2(
+            dir_depth(p + vec2(1, 0), size) - dir_depth(p - vec2(1, 0), size),
+            dir_depth(p + vec2(0, 1), size) - dir_depth(p - vec2(0, 1), size),
+        );
+        let g = length(n);
+        if g > 0.0 {
+            n /= g;
+        } else {
+            n = vec2(1.0, 0.0);
+        }
+        q += n * (max(-dir_depth(p, size), 0.0) + 0.5);
+        p = vec2<i32>(floor(q));
+        if p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y {
+            return vec2(-1.0);
+        }
+        if !dir_blocked(p) {
+            return q;
+        }
+    }
+    return vec2(-1.0);
+}
+
+// The art's response to light from `d`: Lambert for normal art, the half-axis rule for six-way art.
+fn dir_response(n: vec3<f32>, d: vec3<f32>, normal_art: bool) -> f32 {
+    if normal_art {
+        return max(dot(n, d), 0.0);
+    }
+    return dot(max(n, vec3(0.0)), max(d, vec3(0.0))) + dot(max(-n, vec3(0.0)), max(-d, vec3(0.0)));
+}
+
+// This pixel's light as a ratio to flat, per colour. With no direction known, 1.
+fn gi_directed(position: vec4<f32>, n: vec3<f32>, normal_art: bool) -> vec3<f32> {
+    let size = vec2<i32>(dir.size);
+    let uv = dir.rect.xy + position.xy / vec2<f32>(textureDimensions(light_u)) * dir.rect.zw;
+    var q = uv * dir.size;
+    let here = vec2<i32>(floor(q));
+    if here.x < 0 || here.y < 0 || here.x >= size.x || here.y >= size.y {
+        return vec3(1.0);
+    }
+    if dir_blocked(here) {
+        q = dir_walk(here, size);
+        if q.x < 0.0 {
+            return vec3(1.0);
+        }
+    }
+    let g = (q + dir.offset) / dir.spacing - 0.5;
+    let at = vec2<i32>(floor(g));
+    let f = g - floor(g);
+    let probes = vec2<i32>(dir.probes);
+    let b = i32(dir.block);
+    var weights = vec4(0.0);
+    var places: array<vec2<i32>, 4>;
+    var kept = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let o = vec2(k % 2, k / 2);
+        let probe = clamp(at + o, vec2(0), probes - 1);
+        places[k] = probe * b;
+        let w = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
+        let t = vec2<i32>(floor((vec2<f32>(probe) + 0.5) * dir.spacing - dir.offset));
+        let inside = t.x >= 0 && t.y >= 0 && t.x < size.x && t.y < size.y && dir_blocked(t);
+        if !inside {
+            weights[k] = w;
+            kept += w;
+        }
+    }
+    if kept <= 0.0001 {
+        return vec3(1.0);
+    }
+    var total = vec3(0.0);
+    var shaded = vec3(0.0);
+    for (var j = 0; j < b * b; j++) {
+        let angle = (f32(j) + 0.5) * 6.283185307179586 / f32(b * b);
+        let d = vec3(
+            dir.elevation.x * cos(angle),
+            -dir.elevation.x * sin(angle),
+            dir.elevation.y,
+        );
+        let response = dir_response(n, d, normal_art);
+        let texel = vec2(j % b, j / b);
+        var light = vec3(0.0);
+        for (var k = 0; k < 4; k++) {
+            if weights[k] > 0.0 {
+                light += weights[k] * textureLoad(dir_cascade, places[k] + texel, 0).rgb;
+            }
+        }
+        total += light;
+        shaded += light * response;
+    }
+    return select(vec3(1.0), shaded / max(total, vec3(1e-6)), total > vec3(1e-6));
 }
 "#;
 
@@ -2578,6 +2713,9 @@ enum Kind {
     GiDistance,
     /// The cascades, one level a pass, and their integration into irradiance.
     GiCascade,
+    /// Sprites with maps in a GI group, natively, reading GI's direction; and writing velocity too.
+    DirSprites,
+    VelDirSprites,
     /// K2's lights over a cascade level, additively.
     GiCascadeLights,
     GiIntegrate,
@@ -3012,6 +3150,11 @@ struct GiInputs {
     /// The field, emission and transmittance bound for the cascades; the two cascade targets
     /// (each the next's upper cascade), bound to be read; and the irradiance, bound to be read.
     field_bind: wgpu::BindGroup,
+    /// What mapped sprites read for GI's direction, with either cascade target as cascade 1.
+    direction_binds: [wgpu::BindGroup; 2],
+    direction_params: wgpu::Buffer,
+    /// How many levels the domain has, so which target holds cascade 1.
+    levels: usize,
     cascades: [Target; 2],
     cascade_binds: [wgpu::BindGroup; 2],
     irradiance: Target,
@@ -3029,6 +3172,12 @@ struct GiInputs {
 }
 
 impl GiInputs {
+    /// Which cascade target holds cascade 1 once the levels have drawn, top first from target 0, so
+    /// that cascade 0 lands in the other. A domain of one level has only cascade 0.
+    fn direction_cascade(&self) -> usize {
+        if self.levels <= 1 { 0 } else { self.levels % 2 }
+    }
+
     fn new(
         gpu: &Gpu,
         size: (u32, u32),
@@ -3036,8 +3185,9 @@ impl GiInputs {
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
         (seed_format, seed_layout): (wgpu::TextureFormat, &wgpu::BindGroupLayout),
-        (cascade_size, cascade_layout, bounce_layout): (
+        (cascade_size, cascade_layout, bounce_layout, direction_layout): (
             (u32, u32),
+            &wgpu::BindGroupLayout,
             &wgpu::BindGroupLayout,
             &wgpu::BindGroupLayout,
         ),
@@ -3119,6 +3269,36 @@ impl GiInputs {
         let half = wgpu::TextureFormat::Rgba16Float;
         let cascades = [0, 1].map(|_| Target::with_format(gpu, cascade_size, half));
         let cascade_binds = [0, 1].map(|k| bind(&cascades[k]));
+        let direction_params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gi direction"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let direction_binds = [0, 1].map(|k: usize| {
+            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("gi direction"),
+                layout: direction_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&cascades[k].view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&distance.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&transmittance.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: direction_params.as_entire_binding(),
+                    },
+                ],
+            })
+        });
         let irradiance = Target::with_format(gpu, size, half);
         let irradiance_bind = bind(&irradiance);
         let surface = Target::with_format(gpu, size, half);
@@ -3155,6 +3335,9 @@ impl GiInputs {
             distance,
             distance_bind,
             field_bind,
+            direction_binds,
+            direction_params,
+            levels: 0,
             cascades,
             cascade_binds,
             irradiance,
@@ -3241,6 +3424,8 @@ struct Setup<'a> {
     gi: Option<GiTarget>,
     /// Draw pages with maps without them: an item pass in a GI group.
     flat_maps: bool,
+    /// What a page with maps reads for GI's direction, natively. Then it draws with them.
+    direction: Option<&'a wgpu::BindGroup>,
 }
 
 impl Resources<'_> {
@@ -3266,6 +3451,8 @@ impl Resources<'_> {
                         | Kind::VelSprites
                         | Kind::VelMeshes
                         | Kind::VelText
+                        | Kind::DirSprites
+                        | Kind::VelDirSprites
                         | Kind::CountSprites
                         | Kind::CountMeshes
                         | Kind::CountText
@@ -3275,6 +3462,11 @@ impl Resources<'_> {
                 );
                 if let (Some(light), true) = (setup.light, reads_light) {
                     pass.set_bind_group(2, light, &[]);
+                }
+                if let (Some(direction), Kind::DirSprites | Kind::VelDirSprites) =
+                    (setup.direction, kind)
+                {
+                    pass.set_bind_group(3, direction, &[]);
                 }
                 bound = Some(kind);
                 true
@@ -3323,11 +3515,16 @@ impl Resources<'_> {
             match draw.source {
                 Source::Page(page) | Source::SwayPage(page) => {
                     let page = self.pages[page as usize].as_ref().expect("a loaded page");
+                    let directed = page.maps && setup.direction.is_some() && !setup.count;
                     bind(
                         pass,
-                        pick(Kind::Sprites, Kind::LightSprites, Kind::SixLightSprites),
+                        match (directed, setup.velocity) {
+                            (true, true) => Kind::VelDirSprites,
+                            (true, false) => Kind::DirSprites,
+                            _ => pick(Kind::Sprites, Kind::LightSprites, Kind::SixLightSprites),
+                        },
                     );
-                    let flat = page.flat.as_ref().filter(|_| setup.flat_maps);
+                    let flat = page.flat.as_ref().filter(|_| setup.flat_maps && !directed);
                     pass.set_bind_group(1, flat.unwrap_or(&page.bind_group), &[]);
                     pass.set_vertex_buffer(
                         0,
@@ -3498,6 +3695,7 @@ pub struct Renderer {
     gi_seed_layout: wgpu::BindGroupLayout,
     /// The layout binding a domain's field, emission and transmittance for its cascades.
     gi_cascade_layout: wgpu::BindGroupLayout,
+    gi_direction_layout: wgpu::BindGroupLayout,
     /// The layout binding a domain's last surface light and its albedo, for bounce.
     gi_bounce_layout: wgpu::BindGroupLayout,
     /// Whether this device renders `Rgba16Float`, which GI's cascades need (until M6).
@@ -3906,6 +4104,25 @@ impl Renderer {
                 gi_texture(4),
             ],
         });
+        let gi_direction_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("gi direction"),
+                entries: &[
+                    gi_texture(0),
+                    gi_texture(1),
+                    gi_texture(2),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
         let gi_bounce_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi bounce inputs"),
             entries: &[gi_texture(0), gi_texture(1)],
@@ -3960,6 +4177,7 @@ impl Renderer {
             gi_seed_format,
             gi_seed_layout,
             gi_cascade_layout,
+            gi_direction_layout,
             gi_bounce_layout,
             gi_supported: caps.half_float_targets,
             params_layout,
@@ -4210,6 +4428,11 @@ impl Renderer {
         // A velocity kind is its item kind writing a velocity target too. A count kind is its
         // item kind adding a count.
         let asked = kind;
+        let (kind, direction) = match kind {
+            Kind::DirSprites => (Kind::Sprites, true),
+            Kind::VelDirSprites => (Kind::VelSprites, true),
+            other => (other, false),
+        };
         let (kind, gi) = match kind {
             Kind::GiSprites(t) => (Kind::Sprites, Some(t)),
             Kind::GiMeshes(t) => (Kind::Meshes, Some(t)),
@@ -4245,7 +4468,7 @@ impl Renderer {
             Kind::SixLightRays => (Kind::LightRays, true),
             other => (other, false),
         };
-        let key = if count || gi.is_some() {
+        let key = if count || gi.is_some() || direction {
             asked
         } else if velocity {
             requested
@@ -4287,6 +4510,8 @@ impl Renderer {
             | Kind::SixLightMeshes
             | Kind::SixPointLights
             | Kind::SixLightRays
+            | Kind::DirSprites
+            | Kind::VelDirSprites
             | Kind::VelSprites
             | Kind::VelMeshes
             | Kind::VelText
@@ -4342,6 +4567,14 @@ impl Renderer {
                 _ => format!("{source}{TEXT_GI}{GI_FS}"),
             },
             None => source,
+        };
+        let source = if direction {
+            format!(
+                "{}{GI_DIRECTION_FS}",
+                source.replace("// GI_DIRECTION_HOOK", HOOK_WGSL)
+            )
+        } else {
+            source
         };
         let desc = match kind {
             Kind::Sprites | Kind::LightSprites => PipelineDesc {
@@ -4469,6 +4702,8 @@ impl Renderer {
             | Kind::SixLightMeshes
             | Kind::SixPointLights
             | Kind::SixLightRays
+            | Kind::DirSprites
+            | Kind::VelDirSprites
             | Kind::VelSprites
             | Kind::VelMeshes
             | Kind::VelText
@@ -4696,6 +4931,20 @@ impl Renderer {
                 blend: if kind == Kind::Over { over } else { None },
                 samples,
             },
+        };
+        let direction_layouts = [
+            Some(&self.globals_layout),
+            Some(&self.sprite_page_layout),
+            Some(&self.light_layout),
+            Some(&self.gi_direction_layout),
+        ];
+        let desc = if direction {
+            PipelineDesc {
+                layouts: &direction_layouts,
+                ..desc
+            }
+        } else {
+            desc
         };
         let desc = if count {
             PipelineDesc {
@@ -6557,6 +6806,7 @@ impl Renderer {
                     cascade_size,
                     &self.gi_cascade_layout,
                     &self.gi_bounce_layout,
+                    &self.gi_direction_layout,
                 );
                 let inputs = GiInputs::new(
                     gpu,
@@ -6572,6 +6822,36 @@ impl Renderer {
             if let Some(inputs) = self.gi_inputs[i].as_mut() {
                 inputs.group = *index;
                 inputs.domain = *domain;
+                let levels = crate::gi::cascades(domain.size, gi_spacing);
+                inputs.levels = levels.len();
+                let c = levels.get(1).copied().unwrap_or(levels[0]);
+                let (offset, probes) = c.placed(domain);
+                let elevation = self
+                    .gi
+                    .as_ref()
+                    .map_or(crate::gi::GI_ELEVATION, |g| g.elevation)
+                    .to_radians() as f64;
+                let rect = gi_maps[i].unwrap_or([0.0; 4]);
+                let direction: [f32; 16] = [
+                    rect[0],
+                    rect[1],
+                    rect[2],
+                    rect[3],
+                    domain.size.0 as f32,
+                    domain.size.1 as f32,
+                    c.spacing as f32,
+                    c.block as f32,
+                    probes.0 as f32,
+                    probes.1 as f32,
+                    offset.0 as f32,
+                    offset.1 as f32,
+                    engine_core::math::cos(elevation) as f32,
+                    engine_core::math::sin(elevation) as f32,
+                    0.0,
+                    0.0,
+                ];
+                let bytes: Vec<u8> = direction.iter().flat_map(|v| v.to_le_bytes()).collect();
+                gpu.queue.write_buffer(&inputs.direction_params, 0, &bytes);
                 let table = &gi_tables[i];
                 inputs.mark_count = table.marks.len() as u32;
                 let stride = crate::gi::GI_MARK_BYTES;
@@ -6683,6 +6963,12 @@ impl Renderer {
                 if moving[i] {
                     self.msaa_view(gpu, OFFSET_FORMAT, size);
                     msaa_used.push((OFFSET_FORMAT, size));
+                }
+            }
+            if gi_domains[i].is_some() && gpu.tier() == Tier::Native {
+                self.pipeline(gpu, Kind::DirSprites, group_format, samples);
+                if moving[i] {
+                    self.pipeline(gpu, Kind::VelDirSprites, group_format, samples);
                 }
             }
             if moving[i] {
@@ -6862,6 +7148,7 @@ impl Renderer {
                             count: false,
                             gi: Some(t),
                             flat_maps: false,
+                            direction: None,
                         };
                         resources.draw(&mut pass, draws, &setup, timer, &query);
                     }
@@ -7020,6 +7307,7 @@ impl Renderer {
                             count: false,
                             gi: None,
                             flat_maps: false,
+                            direction: None,
                         };
                         let draws = &batches.light_draws[light_runs[i].clone()];
                         resources.draw(&mut pass, draws, &setup, timer, &query);
@@ -7068,6 +7356,12 @@ impl Renderer {
                     count: false,
                     gi: None,
                     flat_maps: gi_read.is_some(),
+                    direction: match gi_read {
+                        Some((inputs, _)) if gpu.tier() == Tier::Native => {
+                            Some(&inputs.direction_binds[inputs.direction_cascade()])
+                        }
+                        _ => None,
+                    },
                 };
                 let inputs = self.gi_inputs[i].as_ref();
                 match (self.gi_debug, inputs, gi_view_slots[i]) {
@@ -7179,6 +7473,7 @@ impl Renderer {
                         count: false,
                         gi: None,
                         flat_maps: false,
+                        direction: None,
                     };
                     let draws = &batches.distortion_draws[distortion_runs[i].clone()];
                     resources.draw(&mut pass, draws, &setup, timer, &query);
@@ -7314,6 +7609,7 @@ impl Renderer {
             count: false,
             gi: None,
             flat_maps: false,
+            direction: None,
         };
         costs.push(PassCost {
             samples: self.samples,
@@ -7565,6 +7861,7 @@ impl Renderer {
                 count: true,
                 gi: None,
                 flat_maps: false,
+                direction: None,
             };
             resources.draw(&mut pass, &batches.draws, &setup, timer, &query);
         }

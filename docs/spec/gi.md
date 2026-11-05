@@ -102,7 +102,8 @@ Seeds are `Rg16Uint` where it renders (WARP, lavapipe, SwiftShader's WebGL2 and 
 `DECISIONS.md`, "3b-GI M3, part (b)" and "the read pass". A GI group has no 3b light pass.
 - **"gi read":** once per pixel, before the group's items, into a target of the group's size in the slot 3b's light buffer uses. It's the surface light, bilinear between GI texels, dropping samples inside an occluder (opacity ≥ 0.5) the pixel isn't in (design 3.2). Light goes in rgb, 1 − sky visibility in alpha, scaled as light targets are (light / 2 in 8-bit).
 - **Items** read that one texel with the same shaders as 3b: rgb × mix(1, gi.rgb + ambient(layer) × visibility, lit). 3b's lights leave alpha 0, so other groups see the whole sky and render as before. Layers with no ambient range, and nodes set unlit, keep their color.
-- **Until later parts:** six-way pages draw through a second bind group with black maps, so mapped art lights flat, until M7.
+- **Mapped art, natively (M7; `DECISIONS.md`, "3b-GI M7, reading cascade 1"):** pages with maps draw through `Kind::DirSprites`, which reads cascade 1's directions per pixel, with no added target. Light = ambient seen × the front map + the read's flat light × the ratio from `gi_directed`: each direction's share per colour times the art's response, Lambert for normal art and the half-axis rule for six-way art, at `Gi::elevation`.
+- **On the web, until later in M7:** pages with maps draw through a second bind group with black maps, so mapped art lights flat.
 
 ## Debug views (M2 part b3)
 

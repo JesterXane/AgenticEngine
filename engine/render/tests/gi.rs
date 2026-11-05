@@ -39,6 +39,7 @@ fn gi(preset: GiPreset) -> Gi {
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,
         disc_budget: 0,
+        elevation: engine_render::gi::GI_ELEVATION,
         sky: GiSky::Ambient,
     }
 }
@@ -60,6 +61,25 @@ fn presets_carry_the_decided_scales_and_spacings() {
     assert_eq!(GiPreset::High.quality(), q(0.5, 1));
     let custom = q(0.75, 3);
     assert_eq!(GiPreset::Custom(custom).quality(), custom);
+}
+
+#[test]
+fn gi_elevation_is_checked() {
+    use engine_render::gi::{GI_DISC_BUDGET, GI_ELEVATION, GI_RIM, Gi, GiDomain, GiPreset, GiSky};
+    let gi = |elevation| Gi {
+        preset: GiPreset::Medium,
+        domains: vec![GiDomain::group(0..=0)],
+        bounce: 1.0,
+        rim: GI_RIM,
+        disc_budget: GI_DISC_BUDGET,
+        elevation,
+        sky: GiSky::Ambient,
+    };
+    assert_eq!(gi(GI_ELEVATION).check(), Ok(()));
+    assert!(gi(0.0).check().is_ok() && gi(90.0).check().is_ok());
+    for bad in [-1.0, 90.5, f32::NAN] {
+        assert!(gi(bad).check().unwrap_err().contains("elevation"), "{bad}");
+    }
 }
 
 #[test]
@@ -854,6 +874,7 @@ fn a_rim_must_be_finite_and_not_negative() {
         bounce: 1.0,
         rim,
         disc_budget: 0,
+        elevation: engine_render::gi::GI_ELEVATION,
         sky: GiSky::Above,
     };
     assert!(settings(GI_RIM).check().is_ok());
@@ -1078,6 +1099,7 @@ fn every_auto_level_is_a_valid_setting() {
             bounce: 1.0,
             rim: 10.0,
             disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
             sky: GiSky::Above,
         };
         assert!(settings.check().is_ok(), "level {level}");

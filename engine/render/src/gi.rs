@@ -811,13 +811,26 @@ pub struct Gi {
     /// ([`gi_small_disc`]), in scene order; past it they draw into emission, where they can ring. 0
     /// turns discs off. See [`GI_DISC_BUDGET`].
     pub disc_budget: usize,
+    /// How far above the sprite's plane GI's light comes from on mapped art, in degrees from 0 to
+    /// 90: each direction's light comes from (cos e × its direction, sin e). See [`GI_ELEVATION`].
+    pub elevation: f32,
     pub sky: GiSky,
 }
+
+/// [`Gi::elevation`]'s default, for now: the owner decides it from renders (`DECISIONS.md`, "3b-GI
+/// M1 step 2b").
+pub const GI_ELEVATION: f32 = 30.0;
 
 impl Gi {
     /// At least one domain, none empty or overlapping; bounce and rim finite and at least 0; a custom
     /// preset's scale above 0 and at most 1, spacing at least 1, margin finite and at least 0.
     pub fn check(&self) -> Result<(), String> {
+        if !(0.0..=90.0).contains(&self.elevation) {
+            return Err(format!(
+                "GI elevation {} isn't from 0 to 90 degrees",
+                self.elevation
+            ));
+        }
         if !(self.bounce.is_finite() && self.bounce >= 0.0) {
             return Err(format!(
                 "GI bounce {} isn't finite and at least 0",

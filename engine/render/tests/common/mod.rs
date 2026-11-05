@@ -1482,6 +1482,27 @@ fn disc() -> Image {
     Image::new((32, 32), rgba).unwrap()
 }
 
+/// The test sphere's alpha disc, its six-way maps with no emissive mask, and its normal map.
+pub fn sphere_disc() -> Image {
+    disc()
+}
+
+pub fn sphere_light_maps() -> [Image; 2] {
+    sphere_maps(false)
+}
+
+pub fn sphere_normal_map() -> Image {
+    let encode = |v: f64| ((v * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+    let mut map = Vec::new();
+    for y in 0..32 {
+        for x in 0..32 {
+            let n = sphere_normal(x, y).unwrap_or([0.0, 0.0, 1.0]);
+            map.extend([encode(n[0]), encode(n[1]), encode(n[2]), 255]);
+        }
+    }
+    Image::new((32, 32), map).unwrap()
+}
+
 /// The sphere's six maps from its normals, with an emissive mask over the middle 8×8 texels
 /// when `glowing`.
 fn sphere_maps(glowing: bool) -> [Image; 2] {

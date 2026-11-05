@@ -440,6 +440,7 @@ pub fn gi(preset: GiPreset) -> Gi {
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,
         disc_budget: engine_render::gi::GI_DISC_BUDGET,
+        elevation: engine_render::gi::GI_ELEVATION,
         sky: GiSky::Above,
     }
 }

@@ -731,6 +731,7 @@ async fn gi_grid_with(
         bounce: 1.0,
         rim,
         disc_budget: 0,
+        elevation: engine_render::gi::GI_ELEVATION,
         sky,
     };
     let grid = GiGrid::load_gi(gpu, &mut renderer, scene, settings);
@@ -757,6 +758,7 @@ async fn gi_auto_starts_low_on_the_web() {
         bounce: 1.0,
         rim: GI_RIM,
         disc_budget: 0,
+        elevation: engine_render::gi::GI_ELEVATION,
         sky: GiSky::Ambient,
     };
     let grid = GiGrid::load_gi(&gpu, &mut renderer, &gi_rock(), settings);
@@ -829,6 +831,7 @@ async fn gi_meets_q1_q2_and_q4() {
             bounce: 1.0,
             rim: GI_RIM,
             disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
             sky: GiSky::Ambient,
         };
         let grid = GiGrid::load_gi(&gpu, &mut renderer, scene, settings);
