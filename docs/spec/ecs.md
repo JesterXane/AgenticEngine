@@ -36,7 +36,6 @@ Tests: `tests/entity.rs`, `tests/unsafe_policy.rs`.
 ## World (`world`, Phase 0 step 2)
 
 - `spawn`, `despawn`, `contains`, `len`, `location`, `get` and `get_mut`. A stale handle reads as gone everywhere, and `despawn` on one returns false.
-- `for_each_chunk::<(&mut A, &B)>(|entities, (a, b)| ...)` visits every non-empty chunk that has those columns, archetypes and chunks in creation order, with one slice per column. It's a stand-in until Phase 1's queries, and it scans every archetype on each call.
 - `chunk_stats()` lists each chunk's fill, for overlays and tests.
 
 Tests: `tests/chunk_layout.rs`, `tests/world.rs`.
@@ -58,14 +57,14 @@ Tests: `tests/moves.rs`.
 - **`is_enabled::<T>(entity)`** returns `None` if the handle is stale or the entity has none, and `Some(true)` for a component not marked `ENABLEABLE`.
 - **New values start on.** A row keeps its bits when swap-remove moves it and when it moves between archetypes that both have the component.
 - **`get` ignores the bit** and reads the value whether on or off (my judgment: the bit is for queries to skip rows, and the data stays there).
-- **`for_each_chunk_masked::<F, M>`** visits like `for_each_chunk` and passes an `EnableMask` for `M`, with `is_enabled(row)` and `enabled_rows()`. It's a stand-in until Phase 1's queries skip off rows themselves.
+- **Queries skip a row whose component is off** (see Queries below), and `Has<T>` and `Disabled<T>` ask about the bit directly.
 - **Cost:** each enableable component takes `ceil(rows / 64)` 8-byte words per chunk, which comes out of row capacity.
 
 ## Chunk components (Phase 0 step 4)
 
 - **`ChunkComponent`:** `impl ChunkComponent for T {}` on a `Default + Send + Sync + 'static` type. Every new chunk starts with `T::default()`.
 - **Asking for one:** include `PerChunk::<T>::new()` in a bundle. It is part of the archetype's signature but has no column. A type can be both a row component and a chunk component, and the two are separate.
-- **Reading:** `chunk_component::<T>(entity)`, `chunk_component_mut::<T>(entity)`, and `for_each_chunk_component::<T>(|value, entities| ...)`, which lets a system test the value before touching any row.
+- **Reading:** `chunk_component::<T>(entity)`, `chunk_component_mut::<T>(entity)`, and in a query's chunk view `per_chunk::<T>()` and `per_chunk_mut::<T>()`, which let a system test the value before touching any row.
 - **Lifetime:** the value stays with its chunk. A row moving away leaves it behind, and the row's new chunk has its own. A chunk that empties keeps its value until it fills again (my judgment, following the rule that an emptied chunk stays attached). Dropped when the chunk is destroyed.
 - **Refused:** a zero-sized chunk component, which would hold nothing (`EcsError::ZeroSizedChunkComponent`).
 
@@ -90,7 +89,7 @@ Tests: `tests/enable.rs`.
 - **Groups:** an archetype's chunks are divided into groups, each with a key listing its const-shared values. Group 0, with the empty key, is the only group of an ungrouped archetype. Each group fills its own chunks, and a gap in one group's chunk is refilled only by that group's rows. Phase 1's LOD bands can use the same grouping.
 - **Reading and changing:**
     - `const_shared::<T>(entity)` reads the value.
-    - `for_each_chunk_const::<F, C>(|entities, item, value| ...)` visits with the value once per chunk.
+    - In a query's chunk view, `const_shared::<T>()` gives the value once per chunk.
     - `set_const_shared(entity, value)` moves the row to a chunk of rows with the same values, in the same archetype if it already has the component. Setting the value it already has moves nothing.
     - `remove_const_shared::<T>(entity)` takes it off, moving the row.
 - **Moves keep it:** a row moving to another archetype joins the group with the values it keeps. Several const kinds group by all their values together.
@@ -105,7 +104,7 @@ Tests: `tests/shared.rs`.
 - **How it's stored:** a dense array of values and entities, plus an index from entity slot to dense position in pages of 4,096 slots (my judgment), so a set touching few slots allocates few pages. No `unsafe`.
 - **Same calls:** `spawn`, `insert`, `remove`, `get`, `get_mut` and `despawn` all work with no change at the call site. A sparse component stays out of the archetype's signature, so adding or removing it never moves the row and never works out a transition.
 - **Limits lifted:** a sparse component has no size limit and no over-1 KB lint, since moving the cold part to sparse is the lint's own advice.
-- **Visiting:** `for_each_sparse::<T>(|entity, value| ...)` goes through the dense array, in deterministic order. It isn't insertion order, since removal is by swap-remove. `sparse_len::<T>()` counts them. `for_each_chunk` naming a sparse component panics and points here; Phase 1's queries will join the two.
+- **Visiting:** `for_each_sparse::<T>(|entity, value| ...)` goes through the dense array, in deterministic order. It isn't insertion order, since removal is by swap-remove. `sparse_len::<T>()` counts them. Queries join sparse components with chunks, which is slower per row, so this visit suits a component few entities have.
 - **Refused:** sparse and `ENABLEABLE` together (`EcsError::SparseEnableable`), since enable bits live in chunks. `is_enabled` is always `Some(true)` for a sparse value that exists.
 - **Cost:** every despawn checks every sparse type, so a despawn grows with how many sparse types exist.
 
@@ -146,7 +145,7 @@ Tests: `tests/commands.rs`, `tests/fuzz_commands.rs`.
 - **Targets:** "Match" passes at 1.10x or below, reading the plan's "match or beat" together with its 10% floor (my reading). "Beat" passes below 1.00x. The add-and-remove target is split in three: plain add and remove must match, while enable bits and coalesced commands must beat, since those are what the plan credits.
 - **Clock resolution:** Windows' clock ticks every 100 ns, and a 520-row pass took only 400 to 500 ns, so iteration samples repeat passes until they touch at least 100,000 rows (`passes_for`).
 - **Baselines:** `--save` writes `benches/ecs-compare/baselines/<device>.txt`, and `--check` fails a scenario more than 5% slower than it. Timings on one laptop vary, so run it at phase gates, not on every commit. **Known limit (Nov 4):** `fragmented` ranged from 0.525 to 0.802 ns between process runs on one machine while `bevy_ecs` held at about 1.64, so the 5% check tripped on it in 2 of 4 runs even though the scenario stayed at 0.32 to 0.47x `bevy_ecs`. The cause is not confirmed (a guess: where each run's allocator places the 26 small chunks). The owner chose to report it without failing until Phase 1 (`DECISIONS.md`, "ECS Gate 0").
-- **What the numbers don't yet show:** `bevy_ecs` keeps change-detection ticks on `&mut` access and this ECS doesn't until Phase 2, so the iterate and add-remove leads will narrow. `for_each_chunk` is a stand-in until Phase 1's queries. The comparison is on one Windows laptop, single-threaded, with other work on the machine.
+- **What the numbers don't yet show:** `bevy_ecs` keeps change-detection ticks on `&mut` access and this ECS doesn't until Phase 2, so the iterate and add-remove leads will narrow. The comparison is on one Windows laptop, single-threaded, with other work on the machine.
 
 ## Speed work the benchmarks led to (Phase 0 step 8)
 
@@ -167,8 +166,31 @@ Phase 0's showcase: 100,000 entities spawn, move and despawn on screen, with chu
 
 - **Script:** spawn to 100,000 in about 100 steps, hold, drain to 30,000, stay low, regrow, then repeat from the drain. Regrowing reuses the chunks draining emptied.
 - **Each storage class has a job:** columns for `Position`, `Velocity` and `Life`; enable bits for the `Glow` tag; a sparse set for `Burst`; shared `Stats`, retuned with one write through an anchor entity; const-shared `Flock`, which groups chunks; the chunk component `Turn`, which lets most chunks skip aging their rows; and commands for expiry and replacement.
-- **Two ECS calls it added:** `for_each_chunk_with::<F, C>`, a visit with a chunk component's value to change, and `chunk_const_shared::<T>(archetype, chunk)`, a chunk's const value even while it's empty.
+- **One ECS call it added:** `chunk_const_shared::<T>(archetype, chunk)`, a chunk's const value even while it's empty.
 - **Render state stays out of the simulation:** dot nodes are pooled and take rows in order, so they teleport each step.
 - **Known limit, measured Nov 4:** at 100,000 entities the ECS step takes about 1 ms and the scene sync about 4 ms, but `Renderer::render` takes about 70 ms of CPU for 100,000 scene nodes on the development laptop, so the window runs well below 60 fps. That's the renderer's per-node cost, which the plan's Phase 6 dirty-chunk extraction is aimed at. MSAA is off here: it cost about 55 to 72 ms of GPU time against about 2.5 ms without, and soft dots gain nothing from it.
 
 Tests: `examples/ecs-swarm/tests/swarm.rs` (the script and each storage class, headless), `tests/draw.rs` (the scene, the numbers shown, and a real render on WARP).
+
+## Queries (`query`, Phase 1 step 1)
+
+**Decided** Nov 4 (`DECISIONS.md`, "ECS Phase 1 plan" and "ECS aliasing checks").
+
+- **`QueryState::<D, F>::new(&mut world)`** builds a query and registers its components. It keeps a list of matching archetypes, testing each new archetype once (`archetypes_tested()`, `matched_archetypes()`), so a query made before an archetype still finds it.
+- **Terms (`D`):** `&T`, `&mut T`, `Option<term>`, `Entity`, `Has<T>`, or a tuple of up to 8.
+- **Filters (`F`):** `With<T>`, `Without<T>`, `Disabled<T>`, or a tuple of up to 8. `()` is the default.
+- **Visiting:**
+    - `for_each(&mut world, |row| ...)` visits each qualifying row.
+    - `for_each_chunk(&mut world, |mut chunk| ...)` visits each non-empty chunk, in archetype and creation order. `chunk.iter_mut()` gives its qualifying rows.
+- **A chunk view** also gives `len()`, `entities()`, `column::<T>()`, `column_mut::<T>()`, `const_shared::<T>()`, `per_chunk::<T>()` and `per_chunk_mut::<T>()`. Its columns and entities include rows a filter would skip.
+- **Enable bits:** a row whose component is off counts as not having it, so `&T`, `&mut T` and `With<T>` skip it and `Without<T>` keeps it (my reading of the plan's "queries skip disabled rows"). `Disabled<T>` selects those rows, and `Has<T>` reports on-or-not without filtering. To read an off value, use `World::get`.
+- **Sparse components** join by entity, row by row. A row without the value doesn't qualify, unless the term is optional.
+- **Aliasing is checked when a query is built:** a term writing a component that another term also reads or writes panics, naming the component. Two reads of one component are fine. This amends the plan's "checked at compile time".
+- **One world:** a query used on a world other than the one it was built for panics, since component ids are per world.
+- **`access()`** lists what a query reads and writes, for the scheduler in step 3.
+- **Soundness:** the unsafe row access is in `storage/fetch.rs`. Sparse reads and writes take separate paths and never reference the whole value array, so rows can be held together. Miri found undefined behavior in the first version of this, and `tests/query.rs` holds a test for it.
+- **Speed:** rows cost no more than raw slices did: iterating 10,000 rows stayed at about 0.61 ns per row. The row iterator's checks compile away for a component that isn't sparse or enableable.
+
+Phase 0's `for_each_chunk`, `for_each_chunk_masked`, `for_each_chunk_const`, `for_each_chunk_with` and `for_each_chunk_component` stand-ins are gone. `for_each_sparse` stays.
+
+Tests: `tests/query.rs`.

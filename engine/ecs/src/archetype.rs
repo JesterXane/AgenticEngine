@@ -157,9 +157,12 @@ impl Archetype {
         (&mut self.chunks[index as usize], &self.layout)
     }
 
+    /// Visits each chunk with its layout and its group's key, in creation order.
     #[inline]
-    pub fn chunks_and_layout(&mut self) -> (&mut [Chunk], &ChunkLayout) {
-        (&mut self.chunks, &self.layout)
+    pub fn each_chunk(&mut self, mut visit: impl FnMut(&mut Chunk, &ChunkLayout, &GroupKey)) {
+        for (chunk, group) in self.chunks.iter_mut().zip(&self.chunk_groups) {
+            visit(chunk, &self.layout, &self.groups[*group as usize].key);
+        }
     }
 
     /// Whether this archetype's chunks are grouped by const-shared values.

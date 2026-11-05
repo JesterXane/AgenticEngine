@@ -217,62 +217,6 @@ fn a_tag_is_in_the_signature_without_a_column() {
 }
 
 #[test]
-fn every_chunk_is_visited_with_its_columns() {
-    let mut world = World::new();
-    let a = world.spawn((Position(1.0, 0.0), Velocity(1.0, 0.0)));
-    let b = world.spawn((Position(2.0, 0.0), Velocity(2.0, 0.0), Health(1)));
-    let c = world.spawn(Position(3.0, 0.0));
-
-    let mut seen = Vec::new();
-    world.for_each_chunk::<(&mut Position, &Velocity)>(|entities, (positions, velocities)| {
-        for ((position, velocity), entity) in positions.iter_mut().zip(velocities).zip(entities) {
-            position.0 += velocity.0 * 10.0;
-            seen.push(*entity);
-        }
-    });
-
-    seen.sort();
-    assert_eq!(seen, [a, b]);
-    assert_eq!(world.get::<Position>(a), Some(&Position(11.0, 0.0)));
-    assert_eq!(world.get::<Position>(b), Some(&Position(22.0, 0.0)));
-    assert_eq!(world.get::<Position>(c), Some(&Position(3.0, 0.0)));
-}
-
-#[test]
-fn a_visit_spans_chunks_in_creation_order_and_skips_empty_ones() {
-    let mut world = World::new();
-    let first = world.spawn(Health(0));
-    let capacity = world.chunk_stats()[0].capacity;
-    for i in 1..=capacity {
-        world.spawn(Health(i));
-    }
-    let mut lens = Vec::new();
-    world.for_each_chunk::<&Health>(|entities, healths| {
-        assert_eq!(entities.len(), healths.len());
-        lens.push(healths.len() as u32);
-    });
-    assert_eq!(lens, [capacity, 1]);
-    assert_eq!(world.get::<Health>(first), Some(&Health(0)));
-}
-
-#[test]
-fn a_visit_for_a_component_no_entity_has_does_nothing() {
-    let mut world = World::new();
-    world.spawn(Health(1));
-    world.for_each_chunk::<&Position>(|_, _| panic!("nothing should match"));
-}
-
-#[test]
-fn column_memory_is_aligned_to_64_bytes() {
-    let mut world = World::new();
-    world.spawn((Position(0.0, 0.0), Health(1)));
-    world.for_each_chunk::<(&Position, &Health)>(|_, (positions, healths)| {
-        assert_eq!(positions.as_ptr() as usize % 64, 0);
-        assert_eq!(healths.as_ptr() as usize % 64, 0);
-    });
-}
-
-#[test]
 fn an_over_aligned_component_is_stored_aligned() {
     #[repr(align(128))]
     #[derive(Debug, PartialEq)]
@@ -363,15 +307,6 @@ fn a_zero_sized_component_that_needs_dropping_is_an_error() {
 fn a_bundle_naming_a_component_twice_panics() {
     let mut world = World::new();
     world.spawn((Health(1), Health(2)));
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-#[should_panic(expected = "twice")]
-fn a_visit_naming_a_component_twice_panics() {
-    let mut world = World::new();
-    world.spawn(Health(1));
-    world.for_each_chunk::<(&mut Health, &Health)>(|_, _| {});
 }
 
 #[cfg(not(target_arch = "wasm32"))]

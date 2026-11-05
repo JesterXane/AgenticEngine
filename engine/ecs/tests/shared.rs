@@ -252,25 +252,6 @@ fn a_gap_in_a_full_chunk_is_refilled_by_its_own_value_only() {
 }
 
 #[test]
-fn a_visit_reads_the_const_value_once_per_chunk() {
-    let mut world = World::new();
-    for i in 0..3 {
-        world.spawn((Health(i), ConstShared::new(Team(1))));
-    }
-    for i in 0..2 {
-        world.spawn((Health(i + 10), ConstShared::new(Team(2))));
-    }
-    world.spawn(Health(99));
-
-    let mut seen = Vec::new();
-    world.for_each_chunk_const::<&Health, Team>(|entities, healths, team| {
-        assert_eq!(entities.len(), healths.len());
-        seen.push((team.0, healths.len()));
-    });
-    assert_eq!(seen, [(1, 3), (2, 2)]);
-}
-
-#[test]
 fn changing_a_const_value_moves_the_row_within_its_archetype() {
     let mut world = World::new();
     let a = world.spawn((Health(1), ConstShared::new(Team(1))));

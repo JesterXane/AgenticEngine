@@ -14,6 +14,7 @@ use engine_ecs::bundle::{ConstShared, PerChunk, Shared};
 use engine_ecs::commands::CommandBuffer;
 use engine_ecs::component::{ChunkComponent, Component, SharedComponent, Storage};
 use engine_ecs::entity::Entity;
+use engine_ecs::query::{Has, QueryState};
 use engine_ecs::world::World;
 
 /// One simulation step.
@@ -199,6 +200,12 @@ pub struct Swarm {
     expired: Vec<Entity>,
     twinkling: Vec<Entity>,
     fading: Vec<Entity>,
+    draining: QueryState<(Entity, &'static mut Life)>,
+    moving: QueryState<(&'static mut Position, &'static mut Velocity)>,
+    aging: QueryState<(Entity, &'static mut Life)>,
+    twinkle_rows: QueryState<Entity, engine_ecs::query::With<Life>>,
+    drawing: QueryState<(&'static Position, Has<Glow>)>,
+    hashing: QueryState<(Entity, &'static Position, &'static Velocity, &'static Life)>,
 }
 
 impl Swarm {
@@ -211,9 +218,21 @@ impl Swarm {
                 Shared::new(starting_stats(flock)),
             ))
         });
+        let draining = QueryState::new(&mut world);
+        let moving = QueryState::new(&mut world);
+        let aging = QueryState::new(&mut world);
+        let twinkle_rows = QueryState::new(&mut world);
+        let drawing = QueryState::new(&mut world);
+        let hashing = QueryState::new(&mut world);
         Swarm {
             config,
             world,
+            draining,
+            moving,
+            aging,
+            twinkle_rows,
+            drawing,
+            hashing,
             rng: Pcg32::new(config.seed, 7),
             step: 0,
             buffer: CommandBuffer::new(),
@@ -321,16 +340,11 @@ impl Swarm {
             // Draining: the first rows found go, by giving them no time left.
             let mut left = (alive - wanted).min(rate);
             let expired = &mut self.expired;
-            self.world.for_each_chunk::<&mut Life>(|entities, lives| {
-                for (entity, life) in entities.iter().zip(lives) {
-                    if left == 0 {
-                        return;
-                    }
-                    if life.0 > 0.0 {
-                        life.0 = 0.0;
-                        expired.push(*entity);
-                        left -= 1;
-                    }
+            self.draining.for_each(&mut self.world, |(entity, life)| {
+                if left > 0 && life.0 > 0.0 {
+                    life.0 = 0.0;
+                    expired.push(entity);
+                    left -= 1;
                 }
             });
         }
@@ -351,31 +365,29 @@ impl Swarm {
     fn move_rows(&mut self) {
         let pulls = [0, 1, 2].map(|flock| f64::from(self.flock_pull(flock)) / 1000.0);
         let (w, h) = HALF_FIELD;
-        self.world
-            .for_each_chunk_const::<(&mut Position, &mut Velocity), Flock>(
-                |_, (positions, velocities), flock| {
-                    let center = CENTERS[flock.0 as usize];
-                    let pull = pulls[flock.0 as usize] * 220.0;
-                    for (p, v) in positions.iter_mut().zip(velocities.iter_mut()) {
-                        let (dx, dy) = (center.0 - p.0, center.1 - p.1);
-                        let r = (dx * dx + dy * dy + 400.0).sqrt();
-                        // Pulled in, and pushed around, so a flock whirls.
-                        let (ax, ay) = ((dx - dy * 1.6) * pull / r, (dy + dx * 1.6) * pull / r);
-                        v.0 = (v.0 + ax * STEP) * 0.992;
-                        v.1 = (v.1 + ay * STEP) * 0.992;
-                        p.0 += v.0 * STEP;
-                        p.1 += v.1 * STEP;
-                        if p.0.abs() > w {
-                            p.0 = p.0.clamp(-w, w);
-                            v.0 = -v.0;
-                        }
-                        if p.1.abs() > h {
-                            p.1 = p.1.clamp(-h, h);
-                            v.1 = -v.1;
-                        }
-                    }
-                },
-            );
+        self.moving.for_each_chunk(&mut self.world, |mut chunk| {
+            let flock = chunk.const_shared::<Flock>().expect("rows have a flock").0;
+            let center = CENTERS[flock as usize];
+            let pull = pulls[flock as usize] * 220.0;
+            for (p, v) in chunk.iter_mut() {
+                let (dx, dy) = (center.0 - p.0, center.1 - p.1);
+                let r = (dx * dx + dy * dy + 400.0).sqrt();
+                // Pulled in, and pushed around, so a flock whirls.
+                let (ax, ay) = ((dx - dy * 1.6) * pull / r, (dy + dx * 1.6) * pull / r);
+                v.0 = (v.0 + ax * STEP) * 0.992;
+                v.1 = (v.1 + ay * STEP) * 0.992;
+                p.0 += v.0 * STEP;
+                p.1 += v.1 * STEP;
+                if p.0.abs() > w {
+                    p.0 = p.0.clamp(-w, w);
+                    v.0 = -v.0;
+                }
+                if p.1.abs() > h {
+                    p.1 = p.1.clamp(-h, h);
+                    v.1 = -v.1;
+                }
+            }
+        });
     }
 
     /// Ages the rows of the chunks whose turn it is. The others aren't touched at all, which their
@@ -385,28 +397,28 @@ impl Swarm {
         let next_turn = &mut self.next_turn;
         let expired = &mut self.expired;
         let (mut touched, mut skipped) = (0, 0);
-        self.world
-            .for_each_chunk_with::<&mut Life, Turn>(|entities, lives, turn| {
-                if !turn.assigned {
-                    turn.assigned = true;
-                    turn.turn = *next_turn % TURNS;
-                    *next_turn += 1;
-                }
-                if turn.turn != now {
-                    skipped += 1;
-                    return;
-                }
-                touched += 1;
-                for (entity, life) in entities.iter().zip(lives) {
-                    // A row given no time left while draining was counted when that happened.
-                    if life.0 > 0.0 {
-                        life.0 -= STEP * f64::from(TURNS);
-                        if life.0 <= 0.0 {
-                            expired.push(*entity);
-                        }
+        self.aging.for_each_chunk(&mut self.world, |mut chunk| {
+            let turn = chunk.per_chunk_mut::<Turn>().expect("rows have a turn");
+            if !turn.assigned {
+                turn.assigned = true;
+                turn.turn = *next_turn % TURNS;
+                *next_turn += 1;
+            }
+            if turn.turn != now {
+                skipped += 1;
+                return;
+            }
+            touched += 1;
+            for (entity, life) in chunk.iter_mut() {
+                // A row given no time left while draining was counted when that happened.
+                if life.0 > 0.0 {
+                    life.0 -= STEP * f64::from(TURNS);
+                    if life.0 <= 0.0 {
+                        expired.push(entity);
                     }
                 }
-            });
+            }
+        });
         self.report.chunks_touched = touched;
         self.report.chunks_skipped = skipped;
     }
@@ -441,9 +453,9 @@ impl Swarm {
         let now = (self.step % u64::from(TWINKLE_TURNS)) as u32;
         let mut index = 0;
         let mut twinkling = std::mem::take(&mut self.twinkling);
-        self.world.for_each_chunk::<&Life>(|entities, _| {
+        self.twinkle_rows.for_each_chunk(&mut self.world, |chunk| {
             if index % TWINKLE_TURNS == now {
-                twinkling.extend_from_slice(entities);
+                twinkling.extend_from_slice(chunk.entities());
             }
             index += 1;
         });
@@ -497,24 +509,15 @@ impl Swarm {
     pub fn snapshot(&mut self, dots: &mut Vec<Dot>, bursts: &mut Vec<BurstView>) {
         dots.clear();
         bursts.clear();
-        self.world
-            .for_each_chunk_const::<&Position, Flock>(|_, positions, flock| {
-                dots.extend(positions.iter().map(|p| Dot {
-                    x: p.0,
-                    y: p.1,
-                    flock: flock.0,
-                    glow: false,
-                }));
-            });
-        // Same order: both visits walk the same chunks in creation order.
-        let mut at = 0;
-        self.world
-            .for_each_chunk_masked::<&Position, Glow>(|_, positions, mask| {
-                for row in mask.enabled_rows() {
-                    dots[at + row].glow = true;
-                }
-                at += positions.len();
-            });
+        self.drawing.for_each_chunk(&mut self.world, |mut chunk| {
+            let flock = chunk.const_shared::<Flock>().map_or(0, |flock| flock.0);
+            dots.extend(chunk.iter_mut().map(|(p, glow)| Dot {
+                x: p.0,
+                y: p.1,
+                flock,
+                glow,
+            }));
+        });
         let mut found = Vec::new();
         self.world.for_each_sparse::<Burst>(|entity, burst| {
             found.push((entity, burst.0));
@@ -540,13 +543,10 @@ impl Swarm {
         let mut hasher = StateHasher::new();
         self.step.hash_state(&mut hasher);
         self.rng.hash_state(&mut hasher);
-        self.world
-            .for_each_chunk::<(&Position, &Velocity, &Life)>(|entities, (ps, vs, ls)| {
-                for (((e, p), v), l) in entities.iter().zip(ps).zip(vs).zip(ls) {
-                    e.to_bits().hash_state(&mut hasher);
-                    [p.0, p.1, v.0, v.1, l.0].hash_state(&mut hasher);
-                }
-            });
+        self.hashing.for_each(&mut self.world, |(e, p, v, l)| {
+            e.to_bits().hash_state(&mut hasher);
+            [p.0, p.1, v.0, v.1, l.0].hash_state(&mut hasher);
+        });
         hasher.finish()
     }
 }

@@ -264,15 +264,6 @@ fn a_sparse_component_is_always_on() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-#[should_panic(expected = "for_each_sparse")]
-fn a_chunk_visit_naming_a_sparse_component_panics() {
-    let mut world = World::new();
-    world.spawn((Health(1), Burning(1)));
-    world.for_each_chunk::<(&Health, &Burning)>(|_, _| {});
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
 #[should_panic(expected = "twice")]
 fn a_bundle_naming_a_sparse_component_twice_panics() {
     let mut world = World::new();

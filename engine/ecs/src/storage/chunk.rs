@@ -8,7 +8,6 @@
 //! Rows `0..len` hold live values and everything past them is uninitialized. Removal is by
 //! swap-remove (`DECISIONS.md`, "ECS row order").
 
-use super::fetch::ChunkFetch;
 use crate::component::{ChunkComponent, Component, ComponentId};
 use crate::entity::Entity;
 use std::alloc::{self, Layout};
@@ -348,6 +347,12 @@ impl ChunkLayout {
             .map(|i| i as u32)
     }
 
+    /// Where a mask's words start in a block.
+    pub(super) fn mask_offset(&self, mask: u32) -> u32 {
+        assert!(mask < self.enable_count(), "no enable mask {mask}");
+        self.enable_offset + mask * self.enable_words * 8
+    }
+
     /// The index of a component's column, by binary search.
     #[inline]
     pub fn column_of(&self, component: ComponentId) -> Option<u32> {
@@ -481,6 +486,14 @@ impl Chunk {
         unsafe { std::slice::from_raw_parts(self.entity_at(layout, 0), self.len() as usize) }
     }
 
+    /// The live rows' entities, for a query visit that also holds pointers into this block. The
+    /// entity array lies apart from every column, so it can be read alongside them.
+    pub fn entities_for_rows<'a>(&self, layout: &ChunkLayout) -> &'a [Entity] {
+        // SAFETY: as in `entities`. The block outlives the visit that asked for this, and rows don't
+        // change during a visit, which holds the chunk mutably.
+        unsafe { std::slice::from_raw_parts(self.entity_at(layout, 0), self.len() as usize) }
+    }
+
     /// A column's live values. Panics if it doesn't hold `T`.
     #[inline]
     pub fn column<T: 'static>(&self, layout: &ChunkLayout, index: u32) -> &[T] {
@@ -560,52 +573,6 @@ impl Chunk {
         let slot = layout.checked_slot::<T>(slot);
         // SAFETY: as in `per_chunk`, with `&mut self` for exclusive access.
         unsafe { &mut *self.at(slot.offset).cast::<T>() }
-    }
-
-    /// A chunk component's value to change, and the chunk's entities.
-    pub fn per_chunk_and_entities<'a, T: 'static>(
-        &'a mut self,
-        layout: &'a ChunkLayout,
-        slot: u32,
-    ) -> (&'a mut T, &'a [Entity]) {
-        let slot = layout.checked_slot::<T>(slot);
-        let value = self.at(slot.offset).cast::<T>();
-        // SAFETY: as in `per_chunk_mut`; the slot and the entity array don't overlap.
-        (unsafe { &mut *value }, self.entities(layout))
-    }
-
-    /// As [`ChunkFetch::fetch`], with a chunk component's value as well, to change. Panics if the
-    /// slot doesn't hold `T`.
-    pub fn fetch_with_value<'a, F: ChunkFetch, T: 'static>(
-        &'a mut self,
-        layout: &'a ChunkLayout,
-        columns: &[u32],
-        slot: u32,
-    ) -> (&'a [Entity], F::Item<'a>, &'a mut T) {
-        let slot = layout.checked_slot::<T>(slot);
-        let value = self.at(slot.offset).cast::<T>();
-        let (entities, item) = F::fetch(self, layout, columns);
-        // SAFETY: the type was checked and the value lives as long as the chunk. Its slot lies apart
-        // from the columns and entities that `fetch` borrows, and this borrow of the chunk is the
-        // only one, so nothing else reaches it for `'a`.
-        (entities, item, unsafe { &mut *value })
-    }
-
-    /// As [`ChunkFetch::fetch`], with one component's enable bits as well.
-    pub fn fetch_masked<'a, F: ChunkFetch>(
-        &'a mut self,
-        layout: &'a ChunkLayout,
-        columns: &[u32],
-        mask: u32,
-    ) -> (&'a [Entity], F::Item<'a>, EnableMask<'a>) {
-        let len = self.len() as usize;
-        // SAFETY: the mask's words are initialized and lie apart from the columns and entities
-        // that `fetch` borrows, and nothing writes them while this borrow of the chunk lasts.
-        let words = unsafe {
-            std::slice::from_raw_parts(self.mask_words(layout, mask), layout.enable_words as usize)
-        };
-        let (entities, item) = F::fetch(self, layout, columns);
-        (entities, item, EnableMask { words, len })
     }
 
     #[inline]
@@ -801,46 +768,6 @@ impl Chunk {
         // SAFETY: the block came from `alloc` with this layout's memory and isn't used again,
         // since this call takes the chunk by value.
         unsafe { alloc::dealloc(self.block.as_ptr(), layout.memory()) };
-    }
-}
-
-/// One component's enable bits across a chunk's live rows.
-#[derive(Clone, Copy, Debug)]
-pub struct EnableMask<'a> {
-    words: &'a [u64],
-    len: usize,
-}
-
-impl EnableMask<'_> {
-    /// How many live rows the mask covers.
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
-    /// Whether a live row's component is on. Panics if the row isn't live.
-    pub fn is_enabled(&self, row: usize) -> bool {
-        assert!(row < self.len, "row {row} is not live");
-        self.words[row / 64] >> (row % 64) & 1 == 1
-    }
-
-    /// The live rows whose component is on, in order.
-    pub fn enabled_rows(&self) -> impl Iterator<Item = usize> + '_ {
-        let len = self.len;
-        self.words.iter().enumerate().flat_map(move |(i, word)| {
-            let mut bits = *word;
-            std::iter::from_fn(move || {
-                let at = bits.trailing_zeros() as usize;
-                (bits != 0).then(|| {
-                    bits &= bits - 1;
-                    i * 64 + at
-                })
-            })
-            .take_while(move |row| *row < len)
-        })
     }
 }
 

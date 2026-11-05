@@ -5,6 +5,7 @@
 use engine_ecs::bundle::PerChunk;
 use engine_ecs::component::{ChunkComponent, Component, ComponentId};
 use engine_ecs::entity::Entity;
+use engine_ecs::query::QueryState;
 use engine_ecs::storage::{CellSpec, ChunkLayout, LayoutSpec};
 use engine_ecs::world::World;
 use std::sync::Arc;
@@ -154,40 +155,6 @@ fn a_component_gained_by_a_move_starts_enabled() {
 }
 
 #[test]
-fn a_masked_visit_reports_each_rows_bit() {
-    let mut world = World::new();
-    let made: Vec<Entity> = (0..10).map(|i| world.spawn(Shield(i))).collect();
-    world.set_enabled::<Shield>(made[2], false);
-    world.set_enabled::<Shield>(made[7], false);
-
-    let mut enabled = Vec::new();
-    world.for_each_chunk_masked::<&Shield, Shield>(|entities, shields, mask| {
-        assert_eq!(mask.len(), entities.len());
-        for row in mask.enabled_rows() {
-            enabled.push(shields[row].0);
-        }
-    });
-    assert_eq!(enabled, [0, 1, 3, 4, 5, 6, 8, 9]);
-}
-
-#[test]
-fn a_masked_visit_works_on_a_tag_and_skips_archetypes_without_it() {
-    let mut world = World::new();
-    let a = world.spawn((Health(1), Stunned));
-    let b = world.spawn((Health(2), Stunned));
-    world.spawn(Health(3));
-    world.set_enabled::<Stunned>(a, false);
-
-    let mut seen = Vec::new();
-    world.for_each_chunk_masked::<&Health, Stunned>(|entities, healths, mask| {
-        for row in mask.enabled_rows() {
-            seen.push((entities[row], healths[row]));
-        }
-    });
-    assert_eq!(seen, [(b, Health(2))]);
-}
-
-#[test]
 fn enable_bits_take_room_from_the_chunk() {
     let id = ComponentId::from_index;
     let columns = [(id(0), CellSpec::of::<Health>())];
@@ -278,11 +245,14 @@ fn a_chunk_component_can_be_tested_before_touching_any_row() {
     world.chunk_component_mut::<Bounds>(b).unwrap().max = 100.0;
 
     let mut visited = Vec::new();
-    world.for_each_chunk_component::<Bounds>(|bounds, entities| {
-        if bounds.max > 50.0 {
-            visited.extend_from_slice(entities);
-        }
+    let mut query = QueryState::<Entity>::new(&mut world);
+    query.for_each_chunk(&mut world, |mut chunk| {
+        let bounds = chunk.per_chunk_mut::<Bounds>().unwrap();
+        let wanted = bounds.max > 50.0;
         bounds.min = -1.0;
+        if wanted {
+            visited.extend(chunk.iter_mut());
+        }
     });
     assert_eq!(visited, [b]);
     assert_eq!(world.chunk_component::<Bounds>(a).unwrap().min, -1.0);
@@ -344,43 +314,4 @@ fn a_zero_sized_chunk_component_panics() {
 
     let mut world = World::new();
     world.spawn(PerChunk::<Nothing>::new());
-}
-
-#[test]
-fn a_visit_gets_rows_and_the_chunk_component_together() {
-    let mut world = World::new();
-    let first = world.spawn((Health(0), PerChunk::<Bounds>::new()));
-    let capacity = world.chunk_stats()[0].capacity;
-    let mut last = first;
-    for i in 1..=capacity {
-        last = world.spawn((Health(i), PerChunk::<Bounds>::new()));
-    }
-    world.spawn(Health(999));
-    world.chunk_component_mut::<Bounds>(last).unwrap().max = 50.0;
-
-    let mut touched = 0;
-    let mut visits = 0;
-    world.for_each_chunk_with::<&mut Health, Bounds>(|_, healths, bounds| {
-        visits += 1;
-        // The chunk's value says whether its rows need touching at all.
-        if bounds.max > 10.0 {
-            for health in healths {
-                health.0 += 1000;
-                touched += 1;
-            }
-        }
-        bounds.min = 1.0;
-    });
-    assert_eq!(visits, 2, "only chunks with the component");
-    assert_eq!(touched, 1);
-    assert_eq!(world.get::<Health>(last), Some(&Health(capacity + 1000)));
-    assert_eq!(world.get::<Health>(first), Some(&Health(0)));
-    assert_eq!(world.chunk_component::<Bounds>(first).unwrap().min, 1.0);
-}
-
-#[test]
-fn a_visit_for_a_chunk_component_nobody_has_does_nothing() {
-    let mut world = World::new();
-    world.spawn(Health(1));
-    world.for_each_chunk_with::<&Health, Bounds>(|_, _, _| panic!("nothing should match"));
 }

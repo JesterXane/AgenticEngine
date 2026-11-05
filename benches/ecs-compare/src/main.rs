@@ -137,12 +137,19 @@ fn batch_bevy(n: u64) -> f64 {
     ns
 }
 
-fn iterate_ours(world: &mut engine_ecs::world::World, n: u64) -> f64 {
+fn iterate_ours(
+    world: &mut engine_ecs::world::World,
+    query: &mut engine_ecs::query::QueryState<(
+        &'static mut ours::Position,
+        &'static ours::Velocity,
+    )>,
+    n: u64,
+) -> f64 {
     let passes = passes_for(n);
     time(n * passes, || {
         for _ in 0..passes {
-            world.for_each_chunk::<(&mut ours::Position, &ours::Velocity)>(|_, (ps, vs)| {
-                for (p, v) in ps.iter_mut().zip(vs) {
+            query.for_each_chunk(world, |mut chunk| {
+                for (p, v) in chunk.iter_mut() {
                     p.0 += v.0;
                     p.1 += v.1;
                 }
@@ -401,12 +408,15 @@ fn run_all(rounds: u32) -> Vec<Scenario> {
             for i in 0..*n {
                 hecs_world.spawn((he::Position(i as f64, 0.0), he::Velocity(1.0, 0.0)));
             }
-            (*n, ours_world, bevy_world, query, hecs_world)
+            let ours_query = engine_ecs::query::QueryState::new(&mut ours_world);
+            (*n, ours_world, ours_query, bevy_world, query, hecs_world)
         })
         .collect();
 
     let mut frag_ours_world = engine_ecs::world::World::new();
     frag_ours::fill(&mut frag_ours_world);
+    let mut frag_ours_query =
+        engine_ecs::query::QueryState::<&mut frag_ours::Data>::new(&mut frag_ours_world);
     let mut frag_bevy_world = bevy_ecs::world::World::new();
     frag_bevy::fill(&mut frag_bevy_world);
     let mut frag_bevy_query = frag_bevy_world.query::<&mut frag_bevy::Data>();
@@ -436,7 +446,7 @@ fn run_all(rounds: u32) -> Vec<Scenario> {
                 ],
             );
         }
-        for (i, (n, ours_world, bevy_world, query, hecs_world)) in
+        for (i, (n, ours_world, ours_query, bevy_world, query, hecs_world)) in
             iterate_worlds.iter_mut().enumerate()
         {
             let s = &mut iterate[i].samples;
@@ -444,8 +454,8 @@ fn run_all(rounds: u32) -> Vec<Scenario> {
                 order,
                 [
                     &mut || {
-                        iterate_ours(ours_world, *n);
-                        s.ours.push(iterate_ours(ours_world, *n));
+                        iterate_ours(ours_world, ours_query, *n);
+                        s.ours.push(iterate_ours(ours_world, ours_query, *n));
                     },
                     &mut || {
                         iterate_bevy(bevy_world, query, *n);
@@ -464,8 +474,8 @@ fn run_all(rounds: u32) -> Vec<Scenario> {
             [
                 &mut || {
                     let mut pass = || {
-                        frag_ours_world.for_each_chunk::<&mut frag_ours::Data>(|_, data| {
-                            for d in data {
+                        frag_ours_query.for_each_chunk(&mut frag_ours_world, |mut chunk| {
+                            for d in chunk.iter_mut() {
                                 d.0 *= 1.000_001;
                             }
                         });
@@ -552,7 +562,8 @@ fn compare_chunks(rounds: u32) {
                     );
                 }
             }));
-            iterate.push(iterate_ours(&mut world, N));
+            let mut query = engine_ecs::query::QueryState::new(&mut world);
+            iterate.push(iterate_ours(&mut world, &mut query, N));
             let stats = world.chunk_stats();
             shape = (stats[0].capacity, stats.len());
 

@@ -13,7 +13,7 @@ use std::any::{Any, TypeId};
 const PAGE_SLOTS: usize = 4096;
 
 /// One component type's values.
-struct SparseSet<T> {
+pub struct SparseSet<T> {
     /// Per page, per slot: the dense position plus one, or 0 for none.
     pages: Vec<Option<Box<[u32; PAGE_SLOTS]>>>,
     entities: Vec<Entity>,
@@ -69,6 +69,22 @@ impl<T> SparseSet<T> {
             self.set_position(moved, position as u32 + 1);
         }
         Some(value)
+    }
+}
+
+impl<T> SparseSet<T> {
+    /// A pointer to an entity's value, for a query reading rows. It goes through a shared reference
+    /// and takes no reference to the values, so other rows' borrows stay valid.
+    pub(crate) fn value_ptr(&self, entity: Entity) -> Option<*const T> {
+        let position = self.position(entity)?;
+        Some(self.values.as_ptr().wrapping_add(position))
+    }
+
+    /// A pointer to an entity's value, for a query writing rows. It takes no reference to the values,
+    /// so other rows' borrows stay valid.
+    pub(crate) fn value_ptr_mut(&mut self, entity: Entity) -> Option<*mut T> {
+        let position = self.position(entity)?;
+        Some(self.values.as_mut_ptr().wrapping_add(position))
     }
 }
 
@@ -133,6 +149,22 @@ impl SparseSets {
             .as_any_mut()
             .downcast_mut()
             .expect("sets are keyed by their type")
+    }
+
+    /// A pointer to the set of `T` for reading, or null if it has never held a value.
+    pub(crate) fn raw_set<T: Component>(&self) -> *const SparseSet<T> {
+        match self.set::<T>() {
+            Some(set) => set,
+            None => std::ptr::null(),
+        }
+    }
+
+    /// A pointer to the set of `T` for writing, or null if it has never held a value.
+    pub(crate) fn raw_set_mut<T: Component>(&mut self) -> *mut SparseSet<T> {
+        match self.existing_mut::<T>() {
+            Some(set) => set,
+            None => std::ptr::null_mut(),
+        }
     }
 
     /// Adds or replaces an entity's value, returning the old one.

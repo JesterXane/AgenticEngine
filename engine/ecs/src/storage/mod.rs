@@ -9,8 +9,12 @@ mod chunk;
 mod fetch;
 
 pub use chunk::{
-    CellSpec, Chunk, ChunkLayout, Column, Doomed, EnableMask, HEADER_BYTES, LayoutError,
-    LayoutSpec, MAX_COLUMNS, RowWriter,
+    CellSpec, Chunk, ChunkLayout, Column, Doomed, HEADER_BYTES, LayoutError, LayoutSpec,
+    MAX_COLUMNS, RowWriter,
 };
 pub(crate) use chunk::{tag_value, take_tag};
-pub use fetch::{ChunkFetch, ChunkParam};
+pub(crate) use fetch::rows_for_query;
+pub use fetch::{
+    CellFetch, CellFetchMut, ChunkRows, Disabled, FetchContext, Has, PresenceFetch, QueryData,
+    QueryFilter, Slot, Terms, With, Without,
+};

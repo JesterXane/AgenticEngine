@@ -12,8 +12,9 @@ use crate::error::EcsError;
 use crate::fast_hash::FastMap;
 use crate::shared::{SharedRef, SharedStores};
 use crate::sparse::SparseSets;
-use crate::storage::{ChunkFetch, Doomed, EnableMask, RowWriter, tag_value, take_tag};
+use crate::storage::{Doomed, RowWriter, tag_value, take_tag};
 use std::any::TypeId;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Settings passed in when a world is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,36 +50,31 @@ struct BundlePlan {
     grouped: bool,
 }
 
+static NEXT_WORLD: AtomicU64 = AtomicU64::new(0);
+
 /// All the entities of one simulation.
 #[derive(Debug)]
 pub struct World {
+    /// Tells worlds apart, since component ids are per world.
+    pub(crate) id: u64,
     config: WorldConfig,
     entities: Entities,
-    components: Components,
-    archetypes: Vec<Archetype>,
+    pub(crate) components: Components,
+    pub(crate) archetypes: Vec<Archetype>,
     /// Looked up, never iterated, so their order can't reach the simulation.
     by_signature: FastMap<Box<[ComponentId]>, u32>,
     bundles: FastMap<TypeId, BundlePlan>,
     shared: SharedStores,
     /// Const-shared values, kept apart so editing an equal shared value can't change them: a
     /// chunk's group is fixed by its value.
-    const_values: SharedStores,
-    sparse: SparseSets,
+    pub(crate) const_values: SharedStores,
+    pub(crate) sparse: SparseSets,
     transitions_computed: u64,
     row_moves: u64,
     /// Tables `apply_all` reuses from one sync point to the next.
     pub(crate) fold: Fold,
-    /// Lists a visit reuses, so a visit costs no allocation.
-    visit_scratch: VisitScratch,
     /// Lists `apply_changes` and `spawn_changes` reuse, so a command costs no allocation here.
     pub(crate) scratch: Scratch,
-}
-
-#[derive(Debug, Default)]
-struct VisitScratch {
-    type_ids: Vec<TypeId>,
-    ids: Vec<ComponentId>,
-    columns: Vec<u32>,
 }
 
 /// A commanded value about to be stored: its component, a const value's reference, its buffer and
@@ -137,6 +133,7 @@ impl World {
             return Err(EcsError::BadChunkSize { chunk_bytes: bytes });
         }
         Ok(World {
+            id: NEXT_WORLD.fetch_add(1, Ordering::Relaxed),
             config,
             entities: Entities::new(),
             components: Components::new(bytes),
@@ -149,7 +146,6 @@ impl World {
             transitions_computed: 0,
             row_moves: 0,
             fold: Fold::default(),
-            visit_scratch: VisitScratch::default(),
             scratch: Scratch::default(),
         })
     }
@@ -765,53 +761,6 @@ impl World {
         self.remove_mark(entity, id)
     }
 
-    /// As [`World::for_each_chunk`], over chunks with a const-shared `C`, giving its value once per
-    /// chunk.
-    pub fn for_each_chunk_const<F: ChunkFetch, C: SharedComponent>(
-        &mut self,
-        mut visit: impl for<'a> FnMut(&'a [Entity], F::Item<'a>, &'a C),
-    ) {
-        let Some(mut scratch) = self.begin_visit::<F>() else {
-            return;
-        };
-        let Some(id) = self.components.id_of(TypeId::of::<ConstShared<C>>()) else {
-            return;
-        };
-        let VisitScratch { ids, columns, .. } = &mut scratch;
-        for archetype in &mut self.archetypes {
-            if !archetype.has(id) {
-                continue;
-            }
-            columns.clear();
-            columns.extend(ids.iter().map_while(|id| archetype.layout().column_of(*id)));
-            if columns.len() != ids.len() {
-                continue;
-            }
-            let references: Vec<u32> = (0..archetype.chunks().len() as u32)
-                .map(|chunk| {
-                    archetype
-                        .chunk_key(chunk)
-                        .iter()
-                        .find(|(component, _)| *component == id)
-                        .expect("an archetype with the component keys its chunks by it")
-                        .1
-                })
-                .collect();
-            let (chunks, layout) = archetype.chunks_and_layout();
-            for (chunk, reference) in chunks.iter_mut().zip(references) {
-                if !chunk.is_empty() {
-                    let value = self
-                        .const_values
-                        .get::<C>(SharedRef(reference))
-                        .expect("a group's value is stored");
-                    let (entities, item) = F::fetch(chunk, layout, columns);
-                    visit(entities, item, value);
-                }
-            }
-        }
-        self.visit_scratch = scratch;
-    }
-
     /// How many entities are live.
     pub fn len(&self) -> u32 {
         self.entities.len()
@@ -1115,29 +1064,6 @@ impl World {
         Some(chunk.per_chunk_mut::<T>(layout, slot))
     }
 
-    /// Visits every non-empty chunk with this chunk component, giving its value and the chunk's
-    /// entities, so a system can test the value before touching any row.
-    pub fn for_each_chunk_component<T: ChunkComponent>(
-        &mut self,
-        mut visit: impl FnMut(&mut T, &[Entity]),
-    ) {
-        let Some(id) = self.components.id_of(TypeId::of::<PerChunk<T>>()) else {
-            return;
-        };
-        for archetype in &mut self.archetypes {
-            let Some(slot) = archetype.layout().per_chunk_of(id) else {
-                continue;
-            };
-            let (chunks, layout) = archetype.chunks_and_layout();
-            for chunk in chunks {
-                if !chunk.is_empty() {
-                    let (value, entities) = chunk.per_chunk_and_entities::<T>(layout, slot);
-                    visit(value, entities);
-                }
-            }
-        }
-    }
-
     /// How many columns a live entity's archetype has, tags not counted.
     pub fn column_count(&self, entity: Entity) -> Option<u32> {
         let at = self.entities.location(entity)?;
@@ -1146,69 +1072,6 @@ impl World {
                 .layout()
                 .column_count(),
         )
-    }
-
-    /// Visits every non-empty chunk holding all the named components, archetypes and chunks in
-    /// creation order, giving the chunk's entities and one slice per component. Name `&T` to read
-    /// and `&mut T` to write. Phase 1's queries will replace this. Panics if a component is named
-    /// twice.
-    pub fn for_each_chunk<F: ChunkFetch>(
-        &mut self,
-        mut visit: impl for<'a> FnMut(&'a [Entity], F::Item<'a>),
-    ) {
-        let Some(mut scratch) = self.begin_visit::<F>() else {
-            return;
-        };
-        let VisitScratch { ids, columns, .. } = &mut scratch;
-        for archetype in &mut self.archetypes {
-            columns.clear();
-            columns.extend(ids.iter().map_while(|id| archetype.layout().column_of(*id)));
-            if columns.len() != ids.len() {
-                continue;
-            }
-            let (chunks, layout) = archetype.chunks_and_layout();
-            for chunk in chunks {
-                if !chunk.is_empty() {
-                    let (entities, item) = F::fetch(chunk, layout, columns);
-                    visit(entities, item);
-                }
-            }
-        }
-        self.visit_scratch = scratch;
-    }
-
-    /// As [`World::for_each_chunk`], over chunks with a chunk component `C`, giving its value to
-    /// change, so a system can decide from it whether to touch the rows at all.
-    pub fn for_each_chunk_with<F: ChunkFetch, C: ChunkComponent>(
-        &mut self,
-        mut visit: impl for<'a> FnMut(&'a [Entity], F::Item<'a>, &'a mut C),
-    ) {
-        let Some(mut scratch) = self.begin_visit::<F>() else {
-            return;
-        };
-        let Some(id) = self.components.id_of(TypeId::of::<PerChunk<C>>()) else {
-            return;
-        };
-        let VisitScratch { ids, columns, .. } = &mut scratch;
-        for archetype in &mut self.archetypes {
-            let Some(slot) = archetype.layout().per_chunk_of(id) else {
-                continue;
-            };
-            columns.clear();
-            columns.extend(ids.iter().map_while(|id| archetype.layout().column_of(*id)));
-            if columns.len() != ids.len() {
-                continue;
-            }
-            let (chunks, layout) = archetype.chunks_and_layout();
-            for chunk in chunks {
-                if !chunk.is_empty() {
-                    let (entities, item, value) =
-                        chunk.fetch_with_value::<F, C>(layout, columns, slot);
-                    visit(entities, item, value);
-                }
-            }
-        }
-        self.visit_scratch = scratch;
     }
 
     /// The const-shared value of a chunk's group, even while the chunk is empty, for tools drawing
@@ -1223,74 +1086,9 @@ impl World {
         self.const_values.get::<T>(SharedRef(*reference))
     }
 
-    /// As [`World::for_each_chunk`], over archetypes with component `M` as well, giving `M`'s enable
-    /// bits for the chunk's rows. `M` may be a tag. Phase 1's queries will skip off rows for you.
-    pub fn for_each_chunk_masked<F: ChunkFetch, M: Component>(
-        &mut self,
-        mut visit: impl for<'a> FnMut(&'a [Entity], F::Item<'a>, EnableMask<'a>),
-    ) {
-        assert!(
-            M::ENABLEABLE,
-            "`{}` isn't marked ENABLEABLE, so it has no enable bits",
-            std::any::type_name::<M>()
-        );
-        let Some(mut scratch) = self.begin_visit::<F>() else {
-            return;
-        };
-        let Some(masked) = self.components.id_of(TypeId::of::<M>()) else {
-            return;
-        };
-        let VisitScratch { ids, columns, .. } = &mut scratch;
-        for archetype in &mut self.archetypes {
-            let Some(mask) = archetype.layout().enable_of(masked) else {
-                continue;
-            };
-            columns.clear();
-            columns.extend(ids.iter().map_while(|id| archetype.layout().column_of(*id)));
-            if columns.len() != ids.len() {
-                continue;
-            }
-            let (chunks, layout) = archetype.chunks_and_layout();
-            for chunk in chunks {
-                if !chunk.is_empty() {
-                    let (entities, item, bits) = chunk.fetch_masked::<F>(layout, columns, mask);
-                    visit(entities, item, bits);
-                }
-            }
-        }
-        self.visit_scratch = scratch;
-    }
-
-    /// Takes the reused lists with the components a visit names filled in, or `None` if one was
-    /// never registered, in which case no entity has it. Panics if one is sparse.
-    fn begin_visit<F: ChunkFetch>(&mut self) -> Option<VisitScratch> {
-        let mut scratch = std::mem::take(&mut self.visit_scratch);
-        scratch.type_ids.clear();
-        scratch.ids.clear();
-        F::type_ids(&mut scratch.type_ids);
-        for type_id in &scratch.type_ids {
-            match self.components.id_of(*type_id) {
-                Some(id) => {
-                    let info = self.components.info(id);
-                    assert!(
-                        !info.sparse,
-                        "`{}` is stored sparse, so it has no column; use for_each_sparse",
-                        info.name
-                    );
-                    scratch.ids.push(id);
-                }
-                None => {
-                    self.visit_scratch = scratch;
-                    return None;
-                }
-            }
-        }
-        Some(scratch)
-    }
-
     /// Visits every value of a sparse component with its entity, in the dense array's order, which
-    /// is deterministic but not insertion order, since removal is by swap-remove. Phase 1's queries
-    /// will join these with chunks.
+    /// is deterministic but not insertion order, since removal is by swap-remove. It's quicker than a
+    /// query when few entities have the component.
     pub fn for_each_sparse<T: Component>(&mut self, visit: impl FnMut(Entity, &mut T)) {
         self.sparse.for_each::<T>(visit);
     }

@@ -7,6 +7,7 @@ use engine_ecs::bundle::{ConstShared, Shared};
 use engine_ecs::commands::CommandBuffer;
 use engine_ecs::component::{Component, SharedComponent, Storage};
 use engine_ecs::entity::Entity;
+use engine_ecs::query::QueryState;
 use engine_ecs::world::World;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -375,8 +376,8 @@ impl Fuzz {
 
         // A chunk's rows and the world's location records must agree.
         let mut rows = 0;
-        self.world
-            .for_each_chunk::<&Plain>(|entities, plains| rows += entities.len().min(plains.len()));
+        let mut query = QueryState::<&Plain>::new(&mut self.world);
+        query.for_each(&mut self.world, |_| rows += 1);
         let plains = self.model.values().filter(|m| m.plain.is_some()).count();
         assert_eq!(rows, plains, "seed {seed} step {step}: visited rows");
     }
