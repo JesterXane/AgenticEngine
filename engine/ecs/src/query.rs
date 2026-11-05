@@ -5,7 +5,7 @@
 //! [`crate::storage`]: `&T`, `&mut T`, `Option<term>`, `Entity`, [`Has`], and the filters [`With`],
 //! [`Without`] and [`Disabled`]. A row whose enableable component is off counts as not having it.
 
-use crate::archetype::GroupKey;
+use crate::archetype::{Archetype, GroupKey};
 use crate::bundle::PerChunk;
 use crate::component::{ChunkComponent, Component, ComponentId, Components, SharedComponent};
 use crate::entity::Entity;
@@ -18,20 +18,133 @@ use std::any::TypeId;
 pub use crate::bundle::{ConstShared, Shared};
 pub use crate::storage::{Disabled, Has, QueryData, QueryFilter, With, Without};
 
-/// Which components a query reads and writes, for a scheduler to compare.
-#[derive(Clone, Debug, Default)]
-pub struct Access {
-    reads: Vec<ComponentId>,
-    writes: Vec<ComponentId>,
+/// What a query means, independent of how it was written: a typed query and a query's text with the
+/// same terms make equal plans (`docs/design/ecs.md`, G7). Each list is sorted, with no repeats.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryPlan {
+    pub(crate) reads: Vec<ComponentId>,
+    pub(crate) writes: Vec<ComponentId>,
+    /// An archetype must have these.
+    pub(crate) required: Vec<ComponentId>,
+    /// An archetype must not have these.
+    pub(crate) excluded: Vec<ComponentId>,
+    /// A row must have these, on: they are sparse or enableable, so an archetype can't say.
+    pub(crate) row_on: Vec<ComponentId>,
+    /// A row must lack these, or have them off.
+    pub(crate) row_off: Vec<ComponentId>,
+    /// A row must have these, off.
+    pub(crate) row_disabled: Vec<ComponentId>,
 }
 
-impl Access {
+impl QueryPlan {
+    /// The components this plan reads, for a scheduler to compare.
     pub fn reads(&self) -> &[ComponentId] {
         &self.reads
     }
 
+    /// The components this plan writes, for a scheduler to compare.
     pub fn writes(&self) -> &[ComponentId] {
         &self.writes
+    }
+
+    fn from_terms(terms: Terms) -> QueryPlan {
+        let mut plan = QueryPlan {
+            reads: terms.reads,
+            writes: terms.writes,
+            required: terms.required,
+            excluded: terms.excluded,
+            row_on: terms.row_on,
+            row_off: terms.row_off,
+            row_disabled: terms.row_disabled,
+        };
+        plan.canonicalize();
+        plan
+    }
+
+    /// Sorts each list and drops repeats, so equal meaning gives equal plans. Call after the aliasing
+    /// check, which needs to see repeats.
+    pub(crate) fn canonicalize(&mut self) {
+        for list in [
+            &mut self.reads,
+            &mut self.writes,
+            &mut self.required,
+            &mut self.excluded,
+            &mut self.row_on,
+            &mut self.row_off,
+            &mut self.row_disabled,
+        ] {
+            list.sort_unstable();
+            list.dedup();
+        }
+    }
+
+    /// The first component written along with another use of it, if there is one.
+    pub(crate) fn check_writes(&self) -> Result<(), ComponentId> {
+        for (i, id) in self.writes.iter().enumerate() {
+            if self.writes[..i].contains(id) || self.reads.contains(id) {
+                return Err(*id);
+            }
+        }
+        Ok(())
+    }
+
+    /// The first component no row could satisfy these terms for, if there is one.
+    pub(crate) fn check_satisfiable(&self) -> Result<(), ComponentId> {
+        let conflict =
+            |a: &[ComponentId], b: &[ComponentId]| a.iter().find(|id| b.contains(id)).copied();
+        let found = conflict(&self.required, &self.excluded)
+            .or(conflict(&self.row_on, &self.row_off))
+            .or(conflict(&self.row_on, &self.row_disabled));
+        found.map_or(Ok(()), Err)
+    }
+
+    /// Whether an archetype can hold rows of this query.
+    pub(crate) fn matches(&self, archetype: &Archetype) -> bool {
+        self.required.iter().all(|id| archetype.has(*id))
+            && !self.excluded.iter().any(|id| archetype.has(*id))
+    }
+
+    /// Whether one row qualifies, with the types erased, for a query's text.
+    pub(crate) fn row_passes(
+        &self,
+        world: &World,
+        chunk: &Chunk,
+        layout: &ChunkLayout,
+        row: u32,
+        entity: Entity,
+    ) -> bool {
+        let present = |id: &ComponentId| {
+            let info = world.components.info(*id);
+            if info.sparse {
+                return world.sparse.contains_erased(info.type_id, entity);
+            }
+            match layout.enable_of(*id) {
+                Some(mask) => chunk.is_enabled(layout, mask, row),
+                None => layout.column_of(*id).is_some(),
+            }
+        };
+        self.row_on.iter().all(present)
+            && !self.row_off.iter().any(present)
+            && !self.row_disabled.iter().any(present)
+    }
+
+    /// The plan in words, for an agent to read back.
+    pub fn describe(&self, components: &Components) -> String {
+        let mut text = Vec::new();
+        for (word, list) in [
+            ("reads", &self.reads),
+            ("writes", &self.writes),
+            ("requires", &self.required),
+            ("excludes", &self.excluded),
+            ("needs on", &self.row_on),
+            ("needs absent or off", &self.row_off),
+            ("needs off", &self.row_disabled),
+        ] {
+            for id in list {
+                text.push(format!("{word} {}", components.info(*id).short_name()));
+            }
+        }
+        text.join(", ")
     }
 }
 
@@ -47,9 +160,7 @@ pub struct QueryState<D: QueryData, F: QueryFilter = ()> {
     world: u64,
     data_ids: D::Ids,
     filter_ids: F::Ids,
-    required: Vec<ComponentId>,
-    excluded: Vec<ComponentId>,
-    access: Access,
+    plan: QueryPlan,
     matched: Vec<Matched<D, F>>,
     /// Archetypes below this number have been tested.
     next_archetype: u32,
@@ -90,21 +201,16 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             world: world.id,
             data_ids,
             filter_ids,
-            required: terms.required,
-            excluded: terms.excluded,
-            access: Access {
-                reads: terms.reads,
-                writes: terms.writes,
-            },
+            plan: QueryPlan::from_terms(terms),
             matched: Vec::new(),
             next_archetype: 0,
             tested: 0,
         }
     }
 
-    /// What this query reads and writes.
-    pub fn access(&self) -> &Access {
-        &self.access
+    /// What this query means, which a query's text with the same terms also compiles to.
+    pub fn plan(&self) -> &QueryPlan {
+        &self.plan
     }
 
     /// How many archetypes have been tested against this query. Each is tested once.
@@ -128,7 +234,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             self.tested += 1;
             let archetype = &world.archetypes[index as usize];
             let has = |id: ComponentId| archetype.has(id);
-            if self.required.iter().all(|id| has(*id)) && !self.excluded.iter().any(|id| has(*id)) {
+            if self.plan.matches(archetype) {
                 let layout = archetype.layout();
                 self.matched.push(Matched {
                     archetype: index,

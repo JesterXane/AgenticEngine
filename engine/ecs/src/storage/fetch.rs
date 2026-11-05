@@ -21,6 +21,12 @@ pub struct Terms {
     pub(crate) required: Vec<ComponentId>,
     /// An archetype must not have these.
     pub(crate) excluded: Vec<ComponentId>,
+    /// A row must have these, on: they are sparse or enableable, so an archetype can't say.
+    pub(crate) row_on: Vec<ComponentId>,
+    /// A row must lack these, or have them off.
+    pub(crate) row_off: Vec<ComponentId>,
+    /// A row must have these, off.
+    pub(crate) row_disabled: Vec<ComponentId>,
 }
 
 /// Registers a component for a query. Panics if it can never be stored.
@@ -236,6 +242,9 @@ unsafe impl<T: Component> QueryData for &T {
         if T::STORAGE != Storage::Sparse {
             terms.required.push(id);
         }
+        if T::STORAGE == Storage::Sparse || T::ENABLEABLE {
+            terms.row_on.push(id);
+        }
     }
 
     fn matches(id: ComponentId, has: &dyn Fn(ComponentId) -> bool) -> bool {
@@ -287,6 +296,9 @@ unsafe impl<T: Component> QueryData for &mut T {
         terms.writes.push(id);
         if T::STORAGE != Storage::Sparse {
             terms.required.push(id);
+        }
+        if T::STORAGE == Storage::Sparse || T::ENABLEABLE {
+            terms.row_on.push(id);
         }
     }
 
@@ -369,9 +381,10 @@ unsafe impl<D: QueryData> QueryData for Option<D> {
 
     fn declare(ids: D::Ids, terms: &mut Terms) {
         // An optional term still touches its component, but requires nothing of an archetype.
-        let required = terms.required.len();
+        let (required, row_on) = (terms.required.len(), terms.row_on.len());
         D::declare(ids, terms);
         terms.required.truncate(required);
+        terms.row_on.truncate(row_on);
     }
 
     fn matches(_: D::Ids, _: &dyn Fn(ComponentId) -> bool) -> bool {
@@ -548,6 +561,7 @@ unsafe impl<T: Component> QueryFilter for With<T> {
         }
         if T::STORAGE == Storage::Sparse || T::ENABLEABLE {
             terms.reads.push(id);
+            terms.row_on.push(id);
         }
     }
 
@@ -586,6 +600,7 @@ unsafe impl<T: Component> QueryFilter for Without<T> {
             terms.excluded.push(id);
         } else {
             terms.reads.push(id);
+            terms.row_off.push(id);
         }
     }
 
@@ -625,6 +640,7 @@ unsafe impl<T: Component> QueryFilter for Disabled<T> {
     fn declare(id: ComponentId, terms: &mut Terms) {
         terms.required.push(id);
         terms.reads.push(id);
+        terms.row_disabled.push(id);
     }
 
     fn cache(id: ComponentId, layout: &ChunkLayout, has: &dyn Fn(ComponentId) -> bool) -> Slot {

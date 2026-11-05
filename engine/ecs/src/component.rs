@@ -5,6 +5,7 @@
 //! one is a tag: it is in its archetype's signature but has no column.
 
 use crate::bundle::{ConstShared, PerChunk, Shared};
+use crate::dsl::short_name;
 use crate::error::EcsError;
 use crate::fast_hash::FastMap;
 use crate::shared::SharedRef;
@@ -81,6 +82,29 @@ pub struct ComponentInfo {
     /// In a sparse set, so never in an archetype's signature.
     pub sparse: bool,
     pub churn: Churn,
+    /// The type a sparse set is filed under.
+    pub(crate) type_id: TypeId,
+    /// The kind's wrapper in a query's text: `Shared`, `ConstShared` or `PerChunk`, or none.
+    pub(crate) kind: Option<&'static str>,
+}
+
+impl ComponentInfo {
+    /// The name a query uses: `Position`, or `Shared<Team>` for a kind's component.
+    pub fn short_name(&self) -> String {
+        let short = short_name(self.name);
+        match self.kind {
+            Some(kind) => format!("{kind}<{short}>"),
+            None => short,
+        }
+    }
+
+    /// The name with its full path, which settles two components sharing a short name.
+    pub fn full_name(&self) -> String {
+        match self.kind {
+            Some(kind) => format!("{kind}<{}>", self.name),
+            None => self.name.to_owned(),
+        }
+    }
 }
 
 /// The plan's proposed line for a size lint: past it, a component cuts chunk capacity enough to
@@ -150,6 +174,8 @@ impl Components {
             const_shared: false,
             sparse,
             churn: Churn::default(),
+            type_id,
+            kind: None,
         });
         Ok(id)
     }
@@ -191,6 +217,8 @@ impl Components {
             const_shared: false,
             sparse: false,
             churn: Churn::default(),
+            type_id,
+            kind: Some("PerChunk"),
         });
         Ok(id)
     }
@@ -218,6 +246,8 @@ impl Components {
                 const_shared: false,
                 sparse: false,
                 churn: Churn::default(),
+                type_id: TypeId::of::<Shared<T>>(),
+                kind: Some("Shared"),
             },
         )
     }
@@ -234,6 +264,8 @@ impl Components {
                 const_shared: true,
                 sparse: false,
                 churn: Churn::default(),
+                type_id: TypeId::of::<ConstShared<T>>(),
+                kind: Some("ConstShared"),
             },
         )
     }
@@ -273,6 +305,14 @@ impl Components {
     #[inline]
     pub fn info(&self, id: ComponentId) -> &ComponentInfo {
         &self.infos[id.0 as usize]
+    }
+
+    /// The registered components with this short name or full path, in registration order.
+    pub fn by_name(&self, name: &str) -> Vec<ComponentId> {
+        (0..self.infos.len())
+            .filter(|i| self.infos[*i].short_name() == name || self.infos[*i].full_name() == name)
+            .map(|i| ComponentId(i as u32))
+            .collect()
     }
 
     /// Warnings about registered components, for agents and tools.

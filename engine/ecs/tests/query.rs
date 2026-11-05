@@ -452,9 +452,9 @@ fn a_query_reports_what_it_touches() {
     let mut world = World::new();
     let query =
         QueryState::<(&mut Position, &Velocity, Option<&Health>), Without<Frozen>>::new(&mut world);
-    let access = query.access();
-    assert_eq!(access.writes().len(), 1);
-    assert_eq!(access.reads().len(), 2);
+    let plan = query.plan();
+    assert_eq!(plan.writes().len(), 1);
+    assert_eq!(plan.reads().len(), 2);
 }
 
 #[test]

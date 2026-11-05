@@ -187,10 +187,35 @@ Tests: `examples/ecs-swarm/tests/swarm.rs` (the script and each storage class, h
 - **Sparse components** join by entity, row by row. A row without the value doesn't qualify, unless the term is optional.
 - **Aliasing is checked when a query is built:** a term writing a component that another term also reads or writes panics, naming the component. Two reads of one component are fine. This amends the plan's "checked at compile time".
 - **One world:** a query used on a world other than the one it was built for panics, since component ids are per world.
-- **`access()`** lists what a query reads and writes, for the scheduler in step 3.
+- **`plan()`** gives the query's `QueryPlan`: what it reads and writes, for the scheduler in step 3, and what archetypes and rows must satisfy.
 - **Soundness:** the unsafe row access is in `storage/fetch.rs`. Sparse reads and writes take separate paths and never reference the whole value array, so rows can be held together. Miri found undefined behavior in the first version of this, and `tests/query.rs` holds a test for it.
 - **Speed:** rows cost no more than raw slices did: iterating 10,000 rows stayed at about 0.61 ns per row. The row iterator's checks compile away for a component that isn't sparse or enableable.
 
 Phase 0's `for_each_chunk`, `for_each_chunk_masked`, `for_each_chunk_const`, `for_each_chunk_with` and `for_each_chunk_component` stand-ins are gone. `for_each_sparse` stays.
 
 Tests: `tests/query.rs`.
+
+## Query DSL (`dsl`, Phase 1 step 2)
+
+**Decided** Nov 4 (`DECISIONS.md`, "ECS query DSL in Phase 1"). The markers other than `!` are my judgment.
+
+`DslQuery::parse(&world, "Position, Velocity, !Frozen")` compiles text to the same `QueryPlan` a typed query makes, so equal terms give equal plans in any order (`docs/design/ecs.md`, G7).
+
+| Text | Means | Typed equivalent |
+| --- | --- | --- |
+| `Position` | reads it | `&Position` |
+| `mut Position` | writes it | `&mut Position` |
+| `?Position` | reads it if there | `Option<&Position>` |
+| `?mut Position` | writes it if there | `Option<&mut Position>` |
+| `with Frozen` | must have it | `With<Frozen>` |
+| `!Frozen` | must lack it | `Without<Frozen>` |
+| `off Stunned` | must have it off | `Disabled<Stunned>` |
+
+- **Names:** a component's short name, or its full path if two share one. The shared kinds are `Shared<Team>`, `ConstShared<Team>` and `PerChunk<Bounds>`.
+- **Answers:** `entities(&world)` and `count(&world)`, or `try_entities` and `try_count`, which return an error on another world. Field values come with Phase 3's reflection.
+- **Read-only and uncached:** parsing and answering take `&World` and change nothing. Each answer tests every archetype, so a query finds archetypes made after it.
+- **Errors, each naming the text and column:** `Empty`, `EmptyTerm`, `BadTerm`, `UnknownComponent`, `AmbiguousName` (listing the paths), `Aliased`, `Contradiction`, `NotEnableable`, `AnotherWorld`, and `NotYet` for relation, added and changed terms, which say they arrive in Phase 2.
+- **`describe(&world)`** reads a plan back in words.
+- **Refused where a typed query isn't:** a query no row could satisfy, such as `Position, !Position`, is an error here, since an agent's typo should say so rather than quietly match nothing. A typed query with the same terms builds and matches nothing.
+
+Tests: `tests/dsl.rs`.
