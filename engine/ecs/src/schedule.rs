@@ -14,7 +14,7 @@ use crate::dsl::short_name;
 use crate::query::{Query, QueryData, QueryFilter, QueryPlan, QueryState};
 use crate::world::World;
 use std::any::TypeId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
@@ -38,6 +38,13 @@ pub enum ScheduleError {
     Cycle { systems: Vec<String> },
     /// A run condition writes something or records commands.
     ConditionWrites { system: String, data: String },
+    /// Two systems fight over this data with no order between them, so the result would depend on
+    /// which ran first.
+    Ambiguity {
+        first: String,
+        second: String,
+        data: Vec<String>,
+    },
 }
 
 impl fmt::Display for ScheduleError {
@@ -76,6 +83,20 @@ impl fmt::Display for ScheduleError {
                 f,
                 "a run condition on system `{system}` uses `{data}` to change something, and a \
                  condition may only read"
+            ),
+            ScheduleError::Ambiguity {
+                first,
+                second,
+                data,
+            } => write!(
+                f,
+                "systems `{first}` and `{second}` both use {}, at least one to change it, with no \
+                 order between them; order them with `.after` or `.before`, or accept either order \
+                 with `.ambiguous_with`",
+                data.iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         }
     }
@@ -118,6 +139,25 @@ impl SystemAccess {
             || b.required.iter().any(|id| a.excluded.contains(id))
     }
 
+    /// The components two queries could reach at once with at least one writing.
+    fn query_clashes(a: &QueryPlan, b: &QueryPlan) -> Vec<ComponentId> {
+        if Self::apart(a, b) {
+            return Vec::new();
+        }
+        let clash = |writer: &QueryPlan, other: &QueryPlan| {
+            let touched = |id: &&ComponentId| other.reads.contains(id) || other.writes.contains(id);
+            writer
+                .writes
+                .iter()
+                .filter(touched)
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        let mut found = clash(a, b);
+        found.extend(clash(b, a));
+        found
+    }
+
     /// The names of the data this system's own parameters would alias.
     fn conflicts(&self, components: &Components) -> Vec<String> {
         let mut found = Vec::new();
@@ -131,15 +171,7 @@ impl SystemAccess {
         }
         for (i, a) in self.queries.iter().enumerate() {
             for b in &self.queries[i + 1..] {
-                if Self::apart(a, b) {
-                    continue;
-                }
-                let clash = |writer: &QueryPlan, other: &QueryPlan| -> Vec<ComponentId> {
-                    let touched =
-                        |id: &&ComponentId| other.reads.contains(id) || other.writes.contains(id);
-                    writer.writes.iter().filter(touched).copied().collect()
-                };
-                for id in clash(a, b).into_iter().chain(clash(b, a)) {
+                for id in Self::query_clashes(a, b) {
                     note(components.info(id).short_name());
                 }
             }
@@ -152,6 +184,49 @@ impl SystemAccess {
             }
         }
         found
+    }
+
+    /// The names of the data two systems would fight over, were they to run in either order.
+    fn clashes_with(&self, other: &SystemAccess, components: &Components) -> Vec<String> {
+        let mut found = Vec::new();
+        for a in &self.queries {
+            for b in &other.queries {
+                for id in Self::query_clashes(a, b) {
+                    let name = components.info(id).short_name();
+                    if !found.contains(&name) {
+                        found.push(name);
+                    }
+                }
+            }
+        }
+        let mut resource =
+            |writes: &[ResourceUse], reads: &[ResourceUse], writes_too: &[ResourceUse]| {
+                for write in writes {
+                    let touched = reads.iter().chain(writes_too).any(|r| r.id == write.id);
+                    if touched && !found.contains(&write.name) {
+                        found.push(write.name.clone());
+                    }
+                }
+            };
+        resource(
+            &self.resource_writes,
+            &other.resource_reads,
+            &other.resource_writes,
+        );
+        resource(
+            &other.resource_writes,
+            &self.resource_reads,
+            &self.resource_writes,
+        );
+        found
+    }
+
+    /// Whether this system touches anything an exclusive system could change under it.
+    fn touches_anything(&self) -> bool {
+        !self.queries.is_empty()
+            || !self.resource_reads.is_empty()
+            || !self.resource_writes.is_empty()
+            || self.commands
     }
 
     /// What a condition uses to change something.
@@ -510,6 +585,8 @@ struct Place {
     before: Vec<String>,
     after: Vec<String>,
     sets: Vec<String>,
+    /// Labels it accepts either order against.
+    ambiguous_with: Vec<String>,
     conditions: Vec<Box<dyn System<bool>>>,
 }
 
@@ -550,6 +627,14 @@ pub trait IntoSystem<Marker>: Sized {
     fn in_set(self, set: &str) -> SystemConfig {
         let mut config = self.config();
         config.place.sets.push(set.to_owned());
+        config
+    }
+
+    /// Accepts either order against the named system, or each system of the named set, though they
+    /// fight over data. They still never run at once.
+    fn ambiguous_with(self, label: &str) -> SystemConfig {
+        let mut config = self.config();
+        config.place.ambiguous_with.push(label.to_owned());
         config
     }
 
@@ -619,6 +704,8 @@ struct Built {
     world: u64,
     steps: Vec<Step>,
     sync_points: u32,
+    /// Pairs that fight over data but opted out of ordering, in words.
+    either_order: Vec<String>,
 }
 
 /// Systems in an order, with sync points where they're needed.
@@ -703,12 +790,96 @@ impl Schedule {
         self.check_systems(world, &mut errors);
         let labels = self.labels(&mut errors);
         let order = self.order_systems(&labels, &mut errors);
+        let waived = self.waived_pairs(&labels, &mut errors);
+        // A bad name leaves orders out, which would report ambiguities that aren't there.
+        let names_ok = !errors.iter().any(|error| {
+            matches!(
+                error,
+                ScheduleError::UnknownLabel { .. } | ScheduleError::DuplicateName { .. }
+            )
+        });
+        let mut either_order = Vec::new();
+        let mut built = None;
+        if let Some((order, edges)) = order
+            && names_ok
+        {
+            let follows = reach(&order, &edges);
+            either_order = self.check_ambiguity(world, &follows, &waived, &mut errors);
+            built = Some((order, follows));
+        }
         if !errors.is_empty() {
             return Err(errors);
         }
-        let order = order.expect("no errors means an order");
-        self.finish(world, order);
+        let (order, follows) = built.expect("no errors means an order");
+        self.finish(world, &order, &follows, either_order);
         Ok(())
+    }
+
+    /// The pairs that accepted either order, by index, lower first.
+    fn waived_pairs(
+        &self,
+        labels: &BTreeMap<String, Vec<usize>>,
+        errors: &mut Vec<ScheduleError>,
+    ) -> BTreeSet<(usize, usize)> {
+        let mut waived = BTreeSet::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            for label in &entry.place.ambiguous_with {
+                match labels.get(label) {
+                    Some(others) => {
+                        for other in others {
+                            waived.insert((index.min(*other), index.max(*other)));
+                        }
+                    }
+                    None => errors.push(ScheduleError::UnknownLabel {
+                        system: entry.name.clone(),
+                        label: label.clone(),
+                        known: labels.keys().cloned().collect(),
+                    }),
+                }
+            }
+        }
+        waived
+    }
+
+    /// Reports each pair that fights over data with no order between them, in the order added, and
+    /// returns the waived ones in words.
+    fn check_ambiguity(
+        &self,
+        world: &World,
+        follows: &[Vec<bool>],
+        waived: &BTreeSet<(usize, usize)>,
+        errors: &mut Vec<ScheduleError>,
+    ) -> Vec<String> {
+        let mut by_added: Vec<usize> = (0..self.entries.len()).collect();
+        by_added.sort_by_key(|i| self.entries[*i].added);
+        let mut either_order = Vec::new();
+        for (place, a) in by_added.iter().enumerate() {
+            for b in &by_added[place + 1..] {
+                if follows[*a][*b] || follows[*b][*a] {
+                    continue;
+                }
+                let (first, second) = (&self.entries[*a], &self.entries[*b]);
+                let data = first.clashes_with(second, &world.components);
+                if data.is_empty() {
+                    continue;
+                }
+                if waived.contains(&((*a).min(*b), (*a).max(*b))) {
+                    either_order.push(format!(
+                        "either order: {}, {} over {}",
+                        first.name,
+                        second.name,
+                        data.join(", ")
+                    ));
+                } else {
+                    errors.push(ScheduleError::Ambiguity {
+                        first: first.name.clone(),
+                        second: second.name.clone(),
+                        data,
+                    });
+                }
+            }
+        }
+        either_order
     }
 
     /// Initializes each system's parameters and checks them.
@@ -855,20 +1026,14 @@ impl Schedule {
     }
 
     /// Puts the entries in order and works out the sync points.
-    fn finish(&mut self, world: &World, (order, edges): (Vec<usize>, Vec<Vec<usize>>)) {
+    fn finish(
+        &mut self,
+        world: &World,
+        order: &[usize],
+        follows: &[Vec<bool>],
+        either_order: Vec<String>,
+    ) {
         let count = order.len();
-        // Which entries each entry has to follow, directly or not, by old index.
-        let mut follows = vec![vec![false; count]; count];
-        for from in order.iter().rev() {
-            for to in &edges[*from] {
-                let below = follows[*to].clone();
-                let row = &mut follows[*from];
-                row[*to] = true;
-                for (cell, reached) in row.iter_mut().zip(below) {
-                    *cell |= reached;
-                }
-            }
-        }
         let mut steps = Vec::with_capacity(count);
         let mut sync_points = 0;
         let mut waiting: Vec<usize> = Vec::new();
@@ -898,6 +1063,7 @@ impl Schedule {
             world: world.id,
             steps,
             sync_points,
+            either_order,
         });
     }
 
@@ -965,7 +1131,41 @@ impl Schedule {
                 }
             }
         }
+        lines.extend(built.either_order.iter().cloned());
         lines.join("\n")
+    }
+}
+
+/// For each entry, which entries run after it, directly or not, by index. `order` is topological.
+fn reach(order: &[usize], edges: &[Vec<usize>]) -> Vec<Vec<bool>> {
+    let count = order.len();
+    let mut follows = vec![vec![false; count]; count];
+    for from in order.iter().rev() {
+        for to in &edges[*from] {
+            let below = follows[*to].clone();
+            let row = &mut follows[*from];
+            row[*to] = true;
+            for (cell, reached) in row.iter_mut().zip(below) {
+                *cell |= reached;
+            }
+        }
+    }
+    follows
+}
+
+impl Entry {
+    /// The data this entry would fight over with another, were they unordered.
+    fn clashes_with(&self, other: &Entry, components: &Components) -> Vec<String> {
+        let exclusive = |entry: &Entry| matches!(entry.body, Body::Exclusive(_));
+        // An exclusive system's parameters don't say what it does, so it takes on anything that
+        // touches the world, and any other exclusive system.
+        let whole_world = (exclusive(self)
+            && (exclusive(other) || other.access.touches_anything()))
+            || (exclusive(other) && self.access.touches_anything());
+        if whole_world {
+            return vec!["the whole world".to_owned()];
+        }
+        self.access.clashes_with(&other.access, components)
     }
 }
 
@@ -1018,5 +1218,151 @@ impl ExclusiveOrder<'_> {
     pub fn in_set(self, set: &str) -> Self {
         self.place.sets.push(set.to_owned());
         self
+    }
+
+    /// Accepts either order against the named system, or each system of the named set.
+    pub fn ambiguous_with(self, label: &str) -> Self {
+        self.place.ambiguous_with.push(label.to_owned());
+        self
+    }
+}
+
+/// When a group of systems runs, tying them to the engine's subsystems (`docs/design/ecs.md`,
+/// "Scheduling and parallelism"). The six are fixed, and a game uses sets inside one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Phase {
+    Input,
+    PrePhysics,
+    Physics,
+    PostPhysics,
+    Presentation,
+    FrameEnd,
+}
+
+impl Phase {
+    /// What each fixed step runs, in order.
+    pub const STEP: [Phase; 4] = [
+        Phase::Input,
+        Phase::PrePhysics,
+        Phase::Physics,
+        Phase::PostPhysics,
+    ];
+
+    /// What each frame runs, in order.
+    pub const FRAME: [Phase; 2] = [Phase::Presentation, Phase::FrameEnd];
+
+    /// All six, in order.
+    pub const ALL: [Phase; 6] = [
+        Phase::Input,
+        Phase::PrePhysics,
+        Phase::Physics,
+        Phase::PostPhysics,
+        Phase::Presentation,
+        Phase::FrameEnd,
+    ];
+}
+
+impl fmt::Display for Phase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Phase::Input => "input",
+            Phase::PrePhysics => "pre-physics",
+            Phase::Physics => "physics",
+            Phase::PostPhysics => "post-physics",
+            Phase::Presentation => "presentation",
+            Phase::FrameEnd => "frame end",
+        })
+    }
+}
+
+/// A problem with one phase's schedule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhaseError {
+    pub phase: Phase,
+    pub error: ScheduleError,
+}
+
+impl fmt::Display for PhaseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "in the {} phase: {}", self.phase, self.error)
+    }
+}
+
+impl std::error::Error for PhaseError {}
+
+/// One schedule per phase. A game's `step` calls [`Phases::run_step`] and each frame calls
+/// [`Phases::run_frame`], so the host's fixed-step loop stays the only clock (`DECISIONS.md`, "ECS
+/// phases"). Each phase has its own graph: phases already order systems across them, so there's no
+/// ambiguity between phases, an order can't name a system in another, and commands apply by the end
+/// of the phase that recorded them.
+#[derive(Debug, Default)]
+pub struct Phases {
+    schedules: [Schedule; 6],
+}
+
+impl Phases {
+    pub fn new() -> Phases {
+        Phases::default()
+    }
+
+    /// Adds a system to a phase. It needs a [`Phases::build`] before they run again.
+    pub fn add<Marker>(&mut self, phase: Phase, system: impl IntoSystem<Marker>) {
+        self.schedules[phase as usize].add(system);
+    }
+
+    /// Adds an exclusive system to a phase. See [`Schedule::add_exclusive`].
+    pub fn add_exclusive(
+        &mut self,
+        phase: Phase,
+        name: &str,
+        system: impl FnMut(&mut World) + Send + 'static,
+    ) -> ExclusiveOrder<'_> {
+        self.schedules[phase as usize].add_exclusive(name, system)
+    }
+
+    /// Builds every phase, reporting every problem in all of them.
+    pub fn build(&mut self, world: &mut World) -> Result<(), Vec<PhaseError>> {
+        let mut errors = Vec::new();
+        for phase in Phase::ALL {
+            if let Err(found) = self.schedules[phase as usize].build(world) {
+                errors.extend(found.into_iter().map(|error| PhaseError { phase, error }));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// Runs one fixed step: input, pre-physics, physics, post-physics.
+    pub fn run_step(&mut self, world: &mut World) {
+        for phase in Phase::STEP {
+            self.schedules[phase as usize].run(world);
+        }
+    }
+
+    /// Runs one frame's phases: presentation, frame end.
+    pub fn run_frame(&mut self, world: &mut World) {
+        for phase in Phase::FRAME {
+            self.schedules[phase as usize].run(world);
+        }
+    }
+
+    /// One phase's schedule, to read.
+    pub fn schedule(&self, phase: Phase) -> &Schedule {
+        &self.schedules[phase as usize]
+    }
+
+    /// Every phase's built order in words, for an agent to read back.
+    pub fn describe(&self, world: &World) -> String {
+        Phase::ALL
+            .iter()
+            .map(|phase| {
+                let schedule = &self.schedules[*phase as usize];
+                format!("{phase}:\n{}", schedule.describe(world))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }

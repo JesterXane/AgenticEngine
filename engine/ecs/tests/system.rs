@@ -160,8 +160,8 @@ fn log_world() -> World {
 fn systems_run_in_the_order_added_unless_told_otherwise() {
     let mut world = log_world();
     let mut schedule = Schedule::new();
-    schedule.add(log_a);
-    schedule.add(log_b);
+    schedule.add(log_a.ambiguous_with("log_b").ambiguous_with("log_c"));
+    schedule.add(log_b.ambiguous_with("log_c"));
     schedule.add(log_c);
     run_once(&mut world, &mut schedule);
     assert_eq!(world.resource::<Log>().unwrap().0, ["a", "b", "c"]);
@@ -192,7 +192,7 @@ fn a_set_orders_its_members_together() {
     let mut schedule = Schedule::new();
     schedule.add(log_a.after("early"));
     schedule.add(log_b.in_set("early"));
-    schedule.add(log_c.in_set("early"));
+    schedule.add(log_c.in_set("early").ambiguous_with("log_b"));
     run_once(&mut world, &mut schedule);
     assert_eq!(world.resource::<Log>().unwrap().0, ["b", "c", "a"]);
 }
@@ -413,7 +413,7 @@ fn an_exclusive_system_gets_the_whole_world_at_a_sync_point() {
     world.insert_resource(0u32);
     let mut schedule = Schedule::new();
     schedule.add(make);
-    schedule.add_exclusive("exclusive", exclusive);
+    schedule.add_exclusive("exclusive", exclusive).after("make");
     schedule.build(&mut world).unwrap();
     schedule.run(&mut world);
     assert_eq!(world.resource::<u32>(), Some(&2), "make's spawn came first");

@@ -236,7 +236,7 @@ schedule.run(&mut world);
 
 - **Building** reads every system's access before anything runs, and returns every problem at once as `ScheduleError`: `Conflict` (naming the system and data), `MissingResource`, `UnknownLabel` (listing what exists), `DuplicateName`, `Cycle` (naming only the systems in it) and `ConditionWrites`.
 - **Names:** a system is named after its function, and `.named("x")` renames it. A closure needs one to be ordered against. Sets share the names' form, and a set and a system can't share a name.
-- **Order:** `.after(label)`, `.before(label)` and `.in_set(set)`. Among systems ready to run, the earliest added goes first (my judgment; step 4 refuses unordered conflicts).
+- **Order:** `.after(label)`, `.before(label)` and `.in_set(set)`. Among systems ready to run, the earliest added goes first (my judgment).
 - **Run conditions:** `.run_if(condition)`, a function returning `bool` with its own parameters, which may only read. Its reads count toward the system's access. It may read what its own system writes, since it finishes first. All of a system's conditions run each time, and all have to hold.
 - **Resources:** `World::insert_resource`, `resource`, `resource_mut` and `remove_resource`. Any `Send + Sync + 'static` type can be one. Removing one a built schedule needs panics at the next run, naming it.
 - **Commands:** `Commands` has every method of `CommandBuffer`. Buffers apply as one batch, in system order, so an entity still moves once per batch.
@@ -251,6 +251,37 @@ schedule.run(&mut world);
 
 **Per-chunk access.** `ChunkRef<T>` and `ChunkMut<T>` sit with the filters: `Query<&Health, ChunkMut<Bounds>>`. They declare access and change no matching, so `per_chunk` still returns `None` for a chunk without one.
 
-Ambiguity detection between systems comes with step 4, and running systems in parallel with step 5. Set-wide orders and conditions aren't built: a set is a name for its members.
+Running systems in parallel comes with step 5. Set-wide orders and conditions aren't built: a set is a name for its members.
 
 Tests: `tests/system.rs`, and `undeclared` in `tests/query.rs`.
+
+## Ambiguity and phases (`schedule`, Phase 1 step 4)
+
+**Decided** Nov 4 (`DECISIONS.md`, "ECS ambiguity detection" and "ECS phases").
+
+**Ambiguity.** Two systems in one schedule with no order between them, directly or through others, whose access clashes fail the build with `ScheduleError::Ambiguity`, naming both and everything they fight over. Every such pair is reported.
+
+- **A clash** is a write beside a read or write of one component, per-chunk value or resource, including what run conditions read. Two reads aren't one. Queries kept in different archetypes by a filter don't clash, which only a plain component can do; enable bits and sparse sets tell rows apart, not archetypes.
+- **Opting out, per pair:** `a.ambiguous_with("b")`, from either side, accepts either order. Against a set, it covers each pair with its members. The pair still runs in the order added, it won't run at once in step 5, and `describe` lists it as `either order: a, b over Log`.
+- **Commands aren't a clash** (my judgment): they apply in system order at a sync point, so the result is settled, and no data is reached while the systems run.
+- **Exclusive systems** clash with any other exclusive system, and with any system that has a query, a resource or commands, reported over `the whole world`. A system with no parameters has no quarrel with one (my judgment).
+- **A bad name holds the check back:** an unknown or repeated name leaves orders out, which would report ambiguities that aren't there, so those errors come first.
+
+**Phases.** `Phases` holds one `Schedule` for each of the plan's six: `Phase::Input`, `PrePhysics`, `Physics`, `PostPhysics`, `Presentation` and `FrameEnd`.
+
+```rust
+let mut phases = Phases::new();
+phases.add(Phase::Physics, integrate);
+phases.add(Phase::Presentation, sync_scene);
+phases.build(&mut world)?;
+
+phases.run_step(&mut world);  // from a game's `step`: input through post-physics
+phases.run_frame(&mut world); // each frame: presentation, frame end
+```
+
+- **The host's loop stays the only clock.** `engine-ecs` has no window code and no accumulator.
+- **Each phase has its own graph,** so there's no ambiguity between phases, one function can run in two, and an order can't name a system in another phase (`UnknownLabel`). Commands apply by the end of the phase that recorded them.
+- **Errors:** `build` reports every problem in every phase, as `PhaseError { phase, error }`, naming the phase.
+- **`describe(&world)`** gives every phase in order.
+
+Tests: `tests/phases.rs`.
