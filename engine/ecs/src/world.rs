@@ -10,9 +10,10 @@ use crate::component::{
 use crate::entity::{Entities, Entity, Location};
 use crate::error::EcsError;
 use crate::fast_hash::FastMap;
+use crate::resource::Resources;
 use crate::shared::{SharedRef, SharedStores};
 use crate::sparse::SparseSets;
-use crate::storage::{Doomed, RowWriter, tag_value, take_tag};
+use crate::storage::{Doomed, RowWriter, SyncCell, tag_value, take_tag};
 use std::any::TypeId;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -69,6 +70,7 @@ pub struct World {
     /// chunk's group is fixed by its value.
     pub(crate) const_values: SharedStores,
     pub(crate) sparse: SparseSets,
+    pub(crate) resources: Resources,
     transitions_computed: u64,
     row_moves: u64,
     /// Tables `apply_all` reuses from one sync point to the next.
@@ -143,6 +145,7 @@ impl World {
             shared: SharedStores::default(),
             const_values: SharedStores::default(),
             sparse: SparseSets::default(),
+            resources: Resources::default(),
             transitions_computed: 0,
             row_moves: 0,
             fold: Fold::default(),
@@ -778,6 +781,26 @@ impl World {
     /// Where a live entity is.
     pub fn location(&self, entity: Entity) -> Option<Location> {
         self.entities.location(entity)
+    }
+
+    /// Sets a resource, one value per type, returning the old value.
+    pub fn insert_resource<T: Send + Sync + 'static>(&mut self, value: T) -> Option<T> {
+        self.resources.insert(value)
+    }
+
+    /// A resource's value, if it's set.
+    pub fn resource<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.resources.cell::<T>().map(SyncCell::shared)
+    }
+
+    /// A resource's value to change, if it's set.
+    pub fn resource_mut<T: Send + Sync + 'static>(&mut self) -> Option<&mut T> {
+        self.resources.cell_mut::<T>().map(SyncCell::get_mut)
+    }
+
+    /// Takes a resource out. A schedule needing it will panic when it next runs, naming it.
+    pub fn remove_resource<T: Send + Sync + 'static>(&mut self) -> Option<T> {
+        self.resources.remove()
     }
 
     /// Adds a component type ahead of its first use. [`World::spawn`] does this itself, but

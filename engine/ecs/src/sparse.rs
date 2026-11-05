@@ -7,6 +7,7 @@
 use crate::component::Component;
 use crate::entity::Entity;
 use crate::fast_hash::FastMap;
+use crate::storage::SyncCell;
 use std::any::{Any, TypeId};
 
 /// Slots per page of the index, so a set touching few slots allocates few pages (my judgment).
@@ -17,7 +18,7 @@ pub struct SparseSet<T> {
     /// Per page, per slot: the dense position plus one, or 0 for none.
     pages: Vec<Option<Box<[u32; PAGE_SLOTS]>>>,
     entities: Vec<Entity>,
-    values: Vec<T>,
+    values: Vec<SyncCell<T>>,
 }
 
 impl<T> SparseSet<T> {
@@ -51,10 +52,10 @@ impl<T> SparseSet<T> {
     /// Adds or replaces a value, returning the old one.
     fn insert(&mut self, entity: Entity, value: T) -> Option<T> {
         if let Some(position) = self.position(entity) {
-            return Some(std::mem::replace(&mut self.values[position], value));
+            return Some(std::mem::replace(self.values[position].get_mut(), value));
         }
         self.entities.push(entity);
-        self.values.push(value);
+        self.values.push(SyncCell::new(value));
         let plus_one = u32::try_from(self.values.len()).expect("under 2^32 sparse values");
         self.set_position(entity, plus_one);
         None
@@ -68,23 +69,21 @@ impl<T> SparseSet<T> {
         if let Some(moved) = self.entities.get(position).copied() {
             self.set_position(moved, position as u32 + 1);
         }
-        Some(value)
-    }
-}
-
-impl<T> SparseSet<T> {
-    /// A pointer to an entity's value, for a query reading rows. It goes through a shared reference
-    /// and takes no reference to the values, so other rows' borrows stay valid.
-    pub(crate) fn value_ptr(&self, entity: Entity) -> Option<*const T> {
-        let position = self.position(entity)?;
-        Some(self.values.as_ptr().wrapping_add(position))
+        Some(value.into_inner())
     }
 
-    /// A pointer to an entity's value, for a query writing rows. It takes no reference to the values,
-    /// so other rows' borrows stay valid.
-    pub(crate) fn value_ptr_mut(&mut self, entity: Entity) -> Option<*mut T> {
+    /// A pointer to an entity's value, for a query's row, which may read or write it. It takes no
+    /// reference to the values, so other rows' borrows stay valid, and each value is in a cell, so a
+    /// write through it is allowed.
+    pub(crate) fn value_ptr(&self, entity: Entity) -> Option<*mut T> {
         let position = self.position(entity)?;
-        Some(self.values.as_mut_ptr().wrapping_add(position))
+        Some(
+            self.values
+                .as_ptr()
+                .wrapping_add(position)
+                .cast::<T>()
+                .cast_mut(),
+        )
     }
 }
 
@@ -158,19 +157,11 @@ impl SparseSets {
             .expect("sets are keyed by their type")
     }
 
-    /// A pointer to the set of `T` for reading, or null if it has never held a value.
+    /// A pointer to the set of `T`, or null if it has never held a value.
     pub(crate) fn raw_set<T: Component>(&self) -> *const SparseSet<T> {
         match self.set::<T>() {
             Some(set) => set,
             None => std::ptr::null(),
-        }
-    }
-
-    /// A pointer to the set of `T` for writing, or null if it has never held a value.
-    pub(crate) fn raw_set_mut<T: Component>(&mut self) -> *mut SparseSet<T> {
-        match self.existing_mut::<T>() {
-            Some(set) => set,
-            None => std::ptr::null_mut(),
         }
     }
 
@@ -185,13 +176,14 @@ impl SparseSets {
 
     pub fn get<T: Component>(&self, entity: Entity) -> Option<&T> {
         let set = self.set::<T>()?;
-        set.position(entity).map(|position| &set.values[position])
+        set.position(entity)
+            .map(|position| set.values[position].shared())
     }
 
     pub fn get_mut<T: Component>(&mut self, entity: Entity) -> Option<&mut T> {
         let set = self.existing_mut::<T>()?;
         let position = set.position(entity)?;
-        Some(&mut set.values[position])
+        Some(set.values[position].get_mut())
     }
 
     /// How many entities have a value of `T`.
@@ -203,7 +195,7 @@ impl SparseSets {
     pub fn for_each<T: Component>(&mut self, mut visit: impl FnMut(Entity, &mut T)) {
         if let Some(set) = self.existing_mut::<T>() {
             for (entity, value) in set.entities.iter().zip(&mut set.values) {
-                visit(*entity, value);
+                visit(*entity, value.get_mut());
             }
         }
     }

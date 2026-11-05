@@ -3,7 +3,8 @@
 //! A [`QueryState`] keeps the list of archetypes it matches, testing each new archetype once. It is
 //! checked for aliasing when it's built (`DECISIONS.md`, "ECS aliasing checks"). Its terms are in
 //! [`crate::storage`]: `&T`, `&mut T`, `Option<term>`, `Entity`, [`Has`], and the filters [`With`],
-//! [`Without`] and [`Disabled`]. A row whose enableable component is off counts as not having it.
+//! [`Without`], [`Disabled`], [`ChunkRef`] and [`ChunkMut`]. A row whose enableable component is off
+//! counts as not having it. A [`Query`] is one of these as a system's parameter.
 
 use crate::archetype::{Archetype, GroupKey};
 use crate::bundle::PerChunk;
@@ -11,12 +12,14 @@ use crate::component::{ChunkComponent, Component, ComponentId, Components, Share
 use crate::entity::Entity;
 use crate::shared::{SharedRef, SharedStores};
 use crate::sparse::SparseSets;
-use crate::storage::{Chunk, ChunkLayout, ChunkRows, Terms, rows_for_query};
+use crate::storage::{Chunk, ChunkLayout, ChunkRows, Terms, one_row, rows_for_query};
 use crate::world::World;
 use std::any::TypeId;
 
 pub use crate::bundle::{ConstShared, Shared};
-pub use crate::storage::{Disabled, Has, QueryData, QueryFilter, With, Without};
+pub use crate::storage::{
+    ChunkMut, ChunkRef, Disabled, Has, QueryData, QueryFilter, ReadOnlyQueryData, With, Without,
+};
 
 /// What a query means, independent of how it was written: a typed query and a query's text with the
 /// same terms make equal plans (`docs/design/ecs.md`, G7). Each list is sorted, with no repeats.
@@ -162,6 +165,8 @@ pub struct QueryState<D: QueryData, F: QueryFilter = ()> {
     filter_ids: F::Ids,
     plan: QueryPlan,
     matched: Vec<Matched<D, F>>,
+    /// Per tested archetype, its place in `matched`, or `NOT_MATCHED`.
+    by_archetype: Vec<u32>,
     /// Archetypes below this number have been tested.
     next_archetype: u32,
     tested: u64,
@@ -176,36 +181,52 @@ impl<D: QueryData, F: QueryFilter> std::fmt::Debug for QueryState<D, F> {
     }
 }
 
-/// Panics if the terms write a component they also read or write again, naming it.
-fn assert_no_alias(terms: &Terms, components: &Components) {
-    for (i, id) in terms.writes.iter().enumerate() {
-        let twice = terms.writes[..i].contains(id) || terms.reads.contains(id);
-        assert!(
-            !twice,
-            "a query names `{}` for writing along with another use of it, which would alias it",
-            components.info(*id).name
-        );
-    }
+/// In [`QueryState::by_archetype`], an archetype this query doesn't match.
+const NOT_MATCHED: u32 = u32::MAX;
+
+/// The first component the terms write and also read or write again.
+fn aliased_in(terms: &Terms) -> Option<ComponentId> {
+    terms
+        .writes
+        .iter()
+        .enumerate()
+        .find(|(i, id)| terms.writes[..*i].contains(id) || terms.reads.contains(id))
+        .map(|(_, id)| *id)
 }
 
 impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
     /// Builds a query, registering its components. Panics if its terms alias, naming the component.
     pub fn new(world: &mut World) -> Self {
+        let (state, aliased) = Self::for_system(world);
+        if let Some(id) = aliased {
+            panic!(
+                "a query names `{}` for writing along with another use of it, which would alias it",
+                world.components.info(id).name
+            );
+        }
+        state
+    }
+
+    /// Builds a query, and says which component its terms alias, if one. It mustn't be run if so: a
+    /// schedule reports this as an error, and never runs a schedule that has one.
+    pub(crate) fn for_system(world: &mut World) -> (Self, Option<ComponentId>) {
         let data_ids = D::ids(&mut world.components);
         let filter_ids = F::ids(&mut world.components);
         let mut terms = Terms::default();
         D::declare(data_ids, &mut terms);
         F::declare(filter_ids, &mut terms);
-        assert_no_alias(&terms, &world.components);
-        QueryState {
+        let aliased = aliased_in(&terms);
+        let state = QueryState {
             world: world.id,
             data_ids,
             filter_ids,
             plan: QueryPlan::from_terms(terms),
             matched: Vec::new(),
+            by_archetype: Vec::new(),
             next_archetype: 0,
             tested: 0,
-        }
+        };
+        (state, aliased)
     }
 
     /// What this query means, which a query's text with the same terms also compiles to.
@@ -236,32 +257,46 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             let has = |id: ComponentId| archetype.has(id);
             if self.plan.matches(archetype) {
                 let layout = archetype.layout();
+                self.by_archetype.push(self.matched.len() as u32);
                 self.matched.push(Matched {
                     archetype: index,
                     data: D::cache(self.data_ids, layout, &has),
                     filter: F::cache(self.filter_ids, layout, &has),
                 });
+            } else {
+                self.by_archetype.push(NOT_MATCHED);
             }
         }
         self.next_archetype = count;
     }
 
     /// Visits every qualifying row, in archetype, chunk and row order.
-    pub fn for_each(&mut self, world: &mut World, mut visit: impl for<'a> FnMut(D::Row<'a>)) {
-        self.for_each_chunk(world, |mut chunk| {
-            for row in chunk.iter_mut() {
-                visit(row);
-            }
-        });
+    pub fn for_each(&mut self, world: &mut World, visit: impl for<'a> FnMut(D::Row<'a>)) {
+        self.update(world);
+        self.visit_rows(world, visit);
     }
 
     /// Visits each non-empty chunk of the matching archetypes, in creation order.
     pub fn for_each_chunk(
         &mut self,
         world: &mut World,
-        mut visit: impl for<'a> FnMut(ChunkView<'a, D, F>),
+        visit: impl for<'a> FnMut(ChunkView<'a, D, F>),
     ) {
         self.update(world);
+        self.visit_chunks(world, visit);
+    }
+
+    fn visit_rows(&self, world: &World, mut visit: impl for<'a> FnMut(D::Row<'a>)) {
+        self.visit_chunks(world, |mut chunk| {
+            for row in chunk.iter_mut() {
+                visit(row);
+            }
+        });
+    }
+
+    /// The caller holds this query mutably, so two visits of one query can't overlap, and either holds
+    /// the world mutably or runs as a system, whose access a schedule's build checked.
+    fn visit_chunks(&self, world: &World, mut visit: impl for<'a> FnMut(ChunkView<'a, D, F>)) {
         let World {
             archetypes,
             components,
@@ -269,9 +304,8 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             sparse,
             ..
         } = world;
-        let sparse: *mut SparseSets = sparse;
         for matched in &self.matched {
-            archetypes[matched.archetype as usize].each_chunk(|chunk, layout, key| {
+            archetypes[matched.archetype as usize].each_chunk_shared(|chunk, layout, key| {
                 if !chunk.is_empty() {
                     visit(ChunkView {
                         chunk,
@@ -280,6 +314,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                         components,
                         const_values,
                         sparse,
+                        plan: &self.plan,
                         data: &matched.data,
                         filter: &matched.filter,
                     });
@@ -287,16 +322,86 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             });
         }
     }
+
+    /// One entity's row, if it's alive and qualifies. The caller keeps results from aliasing.
+    fn row_of<'a>(&'a self, world: &'a World, entity: Entity) -> Option<D::Row<'a>> {
+        let location = world.location(entity)?;
+        let archetype = location.archetype();
+        let place = *self.by_archetype.get(archetype as usize)?;
+        if place == NOT_MATCHED {
+            return None;
+        }
+        let matched = &self.matched[place as usize];
+        let archetype = &world.archetypes[archetype as usize];
+        one_row::<D, F>(
+            archetype.chunk(location.chunk()),
+            archetype.layout(),
+            &world.sparse,
+            &matched.data,
+            &matched.filter,
+            location.row(),
+            entity,
+        )
+    }
+}
+
+/// A query as a system's parameter. It can only be made by a schedule, whose build checks its access.
+pub struct Query<'w, 's, D: QueryData, F: QueryFilter = ()> {
+    world: &'w World,
+    state: &'s mut QueryState<D, F>,
+}
+
+impl<D: QueryData, F: QueryFilter> std::fmt::Debug for Query<'_, '_, D, F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Query").field("state", &self.state).finish()
+    }
+}
+
+impl<'w, 's, D: QueryData, F: QueryFilter> Query<'w, 's, D, F> {
+    /// Catches the query up on archetypes made since its last run.
+    #[inline]
+    pub(crate) fn new(world: &'w World, state: &'s mut QueryState<D, F>) -> Self {
+        state.update(world);
+        Query { world, state }
+    }
+
+    /// Visits every qualifying row, in archetype, chunk and row order.
+    pub fn for_each(&mut self, visit: impl for<'a> FnMut(D::Row<'a>)) {
+        self.state.visit_rows(self.world, visit);
+    }
+
+    /// Visits each non-empty chunk of the matching archetypes, in creation order.
+    pub fn for_each_chunk(&mut self, visit: impl for<'a> FnMut(ChunkView<'a, D, F>)) {
+        self.state.visit_chunks(self.world, visit);
+    }
+
+    /// One entity's row, if it's alive and qualifies. Looking it up is O(1).
+    pub fn get_mut(&mut self, entity: Entity) -> Option<D::Row<'_>> {
+        self.state.row_of(self.world, entity)
+    }
+
+    /// How many archetypes match so far.
+    pub fn matched_archetypes(&self) -> usize {
+        self.state.matched_archetypes()
+    }
+}
+
+impl<D: ReadOnlyQueryData, F: QueryFilter> Query<'_, '_, D, F> {
+    /// One entity's row, if it's alive and qualifies. Looking it up is O(1).
+    pub fn get(&self, entity: Entity) -> Option<D::Row<'_>> {
+        self.state.row_of(self.world, entity)
+    }
 }
 
 /// One chunk in a query's visit.
 pub struct ChunkView<'a, D: QueryData, F: QueryFilter> {
-    chunk: &'a mut Chunk,
+    chunk: &'a Chunk,
     layout: &'a ChunkLayout,
     key: &'a GroupKey,
     components: &'a Components,
     const_values: &'a SharedStores,
-    sparse: *mut SparseSets,
+    sparse: &'a SparseSets,
+    plan: &'a QueryPlan,
     data: &'a D::Cached,
     filter: &'a F::Cached,
 }
@@ -321,22 +426,44 @@ impl<D: QueryData, F: QueryFilter> ChunkView<'_, D, F> {
         rows_for_query::<D, F>(self.chunk, self.layout, self.sparse, self.data, self.filter)
     }
 
-    fn column_index<T: Component>(&self) -> Option<u32> {
-        let id = self.components.id_of(TypeId::of::<T>())?;
-        self.layout.column_of(id)
+    /// Panics unless this query declared a read or write of the component, so its access sets tell
+    /// the whole truth.
+    fn require_read(&self, id: ComponentId) {
+        assert!(
+            self.plan.reads.binary_search(&id).is_ok()
+                || self.plan.writes.binary_search(&id).is_ok(),
+            "this query doesn't declare `{name}`, so it can't reach it; add a term for it, such as \
+             `&{name}` or `ChunkRef<{name}>`",
+            name = self.components.info(id).name,
+        );
+    }
+
+    /// Panics unless this query declared a write of the component.
+    fn require_write(&self, id: ComponentId) {
+        assert!(
+            self.plan.writes.binary_search(&id).is_ok(),
+            "this query doesn't declare writing `{name}`, so it can't change it; add a term for it, \
+             such as `&mut {name}` or `ChunkMut<{name}>`",
+            name = self.components.info(id).name,
+        );
     }
 
     /// A column's live values, or `None` if this chunk has no such column. Every row is here,
-    /// including any a filter would skip.
+    /// including any a filter would skip. Panics if the query doesn't declare the component.
     pub fn column<T: Component>(&self) -> Option<&[T]> {
-        let index = self.column_index::<T>()?;
+        let id = self.components.id_of(TypeId::of::<T>())?;
+        self.require_read(id);
+        let index = self.layout.column_of(id)?;
         Some(self.chunk.column::<T>(self.layout, index))
     }
 
-    /// A column's live values to change, or `None` if this chunk has no such column.
+    /// A column's live values to change, or `None` if this chunk has no such column. Panics if the
+    /// query doesn't declare writing the component.
     pub fn column_mut<T: Component>(&mut self) -> Option<&mut [T]> {
-        let index = self.column_index::<T>()?;
-        Some(self.chunk.column_mut::<T>(self.layout, index))
+        let id = self.components.id_of(TypeId::of::<T>())?;
+        self.require_write(id);
+        let index = self.layout.column_of(id)?;
+        Some(self.chunk.column_for_write::<T>(self.layout, index))
     }
 
     /// This chunk's const-shared value, if its archetype has that component.
@@ -346,18 +473,21 @@ impl<D: QueryData, F: QueryFilter> ChunkView<'_, D, F> {
         self.const_values.get::<T>(SharedRef(*reference))
     }
 
-    /// This chunk's value of a chunk component, if its archetype has one.
+    /// This chunk's value of a chunk component, if its archetype has one. Panics unless the query
+    /// declares [`ChunkRef`] or [`ChunkMut`] of it.
     pub fn per_chunk<T: ChunkComponent>(&self) -> Option<&T> {
         let id = self.components.id_of(TypeId::of::<PerChunk<T>>())?;
+        self.require_read(id);
         let slot = self.layout.per_chunk_of(id)?;
         Some(self.chunk.per_chunk::<T>(self.layout, slot))
     }
 
     /// This chunk's value of a chunk component to change, if its archetype has one. A system can test
-    /// it before touching any row.
+    /// it before touching any row. Panics unless the query declares [`ChunkMut`] of it.
     pub fn per_chunk_mut<T: ChunkComponent>(&mut self) -> Option<&mut T> {
         let id = self.components.id_of(TypeId::of::<PerChunk<T>>())?;
+        self.require_write(id);
         let slot = self.layout.per_chunk_of(id)?;
-        Some(self.chunk.per_chunk_mut::<T>(self.layout, slot))
+        Some(self.chunk.per_chunk_for_write::<T>(self.layout, slot))
     }
 }

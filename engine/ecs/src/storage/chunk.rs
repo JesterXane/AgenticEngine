@@ -403,7 +403,8 @@ pub struct Chunk {
 // SAFETY: a chunk uniquely owns its block. Its values are all `Component`s, which are `Send +
 // Sync` (`CellSpec::of` and `RowWriter::write` both require that or the type's own spec).
 unsafe impl Send for Chunk {}
-// SAFETY: as above; `&Chunk` gives out only `&` to those values.
+// SAFETY: as above. `&Chunk` gives out `&` to those values, plus `&mut` through the crate's
+// `column_for_write` and `per_chunk_for_write`, whose callers keep readers and writers apart.
 unsafe impl Sync for Chunk {}
 
 impl Chunk {
@@ -490,7 +491,7 @@ impl Chunk {
     /// entity array lies apart from every column, so it can be read alongside them.
     pub fn entities_for_rows<'a>(&self, layout: &ChunkLayout) -> &'a [Entity] {
         // SAFETY: as in `entities`. The block outlives the visit that asked for this, and rows don't
-        // change during a visit, which holds the chunk mutably.
+        // change during a visit: structural changes need `&mut World`, which a visit keeps away.
         unsafe { std::slice::from_raw_parts(self.entity_at(layout, 0), self.len() as usize) }
     }
 
@@ -508,6 +509,24 @@ impl Chunk {
     pub fn column_mut<T: 'static>(&mut self, layout: &ChunkLayout, index: u32) -> &mut [T] {
         let column = layout.checked_column::<T>(index);
         // SAFETY: as in `column`, with `&mut self` for exclusive access.
+        unsafe {
+            std::slice::from_raw_parts_mut(self.at(column.offset).cast(), self.len() as usize)
+        }
+    }
+
+    /// A column's live values to change, for a query's chunk view, which holds this chunk shared.
+    ///
+    /// Safe to call only from within the crate, whose callers keep this condition: the query declared
+    /// a write of this component, and its checks keep anything else from reaching this column while
+    /// the result lives.
+    #[allow(clippy::mut_from_ref)]
+    pub(crate) fn column_for_write<T: 'static>(
+        &self,
+        layout: &ChunkLayout,
+        index: u32,
+    ) -> &mut [T] {
+        let column = layout.checked_column::<T>(index);
+        // SAFETY: as in `column`, and the condition above gives exclusive access to these cells.
         unsafe {
             std::slice::from_raw_parts_mut(self.at(column.offset).cast(), self.len() as usize)
         }
@@ -575,8 +594,24 @@ impl Chunk {
         unsafe { &mut *self.at(slot.offset).cast::<T>() }
     }
 
+    /// A chunk component's value to change, for a query's chunk view, which holds this chunk shared.
+    ///
+    /// Safe to call only from within the crate, whose callers keep this condition: the query declared
+    /// a write of this value, and its checks keep anything else from reaching it while the result
+    /// lives.
+    #[allow(clippy::mut_from_ref)]
+    pub(crate) fn per_chunk_for_write<T: 'static>(
+        &self,
+        layout: &ChunkLayout,
+        slot: u32,
+    ) -> &mut T {
+        let slot = layout.checked_slot::<T>(slot);
+        // SAFETY: as in `per_chunk`, and the condition above gives exclusive access to it.
+        unsafe { &mut *self.at(slot.offset).cast::<T>() }
+    }
+
     #[inline]
-    pub(super) fn base(&mut self) -> NonNull<u8> {
+    pub(super) fn base(&self) -> NonNull<u8> {
         self.block
     }
 

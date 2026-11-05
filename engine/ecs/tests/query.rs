@@ -4,7 +4,7 @@
 use engine_ecs::bundle::{ConstShared, PerChunk};
 use engine_ecs::component::{ChunkComponent, Component, SharedComponent, Storage};
 use engine_ecs::entity::Entity;
-use engine_ecs::query::{Disabled, Has, QueryState, With, Without};
+use engine_ecs::query::{ChunkMut, ChunkRef, Disabled, Has, QueryState, With, Without};
 use engine_ecs::world::World;
 
 #[cfg(target_arch = "wasm32")]
@@ -360,7 +360,7 @@ fn a_chunk_gives_its_const_value_and_chunk_component_once() {
         ));
     }
     let mut seen = Vec::new();
-    let mut query = QueryState::<&Health>::new(&mut world);
+    let mut query = QueryState::<&Health, ChunkMut<Bounds>>::new(&mut world);
     query.for_each_chunk(&mut world, |mut chunk| {
         let team = *chunk.const_shared::<Team>().unwrap();
         chunk.per_chunk_mut::<Bounds>().unwrap().0 = team.0 * 10;
@@ -368,10 +368,10 @@ fn a_chunk_gives_its_const_value_and_chunk_component_once() {
     });
     assert_eq!(seen, [(1, 3), (2, 2)]);
 
-    let mut query = QueryState::<Entity>::new(&mut world);
+    let mut query = QueryState::<Entity, ChunkRef<Bounds>>::new(&mut world);
     let mut values = Vec::new();
-    query.for_each_chunk(&mut world, |mut chunk| {
-        values.push(chunk.per_chunk_mut::<Bounds>().map(|b| b.0));
+    query.for_each_chunk(&mut world, |chunk| {
+        values.push(chunk.per_chunk::<Bounds>().map(|b| b.0));
     });
     assert_eq!(values, [Some(10), Some(20)]);
 }
@@ -381,7 +381,7 @@ fn a_chunks_columns_are_contiguous_and_aligned() {
     let mut world = World::new();
     world.spawn((Position(1.0), Health(1)));
     world.spawn((Position(2.0), Health(2)));
-    let mut query = QueryState::<&Position>::new(&mut world);
+    let mut query = QueryState::<&mut Position>::new(&mut world);
     query.for_each_chunk(&mut world, |mut chunk| {
         let positions = chunk.column::<Position>().unwrap();
         assert_eq!(positions.len(), 2);
@@ -509,4 +509,81 @@ fn a_sparse_write_beside_a_sparse_read_of_another_type() {
         }
         assert_eq!(rows[0].0.0 + rows[1].0.0, 33);
     });
+}
+
+/// A chunk view reaches only what its query declared, so the scheduler's access sets can be trusted.
+#[cfg(not(target_arch = "wasm32"))]
+mod undeclared {
+    use super::*;
+
+    fn one_row() -> World {
+        let mut world = World::new();
+        world.spawn((Position(1.0), Health(1), PerChunk::<Bounds>::new()));
+        world
+    }
+
+    #[test]
+    #[should_panic(expected = "Health")]
+    fn a_column_it_doesnt_declare() {
+        let mut world = one_row();
+        let mut query = QueryState::<&Position>::new(&mut world);
+        query.for_each_chunk(&mut world, |chunk| {
+            let _ = chunk.column::<Health>();
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "Position")]
+    fn writing_a_column_it_only_reads() {
+        let mut world = one_row();
+        let mut query = QueryState::<&Position>::new(&mut world);
+        query.for_each_chunk(&mut world, |mut chunk| {
+            let _ = chunk.column_mut::<Position>();
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "Bounds")]
+    fn a_per_chunk_value_it_doesnt_declare() {
+        let mut world = one_row();
+        let mut query = QueryState::<&Position>::new(&mut world);
+        query.for_each_chunk(&mut world, |chunk| {
+            let _ = chunk.per_chunk::<Bounds>();
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "Bounds")]
+    fn writing_a_per_chunk_value_it_only_reads() {
+        let mut world = one_row();
+        let mut query = QueryState::<&Position, ChunkRef<Bounds>>::new(&mut world);
+        query.for_each_chunk(&mut world, |mut chunk| {
+            let _ = chunk.per_chunk_mut::<Bounds>();
+        });
+    }
+}
+
+#[test]
+fn a_write_term_also_allows_reading() {
+    let mut world = World::new();
+    world.spawn((Position(1.0), PerChunk::<Bounds>::new()));
+    let mut query = QueryState::<&mut Position, ChunkMut<Bounds>>::new(&mut world);
+    query.for_each_chunk(&mut world, |chunk| {
+        assert_eq!(chunk.column::<Position>().unwrap()[0], Position(1.0));
+        assert!(chunk.per_chunk::<Bounds>().is_some());
+    });
+}
+
+#[test]
+fn a_per_chunk_term_changes_no_matching() {
+    let mut world = World::new();
+    world.spawn(Position(1.0));
+    world.spawn((Position(2.0), PerChunk::<Bounds>::new()));
+    let mut query = QueryState::<&Position, ChunkRef<Bounds>>::new(&mut world);
+    let mut found = Vec::new();
+    query.for_each_chunk(&mut world, |chunk| {
+        found.push(chunk.per_chunk::<Bounds>().copied())
+    });
+    assert_eq!(found.len(), 2);
+    assert!(found.contains(&None));
 }

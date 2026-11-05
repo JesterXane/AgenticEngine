@@ -165,6 +165,14 @@ impl Archetype {
         }
     }
 
+    /// Visits each chunk with what a query's view of it needs.
+    #[inline]
+    pub(crate) fn each_chunk_shared(&self, mut visit: impl FnMut(&Chunk, &ChunkLayout, &GroupKey)) {
+        for (chunk, group) in self.chunks.iter().zip(&self.chunk_groups) {
+            visit(chunk, &self.layout, &self.groups[*group as usize].key);
+        }
+    }
+
     /// Whether this archetype's chunks are grouped by const-shared values.
     #[inline]
     pub fn is_grouped(&self) -> bool {

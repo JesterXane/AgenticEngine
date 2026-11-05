@@ -219,3 +219,38 @@ Tests: `tests/query.rs`.
 - **Refused where a typed query isn't:** a query no row could satisfy, such as `Position, !Position`, is an error here, since an agent's typo should say so rather than quietly match nothing. A typed query with the same terms builds and matches nothing.
 
 Tests: `tests/dsl.rs`.
+
+## Systems and schedules (`schedule`, Phase 1 step 3)
+
+**Decided** Nov 4 (`DECISIONS.md`, "ECS aliasing checks" and "ECS systems"). A system is a plain function, and its parameters say what it touches: `Query<D, F>`, `Res<T>`, `ResMut<T>` and `Commands`, up to eight of them.
+
+```rust
+fn movement(mut q: Query<(&mut Position, &Velocity), Without<Frozen>>, time: Res<Time>) { /* ... */ }
+
+let mut schedule = Schedule::new();
+schedule.add(input);
+schedule.add(movement.after("input").run_if(|paused: Res<Paused>| !paused.0));
+schedule.build(&mut world)?;
+schedule.run(&mut world);
+```
+
+- **Building** reads every system's access before anything runs, and returns every problem at once as `ScheduleError`: `Conflict` (naming the system and data), `MissingResource`, `UnknownLabel` (listing what exists), `DuplicateName`, `Cycle` (naming only the systems in it) and `ConditionWrites`.
+- **Names:** a system is named after its function, and `.named("x")` renames it. A closure needs one to be ordered against. Sets share the names' form, and a set and a system can't share a name.
+- **Order:** `.after(label)`, `.before(label)` and `.in_set(set)`. Among systems ready to run, the earliest added goes first (my judgment; step 4 refuses unordered conflicts).
+- **Run conditions:** `.run_if(condition)`, a function returning `bool` with its own parameters, which may only read. Its reads count toward the system's access. It may read what its own system writes, since it finishes first. All of a system's conditions run each time, and all have to hold.
+- **Resources:** `World::insert_resource`, `resource`, `resource_mut` and `remove_resource`. Any `Send + Sync + 'static` type can be one. Removing one a built schedule needs panics at the next run, naming it.
+- **Commands:** `Commands` has every method of `CommandBuffer`. Buffers apply as one batch, in system order, so an entity still moves once per batch.
+- **Sync points** (the plan's "only where a later system needs the result"): one goes ahead of a system ordered, directly or not, after a system that recorded commands since the last one. What commands will do can't be known ahead of time, so an explicit order is how a system says it needs the result (my judgment). Every run also applies commands when it ends. `sync_points()` counts those between systems.
+- **Exclusive systems:** `add_exclusive(name, |world: &mut World| ...)` gets the whole world at a sync point, and can be ordered and named against.
+- **`describe(&world)`** gives the built order with each system's access and sync points, for an agent to read.
+- **`Schedule` is tied to its world:** running on another panics. `add` means another `build` is needed, and `run` panics until then.
+
+**Queries as parameters.** `Query` has `for_each`, `for_each_chunk`, `get_mut(entity)`, and `get(entity)` when its terms only read. Two queries in one system are allowed to write one component only if a filter keeps them in different archetypes (`With<T>` beside `Without<T>` on a plain `T`). Enable bits and sparse sets don't count, since a chunk view reaches a whole column.
+
+**How it stays sound.** Systems get the world by shared reference, so step 5 can run them side by side. Values are reached through what that reference doesn't cover: chunks' blocks, and `SyncCell`s holding sparse values and resources. `SystemParam` is sealed, since `fetch` sees the world during a run. Only the build's access checks keep these from overlapping, so a `ChunkView` panics, naming the component, if asked for a column or per-chunk value its query didn't declare.
+
+**Per-chunk access.** `ChunkRef<T>` and `ChunkMut<T>` sit with the filters: `Query<&Health, ChunkMut<Bounds>>`. They declare access and change no matching, so `per_chunk` still returns `None` for a chunk without one.
+
+Ambiguity detection between systems comes with step 4, and running systems in parallel with step 5. Set-wide orders and conditions aren't built: a set is a name for its members.
+
+Tests: `tests/system.rs`, and `undeclared` in `tests/query.rs`.

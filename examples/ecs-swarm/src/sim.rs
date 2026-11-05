@@ -202,7 +202,7 @@ pub struct Swarm {
     fading: Vec<Entity>,
     draining: QueryState<(Entity, &'static mut Life)>,
     moving: QueryState<(&'static mut Position, &'static mut Velocity)>,
-    aging: QueryState<(Entity, &'static mut Life)>,
+    aging: QueryState<(Entity, &'static mut Life), engine_ecs::query::ChunkMut<Turn>>,
     twinkle_rows: QueryState<Entity, engine_ecs::query::With<Life>>,
     drawing: QueryState<(&'static Position, Has<Glow>)>,
     hashing: QueryState<(Entity, &'static Position, &'static Velocity, &'static Life)>,

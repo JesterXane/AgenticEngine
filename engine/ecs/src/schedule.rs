@@ -1,0 +1,1022 @@
+//! Systems and their schedule (`docs/design/ecs.md`, "Scheduling and parallelism"; `DECISIONS.md`, "ECS
+//! aliasing checks" and "ECS systems").
+//!
+//! A system is a plain function whose parameters say what it touches: [`Query`], [`Res`], [`ResMut`]
+//! and [`Commands`]. Those parameters are read when the schedule builds, before anything runs, and a
+//! build reports every problem it finds at once.
+//!
+//! A system gets the world through a shared reference, as parallel systems will in step 5. Values are
+//! reached through the raw memory behind it, which the build's access checks keep from overlapping.
+
+use crate::commands::{CommandBuffer, Commands};
+use crate::component::{ComponentId, Components};
+use crate::dsl::short_name;
+use crate::query::{Query, QueryData, QueryFilter, QueryPlan, QueryState};
+use crate::world::World;
+use std::any::TypeId;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::marker::PhantomData;
+use std::ops::{Deref, DerefMut};
+
+/// Why a schedule wouldn't build.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScheduleError {
+    /// A system's parameters would alias this data.
+    Conflict { system: String, data: String },
+    /// A system or its condition needs a resource the world doesn't have.
+    MissingResource { system: String, resource: String },
+    /// An order or set names something that doesn't exist.
+    UnknownLabel {
+        system: String,
+        label: String,
+        known: Vec<String>,
+    },
+    /// Two systems, or a system and a set, share a name.
+    DuplicateName { name: String },
+    /// Orders that can't all hold.
+    Cycle { systems: Vec<String> },
+    /// A run condition writes something or records commands.
+    ConditionWrites { system: String, data: String },
+}
+
+impl fmt::Display for ScheduleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ScheduleError::Conflict { system, data } => write!(
+                f,
+                "system `{system}` writes `{data}` along with another use of it, which would alias \
+                 it; change one parameter, or keep two queries apart with `With` and `Without`"
+            ),
+            ScheduleError::MissingResource { system, resource } => write!(
+                f,
+                "system `{system}` needs the resource `{resource}`; add it with `insert_resource` \
+                 before building"
+            ),
+            ScheduleError::UnknownLabel {
+                system,
+                label,
+                known,
+            } => write!(
+                f,
+                "system `{system}` is ordered against `{label}`, which is no system or set here; \
+                 these exist: {}",
+                known.join(", ")
+            ),
+            ScheduleError::DuplicateName { name } => write!(
+                f,
+                "`{name}` names two things in this schedule; give one another name with `.named`"
+            ),
+            ScheduleError::Cycle { systems } => write!(
+                f,
+                "these systems are ordered in a circle: {}",
+                systems.join(", ")
+            ),
+            ScheduleError::ConditionWrites { system, data } => write!(
+                f,
+                "a run condition on system `{system}` uses `{data}` to change something, and a \
+                 condition may only read"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ScheduleError {}
+
+/// A resource a system uses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResourceUse {
+    id: TypeId,
+    name: String,
+}
+
+impl ResourceUse {
+    fn of<T: 'static>() -> ResourceUse {
+        ResourceUse {
+            id: TypeId::of::<T>(),
+            name: short_name(std::any::type_name::<T>()),
+        }
+    }
+}
+
+/// What a system touches, read from its parameters.
+#[derive(Clone, Debug, Default)]
+pub struct SystemAccess {
+    queries: Vec<QueryPlan>,
+    /// Components a query's terms alias within that one query.
+    aliased: Vec<ComponentId>,
+    resource_reads: Vec<ResourceUse>,
+    resource_writes: Vec<ResourceUse>,
+    commands: bool,
+}
+
+impl SystemAccess {
+    /// Whether two queries can never reach the same chunk. Enable bits and sparse sets tell rows
+    /// apart, but a chunk view reaches a whole column, so only an archetype's signature counts.
+    fn apart(a: &QueryPlan, b: &QueryPlan) -> bool {
+        a.required.iter().any(|id| b.excluded.contains(id))
+            || b.required.iter().any(|id| a.excluded.contains(id))
+    }
+
+    /// The names of the data this system's own parameters would alias.
+    fn conflicts(&self, components: &Components) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut note = |name: String| {
+            if !found.contains(&name) {
+                found.push(name);
+            }
+        };
+        for id in &self.aliased {
+            note(components.info(*id).short_name());
+        }
+        for (i, a) in self.queries.iter().enumerate() {
+            for b in &self.queries[i + 1..] {
+                if Self::apart(a, b) {
+                    continue;
+                }
+                let clash = |writer: &QueryPlan, other: &QueryPlan| -> Vec<ComponentId> {
+                    let touched =
+                        |id: &&ComponentId| other.reads.contains(id) || other.writes.contains(id);
+                    writer.writes.iter().filter(touched).copied().collect()
+                };
+                for id in clash(a, b).into_iter().chain(clash(b, a)) {
+                    note(components.info(id).short_name());
+                }
+            }
+        }
+        for (i, write) in self.resource_writes.iter().enumerate() {
+            let again = self.resource_writes[..i].iter().any(|w| w.id == write.id)
+                || self.resource_reads.iter().any(|r| r.id == write.id);
+            if again {
+                note(write.name.clone());
+            }
+        }
+        found
+    }
+
+    /// What a condition uses to change something.
+    fn writes(&self, components: &Components) -> Vec<String> {
+        let mut found = Vec::new();
+        for query in &self.queries {
+            found.extend(
+                query
+                    .writes
+                    .iter()
+                    .map(|id| components.info(*id).short_name()),
+            );
+        }
+        found.extend(self.resource_writes.iter().map(|w| w.name.clone()));
+        if self.commands {
+            found.push("Commands".to_owned());
+        }
+        found
+    }
+
+    fn merge(&mut self, other: &SystemAccess) {
+        self.queries.extend(other.queries.iter().cloned());
+        self.aliased.extend(other.aliased.iter().copied());
+        self.resource_reads
+            .extend(other.resource_reads.iter().cloned());
+        self.resource_writes
+            .extend(other.resource_writes.iter().cloned());
+        self.commands |= other.commands;
+    }
+
+    /// The access in words, each thing named once.
+    fn describe(&self, components: &Components) -> String {
+        let mut reads: Vec<String> = Vec::new();
+        let mut writes: Vec<String> = Vec::new();
+        let note = |list: &mut Vec<String>, name: String| {
+            if !list.contains(&name) {
+                list.push(name);
+            }
+        };
+        for query in &self.queries {
+            for id in &query.reads {
+                note(&mut reads, components.info(*id).short_name());
+            }
+            for id in &query.writes {
+                note(&mut writes, components.info(*id).short_name());
+            }
+        }
+        for resource in &self.resource_reads {
+            note(&mut reads, resource.name.clone());
+        }
+        for resource in &self.resource_writes {
+            note(&mut writes, resource.name.clone());
+        }
+        let mut words: Vec<String> = reads.iter().map(|name| format!("reads {name}")).collect();
+        words.extend(writes.iter().map(|name| format!("writes {name}")));
+        if self.commands {
+            words.push("records commands".to_owned());
+        }
+        words.join(", ")
+    }
+}
+
+/// Keeps [`SystemParam`] to this crate's parameters. Its `fetch` gets the world during a run, and one
+/// written elsewhere could read through that past the checks a schedule's build makes.
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Something a system's function can ask for.
+pub trait SystemParam: sealed::Sealed {
+    /// What this parameter keeps between runs.
+    type State: Send + 'static;
+    /// The parameter as a system receives it.
+    type Item<'w, 's>;
+
+    /// Registers what this parameter touches, when the schedule builds.
+    fn init(world: &mut World, access: &mut SystemAccess) -> Self::State;
+
+    /// Makes the parameter for one run.
+    fn fetch<'w, 's>(world: &'w World, state: &'s mut Self::State) -> Self::Item<'w, 's>;
+
+    /// Adds any command buffer this parameter holds.
+    fn buffers<'a>(_: &'a mut Self::State, _: &mut Vec<&'a mut CommandBuffer>) {}
+}
+
+/// A parameter's type as a system receives it.
+pub type ItemOf<'w, 's, P> = <P as SystemParam>::Item<'w, 's>;
+
+/// Reads a resource.
+#[derive(Debug)]
+pub struct Res<'w, T> {
+    value: &'w T,
+}
+
+impl<T> Deref for Res<'_, T> {
+    type Target = T;
+
+    #[inline]
+    fn deref(&self) -> &T {
+        self.value
+    }
+}
+
+/// Changes a resource.
+#[derive(Debug)]
+pub struct ResMut<'w, T> {
+    value: &'w mut T,
+}
+
+impl<T> Deref for ResMut<'_, T> {
+    type Target = T;
+
+    #[inline]
+    fn deref(&self) -> &T {
+        self.value
+    }
+}
+
+impl<T> DerefMut for ResMut<'_, T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut T {
+        self.value
+    }
+}
+
+fn removed_resource<T>() -> ! {
+    panic!(
+        "the resource `{}` was removed after the schedule was built",
+        short_name(std::any::type_name::<T>())
+    )
+}
+
+impl<T> sealed::Sealed for Res<'_, T> {}
+impl<T> sealed::Sealed for ResMut<'_, T> {}
+impl sealed::Sealed for Commands<'_> {}
+impl<D: QueryData, F: QueryFilter> sealed::Sealed for Query<'_, '_, D, F> {}
+
+impl<T: Send + Sync + 'static> SystemParam for Res<'_, T> {
+    type State = ();
+    type Item<'w, 's> = Res<'w, T>;
+
+    fn init(_: &mut World, access: &mut SystemAccess) {
+        access.resource_reads.push(ResourceUse::of::<T>());
+    }
+
+    #[inline]
+    fn fetch<'w>(world: &'w World, (): &mut ()) -> Res<'w, T> {
+        match world.resources.cell::<T>() {
+            Some(cell) => Res {
+                value: cell.shared(),
+            },
+            None => removed_resource::<T>(),
+        }
+    }
+}
+
+impl<T: Send + Sync + 'static> SystemParam for ResMut<'_, T> {
+    type State = ();
+    type Item<'w, 's> = ResMut<'w, T>;
+
+    fn init(_: &mut World, access: &mut SystemAccess) {
+        access.resource_writes.push(ResourceUse::of::<T>());
+    }
+
+    #[inline]
+    fn fetch<'w>(world: &'w World, (): &mut ()) -> ResMut<'w, T> {
+        match world.resources.cell::<T>() {
+            Some(cell) => ResMut {
+                value: cell.exclusive(),
+            },
+            None => removed_resource::<T>(),
+        }
+    }
+}
+
+impl SystemParam for Commands<'_> {
+    type State = CommandBuffer;
+    type Item<'w, 's> = Commands<'s>;
+
+    fn init(_: &mut World, access: &mut SystemAccess) -> CommandBuffer {
+        access.commands = true;
+        CommandBuffer::new()
+    }
+
+    #[inline]
+    fn fetch<'s>(_: &World, buffer: &'s mut CommandBuffer) -> Commands<'s> {
+        Commands::new(buffer)
+    }
+
+    fn buffers<'a>(buffer: &'a mut CommandBuffer, out: &mut Vec<&'a mut CommandBuffer>) {
+        out.push(buffer);
+    }
+}
+
+impl<D, F> SystemParam for Query<'_, '_, D, F>
+where
+    D: QueryData + 'static,
+    F: QueryFilter + 'static,
+{
+    type State = QueryState<D, F>;
+    type Item<'w, 's> = Query<'w, 's, D, F>;
+
+    fn init(world: &mut World, access: &mut SystemAccess) -> QueryState<D, F> {
+        let (state, aliased) = QueryState::for_system(world);
+        access.aliased.extend(aliased);
+        access.queries.push(state.plan().clone());
+        state
+    }
+
+    #[inline]
+    fn fetch<'w, 's>(world: &'w World, state: &'s mut QueryState<D, F>) -> Query<'w, 's, D, F> {
+        Query::new(world, state)
+    }
+}
+
+macro_rules! tuple_params {
+    ($($name:ident),*) => {
+        impl<$($name: SystemParam),*> sealed::Sealed for ($($name,)*) {}
+
+        #[allow(non_snake_case, clippy::unused_unit)]
+        impl<$($name: SystemParam),*> SystemParam for ($($name,)*) {
+            type State = ($($name::State,)*);
+            type Item<'w, 's> = ($($name::Item<'w, 's>,)*);
+
+            #[allow(unused_variables)]
+            fn init(world: &mut World, access: &mut SystemAccess) -> Self::State {
+                ($($name::init(world, access),)*)
+            }
+
+            #[allow(unused_variables)]
+            #[inline]
+            fn fetch<'w, 's>(world: &'w World, state: &'s mut Self::State) -> Self::Item<'w, 's> {
+                let ($($name,)*) = state;
+                ($($name::fetch(world, $name),)*)
+            }
+
+            #[allow(unused_variables)]
+            fn buffers<'a>(state: &'a mut Self::State, out: &mut Vec<&'a mut CommandBuffer>) {
+                let ($($name,)*) = state;
+                $($name::buffers($name, out);)*
+            }
+        }
+
+        // The second bound lets a function name its parameters with any lifetimes; the first fixes
+        // which parameter types it has. Both are what the plan's plain function needs.
+        #[allow(non_snake_case)]
+        impl<Out, Func, $($name: SystemParam),*> SystemFn<fn($($name,)*) -> Out> for Func
+        where
+            Func: Send + 'static,
+            for<'a> &'a mut Func: FnMut($($name),*) -> Out + FnMut($(ItemOf<'_, '_, $name>),*) -> Out,
+        {
+            type Out = Out;
+            type Params = ($($name,)*);
+
+            #[inline]
+            fn call(&mut self, items: ItemOf<'_, '_, Self::Params>) -> Out {
+                #[inline]
+                #[allow(clippy::too_many_arguments)]
+                fn call_inner<Out, $($name),*>(
+                    mut function: impl FnMut($($name),*) -> Out,
+                    $($name: $name,)*
+                ) -> Out {
+                    function($($name),*)
+                }
+                let ($($name,)*) = items;
+                call_inner(self, $($name),*)
+            }
+        }
+    };
+}
+
+/// A function a system can be made from. `Marker` is its signature, which keeps these impls apart.
+pub trait SystemFn<Marker>: Send + 'static {
+    type Out;
+    type Params: SystemParam;
+
+    fn call(&mut self, items: ItemOf<'_, '_, Self::Params>) -> Self::Out;
+}
+
+tuple_params!();
+tuple_params!(A);
+tuple_params!(A, B);
+tuple_params!(A, B, C);
+tuple_params!(A, B, C, D);
+tuple_params!(A, B, C, D, E);
+tuple_params!(A, B, C, D, E, F);
+tuple_params!(A, B, C, D, E, F, G);
+tuple_params!(A, B, C, D, E, F, G, H);
+
+/// A system with its function's types erased.
+trait System<Out>: Send {
+    fn init(&mut self, world: &mut World) -> SystemAccess;
+
+    fn run(&mut self, world: &World) -> Out;
+
+    fn buffers<'a>(&'a mut self, out: &mut Vec<&'a mut CommandBuffer>);
+}
+
+struct FunctionSystem<Marker, Func: SystemFn<Marker>> {
+    function: Func,
+    state: Option<<Func::Params as SystemParam>::State>,
+    marker: PhantomData<fn() -> Marker>,
+}
+
+impl<Marker: 'static, Func: SystemFn<Marker>> System<Func::Out> for FunctionSystem<Marker, Func> {
+    fn init(&mut self, world: &mut World) -> SystemAccess {
+        let mut access = SystemAccess::default();
+        self.state = Some(<Func::Params as SystemParam>::init(world, &mut access));
+        access
+    }
+
+    #[inline]
+    fn run(&mut self, world: &World) -> Func::Out {
+        let state = self
+            .state
+            .as_mut()
+            .expect("a system is built before it runs");
+        let items = <Func::Params as SystemParam>::fetch(world, state);
+        self.function.call(items)
+    }
+
+    fn buffers<'a>(&'a mut self, out: &mut Vec<&'a mut CommandBuffer>) {
+        if let Some(state) = self.state.as_mut() {
+            <Func::Params as SystemParam>::buffers(state, out);
+        }
+    }
+}
+
+fn boxed<Marker: 'static, Func: SystemFn<Marker>>(function: Func) -> Box<dyn System<Func::Out>>
+where
+    Func::Out: 'static,
+{
+    Box::new(FunctionSystem {
+        function,
+        state: None,
+        marker: PhantomData,
+    })
+}
+
+/// A system's place in a schedule, with its name, orders, sets and run conditions.
+pub struct SystemConfig {
+    name: String,
+    body: Body,
+    place: Place,
+}
+
+/// What a schedule does at one entry.
+enum Body {
+    System(Box<dyn System<()>>),
+    Exclusive(Box<dyn FnMut(&mut World) + Send>),
+}
+
+/// How an entry relates to the others.
+#[derive(Default)]
+struct Place {
+    before: Vec<String>,
+    after: Vec<String>,
+    sets: Vec<String>,
+    conditions: Vec<Box<dyn System<bool>>>,
+}
+
+/// Picks out functions in [`IntoSystem`]'s impls.
+#[derive(Debug)]
+pub struct FunctionMarker;
+
+/// Picks out a system already configured in [`IntoSystem`]'s impls.
+#[derive(Debug)]
+pub struct ConfigMarker;
+
+/// A function or a configured system, which can be given more configuration.
+pub trait IntoSystem<Marker>: Sized {
+    fn config(self) -> SystemConfig;
+
+    /// Calls this system by another name. A closure needs one to be ordered against.
+    fn named(self, name: &str) -> SystemConfig {
+        let mut config = self.config();
+        config.name = name.to_owned();
+        config
+    }
+
+    /// Runs this system after the named system, or every system of the named set.
+    fn after(self, label: &str) -> SystemConfig {
+        let mut config = self.config();
+        config.place.after.push(label.to_owned());
+        config
+    }
+
+    /// Runs this system before the named system, or every system of the named set.
+    fn before(self, label: &str) -> SystemConfig {
+        let mut config = self.config();
+        config.place.before.push(label.to_owned());
+        config
+    }
+
+    /// Adds this system to a set, a name others can order against.
+    fn in_set(self, set: &str) -> SystemConfig {
+        let mut config = self.config();
+        config.place.sets.push(set.to_owned());
+        config
+    }
+
+    /// Runs this system only when the condition holds, checked each run. Every condition has to hold.
+    fn run_if<ConditionMarker>(
+        self,
+        condition: impl IntoCondition<ConditionMarker>,
+    ) -> SystemConfig {
+        let mut config = self.config();
+        config.place.conditions.push(condition.condition());
+        config
+    }
+}
+
+impl<Marker: 'static, Func: SystemFn<Marker, Out = ()>> IntoSystem<(FunctionMarker, Marker)>
+    for Func
+{
+    fn config(self) -> SystemConfig {
+        SystemConfig {
+            name: short_name(std::any::type_name::<Func>()),
+            body: Body::System(boxed(self)),
+            place: Place::default(),
+        }
+    }
+}
+
+impl IntoSystem<ConfigMarker> for SystemConfig {
+    fn config(self) -> SystemConfig {
+        self
+    }
+}
+
+/// A function a run condition can be made from: a system returning whether to run.
+pub trait IntoCondition<Marker> {
+    #[doc(hidden)]
+    #[allow(private_interfaces)]
+    fn condition(self) -> Box<dyn System<bool>>;
+}
+
+impl<Marker: 'static, Func: SystemFn<Marker, Out = bool>> IntoCondition<Marker> for Func {
+    #[allow(private_interfaces)]
+    fn condition(self) -> Box<dyn System<bool>> {
+        boxed(self)
+    }
+}
+
+struct Entry {
+    name: String,
+    body: Body,
+    place: Place,
+    /// Where it was added, which breaks ties in the order.
+    added: u32,
+    /// What the body and its conditions touch together.
+    access: SystemAccess,
+}
+
+/// One thing a built schedule does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Run(u32),
+    /// Applies the commands recorded so far.
+    Sync,
+}
+
+#[derive(Debug)]
+struct Built {
+    world: u64,
+    steps: Vec<Step>,
+    sync_points: u32,
+}
+
+/// Systems in an order, with sync points where they're needed.
+///
+/// [`Schedule::build`] must succeed before [`Schedule::run`]. Commands apply at sync points and when
+/// a run ends. A sync point goes in only ahead of a system ordered after one that records commands,
+/// since that order is how a system says it needs the result; what the commands will do can't be
+/// known ahead of time.
+#[derive(Default)]
+pub struct Schedule {
+    entries: Vec<Entry>,
+    next_added: u32,
+    built: Option<Built>,
+}
+
+impl fmt::Debug for Schedule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Schedule")
+            .field("order", &self.order())
+            .field("built", &self.built)
+            .finish()
+    }
+}
+
+/// Adds edges: each of `from` runs before each of `to`.
+fn add_edges(edges: &mut [Vec<usize>], incoming: &mut [u32], from: &[usize], to: &[usize]) {
+    for a in from {
+        for b in to {
+            if a != b && !edges[*a].contains(b) {
+                edges[*a].push(*b);
+                incoming[*b] += 1;
+            }
+        }
+    }
+}
+
+impl Schedule {
+    pub fn new() -> Schedule {
+        Schedule::default()
+    }
+
+    fn push(&mut self, name: String, body: Body, place: Place) {
+        self.built = None;
+        self.entries.push(Entry {
+            name,
+            body,
+            place,
+            added: self.next_added,
+            access: SystemAccess::default(),
+        });
+        self.next_added += 1;
+    }
+
+    /// Adds a system. It needs a [`Schedule::build`] before the schedule runs again.
+    pub fn add<Marker>(&mut self, system: impl IntoSystem<Marker>) {
+        let config = system.config();
+        self.push(config.name, config.body, config.place);
+    }
+
+    /// Adds a system with the whole world to itself, at a sync point, as agent transactions and editor
+    /// tools need (`docs/design/ecs.md`, "Structural changes and commands"). Say `.after` or `.before`
+    /// on the result to order it.
+    pub fn add_exclusive(
+        &mut self,
+        name: &str,
+        system: impl FnMut(&mut World) + Send + 'static,
+    ) -> ExclusiveOrder<'_> {
+        self.push(
+            name.to_owned(),
+            Body::Exclusive(Box::new(system)),
+            Place::default(),
+        );
+        ExclusiveOrder {
+            place: &mut self.entries.last_mut().expect("just added").place,
+        }
+    }
+
+    /// Reads every system's access, checks it and works out the order, reporting every problem.
+    pub fn build(&mut self, world: &mut World) -> Result<(), Vec<ScheduleError>> {
+        self.built = None;
+        let mut errors = Vec::new();
+        self.check_systems(world, &mut errors);
+        let labels = self.labels(&mut errors);
+        let order = self.order_systems(&labels, &mut errors);
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let order = order.expect("no errors means an order");
+        self.finish(world, order);
+        Ok(())
+    }
+
+    /// Initializes each system's parameters and checks them.
+    fn check_systems(&mut self, world: &mut World, errors: &mut Vec<ScheduleError>) {
+        for entry in &mut self.entries {
+            let mut access = match &mut entry.body {
+                Body::System(system) => system.init(world),
+                Body::Exclusive(_) => SystemAccess::default(),
+            };
+            for data in access.conflicts(&world.components) {
+                errors.push(ScheduleError::Conflict {
+                    system: entry.name.clone(),
+                    data,
+                });
+            }
+            for condition in &mut entry.place.conditions {
+                let reads = condition.init(world);
+                for data in reads.conflicts(&world.components) {
+                    errors.push(ScheduleError::Conflict {
+                        system: entry.name.clone(),
+                        data,
+                    });
+                }
+                for data in reads.writes(&world.components) {
+                    errors.push(ScheduleError::ConditionWrites {
+                        system: entry.name.clone(),
+                        data,
+                    });
+                }
+                access.merge(&reads);
+            }
+            let needed = access.resource_reads.iter().chain(&access.resource_writes);
+            let mut reported: Vec<TypeId> = Vec::new();
+            for resource in needed {
+                if !world.resources.contains(resource.id) && !reported.contains(&resource.id) {
+                    reported.push(resource.id);
+                    errors.push(ScheduleError::MissingResource {
+                        system: entry.name.clone(),
+                        resource: resource.name.clone(),
+                    });
+                }
+            }
+            entry.access = access;
+        }
+    }
+
+    /// Each name's entries: one for a system, every member for a set. Sorted, so a message's list of
+    /// names comes out the same each time.
+    fn labels(&self, errors: &mut Vec<ScheduleError>) -> BTreeMap<String, Vec<usize>> {
+        let mut labels: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            if labels.insert(entry.name.clone(), vec![index]).is_some() {
+                errors.push(ScheduleError::DuplicateName {
+                    name: entry.name.clone(),
+                });
+            }
+        }
+        let systems = labels.len();
+        let names: Vec<String> = labels.keys().cloned().collect();
+        for (index, entry) in self.entries.iter().enumerate() {
+            for set in &entry.place.sets {
+                if names.contains(set) {
+                    errors.push(ScheduleError::DuplicateName { name: set.clone() });
+                } else {
+                    labels.entry(set.clone()).or_default().push(index);
+                }
+            }
+        }
+        debug_assert!(labels.len() >= systems);
+        labels
+    }
+
+    /// A topological order, taking the earliest added of those ready. Returns each entry's edges too.
+    fn order_systems(
+        &self,
+        labels: &BTreeMap<String, Vec<usize>>,
+        errors: &mut Vec<ScheduleError>,
+    ) -> Option<(Vec<usize>, Vec<Vec<usize>>)> {
+        let count = self.entries.len();
+        let mut edges = vec![Vec::new(); count];
+        let mut incoming = vec![0u32; count];
+        for (index, entry) in self.entries.iter().enumerate() {
+            let mut resolve = |label: &String| -> Option<&Vec<usize>> {
+                let found = labels.get(label);
+                if found.is_none() {
+                    errors.push(ScheduleError::UnknownLabel {
+                        system: entry.name.clone(),
+                        label: label.clone(),
+                        known: labels.keys().cloned().collect(),
+                    });
+                }
+                found
+            };
+            for label in &entry.place.after {
+                if let Some(others) = resolve(label) {
+                    add_edges(&mut edges, &mut incoming, others, &[index]);
+                }
+            }
+            for label in &entry.place.before {
+                if let Some(others) = resolve(label) {
+                    add_edges(&mut edges, &mut incoming, &[index], others);
+                }
+            }
+        }
+        let mut order = Vec::with_capacity(count);
+        let mut done = vec![false; count];
+        let mut left = incoming.clone();
+        while order.len() < count {
+            let next = (0..count)
+                .filter(|i| !done[*i] && left[*i] == 0)
+                .min_by_key(|i| self.entries[*i].added);
+            let Some(next) = next else { break };
+            done[next] = true;
+            order.push(next);
+            for to in &edges[next] {
+                left[*to] -= 1;
+            }
+        }
+        if order.len() < count {
+            errors.push(ScheduleError::Cycle {
+                systems: self.in_a_cycle(&edges, &done),
+            });
+            return None;
+        }
+        Some((order, edges))
+    }
+
+    /// Of the systems left unordered, those in a cycle: the ones downstream of one are dropped, since
+    /// each of them has something still waiting only because of the cycle.
+    fn in_a_cycle(&self, edges: &[Vec<usize>], done: &[bool]) -> Vec<String> {
+        let mut stuck: Vec<bool> = done.iter().map(|d| !d).collect();
+        loop {
+            let leaf =
+                (0..stuck.len()).find(|i| stuck[*i] && !edges[*i].iter().any(|to| stuck[*to]));
+            match leaf {
+                Some(leaf) => stuck[leaf] = false,
+                None => break,
+            }
+        }
+        (0..stuck.len())
+            .filter(|i| stuck[*i])
+            .map(|i| self.entries[i].name.clone())
+            .collect()
+    }
+
+    /// Puts the entries in order and works out the sync points.
+    fn finish(&mut self, world: &World, (order, edges): (Vec<usize>, Vec<Vec<usize>>)) {
+        let count = order.len();
+        // Which entries each entry has to follow, directly or not, by old index.
+        let mut follows = vec![vec![false; count]; count];
+        for from in order.iter().rev() {
+            for to in &edges[*from] {
+                let below = follows[*to].clone();
+                let row = &mut follows[*from];
+                row[*to] = true;
+                for (cell, reached) in row.iter_mut().zip(below) {
+                    *cell |= reached;
+                }
+            }
+        }
+        let mut steps = Vec::with_capacity(count);
+        let mut sync_points = 0;
+        let mut waiting: Vec<usize> = Vec::new();
+        for (place, old) in order.iter().enumerate() {
+            let entry = &self.entries[*old];
+            let exclusive = matches!(entry.body, Body::Exclusive(_));
+            let needs = waiting.iter().any(|w| follows[*w][*old]);
+            if (exclusive && !waiting.is_empty()) || needs {
+                steps.push(Step::Sync);
+                sync_points += 1;
+                waiting.clear();
+            }
+            steps.push(Step::Run(place as u32));
+            if entry.access.commands {
+                waiting.push(*old);
+            }
+        }
+        let mut entries: Vec<Option<Entry>> = std::mem::take(&mut self.entries)
+            .into_iter()
+            .map(Some)
+            .collect();
+        self.entries = order
+            .iter()
+            .map(|old| entries[*old].take().expect("each entry is placed once"))
+            .collect();
+        self.built = Some(Built {
+            world: world.id,
+            steps,
+            sync_points,
+        });
+    }
+
+    /// Runs every system once, applying commands at the sync points and at the end.
+    pub fn run(&mut self, world: &mut World) {
+        let built = self
+            .built
+            .as_ref()
+            .expect("a schedule needs a `build` after systems are added, before it runs");
+        assert!(
+            built.world == world.id,
+            "this schedule was built for another world, whose component ids differ"
+        );
+        let Schedule { entries, built, .. } = self;
+        let built = built.as_ref().expect("checked above");
+        for step in &built.steps {
+            match step {
+                Step::Sync => apply_commands(entries, world),
+                Step::Run(index) => {
+                    let Entry { body, place, .. } = &mut entries[*index as usize];
+                    let mut proceed = true;
+                    for condition in &mut place.conditions {
+                        proceed &= condition.run(world);
+                    }
+                    if proceed {
+                        match body {
+                            Body::System(system) => system.run(world),
+                            Body::Exclusive(system) => system(world),
+                        }
+                    }
+                }
+            }
+        }
+        apply_commands(entries, world);
+    }
+
+    /// The system names, in the order they run once built.
+    pub fn order(&self) -> Vec<&str> {
+        self.entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    /// How many sync points this schedule needs between systems, not counting the end of a run.
+    pub fn sync_points(&self) -> u32 {
+        self.built.as_ref().map_or(0, |built| built.sync_points)
+    }
+
+    /// The built order in words, with each system's access, for an agent to read back.
+    pub fn describe(&self, world: &World) -> String {
+        let Some(built) = &self.built else {
+            return "not built".to_owned();
+        };
+        let mut lines = Vec::new();
+        for step in &built.steps {
+            match step {
+                Step::Sync => lines.push("sync point".to_owned()),
+                Step::Run(index) => {
+                    let entry = &self.entries[*index as usize];
+                    let access = entry.access.describe(&world.components);
+                    let kind = match entry.body {
+                        Body::System(_) if access.is_empty() => "touches nothing".to_owned(),
+                        Body::System(_) => access,
+                        Body::Exclusive(_) => "has the whole world".to_owned(),
+                    };
+                    lines.push(format!("{}: {kind}", entry.name));
+                }
+            }
+        }
+        lines.join("\n")
+    }
+}
+
+/// Applies every command recorded so far, in system order, as one batch.
+fn apply_commands(entries: &mut [Entry], world: &mut World) {
+    let mut buffers = Vec::new();
+    for entry in entries {
+        if entry.access.commands
+            && let Body::System(system) = &mut entry.body
+        {
+            system.buffers(&mut buffers);
+        }
+    }
+    buffers.retain(|buffer| !buffer.is_empty());
+    if !buffers.is_empty() {
+        world.apply_all(&mut buffers);
+    }
+}
+
+/// An exclusive system's order, while it's being set.
+#[derive(Debug)]
+pub struct ExclusiveOrder<'a> {
+    place: &'a mut Place,
+}
+
+impl fmt::Debug for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Place")
+            .field("before", &self.before)
+            .field("after", &self.after)
+            .field("sets", &self.sets)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ExclusiveOrder<'_> {
+    /// Runs it after the named system, or every system of the named set.
+    pub fn after(self, label: &str) -> Self {
+        self.place.after.push(label.to_owned());
+        self
+    }
+
+    /// Runs it before the named system, or every system of the named set.
+    pub fn before(self, label: &str) -> Self {
+        self.place.before.push(label.to_owned());
+        self
+    }
+
+    /// Adds it to a set, a name others can order against.
+    pub fn in_set(self, set: &str) -> Self {
+        self.place.sets.push(set.to_owned());
+        self
+    }
+}

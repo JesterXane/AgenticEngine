@@ -475,6 +475,35 @@ impl CommandBuffer {
     }
 }
 
+/// Records structural changes from a system, applied at the next sync point or when the run ends.
+/// It has every method of [`CommandBuffer`].
+#[derive(Debug)]
+pub struct Commands<'s> {
+    buffer: &'s mut CommandBuffer,
+}
+
+impl<'s> Commands<'s> {
+    pub(crate) fn new(buffer: &'s mut CommandBuffer) -> Commands<'s> {
+        Commands { buffer }
+    }
+}
+
+impl std::ops::Deref for Commands<'_> {
+    type Target = CommandBuffer;
+
+    #[inline]
+    fn deref(&self) -> &CommandBuffer {
+        self.buffer
+    }
+}
+
+impl std::ops::DerefMut for Commands<'_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut CommandBuffer {
+        self.buffer
+    }
+}
+
 /// One change left after folding a target's commands.
 #[derive(Clone, Copy)]
 pub(crate) enum Change {

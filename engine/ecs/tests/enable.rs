@@ -245,7 +245,7 @@ fn a_chunk_component_can_be_tested_before_touching_any_row() {
     world.chunk_component_mut::<Bounds>(b).unwrap().max = 100.0;
 
     let mut visited = Vec::new();
-    let mut query = QueryState::<Entity>::new(&mut world);
+    let mut query = QueryState::<Entity, engine_ecs::query::ChunkMut<Bounds>>::new(&mut world);
     query.for_each_chunk(&mut world, |mut chunk| {
         let bounds = chunk.per_chunk_mut::<Bounds>().unwrap();
         let wanted = bounds.max > 50.0;

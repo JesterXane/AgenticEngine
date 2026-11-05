@@ -5,16 +5,18 @@
 #![allow(unsafe_code)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
+mod cell;
 mod chunk;
 mod fetch;
 
+pub use cell::SyncCell;
 pub use chunk::{
     CellSpec, Chunk, ChunkLayout, Column, Doomed, HEADER_BYTES, LayoutError, LayoutSpec,
     MAX_COLUMNS, RowWriter,
 };
 pub(crate) use chunk::{tag_value, take_tag};
-pub(crate) use fetch::rows_for_query;
 pub use fetch::{
-    CellFetch, CellFetchMut, ChunkRows, Disabled, FetchContext, Has, PresenceFetch, QueryData,
-    QueryFilter, Slot, Terms, With, Without,
+    CellFetch, CellFetchMut, ChunkMut, ChunkRef, ChunkRows, Disabled, FetchContext, Has,
+    PresenceFetch, QueryData, QueryFilter, ReadOnlyQueryData, Slot, Terms, With, Without,
 };
+pub(crate) use fetch::{one_row, rows_for_query};

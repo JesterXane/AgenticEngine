@@ -4,9 +4,11 @@
 //! A [`QueryData`] term is `&T`, `&mut T`, `Option<term>`, `Entity`, `Has<T>` or a tuple of them. A
 //! [`QueryFilter`] is `With<T>`, `Without<T>`, `Disabled<T>` or a tuple of them. A row whose enableable
 //! component is off counts as not having it, so `&T` and `With<T>` skip it and `Without<T>` keeps it.
+//! [`ChunkRef`] and [`ChunkMut`] sit with the filters: they declare a chunk's per-chunk value and keep
+//! every row.
 
 use super::chunk::{Chunk, ChunkLayout};
-use crate::component::{Component, ComponentId, Components, Storage};
+use crate::component::{ChunkComponent, Component, ComponentId, Components, Storage};
 use crate::entity::Entity;
 use crate::sparse::{SparseSet, SparseSets};
 use std::marker::PhantomData;
@@ -58,13 +60,13 @@ fn slot_of(id: ComponentId, layout: &ChunkLayout, has: bool) -> Slot {
 pub struct FetchContext<'w> {
     block: NonNull<u8>,
     layout: &'w ChunkLayout,
-    sparse: *mut SparseSets,
+    sparse: &'w SparseSets,
 }
 
 impl<'w> FetchContext<'w> {
     /// Holds the chunk's block and the world's sparse sets for one visit. Reaching them later is
     /// what's unsafe.
-    pub fn new(chunk: &mut Chunk, layout: &'w ChunkLayout, sparse: *mut SparseSets) -> Self {
+    pub fn new(chunk: &Chunk, layout: &'w ChunkLayout, sparse: &'w SparseSets) -> Self {
         FetchContext {
             block: chunk.base(),
             layout,
@@ -104,17 +106,9 @@ impl<'w> FetchContext<'w> {
         }
     }
 
-    /// The sparse set of `T` for reading, or null if it has never held a value.
+    /// The sparse set of `T`, or null if it has never held a value.
     fn sparse_set<T: Component>(&self) -> *const SparseSet<T> {
-        // SAFETY: the pointer came from the world this visit is borrowing mutably, so it is live, and
-        // a shared reborrow here disturbs no other term's values.
-        unsafe { (*self.sparse).raw_set::<T>() }
-    }
-
-    /// The sparse set of `T` for writing, or null if it has never held a value.
-    fn sparse_set_mut<T: Component>(&self) -> *mut SparseSet<T> {
-        // SAFETY: as above, and the query's aliasing check makes this term the set's only user.
-        unsafe { (*self.sparse).raw_set_mut::<T>() }
+        self.sparse.raw_set::<T>()
     }
 }
 
@@ -143,9 +137,9 @@ pub unsafe trait QueryData {
     /// What a row gives the visitor.
     type Row<'a>;
     /// The registered ids this term needs.
-    type Ids: Copy;
+    type Ids: Copy + Send + Sync;
     /// Where this term is in one archetype.
-    type Cached: Clone;
+    type Cached: Clone + Send + Sync;
     /// This term's pointers into one chunk.
     type Fetch<'a>;
 
@@ -178,6 +172,22 @@ pub unsafe trait QueryData {
     -> Option<Self::Row<'a>>;
 }
 
+/// A term that only reads, so a shared borrow of a query can reach a row.
+///
+/// # Safety
+///
+/// [`QueryData::declare`] names no writes, and rows reached at once can't alias.
+pub unsafe trait ReadOnlyQueryData: QueryData {}
+
+// SAFETY: `&T` declares one read.
+unsafe impl<T: Component> ReadOnlyQueryData for &T {}
+// SAFETY: `Entity` reaches nothing in the chunk.
+unsafe impl ReadOnlyQueryData for Entity {}
+// SAFETY: `Has<T>` declares one read.
+unsafe impl<T: Component> ReadOnlyQueryData for Has<T> {}
+// SAFETY: this adds nothing to a read-only term's declaration.
+unsafe impl<D: ReadOnlyQueryData> ReadOnlyQueryData for Option<D> {}
+
 /// Pointers for a `&T` term.
 #[derive(Debug)]
 pub struct CellFetch<T> {
@@ -191,7 +201,7 @@ pub struct CellFetch<T> {
 pub struct CellFetchMut<T> {
     start: *mut T,
     mask: *const u64,
-    set: *mut SparseSet<T>,
+    set: *const SparseSet<T>,
 }
 
 fn cell_fetch<T: Component>(context: &FetchContext<'_>, slot: Slot) -> CellFetch<T> {
@@ -215,13 +225,13 @@ fn cell_fetch_mut<T: Component>(context: &FetchContext<'_>, slot: Slot) -> CellF
         CellFetchMut {
             start: std::ptr::null_mut(),
             mask: std::ptr::null(),
-            set: context.sparse_set_mut::<T>(),
+            set: context.sparse_set::<T>(),
         }
     } else {
         CellFetchMut {
             start: context.column_start::<T>(slot),
             mask: context.mask_words(slot),
-            set: std::ptr::null_mut(),
+            set: std::ptr::null(),
         }
     }
 }
@@ -265,7 +275,7 @@ unsafe impl<T: Component> QueryData for &T {
             if fetch.set.is_null() {
                 return None;
             }
-            // SAFETY: a non-null set is live for this visit, and this term only reads it.
+            // SAFETY: a non-null set is live for this visit, and its structure can't change during it.
             let value = unsafe { (*fetch.set).value_ptr(entity) }?;
             // SAFETY: the query's aliasing check rules out a writer of this component.
             return Some(unsafe { &*value });
@@ -322,7 +332,7 @@ unsafe impl<T: Component> QueryData for &mut T {
             }
             // SAFETY: a non-null set is live for this visit, and the aliasing check makes this term
             // its only user. An entity has one row, so each value is handed out once.
-            let value = unsafe { (*fetch.set).value_ptr_mut(entity) }?;
+            let value = unsafe { (*fetch.set).value_ptr(entity) }?;
             // SAFETY: as above.
             return Some(unsafe { &mut *value });
         }
@@ -507,8 +517,8 @@ unsafe impl<T: Component> QueryData for Has<T> {
 ///
 /// [`QueryFilter::passes`] may read only enable bits and sparse-set membership.
 pub unsafe trait QueryFilter {
-    type Ids: Copy;
-    type Cached: Clone;
+    type Ids: Copy + Send + Sync;
+    type Cached: Clone + Send + Sync;
     type Fetch<'a>;
 
     fn ids(components: &mut Components) -> Self::Ids;
@@ -658,6 +668,72 @@ unsafe impl<T: Component> QueryFilter for Disabled<T> {
     }
 }
 
+/// Declares that a query reads this chunk component, through [`crate::query::ChunkView::per_chunk`].
+/// It keeps every row, since a chunk view says when a chunk has no such value.
+#[derive(Clone, Copy, Debug)]
+pub struct ChunkRef<T>(PhantomData<fn() -> T>);
+
+/// Declares that a query changes this chunk component, through
+/// [`crate::query::ChunkView::per_chunk_mut`]. It keeps every row.
+#[derive(Clone, Copy, Debug)]
+pub struct ChunkMut<T>(PhantomData<fn() -> T>);
+
+/// Registers a chunk component for a query. Panics if it can never be stored.
+fn register_per_chunk<T: ChunkComponent>(components: &mut Components) -> ComponentId {
+    match components.register_per_chunk::<T>() {
+        Ok(id) => id,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+// SAFETY: `passes` reads nothing.
+unsafe impl<T: ChunkComponent> QueryFilter for ChunkRef<T> {
+    type Ids = ComponentId;
+    type Cached = ();
+    type Fetch<'a> = ();
+
+    fn ids(components: &mut Components) -> ComponentId {
+        register_per_chunk::<T>(components)
+    }
+
+    fn declare(id: ComponentId, terms: &mut Terms) {
+        terms.reads.push(id);
+    }
+
+    fn cache(_: ComponentId, _: &ChunkLayout, _: &dyn Fn(ComponentId) -> bool) {}
+
+    unsafe fn fetch<'a>(_: &FetchContext<'a>, (): &()) {}
+
+    #[inline]
+    unsafe fn passes((): &(), _: usize, _: Entity) -> bool {
+        true
+    }
+}
+
+// SAFETY: `passes` reads nothing.
+unsafe impl<T: ChunkComponent> QueryFilter for ChunkMut<T> {
+    type Ids = ComponentId;
+    type Cached = ();
+    type Fetch<'a> = ();
+
+    fn ids(components: &mut Components) -> ComponentId {
+        register_per_chunk::<T>(components)
+    }
+
+    fn declare(id: ComponentId, terms: &mut Terms) {
+        terms.writes.push(id);
+    }
+
+    fn cache(_: ComponentId, _: &ChunkLayout, _: &dyn Fn(ComponentId) -> bool) {}
+
+    unsafe fn fetch<'a>(_: &FetchContext<'a>, (): &()) {}
+
+    #[inline]
+    unsafe fn passes((): &(), _: usize, _: Entity) -> bool {
+        true
+    }
+}
+
 // SAFETY: no filter passes everything, reading nothing.
 unsafe impl QueryFilter for () {
     type Ids = ();
@@ -725,6 +801,9 @@ macro_rules! tuple_terms {
                 Some(($(unsafe { $name::row(&fetch.$index, row, entity) }?,)+))
             }
         }
+
+        // SAFETY: these add nothing to read-only terms' declarations.
+        unsafe impl<$($name: ReadOnlyQueryData),+> ReadOnlyQueryData for ($($name,)+) {}
 
         // SAFETY: every term's `passes` reads only presence.
         unsafe impl<$($name: QueryFilter),+> QueryFilter for ($($name,)+) {
@@ -831,20 +910,48 @@ impl<'a, D: QueryData, F: QueryFilter> Iterator for ChunkRows<'a, D, F> {
 
 /// The qualifying rows of one chunk, for a query's chunk view.
 ///
-/// This is safe to call only from within the crate because its callers keep its conditions: `data`
-/// and `filter` were cached for this chunk's archetype by a `QueryState`, which checked its terms for
-/// aliasing when it was built, and `sparse` is the sets of the world being visited, which that visit
-/// holds mutably.
+/// This is safe to call only from within the crate because its callers keep its conditions: `data` and
+/// `filter` were cached for this chunk's archetype by a `QueryState`, which checked its terms for
+/// aliasing when it was built; `sparse` is the sets of the world being visited; and for as long as the
+/// rows live, nothing else reaches this query's columns, since the visit holds `&mut World`, or a
+/// schedule's build found this system's access doesn't overlap anything running beside it. A chunk view
+/// keeps each set of rows from overlapping another by borrowing itself mutably for them.
 pub(crate) fn rows_for_query<'a, D: QueryData, F: QueryFilter>(
-    chunk: &'a mut Chunk,
+    chunk: &'a Chunk,
     layout: &'a ChunkLayout,
-    sparse: *mut SparseSets,
+    sparse: &'a SparseSets,
     data: &D::Cached,
     filter: &F::Cached,
 ) -> ChunkRows<'a, D, F> {
     let context = FetchContext::new(chunk, layout, sparse);
     let entities = chunk.entities_for_rows(layout);
-    // SAFETY: the conditions above, and `chunk` is held mutably for `'a`, so nothing else reaches its
-    // columns while the rows live. `entities` are its live rows, which can't change while it's held.
+    // SAFETY: the conditions above. `entities` are its live rows, which can't change during a visit.
     unsafe { ChunkRows::new(&context, data, filter, entities) }
+}
+
+/// One row, if it qualifies, for a query's lookup.
+///
+/// Safe to call only from within the crate, for the conditions of [`rows_for_query`], with `row` below
+/// the chunk's length and `entity` the row's entity. The caller keeps two results for one row from
+/// living together when they could alias, by holding the query mutably unless its terms only read.
+pub(crate) fn one_row<'a, D: QueryData, F: QueryFilter>(
+    chunk: &'a Chunk,
+    layout: &'a ChunkLayout,
+    sparse: &'a SparseSets,
+    data: &D::Cached,
+    filter: &F::Cached,
+    row: u32,
+    entity: Entity,
+) -> Option<D::Row<'a>> {
+    let context = FetchContext::new(chunk, layout, sparse);
+    let row = row as usize;
+    // SAFETY: the conditions above.
+    unsafe {
+        let filter = F::fetch(&context, filter);
+        if !F::passes(&filter, row, entity) {
+            return None;
+        }
+        let data = D::fetch(&context, data);
+        D::row(&data, row, entity)
+    }
 }
