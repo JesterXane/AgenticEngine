@@ -506,7 +506,7 @@ Each scene renders a **fixed frame sequence** from a cleared GI history: frame 0
 3a. **Desktop High at full scale may fit neither budget (Judgment, from estimates and cited timings, not measured).** Memory: the plain full-scale configuration is about 807 MiB, or about 997 MiB with directional output, against 256 MiB. Only a 10% margin with probe spacing 2 and pre-averaging fits (212.6 MiB), and only without directional output (section 3.4). Time: 8.3 million GI texels in 2.0 ms on an RTX 3060 looks unlikely beside the cited 2D timings (section 3.1). What gives is decided (answers 16 and 17): memory is decided at M6 from measurements, and on missing 2.0 ms High falls back to GI scale 1/2.
 4. **Half precision.** Precision loss in dim and HDR scenes and in JFA coordinates (R A.6; section 5.2).
 5. **Bounce feedback.** Stability at high albedo, and the response-time target against noise (Q5, Q8).
-6. **Directional representation.** Whether 4 bins suffice for normal maps; prototype 1 decides (R A.7; `docs/research/aaa-2d-features.md`, 4.3).
+6. **Directional representation.** Decided Nov 5, 2026 from prototype 1: 8 bins on native, harmonics with a shared direction on web and phones (`DECISIONS.md`, "3b-GI M7, directional light on sprites").
 7. **Height-aware occlusion.** Merged intervals carry no height (section 6.2, option a): unproven.
 8. **Cost per domain.** Every GI domain multiplies cost (section 4.7); parallax-heavy scenes may need option B or D.
 9. **Merge artifacts.** Every published fix trades rays, memory or another artifact (R A.4b).
