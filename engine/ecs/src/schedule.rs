@@ -12,6 +12,7 @@ use crate::commands::{CommandBuffer, Commands, CommandsState};
 use crate::component::{ComponentId, Components};
 use crate::dsl::short_name;
 use crate::executor::TaskCell;
+use crate::lod::Rates;
 use crate::query::{Query, QueryData, QueryFilter, QueryPlan, QueryState};
 use crate::world::World;
 use std::any::TypeId;
@@ -39,6 +40,14 @@ pub enum ScheduleError {
     Cycle { systems: Vec<String> },
     /// A run condition writes something or records commands.
     ConditionWrites { system: String, data: String },
+    /// A tick rate that doesn't turn into a whole number of steps.
+    BadRate {
+        system: String,
+        hz: u32,
+        step_hz: u32,
+    },
+    /// Tick rates in a phase that runs per frame, whose length isn't fixed.
+    RatesInFramePhase { system: String },
     /// Two systems fight over this data with no order between them, so the result would depend on
     /// which ran first.
     Ambiguity {
@@ -85,6 +94,20 @@ impl fmt::Display for ScheduleError {
                 "a run condition on system `{system}` uses `{data}` to change something, and a \
                  condition may only read"
             ),
+            ScheduleError::BadRate {
+                system,
+                hz,
+                step_hz,
+            } => write!(
+                f,
+                "system `{system}` asks for {hz} Hz, which isn't a whole number of steps at {step_hz} \
+                 steps a second; use a rate that divides it evenly, no higher than it"
+            ),
+            ScheduleError::RatesInFramePhase { system } => write!(
+                f,
+                "system `{system}` has tick rates in a phase that runs per frame, whose length isn't \
+                 fixed; move it to a step phase, or remove its rates"
+            ),
             ScheduleError::Ambiguity {
                 first,
                 second,
@@ -130,6 +153,8 @@ pub struct SystemAccess {
     resource_reads: Vec<ResourceUse>,
     resource_writes: Vec<ResourceUse>,
     commands: bool,
+    /// Steps between ticks for High, Medium and Low, for a system with rates.
+    periods: Option<[u32; 3]>,
 }
 
 impl SystemAccess {
@@ -431,7 +456,8 @@ where
     type Item<'w, 's> = Query<'w, 's, D, F>;
 
     fn init(world: &mut World, access: &mut SystemAccess) -> QueryState<D, F> {
-        let (state, aliased) = QueryState::for_system(world);
+        let (mut state, aliased) = QueryState::for_system(world);
+        state.set_periods(world, access.periods);
         access.aliased.extend(aliased);
         access.queries.push(state.plan().clone());
         state
@@ -519,7 +545,7 @@ tuple_params!(A, B, C, D, E, F, G, H);
 
 /// A system with its function's types erased.
 trait System<Out>: Send {
-    fn init(&mut self, world: &mut World) -> SystemAccess;
+    fn init(&mut self, world: &mut World, periods: Option<[u32; 3]>) -> SystemAccess;
 
     fn run(&mut self, world: &World) -> Out;
 
@@ -533,8 +559,11 @@ struct FunctionSystem<Marker, Func: SystemFn<Marker>> {
 }
 
 impl<Marker: 'static, Func: SystemFn<Marker>> System<Func::Out> for FunctionSystem<Marker, Func> {
-    fn init(&mut self, world: &mut World) -> SystemAccess {
-        let mut access = SystemAccess::default();
+    fn init(&mut self, world: &mut World, periods: Option<[u32; 3]>) -> SystemAccess {
+        let mut access = SystemAccess {
+            periods,
+            ..SystemAccess::default()
+        };
         self.state = Some(<Func::Params as SystemParam>::init(world, &mut access));
         access
     }
@@ -588,6 +617,8 @@ struct Place {
     sets: Vec<String>,
     /// Labels it accepts either order against.
     ambiguous_with: Vec<String>,
+    /// How often its queries visit each band.
+    rates: Option<Rates>,
     conditions: Vec<Box<dyn System<bool>>>,
 }
 
@@ -636,6 +667,14 @@ pub trait IntoSystem<Marker>: Sized {
     fn ambiguous_with(self, label: &str) -> SystemConfig {
         let mut config = self.config();
         config.place.ambiguous_with.push(label.to_owned());
+        config
+    }
+
+    /// Runs this system's chunk visits on each band at these rates, skipping chunks that aren't due. The
+    /// system itself still runs every step, and can still reach a row by entity.
+    fn tick_rates(self, rates: Rates) -> SystemConfig {
+        let mut config = self.config();
+        config.place.rates = Some(rates);
         config
     }
 
@@ -907,8 +946,17 @@ impl Schedule {
     /// Initializes each system's parameters and checks them.
     fn check_systems(&mut self, world: &mut World, errors: &mut Vec<ScheduleError>) {
         for entry in &mut self.entries {
+            let periods = entry.place.rates.map(|rates| {
+                periods_of(rates, world.step_hz(), |hz| {
+                    errors.push(ScheduleError::BadRate {
+                        system: entry.name.clone(),
+                        hz,
+                        step_hz: world.step_hz(),
+                    });
+                })
+            });
             let mut access = match &mut entry.body {
-                Body::System(system) => system.init(world),
+                Body::System(system) => system.init(world, periods),
                 Body::Exclusive(_) => SystemAccess::default(),
             };
             for data in access.conflicts(&world.components) {
@@ -918,7 +966,7 @@ impl Schedule {
                 });
             }
             for condition in &mut entry.place.conditions {
-                let reads = condition.init(world);
+                let reads = condition.init(world, None);
                 for data in reads.conflicts(&world.components) {
                     errors.push(ScheduleError::Conflict {
                         system: entry.name.clone(),
@@ -1097,9 +1145,16 @@ impl Schedule {
         });
     }
 
-    /// Runs every system once, applying commands at the sync points and at the end. On many threads,
-    /// systems with no order between them run at once, and on one they run in the built order.
+    /// Runs every system once, as one fixed step, applying commands at the sync points and at the end.
+    /// On many threads, systems with no order between them run at once, and on one they run in the
+    /// built order.
     pub fn run(&mut self, world: &mut World) {
+        self.run_without_step(world);
+        world.step += 1;
+    }
+
+    /// Runs every system once, leaving the step count alone, for [`Phases`] to advance it once a step.
+    fn run_without_step(&mut self, world: &mut World) {
         let built = self
             .built
             .as_ref()
@@ -1153,13 +1208,32 @@ impl Schedule {
                         Body::System(_) => access,
                         Body::Exclusive(_) => "has the whole world".to_owned(),
                     };
-                    lines.push(format!("{}: {kind}", entry.name));
+                    let rates = entry.place.rates.map_or(String::new(), |rates| {
+                        let [high, medium, low] = rates.as_array();
+                        format!(", at {high}, {medium} and {low} Hz")
+                    });
+                    lines.push(format!("{}: {kind}{rates}", entry.name));
                 }
             }
         }
         lines.extend(built.either_order.iter().cloned());
         lines.join("\n")
     }
+}
+
+/// Turns rates into steps between ticks, with zero for never, telling `bad` about each that doesn't turn
+/// into a whole number of steps.
+fn periods_of(rates: Rates, step_hz: u32, mut bad: impl FnMut(u32)) -> [u32; 3] {
+    rates.as_array().map(|hz| {
+        if hz == 0 {
+            return 0;
+        }
+        if hz > step_hz || !step_hz.is_multiple_of(hz) {
+            bad(hz);
+            return 0;
+        }
+        step_hz / hz
+    })
 }
 
 /// For each entry, which entries run after it, directly or not, by index. `order` is topological.
@@ -1482,6 +1556,20 @@ impl Phases {
                 errors.extend(found.into_iter().map(|error| PhaseError { phase, error }));
             }
         }
+        for phase in Phase::FRAME {
+            let schedule = &mut self.schedules[phase as usize];
+            for entry in &schedule.entries {
+                if entry.place.rates.is_some() {
+                    errors.push(PhaseError {
+                        phase,
+                        error: ScheduleError::RatesInFramePhase {
+                            system: entry.name.clone(),
+                        },
+                    });
+                    schedule.built = None;
+                }
+            }
+        }
         if errors.is_empty() {
             Ok(())
         } else {
@@ -1492,14 +1580,15 @@ impl Phases {
     /// Runs one fixed step: input, pre-physics, physics, post-physics.
     pub fn run_step(&mut self, world: &mut World) {
         for phase in Phase::STEP {
-            self.schedules[phase as usize].run(world);
+            self.schedules[phase as usize].run_without_step(world);
         }
+        world.step += 1;
     }
 
     /// Runs one frame's phases: presentation, frame end.
     pub fn run_frame(&mut self, world: &mut World) {
         for phase in Phase::FRAME {
-            self.schedules[phase as usize].run(world);
+            self.schedules[phase as usize].run_without_step(world);
         }
     }
 

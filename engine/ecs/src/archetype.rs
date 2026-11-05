@@ -16,6 +16,8 @@ struct Group {
     /// Chunks with room; the last is filled first. Only the last can fill, so a chunk is here
     /// exactly when it has room.
     open: Vec<u32>,
+    /// How many chunks this group has had.
+    chunks: u32,
 }
 
 #[derive(Debug)]
@@ -28,6 +30,8 @@ pub struct Archetype {
     chunks: Vec<Chunk>,
     /// Each chunk's group, by chunk index.
     chunk_groups: Vec<u32>,
+    /// Each chunk's place among its group's chunks, by chunk index, which spreads a band's work.
+    chunk_places: Vec<u32>,
     /// Group 0 has the empty key, the only group of an archetype with no const-shared component.
     groups: Vec<Group>,
     /// Looked up, never iterated, so its order can't reach the simulation.
@@ -97,9 +101,11 @@ impl Archetype {
             layout,
             chunks: Vec::new(),
             chunk_groups: Vec::new(),
+            chunk_places: Vec::new(),
             groups: vec![Group {
                 key: Vec::new(),
                 open: Vec::new(),
+                chunks: 0,
             }],
             group_index: FastMap::from_iter([(Vec::new(), 0)]),
             const_shared,
@@ -165,12 +171,22 @@ impl Archetype {
         }
     }
 
-    /// Visits each chunk with what a query's view of it needs.
+    /// Visits each chunk with its number and what a query's view of it needs.
     #[inline]
-    pub(crate) fn each_chunk_shared(&self, mut visit: impl FnMut(&Chunk, &ChunkLayout, &GroupKey)) {
-        for (chunk, group) in self.chunks.iter().zip(&self.chunk_groups) {
-            visit(chunk, &self.layout, &self.groups[*group as usize].key);
+    pub(crate) fn each_chunk_shared(
+        &self,
+        mut visit: impl FnMut(u32, &Chunk, &ChunkLayout, &GroupKey),
+    ) {
+        for (number, (chunk, group)) in self.chunks.iter().zip(&self.chunk_groups).enumerate() {
+            let key = &self.groups[*group as usize].key;
+            visit(number as u32, chunk, &self.layout, key);
         }
+    }
+
+    /// A chunk's place among its group's chunks.
+    #[inline]
+    pub(crate) fn chunk_place(&self, chunk: u32) -> u32 {
+        self.chunk_places[chunk as usize]
     }
 
     /// Whether this archetype's chunks are grouped by const-shared values.
@@ -193,6 +209,7 @@ impl Archetype {
         self.groups.push(Group {
             key: key.clone(),
             open: Vec::new(),
+            chunks: 0,
         });
         self.group_index.insert(key, group);
         group
@@ -217,7 +234,10 @@ impl Archetype {
         let index = u32::try_from(self.chunks.len()).expect("under 2^32 chunks");
         self.chunks.push(Chunk::new(&self.layout));
         self.chunk_groups.push(group);
-        self.groups[group as usize].open.push(index);
+        let this = &mut self.groups[group as usize];
+        self.chunk_places.push(this.chunks);
+        this.chunks += 1;
+        this.open.push(index);
         index
     }
 

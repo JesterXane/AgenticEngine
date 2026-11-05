@@ -20,6 +20,8 @@ pub enum EcsError {
     SparseEnableable { name: &'static str },
     /// A world needs at least the thread that calls it.
     NoThreads,
+    /// Tick rates are turned into steps, so a step rate has to be more than zero.
+    NoStepRate,
 }
 
 impl fmt::Display for EcsError {
@@ -47,6 +49,7 @@ impl fmt::Display for EcsError {
                 "chunk component `{name}` is zero-sized, so it would hold nothing; use a tag"
             ),
             EcsError::NoThreads => write!(f, "a world needs at least one thread"),
+            EcsError::NoStepRate => write!(f, "a world's step rate must be more than zero"),
             EcsError::SparseEnableable { name } => write!(
                 f,
                 "component `{name}` is both sparse and ENABLEABLE, but enable bits live in chunks;                  add and remove it instead, which is already cheap for a sparse component"

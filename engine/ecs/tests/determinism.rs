@@ -587,8 +587,8 @@ fn busy_steps() -> u32 {
 
 /// What the busy schedule hashes to, as golden constants. Changing one means simulation behavior
 /// changed: the commit message must say what and why.
-const BUSY_PLAIN: u64 = 14189733063098124033;
-const BUSY_SORTED: u64 = 9417078584573653575;
+const BUSY_PLAIN: u64 = 3616510683660648348;
+const BUSY_SORTED: u64 = 6841259311515792886;
 
 #[test]
 fn repeat_runs_match_on_any_thread_count_with_the_flag_off() {

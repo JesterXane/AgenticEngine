@@ -32,6 +32,9 @@ pub struct WorldConfig {
     /// world is repeatable on any thread count; this also stops results depending on how rows are
     /// arranged across chunks (`DECISIONS.md`, "ECS determinism, step 6").
     pub deterministic: bool,
+    /// How many fixed steps the host runs each second, for turning tick rates into steps
+    /// (`DECISIONS.md`, "ECS LOD bands").
+    pub step_hz: u32,
 }
 
 /// How many threads a world runs on, counting the one that calls it.
@@ -63,6 +66,7 @@ impl Default for WorldConfig {
             chunk_bytes: 16_384,
             threads: Threads::PerCore,
             deterministic: false,
+            step_hz: 60,
         }
     }
 }
@@ -106,6 +110,8 @@ pub struct World {
     pub(crate) sparse: SparseSets,
     pub(crate) resources: Resources,
     pub(crate) hashed: Hashed,
+    /// How many fixed steps have run, which says which chunks are due.
+    pub(crate) step: u64,
     threads: u32,
     /// Started the first time something runs in parallel, so a world that never does costs no threads.
     pool: OnceLock<Pool>,
@@ -175,6 +181,9 @@ impl World {
         if config.threads == Threads::Exactly(0) {
             return Err(EcsError::NoThreads);
         }
+        if config.step_hz == 0 {
+            return Err(EcsError::NoStepRate);
+        }
         Ok(World {
             id: NEXT_WORLD.fetch_add(1, Ordering::Relaxed),
             config,
@@ -188,6 +197,7 @@ impl World {
             sparse: SparseSets::default(),
             resources: Resources::default(),
             hashed: Hashed::default(),
+            step: 0,
             threads: config.threads.resolve(),
             pool: OnceLock::new(),
             transitions_computed: 0,
@@ -825,6 +835,16 @@ impl World {
     /// Where a live entity is.
     pub fn location(&self, entity: Entity) -> Option<Location> {
         self.entities.location(entity)
+    }
+
+    /// How many fixed steps have run.
+    pub fn step(&self) -> u64 {
+        self.step
+    }
+
+    /// How many fixed steps the host runs each second.
+    pub fn step_hz(&self) -> u32 {
+        self.config.step_hz
     }
 
     /// Whether commands apply by system, then entity.

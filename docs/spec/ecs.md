@@ -324,7 +324,7 @@ Tests: `tests/phases.rs`.
 
 **The flag.** `WorldConfig { deterministic: true, .. }`, off by default, applies each sync point's commands by system, then entity. A system's spawns follow its entities in the order recorded, since they have no entity yet, and a target two systems touch goes with the first. Parallel stays on. With it off, commands apply by system, then chunk, then as recorded. The sort moves rows, not values: `sorting_changes_where_rows_go_and_not_what_they_hold` compares both on random commands. `World::apply_all` counts each buffer as a system. The cost is a sort per sync point, only when on.
 
-**The hash.** `world.state_hash()` goes in storage order: archetypes, chunks and rows, then sparse sets and resources in the order registered. It always covers each row's entity and each chunk's length, so row order changes it. Beyond that, a game opts in:
+**The hash.** `world.state_hash()` goes in storage order: archetypes, chunks and rows, then sparse sets and resources in the order registered. It always covers the step count, each row's entity and each chunk's length, so row order changes it. Beyond that, a game opts in:
 
 | Call | Adds |
 | --- | --- |
@@ -341,3 +341,31 @@ All take a type with the engine's `StateHash`, so floats go by their bits. Regis
 **Repeat runs.** `tests/determinism.rs` runs a busy schedule with commands, chunks and sparse values on 1, 2, 3, 4, 8 and 16 threads, twice each, with the flag off and on, against golden hashes. Swarm keeps its own hash and golden for now.
 
 Tests: `tests/determinism.rs`.
+
+## LOD bands (`lod`, Phase 1 step 7)
+
+**Decided** Nov 5 (`DECISIONS.md`, "ECS LOD bands"; `docs/design/ecs.md`, G9).
+
+**Bands.** A row's band is a `ConstShared<Band>`: `Band::High`, `Medium`, `Low` or `Off`. Chunks are grouped by it, so each chunk holds one band, and `world.set_const_shared(e, Band::Low)` or `commands.insert(e, ConstShared::new(Band::Low))` moves the row to a sibling chunk of the same archetype. A row with no band always ticks.
+
+**Rates.** `system.tick_rates(Rates::hz(30, 10, 1))` gives High, Medium and Low, and Off never ticks. A rate of zero means never.
+
+- **A build turns rates into whole steps,** with `WorldConfig { step_hz }`, 60 by default, which a game sets to the host's rate. `BadRate` refuses one that doesn't divide evenly or tops the step rate, and `RatesInFramePhase` refuses rates in presentation or frame end.
+- **What's skipped:** a rated system's chunk visits skip chunks that aren't due, and `for_each`, `for_each_chunk` and both parallel forms all do. The system itself runs every step and can reach any row with `get` or `get_mut`, and its run conditions see every row (my judgment).
+- **A system with no rates** runs on every chunk, Off included.
+- **The step count:** `world.step()` goes up once per `Phases::run_step` or `Schedule::run`, not per phase, and not for `run_frame`. It's in the world hash, since it says which chunks are due.
+
+**Spreading.** Each chunk ticks on its own step, by its place among its band's chunks in that archetype: `(step + place) % period == 0`. A band's work is even from step to step, with no spike. `chunk.elapsed_steps()` gives the steps a visit covers, the period, or one for a system with no rates or a row with no band. `chunk.band()` reads the band. A row that just changed band can be up to a period out on its first tick in its new chunk.
+
+**The shared LOD system.** `update_bands` is a plain system a game adds to a phase, or replaces. A game writes each row's `LodInput { distance, visible, importance }`, and `LodSettings`, a resource, holds the rest:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `limits` | 50, 200, 800 | the highest score in High, Medium and Low; past the last is Off |
+| `max_counts` | 500, 5,000, no limit | past one, the highest scores drop to the next band |
+| `invisible_drop` | 1 | how many bands a row not visible drops |
+| `margin` | 10% | how far past a limit a score goes to change band |
+
+Score = distance / importance, and an importance of zero or below, or a NaN, comes out as Off. Ties at a maximum go by entity, so the result doesn't depend on row order. A row that stays in its band doesn't move. It looks at every row, and sorts them when a maximum is exceeded, so a game should use a run condition if it needn't run each step (step 10 measures the cost). The defaults and formula are my proposal, the owner's choice.
+
+Tests: `tests/lod.rs`.

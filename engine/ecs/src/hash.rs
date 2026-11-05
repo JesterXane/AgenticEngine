@@ -178,12 +178,14 @@ impl World {
         );
     }
 
-    /// A fingerprint of every entity and what was opted in, for repeat-run tests and desync checks. It
+    /// A fingerprint of the step count, every entity and what was opted in, for repeat-run tests and
+    /// desync checks. It
     /// goes in storage order: archetypes, chunks and rows, then sparse sets and resources in the order
     /// registered. The same values in a different row order hash differently, since that would change
     /// later iteration order. The guarantee is for one binary on one platform.
     pub fn state_hash(&self) -> u64 {
         let mut hasher = StateHasher::new();
+        self.step.hash_state(&mut hasher);
         u64::from(self.len()).hash_state(&mut hasher);
         let hashed = &self.hashed;
         for archetype in &self.archetypes {

@@ -11,6 +11,7 @@ use crate::bundle::PerChunk;
 use crate::commands::{CommandBuffer, Commands};
 use crate::component::{ChunkComponent, Component, ComponentId, Components, SharedComponent};
 use crate::entity::Entity;
+use crate::lod::Band;
 use crate::shared::{SharedRef, SharedStores};
 use crate::sparse::SparseSets;
 use crate::storage::{Chunk, ChunkLayout, ChunkRows, Terms, one_row, rows_for_query};
@@ -168,8 +169,13 @@ pub struct QueryState<D: QueryData, F: QueryFilter = ()> {
     matched: Vec<Matched<D, F>>,
     /// Per tested archetype, its place in `matched`, or `NOT_MATCHED`.
     by_archetype: Vec<u32>,
-    /// A parallel visit's chunks, by place in `matched` and chunk number, kept to reuse its memory.
-    chunk_list: Vec<(u32, u32)>,
+    /// A parallel visit's chunks, by place in `matched`, chunk number and elapsed steps, kept to reuse
+    /// its memory.
+    chunk_list: Vec<(u32, u32, u32)>,
+    /// Steps between ticks for High, Medium and Low, with zero for never, if its system has rates.
+    periods: Option<[u32; 3]>,
+    /// `ConstShared<Band>`'s id, set along with `periods`.
+    band_id: Option<ComponentId>,
     /// Archetypes below this number have been tested.
     next_archetype: u32,
     tested: u64,
@@ -230,10 +236,48 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             matched: Vec::new(),
             by_archetype: Vec::new(),
             chunk_list: Vec::new(),
+            periods: None,
+            band_id: None,
             next_archetype: 0,
             tested: 0,
         };
         (state, aliased)
+    }
+
+    /// Sets the rates of the system this query belongs to.
+    pub(crate) fn set_periods(&mut self, world: &mut World, periods: Option<[u32; 3]>) {
+        self.periods = periods;
+        self.band_id = periods.map(|_| world.components.register_const_shared::<Band>());
+    }
+
+    /// The steps a chunk's visit covers now, or `None` if it isn't due. A chunk with no band, or a query
+    /// with no rates, is due every step and covers one.
+    #[inline]
+    fn due(
+        &self,
+        world: &World,
+        archetype: &Archetype,
+        number: u32,
+        key: &GroupKey,
+    ) -> Option<u32> {
+        let (Some(periods), Some(band_id)) = (self.periods, self.band_id) else {
+            return Some(1);
+        };
+        let Some((_, reference)) = key.iter().find(|(component, _)| *component == band_id) else {
+            return Some(1);
+        };
+        let band = *world.const_values.get::<Band>(SharedRef(*reference))?;
+        if band == Band::Off {
+            return None;
+        }
+        let period = periods[band as usize];
+        if period == 0 {
+            return None;
+        }
+        let place = u64::from(archetype.chunk_place(number));
+        (world.step + place)
+            .is_multiple_of(u64::from(period))
+            .then_some(period)
     }
 
     /// What this query means, which a query's text with the same terms also compiles to.
@@ -311,8 +355,12 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         for (place, matched) in self.matched.iter().enumerate() {
             let archetype = &world.archetypes[matched.archetype as usize];
             for (number, chunk) in archetype.chunks().iter().enumerate() {
-                if !chunk.is_empty() {
-                    list.push((place as u32, number as u32));
+                let number = number as u32;
+                if !chunk.is_empty()
+                    && let Some(elapsed) =
+                        self.due(world, archetype, number, archetype.chunk_key(number))
+                {
+                    list.push((place as u32, number, elapsed));
                 }
             }
         }
@@ -332,7 +380,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         let this = &*self;
         let count = this.chunk_list.len();
         let visit_one = |place: usize| {
-            let (matched, number) = this.chunk_list[place];
+            let (matched, number, elapsed) = this.chunk_list[place];
             let matched = &this.matched[matched as usize];
             let archetype = &world.archetypes[matched.archetype as usize];
             visit(
@@ -345,6 +393,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                     const_values: &world.const_values,
                     sparse: &world.sparse,
                     plan: &this.plan,
+                    elapsed,
                     data: &matched.data,
                     filter: &matched.filter,
                 },
@@ -385,8 +434,11 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             ..
         } = world;
         for matched in &self.matched {
-            archetypes[matched.archetype as usize].each_chunk_shared(|chunk, layout, key| {
-                if !chunk.is_empty() {
+            let archetype = &archetypes[matched.archetype as usize];
+            archetype.each_chunk_shared(|number, chunk, layout, key| {
+                if !chunk.is_empty()
+                    && let Some(elapsed) = self.due(world, archetype, number, key)
+                {
                     visit(ChunkView {
                         chunk,
                         layout,
@@ -395,6 +447,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                         const_values,
                         sparse,
                         plan: &self.plan,
+                        elapsed,
                         data: &matched.data,
                         filter: &matched.filter,
                     });
@@ -505,6 +558,7 @@ pub struct ChunkView<'a, D: QueryData, F: QueryFilter> {
     const_values: &'a SharedStores,
     sparse: &'a SparseSets,
     plan: &'a QueryPlan,
+    elapsed: u32,
     data: &'a D::Cached,
     filter: &'a F::Cached,
 }
@@ -517,6 +571,17 @@ impl<D: QueryData, F: QueryFilter> ChunkView<'_, D, F> {
 
     pub fn is_empty(&self) -> bool {
         self.chunk.is_empty()
+    }
+
+    /// This chunk's LOD band, if its rows have one.
+    pub fn band(&self) -> Option<Band> {
+        self.const_shared::<Band>().copied()
+    }
+
+    /// How many steps this visit covers: a system with rates visits a chunk every so many steps, so its
+    /// time should pass that many at once. A row that just changed band can be up to a period out.
+    pub fn elapsed_steps(&self) -> u32 {
+        self.elapsed
     }
 
     /// This chunk's entities, one per live row, qualifying or not.
