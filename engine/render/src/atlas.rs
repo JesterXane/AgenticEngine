@@ -10,6 +10,11 @@
 //! painted light maps") give their page two map pages laid out like it: linear RGBA8 in
 //! Unity's six-way layout (A: right, top, back; B: left, bottom, front, emissive mask), with
 //! A's alpha set to 1 where art has maps and 0 elsewhere.
+//!
+//! Images added with normal maps ([`AtlasBuilder::add_normal`], `DECISIONS.md`, "3b-GI M7, normal
+//! art") use the same two pages: A: right, top, height; B: left, bottom, front, no emissive mask.
+//! A normal faces the viewer, so "back" is free for the height, and the placement says which kind
+//! an image is.
 
 use crate::image::{Image, premultiply};
 use crate::scene::TextureId;
@@ -28,6 +33,8 @@ pub struct Placement {
     pub page: usize,
     pub origin: (u32, u32),
     pub size: (u32, u32),
+    /// Whether its maps hold a normal and height, not six-way light.
+    pub normal: bool,
 }
 
 /// The page sizes and every image's placement, in the order the images were added.
@@ -79,6 +86,43 @@ impl LightMaps {
         }
         Ok([Image::new(size, a)?, Image::new(size, b)?])
     }
+
+    /// Packs a normal map and an optional height map (its red channel) into the two map pages. The
+    /// normal map is the usual encoding, each of x, y and z as 0.5 + v / 2, with y up; a normal
+    /// pointing away from the viewer is treated as facing sideways.
+    pub fn pack_normal(normal: &Image, height: Option<&Image>) -> Result<[Image; 2], String> {
+        let size = normal.size();
+        if let Some(bad) = height.filter(|h| h.size() != size) {
+            return Err(format!(
+                "a normal map and its height map must be the same size: {:?} and {:?}",
+                size,
+                bad.size()
+            ));
+        }
+        let texels = (size.0 * size.1) as usize;
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let mut a = Vec::with_capacity(texels * 4);
+        let mut b = Vec::with_capacity(texels * 4);
+        for i in 0..texels {
+            let [x, y, z] = decode_normal(&normal.rgba()[i * 4..i * 4 + 3]);
+            let rise = height.map_or(0, |h| h.rgba()[i * 4]);
+            a.extend([byte(x), byte(y), rise, 255]);
+            b.extend([byte(-x), byte(-y), byte(z), 0]);
+        }
+        Ok([Image::new(size, a)?, Image::new(size, b)?])
+    }
+}
+
+/// A texel of a normal map as a unit normal, its z at least 0; facing the viewer where it's zero.
+fn decode_normal(texel: &[u8]) -> [f32; 3] {
+    let v = |i: usize| texel[i] as f32 / 255.0 * 2.0 - 1.0;
+    let n = [v(0), v(1), v(2).max(0.0)];
+    let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    if length < 1e-4 {
+        [0.0, 0.0, 1.0]
+    } else {
+        n.map(|c| c / length)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -88,6 +132,8 @@ pub struct AtlasBuilder {
     /// Whether the game chose the limit, which then holds even against a bigger image.
     page_limit_set: bool,
     images: Vec<(TextureId, Image, Option<[Image; 2]>)>,
+    /// The images added with normal maps.
+    normals: Vec<TextureId>,
 }
 
 impl Default for AtlasBuilder {
@@ -103,6 +149,7 @@ impl AtlasBuilder {
             page_limit: MAX_PAGE,
             page_limit_set: false,
             images: Vec::new(),
+            normals: Vec::new(),
         };
         builder.set_page_limit(MAX_PAGE);
         builder.page_limit_set = false;
@@ -116,6 +163,21 @@ impl AtlasBuilder {
     /// Adds an image with its six-way light maps `[a, b]` ([`LightMaps`]), each its size.
     pub fn add_lit(&mut self, id: TextureId, image: Image, maps: [Image; 2]) {
         self.images.push((id, image, Some(maps)));
+    }
+
+    /// Adds an image with its normal map and optional height map, each its size. Lights it by the
+    /// normal: Lambert under GI's direction, the half-axis rule under 3b's point lights.
+    pub fn add_normal(
+        &mut self,
+        id: TextureId,
+        image: Image,
+        normal_map: Image,
+        height_map: Option<Image>,
+    ) -> Result<(), String> {
+        let maps = LightMaps::pack_normal(&normal_map, height_map.as_ref())?;
+        self.images.push((id, image, Some(maps)));
+        self.normals.push(id);
+        Ok(())
     }
 
     /// Each added image by its id.
@@ -241,6 +303,7 @@ impl AtlasBuilder {
                 page,
                 origin,
                 size: image.size(),
+                normal: self.normals.contains(id),
             })
             .collect();
         Ok(Layout { pages, places })

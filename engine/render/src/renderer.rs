@@ -273,12 +273,14 @@ fn lit_mapped(
     if light.w == 0.0 {
         return c;
     }
+    // A negative lit amount marks normal art, whose A blue holds a height, not back light.
+    let normal_art = light.w < 0.0;
     let a = textureSampleGrad(map_a, page_sampler, uv, dx, dy);
     let b = textureSampleGrad(map_b, page_sampler, uv, dx, dy);
     let l = lights_at(position);
     let undirected = ambient_seen(light.rgb, l) + l.u.rgb;
     let flat = undirected + l.c.rgb;
-    var n = vec3(a.r - b.r, a.g - b.g, b.b - a.b);
+    var n = vec3(a.r - b.r, a.g - b.g, select(b.b - a.b, b.b, normal_art));
     let size = length(n);
     if size < 1e-4 {
         n = vec3(0.0, 0.0, 1.0);
@@ -292,7 +294,7 @@ fn lit_mapped(
     }
     let mapped = undirected * b.b + directional;
     let sum = flat + (mapped - flat) * a.a;
-    let amount = light.w * (1.0 - b.a * a.a);
+    let amount = abs(light.w) * (1.0 - b.a * a.a);
     return vec4(c.rgb * mix(vec3(1.0), sum, amount), c.a);
 }
 
@@ -4798,6 +4800,7 @@ impl Renderer {
                     page: page_ids[place.page],
                     origin: (place.origin.0 as f64, place.origin.1 as f64),
                     page_size: (size.0 as f64, size.1 as f64),
+                    normal: place.normal,
                 },
             );
         }
@@ -4911,6 +4914,7 @@ impl Renderer {
                     page: page_ids[place.page],
                     origin: (place.origin.0 as f64, place.origin.1 as f64),
                     page_size: (size.0 as f64, size.1 as f64),
+                    normal: place.normal,
                 },
             );
         }

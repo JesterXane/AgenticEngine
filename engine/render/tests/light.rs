@@ -288,6 +288,7 @@ fn region(_: TextureId) -> Option<Region> {
         page: 0,
         origin: (0.0, 0.0),
         page_size: (64.0, 64.0),
+        normal: false,
     })
 }
 
@@ -304,6 +305,27 @@ fn zoomed() -> Scene {
         zoom: 2.0,
     });
     scene
+}
+
+#[test]
+fn normal_art_carries_a_negative_lit_amount() {
+    let mut scene = zoomed();
+    scene
+        .teleport_lighting(vec![LightRange::new(
+            -5..=5,
+            Color::linear(0.1, 0.2, 0.3, 1.0),
+        )])
+        .unwrap();
+    let glow = scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    scene.set_lit(glow, 0.25);
+    let normal = |_: TextureId| {
+        Some(Region {
+            normal: true,
+            ..region(TextureId(0)).unwrap()
+        })
+    };
+    let b = batch(&scene.frame(1.0, VIEWPORT), normal, |_| true, no_text);
+    assert_eq!(b.instances[0].light, [0.1, 0.2, 0.3, -0.25]);
 }
 
 #[test]
@@ -656,6 +678,18 @@ fn one_light_shades_like_lambert_where_normal_and_light_share_an_octant() {
         let expected = 2.0 * lambert(n, l);
         assert!(near3(shaded, [expected; 3]), "{n:?} {l:?}: {shaded:?}");
     }
+}
+
+#[test]
+fn normal_art_reads_its_height_as_no_light() {
+    use engine_render::light::normal_art_light;
+    let a = [0.6, 0.0, 0.0, 1.0];
+    let b = [0.0, 0.0, 0.8, 0.0];
+    let sample = sample_from([1.0, 0.0, 0.0], 2.0);
+    let flat = normal_art_light([0.1; 3], &sample, a, b);
+    let tall = normal_art_light([0.1; 3], &sample, [0.6, 0.0, 1.0, 1.0], b);
+    assert_eq!(flat, tall);
+    assert_eq!(flat, six_way_light([0.1; 3], &sample, a, b));
 }
 
 #[test]

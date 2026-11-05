@@ -90,6 +90,8 @@ Tests: `tests/gpu.rs` (the native tier and its capabilities, the adapter's own l
 - **`pages(layout)`** draws each page's full-size level: premultiplied sRGB RGBA8.
 - **Light maps:** `add_lit(id, image, [a, b])` adds an image with its six-way light maps, each its size (a mismatch is a layout error), in Unity's layout ([VFX Graph manual](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/six-way-lighting.html)): A holds right, top and back; B holds left, bottom and front, with an emissive mask in alpha. `LightMaps::pack([right, top, back, left, bottom, front], emissive)` builds them from greyscale images (their red channel). A page with any lit art gets `maps`: two map pages laid out like it, linear RGBA8 (not premultiplied), extruded like color, with A's alpha set to 255 where art has maps and 0 elsewhere.
 
+- **Normal art:** `add_normal(id, image, normal_map, height_map)` adds an image with a normal map (each of x, y, z as 0.5 + v / 2, y up; a normal pointing away is treated as sideways) and an optional height map (its red channel), each its size. `LightMaps::pack_normal` packs them into the same two map pages: A right, top, height; B left, bottom, front, no emissive mask. `Placement::normal` and `Region::normal` say which kind an image is, and its instances carry a negative lit amount. Under 3b's point lights it shades by the half-axis rule, as six-way art painted from the same normal does. Not in packed atlases yet (`DECISIONS.md`, "3b-GI M7, normal art").
+
 ## Shapes (`shapes`, step 4)
 
 - **`Shape`:** parts drawn in order. Each `Part` has a `Path`, a `Style` and a `Paint`. `Part::fill(path, paint)` fills non-zero; `Part::stroke(path, stroke, paint)` strokes.

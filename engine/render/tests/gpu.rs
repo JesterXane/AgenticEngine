@@ -1073,6 +1073,34 @@ const SIX_WAY_GOLDENS_8BIT: [(Rasterizer, u64); 2] = [
 ];
 
 #[test]
+fn normal_art_lights_as_six_way_art_under_3bs_lights_whatever_its_height() {
+    // Under 3b's half-axis samples, a normal and six-way maps painted from it agree. A height must
+    // not read as back light (`DECISIONS.md`, "3b-GI M7, normal art").
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let draw = |normal: bool| {
+            let mut renderer = common::renderer(&gpu, 1);
+            let target = Target::new(&gpu, common::SIX_SIZE);
+            common::draw_normal_or_six_way_sphere(&gpu, &mut renderer, &target, normal);
+            block_on(read_rgba(&gpu, &target)).unwrap()
+        };
+        let (six, normal) = (draw(false), draw(true));
+        let worst = six
+            .iter()
+            .zip(&normal)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap();
+        assert!(worst <= 2, "{r:?}: {worst} levels apart");
+        let lit = six.chunks(4).filter(|p| p[0] > 40).count();
+        assert!(
+            lit > 50,
+            "{r:?}: the sphere should be lit, {lit} texels are"
+        );
+    }
+}
+
+#[test]
 fn six_way_light_maps_match_their_goldens_in_hdr_and_8_bit() {
     let modes: [Mode; 2] = [
         (true, "six-way-hdr", &SIX_WAY_GOLDENS_HDR),

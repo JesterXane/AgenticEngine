@@ -347,6 +347,17 @@ pub fn six_way_light(
     out
 }
 
+/// [`six_way_light`] for normal art, whose A blue holds a height ([`crate::atlas::LightMaps::pack_normal`]):
+/// the same, as a texel of six-way art with no back light.
+pub fn normal_art_light(
+    ambient: [f32; 3],
+    sample: &LightSample,
+    a: [f32; 4],
+    b: [f32; 4],
+) -> [f32; 3] {
+    six_way_light(ambient, sample, [a[0], a[1], 0.0, a[3]], b)
+}
+
 /// A texel's lit amount: the node's, times 1 minus its emissive mask (B's alpha) where it has
 /// maps.
 pub fn texel_lit(lit: f32, a: [f32; 4], b: [f32; 4]) -> f32 {

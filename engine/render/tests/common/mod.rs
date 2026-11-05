@@ -1537,6 +1537,53 @@ fn six_way_lamp() -> engine_render::light::PointLight {
     engine_render::light::PointLight::new(Color::WHITE, 30.0, 12.0)
 }
 
+/// One sphere under one lamp to its right and 0.05 ambient, as six-way art or as normal art with a
+/// tall height map.
+pub fn draw_normal_or_six_way_sphere(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    normal: bool,
+) {
+    use engine_render::light::{Light, LightRange};
+    let mut atlas = AtlasBuilder::new(0);
+    if normal {
+        let mut map = Vec::new();
+        let encode = |v: f64| ((v * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+        for y in 0..32 {
+            for x in 0..32 {
+                let n = sphere_normal(x, y).unwrap_or([0.0, 0.0, 1.0]);
+                map.extend([encode(n[0]), encode(n[1]), encode(n[2]), 255]);
+            }
+        }
+        let map = Image::new((32, 32), map).unwrap();
+        let height = Image::new((32, 32), [255, 0, 0, 255].repeat(32 * 32)).unwrap();
+        atlas.add_normal(SPHERE, disc(), map, Some(height)).unwrap();
+    } else {
+        atlas.add_lit(SPHERE, disc(), sphere_maps(false));
+    }
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    renderer
+        .set_groups(vec![engine_render::groups::LayerGroup::new(0..=0)])
+        .unwrap();
+    let mut scene = Scene::default();
+    untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (128.0, 24.0),
+        zoom: 1.0,
+    });
+    let ambient = Color::linear(SIX_AMBIENT, SIX_AMBIENT, SIX_AMBIENT, 1.0);
+    scene
+        .teleport_lighting(vec![LightRange::new(0..=0, ambient)])
+        .unwrap();
+    let art = sprite(SPHERE, 32.0, 32.0, 0.0, Color::WHITE);
+    scene.add(Pass::World, None, 0, art, Transform::at(8.0, 8.0));
+    let lamp = Visual::Light(Light::Point(six_way_lamp()));
+    scene.add(Pass::World, None, 0, lamp, Transform::at(50.0, 24.0));
+    let frame = scene.frame(1.0, SIX_VIEWPORT);
+    renderer.render(gpu, &frame, SIX_VIEWPORT, target, background());
+}
+
 /// The six-way scene: each sphere (and the flat disc) in its own layer group with its own
 /// lights, under 0.05 ambient.
 pub fn draw_six_way_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> Stats {

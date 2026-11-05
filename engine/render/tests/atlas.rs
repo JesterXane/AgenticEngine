@@ -280,6 +280,58 @@ fn six_greyscale_maps_pack_into_unitys_two() {
 }
 
 #[test]
+fn a_normal_and_height_pack_into_the_map_pages() {
+    // A normal of (0.6, -0.8, 0) would pack to right 153, bottom 204; encoded as 0.5 + v / 2.
+    let normal = Image::new((2, 1), [204, 26, 128, 255, 128, 128, 255, 255].to_vec()).unwrap();
+    let height = Image::new((2, 1), [10, 0, 0, 255, 200, 0, 0, 255].to_vec()).unwrap();
+    let [a, b] = LightMaps::pack_normal(&normal, Some(&height)).unwrap();
+    let (ax, by) = (a.rgba()[0] as i32, b.rgba()[1] as i32);
+    assert!((ax - 153).abs() <= 2, "right {ax}");
+    assert!((by - 204).abs() <= 2, "bottom {by}");
+    assert_eq!(a.rgba()[1], 0, "no top on a normal pointing down");
+    assert_eq!(b.rgba()[0], 0, "no left on a normal pointing right");
+    assert_eq!(a.rgba()[2], 10, "A blue holds the height");
+    assert_eq!(a.rgba()[3], 255, "has maps");
+    assert_eq!(b.rgba()[3], 0, "no emissive mask");
+    // The flat texel faces the viewer, at its own height.
+    assert!(b.rgba()[6] >= 254, "front {}", b.rgba()[6]);
+    assert_eq!(a.rgba()[6], 200);
+    // No height map: no height.
+    let [a, _] = LightMaps::pack_normal(&normal, None).unwrap();
+    assert_eq!(a.rgba()[2], 0);
+}
+
+#[test]
+fn a_normal_map_and_its_height_must_match() {
+    let normal = grey(128, (2, 1));
+    let wrong = grey(0, (3, 1));
+    let error = LightMaps::pack_normal(&normal, Some(&wrong)).unwrap_err();
+    assert!(error.contains("same size"), "{error}");
+    let mut b = AtlasBuilder::new(0);
+    let error = b
+        .add_normal(TextureId(0), solid(0, (2, 1)), normal, Some(wrong))
+        .unwrap_err();
+    assert!(error.contains("same size"), "{error}");
+}
+
+#[test]
+fn normal_art_is_placed_as_normal_art() {
+    let mut b = AtlasBuilder::new(0);
+    b.add(TextureId(0), solid(0, (2, 2)));
+    b.add_normal(TextureId(1), solid(1, (2, 2)), grey(128, (2, 2)), None)
+        .unwrap();
+    let map_a = Image::new((2, 2), [11, 12, 13, 0].repeat(4)).unwrap();
+    let map_b = Image::new((2, 2), [21, 22, 23, 24].repeat(4)).unwrap();
+    b.add_lit(TextureId(2), solid(2, (2, 2)), [map_a, map_b]);
+    let layout = b.layout().unwrap();
+    assert!(!place(&layout, 0).normal);
+    assert!(place(&layout, 1).normal);
+    assert!(!place(&layout, 2).normal);
+    let pages = b.pages(&layout);
+    assert!(pages[0].maps.is_some());
+}
+
+#[test]
 fn lit_images_get_map_pages_laid_out_like_their_color() {
     let mut b = AtlasBuilder::new(1);
     b.add(TextureId(0), solid(0, (2, 2)));

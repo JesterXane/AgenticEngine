@@ -203,6 +203,7 @@ impl AtlasLayout {
                         page,
                         origin: (number(3)?, number(4)?),
                         size: (number(5)?, number(6)?),
+                        normal: false,
                     });
                 }
                 (_, ["mask", _, _, _, alpha]) => {
