@@ -99,6 +99,26 @@ fn zero_threads_is_refused() {
     assert!(error.to_string().contains("thread"), "{error}");
 }
 
+#[test]
+fn a_world_can_start_its_threads_ahead_of_time() {
+    let world = world_on(1);
+    assert_eq!(world.start_threads(), 1, "one thread starts nothing");
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let world = world_on(3);
+        assert_eq!(world.start_threads(), 3);
+        let begun = std::time::Instant::now();
+        while world.threads_started() < 3 {
+            assert!(
+                begun.elapsed().as_secs() < 30,
+                "only {}",
+                world.threads_started()
+            );
+            std::thread::yield_now();
+        }
+    }
+}
+
 // --- par_for_each_chunk
 
 /// The plan's own example, with no changes.

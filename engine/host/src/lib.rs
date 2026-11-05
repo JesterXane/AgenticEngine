@@ -14,6 +14,7 @@ pub mod translate;
 pub mod unsupported;
 #[cfg(target_arch = "wasm32")]
 mod web_storage;
+pub mod web_threads;
 
 pub use app::run;
 pub use clock::HostClock;

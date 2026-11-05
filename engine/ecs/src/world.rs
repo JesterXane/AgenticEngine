@@ -48,14 +48,22 @@ pub enum Threads {
 }
 
 impl Threads {
-    /// The number to use, which is one on Wasm until threads arrive there (Phase 1 step 8).
+    /// The number to use. On Wasm, that's one unless a threaded build's host set how to start threads
+    /// (`DECISIONS.md`, "ECS on the web, step 8").
     fn resolve(self) -> u32 {
-        if cfg!(target_arch = "wasm32") {
+        #[cfg(not(loom))]
+        let web = crate::executor::thread_starter_count();
+        #[cfg(loom)]
+        let web: Option<u32> = None;
+        if cfg!(target_arch = "wasm32") && web.is_none() {
             return 1;
         }
-        match self {
-            Threads::PerCore => std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
-            Threads::Exactly(count) => count,
+        match (self, web) {
+            (Threads::PerCore, Some(count)) => count,
+            (Threads::PerCore, None) => {
+                std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
+            }
+            (Threads::Exactly(count), _) => count,
         }
     }
 }
@@ -855,6 +863,18 @@ impl World {
     /// How many threads this world runs on, counting the one that calls it.
     pub fn threads(&self) -> u32 {
         self.threads
+    }
+
+    /// Starts this world's threads now, rather than at the first parallel visit, and returns how many
+    /// there are. A game can call this early: in a browser they need the event loop to run first.
+    pub fn start_threads(&self) -> u32 {
+        let _ = self.pool();
+        self.threads
+    }
+
+    /// How many of this world's threads have begun, counting the one that calls it.
+    pub fn threads_started(&self) -> u32 {
+        self.pool.get().map_or(1, |pool| pool.started() as u32)
     }
 
     /// The thread pool, started if this is its first use, or `None` on one thread.

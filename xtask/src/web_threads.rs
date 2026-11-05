@@ -1,0 +1,518 @@
+//! `cargo xtask web-ecs`: builds Swarm's two web builds (`DECISIONS.md`, "ECS on the web, step 8") and runs
+//! them in the pinned Chrome through chromedriver, with and without cross-origin isolation.
+
+use crate::{safari, web};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Shared memory's declared maximum: the owner's choice, 1 GiB.
+const MAX_MEMORY: u64 = 1_073_741_824;
+
+/// The threaded build's flags, from wasm-bindgen's threading example
+/// (`docs/research/ecs-wasm-threads.md`, finding 1).
+fn threaded_rustflags() -> String {
+    let max = format!("--max-memory={MAX_MEMORY}");
+    let mut flags = vec!["-Ctarget-feature=+atomics".to_owned()];
+    for link in [
+        "--shared-memory",
+        &max,
+        "--import-memory",
+        "--export=__heap_base",
+        "--export=__wasm_init_tls",
+        "--export=__tls_size",
+        "--export=__tls_align",
+        "--export=__tls_base",
+    ] {
+        flags.push(format!("-Clink-args={link}"));
+    }
+    flags.join(" ")
+}
+
+/// `rustup`'s arguments for the threaded build.
+fn threaded_build_args(toolchain: &str) -> Vec<String> {
+    [
+        "run",
+        toolchain,
+        "cargo",
+        "build",
+        "-Zbuild-std=std,panic_abort",
+        "--package",
+        "ecs-swarm",
+        "--lib",
+        "--release",
+        "--target",
+        "wasm32-unknown-unknown",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect()
+}
+
+/// A file's type, as a browser needs it to run a module or a wasm file.
+fn content_type(path: &str) -> &'static str {
+    match path.rsplit('.').next() {
+        Some("html") => "text/html",
+        Some("js") => "text/javascript",
+        Some("wasm") => "application/wasm",
+        _ => "application/octet-stream",
+    }
+}
+
+/// The headers that make a page cross-origin isolated, if asked for. `require-corp` is the one Safari has
+/// (`docs/research/ecs-wasm-threads.md`, finding 3).
+fn isolation_headers(isolated: bool) -> &'static str {
+    if isolated {
+        "Cross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\n"
+    } else {
+        ""
+    }
+}
+
+/// The file a request names under the served folder, or `None` if it tries to leave it.
+fn served_file(dir: &Path, target: &str) -> Option<PathBuf> {
+    let path = target.split(['?', '#']).next().unwrap_or("/");
+    let path = path.trim_start_matches('/');
+    if path.split('/').any(|part| part == "..") {
+        return None;
+    }
+    Some(dir.join(if path.is_empty() { "index.html" } else { path }))
+}
+
+fn serve_one(mut stream: TcpStream, dir: &Path, isolated: bool) -> std::io::Result<()> {
+    let mut buffer = [0u8; 4096];
+    let read = stream.read(&mut buffer)?;
+    let request = String::from_utf8_lossy(&buffer[..read]);
+    let target = request.split_whitespace().nth(1).unwrap_or("/").to_owned();
+    let file = served_file(dir, &target).and_then(|path| std::fs::read(path).ok());
+    let headers = isolation_headers(isolated);
+    match file {
+        Some(body) => {
+            let kind = content_type(target.split(['?', '#']).next().unwrap_or(""));
+            let kind = if target == "/" || target.starts_with("/?") {
+                "text/html"
+            } else {
+                kind
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes())?;
+            stream.write_all(&body)
+        }
+        None => stream.write_all(
+            format!(
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n{headers}Connection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        ),
+    }
+}
+
+/// Serves a folder on a free port until the process ends, returning the port.
+fn serve(dir: PathBuf, isolated: bool) -> Result<u16, String> {
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let _ = serve_one(stream, &dir, isolated);
+            });
+        }
+    });
+    Ok(port)
+}
+
+/// A request to chromedriver, returning the response's body.
+fn driver_request(port: u16, method: &str, path: &str, body: &str) -> Result<String, String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).map_err(|e| e.to_string())?;
+    // A page stuck on its main thread holds chromedriver's answer up, so this has to give up itself.
+    stream
+        .set_read_timeout(Some(Duration::from_secs(150)))
+        .map_err(|e| e.to_string())?;
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| e.to_string())?;
+    read_response(&mut stream)
+}
+
+/// Where a response's head ends, if that's arrived.
+fn head_end(bytes: &[u8]) -> Option<usize> {
+    bytes.windows(4).position(|window| window == b"\r\n\r\n")
+}
+
+/// Reads a response's body by its length, since a server may hold the connection open after it.
+fn read_response(stream: &mut impl Read) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if let Some(end) = head_end(&bytes) {
+            let head = String::from_utf8_lossy(&bytes[..end]).to_ascii_lowercase();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|value| value.trim().parse::<usize>().ok());
+            if let Some(length) = length
+                && bytes.len() >= end + 4 + length
+            {
+                return Ok(String::from_utf8_lossy(&bytes[end + 4..end + 4 + length]).into_owned());
+            }
+        }
+        let read = stream.read(&mut chunk).map_err(|e| e.to_string())?;
+        if read == 0 {
+            let end = head_end(&bytes).ok_or("the response ended before its body")?;
+            return Ok(String::from_utf8_lossy(&bytes[end + 4..]).into_owned());
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+    }
+}
+
+/// The string a JSON response holds under `key`, unescaping only what these responses use. This isn't a
+/// JSON parser: it reads what chromedriver sends for a session id, and a report with no quotes in it.
+fn json_string_field(json: &str, key: &str) -> Option<String> {
+    let at = json.find(&format!("\"{key}\":\""))? + key.len() + 4;
+    let rest = &json[at..];
+    let mut value = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(value),
+            '\\' => value.push(chars.next()?),
+            _ => value.push(c),
+        }
+    }
+    None
+}
+
+/// One field of a page's report, which reads `key=value;key=value`.
+fn report_field<'a>(report: &'a str, key: &str) -> Option<&'a str> {
+    report
+        .split(';')
+        .filter_map(|field| field.split_once('='))
+        .find(|(name, _)| *name == key)
+        .map(|(_, value)| value)
+}
+
+/// Chromedriver, stopped when this is dropped.
+struct Driver {
+    child: Child,
+    port: u16,
+    session: String,
+}
+
+impl Driver {
+    fn start(chromedriver: &Path, chrome: &Path) -> Result<Driver, String> {
+        let free = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        let port = free.local_addr().map_err(|e| e.to_string())?.port();
+        drop(free);
+        let child = Command::new(chromedriver)
+            .arg(format!("--port={port}"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("{}: {e}", chromedriver.display()))?;
+        let mut driver = Driver {
+            child,
+            port,
+            session: String::new(),
+        };
+        let chrome_path = chrome.to_string_lossy().replace('\\', "\\\\");
+        let args = web::CHROME_ARGS
+            .iter()
+            .map(|arg| format!("\"{arg}\""))
+            .chain(["\"headless=new\"".to_owned()])
+            .collect::<Vec<_>>()
+            .join(",");
+        let capabilities = format!(
+            r#"{{"capabilities":{{"alwaysMatch":{{"goog:chromeOptions":{{"binary":"{chrome_path}","args":[{args}]}}}}}}}}"#
+        );
+        let begun = Instant::now();
+        let response = loop {
+            match driver_request(port, "POST", "/session", &capabilities) {
+                Ok(response) => break response,
+                Err(error) if begun.elapsed().as_secs() > 30 => return Err(error),
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        };
+        driver.session = json_string_field(&response, "sessionId")
+            .ok_or_else(|| format!("no session in {response}"))?;
+        Ok(driver)
+    }
+
+    /// Opens a page and waits for its report.
+    fn report_of(&self, url: &str) -> Result<String, String> {
+        let session = &self.session;
+        driver_request(
+            self.port,
+            "POST",
+            &format!("/session/{session}/url"),
+            &format!(r#"{{"url":"{url}"}}"#),
+        )?;
+        let begun = Instant::now();
+        while begun.elapsed().as_secs() < 120 {
+            let response = driver_request(
+                self.port,
+                "POST",
+                &format!("/session/{session}/execute/sync"),
+                r#"{"script":"return window.__ecsCheck ?? null","args":[]}"#,
+            )?;
+            if let Some(report) = json_string_field(&response, "value") {
+                return Ok(report);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Err(format!("{url} never reported"))
+    }
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        let path = format!("/session/{}", self.session);
+        let _ = driver_request(self.port, "DELETE", &path, "");
+        let _ = self.child.kill();
+    }
+}
+
+/// Runs `wasm-bindgen` on a built wasm file, into `out`.
+fn bind(built: &Path, out: &Path) -> Result<PathBuf, String> {
+    let status = Command::new("wasm-bindgen")
+        .args(["--target", "web", "--no-typescript", "--out-dir"])
+        .arg(out)
+        .arg(built)
+        .status()
+        .map_err(|e| format!("could not run wasm-bindgen: {e}"))?;
+    if !status.success() {
+        return Err(format!("wasm-bindgen: {status}"));
+    }
+    Ok(out.join("ecs_swarm_bg.wasm"))
+}
+
+/// Builds both web builds into `target/ecs-swarm-web`, with the page and scripts, and checks each against
+/// the Safari 26 gate.
+pub fn build(cargo: &str, root: &Path, toolchain: &str) -> Result<PathBuf, String> {
+    let out = root.join("target/ecs-swarm-web");
+    let status = Command::new(cargo)
+        .args(["build", "--package", "ecs-swarm", "--lib", "--release"])
+        .args(["--target", "wasm32-unknown-unknown"])
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!("the single-thread build: {status}"));
+    }
+    let threaded_target = root.join("target/wasm-threads");
+    let status = Command::new("rustup")
+        .args(threaded_build_args(toolchain))
+        .env("RUSTFLAGS", threaded_rustflags())
+        .env("CARGO_TARGET_DIR", &threaded_target)
+        // Cargo sets these for the toolchain that started this task; the nightly needs its own.
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .env_remove("CARGO")
+        .env_remove("RUSTC")
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!("the threaded build: {status}"));
+    }
+    let release = Path::new("wasm32-unknown-unknown/release/ecs_swarm.wasm");
+    let single = bind(&root.join("target").join(release), &out.join("single"))?;
+    let threaded = bind(&threaded_target.join(release), &out.join("threaded"))?;
+    safari::validate(&single, "wasm-opt")?;
+    safari::validate(&threaded, "wasm-opt")?;
+    for (from, to) in [
+        ("examples/ecs-swarm/web/index.html", "index.html"),
+        ("engine/host/web/ecs-loader.js", "ecs-loader.js"),
+        ("engine/host/web/ecs-worker.js", "ecs-worker.js"),
+    ] {
+        std::fs::copy(root.join(from), out.join(to)).map_err(|e| format!("{from}: {e}"))?;
+    }
+    Ok(out)
+}
+
+/// Compares what a page reported with what it should have, returning its hash.
+fn expect_report(label: &str, report: &str, build: &str) -> Result<u64, String> {
+    eprintln!("{label}: {report}");
+    if let Some(error) = report_field(report, "error") {
+        return Err(format!("{label}: the page failed: {error}"));
+    }
+    let found = report_field(report, "build").unwrap_or("nothing");
+    if found != build {
+        return Err(format!("{label}: loaded the {found} build, not {build}"));
+    }
+    let result = report_field(report, "result").ok_or(format!("{label}: no result"))?;
+    let (hash, ran_on) = result
+        .split_once(',')
+        .ok_or(format!("{label}: bad result"))?;
+    let ran_on: u32 = ran_on.parse().map_err(|_| format!("{label}: bad result"))?;
+    let threads: u32 = report_field(report, "threads")
+        .and_then(|value| value.parse().ok())
+        .ok_or(format!("{label}: no thread count"))?;
+    if build == "threaded" && (threads < 2 || ran_on < 2) {
+        return Err(format!(
+            "{label}: {threads} threads, and chunks ran on {ran_on}"
+        ));
+    }
+    if build == "single" && ran_on != 1 {
+        return Err(format!("{label}: one thread, but chunks ran on {ran_on}"));
+    }
+    hash.parse().map_err(|_| format!("{label}: bad hash"))
+}
+
+/// Builds both web builds and runs them: threaded on an isolated page, single-thread on a plain page, and
+/// falling back when the threaded build can't load. All three have to agree on the hash.
+pub fn run(cargo: &str, root: &Path, toolchain: &str) -> Result<(), String> {
+    let out = build(cargo, root, toolchain)?;
+    let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
+    let isolated = serve(out.clone(), true)?;
+    let plain = serve(out, false)?;
+    let driver = Driver::start(&chromedriver, &chrome)?;
+
+    let threaded = driver.report_of(&format!("http://127.0.0.1:{isolated}/?check"))?;
+    let threaded = expect_report("isolated page", &threaded, "threaded")?;
+    let single = driver.report_of(&format!("http://127.0.0.1:{plain}/?check"))?;
+    let single = expect_report("plain page", &single, "single")?;
+    let fallback = driver.report_of(&format!(
+        "http://127.0.0.1:{isolated}/?check&threaded=./missing.js"
+    ))?;
+    let reason = report_field(&fallback, "reason").unwrap_or("").to_owned();
+    if !reason.contains("failed") {
+        return Err(format!("the fallback gave no reason: {fallback}"));
+    }
+    let fallback = expect_report("isolated page, threaded build missing", &fallback, "single")?;
+
+    // A worker dying mid-task would otherwise leave the main thread spinning forever.
+    let failed = driver.report_of(&format!("http://127.0.0.1:{isolated}/?check&worker_panic"))?;
+    eprintln!("isolated page, a worker panics: {failed}");
+    if report_field(&failed, "error").is_none() {
+        return Err(format!("a worker's panic didn't reach the page: {failed}"));
+    }
+
+    if threaded != single || fallback != single {
+        return Err(format!(
+            "the builds disagree: threaded {threaded}, single {single}, fallback {fallback}"
+        ));
+    }
+    eprintln!("All three reached hash {single}.");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_threaded_flags_declare_the_owners_maximum_and_what_workers_need() {
+        let flags = threaded_rustflags();
+        for wanted in [
+            "+atomics",
+            "--shared-memory",
+            "--max-memory=1073741824",
+            "--import-memory",
+            "--export=__wasm_init_tls",
+            "--export=__tls_base",
+        ] {
+            assert!(flags.contains(wanted), "{wanted}: {flags}");
+        }
+    }
+
+    #[test]
+    fn the_threaded_build_is_on_the_toolchain_it_was_given_with_build_std() {
+        let args = threaded_build_args("nightly-x");
+        assert_eq!(&args[..2], ["run", "nightly-x"]);
+        assert!(args.contains(&"-Zbuild-std=std,panic_abort".to_owned()));
+    }
+
+    #[test]
+    fn only_the_isolated_server_sends_the_headers() {
+        assert!(isolation_headers(true).contains("Cross-Origin-Opener-Policy: same-origin"));
+        assert!(isolation_headers(true).contains("Cross-Origin-Embedder-Policy: require-corp"));
+        assert_eq!(isolation_headers(false), "");
+    }
+
+    #[test]
+    fn modules_and_wasm_get_the_types_browsers_need() {
+        assert_eq!(content_type("/a/b.js"), "text/javascript");
+        assert_eq!(content_type("/a/b_bg.wasm"), "application/wasm");
+        assert_eq!(content_type("/index.html"), "text/html");
+    }
+
+    #[test]
+    fn requests_stay_in_the_served_folder() {
+        let dir = Path::new("/srv");
+        assert_eq!(served_file(dir, "/"), Some(dir.join("index.html")));
+        assert_eq!(served_file(dir, "/?check"), Some(dir.join("index.html")));
+        assert_eq!(served_file(dir, "/a/b.js?x"), Some(dir.join("a/b.js")));
+        assert_eq!(served_file(dir, "/../secret"), None);
+        assert_eq!(served_file(dir, "/a/../../secret"), None);
+    }
+
+    #[test]
+    fn a_session_and_a_report_read_out_of_chromedriver_json() {
+        let json = r#"{"value":{"capabilities":{},"sessionId":"abc123"}}"#;
+        assert_eq!(
+            json_string_field(json, "sessionId").as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(json_string_field(r#"{"value":null}"#, "value"), None);
+        let json = r#"{"value":"build=threaded;reason=a \"b\" c"}"#;
+        assert_eq!(
+            json_string_field(json, "value").as_deref(),
+            Some(r#"build=threaded;reason=a "b" c"#)
+        );
+    }
+
+    #[test]
+    fn a_response_ends_at_its_length_even_on_an_open_connection() {
+        /// Gives its bytes and then would block, as a server holding the connection open does.
+        struct Open(std::io::Cursor<&'static [u8]>);
+        impl Read for Open {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                match self.0.read(buffer)? {
+                    0 => panic!("read past the response's length"),
+                    read => Ok(read),
+                }
+            }
+        }
+        let response = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+        let mut open = Open(std::io::Cursor::new(response));
+        assert_eq!(read_response(&mut open).as_deref(), Ok("hello"));
+    }
+
+    #[test]
+    fn a_response_with_no_length_ends_with_its_connection() {
+        let mut closed = std::io::Cursor::new(b"HTTP/1.1 200 OK\r\n\r\nhello".as_slice());
+        assert_eq!(read_response(&mut closed).as_deref(), Ok("hello"));
+    }
+
+    #[test]
+    fn a_reports_fields_read_by_name() {
+        let report = "build=single;reason=;result=12,1";
+        assert_eq!(report_field(report, "build"), Some("single"));
+        assert_eq!(report_field(report, "reason"), Some(""));
+        assert_eq!(report_field(report, "result"), Some("12,1"));
+        assert_eq!(report_field(report, "nope"), None);
+    }
+
+    #[test]
+    fn a_report_has_to_match_its_build() {
+        let report = |build: &str, threads: u32, ran_on: u32| {
+            format!("build={build};threads={threads};result=7,{ran_on}")
+        };
+        assert_eq!(
+            expect_report("t", &report("threaded", 4, 3), "threaded"),
+            Ok(7)
+        );
+        assert_eq!(expect_report("t", &report("single", 1, 1), "single"), Ok(7));
+        assert!(expect_report("t", &report("single", 1, 1), "threaded").is_err());
+        assert!(expect_report("t", &report("threaded", 4, 1), "threaded").is_err());
+        assert!(expect_report("t", &report("threaded", 1, 1), "threaded").is_err());
+        assert!(expect_report("t", "error=boom", "single").is_err());
+    }
+}

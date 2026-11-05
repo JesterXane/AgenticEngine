@@ -495,6 +495,8 @@ dependencies = [
  "engine-platform",
  "engine-render",
  "engine-testkit",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
 ]
 
 [[package]]
@@ -519,6 +521,7 @@ name = "engine-host"
 version = "0.1.0"
 dependencies = [
  "engine-core",
+ "engine-ecs",
  "engine-platform",
  "engine-render",
  "engine-testkit",

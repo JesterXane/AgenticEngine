@@ -15,6 +15,7 @@ mod safari;
 mod sha256;
 mod tools;
 mod web;
+mod web_threads;
 mod zip;
 
 use web::BrowserGpu;
@@ -36,6 +37,8 @@ enum Action {
     Miri,
     /// The ECS executor's loom checks.
     Loom,
+    /// The ECS's two web builds, run in the pinned Chrome.
+    WebEcs,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -54,6 +57,8 @@ enum Task {
     MiriEcs,
     /// The ECS executor's loom checks (`DECISIONS.md`, "ECS executor").
     LoomEcs,
+    /// The ECS's two web builds, run in the pinned Chrome (`DECISIONS.md`, "ECS on the web, step 8").
+    WebEcs,
     FetchTools,
     /// [`font::run`] on a font, an output stem and an optional character file.
     BakeFont {
@@ -81,7 +86,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -89,6 +94,7 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         [task] if task == "check-ecs" => Ok(Task::CheckEcs),
         [task] if task == "miri-ecs" => Ok(Task::MiriEcs),
         [task] if task == "loom-ecs" => Ok(Task::LoomEcs),
+        [task] if task == "web-ecs" => Ok(Task::WebEcs),
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         [task] if task == "bake-font" => Ok(Task::BakeFont {
             font: font::NOTO_SANS.into(),
@@ -184,6 +190,10 @@ fn check_steps() -> Vec<Step> {
             action: Action::Loom,
         },
         Step {
+            name: "web ecs",
+            action: Action::WebEcs,
+        },
+        Step {
             name: "safari gate",
             action: Action::SafariGate,
         },
@@ -198,7 +208,8 @@ fn check_steps() -> Vec<Step> {
     ]
 }
 
-/// The nightly used only for Miri, since the pinned stable toolchain has no Miri component.
+/// The nightly used for Miri, since the pinned stable toolchain has no Miri component, and for the
+/// threaded web build, since `-Zbuild-std` is nightly only (`DECISIONS.md`, "ECS on the web, step 8").
 const MIRI_TOOLCHAIN: &str = "nightly-2026-11-01";
 
 /// `cargo`'s arguments for the ECS executor's loom checks, as loom's docs set them out
@@ -330,6 +341,13 @@ fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
                 Err(status.to_string())
             }
         }
+        Action::WebEcs => {
+            eprintln!(
+                "==> {}: the ECS's web builds, in the pinned Chrome",
+                step.name
+            );
+            web_threads::run(cargo, &root(), MIRI_TOOLCHAIN)
+        }
         Action::Miri => {
             let args = miri_args();
             eprintln!("==> {}: rustup {}", step.name, args.join(" "));
@@ -383,6 +401,10 @@ fn main() -> ExitCode {
         Ok(Task::LoomEcs) => run(&[Step {
             name: "loom ecs",
             action: Action::Loom,
+        }]),
+        Ok(Task::WebEcs) => run(&[Step {
+            name: "web ecs",
+            action: Action::WebEcs,
         }]),
         Ok(Task::BenchEcs(args)) => {
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
@@ -652,11 +674,19 @@ mod tests {
                 "test wasm WebGPU",
                 "miri ecs",
                 "loom ecs",
+                "web ecs",
                 "safari gate",
                 "web demo",
                 "look test web"
             ]
         );
+    }
+
+    #[test]
+    fn the_web_check_runs_on_its_own_and_in_the_full_suite() {
+        assert_eq!(parse_task(&["web-ecs".into()]), Ok(Task::WebEcs));
+        assert!(check_steps().iter().any(|s| s.action == Action::WebEcs));
+        assert!(!ecs_steps().iter().any(|s| s.action == Action::WebEcs));
     }
 
     #[test]

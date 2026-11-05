@@ -369,3 +369,23 @@ Tests: `tests/determinism.rs`.
 Score = distance / importance, and an importance of zero or below, or a NaN, comes out as Off. Ties at a maximum go by entity, so the result doesn't depend on row order. A row that stays in its band doesn't move. It looks at every row, and sorts them when a maximum is exceeded, so a game should use a run condition if it needn't run each step (step 10 measures the cost). The defaults and formula are my proposal, the owner's choice.
 
 Tests: `tests/lod.rs`.
+
+## The web (Phase 1 step 8)
+
+**Decided** Nov 5 (`DECISIONS.md`, "ECS on the web, step 8"; sources in `docs/research/ecs-wasm-threads.md`). `cargo xtask web-ecs` builds both builds of Swarm, checks both against the Safari 26 gate, and runs them in the pinned Chrome.
+
+**Two builds of one source.** The stable build has one thread, as native `Threads::Exactly(1)` does, and every other check uses it. The threaded build uses the pinned `nightly-2026-11-01` with `-Zbuild-std`, atomics and a 1 GiB shared memory maximum. `engine/host/web/ecs-loader.js` loads the threaded build if the page is cross-origin isolated, and falls back to the single-thread one if it isn't, or if anything goes wrong loading it.
+
+**Serving it.** A page needs `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` for threads. Without them it still runs, on one thread. A build folder holds `index.html`, `ecs-loader.js`, `ecs-worker.js`, `single/` and `threaded/`. itch.io packaging isn't done for this yet.
+
+**Threads.** A game calls `engine_host::web_threads::install()` before making a world, which does nothing outside the threaded build. Workers are browser workers, started from script through `executor::set_thread_starter`. `Threads::PerCore` gets `navigator.hardwareConcurrency`, up to 16 (my judgment, since each stack sits in the shared memory). `world.start_threads()` starts them early, and `world.threads_started()` says how many have begun: they need the event loop to run first, and until then work runs on those there are.
+
+**The main thread is worker 0 and never blocks,** since `Atomics.wait` throws there. The pool's locks spin on this target, and only workers sleep. Rust's allocator spins too, by its source (`std/src/sys/alloc/wasm.rs`, `nightly-2026-11-01`). A pool doesn't wait for its threads when dropped. **What a game must not do on the main thread in this build:** take its own `std::sync::Mutex` that a worker could be holding, since a contended lock would trap. This isn't checked.
+
+**Panics** abort on this target, so a pool can't catch them. A worker's script calls `ecs_worker_failed`, through the shared memory, and the main thread's wait panics rather than spinning forever. The page then has a failed game, as it would with one thread.
+
+**wgpu** stays on the main thread. The threaded build compiles with wgpu on atomics, and rendering in it is checked in step 11's showcase.
+
+**Measured in Chrome 156 on Nov 5:** the check's 20,000 rows reach one hash on the threaded build's 16 threads, the single-thread build, and the fallback. **Not confirmed:** Safari and iOS running the threaded build, and the largest shared maximum iOS 26 accepts. If a device refuses it, the page falls back.
+
+Tests: `tests/thread_check.rs` in `ecs-swarm`, `started_elsewhere` in `engine-ecs`'s `tests/executor.rs`, and `cargo xtask web-ecs`.

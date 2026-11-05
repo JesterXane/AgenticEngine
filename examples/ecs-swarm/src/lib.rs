@@ -5,6 +5,9 @@
 pub mod draw;
 pub mod host;
 pub(crate) mod sim;
+pub mod thread_check;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 pub use sim::{
     Burst, BurstView, Dot, Flock, HALF_FIELD, Report, STEP, Stage, Stats, Swarm, SwarmConfig,

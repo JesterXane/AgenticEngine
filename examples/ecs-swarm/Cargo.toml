@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[lib]
+# cdylib for the web builds (`cargo xtask web-ecs`), rlib for the native binaries and the tests.
+crate-type = ["cdylib", "rlib"]
+
 # Named apart from the library: on Windows both would otherwise write ecs_swarm.pdb.
 [[bin]]
 name = "ecs-swarm-window"
@@ -23,5 +27,11 @@ engine-host = { path = "../../engine/host" }
 engine-platform = { path = "../../engine/platform" }
 engine-render = { path = "../../engine/render", default-features = false }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+
 [dev-dependencies]
 engine-testkit = { path = "../../engine/testkit" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"

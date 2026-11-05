@@ -3,8 +3,8 @@
 
 #![cfg(all(not(target_arch = "wasm32"), not(loom)))]
 
-use engine_ecs::executor::Pool;
 use engine_ecs::executor::deque::{Steal, Worker};
+use engine_ecs::executor::{Pool, ThreadTask};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
@@ -369,5 +369,127 @@ fn a_panic_in_a_graph_comes_back_and_skips_what_follows() {
         ran.load(Ordering::SeqCst),
         0,
         "what follows a panic doesn't run"
+    );
+}
+
+// --- Threads started some other way, as a browser's workers are
+
+fn start_on_std_thread(task: ThreadTask) {
+    // Goes through the raw form a page's script carries it in.
+    let raw = task.into_raw();
+    thread::spawn(move || {
+        // SAFETY: `raw` came from `into_raw` just above, and this takes it once.
+        unsafe { ThreadTask::from_raw(raw) }.run();
+    });
+}
+
+/// These threads outlive their pool for a moment, which Miri reports as a leak.
+#[cfg(not(miri))]
+mod started_elsewhere {
+    use super::*;
+
+    #[test]
+    fn a_pool_runs_on_threads_started_some_other_way() {
+        let pool = Pool::with_starter(4, start_on_std_thread);
+        wait_for_another_thread(&pool);
+    }
+
+    #[test]
+    fn it_says_how_many_have_started() {
+        let pool = Pool::with_starter(3, start_on_std_thread);
+        let begun = std::time::Instant::now();
+        while pool.started() < 3 {
+            assert!(
+                begun.elapsed().as_secs() < 30,
+                "only {} started",
+                pool.started()
+            );
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn work_runs_before_any_have_started() {
+        // A browser's workers need its event loop, which this thread is holding up.
+        fn never_starts(task: ThreadTask) {
+            let _never_run = task.into_raw();
+        }
+        let pool = Pool::with_starter(4, never_starts);
+        assert_eq!(pool.started(), 1, "only the caller");
+        let total = AtomicUsize::new(0);
+        pool.parallel_for(16, &|_| {
+            total.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(total.load(Ordering::Relaxed), 16);
+    }
+
+    #[test]
+    fn dropping_it_doesnt_wait_for_them() {
+        // A browser's main thread can't block, so this has to return with workers still stopping.
+        fn hold_up(task: ThreadTask) {
+            let raw = task.into_raw();
+            thread::spawn(move || {
+                thread::sleep(std::time::Duration::from_millis(300));
+                // SAFETY: `raw` came from `into_raw` just above, and this takes it once.
+                unsafe { ThreadTask::from_raw(raw) }.run();
+            });
+        }
+        let begun = std::time::Instant::now();
+        drop(Pool::with_starter(2, hold_up));
+        assert!(begun.elapsed().as_millis() < 250, "it waited");
+    }
+}
+
+#[test]
+fn a_pool_says_how_many_have_started_including_the_caller() {
+    let pool = Pool::new(3);
+    let begun = std::time::Instant::now();
+    while pool.started() < 3 {
+        assert!(
+            begun.elapsed().as_secs() < 30,
+            "only {} started",
+            pool.started()
+        );
+        thread::yield_now();
+    }
+}
+
+/// In its own process, since a failed worker holds for the rest of it.
+#[test]
+#[ignore = "marks the process as having a failed worker, so `run_a_failed_worker_test` runs it alone"]
+fn a_failed_worker_stops_the_wait_rather_than_spinning_forever() {
+    let pool = Pool::new(2);
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pool.parallel_for(2, &|index| {
+            if index == 1 {
+                // As a worker's script does when its task has aborted: this one never finishes.
+                engine_ecs::executor::mark_worker_failed();
+            }
+            let begun = std::time::Instant::now();
+            while begun.elapsed().as_millis() < 200 {
+                thread::yield_now();
+            }
+        });
+    }));
+    let payload = caught.expect_err("the wait panics");
+    let message = payload.downcast_ref::<&str>().copied().unwrap_or("");
+    assert!(message.contains("worker"), "{message}");
+}
+
+#[test]
+#[cfg(not(miri))]
+fn run_a_failed_worker_test() {
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "a_failed_worker_stops_the_wait_rather_than_spinning_forever",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status.status.success() && text.contains("1 passed"),
+        "{text}"
     );
 }

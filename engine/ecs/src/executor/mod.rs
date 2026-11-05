@@ -9,4 +9,8 @@ pub mod deque;
 mod pool;
 mod sync;
 
-pub use pool::{Pool, TaskCell};
+#[cfg(not(loom))]
+pub use pool::set_thread_starter;
+#[cfg(not(loom))]
+pub(crate) use pool::thread_starter_count;
+pub use pool::{Pool, TaskCell, ThreadStarter, ThreadTask, mark_worker_failed};

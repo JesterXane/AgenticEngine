@@ -5,15 +5,21 @@
 //!
 //! Tasks are pointers into a job on the caller's stack, kept valid because a job's caller doesn't
 //! return until its count of unfinished tasks reaches zero, even when a task panics.
+//!
+//! In a browser, threads are workers a page's script starts ([`set_thread_starter`]), and the main
+//! thread is worker 0, which can't block (`DECISIONS.md`, "ECS on the web, step 8"): `Atomics.wait` throws
+//! there. So this pool's locks spin on that target, only workers sleep, and a pool doesn't wait for its
+//! threads when dropped. Rust's allocator spins too, by its source, `std/src/sys/alloc/wasm.rs`.
 
 use super::deque::{Steal, Stealer, Worker};
-use super::sync::{Arc, AtomicBool, AtomicU32, AtomicUsize, Condvar, Mutex, relax, thread};
+use super::sync::{
+    Arc, AtomicBool, AtomicU32, AtomicUsize, Condvar, Mutex, MutexGuard, relax, thread,
+};
 use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::Mutex as StdMutex;
-use std::sync::atomic::AtomicU64 as StdAtomicU64;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
+use std::sync::atomic::{AtomicBool as StdAtomicBool, AtomicU64 as StdAtomicU64};
 
 /// How many times an idle worker looks for work before it sleeps. It's my judgment, to be tuned by the
 /// scheduling benchmark in step 10: waking a sleeping thread costs more than a short spin.
@@ -24,10 +30,29 @@ const SPINS_BEFORE_SLEEP: u32 = 1;
 
 static NEXT_POOL: StdAtomicU64 = StdAtomicU64::new(1);
 
+/// Takes a lock, in a way a browser's main thread can.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T>
+where
+    T: ?Sized,
+{
+    #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+    loop {
+        match mutex.try_lock() {
+            Ok(guard) => return guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => relax(),
+        }
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// What every worker can reach.
 struct Shared {
     id: u64,
     stealers: Vec<Stealer>,
+    /// How many workers have begun, counting worker 0.
+    started: AtomicUsize,
     /// Goes up each time work is published, so a worker about to sleep can tell it missed some.
     generation: AtomicUsize,
     sleepers: AtomicUsize,
@@ -43,7 +68,7 @@ impl Shared {
     fn notify(&self) {
         self.generation.fetch_add(1, SeqCst);
         if self.sleepers.load(SeqCst) > 0 {
-            let _held = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+            let _held = lock(&self.lock);
             self.wake.notify_all();
         }
     }
@@ -129,7 +154,7 @@ struct Job<'a> {
     tasks: Cell<*const Task>,
     unfinished: AtomicUsize,
     failed: AtomicBool,
-    panic: StdMutex<Option<Box<dyn Any + Send>>>,
+    panic: Mutex<Option<Box<dyn Any + Send>>>,
 }
 
 /// One task of a job. It stays where it is until the job has finished.
@@ -146,7 +171,7 @@ impl<'a> Job<'a> {
             tasks: Cell::new(std::ptr::null()),
             unfinished: AtomicUsize::new(count),
             failed: AtomicBool::new(false),
-            panic: StdMutex::new(None),
+            panic: Mutex::new(None),
         }
     }
 
@@ -155,12 +180,16 @@ impl<'a> Job<'a> {
     /// what makes it safe to free.
     fn wait(&self, local: &Local) {
         while self.unfinished.load(Acquire) != 0 {
+            assert!(
+                !WORKER_FAILED.load(Relaxed),
+                "a worker thread failed, so its tasks will never finish"
+            );
             match local.find_work() {
                 Some(task) => execute(task, local),
                 None => relax(),
             }
         }
-        let panic = self.panic.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let panic = lock(&self.panic).take();
         if let Some(payload) = panic {
             resume_unwind(payload);
         }
@@ -178,7 +207,7 @@ fn execute(task: *const Task, local: &Local) {
         // or it would wait forever. Later tasks are skipped once one has panicked.
         if let Err(payload) = catch_unwind(AssertUnwindSafe(|| (job.run)(index))) {
             job.failed.store(true, Relaxed);
-            let mut slot = job.panic.lock().unwrap_or_else(|e| e.into_inner());
+            let mut slot = lock(&job.panic);
             slot.get_or_insert(payload);
         }
     }
@@ -225,7 +254,7 @@ fn worker_loop(local: &Local) {
             execute(task, local);
             continue;
         }
-        let mut held = shared.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut held = lock(&shared.lock);
         shared.sleepers.fetch_add(1, SeqCst);
         if shared.generation.load(SeqCst) == seen && !shared.stop.load(SeqCst) {
             held = shared.wake.wait(held).unwrap_or_else(|e| e.into_inner());
@@ -233,6 +262,82 @@ fn worker_loop(local: &Local) {
         shared.sleepers.fetch_sub(1, SeqCst);
         drop(held);
     }
+}
+
+/// One worker thread's whole life.
+fn run_worker(worker: Worker, index: usize, shared: Arc<Shared>) {
+    shared.started.fetch_add(1, Release);
+    let local = Local {
+        worker,
+        index,
+        shared,
+        next_victim: Cell::new(index + 1),
+    };
+    let _current = Current::set(&local);
+    worker_loop(&local);
+}
+
+/// A worker thread's body, for something else to start and run: in a browser, a page's script. It
+/// crosses into script as a number.
+pub struct ThreadTask(Box<dyn FnOnce() + Send>);
+
+impl std::fmt::Debug for ThreadTask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ThreadTask").finish_non_exhaustive()
+    }
+}
+
+impl ThreadTask {
+    /// Runs the worker until its pool is dropped.
+    pub fn run(self) {
+        (self.0)();
+    }
+
+    /// The task as a number, to carry to another thread.
+    pub fn into_raw(self) -> usize {
+        Box::into_raw(Box::new(self)).expose_provenance()
+    }
+
+    /// The task back from a number.
+    ///
+    /// # Safety
+    ///
+    /// `raw` came from [`ThreadTask::into_raw`], and this is the one time it's taken back.
+    pub unsafe fn from_raw(raw: usize) -> ThreadTask {
+        // SAFETY: the caller's promise: this is the box `into_raw` made, whose address it exposed.
+        *unsafe { Box::from_raw(std::ptr::with_exposed_provenance_mut::<ThreadTask>(raw)) }
+    }
+}
+
+/// Set when a worker has died mid-task, which only a target where panics abort can do.
+static WORKER_FAILED: StdAtomicBool = StdAtomicBool::new(false);
+
+/// Says a worker thread has died, so whoever is waiting on its tasks panics instead of spinning forever.
+/// Panics abort on the web, which a pool can't catch, and a browser's main thread can't take a message
+/// while it waits, so a worker's script calls this through the shared memory. There's no recovering, so
+/// it holds for the rest of the process.
+pub fn mark_worker_failed() {
+    WORKER_FAILED.store(true, Relaxed);
+}
+
+/// Starts a thread running a task, some other way than `std::thread`.
+pub type ThreadStarter = fn(ThreadTask);
+
+#[cfg(not(loom))]
+static STARTER: std::sync::OnceLock<(ThreadStarter, u32)> = std::sync::OnceLock::new();
+
+/// Tells this process how to start threads where `std::thread` can't, with how many a world on
+/// `Threads::PerCore` gets. A browser's host calls this once, before it makes a world. Later calls change
+/// nothing.
+#[cfg(not(loom))]
+pub fn set_thread_starter(start: ThreadStarter, per_core: u32) {
+    let _ = STARTER.set((start, per_core.max(1)));
+}
+
+/// How many threads [`set_thread_starter`] gave `Threads::PerCore`, if it was called.
+#[cfg(not(loom))]
+pub(crate) fn thread_starter_count() -> Option<u32> {
+    STARTER.get().map(|(_, count)| *count)
 }
 
 /// A pool of `threads` workers, counting whoever calls in.
@@ -253,13 +358,29 @@ impl std::fmt::Debug for Pool {
 }
 
 impl Pool {
-    /// Starts `threads - 1` threads. Panics below two: one thread needs no pool.
+    /// Starts `threads - 1` threads, with the starter set by [`set_thread_starter`] if there is one.
+    /// Panics below two: one thread needs no pool.
     pub fn new(threads: usize) -> Pool {
+        #[cfg(not(loom))]
+        if let Some((start, _)) = STARTER.get() {
+            return Pool::started_with(threads, Some(*start));
+        }
+        Pool::started_with(threads, None)
+    }
+
+    /// Starts `threads - 1` threads with `start`, and doesn't wait for them when dropped, since a browser's
+    /// main thread can't block.
+    pub fn with_starter(threads: usize, start: ThreadStarter) -> Pool {
+        Pool::started_with(threads, Some(start))
+    }
+
+    fn started_with(threads: usize, starter: Option<ThreadStarter>) -> Pool {
         assert!(threads >= 2, "a pool has at least two workers");
         let workers: Vec<Worker> = (0..threads).map(|_| Worker::new()).collect();
         let shared = Arc::new(Shared {
             id: NEXT_POOL.fetch_add(1, Relaxed),
             stealers: workers.iter().map(Worker::stealer).collect(),
+            started: AtomicUsize::new(1),
             generation: AtomicUsize::new(0),
             sleepers: AtomicUsize::new(0),
             lock: Mutex::new(()),
@@ -280,21 +401,18 @@ impl Pool {
         let mut handles = Vec::with_capacity(threads - 1);
         for (offset, worker) in workers.enumerate() {
             let shared = shared.clone();
-            let builder = thread::Builder::new().name(format!("ecs-worker-{}", offset + 1));
-            // Loom's threads have small stacks unless asked, and a worker's calls overflow them.
-            #[cfg(loom)]
-            let builder = builder.stack_size(1 << 20);
-            let handle = builder.spawn(move || {
-                let local = Local {
-                    worker,
-                    index: offset + 1,
-                    shared,
-                    next_victim: Cell::new(offset + 2),
-                };
-                let _current = Current::set(&local);
-                worker_loop(&local);
-            });
-            handles.push(handle.expect("the system can start a thread"));
+            let body = move || run_worker(worker, offset + 1, shared);
+            match starter {
+                Some(start) => start(ThreadTask(Box::new(body))),
+                None => {
+                    let builder = thread::Builder::new().name(format!("ecs-worker-{}", offset + 1));
+                    // Loom's threads have small stacks unless asked, and a worker's calls overflow them.
+                    #[cfg(loom)]
+                    let builder = builder.stack_size(1 << 20);
+                    let handle = builder.spawn(body);
+                    handles.push(handle.expect("the system can start a thread"));
+                }
+            }
         }
         Pool {
             shared,
@@ -302,6 +420,12 @@ impl Pool {
             caller: Mutex::new(Some(caller)),
             handles: Mutex::new(handles),
         }
+    }
+
+    /// How many workers have begun, counting whoever calls in. A browser's workers start once its
+    /// event loop has run, and work runs on those there are until then.
+    pub fn started(&self) -> usize {
+        self.shared.started.load(Acquire)
     }
 
     /// How many workers this pool has, counting whoever calls in.
@@ -320,10 +444,7 @@ impl Pool {
                 return body(local);
             }
         }
-        let worker = self
-            .caller
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        let worker = lock(&self.caller)
             .take()
             .expect("only one thread calls in to a pool at a time, which `&mut World` makes so");
         /// Hands worker 0's deque back, even on a panic.
@@ -334,7 +455,7 @@ impl Pool {
         impl Drop for Leave<'_> {
             fn drop(&mut self) {
                 let local = self.local.take().expect("set until now");
-                *self.pool.caller.lock().unwrap_or_else(|e| e.into_inner()) = Some(local.worker);
+                *lock(&self.pool.caller) = Some(local.worker);
             }
         }
         let leave = Leave {
@@ -416,7 +537,7 @@ impl Drop for Pool {
     fn drop(&mut self) {
         self.shared.stop.store(true, SeqCst);
         self.shared.notify();
-        let handles = std::mem::take(&mut *self.handles.lock().unwrap_or_else(|e| e.into_inner()));
+        let handles = std::mem::take(&mut *lock(&self.handles));
         for handle in handles {
             // A worker catches its tasks' panics, so this has nothing to pass on.
             let _ = handle.join();
