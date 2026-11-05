@@ -13,6 +13,7 @@ use crate::component::{ComponentId, Components};
 use crate::dsl::short_name;
 use crate::executor::TaskCell;
 use crate::lod::Rates;
+use crate::profile::{ComponentVisit, Profile, SystemProfile, now_ns};
 use crate::query::{Query, QueryData, QueryFilter, QueryPlan, QueryState};
 use crate::world::World;
 use std::any::TypeId;
@@ -336,6 +337,12 @@ pub trait SystemParam: sealed::Sealed {
 
     /// Adds any command buffer this parameter holds.
     fn buffers<'a>(_: &'a mut Self::State, _: &mut Vec<&'a mut CommandBuffer>) {}
+
+    /// Adds what this parameter visited, for the profiler.
+    fn visited(_: &Self::State, _: &mut Vec<(Vec<ComponentId>, u64, u64)>) {}
+
+    /// Clears what [`SystemParam::visited`] reports.
+    fn reset_visited(_: &mut Self::State) {}
 }
 
 /// A parameter's type as a system receives it.
@@ -458,6 +465,7 @@ where
     fn init(world: &mut World, access: &mut SystemAccess) -> QueryState<D, F> {
         let (mut state, aliased) = QueryState::for_system(world);
         state.set_periods(world, access.periods);
+        state.set_counting(world.is_profiling());
         access.aliased.extend(aliased);
         access.queries.push(state.plan().clone());
         state
@@ -466,6 +474,14 @@ where
     #[inline]
     fn fetch<'w, 's>(world: &'w World, state: &'s mut QueryState<D, F>) -> Query<'w, 's, D, F> {
         Query::new(world, state)
+    }
+
+    fn visited(state: &QueryState<D, F>, out: &mut Vec<(Vec<ComponentId>, u64, u64)>) {
+        out.push(state.visited());
+    }
+
+    fn reset_visited(state: &mut QueryState<D, F>) {
+        state.reset_visited();
     }
 }
 
@@ -494,6 +510,18 @@ macro_rules! tuple_params {
             fn buffers<'a>(state: &'a mut Self::State, out: &mut Vec<&'a mut CommandBuffer>) {
                 let ($($name,)*) = state;
                 $($name::buffers($name, out);)*
+            }
+
+            #[allow(unused_variables)]
+            fn visited(state: &Self::State, out: &mut Vec<(Vec<ComponentId>, u64, u64)>) {
+                let ($($name,)*) = state;
+                $($name::visited($name, out);)*
+            }
+
+            #[allow(unused_variables)]
+            fn reset_visited(state: &mut Self::State) {
+                let ($($name,)*) = state;
+                $($name::reset_visited($name);)*
             }
         }
 
@@ -550,6 +578,10 @@ trait System<Out>: Send {
     fn run(&mut self, world: &World) -> Out;
 
     fn buffers<'a>(&'a mut self, out: &mut Vec<&'a mut CommandBuffer>);
+
+    fn visited(&self, out: &mut Vec<(Vec<ComponentId>, u64, u64)>);
+
+    fn reset_visited(&mut self);
 }
 
 struct FunctionSystem<Marker, Func: SystemFn<Marker>> {
@@ -581,6 +613,18 @@ impl<Marker: 'static, Func: SystemFn<Marker>> System<Func::Out> for FunctionSyst
     fn buffers<'a>(&'a mut self, out: &mut Vec<&'a mut CommandBuffer>) {
         if let Some(state) = self.state.as_mut() {
             <Func::Params as SystemParam>::buffers(state, out);
+        }
+    }
+
+    fn visited(&self, out: &mut Vec<(Vec<ComponentId>, u64, u64)>) {
+        if let Some(state) = self.state.as_ref() {
+            <Func::Params as SystemParam>::visited(state, out);
+        }
+    }
+
+    fn reset_visited(&mut self) {
+        if let Some(state) = self.state.as_mut() {
+            <Func::Params as SystemParam>::reset_visited(state);
         }
     }
 }
@@ -729,6 +773,40 @@ struct Entry {
     added: u32,
     /// What the body and its conditions touch together.
     access: SystemAccess,
+    /// Its numbers since the last reset. The visits and name are filled in when a report is made.
+    numbers: SystemProfile,
+}
+
+impl Entry {
+    /// This entry's numbers for a report, with what its queries visited.
+    fn profile(&self, phase: Option<Phase>) -> SystemProfile {
+        let mut found = Vec::new();
+        if let Body::System(system) = &self.body {
+            system.visited(&mut found);
+        }
+        for condition in &self.place.conditions {
+            condition.visited(&mut found);
+        }
+        let mut numbers = self.numbers.clone();
+        numbers.name = self.name.clone();
+        numbers.phase = phase;
+        for (components, chunks, rows) in found {
+            numbers.chunks += chunks;
+            numbers.rows += rows;
+            numbers.visits.push(ComponentVisit { components, rows });
+        }
+        numbers
+    }
+
+    fn reset_profile(&mut self) {
+        self.numbers = SystemProfile::default();
+        if let Body::System(system) = &mut self.body {
+            system.reset_visited();
+        }
+        for condition in &mut self.place.conditions {
+            condition.reset_visited();
+        }
+    }
 }
 
 /// One thing a built schedule does on one thread.
@@ -777,6 +855,8 @@ pub struct Schedule {
     entries: Vec<Entry>,
     next_added: u32,
     built: Option<Built>,
+    /// Time applying commands since the last reset, if the world profiles.
+    sync_ns: u64,
 }
 
 impl fmt::Debug for Schedule {
@@ -813,6 +893,7 @@ impl Schedule {
             place,
             added: self.next_added,
             access: SystemAccess::default(),
+            numbers: SystemProfile::default(),
         });
         self.next_added += 1;
     }
@@ -1163,14 +1244,19 @@ impl Schedule {
             built.world == world.id,
             "this schedule was built for another world, whose component ids differ"
         );
-        let Schedule { entries, built, .. } = self;
+        let Schedule {
+            entries,
+            built,
+            sync_ns,
+            ..
+        } = self;
         let built = built.as_ref().expect("checked above");
         if world.threads() > 1 {
-            run_stages(&built.stages, entries, world);
+            run_stages(&built.stages, entries, world, sync_ns);
         } else {
             for step in &built.steps {
                 match step {
-                    Step::Sync => apply_commands(entries, world),
+                    Step::Sync => apply_commands(entries, world, sync_ns),
                     Step::Run(index) => match &mut entries[*index as usize].body {
                         Body::Exclusive(_) => run_exclusive(&mut entries[*index as usize], world),
                         Body::System(_) => run_system(&mut entries[*index as usize], world),
@@ -1178,7 +1264,31 @@ impl Schedule {
                 }
             }
         }
-        apply_commands(entries, world);
+        apply_commands(entries, world, sync_ns);
+    }
+
+    /// What this schedule's systems measured, and what the world looks like now.
+    pub fn profile(&self, world: &World) -> Profile {
+        let systems = self
+            .entries
+            .iter()
+            .map(|entry| entry.profile(None))
+            .collect();
+        world.gather_profile(systems, self.sync_ns)
+    }
+
+    /// Starts a new window: clears this schedule's numbers and the world's window for rates. The world's
+    /// lifetime churn counters stay.
+    pub fn reset_profile(&mut self, world: &mut World) {
+        self.clear_numbers();
+        world.reset_profile_base();
+    }
+
+    fn clear_numbers(&mut self) {
+        self.sync_ns = 0;
+        for entry in &mut self.entries {
+            entry.reset_profile();
+        }
     }
 
     /// The system names, in the order they run once built.
@@ -1278,29 +1388,48 @@ fn conditions_hold(entry: &mut Entry, world: &World) -> bool {
     proceed
 }
 
+/// Records a run in an entry's numbers, if the world profiles.
+#[inline]
+fn note_run(entry: &mut Entry, world_profiles: bool, began: u64, ran: bool) {
+    if world_profiles {
+        if ran {
+            let took = now_ns().saturating_sub(began);
+            entry.numbers.runs += 1;
+            entry.numbers.last_ns = took;
+            entry.numbers.total_ns += took;
+        } else {
+            entry.numbers.skipped += 1;
+        }
+    }
+}
+
 /// Runs a system that isn't exclusive, if its conditions hold.
 fn run_system(entry: &mut Entry, world: &World) {
-    if conditions_hold(entry, world)
-        && let Body::System(system) = &mut entry.body
-    {
+    let profiling = world.is_profiling();
+    let began = if profiling { now_ns() } else { 0 };
+    let ran = conditions_hold(entry, world);
+    if ran && let Body::System(system) = &mut entry.body {
         system.run(world);
     }
+    note_run(entry, profiling, began, ran);
 }
 
 /// Runs an exclusive system, if its conditions hold.
 fn run_exclusive(entry: &mut Entry, world: &mut World) {
-    if conditions_hold(entry, world)
-        && let Body::Exclusive(system) = &mut entry.body
-    {
+    let profiling = world.is_profiling();
+    let began = if profiling { now_ns() } else { 0 };
+    let ran = conditions_hold(entry, world);
+    if ran && let Body::Exclusive(system) = &mut entry.body {
         system(world);
     }
+    note_run(entry, profiling, began, ran);
 }
 
 /// Runs a schedule's stages across the world's threads.
-fn run_stages(stages: &[Stage], entries: &mut [Entry], world: &mut World) {
+fn run_stages(stages: &[Stage], entries: &mut [Entry], world: &mut World, sync_ns: &mut u64) {
     for stage in stages {
         match stage {
-            Stage::Sync => apply_commands(entries, world),
+            Stage::Sync => apply_commands(entries, world, sync_ns),
             Stage::Exclusive(index) => run_exclusive(&mut entries[*index as usize], world),
             Stage::Systems {
                 entries: members,
@@ -1387,15 +1516,30 @@ fn stages_of(
 }
 
 /// Applies every command recorded so far, in system order, as one batch.
-fn apply_commands(entries: &mut [Entry], world: &mut World) {
-    let mut buffers = Vec::new();
+fn apply_commands(entries: &mut [Entry], world: &mut World, sync_ns: &mut u64) {
+    let profiling = world.is_profiling();
+    let began = if profiling { now_ns() } else { 0 };
+    let mut buffers: Vec<&mut CommandBuffer> = Vec::new();
     let mut groups = Vec::new();
     for (index, entry) in entries.iter_mut().enumerate() {
-        if entry.access.commands
-            && let Body::System(system) = &mut entry.body
+        let Entry {
+            access,
+            body,
+            numbers,
+            ..
+        } = entry;
+        if access.commands
+            && let Body::System(system) = body
         {
+            let before = buffers.len();
             system.buffers(&mut buffers);
             groups.resize(buffers.len(), index as u32);
+            if profiling {
+                numbers.commands += buffers[before..]
+                    .iter()
+                    .map(|buffer| buffer.len() as u64)
+                    .sum::<u64>();
+            }
         }
     }
     let mut kept = groups.iter();
@@ -1410,6 +1554,9 @@ fn apply_commands(entries: &mut [Entry], world: &mut World) {
     });
     if !buffers.is_empty() {
         world.apply_groups(&mut buffers, Some(&groups_kept));
+    }
+    if profiling {
+        *sync_ns += now_ns().saturating_sub(began);
     }
 }
 
@@ -1595,6 +1742,31 @@ impl Phases {
     /// One phase's schedule, to read.
     pub fn schedule(&self, phase: Phase) -> &Schedule {
         &self.schedules[phase as usize]
+    }
+
+    /// What every phase's systems measured, and what the world looks like now.
+    pub fn profile(&self, world: &World) -> Profile {
+        let mut systems = Vec::new();
+        let mut sync_ns = 0;
+        for phase in Phase::ALL {
+            let schedule = &self.schedules[phase as usize];
+            systems.extend(
+                schedule
+                    .entries
+                    .iter()
+                    .map(|entry| entry.profile(Some(phase))),
+            );
+            sync_ns += schedule.sync_ns;
+        }
+        world.gather_profile(systems, sync_ns)
+    }
+
+    /// Starts a new window: clears every phase's numbers and the world's window for rates.
+    pub fn reset_profile(&mut self, world: &mut World) {
+        for schedule in &mut self.schedules {
+            schedule.clear_numbers();
+        }
+        world.reset_profile_base();
     }
 
     /// Every phase's built order in words, for an agent to read back.

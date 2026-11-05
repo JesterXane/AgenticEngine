@@ -4,9 +4,12 @@
 //!
 //! On every other build, [`install`] does nothing, and a world there stays on what it has.
 
-/// Lets worlds made after this use browser workers, if this is a threaded web build. Returns whether it
-/// is. Call it before making a world.
+/// Lets worlds made after this use browser workers, if this is a threaded web build, returning whether
+/// it is. On any web build, it gives the ECS's profiler `performance.now`, since `std::time::Instant`
+/// isn't there. Call it before making a world.
 pub fn install() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    engine_ecs::profile::set_clock(web_clock::now_ms);
     #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
     {
         threaded::install();
@@ -15,6 +18,21 @@ pub fn install() -> bool {
     #[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
     {
         false
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod web_clock {
+    use wasm_bindgen::prelude::*;
+
+    // `performance` is there on a page and in a worker alike.
+    #[wasm_bindgen(inline_js = "export function ecs_now_ms() { return performance.now(); }")]
+    extern "C" {
+        fn ecs_now_ms() -> f64;
+    }
+
+    pub fn now_ms() -> f64 {
+        ecs_now_ms()
     }
 }
 

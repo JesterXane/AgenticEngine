@@ -17,6 +17,8 @@ use crate::sparse::SparseSets;
 use crate::storage::{Chunk, ChunkLayout, ChunkRows, Terms, one_row, rows_for_query};
 use crate::world::World;
 use std::any::TypeId;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering::Relaxed;
 
 pub use crate::bundle::{ConstShared, Shared};
 pub use crate::storage::{
@@ -176,6 +178,10 @@ pub struct QueryState<D: QueryData, F: QueryFilter = ()> {
     periods: Option<[u32; 3]>,
     /// `ConstShared<Band>`'s id, set along with `periods`.
     band_id: Option<ComponentId>,
+    /// Whether this query counts what it visits, for the profiler.
+    counting: bool,
+    chunks_visited: AtomicU64,
+    rows_visited: AtomicU64,
     /// Archetypes below this number have been tested.
     next_archetype: u32,
     tested: u64,
@@ -238,10 +244,44 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             chunk_list: Vec::new(),
             periods: None,
             band_id: None,
+            counting: false,
+            chunks_visited: AtomicU64::new(0),
+            rows_visited: AtomicU64::new(0),
             next_archetype: 0,
             tested: 0,
         };
         (state, aliased)
+    }
+
+    /// Has this query count what it visits, for the profiler.
+    pub(crate) fn set_counting(&mut self, counting: bool) {
+        self.counting = counting;
+    }
+
+    /// The components this query names, with how many chunks and rows it has visited, for the profiler.
+    pub(crate) fn visited(&self) -> (Vec<ComponentId>, u64, u64) {
+        let mut components = self.plan.reads.clone();
+        components.extend_from_slice(&self.plan.writes);
+        (
+            components,
+            self.chunks_visited.load(Relaxed),
+            self.rows_visited.load(Relaxed),
+        )
+    }
+
+    /// Clears what [`QueryState::visited`] reports.
+    pub(crate) fn reset_visited(&mut self) {
+        *self.chunks_visited.get_mut() = 0;
+        *self.rows_visited.get_mut() = 0;
+    }
+
+    /// Counts one chunk's visit, if this query counts.
+    #[inline]
+    fn count_visit(&self, rows: u32) {
+        if self.counting {
+            self.chunks_visited.fetch_add(1, Relaxed);
+            self.rows_visited.fetch_add(u64::from(rows), Relaxed);
+        }
     }
 
     /// Sets the rates of the system this query belongs to.
@@ -383,6 +423,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             let (matched, number, elapsed) = this.chunk_list[place];
             let matched = &this.matched[matched as usize];
             let archetype = &world.archetypes[matched.archetype as usize];
+            this.count_visit(archetype.chunk(number).len());
             visit(
                 place,
                 ChunkView {
@@ -439,6 +480,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                 if !chunk.is_empty()
                     && let Some(elapsed) = self.due(world, archetype, number, key)
                 {
+                    self.count_visit(chunk.len());
                     visit(ChunkView {
                         chunk,
                         layout,

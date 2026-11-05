@@ -12,6 +12,7 @@ use crate::error::EcsError;
 use crate::executor::Pool;
 use crate::fast_hash::FastMap;
 use crate::hash::Hashed;
+use crate::profile::{ProfileBase, StorageThresholds};
 use crate::resource::Resources;
 use crate::shared::{SharedRef, SharedStores};
 use crate::sparse::SparseSets;
@@ -35,6 +36,8 @@ pub struct WorldConfig {
     /// How many fixed steps the host runs each second, for turning tick rates into steps
     /// (`DECISIONS.md`, "ECS LOD bands").
     pub step_hz: u32,
+    /// Collects per-system numbers for `Schedule::profile` (`DECISIONS.md`, "ECS profiler").
+    pub profile: bool,
 }
 
 /// How many threads a world runs on, counting the one that calls it.
@@ -75,6 +78,7 @@ impl Default for WorldConfig {
             threads: Threads::PerCore,
             deterministic: false,
             step_hz: 60,
+            profile: false,
         }
     }
 }
@@ -120,6 +124,9 @@ pub struct World {
     pub(crate) hashed: Hashed,
     /// How many fixed steps have run, which says which chunks are due.
     pub(crate) step: u64,
+    pub(crate) profiling: bool,
+    pub(crate) profile_base: ProfileBase,
+    pub(crate) storage_thresholds: StorageThresholds,
     threads: u32,
     /// Started the first time something runs in parallel, so a world that never does costs no threads.
     pool: OnceLock<Pool>,
@@ -206,6 +213,9 @@ impl World {
             resources: Resources::default(),
             hashed: Hashed::default(),
             step: 0,
+            profiling: config.profile,
+            profile_base: ProfileBase::default(),
+            storage_thresholds: StorageThresholds::default(),
             threads: config.threads.resolve(),
             pool: OnceLock::new(),
             transitions_computed: 0,

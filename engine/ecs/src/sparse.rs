@@ -95,6 +95,9 @@ trait AnySet: Send + Sync {
     /// Whether an entity has a value.
     fn contains(&self, entity: Entity) -> bool;
 
+    /// How many values it holds.
+    fn len(&self) -> u32;
+
     fn as_any(&self) -> &dyn Any;
 
     fn as_any_mut(&mut self) -> &mut dyn Any;
@@ -107,6 +110,10 @@ impl<T: Component> AnySet for SparseSet<T> {
 
     fn contains(&self, entity: Entity) -> bool {
         self.position(entity).is_some()
+    }
+
+    fn len(&self) -> u32 {
+        self.values.len() as u32
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -214,6 +221,13 @@ impl SparseSets {
         self.by_type
             .get(&type_id)
             .is_some_and(|index| self.sets[*index].contains(entity))
+    }
+
+    /// How many values the sparse type with this id holds, with the type erased.
+    pub(crate) fn count_erased(&self, type_id: TypeId) -> u32 {
+        self.by_type
+            .get(&type_id)
+            .map_or(0, |index| self.sets[*index].len())
     }
 
     /// Removes and drops an entity's values, for a despawn. This looks at every sparse type, so a

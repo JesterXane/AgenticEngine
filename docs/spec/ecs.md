@@ -389,3 +389,27 @@ Tests: `tests/lod.rs`.
 **Measured in Chrome 156 on Nov 5:** the check's 20,000 rows reach one hash on the threaded build's 16 threads, the single-thread build, and the fallback. **Not confirmed:** Safari and iOS running the threaded build, and the largest shared maximum iOS 26 accepts. If a device refuses it, the page falls back.
 
 Tests: `tests/thread_check.rs` in `ecs-swarm`, `started_elsewhere` in `engine-ecs`'s `tests/executor.rs`, and `cargo xtask web-ecs`.
+
+## The profiler and adaptive storage (`profile`, Phase 1 step 9)
+
+**Decided** Nov 5 (`DECISIONS.md`, "ECS profiler"; `docs/design/ecs.md`, G1).
+
+`WorldConfig { profile: true, .. }` collects per-system numbers. Off by default, a system pays one branch. `schedule.profile(&world)` or `phases.profile(&world)` gives a `Profile`, which reads as text with `to_string()`. `reset_profile(&mut world)` starts a new window.
+
+- **Per system** (`SystemProfile`): runs, skipped (a condition turned it down), last and total time, chunks and rows its queries visited, commands recorded including from chunk visits, and its phase. Time can include helping with other work while its chunks finish, and on the web it comes from `performance.now`, which `engine_host::web_threads::install()` gives it.
+- **Applying commands:** `sync_ns`, across sync points and ends of runs.
+- **Occupancy:** chunks holding rows, chunks kept empty, rows, capacity, and `fill()`.
+- **Churn** (`ComponentChurn`), always counted: adds, removes, rows holding it now, and rows visited by systems' queries naming it. Row components only: the shared kinds and per-chunk values have no storage to choose. Lifetime counters stay in `world.churn::<T>()`.
+
+Only queries in systems count as visits, and profiling changes no result: `profiling_changes_no_result`.
+
+**Recommendations (`StorageRecommendation`)** only suggest, with the measurement attached. Nothing switches, and a switch applies at load or hot reload, never mid-frame. The window's time comes from `world.step()` and the step rate, so it needs no clock.
+
+| From | To | When |
+| --- | --- | --- |
+| chunks | `Storage::Sparse` | at least 1 change per row per second |
+| a sparse set | `Storage::Chunked` | at least 100 rows visited per change |
+
+Both need 5 simulated seconds and 64 rows. Those starting numbers are my judgment (`StorageThresholds`, set with `world.set_storage_thresholds`), and step 10 measures the costs behind them. A sparse component with no profiling on sees no visits, so it isn't flagged. The rate goes by the rows holding a component right now, so one at no rows at that moment isn't flagged, which is a known limit.
+
+Tests: `tests/profile.rs`.

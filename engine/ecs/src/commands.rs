@@ -487,6 +487,7 @@ pub struct CommandsState {
 
 impl CommandsState {
     /// Every buffer that may hold commands, in the order they apply: the system's own, then its chunks'.
+    /// It leaves them marked as handed out, so call it once per sync point.
     pub(crate) fn buffers<'a>(&'a mut self, out: &mut Vec<&'a mut CommandBuffer>) {
         out.push(&mut self.own);
         let used = std::mem::take(&mut self.used);
