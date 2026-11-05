@@ -80,7 +80,7 @@ Seeds are `Rg16Uint` where it renders (WARP, lavapipe, SwiftShader's WebGL2 and 
 
 ## The cascades, P5 and P6 (M3 part a)
 
-`DECISIONS.md`, "3b-GI M3" rows. GI needs `Rgba16Float` targets until M6's packed encoding: `set_gi` refuses it where they don't render (`pretend_no_half_float_targets`, hidden, reaches the refusal in tests).
+`DECISIONS.md`, "3b-GI M3" rows. GI needs `Rgba16Float` targets: `set_gi` refuses it where they don't render, and the game keeps its 3b lights (`DECISIONS.md`, "3b-GI M6, closing") (`pretend_no_half_float_targets`, hidden, reaches the refusal in tests).
 - **Geometry (`gi::cascades(size, spacing)`):** cascade 0 has 4 directions at the preset's probe spacing. Each level up has 4× the directions (a block of 2^(i+1) × 2^(i+1) texels per probe) and 2× the spacing. The intervals are t0 × 4^i end to end with t0 = the spacing, and N is the fewest levels reaching the domain's diagonal; the top may overrun it, and its rays stop at the domain's edge (`DECISIONS.md`, "3b-GI M3, the intervals").
 - **World-fixed probes (M3 part d):** the domain snaps to whole texels, and each level's probes sit on that level's own grid fixed in the world (`Cascade::placed`), so panning never moves one. Rays are computed relative to a whole texel near their probe, so their arithmetic doesn't depend on where the domain is. Cascade targets hold one more probe row and column.
 - **"gi cascade", one pass a level, top first:** each texel is one direction of one probe, probe-first, ping-ponging between two `Rgba16Float` targets sized for the largest level. A ray marches the field:
