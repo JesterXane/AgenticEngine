@@ -17,7 +17,7 @@ No engine code was written. No measurements were run on the engine. The memory e
 
 1. **Frame share:** about 24% of each floor's frame (4.0 ms phones, 2.7 ms Deck OLED, 4.0 ms Deck LCD, 2.0 ms RTX 3060 at 1440p), and a GI on/off GPU ratio of at most 1.35 on the Intel Arc (section 3.1).
 2. **Resolution, changed from the proposal:** presets and the occlusion-guarded upsample as proposed, Medium (GI scale 1/2, probe spacing 2) on phones and Deck, but **desktop High runs GI at full scale (GI scale 1)**. Memory and time at full scale are re-checked in sections 3.1, 3.4 and 10, with new questions at the end.
-3. **Memory budgets:** 64 MiB phones, 48 MiB WebGL2 browsers, 96 MiB Deck, 256 MiB desktop, enforced by a test (section 3.4).
+3. **Memory budgets:** 72 MiB phones, 48 MiB WebGL2 browsers, 96 MiB Deck, enforced by a test; no fixed budget on desktop (`DECISIONS.md`, "3b-GI M6, memory budgets and comparisons", Nov 5, replaces 64 MiB phones and 256 MiB desktop).
 4. **Minimum occluder thickness:** 2 GI texels (section 2.1).
 5. **Occluders:** as proposed (section 2.2).
 6. **API:** per-layer GI ranges plus per-node `set_gi`; every light an emitter (section 7).
@@ -28,12 +28,12 @@ No engine code was written. No measurements were run on the engine. The memory e
 11. **Quality-bar thresholds:** Q1 to Q10 as proposed (section 2).
 12. **Correctness reference:** a headless CPU 2D path tracer (section 2).
 13. **Milestones:** M1 to M12 and the gate, in order (section 12).
-14. **Comparison installs:** asked again at M6 (section 9).
+14. **Comparison installs:** all three on the RTX 5090 machine (`DECISIONS.md`, same row, Nov 5).
 15. **Height before 3b-D:** a per-node `GiNode::height` (sections 6.2 and 7).
 
 Follow-up answers (Nov 1, 2026):
 
-16. **Desktop memory:** decided at M6 from measured memory. Until then, 256 MiB and full-scale High both stand (section 3.4).
+16. **Desktop memory:** decided at M6: no fixed budget (`DECISIONS.md`, same row, Nov 5).
 17. **Desktop time:** if M6 shows High at full scale missing 2.0 ms on an RTX 3060, full scale gives way and High falls back to GI scale 1/2. The 2.0 ms budget and the 24% share are kept (section 3.1).
 18. **Flat cost binds direct light too.** K2 is built first and checked by the calibration test. K1 is only a capped fallback, for the strongest N lights, if K2 fails it (section 4.6.1, milestones M3 and M3b).
 19. **Only point and spot lights keep 3b's Karis curve** (section 4.6.1).

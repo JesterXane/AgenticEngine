@@ -1047,16 +1047,17 @@ pub fn gi_lights_misses(scenes: &[SceneResult]) -> Vec<String> {
 /// Renders design 3.3's scenes at `size`, GI at `preset`, and measures them.
 /// What GI's scenes held in offscreen targets, for design 3.4's memory budgets. Native only: the web
 /// page reports through its own table.
-fn say_gi_memory(preset: GiPreset, size: (u32, u32), targets: u64) {
+fn say_gi_memory(preset: GiPreset, size: (u32, u32), gi: u64, targets: u64) {
     #[cfg(not(target_arch = "wasm32"))]
     println!(
-        "gi memory at {preset:?}, {}x{}: {:.1} MiB in targets",
+        "gi memory at {preset:?}, {}x{}: {:.1} MiB in GI's targets, {:.1} MiB in all targets",
         size.0,
         size.1,
+        gi as f64 / (1024.0 * 1024.0),
         targets as f64 / (1024.0 * 1024.0)
     );
     #[cfg(target_arch = "wasm32")]
-    let _ = (preset, size, targets);
+    let _ = (preset, size, gi, targets);
 }
 
 pub async fn run_gi_lights<P, F>(
@@ -1123,7 +1124,7 @@ where
         scenes.push(result.await?);
     }
     let memory = renderer.gpu_memory();
-    say_gi_memory(preset, size, memory.targets);
+    say_gi_memory(preset, size, renderer.gi_target_memory(), memory.targets);
     Ok(scenes)
 }
 

@@ -2218,6 +2218,42 @@ fn gi_point_lights_mark_emission_and_the_field() {
 }
 
 #[test]
+fn gi_memory_counts_gis_targets_alone() {
+    // Design 3.4's budgets are for GI, not everything a frame holds.
+    use common::gi::{GI_SIZE, draw_gi_lit_scene};
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let target = Target::new(&gpu, GI_SIZE);
+    let plain = common::renderer(&gpu, 1);
+    assert_eq!(plain.gi_target_memory(), 0);
+    let mut renderer = common::renderer(&gpu, 1);
+    draw_gi_lit_scene(&gpu, &mut renderer, &target);
+    let gi = renderer.gi_target_memory();
+    let all = renderer.gpu_memory().targets;
+    assert!(gi > 0, "GI has targets");
+    assert!(gi < all, "the frame has others too: {gi} of {all}");
+}
+
+#[test]
+fn gi_fits_its_memory_budgets() {
+    use common::gi::{GI_MEMORY_BUDGETS, draw_gi_points};
+    use engine_render::light::PointLight;
+    use engine_render::transform::Transform;
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let light = PointLight::new(Color::linear(1.0, 1.0, 1.0, 1.0), 200.0, 40.0);
+    for (who, preset, size, budget) in GI_MEMORY_BUDGETS {
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, size);
+        let at = [Transform::at(0.0, 0.0)];
+        draw_gi_points(&gpu, &mut renderer, &target, preset, 1.0, &[light], &at);
+        let mib = renderer.gi_target_memory() as f64 / (1024.0 * 1024.0);
+        assert!(
+            mib <= budget,
+            "{who}: {preset:?} takes {mib:.1} MiB of {budget}"
+        );
+    }
+}
+
+#[test]
 fn gi_lights_take_a_pass_only_where_there_are_lights() {
     // Having the lights' code in the main pass cost 2.9 ms with no lights on the Arc, so it draws
     // separately (`DECISIONS.md`, "3b-GI M6, lights in their own pass").

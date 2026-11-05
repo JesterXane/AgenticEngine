@@ -5673,6 +5673,35 @@ impl Renderer {
         }
     }
 
+    /// The part of `gpu_memory().targets` that is GI's alone, what design 3.4's budgets count.
+    pub fn gi_target_memory(&self) -> u64 {
+        let bytes = |format: wgpu::TextureFormat, (w, h): (u32, u32), layers: u32| {
+            let texel = format.block_copy_size(None).unwrap_or(0) as u64;
+            w as u64 * h as u64 * layers as u64 * texel
+        };
+        let mut total = 0;
+        for inputs in self.gi_inputs.iter().flatten() {
+            let field = [
+                &inputs.seeds[0],
+                &inputs.seeds[1],
+                &inputs.distance,
+                &inputs.cascades[0],
+                &inputs.cascades[1],
+                &inputs.irradiance,
+                &inputs.surface,
+            ];
+            for t in [&inputs.emission, &inputs.albedo, &inputs.transmittance]
+                .into_iter()
+                .chain(field)
+            {
+                total += bytes(t.texture.format(), t.size, 1);
+            }
+            total += crate::gpu::texture_bytes(&inputs.light_table);
+            total += crate::gpu::texture_bytes(&inputs.mark_grid);
+        }
+        total
+    }
+
     fn target_memory(&self) -> u64 {
         let bytes = |format: wgpu::TextureFormat, (w, h): (u32, u32), layers: u32| {
             let texel = format.block_copy_size(None).unwrap_or(0) as u64;
@@ -5700,25 +5729,7 @@ impl Renderer {
         for &(format, size) in self.msaa.keys() {
             total += bytes(format, size, self.samples);
         }
-        for inputs in self.gi_inputs.iter().flatten() {
-            let field = [
-                &inputs.seeds[0],
-                &inputs.seeds[1],
-                &inputs.distance,
-                &inputs.cascades[0],
-                &inputs.cascades[1],
-                &inputs.irradiance,
-                &inputs.surface,
-            ];
-            for t in [&inputs.emission, &inputs.albedo, &inputs.transmittance]
-                .into_iter()
-                .chain(field)
-            {
-                total += bytes(t.texture.format(), t.size, 1);
-            }
-            total += crate::gpu::texture_bytes(&inputs.light_table);
-            total += crate::gpu::texture_bytes(&inputs.mark_grid);
-        }
+        total += self.gi_target_memory();
         total
     }
 
