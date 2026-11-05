@@ -1437,6 +1437,9 @@ fn gi(in: Out) -> GiOut {
 /// per colour, times the art's response to it, is the ratio to flat light (design 6.1, "3b-GI M1
 /// step 2b").
 const HOOK_WGSL: &str = r#"
+    if a.a <= 0.0 {
+        return vec4(c.rgb * mix(vec3(1.0), flat, abs(light.w)), c.a);
+    }
     let directed = gi_directed(position, n, normal_art);
     let seen = ambient_seen(light.rgb, l) * b.b + l.u.rgb * directed;
     let toward = flat + (seen - flat) * a.a;

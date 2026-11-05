@@ -1261,7 +1261,7 @@ pub fn draw_gi_mapped(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             bounce: 1.0,
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
-            elevation: engine_render::gi::GI_ELEVATION,
+            elevation: 30.0,
             sky: GiSky::Ambient,
         }))
         .unwrap();

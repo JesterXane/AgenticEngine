@@ -21,6 +21,10 @@ path = "src/shots.rs"
 
 # M5's demo renders: three simple rooms.
 [[bin]]
+name = "gi-level-m7-shots"
+path = "src/m7_shots.rs"
+
+[[bin]]
 name = "gi-level-m5-shots"
 path = "src/m5_shots.rs"
 

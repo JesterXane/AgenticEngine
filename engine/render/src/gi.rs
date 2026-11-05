@@ -817,9 +817,9 @@ pub struct Gi {
     pub sky: GiSky,
 }
 
-/// [`Gi::elevation`]'s default, for now: the owner decides it from renders (`DECISIONS.md`, "3b-GI
-/// M1 step 2b").
-pub const GI_ELEVATION: f32 = 30.0;
+/// [`Gi::elevation`]'s default: art facing the viewer keeps 71% of plain art's light (`DECISIONS.md`,
+/// "3b-GI M7, reading cascade 1").
+pub const GI_ELEVATION: f32 = 45.0;
 
 impl Gi {
     /// At least one domain, none empty or overlapping; bounce and rim finite and at least 0; a custom
