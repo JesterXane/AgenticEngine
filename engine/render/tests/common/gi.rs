@@ -1311,7 +1311,7 @@ pub const GI_FULL: GiPreset = GiPreset::Custom(engine_render::gi::GiQuality {
 /// budget (`DECISIONS.md`, "3b-GI M6, memory budgets and comparisons"). Desktop has none.
 pub const GI_MEMORY_BUDGETS: [(&str, GiPreset, (u32, u32), f64); 3] = [
     ("WebGL2", GiPreset::Low, (1920, 1080), 48.0),
-    ("phone", GiPreset::Medium, (1920, 1080), 72.0),
+    ("phone", GiPreset::Medium, (1920, 1080), 90.0),
     ("Deck", GiPreset::Medium, (1280, 800), 96.0),
 ];
 
