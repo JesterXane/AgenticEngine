@@ -24,6 +24,11 @@ use std::sync::atomic::Ordering::{Acquire, Relaxed, Release, SeqCst};
 /// A deque's starting room, which it doubles as needed (my judgment: a schedule rarely queues more).
 const START_CAPACITY: usize = 64;
 
+/// Keeps a value on its own cache line, assumed to be 64 bytes, which is what x86 and most ARM use
+/// (my judgment; too large a guess only wastes a little memory).
+#[repr(align(64))]
+struct CacheLine<T>(T);
+
 /// One array of slots. Its length is a power of two.
 struct Buffer {
     slots: Box<[AtomicPtr<()>]>,
@@ -52,8 +57,10 @@ impl Buffer {
 }
 
 struct Inner {
-    top: AtomicIsize,
-    bottom: AtomicIsize,
+    /// Thieves write this, and the owner writes `bottom`, so they get a cache line each, or every steal
+    /// would slow the owner down.
+    top: CacheLine<AtomicIsize>,
+    bottom: CacheLine<AtomicIsize>,
     array: AtomicPtr<Buffer>,
     /// Arrays replaced by a bigger one. A thief may still be reading one, so they live as long as this.
     /// Only the owner adds to it, so this lock is never contended and isn't part of the algorithm.
@@ -135,8 +142,8 @@ impl Worker {
     pub fn with_capacity(capacity: usize) -> Worker {
         Worker {
             inner: Arc::new(Inner {
-                top: AtomicIsize::new(0),
-                bottom: AtomicIsize::new(0),
+                top: CacheLine(AtomicIsize::new(0)),
+                bottom: CacheLine(AtomicIsize::new(0)),
                 array: AtomicPtr::new(Buffer::new(capacity)),
                 retired: StdMutex::new(Vec::new()),
             }),
@@ -154,8 +161,8 @@ impl Worker {
     #[inline]
     pub fn push(&self, item: *mut ()) {
         let inner = &*self.inner;
-        let b = inner.bottom.load(Relaxed);
-        let t = inner.top.load(Acquire);
+        let b = inner.bottom.0.load(Relaxed);
+        let t = inner.top.0.load(Acquire);
         let mut a = inner.array.load(Relaxed);
         // SAFETY: an array lives until the deque is dropped, and `self` keeps the deque alive.
         if b - t > unsafe { (*a).mask } as isize {
@@ -164,7 +171,7 @@ impl Worker {
         // SAFETY: as above.
         unsafe { (*a).slot(b) }.store(item, Relaxed);
         fence(Release);
-        inner.bottom.store(b + 1, Relaxed);
+        inner.bottom.0.store(b + 1, Relaxed);
     }
 
     /// Moves the live items to an array twice the size. The figure doesn't list `resize`; the store
@@ -194,11 +201,11 @@ impl Worker {
     #[inline]
     pub fn pop(&self) -> Option<*mut ()> {
         let inner = &*self.inner;
-        let b = inner.bottom.load(Relaxed) - 1;
+        let b = inner.bottom.0.load(Relaxed) - 1;
         let a = inner.array.load(Relaxed);
-        inner.bottom.store(b, Relaxed);
+        inner.bottom.0.store(b, Relaxed);
         fence(SeqCst);
-        let t = inner.top.load(Relaxed);
+        let t = inner.top.0.load(Relaxed);
         if t <= b {
             // SAFETY: an array lives until the deque is dropped, and `self` keeps the deque alive.
             let item = unsafe { (*a).slot(b) }.load(Relaxed);
@@ -206,27 +213,35 @@ impl Worker {
                 // The last item: race any thief for it.
                 let won = inner
                     .top
+                    .0
                     .compare_exchange(t, t + 1, SeqCst, Relaxed)
                     .is_ok();
-                inner.bottom.store(b + 1, Relaxed);
+                inner.bottom.0.store(b + 1, Relaxed);
                 return won.then_some(item);
             }
             Some(item)
         } else {
-            inner.bottom.store(b + 1, Relaxed);
+            inner.bottom.0.store(b + 1, Relaxed);
             None
         }
     }
 }
 
 impl Stealer {
+    /// Whether the deque looks empty. It's only a hint, since it can change at once.
+    #[inline]
+    pub fn looks_empty(&self) -> bool {
+        let inner = &*self.inner;
+        inner.top.0.load(Relaxed) >= inner.bottom.0.load(Relaxed)
+    }
+
     /// Takes the oldest item from the top. The paper's `steal`.
     #[inline]
     pub fn steal(&self) -> Steal {
         let inner = &*self.inner;
-        let t = inner.top.load(Acquire);
+        let t = inner.top.0.load(Acquire);
         fence(SeqCst);
-        let b = inner.bottom.load(Acquire);
+        let b = inner.bottom.0.load(Acquire);
         if t >= b {
             return Steal::Empty;
         }
@@ -235,6 +250,7 @@ impl Stealer {
         let item = unsafe { (*a).slot(t) }.load(Relaxed);
         if inner
             .top
+            .0
             .compare_exchange(t, t + 1, SeqCst, Relaxed)
             .is_err()
         {

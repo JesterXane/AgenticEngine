@@ -17,6 +17,10 @@ pub const FLOOR: f64 = 1.10;
 /// A change slowing a scenario past this times its baseline fails the gate.
 pub const REGRESSION: f64 = 1.05;
 
+/// The hard Gate 1 check: ECS overhead per frame at 100,000 entities on desktop (`DECISIONS.md`, "ECS
+/// Phase 1 plan").
+pub const OVERHEAD_BUDGET_NS: f64 = 500_000.0;
+
 /// How many passes over `rows` rows one timed sample takes, so that a sample touches at least
 /// [`SAMPLE_ROWS`] rows. Windows' clock ticks every 100 ns (measured here: a 520-row pass took 400 or
 /// 500 ns and nothing between), so a short pass can't be told apart from a slightly longer one.
@@ -118,9 +122,38 @@ pub fn device_key(name: &str) -> String {
     key.trim_end_matches('-').to_owned()
 }
 
+/// A sample's value at a fraction of the way up it, from 0 to 1.
+pub fn percentile(samples: &[f64], fraction: f64) -> f64 {
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let place = ((sorted.len() - 1) as f64 * fraction).round() as usize;
+    sorted[place]
+}
+
+/// How many changes per row per second make a sparse component cost the same as a chunked one, for rows
+/// read `reads_per_second` times a second: a read costs `extra_read` more when sparse, and a change costs
+/// `saved_change` less.
+pub fn break_even(reads_per_second: f64, extra_read: f64, saved_change: f64) -> f64 {
+    reads_per_second * extra_read / saved_change
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_percentile_reads_up_the_sorted_samples() {
+        let samples = [5.0, 1.0, 3.0, 2.0, 4.0];
+        assert_eq!(percentile(&samples, 0.0), 1.0);
+        assert_eq!(percentile(&samples, 0.5), 3.0);
+        assert_eq!(percentile(&samples, 1.0), 5.0);
+    }
+
+    #[test]
+    fn break_even_weighs_extra_reads_against_cheaper_changes() {
+        // Reading 60 times a second at 1 ns extra is 60 ns a second, which 2 changes at 30 ns less pay for.
+        assert_eq!(break_even(60.0, 1.0, 30.0), 2.0);
+    }
 
     #[test]
     fn a_short_pass_is_repeated_until_a_sample_is_long_enough() {

@@ -195,6 +195,33 @@ fn work_spreads_across_threads() {
 }
 
 #[test]
+fn a_chain_of_wakes_reaches_every_worker() {
+    // Each task waits until every thread has taken one, so one wake isn't enough: each worker that finds
+    // work has to wake the next. They're asleep at the start.
+    let pool = Pool::new(4);
+    pool.parallel_for(1, &|_| {});
+    thread::sleep(std::time::Duration::from_millis(50));
+    for _ in 0..sized(20, 2) {
+        let seen = Mutex::new(Vec::new());
+        pool.parallel_for(32, &|_| {
+            {
+                let mut seen = seen.lock().unwrap();
+                let id = thread::current().id();
+                if !seen.contains(&id) {
+                    seen.push(id);
+                }
+            }
+            let start = std::time::Instant::now();
+            while seen.lock().unwrap().len() < 4 {
+                assert!(start.elapsed().as_secs() < 30, "not every worker woke");
+                thread::yield_now();
+            }
+        });
+        thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
 fn a_pool_runs_tasks_at_once_for_real() {
     let pool = Pool::new(2);
     let arrived = AtomicUsize::new(0);
@@ -454,26 +481,22 @@ fn a_pool_says_how_many_have_started_including_the_caller() {
     }
 }
 
-/// In its own process, since a failed worker holds for the rest of it.
+/// In its own process, since a failed worker holds for the rest of it. There are no workers here to reach
+/// the tasks it leaves behind: on the web, a failed worker is the reason they're never reached.
 #[test]
 #[ignore = "marks the process as having a failed worker, so `run_a_failed_worker_test` runs it alone"]
 fn a_failed_worker_stops_the_wait_rather_than_spinning_forever() {
-    let pool = Pool::new(2);
+    fn never_starts(task: ThreadTask) {
+        let _never_run = task.into_raw();
+    }
+    let pool = Pool::with_starter(2, never_starts);
+    engine_ecs::executor::mark_worker_failed();
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        pool.parallel_for(2, &|index| {
-            if index == 1 {
-                // As a worker's script does when its task has aborted: this one never finishes.
-                engine_ecs::executor::mark_worker_failed();
-            }
-            let begun = std::time::Instant::now();
-            while begun.elapsed().as_millis() < 200 {
-                thread::yield_now();
-            }
-        });
+        pool.parallel_for(2, &|_| panic!("the wait stops before it runs anything"));
     }));
     let payload = caught.expect_err("the wait panics");
     let message = payload.downcast_ref::<&str>().copied().unwrap_or("");
-    assert!(message.contains("worker"), "{message}");
+    assert!(message.contains("worker thread failed"), "{message}");
 }
 
 #[test]

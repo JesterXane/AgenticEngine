@@ -13,7 +13,10 @@ use crate::component::{ComponentId, Components};
 use crate::dsl::short_name;
 use crate::executor::TaskCell;
 use crate::lod::Rates;
-use crate::profile::{ComponentVisit, Profile, SystemProfile, now_ns};
+use crate::profile::{
+    ComponentVisit, Profile, STAGE_WORTH_SHARING_NS, SystemProfile, WORTH_SHARING_NS,
+    clock_available, now_ns,
+};
 use crate::query::{Query, QueryData, QueryFilter, QueryPlan, QueryState};
 use crate::world::World;
 use std::any::TypeId;
@@ -775,6 +778,9 @@ struct Entry {
     access: SystemAccess,
     /// Its numbers since the last reset. The visits and name are filled in when a report is made.
     numbers: SystemProfile,
+    /// How long its last run on many threads took, if it's had one, for deciding whether its stage is
+    /// worth sharing.
+    last_took: Option<u64>,
 }
 
 impl Entry {
@@ -894,6 +900,7 @@ impl Schedule {
             added: self.next_added,
             access: SystemAccess::default(),
             numbers: SystemProfile::default(),
+            last_took: None,
         });
         self.next_added += 1;
     }
@@ -1414,6 +1421,14 @@ fn run_system(entry: &mut Entry, world: &World) {
     note_run(entry, profiling, began, ran);
 }
 
+/// Runs a system, remembering how long it took for deciding whether its stage is worth sharing.
+#[inline]
+fn run_timed(entry: &mut Entry, world: &World) {
+    let began = now_ns();
+    run_system(entry, world);
+    entry.last_took = Some(now_ns().saturating_sub(began));
+}
+
 /// Runs an exclusive system, if its conditions hold.
 fn run_exclusive(entry: &mut Entry, world: &mut World) {
     let profiling = world.is_profiling();
@@ -1440,6 +1455,25 @@ fn run_stages(stages: &[Stage], entries: &mut [Entry], world: &mut World, sync_n
                     run_system(&mut entries[*only as usize], world);
                     continue;
                 }
+                // A stage too small to share runs here, in the built order, which can't change a
+                // result: its systems don't fight over data, and a pair that opted out has an order.
+                let mut worth_sharing = !clock_available();
+                let mut total = 0;
+                for member in members {
+                    match entries[*member as usize].last_took {
+                        Some(took) => {
+                            total += took;
+                            worth_sharing |= took >= WORTH_SHARING_NS;
+                        }
+                        None => worth_sharing = true,
+                    }
+                }
+                if !worth_sharing && total < STAGE_WORTH_SHARING_NS {
+                    for member in members {
+                        run_timed(&mut entries[*member as usize], world);
+                    }
+                    continue;
+                }
                 // Each cell holds a member's entry, and the graph runs each node once.
                 let mut wanted = members.iter().copied().peekable();
                 let cells: Vec<TaskCell<&mut Entry>> = entries
@@ -1453,7 +1487,7 @@ fn run_stages(stages: &[Stage], entries: &mut [Entry], world: &mut World, sync_n
                     .pool()
                     .expect("this runs only with more than one thread");
                 pool.run_graph(successors, waiting, &|node| {
-                    run_system(cells[node].exclusive(), world);
+                    run_timed(cells[node].exclusive(), world);
                 });
             }
         }

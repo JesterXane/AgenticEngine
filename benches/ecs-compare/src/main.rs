@@ -6,9 +6,12 @@
 //! an untimed warm pass first, so a first touch of cold memory doesn't count. Which ECS goes first
 //! rotates each round. Arguments:
 //! `--rounds <n>`, `--save` (make this run the device's baseline), `--check` (compare with it),
-//! `--device <name>` and `--chunks` (also compare chunk sizes).
+//! `--device <name>`, `--chunks` (also compare chunk sizes) and `--scheduling` (Phase 1's measurements
+//! in `scheduling.rs`, instead of the rest).
 
 #![allow(dead_code)] // The components hold data that only the timed loops touch.
+
+mod scheduling;
 
 use ecs_compare::{
     REGRESSION, Target, device_key, fails_check, format_baseline, median, meets, paired_ratio,
@@ -609,6 +612,18 @@ fn main() -> std::process::ExitCode {
         env!("CARGO_MANIFEST_DIR"),
         device_key(&device)
     );
+
+    if args.iter().any(|a| a == "--scheduling") {
+        let met = scheduling::run(rounds);
+        println!("\nrounds: {rounds}; device: {device}");
+        return if met {
+            println!("All hard checks met.");
+            std::process::ExitCode::SUCCESS
+        } else {
+            println!("Hard checks missed.");
+            std::process::ExitCode::FAILURE
+        };
+    }
 
     let scenarios = run_all(rounds);
     println!("scenario | engine-ecs ns | bevy_ecs ns | ratio | hecs ns | target | result");

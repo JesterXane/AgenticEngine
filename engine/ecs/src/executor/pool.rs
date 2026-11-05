@@ -21,12 +21,36 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 use std::sync::atomic::{AtomicBool as StdAtomicBool, AtomicU64 as StdAtomicU64};
 
-/// How many times an idle worker looks for work before it sleeps. It's my judgment, to be tuned by the
-/// scheduling benchmark in step 10: waking a sleeping thread costs more than a short spin.
+/// How many times an idle worker looks for work before it sleeps. With [`Backoff`], that's about 100 us
+/// (my judgment, tuned by the scheduling benchmark): waking a sleeping thread costs more than a short
+/// spin, but every look reads the cache lines busy workers are writing, which slows them down.
 #[cfg(not(loom))]
-const SPINS_BEFORE_SLEEP: u32 = 4_000;
+const LOOKS_BEFORE_SLEEP: u32 = 40;
 #[cfg(loom)]
-const SPINS_BEFORE_SLEEP: u32 = 1;
+const LOOKS_BEFORE_SLEEP: u32 = 1;
+
+/// Waits longer each time nothing turns up, up to a limit.
+#[derive(Default)]
+struct Backoff(u32);
+
+impl Backoff {
+    #[inline]
+    fn wait(&mut self) {
+        // Loom only needs the one yield, which `relax` is there.
+        #[cfg(not(loom))]
+        for _ in 0..(1u32 << self.0.min(6)) {
+            relax();
+        }
+        #[cfg(loom)]
+        relax();
+        self.0 += 1;
+    }
+
+    #[inline]
+    fn reset(&mut self) {
+        self.0 = 0;
+    }
+}
 
 static NEXT_POOL: StdAtomicU64 = StdAtomicU64::new(1);
 
@@ -47,14 +71,19 @@ where
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// [`Shared::generation`], on its own cache line, assumed to be 64 bytes.
+#[repr(align(64))]
+struct GenerationLine(AtomicUsize);
+
 /// What every worker can reach.
 struct Shared {
     id: u64,
     stealers: Vec<Stealer>,
     /// How many workers have begun, counting worker 0.
     started: AtomicUsize,
-    /// Goes up each time work is published, so a worker about to sleep can tell it missed some.
-    generation: AtomicUsize,
+    /// Goes up each time work is published, so a worker about to sleep can tell it missed some. Workers
+    /// write this while others read the fields above, so it gets its own cache line.
+    generation: GenerationLine,
     sleepers: AtomicUsize,
     lock: Mutex<()>,
     wake: Condvar,
@@ -62,15 +91,25 @@ struct Shared {
 }
 
 impl Shared {
-    /// Tells sleeping workers there's work. A worker going to sleep registers before it checks
+    /// Wakes one sleeping worker for new work. A worker going to sleep registers before it checks
     /// `generation`, and this bumps `generation` before it checks `sleepers`, so with both sequentially
     /// consistent at least one of them sees the other.
+    ///
+    /// One is enough: a worker that steals from a deque with more in it wakes the next, so a small job
+    /// wakes few, and waking is the costly part of a small job.
     fn notify(&self) {
-        self.generation.fetch_add(1, SeqCst);
+        self.generation.0.fetch_add(1, SeqCst);
         if self.sleepers.load(SeqCst) > 0 {
             let _held = lock(&self.lock);
-            self.wake.notify_all();
+            self.wake.notify_one();
         }
+    }
+
+    /// Wakes every sleeping worker, to stop.
+    fn notify_all(&self) {
+        self.generation.0.fetch_add(1, SeqCst);
+        let _held = lock(&self.lock);
+        self.wake.notify_all();
     }
 }
 
@@ -98,8 +137,14 @@ impl Local {
                 continue;
             }
             loop {
-                match self.shared.stealers[victim].steal() {
-                    Steal::Success(item) => return Some(item.cast_const().cast()),
+                let stealer = &self.shared.stealers[victim];
+                match stealer.steal() {
+                    Steal::Success(item) => {
+                        if !stealer.looks_empty() {
+                            self.shared.notify();
+                        }
+                        return Some(item.cast_const().cast());
+                    }
                     Steal::Empty => break,
                     Steal::Abort => relax(),
                 }
@@ -179,14 +224,18 @@ impl<'a> Job<'a> {
     /// first panic. Nothing touches the job's memory once its count reaches zero, so this returning is
     /// what makes it safe to free.
     fn wait(&self, local: &Local) {
+        let mut backoff = Backoff::default();
         while self.unfinished.load(Acquire) != 0 {
             assert!(
                 !WORKER_FAILED.load(Relaxed),
                 "a worker thread failed, so its tasks will never finish"
             );
             match local.find_work() {
-                Some(task) => execute(task, local),
-                None => relax(),
+                Some(task) => {
+                    execute(task, local);
+                    backoff.reset();
+                }
+                None => backoff.wait(),
             }
         }
         let panic = lock(&self.panic).take();
@@ -233,30 +282,33 @@ fn execute(task: *const Task, local: &Local) {
 fn worker_loop(local: &Local) {
     let shared = &*local.shared;
     let mut idle = 0;
+    let mut backoff = Backoff::default();
     loop {
         if let Some(task) = local.find_work() {
             execute(task, local);
             idle = 0;
+            backoff.reset();
             continue;
         }
         if shared.stop.load(Acquire) {
             return;
         }
         idle += 1;
-        if idle < SPINS_BEFORE_SLEEP {
-            relax();
+        if idle < LOOKS_BEFORE_SLEEP {
+            backoff.wait();
             continue;
         }
         idle = 0;
+        backoff.reset();
         // Read this before the last look for work, so work published after that look changes it.
-        let seen = shared.generation.load(SeqCst);
+        let seen = shared.generation.0.load(SeqCst);
         if let Some(task) = local.find_work() {
             execute(task, local);
             continue;
         }
         let mut held = lock(&shared.lock);
         shared.sleepers.fetch_add(1, SeqCst);
-        if shared.generation.load(SeqCst) == seen && !shared.stop.load(SeqCst) {
+        if shared.generation.0.load(SeqCst) == seen && !shared.stop.load(SeqCst) {
             held = shared.wake.wait(held).unwrap_or_else(|e| e.into_inner());
         }
         shared.sleepers.fetch_sub(1, SeqCst);
@@ -381,7 +433,7 @@ impl Pool {
             id: NEXT_POOL.fetch_add(1, Relaxed),
             stealers: workers.iter().map(Worker::stealer).collect(),
             started: AtomicUsize::new(1),
-            generation: AtomicUsize::new(0),
+            generation: GenerationLine(AtomicUsize::new(0)),
             sleepers: AtomicUsize::new(0),
             lock: Mutex::new(()),
             wake: Condvar::new(),
@@ -392,7 +444,7 @@ impl Pool {
         // nothing else (loom 0.7.2, `src/rt/atomic.rs`, `match_load_to_stores`).
         #[cfg(loom)]
         {
-            shared.generation.store(0, SeqCst);
+            shared.generation.0.store(0, SeqCst);
             shared.sleepers.store(0, SeqCst);
             shared.stop.store(false, SeqCst);
         }
@@ -536,7 +588,7 @@ fn make_tasks(job: &Job<'_>, count: usize) -> Vec<Task> {
 impl Drop for Pool {
     fn drop(&mut self) {
         self.shared.stop.store(true, SeqCst);
-        self.shared.notify();
+        self.shared.notify_all();
         let handles = std::mem::take(&mut *lock(&self.handles));
         for handle in handles {
             // A worker catches its tasks' panics, so this has nothing to pass on.

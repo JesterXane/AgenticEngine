@@ -474,6 +474,231 @@ mod threads {
         );
     }
 
+    /// Which threads ran something, and how many times.
+    #[derive(Default)]
+    struct Threads2 {
+        elsewhere: AtomicU32,
+        here: AtomicU32,
+    }
+
+    impl Threads2 {
+        fn note(&self, caller: std::thread::ThreadId) {
+            if std::thread::current().id() == caller {
+                self.here.fetch_add(1, Ordering::SeqCst);
+            } else {
+                self.elsewhere.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// Runs `run` until a stretch of 10 runs stays on the calling thread. One slow run, from the system
+    /// taking a thread away say, can send work back to sharing for a run, so what holds is that it
+    /// settles. Sharing forever fails this at the time limit.
+    fn settles_on_the_calling_thread(seen: impl Fn() -> &'static Threads2, mut run: impl FnMut()) {
+        let began = Instant::now();
+        loop {
+            seen().elsewhere.store(0, Ordering::SeqCst);
+            for _ in 0..10 {
+                run();
+            }
+            if seen().elsewhere.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            assert!(began.elapsed().as_secs() < 30, "it never settled");
+        }
+    }
+
+    #[test]
+    fn systems_too_small_to_share_settle_on_the_calling_thread() {
+        static SEEN: Threads2 = Threads2 {
+            elsewhere: AtomicU32::new(0),
+            here: AtomicU32::new(0),
+        };
+        fn note(caller: Res<std::thread::ThreadId>) {
+            SEEN.note(*caller);
+        }
+        let mut world = world_on(4);
+        world.insert_resource(std::thread::current().id());
+        let mut schedule = Schedule::new();
+        for index in 0..8 {
+            schedule.add(note.named(&format!("note {index}")));
+        }
+        schedule.build(&mut world).unwrap();
+        schedule.run(&mut world);
+        settles_on_the_calling_thread(|| &SEEN, || schedule.run(&mut world));
+    }
+
+    #[test]
+    fn a_stage_of_many_small_systems_finds_its_way_back_from_sharing() {
+        // Its first run shares, since nothing's known, and times run high while shared.
+        static SEEN: Threads2 = Threads2 {
+            elsewhere: AtomicU32::new(0),
+            here: AtomicU32::new(0),
+        };
+        fn note(caller: Res<std::thread::ThreadId>) {
+            SEEN.note(*caller);
+        }
+        let mut world = world_on(8);
+        world.insert_resource(std::thread::current().id());
+        let mut schedule = Schedule::new();
+        for index in 0..100 {
+            schedule.add(note.named(&format!("note {index}")));
+        }
+        schedule.build(&mut world).unwrap();
+        settles_on_the_calling_thread(
+            || &SEEN,
+            || {
+                schedule.run(&mut world);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            },
+        );
+    }
+
+    #[test]
+    fn one_big_system_is_enough_to_share_a_stage() {
+        // The two together stay under what a stage of small systems needs, so only the big one's own
+        // time can make this share. The big one runs first, here, leaving the small one to be stolen.
+        static SEEN: Threads2 = Threads2 {
+            elsewhere: AtomicU32::new(0),
+            here: AtomicU32::new(0),
+        };
+        fn big() {
+            let began = Instant::now();
+            while began.elapsed().as_micros() < 300 {
+                std::hint::spin_loop();
+            }
+        }
+        fn small(caller: Res<std::thread::ThreadId>) {
+            SEEN.note(*caller);
+        }
+        let mut world = world_on(4);
+        world.insert_resource(std::thread::current().id());
+        let mut schedule = Schedule::new();
+        schedule.add(big);
+        schedule.add(small);
+        schedule.build(&mut world).unwrap();
+        // The first runs share in any case, with nothing known yet, so they don't count.
+        for _ in 0..3 {
+            schedule.run(&mut world);
+        }
+        // A long hiccup in `big` could push a stage over the small systems' limit for a run, so what tells
+        // sharing apart is how often: a tenth of a stretch of runs.
+        let began = Instant::now();
+        loop {
+            SEEN.elsewhere.store(0, Ordering::SeqCst);
+            for _ in 0..200 {
+                schedule.run(&mut world);
+            }
+            if SEEN.elsewhere.load(Ordering::SeqCst) >= 20 {
+                break;
+            }
+            assert!(began.elapsed().as_secs() < 30, "it never shared");
+        }
+    }
+
+    #[test]
+    fn a_stage_that_grows_goes_back_to_sharing() {
+        #[derive(Default)]
+        struct Slow(AtomicBool);
+        fn note(seen: Res<Threads2>, caller: Res<std::thread::ThreadId>, slow: Res<Slow>) {
+            seen.note(*caller);
+            if slow.0.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        let mut world = world_on(4);
+        world.insert_resource(Threads2::default());
+        world.insert_resource(Slow::default());
+        world.insert_resource(std::thread::current().id());
+        let mut schedule = Schedule::new();
+        for index in 0..8 {
+            schedule.add(note.named(&format!("note {index}")));
+        }
+        schedule.build(&mut world).unwrap();
+        for _ in 0..5 {
+            schedule.run(&mut world);
+        }
+        world
+            .resource::<Slow>()
+            .unwrap()
+            .0
+            .store(true, Ordering::SeqCst);
+        world
+            .resource::<Threads2>()
+            .unwrap()
+            .elsewhere
+            .store(0, Ordering::SeqCst);
+        let began = Instant::now();
+        while world
+            .resource::<Threads2>()
+            .unwrap()
+            .elsewhere
+            .load(Ordering::SeqCst)
+            == 0
+        {
+            assert!(
+                began.elapsed().as_secs() < 30,
+                "it never went back to sharing"
+            );
+            schedule.run(&mut world);
+        }
+    }
+
+    #[test]
+    fn a_chunk_visit_too_small_to_share_settles_on_the_calling_thread() {
+        static SEEN: Threads2 = Threads2 {
+            elsewhere: AtomicU32::new(0),
+            here: AtomicU32::new(0),
+        };
+        // Three chunks taking 25 us each is under what's worth sharing, and long enough that a worker
+        // still spinning from the visit before would take one if offered.
+        fn spin() {
+            let began = Instant::now();
+            while began.elapsed().as_micros() < 25 {
+                std::hint::spin_loop();
+            }
+        }
+        let mut world = world_on(4);
+        let first = world.spawn(Health(1));
+        let capacity = world.chunk_stats()[0].capacity;
+        world.despawn(first);
+        for _ in 0..capacity * 2 + 1 {
+            world.spawn(Health(1));
+        }
+        assert_eq!(world.chunk_stats().len(), 3);
+        let caller = std::thread::current().id();
+        let mut query = QueryState::<&Health>::new(&mut world);
+        query.par_for_each_chunk(&mut world, |_| SEEN.note(caller));
+        settles_on_the_calling_thread(
+            || &SEEN,
+            || {
+                query.par_for_each_chunk(&mut world, |_| {
+                    SEEN.note(caller);
+                    spin();
+                });
+            },
+        );
+    }
+
+    #[test]
+    fn a_chunk_visit_that_takes_time_is_shared() {
+        let mut world = world_on(4);
+        for _ in 0..2000 {
+            world.spawn(Health(1));
+        }
+        let caller = std::thread::current().id();
+        let seen = Threads2::default();
+        let mut query = QueryState::<&Health>::new(&mut world);
+        let began = Instant::now();
+        while seen.elsewhere.load(Ordering::SeqCst) == 0 {
+            assert!(began.elapsed().as_secs() < 30, "it never shared");
+            query.par_for_each_chunk(&mut world, |_| {
+                seen.note(caller);
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            });
+        }
+    }
+
     /// Fails if two holders of this overlap.
     #[derive(Default)]
     struct Overlap {

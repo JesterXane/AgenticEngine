@@ -300,7 +300,7 @@ Tests: `tests/phases.rs`.
 
 **Panics.** A panic in a task or system carries on from the caller of `run` or the visit, after the tasks already running finish. Tasks not yet started in that job are skipped. The pool and world stay usable.
 
-**Work stealing.** Each worker has a Chase-Lev deque (`executor/deque.rs`), and whoever calls in is worker 0, helping run tasks while it waits. An idle worker spins, then sleeps until new work is published; both the spin count and the task split are my judgment until step 10. In a new process, starting a thread was measured at a 2.9 ms median and up to 50 ms on Windows (100 runs alone, 1,600 under load, Intel Core Ultra 7 155H), so a world's first parallel visit can run mostly on the caller. No lost wakeup appeared in those runs.
+**Work stealing.** Each worker has a Chase-Lev deque (`executor/deque.rs`), and whoever calls in is worker 0, helping run tasks while it waits. An idle worker looks for work with a growing wait, about 100 us in all, then sleeps until woken. Work wakes one worker, and a worker that steals from a deque with more in it wakes the next. **Work too small to share isn't:** a stage runs on the calling thread, in order, unless one of its systems last took at least 100 us or they took at least 1 ms in total, and a chunk visit does unless it last cost at least 100 us of thread time, summed across its tasks. Both go back to sharing once they grow. That can't change a result, since a stage's systems don't fight over data. Those numbers are my judgment, from `cargo xtask bench-ecs --scheduling`. In a new process, starting a thread was measured at a 2.9 ms median and up to 50 ms on Windows (100 runs alone, 1,600 under load, Intel Core Ultra 7 155H), so a world's first parallel visit can run mostly on the caller. No lost wakeup appeared in those runs.
 
 - **The memory orders** are Figure 1 of Lê, Pop, Cohen and Zappa Nardelli, PPoPP 2013 (https://fzn.fr/readings/ppopp13.pdf), read from the PDF. Two differences, both noted in the file: Rust has no `consume`, so that load is acquire, and indices are signed, since the figure's `size_t` would wrap on an empty deque.
 - **Old arrays** stay until the deque is dropped, never reused, as the paper's proof assumes.
@@ -413,3 +413,24 @@ Only queries in systems count as visits, and profiling changes no result: `profi
 Both need 5 simulated seconds and 64 rows. Those starting numbers are my judgment (`StorageThresholds`, set with `world.set_storage_thresholds`), and step 10 measures the costs behind them. A sparse component with no profiling on sees no visits, so it isn't flagged. The rate goes by the rows holding a component right now, so one at no rows at that moment isn't flagged, which is a known limit.
 
 Tests: `tests/profile.rs`.
+
+## Phase 1's measurements (`benches/ecs-compare/src/scheduling.rs`, Phase 1 step 10)
+
+`cargo xtask bench-ecs --scheduling` measures these on the machine it runs on, and fails if scheduling is over 10% slower than `bevy_ecs` or the budget is missed. `bevy_ecs` gains its `multi_threaded` feature, in the bench crate only, so executors compare on all cores.
+
+Measured on an Intel Core Ultra 7 155H, 22 logical cores of three kinds, Windows, Nov 5, median of 101 rounds. Machine load varies between runs:
+
+| Measure | engine-ecs | `bevy_ecs` |
+| --- | --- | --- |
+| 200 small systems, one thread, ns per system | 30.5 | 65.0 |
+| The same on all cores, flat out, ns per system | 114.0 | 775.5 |
+| The same, one frame per 16 ms, one thread, us per frame (p99) | 86.5 (317) | 98.2 (331) |
+| The same on all cores, us per frame (p99) | 127.3 (1,854) | 261.7 (1,085) |
+
+**The budget,** 0.5 ms per frame at 100,000 entities, a hard Gate 1 check: 20 systems visiting every chunk across the step and frame phases, with 1% of rows changing archetype, at one frame per 16 ms. That frame is my judgment of a busy one, and leaves out what systems do with their rows. One thread: 0.212 ms, p99 0.465 ms. All cores: 0.221 ms, p99 0.522 ms. The check is on the median. p99s ran 0.5 to 1.4 ms across runs on this code.
+
+**Speedup** on 100,000 rows at about 5 us each: 2.00x on 2 threads, 5.77x on 8, 10.69x on 16 and 11.72x on 22, on cores that aren't all equal. Another run on near-identical code reached 14.95x on 22. At about 1 ns a row, a pass takes about 0.1 ms and threads give about 4x at best, falling off past 8, so sharing is close to break-even there.
+
+**What G1's thresholds weigh,** ns: a chunked read 0.6, a sparse read 3.8, a move 38, a sparse change 10, in the final run. For rows read once a step at 60 Hz, sparse breaks even at 4.6 to 7.0 changes per row per second, or 9 to 13 visits per change, across runs. The starting thresholds are 1 and 100, which the owner decides on at Gate 1.
+
+**`update_bands`** over 100,000 rows takes about 6 ms a run with the default maximum counts, since it sorts them. A game has to run it far less than every step.

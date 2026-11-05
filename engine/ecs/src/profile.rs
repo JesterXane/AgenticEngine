@@ -36,6 +36,22 @@ pub(crate) fn now_ns() -> u64 {
     }
 }
 
+/// Whether [`now_ns`] tells the time, which it doesn't on the web before a host sets a clock.
+#[inline]
+pub(crate) fn clock_available() -> bool {
+    cfg!(not(target_arch = "wasm32")) || CLOCK.get().is_some()
+}
+
+/// A system or chunk visit taking at least this long is worth sharing: waking a thread costs about this
+/// much (my judgment; `cargo xtask bench-ecs --scheduling` measures it).
+pub(crate) const WORTH_SHARING_NS: u64 = 100_000;
+
+/// A stage of small systems taking at least this long in all is worth sharing. It's higher than for one
+/// system because many small systems share badly: a woken thread takes each one cold, so sharing can take
+/// longer than not, as measured with 200 small systems a frame. Its timings run high while shared, which
+/// this leaves room for, so a stage can find its way back (my judgment, from the same benchmark).
+pub(crate) const STAGE_WORTH_SHARING_NS: u64 = 1_000_000;
+
 /// One system's numbers since the last reset.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SystemProfile {

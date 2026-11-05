@@ -12,6 +12,7 @@ use crate::commands::{CommandBuffer, Commands};
 use crate::component::{ChunkComponent, Component, ComponentId, Components, SharedComponent};
 use crate::entity::Entity;
 use crate::lod::Band;
+use crate::profile::{WORTH_SHARING_NS, clock_available, now_ns};
 use crate::shared::{SharedRef, SharedStores};
 use crate::sparse::SparseSets;
 use crate::storage::{Chunk, ChunkLayout, ChunkRows, Terms, one_row, rows_for_query};
@@ -178,6 +179,9 @@ pub struct QueryState<D: QueryData, F: QueryFilter = ()> {
     periods: Option<[u32; 3]>,
     /// `ConstShared<Band>`'s id, set along with `periods`.
     band_id: Option<ComponentId>,
+    /// What a whole parallel visit last cost in thread time, if it's had one, for deciding whether the
+    /// next is worth sharing.
+    last_visit_cost: Option<u64>,
     /// Whether this query counts what it visits, for the profiler.
     counting: bool,
     chunks_visited: AtomicU64,
@@ -244,6 +248,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             chunk_list: Vec::new(),
             periods: None,
             band_id: None,
+            last_visit_cost: None,
             counting: false,
             chunks_visited: AtomicU64::new(0),
             rows_visited: AtomicU64::new(0),
@@ -440,20 +445,36 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                 },
             );
         };
+        // A visit too small to share runs here, in order. A chunk's visit doesn't depend on which others
+        // have run, so that can't change a result.
+        let small = clock_available()
+            && this
+                .last_visit_cost
+                .is_some_and(|cost| cost < WORTH_SHARING_NS);
+        // What the visit costs in thread time, which is what a later visit on one thread would take, and
+        // doesn't depend on how many threads shared this one.
+        let cost = AtomicU64::new(0);
         match world.pool() {
-            Some(pool) if count > 1 => {
+            Some(pool) if count > 1 && !small => {
                 // More tasks than workers, so a slow chunk doesn't hold others up, but not one per
                 // chunk, since a chunk can take less time than stealing it (my judgment; step 10
                 // measures it).
                 let tasks = count.min(pool.threads() * TASKS_PER_THREAD);
                 pool.parallel_for(tasks, &|task| {
+                    let began = now_ns();
                     for place in (count * task / tasks)..(count * (task + 1) / tasks) {
                         visit_one(place);
                     }
+                    cost.fetch_add(now_ns().saturating_sub(began), Relaxed);
                 });
             }
-            _ => (0..count).for_each(visit_one),
+            _ => {
+                let began = now_ns();
+                (0..count).for_each(visit_one);
+                cost.store(now_ns().saturating_sub(began), Relaxed);
+            }
         }
+        self.last_visit_cost = Some(cost.into_inner());
     }
 
     fn visit_rows(&self, world: &World, mut visit: impl for<'a> FnMut(D::Row<'a>)) {
