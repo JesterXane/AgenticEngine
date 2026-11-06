@@ -40,6 +40,7 @@ fn gi(preset: GiPreset) -> Gi {
         rim: engine_render::gi::GI_RIM,
         disc_budget: 0,
         elevation: engine_render::gi::GI_ELEVATION,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky: GiSky::Ambient,
     }
 }
@@ -73,12 +74,20 @@ fn gi_elevation_is_checked() {
         rim: GI_RIM,
         disc_budget: GI_DISC_BUDGET,
         elevation,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky: GiSky::Ambient,
     };
     assert_eq!(gi(GI_ELEVATION).check(), Ok(()));
     assert!(gi(0.0).check().is_ok() && gi(90.0).check().is_ok());
     for bad in [-1.0, 90.5, f32::NAN] {
         assert!(gi(bad).check().unwrap_err().contains("elevation"), "{bad}");
+    }
+    for bad in [0.0, -1.0, f32::INFINITY, f32::NAN] {
+        let settings = Gi {
+            height_scale: bad,
+            ..gi(GI_ELEVATION)
+        };
+        assert!(settings.check().unwrap_err().contains("height"), "{bad}");
     }
 }
 
@@ -436,6 +445,7 @@ fn region(_: TextureId) -> Option<Region> {
         origin: (0.0, 0.0),
         page_size: (256.0, 256.0),
         normal: false,
+        height: false,
     })
 }
 
@@ -875,6 +885,7 @@ fn a_rim_must_be_finite_and_not_negative() {
         rim,
         disc_budget: 0,
         elevation: engine_render::gi::GI_ELEVATION,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky: GiSky::Above,
     };
     assert!(settings(GI_RIM).check().is_ok());
@@ -1100,6 +1111,7 @@ fn every_auto_level_is_a_valid_setting() {
             rim: 10.0,
             disc_budget: 0,
             elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
             sky: GiSky::Above,
         };
         assert!(settings.check().is_ok(), "level {level}");

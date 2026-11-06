@@ -1,7 +1,8 @@
 //! Real renders and timings for 3b-GI M7's directional light on mapped art, on this machine's GPU:
 //! `cargo run -p gi-level --bin gi-level-m7-shots --release -- <folder>` writes one image per
-//! elevation (plain, normal and six-way spheres under a warm and a teal lamp), then prints what
-//! a screenful of mapped art costs against plain art.
+//! elevation (plain, normal and six-way spheres under a warm and a teal lamp), the level's boulder
+//! and a studded plate with no maps, a normal map, and normal and height maps, then prints what a
+//! screenful of mapped art costs against plain art.
 
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
@@ -52,6 +53,14 @@ const PLAIN: TextureId = TextureId(1);
 const NORMAL: TextureId = TextureId(2);
 const SIX: TextureId = TextureId(3);
 const WALL: TextureId = TextureId(4);
+const STONE_PLAIN: TextureId = TextureId(5);
+const STONE_NORMAL: TextureId = TextureId(6);
+const STONE_HEIGHT: TextureId = TextureId(7);
+const STUDS_PLAIN: TextureId = TextureId(8);
+const STUDS_NORMAL: TextureId = TextureId(9);
+const STUDS_HEIGHT: TextureId = TextureId(10);
+const STUDS_SIDE: u32 = 128;
+const HEIGHT_FULL: TextureId = TextureId(11);
 
 fn normal_at(x: u32, y: u32) -> Option<[f64; 3]> {
     let half = SIDE as f64 / 2.0;
@@ -97,6 +106,60 @@ fn six_maps() -> Result<[Image; 2], String> {
     Ok([Image::new((SIDE, SIDE), a)?, Image::new((SIDE, SIDE), b)?])
 }
 
+/// A plate's height at (x, y), from -1 to 1 across it: flat, with three tall studs.
+fn stud_height(x: f64, y: f64) -> f64 {
+    let mut height: f64 = 0.0;
+    for (cx, cy, r) in [(-0.45, -0.3, 0.17), (0.4, -0.35, 0.13), (0.02, 0.42, 0.2)] {
+        let d = ((x - cx) * (x - cx) + (y - cy) * (y - cy)).sqrt();
+        let t = ((r + 0.03 - d) / 0.06).clamp(0.0, 1.0);
+        height = height.max(t * t * (3.0 - 2.0 * t));
+    }
+    height
+}
+
+/// The studded plate's art, normal map and height map.
+fn stud_maps() -> Result<[Image; 3], String> {
+    let side = STUDS_SIDE;
+    let at = |x: f64, y: f64| {
+        stud_height(
+            (x + 0.5) / side as f64 * 2.0 - 1.0,
+            (y + 0.5) / side as f64 * 2.0 - 1.0,
+        )
+    };
+    let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let (mut art, mut normal, mut height) = (Vec::new(), Vec::new(), Vec::new());
+    for y in 0..side {
+        for x in 0..side {
+            let (fx, fy) = (x as f64, y as f64);
+            // A stud as tall as a sixth of the plate is wide, in its slopes.
+            let tall = side as f64 / 6.0 / 2.0;
+            let nx = -(at(fx + 1.0, fy) - at(fx - 1.0, fy)) * tall;
+            let ny = (at(fx, fy + 1.0) - at(fx, fy - 1.0)) * tall;
+            let length = (nx * nx + ny * ny + 1.0).sqrt();
+            let encode = |v: f64| byte(v / length * 0.5 + 0.5);
+            art.extend([178, 174, 166, 255]);
+            normal.extend([encode(nx), encode(ny), encode(1.0), 255]);
+            height.extend([byte(at(fx, fy)), 0, 0, 255]);
+        }
+    }
+    Ok([
+        Image::new((side, side), art)?,
+        Image::new((side, side), normal)?,
+        Image::new((side, side), height)?,
+    ])
+}
+
+/// A screenful's height map: a slope, so nothing on it stops a walk early.
+fn slope_height() -> Result<Image, String> {
+    let mut rgba = Vec::new();
+    for _ in 0..SIDE {
+        for x in 0..SIDE {
+            rgba.extend([(x * 255 / (SIDE - 1)) as u8, 0, 0, 255]);
+        }
+    }
+    Image::new((SIDE, SIDE), rgba)
+}
+
 fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     // Plain art on its own page, so it draws without reading GI's direction.
     let mut plain = AtlasBuilder::new(0);
@@ -107,6 +170,25 @@ fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     mapped.add_normal(NORMAL, disc()?, normal_map()?, None)?;
     mapped.add_lit(SIX, disc()?, six_maps()?);
     renderer.load_atlas(gpu, &mapped)?;
+    let mut flat = AtlasBuilder::new(0);
+    let [stone, normal, height] = gi_level::stone_art();
+    flat.add(STONE_PLAIN, stone.clone());
+    renderer.load_atlas(gpu, &flat)?;
+    let mut maps = AtlasBuilder::new(0);
+    maps.add_normal(STONE_NORMAL, stone.clone(), normal.clone(), None)?;
+    maps.add_normal(STONE_HEIGHT, stone, normal, Some(height))?;
+    renderer.load_atlas(gpu, &maps)?;
+    let [art, normal, height] = stud_maps()?;
+    let mut flat = AtlasBuilder::new(0);
+    flat.add(STUDS_PLAIN, art.clone());
+    renderer.load_atlas(gpu, &flat)?;
+    let mut maps = AtlasBuilder::new(0);
+    maps.add_normal(STUDS_NORMAL, art.clone(), normal.clone(), None)?;
+    maps.add_normal(STUDS_HEIGHT, art, normal, Some(height))?;
+    renderer.load_atlas(gpu, &maps)?;
+    let mut tall = AtlasBuilder::new(0);
+    tall.add_normal(HEIGHT_FULL, disc()?, normal_map()?, Some(slope_height()?))?;
+    renderer.load_atlas(gpu, &tall)?;
     renderer.set_groups(vec![LayerGroup::new(-10..=10)])?;
     Ok(())
 }
@@ -119,6 +201,7 @@ fn gi(preset: GiPreset, elevation: f32) -> Gi {
         rim: GI_RIM,
         disc_budget: GI_DISC_BUDGET,
         elevation,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky: GiSky::Ambient,
     }
 }
@@ -184,6 +267,39 @@ fn spheres() -> Result<Scene, String> {
         &[
             ((-560.0, -60.0), [1.6, 0.95, 0.45]),
             ((560.0, -60.0), [0.3, 1.2, 1.35]),
+        ],
+    );
+    Ok(scene)
+}
+
+/// The level's boulder as one kind of art, in the middle, under a warm lamp and a teal.
+fn stone(texture: TextureId, side: u32) -> Result<Scene, String> {
+    let mut scene = base(0.03)?;
+    let side = side as f64;
+    let size = 380.0;
+    let art = sprite(texture, (size, size), whole(side));
+    let node = scene.add(
+        Pass::World,
+        None,
+        0,
+        art,
+        Transform::at(-size / 2.0, -size / 2.0),
+    );
+    scene.set_gi(node, Some(GiNode::none()))?;
+    let wall = Visual::Sprite(Sprite {
+        texture: WALL,
+        source: whole(4.0),
+        size: (1280.0, 480.0),
+        anchor: (0.0, 0.0),
+        tint: Color::linear(0.12, 0.12, 0.13, 1.0),
+    });
+    let node = scene.add(Pass::World, None, -1, wall, Transform::at(-640.0, -240.0));
+    scene.set_gi(node, Some(GiNode::none()))?;
+    add_lamps(
+        &mut scene,
+        &[
+            ((-300.0, -110.0), [3.2, 1.9, 0.9]),
+            ((300.0, -110.0), [0.6, 2.4, 2.7]),
         ],
     );
     Ok(scene)
@@ -258,6 +374,35 @@ fn run() -> Result<(), String> {
         std::fs::write(&path, Image::new(SIZE, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
         println!("wrote {path}");
     }
+    let stone_side = gi_level::STONE_SIDE;
+    for (name, texture, side, height_scale) in [
+        ("stone-plain", STONE_PLAIN, stone_side, 16.0),
+        ("stone-normal", STONE_NORMAL, stone_side, 16.0),
+        ("stone-height", STONE_HEIGHT, stone_side, 64.0),
+        ("studs-plain", STUDS_PLAIN, STUDS_SIDE, 64.0),
+        ("studs-normal", STUDS_NORMAL, STUDS_SIDE, 64.0),
+        ("studs-height", STUDS_HEIGHT, STUDS_SIDE, 64.0),
+    ] {
+        let mut renderer = Renderer::with_samples(&gpu, 4)?;
+        load(&gpu, &mut renderer)?;
+        let mut settings = gi(GiPreset::High, engine_render::gi::GI_ELEVATION);
+        settings.height_scale = height_scale;
+        renderer.set_gi(Some(settings))?;
+        let scene = stone(texture, side)?;
+        let viewport = (SIZE.0 as f64, SIZE.1 as f64);
+        for _ in 0..12 {
+            let frame = scene.frame(1.0, viewport);
+            renderer.render(&gpu, &frame, viewport, &target, Color::BLACK);
+            block_on(read_rgba(&gpu, &target))?;
+        }
+        let rgba = block_on(read_rgba(&gpu, &target))?;
+        let path = format!("{folder}/{name}.png");
+        std::fs::write(&path, Image::new(SIZE, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
+        println!("wrote {path}");
+    }
+    if std::env::args().nth(2).as_deref() == Some("images") {
+        return Ok(());
+    }
     // A screenful at Medium 1080p, alternating, so heat affects both alike.
     let size = (1920, 1080);
     let target = Target::new(&gpu, size);
@@ -268,12 +413,14 @@ fn run() -> Result<(), String> {
         let plain = screenful(PLAIN, size, layers)?;
         let normal = screenful(NORMAL, size, layers)?;
         let six = screenful(SIX, size, layers)?;
+        let height = screenful(HEIGHT_FULL, size, layers)?;
         for round in 0..3 {
             let p = cost(&gpu, &mut renderer, &target, &plain, size);
             let n = cost(&gpu, &mut renderer, &target, &normal, size);
             let s = cost(&gpu, &mut renderer, &target, &six, size);
+            let h = cost(&gpu, &mut renderer, &target, &height, size);
             println!(
-                "{layers} screenful(s), round {round}: plain {p:.2} ms, normal {n:.2}, six-way {s:.2}"
+                "{layers} screenful(s), round {round}: plain {p:.2} ms, normal {n:.2}, six-way {s:.2}, height {h:.2}"
             );
         }
     }

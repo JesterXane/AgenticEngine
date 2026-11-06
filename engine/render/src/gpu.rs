@@ -323,8 +323,9 @@ impl Future for NextTick {
 }
 
 /// The longest a native wait for the GPU blocks: a stalled device fails with an error rather
-/// than hanging (the length is our judgment: these readbacks take milliseconds).
-pub const GPU_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+/// than hanging (the length is our judgment: a GPU takes milliseconds, but a software rasterizer's
+/// biggest GI frame takes over a minute).
+pub const GPU_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
 
 /// A failed wait for the GPU as an error message.
 pub fn wait_error(error: wgpu::PollError) -> String {

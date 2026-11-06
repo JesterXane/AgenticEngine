@@ -14,6 +14,34 @@ use gi_level::{
 };
 
 #[test]
+fn a_boulder_has_a_shape_a_normal_and_a_height() {
+    let [art, normal, height] = gi_level::stone_art();
+    let side = gi_level::STONE_SIDE as usize;
+    for image in [&art, &normal, &height] {
+        assert_eq!(image.size(), (side as u32, side as u32));
+    }
+    let at = |image: &engine_render::image::Image, x: usize, y: usize, c: usize| {
+        image.rgba()[4 * (y * side + x) + c]
+    };
+    assert_eq!(at(&art, 0, 0, 3), 0, "clear in the corner");
+    assert_eq!(at(&art, side / 2, side / 2, 3), 255, "solid in the middle");
+    assert!(
+        at(&height, side / 2, side / 2, 0) > 100,
+        "tall in the middle"
+    );
+    assert_eq!(at(&height, 0, 0, 0), 0, "no height outside");
+    // Facing outward at its right and left, as a dome does.
+    assert!(
+        at(&normal, side * 7 / 8, side / 2, 0) > 150,
+        "right side faces right"
+    );
+    assert!(
+        at(&normal, side / 8, side / 2, 0) < 106,
+        "left side faces left"
+    );
+}
+
+#[test]
 fn the_rooms_shape_leaves_space_to_stand_in() {
     let mut x = -REACH - 500.0;
     while x < PALE_WALL_AT {

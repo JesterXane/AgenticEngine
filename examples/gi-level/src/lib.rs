@@ -44,6 +44,7 @@ const SKY_LAYER: i32 = -400;
 const FAR_LAYER: i32 = -300;
 const BACK_WALL_LAYER: i32 = -40;
 const COLUMN_LAYER: i32 = -5;
+const STONE_LAYER: i32 = -1;
 const ROCK_LAYER: i32 = 0;
 const PROP_LAYER: i32 = 5;
 const FIGURE_LAYER: i32 = 10;
@@ -70,6 +71,9 @@ const NEAR_ROCK: MeshId = MeshId(16);
 
 const SOFT: TextureId = TextureId(1);
 const FERN: TextureId = TextureId(2);
+const STONE: TextureId = TextureId(3);
+/// The stone art's side, in texels.
+pub const STONE_SIDE: u32 = 128;
 
 /// The opening in the roof, x from..to.
 pub const GAP: (f64, f64) = (-150.0, 40.0);
@@ -258,6 +262,89 @@ fn soft_disc() -> Image {
     Image::new((side, side), rgba).expect("the art's size matches its bytes")
 }
 
+/// Where a boulder's lumps sit, how wide they are and how tall, in its art from -1 to 1.
+const STONE_LUMPS: [(f64, f64, f64, f64); 11] = [
+    (-0.42, -0.38, 0.42, 0.20),
+    (0.18, -0.52, 0.36, 0.14),
+    (0.52, -0.16, 0.44, 0.18),
+    (-0.58, 0.14, 0.34, 0.12),
+    (-0.12, -0.02, 0.5, 0.16),
+    (0.34, 0.34, 0.38, 0.15),
+    (-0.32, 0.46, 0.4, 0.14),
+    (0.1, 0.62, 0.26, 0.08),
+    (0.68, 0.28, 0.24, 0.07),
+    (-0.7, -0.22, 0.22, 0.06),
+    (-0.08, -0.7, 0.24, 0.07),
+];
+
+/// A boulder's height at (dx, dy), each from -1 to 1 across its art, or none outside it: a low dome
+/// with overlapping rounded lumps.
+fn stone_height(dx: f64, dy: f64) -> Option<f64> {
+    // Wider than tall, its outline wandering with the direction from its middle.
+    let (ex, ey) = (dx / 0.96, (dy - 0.14) / 0.74);
+    let reach = (ex * ex + ey * ey).sqrt().max(1e-6);
+    let (c, s) = (ex / reach, ey / reach);
+    let edge = 0.9 + 0.06 * (4.0 * c * c * c - 3.0 * c) + 0.04 * (2.0 * s * c);
+    let r = reach / edge;
+    if r >= 1.0 {
+        return None;
+    }
+    let dome = (1.0 - r * r).sqrt();
+    let mut lumps = 0.0;
+    for (x, y, width, tall) in STONE_LUMPS {
+        let d = ((dx - x) * (dx - x) + (dy - y) * (dy - y)) / (width * width);
+        if d < 1.0 {
+            lumps += tall * (1.0 - d) * (1.0 - d);
+        }
+    }
+    Some((0.5 * dome + lumps * dome).clamp(0.0, 1.0))
+}
+
+/// A boulder's art, normal map and height map, all [`STONE_SIDE`] square.
+pub fn stone_art() -> [Image; 3] {
+    let side = STONE_SIDE;
+    let at = |x: f64, y: f64| {
+        let dx = (x + 0.5) / side as f64 * 2.0 - 1.0;
+        let dy = (y + 0.5) / side as f64 * 2.0 - 1.0;
+        stone_height(dx, dy)
+    };
+    let texels = (side * side * 4) as usize;
+    let (mut art, mut normal, mut height) = (
+        Vec::with_capacity(texels),
+        Vec::with_capacity(texels),
+        Vec::with_capacity(texels),
+    );
+    let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    for y in 0..side {
+        for x in 0..side {
+            let (fx, fy) = (x as f64, y as f64);
+            let here = at(fx, fy);
+            let h = here.unwrap_or(0.0);
+            let slope = |a: Option<f64>, b: Option<f64>| {
+                (a.unwrap_or(0.0) - b.unwrap_or(0.0)) * side as f64 / 4.0
+            };
+            // A normal's y is up, and the art's rows go down.
+            let (nx, ny) = (
+                -slope(at(fx + 1.0, fy), at(fx - 1.0, fy)),
+                slope(at(fx, fy + 1.0), at(fx, fy - 1.0)),
+            );
+            let length = (nx * nx + ny * ny + 1.0).sqrt();
+            let encode = |v: f64| byte(v / length * 0.5 + 0.5);
+            let shade = 0.62 + 0.3 * h;
+            art.extend([
+                byte(shade),
+                byte(shade * 0.96),
+                byte(shade * 0.9),
+                if here.is_some() { 255 } else { 0 },
+            ]);
+            normal.extend([encode(nx), encode(ny), encode(1.0), 255]);
+            height.extend([byte(h), 0, 0, 255]);
+        }
+    }
+    let image = |rgba| Image::new((side, side), rgba).expect("the art's size matches its bytes");
+    [image(art), image(normal), image(height)]
+}
+
 /// A tuft of fern blades, curved up from its bottom edge.
 fn fern_art() -> Image {
     let (w, h) = (48u32, 64u32);
@@ -291,6 +378,11 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     atlas.add(SOFT, soft_disc());
     atlas.add(FERN, fern_art());
     renderer.load_atlas(gpu, &atlas)?;
+    // Its own page, so art without maps skips reading GI's direction.
+    let mut stones = AtlasBuilder::new(4);
+    let [stone, normal, height] = stone_art();
+    stones.add_normal(STONE, stone, normal, Some(height))?;
+    renderer.load_atlas(gpu, &stones)?;
     let rock = |top: [f32; 3], bottom: [f32; 3], y0: f32, y1: f32| down(y0, y1, top, bottom);
     let shapes = [
         (
@@ -441,6 +533,7 @@ pub fn gi(preset: GiPreset) -> Gi {
         rim: engine_render::gi::GI_RIM,
         disc_budget: engine_render::gi::GI_DISC_BUDGET,
         elevation: engine_render::gi::GI_ELEVATION,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky: GiSky::Above,
     }
 }
@@ -503,6 +596,28 @@ impl Build<'_> {
             .set_gi(stem, Some(GiNode::none()))
             .expect("a valid GI node");
         self.glow((x, y - 34.0 * scale), 30.0 * scale, [0.13, 0.62, 0.52]);
+    }
+
+    fn stone(&mut self, x: f64, size: f64) {
+        let side = STONE_SIDE as f64;
+        let visual = Visual::Sprite(Sprite {
+            texture: STONE,
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: side,
+                height: side,
+            },
+            size: (size, size),
+            anchor: (0.5, 1.0),
+            tint: Color::WHITE,
+        });
+        // Behind the rock, which hides its foot: art over rock would take the rock's rim and dark.
+        let at = Transform::at(x, floor_at(x) + size * 0.2);
+        let node = self.scene.add(Pass::World, None, STONE_LAYER, visual, at);
+        self.scene
+            .set_gi(node, Some(GiNode::none()))
+            .expect("a valid GI node");
     }
 
     fn fern(&mut self, x: f64, size: f64, tint: Color) {
@@ -671,6 +786,18 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         (555.0, 0.8),
     ] {
         b.fungus(x, scale);
+    }
+
+    // Boulders with normal and height maps, lit by GI's direction.
+    for (x, size) in [
+        (-735.0, 118.0),
+        (-455.0, 88.0),
+        (-250.0, 104.0),
+        (135.0, 92.0),
+        (420.0, 112.0),
+        (725.0, 96.0),
+    ] {
+        b.stone(x, size);
     }
 
     // The ferns, lit like everything else, and not in GI.

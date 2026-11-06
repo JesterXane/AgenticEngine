@@ -183,6 +183,7 @@ fn layout() -> AtlasLayout {
                 origin: (16, 16),
                 size: (24, 10),
                 normal: false,
+                height: false,
             },
             Placement {
                 id: TextureId(9),
@@ -190,6 +191,7 @@ fn layout() -> AtlasLayout {
                 origin: (0, 0),
                 size: (2, 2),
                 normal: false,
+                height: false,
             },
         ],
         masks: vec![(TextureId(9), mask)],

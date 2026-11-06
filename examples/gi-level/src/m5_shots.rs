@@ -95,6 +95,7 @@ fn renderer(gpu: &Gpu) -> Result<Renderer, String> {
         rim: GI_RIM,
         disc_budget: engine_render::gi::GI_DISC_BUDGET,
         elevation: engine_render::gi::GI_ELEVATION,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky: GiSky::Above,
     }))?;
     Ok(renderer)

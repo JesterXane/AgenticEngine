@@ -327,6 +327,16 @@ fn normal_art_is_placed_as_normal_art() {
     assert!(!place(&layout, 0).normal);
     assert!(place(&layout, 1).normal);
     assert!(!place(&layout, 2).normal);
+    assert!(!place(&layout, 1).height, "no height map");
+    let mut b = AtlasBuilder::new(0);
+    b.add_normal(
+        TextureId(1),
+        solid(1, (2, 2)),
+        grey(128, (2, 2)),
+        Some(grey(9, (2, 2))),
+    )
+    .unwrap();
+    assert!(place(&b.layout().unwrap(), 1).height, "a height map");
     let pages = b.pages(&layout);
     assert!(pages[0].maps.is_some());
 }

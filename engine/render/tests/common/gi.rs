@@ -168,6 +168,7 @@ pub fn draw_gi_inputs_scene_at(
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
             elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -611,6 +612,7 @@ pub fn draw_gi_glow(
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
             elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -743,6 +745,7 @@ pub fn draw_gi_lights(gpu: &Gpu, renderer: &mut Renderer, target: &Target, gi: b
         rim: engine_render::gi::GI_RIM,
         disc_budget: 0,
         elevation: engine_render::gi::GI_ELEVATION,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky: GiSky::Ambient,
     });
     renderer.set_gi(settings).unwrap();
@@ -958,6 +961,7 @@ pub fn draw_gi_lit_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
             elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1069,6 +1073,7 @@ pub fn draw_gi_room(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
             elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1116,7 +1121,8 @@ pub fn draw_gi_room(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
 /// The sky reaches what it can see (`DECISIONS.md`, "3b-GI M3, base cascades"): none inside the
 /// sealed room (green stays 0 where the lamp is red); what the room leaves outside; all of it on a
 /// wall's outer face, by the Lambertian gather (`DECISIONS.md`, "3b-GI M4"). The lamp lights the room on 3b's curve
-/// and doesn't get out. What ambient doesn't cover, or a node set unlit, keeps its color.
+/// and doesn't get out, reaching the walls' inner corners too. What ambient doesn't cover, or a node
+/// set unlit, keeps its color.
 pub fn check_gi_room(frame: &[u8]) -> Result<(), String> {
     let (w, _) = GI_SIZE;
     let at = |wx: i32, wy: i32| {
@@ -1139,6 +1145,16 @@ pub fn check_gi_room(frame: &[u8]) -> Result<(), String> {
     near("beyond the ambient's range", at(-43, -27).r, 0.25, 0.02)?;
     near("set unlit", at(-33, -27).r, 0.25, 0.02)?;
     near("the outer face", at(0, -15).r, 0.5, 0.1)?;
+    // The walls' first two texels inside, all round, corners too. A wide span there once reached
+    // through the wall to the open air outside, turning the light away from the room: black.
+    let sides = (-18..18).flat_map(|x| [(x, -14), (x, -13), (x, 12), (x, 13)]);
+    let ends = (-14..14).flat_map(|y| [(-18, y), (-17, y), (16, y), (17, y)]);
+    for (x, y) in sides.chain(ends) {
+        let red = at(x, y).r;
+        if red < 0.03 {
+            return Err(format!("the wall's inside at ({x}, {y}): red {red}"));
+        }
+    }
     Ok(())
 }
 
@@ -1174,6 +1190,7 @@ pub fn draw_gi_guard(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
             elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1262,6 +1279,7 @@ pub fn draw_gi_mapped(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
             elevation: 30.0,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1357,6 +1375,7 @@ fn draw_gi_sphere(
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
             elevation,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1392,6 +1411,101 @@ fn draw_gi_sphere(
     let viewport = (target.size.0 as f64, target.size.1 as f64);
     let frame = scene.frame(1.0, viewport);
     renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// [`GI_HEIGHT_ART`]-wide flat normal art at world (0, 0) to its size, with a height map whose column
+/// [`GI_HEIGHT_BAR`] is 1 high if `tall`, under `lamps`, at `zoom`. It doesn't block light.
+pub const GI_HEIGHT_ART: u32 = 96;
+pub const GI_HEIGHT_BAR: u32 = 48;
+pub const GI_HEIGHT_SIZE: (u32, u32) = (320, 320);
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_gi_height(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    tall: bool,
+    elevation: f32,
+    zoom: f64,
+    lamps: &[GiLamp],
+) {
+    use engine_render::light::{Light, LightRange, PointLight};
+    let art = TextureId(931);
+    let n = GI_HEIGHT_ART;
+    let solid = Image::new((n, n), vec![255; (n * n * 4) as usize]).unwrap();
+    let normal = Image::new((n, n), [128, 128, 255, 255].repeat((n * n) as usize)).unwrap();
+    let mut height = vec![0; (n * n * 4) as usize];
+    for y in 0..n {
+        for x in 0..2 {
+            let at = (4 * (y * n + GI_HEIGHT_BAR + x)) as usize;
+            height[at] = 255;
+        }
+    }
+    let height = Image::new((n, n), height).unwrap();
+    let mut atlas = AtlasBuilder::new(0);
+    atlas
+        .add_normal(art, solid, normal, tall.then_some(height))
+        .unwrap();
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GI_FULL,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 0.0,
+            rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
+            elevation,
+            height_scale: 16.0,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (n as f64 / 2.0, n as f64 / 2.0),
+        zoom,
+    });
+    let black = Color::linear(0.0, 0.0, 0.0, 1.0);
+    scene
+        .set_lighting(vec![LightRange::new(-10..=10, black)])
+        .unwrap();
+    let image = Visual::Sprite(Sprite {
+        texture: art,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: n as f64,
+            height: n as f64,
+        },
+        ..white_sprite(n as f64, Color::WHITE)
+    });
+    let node = scene.add(Pass::World, None, 0, image, Transform::at(0.0, 0.0));
+    scene.set_gi(node, Some(GiNode::none())).unwrap();
+    for &((x, y), c) in lamps {
+        let color = Color::linear(c[0], c[1], c[2], 1.0);
+        let lamp = Visual::Light(Light::Point(PointLight::new(color, 800.0, 40.0)));
+        scene.add(Pass::World, None, 0, lamp, Transform::at(x, y));
+    }
+    let viewport = (target.size.0 as f64, target.size.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// The red channel in linear of [`draw_gi_height`]'s row through the art's middle, at art column `x`.
+pub fn gi_height_at(frame: &[u8], x: f64, zoom: f64) -> f64 {
+    let (w, h) = GI_HEIGHT_SIZE;
+    let middle = GI_HEIGHT_ART as f64 / 2.0;
+    let px = (w as f64 / 2.0 + (x + 0.5 - middle) * zoom) as u32;
+    let at = (4 * ((h / 2) * w + px)) as usize;
+    let c = frame[at] as f64 / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        engine_core::math::pow((c + 0.055) / 1.055, 2.4)
+    }
 }
 
 /// How far each texel of the sphere is from what `response` to each lamp's true direction expects,
@@ -1560,6 +1674,7 @@ pub fn draw_gi_points_seen(
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
             elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
             sky: GiSky::Ambient,
         }))
         .unwrap();
@@ -1974,6 +2089,7 @@ pub fn draw_gi_pan(
                 rim: engine_render::gi::GI_RIM,
                 disc_budget: 0,
                 elevation: engine_render::gi::GI_ELEVATION,
+                height_scale: engine_render::gi::GI_HEIGHT_SCALE,
                 sky: GiSky::Ambient,
             }))
             .unwrap();
@@ -2260,6 +2376,7 @@ impl GiGrid {
             rim: engine_render::gi::GI_RIM,
             disc_budget: 0,
             elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
             sky: GiSky::Ambient,
         };
         GiGrid::load_gi(gpu, renderer, scene, gi)
@@ -2695,6 +2812,105 @@ pub fn gi_tunnel_with_gap() -> engine_testkit::gi_reference::GiScene {
     scene
 }
 
+/// The top row of [`gi_slope`]'s rock in column `x`.
+pub fn gi_slope_top(x: u32) -> u32 {
+    60 + x * 3 / 16
+}
+
+/// A long slope of rock under a red lamp on its left and a green one on its right, so its rim's mix
+/// of the two changes slowly along it.
+pub fn gi_slope() -> engine_testkit::gi_reference::GiScene {
+    let mut scene = engine_testkit::gi_reference::GiScene::new((256, 128));
+    for x in 0..256 {
+        gi_fill(&mut scene, x..x + 1, gi_slope_top(x)..128, 0.5, 0.0);
+    }
+    gi_fill(&mut scene, 16..22, 12..18, 0.0, 12.0);
+    gi_fill(&mut scene, 234..240, 12..18, 0.0, 12.0);
+    let w = scene.size.0 as usize;
+    for y in 12..18usize {
+        for x in 16..22usize {
+            scene.emission[y * w + x] = [12.0, 0.0, 0.0];
+        }
+        for x in 234..240usize {
+            scene.emission[y * w + x] = [0.0, 12.0, 0.0];
+        }
+    }
+    scene
+}
+
+/// How far the rim's red share strays from its neighbours' `spread` columns to each side, at worst,
+/// `depth` texels into [`gi_slope`]'s rock. A smooth mix has almost none; a stripe stands out.
+pub fn gi_slope_stripes(
+    d: engine_render::gi::Domain,
+    surface: &[[f32; 4]],
+    depth: u32,
+    spread: u32,
+) -> f64 {
+    let share = |x: u32| gi_slope_share(d, surface, x, depth);
+    (48 + spread..208 - spread)
+        .map(|x| (share(x) - (share(x - spread) + share(x + spread)) / 2.0).abs())
+        .fold(0.0, f64::max)
+}
+
+/// The red share of [`gi_slope`]'s rim in column `x`, `depth` texels into the rock.
+pub fn gi_slope_share(
+    d: engine_render::gi::Domain,
+    surface: &[[f32; 4]],
+    x: u32,
+    depth: u32,
+) -> f64 {
+    let s = surface[gi_grid_index(d, x, gi_slope_top(x) + depth)];
+    s[0] as f64 / (s[0] as f64 + s[1] as f64).max(1e-6)
+}
+
+/// A roof's lowest row in column `x`, rising to the right by `rise` over `run`.
+fn gi_roof_edge(x: u32, rise: u32, run: u32) -> u32 {
+    90 - (x * rise / run).min(60)
+}
+
+/// A roof rising to the right at `rise` over `run`, with a lamp below it on the left.
+pub fn gi_rising_roof(rise: u32, run: u32) -> engine_testkit::gi_reference::GiScene {
+    let mut scene = engine_testkit::gi_reference::GiScene::new((256, 128));
+    for x in 0..256 {
+        gi_fill(
+            &mut scene,
+            x..x + 1,
+            0..gi_roof_edge(x, rise, run),
+            0.5,
+            0.0,
+        );
+    }
+    gi_fill(&mut scene, 40..46, 118..124, 0.0, 12.0);
+    scene
+}
+
+/// The darkest [`gi_rising_roof`]'s rim gets against its neighbours two columns to each side, the
+/// first three texels into the rock: near 1 if smooth, low for a dark tick.
+pub fn gi_roof_darkest(
+    d: engine_render::gi::Domain,
+    surface: &[[f32; 4]],
+    rise: u32,
+    run: u32,
+) -> f64 {
+    let mut darkest = f64::MAX;
+    for depth in 0..3 {
+        let bright = |x: u32| {
+            let y = gi_roof_edge(x, rise, run) - 1 - depth;
+            surface[gi_grid_index(d, x, y)][0] as f64
+        };
+        for x in 80..200 {
+            if gi_roof_edge(x + 2, rise, run) <= 30 {
+                break;
+            }
+            let near = (bright(x - 2) + bright(x + 2)) / 2.0;
+            if near > 1e-4 {
+                darkest = darkest.min(bright(x) / near);
+            }
+        }
+    }
+    darkest
+}
+
 /// Rock's lit edge: at `rim` world units across zooms, a lit face, partly lit just inside, and past
 /// the rim no light and no sky. `d` the frame's domain, `surface` its surface light.
 pub fn check_gi_rim(
@@ -3040,6 +3256,7 @@ pub fn draw_gi_small_emitter(
             rim: engine_render::gi::GI_RIM,
             disc_budget: budget,
             elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
             sky: GiSky::Ambient,
         }))
         .unwrap();

@@ -1908,6 +1908,7 @@ fn gi_settings_are_kept_and_checked() {
         rim: engine_render::gi::GI_RIM,
         disc_budget: 0,
         elevation: engine_render::gi::GI_ELEVATION,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky: GiSky::Ambient,
     };
     renderer.set_gi(Some(good.clone())).unwrap();
@@ -2047,6 +2048,7 @@ fn gi_is_refused_where_half_floats_dont_render() {
         rim: engine_render::gi::GI_RIM,
         disc_budget: 0,
         elevation: engine_render::gi::GI_ELEVATION,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky: GiSky::Ambient,
     };
     let error = renderer.set_gi(Some(gi)).unwrap_err();
@@ -2138,12 +2140,12 @@ fn gi_surfaces_take_the_light_just_outside() {
 }
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0xe6819a1a25aeee27),
-    (Rasterizer::Lavapipe, 0x78ee38c68b0acfd9),
+    (Rasterizer::Warp, 0x80110515b3e62ac1),
+    (Rasterizer::Lavapipe, 0x4faba9b246c1bc93),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0xce6376b3818aa722),
-    (Rasterizer::Lavapipe, 0x064f95f4f3fae5e6),
+    (Rasterizer::Warp, 0xdc1288d9047d474e),
+    (Rasterizer::Lavapipe, 0xe8afacc62500e814),
 ];
 
 #[test]
@@ -2361,6 +2363,68 @@ fn gi_lights_art_that_blocks_light_from_outside_itself() {
     assert!(n > 200, "{n} texels read");
     assert!(mean <= 0.05, "mean {mean}");
     assert!(worst <= 0.18, "worst {worst}");
+}
+
+/// [`common::gi::draw_gi_height`]'s frame.
+fn gi_height_frame(
+    gpu: &engine_render::gpu::Gpu,
+    tall: bool,
+    elevation: f32,
+    zoom: f64,
+    lamps: &[common::gi::GiLamp],
+) -> Vec<u8> {
+    let mut renderer = common::renderer(gpu, 1);
+    let target = Target::new(gpu, common::gi::GI_HEIGHT_SIZE);
+    common::gi::draw_gi_height(gpu, &mut renderer, &target, tall, elevation, zoom, lamps);
+    block_on(read_rgba(gpu, &target)).unwrap()
+}
+
+#[test]
+fn gi_height_casts_a_shadow_as_long_as_it_should() {
+    // A 16-unit bar, lit from the left at 45 degrees: its shadow falls to the right, 16 units long
+    // (`DECISIONS.md`, "3b-GI M7, height self-shadowing"), at any zoom.
+    use common::gi::{GI_HEIGHT_BAR, gi_height_at};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        for zoom in [1.0, 2.0] {
+            // Inside the zoomed view's domain.
+            let lamp_x = if zoom > 1.0 { -50.0 } else { -140.0 };
+            let lamps = [((lamp_x, 48.0), [0.9, 0.9, 0.9])];
+            let flat = gi_height_frame(&gpu, false, 45.0, zoom, &lamps);
+            let tall = gi_height_frame(&gpu, true, 45.0, zoom, &lamps);
+            let bar = GI_HEIGHT_BAR as f64 + 1.0;
+            let ratio = |x: f64| gi_height_at(&tall, x, zoom) / gi_height_at(&flat, x, zoom);
+            let name = format!("{r:?} at zoom {zoom}");
+            // Before the bar, and past the shadow's end: as if it weren't there.
+            for x in [bar - 30.0, bar - 8.0, bar + 21.0, bar + 30.0] {
+                let v = ratio(x);
+                assert!(v > 0.95, "{name}: {x} is {v}");
+            }
+            // In the shadow: dark.
+            for x in [bar + 3.0, bar + 8.0, bar + 13.0] {
+                let v = ratio(x);
+                assert!(v < 0.2, "{name}: {x} is {v}");
+            }
+        }
+    }
+}
+
+#[test]
+fn gi_height_lets_opposite_lamps_each_cast_a_shadow() {
+    // Four sectors keep them apart: each side of the bar loses only the far lamp's light.
+    use common::gi::{GI_HEIGHT_BAR, gi_height_at};
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let lamps = [
+        ((-140.0, 48.0), [0.9, 0.9, 0.9]),
+        ((236.0, 48.0), [0.9, 0.9, 0.9]),
+    ];
+    let flat = gi_height_frame(&gpu, false, 45.0, 1.0, &lamps);
+    let tall = gi_height_frame(&gpu, true, 45.0, 1.0, &lamps);
+    let bar = GI_HEIGHT_BAR as f64 + 1.0;
+    for x in [bar - 8.0, bar + 8.0] {
+        let v = gi_height_at(&tall, x, 1.0) / gi_height_at(&flat, x, 1.0);
+        assert!((0.35..=0.65).contains(&v), "{x} is {v}");
+    }
 }
 
 #[test]
@@ -2667,6 +2731,7 @@ fn gi_grid_with(
         rim,
         disc_budget: 0,
         elevation: engine_render::gi::GI_ELEVATION,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky,
     };
     let grid = GiGrid::load_gi(gpu, &mut renderer, scene, settings);
@@ -2823,6 +2888,7 @@ fn gi_grid_preset(
         rim: GI_RIM,
         disc_budget: 0,
         elevation: engine_render::gi::GI_ELEVATION,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky: GiSky::Ambient,
     };
     let grid = GiGrid::load_gi(gpu, &mut renderer, scene, settings);
@@ -2910,6 +2976,7 @@ fn gi_auto_starts_from_the_device_and_changes_level_from_its_timings() {
         rim: GI_RIM,
         disc_budget: 0,
         elevation: engine_render::gi::GI_ELEVATION,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky: GiSky::Ambient,
     };
     let grid = GiGrid::load_gi(&gpu, &mut renderer, &gi_rock(), settings);
@@ -2954,6 +3021,7 @@ fn gi_auto_starts_where_this_machine_settled_last_time() {
         rim: GI_RIM,
         disc_budget: 0,
         elevation: engine_render::gi::GI_ELEVATION,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
         sky: GiSky::Ambient,
     };
     GiGrid::load_gi(&gpu, &mut renderer, &gi_rock(), settings);
@@ -3056,6 +3124,44 @@ fn gi_rock_keeps_a_lit_rim_in_world_units() {
         };
         let (d, surface, _) = gi_grid_with(&gpu, &scene, 10.0, GiSky::Ambient, Some(view));
         check_gi_rim(d, &surface, 10.0).unwrap_or_else(|e| panic!("{r:?} at zoom 2: {e}"));
+    }
+}
+
+#[test]
+fn gi_rim_along_a_slope_has_no_stripes() {
+    let _turn = heavy_gi_turn();
+    use common::gi::{gi_slope, gi_slope_stripes};
+    use engine_render::gi::GiSky;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let (d, surface, _) = gi_grid_with(&gpu, &gi_slope(), 10.0, GiSky::Ambient, None);
+        // A one-texel gradient faced each stair's riser sideways, losing one lamp: 0.82 here.
+        for depth in [1, 2, 4] {
+            for spread in [2, 3, 5, 8] {
+                let stripes = gi_slope_stripes(d, &surface, depth, spread);
+                assert!(
+                    stripes < 0.1,
+                    "{r:?}: depth {depth}, spread {spread}: {stripes}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn gi_rim_under_a_rising_roof_has_no_dark_ticks() {
+    let _turn = heavy_gi_turn();
+    use common::gi::{gi_rising_roof, gi_roof_darkest};
+    use engine_render::gi::GiSky;
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        // A probe tucked into a stair's corner sees little: 0.20 to 0.47 here, gathering there.
+        for (rise, run) in [(1, 3), (1, 5), (1, 8), (3, 16), (1, 12)] {
+            let scene = gi_rising_roof(rise, run);
+            let (d, surface, _) = gi_grid_with(&gpu, &scene, 10.0, GiSky::Ambient, None);
+            let darkest = gi_roof_darkest(d, &surface, rise, run);
+            assert!(darkest > 0.6, "{r:?}: slope {rise}/{run}: {darkest}");
+        }
     }
 }
 

@@ -273,8 +273,10 @@ fn lit_mapped(
     if light.w == 0.0 {
         return c;
     }
-    // A negative lit amount marks normal art, whose A blue holds a height, not back light.
+    // A negative lit amount marks normal art, whose A blue holds a height, not back light: −lit, or
+    // −(lit + 2) with a height map.
     let normal_art = light.w < 0.0;
+    let lit_amount = select(abs(light.w), -light.w - 2.0, light.w < -1.5);
     let a = textureSampleGrad(map_a, page_sampler, uv, dx, dy);
     let b = textureSampleGrad(map_b, page_sampler, uv, dx, dy);
     let l = lights_at(position);
@@ -295,7 +297,7 @@ fn lit_mapped(
     }
     let mapped = undirected * b.b + directional;
     let sum = flat + (mapped - flat) * a.a;
-    let amount = abs(light.w) * (1.0 - b.a * a.a);
+    let amount = lit_amount * (1.0 - b.a * a.a);
     return vec4(c.rgb * mix(vec3(1.0), sum, amount), c.a);
 }
 
@@ -1196,11 +1198,39 @@ fn gather(probe: vec2<i32>, n: vec2<f32>) -> vec4<f32> {
     return sum / weight;
 }
 
+// Cascade 1's probes around `q`, bilinear, leaving out those in occluders, each gathered facing `out`.
+fn gathered(q: vec2<f32>, out: vec2<f32>, size: vec2<i32>) -> vec4<f32> {
+    let spacing = params.rect.x;
+    let probes = vec2<i32>(i32(params.count), i32(params.amount));
+    let g = (q + params.taps[0].xy) / spacing - 0.5;
+    let at = vec2<i32>(floor(g));
+    let f = g - floor(g);
+    var sum = vec4(0.0);
+    var kept = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let o = vec2(k % 2, k / 2);
+        let probe = clamp(at + o, vec2(0), probes - 1);
+        let w = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
+        let t = vec2<i32>(floor((vec2<f32>(probe) + 0.5) * spacing - params.taps[0].xy));
+        let inside = t.x >= 0 && t.y >= 0 && t.x < size.x && t.y < size.y && blocked(t);
+        if !inside && w > 0.0 {
+            sum += w * gather(probe, out);
+            kept += w;
+        }
+    }
+    if kept > 0.0001 {
+        return sum / kept;
+    }
+    return gather(clamp(vec2<i32>(round(g)), vec2(0), probes - 1), out);
+}
+
 // The light on an occluder's texel, gathered where it walks out to.
 fn walked(start: vec2<i32>, size: vec2<i32>) -> vec4<f32> {
     var p = start;
     var q = vec2<f32>(p) + 0.5;
     var out = vec2(0.0);
+    // Whether the edge here is stairs: its one-texel gradient leaning off the wider one.
+    var stairs = false;
     for (var k = 0; k < 8; k++) {
         var n = vec2(
             depth(p + vec2(1, 0), size) - depth(p - vec2(1, 0), size),
@@ -1209,9 +1239,26 @@ fn walked(start: vec2<i32>, size: vec2<i32>) -> vec4<f32> {
         let g = length(n);
         if g > 0.0 {
             n /= g;
-            // The first texel's gradient is the surface's way out.
+            // The first texel's gradient is the surface's way out, unless wider spans have one: next
+            // to it a sloped edge is stairs, whose risers would face only one side of the room.
             if k == 0 {
-                out = n;
+                var wide = vec2(0.0);
+                for (var s = 3; s <= 9; s += 3) {
+                    let right = depth(p + vec2(s, 0), size);
+                    let left = depth(p - vec2(s, 0), size);
+                    let below = depth(p + vec2(0, s), size);
+                    let above = depth(p - vec2(0, s), size);
+                    // Open on both sides means the rock is thinner than this span, and says nothing.
+                    if (right > 0.0 && left > 0.0) || (below > 0.0 && above > 0.0) {
+                        break;
+                    }
+                    wide += vec2(right - left, below - above) / f32(s);
+                }
+                let w = length(wide);
+                // Only on the same side as the one-texel gradient: at a room's inner corner a span can
+                // reach through the wall to the open air outside, facing the corner away from the room.
+                out = select(n, wide / max(w, 1e-4), w > 0.0 && dot(wide, n) > 0.0);
+                stairs = dot(n, out) < 0.999;
             }
         } else {
             n = vec2(1.0, 0.0);
@@ -1226,29 +1273,23 @@ fn walked(start: vec2<i32>, size: vec2<i32>) -> vec4<f32> {
             return vec4(0.0, 0.0, 0.0, 1.0);
         }
         if !blocked(p) {
-            // Cascade 1's probes around where it lands, bilinear, leaving out those in occluders.
-            let spacing = params.rect.x;
-            let probes = vec2<i32>(i32(params.count), i32(params.amount));
-            let g = (q + params.taps[0].xy) / spacing - 0.5;
-            let at = vec2<i32>(floor(g));
-            let f = g - floor(g);
-            var sum = vec4(0.0);
-            var kept = 0.0;
-            for (var k = 0; k < 4; k++) {
-                let o = vec2(k % 2, k / 2);
-                let probe = clamp(at + o, vec2(0), probes - 1);
-                let w = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
-                let t = vec2<i32>(floor((vec2<f32>(probe) + 0.5) * spacing - params.taps[0].xy));
-                let inside = t.x >= 0 && t.y >= 0 && t.x < size.x && t.y < size.y && blocked(t);
-                if !inside && w > 0.0 {
-                    sum += w * gather(probe, out);
-                    kept += w;
+            // On stairs, also up to 3 texels on, a step at a time so it can't cross a thin wall, keeping
+            // the brighter: a probe tucked into a stair's corner can miss what the open air beyond sees.
+            // A flat face stays as it was, since gathering further from it reads it brighter than Q9's
+            // reference.
+            if !stairs {
+                return gathered(q, out, size);
+            }
+            var further = q;
+            for (var clear = 0; clear < 3; clear++) {
+                let next = further + out;
+                let c = vec2<i32>(floor(next));
+                if any(c < vec2(0)) || any(c >= size) || blocked(c) {
+                    break;
                 }
+                further = next;
             }
-            if kept > 0.0001 {
-                return sum / kept;
-            }
-            return gather(clamp(vec2<i32>(round(g)), vec2(0), probes - 1), out);
+            return max(gathered(q, out, size), gathered(further, out, size));
         }
     }
     return vec4(0.0);
@@ -1438,12 +1479,12 @@ fn gi(in: Out) -> GiOut {
 /// step 2b").
 const HOOK_WGSL: &str = r#"
     if a.a <= 0.0 {
-        return vec4(c.rgb * mix(vec3(1.0), flat, abs(light.w)), c.a);
+        return vec4(c.rgb * mix(vec3(1.0), flat, lit_amount), c.a);
     }
-    let directed = gi_directed(position, n, normal_art);
+    let directed = gi_directed(position, n, normal_art, HAS_HEIGHT, uv, dx, dy, a.b);
     let seen = ambient_seen(light.rgb, l) * b.b + l.u.rgb * directed;
     let toward = flat + (seen - flat) * a.a;
-    return vec4(c.rgb * mix(vec3(1.0), toward, abs(light.w) * (1.0 - b.a * a.a)), c.a);
+    return vec4(c.rgb * mix(vec3(1.0), toward, lit_amount * (1.0 - b.a * a.a)), c.a);
 "#;
 
 const GI_DIRECTION_FS: &str = r#"
@@ -1506,8 +1547,45 @@ fn dir_response(n: vec3<f32>, d: vec3<f32>, normal_art: bool) -> f32 {
     return dot(max(n, vec3(0.0)), max(d, vec3(0.0))) + dot(max(-n, vec3(0.0)), max(-d, vec3(0.0)));
 }
 
-// This pixel's light as a ratio to flat, per colour. With no direction known, 1.
-fn gi_directed(position: vec4<f32>, n: vec3<f32>, normal_art: bool) -> vec3<f32> {
+
+// How much light from `toward` (in the screen's axes, y down) reaches a texel of art at height
+// `here`, by walking 8 steps across the height map toward it (`DECISIONS.md`, "3b-GI M7, height
+// self-shadowing"): 1 clear, 0 behind taller art, with a soft edge.
+fn dir_shadow(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, here: f32, toward: vec2<f32>) -> f32 {
+    if dir.elevation.x <= 0.0 {
+        return 1.0;
+    }
+    let tall = dir.unused.x * f32(textureDimensions(light_u).x) / (dir.rect.z * dir.size.x);
+    let rise = dir.elevation.y / dir.elevation.x / tall;
+    if rise <= 0.0 {
+        return 0.0;
+    }
+    let reach = (1.0 - here) / rise;
+    let across = toward.x * dx + toward.y * dy;
+    var over = 0.0;
+    for (var i = 1; i <= 8; i++) {
+        let s = reach * f32(i) / 8.0;
+        let sample = textureSampleGrad(map_a, page_sampler, uv + across * s, dx, dy);
+        if sample.a < 0.5 {
+            break;
+        }
+        over = max(over, sample.b - (here + s * rise));
+    }
+    return 1.0 - smoothstep(0.0, 2.0 / tall, over);
+}
+
+// This pixel's light as a ratio to flat, per colour. With no direction known, 1. With a height map,
+// each of 4 sectors of direction has its own shadow, from its light's mean direction.
+fn gi_directed(
+    position: vec4<f32>,
+    n: vec3<f32>,
+    normal_art: bool,
+    has_height: bool,
+    art_uv: vec2<f32>,
+    dx: vec2<f32>,
+    dy: vec2<f32>,
+    here_height: f32,
+) -> vec3<f32> {
     let size = vec2<i32>(dir.size);
     let uv = dir.rect.xy + position.xy / vec2<f32>(textureDimensions(light_u)) * dir.rect.zw;
     var q = uv * dir.size;
@@ -1544,25 +1622,48 @@ fn gi_directed(position: vec4<f32>, n: vec3<f32>, normal_art: bool) -> vec3<f32>
     if kept <= 0.0001 {
         return vec3(1.0);
     }
+    // Sector by sector, with no arrays: indexing one by a loop's counter tripled this read's cost on
+    // an Intel Arc, as arrays can sit in slow memory. A sector's light and direction are whole when
+    // its own directions are, so its shadow applies then. Cascade 1 has 16 directions, 4 a sector.
+    let count = b * b;
+    let per = max(count / 4, 1);
     var total = vec3(0.0);
     var shaded = vec3(0.0);
-    for (var j = 0; j < b * b; j++) {
-        let angle = (f32(j) + 0.5) * 6.283185307179586 / f32(b * b);
-        let d = vec3(
-            dir.elevation.x * cos(angle),
-            -dir.elevation.x * sin(angle),
-            dir.elevation.y,
-        );
-        let response = dir_response(n, d, normal_art);
-        let texel = vec2(j % b, j / b);
-        var light = vec3(0.0);
-        for (var k = 0; k < 4; k++) {
-            if weights[k] > 0.0 {
-                light += weights[k] * textureLoad(dir_cascade, places[k] + texel, 0).rgb;
+    for (var s = 0; s < 4; s++) {
+        var part = vec3(0.0);
+        var toward = vec2(0.0);
+        for (var i = 0; i < per; i++) {
+            let j = s * per + i;
+            if j >= count {
+                break;
+            }
+            let angle = (f32(j) + 0.5) * 6.283185307179586 / f32(count);
+            let d = vec3(
+                dir.elevation.x * cos(angle),
+                -dir.elevation.x * sin(angle),
+                dir.elevation.y,
+            );
+            let texel = vec2(j % b, j / b);
+            var light = vec3(0.0);
+            for (var k = 0; k < 4; k++) {
+                if weights[k] > 0.0 {
+                    light += weights[k] * textureLoad(dir_cascade, places[k] + texel, 0).rgb;
+                }
+            }
+            total += light;
+            part += light * dir_response(n, d, normal_art);
+            if has_height {
+                toward += (light.r + light.g + light.b) * vec2(cos(angle), sin(angle));
             }
         }
-        total += light;
-        shaded += light * response;
+        var shadow = 1.0;
+        if has_height {
+            let size = length(toward);
+            if size > 1e-6 {
+                shadow = dir_shadow(art_uv, dx, dy, here_height, toward / size);
+            }
+        }
+        shaded += part * shadow;
     }
     return select(vec3(1.0), shaded / max(total, vec3(1e-6)), total > vec3(1e-6));
 }
@@ -2634,6 +2735,8 @@ struct Page {
     bind_group: wgpu::BindGroup,
     /// Whether the page has six-way light maps.
     maps: bool,
+    /// Whether any of its images has a height map.
+    heights: bool,
     /// A page with maps, bound with none, as a GI group draws it until M7 (`DECISIONS.md`, "3b-GI
     /// M3, part (b)").
     flat: Option<wgpu::BindGroup>,
@@ -2719,6 +2822,10 @@ enum Kind {
     /// Sprites with maps in a GI group, reading GI's direction; and writing velocity too.
     DirSprites,
     VelDirSprites,
+    /// The same for a page with height maps, which alone compile height's shadows: on an Intel
+    /// Arc, having them in the shader at all doubled every mapped sprite's cost.
+    HeightDirSprites,
+    VelHeightDirSprites,
     /// K2's lights over a cascade level, additively.
     GiCascadeLights,
     GiIntegrate,
@@ -3456,6 +3563,8 @@ impl Resources<'_> {
                         | Kind::VelText
                         | Kind::DirSprites
                         | Kind::VelDirSprites
+                        | Kind::HeightDirSprites
+                        | Kind::VelHeightDirSprites
                         | Kind::CountSprites
                         | Kind::CountMeshes
                         | Kind::CountText
@@ -3466,8 +3575,13 @@ impl Resources<'_> {
                 if let (Some(light), true) = (setup.light, reads_light) {
                     pass.set_bind_group(2, light, &[]);
                 }
-                if let (Some(direction), Kind::DirSprites | Kind::VelDirSprites) =
-                    (setup.direction, kind)
+                if let (
+                    Some(direction),
+                    Kind::DirSprites
+                    | Kind::VelDirSprites
+                    | Kind::HeightDirSprites
+                    | Kind::VelHeightDirSprites,
+                ) = (setup.direction, kind)
                 {
                     pass.set_bind_group(3, direction, &[]);
                 }
@@ -3521,9 +3635,11 @@ impl Resources<'_> {
                     let directed = page.maps && setup.direction.is_some() && !setup.count;
                     bind(
                         pass,
-                        match (directed, setup.velocity) {
-                            (true, true) => Kind::VelDirSprites,
-                            (true, false) => Kind::DirSprites,
+                        match (directed, setup.velocity, page.heights) {
+                            (true, true, false) => Kind::VelDirSprites,
+                            (true, false, false) => Kind::DirSprites,
+                            (true, true, true) => Kind::VelHeightDirSprites,
+                            (true, false, true) => Kind::HeightDirSprites,
                             _ => pick(Kind::Sprites, Kind::LightSprites, Kind::SixLightSprites),
                         },
                     );
@@ -4431,10 +4547,13 @@ impl Renderer {
         // A velocity kind is its item kind writing a velocity target too. A count kind is its
         // item kind adding a count.
         let asked = kind;
+        // Some(whether it has height maps) for a kind reading GI's direction.
         let (kind, direction) = match kind {
-            Kind::DirSprites => (Kind::Sprites, true),
-            Kind::VelDirSprites => (Kind::VelSprites, true),
-            other => (other, false),
+            Kind::DirSprites => (Kind::Sprites, Some(false)),
+            Kind::VelDirSprites => (Kind::VelSprites, Some(false)),
+            Kind::HeightDirSprites => (Kind::Sprites, Some(true)),
+            Kind::VelHeightDirSprites => (Kind::VelSprites, Some(true)),
+            other => (other, None),
         };
         let (kind, gi) = match kind {
             Kind::GiSprites(t) => (Kind::Sprites, Some(t)),
@@ -4471,7 +4590,7 @@ impl Renderer {
             Kind::SixLightRays => (Kind::LightRays, true),
             other => (other, false),
         };
-        let key = if count || gi.is_some() || direction {
+        let key = if count || gi.is_some() || direction.is_some() {
             asked
         } else if velocity {
             requested
@@ -4515,6 +4634,8 @@ impl Renderer {
             | Kind::SixLightRays
             | Kind::DirSprites
             | Kind::VelDirSprites
+            | Kind::HeightDirSprites
+            | Kind::VelHeightDirSprites
             | Kind::VelSprites
             | Kind::VelMeshes
             | Kind::VelText
@@ -4571,13 +4692,16 @@ impl Renderer {
             },
             None => source,
         };
-        let source = if direction {
-            format!(
-                "{}{GI_DIRECTION_FS}",
-                source.replace("// GI_DIRECTION_HOOK", HOOK_WGSL)
-            )
-        } else {
-            source
+        let source = match direction {
+            Some(height) => {
+                // Without height maps, a constant: the shader then has no shadow walk at all.
+                let has = if height { "light.w < -1.5" } else { "false" };
+                format!(
+                    "{}{GI_DIRECTION_FS}",
+                    source.replace("// GI_DIRECTION_HOOK", &HOOK_WGSL.replace("HAS_HEIGHT", has))
+                )
+            }
+            None => source,
         };
         let desc = match kind {
             Kind::Sprites | Kind::LightSprites => PipelineDesc {
@@ -4707,6 +4831,8 @@ impl Renderer {
             | Kind::SixLightRays
             | Kind::DirSprites
             | Kind::VelDirSprites
+            | Kind::HeightDirSprites
+            | Kind::VelHeightDirSprites
             | Kind::VelSprites
             | Kind::VelMeshes
             | Kind::VelText
@@ -4941,7 +5067,7 @@ impl Renderer {
             Some(&self.light_layout),
             Some(&self.gi_direction_layout),
         ];
-        let desc = if direction {
+        let desc = if direction.is_some() {
             PipelineDesc {
                 layouts: &direction_layouts,
                 ..desc
@@ -5034,14 +5160,15 @@ impl Renderer {
         }
         let levels = builder.mip_levels() + 1;
         let mut page_ids = Vec::new();
-        for page in builder.pages(&layout) {
+        for (index, page) in builder.pages(&layout).into_iter().enumerate() {
             page_ids.push(self.pages.len() as u32);
             let color = self.upload_texture(gpu, &page.rgba, page.size, levels, TARGET_FORMAT);
             let maps = page.maps.as_ref().map(|maps| {
                 maps.each_ref()
                     .map(|m| self.upload_texture(gpu, m, page.size, levels, LIGHT_FORMAT_8BIT))
             });
-            let uploaded = self.atlas_page(gpu, &color, maps.as_ref(), false);
+            let mut uploaded = self.atlas_page(gpu, &color, maps.as_ref(), false);
+            uploaded.heights = layout.places.iter().any(|p| p.page == index && p.height);
             self.pages.push(Some(uploaded));
         }
         for place in &layout.places {
@@ -5053,6 +5180,7 @@ impl Renderer {
                     origin: (place.origin.0 as f64, place.origin.1 as f64),
                     page_size: (size.0 as f64, size.1 as f64),
                     normal: place.normal,
+                    height: place.height,
                 },
             );
         }
@@ -5167,6 +5295,7 @@ impl Renderer {
                     origin: (place.origin.0 as f64, place.origin.1 as f64),
                     page_size: (size.0 as f64, size.1 as f64),
                     normal: place.normal,
+                    height: place.height,
                 },
             );
         }
@@ -5547,6 +5676,7 @@ impl Renderer {
         Page {
             bind_group,
             maps: false,
+            heights: false,
             flat: None,
             textures: vec![texture.clone()],
         }
@@ -6226,6 +6356,7 @@ impl Renderer {
         Page {
             bind_group: bind(a, b),
             maps: maps.is_some(),
+            heights: false,
             flat: maps.is_some().then(|| bind(&self.black, &self.black)),
             textures,
         }
@@ -6850,7 +6981,10 @@ impl Renderer {
                     offset.1 as f32,
                     engine_core::math::cos(elevation) as f32,
                     engine_core::math::sin(elevation) as f32,
-                    0.0,
+                    self.gi
+                        .as_ref()
+                        .map_or(crate::gi::GI_HEIGHT_SCALE, |g| g.height_scale)
+                        / domain.texel as f32,
                     0.0,
                 ];
                 let bytes: Vec<u8> = direction.iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -6972,6 +7106,13 @@ impl Renderer {
                 self.pipeline(gpu, Kind::DirSprites, group_format, samples);
                 if moving[i] {
                     self.pipeline(gpu, Kind::VelDirSprites, group_format, samples);
+                }
+                // Only once a page with height maps is loaded, as most games may have none.
+                if self.pages.iter().flatten().any(|p| p.heights) {
+                    self.pipeline(gpu, Kind::HeightDirSprites, group_format, samples);
+                    if moving[i] {
+                        self.pipeline(gpu, Kind::VelHeightDirSprites, group_format, samples);
+                    }
                 }
             }
             if moving[i] {

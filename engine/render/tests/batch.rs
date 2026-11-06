@@ -37,6 +37,7 @@ fn region(id: TextureId) -> Option<Region> {
         origin: (16.0, 32.0),
         page_size: (64.0, 128.0),
         normal: false,
+        height: false,
     })
 }
 

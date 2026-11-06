@@ -289,6 +289,7 @@ fn region(_: TextureId) -> Option<Region> {
         origin: (0.0, 0.0),
         page_size: (64.0, 64.0),
         normal: false,
+        height: false,
     })
 }
 
@@ -326,6 +327,15 @@ fn normal_art_carries_a_negative_lit_amount() {
     };
     let b = batch(&scene.frame(1.0, VIEWPORT), normal, |_| true, no_text);
     assert_eq!(b.instances[0].light, [0.1, 0.2, 0.3, -0.25]);
+    let tall = |_: TextureId| {
+        Some(Region {
+            normal: true,
+            height: true,
+            ..region(TextureId(0)).unwrap()
+        })
+    };
+    let b = batch(&scene.frame(1.0, VIEWPORT), tall, |_| true, no_text);
+    assert_eq!(b.instances[0].light, [0.1, 0.2, 0.3, -2.25]);
 }
 
 #[test]

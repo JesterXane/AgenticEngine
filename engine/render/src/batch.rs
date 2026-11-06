@@ -213,8 +213,9 @@ pub struct Region {
     pub origin: (f64, f64),
     pub page_size: (f64, f64),
     /// Whether the art's maps hold a normal and height. Its instances carry a negative lit amount,
-    /// which is how the shader knows.
+    /// which is how the shader knows: −lit, or −(lit + 2) with a height map.
     pub normal: bool,
+    pub height: bool,
 }
 
 /// What a draw binds.
@@ -457,7 +458,8 @@ fn sprite_instance(
         fog_ramp: shading.fog_ramp,
         light: if r.normal {
             let [red, green, blue, lit] = shading.light;
-            [red, green, blue, -lit]
+            let height = if r.height { 2.0 } else { 0.0 };
+            [red, green, blue, -(lit + height)]
         } else {
             shading.light
         },

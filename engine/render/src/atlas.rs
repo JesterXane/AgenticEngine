@@ -35,6 +35,8 @@ pub struct Placement {
     pub size: (u32, u32),
     /// Whether its maps hold a normal and height, not six-way light.
     pub normal: bool,
+    /// Whether it was given a height map.
+    pub height: bool,
 }
 
 /// The page sizes and every image's placement, in the order the images were added.
@@ -132,8 +134,9 @@ pub struct AtlasBuilder {
     /// Whether the game chose the limit, which then holds even against a bigger image.
     page_limit_set: bool,
     images: Vec<(TextureId, Image, Option<[Image; 2]>)>,
-    /// The images added with normal maps.
+    /// The images added with normal maps, and those with height maps too.
     normals: Vec<TextureId>,
+    heights: Vec<TextureId>,
 }
 
 impl Default for AtlasBuilder {
@@ -150,6 +153,7 @@ impl AtlasBuilder {
             page_limit_set: false,
             images: Vec::new(),
             normals: Vec::new(),
+            heights: Vec::new(),
         };
         builder.set_page_limit(MAX_PAGE);
         builder.page_limit_set = false;
@@ -177,6 +181,9 @@ impl AtlasBuilder {
         let maps = LightMaps::pack_normal(&normal_map, height_map.as_ref())?;
         self.images.push((id, image, Some(maps)));
         self.normals.push(id);
+        if height_map.is_some() {
+            self.heights.push(id);
+        }
         Ok(())
     }
 
@@ -304,6 +311,7 @@ impl AtlasBuilder {
                 origin,
                 size: image.size(),
                 normal: self.normals.contains(id),
+                height: self.heights.contains(id),
             })
             .collect();
         Ok(Layout { pages, places })

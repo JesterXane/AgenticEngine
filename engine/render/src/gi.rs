@@ -814,6 +814,8 @@ pub struct Gi {
     /// How far above the sprite's plane GI's light comes from on mapped art, in degrees from 0 to
     /// 90: each direction's light comes from (cos e × its direction, sin e). See [`GI_ELEVATION`].
     pub elevation: f32,
+    /// How tall a height map's 1 is, in world units, above 0. See [`GI_HEIGHT_SCALE`].
+    pub height_scale: f32,
     pub sky: GiSky,
 }
 
@@ -821,10 +823,19 @@ pub struct Gi {
 /// "3b-GI M7, reading cascade 1").
 pub const GI_ELEVATION: f32 = 45.0;
 
+/// [`Gi::height_scale`]'s default (`DECISIONS.md`, "3b-GI M7, height self-shadowing"): a judgment.
+pub const GI_HEIGHT_SCALE: f32 = 16.0;
+
 impl Gi {
     /// At least one domain, none empty or overlapping; bounce and rim finite and at least 0; a custom
     /// preset's scale above 0 and at most 1, spacing at least 1, margin finite and at least 0.
     pub fn check(&self) -> Result<(), String> {
+        if !(self.height_scale.is_finite() && self.height_scale > 0.0) {
+            return Err(format!(
+                "GI height scale {} isn't finite and above 0",
+                self.height_scale
+            ));
+        }
         if !(0.0..=90.0).contains(&self.elevation) {
             return Err(format!(
                 "GI elevation {} isn't from 0 to 90 degrees",
