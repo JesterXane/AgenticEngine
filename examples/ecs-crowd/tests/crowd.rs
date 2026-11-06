@@ -272,6 +272,36 @@ fn boxes_stay_in_the_panel_and_in_order() {
 }
 
 #[test]
+fn a_full_lane_shrinks_its_long_boxes_so_short_ones_still_show() {
+    use ecs_crowd::draw::{MIN_BOX, PANEL_WIDTH, PANEL_X, lane_rects};
+    // One thread: systems back to back across the whole span, with tiny ones at both ends, as the
+    // single-thread web build's last step was.
+    let boxes = [
+        lane(0, 0.0, 0.0),
+        lane(0, 0.0, 0.31),
+        lane(0, 0.31, 0.25),
+        lane(0, 0.56, 0.12),
+        lane(0, 0.68, 0.0),
+        lane(0, 0.68, 0.30),
+        lane(0, 0.98, 0.0),
+        lane(0, 0.99, 0.01),
+    ];
+    let rects = lane_rects(&boxes, 1);
+    for (i, rect) in rects.iter().enumerate() {
+        assert!(rect.width >= MIN_BOX - 1e-9, "{i}: {rects:?}");
+        assert!(rect.x >= PANEL_X - 1e-9, "{i}: {rects:?}");
+        assert!(
+            rect.x + rect.width <= PANEL_X + PANEL_WIDTH + 1e-9,
+            "{i}: {rects:?}"
+        );
+        if i > 0 {
+            let before = rects[i - 1];
+            assert!(before.x + before.width <= rect.x + 1e-9, "{i}: {rects:?}");
+        }
+    }
+}
+
+#[test]
 fn a_lane_is_placed_by_its_worker_and_no_taller_than_the_cap() {
     use ecs_crowd::draw::{MOST_LANE_HEIGHT, lane_rects};
     let one = lane_rects(&[lane(0, 0.0, 1.0)], 1);

@@ -344,6 +344,18 @@ pub fn lane_rects(boxes: &[LaneBox], lanes: usize) -> Vec<LaneRect> {
             .filter(|&i| boxes[i].worker == worker)
             .collect();
         order.sort_by(|&a, &b| boxes[a].start.total_cmp(&boxes[b].start).then(a.cmp(&b)));
+        // A lane can't hold what it needs once short boxes are widened, as one thread's lane, whose
+        // systems ran back to back, never can: the long boxes give up the difference, each by how far
+        // it's over the narrowest.
+        let gaps = BOX_GAP * order.len().saturating_sub(1) as f64;
+        let need: f64 = order.iter().map(|&i| rects[i].width).sum::<f64>() + gaps;
+        let spare: f64 = order.iter().map(|&i| rects[i].width - MIN_BOX).sum();
+        if need > PANEL_WIDTH && spare > 0.0 {
+            let shrink = ((need - PANEL_WIDTH) / spare).min(1.0);
+            for &i in &order {
+                rects[i].width -= (rects[i].width - MIN_BOX) * shrink;
+            }
+        }
         // Forward, each starts past the last one's end; then back from the panel's end, each ends
         // before the next one starts.
         let mut end = 0.0_f64;
