@@ -1,9 +1,11 @@
 //! One fixed block of memory holding an archetype's rows (`docs/design/ecs.md`, "Archetypes and
 //! chunks").
 //!
-//! The block is laid out as: a 64-byte header; one change tick per column; one enable bitmask per
-//! enableable component; one value per chunk component; the entity array; then one column per
-//! component, each on a 64-byte boundary or its type's alignment if larger.
+//! The block is laid out as: a 64-byte header; a changed and an added tick per row component, tags
+//! included; one enable bitmask per enableable component; one value per chunk component; the entity
+//! array; a changed and an added tick per row for each component tracked per entity; then one column
+//! per component, each on a 64-byte boundary or its type's alignment if larger (`DECISIONS.md`, "ECS
+//! change ticks, step 1").
 //!
 //! Rows `0..len` hold live values and everything past them is uninitialized. Removal is by
 //! swap-remove (`DECISIONS.md`, "ECS row order").
@@ -138,7 +140,7 @@ pub enum LayoutError {
 }
 
 /// What goes in a chunk, besides its rows' entities.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct LayoutSpec<'a> {
     /// Sorted by component, none zero-sized.
     pub columns: &'a [(ComponentId, CellSpec)],
@@ -146,6 +148,10 @@ pub struct LayoutSpec<'a> {
     pub enableable: &'a [ComponentId],
     /// Sorted, none zero-sized: one value per chunk.
     pub per_chunk: &'a [(ComponentId, CellSpec)],
+    /// Sorted: the row components, tags included, each with a changed and an added tick per chunk.
+    pub ticked: &'a [ComponentId],
+    /// Sorted, each also in `ticked`: those with a changed and an added tick per row as well.
+    pub tracked: &'a [ComponentId],
 }
 
 /// How one archetype divides its chunks.
@@ -154,12 +160,42 @@ pub struct ChunkLayout {
     bytes: u32,
     block_align: u32,
     capacity: u32,
+    ticked: Box<[ComponentId]>,
     enable_offset: u32,
     enable_words: u32,
     enableable: Box<[ComponentId]>,
     per_chunk: Box<[Column]>,
     entities_offset: u32,
+    tracked: Box<[ComponentId]>,
+    /// Where each tracked component's row ticks start, 16 bytes a row.
+    tracked_offsets: Box<[u32]>,
     columns: Box<[Column]>,
+}
+
+/// A chunk's or a row's two ticks: when a value last changed, and when one was last added.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct Ticks {
+    pub changed: u64,
+    pub added: u64,
+}
+
+impl Ticks {
+    /// Both at `tick`: a value added then.
+    pub fn new(tick: u64) -> Ticks {
+        Ticks {
+            changed: tick,
+            added: tick,
+        }
+    }
+
+    /// The later of each.
+    fn latest(self, other: Ticks) -> Ticks {
+        Ticks {
+            changed: self.changed.max(other.changed),
+            added: self.added.max(other.added),
+        }
+    }
 }
 
 fn align_up(value: u64, align: u64) -> u64 {
@@ -172,12 +208,17 @@ struct Placement {
     enable_words: u32,
     per_chunk: Vec<u32>,
     entities_offset: u32,
+    tracked: Vec<u32>,
     columns: Vec<u32>,
 }
 
+/// Bytes of ticks: a changed and an added tick.
+const TICKS_BYTES: u64 = size_of::<Ticks>() as u64;
+const _: () = assert!(size_of::<Ticks>() == 16 && align_of::<Ticks>() == 8);
+
 /// Where everything falls for `rows` rows, or `None` if it doesn't fit.
 fn place(bytes: u32, spec: &LayoutSpec<'_>, rows: u32) -> Option<Placement> {
-    let mut at = u64::from(HEADER_BYTES) + 8 * spec.columns.len() as u64;
+    let mut at = u64::from(HEADER_BYTES) + TICKS_BYTES * spec.ticked.len() as u64;
     at = align_up(at, 8);
     let enable_offset = u32::try_from(at).ok()?;
     let enable_words = rows.div_ceil(64);
@@ -194,6 +235,12 @@ fn place(bytes: u32, spec: &LayoutSpec<'_>, rows: u32) -> Option<Placement> {
     let entities_offset = u32::try_from(at).ok()?;
     at += 8 * u64::from(rows);
 
+    let mut tracked = Vec::with_capacity(spec.tracked.len());
+    for _ in spec.tracked {
+        tracked.push(u32::try_from(at).ok()?);
+        at += TICKS_BYTES * u64::from(rows);
+    }
+
     let mut columns = Vec::with_capacity(spec.columns.len());
     for (_, cell) in spec.columns {
         at = align_up(at, u64::from(COLUMN_ALIGN.max(cell.align)));
@@ -205,6 +252,7 @@ fn place(bytes: u32, spec: &LayoutSpec<'_>, rows: u32) -> Option<Placement> {
         enable_words,
         per_chunk,
         entities_offset,
+        tracked,
         columns,
     })
 }
@@ -214,17 +262,19 @@ fn sorted(ids: impl Iterator<Item = ComponentId> + Clone) -> bool {
 }
 
 impl ChunkLayout {
-    /// A layout with only columns. `columns` are sorted by component and none is zero-sized.
+    /// A layout with only columns, each ticked. `columns` are sorted by component and none is
+    /// zero-sized.
     pub fn new(
         bytes: u32,
         columns: &[(ComponentId, CellSpec)],
     ) -> Result<ChunkLayout, LayoutError> {
+        let ticked: Vec<ComponentId> = columns.iter().map(|(id, _)| *id).collect();
         ChunkLayout::build(
             bytes,
             &LayoutSpec {
                 columns,
-                enableable: &[],
-                per_chunk: &[],
+                ticked: &ticked,
+                ..LayoutSpec::default()
             },
         )
     }
@@ -238,8 +288,16 @@ impl ChunkLayout {
         assert!(
             sorted(spec.columns.iter().map(|c| c.0))
                 && sorted(spec.enableable.iter().copied())
-                && sorted(spec.per_chunk.iter().map(|c| c.0)),
+                && sorted(spec.per_chunk.iter().map(|c| c.0))
+                && sorted(spec.ticked.iter().copied())
+                && sorted(spec.tracked.iter().copied()),
             "a layout's lists are sorted by component, with no repeats"
+        );
+        assert!(
+            spec.tracked
+                .iter()
+                .all(|id| spec.ticked.binary_search(id).is_ok()),
+            "a component tracked per row is ticked per chunk too"
         );
         assert!(
             spec.columns
@@ -249,7 +307,9 @@ impl ChunkLayout {
             "a zero-sized component has no storage in a chunk"
         );
 
-        let row_bytes = 8 + spec.columns.iter().map(|(_, c)| c.size).sum::<u64>();
+        let row_bytes = 8
+            + TICKS_BYTES * spec.tracked.len() as u64
+            + spec.columns.iter().map(|(_, c)| c.size).sum::<u64>();
         let too_large = LayoutError::RowTooLarge {
             row_bytes,
             chunk_bytes: bytes,
@@ -291,13 +351,50 @@ impl ChunkLayout {
             bytes,
             block_align,
             capacity: rows,
+            ticked: spec.ticked.into(),
             enable_offset: placement.enable_offset,
             enable_words: placement.enable_words,
             enableable: spec.enableable.into(),
             per_chunk: to_columns(spec.per_chunk, placement.per_chunk),
             entities_offset: placement.entities_offset,
+            tracked: spec.tracked.into(),
+            tracked_offsets: placement.tracked.into(),
             columns: to_columns(spec.columns, placement.columns),
         })
+    }
+
+    /// The index of a component's chunk ticks, by binary search, if it has them.
+    #[inline]
+    pub fn tick_of(&self, component: ComponentId) -> Option<u32> {
+        self.ticked.binary_search(&component).ok().map(|i| i as u32)
+    }
+
+    /// The index of a component's row ticks, by binary search, if it's tracked per row.
+    #[inline]
+    pub fn tracked_of(&self, component: ComponentId) -> Option<u32> {
+        self.tracked
+            .binary_search(&component)
+            .ok()
+            .map(|i| i as u32)
+    }
+
+    /// The components with chunk ticks, sorted.
+    pub fn ticked(&self) -> &[ComponentId] {
+        &self.ticked
+    }
+
+    /// Where a tick pair sits: a chunk's, at `index` among the ticked.
+    fn chunk_ticks_offset(&self, index: u32) -> u32 {
+        assert!(
+            (index as usize) < self.ticked.len(),
+            "no chunk ticks {index}"
+        );
+        HEADER_BYTES + index * TICKS_BYTES as u32
+    }
+
+    /// Where a tracked component's row ticks start.
+    pub(super) fn row_ticks_offset(&self, tracked: u32) -> u32 {
+        self.tracked_offsets[tracked as usize]
     }
 
     /// How many rows one chunk holds.
@@ -611,6 +708,96 @@ impl Chunk {
     }
 
     #[inline]
+    fn chunk_ticks_at(&self, layout: &ChunkLayout, index: u32) -> *mut Ticks {
+        // The offset comes from this block's layout, inside its tick area, on an 8-byte boundary.
+        self.at(layout.chunk_ticks_offset(index)).cast::<Ticks>()
+    }
+
+    /// A component's chunk ticks, by its index among the layout's ticked components.
+    #[inline]
+    pub fn ticks(&self, layout: &ChunkLayout, index: u32) -> Ticks {
+        // SAFETY: the tick area was zeroed when the chunk was made and only ever holds ticks.
+        unsafe { self.chunk_ticks_at(layout, index).read() }
+    }
+
+    /// Records a change at `tick` in a component's chunk ticks. Ticks only move forward.
+    ///
+    /// Safe to call only from within the crate, whose callers keep this condition: nothing else reaches
+    /// these ticks meanwhile, since they hold the chunk mutably, or hold write access to the component
+    /// as a query a schedule's build kept apart from everything else that touches it.
+    #[inline]
+    pub(crate) fn mark_changed(&self, layout: &ChunkLayout, index: u32, tick: u64) {
+        let at = self.chunk_ticks_at(layout, index);
+        // SAFETY: as in `ticks`, and the condition above makes this the only access.
+        unsafe {
+            let mut ticks = at.read();
+            ticks.changed = ticks.changed.max(tick);
+            at.write(ticks);
+        }
+    }
+
+    /// Records an addition at `tick`, which is a change too. The condition is `mark_changed`'s.
+    #[inline]
+    pub(crate) fn mark_added(&self, layout: &ChunkLayout, index: u32, tick: u64) {
+        self.merge_ticks(layout, index, Ticks::new(tick));
+    }
+
+    /// Takes the later of each tick. The condition is `mark_changed`'s.
+    #[inline]
+    fn merge_ticks(&self, layout: &ChunkLayout, index: u32, other: Ticks) {
+        let at = self.chunk_ticks_at(layout, index);
+        // SAFETY: as in `mark_changed`.
+        unsafe { at.write(at.read().latest(other)) }
+    }
+
+    /// A row's tick pair for a tracked component. The row is below the capacity.
+    #[inline]
+    fn row_ticks_at(&self, layout: &ChunkLayout, tracked: u32, row: u32) -> *mut Ticks {
+        assert!(
+            row < layout.capacity,
+            "row {row} is past the chunk's capacity"
+        );
+        // SAFETY: the row ticks lie end to end from their offset, inside the block, 16 bytes a row.
+        unsafe {
+            self.at(layout.row_ticks_offset(tracked))
+                .cast::<Ticks>()
+                .add(row as usize)
+        }
+    }
+
+    /// A live row's ticks for a component tracked per row, by its index among the tracked. Panics if
+    /// the row isn't live.
+    #[inline]
+    pub fn row_ticks(&self, layout: &ChunkLayout, tracked: u32, row: u32) -> Ticks {
+        assert!(row < self.len(), "row {row} is not live");
+        // SAFETY: a live row's ticks were written when it joined the chunk.
+        unsafe { self.row_ticks_at(layout, tracked, row).read() }
+    }
+
+    /// Records a change at `tick` in a live row's ticks. The condition is `mark_changed`'s, for this row.
+    #[inline]
+    pub(crate) fn mark_row_changed(&self, layout: &ChunkLayout, tracked: u32, row: u32, tick: u64) {
+        assert!(row < self.len(), "row {row} is not live");
+        let at = self.row_ticks_at(layout, tracked, row);
+        // SAFETY: as in `row_ticks`, and the condition makes this the only access to the row's ticks.
+        unsafe {
+            let mut ticks = at.read();
+            ticks.changed = ticks.changed.max(tick);
+            at.write(ticks);
+        }
+    }
+
+    /// Records a change at `tick` to a live row's component: its chunk's ticks, and its row's if tracked.
+    pub fn mark_row(&mut self, layout: &ChunkLayout, component: ComponentId, row: u32, tick: u64) {
+        if let Some(index) = layout.tick_of(component) {
+            self.mark_changed(layout, index, tick);
+        }
+        if let Some(tracked) = layout.tracked_of(component) {
+            self.mark_row_changed(layout, tracked, row, tick);
+        }
+    }
+
+    #[inline]
     pub(super) fn base(&self) -> NonNull<u8> {
         self.block
     }
@@ -671,6 +858,13 @@ impl Chunk {
                 let on = self.is_enabled(layout, mask, last);
                 self.write_bit(layout, mask, row, on);
             }
+            for tracked in 0..layout.tracked.len() as u32 {
+                // SAFETY: both rows are live, so their ticks were written, and they're different slots.
+                unsafe {
+                    let ticks = self.row_ticks_at(layout, tracked, last).read();
+                    self.row_ticks_at(layout, tracked, row).write(ticks);
+                }
+            }
         }
         if row != last {
             for (index, column) in layout.columns.iter().enumerate() {
@@ -699,12 +893,16 @@ impl Chunk {
     /// this chunk had, which are dropped when that [`Doomed`] goes away, so the caller can
     /// finish its bookkeeping first. Panics if `write` writes a shared column or misses one of
     /// `dst`'s, leaving this chunk's row as it was.
+    ///
+    /// Ticks: what the row brings keeps its own, merged into `dst`'s chunk ticks so a recent change
+    /// is still seen there, and what's new to it was added at `tick`.
     pub fn move_row<'a>(
         &'a mut self,
         layout: &'a ChunkLayout,
         row: u32,
         dst: &mut Chunk,
         dst_layout: &ChunkLayout,
+        tick: u64,
         write: impl FnOnce(&mut RowWriter<'_>),
     ) -> (u32, Option<Entity>, Doomed<'a>) {
         let len = self.len();
@@ -750,7 +948,25 @@ impl Chunk {
             }
         }
         write(&mut writer);
-        let new_row = writer.finish(entity);
+        let new_row = writer.join(entity);
+        for (index, component) in dst_layout.ticked.iter().enumerate() {
+            match layout.tick_of(*component) {
+                Some(from) => dst.merge_ticks(dst_layout, index as u32, self.ticks(layout, from)),
+                None => dst.mark_added(dst_layout, index as u32, tick),
+            }
+        }
+        for (tracked, component) in dst_layout.tracked.iter().enumerate() {
+            let ticks = match layout.tracked_of(*component) {
+                Some(from) => self.row_ticks(layout, from, row),
+                None => Ticks::new(tick),
+            };
+            // SAFETY: the new row is below the capacity, and its ticks are written here, before
+            // anything reads them.
+            unsafe {
+                dst.row_ticks_at(dst_layout, tracked as u32, new_row)
+                    .write(ticks)
+            };
+        }
         for (mask, component) in layout.enableable.iter().enumerate() {
             if let Some(dst_mask) = dst_layout.enable_of(*component) {
                 let on = self.is_enabled(layout, mask as u32, row);
@@ -877,9 +1093,29 @@ impl RowWriter<'_> {
         self.written |= bit;
     }
 
-    /// Makes the row live and returns its number. Panics unless every column was written.
+    /// Makes the row live and returns its number, with each of its components added at `tick`.
+    /// Panics unless every column was written.
     #[inline]
-    pub fn finish(self, entity: Entity) -> u32 {
+    pub fn finish(self, entity: Entity, tick: u64) -> u32 {
+        for index in 0..self.layout.ticked.len() as u32 {
+            self.chunk.mark_added(self.layout, index, tick);
+        }
+        for tracked in 0..self.layout.tracked.len() as u32 {
+            // SAFETY: `begin_row` checked the row is below the capacity, and its ticks are written
+            // here, before it joins the chunk.
+            unsafe {
+                self.chunk
+                    .row_ticks_at(self.layout, tracked, self.row)
+                    .write(Ticks::new(tick));
+            }
+        }
+        self.join(entity)
+    }
+
+    /// Makes the row live and returns its number, leaving its ticks for the caller to write before
+    /// anything reads them. Panics unless every column was written.
+    #[inline]
+    fn join(self, entity: Entity) -> u32 {
         let columns = self.layout.column_count();
         let all = if columns == 128 {
             u128::MAX

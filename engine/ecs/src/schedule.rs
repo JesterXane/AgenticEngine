@@ -18,6 +18,7 @@ use crate::profile::{
     clock_available, now_ns,
 };
 use crate::query::{Query, QueryData, QueryFilter, QueryPlan, QueryState};
+use crate::storage::RunTicks;
 use crate::world::World;
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -175,7 +176,13 @@ impl SystemAccess {
             return Vec::new();
         }
         let clash = |writer: &QueryPlan, other: &QueryPlan| {
-            let touched = |id: &&ComponentId| other.reads.contains(id) || other.writes.contains(id);
+            // Reading what changed reads the ticks a writer records.
+            let touched = |id: &&ComponentId| {
+                other.reads.contains(id)
+                    || other.writes.contains(id)
+                    || other.changed.contains(id)
+                    || other.added.contains(id)
+            };
             writer
                 .writes
                 .iter()
@@ -297,7 +304,7 @@ impl SystemAccess {
             }
         };
         for query in &self.queries {
-            for id in &query.reads {
+            for id in query.reads.iter().chain(&query.changed).chain(&query.added) {
                 note(&mut reads, components.info(*id).short_name());
             }
             for id in &query.writes {
@@ -335,8 +342,12 @@ pub trait SystemParam: sealed::Sealed {
     /// Registers what this parameter touches, when the schedule builds.
     fn init(world: &mut World, access: &mut SystemAccess) -> Self::State;
 
-    /// Makes the parameter for one run.
-    fn fetch<'w, 's>(world: &'w World, state: &'s mut Self::State) -> Self::Item<'w, 's>;
+    /// Makes the parameter for one run, with that run's ticks.
+    fn fetch<'w, 's>(
+        world: &'w World,
+        state: &'s mut Self::State,
+        ticks: RunTicks,
+    ) -> Self::Item<'w, 's>;
 
     /// Adds any command buffer this parameter holds.
     fn buffers<'a>(_: &'a mut Self::State, _: &mut Vec<&'a mut CommandBuffer>) {}
@@ -355,6 +366,14 @@ pub type ItemOf<'w, 's, P> = <P as SystemParam>::Item<'w, 's>;
 #[derive(Debug)]
 pub struct Res<'w, T> {
     value: &'w T,
+    changed: bool,
+}
+
+impl<T> Res<'_, T> {
+    /// Whether it changed since this system last ran: set, or taken to change.
+    pub fn is_changed(&self) -> bool {
+        self.changed
+    }
 }
 
 impl<T> Deref for Res<'_, T> {
@@ -366,10 +385,18 @@ impl<T> Deref for Res<'_, T> {
     }
 }
 
-/// Changes a resource.
+/// Changes a resource. Taking it is a change.
 #[derive(Debug)]
 pub struct ResMut<'w, T> {
     value: &'w mut T,
+    changed: bool,
+}
+
+impl<T> ResMut<'_, T> {
+    /// Whether something else changed it since this system last ran.
+    pub fn is_changed(&self) -> bool {
+        self.changed
+    }
 }
 
 impl<T> Deref for ResMut<'_, T> {
@@ -409,10 +436,11 @@ impl<T: Send + Sync + 'static> SystemParam for Res<'_, T> {
     }
 
     #[inline]
-    fn fetch<'w>(world: &'w World, (): &mut ()) -> Res<'w, T> {
+    fn fetch<'w>(world: &'w World, (): &mut (), ticks: RunTicks) -> Res<'w, T> {
         match world.resources.cell::<T>() {
             Some(cell) => Res {
                 value: cell.shared(),
+                changed: cell.changed() > ticks.last_run,
             },
             None => removed_resource::<T>(),
         }
@@ -428,10 +456,11 @@ impl<T: Send + Sync + 'static> SystemParam for ResMut<'_, T> {
     }
 
     #[inline]
-    fn fetch<'w>(world: &'w World, (): &mut ()) -> ResMut<'w, T> {
+    fn fetch<'w>(world: &'w World, (): &mut (), ticks: RunTicks) -> ResMut<'w, T> {
         match world.resources.cell::<T>() {
             Some(cell) => ResMut {
-                value: cell.exclusive(),
+                changed: cell.changed() > ticks.last_run,
+                value: cell.exclusive(ticks.this_run),
             },
             None => removed_resource::<T>(),
         }
@@ -448,7 +477,7 @@ impl SystemParam for Commands<'_> {
     }
 
     #[inline]
-    fn fetch<'s>(_: &World, state: &'s mut CommandsState) -> Commands<'s> {
+    fn fetch<'s>(_: &World, state: &'s mut CommandsState, _: RunTicks) -> Commands<'s> {
         Commands::new(state)
     }
 
@@ -475,8 +504,12 @@ where
     }
 
     #[inline]
-    fn fetch<'w, 's>(world: &'w World, state: &'s mut QueryState<D, F>) -> Query<'w, 's, D, F> {
-        Query::new(world, state)
+    fn fetch<'w, 's>(
+        world: &'w World,
+        state: &'s mut QueryState<D, F>,
+        ticks: RunTicks,
+    ) -> Query<'w, 's, D, F> {
+        Query::new(world, state, ticks)
     }
 
     fn visited(state: &QueryState<D, F>, out: &mut Vec<(Vec<ComponentId>, u64, u64)>) {
@@ -504,9 +537,13 @@ macro_rules! tuple_params {
 
             #[allow(unused_variables)]
             #[inline]
-            fn fetch<'w, 's>(world: &'w World, state: &'s mut Self::State) -> Self::Item<'w, 's> {
+            fn fetch<'w, 's>(
+                world: &'w World,
+                state: &'s mut Self::State,
+                ticks: RunTicks,
+            ) -> Self::Item<'w, 's> {
                 let ($($name,)*) = state;
-                ($($name::fetch(world, $name),)*)
+                ($($name::fetch(world, $name, ticks),)*)
             }
 
             #[allow(unused_variables)]
@@ -578,7 +615,8 @@ tuple_params!(A, B, C, D, E, F, G, H);
 trait System<Out>: Send {
     fn init(&mut self, world: &mut World, periods: Option<[u32; 3]>) -> SystemAccess;
 
-    fn run(&mut self, world: &World) -> Out;
+    /// Runs it at `this_run`, which it remembers as its last run.
+    fn run(&mut self, world: &World, this_run: u64) -> Out;
 
     fn buffers<'a>(&'a mut self, out: &mut Vec<&'a mut CommandBuffer>);
 
@@ -590,6 +628,8 @@ trait System<Out>: Send {
 struct FunctionSystem<Marker, Func: SystemFn<Marker>> {
     function: Func,
     state: Option<<Func::Params as SystemParam>::State>,
+    /// The tick of its last run: changes after it are new to it.
+    last_run: u64,
     marker: PhantomData<fn() -> Marker>,
 }
 
@@ -604,12 +644,17 @@ impl<Marker: 'static, Func: SystemFn<Marker>> System<Func::Out> for FunctionSyst
     }
 
     #[inline]
-    fn run(&mut self, world: &World) -> Func::Out {
+    fn run(&mut self, world: &World, this_run: u64) -> Func::Out {
         let state = self
             .state
             .as_mut()
             .expect("a system is built before it runs");
-        let items = <Func::Params as SystemParam>::fetch(world, state);
+        let ticks = RunTicks {
+            last_run: self.last_run,
+            this_run,
+        };
+        self.last_run = this_run;
+        let items = <Func::Params as SystemParam>::fetch(world, state, ticks);
         self.function.call(items)
     }
 
@@ -639,6 +684,7 @@ where
     Box::new(FunctionSystem {
         function,
         state: None,
+        last_run: 0,
         marker: PhantomData,
     })
 }
@@ -781,6 +827,8 @@ struct Entry {
     /// How long its last run on many threads took, if it's had one, for deciding whether its stage is
     /// worth sharing.
     last_took: Option<u64>,
+    /// The tick of the run it's in, handed out in built order before it runs.
+    this_run: u64,
 }
 
 impl Entry {
@@ -901,6 +949,7 @@ impl Schedule {
             access: SystemAccess::default(),
             numbers: SystemProfile::default(),
             last_took: None,
+            this_run: 0,
         });
         self.next_added += 1;
     }
@@ -1264,10 +1313,14 @@ impl Schedule {
             for step in &built.steps {
                 match step {
                     Step::Sync => apply_commands(entries, world, sync_ns),
-                    Step::Run(index) => match &mut entries[*index as usize].body {
-                        Body::Exclusive(_) => run_exclusive(&mut entries[*index as usize], world),
-                        Body::System(_) => run_system(&mut entries[*index as usize], world),
-                    },
+                    Step::Run(index) => {
+                        let entry = &mut entries[*index as usize];
+                        entry.this_run = world.next_tick();
+                        match entry.body {
+                            Body::Exclusive(_) => run_exclusive(entry, world),
+                            Body::System(_) => run_system(entry, world),
+                        }
+                    }
                 }
             }
         }
@@ -1390,7 +1443,7 @@ impl Entry {
 fn conditions_hold(entry: &mut Entry, world: &World) -> bool {
     let mut proceed = true;
     for condition in &mut entry.place.conditions {
-        proceed &= condition.run(world);
+        proceed &= condition.run(world, entry.this_run);
     }
     proceed
 }
@@ -1418,7 +1471,7 @@ fn run_system(entry: &mut Entry, world: &World) {
     let began = if profiling { now_ns() } else { 0 };
     let ran = conditions_hold(entry, world);
     if ran && let Body::System(system) = &mut entry.body {
-        system.run(world);
+        system.run(world, entry.this_run);
     }
     note_run(entry, profiling, began, ran);
 }
@@ -1447,12 +1500,21 @@ fn run_stages(stages: &[Stage], entries: &mut [Entry], world: &mut World, sync_n
     for stage in stages {
         match stage {
             Stage::Sync => apply_commands(entries, world, sync_ns),
-            Stage::Exclusive(index) => run_exclusive(&mut entries[*index as usize], world),
+            Stage::Exclusive(index) => {
+                let entry = &mut entries[*index as usize];
+                entry.this_run = world.next_tick();
+                run_exclusive(entry, world);
+            }
             Stage::Systems {
                 entries: members,
                 successors,
                 waiting,
             } => {
+                // Ticks go out in built order before any member runs, so they're the same on any
+                // thread count, whichever member a thread takes first.
+                for member in members {
+                    entries[*member as usize].this_run = world.next_tick();
+                }
                 if let [only] = members.as_slice() {
                     run_system(&mut entries[*only as usize], world);
                     continue;

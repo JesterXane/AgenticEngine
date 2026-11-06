@@ -5,9 +5,11 @@
 //! [`QueryFilter`] is `With<T>`, `Without<T>`, `Disabled<T>` or a tuple of them. A row whose enableable
 //! component is off counts as not having it, so `&T` and `With<T>` skip it and `Without<T>` keeps it.
 //! [`ChunkRef`] and [`ChunkMut`] sit with the filters: they declare a chunk's per-chunk value and keep
-//! every row.
+//! every row. [`Changed`] and [`Added`] keep rows whose component changed or was added since the
+//! visitor last ran: per chunk, or per row for a component tracked per entity or stored sparse
+//! (`DECISIONS.md`, "ECS change ticks, step 1"). Taking `&mut T` is a change.
 
-use super::chunk::{Chunk, ChunkLayout};
+use super::chunk::{Chunk, ChunkLayout, HEADER_BYTES, Ticks};
 use crate::component::{ChunkComponent, Component, ComponentId, Components, Storage};
 use crate::entity::Entity;
 use crate::sparse::{SparseSet, SparseSets};
@@ -29,6 +31,18 @@ pub struct Terms {
     pub(crate) row_off: Vec<ComponentId>,
     /// A row must have these, off.
     pub(crate) row_disabled: Vec<ComponentId>,
+    /// A row must have changed these since the visitor last ran.
+    pub(crate) changed: Vec<ComponentId>,
+    /// A row must have gained these since the visitor last ran.
+    pub(crate) added: Vec<ComponentId>,
+}
+
+/// The ticks of the run a visit belongs to: changes after `last_run` are new to it, and its own
+/// writes are recorded at `this_run`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunTicks {
+    pub last_run: u64,
+    pub this_run: u64,
 }
 
 /// Registers a component for a query. Panics if it can never be stored.
@@ -44,6 +58,10 @@ fn register<T: Component>(components: &mut Components) -> ComponentId {
 pub struct Slot {
     column: Option<u32>,
     mask: Option<u32>,
+    /// Its chunk ticks, if it's a row component of this archetype.
+    tick: Option<u32>,
+    /// Its row ticks, if it's tracked per row.
+    tracked: Option<u32>,
     has: bool,
 }
 
@@ -51,6 +69,8 @@ fn slot_of(id: ComponentId, layout: &ChunkLayout, has: bool) -> Slot {
     Slot {
         column: layout.column_of(id),
         mask: layout.enable_of(id),
+        tick: layout.tick_of(id),
+        tracked: layout.tracked_of(id),
         has,
     }
 }
@@ -61,16 +81,81 @@ pub struct FetchContext<'w> {
     block: NonNull<u8>,
     layout: &'w ChunkLayout,
     sparse: &'w SparseSets,
+    ticks: RunTicks,
 }
 
 impl<'w> FetchContext<'w> {
-    /// Holds the chunk's block and the world's sparse sets for one visit. Reaching them later is
-    /// what's unsafe.
-    pub fn new(chunk: &Chunk, layout: &'w ChunkLayout, sparse: &'w SparseSets) -> Self {
+    /// Holds the chunk's block and the world's sparse sets for one visit, in a run with these ticks.
+    /// Reaching them later is what's unsafe.
+    pub fn new(
+        chunk: &Chunk,
+        layout: &'w ChunkLayout,
+        sparse: &'w SparseSets,
+        ticks: RunTicks,
+    ) -> Self {
         FetchContext {
             block: chunk.base(),
             layout,
             sparse,
+            ticks,
+        }
+    }
+
+    /// The run's ticks.
+    pub fn ticks(&self) -> RunTicks {
+        self.ticks
+    }
+
+    /// A component's chunk ticks, if it has them here.
+    fn chunk_ticks_at(&self, slot: Slot) -> Option<*mut Ticks> {
+        let index = slot.tick?;
+        // SAFETY: chunk ticks lie end to end after the header, 16 bytes each, for this layout's ticked
+        // components, so this one is inside the block.
+        Some(unsafe {
+            self.block
+                .as_ptr()
+                .add(HEADER_BYTES as usize + index as usize * size_of::<Ticks>())
+                .cast::<Ticks>()
+        })
+    }
+
+    /// A component's chunk ticks, or none if it has no ticks here.
+    fn chunk_ticks(&self, slot: Slot) -> Option<Ticks> {
+        // SAFETY: the tick area was zeroed when the chunk was made and only ever holds ticks. A
+        // writer of these ticks fights over the component with this reader, so a schedule's build
+        // ordered them and they can't overlap.
+        self.chunk_ticks_at(slot).map(|at| unsafe { at.read() })
+    }
+
+    /// Records this run's write to a component in its chunk ticks.
+    ///
+    /// # Safety
+    ///
+    /// The query declared a write of the component, so nothing else reaches these ticks meanwhile.
+    unsafe fn mark_chunk(&self, slot: Slot) {
+        if let Some(at) = self.chunk_ticks_at(slot) {
+            // SAFETY: as in `chunk_ticks`, and the caller's promise makes this the only access.
+            unsafe {
+                let mut ticks = at.read();
+                ticks.changed = ticks.changed.max(self.ticks.this_run);
+                at.write(ticks);
+            }
+        }
+    }
+
+    /// The start of a tracked component's row ticks, or null if it isn't tracked here.
+    fn row_ticks(&self, slot: Slot) -> *mut Ticks {
+        match slot.tracked {
+            Some(tracked) => {
+                // SAFETY: the offset comes from this layout, so the row ticks lie in this block.
+                unsafe {
+                    self.block
+                        .as_ptr()
+                        .add(self.layout.row_ticks_offset(tracked) as usize)
+                        .cast::<Ticks>()
+                }
+            }
+            None => std::ptr::null_mut(),
         }
     }
 
@@ -196,12 +281,30 @@ pub struct CellFetch<T> {
     set: *const SparseSet<T>,
 }
 
-/// Pointers for a `&mut T` term.
+/// Pointers for a `&mut T` term, with what it needs to record each row's change.
 #[derive(Debug)]
 pub struct CellFetchMut<T> {
     start: *mut T,
     mask: *const u64,
     set: *const SparseSet<T>,
+    /// Row ticks, if `T` is tracked per row here, else null.
+    row_ticks: *mut Ticks,
+    this_run: u64,
+}
+
+/// Records a change at `tick` in one row's ticks.
+///
+/// # Safety
+///
+/// `at` points at a live row's ticks, and nothing else reaches them meanwhile.
+#[inline]
+unsafe fn mark_ticks(at: *mut Ticks, tick: u64) {
+    // SAFETY: the caller's promise.
+    unsafe {
+        let mut ticks = at.read();
+        ticks.changed = ticks.changed.max(tick);
+        at.write(ticks);
+    }
 }
 
 fn cell_fetch<T: Component>(context: &FetchContext<'_>, slot: Slot) -> CellFetch<T> {
@@ -220,18 +323,31 @@ fn cell_fetch<T: Component>(context: &FetchContext<'_>, slot: Slot) -> CellFetch
     }
 }
 
-fn cell_fetch_mut<T: Component>(context: &FetchContext<'_>, slot: Slot) -> CellFetchMut<T> {
+/// The fetch for a `&mut T` term, which takes write access to the column and so records a change to
+/// the chunk.
+///
+/// # Safety
+///
+/// The query declared this write, and was checked for aliasing.
+unsafe fn cell_fetch_mut<T: Component>(context: &FetchContext<'_>, slot: Slot) -> CellFetchMut<T> {
+    let this_run = context.ticks.this_run;
     if T::STORAGE == Storage::Sparse {
         CellFetchMut {
             start: std::ptr::null_mut(),
             mask: std::ptr::null(),
             set: context.sparse_set::<T>(),
+            row_ticks: std::ptr::null_mut(),
+            this_run,
         }
     } else {
+        // SAFETY: the caller's promise is `mark_chunk`'s.
+        unsafe { context.mark_chunk(slot) };
         CellFetchMut {
             start: context.column_start::<T>(slot),
             mask: context.mask_words(slot),
             set: std::ptr::null(),
+            row_ticks: context.row_ticks(slot),
+            this_run,
         }
     }
 }
@@ -321,7 +437,8 @@ unsafe impl<T: Component> QueryData for &mut T {
     }
 
     unsafe fn fetch<'a>(context: &FetchContext<'a>, slot: &Slot) -> CellFetchMut<T> {
-        cell_fetch_mut(context, *slot)
+        // SAFETY: `declare` names this write, and the caller promises the aliasing check.
+        unsafe { cell_fetch_mut(context, *slot) }
     }
 
     #[inline]
@@ -333,6 +450,12 @@ unsafe impl<T: Component> QueryData for &mut T {
             // SAFETY: a non-null set is live for this visit, and the aliasing check makes this term
             // its only user. An entity has one row, so each value is handed out once.
             let value = unsafe { (*fetch.set).value_ptr(entity) }?;
+            // SAFETY: as above; the ticks sit beside the value.
+            unsafe {
+                if let Some(ticks) = (*fetch.set).ticks_ptr(entity) {
+                    mark_ticks(ticks, fetch.this_run);
+                }
+            }
             // SAFETY: as above.
             return Some(unsafe { &mut *value });
         }
@@ -341,6 +464,10 @@ unsafe impl<T: Component> QueryData for &mut T {
             if !unsafe { bit_on(fetch.mask, row) } {
                 return None;
             }
+        }
+        if !fetch.row_ticks.is_null() {
+            // SAFETY: the row is live, so its ticks were written, and this term is its only writer.
+            unsafe { mark_ticks(fetch.row_ticks.add(row), fetch.this_run) };
         }
         // SAFETY: the row is live in this column, or `T` is a tag and no bytes are reached. The
         // caller asks for each row once, so this is the row's only borrow.
@@ -537,6 +664,12 @@ pub unsafe trait QueryFilter {
     /// The context's chunk is the one `cached` was made for.
     unsafe fn fetch<'a>(context: &FetchContext<'a>, cached: &Self::Cached) -> Self::Fetch<'a>;
 
+    /// Whether any row of the context's chunk could pass, so a visit can skip the chunk without
+    /// looking at a row. It reads only chunk ticks.
+    fn chunk_passes(_context: &FetchContext<'_>, _cached: &Self::Cached) -> bool {
+        true
+    }
+
     /// # Safety
     ///
     /// `row` is live in the fetched chunk, and `entity` is its entity.
@@ -554,6 +687,168 @@ pub struct Without<T>(PhantomData<fn() -> T>);
 /// Keeps rows that have this enableable component off.
 #[derive(Clone, Copy, Debug)]
 pub struct Disabled<T>(PhantomData<fn() -> T>);
+
+/// Keeps rows whose component changed since the visitor last ran, or was added, which is a change. For a
+/// component tracked per chunk, that's every row of a chunk where any changed.
+#[derive(Clone, Copy, Debug)]
+pub struct Changed<T>(PhantomData<fn() -> T>);
+
+/// Keeps rows that gained this component since the visitor last ran. For a component tracked per chunk,
+/// that's every row of a chunk where any gained it.
+#[derive(Clone, Copy, Debug)]
+pub struct Added<T>(PhantomData<fn() -> T>);
+
+/// Pointers for a tick filter.
+#[derive(Debug)]
+pub struct TickFetch<T> {
+    presence: PresenceFetch<T>,
+    /// Whether the chunk's ticks pass, for a component tracked per chunk.
+    chunk: bool,
+    /// Row ticks, if `T` is tracked per row here, else null.
+    rows: *const Ticks,
+    last_run: u64,
+}
+
+/// Which tick a filter compares.
+fn tick_of(ticks: Ticks, added: bool) -> u64 {
+    if added { ticks.added } else { ticks.changed }
+}
+
+fn tick_cache(id: ComponentId, layout: &ChunkLayout, has: &dyn Fn(ComponentId) -> bool) -> Slot {
+    slot_of(id, layout, has(id))
+}
+
+/// A tick filter reads ticks, not values, so it isn't a read for the aliasing check, and `&mut T` beside
+/// `Changed<T>` is allowed. A schedule still counts it as touching `T`, through the plan's lists.
+fn tick_declare<T: Component>(id: ComponentId, terms: &mut Terms, added: bool) {
+    if T::STORAGE != Storage::Sparse {
+        terms.required.push(id);
+    }
+    if T::STORAGE == Storage::Sparse || T::ENABLEABLE {
+        terms.row_on.push(id);
+    }
+    if added {
+        terms.added.push(id);
+    } else {
+        terms.changed.push(id);
+    }
+}
+
+fn tick_chunk_passes<T: Component>(context: &FetchContext<'_>, slot: Slot, added: bool) -> bool {
+    if T::STORAGE == Storage::Sparse {
+        return true;
+    }
+    // A tracked component's chunk ticks are the latest of its rows', so they rule a chunk out too.
+    context
+        .chunk_ticks(slot)
+        .is_some_and(|ticks| tick_of(ticks, added) > context.ticks.last_run)
+}
+
+fn tick_fetch<T: Component>(context: &FetchContext<'_>, slot: Slot, added: bool) -> TickFetch<T> {
+    TickFetch {
+        presence: presence_fetch(context, slot),
+        chunk: tick_chunk_passes::<T>(context, slot, added),
+        rows: context.row_ticks(slot),
+        last_run: context.ticks.last_run,
+    }
+}
+
+/// Whether a row's component is present and new enough.
+///
+/// # Safety
+///
+/// `row` is live in the fetched chunk, and `entity` is its entity.
+#[inline]
+unsafe fn tick_passes<T: Component>(
+    fetch: &TickFetch<T>,
+    row: usize,
+    entity: Entity,
+    added: bool,
+) -> bool {
+    if T::STORAGE == Storage::Sparse {
+        let set = fetch.presence.set;
+        // SAFETY: a non-null set is live for this visit, and this only reads it. A writer of `T`
+        // fights over it with this reader, so the two can't overlap.
+        return !set.is_null()
+            && unsafe { (*set).ticks_ptr(entity) }
+                .is_some_and(|ticks| tick_of(unsafe { ticks.read() }, added) > fetch.last_run);
+    }
+    // SAFETY: the caller's promises are `present`'s.
+    if !fetch.chunk || !unsafe { present(&fetch.presence, row, entity) } {
+        return false;
+    }
+    if fetch.rows.is_null() {
+        return true;
+    }
+    // SAFETY: the row is live, so its ticks were written; a writer can't overlap this reader.
+    tick_of(unsafe { fetch.rows.add(row).read() }, added) > fetch.last_run
+}
+
+// SAFETY: `passes` reads only presence and ticks.
+unsafe impl<T: Component> QueryFilter for Changed<T> {
+    type Ids = ComponentId;
+    type Cached = Slot;
+    type Fetch<'a> = TickFetch<T>;
+
+    fn ids(components: &mut Components) -> ComponentId {
+        register::<T>(components)
+    }
+
+    fn declare(id: ComponentId, terms: &mut Terms) {
+        tick_declare::<T>(id, terms, false);
+    }
+
+    fn cache(id: ComponentId, layout: &ChunkLayout, has: &dyn Fn(ComponentId) -> bool) -> Slot {
+        tick_cache(id, layout, has)
+    }
+
+    unsafe fn fetch<'a>(context: &FetchContext<'a>, slot: &Slot) -> TickFetch<T> {
+        tick_fetch(context, *slot, false)
+    }
+
+    fn chunk_passes(context: &FetchContext<'_>, slot: &Slot) -> bool {
+        tick_chunk_passes::<T>(context, *slot, false)
+    }
+
+    #[inline]
+    unsafe fn passes(fetch: &TickFetch<T>, row: usize, entity: Entity) -> bool {
+        // SAFETY: the caller's promises are `tick_passes`'s.
+        unsafe { tick_passes(fetch, row, entity, false) }
+    }
+}
+
+// SAFETY: `passes` reads only presence and ticks.
+unsafe impl<T: Component> QueryFilter for Added<T> {
+    type Ids = ComponentId;
+    type Cached = Slot;
+    type Fetch<'a> = TickFetch<T>;
+
+    fn ids(components: &mut Components) -> ComponentId {
+        register::<T>(components)
+    }
+
+    fn declare(id: ComponentId, terms: &mut Terms) {
+        tick_declare::<T>(id, terms, true);
+    }
+
+    fn cache(id: ComponentId, layout: &ChunkLayout, has: &dyn Fn(ComponentId) -> bool) -> Slot {
+        tick_cache(id, layout, has)
+    }
+
+    unsafe fn fetch<'a>(context: &FetchContext<'a>, slot: &Slot) -> TickFetch<T> {
+        tick_fetch(context, *slot, true)
+    }
+
+    fn chunk_passes(context: &FetchContext<'_>, slot: &Slot) -> bool {
+        tick_chunk_passes::<T>(context, *slot, true)
+    }
+
+    #[inline]
+    unsafe fn passes(fetch: &TickFetch<T>, row: usize, entity: Entity) -> bool {
+        // SAFETY: the caller's promises are `tick_passes`'s.
+        unsafe { tick_passes(fetch, row, entity, true) }
+    }
+}
 
 // SAFETY: `passes` reads only presence.
 unsafe impl<T: Component> QueryFilter for With<T> {
@@ -835,6 +1130,10 @@ macro_rules! tuple_terms {
                 ($(unsafe { $name::fetch(context, &cached.$index) },)+)
             }
 
+            fn chunk_passes(context: &FetchContext<'_>, cached: &Self::Cached) -> bool {
+                true $(&& $name::chunk_passes(context, &cached.$index))+
+            }
+
             #[inline]
             unsafe fn passes(fetch: &Self::Fetch<'_>, row: usize, entity: Entity) -> bool {
                 // SAFETY: the caller's promises carry over to each term.
@@ -875,11 +1174,13 @@ impl<'a, D: QueryData, F: QueryFilter> ChunkRows<'a, D, F> {
         filter: &F::Cached,
         entities: &'a [Entity],
     ) -> Self {
+        // The filter reads its ticks before the data takes write access, which records a change.
+        // SAFETY: the caller's promises are `fetch`'s.
+        let filter = unsafe { F::fetch(context, filter) };
         ChunkRows {
-            // SAFETY: the caller's promises are `fetch`'s.
-            data: unsafe { D::fetch(context, data) },
             // SAFETY: as above.
-            filter: unsafe { F::fetch(context, filter) },
+            data: unsafe { D::fetch(context, data) },
+            filter,
             entities,
             row: 0,
         }
@@ -922,8 +1223,9 @@ pub(crate) fn rows_for_query<'a, D: QueryData, F: QueryFilter>(
     sparse: &'a SparseSets,
     data: &D::Cached,
     filter: &F::Cached,
+    ticks: RunTicks,
 ) -> ChunkRows<'a, D, F> {
-    let context = FetchContext::new(chunk, layout, sparse);
+    let context = FetchContext::new(chunk, layout, sparse, ticks);
     let entities = chunk.entities_for_rows(layout);
     // SAFETY: the conditions above. `entities` are its live rows, which can't change during a visit.
     unsafe { ChunkRows::new(&context, data, filter, entities) }
@@ -931,20 +1233,22 @@ pub(crate) fn rows_for_query<'a, D: QueryData, F: QueryFilter>(
 
 /// One row, if it qualifies, for a query's lookup.
 ///
-/// Safe to call only from within the crate, for the conditions of [`rows_for_query`], with `row` below
-/// the chunk's length and `entity` the row's entity. The caller keeps two results for one row from
-/// living together when they could alias, by holding the query mutably unless its terms only read.
+/// Safe to call only from within the crate, for the conditions of [`rows_for_query`], with the row below
+/// the chunk's length and the entity its row's. The caller keeps two results for one row from living
+/// together when they could alias, by holding the query mutably unless its terms only read.
 pub(crate) fn one_row<'a, D: QueryData, F: QueryFilter>(
     chunk: &'a Chunk,
     layout: &'a ChunkLayout,
     sparse: &'a SparseSets,
-    data: &D::Cached,
-    filter: &F::Cached,
-    row: u32,
-    entity: Entity,
+    (data, filter): (&D::Cached, &F::Cached),
+    (row, entity): (u32, Entity),
+    ticks: RunTicks,
 ) -> Option<D::Row<'a>> {
-    let context = FetchContext::new(chunk, layout, sparse);
+    let context = FetchContext::new(chunk, layout, sparse, ticks);
     let row = row as usize;
+    if !F::chunk_passes(&context, filter) {
+        return None;
+    }
     // SAFETY: the conditions above.
     unsafe {
         let filter = F::fetch(&context, filter);
@@ -954,4 +1258,16 @@ pub(crate) fn one_row<'a, D: QueryData, F: QueryFilter>(
         let data = D::fetch(&context, data);
         D::row(&data, row, entity)
     }
+}
+
+/// Whether a query's filter could pass any row of this chunk, for a visit to skip it without looking at
+/// a row. It reads only chunk ticks.
+pub(crate) fn chunk_may_pass<F: QueryFilter>(
+    chunk: &Chunk,
+    layout: &ChunkLayout,
+    sparse: &SparseSets,
+    filter: &F::Cached,
+    ticks: RunTicks,
+) -> bool {
+    F::chunk_passes(&FetchContext::new(chunk, layout, sparse, ticks), filter)
 }

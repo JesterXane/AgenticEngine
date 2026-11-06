@@ -457,3 +457,26 @@ These follow the independent review of its renders (`DECISIONS.md`, "ECS Phase 1
 **What's left out of its hash:** `Tally` and `DotList`, which are made for display, as `lints()` says.
 
 Tests: `tests/crowd.rs` in `ecs-crowd`.
+
+## Change ticks (`storage`, `query`, Phase 2 step 1)
+
+**Decided** Nov 6 (`DECISIONS.md`, "ECS Phase 2 plan" and "ECS change ticks, step 1"; `docs/design/ecs.md`, "Change detection, events and observers").
+
+**Ticks.** A world hands out change ticks in order, and `world.change_tick()` reads the last. A system's run gets the next tick as it's reached in its schedule's built order, before its stage starts, so ticks are the same on any thread count. A batch of commands at a sync point takes one fresh tick, and so does each change made through the world. A tick is a `u64`, so it never wraps.
+
+**What a chunk keeps.** Every row component, tags included, has a changed and an added tick per chunk, 16 bytes beside the header. A component with `const TRACK: Track = Track::Entity;` also has the pair per row, 16 bytes a row. A sparse component always has it, beside each value. The world hash leaves ticks out.
+
+**What counts as a change.**
+
+- **Taking write access:** a query's `&mut T` reaching a chunk, `ChunkView::column_mut`, `World::get_mut`, `World::resource_mut` and `ResMut`. A tracked row is marked when it's reached.
+- **Setting a value:** spawning, inserting (which replaces a value it has), and a row gaining a component, which is an addition too.
+- **Moving a row** keeps its own ticks: what it brings is merged into its new chunk's ticks, so a recent change is still seen there, and what's new to it was added at the move.
+- **Not changes:** turning a component on or off, editing a shared value, and removals.
+
+**Asking.** `Changed<T>` and `Added<T>` are filters: `Query<(Entity, &Health), Changed<Health>>`. They pass rows whose component changed or was added after the visitor's last run, and a system doesn't see its own changes. For a component tracked per chunk, that's every row of a chunk where any changed, and a visit skips the other chunks without looking at a row. A tracked or sparse component is checked row by row. A filter reads ticks, not values, so `&mut T` beside `Changed<T>` is allowed, while a schedule still orders it against other writers of `T`. A `QueryState` used outside a schedule keeps its own last run, and each visit is a run.
+
+**Resources.** `Res<T>::is_changed()` and `ResMut<T>::is_changed()` say whether it changed since the system last ran: inserted, or taken to change.
+
+**The query language.** `changed Position` and `added Velocity` compile to the same plan as the typed filters. A text query keeps no state, so `entities_since(&world, tick)` and `count_since(&world, tick)` answer against a tick the caller kept, and `entities` refuses them with `DslError::NeedsTick`.
+
+Tests: `tests/change.rs`, and the tick layout in `tests/chunk_layout.rs`.

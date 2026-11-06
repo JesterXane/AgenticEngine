@@ -21,6 +21,22 @@ pub trait Component: Send + Sync + 'static {
 
     /// Where its values live. Sparse suits a component added and removed often.
     const STORAGE: Storage = Storage::Chunked;
+
+    /// How finely its changes are tracked. A sparse component is always tracked per entity
+    /// (`DECISIONS.md`, "ECS Phase 2 plan": the plan's `#[component(track = "entity")]` until
+    /// Phase 3's derive).
+    const TRACK: Track = Track::Chunk;
+}
+
+/// How finely a component's changes and additions are tracked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Track {
+    /// A tick per chunk: `Changed<T>` and `Added<T>` pass every row of a chunk where any changed.
+    /// It costs 16 bytes per chunk and nothing per row.
+    Chunk,
+    /// A tick per row as well, so they pass only the rows that changed. It costs 16 bytes per row
+    /// and a write on every change, so it suits what needs precision, such as anything replicated.
+    Entity,
 }
 
 /// Where a component's values live.
@@ -81,6 +97,8 @@ pub struct ComponentInfo {
     pub const_shared: bool,
     /// In a sparse set, so never in an archetype's signature.
     pub sparse: bool,
+    /// Chunked with a tick per row as well as per chunk.
+    pub tracked: bool,
     pub churn: Churn,
     /// The type a sparse set is filed under.
     pub(crate) type_id: TypeId,
@@ -173,6 +191,7 @@ impl Components {
             per_chunk: false,
             const_shared: false,
             sparse,
+            tracked: !sparse && T::TRACK == Track::Entity,
             churn: Churn::default(),
             type_id,
             kind: None,
@@ -196,9 +215,8 @@ impl Components {
         let fits = ChunkLayout::build(
             self.chunk_bytes,
             &LayoutSpec {
-                columns: &[],
-                enableable: &[],
                 per_chunk: &[(id, spec)],
+                ..LayoutSpec::default()
             },
         );
         if fits.is_err() {
@@ -216,6 +234,7 @@ impl Components {
             per_chunk: true,
             const_shared: false,
             sparse: false,
+            tracked: false,
             churn: Churn::default(),
             type_id,
             kind: Some("PerChunk"),
@@ -245,6 +264,7 @@ impl Components {
                 per_chunk: false,
                 const_shared: false,
                 sparse: false,
+                tracked: false,
                 churn: Churn::default(),
                 type_id: TypeId::of::<Shared<T>>(),
                 kind: Some("Shared"),
@@ -263,6 +283,7 @@ impl Components {
                 per_chunk: false,
                 const_shared: true,
                 sparse: false,
+                tracked: false,
                 churn: Churn::default(),
                 type_id: TypeId::of::<ConstShared<T>>(),
                 kind: Some("ConstShared"),

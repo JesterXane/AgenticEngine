@@ -49,7 +49,7 @@ impl<T: Component> BundleItem for T {
 
     fn write(self, writer: &mut BundleWriter<'_, '_>) {
         if T::STORAGE == Storage::Sparse {
-            writer.sparse.insert(writer.entity, self);
+            writer.sparse.insert(writer.entity, self, writer.tick);
         } else {
             writer.put(self);
         }
@@ -163,6 +163,8 @@ pub struct BundleWriter<'a, 'b> {
     pub(crate) sparse: &'b mut SparseSets,
     /// The entity being made, for sparse values, which are filed by entity.
     pub(crate) entity: Entity,
+    /// The tick the new entity's components are added at.
+    pub(crate) tick: u64,
 }
 
 impl BundleWriter<'_, '_> {

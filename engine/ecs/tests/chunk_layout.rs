@@ -2,7 +2,9 @@
 //! chunks"; `DECISIONS.md`, "ECS Phase 0 plan", step 2).
 
 use engine_ecs::component::{Component, ComponentId};
-use engine_ecs::storage::{CellSpec, ChunkLayout, LayoutError, MAX_COLUMNS};
+use engine_ecs::storage::{
+    CellSpec, ChunkLayout, HEADER_BYTES, LayoutError, LayoutSpec, MAX_COLUMNS,
+};
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -36,6 +38,48 @@ fn plans_example() -> ChunkLayout {
         ],
     )
     .unwrap()
+}
+
+#[test]
+fn every_row_component_has_two_ticks_and_a_tracked_one_has_two_per_row() {
+    let columns = [
+        (id(0), CellSpec::of::<Eight>()),
+        (id(2), CellSpec::of::<Four>()),
+    ];
+    // Component 1 is a tag: no column, but ticks all the same.
+    let ticked = [id(0), id(1), id(2)];
+    let plain = ChunkLayout::build(
+        CHUNK,
+        &LayoutSpec {
+            columns: &columns,
+            ticked: &ticked,
+            ..LayoutSpec::default()
+        },
+    )
+    .unwrap();
+    for component in ticked {
+        assert!(plain.tick_of(component).is_some(), "{component:?}");
+    }
+    assert_eq!(plain.tick_of(id(3)), None);
+    // A changed and an added tick for each, after the header.
+    assert!(plain.entities_offset() >= HEADER_BYTES + 16 * 3);
+
+    let tracked = ChunkLayout::build(
+        CHUNK,
+        &LayoutSpec {
+            columns: &columns,
+            ticked: &ticked,
+            tracked: &[id(0)],
+            ..LayoutSpec::default()
+        },
+    )
+    .unwrap();
+    assert!(tracked.tracked_of(id(0)).is_some());
+    assert_eq!(tracked.tracked_of(id(2)), None);
+    // Each row pays 16 more bytes, so fewer fit.
+    let row = 8 + 8 + 4;
+    assert!(tracked.capacity() < plain.capacity());
+    assert!(tracked.capacity() * (row + 16) <= CHUNK);
 }
 
 #[test]

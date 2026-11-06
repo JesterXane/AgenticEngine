@@ -16,7 +16,7 @@ use crate::profile::{ProfileBase, StorageThresholds};
 use crate::resource::Resources;
 use crate::shared::{SharedRef, SharedStores};
 use crate::sparse::SparseSets;
-use crate::storage::{Doomed, RowWriter, SyncCell, tag_value, take_tag};
+use crate::storage::{Doomed, RowWriter, tag_value, take_tag};
 use std::any::TypeId;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -124,6 +124,10 @@ pub struct World {
     pub(crate) hashed: Hashed,
     /// How many fixed steps have run, which says which chunks are due.
     pub(crate) step: u64,
+    /// The last change tick handed out (`DECISIONS.md`, "ECS change ticks, step 1").
+    change_tick: u64,
+    /// The tick every change in a batch of commands is recorded at, while one applies.
+    pub(crate) write_tick: Option<u64>,
     pub(crate) profiling: bool,
     pub(crate) profile_base: ProfileBase,
     pub(crate) storage_thresholds: StorageThresholds,
@@ -213,6 +217,8 @@ impl World {
             resources: Resources::default(),
             hashed: Hashed::default(),
             step: 0,
+            change_tick: 0,
+            write_tick: None,
             profiling: config.profile,
             profile_base: ProfileBase::default(),
             storage_thresholds: StorageThresholds::default(),
@@ -290,8 +296,9 @@ impl World {
             Ok(id) => id,
             Err(error) => panic!("{error}"),
         };
+        let tick = self.tick_for_write();
         if T::STORAGE == Storage::Sparse {
-            if self.sparse.insert(entity, value).is_none() {
+            if self.sparse.insert(entity, value, tick).is_none() {
                 self.components.count_add(id);
             }
             return true;
@@ -299,11 +306,12 @@ impl World {
         let from = at.archetype();
         if self.archetypes[from as usize].has(id) {
             let archetype = &mut self.archetypes[from as usize];
-            // A tag has no column and its one value has nothing to replace.
-            if let Some(column) = archetype.layout().column_of(id) {
-                let (chunk, layout) = archetype.chunk_and_layout(at.chunk());
+            let (chunk, layout) = archetype.chunk_and_layout(at.chunk());
+            // A tag has no column and its one value has nothing to replace, but it's set again.
+            if let Some(column) = layout.column_of(id) {
                 chunk.column_mut::<T>(layout, column)[at.row() as usize] = value;
             }
+            chunk.mark_row(layout, id, at.row(), tick);
             return true;
         }
         self.components.count_add(id);
@@ -391,13 +399,14 @@ impl World {
         finish: impl FnOnce(Doomed<'_>) -> R,
     ) -> R {
         self.row_moves += 1;
+        let tick = self.tick_for_write();
         let from = at.archetype();
         if from == to {
             let archetype = &mut self.archetypes[from as usize];
             let target_chunk = archetype.open_chunk(group);
             archetype.row_removing(at.chunk());
             let (src, dst, layout) = archetype.two_chunks(at.chunk(), target_chunk);
-            let (row, moved, doomed) = src.move_row(layout, at.row(), dst, layout, write);
+            let (row, moved, doomed) = src.move_row(layout, at.row(), dst, layout, tick, write);
             drop(doomed);
             archetype.row_added(target_chunk);
             self.entities
@@ -417,7 +426,7 @@ impl World {
         let (dst, dst_layout) = target.chunk_and_layout(target_chunk);
         source.row_removing(at.chunk());
         let (src, src_layout) = source.chunk_and_layout(at.chunk());
-        let (row, moved, doomed) = src.move_row(src_layout, at.row(), dst, dst_layout, write);
+        let (row, moved, doomed) = src.move_row(src_layout, at.row(), dst, dst_layout, tick, write);
         target.row_added(target_chunk);
         self.entities
             .set_location(entity, Location::new(to, target_chunk, row));
@@ -482,6 +491,7 @@ impl World {
         entity: Entity,
         reference: SharedRef,
     ) {
+        let tick = self.tick_for_write();
         let at = self.entities.location(entity).expect("the entity is live");
         let id = self
             .components
@@ -494,6 +504,7 @@ impl World {
             .expect("a shared component has a column");
         let (chunk, layout) = archetype.chunk_and_layout(at.chunk());
         chunk.column_mut::<SharedRef>(layout, column)[at.row() as usize] = reference;
+        chunk.mark_row(layout, id, at.row(), tick);
     }
 
     /// Edits a shared value for every entity sharing it. If the edit makes it equal another value,
@@ -694,6 +705,7 @@ impl World {
         waiting: &mut Waiting<'_>,
         scratch: &mut Scratch,
     ) -> Entity {
+        let tick = self.tick_for_write();
         for change in changes {
             if let Change::Set { buffer, item } = *change {
                 let Kind {
@@ -742,7 +754,7 @@ impl World {
             waiting.write_new(buffer, item, &mut row, column);
         }
         let entity = self.entities.alloc();
-        let row = row.finish(entity);
+        let row = row.finish(entity, tick);
         archetype.row_added(chunk_index);
         self.entities
             .set_location(entity, Location::new(to, chunk_index, row));
@@ -860,6 +872,29 @@ impl World {
         self.step
     }
 
+    /// The last change tick handed out. Anything changed after this reads as changed since it, so a
+    /// caller can keep it to ask later, as [`crate::dsl::DslQuery::entities_since`] does.
+    pub fn change_tick(&self) -> u64 {
+        self.change_tick
+    }
+
+    /// A fresh tick, for a system's run, a query's visit or a change.
+    #[inline]
+    pub(crate) fn next_tick(&mut self) -> u64 {
+        self.change_tick += 1;
+        self.change_tick
+    }
+
+    /// The tick a change made through the world is recorded at: the batch's while commands apply,
+    /// and otherwise a fresh one.
+    #[inline]
+    pub(crate) fn tick_for_write(&mut self) -> u64 {
+        match self.write_tick {
+            Some(tick) => tick,
+            None => self.next_tick(),
+        }
+    }
+
     /// How many fixed steps the host runs each second.
     pub fn step_hz(&self) -> u32 {
         self.config.step_hz
@@ -894,17 +929,19 @@ impl World {
 
     /// Sets a resource, one value per type, returning the old value.
     pub fn insert_resource<T: Send + Sync + 'static>(&mut self, value: T) -> Option<T> {
-        self.resources.insert(value)
+        let tick = self.tick_for_write();
+        self.resources.insert(value, tick)
     }
 
     /// A resource's value, if it's set.
     pub fn resource<T: Send + Sync + 'static>(&self) -> Option<&T> {
-        self.resources.cell::<T>().map(SyncCell::shared)
+        self.resources.cell::<T>().map(|cell| cell.shared())
     }
 
-    /// A resource's value to change, if it's set.
+    /// A resource's value to change, if it's set. Asking for it is a change.
     pub fn resource_mut<T: Send + Sync + 'static>(&mut self) -> Option<&mut T> {
-        self.resources.cell_mut::<T>().map(SyncCell::get_mut)
+        let tick = self.tick_for_write();
+        self.resources.get_mut::<T>(tick)
     }
 
     /// Takes a resource out. A schedule needing it will panic when it next runs, naming it.
@@ -1005,6 +1042,7 @@ impl World {
         made: &mut Vec<Entity>,
     ) {
         let mut bundles = bundles.peekable();
+        let tick = self.tick_for_write();
         let archetype = &mut self.archetypes[plan.archetype as usize];
         while bundles.peek().is_some() {
             let chunk_index = archetype.open_chunk(0);
@@ -1022,9 +1060,10 @@ impl World {
                     shared: &mut self.shared,
                     sparse: &mut self.sparse,
                     entity,
+                    tick,
                 };
                 bundle.write(&mut writer);
-                writer.row.finish(entity);
+                writer.row.finish(entity, tick);
                 made.push(entity);
             }
             archetype.chunk_filled(chunk_index);
@@ -1042,6 +1081,7 @@ impl World {
     }
 
     fn spawn_with<B: Bundle>(&mut self, plan: &BundlePlan, mut bundle: B) -> Entity {
+        let tick = self.tick_for_write();
         let archetype = &mut self.archetypes[plan.archetype as usize];
         let group = if plan.grouped {
             let mut key = GroupKey::new();
@@ -1064,9 +1104,10 @@ impl World {
             shared: &mut self.shared,
             sparse: &mut self.sparse,
             entity,
+            tick,
         };
         bundle.write(&mut writer);
-        writer.row.finish(entity);
+        writer.row.finish(entity, tick);
         archetype.row_added(chunk_index);
         entity
     }
@@ -1113,15 +1154,21 @@ impl World {
     }
 
     /// An entity's component to change, if the handle is live and the entity has one with a column.
+    /// Asking for it is a change, as taking write access is for a query.
     pub fn get_mut<T: Component>(&mut self, entity: Entity) -> Option<&mut T> {
         let at = self.entities.location(entity)?;
         if T::STORAGE == Storage::Sparse {
-            return self.sparse.get_mut::<T>(entity);
+            let tick = self.tick_for_write();
+            return self.sparse.get_mut::<T>(entity, tick);
         }
         let id = self.components.id_of(TypeId::of::<T>())?;
+        let column = self.archetypes[at.archetype() as usize]
+            .layout()
+            .column_of(id)?;
+        let tick = self.tick_for_write();
         let archetype = &mut self.archetypes[at.archetype() as usize];
-        let column = archetype.layout().column_of(id)?;
         let (chunk, layout) = archetype.chunk_and_layout(at.chunk());
+        chunk.mark_row(layout, id, at.row(), tick);
         chunk
             .column_mut::<T>(layout, column)
             .get_mut(at.row() as usize)
@@ -1223,7 +1270,8 @@ impl World {
     /// is deterministic but not insertion order, since removal is by swap-remove. It's quicker than a
     /// query when few entities have the component.
     pub fn for_each_sparse<T: Component>(&mut self, visit: impl FnMut(Entity, &mut T)) {
-        self.sparse.for_each::<T>(visit);
+        let tick = self.tick_for_write();
+        self.sparse.for_each::<T>(tick, visit);
     }
 
     /// How many entities have a value of a sparse component.

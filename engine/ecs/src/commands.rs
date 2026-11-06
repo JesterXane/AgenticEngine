@@ -862,6 +862,9 @@ impl World {
         let mut scratch = std::mem::take(&mut self.scratch);
         let mut applied = Applied::default();
         let mut changes = Vec::new();
+        // One tick for the whole batch, so a system after this sync point sees all of it at once.
+        let tick = self.next_tick();
+        let outer = self.write_tick.replace(tick);
         if self.is_deterministic() {
             fold.sort_plans(groups);
         }
@@ -895,6 +898,7 @@ impl World {
         for items in &mut waiting.buffers {
             items.clear();
         }
+        self.write_tick = outer;
         self.fold = fold;
         self.scratch = scratch;
         applied

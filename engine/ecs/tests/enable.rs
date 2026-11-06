@@ -164,7 +164,9 @@ fn enable_bits_take_room_from_the_chunk() {
         &LayoutSpec {
             columns: &columns,
             enableable: &[id(0), id(1)],
-            per_chunk: &[],
+            // The same ticks as the plain layout, so only the masks differ.
+            ticked: &[id(0)],
+            ..LayoutSpec::default()
         },
     )
     .unwrap();

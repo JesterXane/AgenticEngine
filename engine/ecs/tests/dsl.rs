@@ -301,10 +301,9 @@ fn terms_from_later_phases_say_when_they_arrive() {
         assert!(matches!(error, DslError::NotYet { .. }), "{text}: {error}");
         assert!(error.to_string().contains("Phase 2"), "{error}");
     }
+    // These arrived with Phase 2's change ticks; `tests/change.rs` checks what they mean.
     for text in ["added Position", "changed Position"] {
-        let error = DslQuery::parse(&world, text).unwrap_err();
-        assert!(matches!(error, DslError::NotYet { .. }), "{text}: {error}");
-        assert!(error.to_string().contains("Phase 2"), "{error}");
+        assert!(DslQuery::parse(&world, text).is_ok(), "{text}");
     }
 }
 

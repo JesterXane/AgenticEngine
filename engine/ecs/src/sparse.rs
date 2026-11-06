@@ -7,7 +7,7 @@
 use crate::component::Component;
 use crate::entity::Entity;
 use crate::fast_hash::FastMap;
-use crate::storage::SyncCell;
+use crate::storage::{SyncCell, Ticks};
 use std::any::{Any, TypeId};
 
 /// Slots per page of the index, so a set touching few slots allocates few pages (my judgment).
@@ -19,6 +19,8 @@ pub struct SparseSet<T> {
     pages: Vec<Option<Box<[u32; PAGE_SLOTS]>>>,
     entities: Vec<Entity>,
     values: Vec<SyncCell<T>>,
+    /// Each value's changed and added ticks, beside it: a sparse component is tracked per entity.
+    ticks: Vec<SyncCell<Ticks>>,
 }
 
 impl<T> SparseSet<T> {
@@ -27,6 +29,7 @@ impl<T> SparseSet<T> {
             pages: Vec::new(),
             entities: Vec::new(),
             values: Vec::new(),
+            ticks: Vec::new(),
         }
     }
 
@@ -49,13 +52,17 @@ impl<T> SparseSet<T> {
         page[slot % PAGE_SLOTS] = plus_one;
     }
 
-    /// Adds or replaces a value, returning the old one.
-    fn insert(&mut self, entity: Entity, value: T) -> Option<T> {
+    /// Adds or replaces a value at `tick`, returning the old one. Replacing is a change; adding is an
+    /// addition too.
+    fn insert(&mut self, entity: Entity, value: T, tick: u64) -> Option<T> {
         if let Some(position) = self.position(entity) {
+            let ticks = self.ticks[position].get_mut();
+            ticks.changed = ticks.changed.max(tick);
             return Some(std::mem::replace(self.values[position].get_mut(), value));
         }
         self.entities.push(entity);
         self.values.push(SyncCell::new(value));
+        self.ticks.push(SyncCell::new(Ticks::new(tick)));
         let plus_one = u32::try_from(self.values.len()).expect("under 2^32 sparse values");
         self.set_position(entity, plus_one);
         None
@@ -65,6 +72,7 @@ impl<T> SparseSet<T> {
         let position = self.position(entity)?;
         self.set_position(entity, 0);
         self.entities.swap_remove(position);
+        self.ticks.swap_remove(position);
         let value = self.values.swap_remove(position);
         if let Some(moved) = self.entities.get(position).copied() {
             self.set_position(moved, position as u32 + 1);
@@ -85,6 +93,24 @@ impl<T> SparseSet<T> {
                 .cast_mut(),
         )
     }
+
+    /// A pointer to an entity's ticks, for a query's row, made as `value_ptr` is.
+    pub(crate) fn ticks_ptr(&self, entity: Entity) -> Option<*mut Ticks> {
+        let position = self.position(entity)?;
+        Some(
+            self.ticks
+                .as_ptr()
+                .wrapping_add(position)
+                .cast::<Ticks>()
+                .cast_mut(),
+        )
+    }
+
+    /// An entity's ticks, if it has a value.
+    fn ticks_of(&self, entity: Entity) -> Option<Ticks> {
+        self.position(entity)
+            .map(|position| *self.ticks[position].shared())
+    }
 }
 
 /// A set with its type erased, so despawn can reach every set.
@@ -94,6 +120,9 @@ trait AnySet: Send + Sync {
 
     /// Whether an entity has a value.
     fn contains(&self, entity: Entity) -> bool;
+
+    /// An entity's ticks, if it has a value.
+    fn ticks(&self, entity: Entity) -> Option<Ticks>;
 
     /// How many values it holds.
     fn len(&self) -> u32;
@@ -110,6 +139,10 @@ impl<T: Component> AnySet for SparseSet<T> {
 
     fn contains(&self, entity: Entity) -> bool {
         self.position(entity).is_some()
+    }
+
+    fn ticks(&self, entity: Entity) -> Option<Ticks> {
+        self.ticks_of(entity)
     }
 
     fn len(&self) -> u32 {
@@ -172,9 +205,9 @@ impl SparseSets {
         }
     }
 
-    /// Adds or replaces an entity's value, returning the old one.
-    pub fn insert<T: Component>(&mut self, entity: Entity, value: T) -> Option<T> {
-        self.set_mut::<T>().insert(entity, value)
+    /// Adds or replaces an entity's value at `tick`, returning the old one.
+    pub fn insert<T: Component>(&mut self, entity: Entity, value: T, tick: u64) -> Option<T> {
+        self.set_mut::<T>().insert(entity, value, tick)
     }
 
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
@@ -187,10 +220,18 @@ impl SparseSets {
             .map(|position| set.values[position].shared())
     }
 
-    pub fn get_mut<T: Component>(&mut self, entity: Entity) -> Option<&mut T> {
+    /// An entity's value to change, recording a change at `tick`.
+    pub fn get_mut<T: Component>(&mut self, entity: Entity, tick: u64) -> Option<&mut T> {
         let set = self.existing_mut::<T>()?;
         let position = set.position(entity)?;
+        let ticks = set.ticks[position].get_mut();
+        ticks.changed = ticks.changed.max(tick);
         Some(set.values[position].get_mut())
+    }
+
+    /// An entity's ticks for a sparse component, if it has a value.
+    pub fn ticks<T: Component>(&self, entity: Entity) -> Option<Ticks> {
+        self.set::<T>()?.ticks_of(entity)
     }
 
     /// How many entities have a value of `T`.
@@ -198,10 +239,15 @@ impl SparseSets {
         self.set::<T>().map_or(0, |set| set.values.len() as u32)
     }
 
-    /// Visits every value, in the dense array's order.
-    pub fn for_each<T: Component>(&mut self, mut visit: impl FnMut(Entity, &mut T)) {
+    /// Visits every value to change it, in the dense array's order, recording a change to each at
+    /// `tick`.
+    pub fn for_each<T: Component>(&mut self, tick: u64, mut visit: impl FnMut(Entity, &mut T)) {
         if let Some(set) = self.existing_mut::<T>() {
-            for (entity, value) in set.entities.iter().zip(&mut set.values) {
+            for ((entity, value), ticks) in
+                set.entities.iter().zip(&mut set.values).zip(&mut set.ticks)
+            {
+                let ticks = ticks.get_mut();
+                ticks.changed = ticks.changed.max(tick);
                 visit(*entity, value.get_mut());
             }
         }
@@ -221,6 +267,11 @@ impl SparseSets {
         self.by_type
             .get(&type_id)
             .is_some_and(|index| self.sets[*index].contains(entity))
+    }
+
+    /// An entity's ticks for the sparse type with this id, with the type erased.
+    pub(crate) fn ticks_erased(&self, type_id: TypeId, entity: Entity) -> Option<Ticks> {
+        self.sets[*self.by_type.get(&type_id)?].ticks(entity)
     }
 
     /// How many values the sparse type with this id holds, with the type erased.

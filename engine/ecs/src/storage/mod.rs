@@ -12,11 +12,12 @@ mod fetch;
 pub use cell::SyncCell;
 pub use chunk::{
     CellSpec, Chunk, ChunkLayout, Column, Doomed, HEADER_BYTES, LayoutError, LayoutSpec,
-    MAX_COLUMNS, RowWriter,
+    MAX_COLUMNS, RowWriter, Ticks,
 };
 pub(crate) use chunk::{tag_value, take_tag};
 pub use fetch::{
-    CellFetch, CellFetchMut, ChunkMut, ChunkRef, ChunkRows, Disabled, FetchContext, Has,
-    PresenceFetch, QueryData, QueryFilter, ReadOnlyQueryData, Slot, Terms, With, Without,
+    Added, CellFetch, CellFetchMut, Changed, ChunkMut, ChunkRef, ChunkRows, Disabled, FetchContext,
+    Has, PresenceFetch, QueryData, QueryFilter, ReadOnlyQueryData, RunTicks, Slot, Terms,
+    TickFetch, With, Without,
 };
-pub(crate) use fetch::{one_row, rows_for_query};
+pub(crate) use fetch::{chunk_may_pass, one_row, rows_for_query};

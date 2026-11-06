@@ -88,12 +88,28 @@ impl Archetype {
             .copied()
             .filter(|id| components.info(*id).enableable)
             .collect();
+        // Every row component, tags included, has chunk ticks; the kinds that hold no row value don't.
+        let ticked: Vec<_> = signature
+            .iter()
+            .copied()
+            .filter(|id| {
+                let info = components.info(*id);
+                !info.per_chunk && !info.const_shared
+            })
+            .collect();
+        let tracked: Vec<_> = ticked
+            .iter()
+            .copied()
+            .filter(|id| components.info(*id).tracked)
+            .collect();
         let layout = ChunkLayout::build(
             chunk_bytes,
             &LayoutSpec {
                 columns: &columns,
                 enableable: &enableable,
                 per_chunk: &per_chunk,
+                ticked: &ticked,
+                tracked: &tracked,
             },
         )?;
         Ok(Archetype {

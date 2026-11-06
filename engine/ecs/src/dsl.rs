@@ -13,11 +13,15 @@
 //! | `with Frozen` | must have it | `With<Frozen>` |
 //! | `!Frozen` | must lack it | `Without<Frozen>` |
 //! | `off Stunned` | must have it off | `Disabled<Stunned>` |
+//! | `changed Position` | changed since a tick | `Changed<Position>` |
+//! | `added Velocity` | added since a tick | `Added<Velocity>` |
 //!
 //! A name is a component's short name, such as `Position`, or its full path if two share one. The
 //! other kinds are `Shared<Team>`, `ConstShared<Team>` and `PerChunk<Bounds>`. A query returns
-//! matching entities and counts. Field values come with Phase 3's reflection, and relation, added and
-//! changed terms with Phase 2.
+//! matching entities and counts. A text query keeps no state, so one with `changed` or `added` is
+//! answered against a tick its caller passes, such as a `world.change_tick()` it kept (`DECISIONS.md`,
+//! "ECS change ticks, step 1"). Field values come with Phase 3's reflection, and relation terms later
+//! in Phase 2.
 
 use crate::component::{ComponentId, Components};
 use crate::entity::Entity;
@@ -52,6 +56,8 @@ pub enum DslError {
     NotEnableable { name: String, column: usize },
     /// A query parsed against one world used on another, whose component ids differ.
     AnotherWorld,
+    /// A `changed` or `added` term answered with no tick to compare against.
+    NeedsTick { name: String },
 }
 
 impl fmt::Display for DslError {
@@ -85,8 +91,7 @@ impl fmt::Display for DslError {
             ),
             DslError::NotYet { what, column } => write!(
                 f,
-                "column {column}: {what} terms arrive in Phase 2, with change detection and \
-                 relationships"
+                "column {column}: {what} terms arrive later in Phase 2, with relationships"
             ),
             DslError::Aliased { name } => write!(
                 f,
@@ -102,6 +107,11 @@ impl fmt::Display for DslError {
             DslError::AnotherWorld => write!(
                 f,
                 "this query was parsed against another world, whose component ids differ"
+            ),
+            DslError::NeedsTick { name } => write!(
+                f,
+                "this query asks whether `{name}` changed or was added, which needs a tick to compare \
+                 against: use `entities_since` or `count_since` with a `world.change_tick()` you kept"
             ),
         }
     }
@@ -140,6 +150,8 @@ enum Marker {
     With,
     Without,
     Off,
+    Changed,
+    Added,
 }
 
 /// Finds a component by short name or full path.
@@ -180,13 +192,11 @@ fn parse_marker(term: &str, column: usize) -> Result<(Marker, &str, usize), DslE
     if trimmed.starts_with('(') || trimmed.starts_with('$') {
         return not_yet("relation");
     }
-    if word("added").is_some() {
-        return not_yet("added");
-    }
-    if word("changed").is_some() {
-        return not_yet("changed");
-    }
-    let (marker, rest) = if let Some(rest) = trimmed.strip_prefix("?mut") {
+    let (marker, rest) = if let Some(rest) = word("added") {
+        (Marker::Added, rest)
+    } else if let Some(rest) = word("changed") {
+        (Marker::Changed, rest)
+    } else if let Some(rest) = trimmed.strip_prefix("?mut") {
         (Marker::OptionalWrite, rest)
     } else if let Some(rest) = trimmed.strip_prefix('?') {
         (Marker::Optional, rest)
@@ -296,6 +306,20 @@ impl DslQuery {
                     plan.reads.push(id);
                     plan.row_disabled.push(id);
                 }
+                // As the typed filters: ticks, not values, so no read for the aliasing check.
+                Marker::Changed | Marker::Added => {
+                    if !info.sparse {
+                        plan.required.push(id);
+                    }
+                    if per_row {
+                        plan.row_on.push(id);
+                    }
+                    if marker == Marker::Changed {
+                        plan.changed.push(id);
+                    } else {
+                        plan.added.push(id);
+                    }
+                }
             }
             column += length + 1;
         }
@@ -323,7 +347,7 @@ impl DslQuery {
         self.plan.describe(&world.components)
     }
 
-    fn visit(&self, world: &World, mut each: impl FnMut(Entity)) {
+    fn visit(&self, world: &World, since: u64, mut each: impl FnMut(Entity)) {
         for archetype in &world.archetypes {
             if !self.plan.matches(archetype) {
                 continue;
@@ -333,7 +357,7 @@ impl DslQuery {
                 for (row, entity) in chunk.entities(layout).iter().enumerate() {
                     if self
                         .plan
-                        .row_passes(world, chunk, layout, row as u32, *entity)
+                        .row_passes(world, chunk, layout, row as u32, *entity, since)
                     {
                         each(*entity);
                     }
@@ -342,34 +366,79 @@ impl DslQuery {
         }
     }
 
-    /// The matching entities, in archetype, chunk and row order, or an error if this query was parsed
-    /// against another world.
-    pub fn try_entities(&self, world: &World) -> Result<Vec<Entity>, DslError> {
+    /// Refuses a world this wasn't parsed against.
+    fn check_world(&self, world: &World) -> Result<(), DslError> {
         if self.world != world.id {
             return Err(DslError::AnotherWorld);
         }
+        Ok(())
+    }
+
+    /// Refuses a `changed` or `added` term with no tick to compare against.
+    fn check_no_tick(&self, world: &World) -> Result<(), DslError> {
+        match self.plan.changed.first().or(self.plan.added.first()) {
+            Some(id) => Err(DslError::NeedsTick {
+                name: world.components.info(*id).short_name(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// The matching entities, in archetype, chunk and row order, or an error if this query was parsed
+    /// against another world or needs a tick.
+    pub fn try_entities(&self, world: &World) -> Result<Vec<Entity>, DslError> {
+        self.check_no_tick(world)?;
+        self.try_entities_since(world, 0)
+    }
+
+    /// How many entities match, or an error if this query was parsed against another world or needs a
+    /// tick.
+    pub fn try_count(&self, world: &World) -> Result<usize, DslError> {
+        self.check_no_tick(world)?;
+        self.try_count_since(world, 0)
+    }
+
+    /// The matching entities, counting changes and additions after `since`, in archetype, chunk and row
+    /// order, or an error if this query was parsed against another world.
+    pub fn try_entities_since(&self, world: &World, since: u64) -> Result<Vec<Entity>, DslError> {
+        self.check_world(world)?;
         let mut found = Vec::new();
-        self.visit(world, |entity| found.push(entity));
+        self.visit(world, since, |entity| found.push(entity));
         Ok(found)
     }
 
-    /// How many entities match, or an error if this query was parsed against another world.
-    pub fn try_count(&self, world: &World) -> Result<usize, DslError> {
-        if self.world != world.id {
-            return Err(DslError::AnotherWorld);
-        }
+    /// How many entities match, counting changes and additions after `since`, or an error if this query
+    /// was parsed against another world.
+    pub fn try_count_since(&self, world: &World, since: u64) -> Result<usize, DslError> {
+        self.check_world(world)?;
         let mut count = 0;
-        self.visit(world, |_| count += 1);
+        self.visit(world, since, |_| count += 1);
         Ok(count)
     }
 
-    /// The matching entities. Panics if this query was parsed against another world.
+    /// The matching entities, counting changes and additions after `since`. Panics if this query was
+    /// parsed against another world.
+    pub fn entities_since(&self, world: &World, since: u64) -> Vec<Entity> {
+        self.try_entities_since(world, since)
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// How many entities match, counting changes and additions after `since`. Panics if this query was
+    /// parsed against another world.
+    pub fn count_since(&self, world: &World, since: u64) -> usize {
+        self.try_count_since(world, since)
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// The matching entities. Panics if this query was parsed against another world, or has a `changed`
+    /// or `added` term, which needs [`DslQuery::entities_since`].
     pub fn entities(&self, world: &World) -> Vec<Entity> {
         self.try_entities(world)
             .unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// How many entities match. Panics if this query was parsed against another world.
+    /// How many entities match. Panics if this query was parsed against another world, or has a
+    /// `changed` or `added` term, which needs [`DslQuery::count_since`].
     pub fn count(&self, world: &World) -> usize {
         self.try_count(world)
             .unwrap_or_else(|error| panic!("{error}"))

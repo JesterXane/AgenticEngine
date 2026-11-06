@@ -3,8 +3,10 @@
 //! A [`QueryState`] keeps the list of archetypes it matches, testing each new archetype once. It is
 //! checked for aliasing when it's built (`DECISIONS.md`, "ECS aliasing checks"). Its terms are in
 //! [`crate::storage`]: `&T`, `&mut T`, `Option<term>`, `Entity`, [`Has`], and the filters [`With`],
-//! [`Without`], [`Disabled`], [`ChunkRef`] and [`ChunkMut`]. A row whose enableable component is off
-//! counts as not having it. A [`Query`] is one of these as a system's parameter.
+//! [`Without`], [`Disabled`], [`ChunkRef`], [`ChunkMut`], [`Changed`] and [`Added`]. A row whose
+//! enableable component is off counts as not having it. A [`Query`] is one of these as a system's
+//! parameter. A query keeps the tick of its last run, so `Changed` and `Added` pass what's new to it.
+//! Outside a schedule each visit is a run of its own.
 
 use crate::archetype::{Archetype, GroupKey};
 use crate::bundle::PerChunk;
@@ -15,7 +17,9 @@ use crate::lod::Band;
 use crate::profile::{WORTH_SHARING_NS, clock_available, now_ns};
 use crate::shared::{SharedRef, SharedStores};
 use crate::sparse::SparseSets;
-use crate::storage::{Chunk, ChunkLayout, ChunkRows, Terms, one_row, rows_for_query};
+use crate::storage::{
+    Chunk, ChunkLayout, ChunkRows, RunTicks, Terms, Ticks, chunk_may_pass, one_row, rows_for_query,
+};
 use crate::world::World;
 use std::any::TypeId;
 use std::sync::atomic::AtomicU64;
@@ -23,7 +27,8 @@ use std::sync::atomic::Ordering::Relaxed;
 
 pub use crate::bundle::{ConstShared, Shared};
 pub use crate::storage::{
-    ChunkMut, ChunkRef, Disabled, Has, QueryData, QueryFilter, ReadOnlyQueryData, With, Without,
+    Added, Changed, ChunkMut, ChunkRef, Disabled, Has, QueryData, QueryFilter, ReadOnlyQueryData,
+    With, Without,
 };
 
 /// What a query means, independent of how it was written: a typed query and a query's text with the
@@ -42,6 +47,10 @@ pub struct QueryPlan {
     pub(crate) row_off: Vec<ComponentId>,
     /// A row must have these, off.
     pub(crate) row_disabled: Vec<ComponentId>,
+    /// A row must have changed these since the visitor last ran.
+    pub(crate) changed: Vec<ComponentId>,
+    /// A row must have gained these since the visitor last ran.
+    pub(crate) added: Vec<ComponentId>,
 }
 
 impl QueryPlan {
@@ -64,6 +73,8 @@ impl QueryPlan {
             row_on: terms.row_on,
             row_off: terms.row_off,
             row_disabled: terms.row_disabled,
+            changed: terms.changed,
+            added: terms.added,
         };
         plan.canonicalize();
         plan
@@ -80,6 +91,8 @@ impl QueryPlan {
             &mut self.row_on,
             &mut self.row_off,
             &mut self.row_disabled,
+            &mut self.changed,
+            &mut self.added,
         ] {
             list.sort_unstable();
             list.dedup();
@@ -112,7 +125,8 @@ impl QueryPlan {
             && !self.excluded.iter().any(|id| archetype.has(*id))
     }
 
-    /// Whether one row qualifies, with the types erased, for a query's text.
+    /// Whether one row qualifies, with the types erased, for a query's text, counting changes and
+    /// additions after `since`.
     pub(crate) fn row_passes(
         &self,
         world: &World,
@@ -120,6 +134,7 @@ impl QueryPlan {
         layout: &ChunkLayout,
         row: u32,
         entity: Entity,
+        since: u64,
     ) -> bool {
         let present = |id: &ComponentId| {
             let info = world.components.info(*id);
@@ -131,9 +146,28 @@ impl QueryPlan {
                 None => layout.column_of(*id).is_some(),
             }
         };
+        // A row's ticks: its own if it has them, else its chunk's.
+        let ticks = |id: &ComponentId| -> Option<Ticks> {
+            let info = world.components.info(*id);
+            if info.sparse {
+                return world.sparse.ticks_erased(info.type_id, entity);
+            }
+            match layout.tracked_of(*id) {
+                Some(tracked) => Some(chunk.row_ticks(layout, tracked, row)),
+                None => layout.tick_of(*id).map(|index| chunk.ticks(layout, index)),
+            }
+        };
         self.row_on.iter().all(present)
             && !self.row_off.iter().any(present)
             && !self.row_disabled.iter().any(present)
+            && self
+                .changed
+                .iter()
+                .all(|id| ticks(id).is_some_and(|t| t.changed > since))
+            && self
+                .added
+                .iter()
+                .all(|id| ticks(id).is_some_and(|t| t.added > since))
     }
 
     /// The plan in words, for an agent to read back.
@@ -147,6 +181,8 @@ impl QueryPlan {
             ("needs on", &self.row_on),
             ("needs absent or off", &self.row_off),
             ("needs off", &self.row_disabled),
+            ("needs changed", &self.changed),
+            ("needs added", &self.added),
         ] {
             for id in list {
                 text.push(format!("{word} {}", components.info(*id).short_name()));
@@ -182,6 +218,9 @@ pub struct QueryState<D: QueryData, F: QueryFilter = ()> {
     /// What a whole parallel visit last cost in thread time, if it's had one, for deciding whether the
     /// next is worth sharing.
     last_visit_cost: Option<u64>,
+    /// The ticks of the run visiting now, and the tick of the last one.
+    ticks: RunTicks,
+    last_run: u64,
     /// Whether this query counts what it visits, for the profiler.
     counting: bool,
     chunks_visited: AtomicU64,
@@ -249,6 +288,8 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             periods: None,
             band_id: None,
             last_visit_cost: None,
+            ticks: RunTicks::default(),
+            last_run: 0,
             counting: false,
             chunks_visited: AtomicU64::new(0),
             rows_visited: AtomicU64::new(0),
@@ -366,9 +407,27 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         self.next_archetype = count;
     }
 
+    /// Starts a run of this query outside a schedule, with a fresh tick.
+    fn begin_run(&mut self, world: &mut World) {
+        self.update(world);
+        let this_run = world.next_tick();
+        self.ticks = RunTicks {
+            last_run: self.last_run,
+            this_run,
+        };
+        self.last_run = this_run;
+    }
+
+    /// Sets the ticks of a system's run.
+    #[inline]
+    pub(crate) fn set_ticks(&mut self, ticks: RunTicks) {
+        self.ticks = ticks;
+        self.last_run = ticks.this_run;
+    }
+
     /// Visits every qualifying row, in archetype, chunk and row order.
     pub fn for_each(&mut self, world: &mut World, visit: impl for<'a> FnMut(D::Row<'a>)) {
-        self.update(world);
+        self.begin_run(world);
         self.visit_rows(world, visit);
     }
 
@@ -378,7 +437,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         world: &mut World,
         visit: impl for<'a> FnMut(ChunkView<'a, D, F>),
     ) {
-        self.update(world);
+        self.begin_run(world);
         self.visit_chunks(world, visit);
     }
 
@@ -389,8 +448,20 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         world: &mut World,
         visit: impl for<'a> Fn(ChunkView<'a, D, F>) + Sync,
     ) {
-        self.update(world);
+        self.begin_run(world);
         self.visit_chunks_parallel(world, |_, chunk| visit(chunk));
+    }
+
+    /// Whether any row of this chunk could pass the filter, by the chunk's ticks.
+    #[inline]
+    fn may_pass(
+        &self,
+        world: &World,
+        chunk: &Chunk,
+        layout: &ChunkLayout,
+        matched: &Matched<D, F>,
+    ) -> bool {
+        chunk_may_pass::<F>(chunk, layout, &world.sparse, &matched.filter, self.ticks)
     }
 
     /// Lists the non-empty chunks, in the order a plain visit reaches them.
@@ -402,6 +473,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             for (number, chunk) in archetype.chunks().iter().enumerate() {
                 let number = number as u32;
                 if !chunk.is_empty()
+                    && self.may_pass(world, chunk, archetype.layout(), matched)
                     && let Some(elapsed) =
                         self.due(world, archetype, number, archetype.chunk_key(number))
                 {
@@ -440,6 +512,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                     sparse: &world.sparse,
                     plan: &this.plan,
                     elapsed,
+                    ticks: this.ticks,
                     data: &matched.data,
                     filter: &matched.filter,
                 },
@@ -499,6 +572,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             let archetype = &archetypes[matched.archetype as usize];
             archetype.each_chunk_shared(|number, chunk, layout, key| {
                 if !chunk.is_empty()
+                    && self.may_pass(world, chunk, layout, matched)
                     && let Some(elapsed) = self.due(world, archetype, number, key)
                 {
                     self.count_visit(chunk.len());
@@ -511,6 +585,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                         sparse,
                         plan: &self.plan,
                         elapsed,
+                        ticks: self.ticks,
                         data: &matched.data,
                         filter: &matched.filter,
                     });
@@ -533,10 +608,9 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             archetype.chunk(location.chunk()),
             archetype.layout(),
             &world.sparse,
-            &matched.data,
-            &matched.filter,
-            location.row(),
-            entity,
+            (&matched.data, &matched.filter),
+            (location.row(), entity),
+            self.ticks,
         )
     }
 }
@@ -554,10 +628,11 @@ impl<D: QueryData, F: QueryFilter> std::fmt::Debug for Query<'_, '_, D, F> {
 }
 
 impl<'w, 's, D: QueryData, F: QueryFilter> Query<'w, 's, D, F> {
-    /// Catches the query up on archetypes made since its last run.
+    /// Catches the query up on archetypes made since its last run, for a run with these ticks.
     #[inline]
-    pub(crate) fn new(world: &'w World, state: &'s mut QueryState<D, F>) -> Self {
+    pub(crate) fn new(world: &'w World, state: &'s mut QueryState<D, F>, ticks: RunTicks) -> Self {
         state.update(world);
+        state.set_ticks(ticks);
         Query { world, state }
     }
 
@@ -622,6 +697,7 @@ pub struct ChunkView<'a, D: QueryData, F: QueryFilter> {
     sparse: &'a SparseSets,
     plan: &'a QueryPlan,
     elapsed: u32,
+    ticks: RunTicks,
     data: &'a D::Cached,
     filter: &'a F::Cached,
 }
@@ -654,7 +730,14 @@ impl<D: QueryData, F: QueryFilter> ChunkView<'_, D, F> {
 
     /// The qualifying rows. The borrow of the view keeps them from overlapping any other use of it.
     pub fn iter_mut(&mut self) -> ChunkRows<'_, D, F> {
-        rows_for_query::<D, F>(self.chunk, self.layout, self.sparse, self.data, self.filter)
+        rows_for_query::<D, F>(
+            self.chunk,
+            self.layout,
+            self.sparse,
+            self.data,
+            self.filter,
+            self.ticks,
+        )
     }
 
     /// Panics unless this query declared a read or write of the component, so its access sets tell
@@ -689,11 +772,20 @@ impl<D: QueryData, F: QueryFilter> ChunkView<'_, D, F> {
     }
 
     /// A column's live values to change, or `None` if this chunk has no such column. Panics if the
-    /// query doesn't declare writing the component.
+    /// query doesn't declare writing the component. Taking it is a change to every row.
     pub fn column_mut<T: Component>(&mut self) -> Option<&mut [T]> {
         let id = self.components.id_of(TypeId::of::<T>())?;
         self.require_write(id);
         let index = self.layout.column_of(id)?;
+        let tick = self.ticks.this_run;
+        if let Some(ticked) = self.layout.tick_of(id) {
+            self.chunk.mark_changed(self.layout, ticked, tick);
+        }
+        if let Some(tracked) = self.layout.tracked_of(id) {
+            for row in 0..self.chunk.len() {
+                self.chunk.mark_row_changed(self.layout, tracked, row, tick);
+            }
+        }
         Some(self.chunk.column_for_write::<T>(self.layout, index))
     }
 
