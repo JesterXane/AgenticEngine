@@ -21,6 +21,11 @@
 //! Swaying sprites ([`crate::sway`]) carry their free end's shift and draw apart
 //! ([`Source::SwayPage`]), as strips. Distortion nodes ([`crate::distortion`]) go in their own
 //! draws ([`Batches::distortion_draws`]) for their group's offset buffer.
+//!
+//! A sprite or mesh with an outline or glow ([`crate::halo`]) draws a [`HaloInstance`] just
+//! before itself ([`Source::Halo`]), and a copy of its own instance, with its halo's id in the
+//! tint, goes in the mask ([`Batches::mask_draws`]) that measures distance from silhouettes. A
+//! swaying sprite draws neither yet.
 
 use crate::color::Color;
 use crate::distortion::{Distortion, DistortionInstance};
@@ -89,6 +94,41 @@ impl Instance {
 fn write_floats<'a>(bytes: &mut Vec<u8>, values: impl Iterator<Item = &'a f32>) {
     for v in values {
         bytes.extend(v.to_le_bytes());
+    }
+}
+
+/// The size of one halo instance in the vertex buffer.
+pub const HALO_INSTANCE_BYTES: u64 = 88;
+
+/// A node's outline and glow ([`crate::halo`]) as the GPU draws them, over its quad.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct HaloInstance {
+    /// The node's affine, as its own instance has it.
+    pub affine: [f32; 6],
+    /// What the affine maps to the node's extent: a sprite's unit quad, or a mesh's bounds in its
+    /// own units (filled by the renderer, from [`Batches::halo_meshes`]), as min x, min y, max x,
+    /// max y.
+    pub bounds: [f32; 4],
+    /// The outline's color, linear and premultiplied; 0 without one.
+    pub outline: [f32; 4],
+    /// The glow's color, linear and premultiplied; 0 without one.
+    pub glow: [f32; 4],
+    /// The halo's id in the mask (from 1), the outline's width and the glow's radius in logical
+    /// viewport pixels (0 without), and 0.
+    pub params: [f32; 4],
+}
+
+impl HaloInstance {
+    /// The vertex-buffer bytes: every field in order, little-endian f32.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(HALO_INSTANCE_BYTES as usize);
+        let fields = [&self.bounds, &self.outline, &self.glow, &self.params];
+        write_floats(
+            &mut bytes,
+            self.affine.iter().chain(fields.into_iter().flatten()),
+        );
+        bytes
     }
 }
 
@@ -237,6 +277,8 @@ pub enum Source {
     Distort,
     /// Texture distortions on an atlas page.
     DistortPage(u32),
+    /// Outlines and glows ([`Batches::halo_instances`]).
+    Halo,
 }
 
 /// One instanced draw: a run of instances with one source.
@@ -272,6 +314,18 @@ pub struct Batches {
     pub distortion_instances: Vec<DistortionInstance>,
     /// What the offset buffers draw.
     pub distortion_draws: Vec<Draw>,
+    /// Outlines and glows, in draw order ([`Source::Halo`] draws index them).
+    pub halo_instances: Vec<HaloInstance>,
+    /// For each halo, its mesh and zoom bucket, whose bounds the renderer fills in; none for a
+    /// sprite.
+    pub halo_meshes: Vec<Option<(MeshId, i32)>>,
+    /// The silhouettes of nodes with halos: copies of their instances with the halo's id in the
+    /// tint's red.
+    pub mask_instances: Vec<Instance>,
+    /// What the halo mask draws.
+    pub mask_draws: Vec<Draw>,
+    /// The mask draws each [`Batches::append`] added, in order.
+    pub mask_runs: Vec<Range<usize>>,
     pub stats: Stats,
 }
 
@@ -299,6 +353,7 @@ impl Batches {
             self.light_instances.len() as u32,
             self.ray_instances.len() as u32,
             self.distortion_instances.len() as u32,
+            self.halo_instances.len() as u32,
         );
         let shift = |mut draw: Draw| {
             let base = match draw.source {
@@ -307,10 +362,22 @@ impl Batches {
                 Source::Lights => bases.2,
                 Source::Rays => bases.3,
                 Source::Distort | Source::DistortPage(_) => bases.4,
+                Source::Halo => bases.5,
             };
             draw.instances = draw.instances.start + base..draw.instances.end + base;
             draw
         };
+        let masks = self.mask_instances.len() as u32;
+        let mask_start = self.mask_draws.len();
+        self.mask_draws
+            .extend(other.mask_draws.into_iter().map(|mut draw| {
+                draw.instances = draw.instances.start + masks..draw.instances.end + masks;
+                draw
+            }));
+        self.mask_runs.push(mask_start..self.mask_draws.len());
+        self.mask_instances.extend(other.mask_instances);
+        self.halo_instances.extend(other.halo_instances);
+        self.halo_meshes.extend(other.halo_meshes);
         self.draws.extend(other.draws.into_iter().map(shift));
         self.light_draws
             .extend(other.light_draws.into_iter().map(shift));
@@ -678,6 +745,9 @@ fn batch_items<'a>(
             if moving {
                 instance.motion = item_motion(pass, item);
             }
+            if item.outline.is_some() || item.glow.is_some() {
+                push_halo(out, item, source, &instance);
+            }
             let n = out.instances.len() as u32;
             out.instances.push(instance);
             push_draw(&mut out.draws, source, n);
@@ -945,6 +1015,39 @@ fn gi_mip_level(sprite: &Sprite, node: &Affine) -> f32 {
 }
 
 /// Counts a batch's draws and instances into its stats.
+/// A sprite's or mesh's halo, drawn just before it, and its silhouette in the mask.
+fn push_halo(out: &mut Batches, item: &DrawItem, source: Source, instance: &Instance) {
+    let mesh = match source {
+        Source::Page(_) => None,
+        Source::Mesh { mesh, bucket } => Some((mesh, bucket)),
+        _ => return,
+    };
+    let id = (out.halo_instances.len() + 1) as f32;
+    let premultiplied = |c: crate::color::Color| [c.r * c.a, c.g * c.a, c.b * c.a, c.a];
+    let (outline, width) = item.outline.map_or(([0.0; 4], 0.0), |o| {
+        (premultiplied(o.color), o.width as f32)
+    });
+    let (glow, radius) = item.glow.map_or(([0.0; 4], 0.0), |g| {
+        (premultiplied(g.color), g.radius as f32)
+    });
+    let n = out.halo_instances.len() as u32;
+    out.halo_instances.push(HaloInstance {
+        affine: instance.affine,
+        bounds: [0.0, 0.0, 1.0, 1.0],
+        outline,
+        glow,
+        params: [id, width, radius, 0.0],
+    });
+    out.halo_meshes.push(mesh);
+    push_draw(&mut out.draws, Source::Halo, n);
+    let m = out.mask_instances.len() as u32;
+    out.mask_instances.push(Instance {
+        tint: [id, 0.0, 0.0, 1.0],
+        ..*instance
+    });
+    push_draw(&mut out.mask_draws, source, m);
+}
+
 fn finish_stats(out: &mut Batches) {
     let all = || {
         out.draws

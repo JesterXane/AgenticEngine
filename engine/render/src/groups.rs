@@ -22,6 +22,20 @@ pub const SCALE_STEPS: f64 = 16.0;
 /// wider; lower the group's scale to blur further without that.
 pub const MAX_BLUR_TEXELS: f64 = 16.0;
 
+/// Ambient occlusion's default radius, in world units (`DECISIONS.md`, "3b-GI M8, shared
+/// distance-field effects"; my judgment, to tune against renders).
+pub const AO_RADIUS: f64 = 24.0;
+
+/// A GI group's ambient occlusion: how much light a pixel loses for rock around it, from the GI
+/// distance field. On the web it isn't drawn yet (native only for now).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AmbientOcclusion {
+    /// 0 (none) to 1, the share of light lost where rock surrounds a pixel.
+    pub strength: f64,
+    /// How far around a pixel rock counts, in world units, at least 0.
+    pub radius: f64,
+}
+
 /// A range of world layers drawn together into one offscreen target.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayerGroup {
@@ -37,6 +51,8 @@ pub struct LayerGroup {
     pub blur: f64,
     /// How much the group feeds bloom ([`crate::bloom`]), 0 to 1.
     pub bloom: f64,
+    /// Ambient occlusion from the GI field, in a GI group; none by default.
+    pub ambient_occlusion: AmbientOcclusion,
 }
 
 impl LayerGroup {
@@ -49,6 +65,10 @@ impl LayerGroup {
             zoom: 1.0,
             blur: 0.0,
             bloom: 1.0,
+            ambient_occlusion: AmbientOcclusion {
+                strength: 0.0,
+                radius: AO_RADIUS,
+            },
         }
     }
 
@@ -66,7 +86,8 @@ impl LayerGroup {
 
 /// Checks `groups` and returns them sorted back to front, with their scales rounded to
 /// sixteenths. Ranges must not be empty or overlap; scales must be [`MIN_SCALE`] to 1; zooms
-/// above zero; parallax finite; blur finite and at least 0; bloom 0 to 1.
+/// above zero; parallax finite; blur finite and at least 0; bloom 0 to 1; ambient occlusion's
+/// strength 0 to 1 and its radius finite and at least 0.
 pub fn validate(groups: &[LayerGroup]) -> Result<Vec<LayerGroup>, String> {
     let mut checked = Vec::with_capacity(groups.len());
     for group in groups {
@@ -104,6 +125,13 @@ pub fn validate(groups: &[LayerGroup]) -> Result<Vec<LayerGroup>, String> {
             return Err(format!(
                 "a group's bloom must be 0 to 1, not {}",
                 group.bloom
+            ));
+        }
+        let ao = group.ambient_occlusion;
+        if !((0.0..=1.0).contains(&ao.strength) && ao.radius.is_finite() && ao.radius >= 0.0) {
+            return Err(format!(
+                "a group's ambient occlusion needs a strength of 0 to 1 and a finite radius of at \
+                 least 0, not {ao:?}"
             ));
         }
         let mut group = group.clone();

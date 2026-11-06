@@ -151,6 +151,8 @@ pub struct DrawItem {
     pub lit: f32,
     pub sway: Option<Sway>,
     pub gi: Option<crate::gi::GiNode>,
+    pub outline: Option<crate::halo::Outline>,
+    pub glow: Option<crate::halo::Glow>,
 }
 
 /// A pass's items in draw order, the map from its space to logical viewport pixels, and its
@@ -195,6 +197,8 @@ struct Node {
     lit: f32,
     sway: Option<Sway>,
     gi: Option<crate::gi::GiNode>,
+    outline: Option<crate::halo::Outline>,
+    glow: Option<crate::halo::Glow>,
     previous: Transform,
     current: Transform,
 }
@@ -282,6 +286,8 @@ impl Scene {
             lit: 1.0,
             sway: None,
             gi: None,
+            outline: None,
+            glow: None,
             previous: transform,
             current: transform,
         };
@@ -346,6 +352,32 @@ impl Scene {
             gi.check()?;
         }
         Ok(self.update(handle, |n| n.gi = gi))
+    }
+
+    /// Sets or clears a node's outline (checked by [`crate::halo::Outline::check`]); sprites and
+    /// meshes draw one, other visuals don't. Ok(false) for a stale handle.
+    pub fn set_outline(
+        &mut self,
+        handle: Handle,
+        outline: Option<crate::halo::Outline>,
+    ) -> Result<bool, String> {
+        if let Some(outline) = outline {
+            outline.check()?;
+        }
+        Ok(self.update(handle, |n| n.outline = outline))
+    }
+
+    /// Sets or clears a node's glow (checked by [`crate::halo::Glow::check`]); sprites and meshes
+    /// draw one, other visuals don't. Ok(false) for a stale handle.
+    pub fn set_glow(
+        &mut self,
+        handle: Handle,
+        glow: Option<crate::halo::Glow>,
+    ) -> Result<bool, String> {
+        if let Some(glow) = glow {
+            glow.check()?;
+        }
+        Ok(self.update(handle, |n| n.glow = glow))
     }
 
     /// Sets or clears a sprite node's sway (checked by [`Sway::check`]); other visuals don't
@@ -610,6 +642,8 @@ impl Scene {
                     lit: node.lit,
                     sway: node.sway,
                     gi: node.gi,
+                    outline: node.outline,
+                    glow: node.glow,
                 });
             }
             let chain = (transform, previous, current);

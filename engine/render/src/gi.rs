@@ -1083,9 +1083,15 @@ pub fn role(item: &DrawItem, ranges: &[GiLayers]) -> Role {
     let kind = kind_at(ranges, item.layer);
     let occludes_here = drawn && !glow && kind == GiLayerKind::Occluding;
     let emits_here = drawn && glow && kind != GiLayerKind::None;
+    // A node's glow (`crate::halo`) emits its color over the node, as an emitter node's color
+    // does, on any layer (`DECISIONS.md`, "3b-GI M8, shared distance-field effects").
+    let glows = item
+        .glow
+        .filter(|_| drawn)
+        .map(|g| Emission::Color(g.color));
     let layer_role = Role {
         occludes: occludes_here.then_some(DEFAULT),
-        emits: emits_here.then_some(Emission::Art),
+        emits: emits_here.then_some(Emission::Art).or(glows),
         albedo: None,
     };
     let Some(node) = item.gi else {

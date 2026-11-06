@@ -28,6 +28,11 @@ path = "src/m7_shots.rs"
 name = "gi-level-m5-shots"
 path = "src/m5_shots.rs"
 
+# M8's costs: ambient occlusion and halos.
+[[bin]]
+name = "gi-level-m8-times"
+path = "src/m8_times.rs"
+
 [dependencies]
 engine-core = { path = "../../engine/core" }
 engine-host = { path = "../../engine/host" }

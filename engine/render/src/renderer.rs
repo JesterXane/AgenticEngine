@@ -1328,6 +1328,25 @@ fn blocked(p: vec2<i32>) -> bool {
     return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5;
 }
 
+// Ambient occlusion (M8): the share of rock around `at` (in GI texels) at 8 directions on 2 rings
+// out to `radius` texels, each sample's cover smoothed over a texel of the field's distance. A
+// pixel in rock counts from half cover, so a flat face isn't darkened, only a crevice or corner.
+fn occlusion(at: vec2<f32>, size: vec2<i32>, inside: bool, radius: f32) -> f32 {
+    var covered = 0.0;
+    for (var ring = 1; ring <= 2; ring++) {
+        let r = radius * f32(ring) / 2.0;
+        for (var k = 0; k < 8; k++) {
+            let angle = (f32(k) + 0.5 * f32(ring)) * 0.7853981633974483;
+            let s = vec2<i32>(floor(at + r * vec2(cos(angle), sin(angle))));
+            let d = textureLoad(field, clamp(s, vec2(0), size - 1), 0).r;
+            covered += clamp(0.5 - d, 0.0, 1.0);
+        }
+    }
+    covered /= 16.0;
+    let base = select(0.0, 0.5, inside);
+    return clamp((covered - base) / (1.0 - base), 0.0, 1.0);
+}
+
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
     let size = vec2<i32>(params.step);
     let at = in.uv * params.step;
@@ -1350,7 +1369,12 @@ fn blocked(p: vec2<i32>) -> bool {
             weight += w;
         }
     }
-    let c = select(plain, kept / max(weight, 1e-4), weight > 1e-4);
+    var c = select(plain, kept / max(weight, 1e-4), weight > 1e-4);
+    // taps[0]: ambient occlusion's strength and radius in GI texels; 0 strength for none.
+    let ao = params.taps[0];
+    if ao.x > 0.0 && ao.y > 0.0 {
+        c *= 1.0 - ao.x * occlusion(at, size, inside, ao.y);
+    }
     return vec4(c.rgb, 1.0 - c.a) * params.amount;
 }
 "#;
@@ -1485,6 +1509,154 @@ const HOOK_WGSL: &str = r#"
     let seen = ambient_seen(light.rgb, l) * b.b + l.u.rgb * directed;
     let toward = flat + (seen - flat) * a.a;
     return vec4(c.rgb * mix(vec3(1.0), toward, lit_amount * (1.0 - b.a * a.a)), c.a);
+"#;
+
+/// A halo's silhouette in its group's mask ([`crate::halo`]): where a sprite covers at least half,
+/// its halo's id (the mask instance's tint red).
+const HALO_MASK_SPRITE_FS: &str = r#"
+@fragment fn fs_mask(in: Out) -> @location(0) vec4<f32> {
+    if textureSample(page, page_sampler, in.uv).a < 0.5 {
+        discard;
+    }
+    return vec4(in.tint.r, 0.0, 0.0, 1.0);
+}
+"#;
+
+/// The same for a mesh, by its paint's coverage.
+const HALO_MASK_MESH_FS: &str = r#"
+@fragment fn fs_mask(in: Out) -> @location(0) vec4<f32> {
+    if paint(in).a < 0.5 {
+        discard;
+    }
+    return vec4(in.tint.r, 0.0, 0.0, 1.0);
+}
+"#;
+
+/// The halo mask's jump flood, in target pixels: each texel holds the offset to its nearest
+/// silhouette texel, that silhouette's id, and 1 once it has one (offsets, not positions, so half
+/// floats hold them exactly within the reach). Seeds are the mask's covered texels; each jump
+/// takes the nearest of its 3×3 neighbours `params.amount` apart.
+const HALO_JFA_FS: &str = r#"
+@fragment fn fs_seed(in: Out) -> @location(0) vec4<f32> {
+    let m = textureLoad(source, vec2<i32>(in.position.xy), 0);
+    if m.a > 0.5 {
+        return vec4(0.0, 0.0, m.r, 1.0);
+    }
+    return vec4(0.0);
+}
+
+@fragment fn fs_jump(in: Out) -> @location(0) vec4<f32> {
+    let size = vec2<i32>(textureDimensions(source));
+    let p = vec2<i32>(in.position.xy);
+    let step = i32(params.amount);
+    var best = textureLoad(source, p, 0);
+    var far = select(1e9, dot(best.xy, best.xy), best.w > 0.5);
+    for (var k = 0; k < 9; k++) {
+        let q = p + vec2(k % 3 - 1, k / 3 - 1) * step;
+        if any(q < vec2(0)) || any(q >= size) || (k == 4) {
+            continue;
+        }
+        let s = textureLoad(source, q, 0);
+        if s.w > 0.5 {
+            let offset = vec2<f32>(q - p) + s.xy;
+            let d = dot(offset, offset);
+            if d < far {
+                far = d;
+                best = vec4(offset, s.z, 1.0);
+            }
+        }
+    }
+    return best;
+}
+"#;
+
+/// Outlines and glows ([`crate::halo`]): an instanced quad over a node's extent grown by its reach,
+/// drawn just before the node. Each pixel whose nearest silhouette is its own node's takes the
+/// outline (`width` logical pixels from the edge) over the glow (fading to 0 at `radius`, added).
+const HALO_SHADER: &str = r#"
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+@group(0) @binding(0) var<uniform> globals: Globals;
+@group(1) @binding(0) var nearest: texture_2d<f32>;
+@group(1) @binding(1) var nearest_sampler: sampler;
+
+struct Halo {
+    @location(0) linear: vec4<f32>,
+    @location(1) offset: vec2<f32>,
+    @location(2) bounds: vec4<f32>,
+    @location(3) outline: vec4<f32>,
+    @location(4) glow: vec4<f32>,
+    @location(5) params: vec4<f32>,
+};
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) px: vec2<f32>,
+    @location(1) outline: vec4<f32>,
+    @location(2) glow: vec4<f32>,
+    @location(3) params: vec4<f32>,
+};
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: Halo) -> Out {
+    let corners = array(i.bounds.xy, i.bounds.zy, i.bounds.xw, i.bounds.zw);
+    var low = vec2(1e9);
+    var high = vec2(-1e9);
+    for (var k = 0; k < 4; k++) {
+        let c = corners[k];
+        let p = i.linear.xy * c.x + i.linear.zw * c.y + i.offset;
+        low = min(low, p);
+        high = max(high, p);
+    }
+    let reach = max(i.params.y, i.params.z) + 2.0;
+    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    let p = mix(low - reach, high + reach, corner);
+    var out: Out;
+    out.position = vec4(
+        p.x / globals.viewport.x * 2.0 - 1.0,
+        1.0 - p.y / globals.viewport.y * 2.0,
+        0.0,
+        1.0,
+    );
+    out.px = p;
+    out.outline = i.outline;
+    out.glow = i.glow;
+    out.params = i.params;
+    return out;
+}
+
+fn halo(in: Out) -> vec4<f32> {
+    // Target pixels per logical pixel, from how far the logical position moves a target pixel.
+    let per = 1.0 / max(length(vec2(dpdx(in.px.x), dpdy(in.px.y))) / sqrt(2.0), 1e-6);
+    let n = textureLoad(nearest, vec2<i32>(in.position.xy), 0);
+    if n.w < 0.5 || abs(n.z - in.params.x) > 0.5 {
+        return vec4(0.0);
+    }
+    let away = length(n.xy);
+    if away < 0.5 {
+        return vec4(0.0);
+    }
+    // From the silhouette's edge, half a texel short of its nearest texel's centre.
+    let edge = (away - 0.5) / per;
+    let line = select(0.0, clamp(in.params.y + 0.5 - edge, 0.0, 1.0), in.params.y > 0.0);
+    let fade = select(0.0, clamp(1.0 - edge / max(in.params.z, 1e-4), 0.0, 1.0), in.params.z > 0.0);
+    let glow = in.glow.rgb * fade * fade;
+    let a = in.outline.a * line;
+    return vec4(in.outline.rgb * line + glow * (1.0 - a), a);
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    return halo(in);
+}
+
+struct WithVelocity {
+    @location(0) color: vec4<f32>,
+    @location(1) velocity: vec4<f32>,
+};
+
+@fragment fn fs_velocity(in: Out) -> WithVelocity {
+    var out: WithVelocity;
+    out.color = halo(in);
+    out.velocity = vec4(0.0);
+    return out;
+}
 "#;
 
 const GI_DIRECTION_FS: &str = r#"
@@ -2161,6 +2333,9 @@ const MIP_SHADER: &str = r#"
 }
 "#;
 
+/// Halo masks and jump floods ([`crate::halo`]): ids and offsets exact in half floats.
+const HALO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
 /// One triangle over the whole pass, reading the part of an offscreen target given by the
 /// parameters' `rect` (UV origin and size: all of it, or a group's inside of its guard band).
 const OFFSCREEN_SHADER: &str = r#"
@@ -2826,6 +3001,14 @@ enum Kind {
     /// Arc, having them in the shader at all doubled every mapped sprite's cost.
     HeightDirSprites,
     VelHeightDirSprites,
+    /// Halos ([`crate::halo`]): silhouettes into a group's mask, its jump flood, and the
+    /// outlines and glows themselves (and writing velocity too).
+    HaloMaskSprites,
+    HaloMaskMeshes,
+    HaloSeed,
+    HaloJump,
+    Halos,
+    VelHalos,
     /// K2's lights over a cascade level, additively.
     GiCascadeLights,
     GiIntegrate,
@@ -3515,6 +3698,8 @@ struct Resources<'a> {
     light_instances: &'a wgpu::Buffer,
     ray_instances: &'a wgpu::Buffer,
     distortion_instances: &'a wgpu::Buffer,
+    halo_instances: &'a wgpu::Buffer,
+    mask_instances: &'a wgpu::Buffer,
 }
 
 /// A pass's pipelines (`format`, `samples`), its globals slot, and either the light buffer its
@@ -3536,6 +3721,10 @@ struct Setup<'a> {
     flat_maps: bool,
     /// What a page with maps reads for GI's direction. Then it draws with them.
     direction: Option<&'a wgpu::BindGroup>,
+    /// The group's halo jump flood, which its outlines and glows read; none draws no halos.
+    halo: Option<&'a wgpu::BindGroup>,
+    /// The halo mask pass: sprites and meshes draw their silhouettes from the mask instances.
+    mask: bool,
 }
 
 impl Resources<'_> {
@@ -3627,9 +3816,34 @@ impl Resources<'_> {
                 Source::Rays => "rays",
                 Source::SwayPage(_) => "sprites",
                 Source::Distort | Source::DistortPage(_) => "distortion",
+                Source::Halo => "halos",
             };
             let query = timer.begin(label, pass, parent);
             match draw.source {
+                Source::Page(page) if setup.mask => {
+                    let page = self.pages[page as usize].as_ref().expect("a loaded page");
+                    bind(pass, Kind::HaloMaskSprites);
+                    pass.set_bind_group(1, &page.bind_group, &[]);
+                    let slice =
+                        instance_slice(self.mask_instances, &draw.instances, INSTANCE_BYTES);
+                    pass.set_vertex_buffer(0, slice);
+                    pass.draw(0..4, 0..count);
+                }
+                Source::Mesh { mesh, bucket } if setup.mask => {
+                    if let Some((_, Some(gpu_mesh))) = self.meshes.get(mesh, bucket) {
+                        bind(pass, Kind::HaloMaskMeshes);
+                        pass.set_bind_group(1, self.ramps, &[]);
+                        pass.set_vertex_buffer(0, gpu_mesh.vertices.slice(..));
+                        let slice =
+                            instance_slice(self.mask_instances, &draw.instances, INSTANCE_BYTES);
+                        pass.set_vertex_buffer(1, slice);
+                        pass.set_index_buffer(
+                            gpu_mesh.indices.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        pass.draw_indexed(0..gpu_mesh.count, 0, 0..count);
+                    }
+                }
                 Source::Page(page) | Source::SwayPage(page) => {
                     let page = self.pages[page as usize].as_ref().expect("a loaded page");
                     let directed = page.maps && setup.direction.is_some() && !setup.count;
@@ -3656,6 +3870,23 @@ impl Resources<'_> {
                         4
                     };
                     pass.draw(0..vertices, 0..count);
+                }
+                Source::Halo => {
+                    if let (Some(halo), false) = (setup.halo, setup.count) {
+                        bind(
+                            pass,
+                            if setup.velocity {
+                                Kind::VelHalos
+                            } else {
+                                Kind::Halos
+                            },
+                        );
+                        pass.set_bind_group(1, halo, &[]);
+                        let stride = crate::batch::HALO_INSTANCE_BYTES;
+                        let slice = instance_slice(self.halo_instances, &draw.instances, stride);
+                        pass.set_vertex_buffer(0, slice);
+                        pass.draw(0..4, 0..count);
+                    }
                 }
                 Source::Distort | Source::DistortPage(_) => {
                     let stride = DISTORTION_INSTANCE_BYTES;
@@ -3787,6 +4018,8 @@ struct GpuMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
+    /// Its vertices' bounds in the shape's own units: min x, min y, max x, max y.
+    bounds: [f32; 4],
 }
 
 /// Gradient ramp rows in one texture, [`RAMP_WIDTH`] texels wide, grown by doubling.
@@ -3865,6 +4098,11 @@ pub struct Renderer {
     /// float targets of [`crate::gpu::Capabilities`]).
     distortion: bool,
     distortion_instances: Option<wgpu::Buffer>,
+    /// Outlines and glows, and the silhouettes they're measured from ([`crate::halo`]).
+    halo_instances: Option<wgpu::Buffer>,
+    mask_instances: Option<wgpu::Buffer>,
+    /// Each group with halos: its mask and the jump flood's two targets.
+    group_halos: Vec<Option<[Offscreen; 3]>>,
     scene_target: Option<Offscreen>,
     /// Grading LUTs by id, as 3D textures; the layout and sampler that read two of them.
     luts: HashMap<LutId, wgpu::TextureView>,
@@ -4329,6 +4567,9 @@ impl Renderer {
             scene_target_b: None,
             distortion: caps.float_targets,
             distortion_instances: None,
+            halo_instances: None,
+            mask_instances: None,
+            group_halos: Vec::new(),
             scene_target: None,
             bloom_source: None,
             bloom_mips: Vec::new(),
@@ -4530,6 +4771,10 @@ impl Renderer {
                 shader_location: 10,
             },
         ];
+        let halo_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+            5 => Float32x4
+        ];
         let text_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
             5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4
@@ -4574,12 +4819,14 @@ impl Renderer {
             Kind::VelMeshes => (Kind::Meshes, true),
             Kind::VelText => (Kind::Text, true),
             Kind::VelRays => (Kind::Rays, true),
+            Kind::VelHalos => (Kind::Halos, true),
             other => (other, false),
         };
         let requested = match (velocity, kind) {
             (true, Kind::Sprites) => Kind::VelSprites,
             (true, Kind::Meshes) => Kind::VelMeshes,
             (true, Kind::Text) => Kind::VelText,
+            (true, Kind::Halos) => Kind::VelHalos,
             (true, _) => Kind::VelRays,
             (false, other) => other,
         };
@@ -4628,6 +4875,14 @@ impl Renderer {
                 format!("{DISTORTION_SHADER}{NOISE_SHADER}")
             }
             Kind::Distort => format!("{OFFSCREEN_SHADER}{DISTORT_FS}"),
+            Kind::HaloMaskSprites => format!(
+                "{SPRITE_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}{COUNT_FS}{HALO_MASK_SPRITE_FS}"
+            ),
+            Kind::HaloMaskMeshes => format!(
+                "{MESH_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}{COUNT_FS}{HALO_MASK_MESH_FS}"
+            ),
+            Kind::HaloSeed | Kind::HaloJump => format!("{OFFSCREEN_SHADER}{HALO_JFA_FS}"),
+            Kind::Halos | Kind::VelHalos => HALO_SHADER.to_string(),
             Kind::SixLightSprites
             | Kind::SixLightMeshes
             | Kind::SixPointLights
@@ -4698,7 +4953,10 @@ impl Renderer {
                 let has = if height { "light.w < -1.5" } else { "false" };
                 format!(
                     "{}{GI_DIRECTION_FS}",
-                    source.replace("// GI_DIRECTION_HOOK", &HOOK_WGSL.replace("HAS_HEIGHT", has))
+                    source.replace(
+                        "// GI_DIRECTION_HOOK",
+                        &HOOK_WGSL.replace("HAS_HEIGHT", has)
+                    )
                 )
             }
             None => source,
@@ -4729,6 +4987,77 @@ impl Renderer {
                 } else {
                     Some(ADD)
                 },
+                samples,
+            },
+            Kind::HaloMaskSprites => PipelineDesc {
+                label: "halo mask",
+                entry: "fs_mask",
+                format,
+                source: &source,
+                layouts: &[Some(&self.globals_layout), Some(&self.sprite_page_layout)],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &sprite_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: None,
+                samples,
+            },
+            Kind::HaloMaskMeshes => PipelineDesc {
+                label: "halo mask",
+                entry: "fs_mask",
+                format,
+                source: &source,
+                layouts: &[Some(&self.globals_layout), Some(&self.ramp_layout)],
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: MESH_VERTEX_BYTES,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &vertex_attributes,
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: INSTANCE_BYTES,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &instance_attributes,
+                    }),
+                ],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
+                samples,
+            },
+            Kind::HaloSeed | Kind::HaloJump => PipelineDesc {
+                label: if kind == Kind::HaloSeed {
+                    "halo seed"
+                } else {
+                    "halo jfa"
+                },
+                entry: if kind == Kind::HaloSeed {
+                    "fs_seed"
+                } else {
+                    "fs_jump"
+                },
+                format,
+                source: &source,
+                layouts: &[Some(&self.composite_layout), Some(&self.params_layout)],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
+                samples,
+            },
+            Kind::Halos => PipelineDesc {
+                label: "halos",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: &[Some(&self.globals_layout), Some(&self.composite_layout)],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: crate::batch::HALO_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &halo_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: over,
                 samples,
             },
             Kind::Meshes | Kind::LightMeshes => PipelineDesc {
@@ -4837,6 +5166,7 @@ impl Renderer {
             | Kind::VelMeshes
             | Kind::VelText
             | Kind::VelRays
+            | Kind::VelHalos
             | Kind::CountSprites
             | Kind::CountMeshes
             | Kind::CountText
@@ -6773,14 +7103,25 @@ impl Renderer {
                 Some(params_slots.len() - 1)
             })
             .collect();
-        // Each GI group's read of the surface light into its light target.
+        // Each GI group's read of the surface light into its light target, with its ambient
+        // occlusion (native only for now: `DECISIONS.md`, "3b-GI M8, shared distance-field
+        // effects").
         let gi_read_slots: Vec<Option<usize>> = gi_maps
             .iter()
             .zip(&gi_domains)
-            .map(|(rect, d)| {
+            .zip(groups.iter())
+            .map(|((rect, d), g)| {
                 let (rect, (_, domain)) = ((*rect)?, d.as_ref()?);
                 let size = [domain.size.0 as f32, domain.size.1 as f32];
-                params_slots.push(gi_params(rect, size, 0.0, write, [[0.0; 4]; 4]));
+                let ao = g.group.ambient_occlusion;
+                let strength = if cfg!(target_arch = "wasm32") {
+                    0.0
+                } else {
+                    ao.strength as f32
+                };
+                let mut taps = [[0.0; 4]; 4];
+                taps[0] = [strength, (ao.radius / domain.texel) as f32, 0.0, 0.0];
+                params_slots.push(gi_params(rect, size, 0.0, write, taps));
                 Some(params_slots.len() - 1)
             })
             .collect();
@@ -6844,6 +7185,92 @@ impl Renderer {
                     })
             })
             .collect();
+        // Each group with halos (natively only, for now): its jump flood's steps' slots, from the
+        // widest reach in target pixels down to 1, then 1 again.
+        let halo_groups: Vec<bool> = (0..groups.len())
+            .map(|i| {
+                !cfg!(target_arch = "wasm32")
+                    && caps.half_float_targets
+                    && batches.mask_runs.get(i).is_some_and(|r| !r.is_empty())
+            })
+            .collect();
+        // Each group's halo passes keep to this box, in target pixels, where it's known.
+        let mut halo_boxes: Vec<Option<(u32, u32, u32, u32)>> = vec![None; groups.len()];
+        let halo_jumps: Vec<Vec<usize>> = (0..groups.len())
+            .map(|i| {
+                if !halo_groups[i] {
+                    return Vec::new();
+                }
+                let layout = &layouts[i];
+                let per = layout.inner.0 as f64 / layout.viewport.0.max(1.0);
+                let reach = batches.draws[runs[i].clone()]
+                    .iter()
+                    .filter(|d| d.source == Source::Halo)
+                    .flat_map(|d| {
+                        &batches.halo_instances
+                            [d.instances.start as usize..d.instances.end as usize]
+                    })
+                    .map(|h| h.params[1].max(h.params[2]) as f64)
+                    .fold(0.0, f64::max);
+                let far = ((reach + 2.0) * per).ceil().max(1.0) as u32;
+                // The halos' box in target pixels, when the group has no guard band to offset it.
+                if layout.band == (0, 0) {
+                    let mut low = (f64::MAX, f64::MAX);
+                    let mut high = (f64::MIN, f64::MIN);
+                    let draws = batches.draws[runs[i].clone()]
+                        .iter()
+                        .filter(|d| d.source == Source::Halo);
+                    for d in draws {
+                        for k in d.instances.clone() {
+                            let h = batches.halo_instances[k as usize];
+                            let bounds = match batches.halo_meshes[k as usize] {
+                                Some((mesh, bucket)) => match self.meshes.get(mesh, bucket) {
+                                    Some((_, Some(m))) => m.bounds,
+                                    _ => [
+                                        f32::MIN / 4.0,
+                                        f32::MIN / 4.0,
+                                        f32::MAX / 4.0,
+                                        f32::MAX / 4.0,
+                                    ],
+                                },
+                                None => h.bounds,
+                            };
+                            let a = h.affine.map(|v| v as f64);
+                            let grow = h.params[1].max(h.params[2]) as f64 + 2.0;
+                            for (x, y) in [
+                                (bounds[0], bounds[1]),
+                                (bounds[2], bounds[1]),
+                                (bounds[0], bounds[3]),
+                                (bounds[2], bounds[3]),
+                            ] {
+                                let (x, y) = (x as f64, y as f64);
+                                let p = (a[0] * x + a[2] * y + a[4], a[1] * x + a[3] * y + a[5]);
+                                low = (low.0.min(p.0 - grow), low.1.min(p.1 - grow));
+                                high = (high.0.max(p.0 + grow), high.1.max(p.1 + grow));
+                            }
+                        }
+                    }
+                    let size = layout.size();
+                    let clamp = |v: f64, n: u32| (v * per).floor().clamp(0.0, n as f64) as u32;
+                    let (x0, y0) = (clamp(low.0, size.0), clamp(low.1, size.1));
+                    let x1 = ((high.0 * per).ceil().clamp(0.0, size.0 as f64)) as u32;
+                    let y1 = ((high.1 * per).ceil().clamp(0.0, size.1 as f64)) as u32;
+                    if x1 > x0 && y1 > y0 {
+                        halo_boxes[i] = Some((x0, y0, x1 - x0, y1 - y0));
+                    }
+                }
+                let mut step = far.next_power_of_two() / 2;
+                let mut slots = Vec::new();
+                while step >= 1 {
+                    params_slots.push(params(ALL, [0.0; 2], step as f32, &[]));
+                    slots.push(params_slots.len() - 1);
+                    step /= 2;
+                }
+                params_slots.push(params(ALL, [0.0; 2], 1.0, &[]));
+                slots.push(params_slots.len() - 1);
+                slots
+            })
+            .collect();
         let mut motion_slots = vec![0; groups.len()];
         for (i, layout) in layouts.iter().enumerate() {
             if moving[i] {
@@ -6887,6 +7314,9 @@ impl Renderer {
         }
         if self.group_motion.len() < groups.len() {
             self.group_motion.resize_with(groups.len(), || None);
+        }
+        if self.group_halos.len() < groups.len() {
+            self.group_halos.resize_with(groups.len(), || None);
         }
         let light_format = if self.hdr {
             HDR_GROUP_FORMAT
@@ -7069,6 +7499,19 @@ impl Renderer {
                 group_format,
                 size,
             );
+            if halo_groups[i] {
+                let made = self.group_halos[i]
+                    .as_ref()
+                    .is_some_and(|[mask, _, _]| mask.size == size);
+                if !made {
+                    let fit = || {
+                        let mut slot = None;
+                        fit_offscreen(&mut slot, gpu, layout, sampler, HALO_FORMAT, size);
+                        slot.expect("an offscreen target")
+                    };
+                    self.group_halos[i] = Some([fit(), fit(), fit()]);
+                }
+            }
             if moving[i] {
                 let tiles = (size.0.div_ceil(MOTION_TILE), size.1.div_ceil(MOTION_TILE));
                 let made = self.group_motion[i]
@@ -7100,6 +7543,20 @@ impl Renderer {
                 if moving[i] {
                     self.msaa_view(gpu, OFFSET_FORMAT, size);
                     msaa_used.push((OFFSET_FORMAT, size));
+                }
+            }
+            if halo_groups[i] {
+                for kind in [
+                    Kind::HaloMaskSprites,
+                    Kind::HaloMaskMeshes,
+                    Kind::HaloSeed,
+                    Kind::HaloJump,
+                ] {
+                    self.pipeline(gpu, kind, HALO_FORMAT, 1);
+                }
+                self.pipeline(gpu, Kind::Halos, group_format, samples);
+                if moving[i] {
+                    self.pipeline(gpu, Kind::VelHalos, group_format, samples);
                 }
             }
             if gi_domains[i].is_some() {
@@ -7248,6 +7705,8 @@ impl Renderer {
             light_instances: self.light_instances.as_ref().unwrap(),
             ray_instances: self.ray_instances.as_ref().unwrap(),
             distortion_instances: self.distortion_instances.as_ref().unwrap(),
+            halo_instances: self.halo_instances.as_ref().unwrap(),
+            mask_instances: self.mask_instances.as_ref().unwrap(),
         };
         let slots = &self.params;
         let timer = &mut self.gpu_timer;
@@ -7293,6 +7752,8 @@ impl Renderer {
                             gi: Some(t),
                             flat_maps: false,
                             direction: None,
+                            halo: None,
+                            mask: false,
                         };
                         resources.draw(&mut pass, draws, &setup, timer, &query);
                     }
@@ -7452,6 +7913,8 @@ impl Renderer {
                             gi: None,
                             flat_maps: false,
                             direction: None,
+                            halo: None,
+                            mask: false,
                         };
                         let draws = &batches.light_draws[light_runs[i].clone()];
                         resources.draw(&mut pass, draws, &setup, timer, &query);
@@ -7460,6 +7923,76 @@ impl Renderer {
                     &light.bind_group
                 }
                 None => &self.no_light.bind_group,
+            };
+            // Halos: the silhouettes into the mask, seeds, then the jump flood's steps.
+            let halo_bind = match self.group_halos[i].as_ref().filter(|_| halo_groups[i]) {
+                Some(halo) => {
+                    let [mask, a, b] = halo;
+                    costs.push(PassCost::new("halo mask", mask.size));
+                    let query = timer.begin_pass("halo mask", &mut encoder);
+                    {
+                        let mut pass = begin_pass(
+                            &mut encoder,
+                            "halo mask",
+                            &mask.view,
+                            None,
+                            transparent,
+                            &query,
+                        );
+                        if let Some((x, y, w, h)) = halo_boxes[i] {
+                            pass.set_scissor_rect(x, y, w, h);
+                        }
+                        let setup = Setup {
+                            format: HALO_FORMAT,
+                            samples: 1,
+                            globals: self.globals.offset(1 + i),
+                            light: None,
+                            six: false,
+                            velocity: false,
+                            count: false,
+                            gi: None,
+                            flat_maps: false,
+                            direction: None,
+                            halo: None,
+                            mask: true,
+                        };
+                        let draws = &batches.mask_draws[batches.mask_runs[i].clone()];
+                        resources.draw(&mut pass, draws, &setup, timer, &query);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                    let mut flood =
+                        |label: &'static str, kind, from: &Offscreen, into: &Offscreen, slot| {
+                            costs.push(PassCost::new(label, into.size));
+                            let query = timer.begin_pass(label, &mut encoder);
+                            {
+                                let mut pass = begin_pass(
+                                    &mut encoder,
+                                    label,
+                                    &into.view,
+                                    None,
+                                    transparent,
+                                    &query,
+                                );
+                                if let Some((x, y, w, h)) = halo_boxes[i] {
+                                    pass.set_scissor_rect(x, y, w, h);
+                                }
+                                pass.set_pipeline(&self.pipelines[&(kind, HALO_FORMAT, 1)]);
+                                pass.set_bind_group(0, &from.bind_group, &[]);
+                                pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
+                                pass.draw(0..3, 0..1);
+                            }
+                            timer.end_in_encoder(&mut encoder, query);
+                        };
+                    flood("halo seed", Kind::HaloSeed, mask, a, halo_jumps[i][0]);
+                    let mut from = a;
+                    for &slot in &halo_jumps[i] {
+                        let into = if std::ptr::eq(from, a) { b } else { a };
+                        flood("halo jfa", Kind::HaloJump, from, into, slot);
+                        from = into;
+                    }
+                    Some(&from.bind_group)
+                }
+                None => None,
             };
             let msaa = (*samples > 1).then(|| &self.msaa[&(group_format, size)]);
             let motion = self.group_motion[i].as_ref().filter(|_| moving[i]);
@@ -7500,6 +8033,8 @@ impl Renderer {
                     count: false,
                     gi: None,
                     flat_maps: gi_read.is_some(),
+                    halo: halo_bind,
+                    mask: false,
                     direction: match gi_read {
                         Some((inputs, _)) => {
                             Some(&inputs.direction_binds[inputs.direction_cascade()])
@@ -7618,6 +8153,8 @@ impl Renderer {
                         gi: None,
                         flat_maps: false,
                         direction: None,
+                        halo: None,
+                        mask: false,
                     };
                     let draws = &batches.distortion_draws[distortion_runs[i].clone()];
                     resources.draw(&mut pass, draws, &setup, timer, &query);
@@ -7754,6 +8291,8 @@ impl Renderer {
             gi: None,
             flat_maps: false,
             direction: None,
+            halo: None,
+            mask: false,
         };
         costs.push(PassCost {
             samples: self.samples,
@@ -7905,6 +8444,24 @@ impl Renderer {
         }
         let stride = DISTORTION_INSTANCE_BYTES;
         upload_instances(gpu, &mut self.distortion_instances, &bytes, stride);
+        // A mesh's halo spans its bounds at the bucket it draws at.
+        let mut bytes = Vec::new();
+        for (halo, mesh) in batches.halo_instances.iter().zip(&batches.halo_meshes) {
+            let mut halo = *halo;
+            if let Some((mesh, bucket)) = mesh
+                && let Some((_, Some(gpu_mesh))) = self.meshes.get(*mesh, *bucket)
+            {
+                halo.bounds = gpu_mesh.bounds;
+            }
+            bytes.extend(halo.to_bytes());
+        }
+        let stride = crate::batch::HALO_INSTANCE_BYTES;
+        upload_instances(gpu, &mut self.halo_instances, &bytes, stride);
+        let mut bytes = Vec::new();
+        for instance in &batches.mask_instances {
+            instance.write(&mut bytes);
+        }
+        upload_instances(gpu, &mut self.mask_instances, &bytes, INSTANCE_BYTES);
     }
 
     /// Ends a frame for the caches: meshes not drawn lately, and runtime text layouts.
@@ -7987,6 +8544,8 @@ impl Renderer {
             light_instances: self.light_instances.as_ref().unwrap(),
             ray_instances: self.ray_instances.as_ref().unwrap(),
             distortion_instances: self.distortion_instances.as_ref().unwrap(),
+            halo_instances: self.halo_instances.as_ref().unwrap(),
+            mask_instances: self.mask_instances.as_ref().unwrap(),
         };
         let counts = self.overdraw_target.as_ref().expect("the count target");
         let timer = &mut self.gpu_timer;
@@ -8006,6 +8565,8 @@ impl Renderer {
                 gi: None,
                 flat_maps: false,
                 direction: None,
+                halo: None,
+                mask: false,
             };
             resources.draw(&mut pass, &batches.draws, &setup, timer, &query);
         }
@@ -8182,8 +8743,16 @@ fn upload_mesh(
         v.write(&mut vertex_bytes);
     }
     let index_bytes: Vec<u8> = indices.iter().flat_map(|i| i.to_le_bytes()).collect();
+    let bounds = vertices.iter().fold(
+        [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+        |[x0, y0, x1, y1], v| {
+            let [x, y] = v.position;
+            [x0.min(x), y0.min(y), x1.max(x), y1.max(y)]
+        },
+    );
     let device = &gpu.device;
     Some(GpuMesh {
+        bounds,
         vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mesh vertices"),
             contents: &vertex_bytes,

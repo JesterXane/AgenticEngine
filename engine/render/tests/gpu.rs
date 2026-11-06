@@ -2194,6 +2194,48 @@ fn gi_ambient_reaches_what_sees_the_sky() {
 }
 
 #[test]
+fn gi_ambient_occlusion_darkens_beside_rock_and_most_in_corners() {
+    // `DECISIONS.md`, "3b-GI M8, shared distance-field effects".
+    use common::gi::{GI_SIZE, check_gi_ao, draw_gi_ao};
+    use engine_render::groups::{AO_RADIUS, AmbientOcclusion};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let target = Target::new(&gpu, GI_SIZE);
+        let mut frames = Vec::new();
+        for strength in [0.0, 1.0] {
+            let mut renderer = common::renderer(&gpu, 1);
+            let ao = AmbientOcclusion {
+                strength,
+                radius: AO_RADIUS / 2.0,
+            };
+            draw_gi_ao(&gpu, &mut renderer, &target, ao);
+            frames.push(block_on(read_rgba(&gpu, &target)).unwrap());
+        }
+        check_gi_ao(&frames[0], &frames[1]).unwrap_or_else(|e| {
+            panic!(
+                "{r:?}: {e}{}",
+                write_failure("gi-ao", r, GI_SIZE, &frames[1])
+            )
+        });
+    }
+}
+
+#[test]
+fn outlines_and_glows_draw_behind_their_nodes_and_over_what_is_behind() {
+    // `DECISIONS.md`, "3b-GI M8, shared distance-field effects".
+    use common::gi::{GI_SIZE, check_halos, draw_halos};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let target = Target::new(&gpu, GI_SIZE);
+        let mut renderer = common::renderer(&gpu, 1);
+        draw_halos(&gpu, &mut renderer, &target);
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        check_halos(&rgba)
+            .unwrap_or_else(|e| panic!("{r:?}: {e}{}", write_failure("halos", r, GI_SIZE, &rgba)));
+    }
+}
+
+#[test]
 fn gi_read_keeps_a_walls_far_side_off_its_dark_side() {
     // Design 3.2's occlusion-guarded upsample, at Medium.
     use common::gi::{GI_SIZE, check_gi_guard, draw_gi_guard};

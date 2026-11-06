@@ -1158,6 +1158,213 @@ pub fn check_gi_room(frame: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// An L of rock (a wall from x 0 to 8, y -24 to 24, and a floor from x 0 to 40, y 16 to 24) over a
+/// white backdrop under grey ambient, in a GI group with `ao`: the corner between them faces up and
+/// right, at (8, 16).
+pub fn draw_gi_ao(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    ao: engine_render::groups::AmbientOcclusion,
+) {
+    use engine_render::light::LightRange;
+    let mut atlas = AtlasBuilder::new(4);
+    atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    let mut group = LayerGroup::new(-10..=10);
+    group.ambient_occlusion = ao;
+    renderer.set_groups(vec![group]).unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GI_FULL,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom: 1.0,
+    });
+    let grey = Color::linear(0.5, 0.5, 0.5, 1.0);
+    scene
+        .set_lighting(vec![LightRange::new(-10..=10, grey)])
+        .unwrap();
+    add_backdrop(&mut scene);
+    for (x, y, across, down) in [(0.0, -24.0, 8.0, 48.0), (0.0, 16.0, 40.0, 8.0)] {
+        let rock = Visual::Sprite(Sprite {
+            size: (across, down),
+            ..white_sprite(1.0, Color::WHITE)
+        });
+        scene.add(Pass::World, None, 0, rock, Transform::at(x, y));
+    }
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// [`draw_gi_ao`]'s checks, `off` without AO and `on` with full strength: far from the rock the light
+/// is unchanged; beside the wall it is darker; darker still in the corner; and the floor's flat
+/// face, inside the rock, is unchanged.
+pub fn check_gi_ao(off: &[u8], on: &[u8]) -> Result<(), String> {
+    let (w, _) = GI_SIZE;
+    let red = |frame: &[u8], wx: i32, wy: i32| {
+        let (x, y) = ((wx + 48) as usize, (wy + 32) as usize);
+        Color::srgb8(frame[4 * (y * w as usize + x)], 0, 0, 255).r
+    };
+    let ratio = |wx, wy| red(on, wx, wy) / red(off, wx, wy).max(1e-6);
+    let far = ratio(-40, -28);
+    if (far - 1.0).abs() > 0.01 {
+        return Err(format!("far from the rock: {far} of the light without AO"));
+    }
+    let beside = ratio(10, -12);
+    if beside > 0.9 {
+        return Err(format!("beside the wall: {beside} of the light without AO"));
+    }
+    let corner = ratio(10, 14);
+    if corner >= beside {
+        return Err(format!(
+            "the corner {corner} isn't darker than beside the wall {beside}"
+        ));
+    }
+    let face = ratio(30, 18);
+    if (face - 1.0).abs() > 0.02 {
+        return Err(format!(
+            "the floor's flat face: {face} of the light without AO"
+        ));
+    }
+    Ok(())
+}
+
+/// Halos (M8) on a grey backdrop, all unlit: a blue square (x -30 to -20, y -10 to 0) drawn first;
+/// a white square (x -20 to 0, y -10 to 10) with a red outline 2 pixels wide; a green square (x -2
+/// to 6, y -4 to 4) drawn after, over its edge; a white square (x 20 to 30, y -10 to 0) with a
+/// gold glow of radius 8; and a white mesh square (x 20 to 30, y 6 to 16) with a cyan outline 2
+/// pixels wide. In one layer group, without GI.
+pub fn draw_halos(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    use engine_render::halo::{Glow, Outline};
+    use engine_render::scene::MeshId;
+    use engine_render::shapes;
+    let mut atlas = AtlasBuilder::new(4);
+    atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(gpu, &atlas).unwrap();
+    let square = shapes::Shape {
+        parts: vec![shapes::Part::fill(
+            shapes::Path::rect(0.0, 0.0, 10.0, 10.0),
+            shapes::Paint::Solid(Color::WHITE),
+        )],
+        pen: None,
+    };
+    renderer.add_shape(gpu, MeshId(920), square).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom: 1.0,
+    });
+    let grey = Color::linear(0.25, 0.25, 0.25, 1.0);
+    let squares = [
+        (-1, (-48.0, -32.0, 96.0, 64.0), grey),
+        (
+            0,
+            (-30.0, -10.0, 10.0, 10.0),
+            Color::linear(0.0, 0.0, 1.0, 1.0),
+        ),
+        (1, (-20.0, -10.0, 20.0, 20.0), Color::WHITE),
+        (2, (-2.0, -4.0, 8.0, 8.0), Color::linear(0.0, 1.0, 0.0, 1.0)),
+        (1, (20.0, -10.0, 10.0, 10.0), Color::WHITE),
+    ];
+    let mut nodes = Vec::new();
+    for (layer, (x, y, across, down), tint) in squares {
+        let art = Visual::Sprite(Sprite {
+            size: (across, down),
+            ..white_sprite(1.0, tint)
+        });
+        let node = scene.add(Pass::World, None, layer, art, Transform::at(x, y));
+        scene.set_lit(node, 0.0);
+        nodes.push(node);
+    }
+    let red = Color::linear(1.0, 0.0, 0.0, 1.0);
+    scene
+        .set_outline(nodes[2], Some(Outline::new(red, 2.0)))
+        .unwrap();
+    let gold = Color::linear(1.0, 0.7, 0.1, 1.0);
+    scene
+        .set_glow(nodes[4], Some(Glow::new(gold, 8.0)))
+        .unwrap();
+    let mesh = Visual::Mesh {
+        mesh: MeshId(920),
+        tint: Color::WHITE,
+    };
+    let node = scene.add(Pass::World, None, 1, mesh, Transform::at(20.0, 6.0));
+    scene.set_lit(node, 0.0);
+    let cyan = Color::linear(0.0, 1.0, 1.0, 1.0);
+    scene
+        .set_outline(node, Some(Outline::new(cyan, 2.0)))
+        .unwrap();
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// [`draw_halos`]' checks, by each pixel covering world x to x + 1 and y to y + 1.
+pub fn check_halos(frame: &[u8]) -> Result<(), String> {
+    let (w, _) = GI_SIZE;
+    let at = |wx: i32, wy: i32| {
+        let (x, y) = ((wx + 48) as usize, (wy + 32) as usize);
+        let i = 4 * (y * w as usize + x);
+        Color::srgb8(frame[i], frame[i + 1], frame[i + 2], 255)
+    };
+    let near = |name: &str, c: Color, want: [f32; 3]| {
+        let got = [c.r, c.g, c.b];
+        if got.iter().zip(want).any(|(g, w)| (g - w).abs() > 0.03) {
+            return Err(format!("{name}: {got:?}, expected {want:?}"));
+        }
+        Ok(())
+    };
+    near(
+        "the outline left of its square",
+        at(-21, 5),
+        [1.0, 0.0, 0.0],
+    )?;
+    near(
+        "the outline over the square behind",
+        at(-21, -5),
+        [1.0, 0.0, 0.0],
+    )?;
+    near("3 pixels out, past the outline", at(-23, 5), [0.25; 3])?;
+    near("inside the outlined square", at(-10, 0), [1.0; 3])?;
+    near(
+        "the square in front, over the outline",
+        at(1, 0),
+        [0.0, 1.0, 0.0],
+    )?;
+    near("past the glow", at(40, -5), [0.25; 3])?;
+    near("the mesh's outline", at(19, 10), [0.0, 1.0, 1.0])?;
+    near("past the mesh's outline", at(17, 10), [0.25; 3])?;
+    near("inside the mesh", at(25, 10), [1.0; 3])?;
+    let glow = at(30, -5);
+    if glow.r < 0.5 || glow.r <= glow.b + 0.2 {
+        return Err(format!("just past the glowing square: {glow:?}"));
+    }
+    let further = at(34, -5);
+    if !(further.r < glow.r && further.r > 0.26) {
+        return Err(format!(
+            "4 pixels past it {further:?}, against {glow:?} at 0"
+        ));
+    }
+    Ok(())
+}
+
 /// A wall one GI texel thick at Medium with a bright glow to its right, so the wall's texels take
 /// bright light from the right, and a mapped sprite beside a plain one on the left's shadow-free
 /// side, for [`check_gi_guard`].

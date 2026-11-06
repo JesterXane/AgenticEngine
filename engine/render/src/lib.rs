@@ -15,6 +15,7 @@ pub mod gi;
 pub mod glyphs;
 pub mod gpu;
 pub mod groups;
+pub mod halo;
 pub mod hdr;
 pub mod image;
 pub mod ktx2;

@@ -6,7 +6,7 @@ use engine_core::math::exp;
 use engine_render::color::Color;
 use engine_render::fog::{Fog, FogRange};
 use engine_render::groups::{
-    GroupFrame, LayerGroup, MAX_BLUR_TEXELS, blur_taps, guard_band, split, validate,
+    AO_RADIUS, GroupFrame, LayerGroup, MAX_BLUR_TEXELS, blur_taps, guard_band, split, validate,
 };
 use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
 use engine_render::transform::Transform;
@@ -63,6 +63,14 @@ fn a_new_group_has_full_scale_and_no_parallax_zoom_or_blur() {
 }
 
 #[test]
+fn a_new_group_has_no_ambient_occlusion() {
+    // `DECISIONS.md`, "3b-GI M8, shared distance-field effects": a strength and a radius per group.
+    let g = LayerGroup::new(-5..=5);
+    assert_eq!(g.ambient_occlusion.strength, 0.0);
+    assert_eq!(g.ambient_occlusion.radius, AO_RADIUS);
+}
+
+#[test]
 fn groups_are_checked_sorted_and_their_scale_rounded() {
     let mut far = LayerGroup::new(-100..=-10);
     far.scale = 0.53;
@@ -92,6 +100,18 @@ fn bad_groups_are_errors() {
         let mut g = LayerGroup::new(0..=1);
         g.blur = blur;
         assert!(validate(&[g]).unwrap_err().contains("blur"), "{blur}");
+    }
+    for strength in [-0.1, 1.5, f64::NAN] {
+        let mut g = LayerGroup::new(0..=1);
+        g.ambient_occlusion.strength = strength;
+        let e = validate(&[g]).unwrap_err();
+        assert!(e.contains("ambient occlusion"), "{strength}: {e}");
+    }
+    for reach in [-1.0, f64::NAN, f64::INFINITY] {
+        let mut g = LayerGroup::new(0..=1);
+        g.ambient_occlusion.radius = reach;
+        let e = validate(&[g]).unwrap_err();
+        assert!(e.contains("ambient occlusion"), "{reach}: {e}");
     }
     #[allow(clippy::reversed_empty_ranges)]
     let empty = LayerGroup::new(5..=1);

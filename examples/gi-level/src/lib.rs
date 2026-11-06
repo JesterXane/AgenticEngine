@@ -13,6 +13,7 @@
 pub mod host;
 
 use engine_core::math;
+use engine_core::world::Handle;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::bloom::Bloom;
 use engine_render::color::Color;
@@ -21,6 +22,7 @@ use engine_render::fog::{Fog, FogRange};
 use engine_render::gi::{Gi, GiDomain, GiNode, GiPreset, GiSky};
 use engine_render::gpu::Gpu;
 use engine_render::groups::LayerGroup;
+use engine_render::halo::{Glow, Outline};
 use engine_render::image::Image;
 use engine_render::light::{Light, LightRange, PointLight, Ray};
 use engine_render::renderer::Renderer;
@@ -516,7 +518,9 @@ pub fn groups() -> Vec<LayerGroup> {
     far.scale = 0.5;
     far.blur = 2.5;
     far.bloom = 0.0;
-    let cavern = LayerGroup::new(-50..=50);
+    let mut cavern = LayerGroup::new(-50..=50);
+    // Ambient occlusion from GI's field (3b-GI M8): a strength chosen for this level by eye.
+    cavern.ambient_occlusion.strength = 0.6;
     let mut near = LayerGroup::new(NEAR_LAYER..=NEAR_LAYER);
     near.parallax = (1.45, 1.15);
     near.blur = 3.0;
@@ -544,7 +548,7 @@ struct Build<'a> {
 }
 
 impl Build<'_> {
-    fn mesh(&mut self, layer: i32, mesh: MeshId, at: (f64, f64), node: Option<GiNode>) {
+    fn mesh(&mut self, layer: i32, mesh: MeshId, at: (f64, f64), node: Option<GiNode>) -> Handle {
         let visual = Visual::Mesh {
             mesh,
             tint: Color::WHITE,
@@ -553,6 +557,7 @@ impl Build<'_> {
             .scene
             .add(Pass::World, None, layer, visual, Transform::at(at.0, at.1));
         self.scene.set_gi(handle, node).expect("a valid GI node");
+        handle
     }
 
     /// A soft glow of `size` around `at`, its own light, not lit by anything.
@@ -738,12 +743,15 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     // The crystal: an emitter, its light reddening the pale wall beside it.
     let crystal_y = floor_at(CRYSTAL_AT) + 4.0;
     let glow = Color::linear(3.2, 0.5, 2.2, 1.0);
-    b.mesh(
+    let crystal = b.mesh(
         PROP_LAYER,
         CRYSTAL,
         (CRYSTAL_AT, crystal_y),
         Some(GiNode::emitter(glow)),
     );
+    // A halo round it (3b-GI M8); its emitter color is what GI sees.
+    let halo = Glow::new(Color::linear(1.2, 0.25, 0.9, 1.0), 14.0);
+    b.scene.set_glow(crystal, Some(halo)).expect("a valid glow");
 
     // The lantern: a chain, its lit glass and a point light.
     let top = (LANTERN_AT.0, LANTERN_AT.1);
@@ -828,6 +836,11 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     b.scene
         .set_gi(node, Some(GiNode::none()))
         .expect("a valid GI node");
+    // A pale outline, so the dark cloak reads against the shaft (3b-GI M8).
+    let outline = Outline::new(Color::linear(0.55, 0.68, 0.75, 1.0), 1.5);
+    b.scene
+        .set_outline(node, Some(outline))
+        .expect("a valid outline");
 
     // Dusty light down through the gap: a shaft in the air, and shape light where it lands.
     let shaft = Ray {

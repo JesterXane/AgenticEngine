@@ -203,6 +203,70 @@ fn item(scene: &mut Scene, layer: i32, visual: Visual, gi: Option<GiNode>) -> Dr
 const DEFAULT: Occlusion = Occlusion::Binary { threshold: 0.5 };
 
 #[test]
+fn a_glowing_node_emits_its_glow_color_unless_its_gi_says_otherwise() {
+    // `DECISIONS.md`, "3b-GI M8, shared distance-field effects": a node's glow lights what's
+    // around it, as an emitter node's color does.
+    use engine_render::halo::Glow;
+    let mut scene = Scene::default();
+    let ranges = validate(&[
+        GiLayers::occluding(0..=0),
+        GiLayers::emissive_only(1..=1),
+        GiLayers::none(2..=2),
+    ])
+    .unwrap();
+    let gold = Color::linear(1.0, 0.7, 0.1, 1.0);
+    let lava = Color::linear(4.0, 1.2, 0.2, 1.0);
+    let glowing = |scene: &mut Scene, layer: i32, gi: Option<GiNode>| {
+        let handle = scene.add(
+            Pass::World,
+            None,
+            layer,
+            sprite(Color::WHITE),
+            Transform::IDENTITY,
+        );
+        scene.set_gi(handle, gi).unwrap();
+        scene.set_glow(handle, Some(Glow::new(gold, 8.0))).unwrap();
+        let frame = scene.frame(1.0, VIEWPORT);
+        let found = frame.world.items.iter().find(|i| i.node == handle).cloned();
+        scene.remove(handle);
+        role(&found.unwrap(), &ranges)
+    };
+    let both = |occludes| Role {
+        occludes,
+        emits: Some(Emission::Color(gold)),
+        albedo: None,
+    };
+    assert_eq!(
+        glowing(&mut scene, 0, None),
+        both(Some(DEFAULT)),
+        "occluding"
+    );
+    assert_eq!(glowing(&mut scene, 1, None), both(None), "emissive only");
+    assert_eq!(glowing(&mut scene, 2, None), both(None), "a none layer");
+    assert_eq!(
+        glowing(&mut scene, 0, Some(GiNode::none())),
+        Role::NONE,
+        "a node out of GI"
+    );
+    let emitter = glowing(&mut scene, 0, Some(GiNode::emitter(lava)));
+    assert_eq!(
+        emitter.emits,
+        Some(Emission::Color(lava)),
+        "its own color wins"
+    );
+    let occluder = glowing(
+        &mut scene,
+        2,
+        Some(GiNode::occluder(Occlusion::Transmittance)),
+    );
+    assert_eq!(
+        occluder,
+        both(Some(Occlusion::Transmittance)),
+        "an occluder override"
+    );
+}
+
+#[test]
 fn each_item_occludes_and_emits_by_the_decided_rules() {
     let mut scene = Scene::default();
     let ranges = validate(&[
