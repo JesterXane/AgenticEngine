@@ -27,6 +27,10 @@ pub const BAND_NAMES: [&str; 4] = ["High", "Medium", "Low", "Off"];
 /// How the bands are worked out: how often, in steps, and the settings. A pass looks at every row, so it
 /// runs four times a second rather than every step.
 const LOD_EVERY: u64 = 15;
+/// How many times a second the bands are worked out.
+pub const LOD_HZ: u64 = STEP_HZ as u64 / LOD_EVERY;
+/// How far past a limit a row's score goes before it changes band.
+pub const LOD_MARGIN: f32 = 0.10;
 
 macro_rules! hashed {
     ($name:ident { $($field:ident: $kind:ty),+ }) => {
@@ -343,7 +347,7 @@ impl Crowd {
             limits: [170.0, 420.0, 760.0],
             max_counts: [9_000, 34_000, u32::MAX],
             invisible_drop: 1,
-            margin: 0.10,
+            margin: LOD_MARGIN,
         });
         let mut rng = Pcg32::new(config.seed, 3);
         let unit = |rng: &mut Pcg32| rng.next_u32() as f32 / u32::MAX as f32;

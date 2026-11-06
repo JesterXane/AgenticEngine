@@ -441,9 +441,14 @@ The plan's Phase 1 showcase (`docs/design/ecs.md`, "Build order"). A crowd of 10
 
 - `cargo run -p ecs-crowd --bin ecs-crowd-window --release`: the crowd in a window. Space pauses it.
 - `cargo run -p ecs-crowd --bin ecs-crowd-shots --release -- <folder>`: real renders at four stages, then the same frame reached on one thread and on every core, compared pixel by pixel. It fails if they differ.
-- `cargo xtask web-crowd <folder>`: both web builds of it in the pinned Chrome, with their hashes compared, saving what each draws.
+- `cargo xtask web-crowd <folder>`: both web builds of it in the pinned Chrome, with their hashes compared, saving what each canvas draws with the crowd held at step 240 (`?stop=240` on the page), so both show one frame.
 
-**What's on screen:** a dot per row colored by band; the camera and each band's limit; each band's rows with its declared and measured rate; the last step's systems in lanes, one per thread, placed by when they ran; and the world hash, thread count, chunk occupancy and timings.
+**What's on screen:** a dot per row colored by band; the camera, a line of marks the way it faces, and each band's limit, as outlined marks; each band's rows with its declared and measured rate, and the band changes since the start; the last step's systems in lanes, one per thread with the main thread on top, placed by when they ran; and the world hash, thread count, chunk occupancy and timings. "First start to last end" is the lanes' span, and "summed" is the systems' times added up.
+
+- **Lanes:** a box is at least 8 pixels wide, and boxes in one lane keep their order without covering each other, so a short system shows at the cost of exact placement. A lane is at most 24 pixels tall.
+- **Rings:** a row changes band 10% past a limit, and bands are worked out four times a second, so band edges sit near the rings, not on them. The key says so.
+
+These follow the independent review of its renders (`DECISIONS.md`, "ECS Phase 1 showcase fixes").
 
 **The schedule** uses all of Phase 1: phases, ordered and side-by-side systems, a run condition, rates per band and the shared LOD system. `update_bands` runs four times a second, since each pass looks at every row.
 

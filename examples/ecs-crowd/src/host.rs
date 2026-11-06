@@ -22,6 +22,7 @@ pub struct CrowdGame {
     crowd: Crowd,
     view: CrowdView,
     paused: bool,
+    stop: Option<u64>,
 }
 
 impl CrowdGame {
@@ -30,7 +31,30 @@ impl CrowdGame {
             crowd: Crowd::new(config),
             view: CrowdView::new(),
             paused: false,
+            stop: None,
         }
+    }
+
+    /// Holds the crowd at this step and keeps drawing it, so two builds can show the same frame.
+    pub fn stopping_at(mut self, stop: Option<u64>) -> CrowdGame {
+        self.stop = stop;
+        self
+    }
+
+    /// Takes a step, unless the crowd has reached its stop.
+    pub fn advance(&mut self) {
+        if self
+            .stop
+            .is_some_and(|stop| self.crowd.step_number() >= stop)
+        {
+            return;
+        }
+        self.crowd.step();
+        STEPS_RUN.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn crowd(&self) -> &Crowd {
+        &self.crowd
     }
 }
 
@@ -74,8 +98,7 @@ impl Game for CrowdGame {
             self.paused = !self.paused;
         }
         if !self.paused {
-            self.crowd.step();
-            STEPS_RUN.fetch_add(1, Ordering::Relaxed);
+            self.advance();
         }
     }
 

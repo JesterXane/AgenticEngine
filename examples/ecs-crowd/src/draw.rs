@@ -2,7 +2,7 @@
 //! marked; and to the right, each band's rows and rates, the last step's systems in lanes by worker, and
 //! the numbers. Everything is made in code.
 
-use crate::sim::{BAND_NAMES, Crowd, DECLARED_HZ, Dot, HALF_FIELD};
+use crate::sim::{BAND_NAMES, Crowd, DECLARED_HZ, Dot, HALF_FIELD, LOD_HZ, LOD_MARGIN};
 use engine_core::world::Handle;
 use engine_ecs::lod::Band;
 use engine_ecs::schedule::Phase;
@@ -24,12 +24,21 @@ pub const CLEAR: Color = Color {
     b: 0.016,
     a: 1.0,
 };
-/// Where the panel starts, past the field.
-const PANEL_X: f64 = 1420.0;
-const PANEL_WIDTH: f64 = 480.0;
-/// The lanes' place and each lane's height with its gap. 16 lanes fill it, and more lanes are thinner.
-const LANES_TOP: f64 = 326.0;
-const LANES_HEIGHT: f64 = 220.0;
+/// Where the panel starts, past the field, and how wide it is.
+pub const PANEL_X: f64 = 1420.0;
+pub const PANEL_WIDTH: f64 = 480.0;
+/// The lanes' place. More lanes are thinner, and a lane is never taller than [`MOST_LANE_HEIGHT`].
+const LANES_TOP: f64 = 348.0;
+const LANES_HEIGHT: f64 = 200.0;
+/// The tallest a lane gets, with its gap, so one thread's lane doesn't fill the whole area.
+pub const MOST_LANE_HEIGHT: f64 = 24.0;
+/// The narrowest a system's box gets, so one that took almost no time still shows.
+pub const MIN_BOX: f64 = 8.0;
+/// The gap between boxes in a lane.
+const BOX_GAP: f64 = 1.0;
+/// A ring mark's size, and its dark outline's, so it stands out on dots of its own color.
+const RING_FILL: f64 = 5.0;
+const RING_OUTLINE: f64 = 8.0;
 /// How tall a line of the panel's 20-point text is, measured on a render at a line height of 1.
 const LINE: f64 = 27.3;
 const BANDS_TOP: f64 = 62.0;
@@ -65,6 +74,61 @@ const KEY_TEXT: TextId = TextId(5);
 
 const METRICS: &str = include_str!("../../../assets/fonts/noto-sans.msdf.txt");
 const PAGE: &[u8] = include_bytes!("../../../assets/fonts/noto-sans-0.msdf.png");
+
+/// A band's dots' tint: its color at its brightness.
+pub fn dot_tint(band: Band) -> [f32; 3] {
+    let [r, g, b] = BAND_COLORS[band as usize];
+    let glow = BAND_GLOW[band as usize];
+    [r * glow, g * glow, b * glow]
+}
+
+/// A band's swatch beside its line in the panel. Low's and Off's dots are dim enough that their full
+/// colors read as other colors, so their swatches are their dots' tints.
+pub fn swatch_color(band: Band) -> [f32; 3] {
+    match band {
+        Band::Low | Band::Off => dot_tint(band),
+        _ => BAND_COLORS[band as usize],
+    }
+}
+
+/// The key under the numbers. A band's maximum count never binds in the showcase's frames, so the key
+/// leaves it out.
+pub fn key_text() -> String {
+    let margin = LOD_MARGIN * 100.0;
+    format!(
+        "dot color: its band. White square: the camera,\n\
+         white marks: where it faces. Rows well behind\n\
+         it are out of view and drop one band. Dotted\n\
+         rings: each band's limit; a row changes band\n\
+         {margin:.0}% past one, and bands are worked out\n\
+         {LOD_HZ} times a second. An out of place speck of a\n\
+         nearer band: a row three times as important"
+    )
+}
+
+/// What the lanes are, over them.
+pub fn lanes_caption(span_ms: f64) -> String {
+    format!(
+        "last step's systems, first start to last end\n\
+         {span_ms:.2} ms. A lane per thread, main thread on top:\n\
+         white input, green pre-physics,\n\
+         orange physics, blue post-physics"
+    )
+}
+
+/// How far apart the heading marks are, and how many.
+const HEADING_GAP: f32 = 30.0;
+const HEADING_MARKS: usize = 6;
+
+/// Points on a line ahead of the camera, the way it faces.
+pub fn heading_points(camera: (f32, f32), facing: (f32, f32)) -> Vec<(f32, f32)> {
+    (1..=HEADING_MARKS)
+        .map(|mark| {
+            let along = mark as f32 * HEADING_GAP;
+            (camera.0 + facing.0 * along, camera.1 + facing.1 * along)
+        })
+        .collect()
+}
 
 fn dot_visual(band: usize) -> Visual {
     let [r, g, b] = BAND_COLORS[band];
@@ -132,15 +196,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     renderer.set_text(BANDS_TEXT, TextSpec::new(FONT, "", 22.0))?;
     renderer.set_text(LANES_TEXT, TextSpec::new(FONT, "", 20.0))?;
     renderer.set_text(HUD_TEXT, TextSpec::new(FONT, "", 20.0))?;
-    let mut key = TextSpec::new(
-        FONT,
-        "dot color: its band; white square: the camera\n\
-         dotted rings: each band's limit\n\
-         behind the camera: one band lower, not in view\n\
-         out of place dots: rows three times as important\n\
-         or pushed down by a band's maximum count",
-        20.0,
-    );
+    let mut key = TextSpec::new(FONT, &key_text(), 20.0);
     key.line_height = 1.0;
     renderer.set_text(KEY_TEXT, key)?;
     set_overlay(renderer, true)
@@ -166,7 +222,10 @@ pub fn bands_text(crowd: &Crowd) -> String {
             BAND_NAMES[band], rows[band], DECLARED_HZ[band], measured[band]
         ));
     }
-    text.push_str(&format!("rows that changed band: {}", crowd.band_changes()));
+    text.push_str(&format!(
+        "band changes since start: {}",
+        crowd.band_changes()
+    ));
     text
 }
 
@@ -197,7 +256,7 @@ pub fn hud_text(crowd: &Crowd, sync_ms: f64) -> String {
         "{}\n\
          threads {}, deterministic {}\n\
          chunks {}, {fill:.0}% full\n\
-         systems' time, last step {systems:.2} ms\n\
+         systems' time summed, last step {systems:.2} ms\n\
          applying commands, mean per step {:.3} ms\n\
          scene sync {sync_ms:.2} ms",
         fixed_text(crowd),
@@ -249,6 +308,61 @@ pub fn lane_boxes(crowd: &Crowd) -> (Vec<LaneBox>, f64) {
     (boxes, span / 1e6)
 }
 
+/// Where a system's box goes in the panel, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LaneRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// How far apart lanes are, for this many threads.
+fn lane_step(lanes: usize) -> f64 {
+    (LANES_HEIGHT / lanes.max(1) as f64).min(MOST_LANE_HEIGHT)
+}
+
+/// Places boxes in the panel, in the order given. Each is at least [`MIN_BOX`] wide, and boxes in one
+/// lane keep their order without covering each other, so a box can sit a little later than its system
+/// began: a short system shows, at the cost of exact placement.
+pub fn lane_rects(boxes: &[LaneBox], lanes: usize) -> Vec<LaneRect> {
+    let step = lane_step(lanes);
+    let mut rects: Vec<LaneRect> = boxes
+        .iter()
+        .map(|found| LaneRect {
+            x: found.start * PANEL_WIDTH,
+            y: LANES_TOP + f64::from(found.worker) * step,
+            width: (found.width * PANEL_WIDTH).max(MIN_BOX),
+            height: (step - 2.0).max(1.0),
+        })
+        .collect();
+    let mut workers: Vec<u32> = boxes.iter().map(|found| found.worker).collect();
+    workers.sort_unstable();
+    workers.dedup();
+    for worker in workers {
+        let mut order: Vec<usize> = (0..boxes.len())
+            .filter(|&i| boxes[i].worker == worker)
+            .collect();
+        order.sort_by(|&a, &b| boxes[a].start.total_cmp(&boxes[b].start).then(a.cmp(&b)));
+        // Forward, each starts past the last one's end; then back from the panel's end, each ends
+        // before the next one starts.
+        let mut end = 0.0_f64;
+        for &i in &order {
+            rects[i].x = rects[i].x.max(end);
+            end = rects[i].x + rects[i].width + BOX_GAP;
+        }
+        let mut limit = PANEL_WIDTH;
+        for &i in order.iter().rev() {
+            rects[i].x = rects[i].x.min(limit - rects[i].width).max(0.0);
+            limit = rects[i].x - BOX_GAP;
+        }
+    }
+    for rect in &mut rects {
+        rect.x += PANEL_X;
+    }
+    rects
+}
+
 /// The retained scene: pools of nodes that follow the simulation, outside its state.
 pub struct CrowdView {
     scene: Scene,
@@ -256,6 +370,10 @@ pub struct CrowdView {
     shown: Vec<Option<usize>>,
     visible_dots: usize,
     camera_marks: Vec<(Handle, f32, f32)>,
+    /// How many ring marks there are, each an outline under a fill.
+    ring_count: usize,
+    /// The marks ahead of the camera, each an outline under a fill.
+    heading: Vec<Handle>,
     boxes: Vec<Handle>,
     lane_backs: Vec<Handle>,
     panel: Vec<Handle>,
@@ -286,7 +404,7 @@ impl CrowdView {
             (BANDS_TEXT, (PANEL_X, BANDS_TOP)),
             (LANES_TEXT, (PANEL_X, 234.0)),
             (HUD_TEXT, (PANEL_X, 556.0)),
-            (KEY_TEXT, (PANEL_X, 816.0)),
+            (KEY_TEXT, (PANEL_X, 790.0)),
         ];
         for (text, at) in texts {
             panel.push(scene.add(
@@ -304,13 +422,16 @@ impl CrowdView {
             ));
         }
         // A swatch beside each band's line.
-        for (band, color) in BAND_COLORS.iter().enumerate() {
-            let at = (PANEL_X + 2.0, BANDS_TOP + (band as f64 + 1.5) * LINE + 2.0);
+        for (row, band) in [Band::High, Band::Medium, Band::Low, Band::Off]
+            .into_iter()
+            .enumerate()
+        {
+            let at = (PANEL_X + 2.0, BANDS_TOP + (row as f64 + 1.5) * LINE + 2.0);
             panel.push(scene.add(
                 Pass::Screen,
                 None,
                 3,
-                solid_visual((22.0, 14.0), (0.0, 0.5), opaque(*color)),
+                solid_visual((22.0, 14.0), (0.0, 0.5), opaque(swatch_color(band))),
                 Transform {
                     translation: at,
                     ..Transform::IDENTITY
@@ -355,6 +476,8 @@ impl CrowdView {
             shown: Vec::new(),
             visible_dots: 0,
             camera_marks: Vec::new(),
+            ring_count: 0,
+            heading: Vec::new(),
             boxes,
             lane_backs: Vec::new(),
             panel,
@@ -372,6 +495,11 @@ impl CrowdView {
 
     pub fn sync_ms(&self) -> f64 {
         self.sync_ms
+    }
+
+    /// Each ring mark's outline and fill size, for tests.
+    pub fn ring_marks(&self) -> Vec<(f64, f64)> {
+        vec![(RING_OUTLINE, RING_FILL); self.ring_count]
     }
 
     /// Makes the scene match what the crowd gathered for this frame.
@@ -426,30 +554,66 @@ impl CrowdView {
             for (band, limit) in limits.iter().enumerate() {
                 let marks = 96;
                 for mark in 0..marks {
-                    let angle = mark as f32 / marks as f32 * std::f32::consts::TAU;
-                    let handle = self.scene.add(
-                        Pass::World,
-                        None,
-                        2,
-                        solid_visual((3.0, 3.0), (0.5, 0.5), opaque(BAND_COLORS[band])),
-                        Transform::IDENTITY,
-                    );
-                    let angle = f64::from(angle);
-                    self.camera_marks.push((
-                        handle,
+                    let angle = f64::from(mark as f32 / marks as f32 * std::f32::consts::TAU);
+                    let at = (
                         engine_core::math::cos(angle) as f32 * limit,
                         engine_core::math::sin(angle) as f32 * limit,
-                    ));
+                    );
+                    let layers = [
+                        (2, RING_OUTLINE, opaque([0.0, 0.0, 0.0])),
+                        (3, RING_FILL, opaque(BAND_COLORS[band])),
+                    ];
+                    for (layer, size, tint) in layers {
+                        let handle = self.scene.add(
+                            Pass::World,
+                            None,
+                            layer,
+                            solid_visual((size, size), (0.5, 0.5), tint),
+                            Transform::IDENTITY,
+                        );
+                        self.camera_marks.push((handle, at.0, at.1));
+                    }
+                    self.ring_count += 1;
                 }
             }
             let center = self.scene.add(
                 Pass::World,
                 None,
-                2,
+                3,
                 solid_visual((12.0, 12.0), (0.5, 0.5), Color::WHITE),
                 Transform::IDENTITY,
             );
             self.camera_marks.push((center, 0.0, 0.0));
+            for _ in 0..HEADING_MARKS {
+                let layers = [
+                    (2, RING_OUTLINE, opaque([0.0, 0.0, 0.0])),
+                    (3, RING_FILL, Color::WHITE),
+                ];
+                for (layer, size, tint) in layers {
+                    let handle = self.scene.add(
+                        Pass::World,
+                        None,
+                        layer,
+                        solid_visual((size, size), (0.5, 0.5), tint),
+                        Transform::IDENTITY,
+                    );
+                    self.heading.push(handle);
+                }
+            }
+        }
+        let ahead = heading_points((camera.x, camera.y), (camera.facing_x, camera.facing_y));
+        for (pair, (x, y)) in self.heading.chunks(2).zip(ahead) {
+            let on_field = x.abs() <= HALF_FIELD.0 && y.abs() <= HALF_FIELD.1;
+            for handle in pair {
+                self.scene.set_visible(*handle, on_field);
+                self.scene.teleport(
+                    *handle,
+                    Transform {
+                        translation: (f64::from(x), f64::from(y)),
+                        ..Transform::IDENTITY
+                    },
+                );
+            }
         }
         for (handle, dx, dy) in &self.camera_marks {
             let (x, y) = (camera.x + dx, camera.y + dy);
@@ -468,7 +632,7 @@ impl CrowdView {
 
     fn sync_lanes(&mut self, crowd: &Crowd) {
         let lanes = crowd.world().threads().max(1) as usize;
-        let step = LANES_HEIGHT / lanes as f64;
+        let step = lane_step(lanes);
         while self.lane_backs.len() < lanes {
             let i = self.lane_backs.len();
             self.lane_backs.push(self.scene.add(
@@ -487,8 +651,9 @@ impl CrowdView {
             ));
         }
         let (boxes, _) = lane_boxes(crowd);
+        let rects = lane_rects(&boxes, lanes);
         for (i, handle) in self.boxes.iter().enumerate() {
-            let Some(found) = boxes.get(i) else {
+            let (Some(found), Some(rect)) = (boxes.get(i), rects.get(i)) else {
                 self.scene.set_visible(*handle, false);
                 continue;
             };
@@ -496,19 +661,15 @@ impl CrowdView {
                 .iter()
                 .find(|(phase, _)| *phase == found.phase)
                 .map_or([1.0, 1.0, 1.0], |(_, color)| *color);
-            let width = (found.width * PANEL_WIDTH).max(3.0);
             self.scene.set_visible(*handle, true);
             self.scene.set_visual(
                 *handle,
-                solid_visual((width, (step - 2.0).max(1.0)), (0.0, 0.0), opaque(color)),
+                solid_visual((rect.width, rect.height), (0.0, 0.0), opaque(color)),
             );
             self.scene.teleport(
                 *handle,
                 Transform {
-                    translation: (
-                        PANEL_X + found.start * PANEL_WIDTH,
-                        LANES_TOP + f64::from(found.worker) * step,
-                    ),
+                    translation: (rect.x, rect.y),
                     ..Transform::IDENTITY
                 },
             );
@@ -526,15 +687,7 @@ impl CrowdView {
     pub fn set_text(&mut self, renderer: &mut Renderer, crowd: &Crowd) -> Result<(), String> {
         self.set_bands(renderer, crowd)?;
         let (_, span_ms) = lane_boxes(crowd);
-        let mut lanes = TextSpec::new(
-            FONT,
-            &format!(
-                "last step's systems, {span_ms:.2} ms across,\n\
-                 one lane per thread: white input, green pre-\n\
-                 physics, orange physics, blue post-physics"
-            ),
-            20.0,
-        );
+        let mut lanes = TextSpec::new(FONT, &lanes_caption(span_ms), 20.0);
         lanes.line_height = 1.0;
         renderer.set_text(LANES_TEXT, lanes)?;
         let mut hud = TextSpec::new(FONT, &hud_text(crowd, self.sync_ms), 20.0);

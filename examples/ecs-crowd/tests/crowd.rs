@@ -230,6 +230,167 @@ fn the_lanes_use_more_than_one_worker_when_threads_are_there() {
     }
 }
 
+fn lane(worker: u32, start: f64, width: f64) -> ecs_crowd::draw::LaneBox {
+    ecs_crowd::draw::LaneBox {
+        worker,
+        start,
+        width,
+        phase: engine_ecs::schedule::Phase::Physics,
+    }
+}
+
+#[test]
+fn a_short_system_keeps_a_box_wide_enough_to_see_and_nothing_covers_it() {
+    use ecs_crowd::draw::{MIN_BOX, lane_rects};
+    // The input system's real share, then a long one that starts right after it.
+    let rects = lane_rects(&[lane(0, 0.0, 0.002), lane(0, 0.003, 0.3)], 22);
+    assert!(rects[0].width >= MIN_BOX, "{rects:?}");
+    assert!(rects[1].x >= rects[0].x + rects[0].width, "{rects:?}");
+    assert!(rects[1].width >= 0.3 * ecs_crowd::draw::PANEL_WIDTH - 1e-9);
+}
+
+#[test]
+fn boxes_stay_in_the_panel_and_in_order() {
+    use ecs_crowd::draw::{PANEL_WIDTH, PANEL_X, lane_rects};
+    let boxes = [
+        lane(1, 0.5, 0.2),
+        lane(1, 0.99, 0.0001),
+        lane(1, 0.995, 0.0001),
+        lane(2, 0.0, 1.0),
+    ];
+    let rects = lane_rects(&boxes, 4);
+    for rect in &rects {
+        assert!(rect.x >= PANEL_X - 1e-9, "{rects:?}");
+        assert!(
+            rect.x + rect.width <= PANEL_X + PANEL_WIDTH + 1e-9,
+            "{rects:?}"
+        );
+    }
+    // Pushed back from the end, the late ones still keep their order without overlapping.
+    assert!(rects[1].x + rects[1].width <= rects[2].x, "{rects:?}");
+    assert!(rects[0].x + rects[0].width <= rects[1].x, "{rects:?}");
+}
+
+#[test]
+fn a_lane_is_placed_by_its_worker_and_no_taller_than_the_cap() {
+    use ecs_crowd::draw::{MOST_LANE_HEIGHT, lane_rects};
+    let one = lane_rects(&[lane(0, 0.0, 1.0)], 1);
+    assert!(one[0].height <= MOST_LANE_HEIGHT, "{one:?}");
+    let many = lane_rects(&[lane(0, 0.0, 0.5), lane(3, 0.0, 0.5)], 22);
+    assert!(many[1].y > many[0].y, "{many:?}");
+    assert_eq!(many[0].height, many[1].height);
+}
+
+#[test]
+fn the_lanes_caption_names_the_main_thread_and_each_phase() {
+    let caption = ecs_crowd::draw::lanes_caption(12.25);
+    assert!(
+        caption.lines().all(|line| line.chars().count() <= 49),
+        "{caption}"
+    );
+    for word in [
+        "12.25 ms",
+        "first start to last end",
+        "main thread",
+        "white input",
+        "green pre-physics",
+        "orange physics",
+        "blue post-physics",
+    ] {
+        assert!(caption.contains(word), "{word}: {caption}");
+    }
+}
+
+#[test]
+fn the_band_changes_line_counts_changes_not_rows() {
+    let mut crowd = crowd(2_000, 1, true);
+    run(&mut crowd, 2);
+    let text = ecs_crowd::draw::bands_text(&crowd);
+    assert!(text.contains("band changes since start: "), "{text}");
+    assert!(!text.contains("rows that changed"), "{text}");
+}
+
+#[test]
+fn the_systems_time_says_its_summed() {
+    let mut crowd = crowd(1_000, 1, true);
+    run(&mut crowd, 2);
+    let text = ecs_crowd::draw::hud_text(&crowd, 0.0);
+    assert!(text.contains("systems' time summed, last step"), "{text}");
+}
+
+#[test]
+fn the_dim_bands_swatches_match_their_dots_and_the_others_keep_their_color() {
+    use ecs_crowd::draw::{band_color, dot_tint, swatch_color};
+    for band in [Band::Low, Band::Off] {
+        assert_eq!(swatch_color(band), dot_tint(band), "{band:?}");
+    }
+    for band in [Band::High, Band::Medium] {
+        assert_eq!(swatch_color(band), band_color(band), "{band:?}");
+    }
+}
+
+#[test]
+fn the_heading_marks_run_ahead_of_the_camera_the_way_it_faces() {
+    use ecs_crowd::draw::heading_points;
+    for (facing_x, facing_y) in [(1.0, 0.0), (0.0, -1.0), (0.6, 0.8)] {
+        let points = heading_points((100.0, 50.0), (facing_x, facing_y));
+        assert!(points.len() >= 4, "{points:?}");
+        let mut last = 0.0;
+        for (x, y) in &points {
+            let (dx, dy) = (x - 100.0, y - 50.0);
+            let along = dx * facing_x + dy * facing_y;
+            let across = dx * facing_y - dy * facing_x;
+            assert!(along > last, "{points:?}");
+            assert!(across.abs() < 1e-3, "{points:?}");
+            last = along;
+        }
+    }
+}
+
+#[test]
+fn the_key_gives_the_crowds_real_margin_and_update_rate() {
+    let crowd = crowd(1_000, 1, true);
+    let key = ecs_crowd::draw::key_text();
+    let margin = format!("{:.0}%", crowd.settings().margin * 100.0);
+    let rate = format!("{} times a second", ecs_crowd::LOD_HZ);
+    assert!(key.contains(&margin), "{margin}: {key}");
+    assert!(key.contains(&rate), "{rate}: {key}");
+    assert!(key.lines().all(|line| line.chars().count() <= 49), "{key}");
+    assert!(key.lines().count() <= 7, "{key}");
+    for word in ["where it faces", "three times as important"] {
+        assert!(key.contains(word), "{word}: {key}");
+    }
+}
+
+#[test]
+fn every_ring_mark_has_an_outline() {
+    use ecs_crowd::draw::CrowdView;
+    let mut crowd = crowd(1_000, 1, true);
+    run(&mut crowd, 2);
+    crowd.frame();
+    let mut view = CrowdView::new();
+    view.sync(&crowd);
+    let marks = view.ring_marks();
+    assert_eq!(marks.len(), 3 * 96, "{}", marks.len());
+    for (outline, fill) in marks {
+        assert!(outline > fill && fill >= 5.0, "{outline} {fill}");
+    }
+}
+
+#[test]
+fn a_game_told_to_stop_holds_at_that_step() {
+    let mut game = ecs_crowd::host::CrowdGame::new(CrowdConfig {
+        rows: 500,
+        threads: Threads::Exactly(1),
+        ..CrowdConfig::default()
+    })
+    .stopping_at(Some(5));
+    for _ in 0..12 {
+        game.advance();
+    }
+    assert_eq!(game.crowd().step_number(), 5);
+}
+
 #[test]
 fn the_view_draws_a_dot_per_row_and_follows_a_smaller_crowd() {
     use ecs_crowd::draw::CrowdView;

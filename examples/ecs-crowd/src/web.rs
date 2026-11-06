@@ -12,11 +12,13 @@ thread_local! {
     static CHECK: RefCell<Option<Crowd>> = const { RefCell::new(None) };
 }
 
-/// Starts the crowd in this page's window.
+/// Starts the crowd in this page's window. A stop above zero holds it at that step, still drawing.
 #[wasm_bindgen]
-pub fn start_crowd() {
+pub fn start_crowd(stop: f64) {
     engine_host::web_threads::install();
-    if let Err(error) = engine_host::run(CrowdGame::default()) {
+    let stop = (stop > 0.0).then_some(stop as u64);
+    let game = CrowdGame::new(CrowdConfig::default()).stopping_at(stop);
+    if let Err(error) = engine_host::run(game) {
         wasm_bindgen::throw_str(&error);
     }
 }

@@ -192,6 +192,38 @@ fn json_string_field(json: &str, key: &str) -> Option<String> {
     None
 }
 
+/// An element's id in chromedriver's answer to finding it. The key is WebDriver's fixed name for an
+/// element reference, as chromedriver 156's own answer spelled it on Nov 6.
+fn element_id(json: &str) -> Option<String> {
+    json_string_field(json, "element-6066-11e4-a52e-4f735466cecf")
+}
+
+/// The page size the crowd's renders are taken at: the showcase's own, so the canvas has no bars.
+const CROWD_VIEWPORT: (u32, u32) = (1920, 1080);
+
+/// The window size that gives the page `want`, from a window's size and the page it gave: the browser
+/// keeps the difference for itself.
+fn window_for_viewport(window: (u32, u32), page: (u32, u32), want: (u32, u32)) -> (u32, u32) {
+    (
+        (window.0 + want.0).saturating_sub(page.0),
+        (window.1 + want.1).saturating_sub(page.1),
+    )
+}
+
+/// A page's size from `innerWidth x innerHeight`, as `WIDTHxHEIGHT`.
+fn viewport_of(text: &str) -> Option<(u32, u32)> {
+    let (width, height) = text.split_once('x')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
+}
+
+/// The step both web builds hold the running crowd at before drawing it, so they show one frame.
+const CROWD_STOP: u64 = 240;
+
+/// The running crowd's page, held at a step.
+fn crowd_page(port: u16, stop: u64) -> String {
+    format!("http://127.0.0.1:{port}/?stop={stop}")
+}
+
 /// One field of a page's report, which reads `key=value;key=value`.
 fn report_field<'a>(report: &'a str, key: &str) -> Option<&'a str> {
     report
@@ -287,8 +319,36 @@ impl Driver {
         Ok(json_string_field(&response, "value"))
     }
 
-    /// Opens a page running a crowd, waits for its steps and saves what it shows. Returns the steps it
-    /// reached and which build it is.
+    /// Sizes the window until the page is `want`, starting from the window size the session began
+    /// with. It needs a page open to measure.
+    fn fit_viewport(&self, want: (u32, u32)) -> Result<(), String> {
+        let mut window = (1920, 1080);
+        let mut page = (0, 0);
+        for _ in 0..3 {
+            page = self
+                .execute("return innerWidth + 'x' + innerHeight")?
+                .as_deref()
+                .and_then(viewport_of)
+                .ok_or("the page gave no size")?;
+            if page == want {
+                return Ok(());
+            }
+            window = window_for_viewport(window, page, want);
+            driver_request(
+                self.port,
+                "POST",
+                &format!("/session/{}/window/rect", self.session),
+                &format!(r#"{{"width":{},"height":{}}}"#, window.0, window.1),
+            )?;
+        }
+        Err(format!(
+            "the page stayed {}x{}, not {}x{}",
+            page.0, page.1, want.0, want.1
+        ))
+    }
+
+    /// Opens a page running a crowd, waits for its steps and saves what its canvas shows. Returns the
+    /// steps it reached and which build it is.
     fn screenshot_after_steps(
         &self,
         url: &str,
@@ -323,10 +383,19 @@ impl Driver {
         let build = self
             .execute("return String(window.__crowdBuild)")?
             .unwrap_or_default();
+        // Long enough for a frame drawn after the last step, at any frame rate the page reaches.
+        std::thread::sleep(Duration::from_millis(1000));
+        let found = driver_request(
+            self.port,
+            "POST",
+            &format!("/session/{session}/element"),
+            r#"{"using":"css selector","value":"canvas"}"#,
+        )?;
+        let canvas = element_id(&found).ok_or_else(|| format!("no canvas on the page: {found}"))?;
         let response = driver_request(
             self.port,
             "GET",
-            &format!("/session/{session}/screenshot"),
+            &format!("/session/{session}/element/{canvas}/screenshot"),
             "",
         )?;
         let image = json_string_field(&response, "value").ok_or("no screenshot came back")?;
@@ -458,10 +527,11 @@ pub fn run_crowd(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Re
         report_field(&single, "hash").unwrap_or("")
     );
 
+    driver.fit_viewport(CROWD_VIEWPORT)?;
     for (name, port) in [("threaded", isolated), ("single", plain)] {
         let (steps, text) = driver.screenshot_after_steps(
-            &format!("http://127.0.0.1:{port}/"),
-            240,
+            &crowd_page(port, CROWD_STOP),
+            CROWD_STOP,
             &folder.join(format!("{name}.png")),
         )?;
         eprintln!("{name}: drew the crowd at step {steps}: {text}");
@@ -600,6 +670,44 @@ mod tests {
             json_string_field(json, "value").as_deref(),
             Some(r#"build=threaded;reason=a "b" c"#)
         );
+    }
+
+    #[test]
+    fn an_elements_id_reads_out_of_chromedriver_json() {
+        // Chromedriver 156's answer, as it came back.
+        let json = r#"{"value":{"element-6066-11e4-a52e-4f735466cecf":"f.33D9249EA284F3BE29A21CAB54C035A5.d.B0401A937AB3875C6A033A014C246A24.e.2"}}"#;
+        assert_eq!(
+            element_id(json).as_deref(),
+            Some("f.33D9249EA284F3BE29A21CAB54C035A5.d.B0401A937AB3875C6A033A014C246A24.e.2")
+        );
+        let json = r#"{"value":{"element-6066-11e4-a52e-4f735466cecf":"f.1.d.e-7"}}"#;
+        assert_eq!(element_id(json).as_deref(), Some("f.1.d.e-7"));
+        assert_eq!(element_id(r#"{"value":{"error":"no such element"}}"#), None);
+    }
+
+    #[test]
+    fn the_window_grows_by_what_the_browser_keeps_for_itself() {
+        // Measured: a 1920x1080 window gave the page 1894x867.
+        assert_eq!(
+            window_for_viewport((1920, 1080), (1894, 867), (1920, 1080)),
+            (1946, 1293)
+        );
+        assert_eq!(
+            window_for_viewport((1946, 1293), (1920, 1080), (1920, 1080)),
+            (1946, 1293)
+        );
+        assert_eq!(viewport_of("1894x867"), Some((1894, 867)));
+        assert_eq!(viewport_of("nonsense"), None);
+    }
+
+    #[test]
+    fn both_builds_draw_the_crowd_stopped_at_one_step() {
+        assert_eq!(
+            crowd_page(8080, CROWD_STOP),
+            "http://127.0.0.1:8080/?stop=240"
+        );
+        let dir = Path::new("/srv");
+        assert_eq!(served_file(dir, "/?stop=240"), Some(dir.join("index.html")));
     }
 
     #[test]

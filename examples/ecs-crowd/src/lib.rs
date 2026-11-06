@@ -9,4 +9,7 @@ pub mod sim;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-pub use sim::{BAND_NAMES, Crowd, CrowdConfig, DECLARED_HZ, Dot, HALF_FIELD, seeded_conflict};
+pub use sim::{
+    BAND_NAMES, Crowd, CrowdConfig, DECLARED_HZ, Dot, HALF_FIELD, LOD_HZ, LOD_MARGIN,
+    seeded_conflict,
+};

@@ -11,7 +11,8 @@
 <body>
   <script type="module">
     // Runs the crowd, or with `?check`, a smaller one to compare hashes, reporting on `window.__ecsCheck`
-    // for `cargo xtask web-crowd`. The running crowd is on `window.__crowd`, for it to wait on.
+    // for `cargo xtask web-crowd`. The running crowd is on `window.__crowd`, for it to wait on, and
+    // `?stop=<step>` holds it at that step, so both builds can draw the same frame.
     import { loadEngine } from './ecs-loader.js';
 
     const params = new URLSearchParams(location.search);
@@ -42,7 +43,7 @@
       } else {
         window.__crowd = glue;
         window.__crowdBuild = build;
-        glue.start_crowd();
+        glue.start_crowd(Number(params.get('stop') ?? 0));
       }
     } catch (error) {
       // winit's web event loop returns control by throwing, which isn't a failure.
