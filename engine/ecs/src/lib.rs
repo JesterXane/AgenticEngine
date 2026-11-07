@@ -19,6 +19,7 @@ mod hash;
 pub mod hook;
 pub mod lod;
 pub mod message;
+pub mod observer;
 pub mod profile;
 pub mod query;
 mod resource;

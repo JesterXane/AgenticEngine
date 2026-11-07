@@ -515,3 +515,18 @@ A component declares hooks as a constant: `const HOOKS: Hooks = Hooks { on_add: 
 - **Cost when unused:** a world with no hooked component checks one flag.
 
 Tests: `tests/hooks.rs`.
+
+## Observers (`observer`, Phase 2 step 4)
+
+**Decided** Nov 6 (`DECISIONS.md`, "ECS observers, step 4").
+
+An observer is a system with a `Trigger<E>` parameter, added to the world: `world.observe(on_death)`, or `world.observe_entities(on_open, &[door])` to watch only some entities. It returns an `ObserverId` for `world.remove_observer`.
+
+- **Events:** the four component changes, `OnAdd<T>`, `OnInsert<T>`, `OnReplace<T>` and `OnRemove<T>`, fired wherever hooks fire and after the hook; or a game's own type with `impl Event for Door {}`, fired by `world.trigger(e)` and `world.trigger_at(e, entity)`, or a command buffer's `trigger` and `trigger_at`, which fire after the buffer's entity changes.
+- **`Trigger<E>`** gives `event()` and `entity()`: the entity it was fired at, if any. An event fired at an entity reaches observers watching it and those watching every entity.
+- **Order:** registration order, with only what `.after` and `.before` name (against other observers of that event) moved. `run_if` is honored. A name no observer of the event has, or a cycle, panics.
+- **Running:** one at a time, with the world held shared, on a fresh tick. Its other parameters are any system's: `Query`, `Res`, `ResMut`, `Commands`, messages.
+- **Its commands** apply in the same flush as hooks' commands, after what fired it, firing hooks and observers in turn, under the same limit of 16 rounds. Messages it sends hand over as it finishes.
+- **Cost when unused:** a component change checks one counter.
+
+Tests: `tests/observer.rs`.

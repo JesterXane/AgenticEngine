@@ -349,6 +349,9 @@ enum Command {
 
 static NEXT_BUFFER: AtomicU64 = AtomicU64::new(0);
 
+/// An event waiting to fire when its buffer applies.
+type Trigger = Box<dyn FnOnce(&mut World) + Send + Sync>;
+
 /// Records structural changes for later. Each worker can hold its own, with no locks.
 pub struct CommandBuffer {
     id: u64,
@@ -357,6 +360,8 @@ pub struct CommandBuffer {
     calls: usize,
     commands: Vec<Command>,
     items: ItemStores,
+    /// Events to fire, in the order recorded, after the batch's entity changes.
+    triggers: Vec<Trigger>,
 }
 
 impl std::fmt::Debug for CommandBuffer {
@@ -381,12 +386,30 @@ impl CommandBuffer {
             calls: 0,
             commands: Vec::new(),
             items: ItemStores::default(),
+            triggers: Vec::new(),
         }
     }
 
     /// How many calls are waiting. A spawn counts as one, however many values it has.
     pub fn len(&self) -> usize {
         self.calls
+    }
+
+    /// Fires an event when this buffer applies, after its entity changes, reaching observers that
+    /// watch every entity (`DECISIONS.md`, "ECS observers, step 4").
+    pub fn trigger<E: crate::observer::Event>(&mut self, event: E) {
+        self.calls += 1;
+        self.triggers
+            .push(Box::new(move |world: &mut World| world.trigger(event)));
+    }
+
+    /// Fires an event at an entity when this buffer applies, reaching observers that watch it and
+    /// those that watch every entity.
+    pub fn trigger_at<E: crate::observer::Event>(&mut self, event: E, entity: Entity) {
+        self.calls += 1;
+        self.triggers.push(Box::new(move |world: &mut World| {
+            world.trigger_at(event, entity)
+        }));
     }
 
     pub fn is_empty(&self) -> bool {
@@ -824,10 +847,12 @@ impl World {
         fold.clear();
         let total: usize = buffers.iter().map(|b| b.commands.len()).sum();
         fold.nodes.reserve(total);
+        let mut triggers = Vec::new();
         for (index, buffer) in buffers.iter_mut().enumerate() {
             let index = index as u32;
             fold.buffer = index;
             buffer.calls = 0;
+            triggers.append(&mut buffer.triggers);
             for command in buffer.commands.drain(..) {
                 match command {
                     Command::Spawn(pending) => {
@@ -898,10 +923,13 @@ impl World {
         for items in &mut waiting.buffers {
             items.clear();
         }
-        self.write_tick = outer;
         self.fold = fold;
         self.scratch = scratch;
-        // What hooks recorded applies now, in the same flush, and fires hooks in turn.
+        for trigger in triggers {
+            trigger(self);
+        }
+        self.write_tick = outer;
+        // What hooks and observers recorded applies now, in the same flush, and fires them in turn.
         self.run_hook_commands();
         applied
     }

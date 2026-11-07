@@ -14,6 +14,7 @@ use crate::fast_hash::FastMap;
 use crate::hash::Hashed;
 use crate::hook::{HOOK_DEPTH, HookWorld};
 use crate::message::{Messages, ReaderId};
+use crate::observer::{EventKey, Firing, Observers};
 use crate::profile::{ProfileBase, StorageThresholds};
 use crate::resource::Resources;
 use crate::shared::{SharedRef, SharedStores};
@@ -127,10 +128,17 @@ pub struct World {
     pub(crate) messages: Messages,
     /// What hooks have recorded and not yet applied.
     hook_commands: CommandBuffer,
+    /// Observers, by event.
+    pub(crate) observers: Observers,
+    /// The event being delivered, while its observers run.
+    pub(crate) firing: Option<Firing>,
+    /// What observers have recorded and not yet applied, in the order they ran.
+    pub(crate) observer_commands: Vec<CommandBuffer>,
     /// How many rounds of hook commands are applying, one inside another.
     hook_depth: u32,
-    /// The hooks that recorded commands in the rounds so far, for a message if they never stop.
-    hook_chain: Vec<String>,
+    /// The hooks and observers that recorded commands in the rounds so far, for a message if they
+    /// never stop.
+    pub(crate) hook_chain: Vec<String>,
     pub(crate) hashed: Hashed,
     /// How many fixed steps have run, which says which chunks are due.
     pub(crate) step: u64,
@@ -229,6 +237,9 @@ impl World {
             resources: Resources::default(),
             messages: Messages::default(),
             hook_commands: CommandBuffer::default(),
+            observers: Observers::default(),
+            firing: None,
+            observer_commands: Vec::new(),
             hook_depth: 0,
             hook_chain: Vec::new(),
             hashed: Hashed::default(),
@@ -313,7 +324,7 @@ impl World {
             Err(error) => panic!("{error}"),
         };
         let tick = self.tick_for_write();
-        let hooks = self.components.any_hooks();
+        let hooks = self.watches_changes();
         if T::STORAGE == Storage::Sparse {
             let had = self.sparse.get::<T>(entity).is_some();
             if hooks && had {
@@ -375,7 +386,7 @@ impl World {
     /// Takes a component off an entity, moving its row, and returns it. Returns `None`, doing
     /// nothing, if the handle is stale or the entity has none.
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
-        if self.components.any_hooks() && self.get::<T>(entity).is_some() {
+        if self.watches_changes() && self.get::<T>(entity).is_some() {
             let id = self.components.id_of(TypeId::of::<T>())?;
             self.fire_losing(&[id], entity);
             let removed = self.remove_now::<T>(entity);
@@ -705,7 +716,7 @@ impl World {
             (0, to == from)
         };
 
-        if self.components.any_hooks() && !scratch.gone.is_empty() {
+        if self.watches_changes() && !scratch.gone.is_empty() {
             let gone = scratch.gone.clone();
             self.fire_losing(&gone, entity);
         }
@@ -747,7 +758,7 @@ impl World {
                 discard,
             );
         }
-        if self.components.any_hooks() && !scratch.gained.is_empty() {
+        if self.watches_changes() && !scratch.gained.is_empty() {
             let mut gained = std::mem::take(&mut scratch.gained);
             gained.sort_unstable();
             self.fire_gained(&gained, entity);
@@ -830,7 +841,7 @@ impl World {
             waiting.apply_direct(buffer, item, self, entity);
         }
         scratch.direct.clear();
-        if self.components.any_hooks() {
+        if self.watches_changes() {
             self.fire_spawned(entity, false);
         }
         entity
@@ -857,7 +868,7 @@ impl World {
             }
         } else {
             self.fill_chunks(&plan, bundles, &mut made);
-            if self.components.any_hooks() {
+            if self.watches_changes() {
                 for entity in made.clone() {
                     self.fire_spawned(entity, true);
                 }
@@ -1187,7 +1198,7 @@ impl World {
         bundle.write(&mut writer);
         writer.row.finish(entity, tick);
         archetype.row_added(chunk_index);
-        if self.components.any_hooks() {
+        if self.watches_changes() {
             self.fire_spawned(entity, true);
         }
         entity
@@ -1199,7 +1210,7 @@ impl World {
         if !self.entities.contains(entity) {
             return false;
         }
-        if self.components.any_hooks() {
+        if self.watches_changes() {
             let ids = self.hooked_components(entity, true);
             self.fire_losing(&ids, entity);
             self.despawn_now(entity);
@@ -1239,41 +1250,50 @@ impl World {
             .signature()
             .to_vec();
         if sparse {
-            ids.extend(
-                self.components
-                    .hooked_sparse()
-                    .iter()
-                    .copied()
-                    .filter(|id| {
-                        self.sparse
-                            .contains_erased(self.components.info(*id).type_id, entity)
-                    }),
-            );
+            let watched = self.components.hooked_sparse().iter();
+            let observed = self.observers.watched_sparse.iter();
+            for id in watched.chain(observed) {
+                let has = self
+                    .sparse
+                    .contains_erased(self.components.info(*id).type_id, entity);
+                if has && !ids.contains(id) {
+                    ids.push(*id);
+                }
+            }
             ids.sort_unstable();
         }
         ids
     }
 
-    /// Fires one kind of hook for each of these components that has it, in order.
+    /// Whether a component change has anything to fire: a hook or an observer.
+    #[inline]
+    fn watches_changes(&self) -> bool {
+        self.components.any_hooks() || self.observers.watch_changes()
+    }
+
+    /// Fires one kind of hook for each of these components that has it, in order, each followed by
+    /// that change's observers.
     pub(crate) fn fire(&mut self, kind: HookKind, ids: &[ComponentId], entity: Entity) {
         for id in ids {
-            let Some(hook) = self.components.info(*id).hooks.get(kind) else {
-                continue;
-            };
-            let mut commands = std::mem::take(&mut self.hook_commands);
-            let before = commands.len();
-            hook(
-                &mut HookWorld {
-                    world: self,
-                    commands: &mut commands,
-                },
-                entity,
-            );
-            if commands.len() > before {
-                let name = self.components.info(*id).short_name();
-                self.hook_chain.push(format!("{name}::{}", kind.name()));
+            if let Some(hook) = self.components.info(*id).hooks.get(kind) {
+                let mut commands = std::mem::take(&mut self.hook_commands);
+                let before = commands.len();
+                hook(
+                    &mut HookWorld {
+                        world: self,
+                        commands: &mut commands,
+                    },
+                    entity,
+                );
+                if commands.len() > before {
+                    let name = self.components.info(*id).short_name();
+                    self.hook_chain.push(format!("{name}::{}", kind.name()));
+                }
+                self.hook_commands = commands;
             }
-            self.hook_commands = commands;
+            if self.observers.watch_changes() {
+                self.deliver(EventKey::change(kind, *id), Some(entity), None);
+            }
         }
     }
 
@@ -1296,7 +1316,7 @@ impl World {
     }
 
     /// Applies what hooks recorded, unless a batch of commands is applying, which does it at its end.
-    fn settle_hooks(&mut self) {
+    pub(crate) fn settle_hooks(&mut self) {
         if self.write_tick.is_none() {
             self.run_hook_commands();
         }
@@ -1305,7 +1325,7 @@ impl World {
     /// Applies what hooks recorded as one batch, whose end applies what its hooks record in turn. Past
     /// [`HOOK_DEPTH`] rounds, it panics naming the chain.
     pub(crate) fn run_hook_commands(&mut self) {
-        if self.hook_commands.is_empty() {
+        if self.hook_commands.is_empty() && self.observer_commands.is_empty() {
             if self.hook_depth == 0 {
                 self.hook_chain.clear();
             }
@@ -1316,14 +1336,19 @@ impl World {
             chain.dedup();
             self.hook_depth = 0;
             self.hook_commands = CommandBuffer::default();
+            self.observer_commands.clear();
             panic!(
-                "hooks kept recording commands for {HOOK_DEPTH} rounds, so they would never stop: {}",
+                "hooks and observers kept recording commands for {HOOK_DEPTH} rounds, so they would \
+                 never stop: {}",
                 chain.join(", ")
             );
         }
         self.hook_depth += 1;
-        let mut commands = std::mem::take(&mut self.hook_commands);
-        self.apply_all(&mut [&mut commands]);
+        // Hooks' commands, then each observer's, in the order they ran.
+        let mut buffers = vec![std::mem::take(&mut self.hook_commands)];
+        buffers.append(&mut self.observer_commands);
+        let mut refs: Vec<&mut CommandBuffer> = buffers.iter_mut().collect();
+        self.apply_all(&mut refs);
         self.hook_depth -= 1;
         if self.hook_depth == 0 {
             self.hook_chain.clear();

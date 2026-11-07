@@ -161,6 +161,8 @@ pub struct SystemAccess {
     commands: bool,
     /// It sends messages, which a sync point hands to the world.
     messages: bool,
+    /// The event an observer's `Trigger` names, if it has one.
+    pub(crate) trigger: Option<crate::observer::EventKey>,
     /// Steps between ticks for High, Medium and Low, for a system with rates.
     periods: Option<[u32; 3]>,
 }
@@ -332,7 +334,7 @@ impl SystemAccess {
 
 /// Keeps [`SystemParam`] to this crate's parameters. Its `fetch` gets the world during a run, and one
 /// written elsewhere could read through that past the checks a schedule's build makes.
-mod sealed {
+pub(crate) mod sealed {
     pub trait Sealed {}
 }
 
@@ -731,7 +733,7 @@ tuple_params!(A, B, C, D, E, F, G);
 tuple_params!(A, B, C, D, E, F, G, H);
 
 /// A system with its function's types erased.
-trait System<Out>: Send {
+pub(crate) trait System<Out>: Send {
     fn init(&mut self, world: &mut World, periods: Option<[u32; 3]>) -> SystemAccess;
 
     /// Runs it at `this_run`, which it remembers as its last run.
@@ -830,28 +832,28 @@ where
 
 /// A system's place in a schedule, with its name, orders, sets and run conditions.
 pub struct SystemConfig {
-    name: String,
-    body: Body,
-    place: Place,
+    pub(crate) name: String,
+    pub(crate) body: Body,
+    pub(crate) place: Place,
 }
 
 /// What a schedule does at one entry.
-enum Body {
+pub(crate) enum Body {
     System(Box<dyn System<()>>),
     Exclusive(Box<dyn FnMut(&mut World) + Send>),
 }
 
 /// How an entry relates to the others.
 #[derive(Default)]
-struct Place {
-    before: Vec<String>,
-    after: Vec<String>,
+pub(crate) struct Place {
+    pub(crate) before: Vec<String>,
+    pub(crate) after: Vec<String>,
     sets: Vec<String>,
     /// Labels it accepts either order against.
     ambiguous_with: Vec<String>,
     /// How often its queries visit each band.
     rates: Option<Rates>,
-    conditions: Vec<Box<dyn System<bool>>>,
+    pub(crate) conditions: Vec<Box<dyn System<bool>>>,
 }
 
 /// Picks out functions in [`IntoSystem`]'s impls.
