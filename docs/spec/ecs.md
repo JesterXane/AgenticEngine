@@ -495,3 +495,23 @@ Tests: `tests/change.rs`, and the tick layout in `tests/chunk_layout.rs`.
 **Removals.** `Removed<T>` lists entities that lost `T` since the reader last read, by removal, a command, or despawn, sparse components included. `Despawned` lists despawned entities. Both follow the same rules as messages. A removal is recorded only for a component something reads, so a game that never reads them pays nothing: `world.pending_removals::<T>()` stays 0.
 
 Tests: `tests/message.rs`.
+
+## Hooks (`hook`, Phase 2 step 3)
+
+**Decided** Nov 6 (`DECISIONS.md`, "ECS hooks, step 3").
+
+A component declares hooks as a constant: `const HOOKS: Hooks = Hooks { on_add: Some(|world, entity| { ... }), ..Hooks::NONE };`. Each is a plain `fn(&mut HookWorld, Entity)`.
+
+| Change | Fires |
+| --- | --- |
+| Gaining it (spawn, insert, command) | `on_add`, then `on_insert`, after the value is in place |
+| Replacing its value | `on_replace` with the old value, then `on_insert` with the new |
+| Losing it (remove, command, despawn) | `on_replace`, then `on_remove`, while the value is still there |
+
+- **Every path:** commands and direct world calls alike.
+- **Several at once** (a spawn, a despawn, a batch of changes to one entity): every component's first hook, then every component's second, in component-id order.
+- **What a hook can do:** `HookWorld` reads and changes components (`get`, `get_mut`) and resources, and records structural changes through `commands()`. Nothing moves under a hook.
+- **A hook's commands** apply in the same flush: after the batch of commands, or the direct call, that fired it, firing hooks in turn. After 16 rounds that keep recording, the world panics naming the hooks in the chain.
+- **Cost when unused:** a world with no hooked component checks one flag.
+
+Tests: `tests/hooks.rs`.

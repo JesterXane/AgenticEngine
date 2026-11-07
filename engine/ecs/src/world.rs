@@ -3,15 +3,16 @@
 
 use crate::archetype::{Archetype, GroupKey};
 use crate::bundle::{Bundle, BundleWriter, ConstShared, NO_COLUMN, PerChunk, Shared};
-use crate::commands::{Change, Fold, ItemRef, Kind, Waiting};
+use crate::commands::{Change, CommandBuffer, Fold, ItemRef, Kind, Waiting};
 use crate::component::{
-    ChunkComponent, Churn, Component, ComponentId, Components, SharedComponent, Storage,
+    ChunkComponent, Churn, Component, ComponentId, Components, HookKind, SharedComponent, Storage,
 };
 use crate::entity::{Entities, Entity, Location};
 use crate::error::EcsError;
 use crate::executor::Pool;
 use crate::fast_hash::FastMap;
 use crate::hash::Hashed;
+use crate::hook::{HOOK_DEPTH, HookWorld};
 use crate::message::{Messages, ReaderId};
 use crate::profile::{ProfileBase, StorageThresholds};
 use crate::resource::Resources;
@@ -124,6 +125,12 @@ pub struct World {
     pub(crate) resources: Resources,
     /// Message queues and removal tracking.
     pub(crate) messages: Messages,
+    /// What hooks have recorded and not yet applied.
+    hook_commands: CommandBuffer,
+    /// How many rounds of hook commands are applying, one inside another.
+    hook_depth: u32,
+    /// The hooks that recorded commands in the rounds so far, for a message if they never stop.
+    hook_chain: Vec<String>,
     pub(crate) hashed: Hashed,
     /// How many fixed steps have run, which says which chunks are due.
     pub(crate) step: u64,
@@ -169,6 +176,8 @@ pub(crate) struct Scratch {
     signature: Vec<ComponentId>,
     values: GroupKey,
     new_items: Vec<(Option<u32>, u32, ItemRef)>,
+    /// What an entity gains in the change being applied, for its hooks.
+    gained: Vec<ComponentId>,
     set_ids: Vec<ComponentId>,
     last_from: u32,
     last_set: Vec<ComponentId>,
@@ -219,6 +228,9 @@ impl World {
             sparse: SparseSets::default(),
             resources: Resources::default(),
             messages: Messages::default(),
+            hook_commands: CommandBuffer::default(),
+            hook_depth: 0,
+            hook_chain: Vec::new(),
             hashed: Hashed::default(),
             step: 0,
             change_tick: 0,
@@ -301,14 +313,29 @@ impl World {
             Err(error) => panic!("{error}"),
         };
         let tick = self.tick_for_write();
+        let hooks = self.components.any_hooks();
         if T::STORAGE == Storage::Sparse {
+            let had = self.sparse.get::<T>(entity).is_some();
+            if hooks && had {
+                self.fire(HookKind::Replace, &[id], entity);
+            }
             if self.sparse.insert(entity, value, tick).is_none() {
                 self.components.count_add(id);
+            }
+            if hooks {
+                if !had {
+                    self.fire(HookKind::Add, &[id], entity);
+                }
+                self.fire(HookKind::Insert, &[id], entity);
+                self.settle_hooks();
             }
             return true;
         }
         let from = at.archetype();
         if self.archetypes[from as usize].has(id) {
+            if hooks {
+                self.fire(HookKind::Replace, &[id], entity);
+            }
             let archetype = &mut self.archetypes[from as usize];
             let (chunk, layout) = archetype.chunk_and_layout(at.chunk());
             // A tag has no column and its one value has nothing to replace, but it's set again.
@@ -316,6 +343,10 @@ impl World {
                 chunk.column_mut::<T>(layout, column)[at.row() as usize] = value;
             }
             chunk.mark_row(layout, id, at.row(), tick);
+            if hooks {
+                self.fire(HookKind::Insert, &[id], entity);
+                self.settle_hooks();
+            }
             return true;
         }
         self.components.count_add(id);
@@ -334,12 +365,28 @@ impl World {
             },
             discard,
         );
+        if hooks {
+            self.fire_gained(&[id], entity);
+            self.settle_hooks();
+        }
         true
     }
 
     /// Takes a component off an entity, moving its row, and returns it. Returns `None`, doing
     /// nothing, if the handle is stale or the entity has none.
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
+        if self.components.any_hooks() && self.get::<T>(entity).is_some() {
+            let id = self.components.id_of(TypeId::of::<T>())?;
+            self.fire_losing(&[id], entity);
+            let removed = self.remove_now::<T>(entity);
+            self.settle_hooks();
+            return removed;
+        }
+        self.remove_now::<T>(entity)
+    }
+
+    /// Takes a component off an entity, its hooks already fired.
+    fn remove_now<T: Component>(&mut self, entity: Entity) -> Option<T> {
         let at = self.entities.location(entity)?;
         if T::STORAGE == Storage::Sparse {
             let value = self.sparse.remove::<T>(entity)?;
@@ -658,6 +705,10 @@ impl World {
             (0, to == from)
         };
 
+        if self.components.any_hooks() && !scratch.gone.is_empty() {
+            let gone = scratch.gone.clone();
+            self.fire_losing(&gone, entity);
+        }
         for id in &scratch.gone {
             self.components.count_remove(*id);
             self.messages.record_removal(*id, entity);
@@ -667,15 +718,18 @@ impl World {
             set,
             direct,
             new_items,
+            gained,
             last_placements,
             ..
         } = &mut *scratch;
+        gained.clear();
         for ((id, _, buffer, item), placement) in set.drain(..).zip(last_placements.iter()) {
             match *placement {
                 Placement::Direct => direct.push((buffer, item)),
                 Placement::New(column) => {
                     self.components.count_add(id);
                     new_items.push((column, buffer, item));
+                    gained.push(id);
                 }
             }
         }
@@ -692,6 +746,12 @@ impl World {
                 },
                 discard,
             );
+        }
+        if self.components.any_hooks() && !scratch.gained.is_empty() {
+            let mut gained = std::mem::take(&mut scratch.gained);
+            gained.sort_unstable();
+            self.fire_gained(&gained, entity);
+            scratch.gained = gained;
         }
         for at in 0..scratch.direct.len() {
             let (buffer, item) = scratch.direct[at];
@@ -770,6 +830,9 @@ impl World {
             waiting.apply_direct(buffer, item, self, entity);
         }
         scratch.direct.clear();
+        if self.components.any_hooks() {
+            self.fire_spawned(entity, false);
+        }
         entity
     }
 
@@ -794,8 +857,14 @@ impl World {
             }
         } else {
             self.fill_chunks(&plan, bundles, &mut made);
+            if self.components.any_hooks() {
+                for entity in made.clone() {
+                    self.fire_spawned(entity, true);
+                }
+            }
         }
         self.bundles.insert(TypeId::of::<B>(), plan);
+        self.settle_hooks();
         made
     }
 
@@ -1037,7 +1106,9 @@ impl World {
         if !self.bundles.contains_key(&TypeId::of::<B>()) {
             self.plan_bundle::<B>();
         }
-        self.spawn_planned(bundle)
+        let entity = self.spawn_planned(bundle);
+        self.settle_hooks();
+        entity
     }
 
     /// Fills one chunk at a time from an ungrouped bundle's values, so the chunk is looked up once
@@ -1116,12 +1187,30 @@ impl World {
         bundle.write(&mut writer);
         writer.row.finish(entity, tick);
         archetype.row_added(chunk_index);
+        if self.components.any_hooks() {
+            self.fire_spawned(entity, true);
+        }
         entity
     }
 
     /// Removes an entity, dropping its components. Returns false, doing nothing, if the handle is
     /// stale.
     pub fn despawn(&mut self, entity: Entity) -> bool {
+        if !self.entities.contains(entity) {
+            return false;
+        }
+        if self.components.any_hooks() {
+            let ids = self.hooked_components(entity, true);
+            self.fire_losing(&ids, entity);
+            self.despawn_now(entity);
+            self.settle_hooks();
+            return true;
+        }
+        self.despawn_now(entity)
+    }
+
+    /// Removes an entity, its hooks already fired.
+    fn despawn_now(&mut self, entity: Entity) -> bool {
         let Some(at) = self.entities.location(entity) else {
             return false;
         };
@@ -1138,6 +1227,107 @@ impl World {
         self.sparse.discard(entity);
         self.entities.free(entity);
         true
+    }
+
+    /// Every component an entity has, in component-id order, for its hooks: its archetype's, and with
+    /// `sparse` the sparse ones with hooks it has.
+    fn hooked_components(&self, entity: Entity, sparse: bool) -> Vec<ComponentId> {
+        let Some(at) = self.entities.location(entity) else {
+            return Vec::new();
+        };
+        let mut ids = self.archetypes[at.archetype() as usize]
+            .signature()
+            .to_vec();
+        if sparse {
+            ids.extend(
+                self.components
+                    .hooked_sparse()
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        self.sparse
+                            .contains_erased(self.components.info(*id).type_id, entity)
+                    }),
+            );
+            ids.sort_unstable();
+        }
+        ids
+    }
+
+    /// Fires one kind of hook for each of these components that has it, in order.
+    pub(crate) fn fire(&mut self, kind: HookKind, ids: &[ComponentId], entity: Entity) {
+        for id in ids {
+            let Some(hook) = self.components.info(*id).hooks.get(kind) else {
+                continue;
+            };
+            let mut commands = std::mem::take(&mut self.hook_commands);
+            let before = commands.len();
+            hook(
+                &mut HookWorld {
+                    world: self,
+                    commands: &mut commands,
+                },
+                entity,
+            );
+            if commands.len() > before {
+                let name = self.components.info(*id).short_name();
+                self.hook_chain.push(format!("{name}::{}", kind.name()));
+            }
+            self.hook_commands = commands;
+        }
+    }
+
+    /// Fires what gaining these components fires: every `on_add`, then every `on_insert`.
+    fn fire_gained(&mut self, ids: &[ComponentId], entity: Entity) {
+        self.fire(HookKind::Add, ids, entity);
+        self.fire(HookKind::Insert, ids, entity);
+    }
+
+    /// Fires what losing these components fires: every `on_replace`, then every `on_remove`.
+    fn fire_losing(&mut self, ids: &[ComponentId], entity: Entity) {
+        self.fire(HookKind::Replace, ids, entity);
+        self.fire(HookKind::Remove, ids, entity);
+    }
+
+    /// Fires a new entity's gaining hooks, with or without its sparse components.
+    fn fire_spawned(&mut self, entity: Entity, sparse: bool) {
+        let ids = self.hooked_components(entity, sparse);
+        self.fire_gained(&ids, entity);
+    }
+
+    /// Applies what hooks recorded, unless a batch of commands is applying, which does it at its end.
+    fn settle_hooks(&mut self) {
+        if self.write_tick.is_none() {
+            self.run_hook_commands();
+        }
+    }
+
+    /// Applies what hooks recorded as one batch, whose end applies what its hooks record in turn. Past
+    /// [`HOOK_DEPTH`] rounds, it panics naming the chain.
+    pub(crate) fn run_hook_commands(&mut self) {
+        if self.hook_commands.is_empty() {
+            if self.hook_depth == 0 {
+                self.hook_chain.clear();
+            }
+            return;
+        }
+        if self.hook_depth >= HOOK_DEPTH {
+            let mut chain = std::mem::take(&mut self.hook_chain);
+            chain.dedup();
+            self.hook_depth = 0;
+            self.hook_commands = CommandBuffer::default();
+            panic!(
+                "hooks kept recording commands for {HOOK_DEPTH} rounds, so they would never stop: {}",
+                chain.join(", ")
+            );
+        }
+        self.hook_depth += 1;
+        let mut commands = std::mem::take(&mut self.hook_commands);
+        self.apply_all(&mut [&mut commands]);
+        self.hook_depth -= 1;
+        if self.hook_depth == 0 {
+            self.hook_chain.clear();
+        }
     }
 
     /// Records what a despawn loses, for whatever reads removals and despawns.

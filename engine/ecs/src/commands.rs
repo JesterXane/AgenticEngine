@@ -901,6 +901,8 @@ impl World {
         self.write_tick = outer;
         self.fold = fold;
         self.scratch = scratch;
+        // What hooks recorded applies now, in the same flush, and fires hooks in turn.
+        self.run_hook_commands();
         applied
     }
 }

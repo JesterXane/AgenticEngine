@@ -26,6 +26,71 @@ pub trait Component: Send + Sync + 'static {
     /// (`DECISIONS.md`, "ECS Phase 2 plan": the plan's `#[component(track = "entity")]` until
     /// Phase 3's derive).
     const TRACK: Track = Track::Chunk;
+
+    /// What runs as an entity gains, replaces or loses it (`DECISIONS.md`, "ECS hooks, step 3").
+    const HOOKS: Hooks = Hooks::NONE;
+}
+
+/// A component hook: the world as a hook sees it, and the entity it fires for.
+pub type Hook = fn(&mut crate::hook::HookWorld<'_>, crate::entity::Entity);
+
+/// A component's hooks, each optional. They fire on every path, commands and direct world calls alike.
+/// `on_add` and `on_insert` fire after the value is in place; `on_replace` and `on_remove` before it
+/// goes, so the old value can be read. Gaining it fires `on_add` then `on_insert`; replacing it fires
+/// `on_replace` then `on_insert`; losing it, by removal or despawn, fires `on_replace` then
+/// `on_remove`.
+#[derive(Clone, Copy, Debug)]
+pub struct Hooks {
+    pub on_add: Option<Hook>,
+    pub on_insert: Option<Hook>,
+    pub on_replace: Option<Hook>,
+    pub on_remove: Option<Hook>,
+}
+
+impl Hooks {
+    pub const NONE: Hooks = Hooks {
+        on_add: None,
+        on_insert: None,
+        on_replace: None,
+        on_remove: None,
+    };
+
+    /// Whether any is set.
+    pub fn any(&self) -> bool {
+        self.on_add.is_some()
+            || self.on_insert.is_some()
+            || self.on_replace.is_some()
+            || self.on_remove.is_some()
+    }
+
+    pub(crate) fn get(&self, kind: HookKind) -> Option<Hook> {
+        match kind {
+            HookKind::Add => self.on_add,
+            HookKind::Insert => self.on_insert,
+            HookKind::Replace => self.on_replace,
+            HookKind::Remove => self.on_remove,
+        }
+    }
+}
+
+/// Which hook.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HookKind {
+    Add,
+    Insert,
+    Replace,
+    Remove,
+}
+
+impl HookKind {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            HookKind::Add => "on_add",
+            HookKind::Insert => "on_insert",
+            HookKind::Replace => "on_replace",
+            HookKind::Remove => "on_remove",
+        }
+    }
 }
 
 /// How finely a component's changes and additions are tracked.
@@ -99,6 +164,7 @@ pub struct ComponentInfo {
     pub sparse: bool,
     /// Chunked with a tick per row as well as per chunk.
     pub tracked: bool,
+    pub hooks: Hooks,
     pub churn: Churn,
     /// The type a sparse set is filed under.
     pub(crate) type_id: TypeId,
@@ -139,6 +205,10 @@ pub struct Components {
     lints: Vec<String>,
     /// Sparse components in the bundle being planned, which aren't in its signature.
     sparse_in_bundle: Vec<ComponentId>,
+    /// Whether any registered component has a hook, so changes can skip looking when none does.
+    any_hooks: bool,
+    /// Sparse components with hooks, which no signature lists.
+    hooked_sparse: Vec<ComponentId>,
 }
 
 impl Components {
@@ -149,6 +219,8 @@ impl Components {
             infos: Vec::new(),
             lints: Vec::new(),
             sparse_in_bundle: Vec::new(),
+            any_hooks: false,
+            hooked_sparse: Vec::new(),
         }
     }
 
@@ -184,6 +256,12 @@ impl Components {
             ));
         }
         self.by_type.insert(type_id, id);
+        if T::HOOKS.any() {
+            self.any_hooks = true;
+            if sparse {
+                self.hooked_sparse.push(id);
+            }
+        }
         self.infos.push(ComponentInfo {
             name,
             spec,
@@ -192,6 +270,7 @@ impl Components {
             const_shared: false,
             sparse,
             tracked: !sparse && T::TRACK == Track::Entity,
+            hooks: T::HOOKS,
             churn: Churn::default(),
             type_id,
             kind: None,
@@ -235,6 +314,7 @@ impl Components {
             const_shared: false,
             sparse: false,
             tracked: false,
+            hooks: Hooks::NONE,
             churn: Churn::default(),
             type_id,
             kind: Some("PerChunk"),
@@ -265,6 +345,7 @@ impl Components {
                 const_shared: false,
                 sparse: false,
                 tracked: false,
+                hooks: Hooks::NONE,
                 churn: Churn::default(),
                 type_id: TypeId::of::<Shared<T>>(),
                 kind: Some("Shared"),
@@ -284,6 +365,7 @@ impl Components {
                 const_shared: true,
                 sparse: false,
                 tracked: false,
+                hooks: Hooks::NONE,
                 churn: Churn::default(),
                 type_id: TypeId::of::<ConstShared<T>>(),
                 kind: Some("ConstShared"),
@@ -342,6 +424,17 @@ impl Components {
     }
 
     /// Warnings about registered components, for agents and tools.
+    /// Whether any registered component has a hook.
+    #[inline]
+    pub(crate) fn any_hooks(&self) -> bool {
+        self.any_hooks
+    }
+
+    /// The sparse components with hooks.
+    pub(crate) fn hooked_sparse(&self) -> &[ComponentId] {
+        &self.hooked_sparse
+    }
+
     pub fn lints(&self) -> &[String] {
         &self.lints
     }
