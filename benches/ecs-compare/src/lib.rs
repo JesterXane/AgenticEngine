@@ -137,6 +137,51 @@ pub fn break_even(reads_per_second: f64, extra_read: f64, saved_change: f64) -> 
     reads_per_second * extra_read / saved_change
 }
 
+/// The relation-heavy benchmark's sources (`DECISIONS.md`, "ECS relation benchmarks, step 11").
+pub const RELATION_SOURCES: u64 = 100_000;
+
+/// Each source's `Likes` pairs.
+pub const PAIRS_PER_SOURCE: usize = 10;
+
+/// The two target shapes, each gated: a name, and how many targets the pairs are drawn from.
+pub const SHAPES: [(&str, u32); 2] = [("spread", 1_000), ("shared", 10)];
+
+/// The fixed seed the targets are picked with.
+pub const SEED: u64 = 0x05EE_D0F1_1CE5;
+
+/// Each source's targets: `per_source` distinct indices below `pool`, picked by a seeded generator, so
+/// every run and every engine sees the same pairs.
+pub fn pick_targets(sources: usize, per_source: usize, pool: usize, seed: u64) -> Vec<Vec<u32>> {
+    assert!(
+        per_source <= pool,
+        "a source can't like more distinct targets than there are"
+    );
+    // SplitMix64: small, and the same everywhere.
+    let mut state = seed;
+    let mut next = move || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    (0..sources)
+        .map(|_| {
+            if per_source == pool {
+                return (0..pool as u32).collect();
+            }
+            let mut targets = Vec::with_capacity(per_source);
+            while targets.len() < per_source {
+                let pick = (next() % pool as u64) as u32;
+                if !targets.contains(&pick) {
+                    targets.push(pick);
+                }
+            }
+            targets
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,6 +273,57 @@ mod tests {
         assert!(fails_check("add-remove 10000"));
         assert!(fails_check("fragmented 521"));
         assert_eq!(REPORT_ONLY.len(), 1, "report-only stays the exception");
+    }
+
+    #[test]
+    fn each_source_likes_distinct_targets_from_the_pool() {
+        let picked = pick_targets(2_000, PAIRS_PER_SOURCE, 1_000, SEED);
+        assert_eq!(picked.len(), 2_000);
+        for targets in &picked {
+            assert_eq!(targets.len(), PAIRS_PER_SOURCE);
+            assert!(targets.iter().all(|t| *t < 1_000));
+            let mut sorted = targets.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(sorted.len(), PAIRS_PER_SOURCE, "no target twice");
+        }
+    }
+
+    #[test]
+    fn the_same_seed_picks_the_same_targets() {
+        assert_eq!(
+            pick_targets(100, 10, 1_000, 7),
+            pick_targets(100, 10, 1_000, 7)
+        );
+        assert_ne!(
+            pick_targets(100, 10, 1_000, 7),
+            pick_targets(100, 10, 1_000, 8)
+        );
+    }
+
+    #[test]
+    fn a_pool_as_small_as_the_pairs_gives_every_source_the_same_targets() {
+        let picked = pick_targets(50, 10, 10, SEED);
+        assert!(picked.iter().all(|t| *t == (0..10).collect::<Vec<u32>>()));
+    }
+
+    #[test]
+    fn the_spread_shape_reaches_every_target_about_evenly() {
+        let (sources, pool) = (RELATION_SOURCES as usize, SHAPES[0].1 as usize);
+        assert_eq!((SHAPES[0].0, SHAPES[1]), ("spread", ("shared", 10)));
+        let mut uses = vec![0u32; pool];
+        for targets in pick_targets(sources, PAIRS_PER_SOURCE, pool, SEED) {
+            for t in targets {
+                uses[t as usize] += 1;
+            }
+        }
+        // 1M pairs over 1,000 targets is 1,000 each on average.
+        assert!(
+            uses.iter().all(|n| (700..1_300).contains(n)),
+            "from {:?} to {:?}",
+            uses.iter().min(),
+            uses.iter().max()
+        );
     }
 
     #[test]

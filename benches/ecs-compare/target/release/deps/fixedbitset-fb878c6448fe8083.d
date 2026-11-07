@@ -1,0 +1,10 @@
+C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps\fixedbitset-fb878c6448fe8083.d: C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\lib.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\block\mod.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\block\sse2.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\range.rs
+
+C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps\libfixedbitset-fb878c6448fe8083.rlib: C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\lib.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\block\mod.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\block\sse2.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\range.rs
+
+C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps\libfixedbitset-fb878c6448fe8083.rmeta: C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\lib.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\block\mod.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\block\sse2.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\range.rs
+
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\lib.rs:
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\block\mod.rs:
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\block\sse2.rs:
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\fixedbitset-0.5.7\src\range.rs:

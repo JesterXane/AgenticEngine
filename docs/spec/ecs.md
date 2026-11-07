@@ -628,3 +628,22 @@ Tests: `tests/hierarchy.rs`, and `tests/dsl.rs` for the unbound variable.
 - `instantiate` moves the new row once per copied component.
 
 Tests: `tests/prefab.rs`.
+
+## Relation-heavy benchmark (`benches/ecs-compare`, `--relations`, Phase 2 step 11)
+
+**Decided** Nov 7 (`DECISIONS.md`, "ECS relation benchmarks, step 11").
+
+`cargo xtask bench-ecs --relations` times engine-ecs against `flecs_ecs` `=0.2.2` (native only, `flecs_base` and `flecs_alerts`). Both engines keep their defaults, and both queries are cached.
+
+- **Setup:** 100K sources, each with 10 `Likes` pairs, in two shapes:
+  - `spread`: targets drawn from 1,000 entities by a fixed seed (`pick_targets`, SplitMix64);
+  - `shared`: the same 10 targets for every source.
+- **Gated** (within 10% of Flecs, each shape): a `(Likes, *)` visit reaching every pair.
+- **Reported:**
+  - the most-liked target's sources;
+  - building all pairs on a fresh world (at most 11 rounds);
+  - 1% of sources swapping a target and back (`spread` only, since in `shared` every source likes every target).
+- **Pairing:** each round times both engines, the first rotating, and a ratio is the median of each round's own ratio.
+- **Check:** before timing, each engine's visit is checked to reach all 1M pairs.
+
+Tests: `benches/ecs-compare/src/lib.rs` (the target picker).

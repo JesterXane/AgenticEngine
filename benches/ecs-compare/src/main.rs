@@ -6,11 +6,13 @@
 //! an untimed warm pass first, so a first touch of cold memory doesn't count. Which ECS goes first
 //! rotates each round. Arguments:
 //! `--rounds <n>`, `--save` (make this run the device's baseline), `--check` (compare with it),
-//! `--device <name>`, `--chunks` (also compare chunk sizes) and `--scheduling` (Phase 1's measurements
-//! in `scheduling.rs`, instead of the rest).
+//! `--device <name>`, `--chunks` (also compare chunk sizes), `--scheduling` (Phase 1's measurements
+//! in `scheduling.rs`, instead of the rest) and `--relations` (Phase 2's relation-heavy benchmark
+//! against `flecs_ecs`, in `relations.rs`, instead of the rest).
 
 #![allow(dead_code)] // The components hold data that only the timed loops touch.
 
+mod relations;
 mod scheduling;
 
 use ecs_compare::{
@@ -612,6 +614,21 @@ fn main() -> std::process::ExitCode {
         env!("CARGO_MANIFEST_DIR"),
         device_key(&device)
     );
+
+    if args.iter().any(|a| a == "--relations") {
+        let met = relations::run(rounds);
+        println!(
+            "
+rounds: {rounds}; device: {device}"
+        );
+        return if met {
+            println!("All gated lines met.");
+            std::process::ExitCode::SUCCESS
+        } else {
+            println!("Gated lines missed.");
+            std::process::ExitCode::FAILURE
+        };
+    }
 
     if args.iter().any(|a| a == "--scheduling") {
         let met = scheduling::run(rounds);

@@ -4,7 +4,7 @@
 [package]
 name = "ecs-compare"
 version = "0.1.0"
-description = "Times engine-ecs against bevy_ecs and hecs on the same machine"
+description = "Times engine-ecs against bevy_ecs, hecs and flecs_ecs on the same machine"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -16,6 +16,12 @@ engine-ecs = { path = "../../engine/ecs" }
 # `multi_threaded` so scheduling compares executor against executor on all cores.
 bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std", "multi_threaded"] }
 hecs = "=0.11.2"
+
+# Flecs through its Rust bindings, for the relation-heavy benchmark (`DECISIONS.md`, "ECS relation
+# benchmarks, step 11"). Its build compiles Flecs's C with `cc`; native only. `flecs_alerts` is there
+# only because flecs_ecs_sys 0.2.1 doesn't compile without it.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+flecs_ecs = { version = "=0.2.2", default-features = false, features = ["flecs_base", "flecs_alerts"] }
 
 [profile.release]
 debug = false

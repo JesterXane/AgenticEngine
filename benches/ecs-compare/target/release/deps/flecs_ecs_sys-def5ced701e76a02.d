@@ -1,0 +1,10 @@
+C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps\flecs_ecs_sys-def5ced701e76a02.d: C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\lib.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\extensions.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\mbindings.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\bindings.rs
+
+C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps\libflecs_ecs_sys-def5ced701e76a02.rlib: C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\lib.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\extensions.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\mbindings.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\bindings.rs
+
+C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps\libflecs_ecs_sys-def5ced701e76a02.rmeta: C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\lib.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\extensions.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\mbindings.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\bindings.rs
+
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\lib.rs:
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\extensions.rs:
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\mbindings.rs:
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\bindings.rs:
