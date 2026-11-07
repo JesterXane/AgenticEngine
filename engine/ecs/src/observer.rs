@@ -4,8 +4,9 @@
 //! An observer is a system with a [`Trigger<E>`] parameter, added to the world with
 //! [`World::observe`], or [`World::observe_entities`] to watch only some entities. `E` is one of the
 //! four component changes, [`OnAdd<T>`], [`OnInsert<T>`], [`OnReplace<T>`] and [`OnRemove<T>`], which
-//! fire where hooks fire and after them, or a game's own [`Event`], fired with [`World::trigger`] or a
-//! command buffer's `trigger`.
+//! fire where hooks fire and after them; an entity entering or leaving a query's match, [`Enters<F>`]
+//! and [`Leaves<F>`] (a reactive query, `DECISIONS.md`, "ECS reactive queries, step 5"); or a game's own
+//! [`Event`], fired with [`World::trigger`] or a command buffer's `trigger`.
 //!
 //! Observers of one event run in registration order, moved by `.after` and `.before` against other
 //! observers of that event by name, and each honors its `run_if`. One runs at a time, with the world
@@ -13,11 +14,13 @@
 //! what fired it, under the same depth limit, and messages it sends hand over as it finishes.
 
 use crate::commands::CommandBuffer;
-use crate::component::{Component, ComponentId, Components, HookKind};
+use crate::component::{Component, ComponentId, HookKind};
 use crate::entity::Entity;
 use crate::fast_hash::FastMap;
+use crate::query::QueryPlan;
 use crate::schedule::{Body, IntoSystem, System, SystemAccess, SystemParam, sealed};
 use crate::storage::RunTicks;
+use crate::storage::{QueryFilter, Terms};
 use crate::world::World;
 use std::any::{Any, TypeId};
 use std::marker::PhantomData;
@@ -27,7 +30,7 @@ use std::sync::Mutex;
 pub trait Event: Send + Sync + 'static {
     /// Which observers it reaches.
     #[doc(hidden)]
-    fn key(_components: &mut Components) -> EventKey {
+    fn key(_world: &mut World) -> EventKey {
         EventKey(Key::Custom(TypeId::of::<Self>()))
     }
 
@@ -54,8 +57,8 @@ impl EventKey {
     }
 }
 
-fn register<T: Component>(components: &mut Components) -> ComponentId {
-    match components.register::<T>() {
+fn register<T: Component>(world: &mut World) -> ComponentId {
+    match world.components.register::<T>() {
         Ok(id) => id,
         Err(error) => panic!("{error}"),
     }
@@ -73,8 +76,8 @@ macro_rules! change_events {
         }
 
         impl<T: Component> Event for $name<T> {
-            fn key(components: &mut Components) -> EventKey {
-                EventKey::change(HookKind::$kind, register::<T>(components))
+            fn key(world: &mut World) -> EventKey {
+                EventKey::change(HookKind::$kind, register::<T>(world))
             }
 
             fn marker() -> Option<&'static Self> {
@@ -90,6 +93,97 @@ change_events!(
     OnReplace Replace: "An entity's `T` is about to be replaced or lost, and can still be read.",
     OnRemove Remove: "An entity is about to lose `T`, by removal or despawn, and can still be read."
 );
+
+/// A query's filters as a reactive query sees them: which events entering and leaving fire.
+pub(crate) struct Reactive {
+    /// The filter type, so each is registered once.
+    filter: TypeId,
+    pub(crate) plan: QueryPlan,
+    enter: EventKey,
+    leave: EventKey,
+}
+
+/// Registers a reactive query's filters, once, returning its place. Panics if they ask what changed or
+/// was added, which entering has no "since" for.
+fn reactive<F: QueryFilter + 'static>(world: &mut World) -> usize {
+    let filter = TypeId::of::<F>();
+    if let Some(at) = world
+        .observers
+        .reactive
+        .iter()
+        .position(|r| r.filter == filter)
+    {
+        return at;
+    }
+    let ids = F::ids(&mut world.components);
+    let mut terms = Terms::default();
+    F::declare(ids, &mut terms);
+    let plan = QueryPlan::from_terms(terms);
+    assert!(
+        plan.changed.is_empty() && plan.added.is_empty(),
+        "a reactive query's filters say what an entity has, so `Changed` and `Added` can't be among \
+         them: `{}`",
+        std::any::type_name::<F>()
+    );
+    world.observers.reactive.push(Reactive {
+        filter,
+        plan,
+        enter: EventKey(Key::Custom(TypeId::of::<Enters<F>>())),
+        leave: EventKey(Key::Custom(TypeId::of::<Leaves<F>>())),
+    });
+    world.observers.reactive.len() - 1
+}
+
+/// An entity started matching a query's filters `F`, after the change that made it.
+pub struct Enters<F>(PhantomData<fn() -> F>);
+
+/// An entity is about to stop matching a query's filters `F`, before the change, so it can still be
+/// read.
+pub struct Leaves<F>(PhantomData<fn() -> F>);
+
+impl<F> std::fmt::Debug for Enters<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Enters")
+    }
+}
+
+impl<F> std::fmt::Debug for Leaves<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Leaves")
+    }
+}
+
+impl<F: QueryFilter + 'static> Event for Enters<F> {
+    fn key(world: &mut World) -> EventKey {
+        let at = reactive::<F>(world);
+        world.observers.reactive[at].enter
+    }
+
+    fn marker() -> Option<&'static Self> {
+        Some(const { &Enters(PhantomData) })
+    }
+}
+
+impl<F: QueryFilter + 'static> Event for Leaves<F> {
+    fn key(world: &mut World) -> EventKey {
+        let at = reactive::<F>(world);
+        world.observers.reactive[at].leave
+    }
+
+    fn marker() -> Option<&'static Self> {
+        Some(const { &Leaves(PhantomData) })
+    }
+}
+
+/// A change to an entity's components, for working out what it enters and leaves: what it gains and
+/// loses, and which enableable components it turns off and on.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Delta<'a> {
+    pub(crate) added: &'a [ComponentId],
+    pub(crate) removed: &'a [ComponentId],
+    pub(crate) off: &'a [ComponentId],
+    pub(crate) on: &'a [ComponentId],
+}
 
 /// The event an observer is running for, and the entity it was fired at, if any.
 pub struct Trigger<'w, E> {
@@ -138,7 +232,7 @@ impl<E: Event> SystemParam for Trigger<'_, E> {
     type Item<'w, 's> = Trigger<'w, E>;
 
     fn init(world: &mut World, access: &mut SystemAccess) {
-        access.trigger = Some(E::key(&mut world.components));
+        access.trigger = Some(E::key(world));
     }
 
     #[inline]
@@ -193,6 +287,8 @@ pub(crate) struct Observers {
     change_observers: u32,
     /// Sparse components with change observers, which no signature lists.
     pub(crate) watched_sparse: Vec<ComponentId>,
+    /// Reactive queries' filters, in the order registered.
+    pub(crate) reactive: Vec<Reactive>,
 }
 
 impl std::fmt::Debug for Observers {
@@ -403,7 +499,7 @@ impl World {
 
     /// Fires a game's event, reaching observers that watch every entity, and applies what they record.
     pub fn trigger<E: Event>(&mut self, event: E) {
-        let key = E::key(&mut self.components);
+        let key = E::key(self);
         self.deliver(key, None, Some(Box::new(event)));
         self.settle_hooks();
     }
@@ -411,9 +507,110 @@ impl World {
     /// Fires a game's event at an entity, reaching observers that watch it and those that watch every
     /// entity, and applies what they record.
     pub fn trigger_at<E: Event>(&mut self, event: E, entity: Entity) {
-        let key = E::key(&mut self.components);
+        let key = E::key(self);
         self.deliver(key, Some(entity), Some(Box::new(event)));
         self.settle_hooks();
+    }
+
+    /// Whether a live entity matches a reactive query's filters, as it is or as it would be after a
+    /// change.
+    fn matches_after(&self, plan: &QueryPlan, entity: Entity, delta: Option<&Delta<'_>>) -> bool {
+        let Some(at) = self.location(entity) else {
+            return false;
+        };
+        let archetype = &self.archetypes[at.archetype() as usize];
+        let has_now = |id: ComponentId| {
+            let info = self.components.info(id);
+            if info.sparse {
+                self.sparse.contains_erased(info.type_id, entity)
+            } else {
+                archetype.has(id)
+            }
+        };
+        let on_now = |id: ComponentId| {
+            let layout = archetype.layout();
+            match layout.enable_of(id) {
+                Some(mask) => archetype
+                    .chunk(at.chunk())
+                    .is_enabled(layout, mask, at.row()),
+                None => true,
+            }
+        };
+        let has = |id: &ComponentId| match delta {
+            Some(delta) if delta.added.contains(id) => true,
+            Some(delta) if delta.removed.contains(id) => false,
+            _ => has_now(*id),
+        };
+        // New components start on.
+        let on = |id: &ComponentId| match delta {
+            Some(delta) if delta.added.contains(id) || delta.on.contains(id) => true,
+            Some(delta) if delta.off.contains(id) => false,
+            _ => on_now(*id),
+        };
+        plan.required.iter().all(has)
+            && !plan.excluded.iter().any(has)
+            && plan.row_on.iter().all(|id| has(id) && on(id))
+            && !plan.row_off.iter().any(|id| has(id) && on(id))
+            && plan.row_disabled.iter().all(|id| has(id) && !on(id))
+    }
+
+    /// Before a change: fires what the entity leaves, and returns what it will enter, for
+    /// [`World::reactive_enter`] after.
+    pub(crate) fn reactive_leave(&mut self, entity: Entity, delta: &Delta<'_>) -> Vec<usize> {
+        if self.observers.reactive.is_empty() {
+            return Vec::new();
+        }
+        let mut leaving = Vec::new();
+        let mut entering = Vec::new();
+        for (at, reactive) in self.observers.reactive.iter().enumerate() {
+            let before = self.matches_after(&reactive.plan, entity, None);
+            let after = self.matches_after(&reactive.plan, entity, Some(delta));
+            if before && !after {
+                leaving.push(reactive.leave);
+            } else if !before && after {
+                entering.push(at);
+            }
+        }
+        for key in leaving {
+            self.deliver(key, Some(entity), None);
+        }
+        entering
+    }
+
+    /// After a change: fires what the entity entered.
+    pub(crate) fn reactive_enter(&mut self, entity: Entity, entering: Vec<usize>) {
+        for at in entering {
+            let key = self.observers.reactive[at].enter;
+            self.deliver(key, Some(entity), None);
+        }
+    }
+
+    /// After a spawn: fires what the new entity entered.
+    pub(crate) fn reactive_spawned(&mut self, entity: Entity) {
+        if self.observers.reactive.is_empty() {
+            return;
+        }
+        let entering: Vec<usize> = (0..self.observers.reactive.len())
+            .filter(|at| self.matches_after(&self.observers.reactive[*at].plan, entity, None))
+            .collect();
+        self.reactive_enter(entity, entering);
+    }
+
+    /// Before a despawn: fires what the entity leaves.
+    pub(crate) fn reactive_despawning(&mut self, entity: Entity) {
+        if self.observers.reactive.is_empty() {
+            return;
+        }
+        let leaving: Vec<EventKey> = self
+            .observers
+            .reactive
+            .iter()
+            .filter(|reactive| self.matches_after(&reactive.plan, entity, None))
+            .map(|reactive| reactive.leave)
+            .collect();
+        for key in leaving {
+            self.deliver(key, Some(entity), None);
+        }
     }
 
     /// Runs the observers an event reaches, one at a time, gathering what they record.

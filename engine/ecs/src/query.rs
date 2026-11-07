@@ -64,7 +64,7 @@ impl QueryPlan {
         &self.writes
     }
 
-    fn from_terms(terms: Terms) -> QueryPlan {
+    pub(crate) fn from_terms(terms: Terms) -> QueryPlan {
         let mut plan = QueryPlan {
             reads: terms.reads,
             writes: terms.writes,

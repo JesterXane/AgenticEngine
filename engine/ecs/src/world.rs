@@ -14,7 +14,7 @@ use crate::fast_hash::FastMap;
 use crate::hash::Hashed;
 use crate::hook::{HOOK_DEPTH, HookWorld};
 use crate::message::{Messages, ReaderId};
-use crate::observer::{EventKey, Firing, Observers};
+use crate::observer::{Delta, EventKey, Firing, Observers};
 use crate::profile::{ProfileBase, StorageThresholds};
 use crate::resource::Resources;
 use crate::shared::{SharedRef, SharedStores};
@@ -327,6 +327,17 @@ impl World {
         let hooks = self.watches_changes();
         if T::STORAGE == Storage::Sparse {
             let had = self.sparse.get::<T>(entity).is_some();
+            let entering = if had {
+                Vec::new()
+            } else {
+                self.reactive_leave(
+                    entity,
+                    &Delta {
+                        added: &[id],
+                        ..Delta::default()
+                    },
+                )
+            };
             if hooks && had {
                 self.fire(HookKind::Replace, &[id], entity);
             }
@@ -338,8 +349,9 @@ impl World {
                     self.fire(HookKind::Add, &[id], entity);
                 }
                 self.fire(HookKind::Insert, &[id], entity);
-                self.settle_hooks();
             }
+            self.reactive_enter(entity, entering);
+            self.settle_hooks();
             return true;
         }
         let from = at.archetype();
@@ -360,6 +372,13 @@ impl World {
             }
             return true;
         }
+        let entering = self.reactive_leave(
+            entity,
+            &Delta {
+                added: &[id],
+                ..Delta::default()
+            },
+        );
         self.components.count_add(id);
         let to = self.added(from, id);
         let group = self.target_group(at, to, &[]);
@@ -378,22 +397,31 @@ impl World {
         );
         if hooks {
             self.fire_gained(&[id], entity);
-            self.settle_hooks();
         }
+        self.reactive_enter(entity, entering);
+        self.settle_hooks();
         true
     }
 
     /// Takes a component off an entity, moving its row, and returns it. Returns `None`, doing
     /// nothing, if the handle is stale or the entity has none.
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
-        if self.watches_changes() && self.get::<T>(entity).is_some() {
-            let id = self.components.id_of(TypeId::of::<T>())?;
+        let id = self.components.id_of(TypeId::of::<T>())?;
+        self.get::<T>(entity)?;
+        let entering = self.reactive_leave(
+            entity,
+            &Delta {
+                removed: &[id],
+                ..Delta::default()
+            },
+        );
+        if self.watches_changes() {
             self.fire_losing(&[id], entity);
-            let removed = self.remove_now::<T>(entity);
-            self.settle_hooks();
-            return removed;
         }
-        self.remove_now::<T>(entity)
+        let removed = self.remove_now::<T>(entity);
+        self.reactive_enter(entity, entering);
+        self.settle_hooks();
+        removed
     }
 
     /// Takes a component off an entity, its hooks already fired.
@@ -716,6 +744,26 @@ impl World {
             (0, to == from)
         };
 
+        let entering = if self.observers.reactive.is_empty() {
+            Vec::new()
+        } else {
+            let added: Vec<ComponentId> = scratch
+                .set_ids
+                .iter()
+                .zip(&scratch.last_placements)
+                .filter(|(_, placement)| matches!(placement, Placement::New(_)))
+                .map(|(id, _)| *id)
+                .collect();
+            let gone = scratch.gone.clone();
+            self.reactive_leave(
+                entity,
+                &Delta {
+                    added: &added,
+                    removed: &gone,
+                    ..Delta::default()
+                },
+            )
+        };
         if self.watches_changes() && !scratch.gone.is_empty() {
             let gone = scratch.gone.clone();
             self.fire_losing(&gone, entity);
@@ -764,6 +812,7 @@ impl World {
             self.fire_gained(&gained, entity);
             scratch.gained = gained;
         }
+        self.reactive_enter(entity, entering);
         for at in 0..scratch.direct.len() {
             let (buffer, item) = scratch.direct[at];
             waiting.apply_direct(buffer, item, self, entity);
@@ -836,6 +885,7 @@ impl World {
         archetype.row_added(chunk_index);
         self.entities
             .set_location(entity, Location::new(to, chunk_index, row));
+        self.reactive_spawned(entity);
         for at in 0..scratch.direct.len() {
             let (buffer, item) = scratch.direct[at];
             waiting.apply_direct(buffer, item, self, entity);
@@ -871,6 +921,11 @@ impl World {
             if self.watches_changes() {
                 for entity in made.clone() {
                     self.fire_spawned(entity, true);
+                }
+            }
+            if !self.observers.reactive.is_empty() {
+                for entity in made.clone() {
+                    self.reactive_spawned(entity);
                 }
             }
         }
@@ -1201,6 +1256,7 @@ impl World {
         if self.watches_changes() {
             self.fire_spawned(entity, true);
         }
+        self.reactive_spawned(entity);
         entity
     }
 
@@ -1210,14 +1266,14 @@ impl World {
         if !self.entities.contains(entity) {
             return false;
         }
+        self.reactive_despawning(entity);
         if self.watches_changes() {
             let ids = self.hooked_components(entity, true);
             self.fire_losing(&ids, entity);
-            self.despawn_now(entity);
-            self.settle_hooks();
-            return true;
         }
-        self.despawn_now(entity)
+        self.despawn_now(entity);
+        self.settle_hooks();
+        true
     }
 
     /// Removes an entity, its hooks already fired.
@@ -1477,12 +1533,35 @@ impl World {
         let Some(id) = self.components.id_of(TypeId::of::<T>()) else {
             return false;
         };
-        let archetype = &mut self.archetypes[at.archetype() as usize];
+        let archetype = &self.archetypes[at.archetype() as usize];
         let Some(mask) = archetype.layout().enable_of(id) else {
             return false;
         };
+        let was = archetype
+            .chunk(at.chunk())
+            .is_enabled(archetype.layout(), mask, at.row());
+        let entering = if was == on {
+            Vec::new()
+        } else {
+            let flip = [id];
+            let delta = if on {
+                Delta {
+                    on: &flip,
+                    ..Delta::default()
+                }
+            } else {
+                Delta {
+                    off: &flip,
+                    ..Delta::default()
+                }
+            };
+            self.reactive_leave(entity, &delta)
+        };
+        let archetype = &mut self.archetypes[at.archetype() as usize];
         let (chunk, layout) = archetype.chunk_and_layout(at.chunk());
         chunk.set_enabled(layout, mask, at.row(), on);
+        self.reactive_enter(entity, entering);
+        self.settle_hooks();
         true
     }
 

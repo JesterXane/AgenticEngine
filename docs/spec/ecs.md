@@ -530,3 +530,15 @@ An observer is a system with a `Trigger<E>` parameter, added to the world: `worl
 - **Cost when unused:** a component change checks one counter.
 
 Tests: `tests/observer.rs`.
+
+## Reactive queries (`observer`, Phase 2 step 5)
+
+**Decided** Nov 6 (`DECISIONS.md`, "ECS reactive queries, step 5").
+
+A reactive query is an observer of an entity entering or leaving a query's match: `Trigger<Enters<(With<Enemy>, With<InRange>)>>` or `Trigger<Leaves<...>>`. Its filters are a query's presence filters (`With`, `Without`, `Disabled`, sparse or not); `Changed` and `Added` are refused, since entering has no "since".
+
+- **However it happens:** gaining or losing a component, by a direct call or a command; spawning into a match or despawning out of one; turning an enableable component on or off.
+- **When:** leaving fires before the change, while the entity still matches and can be read, as `OnRemove` does; entering fires after it, as `OnAdd` does. A change that leaves the match as it was fires nothing.
+- **Cost when unused:** a change checks whether any reactive query is registered; each registered one is tested against the entity's components before and after.
+
+Tests: `tests/reactive.rs`.
