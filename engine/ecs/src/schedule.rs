@@ -1428,6 +1428,7 @@ impl Schedule {
     /// On many threads, systems with no order between them run at once, and on one they run in the
     /// built order.
     pub fn run(&mut self, world: &mut World) {
+        world.deliver_due_signals();
         self.run_without_step(world);
         world.step += 1;
     }
@@ -1994,6 +1995,8 @@ impl Phases {
 
     /// Runs one fixed step: input, pre-physics, physics, post-physics.
     pub fn run_step(&mut self, world: &mut World) {
+        // Signals due this step arrive before its input phase.
+        world.deliver_due_signals();
         for phase in Phase::STEP {
             self.schedules[phase as usize].run_without_step(world);
         }

@@ -542,3 +542,18 @@ A reactive query is an observer of an entity entering or leaving a query's match
 - **Cost when unused:** a change checks whether any reactive query is registered; each registered one is tested against the entity's components before and after.
 
 Tests: `tests/reactive.rs`.
+
+## Signals and sleep (`signal`, Phase 2 step 6)
+
+**Decided** Nov 7 (`DECISIONS.md`, "ECS signals and sleep, step 6"; `docs/design/ecs.md`, G10).
+
+**Sleep.** `world.sleep(entity)` gives an entity `Asleep`, a built-in enableable marker: the first time moves it once, after that it flips a bit, and `world.wake(entity)` turns it off. `world.is_asleep(entity)` asks. Every query, typed or text, skips entities with `Asleep` on unless one of its terms names `Asleep`, so `With<Asleep>` reaches only sleepers; a query's single-entity lookup skips them too. A sleeper costs a bit test per visit. Reactive queries are about what an entity has, so sleeping doesn't enter or leave them.
+
+**Signals.** `world.signal(entity, payload)` wakes an entity and fires `Signal<P>` at it, reaching observers of that entity or of every entity; `trigger.event().payload` is the payload. `world.signal_after(entity, payload, seconds)` sends one later:
+
+- **The delay** becomes whole steps at the world's step rate, rounded up, with one within a billionth of a step of a whole number taken as that number (a tenth of a second at 60 Hz is 6 steps). Zero sends it now; NaN panics.
+- **It arrives** when the step `world.step() + steps` begins, before that step's input phase (`Phases::run_step`, or `Schedule::run`), so the step's systems see the entity awake. Signals due together arrive in the order sent. One whose entity was despawned meanwhile is dropped.
+- **Where they wait:** a hashed timer wheel of 256 slots by step.
+- **From a system:** a command buffer's `sleep`, `signal` and `signal_after`, which act after the buffer's entity changes.
+
+Tests: `tests/signal.rs`.

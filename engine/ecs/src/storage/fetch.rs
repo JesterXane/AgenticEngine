@@ -143,6 +143,17 @@ impl<'w> FetchContext<'w> {
         }
     }
 
+    /// The words of an enable mask, or null for none.
+    fn mask_at(&self, mask: Option<u32>) -> *const u64 {
+        self.mask_words(Slot {
+            column: None,
+            mask,
+            tick: None,
+            tracked: None,
+            has: mask.is_some(),
+        })
+    }
+
     /// The start of a tracked component's row ticks, or null if it isn't tracked here.
     fn row_ticks(&self, slot: Slot) -> *mut Ticks {
         match slot.tracked {
@@ -1158,6 +1169,8 @@ pub struct ChunkRows<'a, D: QueryData, F: QueryFilter> {
     data: D::Fetch<'a>,
     filter: F::Fetch<'a>,
     entities: &'a [Entity],
+    /// `Asleep`'s mask words, for a query that skips sleepers in an archetype that has it, else null.
+    asleep: *const u64,
     row: usize,
 }
 
@@ -1168,11 +1181,14 @@ impl<'a, D: QueryData, F: QueryFilter> ChunkRows<'a, D, F> {
     ///
     /// `entities` are the chunk's live rows; the cached places are for its archetype; the query was
     /// checked for aliasing; and nothing else reaches those columns while this lives.
+    ///
+    /// `asleep` is the index of `Asleep`'s enable mask in this layout, for a query that skips sleepers.
     pub unsafe fn new(
         context: &FetchContext<'a>,
         data: &D::Cached,
         filter: &F::Cached,
         entities: &'a [Entity],
+        asleep: Option<u32>,
     ) -> Self {
         // The filter reads its ticks before the data takes write access, which records a change.
         // SAFETY: the caller's promises are `fetch`'s.
@@ -1182,6 +1198,7 @@ impl<'a, D: QueryData, F: QueryFilter> ChunkRows<'a, D, F> {
             data: unsafe { D::fetch(context, data) },
             filter,
             entities,
+            asleep: context.mask_at(asleep),
             row: 0,
         }
     }
@@ -1195,6 +1212,10 @@ impl<'a, D: QueryData, F: QueryFilter> Iterator for ChunkRows<'a, D, F> {
         while let Some(entity) = self.entities.get(self.row).copied() {
             let row = self.row;
             self.row += 1;
+            // SAFETY: the row is live, so a mask covers it.
+            if !self.asleep.is_null() && unsafe { bit_on(self.asleep, row) } {
+                continue;
+            }
             // SAFETY: the row is live, since `entities` holds exactly the live rows, and `next`
             // moves past it, so it is handed out once. `new`'s caller promised the rest.
             unsafe {
@@ -1224,11 +1245,12 @@ pub(crate) fn rows_for_query<'a, D: QueryData, F: QueryFilter>(
     data: &D::Cached,
     filter: &F::Cached,
     ticks: RunTicks,
+    asleep: Option<u32>,
 ) -> ChunkRows<'a, D, F> {
     let context = FetchContext::new(chunk, layout, sparse, ticks);
     let entities = chunk.entities_for_rows(layout);
     // SAFETY: the conditions above. `entities` are its live rows, which can't change during a visit.
-    unsafe { ChunkRows::new(&context, data, filter, entities) }
+    unsafe { ChunkRows::new(&context, data, filter, entities, asleep) }
 }
 
 /// One row, if it qualifies, for a query's lookup.
@@ -1243,7 +1265,11 @@ pub(crate) fn one_row<'a, D: QueryData, F: QueryFilter>(
     (data, filter): (&D::Cached, &F::Cached),
     (row, entity): (u32, Entity),
     ticks: RunTicks,
+    asleep: Option<u32>,
 ) -> Option<D::Row<'a>> {
+    if asleep.is_some_and(|mask| chunk.is_enabled(layout, mask, row)) {
+        return None;
+    }
     let context = FetchContext::new(chunk, layout, sparse, ticks);
     let row = row as usize;
     if !F::chunk_passes(&context, filter) {

@@ -403,6 +403,36 @@ impl CommandBuffer {
             .push(Box::new(move |world: &mut World| world.trigger(event)));
     }
 
+    /// Puts an entity to sleep when this buffer applies, after its entity changes.
+    pub fn sleep(&mut self, entity: Entity) {
+        self.calls += 1;
+        self.triggers.push(Box::new(move |world: &mut World| {
+            world.sleep(entity);
+        }));
+    }
+
+    /// Wakes an entity and fires `Signal<P>` at it when this buffer applies.
+    pub fn signal<P: Send + Sync + 'static>(&mut self, entity: Entity, payload: P) {
+        self.calls += 1;
+        self.triggers.push(Box::new(move |world: &mut World| {
+            world.signal(entity, payload)
+        }));
+    }
+
+    /// Sends a signal when this buffer applies, to arrive after a delay in seconds, as
+    /// [`World::signal_after`] does.
+    pub fn signal_after<P: Send + Sync + 'static>(
+        &mut self,
+        entity: Entity,
+        payload: P,
+        seconds: f64,
+    ) {
+        self.calls += 1;
+        self.triggers.push(Box::new(move |world: &mut World| {
+            world.signal_after(entity, payload, seconds)
+        }));
+    }
+
     /// Fires an event at an entity when this buffer applies, reaching observers that watch it and
     /// those that watch every entity.
     pub fn trigger_at<E: crate::observer::Event>(&mut self, event: E, entity: Entity) {

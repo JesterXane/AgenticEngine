@@ -18,6 +18,7 @@ use crate::observer::{Delta, EventKey, Firing, Observers};
 use crate::profile::{ProfileBase, StorageThresholds};
 use crate::resource::Resources;
 use crate::shared::{SharedRef, SharedStores};
+use crate::signal::Timers;
 use crate::sparse::SparseSets;
 use crate::storage::{Doomed, RowWriter, tag_value, take_tag};
 use std::any::TypeId;
@@ -130,6 +131,8 @@ pub struct World {
     hook_commands: CommandBuffer,
     /// Observers, by event.
     pub(crate) observers: Observers,
+    /// Delayed signals, by the step they're due in.
+    pub(crate) timers: Timers,
     /// The event being delivered, while its observers run.
     pub(crate) firing: Option<Firing>,
     /// What observers have recorded and not yet applied, in the order they ran.
@@ -238,6 +241,7 @@ impl World {
             messages: Messages::default(),
             hook_commands: CommandBuffer::default(),
             observers: Observers::default(),
+            timers: Timers::default(),
             firing: None,
             observer_commands: Vec::new(),
             hook_depth: 0,

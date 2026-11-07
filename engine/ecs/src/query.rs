@@ -16,6 +16,7 @@ use crate::entity::Entity;
 use crate::lod::Band;
 use crate::profile::{WORTH_SHARING_NS, clock_available, now_ns};
 use crate::shared::{SharedRef, SharedStores};
+use crate::signal::Asleep;
 use crate::sparse::SparseSets;
 use crate::storage::{
     Chunk, ChunkLayout, ChunkRows, RunTicks, Terms, Ticks, chunk_may_pass, one_row, rows_for_query,
@@ -119,6 +120,31 @@ impl QueryPlan {
         found.map_or(Ok(()), Err)
     }
 
+    /// Whether any term names this component.
+    pub(crate) fn mentions(&self, id: ComponentId) -> bool {
+        [
+            &self.reads,
+            &self.writes,
+            &self.required,
+            &self.excluded,
+            &self.row_on,
+            &self.row_off,
+            &self.row_disabled,
+            &self.changed,
+            &self.added,
+        ]
+        .iter()
+        .any(|list| list.contains(&id))
+    }
+
+    /// `Asleep`'s id, if a query with this plan skips sleepers: `Asleep` is registered and no term names
+    /// it (`DECISIONS.md`, "ECS signals and sleep, step 6").
+    pub(crate) fn skips_asleep(&self, components: &Components) -> Option<ComponentId> {
+        components
+            .id_of(TypeId::of::<Asleep>())
+            .filter(|id| !self.mentions(*id))
+    }
+
     /// Whether an archetype can hold rows of this query.
     pub(crate) fn matches(&self, archetype: &Archetype) -> bool {
         self.required.iter().all(|id| archetype.has(*id))
@@ -197,6 +223,8 @@ struct Matched<D: QueryData, F: QueryFilter> {
     archetype: u32,
     data: D::Cached,
     filter: F::Cached,
+    /// `Asleep`'s enable mask here, if this query skips sleepers and the archetype can have them.
+    asleep: Option<u32>,
 }
 
 /// A query's plan: the terms, and the archetypes that match so far.
@@ -388,6 +416,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             "a query was built for another world, whose component ids differ"
         );
         let count = world.archetypes.len() as u32;
+        let asleep = self.plan.skips_asleep(&world.components);
         for index in self.next_archetype..count {
             self.tested += 1;
             let archetype = &world.archetypes[index as usize];
@@ -399,6 +428,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                     archetype: index,
                     data: D::cache(self.data_ids, layout, &has),
                     filter: F::cache(self.filter_ids, layout, &has),
+                    asleep: asleep.and_then(|id| layout.enable_of(id)),
                 });
             } else {
                 self.by_archetype.push(NOT_MATCHED);
@@ -515,6 +545,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                     ticks: this.ticks,
                     data: &matched.data,
                     filter: &matched.filter,
+                    asleep: matched.asleep,
                 },
             );
         };
@@ -588,6 +619,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                         ticks: self.ticks,
                         data: &matched.data,
                         filter: &matched.filter,
+                        asleep: matched.asleep,
                     });
                 }
             });
@@ -611,6 +643,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             (&matched.data, &matched.filter),
             (location.row(), entity),
             self.ticks,
+            matched.asleep,
         )
     }
 }
@@ -700,6 +733,7 @@ pub struct ChunkView<'a, D: QueryData, F: QueryFilter> {
     ticks: RunTicks,
     data: &'a D::Cached,
     filter: &'a F::Cached,
+    asleep: Option<u32>,
 }
 
 impl<D: QueryData, F: QueryFilter> ChunkView<'_, D, F> {
@@ -737,6 +771,7 @@ impl<D: QueryData, F: QueryFilter> ChunkView<'_, D, F> {
             self.data,
             self.filter,
             self.ticks,
+            self.asleep,
         )
     }
 

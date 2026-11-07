@@ -25,6 +25,7 @@ pub mod query;
 mod resource;
 pub mod schedule;
 pub mod shared;
+pub mod signal;
 pub mod sparse;
 pub mod storage;
 pub mod world;

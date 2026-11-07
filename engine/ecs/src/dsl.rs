@@ -348,13 +348,18 @@ impl DslQuery {
     }
 
     fn visit(&self, world: &World, since: u64, mut each: impl FnMut(Entity)) {
+        let asleep = self.plan.skips_asleep(&world.components);
         for archetype in &world.archetypes {
             if !self.plan.matches(archetype) {
                 continue;
             }
             let layout = archetype.layout();
+            let sleeping = asleep.and_then(|id| layout.enable_of(id));
             for chunk in archetype.chunks() {
                 for (row, entity) in chunk.entities(layout).iter().enumerate() {
+                    if sleeping.is_some_and(|mask| chunk.is_enabled(layout, mask, row as u32)) {
+                        continue;
+                    }
                     if self
                         .plan
                         .row_passes(world, chunk, layout, row as u32, *entity, since)
