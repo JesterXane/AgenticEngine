@@ -65,7 +65,9 @@ pub struct LodInput {
     pub importance: f32,
 }
 
-impl Component for LodInput {}
+impl Component for LodInput {
+    const INSTANCE: crate::component::Instance = crate::component::Instance::Skip;
+}
 
 impl StateHash for LodInput {
     fn hash_state(&self, hasher: &mut StateHasher) {

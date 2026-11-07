@@ -572,6 +572,42 @@ fn add_term(
     let info = components.info(id);
     // A component told apart row by row: sparse, or with enable bits.
     let per_row = info.sparse || info.enableable;
+    // As the typed terms: an inheriting component's reads see prefabs' values (`DECISIONS.md`, "ECS
+    // IsA prefabs, step 10").
+    if info.instance == crate::component::Instance::Inherit {
+        match marker {
+            Marker::Read => {
+                plan.reads.push(id);
+                plan.reads_beyond.push(id);
+                plan.row_inherit.push(id);
+                return Ok(());
+            }
+            Marker::Optional => {
+                plan.reads.push(id);
+                plan.reads_beyond.push(id);
+                return Ok(());
+            }
+            Marker::With => {
+                plan.row_inherit.push(id);
+                if per_row {
+                    plan.reads.push(id);
+                    plan.reads_beyond.push(id);
+                }
+                return Ok(());
+            }
+            Marker::Without => {
+                plan.row_no_inherit.push(id);
+                if per_row {
+                    plan.reads.push(id);
+                    plan.reads_beyond.push(id);
+                } else {
+                    plan.excluded.push(id);
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
     match marker {
         Marker::Read | Marker::Write => {
             if marker == Marker::Read {
@@ -657,8 +693,11 @@ impl DslQuery {
 
     fn visit(&self, world: &World, since: u64, mut each: impl FnMut(Entity)) {
         let asleep = self.plan.skips_asleep(&world.components);
+        let prefab = self.plan.skips_prefab(&world.components);
         for archetype in &world.archetypes {
-            if !self.plan.matches(archetype) || !self.marks.iter().all(|mark| archetype.has(*mark))
+            if !self.plan.matches(archetype)
+                || !self.marks.iter().all(|mark| archetype.has(*mark))
+                || prefab.is_some_and(|id| archetype.has(id))
             {
                 continue;
             }

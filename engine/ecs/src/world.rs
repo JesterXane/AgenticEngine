@@ -417,7 +417,7 @@ impl World {
     /// nothing, if the handle is stale or the entity has none.
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
         let id = self.components.id_of(TypeId::of::<T>())?;
-        self.get::<T>(entity)?;
+        self.get_owned::<T>(entity)?;
         let entering = self.reactive_leave(
             entity,
             &Delta {
@@ -1016,6 +1016,29 @@ impl World {
         self.remove_mark(entity, id)
     }
 
+    /// Whether an entity owns a component, type-erased: `None` if not, else whether it's on.
+    pub(crate) fn owns_erased(&self, id: ComponentId, entity: Entity) -> Option<bool> {
+        let info = self.components.info(id);
+        if info.sparse {
+            return self
+                .sparse
+                .contains_erased(info.type_id, entity)
+                .then_some(true);
+        }
+        let at = self.entities.location(entity)?;
+        let archetype = &self.archetypes[at.archetype() as usize];
+        if !archetype.has(id) {
+            return None;
+        }
+        let layout = archetype.layout();
+        Some(match layout.enable_of(id) {
+            Some(mask) => archetype
+                .chunk(at.chunk())
+                .is_enabled(layout, mask, at.row()),
+            None => true,
+        })
+    }
+
     /// How many entities are live.
     pub fn len(&self) -> u32 {
         self.entities.len()
@@ -1517,6 +1540,15 @@ impl World {
     ///
     /// A tag has no column, so it reads back as its one possible value.
     pub fn get<T: Component>(&self, entity: Entity) -> Option<&T> {
+        let owned = self.get_owned::<T>(entity);
+        if owned.is_some() || T::INSTANCE != crate::component::Instance::Inherit {
+            return owned;
+        }
+        self.inherited_value::<T>(entity)
+    }
+
+    /// An entity's own component, not one inherited from a prefab.
+    pub(crate) fn get_owned<T: Component>(&self, entity: Entity) -> Option<&T> {
         let at = self.entities.location(entity)?;
         if T::STORAGE == Storage::Sparse {
             return self.sparse.get::<T>(entity);

@@ -21,7 +21,9 @@ const LINT_VALUES: u32 = 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SharedRef(pub(crate) u32);
 
-impl Component for SharedRef {}
+impl Component for SharedRef {
+    const INSTANCE: crate::component::Instance = crate::component::Instance::Skip;
+}
 
 fn hash_of<T: Hash>(value: &T) -> u64 {
     let mut hasher = DefaultHasher::new();

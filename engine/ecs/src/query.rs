@@ -60,6 +60,10 @@ pub struct QueryPlan {
     /// Reads, also in `reads`, that reach rows outside the matched archetypes, such as `Up`'s
     /// ancestors.
     pub(crate) reads_beyond: Vec<ComponentId>,
+    /// A row must have these on, owned or inherited from a prefab.
+    pub(crate) row_inherit: Vec<ComponentId>,
+    /// A row must have none of these on, owned or inherited.
+    pub(crate) row_no_inherit: Vec<ComponentId>,
 }
 
 impl QueryPlan {
@@ -87,6 +91,8 @@ impl QueryPlan {
             pairs: terms.pairs,
             no_pairs: terms.no_pairs,
             reads_beyond: terms.reads_beyond,
+            row_inherit: terms.row_inherit,
+            row_no_inherit: terms.row_no_inherit,
         };
         plan.canonicalize();
         plan
@@ -106,6 +112,8 @@ impl QueryPlan {
             &mut self.changed,
             &mut self.added,
             &mut self.reads_beyond,
+            &mut self.row_inherit,
+            &mut self.row_no_inherit,
         ] {
             list.sort_unstable();
             list.dedup();
@@ -132,7 +140,8 @@ impl QueryPlan {
             |a: &[ComponentId], b: &[ComponentId]| a.iter().find(|id| b.contains(id)).copied();
         let found = conflict(&self.required, &self.excluded)
             .or(conflict(&self.row_on, &self.row_off))
-            .or(conflict(&self.row_on, &self.row_disabled));
+            .or(conflict(&self.row_on, &self.row_disabled))
+            .or(conflict(&self.row_inherit, &self.row_no_inherit));
         found.map_or(Ok(()), Err)
     }
 
@@ -148,9 +157,19 @@ impl QueryPlan {
             &self.row_disabled,
             &self.changed,
             &self.added,
+            &self.row_inherit,
+            &self.row_no_inherit,
         ]
         .iter()
         .any(|list| list.contains(&id))
+    }
+
+    /// `Prefab`'s id, if a query with this plan skips prefabs: `Prefab` is registered and no term names
+    /// it (`DECISIONS.md`, "ECS IsA prefabs, step 10").
+    pub(crate) fn skips_prefab(&self, components: &Components) -> Option<ComponentId> {
+        components
+            .id_of(TypeId::of::<crate::relation::Prefab>())
+            .filter(|id| !self.mentions(*id))
     }
 
     /// `Asleep`'s id, if a query with this plan skips sleepers: `Asleep` is registered and no term names
@@ -211,6 +230,14 @@ impl QueryPlan {
                 .iter()
                 .all(|id| ticks(id).is_some_and(|t| t.added > since))
             && self.pairs_pass(world, entity)
+            && self
+                .row_inherit
+                .iter()
+                .all(|id| world.has_on_erased(*id, entity))
+            && !self
+                .row_no_inherit
+                .iter()
+                .any(|id| world.has_on_erased(*id, entity))
     }
 
     /// Whether an entity's pairs satisfy this plan's pair terms.
@@ -252,6 +279,8 @@ impl QueryPlan {
             ("needs off", &self.row_disabled),
             ("needs changed", &self.changed),
             ("needs added", &self.added),
+            ("needs on, owned or inherited,", &self.row_inherit),
+            ("needs none on, owned or inherited,", &self.row_no_inherit),
         ] {
             for id in list {
                 text.push(format!("{word} {}", components.info(*id).short_name()));
@@ -460,11 +489,12 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         );
         let count = world.archetypes.len() as u32;
         let asleep = self.plan.skips_asleep(&world.components);
+        let prefab = self.plan.skips_prefab(&world.components);
         for index in self.next_archetype..count {
             self.tested += 1;
             let archetype = &world.archetypes[index as usize];
             let has = |id: ComponentId| archetype.has(id);
-            if self.plan.matches(archetype) {
+            if self.plan.matches(archetype) && !prefab.is_some_and(|id| archetype.has(id)) {
                 let layout = archetype.layout();
                 self.by_archetype.push(self.matched.len() as u32);
                 self.matched.push(Matched {

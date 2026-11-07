@@ -43,6 +43,10 @@ pub struct Terms {
     /// Reads, also in `reads`, that reach rows outside the matched archetypes, such as `Up`'s
     /// ancestors, so archetype signatures can't keep a writer apart.
     pub(crate) reads_beyond: Vec<ComponentId>,
+    /// A row must have these on, owned or inherited from a prefab: inheriting components.
+    pub(crate) row_inherit: Vec<ComponentId>,
+    /// A row must have none of these on, owned or inherited.
+    pub(crate) row_no_inherit: Vec<ComponentId>,
 }
 
 /// What a visit reads beside chunks: the world's sparse sets and its relation index.
@@ -321,6 +325,19 @@ pub struct CellFetch<T> {
     start: *mut T,
     mask: *const u64,
     set: *const SparseSet<T>,
+    /// Whether this archetype has the column, for an inheriting component.
+    owned: bool,
+    /// The world, for an inheriting component's prefabs, else null.
+    world: *const crate::world::World,
+}
+
+/// The world, for an inheriting component's fetch, else null.
+fn inherit_world<T: Component>(context: &FetchContext<'_>) -> *const crate::world::World {
+    if T::INSTANCE == crate::component::Instance::Inherit {
+        context.world()
+    } else {
+        std::ptr::null()
+    }
 }
 
 /// Pointers for a `&mut T` term, with what it needs to record each row's change.
@@ -355,12 +372,16 @@ fn cell_fetch<T: Component>(context: &FetchContext<'_>, slot: Slot) -> CellFetch
             start: std::ptr::null_mut(),
             mask: std::ptr::null(),
             set: context.sparse_set::<T>(),
+            owned: false,
+            world: inherit_world::<T>(context),
         }
     } else {
         CellFetch {
             start: context.column_start::<T>(slot),
             mask: context.mask_words(slot),
             set: std::ptr::null(),
+            owned: slot.has,
+            world: inherit_world::<T>(context),
         }
     }
 }
@@ -407,6 +428,12 @@ unsafe impl<T: Component> QueryData for &T {
 
     fn declare(id: ComponentId, terms: &mut Terms) {
         terms.reads.push(id);
+        if T::INSTANCE == crate::component::Instance::Inherit {
+            // Owned or inherited: any archetype can hold such rows, and a prefab's can be anywhere.
+            terms.reads_beyond.push(id);
+            terms.row_inherit.push(id);
+            return;
+        }
         if T::STORAGE != Storage::Sparse {
             terms.required.push(id);
         }
@@ -416,7 +443,9 @@ unsafe impl<T: Component> QueryData for &T {
     }
 
     fn matches(id: ComponentId, has: &dyn Fn(ComponentId) -> bool) -> bool {
-        T::STORAGE == Storage::Sparse || has(id)
+        T::STORAGE == Storage::Sparse
+            || T::INSTANCE == crate::component::Instance::Inherit
+            || has(id)
     }
 
     fn cache(id: ComponentId, layout: &ChunkLayout, has: &dyn Fn(ComponentId) -> bool) -> Slot {
@@ -429,6 +458,19 @@ unsafe impl<T: Component> QueryData for &T {
 
     #[inline]
     unsafe fn row<'a>(fetch: &Self::Fetch<'a>, row: usize, entity: Entity) -> Option<&'a T> {
+        if T::INSTANCE == crate::component::Instance::Inherit {
+            let owned = if T::STORAGE == Storage::Sparse {
+                // SAFETY: a non-null set is live for this visit, and this only reads it.
+                !fetch.set.is_null() && unsafe { (*fetch.set).value_ptr(entity) }.is_some()
+            } else {
+                fetch.owned
+            };
+            if !owned {
+                // SAFETY: an inheriting component's fetch holds the visit's world, live for the visit;
+                // the query declared this read beyond its archetypes, so nothing writes `T` meanwhile.
+                return unsafe { (*fetch.world).inherited::<T>(entity) };
+            }
+        }
         if T::STORAGE == Storage::Sparse {
             if fetch.set.is_null() {
                 return None;
@@ -560,10 +602,15 @@ unsafe impl<D: QueryData> QueryData for Option<D> {
 
     fn declare(ids: D::Ids, terms: &mut Terms) {
         // An optional term still touches its component, but requires nothing of an archetype.
-        let (required, row_on) = (terms.required.len(), terms.row_on.len());
+        let (required, row_on, row_inherit) = (
+            terms.required.len(),
+            terms.row_on.len(),
+            terms.row_inherit.len(),
+        );
         D::declare(ids, terms);
         terms.required.truncate(required);
         terms.row_on.truncate(row_on);
+        terms.row_inherit.truncate(row_inherit);
     }
 
     fn matches(_: D::Ids, _: &dyn Fn(ComponentId) -> bool) -> bool {
@@ -612,11 +659,14 @@ pub struct PresenceFetch<T> {
     has: bool,
     mask: *const u64,
     set: *const SparseSet<T>,
+    /// The world, for an inheriting component's prefabs, else null.
+    world: *const crate::world::World,
 }
 
 fn presence_fetch<T: Component>(context: &FetchContext<'_>, slot: Slot) -> PresenceFetch<T> {
     PresenceFetch {
         has: slot.has,
+        world: inherit_world::<T>(context),
         mask: context.mask_words(slot),
         set: if T::STORAGE == Storage::Sparse {
             context.sparse_set::<T>()
@@ -633,6 +683,18 @@ fn presence_fetch<T: Component>(context: &FetchContext<'_>, slot: Slot) -> Prese
 /// `row` is live in the fetched chunk, and `entity` is its entity.
 #[inline]
 unsafe fn present<T: Component>(fetch: &PresenceFetch<T>, row: usize, entity: Entity) -> bool {
+    if T::INSTANCE == crate::component::Instance::Inherit {
+        let owned = if T::STORAGE == Storage::Sparse {
+            // SAFETY: a non-null set is live for this visit, and this only reads it.
+            !fetch.set.is_null() && unsafe { (*fetch.set).value_ptr(entity) }.is_some()
+        } else {
+            fetch.has
+        };
+        if !owned {
+            // SAFETY: an inheriting component's fetch holds the visit's world, live for the visit.
+            return unsafe { (*fetch.world).inherits_on::<T>(entity) };
+        }
+    }
     if T::STORAGE == Storage::Sparse {
         // SAFETY: a non-null set is live for this visit, and this only reads it. A query can't also
         // write `T` here, since its aliasing check counts this as a read.
@@ -655,6 +717,9 @@ unsafe impl<T: Component> QueryData for Has<T> {
 
     fn declare(id: ComponentId, terms: &mut Terms) {
         terms.reads.push(id);
+        if T::INSTANCE == crate::component::Instance::Inherit {
+            terms.reads_beyond.push(id);
+        }
     }
 
     fn matches(_: ComponentId, _: &dyn Fn(ComponentId) -> bool) -> bool {
@@ -684,7 +749,8 @@ unsafe impl<T: Component> QueryData for Has<T> {
 ///
 /// # Safety
 ///
-/// [`QueryFilter::passes`] may read only enable bits and sparse-set membership.
+/// [`QueryFilter::passes`] may read only enable bits and sparse-set membership, and for an inheriting
+/// component the same of prefabs, found through the relation index.
 pub unsafe trait QueryFilter {
     type Ids: Copy + Send + Sync;
     type Cached: Clone + Send + Sync;
@@ -903,6 +969,14 @@ unsafe impl<T: Component> QueryFilter for With<T> {
     }
 
     fn declare(id: ComponentId, terms: &mut Terms) {
+        if T::INSTANCE == crate::component::Instance::Inherit {
+            terms.row_inherit.push(id);
+            if T::STORAGE == Storage::Sparse || T::ENABLEABLE {
+                terms.reads.push(id);
+                terms.reads_beyond.push(id);
+            }
+            return;
+        }
         if T::STORAGE != Storage::Sparse {
             terms.required.push(id);
         }
@@ -922,7 +996,10 @@ unsafe impl<T: Component> QueryFilter for With<T> {
 
     #[inline]
     unsafe fn passes(fetch: &PresenceFetch<T>, row: usize, entity: Entity) -> bool {
-        if T::STORAGE != Storage::Sparse && !T::ENABLEABLE {
+        if T::STORAGE != Storage::Sparse
+            && !T::ENABLEABLE
+            && !(T::INSTANCE == crate::component::Instance::Inherit)
+        {
             return true;
         }
         // SAFETY: the caller's promises are `present`'s.
@@ -943,6 +1020,17 @@ unsafe impl<T: Component> QueryFilter for Without<T> {
     fn declare(id: ComponentId, terms: &mut Terms) {
         // An enableable component's rows are told apart by their bits, and a sparse one's by its
         // set, so only a plain component can rule out a whole archetype.
+        if T::INSTANCE == crate::component::Instance::Inherit {
+            // An owner of a plain one is ruled out by its archetype; an heir only row by row.
+            terms.row_no_inherit.push(id);
+            if T::STORAGE != Storage::Sparse && !T::ENABLEABLE {
+                terms.excluded.push(id);
+            } else {
+                terms.reads.push(id);
+                terms.reads_beyond.push(id);
+            }
+            return;
+        }
         if T::STORAGE != Storage::Sparse && !T::ENABLEABLE {
             terms.excluded.push(id);
         } else {
@@ -961,7 +1049,10 @@ unsafe impl<T: Component> QueryFilter for Without<T> {
 
     #[inline]
     unsafe fn passes(fetch: &PresenceFetch<T>, row: usize, entity: Entity) -> bool {
-        if T::STORAGE != Storage::Sparse && !T::ENABLEABLE {
+        if T::STORAGE != Storage::Sparse
+            && !T::ENABLEABLE
+            && !(T::INSTANCE == crate::component::Instance::Inherit)
+        {
             return true;
         }
         // SAFETY: the caller's promises are `present`'s.

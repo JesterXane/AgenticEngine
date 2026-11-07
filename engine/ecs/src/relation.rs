@@ -73,6 +73,29 @@ impl Relation for ChildOf {
     const CLEANUP: Cleanup = Cleanup::DespawnSources;
 }
 
+/// Marks a prefab: a template every query skips unless it names `Prefab`, as `Asleep` is skipped
+/// (`DECISIONS.md`, "ECS IsA prefabs, step 10"). Instances don't get it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Prefab;
+
+impl crate::component::Component for Prefab {
+    const INSTANCE: crate::component::Instance = crate::component::Instance::Skip;
+}
+
+/// An instance points at its prefab. Exclusive and acyclic, so a prefab can be an instance of another
+/// and values layer through the chain; transitive, so `(IsA, base)` finds instances of instances; and a
+/// prefab with instances can't be despawned.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IsA;
+
+impl Relation for IsA {
+    type Data = ();
+    const EXCLUSIVE: bool = true;
+    const ACYCLIC: bool = true;
+    const TRANSITIVE: bool = true;
+    const CLEANUP: Cleanup = Cleanup::Refuse;
+}
+
 /// What despawning a target does to the pairs pointing at it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cleanup {
@@ -639,6 +662,131 @@ impl World {
     ) -> Option<&T> {
         self.get::<T>(entity)
             .or_else(|| self.ancestors::<R>(entity).find_map(|at| self.get::<T>(at)))
+    }
+
+    /// The nearest prefab up `entity`'s IsA chain that owns a component, not counting `entity`.
+    fn nearest_owner(&self, id: crate::component::ComponentId, entity: Entity) -> Option<Entity> {
+        self.ancestors::<IsA>(entity)
+            .find(|at| self.owns_erased(id, *at).is_some())
+    }
+
+    /// `T` from the nearest prefab up the IsA chain that owns it, on or off, as `get` reads.
+    pub(crate) fn inherited_value<T: crate::component::Component>(
+        &self,
+        entity: Entity,
+    ) -> Option<&T> {
+        let id = self.components.id_of(std::any::TypeId::of::<T>())?;
+        self.get_owned::<T>(self.nearest_owner(id, entity)?)
+    }
+
+    /// `T` from the nearest prefab up the IsA chain that owns it, if it's on there, as a query reads.
+    pub(crate) fn inherited<T: crate::component::Component>(&self, entity: Entity) -> Option<&T> {
+        let id = self.components.id_of(std::any::TypeId::of::<T>())?;
+        let owner = self.nearest_owner(id, entity)?;
+        if self.owns_erased(id, owner) != Some(true) {
+            return None;
+        }
+        self.get_owned::<T>(owner)
+    }
+
+    /// Whether an entity has a component on, owned or else from the nearest prefab that owns it, for an
+    /// inheriting component.
+    pub(crate) fn has_on_erased(&self, id: crate::component::ComponentId, entity: Entity) -> bool {
+        if let Some(on) = self.owns_erased(id, entity) {
+            return on;
+        }
+        self.components.info(id).instance == crate::component::Instance::Inherit
+            && self
+                .nearest_owner(id, entity)
+                .is_some_and(|owner| self.owns_erased(id, owner) == Some(true))
+    }
+
+    /// Whether an entity inherits `T`, on, from a prefab, owning none itself.
+    pub(crate) fn inherits_on<T: crate::component::Component>(&self, entity: Entity) -> bool {
+        self.components
+            .id_of(std::any::TypeId::of::<T>())
+            .is_some_and(|id| {
+                self.nearest_owner(id, entity)
+                    .is_some_and(|owner| self.owns_erased(id, owner) == Some(true))
+            })
+    }
+
+    /// Makes an instance of a prefab: a new entity with (IsA, prefab), its own copy of each `Copy`
+    /// component found up the prefab's IsA chain (the nearest wins), and an instance of each of the
+    /// prefab's `ChildOf` children as its own children, in the order they were made children. `Inherit`
+    /// components are read through, and `Skip` ones, `Prefab` among them, are left behind. Returns
+    /// `None` if the handle is stale. Panics if a copied component has no `fn instance_copy`.
+    pub fn instantiate(&mut self, prefab: Entity) -> Option<Entity> {
+        if !self.contains(prefab) {
+            return None;
+        }
+        let instance = self.spawn(());
+        let mut chain = vec![prefab];
+        chain.extend(self.ancestors::<IsA>(prefab));
+        let mut seen = Vec::new();
+        for owner in chain {
+            for (id, copy) in self.copied_components(owner) {
+                if !seen.contains(&id) {
+                    seen.push(id);
+                    copy(self, owner, instance);
+                }
+            }
+        }
+        self.relate::<IsA>(instance, prefab, ());
+        for child in self.children(prefab) {
+            if let Some(copy) = self.instantiate(child) {
+                self.relate::<ChildOf>(copy, instance, ());
+            }
+        }
+        Some(instance)
+    }
+
+    /// The components an entity owns, with how to copy each that's copied: its archetype's in signature
+    /// order, then its sparse ones in registration order.
+    fn copied_components(
+        &self,
+        entity: Entity,
+    ) -> Vec<(crate::component::ComponentId, crate::component::CopyFn)> {
+        let Some(at) = self.location(entity) else {
+            return Vec::new();
+        };
+        let components = &self.components;
+        let dense = self.archetypes[at.archetype() as usize]
+            .signature()
+            .iter()
+            .copied();
+        let sparse = components.sparse_ids().filter(|id| {
+            let info = components.info(*id);
+            self.sparse.contains_erased(info.type_id, entity)
+        });
+        dense
+            .chain(sparse)
+            .filter_map(|id| components.info(id).copy.map(|copy| (id, copy)))
+            .collect()
+    }
+
+    /// Gives an instance its own copy of a component it inherits, so `&mut T` reaches it. Returns
+    /// whether it owns one now; false if there was nothing to copy. Panics if `T` has no
+    /// `fn instance_copy`.
+    pub fn override_component<T: crate::component::Component>(&mut self, entity: Entity) -> bool {
+        if self.get_owned::<T>(entity).is_some() {
+            return true;
+        }
+        let Some(id) = self.components.id_of(std::any::TypeId::of::<T>()) else {
+            return false;
+        };
+        let Some(owner) = self.nearest_owner(id, entity) else {
+            return false;
+        };
+        let Some(value) = self.get_owned::<T>(owner).map(T::instance_copy) else {
+            return false;
+        };
+        let off = self.is_enabled::<T>(owner) == Some(false);
+        self.insert(entity, value);
+        if off {
+            self.set_enabled::<T>(entity, false);
+        }
+        true
     }
 
     /// A child's parent, through `ChildOf`.

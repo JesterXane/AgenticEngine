@@ -22,6 +22,8 @@ pub struct Asleep;
 
 impl Component for Asleep {
     const ENABLEABLE: bool = true;
+    /// An instance starts awake.
+    const INSTANCE: crate::component::Instance = crate::component::Instance::Skip;
 }
 
 /// A signal's arrival at its entity, with its payload.

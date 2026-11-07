@@ -605,3 +605,26 @@ Tests: `tests/relation_traits.rs`.
 **Known limits (my judgment, for step 11's benchmarks to weigh):** a mark's component id stays registered after its target is gone. `Up` reads the row's own value by lookup rather than from a column. `with_target` keeps the index's pair order rather than using marks.
 
 Tests: `tests/hierarchy.rs`, and `tests/dsl.rs` for the unbound variable.
+
+## IsA prefabs (`relation`, `component`, Phase 2 step 10)
+
+**Decided** Nov 7 (`DECISIONS.md`, "ECS IsA prefabs, step 10").
+
+- **`Prefab`** marks a template. Every query, typed or text, skips archetypes with it unless a term names `Prefab`.
+- **`IsA`** points an instance at its prefab: exclusive, acyclic and transitive. Despawning a prefab is refused while it has instances.
+- **`const INSTANCE: Instance` on `Component`** sets what instancing does with the component:
+  - `Copy` (the default): the instance gets its own copy from `fn instance_copy`, which a copied component implements. Without it, instancing panics naming the type.
+  - `Inherit`: read through, nothing stored.
+  - `Skip`: left behind. `Prefab`, `Asleep` and the engine's internal components are skipped.
+- **`world.instantiate(prefab)`** spawns the instance and copies each `Copy` component found up the IsA chain, the nearest first. It relates `(IsA, prefab)`, then instances each `ChildOf` child of the prefab as a child of the instance.
+- **Inherited reads:** `&T`, `Option<&T>`, `Has<T>`, `With<T>`, query text and `world.get::<T>` see an `Inherit` component's value from the nearest prefab that owns it; `Without<T>` excludes it.
+  - For such a component, `&T` requires nothing of an archetype. It records `row_inherit` in the plan, and a read beyond the matched archetypes, which the scheduler compares with writers.
+  - `&mut T` reaches only owned values; `world.override_component::<T>(e)` copies the inherited value onto the instance first.
+  - Owning a component, on or off, stops the search up the chain.
+
+**Known limits (my judgment, for step 11's benchmarks to weigh):**
+- A query over an inheriting component tests every archetype, since `IsA` doesn't fragment.
+- An inherited read walks the chain row by row.
+- `instantiate` moves the new row once per copied component.
+
+Tests: `tests/prefab.rs`.

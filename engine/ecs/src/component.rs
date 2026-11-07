@@ -29,6 +29,54 @@ pub trait Component: Send + Sync + 'static {
 
     /// What runs as an entity gains, replaces or loses it (`DECISIONS.md`, "ECS hooks, step 3").
     const HOOKS: Hooks = Hooks::NONE;
+
+    /// What instantiating a prefab does with it (`DECISIONS.md`, "ECS IsA prefabs, step 10").
+    const INSTANCE: Instance = Instance::Copy;
+
+    /// An instance's own copy, for [`Instance::Copy`] and for
+    /// [`crate::world::World::override_component`]. A component that's copied implements it, usually as
+    /// `self.clone()` or `*self`, since a constant can't require `Clone`.
+    fn instance_copy(&self) -> Self
+    where
+        Self: Sized,
+    {
+        panic!(
+            "`{}` is copied when a prefab is instantiated or overridden, so it needs \
+             `fn instance_copy`, such as `self.clone()`; or set `const INSTANCE` to `Inherit` or `Skip`",
+            std::any::type_name::<Self>()
+        )
+    }
+}
+
+/// What instantiating a prefab does with one of its components.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Instance {
+    /// The instance gets its own copy, from [`Component::instance_copy`].
+    Copy,
+    /// The instance reads the prefab's value through `IsA`, storing nothing; `&mut T` reaches only owned
+    /// values, so a write needs `override_component` first.
+    Inherit,
+    /// The instance doesn't get it.
+    Skip,
+}
+
+/// Copies one component from a prefab onto an instance, as its info keeps it.
+pub(crate) type CopyFn = fn(&mut crate::world::World, crate::entity::Entity, crate::entity::Entity);
+
+/// Copies `T` from `from`, which owns it, onto `to`, keeping it off if it was off.
+fn copy_onto<T: Component>(
+    world: &mut crate::world::World,
+    from: crate::entity::Entity,
+    to: crate::entity::Entity,
+) {
+    let Some(value) = world.get_owned::<T>(from).map(T::instance_copy) else {
+        return;
+    };
+    let off = world.is_enabled::<T>(from) == Some(false);
+    world.insert(to, value);
+    if off {
+        world.set_enabled::<T>(to, false);
+    }
 }
 
 /// A component hook: the world as a hook sees it, and the entity it fires for.
@@ -124,7 +172,9 @@ pub trait SharedComponent: Eq + Hash + Send + Sync + 'static {}
 
 /// A const-shared component's mark in a signature: the value itself lives in the chunk's group.
 struct ConstMark;
-impl Component for ConstMark {}
+impl Component for ConstMark {
+    const INSTANCE: Instance = Instance::Skip;
+}
 
 /// A component type's number in one world, in registration order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -170,6 +220,10 @@ pub struct ComponentInfo {
     pub(crate) type_id: TypeId,
     /// The kind's wrapper in a query's text: `Shared`, `ConstShared` or `PerChunk`, or none.
     pub(crate) kind: Option<&'static str>,
+    /// What instantiating a prefab does with it.
+    pub instance: Instance,
+    /// How to copy it onto an instance, for a copied component.
+    pub(crate) copy: Option<CopyFn>,
 }
 
 impl ComponentInfo {
@@ -280,6 +334,8 @@ impl Components {
             churn: Churn::default(),
             type_id,
             kind: None,
+            instance: T::INSTANCE,
+            copy: (T::INSTANCE == Instance::Copy).then_some(copy_onto::<T> as CopyFn),
         });
         Ok(id)
     }
@@ -324,6 +380,8 @@ impl Components {
             churn: Churn::default(),
             type_id,
             kind: Some("PerChunk"),
+            instance: Instance::Skip,
+            copy: None,
         });
         Ok(id)
     }
@@ -361,6 +419,8 @@ impl Components {
             churn: Churn::default(),
             type_id: TypeId::of::<crate::relation::PairMark>(),
             kind: Some("Pair"),
+            instance: Instance::Skip,
+            copy: None,
         });
         self.pair_marks.insert((relation, target), id);
         id
@@ -373,6 +433,15 @@ impl Components {
         target: crate::entity::Entity,
     ) -> Option<ComponentId> {
         self.pair_marks.get(&(relation, target)).copied()
+    }
+
+    /// The sparse components' ids, in registration order.
+    pub(crate) fn sparse_ids(&self) -> impl Iterator<Item = ComponentId> + '_ {
+        self.infos
+            .iter()
+            .enumerate()
+            .filter(|(_, info)| info.sparse)
+            .map(|(index, _)| ComponentId(index as u32))
     }
 
     /// A shared component's id: a column of references to its values. It is a different component
@@ -392,6 +461,8 @@ impl Components {
                 churn: Churn::default(),
                 type_id: TypeId::of::<Shared<T>>(),
                 kind: Some("Shared"),
+                instance: Instance::Skip,
+                copy: None,
             },
         )
     }
@@ -412,6 +483,8 @@ impl Components {
                 churn: Churn::default(),
                 type_id: TypeId::of::<ConstShared<T>>(),
                 kind: Some("ConstShared"),
+                instance: Instance::Skip,
+                copy: None,
             },
         )
     }
