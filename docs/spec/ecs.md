@@ -480,3 +480,18 @@ Tests: `tests/crowd.rs` in `ecs-crowd`.
 **The query language.** `changed Position` and `added Velocity` compile to the same plan as the typed filters. A text query keeps no state, so `entities_since(&world, tick)` and `count_since(&world, tick)` answer against a tick the caller kept, and `entities` refuses them with `DslError::NeedsTick`.
 
 Tests: `tests/change.rs`, and the tick layout in `tests/chunk_layout.rs`.
+
+## Messages and removal tracking (`message`, Phase 2 step 2)
+
+**Decided** Nov 6 (`DECISIONS.md`, "ECS messages and removals, step 2").
+
+**Messages.** Any `Send + Sync + 'static` value. A system sends with `MessageWriter<T>`, into a buffer of its own, and reads with `MessageReader<T>`, whose `read()` gives what it hasn't read, oldest first, each once.
+
+- **Sending never clashes:** buffers hand over at the next sync point, after commands, in built order, so the order is the same on any thread count. A sender needs a sync point before a system ordered after it, as a command recorder does.
+- **Readable after the sync point:** a reader ordered after the sender reads it that run; one ordered before reads it on its next run.
+- **Kept until every reader has read it:** a reader registers when its schedule builds, starts at the end, and holds back what it hasn't read. With no readers, a message is dropped. `schedule.release(&mut world)` (or `phases.release`) unregisters a schedule's readers, and building again replaces them.
+- **Outside a schedule:** `world.send_message(m)` sends now; `world.add_message_reader::<T>()` gives a `ReaderId` for `world.read_messages::<T>(id, |m| ...)`, removed with `world.remove_message_reader(id)`. `world.pending_messages::<T>()` counts what's kept.
+
+**Removals.** `Removed<T>` lists entities that lost `T` since the reader last read, by removal, a command, or despawn, sparse components included. `Despawned` lists despawned entities. Both follow the same rules as messages. A removal is recorded only for a component something reads, so a game that never reads them pays nothing: `world.pending_removals::<T>()` stays 0.
+
+Tests: `tests/message.rs`.

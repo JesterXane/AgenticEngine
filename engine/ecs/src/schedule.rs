@@ -9,10 +9,11 @@
 //! reached through the raw memory behind it, which the build's access checks keep from overlapping.
 
 use crate::commands::{CommandBuffer, Commands, CommandsState};
-use crate::component::{ComponentId, Components};
+use crate::component::{Component, ComponentId, Components};
 use crate::dsl::short_name;
 use crate::executor::TaskCell;
 use crate::lod::Rates;
+use crate::message::{Despawned, MessageReader, MessageWriter, ReaderId, Removed};
 use crate::profile::{
     ComponentVisit, Profile, STAGE_WORTH_SHARING_NS, SystemProfile, WORTH_SHARING_NS,
     clock_available, now_ns,
@@ -158,6 +159,8 @@ pub struct SystemAccess {
     resource_reads: Vec<ResourceUse>,
     resource_writes: Vec<ResourceUse>,
     commands: bool,
+    /// It sends messages, which a sync point hands to the world.
+    messages: bool,
     /// Steps between ticks for High, Medium and Low, for a system with rates.
     periods: Option<[u32; 3]>,
 }
@@ -292,6 +295,7 @@ impl SystemAccess {
         self.resource_writes
             .extend(other.resource_writes.iter().cloned());
         self.commands |= other.commands;
+        self.messages |= other.messages;
     }
 
     /// The access in words, each thing named once.
@@ -357,6 +361,12 @@ pub trait SystemParam: sealed::Sealed {
 
     /// Clears what [`SystemParam::visited`] reports.
     fn reset_visited(_: &mut Self::State) {}
+
+    /// Hands what this parameter held back to the world, at a sync point: a sender's messages.
+    fn flush(_: &mut Self::State, _: &mut World) {}
+
+    /// Unregisters anything this parameter registered with the world: a reader.
+    fn release(_: &mut Self::State, _: &mut World) {}
 }
 
 /// A parameter's type as a system receives it.
@@ -424,6 +434,103 @@ fn removed_resource<T>() -> ! {
 
 impl<T> sealed::Sealed for Res<'_, T> {}
 impl<T> sealed::Sealed for ResMut<'_, T> {}
+impl<T> sealed::Sealed for MessageWriter<'_, T> {}
+impl<T> sealed::Sealed for MessageReader<'_, T> {}
+impl<T> sealed::Sealed for Removed<'_, T> {}
+impl sealed::Sealed for Despawned<'_> {}
+
+impl<T: Send + Sync + 'static> SystemParam for MessageWriter<'_, T> {
+    type State = Vec<T>;
+    type Item<'w, 's> = MessageWriter<'s, T>;
+
+    fn init(_: &mut World, access: &mut SystemAccess) -> Vec<T> {
+        access.messages = true;
+        Vec::new()
+    }
+
+    #[inline]
+    fn fetch<'s>(_: &World, state: &'s mut Vec<T>, _: RunTicks) -> MessageWriter<'s, T> {
+        MessageWriter { buffer: state }
+    }
+
+    fn flush(state: &mut Vec<T>, world: &mut World) {
+        for message in state.drain(..) {
+            world.send_message(message);
+        }
+    }
+}
+
+impl<T: Send + Sync + 'static> SystemParam for MessageReader<'_, T> {
+    type State = ReaderId;
+    type Item<'w, 's> = MessageReader<'w, T>;
+
+    fn init(world: &mut World, _: &mut SystemAccess) -> ReaderId {
+        world.add_message_reader::<T>()
+    }
+
+    #[inline]
+    fn fetch<'w>(world: &'w World, state: &mut ReaderId, _: RunTicks) -> MessageReader<'w, T> {
+        MessageReader {
+            queue: world.messages.queue::<T>(),
+            slot: state.slot(),
+        }
+    }
+
+    fn release(state: &mut ReaderId, world: &mut World) {
+        world.remove_message_reader(*state);
+    }
+}
+
+impl<T: Component> SystemParam for Removed<'_, T> {
+    type State = (ComponentId, ReaderId);
+    type Item<'w, 's> = Removed<'w, T>;
+
+    fn init(world: &mut World, _: &mut SystemAccess) -> (ComponentId, ReaderId) {
+        let id = match world.components.register::<T>() {
+            Ok(id) => id,
+            Err(error) => panic!("{error}"),
+        };
+        (id, world.messages.add_removal_reader(id))
+    }
+
+    #[inline]
+    fn fetch<'w>(
+        world: &'w World,
+        (id, reader): &mut (ComponentId, ReaderId),
+        _: RunTicks,
+    ) -> Removed<'w, T> {
+        Removed {
+            queue: world.messages.removed_queue(*id),
+            slot: reader.slot(),
+            marker: PhantomData,
+        }
+    }
+
+    fn release((_, reader): &mut (ComponentId, ReaderId), world: &mut World) {
+        world.remove_message_reader(*reader);
+    }
+}
+
+impl SystemParam for Despawned<'_> {
+    type State = ReaderId;
+    type Item<'w, 's> = Despawned<'w>;
+
+    fn init(world: &mut World, _: &mut SystemAccess) -> ReaderId {
+        world.messages.add_despawn_reader()
+    }
+
+    #[inline]
+    fn fetch<'w>(world: &'w World, state: &mut ReaderId, _: RunTicks) -> Despawned<'w> {
+        Despawned {
+            queue: world.messages.despawned_queue(),
+            slot: state.slot(),
+        }
+    }
+
+    fn release(state: &mut ReaderId, world: &mut World) {
+        world.remove_message_reader(*state);
+    }
+}
 impl sealed::Sealed for Commands<'_> {}
 impl<D: QueryData, F: QueryFilter> sealed::Sealed for Query<'_, '_, D, F> {}
 
@@ -563,6 +670,18 @@ macro_rules! tuple_params {
                 let ($($name,)*) = state;
                 $($name::reset_visited($name);)*
             }
+
+            #[allow(unused_variables)]
+            fn flush(state: &mut Self::State, world: &mut World) {
+                let ($($name,)*) = state;
+                $($name::flush($name, world);)*
+            }
+
+            #[allow(unused_variables)]
+            fn release(state: &mut Self::State, world: &mut World) {
+                let ($($name,)*) = state;
+                $($name::release($name, world);)*
+            }
         }
 
         // The second bound lets a function name its parameters with any lifetimes; the first fixes
@@ -623,6 +742,12 @@ trait System<Out>: Send {
     fn visited(&self, out: &mut Vec<(Vec<ComponentId>, u64, u64)>);
 
     fn reset_visited(&mut self);
+
+    /// Hands a sender's messages to the world, at a sync point.
+    fn flush(&mut self, world: &mut World);
+
+    /// Unregisters its readers.
+    fn release(&mut self, world: &mut World);
 }
 
 struct FunctionSystem<Marker, Func: SystemFn<Marker>> {
@@ -639,8 +764,22 @@ impl<Marker: 'static, Func: SystemFn<Marker>> System<Func::Out> for FunctionSyst
             periods,
             ..SystemAccess::default()
         };
+        // A build again would otherwise leave the last build's readers holding messages forever.
+        self.release(world);
         self.state = Some(<Func::Params as SystemParam>::init(world, &mut access));
         access
+    }
+
+    fn flush(&mut self, world: &mut World) {
+        if let Some(state) = self.state.as_mut() {
+            <Func::Params as SystemParam>::flush(state, world);
+        }
+    }
+
+    fn release(&mut self, world: &mut World) {
+        if let Some(mut state) = self.state.take() {
+            <Func::Params as SystemParam>::release(&mut state, world);
+        }
     }
 
     #[inline]
@@ -1256,7 +1395,8 @@ impl Schedule {
                 waiting.clear();
             }
             steps.push(Step::Run(place as u32));
-            if entry.access.commands {
+            // Messages hand over at a sync point as commands do, so a sender needs one too.
+            if entry.access.commands || entry.access.messages {
                 waiting.push(*old);
             }
         }
@@ -1342,6 +1482,21 @@ impl Schedule {
     pub fn reset_profile(&mut self, world: &mut World) {
         self.clear_numbers();
         world.reset_profile_base();
+    }
+
+    /// Unregisters every reader its systems and conditions registered, so they hold nothing back. It
+    /// needs a [`Schedule::build`] before it runs again.
+    pub fn release(&mut self, world: &mut World) {
+        for entry in &mut self.entries {
+            if let Body::System(system) = &mut entry.body {
+                system.release(world);
+            }
+            for condition in &mut entry.place.conditions {
+                condition.release(world);
+            }
+        }
+        self.built = None;
+        world.messages.trim();
     }
 
     fn clear_numbers(&mut self) {
@@ -1653,9 +1808,22 @@ fn apply_commands(entries: &mut [Entry], world: &mut World, sync_ns: &mut u64) {
     if !buffers.is_empty() {
         world.apply_groups(&mut buffers, Some(&groups_kept));
     }
+    flush_messages(entries, world);
     if profiling {
         *sync_ns += now_ns().saturating_sub(began);
     }
+}
+
+/// Hands every sender's messages to the world in built order, and drops what every reader has read.
+fn flush_messages(entries: &mut [Entry], world: &mut World) {
+    for entry in entries.iter_mut() {
+        if entry.access.messages
+            && let Body::System(system) = &mut entry.body
+        {
+            system.flush(world);
+        }
+    }
+    world.messages.trim();
 }
 
 /// An exclusive system's order, while it's being set.
@@ -1865,6 +2033,13 @@ impl Phases {
             schedule.clear_numbers();
         }
         world.reset_profile_base();
+    }
+
+    /// Unregisters every reader in every phase, as [`Schedule::release`] does.
+    pub fn release(&mut self, world: &mut World) {
+        for schedule in &mut self.schedules {
+            schedule.release(world);
+        }
     }
 
     /// Every phase's built order in words, for an agent to read back.

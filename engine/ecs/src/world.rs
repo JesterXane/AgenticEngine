@@ -12,6 +12,7 @@ use crate::error::EcsError;
 use crate::executor::Pool;
 use crate::fast_hash::FastMap;
 use crate::hash::Hashed;
+use crate::message::{Messages, ReaderId};
 use crate::profile::{ProfileBase, StorageThresholds};
 use crate::resource::Resources;
 use crate::shared::{SharedRef, SharedStores};
@@ -121,6 +122,8 @@ pub struct World {
     pub(crate) const_values: SharedStores,
     pub(crate) sparse: SparseSets,
     pub(crate) resources: Resources,
+    /// Message queues and removal tracking.
+    pub(crate) messages: Messages,
     pub(crate) hashed: Hashed,
     /// How many fixed steps have run, which says which chunks are due.
     pub(crate) step: u64,
@@ -215,6 +218,7 @@ impl World {
             const_values: SharedStores::default(),
             sparse: SparseSets::default(),
             resources: Resources::default(),
+            messages: Messages::default(),
             hashed: Hashed::default(),
             step: 0,
             change_tick: 0,
@@ -341,6 +345,7 @@ impl World {
             let value = self.sparse.remove::<T>(entity)?;
             if let Some(id) = self.components.id_of(TypeId::of::<T>()) {
                 self.components.count_remove(id);
+                self.messages.record_removal(id, entity);
             }
             return Some(value);
         }
@@ -350,6 +355,7 @@ impl World {
             return None;
         }
         self.components.count_remove(id);
+        self.messages.record_removal(id, entity);
         let to = self.removed(from, id);
         let group = self.target_group(at, to, &[]);
         let column = self.archetypes[from as usize].layout().column_of(id);
@@ -654,6 +660,7 @@ impl World {
 
         for id in &scratch.gone {
             self.components.count_remove(*id);
+            self.messages.record_removal(*id, entity);
         }
         scratch.gone.clear();
         let Scratch {
@@ -1118,6 +1125,9 @@ impl World {
         let Some(at) = self.entities.location(entity) else {
             return false;
         };
+        if self.messages.tracks_removals() {
+            self.record_despawn(entity, at);
+        }
         let archetype = &mut self.archetypes[at.archetype() as usize];
         archetype.row_removing(at.chunk());
         let (chunk, layout) = archetype.chunk_and_layout(at.chunk());
@@ -1128,6 +1138,69 @@ impl World {
         self.sparse.discard(entity);
         self.entities.free(entity);
         true
+    }
+
+    /// Records what a despawn loses, for whatever reads removals and despawns.
+    fn record_despawn(&mut self, entity: Entity, at: Location) {
+        let signature = self.archetypes[at.archetype() as usize]
+            .signature()
+            .to_vec();
+        for id in signature {
+            self.messages.record_removal(id, entity);
+        }
+        let sparse: Vec<ComponentId> = self
+            .messages
+            .removal_components()
+            .filter(|id| {
+                let info = self.components.info(*id);
+                info.sparse && self.sparse.contains_erased(info.type_id, entity)
+            })
+            .collect();
+        for id in sparse {
+            self.messages.record_removal(id, entity);
+        }
+        self.messages.record_despawn(entity);
+    }
+
+    /// Sends a message now, readable by any reader that hasn't read past it. With no readers it's
+    /// dropped.
+    pub fn send_message<T: Send + Sync + 'static>(&mut self, message: T) {
+        self.messages.send(message);
+    }
+
+    /// Registers a reader of a message type, starting at the end. It holds messages back until it
+    /// reads them, so a caller removes it when done.
+    pub fn add_message_reader<T: Send + Sync + 'static>(&mut self) -> ReaderId {
+        self.messages.add_reader::<T>()
+    }
+
+    /// Reads what a reader hasn't, oldest first, once.
+    pub fn read_messages<T: Send + Sync + 'static>(
+        &mut self,
+        reader: ReaderId,
+        visit: impl FnMut(&T),
+    ) {
+        if let Some(queue) = self.messages.queue::<T>() {
+            queue.read(reader.slot()).for_each(visit);
+        }
+        self.messages.trim();
+    }
+
+    /// Unregisters a reader, of messages, removals or despawns.
+    pub fn remove_message_reader(&mut self, reader: ReaderId) {
+        self.messages.remove_reader(reader);
+    }
+
+    /// How many messages of a type are kept for readers.
+    pub fn pending_messages<T: Send + Sync + 'static>(&self) -> usize {
+        self.messages.pending::<T>()
+    }
+
+    /// How many removals of a component are kept for readers.
+    pub fn pending_removals<T: Component>(&self) -> usize {
+        self.components
+            .id_of(TypeId::of::<T>())
+            .map_or(0, |id| self.messages.pending_removals(id))
     }
 
     /// An entity's component, if the handle is live and the entity has one.
