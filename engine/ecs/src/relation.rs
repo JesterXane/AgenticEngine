@@ -183,8 +183,9 @@ pub struct PairTerm {
 /// One relation's pairs. Public only as a query term's fetch type; nothing in it is reachable outside the
 /// crate.
 pub struct RelationStore<D> {
-    /// Each source's targets with their data, in the order made. Looked up, never iterated.
-    forward: FastMap<Entity, Vec<(Entity, D)>>,
+    /// Each source's targets with their data, in the order made, found by entity index in one arena, so
+    /// a visit reads them without hashing (`DECISIONS.md`, "ECS relation gate miss, step 11").
+    forward: crate::storage::Lists<(Entity, D)>,
     /// Each target's sources, in the order made.
     backward: FastMap<Entity, Vec<Entity>>,
 }
@@ -192,29 +193,33 @@ pub struct RelationStore<D> {
 impl<D> RelationStore<D> {
     fn new() -> RelationStore<D> {
         RelationStore {
-            forward: FastMap::default(),
+            forward: crate::storage::Lists::new(),
             backward: FastMap::default(),
         }
     }
 
     /// Makes a pair, or replaces its data, returning the old data.
     fn relate(&mut self, source: Entity, target: Entity, data: D) -> Option<D> {
-        let targets = self.forward.entry(source).or_default();
-        if let Some(pair) = targets.iter_mut().find(|(t, _)| *t == target) {
+        if let Some(pair) = self
+            .forward
+            .get_mut(source)
+            .iter_mut()
+            .find(|(t, _)| *t == target)
+        {
             return Some(std::mem::replace(&mut pair.1, data));
         }
-        targets.push((target, data));
+        self.forward.push(source, (target, data));
         self.backward.entry(target).or_default().push(source);
         None
     }
 
     fn unrelate(&mut self, source: Entity, target: Entity) -> Option<D> {
-        let targets = self.forward.get_mut(&source)?;
-        let at = targets.iter().position(|(t, _)| *t == target)?;
-        let (_, data) = targets.remove(at);
-        if targets.is_empty() {
-            self.forward.remove(&source);
-        }
+        let at = self
+            .forward
+            .get(source)
+            .iter()
+            .position(|(t, _)| *t == target)?;
+        let (_, data) = self.forward.remove(source, at);
         if let Some(sources) = self.backward.get_mut(&target) {
             sources.retain(|s| *s != source);
             if sources.is_empty() {
@@ -226,7 +231,7 @@ impl<D> RelationStore<D> {
 
     /// A source's targets with their data, in the order made.
     pub(crate) fn targets(&self, source: Entity) -> &[(Entity, D)] {
-        self.forward.get(&source).map_or(&[], Vec::as_slice)
+        self.forward.get(source)
     }
 
     /// A target's sources, in the order made.
@@ -280,7 +285,7 @@ impl<D> RelationStore<D> {
 
     fn pair_mut(&mut self, source: Entity, target: Entity) -> Option<&mut D> {
         self.forward
-            .get_mut(&source)?
+            .get_mut(source)
             .iter_mut()
             .find(|(t, _)| *t == target)
             .map(|(_, data)| data)
@@ -302,23 +307,23 @@ trait AnyRelation: Send + Sync {
 
 impl<D: Send + Sync + 'static> AnyRelation for RelationStore<D> {
     fn forget(&mut self, entity: Entity) {
-        if let Some(targets) = self.forward.remove(&entity) {
-            for (target, _) in targets {
-                if let Some(sources) = self.backward.get_mut(&target) {
-                    sources.retain(|s| *s != entity);
-                    if sources.is_empty() {
-                        self.backward.remove(&target);
-                    }
+        for (target, _) in self.forward.take(entity) {
+            if let Some(sources) = self.backward.get_mut(&target) {
+                sources.retain(|s| *s != entity);
+                if sources.is_empty() {
+                    self.backward.remove(&target);
                 }
             }
         }
         if let Some(sources) = self.backward.remove(&entity) {
             for source in sources {
-                if let Some(targets) = self.forward.get_mut(&source) {
-                    targets.retain(|(t, _)| *t != entity);
-                    if targets.is_empty() {
-                        self.forward.remove(&source);
-                    }
+                if let Some(at) = self
+                    .forward
+                    .get(source)
+                    .iter()
+                    .position(|(t, _)| *t == entity)
+                {
+                    self.forward.remove(source, at);
                 }
             }
         }

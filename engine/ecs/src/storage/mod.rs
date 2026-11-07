@@ -8,6 +8,7 @@
 mod cell;
 mod chunk;
 mod fetch;
+mod lists;
 mod pairs;
 
 pub use cell::SyncCell;
@@ -22,3 +23,4 @@ pub use fetch::{
     TickFetch, With, Without,
 };
 pub(crate) use fetch::{chunk_may_pass, one_row, rows_for_query};
+pub use lists::Lists;

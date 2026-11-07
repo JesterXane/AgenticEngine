@@ -647,3 +647,9 @@ Tests: `tests/prefab.rs`.
 - **Check:** before timing, each engine's visit is checked to reach all 1M pairs.
 
 Tests: `benches/ecs-compare/src/lib.rs` (the target picker).
+
+**The index's forward lists** (`DECISIONS.md`, "ECS relation gate miss, step 11") are a `storage::Lists`.
+- **Lookup:** each source's list is found by entity index in an array, with no hashing.
+- **Arena:** every list lies in one arena in the order made. A full list grows in place if it's last, else moves to the end; past half the arena in holes, the arena is compacted, keeping order.
+- **A new generation** at an index that still has a list panics, since despawning forgets an entity's pairs.
+- **Tests:** `tests/lists.rs`.
