@@ -403,6 +403,27 @@ impl CommandBuffer {
             .push(Box::new(move |world: &mut World| world.trigger(event)));
     }
 
+    /// Makes the pair (R, target) on `source` when this buffer applies, after its entity changes.
+    pub fn relate<R: crate::relation::Relation>(
+        &mut self,
+        source: Entity,
+        target: Entity,
+        data: R::Data,
+    ) {
+        self.calls += 1;
+        self.triggers.push(Box::new(move |world: &mut World| {
+            world.relate::<R>(source, target, data);
+        }));
+    }
+
+    /// Removes the pair (R, target) from `source` when this buffer applies.
+    pub fn unrelate<R: crate::relation::Relation>(&mut self, source: Entity, target: Entity) {
+        self.calls += 1;
+        self.triggers.push(Box::new(move |world: &mut World| {
+            world.unrelate::<R>(source, target);
+        }));
+    }
+
     /// Puts an entity to sleep when this buffer applies, after its entity changes.
     pub fn sleep(&mut self, entity: Entity) {
         self.calls += 1;

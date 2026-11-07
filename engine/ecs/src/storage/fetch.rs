@@ -12,6 +12,7 @@
 use super::chunk::{Chunk, ChunkLayout, HEADER_BYTES, Ticks};
 use crate::component::{ChunkComponent, Component, ComponentId, Components, Storage};
 use crate::entity::Entity;
+use crate::relation::{PairTerm, Relations};
 use crate::sparse::{SparseSet, SparseSets};
 use std::marker::PhantomData;
 use std::ptr::NonNull;
@@ -35,6 +36,17 @@ pub struct Terms {
     pub(crate) changed: Vec<ComponentId>,
     /// A row must have gained these since the visitor last ran.
     pub(crate) added: Vec<ComponentId>,
+    /// A row must have a pair matching each of these.
+    pub(crate) pairs: Vec<PairTerm>,
+    /// A row must have no pair matching any of these.
+    pub(crate) no_pairs: Vec<PairTerm>,
+}
+
+/// What a visit reads beside chunks: the world's sparse sets and its relation index.
+#[derive(Clone, Copy, Debug)]
+pub struct Stores<'w> {
+    pub(crate) sparse: &'w SparseSets,
+    pub(crate) relations: &'w Relations,
 }
 
 /// The ticks of the run a visit belongs to: changes after `last_run` are new to it, and its own
@@ -81,6 +93,7 @@ pub struct FetchContext<'w> {
     block: NonNull<u8>,
     layout: &'w ChunkLayout,
     sparse: &'w SparseSets,
+    relations: &'w Relations,
     ticks: RunTicks,
 }
 
@@ -90,15 +103,21 @@ impl<'w> FetchContext<'w> {
     pub fn new(
         chunk: &Chunk,
         layout: &'w ChunkLayout,
-        sparse: &'w SparseSets,
+        stores: Stores<'w>,
         ticks: RunTicks,
     ) -> Self {
         FetchContext {
             block: chunk.base(),
             layout,
-            sparse,
+            sparse: stores.sparse,
+            relations: stores.relations,
             ticks,
         }
+    }
+
+    /// The world's relation index.
+    pub(crate) fn relations(&self) -> &'w Relations {
+        self.relations
     }
 
     /// The run's ticks.
@@ -1241,7 +1260,7 @@ impl<'a, D: QueryData, F: QueryFilter> Iterator for ChunkRows<'a, D, F> {
 pub(crate) fn rows_for_query<'a, D: QueryData, F: QueryFilter>(
     chunk: &'a Chunk,
     layout: &'a ChunkLayout,
-    sparse: &'a SparseSets,
+    sparse: Stores<'a>,
     data: &D::Cached,
     filter: &F::Cached,
     ticks: RunTicks,
@@ -1261,7 +1280,7 @@ pub(crate) fn rows_for_query<'a, D: QueryData, F: QueryFilter>(
 pub(crate) fn one_row<'a, D: QueryData, F: QueryFilter>(
     chunk: &'a Chunk,
     layout: &'a ChunkLayout,
-    sparse: &'a SparseSets,
+    sparse: Stores<'a>,
     (data, filter): (&D::Cached, &F::Cached),
     (row, entity): (u32, Entity),
     ticks: RunTicks,
@@ -1291,7 +1310,7 @@ pub(crate) fn one_row<'a, D: QueryData, F: QueryFilter>(
 pub(crate) fn chunk_may_pass<F: QueryFilter>(
     chunk: &Chunk,
     layout: &ChunkLayout,
-    sparse: &SparseSets,
+    sparse: Stores<'_>,
     filter: &F::Cached,
     ticks: RunTicks,
 ) -> bool {

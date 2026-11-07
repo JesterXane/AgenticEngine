@@ -8,6 +8,7 @@
 mod cell;
 mod chunk;
 mod fetch;
+mod pairs;
 
 pub use cell::SyncCell;
 pub use chunk::{
@@ -17,7 +18,7 @@ pub use chunk::{
 pub(crate) use chunk::{tag_value, take_tag};
 pub use fetch::{
     Added, CellFetch, CellFetchMut, Changed, ChunkMut, ChunkRef, ChunkRows, Disabled, FetchContext,
-    Has, PresenceFetch, QueryData, QueryFilter, ReadOnlyQueryData, RunTicks, Slot, Terms,
+    Has, PresenceFetch, QueryData, QueryFilter, ReadOnlyQueryData, RunTicks, Slot, Stores, Terms,
     TickFetch, With, Without,
 };
 pub(crate) use fetch::{chunk_may_pass, one_row, rows_for_query};

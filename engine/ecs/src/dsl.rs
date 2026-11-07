@@ -26,6 +26,7 @@
 use crate::component::{ComponentId, Components};
 use crate::entity::Entity;
 use crate::query::QueryPlan;
+use crate::relation::PairTerm;
 use crate::world::World;
 use std::fmt;
 
@@ -58,6 +59,10 @@ pub enum DslError {
     AnotherWorld,
     /// A `changed` or `added` term answered with no tick to compare against.
     NeedsTick { name: String },
+    /// No registered relation has this name.
+    UnknownRelation { name: String, column: usize },
+    /// A pair's target that isn't `*` or an entity written as `12v0`.
+    BadEntity { text: String, column: usize },
 }
 
 impl fmt::Display for DslError {
@@ -91,7 +96,17 @@ impl fmt::Display for DslError {
             ),
             DslError::NotYet { what, column } => write!(
                 f,
-                "column {column}: {what} terms arrive later in Phase 2, with relationships"
+                "column {column}: {what} terms arrive later in Phase 2, with traversal"
+            ),
+            DslError::UnknownRelation { name, column } => write!(
+                f,
+                "column {column}: no registered relation is named `{name}`; a pair is written \
+                 `(Relation, target)`, with `*` for any"
+            ),
+            DslError::BadEntity { text, column } => write!(
+                f,
+                "column {column}: `{text}` isn't a pair's target; write `*` for any, or an entity as \
+                 it prints, such as `12v0`"
             ),
             DslError::Aliased { name } => write!(
                 f,
@@ -189,8 +204,8 @@ fn parse_marker(term: &str, column: usize) -> Result<(Marker, &str, usize), DslE
             column: column + offset,
         })
     };
-    if trimmed.starts_with('(') || trimmed.starts_with('$') {
-        return not_yet("relation");
+    if trimmed.starts_with('$') {
+        return not_yet("variable");
     }
     let (marker, rest) = if let Some(rest) = word("added") {
         (Marker::Added, rest)
@@ -227,6 +242,110 @@ fn parse_marker(term: &str, column: usize) -> Result<(Marker, &str, usize), DslE
     Ok((marker, name, name_at))
 }
 
+/// Splits a query's text at the commas between terms: those outside parentheses, since a pair's
+/// `(Likes, *)` has one inside.
+fn split_terms(text: &str) -> Vec<&str> {
+    let mut terms = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (at, c) in text.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                terms.push(&text[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    terms.push(&text[start..]);
+    terms
+}
+
+/// An entity as it prints: `12v0`, index then generation.
+fn parse_entity(text: &str) -> Option<Entity> {
+    let (index, generation) = text.split_once('v')?;
+    let index: u32 = index.parse().ok()?;
+    let generation: u32 = generation.parse().ok()?;
+    Some(Entity::from_bits(
+        u64::from(index) | (u64::from(generation) << 32),
+    ))
+}
+
+/// A pair term, `(Likes, *)` or `!(Likes, 12v0)`, with whether it's negated; `None` if the term isn't a
+/// pair.
+fn parse_pair(
+    world: &World,
+    term: &str,
+    column: usize,
+) -> Result<Option<(bool, PairTerm)>, DslError> {
+    let trimmed = term.trim_start();
+    let offset = term.len() - trimmed.len();
+    let (negated, rest, at) = match trimmed.strip_prefix('!') {
+        Some(after) if after.trim_start().starts_with('(') => {
+            let inner = after.trim_start();
+            (true, inner, offset + 1 + (after.len() - inner.len()))
+        }
+        _ => (false, trimmed, offset),
+    };
+    if !rest.starts_with('(') {
+        return Ok(None);
+    }
+    let bad = || DslError::BadTerm {
+        text: term.trim().to_owned(),
+        column: column + offset,
+    };
+    let inside = rest
+        .trim_end()
+        .strip_prefix('(')
+        .and_then(|r| r.strip_suffix(')'))
+        .ok_or_else(bad)?;
+    let (relation, target) = inside.split_once(',').ok_or_else(bad)?;
+    let relation_at = column + at + 1 + (relation.len() - relation.trim_start().len());
+    let target_at =
+        column + at + 1 + relation.len() + 1 + (target.len() - target.trim_start().len());
+    let (relation, target) = (relation.trim(), target.trim());
+    let relations = &world.components.relations;
+    let relation = if relation == "*" {
+        None
+    } else {
+        match relations.by_name(relation).as_slice() {
+            [] => {
+                return Err(DslError::UnknownRelation {
+                    name: relation.to_owned(),
+                    column: relation_at,
+                });
+            }
+            [id] => Some(*id),
+            several => {
+                return Err(DslError::AmbiguousName {
+                    name: relation.to_owned(),
+                    paths: several
+                        .iter()
+                        .map(|id| relations.full_name(*id).to_owned())
+                        .collect(),
+                    column: relation_at,
+                });
+            }
+        }
+    };
+    let target = if target == "*" {
+        None
+    } else if target.starts_with('$') {
+        return Err(DslError::NotYet {
+            what: "variable".to_owned(),
+            column: target_at,
+        });
+    } else {
+        Some(parse_entity(target).ok_or_else(|| DslError::BadEntity {
+            text: target.to_owned(),
+            column: target_at,
+        })?)
+    };
+    Ok(Some((negated, PairTerm { relation, target })))
+}
+
 /// A parsed query, answered with entities and counts. It is an uncached query, as the plan has for an
 /// agent's one-off question: it tests every archetype on each call, so it finds archetypes made after
 /// it and needs only read access to the world.
@@ -245,11 +364,20 @@ impl DslQuery {
         let components = &world.components;
         let mut plan = QueryPlan::default();
         let mut column = 1;
-        for term in text.split(',') {
+        for term in split_terms(text) {
             let length = term.chars().count();
             if term.trim().is_empty() {
                 // Point at the first character after the comma, or past the end.
                 return Err(DslError::EmptyTerm { column });
+            }
+            if let Some((negated, pair)) = parse_pair(world, term, column)? {
+                if negated {
+                    plan.no_pairs.push(pair);
+                } else {
+                    plan.pairs.push(pair);
+                }
+                column += length + 1;
+                continue;
             }
             let (marker, name, name_at) = parse_marker(term, column)?;
             if name.contains('!') || name.contains('?') {

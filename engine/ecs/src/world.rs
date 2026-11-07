@@ -1280,11 +1280,23 @@ impl World {
         true
     }
 
+    /// What a visit reads beside chunks.
+    #[inline]
+    pub(crate) fn stores(&self) -> crate::storage::Stores<'_> {
+        crate::storage::Stores {
+            sparse: &self.sparse,
+            relations: &self.components.relations,
+        }
+    }
+
     /// Removes an entity, its hooks already fired.
     fn despawn_now(&mut self, entity: Entity) -> bool {
         let Some(at) = self.entities.location(entity) else {
             return false;
         };
+        if !self.components.relations.is_empty() {
+            self.components.relations.forget(entity);
+        }
         if self.messages.tracks_removals() {
             self.record_despawn(entity, at);
         }

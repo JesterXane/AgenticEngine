@@ -15,11 +15,12 @@ use crate::component::{ChunkComponent, Component, ComponentId, Components, Share
 use crate::entity::Entity;
 use crate::lod::Band;
 use crate::profile::{WORTH_SHARING_NS, clock_available, now_ns};
+use crate::relation::{PairTerm, Relation};
 use crate::shared::{SharedRef, SharedStores};
 use crate::signal::Asleep;
-use crate::sparse::SparseSets;
 use crate::storage::{
-    Chunk, ChunkLayout, ChunkRows, RunTicks, Terms, Ticks, chunk_may_pass, one_row, rows_for_query,
+    Chunk, ChunkLayout, ChunkRows, RunTicks, Stores, Terms, Ticks, chunk_may_pass, one_row,
+    rows_for_query,
 };
 use crate::world::World;
 use std::any::TypeId;
@@ -52,6 +53,10 @@ pub struct QueryPlan {
     pub(crate) changed: Vec<ComponentId>,
     /// A row must have gained these since the visitor last ran.
     pub(crate) added: Vec<ComponentId>,
+    /// A row must have a pair matching each of these.
+    pub(crate) pairs: Vec<PairTerm>,
+    /// A row must have no pair matching any of these.
+    pub(crate) no_pairs: Vec<PairTerm>,
 }
 
 impl QueryPlan {
@@ -76,6 +81,8 @@ impl QueryPlan {
             row_disabled: terms.row_disabled,
             changed: terms.changed,
             added: terms.added,
+            pairs: terms.pairs,
+            no_pairs: terms.no_pairs,
         };
         plan.canonicalize();
         plan
@@ -95,6 +102,10 @@ impl QueryPlan {
             &mut self.changed,
             &mut self.added,
         ] {
+            list.sort_unstable();
+            list.dedup();
+        }
+        for list in [&mut self.pairs, &mut self.no_pairs] {
             list.sort_unstable();
             list.dedup();
         }
@@ -194,11 +205,38 @@ impl QueryPlan {
                 .added
                 .iter()
                 .all(|id| ticks(id).is_some_and(|t| t.added > since))
+            && self.pairs_pass(world, entity)
+    }
+
+    /// Whether an entity's pairs satisfy this plan's pair terms.
+    pub(crate) fn pairs_pass(&self, world: &World, entity: Entity) -> bool {
+        let relations = &world.components.relations;
+        self.pairs
+            .iter()
+            .all(|term| relations.matches(*term, entity))
+            && !self
+                .no_pairs
+                .iter()
+                .any(|term| relations.matches(*term, entity))
     }
 
     /// The plan in words, for an agent to read back.
     pub fn describe(&self, components: &Components) -> String {
         let mut text = Vec::new();
+        let relations = &components.relations;
+        let pair = |term: &PairTerm| {
+            let relation = term
+                .relation
+                .map_or("*".to_owned(), |id| relations.name(id));
+            let target = term.target.map_or("*".to_owned(), |e| e.to_string());
+            format!("({relation}, {target})")
+        };
+        for term in &self.pairs {
+            text.push(format!("needs pair {}", pair(term)));
+        }
+        for term in &self.no_pairs {
+            text.push(format!("needs no pair {}", pair(term)));
+        }
         for (word, list) in [
             ("reads", &self.reads),
             ("writes", &self.writes),
@@ -491,7 +529,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         layout: &ChunkLayout,
         matched: &Matched<D, F>,
     ) -> bool {
-        chunk_may_pass::<F>(chunk, layout, &world.sparse, &matched.filter, self.ticks)
+        chunk_may_pass::<F>(chunk, layout, world.stores(), &matched.filter, self.ticks)
     }
 
     /// Lists the non-empty chunks, in the order a plain visit reaches them.
@@ -539,7 +577,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                     key: archetype.chunk_key(number),
                     components: &world.components,
                     const_values: &world.const_values,
-                    sparse: &world.sparse,
+                    sparse: world.stores(),
                     plan: &this.plan,
                     elapsed,
                     ticks: this.ticks,
@@ -596,9 +634,9 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             archetypes,
             components,
             const_values,
-            sparse,
             ..
         } = world;
+        let sparse = world.stores();
         for matched in &self.matched {
             let archetype = &archetypes[matched.archetype as usize];
             archetype.each_chunk_shared(|number, chunk, layout, key| {
@@ -639,7 +677,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         one_row::<D, F>(
             archetype.chunk(location.chunk()),
             archetype.layout(),
-            &world.sparse,
+            world.stores(),
             (&matched.data, &matched.filter),
             (location.row(), entity),
             self.ticks,
@@ -707,6 +745,16 @@ impl<'w, 's, D: QueryData, F: QueryFilter> Query<'w, 's, D, F> {
         self.state.row_of(self.world, entity)
     }
 
+    /// The rows of the entities with the pair (R, target), in the order the pairs were made: a
+    /// relation's sources as a query sees them.
+    pub fn with_target<R: Relation>(&mut self, target: Entity) -> Targeted<'_, 'w, 's, D, F> {
+        let sources = self.world.sources::<R>(target).collect();
+        Targeted {
+            query: self,
+            sources,
+        }
+    }
+
     /// How many archetypes match so far.
     pub fn matched_archetypes(&self) -> usize {
         self.state.matched_archetypes()
@@ -720,6 +768,31 @@ impl<D: ReadOnlyQueryData, F: QueryFilter> Query<'_, '_, D, F> {
     }
 }
 
+/// A query narrowed to one target's sources, from [`Query::with_target`].
+pub struct Targeted<'q, 'w, 's, D: QueryData, F: QueryFilter> {
+    query: &'q mut Query<'w, 's, D, F>,
+    sources: Vec<Entity>,
+}
+
+impl<D: QueryData, F: QueryFilter> Targeted<'_, '_, '_, D, F> {
+    /// Visits each source's row that qualifies, in the order the pairs were made.
+    pub fn for_each(&mut self, mut visit: impl for<'a> FnMut(D::Row<'a>)) {
+        for source in &self.sources {
+            if let Some(row) = self.query.get_mut(*source) {
+                visit(row);
+            }
+        }
+    }
+}
+
+impl<D: QueryData, F: QueryFilter> std::fmt::Debug for Targeted<'_, '_, '_, D, F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Targeted")
+            .field("sources", &self.sources)
+            .finish()
+    }
+}
+
 /// One chunk in a query's visit.
 pub struct ChunkView<'a, D: QueryData, F: QueryFilter> {
     chunk: &'a Chunk,
@@ -727,7 +800,7 @@ pub struct ChunkView<'a, D: QueryData, F: QueryFilter> {
     key: &'a GroupKey,
     components: &'a Components,
     const_values: &'a SharedStores,
-    sparse: &'a SparseSets,
+    sparse: Stores<'a>,
     plan: &'a QueryPlan,
     elapsed: u32,
     ticks: RunTicks,

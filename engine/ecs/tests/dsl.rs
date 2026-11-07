@@ -292,11 +292,8 @@ fn bad_text_gets_a_clear_error() {
 #[test]
 fn terms_from_later_phases_say_when_they_arrive() {
     let (world, _) = sample();
-    for text in [
-        "Position, (ChildOf, $parent)",
-        "(Likes, *)",
-        "$parent: Position",
-    ] {
+    // Pairs arrived with step 7's relation index (`tests/relation.rs`); variables come with traversal.
+    for text in ["$parent: Position", "Position, $parent: Position"] {
         let error = DslQuery::parse(&world, text).unwrap_err();
         assert!(matches!(error, DslError::NotYet { .. }), "{text}: {error}");
         assert!(error.to_string().contains("Phase 2"), "{error}");

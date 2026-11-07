@@ -209,6 +209,8 @@ pub struct Components {
     any_hooks: bool,
     /// Sparse components with hooks, which no signature lists.
     hooked_sparse: Vec<ComponentId>,
+    /// Relations and their pairs, here so a query's terms can register them as they do components.
+    pub(crate) relations: crate::relation::Relations,
 }
 
 impl Components {
@@ -221,6 +223,7 @@ impl Components {
             sparse_in_bundle: Vec::new(),
             any_hooks: false,
             hooked_sparse: Vec::new(),
+            relations: crate::relation::Relations::default(),
         }
     }
 

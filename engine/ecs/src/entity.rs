@@ -18,6 +18,13 @@ pub struct Entity {
     generation: u32,
 }
 
+/// `12v0`: index, then generation, as the query language reads it back.
+impl std::fmt::Display for Entity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}v{}", self.index, self.generation)
+    }
+}
+
 impl Entity {
     /// The slot this handle names.
     #[inline]

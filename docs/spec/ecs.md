@@ -557,3 +557,18 @@ Tests: `tests/reactive.rs`.
 - **From a system:** a command buffer's `sleep`, `signal` and `signal_after`, which act after the buffer's entity changes.
 
 Tests: `tests/signal.rs`.
+
+## The relation index (`relation`, Phase 2 step 7)
+
+**Decided** Nov 7 (`DECISIONS.md`, "ECS relation index, step 7"; `docs/design/ecs.md`, "Relationships and hierarchies", G3).
+
+A relation is a type: `struct Likes; impl Relation for Likes { type Data = f32; }`, with `type Data = ();` for none. A pair (Likes, bob) on ada carries one `f32`.
+
+- **Storage:** an index per relation: each source's targets with their data, and each target's sources, in the order the pairs were made. Adding a pair never moves an entity, and a thousand targets make no archetypes.
+- **The world:** `relate::<R>(source, target, data)` makes a pair or replaces its data; `unrelate` removes it and returns the data; `has_pair`, `pair`, `pair_mut`; `targets::<R>(source)` with data, and `sources::<R>(target)`. A command buffer's `relate` and `unrelate` act after its entity changes.
+- **Typed queries:** the term `Pairs<R>` gives a row's targets with their data and skips rows with none (`Option<Pairs<R>>` keeps them); `With<Pairs<R>>` and `Without<Pairs<R>>` filter on (R, *). Pairs are read-only through queries for now. `query.with_target::<R>(bob).for_each(...)` visits the rows of bob's sources, in the order the pairs were made.
+- **The query language:** `(Likes, *)`, `(*, 12v0)`, `(Likes, 12v0)` and `!(Likes, *)`. An entity is written as it prints, index then generation. `(Likes, *)` compiles to the same plan as `With<Pairs<Likes>>`. `$` variables come with traversal.
+- **Despawning** removes every pair the entity is in, either side, until step 8's cleanup policies.
+- **Not yet:** pairs fire no hooks or observers, and aren't in the world hash.
+
+Tests: `tests/relation.rs`.
