@@ -1881,13 +1881,14 @@ fn without_groups_hdr_draws_what_8_bit_draws_within_rounding() {
     }
 }
 
-/// A stalled GPU fails the wait with a clear error after a minute, instead of hanging forever.
+/// A stalled GPU fails the wait with a clear error after three minutes, instead of hanging forever.
 #[test]
 fn waiting_for_the_gpu_is_limited_and_says_why_it_stopped() {
-    assert_eq!(GPU_WAIT_LIMIT, std::time::Duration::from_secs(60));
+    // 180 s since 3b-GI M7 (the calibration test's frames on WARP took past 60 s).
+    assert_eq!(GPU_WAIT_LIMIT, std::time::Duration::from_secs(180));
     let timeout = wait_error(wgpu::PollError::Timeout);
     assert!(
-        timeout.contains("60 s") && timeout.contains("didn't finish"),
+        timeout.contains("180 s") && timeout.contains("didn't finish"),
         "{timeout}"
     );
     let other = wait_error(wgpu::PollError::WrongSubmissionIndex(3, 2));
