@@ -903,7 +903,7 @@ impl World {
             let index = index as u32;
             fold.buffer = index;
             buffer.calls = 0;
-            triggers.append(&mut buffer.triggers);
+            triggers.extend(buffer.triggers.drain(..).map(|trigger| (index, trigger)));
             for command in buffer.commands.drain(..) {
                 match command {
                     Command::Spawn(pending) => {
@@ -976,9 +976,16 @@ impl World {
         }
         self.fold = fold;
         self.scratch = scratch;
-        for trigger in triggers {
+        for (buffer, trigger) in triggers {
+            // Which system recorded it, if a schedule said, for a refusal's message.
+            self.recorder = groups
+                .and_then(|groups| groups.get(buffer as usize))
+                .and_then(|entry| self.recorder_names.get(*entry as usize))
+                .cloned()
+                .flatten();
             trigger(self);
         }
+        self.recorder = None;
         self.write_tick = outer;
         // What hooks and observers recorded applies now, in the same flush, and fires them in turn.
         self.run_hook_commands();

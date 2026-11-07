@@ -1777,8 +1777,11 @@ fn apply_commands(entries: &mut [Entry], world: &mut World, sync_ns: &mut u64) {
     let began = if profiling { now_ns() } else { 0 };
     let mut buffers: Vec<&mut CommandBuffer> = Vec::new();
     let mut groups = Vec::new();
+    // Each recording system's name, by entry, for a refused command's message.
+    let mut names: Vec<Option<String>> = Vec::new();
     for (index, entry) in entries.iter_mut().enumerate() {
         let Entry {
+            name,
             access,
             body,
             numbers,
@@ -1790,6 +1793,10 @@ fn apply_commands(entries: &mut [Entry], world: &mut World, sync_ns: &mut u64) {
             let before = buffers.len();
             system.buffers(&mut buffers);
             groups.resize(buffers.len(), index as u32);
+            if buffers[before..].iter().any(|buffer| !buffer.is_empty()) {
+                names.resize(index + 1, None);
+                names[index] = Some(name.clone());
+            }
             if profiling {
                 numbers.commands += buffers[before..]
                     .iter()
@@ -1809,8 +1816,10 @@ fn apply_commands(entries: &mut [Entry], world: &mut World, sync_ns: &mut u64) {
         true
     });
     if !buffers.is_empty() {
+        world.recorder_names = names;
         world.apply_groups(&mut buffers, Some(&groups_kept));
     }
+    world.recorder_names.clear();
     flush_messages(entries, world);
     if profiling {
         *sync_ns += now_ns().saturating_sub(began);

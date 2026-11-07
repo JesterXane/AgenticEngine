@@ -746,9 +746,9 @@ impl<'w, 's, D: QueryData, F: QueryFilter> Query<'w, 's, D, F> {
     }
 
     /// The rows of the entities with the pair (R, target), in the order the pairs were made: a
-    /// relation's sources as a query sees them.
+    /// relation's sources as a query sees them. A transitive relation's chains count, breadth first.
     pub fn with_target<R: Relation>(&mut self, target: Entity) -> Targeted<'_, 'w, 's, D, F> {
-        let sources = self.world.sources::<R>(target).collect();
+        let sources = self.world.sources_for_lookup::<R>(target);
         Targeted {
             query: self,
             sources,

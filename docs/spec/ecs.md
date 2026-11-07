@@ -572,3 +572,21 @@ A relation is a type: `struct Likes; impl Relation for Likes { type Data = f32; 
 - **Not yet:** pairs fire no hooks or observers, and aren't in the world hash.
 
 Tests: `tests/relation.rs`.
+
+## Relation traits and cleanup (`relation`, Phase 2 step 8)
+
+**Decided** Nov 7 (`DECISIONS.md`, "ECS relation traits and cleanup, step 8").
+
+Traits are constants on `Relation`:
+
+| Trait | Effect |
+| --- | --- |
+| `EXCLUSIVE` | At most one target: relating a new one removes the old pair |
+| `SYMMETRIC` | Relating (A, B) also relates (B, A) with a copy of the data from `fn reverse`, which a symmetric relation implements (usually `data.clone()`); unrelating either removes both, and each side's data changes alone |
+| `TRANSITIVE` | Specific-target lookups follow chains: `(R, c)` in text, `with_target::<R>(c)` (breadth first), and `world.reaches::<R>(a, c)`; `pair`, `targets` and `sources` stay direct |
+| `ACYCLIC` | A pair that would close a cycle, a self-pair included, is refused |
+| `CLEANUP` | When a target is despawned: `RemovePair` (the default), `DespawnSources` (each after it, with its own cleanup, in the order the pairs were made), or `Refuse` while any pair points at it |
+
+**Refusals** are errors from `world.try_relate` and `world.try_despawn` (`RelationError::Cycle` with the chain, `Refused` with the sources, `Stale`). `relate` and `despawn` keep their signatures and panic with the same message; a refused command panics at its sync point, naming the system that recorded it.
+
+Tests: `tests/relation_traits.rs`.

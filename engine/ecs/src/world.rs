@@ -142,6 +142,10 @@ pub struct World {
     /// The hooks and observers that recorded commands in the rounds so far, for a message if they
     /// never stop.
     pub(crate) hook_chain: Vec<String>,
+    /// The system whose deferred command is acting, for a refusal's message.
+    pub(crate) recorder: Option<String>,
+    /// The names of the systems whose buffers a schedule's sync point is applying, by group.
+    pub(crate) recorder_names: Vec<Option<String>>,
     pub(crate) hashed: Hashed,
     /// How many fixed steps have run, which says which chunks are due.
     pub(crate) step: u64,
@@ -246,6 +250,8 @@ impl World {
             observer_commands: Vec::new(),
             hook_depth: 0,
             hook_chain: Vec::new(),
+            recorder: None,
+            recorder_names: Vec::new(),
             hashed: Hashed::default(),
             step: 0,
             change_tick: 0,
@@ -1264,9 +1270,9 @@ impl World {
         entity
     }
 
-    /// Removes an entity, dropping its components. Returns false, doing nothing, if the handle is
-    /// stale.
-    pub fn despawn(&mut self, entity: Entity) -> bool {
+    /// Removes one entity, dropping its components and its pairs, with no relation's cleanup beyond
+    /// removing its pairs.
+    pub(crate) fn despawn_one(&mut self, entity: Entity) -> bool {
         if !self.entities.contains(entity) {
             return false;
         }
