@@ -20,8 +20,13 @@
 //! other kinds are `Shared<Team>`, `ConstShared<Team>` and `PerChunk<Bounds>`. A query returns
 //! matching entities and counts. A text query keeps no state, so one with `changed` or `added` is
 //! answered against a tick its caller passes, such as a `world.change_tick()` it kept (`DECISIONS.md`,
-//! "ECS change ticks, step 1"). Field values come with Phase 3's reflection, and relation terms later
-//! in Phase 2.
+//! "ECS change ticks, step 1"). Field values come with Phase 3's reflection.
+//!
+//! A pair is `(Likes, 12v0)`, with `*` for any relation or target, and `!` before it to forbid it. A
+//! pair's target can be a variable, `(ChildOf, $p)`, with conditions on it as terms of their own,
+//! `$p: Ship`, `$p: !Sunk` or `$p: off Docked`: a row qualifies if one target satisfies every pair that
+//! names the variable and every condition on it (`DECISIONS.md`, "ECS fragmenting relations, ChildOf
+//! and traversal, step 9"). A variable finds direct targets, even for a transitive relation.
 
 use crate::component::{ComponentId, Components};
 use crate::entity::Entity;
@@ -63,6 +68,8 @@ pub enum DslError {
     UnknownRelation { name: String, column: usize },
     /// A pair's target that isn't `*` or an entity written as `12v0`.
     BadEntity { text: String, column: usize },
+    /// A condition on a variable no pair names as its target.
+    UnboundVariable { name: String, column: usize },
 }
 
 impl fmt::Display for DslError {
@@ -94,9 +101,13 @@ impl fmt::Display for DslError {
                 "column {column}: `{name}` could be any of {}; use the full path",
                 paths.join(", ")
             ),
-            DslError::NotYet { what, column } => write!(
+            DslError::NotYet { what, column } => {
+                write!(f, "column {column}: {what} terms arrive in a later phase")
+            }
+            DslError::UnboundVariable { name, column } => write!(
                 f,
-                "column {column}: {what} terms arrive later in Phase 2, with traversal"
+                "column {column}: no pair names `${name}` as its target; bind it first, as in \
+                 `(ChildOf, ${name}), ${name}: Ship`"
             ),
             DslError::UnknownRelation { name, column } => write!(
                 f,
@@ -198,15 +209,6 @@ fn parse_marker(term: &str, column: usize) -> Result<(Marker, &str, usize), DslE
             .strip_prefix(prefix)
             .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
     };
-    let not_yet = |what: &str| {
-        Err(DslError::NotYet {
-            what: what.to_owned(),
-            column: column + offset,
-        })
-    };
-    if trimmed.starts_with('$') {
-        return not_yet("variable");
-    }
     let (marker, rest) = if let Some(rest) = word("added") {
         (Marker::Added, rest)
     } else if let Some(rest) = word("changed") {
@@ -273,13 +275,11 @@ fn parse_entity(text: &str) -> Option<Entity> {
     ))
 }
 
-/// A pair term, `(Likes, *)` or `!(Likes, 12v0)`, with whether it's negated; `None` if the term isn't a
-/// pair.
-fn parse_pair(
-    world: &World,
-    term: &str,
-    column: usize,
-) -> Result<Option<(bool, PairTerm)>, DslError> {
+/// A parsed pair term: whether it's negated, the term, and its target's variable if it has one.
+type ParsedPair = (bool, PairTerm, Option<String>);
+
+/// A pair term, `(Likes, *)`, `!(Likes, 12v0)` or `(ChildOf, $p)`; `None` if the term isn't a pair.
+fn parse_pair(world: &World, term: &str, column: usize) -> Result<Option<ParsedPair>, DslError> {
     let trimmed = term.trim_start();
     let offset = term.len() - trimmed.len();
     let (negated, rest, at) = match trimmed.strip_prefix('!') {
@@ -330,20 +330,106 @@ fn parse_pair(
             }
         }
     };
+    if let Some(name) = target.strip_prefix('$') {
+        if negated || !is_variable_name(name) {
+            // A forbidden pair has no target to bind.
+            return Err(bad());
+        }
+        let pair = PairTerm {
+            relation,
+            target: None,
+        };
+        return Ok(Some((false, pair, Some(name.to_owned()))));
+    }
     let target = if target == "*" {
         None
-    } else if target.starts_with('$') {
-        return Err(DslError::NotYet {
-            what: "variable".to_owned(),
-            column: target_at,
-        });
     } else {
         Some(parse_entity(target).ok_or_else(|| DslError::BadEntity {
             text: target.to_owned(),
             column: target_at,
         })?)
     };
-    Ok(Some((negated, PairTerm { relation, target })))
+    Ok(Some((negated, PairTerm { relation, target }, None)))
+}
+
+/// Whether text after `$` names a variable: letters, digits and underscores, not starting with a digit.
+fn is_variable_name(name: &str) -> bool {
+    name.chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// A variable's condition, `$p: Ship`: the name, the condition's text, and where the text starts; `None`
+/// if the term isn't one.
+fn parse_condition(term: &str, column: usize) -> Result<Option<(&str, &str, usize)>, DslError> {
+    let trimmed = term.trim_start();
+    let offset = term.len() - trimmed.len();
+    let Some(rest) = trimmed.strip_prefix('$') else {
+        return Ok(None);
+    };
+    let bad = || DslError::BadTerm {
+        text: term.trim().to_owned(),
+        column: column + offset,
+    };
+    let (name, condition) = rest.split_once(':').ok_or_else(bad)?;
+    let name = name.trim_end();
+    if !is_variable_name(name) {
+        return Err(bad());
+    }
+    let condition_at =
+        column + offset + 1 + name.len() + (rest.len() - name.len() - condition.len());
+    Ok(Some((name, condition, condition_at)))
+}
+
+/// A variable: the relations whose pairs name it as their target, and the conditions it must meet, as a
+/// plan tested on the target's row.
+#[derive(Clone, Debug)]
+struct Variable {
+    name: String,
+    bindings: Vec<Option<crate::relation::RelationId>>,
+    conditions: QueryPlan,
+    /// Where its first condition was, for an unbound one's error.
+    first_condition: Option<usize>,
+    texts: Vec<String>,
+}
+
+impl Variable {
+    /// Whether one of `source`'s targets satisfies every pair naming this variable and every condition.
+    fn holds(&self, world: &World, source: Entity) -> bool {
+        let relations = &world.components.relations;
+        let Some(first) = self.bindings.first() else {
+            return true;
+        };
+        relations
+            .direct_targets(*first, source)
+            .into_iter()
+            .any(|target| {
+                self.bindings[1..].iter().all(|relation| {
+                    relations
+                        .direct_targets(*relation, source)
+                        .contains(&target)
+                }) && self.meets(world, target)
+            })
+    }
+
+    /// Whether a target meets every condition.
+    fn meets(&self, world: &World, target: Entity) -> bool {
+        let Some(at) = world.location(target) else {
+            return false;
+        };
+        let archetype = &world.archetypes[at.archetype() as usize];
+        let layout = archetype.layout();
+        self.conditions.matches(archetype)
+            && self.conditions.row_passes(
+                world,
+                archetype.chunk(at.chunk()),
+                layout,
+                at.row(),
+                target,
+                0,
+            )
+    }
 }
 
 /// A parsed query, answered with entities and counts. It is an uncached query, as the plan has for an
@@ -353,6 +439,10 @@ fn parse_pair(
 pub struct DslQuery {
     world: u64,
     plan: QueryPlan,
+    /// Fragmenting pairs' marks an archetype must have, for pairs with a specific target: a quicker test
+    /// beside the pair term, which still decides.
+    marks: Vec<ComponentId>,
+    variables: Vec<Variable>,
 }
 
 impl DslQuery {
@@ -363,6 +453,21 @@ impl DslQuery {
         }
         let components = &world.components;
         let mut plan = QueryPlan::default();
+        let mut marks = Vec::new();
+        let mut variables: Vec<Variable> = Vec::new();
+        let variable = |variables: &mut Vec<Variable>, name: &str| -> usize {
+            if let Some(at) = variables.iter().position(|v| v.name == name) {
+                return at;
+            }
+            variables.push(Variable {
+                name: name.to_owned(),
+                bindings: Vec::new(),
+                conditions: QueryPlan::default(),
+                first_condition: None,
+                texts: Vec::new(),
+            });
+            variables.len() - 1
+        };
         let mut column = 1;
         for term in split_terms(text) {
             let length = term.chars().count();
@@ -370,12 +475,49 @@ impl DslQuery {
                 // Point at the first character after the comma, or past the end.
                 return Err(DslError::EmptyTerm { column });
             }
-            if let Some((negated, pair)) = parse_pair(world, term, column)? {
+            if let Some((negated, pair, bound)) = parse_pair(world, term, column)? {
+                if let Some(name) = bound {
+                    let at = variable(&mut variables, &name);
+                    variables[at].bindings.push(pair.relation);
+                } else if let (Some(relation), Some(target)) = (pair.relation, pair.target)
+                    && !negated
+                    && components.relations.marks_match(relation)
+                    && let Some(mark) = components.existing_pair_mark(relation, target)
+                {
+                    marks.push(mark);
+                }
                 if negated {
                     plan.no_pairs.push(pair);
                 } else {
                     plan.pairs.push(pair);
                 }
+                column += length + 1;
+                continue;
+            }
+            if let Some((name, condition, condition_at)) = parse_condition(term, column)? {
+                let (marker, component, name_at) = parse_marker(condition, condition_at)?;
+                let id = find(components, component, name_at)?;
+                let at = variable(&mut variables, name);
+                let target = &mut variables[at];
+                target
+                    .first_condition
+                    .get_or_insert(column + term.len() - term.trim_start().len());
+                target.texts.push(condition.trim().to_owned());
+                add_term(
+                    components,
+                    &mut target.conditions,
+                    marker,
+                    id,
+                    component,
+                    name_at,
+                )
+                .and_then(|()| match marker {
+                    Marker::Read | Marker::With | Marker::Without | Marker::Off => Ok(()),
+                    _ => Err(DslError::BadTerm {
+                        text: term.trim().to_owned(),
+                        column,
+                    }),
+                })?;
                 column += length + 1;
                 continue;
             }
@@ -387,69 +529,17 @@ impl DslQuery {
                 });
             }
             let id = find(components, name, name_at)?;
-            let info = components.info(id);
-            // A component told apart row by row: sparse, or with enable bits.
-            let per_row = info.sparse || info.enableable;
-            match marker {
-                Marker::Read | Marker::Write => {
-                    if marker == Marker::Read {
-                        plan.reads.push(id);
-                    } else {
-                        plan.writes.push(id);
-                    }
-                    if !info.sparse {
-                        plan.required.push(id);
-                    }
-                    if per_row {
-                        plan.row_on.push(id);
-                    }
-                }
-                Marker::Optional => plan.reads.push(id),
-                Marker::OptionalWrite => plan.writes.push(id),
-                Marker::With => {
-                    if !info.sparse {
-                        plan.required.push(id);
-                    }
-                    if per_row {
-                        plan.reads.push(id);
-                        plan.row_on.push(id);
-                    }
-                }
-                Marker::Without => {
-                    if per_row {
-                        plan.reads.push(id);
-                        plan.row_off.push(id);
-                    } else {
-                        plan.excluded.push(id);
-                    }
-                }
-                Marker::Off => {
-                    if !info.enableable {
-                        return Err(DslError::NotEnableable {
-                            name: name.to_owned(),
-                            column: name_at,
-                        });
-                    }
-                    plan.required.push(id);
-                    plan.reads.push(id);
-                    plan.row_disabled.push(id);
-                }
-                // As the typed filters: ticks, not values, so no read for the aliasing check.
-                Marker::Changed | Marker::Added => {
-                    if !info.sparse {
-                        plan.required.push(id);
-                    }
-                    if per_row {
-                        plan.row_on.push(id);
-                    }
-                    if marker == Marker::Changed {
-                        plan.changed.push(id);
-                    } else {
-                        plan.added.push(id);
-                    }
-                }
-            }
+            add_term(components, &mut plan, marker, id, name, name_at)?;
             column += length + 1;
+        }
+        if let Some(unbound) = variables.iter().find(|v| v.bindings.is_empty()) {
+            return Err(DslError::UnboundVariable {
+                name: unbound.name.clone(),
+                column: unbound.first_condition.unwrap_or(1),
+            });
+        }
+        for variable in &mut variables {
+            variable.conditions.canonicalize();
         }
         plan.check_writes().map_err(|id| DslError::Aliased {
             name: components.info(id).short_name(),
@@ -459,26 +549,117 @@ impl DslQuery {
                 name: components.info(id).short_name(),
             })?;
         plan.canonicalize();
+        marks.sort_unstable();
+        marks.dedup();
         Ok(DslQuery {
             world: world.id,
             plan,
+            marks,
+            variables,
         })
     }
+}
 
+/// Adds one component term to a plan.
+fn add_term(
+    components: &Components,
+    plan: &mut QueryPlan,
+    marker: Marker,
+    id: ComponentId,
+    name: &str,
+    name_at: usize,
+) -> Result<(), DslError> {
+    let info = components.info(id);
+    // A component told apart row by row: sparse, or with enable bits.
+    let per_row = info.sparse || info.enableable;
+    match marker {
+        Marker::Read | Marker::Write => {
+            if marker == Marker::Read {
+                plan.reads.push(id);
+            } else {
+                plan.writes.push(id);
+            }
+            if !info.sparse {
+                plan.required.push(id);
+            }
+            if per_row {
+                plan.row_on.push(id);
+            }
+        }
+        Marker::Optional => plan.reads.push(id),
+        Marker::OptionalWrite => plan.writes.push(id),
+        Marker::With => {
+            if !info.sparse {
+                plan.required.push(id);
+            }
+            if per_row {
+                plan.reads.push(id);
+                plan.row_on.push(id);
+            }
+        }
+        Marker::Without => {
+            if per_row {
+                plan.reads.push(id);
+                plan.row_off.push(id);
+            } else {
+                plan.excluded.push(id);
+            }
+        }
+        Marker::Off => {
+            if !info.enableable {
+                return Err(DslError::NotEnableable {
+                    name: name.to_owned(),
+                    column: name_at,
+                });
+            }
+            plan.required.push(id);
+            plan.reads.push(id);
+            plan.row_disabled.push(id);
+        }
+        // As the typed filters: ticks, not values, so no read for the aliasing check.
+        Marker::Changed | Marker::Added => {
+            if !info.sparse {
+                plan.required.push(id);
+            }
+            if per_row {
+                plan.row_on.push(id);
+            }
+            if marker == Marker::Changed {
+                plan.changed.push(id);
+            } else {
+                plan.added.push(id);
+            }
+        }
+    }
+    Ok(())
+}
+
+impl DslQuery {
     /// The plan this text compiled to.
     pub fn plan(&self) -> &QueryPlan {
         &self.plan
     }
 
-    /// The plan in words, for an agent to read back.
+    /// The plan in words, for an agent to read back, with each variable's conditions.
     pub fn describe(&self, world: &World) -> String {
-        self.plan.describe(&world.components)
+        let mut text = self.plan.describe(&world.components);
+        for variable in &self.variables {
+            if !variable.texts.is_empty() {
+                text.push_str(&format!(
+                    "; ${} is a target with {}",
+                    variable.name,
+                    variable.texts.join(", ")
+                ));
+            }
+        }
+        text
     }
 
     fn visit(&self, world: &World, since: u64, mut each: impl FnMut(Entity)) {
         let asleep = self.plan.skips_asleep(&world.components);
         for archetype in &world.archetypes {
-            if !self.plan.matches(archetype) {
+            if !self.plan.matches(archetype) || !self.marks.iter().all(|mark| archetype.has(*mark))
+            {
                 continue;
             }
             let layout = archetype.layout();
@@ -491,6 +672,7 @@ impl DslQuery {
                     if self
                         .plan
                         .row_passes(world, chunk, layout, row as u32, *entity, since)
+                        && self.variables.iter().all(|v| v.holds(world, *entity))
                     {
                         each(*entity);
                     }

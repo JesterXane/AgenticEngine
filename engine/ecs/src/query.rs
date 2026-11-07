@@ -57,6 +57,9 @@ pub struct QueryPlan {
     pub(crate) pairs: Vec<PairTerm>,
     /// A row must have no pair matching any of these.
     pub(crate) no_pairs: Vec<PairTerm>,
+    /// Reads, also in `reads`, that reach rows outside the matched archetypes, such as `Up`'s
+    /// ancestors.
+    pub(crate) reads_beyond: Vec<ComponentId>,
 }
 
 impl QueryPlan {
@@ -83,6 +86,7 @@ impl QueryPlan {
             added: terms.added,
             pairs: terms.pairs,
             no_pairs: terms.no_pairs,
+            reads_beyond: terms.reads_beyond,
         };
         plan.canonicalize();
         plan
@@ -101,6 +105,7 @@ impl QueryPlan {
             &mut self.row_disabled,
             &mut self.changed,
             &mut self.added,
+            &mut self.reads_beyond,
         ] {
             list.sort_unstable();
             list.dedup();
@@ -499,6 +504,37 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         self.visit_rows(world, visit);
     }
 
+    /// Visits every qualifying row with each parent before its children through R: roots first, then
+    /// by depth, in chunk order within a depth (`DECISIONS.md`, "ECS fragmenting relations, ChildOf and
+    /// traversal, step 9").
+    pub fn for_each_cascade<R: Relation>(
+        &mut self,
+        world: &mut World,
+        visit: impl for<'a> FnMut(D::Row<'a>),
+    ) {
+        self.begin_run(world);
+        self.visit_cascade::<R>(world, visit);
+    }
+
+    /// The cascade visit, for a query whose run has begun.
+    pub(crate) fn visit_cascade<R: Relation>(
+        &self,
+        world: &World,
+        mut visit: impl for<'a> FnMut(D::Row<'a>),
+    ) {
+        let mut order: Vec<(u32, Entity)> = Vec::new();
+        self.visit_chunks(world, |chunk| {
+            order.extend(chunk.entities().iter().map(|e| (world.depth::<R>(*e), *e)));
+        });
+        // Stable, so chunk order holds within a depth.
+        order.sort_by_key(|(depth, _)| *depth);
+        for (_, entity) in order {
+            if let Some(row) = self.row_of(world, entity) {
+                visit(row);
+            }
+        }
+    }
+
     /// Visits each non-empty chunk of the matching archetypes, in creation order.
     pub fn for_each_chunk(
         &mut self,
@@ -710,6 +746,12 @@ impl<'w, 's, D: QueryData, F: QueryFilter> Query<'w, 's, D, F> {
     /// Visits every qualifying row, in archetype, chunk and row order.
     pub fn for_each(&mut self, visit: impl for<'a> FnMut(D::Row<'a>)) {
         self.state.visit_rows(self.world, visit);
+    }
+
+    /// Visits every qualifying row with each parent before its children through R: roots first, then
+    /// by depth, in chunk order within a depth.
+    pub fn for_each_cascade<R: Relation>(&mut self, visit: impl for<'a> FnMut(D::Row<'a>)) {
+        self.state.visit_cascade::<R>(self.world, visit);
     }
 
     /// Visits each non-empty chunk of the matching archetypes, in creation order.

@@ -40,6 +40,9 @@ pub struct Terms {
     pub(crate) pairs: Vec<PairTerm>,
     /// A row must have no pair matching any of these.
     pub(crate) no_pairs: Vec<PairTerm>,
+    /// Reads, also in `reads`, that reach rows outside the matched archetypes, such as `Up`'s
+    /// ancestors, so archetype signatures can't keep a writer apart.
+    pub(crate) reads_beyond: Vec<ComponentId>,
 }
 
 /// What a visit reads beside chunks: the world's sparse sets and its relation index.
@@ -47,6 +50,8 @@ pub struct Terms {
 pub struct Stores<'w> {
     pub(crate) sparse: &'w SparseSets,
     pub(crate) relations: &'w Relations,
+    /// The whole world, for a term that reads beyond the row, such as `Up`'s ancestors.
+    pub(crate) world: &'w crate::world::World,
 }
 
 /// The ticks of the run a visit belongs to: changes after `last_run` are new to it, and its own
@@ -94,6 +99,7 @@ pub struct FetchContext<'w> {
     layout: &'w ChunkLayout,
     sparse: &'w SparseSets,
     relations: &'w Relations,
+    world: &'w crate::world::World,
     ticks: RunTicks,
 }
 
@@ -111,8 +117,14 @@ impl<'w> FetchContext<'w> {
             layout,
             sparse: stores.sparse,
             relations: stores.relations,
+            world: stores.world,
             ticks,
         }
+    }
+
+    /// The world, for a term that reads beyond the row.
+    pub(crate) fn world(&self) -> &'w crate::world::World {
+        self.world
     }
 
     /// The world's relation index.

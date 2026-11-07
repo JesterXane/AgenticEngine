@@ -39,6 +39,12 @@ pub trait Relation: Send + Sync + 'static {
     /// What despawning a target does to the pairs pointing at it.
     const CLEANUP: Cleanup = Cleanup::RemovePair;
 
+    /// Each pair also puts a zero-size mark for its target in the source's archetype signature, so the
+    /// sources of one target share archetypes, and finding them is a plain archetype match. The data
+    /// stays in the index. Each target makes an archetype, so it suits hot, stable relations such as a
+    /// scene hierarchy.
+    const FRAGMENTING: bool = false;
+
     /// The other side's copy of a symmetric pair's data. A symmetric relation implements it, usually
     /// as `data.clone()`, since a constant can't require `Clone`.
     fn reverse(_data: &Self::Data) -> Self::Data {
@@ -48,6 +54,23 @@ pub trait Relation: Send + Sync + 'static {
             std::any::type_name::<Self>()
         )
     }
+}
+
+/// A fragmenting pair's mark in its source's signature.
+pub(crate) struct PairMark;
+impl crate::component::Component for PairMark {}
+
+/// The built-in hierarchy: a child points at its parent. Exclusive, acyclic and fragmenting, and
+/// despawning a parent despawns its children (`DECISIONS.md`, "ECS Phase 2 plan" and step 9).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChildOf;
+
+impl Relation for ChildOf {
+    type Data = ();
+    const EXCLUSIVE: bool = true;
+    const ACYCLIC: bool = true;
+    const FRAGMENTING: bool = true;
+    const CLEANUP: Cleanup = Cleanup::DespawnSources;
 }
 
 /// What despawning a target does to the pairs pointing at it.
@@ -120,6 +143,7 @@ impl std::error::Error for RelationError {}
 struct Traits {
     transitive: bool,
     cleanup: Cleanup,
+    fragmenting: bool,
 }
 
 /// A relation's number in one world, in registration order.
@@ -248,6 +272,7 @@ trait AnyRelation: Send + Sync {
     fn has_pair(&self, source: Entity, target: Entity) -> bool;
     fn reaches(&self, source: Entity, target: Entity) -> bool;
     fn sources_of(&self, target: Entity) -> Vec<Entity>;
+    fn targets_of(&self, source: Entity) -> Vec<Entity>;
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
@@ -293,6 +318,10 @@ impl<D: Send + Sync + 'static> AnyRelation for RelationStore<D> {
         self.sources(target).to_vec()
     }
 
+    fn targets_of(&self, source: Entity) -> Vec<Entity> {
+        self.targets(source).iter().map(|(t, _)| *t).collect()
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -331,6 +360,7 @@ impl Relations {
         self.traits.push(Traits {
             transitive: R::TRANSITIVE,
             cleanup: R::CLEANUP,
+            fragmenting: R::FRAGMENTING,
         });
         self.names.push(std::any::type_name::<R>());
         self.by_type.insert(TypeId::of::<R>(), id);
@@ -418,6 +448,42 @@ impl Relations {
         })
     }
 
+    /// Whether a relation's specific target is matched by its mark alone: fragmenting, and not
+    /// transitive, whose chains a mark can't show.
+    pub(crate) fn marks_match(&self, id: RelationId) -> bool {
+        let traits = self.traits[id.0 as usize];
+        traits.fragmenting && !traits.transitive
+    }
+
+    /// A source's direct targets through one relation, or through any for `None`, in relation then
+    /// pair order.
+    pub(crate) fn direct_targets(
+        &self,
+        relation: Option<RelationId>,
+        source: Entity,
+    ) -> Vec<Entity> {
+        match relation {
+            Some(id) => self.stores[id.0 as usize].targets_of(source),
+            None => self
+                .stores
+                .iter()
+                .flat_map(|store| store.targets_of(source))
+                .collect(),
+        }
+    }
+
+    /// The sources of `target` in fragmenting relations that just remove the pair, by relation: their
+    /// marks go when the target does.
+    fn fragmenting_sources(&self, target: Entity) -> Vec<(RelationId, Vec<Entity>)> {
+        (0..self.stores.len())
+            .filter(|at| {
+                self.traits[*at].fragmenting && self.traits[*at].cleanup == Cleanup::RemovePair
+            })
+            .map(|at| (RelationId(at as u32), self.stores[at].sources_of(target)))
+            .filter(|(_, sources)| !sources.is_empty())
+            .collect()
+    }
+
     /// The sources despawning `target` despawns, by relation, each in the order the pairs were made.
     fn cascade(&self, target: Entity) -> Vec<Entity> {
         (0..self.stores.len())
@@ -426,6 +492,13 @@ impl Relations {
             .collect()
     }
 }
+
+/// A component read from the row itself if it has one, else from the nearest ancestor through R that
+/// does, as a query term: `Up<ChildOf, &Color>` (`DECISIONS.md`, "ECS fragmenting relations, ChildOf
+/// and traversal, step 9"). A row with none up its chain doesn't qualify; `Option<Up<..>>` keeps it.
+/// It follows a source's first target, and counts as a read of the component everywhere, since an
+/// ancestor can be in any archetype.
+pub struct Up<R, D>(PhantomData<fn() -> (R, D)>);
 
 /// A row's pairs of one relation, as a query term: its targets with their data, in the order made. A row
 /// with none doesn't qualify; `Option<Pairs<R>>` keeps it.
@@ -482,6 +555,8 @@ impl World {
             }
         }
         let mirrored = (R::SYMMETRIC && source != target).then(|| R::reverse(&data));
+        // Pairs gone and made, for a fragmenting relation's marks.
+        let mut gone = Vec::new();
         if R::EXCLUSIVE {
             let old: Vec<Entity> = store
                 .targets(source)
@@ -491,14 +566,30 @@ impl World {
                 .collect();
             for other in old {
                 store.unrelate(source, other);
+                gone.push((source, other));
                 if R::SYMMETRIC {
                     store.unrelate(other, source);
+                    gone.push((other, source));
                 }
             }
         }
         store.relate(source, target, data);
+        let mut made = vec![(source, target)];
         if let Some(copy) = mirrored {
             store.relate(target, source, copy);
+            made.push((target, source));
+        }
+        if R::FRAGMENTING {
+            let relation = self.components.relations.register::<R>();
+            for (from, to) in gone {
+                if let Some(mark) = self.components.existing_pair_mark(relation, to) {
+                    self.remove_mark(from, mark);
+                }
+            }
+            for (from, to) in made {
+                let mark = self.components.pair_mark(relation, to);
+                self.add_mark(from, mark);
+            }
         }
         Ok(())
     }
@@ -507,10 +598,59 @@ impl World {
     /// relation's other side goes too.
     pub fn unrelate<R: Relation>(&mut self, source: Entity, target: Entity) -> Option<R::Data> {
         let store = self.components.relations.store_mut::<R>();
-        if R::SYMMETRIC {
-            store.unrelate(target, source);
+        let mirrored = R::SYMMETRIC && store.unrelate(target, source).is_some();
+        let data = store.unrelate(source, target);
+        if R::FRAGMENTING {
+            let relation = self.components.relations.register::<R>();
+            if data.is_some()
+                && let Some(mark) = self.components.existing_pair_mark(relation, target)
+            {
+                self.remove_mark(source, mark);
+            }
+            if mirrored && let Some(mark) = self.components.existing_pair_mark(relation, source) {
+                self.remove_mark(target, mark);
+            }
         }
-        store.unrelate(source, target)
+        data
+    }
+
+    /// The first target through R, step by step from `entity`, for at most as many steps as there are
+    /// live entities, so a relation that allows cycles still ends.
+    fn ancestors<R: Relation>(&self, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
+        let store = self.components.relations.store::<R>();
+        let mut at = entity;
+        std::iter::from_fn(move || {
+            let (next, _) = store?.targets(at).first()?;
+            at = *next;
+            Some(at)
+        })
+        .take(self.len() as usize)
+    }
+
+    /// How many first targets through R lead up from `entity` to a root: 0 for a root.
+    pub(crate) fn depth<R: Relation>(&self, entity: Entity) -> u32 {
+        self.ancestors::<R>(entity).count() as u32
+    }
+
+    /// `T` from `entity` itself, else from the nearest ancestor through R that has it.
+    pub(crate) fn up<R: Relation, T: crate::component::Component>(
+        &self,
+        entity: Entity,
+    ) -> Option<&T> {
+        self.get::<T>(entity)
+            .or_else(|| self.ancestors::<R>(entity).find_map(|at| self.get::<T>(at)))
+    }
+
+    /// A child's parent, through `ChildOf`.
+    pub fn parent(&self, child: Entity) -> Option<Entity> {
+        self.targets::<ChildOf>(child)
+            .next()
+            .map(|(parent, _)| parent)
+    }
+
+    /// A parent's children, through `ChildOf`, in the order they were made children.
+    pub fn children(&self, parent: Entity) -> Vec<Entity> {
+        self.sources::<ChildOf>(parent).collect()
     }
 
     /// Whether a chain of R's pairs leads from `source` to `target`, one pair or more.
@@ -545,6 +685,14 @@ impl World {
             return Err(refusal);
         }
         let cascade = self.components.relations.cascade(entity);
+        // A fragmenting relation that only removes the pair takes its mark off each source.
+        for (relation, sources) in self.components.relations.fragmenting_sources(entity) {
+            if let Some(mark) = self.components.existing_pair_mark(relation, entity) {
+                for source in sources {
+                    self.remove_mark(source, mark);
+                }
+            }
+        }
         self.despawn_one(entity);
         for source in cascade {
             if self.contains(source) {

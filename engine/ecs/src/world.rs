@@ -633,8 +633,24 @@ impl World {
         self.remove_mark(entity, id)
     }
 
+    /// Gives an entity a zero-size mark, such as a fragmenting pair's, moving its row once. Returns false
+    /// if the handle is stale.
+    pub(crate) fn add_mark(&mut self, entity: Entity, id: ComponentId) -> bool {
+        let Some(at) = self.entities.location(entity) else {
+            return false;
+        };
+        let from = at.archetype();
+        if self.archetypes[from as usize].has(id) {
+            return true;
+        }
+        let to = self.added(from, id);
+        let group = self.target_group(at, to, &[]);
+        self.relocate(entity, at, to, group, |_| {}, discard);
+        true
+    }
+
     /// Takes a storage-free or reference component off an entity.
-    fn remove_mark(&mut self, entity: Entity, id: ComponentId) -> bool {
+    pub(crate) fn remove_mark(&mut self, entity: Entity, id: ComponentId) -> bool {
         let Some(at) = self.entities.location(entity) else {
             return false;
         };
@@ -1292,6 +1308,7 @@ impl World {
         crate::storage::Stores {
             sparse: &self.sparse,
             relations: &self.components.relations,
+            world: self,
         }
     }
 

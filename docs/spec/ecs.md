@@ -590,3 +590,18 @@ Traits are constants on `Relation`:
 **Refusals** are errors from `world.try_relate` and `world.try_despawn` (`RelationError::Cycle` with the chain, `Refused` with the sources, `Stale`). `relate` and `despawn` keep their signatures and panic with the same message; a refused command panics at its sync point, naming the system that recorded it.
 
 Tests: `tests/relation_traits.rs`.
+
+## Fragmenting relations, ChildOf and traversal (`relation`, Phase 2 step 9)
+
+**Decided** Nov 7 (`DECISIONS.md`, "ECS fragmenting relations, ChildOf and traversal, step 9").
+
+- **Fragmenting** (`const FRAGMENTING: bool` on `Relation`): each pair also puts a zero-size mark for its target in the source's archetype signature, so one target's sources share archetypes. The data stays in the relation index. Marks fire no hooks and leave reactive queries alone. A pair's mark comes and goes with the pair: relating, unrelating, an exclusive relation's replacement, a symmetric pair's mirror, and a target's despawn under `Cleanup::RemovePair`.
+- **`ChildOf`** is built in: exclusive, acyclic, fragmenting, and despawning a parent despawns its children. `world.parent(e)` and `world.children(e)` read it.
+- **`Up<R, &T>`** reads `T` from the row if it has one, else from the nearest ancestor through R's first target. A row with none up its chain doesn't qualify; `Option<Up<..>>` keeps it. It declares a read of `T`, and a read *beyond* the matched archetypes (`reads_beyond` in the plan), so the scheduler finds a clash with a writer of `T` that archetype signatures alone would keep apart.
+- **`for_each_cascade::<R>`** on `QueryState` and `Query` visits roots first, then by depth, in chunk order within a depth.
+- **Ending:** following first targets stops after as many steps as there are live entities, so a relation that allows cycles still ends.
+- **The query language** finds a fragmenting, non-transitive relation's specific target by archetype where its mark exists, with the pair term still deciding. A variable is a pair's target, `(ChildOf, $p)`, with conditions as terms of their own (`$p: Ship`, `$p: !Sunk`, `$p: off Docked`). A row qualifies if one target meets every pair naming the variable and every condition. A variable finds direct targets, even for a transitive relation. A forbidden pair can't bind one, and a condition on an unbound variable is `DslError::UnboundVariable`.
+
+**Known limits (my judgment, for step 11's benchmarks to weigh):** a mark's component id stays registered after its target is gone. `Up` reads the row's own value by lookup rather than from a column. `with_target` keeps the index's pair order rather than using marks.
+
+Tests: `tests/hierarchy.rs`, and `tests/dsl.rs` for the unbound variable.

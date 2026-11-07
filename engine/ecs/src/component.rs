@@ -211,6 +211,8 @@ pub struct Components {
     hooked_sparse: Vec<ComponentId>,
     /// Relations and their pairs, here so a query's terms can register them as they do components.
     pub(crate) relations: crate::relation::Relations,
+    /// A fragmenting relation's mark for each target it has had. Looked up, never iterated.
+    pair_marks: FastMap<(crate::relation::RelationId, crate::entity::Entity), ComponentId>,
 }
 
 impl Components {
@@ -224,6 +226,7 @@ impl Components {
             any_hooks: false,
             hooked_sparse: Vec::new(),
             relations: crate::relation::Relations::default(),
+            pair_marks: FastMap::default(),
         }
     }
 
@@ -333,6 +336,43 @@ impl Components {
         self.by_type.insert(type_id, id);
         self.infos.push(info);
         id
+    }
+
+    /// The mark a fragmenting relation's pair puts in its source's signature, made on first use: a
+    /// zero-size component per (relation, target).
+    pub(crate) fn pair_mark(
+        &mut self,
+        relation: crate::relation::RelationId,
+        target: crate::entity::Entity,
+    ) -> ComponentId {
+        if let Some(id) = self.pair_marks.get(&(relation, target)) {
+            return *id;
+        }
+        let id = ComponentId(u32::try_from(self.infos.len()).expect("under 2^32 components"));
+        self.infos.push(ComponentInfo {
+            name: "pair",
+            spec: CellSpec::of::<crate::relation::PairMark>(),
+            enableable: false,
+            per_chunk: false,
+            const_shared: false,
+            sparse: false,
+            tracked: false,
+            hooks: Hooks::NONE,
+            churn: Churn::default(),
+            type_id: TypeId::of::<crate::relation::PairMark>(),
+            kind: Some("Pair"),
+        });
+        self.pair_marks.insert((relation, target), id);
+        id
+    }
+
+    /// A fragmenting relation's mark for a target, if one was ever made.
+    pub(crate) fn existing_pair_mark(
+        &self,
+        relation: crate::relation::RelationId,
+        target: crate::entity::Entity,
+    ) -> Option<ComponentId> {
+        self.pair_marks.get(&(relation, target)).copied()
     }
 
     /// A shared component's id: a column of references to its values. It is a different component

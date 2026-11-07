@@ -178,7 +178,18 @@ impl SystemAccess {
     /// The components two queries could reach at once with at least one writing.
     fn query_clashes(a: &QueryPlan, b: &QueryPlan) -> Vec<ComponentId> {
         if Self::apart(a, b) {
-            return Vec::new();
+            // Apart by signature, but a read that reaches beyond its archetypes still meets a writer.
+            let beyond = |writer: &QueryPlan, other: &QueryPlan| {
+                writer
+                    .writes
+                    .iter()
+                    .filter(|id| other.reads_beyond.contains(id))
+                    .copied()
+                    .collect::<Vec<_>>()
+            };
+            let mut found = beyond(a, b);
+            found.extend(beyond(b, a));
+            return found;
         }
         let clash = |writer: &QueryPlan, other: &QueryPlan| {
             // Reading what changed reads the ticks a writer records.

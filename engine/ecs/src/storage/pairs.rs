@@ -4,9 +4,11 @@
 
 use super::chunk::ChunkLayout;
 use super::fetch::{FetchContext, QueryData, QueryFilter, ReadOnlyQueryData, Terms, With, Without};
+use crate::component::Component;
 use crate::component::{ComponentId, Components};
 use crate::entity::Entity;
-use crate::relation::{PairTerm, Pairs, Relation, RelationId, RelationStore};
+use crate::relation::{PairTerm, Pairs, Relation, RelationId, RelationStore, Up};
+use crate::world::World;
 
 // SAFETY: `declare` names the pair this reads, and it reads only the relation index, which changes only
 // while the world is held mutably, so no query term can write it.
@@ -104,3 +106,41 @@ unsafe impl<R: Relation> QueryFilter for Without<Pairs<R>> {
         !fetch.is_some_and(|store| !store.targets(entity).is_empty())
     }
 }
+
+// SAFETY: `declare` names `T` as a read, and as a read beyond the matched archetypes, since `row` reads
+// it from ancestors anywhere; the aliasing check and the scheduler then keep every writer of `T` away
+// for the visit. It reads the relation index, which changes only while the world is held mutably.
+unsafe impl<R: Relation, T: Component> QueryData for Up<R, &T> {
+    type Row<'a> = &'a T;
+    type Ids = ComponentId;
+    type Cached = ();
+    type Fetch<'a> = &'a World;
+
+    fn ids(components: &mut Components) -> ComponentId {
+        components.relations.register::<R>();
+        <&T as QueryData>::ids(components)
+    }
+
+    fn declare(id: ComponentId, terms: &mut Terms) {
+        terms.reads.push(id);
+        terms.reads_beyond.push(id);
+    }
+
+    fn matches(_: ComponentId, _: &dyn Fn(ComponentId) -> bool) -> bool {
+        true
+    }
+
+    fn cache(_: ComponentId, _: &ChunkLayout, _: &dyn Fn(ComponentId) -> bool) {}
+
+    unsafe fn fetch<'a>(context: &FetchContext<'a>, (): &()) -> &'a World {
+        context.world()
+    }
+
+    #[inline]
+    unsafe fn row<'a>(world: &Self::Fetch<'a>, _: usize, entity: Entity) -> Option<Self::Row<'a>> {
+        world.up::<R, T>(entity)
+    }
+}
+
+// SAFETY: `Up` writes nothing.
+unsafe impl<R: Relation, T: Component> ReadOnlyQueryData for Up<R, &T> {}

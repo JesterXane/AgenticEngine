@@ -292,11 +292,22 @@ fn bad_text_gets_a_clear_error() {
 #[test]
 fn terms_from_later_phases_say_when_they_arrive() {
     let (world, _) = sample();
-    // Pairs arrived with step 7's relation index (`tests/relation.rs`); variables come with traversal.
-    for text in ["$parent: Position", "Position, $parent: Position"] {
+    // Pairs arrived with step 7's relation index (`tests/relation.rs`), and variables with step 9
+    // (`tests/hierarchy.rs`): a condition on a variable no pair binds is refused, naming it.
+    for (text, column) in [
+        ("$parent: Position", 1),
+        ("Position, $parent: Position", 11),
+    ] {
         let error = DslQuery::parse(&world, text).unwrap_err();
-        assert!(matches!(error, DslError::NotYet { .. }), "{text}: {error}");
-        assert!(error.to_string().contains("Phase 2"), "{error}");
+        assert_eq!(
+            error,
+            DslError::UnboundVariable {
+                name: "parent".to_owned(),
+                column
+            },
+            "{text}"
+        );
+        assert!(error.to_string().contains("$parent"), "{error}");
     }
     // These arrived with Phase 2's change ticks; `tests/change.rs` checks what they mean.
     for text in ["added Position", "changed Position"] {
