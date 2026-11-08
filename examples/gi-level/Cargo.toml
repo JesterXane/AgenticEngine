@@ -33,6 +33,11 @@ path = "src/m5_shots.rs"
 name = "gi-level-m8-times"
 path = "src/m8_times.rs"
 
+# M11's costs: light across layer groups, each way (A, B, D) on 1, 2 and 3 groups.
+[[bin]]
+name = "gi-level-m11-times"
+path = "src/m11_times.rs"
+
 [dependencies]
 engine-core = { path = "../../engine/core" }
 engine-host = { path = "../../engine/host" }

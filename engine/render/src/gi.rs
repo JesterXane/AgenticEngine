@@ -13,6 +13,7 @@
 
 use crate::color::Color;
 use crate::scene::{DrawItem, View, Visual};
+use crate::transform::Affine;
 use std::ops::RangeInclusive;
 
 /// How a GI domain is sized and sampled.
@@ -71,22 +72,46 @@ impl GiPreset {
     }
 }
 
-/// Layer groups (by their index in [`crate::renderer::Renderer::set_groups`]) that get GI, each
-/// in its own domain (cross-group light is M11's), and how the domain treats height.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Layer groups (by their index in [`crate::renderer::Renderer::set_groups`]) that get GI, how
+/// the domain treats height, and how light crosses between its groups.
+///
+/// Light across layer groups (M11; `DECISIONS.md`, "3b-GI M11, light across layer groups") is
+/// being measured: by default each group has its own domain and its light stays in it (design
+/// 4.7's option A); [`GiDomain::shared`] is option B and [`GiDomain::inject`] option D. The owner
+/// keeps one after the measurements. Natively only, for now.
+#[derive(Clone, Debug, PartialEq)]
 pub struct GiDomain {
     pub first: usize,
     pub last: usize,
     pub heights: GiHeights,
+    /// Option B: the groups share one domain, in the space of the first of them that moves and
+    /// zooms with the camera (else the first), each group's art occluding and emitting there by
+    /// its own ranges, placed where it appears on screen; each group reads it where it appears.
+    pub shared: bool,
+    /// Option D: each group keeps its own domain, and each injection adds the light a group's
+    /// emitters and lights give into another group's domain, where they appear on screen, at a
+    /// strength. No shadow crosses.
+    pub injections: Vec<GiInjection>,
+}
+
+/// One group's emitters and lights lighting another group's domain ([`GiDomain::inject`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GiInjection {
+    pub from: usize,
+    pub to: usize,
+    /// Finite and at least 0: 1 adds them at their own brightness.
+    pub strength: f32,
 }
 
 impl GiDomain {
-    /// Plain 2D GI for these groups.
+    /// Plain 2D GI for these groups, each in its own domain.
     pub fn group(groups: RangeInclusive<usize>) -> GiDomain {
         GiDomain {
             first: *groups.start(),
             last: *groups.end(),
             heights: GiHeights::Flat,
+            shared: false,
+            injections: Vec::new(),
         }
     }
 
@@ -95,6 +120,42 @@ impl GiDomain {
         self.heights = heights;
         self
     }
+
+    /// The same groups sharing one domain (option B).
+    pub fn shared(mut self) -> GiDomain {
+        self.shared = true;
+        self
+    }
+
+    /// The same groups, with group `from`'s emitters and lights also lighting group `to`'s
+    /// domain at `strength` (option D).
+    pub fn inject(mut self, from: usize, to: usize, strength: f32) -> GiDomain {
+        self.injections.push(GiInjection { from, to, strength });
+        self
+    }
+
+    /// Whether `group` is one of the domain's.
+    pub fn has(&self, group: usize) -> bool {
+        self.first <= group && group <= self.last
+    }
+}
+
+/// The map from one group's world to another's that keeps things where they appear on screen
+/// (M11): `to`'s view undone after `from`'s. Views are scales and shifts, so this is too.
+pub fn gi_across(from: Affine, to: Affine) -> Affine {
+    let [a, b, c, d, e, f] = to.m;
+    let det = a * d - b * c;
+    let inverse = Affine {
+        m: [
+            d / det,
+            -b / det,
+            -c / det,
+            a / det,
+            (c * f - d * e) / det,
+            (b * e - a * f) / det,
+        ],
+    };
+    inverse.then_local(from)
 }
 
 /// How a GI domain treats height (M10; `DECISIONS.md`, "3b-GI M10, height-aware occlusion"), for
@@ -919,6 +980,23 @@ impl Gi {
             }
             if k > 0 && d.first <= domains[k - 1].last {
                 return Err(format!("GI domains overlap at group {}", d.first));
+            }
+            for i in &d.injections {
+                if !(d.has(i.from) && d.has(i.to)) || i.from == i.to {
+                    return Err(format!(
+                        "GI injection {} to {} isn't between two of the domain's groups",
+                        i.from, i.to
+                    ));
+                }
+                if !(i.strength.is_finite() && i.strength >= 0.0) {
+                    return Err(format!(
+                        "GI injection strength {} isn't finite and at least 0",
+                        i.strength
+                    ));
+                }
+            }
+            if d.shared && !d.injections.is_empty() {
+                return Err("a shared GI domain has no injections".into());
             }
         }
         let q = self.preset.quality();

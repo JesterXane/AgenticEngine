@@ -2075,6 +2075,9 @@ fn gi(in: Out) -> GiOut {
         emission = c.rgb;
     } else if emits == 2.0 {
         emission = in.fog_ramp.rgb * a;
+    } else if emits == 3.0 {
+        // Injected from another group (M11's option D): its art at a strength.
+        emission = c.rgb * in.fog_ramp.x;
     }
     var straight = vec3(0.0);
     if a > 0.0 {
@@ -7626,21 +7629,51 @@ impl Renderer {
             .collect();
         // Each group a GI domain names gets its own domain, from its own view (`crate::gi`).
         let caps = gpu.capabilities();
-        let gi_domains: Vec<Option<(usize, crate::gi::Domain)>> = groups
+        // Each group's index among the renderer's groups, if GI may name it.
+        let gi_index: Vec<Option<usize>> = groups
             .iter()
             .map(|g| {
-                let gi = self.gi.as_ref()?;
+                self.gi.as_ref()?;
                 if g.implicit {
                     return None;
                 }
-                let index = self
-                    .groups
+                self.groups.iter().position(|l| l.layers == g.group.layers)
+            })
+            .collect();
+        // The GI domains' settings, so the frame can borrow the renderer mutably meanwhile.
+        let gi_specs: Vec<crate::gi::GiDomain> =
+            self.gi.as_ref().map_or(Vec::new(), |g| g.domains.clone());
+        let gi_spec = |index: usize| gi_specs.iter().find(|d| d.has(index));
+        // Light across layer groups (M11; `DECISIONS.md`, "3b-GI M11, light across layer groups"),
+        // natively for now: whose domain each GI group reads, its own or, in a shared domain
+        // (option B), its owner's: of its groups in this frame, the first that moves and zooms with
+        // the camera, else the first.
+        let shares = |spec: &crate::gi::GiDomain| spec.shared && !cfg!(target_arch = "wasm32");
+        let gi_source: Vec<Option<usize>> = (0..groups.len())
+            .map(|i| {
+                let spec = gi_spec(gi_index[i]?)?;
+                if !shares(spec) {
+                    return Some(i);
+                }
+                let members: Vec<usize> = (0..groups.len())
+                    .filter(|&k| gi_index[k].is_some_and(|x| spec.has(x)))
+                    .collect();
+                members
                     .iter()
-                    .position(|l| l.layers == g.group.layers)?;
-                let named = gi
-                    .domains
-                    .iter()
-                    .any(|d| d.first <= index && index <= d.last);
+                    .copied()
+                    .find(|&k| {
+                        groups[k].group.parallax == (1.0, 1.0) && groups[k].group.zoom == 1.0
+                    })
+                    .or(members.first().copied())
+            })
+            .collect();
+        let gi_domains: Vec<Option<(usize, crate::gi::Domain)>> = groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                let gi = self.gi.as_ref()?;
+                let index = gi_index[i]?;
+                let named = gi_source[i] == Some(i);
                 let per_logical = target.size.0 as f64 / viewport.0;
                 let view = g.group.view(frame.view);
                 named.then(|| {
@@ -7683,8 +7716,8 @@ impl Renderer {
                 crate::gi::domain_fog(&world.fog, &world.gi_layers, g.group.layers.clone())
             })
             .collect();
-        for (g, d) in groups.iter_mut().zip(&gi_domains) {
-            g.frame.world.gi_lit_fog = d.is_some() && !cfg!(target_arch = "wasm32");
+        for (g, source) in groups.iter_mut().zip(&gi_source) {
+            g.frame.world.gi_lit_fog = source.is_some() && !cfg!(target_arch = "wasm32");
         }
         #[cfg(feature = "runtime-text")]
         {
@@ -7760,7 +7793,7 @@ impl Renderer {
                 if let Some((_, domain)) = gi_domains[i] {
                     let view = crate::gi::domain_view(&domain);
                     let budget = self.gi.as_ref().map_or(0, |g| g.disc_budget);
-                    let added = crate::batch::batch_gi_discs(
+                    let mut added = crate::batch::batch_gi_discs(
                         &group.frame.world,
                         view,
                         frame.time,
@@ -7771,6 +7804,53 @@ impl Renderer {
                         |id| self.gi_mesh_art.get(&id).copied(),
                         budget,
                     );
+                    // M11: what other groups add, where it appears on screen.
+                    let into = |k: usize| {
+                        let across = crate::gi::gi_across(
+                            groups[k].frame.world.view,
+                            group.frame.world.view,
+                        );
+                        view.then_local(across)
+                    };
+                    let mut more = Vec::new();
+                    // Option B: a shared domain's other groups, by their own ranges.
+                    for k in (0..groups.len()).filter(|&k| k != i && gi_source[k] == Some(i)) {
+                        more.push(crate::batch::batch_gi_discs(
+                            &groups[k].frame.world,
+                            into(k),
+                            frame.time,
+                            region,
+                            mesh_known,
+                            text,
+                            |id| self.gi_art.get(&id).copied(),
+                            |id| self.gi_mesh_art.get(&id).copied(),
+                            budget,
+                        ));
+                    }
+                    // Option D: other groups' emitters and lights injected at a strength.
+                    let injections = gi_index[i]
+                        .and_then(gi_spec)
+                        .filter(|_| !cfg!(target_arch = "wasm32"))
+                        .map_or(&[][..], |spec| &spec.injections[..]);
+                    for injection in injections.iter().filter(|j| Some(j.to) == gi_index[i]) {
+                        let Some(k) =
+                            (0..groups.len()).find(|&k| gi_index[k] == Some(injection.from))
+                        else {
+                            continue;
+                        };
+                        more.push(crate::batch::batch_gi_injected(
+                            &groups[k].frame.world,
+                            into(k),
+                            frame.time,
+                            region,
+                            mesh_known,
+                            text,
+                            injection.strength,
+                        ));
+                    }
+                    for extra in &mut more {
+                        added.gi_lights.append(&mut extra.gi_lights);
+                    }
                     let quality = self.gi.as_ref().map(|g| g.preset.quality());
                     let spacing = quality.map_or(1, |q| q.spacing);
                     let margin = quality.map_or(0.0, |q| q.margin);
@@ -7788,7 +7868,11 @@ impl Renderer {
                         })
                         .collect();
                     gi_tables[i] = crate::gi::gi_light_table(&lights, domain.size, spacing);
-                    gi_runs[i] = Some(batches.append(added));
+                    let run = batches.append(added);
+                    let end = more
+                        .into_iter()
+                        .fold(run.end, |_, extra| batches.append(extra).end);
+                    gi_runs[i] = Some(run.start..end);
                 }
             }
         }
@@ -8033,13 +8117,15 @@ impl Renderer {
             .collect();
         // A GI debug view's slot: the map from the group target's UV to its domain's, through
         // the group's view (a scale and a shift), and the view's scale.
-        let gi_maps: Vec<Option<[f32; 4]>> = groups
+        // A group sharing another's domain (M11's option B) maps through that group's view, so it
+        // reads its light where it appears on screen.
+        let gi_maps: Vec<Option<[f32; 4]>> = layouts
             .iter()
-            .zip(&layouts)
-            .zip(&gi_domains)
-            .map(|((group, layout), d)| {
-                let (_, domain) = d.as_ref()?;
-                let [s, _, _, sy, tx, ty] = group.frame.world.view.m;
+            .zip(&gi_source)
+            .map(|(layout, source)| {
+                let source = (*source)?;
+                let (_, domain) = gi_domains[source].as_ref()?;
+                let [s, _, _, sy, tx, ty] = groups[source].frame.world.view.m;
                 let extent = |n: u32| domain.texel * n as f64;
                 let (w, h) = (extent(domain.size.0), extent(domain.size.1));
                 let scale = [layout.viewport.0 / (s * w), layout.viewport.1 / (sy * h)];
@@ -8067,11 +8153,11 @@ impl Renderer {
         // effects").
         let gi_read_slots: Vec<Option<usize>> = gi_maps
             .iter()
-            .zip(&gi_domains)
             .zip(groups.iter())
             .enumerate()
-            .map(|(i, ((rect, d), g))| {
-                let (rect, (_, domain)) = ((*rect)?, d.as_ref()?);
+            .map(|(i, (rect, g))| {
+                let source = gi_source[i]?;
+                let (rect, (_, domain)) = ((*rect)?, gi_domains[source].as_ref()?);
                 let size = [domain.size.0 as f32, domain.size.1 as f32];
                 let ao = g.group.ambient_occlusion;
                 let strength = if cfg!(target_arch = "wasm32") {
@@ -8081,7 +8167,7 @@ impl Renderer {
                 };
                 let mut taps = [[0.0; 4]; 4];
                 taps[0] = [strength, (ao.radius / domain.texel) as f32, 0.0, 0.0];
-                taps[1] = height_taps(i);
+                taps[1] = height_taps(source);
                 params_slots.push(gi_params(rect, size, 0.0, write, taps));
                 Some(params_slots.len() - 1)
             })
@@ -8132,7 +8218,7 @@ impl Renderer {
         let moving: Vec<bool> = (0..groups.len())
             .map(|i| {
                 let draws = &batches.draws[runs[i].clone()];
-                let viewed = self.gi_debug.is_some() && gi_domains[i].is_some();
+                let viewed = self.gi_debug.is_some() && gi_source[i].is_some();
                 !viewed
                     && self.motion_blur()
                     && blur.is_on()
@@ -8612,7 +8698,7 @@ impl Renderer {
                     self.pipeline(gpu, Kind::VelHalos, group_format, samples);
                 }
             }
-            if gi_domains[i].is_some() {
+            if gi_source[i].is_some() {
                 self.pipeline(gpu, Kind::DirSprites, group_format, samples);
                 if moving[i] {
                     self.pipeline(gpu, Kind::VelDirSprites, group_format, samples);
@@ -8637,7 +8723,7 @@ impl Renderer {
             for kind in ITEM_KINDS {
                 self.pipeline(gpu, kind, group_format, samples);
             }
-            if gi_domains[i].is_some() {
+            if gi_source[i].is_some() {
                 match self.gi_debug {
                     Some(crate::gi::GiDebug::DistanceField) => {
                         self.pipeline(gpu, Kind::GiFieldView, group_format, samples);
@@ -8646,7 +8732,7 @@ impl Renderer {
                     None => {}
                 }
             }
-            let reads_gi = gi_domains[i].is_some();
+            let reads_gi = gi_source[i].is_some();
             if reads_gi || !light_runs[i].is_empty() {
                 // Six-way when the group has point lights and draws a page with maps.
                 let points = batches.light_draws[light_runs[i].clone()]
@@ -9053,7 +9139,8 @@ impl Renderer {
             }
             // A GI group's light target holds the surface light, read once per pixel; another
             // group's lights add into its light buffer.
-            let gi_read = match (&self.gi_inputs[i], gi_read_slots[i]) {
+            let source_inputs = gi_source[i].and_then(|s| self.gi_inputs[s].as_ref());
+            let gi_read = match (source_inputs, gi_read_slots[i]) {
                 (Some(inputs), Some(slot)) => Some((inputs, slot)),
                 _ => None,
             };
@@ -9248,7 +9335,7 @@ impl Renderer {
                         None => None,
                     },
                 };
-                let inputs = self.gi_inputs[i].as_ref();
+                let inputs = gi_source[i].and_then(|s| self.gi_inputs[s].as_ref());
                 match (self.gi_debug, inputs, gi_view_slots[i]) {
                     (Some(view), Some(inputs), Some(slot)) => {
                         let (kind, source) = match view {

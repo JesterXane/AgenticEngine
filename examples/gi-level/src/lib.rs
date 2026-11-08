@@ -530,6 +530,11 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     Ok(())
 }
 
+/// The far group's layers: the sky and the far rock.
+pub fn far_layers() -> std::ops::RangeInclusive<i32> {
+    SKY_LAYER..=FAR_LAYER
+}
+
 /// The level's depth: a blurred far group, the cavern, and a blurred near group.
 pub fn groups() -> Vec<LayerGroup> {
     let mut far = LayerGroup::new(SKY_LAYER..=FAR_LAYER);

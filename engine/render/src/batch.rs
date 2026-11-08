@@ -886,6 +886,61 @@ pub fn batch_gi_discs<'a>(
     mesh_art_of: impl Fn(MeshId) -> Option<crate::gi::GiArt>,
     budget: usize,
 ) -> Batches {
+    batch_gi_with(
+        pass,
+        view,
+        time,
+        region,
+        mesh_known,
+        text,
+        art_of,
+        mesh_art_of,
+        budget,
+        None,
+    )
+}
+
+/// What `pass`'s emitters and lights add to another group's GI domain at `strength` (M11's option
+/// D; `DECISIONS.md`, "3b-GI M11, light across layer groups"): only what emits, its emission
+/// scaled, occluding nothing, through `view` (the other domain's texels, where it appears on
+/// screen). Emitting art reads its strength from fog_ramp.x (emission mode 3); light rays, dust
+/// natively, add nothing.
+pub fn batch_gi_injected<'a>(
+    pass: &PassFrame,
+    view: Affine,
+    time: f64,
+    region: impl Fn(TextureId) -> Option<Region>,
+    mesh_known: impl Fn(MeshId) -> bool,
+    text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
+    strength: f32,
+) -> Batches {
+    batch_gi_with(
+        pass,
+        view,
+        time,
+        region,
+        mesh_known,
+        text,
+        |_| None,
+        |_| None,
+        0,
+        Some(strength),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn batch_gi_with<'a>(
+    pass: &PassFrame,
+    view: Affine,
+    time: f64,
+    region: impl Fn(TextureId) -> Option<Region>,
+    mesh_known: impl Fn(MeshId) -> bool,
+    text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
+    art_of: impl Fn(TextureId) -> Option<crate::gi::GiArt>,
+    mesh_art_of: impl Fn(MeshId) -> Option<crate::gi::GiArt>,
+    budget: usize,
+    inject: Option<f32>,
+) -> Batches {
     use crate::gi::{Emission, Occlusion, role};
     let discs = std::cell::RefCell::new(Vec::new());
     let unit = scale(&view.m) as f32;
@@ -895,6 +950,22 @@ pub fn batch_gi_discs<'a>(
             return Some(Shading::default());
         }
         let r = role(item, &pass.gi_layers);
+        // Injected (M11's option D): only what emits, scaled, occluding nothing.
+        if let Some(strength) = inject {
+            let (emission, color) = match r.emits? {
+                Emission::Art => (3.0, [strength, 0.0, 0.0]),
+                Emission::Color(c) => (2.0, [c.r * strength, c.g * strength, c.b * strength]),
+            };
+            let level = match item.visual {
+                Visual::Sprite(sprite) => gi_mip_level(&sprite, node),
+                _ => 0.0,
+            };
+            return Some(Shading {
+                fog: [0.0, 0.0, emission, 0.0],
+                fog_ramp: [color[0], color[1], color[2], level],
+                light: [0.0, 0.0, 0.0, -1.0],
+            });
+        }
         // A node that neither occludes nor emits still goes in with a height, for height-aware
         // domains' receivers (M10); it adds nothing to the other targets.
         if r.occludes.is_none() && r.emits.is_none() && r.height.is_none() {
@@ -952,7 +1023,12 @@ pub fn batch_gi_discs<'a>(
     let unit = scale(&view.m) as f32;
     for (light, node, _, height) in &lights {
         let height = gi_height(*height, unit);
-        push_gi_light(&mut out, light, *node, height, time, &region, &mesh_known);
+        match inject {
+            None => push_gi_light(&mut out, light, *node, height, time, &region, &mesh_known),
+            Some(strength) => {
+                push_injected_light(&mut out, light, *node, strength, &region, &mesh_known)
+            }
+        }
     }
     out.gi_lights.extend(discs.into_inner());
     finish_stats(&mut out);
@@ -1018,6 +1094,55 @@ fn push_gi_light(
         Light::Mesh { mesh, tint } => {
             if !mesh_known(*mesh) {
                 out.stats.skipped += 1;
+                return;
+            }
+            match mesh_instance(*mesh, *tint, node, emits(0.0)) {
+                Some(drawn) => drawn,
+                None => return,
+            }
+        }
+    };
+    let n = out.instances.len() as u32;
+    out.instances.push(instance);
+    push_draw(&mut out.draws, source, n);
+}
+
+/// A light injected into another group's GI domain at `strength` (M11's option D): a point or
+/// spot light into K2's table, its color scaled; a shape light as emitting art (mode 3, the
+/// strength in fog_ramp.x). Light rays are dust natively and add nothing.
+fn push_injected_light(
+    out: &mut Batches,
+    light: &Light,
+    node: Affine,
+    strength: f32,
+    region: &impl Fn(TextureId) -> Option<Region>,
+    mesh_known: &impl Fn(MeshId) -> bool,
+) {
+    let emits = |level| Shading {
+        fog: [0.0, 0.0, 3.0, 0.0],
+        fog_ramp: [strength, 0.0, 0.0, level],
+        light: [0.0, 0.0, 0.0, -1.0],
+    };
+    let (source, instance) = match light {
+        Light::Point(point) => {
+            if point.check().is_ok() {
+                let mut instance = light_instance(point, node);
+                for c in &mut instance.color[..3] {
+                    *c *= strength;
+                }
+                out.gi_lights.push(instance);
+            }
+            return;
+        }
+        Light::Ray(_) => return,
+        Light::Sprite(sprite) => {
+            match sprite_instance(sprite, node, region, emits(gi_mip_level(sprite, &node))) {
+                Some(drawn) => drawn,
+                None => return,
+            }
+        }
+        Light::Mesh { mesh, tint } => {
+            if !mesh_known(*mesh) {
                 return;
             }
             match mesh_instance(*mesh, *tint, node, emits(0.0)) {

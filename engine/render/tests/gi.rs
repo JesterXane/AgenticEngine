@@ -137,6 +137,134 @@ fn settings_are_checked() {
 }
 
 #[test]
+fn light_crosses_groups_only_within_a_domain() {
+    // M11 (`DECISIONS.md`, "3b-GI M11, light across layer groups"): a domain alone by default;
+    // shared (option B), or with injections between two of its own groups at a finite strength
+    // of at least 0 (option D), not both.
+    let plain = GiDomain::group(0..=2);
+    assert!(!plain.shared && plain.injections.is_empty());
+    assert!(plain.has(0) && plain.has(2) && !plain.has(3));
+    let with = |d: GiDomain| Gi {
+        domains: vec![d],
+        ..gi(GiPreset::Medium)
+    };
+    assert_eq!(with(GiDomain::group(0..=2).shared()).check(), Ok(()));
+    let d = GiDomain::group(0..=2).inject(1, 0, 0.25).inject(1, 2, 0.0);
+    assert_eq!(d.injections.len(), 2);
+    assert_eq!(
+        (
+            d.injections[0].from,
+            d.injections[0].to,
+            d.injections[0].strength
+        ),
+        (1, 0, 0.25)
+    );
+    assert_eq!(with(d).check(), Ok(()));
+    for bad in [
+        GiDomain::group(0..=2).inject(1, 3, 1.0),
+        GiDomain::group(0..=2).inject(4, 0, 1.0),
+        GiDomain::group(0..=2).inject(1, 1, 1.0),
+        GiDomain::group(0..=2).inject(1, 0, -0.5),
+        GiDomain::group(0..=2).inject(1, 0, f32::NAN),
+        GiDomain::group(0..=2).shared().inject(1, 0, 1.0),
+    ] {
+        assert!(with(bad.clone()).check().is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn light_crossing_groups_lands_where_it_appears_on_screen() {
+    // M11: one group's world into another's through their views, so a point keeps its place on
+    // screen. A playfield view and a background at parallax 0.5 (half the shift).
+    use engine_render::gi::gi_across;
+    use engine_render::transform::Affine;
+    let playfield = Affine {
+        m: [2.0, 0.0, 0.0, 2.0, -100.0, -60.0],
+    };
+    let background = Affine {
+        m: [2.0, 0.0, 0.0, 2.0, -50.0, -30.0],
+    };
+    let across = gi_across(playfield, background);
+    for p in [(0.0, 0.0), (30.0, -12.5), (120.0, 64.0)] {
+        let q = across.apply(p);
+        let (a, b) = (playfield.apply(p), background.apply(q));
+        assert!(
+            (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9,
+            "{p:?}: {a:?} {b:?}"
+        );
+    }
+    assert_eq!(gi_across(playfield, playfield), Affine::IDENTITY);
+}
+
+#[test]
+fn injected_light_is_only_what_emits_at_its_strength() {
+    // M11's option D: a group's emitters and lights into another's domain, scaled, occluding
+    // nothing: emitting art in mode 3 with its strength in fog_ramp.x, an emitter node's color
+    // scaled, a point light's color scaled; plain art and dust rays left out.
+    use engine_render::batch::batch_gi_injected;
+    let mut scene = Scene::default();
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        art(8.0, Color::WHITE),
+        Transform::at(0.0, 0.0),
+    );
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        art(8.0, Color::linear(1.0, 0.5, 0.2, 0.0)),
+        Transform::at(10.0, 0.0),
+    );
+    let lava = scene.add(
+        Pass::World,
+        None,
+        0,
+        art(8.0, Color::WHITE),
+        Transform::at(20.0, 0.0),
+    );
+    scene
+        .set_gi(
+            lava,
+            Some(GiNode::emitter(Color::linear(2.0, 1.0, 0.5, 1.0))),
+        )
+        .unwrap();
+    let lamp = PointLight::new(Color::linear(4.0, 2.0, 1.0, 1.0), 50.0, 10.0);
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Point(lamp)),
+        Transform::at(30.0, 0.0),
+    );
+    let ray = Ray {
+        density: 0.3,
+        ..Ray::new(40.0, 8.0, Color::linear(2.0, 1.5, 1.0, 1.0))
+    };
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Ray(ray)),
+        Transform::at(40.0, 0.0),
+    );
+    let frame = scene.frame(1.0, VIEWPORT);
+    let view = engine_render::transform::Affine::IDENTITY;
+    let b = batch_gi_injected(&frame.world, view, 0.0, region, |_| true, |_, _| None, 0.5);
+    // The glow (mode 3, strength 0.5) and the emitter node (its color halved), nothing occluding.
+    assert_eq!(b.instances.len(), 2);
+    assert_eq!(b.instances[0].fog, [0.0, 0.0, 3.0, 0.0]);
+    assert_eq!(b.instances[0].fog_ramp[0], 0.5);
+    assert_eq!(b.instances[1].fog, [0.0, 0.0, 2.0, 0.0]);
+    assert_eq!(b.instances[1].fog_ramp[..3], [1.0, 0.5, 0.25]);
+    // The point light halved; no ray.
+    assert_eq!(b.gi_lights.len(), 1);
+    assert_eq!(b.gi_lights[0].color[..3], [2.0, 1.0, 0.5]);
+    assert!(b.ray_instances.is_empty());
+}
+
+#[test]
 fn nodes_are_checked() {
     let ok = [
         GiNode::occluder(Occlusion::Binary { threshold: 0.5 }),
