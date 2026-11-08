@@ -387,6 +387,8 @@ pub fn check_gi_view(view: GiDebug, rgba: &[u8]) -> Result<(), String> {
             ("clear floor", (78, 4), [0; 3]),
         ],
         GiDebug::DistanceField => unreachable!("checked above"),
+        // M12's views have their own scene (`draw_gi_views`).
+        other => return Err(format!("{other:?} isn't checked on the inputs scene")),
     };
     for (what, (x, y), want) in checks {
         let got = pixel(x, y);
@@ -4325,4 +4327,121 @@ pub fn gi_surface_at(gpu: &Gpu, renderer: &Renderer, group: usize, x: f64, y: f6
     let tx = ((x - d.origin.0) / d.texel).floor() as u32;
     let ty = ((y - d.origin.1) / d.texel).floor() as u32;
     surface[(ty * d.size.0 + tx) as usize][0] as f64
+}
+
+/// A wall of M12's view scene: where, its size, and its height.
+type GiViewsWall = ((f64, f64), (f64, f64), Option<f32>);
+
+/// M12's debug view scene's target (`DECISIONS.md`, "3b-GI M12").
+pub const GI_VIEWS_SIZE: (u32, u32) = (160, 120);
+
+/// M12's debug view scene, as `examples/gi_views.rs`: a height-aware room at full scale, the view
+/// on (0, 0), with a lamp at height 16, walls of heights 8 (x 20 to 24) and 32 (x -36 to -32), a
+/// full-height wall (y 24 to 28), a wall one texel thin (x 40 to 41), an orange glow and a pale
+/// medium, drawn 4 frames with `view` on.
+pub fn draw_gi_views(gpu: &Gpu, renderer: &mut Renderer, target: &Target, view: Option<GiDebug>) {
+    use engine_render::light::{Light, LightRange, PointLight};
+    if renderer.region(GI_WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(4);
+        atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GI_FULL,
+            domains: vec![GiDomain::group(0..=0).heights(engine_render::gi::GiHeights::March)],
+            bounce: 1.0,
+            rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    renderer.set_gi_debug(view);
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene
+        .set_lighting(vec![LightRange::new(
+            -10..=10,
+            Color::linear(0.02, 0.02, 0.03, 1.0),
+        )])
+        .unwrap();
+    let floor = Visual::Sprite(Sprite {
+        size: (400.0, 400.0),
+        ..white_sprite(1.0, Color::linear(0.7, 0.7, 0.7, 1.0))
+    });
+    let node = scene.add(Pass::World, None, -1, floor, Transform::at(-200.0, -200.0));
+    scene.set_gi(node, Some(GiNode::none())).unwrap();
+    let walls: [GiViewsWall; 4] = [
+        ((20.0, -20.0), (4.0, 30.0), Some(8.0)),
+        ((-36.0, -20.0), (4.0, 30.0), Some(32.0)),
+        ((-30.0, 24.0), (60.0, 4.0), None),
+        ((40.0, 10.0), (1.0, 30.0), None),
+    ];
+    for ((x, y), size, height) in walls {
+        let wall = Visual::Sprite(Sprite {
+            size,
+            ..white_sprite(1.0, Color::WHITE)
+        });
+        let node = scene.add(Pass::World, None, 0, wall, Transform::at(x, y));
+        let rock = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
+            .albedo(Color::linear(0.6, 0.45, 0.35, 1.0));
+        let rock = match height {
+            Some(h) => rock.height(h),
+            None => rock,
+        };
+        scene.set_gi(node, Some(rock)).unwrap();
+    }
+    let glow = Visual::Sprite(Sprite {
+        size: (6.0, 6.0),
+        ..white_sprite(1.0, Color::WHITE)
+    });
+    let node = scene.add(Pass::World, None, 0, glow, Transform::at(-60.0, -40.0));
+    scene
+        .set_gi(
+            node,
+            Some(GiNode::emitter(Color::linear(3.0, 1.2, 0.3, 1.0))),
+        )
+        .unwrap();
+    let mist = Visual::Sprite(Sprite {
+        size: (24.0, 16.0),
+        ..white_sprite(1.0, Color::linear(1.0, 1.0, 1.0, 0.4))
+    });
+    let node = scene.add(Pass::World, None, 0, mist, Transform::at(50.0, -50.0));
+    scene
+        .set_gi(
+            node,
+            Some(GiNode::medium(Color::linear(0.8, 0.8, 0.8, 1.0))),
+        )
+        .unwrap();
+    let mut lamp = PointLight::new(Color::linear(3.0, 2.6, 2.0, 1.0), 200.0, 6.0);
+    lamp.height = 16.0;
+    let light = Visual::Light(Light::Point(lamp));
+    scene.add(Pass::World, None, 0, light, Transform::at(0.0, 0.0));
+    let viewport = (target.size.0 as f64, target.size.1 as f64);
+    for _ in 0..4 {
+        let frame = scene.frame(1.0, viewport);
+        renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+    }
+}
+
+/// [`draw_gi_views`]'s frame's linear RGB at world (`x`, `y`).
+pub fn gi_views_at(frame: &[u8], x: f64, y: f64) -> [f64; 3] {
+    let (w, h) = GI_VIEWS_SIZE;
+    let px = (x + w as f64 / 2.0).floor() as u32;
+    let py = (y + h as f64 / 2.0).floor() as u32;
+    let i = 4 * (py * w + px) as usize;
+    let linear = |v: u8| {
+        let v = v as f64 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            engine_core::math::pow((v + 0.055) / 1.055, 2.4)
+        }
+    };
+    [linear(frame[i]), linear(frame[i + 1]), linear(frame[i + 2])]
 }

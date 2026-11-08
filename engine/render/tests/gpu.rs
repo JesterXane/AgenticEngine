@@ -3683,3 +3683,76 @@ fn gi_lights_reach_another_group_across_its_depth_gap() {
         assert!(back.abs() < 1e-6, "{r:?}: {back} without an injection");
     }
 }
+
+/// M12's debug view scene's frame on `r` with `view` on.
+fn gi_views_frame(r: Rasterizer, view: Option<engine_render::gi::GiDebug>) -> Vec<u8> {
+    use common::gi::{GI_VIEWS_SIZE, draw_gi_views};
+    let gpu = gpu(r).unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, GI_VIEWS_SIZE);
+    draw_gi_views(&gpu, &mut renderer, &target, view);
+    block_on(read_rgba(&gpu, &target)).unwrap()
+}
+
+#[test]
+fn gi_debug_views_show_light_cascades_direction_bounce_thin_art_and_heights() {
+    // M12 (`DECISIONS.md`, "3b-GI M12"): sanity checks at set points. Goldens are recorded at
+    // 3b-GI's test run.
+    use common::gi::gi_views_at;
+    use engine_render::gi::GiDebug;
+    let near = |a: f64, b: f64, tol: f64| (a - b).abs() <= tol;
+    for r in native() {
+        // ThinOccluders: the one-texel wall magenta, the 4-texel one dark grey, the floor black.
+        let thin = gi_views_frame(r, Some(GiDebug::ThinOccluders));
+        let [tr, tg, tb] = gi_views_at(&thin, 40.5, 25.0);
+        assert!(
+            tr > 0.9 && tg < 0.05 && tb > 0.9,
+            "{r:?}: thin {tr} {tg} {tb}"
+        );
+        let [gr, gg, gb] = gi_views_at(&thin, 22.0, -5.0);
+        assert!(
+            near(gr, 0.25, 0.03) && near(gg, 0.25, 0.03) && near(gb, 0.25, 0.03),
+            "{r:?}: thick"
+        );
+        assert_eq!(gi_views_at(&thin, 0.0, -40.0), [0.0; 3], "{r:?}: floor");
+        // Heights: full height white; the 32-tall wall's top yellow at full; the 8-tall at a
+        // quarter; the floor black.
+        let heights = gi_views_at(&gi_views_frame(r, Some(GiDebug::Heights)), 0.0, 26.0);
+        assert!(
+            heights.iter().all(|v| *v > 0.95),
+            "{r:?}: full height {heights:?}"
+        );
+        let frame = gi_views_frame(r, Some(GiDebug::Heights));
+        let [hr, hg, hb] = gi_views_at(&frame, -34.0, -5.0);
+        assert!(
+            hr > 0.95 && hg > 0.95 && hb < 0.05,
+            "{r:?}: 32 tall {hr} {hg} {hb}"
+        );
+        let [lr, lg, _] = gi_views_at(&frame, 22.0, -5.0);
+        assert!(
+            near(lr, 0.25, 0.03) && near(lg, 0.25, 0.03),
+            "{r:?}: 8 tall {lr} {lg}"
+        );
+        assert_eq!(gi_views_at(&frame, 0.0, -40.0), [0.0; 3], "{r:?}: floor");
+        // Directional: left of the lamp light comes from +x (red over half), above it from +y.
+        let direction = gi_views_frame(r, Some(GiDebug::Directional));
+        let [dr, _, _] = gi_views_at(&direction, -15.0, 0.0);
+        let [_, ug, _] = gi_views_at(&direction, 0.0, -15.0);
+        assert!(dr > 0.55 && ug > 0.55, "{r:?}: direction {dr} {ug}");
+        // LightOnly and both cascades are lit by the lamp; Bounce lights walls, not the floor.
+        for view in [GiDebug::LightOnly, GiDebug::Cascade(0), GiDebug::Cascade(2)] {
+            let lit = gi_views_at(&gi_views_frame(r, Some(view)), 0.0, -10.0);
+            assert!(lit[0] > 0.05, "{r:?}: {view:?} {lit:?}");
+        }
+        let bounce = gi_views_frame(r, Some(GiDebug::Bounce));
+        assert!(
+            gi_views_at(&bounce, 20.5, -5.0)[0] > 0.0,
+            "{r:?}: a wall's bounce"
+        );
+        assert_eq!(
+            gi_views_at(&bounce, 0.0, -40.0),
+            [0.0; 3],
+            "{r:?}: the floor reflects none"
+        );
+    }
+}

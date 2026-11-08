@@ -275,6 +275,26 @@ pub enum GiDebug {
     /// The signed distance field: outside, grey rising with distance (saturating at 48 GI
     /// texels) with a darker line every 8; inside, red deepening with depth.
     DistanceField,
+    /// GI's light without albedo: the surface light the group's art reads (M12; `DECISIONS.md`,
+    /// "3b-GI M12").
+    LightOnly,
+    /// One cascade level, 0 the nearest: each texel shows its probe's mean light over the level's
+    /// directions. A level past the domain's last shows the last.
+    Cascade(u32),
+    /// GI's light direction, from cascade 1's directions weighted by their light: red rises to the
+    /// right, green downward, grey where light comes evenly from every way.
+    Directional,
+    /// What surfaces reflect into the next frame's rays: the surface light times albedo times
+    /// [`Gi::bounce`].
+    Bounce,
+    /// Occluders thinner than GI's minimum of 2 texels, which can leak: magenta where an occluding
+    /// texel has free texels on both sides along a row, a column or a diagonal; other occluders
+    /// dark grey.
+    ThinOccluders,
+    /// A height-aware domain's heights ([`GiHeights`]), over its tallest: occluder tops in red
+    /// (full height white), receiver heights in green, emitter heights in blue; a flat domain
+    /// dark grey.
+    Heights,
 }
 
 /// One cascade of a domain (`DECISIONS.md`, "3b-GI M3" rows): its probe spacing in GI texels,

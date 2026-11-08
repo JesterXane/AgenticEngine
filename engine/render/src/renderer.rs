@@ -652,6 +652,132 @@ const GI_DISTANCE_FS: &str = r#"
 }
 "#;
 
+/// M12's debug views (`DECISIONS.md`, "3b-GI M12"), after the offscreen shader and the heights'
+/// declaration: `in.uv` is the domain's UV, params.step its size in texels; group 2 the cascade
+/// inputs, group 3 the albedo. Outside the domain, black.
+const GI_DEBUG_FS: &str = r#"
+@group(2) @binding(0) var field: texture_2d<f32>;
+@group(2) @binding(1) var emission: texture_2d<f32>;
+@group(2) @binding(2) var transmittance: texture_2d<f32>;
+@group(3) @binding(0) var albedo: texture_2d<f32>;
+@group(3) @binding(1) var albedo_sampler: sampler;
+
+fn outside(uv: vec2<f32>) -> bool {
+    return any(uv < vec2(0.0)) || any(uv > vec2(1.0));
+}
+
+fn view_texel(uv: vec2<f32>) -> vec2<i32> {
+    let size = vec2<i32>(params.step);
+    return clamp(vec2<i32>(floor(uv * params.step)), vec2(0), size - 1);
+}
+
+// Bounce: the surface light (source) times the straight albedo times the bounce (amount).
+@fragment fn fs_bounce(in: Out) -> @location(0) vec4<f32> {
+    if outside(in.uv) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    let p = view_texel(in.uv);
+    let light = textureLoad(source, p, 0).rgb;
+    let a = textureLoad(albedo, p, 0);
+    let straight = select(vec3(0.0), a.rgb / max(a.a, 1e-6), a.a > 0.0);
+    return vec4(light * straight * params.amount, 1.0);
+}
+
+// The probe of a level (taps[0] = spacing, block, the grid's offset; taps[1].xy its probes) at a
+// texel.
+fn view_probe(p: vec2<i32>) -> vec2<i32> {
+    let g = params.taps[0];
+    let probes = vec2<i32>(params.taps[1].xy);
+    let at = vec2<i32>(floor((vec2<f32>(p) + 0.5 + g.zw) / g.x));
+    return clamp(at, vec2(0), probes - 1);
+}
+
+// Cascade(i): the level (source, copied as it was drawn), each texel its probe's mean light.
+@fragment fn fs_cascade(in: Out) -> @location(0) vec4<f32> {
+    if outside(in.uv) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    let probe = view_probe(view_texel(in.uv));
+    let b = i32(params.taps[0].y);
+    var sum = vec3(0.0);
+    for (var j = 0; j < b * b; j++) {
+        sum += textureLoad(source, probe * b + vec2(j % b, j / b), 0).rgb;
+    }
+    return vec4(sum / f32(b * b) * params.amount, 1.0);
+}
+
+// Directional: cascade 1 (source), each texel its probe's directions weighted by their light.
+@fragment fn fs_direction(in: Out) -> @location(0) vec4<f32> {
+    if outside(in.uv) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    let probe = view_probe(view_texel(in.uv));
+    let b = i32(params.taps[0].y);
+    var toward = vec2(0.0);
+    var total = 0.0;
+    for (var j = 0; j < b * b; j++) {
+        let angle = (f32(j) + 0.5) * 6.283185307179586 / f32(b * b);
+        let c = textureLoad(source, probe * b + vec2(j % b, j / b), 0).rgb;
+        let l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        toward += l * vec2(cos(angle), sin(angle));
+        total += l;
+    }
+    let d = select(vec2(0.0), toward / total, total > 0.0);
+    return vec4(0.5 + 0.5 * d.x, 0.5 + 0.5 * d.y, 0.5, 1.0);
+}
+
+fn view_opaque(p: vec2<i32>) -> bool {
+    let size = vec2<i32>(params.step);
+    if any(p < vec2(0)) || any(p >= size) {
+        return false;
+    }
+    let t = textureLoad(transmittance, p, 0);
+    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5;
+}
+
+// ThinOccluders: an occluding texel with free texels on both sides along a row, a column or a
+// diagonal is under 2 texels thick there.
+@fragment fn fs_thin(in: Out) -> @location(0) vec4<f32> {
+    if outside(in.uv) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    let p = view_texel(in.uv);
+    if !view_opaque(p) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    let axes = array(vec2(1, 0), vec2(0, 1), vec2(1, 1), vec2(1, -1));
+    for (var k = 0; k < 4; k++) {
+        if !view_opaque(p + axes[k]) && !view_opaque(p - axes[k]) {
+            return vec4(1.0, 0.0, 1.0, 1.0);
+        }
+    }
+    return vec4(0.25, 0.25, 0.25, 1.0);
+}
+
+// Heights: taps[0] = (1 in a height-aware domain, its tallest height in GI texels).
+@fragment fn fs_heights(in: Out) -> @location(0) vec4<f32> {
+    if outside(in.uv) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    if params.taps[0].x < 0.5 {
+        return vec4(0.1, 0.1, 0.1, 1.0);
+    }
+    let h = textureLoad(gi_heights, view_texel(in.uv), 0);
+    if h.r >= GI_FULL {
+        return vec4(1.0, 1.0, 1.0, 1.0);
+    }
+    let tallest = max(params.taps[0].y, 1e-3);
+    return vec4(clamp(h.rgb / tallest, vec3(0.0), vec3(1.0)), 1.0);
+}
+"#;
+
+/// A plain copy of `source`, texel for texel: Cascade(i)'s level, kept as it was drawn.
+const GI_COPY_FS: &str = r#"
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    return textureLoad(source, vec2<i32>(in.position.xy), 0);
+}
+"#;
+
 /// The DistanceField view (`DECISIONS.md`, "3b-GI M2, part (c)"): outside occluders, grey rising
 /// with distance, saturating at 48 GI texels, with a darker line every 8; inside, red deepening
 /// with depth (over 16 texels).
@@ -3715,6 +3841,13 @@ enum Kind {
     /// Lights injected from another group across a depth gap, into a group's surface light (M11,
     /// D with depth).
     GiDepthLights,
+    /// M12's debug views ([`GI_DEBUG_FS`]), and the copy that keeps a cascade level to view.
+    GiBounceView,
+    GiCascadeView,
+    GiDirectionView,
+    GiThinView,
+    GiHeightsView,
+    GiCopy,
 }
 
 /// Which of GI's inject targets a pipeline writes.
@@ -4193,6 +4326,8 @@ struct GiInputs {
     /// Lights injected from other groups across a depth gap (M11, D with depth), and how many.
     depth_lights: Option<wgpu::Buffer>,
     depth_count: u32,
+    /// The cascade level the `Cascade(i)` debug view shows, copied as it was drawn (M12).
+    debug_cascade: Option<(Target, wgpu::BindGroup)>,
 }
 
 impl GiInputs {
@@ -4387,6 +4522,7 @@ impl GiInputs {
             march: None,
             depth_lights: None,
             depth_count: 0,
+            debug_cascade: None,
         }
     }
 }
@@ -4400,6 +4536,20 @@ pub struct GiInputData {
     pub emission: Vec<[f32; 4]>,
     pub albedo: Vec<[f32; 4]>,
     pub transmittance: Vec<[f32; 4]>,
+}
+
+/// The pipeline kind that draws a GI debug view.
+fn gi_view_kind(view: crate::gi::GiDebug) -> Kind {
+    use crate::gi::GiDebug;
+    match view {
+        GiDebug::Occlusion | GiDebug::Emission | GiDebug::LightOnly => Kind::GiView,
+        GiDebug::DistanceField => Kind::GiFieldView,
+        GiDebug::Bounce => Kind::GiBounceView,
+        GiDebug::Cascade(_) => Kind::GiCascadeView,
+        GiDebug::Directional => Kind::GiDirectionView,
+        GiDebug::ThinOccluders => Kind::GiThinView,
+        GiDebug::Heights => Kind::GiHeightsView,
+    }
 }
 
 /// Starts GI's inject pass into `targets`, each cleared to its color.
@@ -5720,6 +5870,12 @@ impl Renderer {
             ),
             Kind::GiMarks => GI_MARK_SHADER.to_string(),
             Kind::GiFieldView => format!("{OFFSCREEN_SHADER}{GI_FIELD_VIEW_FS}"),
+            Kind::GiBounceView
+            | Kind::GiCascadeView
+            | Kind::GiDirectionView
+            | Kind::GiThinView
+            | Kind::GiHeightsView => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_DEBUG_FS}"),
+            Kind::GiCopy => format!("{OFFSCREEN_SHADER}{GI_COPY_FS}"),
             Kind::GiSeed | Kind::GiJump | Kind::GiDistance => {
                 let s = if self.gi_seed_format == wgpu::TextureFormat::Rg16Uint {
                     "u32"
@@ -5925,6 +6081,43 @@ impl Renderer {
                 })],
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: Some(ADD_MAX_ALPHA),
+                samples,
+            },
+            Kind::GiBounceView
+            | Kind::GiCascadeView
+            | Kind::GiDirectionView
+            | Kind::GiThinView
+            | Kind::GiHeightsView => PipelineDesc {
+                label: "gi view",
+                entry: match kind {
+                    Kind::GiBounceView => "fs_bounce",
+                    Kind::GiCascadeView => "fs_cascade",
+                    Kind::GiDirectionView => "fs_direction",
+                    Kind::GiThinView => "fs_thin",
+                    _ => "fs_heights",
+                },
+                format,
+                source: &source,
+                layouts: &[
+                    Some(&self.composite_layout),
+                    Some(&self.params_layout),
+                    Some(&self.gi_cascade_layout),
+                    Some(&self.composite_layout),
+                ],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
+                samples,
+            },
+            Kind::GiCopy => PipelineDesc {
+                label: "gi debug copy",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: &[Some(&self.composite_layout), Some(&self.params_layout)],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
                 samples,
             },
             Kind::GiDepthLights => PipelineDesc {
@@ -8163,13 +8356,54 @@ impl Renderer {
             .collect();
         let gi_view_slots: Vec<Option<usize>> = gi_maps
             .iter()
-            .map(|rect| {
+            .enumerate()
+            .map(|(i, rect)| {
+                use crate::gi::GiDebug;
                 let (view, rect) = (self.gi_debug?, (*rect)?);
                 let amount = match view {
-                    crate::gi::GiDebug::Emission if !caps.half_float_targets => 8.0,
+                    GiDebug::Emission if !caps.half_float_targets => 8.0,
+                    GiDebug::Bounce => self.gi.as_ref().map_or(0.0, |g| g.bounce),
                     _ => 1.0,
                 };
-                params_slots.push(params(rect, [0.0; 2], amount, &[]));
+                // M12's views: the domain's size, and a level's geometry or the heights' rule.
+                let (_, domain) = gi_domains[gi_source[i]?]?;
+                let size = [domain.size.0 as f32, domain.size.1 as f32];
+                let levels = crate::gi::cascades(domain.size, gi_spacing);
+                let level = |k: usize| {
+                    let c = levels[k.min(levels.len() - 1)];
+                    let (offset, probes) = c.placed(&domain);
+                    [
+                        [
+                            c.spacing as f32,
+                            c.block as f32,
+                            offset.0 as f32,
+                            offset.1 as f32,
+                        ],
+                        [probes.0 as f32, probes.1 as f32, 0.0, 0.0],
+                    ]
+                };
+                params_slots.push(gi_params_more(
+                    rect,
+                    size,
+                    0.0,
+                    amount,
+                    [
+                        match view {
+                            GiDebug::Cascade(k) => level(k as usize)[0],
+                            GiDebug::Directional => level(1)[0],
+                            GiDebug::Heights => height_taps(gi_source[i]?),
+                            _ => [0.0; 4],
+                        },
+                        match view {
+                            GiDebug::Cascade(k) => level(k as usize)[1],
+                            GiDebug::Directional => level(1)[1],
+                            _ => [0.0; 4],
+                        },
+                        [0.0; 4],
+                        [0.0; 4],
+                    ],
+                    &[],
+                ));
                 Some(params_slots.len() - 1)
             })
             .collect();
@@ -8599,6 +8833,34 @@ impl Renderer {
                     1,
                 );
             }
+            // The Cascade(i) view's copy of its level (M12).
+            if let Some(crate::gi::GiDebug::Cascade(_)) = self.gi_debug {
+                self.pipeline(gpu, Kind::GiCopy, wgpu::TextureFormat::Rgba16Float, 1);
+                let inputs = self.gi_inputs[i].as_mut().expect("the domain's inputs");
+                let size = inputs.cascades[0].size;
+                if inputs
+                    .debug_cascade
+                    .as_ref()
+                    .is_none_or(|(t, _)| t.size != size)
+                {
+                    let target = Target::with_format(gpu, size, wgpu::TextureFormat::Rgba16Float);
+                    let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("gi debug cascade"),
+                        layout: &self.composite_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(&target.view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&self.composite_sampler),
+                            },
+                        ],
+                    });
+                    inputs.debug_cascade = Some((target, bind));
+                }
+            }
             self.pipeline(gpu, Kind::GiMarks, gi_emission, 1);
             self.pipeline(gpu, Kind::GiSeed, self.gi_seed_format, 1);
             self.pipeline(gpu, Kind::GiJump, self.gi_seed_format, 1);
@@ -8759,14 +9021,10 @@ impl Renderer {
             for kind in ITEM_KINDS {
                 self.pipeline(gpu, kind, group_format, samples);
             }
-            if gi_source[i].is_some() {
-                match self.gi_debug {
-                    Some(crate::gi::GiDebug::DistanceField) => {
-                        self.pipeline(gpu, Kind::GiFieldView, group_format, samples);
-                    }
-                    Some(_) => self.pipeline(gpu, Kind::GiView, group_format, samples),
-                    None => {}
-                }
+            if gi_source[i].is_some()
+                && let Some(view) = self.gi_debug
+            {
+                self.pipeline(gpu, gi_view_kind(view), group_format, samples);
             }
             let reads_gi = gi_source[i].is_some();
             if reads_gi || !light_runs[i].is_empty() {
@@ -9087,7 +9345,15 @@ impl Renderer {
                     );
                     let mut written = 1;
                     let tinted = inputs.through.as_ref().filter(|_| gi_tinted[i]);
-                    for &slot in slots_down {
+                    // The level the Cascade(i) view shows, top first as the levels draw.
+                    let viewed = match self.gi_debug {
+                        Some(crate::gi::GiDebug::Cascade(k)) => {
+                            Some((k as usize).min(slots_down.len().saturating_sub(1)))
+                        }
+                        _ => None,
+                    };
+                    for (n, &slot) in slots_down.iter().enumerate() {
+                        let level = slots_down.len() - 1 - n;
                         let into = 1 - written;
                         let above = &cascade_binds[written];
                         let binds = [above, &inputs.field_bind, bounce_bind];
@@ -9111,6 +9377,12 @@ impl Renderer {
                                     slot,
                                     Some(&march[into]),
                                 );
+                            }
+                            if let (Some(k), Some((copy, _))) = (viewed, &inputs.debug_cascade)
+                                && k == level
+                            {
+                                let binds = [&cascade_binds[into]];
+                                field_pass("gi debug copy", copy, Kind::GiCopy, &binds, 0, None);
                             }
                             written = into;
                             continue;
@@ -9147,6 +9419,12 @@ impl Renderer {
                                 slot,
                                 None,
                             );
+                        }
+                        if let (Some(k), Some((copy, _))) = (viewed, &inputs.debug_cascade)
+                            && k == level
+                        {
+                            let binds = [&cascade_binds[into]];
+                            field_pass("gi debug copy", copy, Kind::GiCopy, &binds, 0, None);
                         }
                         written = into;
                     }
@@ -9398,16 +9676,32 @@ impl Renderer {
                 let inputs = gi_source[i].and_then(|s| self.gi_inputs[s].as_ref());
                 match (self.gi_debug, inputs, gi_view_slots[i]) {
                     (Some(view), Some(inputs), Some(slot)) => {
-                        let (kind, source) = match view {
-                            crate::gi::GiDebug::Occlusion => (Kind::GiView, &inputs.albedo_bind),
-                            crate::gi::GiDebug::Emission => (Kind::GiView, &inputs.emission_bind),
-                            crate::gi::GiDebug::DistanceField => {
-                                (Kind::GiFieldView, &inputs.distance_bind)
+                        use crate::gi::GiDebug;
+                        let kind = gi_view_kind(view);
+                        let source = match view {
+                            GiDebug::Occlusion => &inputs.albedo_bind,
+                            GiDebug::Emission => &inputs.emission_bind,
+                            GiDebug::DistanceField => &inputs.distance_bind,
+                            GiDebug::Cascade(_) => inputs
+                                .debug_cascade
+                                .as_ref()
+                                .map_or(&inputs.surface_bind, |(_, bind)| bind),
+                            GiDebug::Directional => {
+                                &inputs.cascade_binds[inputs.direction_cascade()]
                             }
+                            GiDebug::LightOnly
+                            | GiDebug::Bounce
+                            | GiDebug::ThinOccluders
+                            | GiDebug::Heights => &inputs.surface_bind,
                         };
                         pass.set_pipeline(&self.pipelines[&(kind, group_format, *samples)]);
                         pass.set_bind_group(0, source, &[]);
                         pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
+                        // M12's views read the cascade inputs and the albedo too.
+                        if !matches!(kind, Kind::GiView | Kind::GiFieldView) {
+                            pass.set_bind_group(2, &inputs.field_bind, &[]);
+                            pass.set_bind_group(3, &inputs.albedo_bind, &[]);
+                        }
                         pass.draw(0..3, 0..1);
                     }
                     _ => resources.draw(&mut pass, draws, &setup, timer, &query),

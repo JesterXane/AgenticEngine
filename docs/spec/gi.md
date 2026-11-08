@@ -149,14 +149,21 @@ Natively; on the web a group's light stays in it for now. The owner chose design
 - **Cost** (`gi-level-m11-times`, the Arc, Medium 1080p, the sample level with its far group emissive-only, two rounds): each group's domain adds most of one domain's cost (A: 1 group about 31–37 ms, 3 groups 55–61), and injecting every pair adds about another 15–30% (D with depth, 3 groups, about 72 ms); memory is each domain's.
 - **Tests** (written with the code, to run when 3b-GI is code complete): the API and its checks, the screen mapping and injected batching in `tests/gi.rs`; on WARP and lavapipe, a light 40 units across a gap lighting the group behind as its own group's light at √(r² + 40²), within 15%, and nothing without the injection.
 
-## Debug views (M2 part b3)
+## Debug views (M2 part b3; M12)
 
 - **`Renderer::set_gi_debug(Option<GiDebug>)`**, like `set_overdraw_view`: each layer group with GI draws one of its inputs, through its own view, in place of its items. Groups without GI draw as usual, and a viewed group has no motion blur that frame.
 - **The views:**
     - `GiDebug::Occlusion` shows the albedo target: albedo × (1 − mean transmittance), black where clear.
     - `GiDebug::Emission` shows emission, scaled back up where it's stored as emission / 8.
     - `GiDebug::DistanceField` shows the signed distance: outside, grey rising with distance, saturating at 48 GI texels, with a darker line every 8; inside, red deepening over 16 texels (`Kind::GiFieldView`).
-    - Both go through the normal composite and final pass.
+    - M12 (`DECISIONS.md`, "3b-GI M12"; `Kind::GiBounceView`, `GiCascadeView`, `GiDirectionView`, `GiThinView`, `GiHeightsView`, reading the cascade inputs and albedo too):
+        - `GiDebug::LightOnly` shows the surface light, GI's light without albedo (`Kind::GiView`).
+        - `GiDebug::Cascade(i)` shows level i, 0 the nearest (past the last, the last): each texel its probe's mean light over the level's directions. The level is copied as it's drawn ("gi debug copy"), since the two cascade targets keep only the last two levels.
+        - `GiDebug::Directional` shows cascade 1's directions weighted by their light at each texel's probe: 0.5 + 0.5 × the mean direction in red (rightward) and green (downward), grey where light comes evenly.
+        - `GiDebug::Bounce` shows what surfaces reflect into the next frame's rays: surface light × straight albedo × `Gi::bounce`.
+        - `GiDebug::ThinOccluders` shows occluding texels with free texels on both sides along a row, a column or a diagonal, under the 2-texel minimum, in magenta; other occluders dark grey (0.25).
+        - `GiDebug::Heights` shows a height-aware domain's heights over its tallest: occluder tops red (full height white), receiver heights green, emitter heights blue; a flat domain dark grey (0.1).
+    - All go through the normal composite and final pass. `examples/gi_views.rs` renders each on WARP.
 - **How it draws:** one full-screen triangle (`Kind::GiView`). Its params map the group target's UV to the domain's through the group's view, a scale and a shift.
 
 Tests:
