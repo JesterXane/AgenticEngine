@@ -2857,8 +2857,7 @@ impl Slots {
 }
 
 fn slots_layout(gpu: &Gpu, label: &str, size: u64) -> wgpu::BindGroupLayout {
-    gpu.device
-        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(label),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -4235,6 +4234,33 @@ fn create_pipeline_with(
     desc: PipelineDesc,
     targets: Vec<Option<wgpu::ColorTargetState>>,
 ) -> wgpu::RenderPipeline {
+    // Made once per device and shared by its renderers (`DECISIONS.md`, "Test speed").
+    let key = crate::gpu::PipelineKey {
+        source: desc.source.into(),
+        label: desc.label.to_string(),
+        entry: desc.entry.to_string(),
+        layouts: desc.layouts.iter().map(|l| l.cloned()).collect(),
+        buffers: desc
+            .buffers
+            .iter()
+            .map(|b| {
+                b.as_ref()
+                    .map(|b| (b.array_stride, b.step_mode, b.attributes.to_vec()))
+            })
+            .collect(),
+        topology: desc.topology,
+        targets: targets.clone(),
+        samples: desc.samples,
+    };
+    gpu.render_pipeline(key, || compile_pipeline(gpu, desc, targets))
+}
+
+/// Compiles a pipeline writing `targets`.
+fn compile_pipeline(
+    gpu: &Gpu,
+    desc: PipelineDesc,
+    targets: Vec<Option<wgpu::ColorTargetState>>,
+) -> wgpu::RenderPipeline {
     let device = &gpu.device;
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(desc.label),
@@ -4300,7 +4326,7 @@ impl Renderer {
         let device = &gpu.device;
         let globals_layout = slots_layout(gpu, "globals", GLOBALS_BYTES);
         let params_layout = slots_layout(gpu, "offscreen pass", PARAMS_BYTES);
-        let light_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let light_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("light buffer"),
             entries: &[
                 texture_entry(0, false),
@@ -4334,7 +4360,7 @@ impl Renderer {
             },
             count: None,
         };
-        let lut_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let lut_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("grading luts"),
             entries: &[lut_entry(0), lut_entry(1), sampler_entry(2)],
         });
@@ -4347,7 +4373,7 @@ impl Renderer {
         let no_lut = lut_texture(gpu, &Lut::identity(2));
         let no_light = light_targets(gpu, &light_layout, &black, LIGHT_FORMAT_8BIT, (1, 1), false);
         let sprite_page_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("atlas page"),
                 entries: &[
                     texture_entry(0, true),
@@ -4366,19 +4392,19 @@ impl Renderer {
                     },
                 ],
             });
-        let page_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let page_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("atlas page"),
             entries: &[texture_entry(0, true), sampler_entry(1)],
         });
-        let ramp_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let ramp_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gradient ramps"),
             entries: &[texture_entry(0, true), sampler_entry(1)],
         });
-        let mip_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let mip_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mip source"),
             entries: &[texture_entry(0, false)],
         });
-        let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let composite_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("offscreen layer"),
             entries: &[texture_entry(0, true), sampler_entry(1)],
         });
@@ -4451,7 +4477,7 @@ impl Renderer {
             },
             count: None,
         };
-        let gi_cascade_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let gi_cascade_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi cascade inputs"),
             entries: &[
                 gi_texture(0),
@@ -4462,7 +4488,7 @@ impl Renderer {
             ],
         });
         let gi_direction_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("gi direction"),
                 entries: &[
                     gi_texture(0),
@@ -4480,11 +4506,11 @@ impl Renderer {
                     },
                 ],
             });
-        let gi_bounce_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let gi_bounce_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi bounce inputs"),
             entries: &[gi_texture(0), gi_texture(1)],
         });
-        let gi_seed_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let gi_seed_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi seeds"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -6145,8 +6171,7 @@ impl Renderer {
     pub fn use_float_gi_seeds(&mut self, gpu: &Gpu) {
         self.gi_seed_format = wgpu::TextureFormat::Rg32Float;
         self.gi_seed_layout =
-            gpu.device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("gi seeds"),
                     entries: &[wgpu::BindGroupLayoutEntry {
                         binding: 0,

@@ -6,8 +6,9 @@
 //! (`DECISIONS.md`, "3b-P step 2").
 
 use crate::color::Color;
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// The format of render targets: 8-bit RGBA, stored as sRGB and blended in linear light.
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -67,6 +68,32 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
     /// Set by the device's lost callback.
     lost: Arc<AtomicBool>,
+    /// Bind group layouts and compiled pipelines, shared by every renderer on this device.
+    cache: DeviceCache,
+}
+
+/// What every renderer on one device shares (`DECISIONS.md`, "Test speed"): compiling a GI frame's
+/// pipelines took 6 s on WARP and 9.5 s on lavapipe, again for each new renderer. Bind group
+/// layouts are kept by their entries, so renderers get the same layout objects, and pipelines by
+/// everything they're made from, those layouts included, so a pipeline is only reused with them.
+#[derive(Default)]
+struct DeviceCache {
+    layouts: Mutex<HashMap<Vec<wgpu::BindGroupLayoutEntry>, wgpu::BindGroupLayout>>,
+    pipelines: Mutex<HashMap<PipelineKey, wgpu::RenderPipeline>>,
+}
+
+/// Everything a render pipeline is made from. The shader source is kept whole, so two sources
+/// never share a pipeline by a hash's chance.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PipelineKey {
+    pub source: Arc<str>,
+    pub label: String,
+    pub entry: String,
+    pub layouts: Vec<Option<wgpu::BindGroupLayout>>,
+    pub buffers: Vec<Option<(u64, wgpu::VertexStepMode, Vec<wgpu::VertexAttribute>)>>,
+    pub topology: wgpu::PrimitiveTopology,
+    pub targets: Vec<Option<wgpu::ColorTargetState>>,
+    pub samples: u32,
 }
 
 impl Gpu {
@@ -108,7 +135,33 @@ impl Gpu {
             device,
             queue,
             lost,
+            cache: DeviceCache::default(),
         })
+    }
+
+    /// A bind group layout with `desc`'s entries, made once on this device and shared.
+    pub fn bind_group_layout(&self, desc: &wgpu::BindGroupLayoutDescriptor) -> wgpu::BindGroupLayout {
+        let mut layouts = self.cache.layouts.lock().unwrap_or_else(|e| e.into_inner());
+        layouts
+            .entry(desc.entries.to_vec())
+            .or_insert_with(|| self.device.create_bind_group_layout(desc))
+            .clone()
+    }
+
+    /// The pipeline `key` describes, made by `make` the first time on this device.
+    pub(crate) fn render_pipeline(
+        &self,
+        key: PipelineKey,
+        make: impl FnOnce() -> wgpu::RenderPipeline,
+    ) -> wgpu::RenderPipeline {
+        let mut pipelines = self.cache.pipelines.lock().unwrap_or_else(|e| e.into_inner());
+        pipelines.entry(key).or_insert_with(make).clone()
+    }
+
+    /// How many render pipelines this device has compiled for renderers, each shared by all of
+    /// them.
+    pub fn compiled_pipelines(&self) -> usize {
+        self.cache.pipelines.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     /// The adapter's tier.

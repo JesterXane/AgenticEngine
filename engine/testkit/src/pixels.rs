@@ -381,6 +381,32 @@ pub async fn gpu_swiftshader() -> Result<Gpu, String> {
     Gpu::new(adapter).await
 }
 
+/// The native rasterizers `spec` names, comma-separated ("warp", "lavapipe"); both when it's
+/// unset or empty (`DECISIONS.md`, "Test speed": `cargo xtask test` runs each native GPU test once
+/// per rasterizer through `ENGINE_RASTERIZERS`).
+pub fn rasterizers_named(spec: Option<&str>) -> Result<Vec<Rasterizer>, String> {
+    let spec = spec.unwrap_or("").trim();
+    if spec.is_empty() {
+        return Ok(vec![Rasterizer::Warp, Rasterizer::Lavapipe]);
+    }
+    spec.split(',')
+        .map(|name| match name.trim() {
+            "warp" => Ok(Rasterizer::Warp),
+            "lavapipe" => Ok(Rasterizer::Lavapipe),
+            other => Err(format!(
+                "ENGINE_RASTERIZERS names \"{other}\"; the native ones are warp and lavapipe"
+            )),
+        })
+        .collect()
+}
+
+/// The native rasterizers this run's tests draw on: `ENGINE_RASTERIZERS`, else both.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn native_rasterizers() -> Vec<Rasterizer> {
+    let spec = std::env::var("ENGINE_RASTERIZERS").ok();
+    rasterizers_named(spec.as_deref()).unwrap_or_else(|e| panic!("{e}"))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::{MESA_VERSION, Rasterizer, WARP_VERSION, repo_root};
