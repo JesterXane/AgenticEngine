@@ -1,7 +1,8 @@
 //! `--relations`: the relation-heavy benchmark against `flecs_ecs` (`DECISIONS.md`, "ECS relation
 //! benchmarks, step 11"). 100K sources with 10 `Likes` pairs each, in two shapes: targets spread over
-//! 1,000 entities, and the same 10 targets for all. Each engine keeps its defaults: our relation index,
-//! and Flecs's pairs, which fragment archetypes. Both queries are cached.
+//! 1,000 entities, and the same 10 targets for all. Flecs keeps its default, fragmenting pairs. Our side
+//! keeps its default, the relation index, for spread, and sets `Likes` FRAGMENTING for shared
+//! (`DECISIONS.md`, "ECS fragmenting visit for the shared gate, step 11"). Both queries are cached.
 //!
 //! - **wildcard visit** (gated, within 10% of Flecs): a `(Likes, *)` visit reaching every pair.
 //! - **one target** (reported): the sources of the most-liked target.
@@ -32,6 +33,13 @@ impl Relation for Likes {
     type Data = ();
 }
 
+/// `Likes` with our opt-in for hot paths.
+struct FragmentingLikes;
+impl Relation for FragmentingLikes {
+    type Data = ();
+    const FRAGMENTING: bool = true;
+}
+
 /// Builds take a fresh world each, so they get fewer rounds.
 const BUILD_ROUNDS: u32 = 11;
 
@@ -45,20 +53,20 @@ fn time(operations: u64, run: impl FnOnce()) -> f64 {
 }
 
 /// Our side of one shape: the world, its sources and targets, and the cached wildcard query.
-struct Ours {
-    query: QueryState<(Entity, Pairs<Likes>)>,
+struct Ours<R: Relation<Data = ()>> {
+    query: QueryState<(Entity, Pairs<R>)>,
     world: World,
     sources: Vec<Entity>,
     targets: Vec<Entity>,
 }
 
-fn build_ours(picks: &[Vec<u32>], pool: u32) -> Ours {
+fn build_ours<R: Relation<Data = ()>>(picks: &[Vec<u32>], pool: u32) -> Ours<R> {
     let mut world = World::new();
     let targets: Vec<Entity> = (0..pool).map(|_| world.spawn(())).collect();
     let sources: Vec<Entity> = (0..picks.len()).map(|_| world.spawn(())).collect();
     for (source, picked) in sources.iter().zip(picks) {
         for t in picked {
-            world.relate::<Likes>(*source, targets[*t as usize], ());
+            world.relate::<R>(*source, targets[*t as usize], ());
         }
     }
     let query = QueryState::new(&mut world);
@@ -112,7 +120,7 @@ fn build_flecs(picks: &[Vec<u32>], pool: u32, popular: u32) -> Flecs {
 }
 
 /// Visits every pair, folding each (source, target) into a sum so none is skipped.
-fn visit_ours(ours: &mut Ours) -> u64 {
+fn visit_ours<R: Relation<Data = ()>>(ours: &mut Ours<R>) -> u64 {
     let mut sum = 0u64;
     ours.query.for_each(&mut ours.world, |(source, pairs)| {
         for (target, ()) in pairs {
@@ -137,7 +145,7 @@ fn visit_flecs(flecs: &Flecs) -> u64 {
 }
 
 /// How many pairs a visit reaches, untimed, to check both engines see them all.
-fn count_ours(ours: &mut Ours) -> u64 {
+fn count_ours<R: Relation<Data = ()>>(ours: &mut Ours<R>) -> u64 {
     let mut count = 0;
     ours.query
         .for_each(&mut ours.world, |(_, pairs)| count += pairs.len() as u64);
@@ -154,9 +162,9 @@ fn count_flecs(flecs: &Flecs) -> u64 {
     count
 }
 
-fn one_target_ours(ours: &Ours, popular: u32) -> u64 {
+fn one_target_ours<R: Relation<Data = ()>>(ours: &Ours<R>, popular: u32) -> u64 {
     ours.world
-        .sources::<Likes>(ours.targets[popular as usize])
+        .sources::<R>(ours.targets[popular as usize])
         .fold(0u64, |sum, e| sum.wrapping_add(e.to_bits()))
 }
 
@@ -174,13 +182,13 @@ fn one_target_flecs(flecs: &Flecs) -> u64 {
 
 /// The first 1% of sources swap their first target for one they don't like, then back: four pair
 /// changes each, leaving the world as it was.
-fn churn_ours(ours: &mut Ours, swaps: &[(u32, u32)]) {
+fn churn_ours<R: Relation<Data = ()>>(ours: &mut Ours<R>, swaps: &[(u32, u32)]) {
     for (source, (from, to)) in ours.sources.iter().zip(swaps) {
         let (from, to) = (ours.targets[*from as usize], ours.targets[*to as usize]);
-        ours.world.unrelate::<Likes>(*source, from);
-        ours.world.relate::<Likes>(*source, to, ());
-        ours.world.unrelate::<Likes>(*source, to);
-        ours.world.relate::<Likes>(*source, from, ());
+        ours.world.unrelate::<R>(*source, from);
+        ours.world.relate::<R>(*source, to, ());
+        ours.world.unrelate::<R>(*source, to);
+        ours.world.relate::<R>(*source, from, ());
     }
 }
 
@@ -246,126 +254,147 @@ fn both(round: u32, ours: &mut dyn FnMut(), flecs: &mut dyn FnMut()) {
 
 /// Runs the relation-heavy benchmark and prints it; true if every gated line is within 10% of Flecs.
 pub fn run(rounds: u32) -> bool {
-    let pairs = RELATION_SOURCES * PAIRS_PER_SOURCE as u64;
     let mut lines = Vec::new();
-    for (shape, pool) in SHAPES {
-        eprintln!("shape {shape}: building");
-        let picks = pick_targets(
-            RELATION_SOURCES as usize,
-            PAIRS_PER_SOURCE,
-            pool as usize,
-            SEED,
-        );
-        let popular = most_liked(&picks, pool);
-        let mut ours = build_ours(&picks, pool);
-        let flecs = build_flecs(&picks, pool, popular);
-        assert_eq!(count_ours(&mut ours), pairs, "our visit reaches every pair");
-        assert_eq!(
-            count_flecs(&flecs),
-            pairs,
-            "Flecs's visit reaches every pair"
-        );
-
-        let mut visit = line(format!("{shape}: wildcard visit {pairs} pairs"), true);
-        let mut lookup = line(format!("{shape}: one target"), false);
-        let mut churn = line(format!("{shape}: churn {CHURN} sources"), false);
-        let mut build = line(format!("{shape}: build {pairs} pairs"), false);
-        let swaps = swaps_for(&picks, pool);
-        let passes = passes_for(pairs);
-        let sources = ours
-            .world
-            .sources::<Likes>(ours.targets[popular as usize])
-            .count() as u64;
-        for round in 0..rounds {
-            eprint!("\rshape {shape}: round {}/{rounds}", round + 1);
-            both(
-                round,
-                &mut || {
-                    black_box(visit_ours(&mut ours));
-                    let ns = time(pairs * passes, || {
-                        for _ in 0..passes {
-                            black_box(visit_ours(&mut ours));
-                        }
-                    });
-                    visit.ours.push(ns);
-                },
-                &mut || {
-                    black_box(visit_flecs(&flecs));
-                    let ns = time(pairs * passes, || {
-                        for _ in 0..passes {
-                            black_box(visit_flecs(&flecs));
-                        }
-                    });
-                    visit.flecs.push(ns);
-                },
-            );
-            let lookup_passes = passes_for(sources);
-            both(
-                round,
-                &mut || {
-                    let ns = time(sources * lookup_passes, || {
-                        for _ in 0..lookup_passes {
-                            black_box(one_target_ours(&ours, popular));
-                        }
-                    });
-                    lookup.ours.push(ns);
-                },
-                &mut || {
-                    let ns = time(sources * lookup_passes, || {
-                        for _ in 0..lookup_passes {
-                            black_box(one_target_flecs(&flecs));
-                        }
-                    });
-                    lookup.flecs.push(ns);
-                },
-            );
-            if let Some(swaps) = &swaps {
-                both(
-                    round,
-                    &mut || {
-                        churn
-                            .ours
-                            .push(time(CHURN as u64 * 4, || churn_ours(&mut ours, swaps)))
-                    },
-                    &mut || {
-                        churn
-                            .flecs
-                            .push(time(CHURN as u64 * 4, || churn_flecs(&flecs, swaps)))
-                    },
-                );
-            }
-            if round < BUILD_ROUNDS {
-                both(
-                    round,
-                    &mut || {
-                        let begun = Instant::now();
-                        black_box(build_ours(&picks, pool).sources.len());
-                        build
-                            .ours
-                            .push(begun.elapsed().as_secs_f64() * 1e9 / pairs as f64);
-                    },
-                    &mut || {
-                        let begun = Instant::now();
-                        black_box(build_flecs(&picks, pool, popular).sources.len());
-                        build
-                            .flecs
-                            .push(begun.elapsed().as_secs_f64() * 1e9 / pairs as f64);
-                    },
-                );
-            }
+    for (shape, pool, fragmenting) in SHAPES {
+        if fragmenting {
+            run_shape::<FragmentingLikes>(shape, pool, rounds, &mut lines);
+        } else {
+            run_shape::<Likes>(shape, pool, rounds, &mut lines);
         }
-        eprintln!();
-        lines.push(visit);
-        lines.push(lookup);
-        if swaps.is_some() {
-            lines.push(churn);
-        }
-        lines.push(build);
     }
+    print_lines(&lines)
+}
 
+/// One shape's lines, with our side's relation `R`.
+fn run_shape<R: Relation<Data = ()>>(shape: &str, pool: u32, rounds: u32, lines: &mut Vec<Line>) {
+    let pairs = RELATION_SOURCES * PAIRS_PER_SOURCE as u64;
+    eprintln!("shape {shape}: building");
+    let picks = pick_targets(
+        RELATION_SOURCES as usize,
+        PAIRS_PER_SOURCE,
+        pool as usize,
+        SEED,
+    );
+    let popular = most_liked(&picks, pool);
+    let mut ours = build_ours::<R>(&picks, pool);
+    let flecs = build_flecs(&picks, pool, popular);
+    assert_eq!(count_ours(&mut ours), pairs, "our visit reaches every pair");
+    assert_eq!(
+        count_flecs(&flecs),
+        pairs,
+        "Flecs's visit reaches every pair"
+    );
+
+    let ours_kind = if R::FRAGMENTING {
+        ", ours fragmenting"
+    } else {
+        ""
+    };
+    let mut visit = line(
+        format!("{shape}{ours_kind}: wildcard visit {pairs} pairs"),
+        true,
+    );
+    let mut lookup = line(format!("{shape}: one target"), false);
+    let mut churn = line(format!("{shape}: churn {CHURN} sources"), false);
+    let mut build = line(format!("{shape}: build {pairs} pairs"), false);
+    let swaps = swaps_for(&picks, pool);
+    let passes = passes_for(pairs);
+    let sources = ours
+        .world
+        .sources::<R>(ours.targets[popular as usize])
+        .count() as u64;
+    for round in 0..rounds {
+        eprint!("\rshape {shape}: round {}/{rounds}", round + 1);
+        both(
+            round,
+            &mut || {
+                black_box(visit_ours(&mut ours));
+                let ns = time(pairs * passes, || {
+                    for _ in 0..passes {
+                        black_box(visit_ours(&mut ours));
+                    }
+                });
+                visit.ours.push(ns);
+            },
+            &mut || {
+                black_box(visit_flecs(&flecs));
+                let ns = time(pairs * passes, || {
+                    for _ in 0..passes {
+                        black_box(visit_flecs(&flecs));
+                    }
+                });
+                visit.flecs.push(ns);
+            },
+        );
+        let lookup_passes = passes_for(sources);
+        both(
+            round,
+            &mut || {
+                let ns = time(sources * lookup_passes, || {
+                    for _ in 0..lookup_passes {
+                        black_box(one_target_ours(&ours, popular));
+                    }
+                });
+                lookup.ours.push(ns);
+            },
+            &mut || {
+                let ns = time(sources * lookup_passes, || {
+                    for _ in 0..lookup_passes {
+                        black_box(one_target_flecs(&flecs));
+                    }
+                });
+                lookup.flecs.push(ns);
+            },
+        );
+        if let Some(swaps) = &swaps {
+            both(
+                round,
+                &mut || {
+                    churn
+                        .ours
+                        .push(time(CHURN as u64 * 4, || churn_ours(&mut ours, swaps)))
+                },
+                &mut || {
+                    churn
+                        .flecs
+                        .push(time(CHURN as u64 * 4, || churn_flecs(&flecs, swaps)))
+                },
+            );
+        }
+        if round < BUILD_ROUNDS {
+            both(
+                round,
+                &mut || {
+                    let begun = Instant::now();
+                    black_box(build_ours::<R>(&picks, pool).sources.len());
+                    build
+                        .ours
+                        .push(begun.elapsed().as_secs_f64() * 1e9 / pairs as f64);
+                },
+                &mut || {
+                    let begun = Instant::now();
+                    black_box(build_flecs(&picks, pool, popular).sources.len());
+                    build
+                        .flecs
+                        .push(begun.elapsed().as_secs_f64() * 1e9 / pairs as f64);
+                },
+            );
+        }
+    }
+    eprintln!();
+    lines.push(visit);
+    lines.push(lookup);
+    if swaps.is_some() {
+        lines.push(churn);
+    }
+    lines.push(build);
+}
+
+/// Prints every line; true if each gated one is within 10% of Flecs.
+fn print_lines(lines: &[Line]) -> bool {
     println!("scenario | engine-ecs ns | flecs_ecs ns | ratio | target | result");
     let mut met = true;
-    for l in &lines {
+    for l in lines {
         let ratio = paired_ratio(&l.ours, &l.flecs);
         let ok = !l.gated || meets(Target::Match, ratio);
         met &= ok;

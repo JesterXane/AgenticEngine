@@ -16,7 +16,7 @@ unsafe impl<R: Relation> QueryData for Pairs<R> {
     type Row<'a> = &'a [(Entity, R::Data)];
     type Ids = RelationId;
     type Cached = ();
-    type Fetch<'a> = Option<&'a RelationStore<R::Data>>;
+    type Fetch<'a> = PairsFetch<'a, R::Data>;
 
     fn ids(components: &mut Components) -> RelationId {
         components.relations.register::<R>()
@@ -35,15 +35,36 @@ unsafe impl<R: Relation> QueryData for Pairs<R> {
 
     fn cache(_: RelationId, _: &ChunkLayout, _: &dyn Fn(ComponentId) -> bool) {}
 
-    unsafe fn fetch<'a>(context: &FetchContext<'a>, (): &()) -> Option<&'a RelationStore<R::Data>> {
-        context.relations().store::<R>()
+    unsafe fn fetch<'a>(context: &FetchContext<'a>, (): &()) -> PairsFetch<'a, R::Data> {
+        let store = context.relations().store::<R>();
+        // A fragmenting relation's marks put sources with the same targets in one archetype; with no
+        // data to tell pairs apart, every row of a chunk can share its first row's list.
+        let shared = if R::FRAGMENTING && size_of::<R::Data>() == 0 {
+            store
+                .zip(context.first_entity())
+                .map(|(s, first)| s.targets(first))
+        } else {
+            None
+        };
+        PairsFetch { store, shared }
     }
 
     #[inline]
     unsafe fn row<'a>(fetch: &Self::Fetch<'a>, _: usize, entity: Entity) -> Option<Self::Row<'a>> {
-        let targets = (*fetch)?.targets(entity);
+        let targets = match fetch.shared {
+            Some(shared) => shared,
+            None => fetch.store?.targets(entity),
+        };
         (!targets.is_empty()).then_some(targets)
     }
+}
+
+/// A `Pairs<R>` term's reach into one chunk: the relation's store, and for a fragmenting relation with
+/// no data, the list every row of the chunk shares (`DECISIONS.md`, "ECS fragmenting visit for the
+/// shared gate, step 11").
+pub struct PairsFetch<'a, D> {
+    store: Option<&'a RelationStore<D>>,
+    shared: Option<&'a [(Entity, D)]>,
 }
 
 // SAFETY: `Pairs<R>` writes nothing.

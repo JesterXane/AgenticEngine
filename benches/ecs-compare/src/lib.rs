@@ -143,8 +143,9 @@ pub const RELATION_SOURCES: u64 = 100_000;
 /// Each source's `Likes` pairs.
 pub const PAIRS_PER_SOURCE: usize = 10;
 
-/// The two target shapes, each gated: a name, and how many targets the pairs are drawn from.
-pub const SHAPES: [(&str, u32); 2] = [("spread", 1_000), ("shared", 10)];
+/// The two target shapes, each gated: a name, how many targets the pairs are drawn from, and whether
+/// our side's relation is FRAGMENTING.
+pub const SHAPES: [(&str, u32, bool); 2] = [("spread", 1_000, false), ("shared", 10, true)];
 
 /// The fixed seed the targets are picked with.
 pub const SEED: u64 = 0x05EE_D0F1_1CE5;
@@ -310,7 +311,9 @@ mod tests {
     #[test]
     fn the_spread_shape_reaches_every_target_about_evenly() {
         let (sources, pool) = (RELATION_SOURCES as usize, SHAPES[0].1 as usize);
-        assert_eq!((SHAPES[0].0, SHAPES[1]), ("spread", ("shared", 10)));
+        // Spread is gated on our default; shared with our side fragmenting (`DECISIONS.md`, "ECS
+        // fragmenting visit for the shared gate, step 11").
+        assert_eq!(SHAPES, [("spread", 1_000, false), ("shared", 10, true)]);
         let mut uses = vec![0u32; pool];
         for targets in pick_targets(sources, PAIRS_PER_SOURCE, pool, SEED) {
             for t in targets {

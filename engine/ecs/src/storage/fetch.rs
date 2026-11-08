@@ -104,6 +104,8 @@ pub struct FetchContext<'w> {
     sparse: &'w SparseSets,
     relations: &'w Relations,
     world: &'w crate::world::World,
+    /// The chunk's first row's entity, if it has rows.
+    first: Option<Entity>,
     ticks: RunTicks,
 }
 
@@ -122,8 +124,14 @@ impl<'w> FetchContext<'w> {
             sparse: stores.sparse,
             relations: stores.relations,
             world: stores.world,
+            first: chunk.entities(layout).first().copied(),
             ticks,
         }
+    }
+
+    /// The chunk's first row's entity, if it has rows.
+    pub(crate) fn first_entity(&self) -> Option<Entity> {
+        self.first
     }
 
     /// The world, for a term that reads beyond the row.

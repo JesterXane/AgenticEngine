@@ -6,7 +6,7 @@ use engine_ecs::component::Component;
 use engine_ecs::dsl::{DslError, DslQuery};
 use engine_ecs::entity::Entity;
 use engine_ecs::query::{Query, QueryState, With, Without};
-use engine_ecs::relation::{ChildOf, Cleanup, Relation, Up};
+use engine_ecs::relation::{ChildOf, Cleanup, Pairs, Relation, Up};
 use engine_ecs::schedule::{ResMut, Schedule};
 use engine_ecs::world::World;
 
@@ -312,4 +312,50 @@ fn a_variables_target_must_meet_every_pair_and_condition() {
             "{bad}"
         );
     }
+}
+
+/// Fragmenting and dataless: a visit takes each chunk's targets once.
+struct Tagged;
+impl Relation for Tagged {
+    type Data = ();
+    const FRAGMENTING: bool = true;
+}
+
+#[test]
+fn a_fragmenting_dataless_visit_shares_each_chunks_targets() {
+    let mut world = World::new();
+    let red = world.spawn((Name("red"),));
+    let blue = world.spawn((Name("blue"),));
+    let a = world.spawn((Name("a"),));
+    let b = world.spawn((Name("b"),));
+    world.relate::<Tagged>(a, red, ());
+    world.relate::<Tagged>(a, blue, ());
+    world.relate::<Tagged>(b, blue, ());
+    world.relate::<Tagged>(b, red, ());
+    assert_eq!(
+        archetype(&world, a),
+        archetype(&world, b),
+        "the same targets, one archetype"
+    );
+
+    let mut query = QueryState::<(Entity, Pairs<Tagged>)>::new(&mut world);
+    let visit = |world: &mut World, query: &mut QueryState<(Entity, Pairs<Tagged>)>| {
+        let mut seen = Vec::new();
+        query.for_each(world, |(e, pairs)| {
+            seen.push((e, pairs.iter().map(|(t, ())| *t).collect::<Vec<_>>()));
+        });
+        seen
+    };
+    // Both rows get the chunk's first row's list, in the order it made its pairs.
+    assert_eq!(
+        visit(&mut world, &mut query),
+        [(a, vec![red, blue]), (b, vec![red, blue])]
+    );
+    let own: Vec<Entity> = world.targets::<Tagged>(b).map(|(t, _)| t).collect();
+    assert_eq!(own, [blue, red], "targets keeps each source's own order");
+
+    world.unrelate::<Tagged>(b, red);
+    let mut seen = visit(&mut world, &mut query);
+    seen.sort();
+    assert_eq!(seen, [(a, vec![red, blue]), (b, vec![blue])]);
 }

@@ -653,3 +653,8 @@ Tests: `benches/ecs-compare/src/lib.rs` (the target picker).
 - **Arena:** every list lies in one arena in the order made. A full list grows in place if it's last, else moves to the end; past half the arena in holes, the arena is compacted, keeping order.
 - **A new generation** at an index that still has a list panics, since despawning forgets an entity's pairs.
 - **Tests:** `tests/lists.rs`.
+
+**A fragmenting relation with zero-sized data** (`DECISIONS.md`, "ECS fragmenting visit for the shared gate, step 11"):
+- **Visit:** every source in an archetype has the same targets, so `Pairs<R>` reads the chunk's first row's list once and gives it to every row of the chunk, in the order that row made its pairs. `world.targets` keeps each source's own order.
+- **Benchmark:** the shared shape is gated with our side's `Likes` FRAGMENTING; the spread shape stays on the default.
+- **Tests:** `tests/hierarchy.rs`.
