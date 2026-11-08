@@ -1867,25 +1867,6 @@ fn walked(start: vec2<i32>, size: vec2<i32>) -> vec4<f32> {
 }
 "#;
 
-/// M11's option C, a thin volume (`DECISIONS.md`, "3b-GI M11, light across layer groups"): a
-/// neighbouring group's surface light (`source`), where it appears on screen, at a strength, added
-/// into this group's surface light. rect = (a, b, c, d) and taps[0].xy = (e, f) map this domain's
-/// texel position to the neighbour's UV (x' = a x + c y + e, y' = b x + d y + f); taps[0].z is
-/// the strength. Nothing comes from outside the neighbour's domain; the sky isn't coupled.
-const GI_COUPLE_FS: &str = r#"
-@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
-    let p = in.position.xy;
-    let m = params.rect;
-    let e = params.taps[0];
-    let uv = vec2(m.x * p.x + m.z * p.y + e.x, m.y * p.x + m.w * p.y + e.y);
-    if any(uv < vec2(0.0)) || any(uv > vec2(1.0)) {
-        return vec4(0.0);
-    }
-    let c = textureSampleLevel(source, source_sampler, uv, 0.0);
-    return vec4(c.rgb * e.z, 0.0);
-}
-"#;
-
 /// P8's upsample (`DECISIONS.md`, "3b-GI M3, the read pass"): the surface light at each pixel of a
 /// group's target, bilinear between GI texels, dropping samples inside an occluder (opacity ≥ 0.5)
 /// the pixel isn't in (design 3.2). `source` is the surface light; `in.uv` the domain's
@@ -2634,6 +2615,20 @@ fn strength(in: Out) -> f32 {
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
     let f = strength(in);
     return vec4(in.color.rgb * f * globals.light, 0.0);
+}
+
+// A light from another layer group, a depth gap (color.a, in the same units) off this group's plane
+// (M11, D with depth; `DECISIONS.md`, "3b-GI M11"): 3b's falloff at the distance through the gap,
+// √(r² + Δ²), as GI's light is fluence, light from every way (with the cosine onto the plane the
+// layered reference's leaf read 4 times low). No cone; nothing in this group occludes it.
+@fragment fn fs_depth(in: Out) -> @location(0) vec4<f32> {
+    let r = length(in.p - in.at.xy);
+    let gap = in.color.a;
+    let d = sqrt(r * r + gap * gap);
+    let q = d / in.at.z;
+    let e = d / in.at.w;
+    let w = clamp(1.0 - q * q * q * q, 0.0, 1.0);
+    return vec4(in.color.rgb * (w * w / (e * e + 1.0)) * globals.light, 0.0);
 }
 
 // Into the six-way targets: the color and intensity, and the intensity along the half-axes of
@@ -3717,8 +3712,9 @@ enum Kind {
     /// K2's lights over one, adding to both.
     GiCascadeHeights,
     GiCascadeLightsHeights,
-    /// A neighbouring group's surface light added to a group's (M11's option C).
-    GiCouple,
+    /// Lights injected from another group across a depth gap, into a group's surface light (M11,
+    /// D with depth).
+    GiDepthLights,
 }
 
 /// Which of GI's inject targets a pipeline writes.
@@ -4194,6 +4190,9 @@ struct GiInputs {
     /// A height-field march domain's second cascade targets (horizon, the rise of its light, its
     /// luminance, what passes), each bound with its level's light as the level below's upper level.
     march: Option<([Target; 2], [wgpu::BindGroup; 2])>,
+    /// Lights injected from other groups across a depth gap (M11, D with depth), and how many.
+    depth_lights: Option<wgpu::Buffer>,
+    depth_count: u32,
 }
 
 impl GiInputs {
@@ -4386,6 +4385,8 @@ impl GiInputs {
             heights_mode,
             heights,
             march: None,
+            depth_lights: None,
+            depth_count: 0,
         }
     }
 }
@@ -5644,7 +5645,9 @@ impl Renderer {
             Kind::Text => {
                 format!("{TEXT_SHADER}{LIGHT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}{COUNT_FS}")
             }
-            Kind::PointLights => format!("{POINT_LIGHT_SHADER}{SIX_OUT_SHADER}"),
+            Kind::PointLights | Kind::GiDepthLights => {
+                format!("{POINT_LIGHT_SHADER}{SIX_OUT_SHADER}")
+            }
             Kind::Rays | Kind::LightRays => {
                 format!("{RAY_SHADER}{NOISE_SHADER}{SIX_OUT_SHADER}{VELOCITY_SHADER}{COUNT_FS}")
             }
@@ -5710,7 +5713,6 @@ impl Renderer {
                 }
             ),
             Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_INTEGRATE_FS}"),
-            Kind::GiCouple => format!("{OFFSCREEN_SHADER}{GI_COUPLE_FS}"),
             Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_SURFACE_FS}"),
             Kind::GiRead => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_READ_FS}"),
             Kind::GiLitRays => format!(
@@ -5925,6 +5927,21 @@ impl Renderer {
                 blend: Some(ADD_MAX_ALPHA),
                 samples,
             },
+            Kind::GiDepthLights => PipelineDesc {
+                label: "gi depth lights",
+                entry: "fs_depth",
+                format,
+                source: &source,
+                layouts: &[Some(&self.globals_layout)],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: LIGHT_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &point_light_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: Some(ADD),
+                samples,
+            },
             Kind::PointLights => PipelineDesc {
                 label: "point lights",
                 entry: "fs",
@@ -6106,17 +6123,6 @@ impl Renderer {
                     Some(&self.gi_cascade_layout),
                     Some(&self.gi_bounce_layout),
                 ],
-                buffers: &[],
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                blend: Some(ADD),
-                samples,
-            },
-            Kind::GiCouple => PipelineDesc {
-                label: "gi couple",
-                entry: "fs",
-                format,
-                source: &source,
-                layouts: &[Some(&self.composite_layout), Some(&self.params_layout)],
                 buffers: &[],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: Some(ADD),
@@ -7684,28 +7690,9 @@ impl Renderer {
         let gi_specs: Vec<crate::gi::GiDomain> =
             self.gi.as_ref().map_or(Vec::new(), |g| g.domains.clone());
         let gi_spec = |index: usize| gi_specs.iter().find(|d| d.has(index));
-        // Light across layer groups (M11; `DECISIONS.md`, "3b-GI M11, light across layer groups"),
-        // natively for now: whose domain each GI group reads, its own or, in a shared domain
-        // (option B), its owner's: of its groups in this frame, the first that moves and zooms with
-        // the camera, else the first.
-        let shares = |spec: &crate::gi::GiDomain| spec.shared && !cfg!(target_arch = "wasm32");
+        // Each GI group reads its own domain (M11 kept each group's own domain).
         let gi_source: Vec<Option<usize>> = (0..groups.len())
-            .map(|i| {
-                let spec = gi_spec(gi_index[i]?)?;
-                if !shares(spec) {
-                    return Some(i);
-                }
-                let members: Vec<usize> = (0..groups.len())
-                    .filter(|&k| gi_index[k].is_some_and(|x| spec.has(x)))
-                    .collect();
-                members
-                    .iter()
-                    .copied()
-                    .find(|&k| {
-                        groups[k].group.parallax == (1.0, 1.0) && groups[k].group.zoom == 1.0
-                    })
-                    .or(members.first().copied())
-            })
+            .map(|i| gi_spec(gi_index[i]?).map(|_| i))
             .collect();
         let gi_domains: Vec<Option<(usize, crate::gi::Domain)>> = groups
             .iter()
@@ -7819,6 +7806,8 @@ impl Renderer {
         // GI's inject draws, after every pass's own.
         let mut gi_runs: Vec<Option<std::ops::Range<usize>>> = vec![None; groups.len()];
         let mut gi_tables: Vec<crate::gi::GiLightTable> = vec![Default::default(); groups.len()];
+        // Lights injected across a depth gap, per group (M11, D with depth).
+        let mut gi_depth: Vec<Vec<crate::batch::LightInstance>> = vec![Vec::new(); groups.len()];
         {
             let region = |id: TextureId| self.regions.get(&id).copied();
             let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
@@ -7853,20 +7842,6 @@ impl Renderer {
                         view.then_local(across)
                     };
                     let mut more = Vec::new();
-                    // Option B: a shared domain's other groups, by their own ranges.
-                    for k in (0..groups.len()).filter(|&k| k != i && gi_source[k] == Some(i)) {
-                        more.push(crate::batch::batch_gi_discs(
-                            &groups[k].frame.world,
-                            into(k),
-                            frame.time,
-                            region,
-                            mesh_known,
-                            text,
-                            |id| self.gi_art.get(&id).copied(),
-                            |id| self.gi_mesh_art.get(&id).copied(),
-                            budget,
-                        ));
-                    }
                     // Option D: other groups' emitters and lights injected at a strength.
                     let injections = gi_index[i]
                         .and_then(gi_spec)
@@ -7878,7 +7853,7 @@ impl Renderer {
                         else {
                             continue;
                         };
-                        more.push(crate::batch::batch_gi_injected(
+                        let mut extra = crate::batch::batch_gi_injected(
                             &groups[k].frame.world,
                             into(k),
                             frame.time,
@@ -7886,7 +7861,17 @@ impl Renderer {
                             mesh_known,
                             text,
                             injection.strength,
-                        ));
+                        );
+                        // Across a gap, its point and spot lights light this group from that far
+                        // off its plane, in GI texels.
+                        if injection.gap > 0.0 {
+                            let gap = (injection.gap as f64 / domain.texel) as f32;
+                            for mut light in extra.gi_lights.drain(..) {
+                                light.color[3] = gap;
+                                gi_depth[i].push(light);
+                            }
+                        }
+                        more.push(extra);
                     }
                     for extra in &mut more {
                         added.gi_lights.append(&mut extra.gi_lights);
@@ -8153,61 +8138,6 @@ impl Renderer {
                     ));
                     (slots, integrate, params_slots.len() - 1)
                 }
-            })
-            .collect();
-        // M11's option C: each group's couplings, (the neighbour's position in `groups`, its slot):
-        // the map from this domain's texels to the neighbour's UV where they appear on screen.
-        let gi_couplings: Vec<Vec<(usize, usize)>> = (0..groups.len())
-            .map(|i| {
-                let (Some(index), Some((_, domain))) = (gi_index[i], gi_domains[i]) else {
-                    return Vec::new();
-                };
-                let Some(spec) = gi_spec(index).filter(|_| !cfg!(target_arch = "wasm32")) else {
-                    return Vec::new();
-                };
-                let mut out = Vec::new();
-                for c in spec.couplings.iter().filter(|c| c.to == index) {
-                    let Some(j) = (0..groups.len()).find(|&j| gi_index[j] == Some(c.from)) else {
-                        continue;
-                    };
-                    let Some((_, from)) = gi_domains[j] else {
-                        continue;
-                    };
-                    let texel = crate::transform::Affine {
-                        m: [
-                            domain.texel,
-                            0.0,
-                            0.0,
-                            domain.texel,
-                            domain.origin.0,
-                            domain.origin.1,
-                        ],
-                    };
-                    let across = crate::gi::gi_across(
-                        groups[i].frame.world.view,
-                        groups[j].frame.world.view,
-                    );
-                    let (w, h) = (
-                        from.texel * from.size.0 as f64,
-                        from.texel * from.size.1 as f64,
-                    );
-                    let uv = crate::transform::Affine {
-                        m: [
-                            1.0 / w,
-                            0.0,
-                            0.0,
-                            1.0 / h,
-                            -from.origin.0 / w,
-                            -from.origin.1 / h,
-                        ],
-                    };
-                    let m = uv.then_local(across).then_local(texel).m.map(|v| v as f32);
-                    let size = [domain.size.0 as f32, domain.size.1 as f32];
-                    let taps = [[m[4], m[5], c.strength, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]];
-                    params_slots.push(gi_params([m[0], m[1], m[2], m[3]], size, 0.0, 0.0, taps));
-                    out.push((j, params_slots.len() - 1));
-                }
-                out
             })
             .collect();
         // A GI debug view's slot: the map from the group target's UV to its domain's, through
@@ -8595,6 +8525,9 @@ impl Renderer {
                 ];
                 let bytes: Vec<u8> = direction.iter().flat_map(|v| v.to_le_bytes()).collect();
                 gpu.queue.write_buffer(&inputs.direction_params, 0, &bytes);
+                let depth: Vec<u8> = gi_depth[i].iter().flat_map(|l| l.to_bytes()).collect();
+                inputs.depth_count = gi_depth[i].len() as u32;
+                upload_instances(gpu, &mut inputs.depth_lights, &depth, LIGHT_INSTANCE_BYTES);
                 let table = &gi_tables[i];
                 inputs.mark_count = table.marks.len() as u32;
                 let stride = crate::gi::GI_MARK_BYTES;
@@ -8658,8 +8591,13 @@ impl Renderer {
                 self.pipeline(gpu, Kind::GiCascadeHeights, half, 1);
                 self.pipeline(gpu, Kind::GiCascadeLightsHeights, half, 1);
             }
-            if !gi_couplings[i].is_empty() {
-                self.pipeline(gpu, Kind::GiCouple, wgpu::TextureFormat::Rgba16Float, 1);
+            if !gi_depth[i].is_empty() {
+                self.pipeline(
+                    gpu,
+                    Kind::GiDepthLights,
+                    wgpu::TextureFormat::Rgba16Float,
+                    1,
+                );
             }
             self.pipeline(gpu, Kind::GiMarks, gi_emission, 1);
             self.pipeline(gpu, Kind::GiSeed, self.gi_seed_format, 1);
@@ -9058,14 +8996,13 @@ impl Renderer {
                     let query = timer.begin_pass(label, &mut encoder);
                     {
                         // Lights add over the level the main pass just drew.
-                        let load = if matches!(
-                            kind,
-                            Kind::GiCascadeLights | Kind::GiCascadeLightsHeights | Kind::GiCouple
-                        ) {
-                            wgpu::LoadOp::Load
-                        } else {
-                            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                        };
+                        let load =
+                            if matches!(kind, Kind::GiCascadeLights | Kind::GiCascadeLightsHeights)
+                            {
+                                wgpu::LoadOp::Load
+                            } else {
+                                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                            };
                         let mut pass = match also {
                             // A tinted level also writes its colour transmittance (M9).
                             Some(also) => {
@@ -9234,12 +9171,29 @@ impl Renderer {
                         *gather,
                         None,
                     );
-                    // M11's option C: neighbours' surface light coupled in.
-                    for &(j, slot) in &gi_couplings[i] {
-                        if let Some(from) = self.gi_inputs[j].as_ref() {
-                            let binds = [&from.surface_bind];
-                            field_pass("gi couple", surface, Kind::GiCouple, &binds, slot, None);
+                    // M11, D with depth: lights from other groups across a gap.
+                    if let (Some(buffer), n @ 1..) = (&inputs.depth_lights, inputs.depth_count) {
+                        costs.push(PassCost::new("gi depth lights", surface.size));
+                        let query = timer.begin_pass("gi depth lights", &mut encoder);
+                        {
+                            let load = wgpu::LoadOp::Load;
+                            let view = &surface.view;
+                            let mut pass = begin_pass(
+                                &mut encoder,
+                                "gi depth lights",
+                                view,
+                                None,
+                                load,
+                                &query,
+                            );
+                            let format = surface.texture.format();
+                            pass.set_pipeline(&self.pipelines[&(Kind::GiDepthLights, format, 1)]);
+                            pass.set_bind_group(0, &self.globals.bind_group, &[globals]);
+                            let bytes = n as u64 * LIGHT_INSTANCE_BYTES;
+                            pass.set_vertex_buffer(0, buffer.slice(0..bytes));
+                            pass.draw(0..4, 0..n);
                         }
+                        timer.end_in_encoder(&mut encoder, query);
                     }
                 }
             }

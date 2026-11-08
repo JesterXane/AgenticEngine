@@ -3652,3 +3652,34 @@ fn gi_march_matches_the_height_reference() {
         check_gi_height_reference(&share).unwrap_or_else(|e| panic!("{r:?}: {e}"));
     }
 }
+
+#[test]
+fn gi_lights_reach_another_group_across_its_depth_gap() {
+    // M11, D with depth (`DECISIONS.md`, "3b-GI M11, light across layer groups"): a light injected
+    // into a group 40 units back lights it as it would at the distance through the gap, sqrt(r^2 +
+    // 40^2): straight behind it as its own group's light 40 away, and 40 across as its own 56.6
+    // away, each within 15%. Without the injection the back group gets nothing.
+    use common::gi::{draw_gi_depth_light, gi_surface_at};
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let target = Target::new(&gpu, (192, 128));
+        let mut renderer = common::renderer(&gpu, 1);
+        draw_gi_depth_light(&gpu, &mut renderer, &target, Some(40.0));
+        let pairs = [
+            ((0.0, 0.0), 40.0),
+            ((40.0, 0.0), 40.0 * std::f64::consts::SQRT_2),
+        ];
+        for ((x, y), d) in pairs {
+            let back = gi_surface_at(&gpu, &renderer, 0, x, y);
+            let front = gi_surface_at(&gpu, &renderer, 1, d, 0.0);
+            assert!(
+                (back / front - 1.0).abs() <= 0.15,
+                "{r:?}: at ({x}, {y}) {back} against the front's {front} at {d}"
+            );
+        }
+        let mut alone = common::renderer(&gpu, 1);
+        draw_gi_depth_light(&gpu, &mut alone, &target, None);
+        let back = gi_surface_at(&gpu, &alone, 0, 0.0, 0.0);
+        assert!(back.abs() < 1e-6, "{r:?}: {back} without an injection");
+    }
+}

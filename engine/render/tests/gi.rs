@@ -138,17 +138,16 @@ fn settings_are_checked() {
 
 #[test]
 fn light_crosses_groups_only_within_a_domain() {
-    // M11 (`DECISIONS.md`, "3b-GI M11, light across layer groups"): a domain alone by default;
-    // shared (option B), or with injections between two of its own groups at a finite strength
-    // of at least 0 (option D), not both.
+    // M11 (`DECISIONS.md`, "3b-GI M11, light across layer groups"): a domain's groups each alone by
+    // default, or with injections between two of its own groups at a finite strength of at least 0,
+    // across a finite gap of at least 0 (D with depth).
     let plain = GiDomain::group(0..=2);
-    assert!(!plain.shared && plain.injections.is_empty());
+    assert!(plain.injections.is_empty());
     assert!(plain.has(0) && plain.has(2) && !plain.has(3));
     let with = |d: GiDomain| Gi {
         domains: vec![d],
         ..gi(GiPreset::Medium)
     };
-    assert_eq!(with(GiDomain::group(0..=2).shared()).check(), Ok(()));
     let d = GiDomain::group(0..=2).inject(1, 0, 0.25).inject(1, 2, 0.0);
     assert_eq!(d.injections.len(), 2);
     assert_eq!(
@@ -159,6 +158,11 @@ fn light_crosses_groups_only_within_a_domain() {
         ),
         (1, 0, 0.25)
     );
+    // On the plane unless a gap is given (D with depth).
+    assert_eq!(d.injections[0].gap, 0.0);
+    let deep = GiDomain::group(0..=2).inject_at(1, 0, 1.0, 59.0);
+    assert_eq!(deep.injections[0].gap, 59.0);
+    assert_eq!(with(deep).check(), Ok(()));
     assert_eq!(with(d).check(), Ok(()));
     for bad in [
         GiDomain::group(0..=2).inject(1, 3, 1.0),
@@ -166,7 +170,8 @@ fn light_crosses_groups_only_within_a_domain() {
         GiDomain::group(0..=2).inject(1, 1, 1.0),
         GiDomain::group(0..=2).inject(1, 0, -0.5),
         GiDomain::group(0..=2).inject(1, 0, f32::NAN),
-        GiDomain::group(0..=2).shared().inject(1, 0, 1.0),
+        GiDomain::group(0..=2).inject_at(1, 0, 1.0, -2.0),
+        GiDomain::group(0..=2).inject_at(1, 0, 1.0, f32::INFINITY),
     ] {
         assert!(with(bad.clone()).check().is_err(), "{bad:?}");
     }

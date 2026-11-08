@@ -2,9 +2,9 @@
 //! design 4.7 and 6.3): the CPU reference's layered diorama (a background card at parallax 0.5
 //! with a cool glow, the playfield with ground, two pillars and a warm lamp, foreground leaves at
 //! parallax 1.2) as three layer groups, each card drawn where it appears on screen, on WARP at
-//! full scale. Under options A (each group alone), B (one shared domain), D (each group, plus
-//! every group's emitters injected into the others at a strength) and C (each group, plus its
-//! neighbours' surface light coupled in at a strength), each of the reference's six
+//! full scale. Under option A (each group alone), D (each group, plus every group's emitters
+//! injected into the others at strength 1) and D with depth (the playfield's lamp injected into the
+//! other two across the gaps between their receivers' planes; the owner's choice), each of the reference's six
 //! receivers' light, in units of the playfield's own light at its receiver by the lamp, against
 //! the reference's (`layers.bin`, light by source layer), and the strength per (from, to) pair at
 //! which D's injected light would match the reference's.
@@ -21,7 +21,7 @@ mod native {
     use engine_render::gpu::{Gpu, Target};
     use engine_render::groups::LayerGroup;
     use engine_render::image::Image;
-    use engine_render::light::LightRange;
+    use engine_render::light::{Light, LightRange, PointLight};
     use engine_render::renderer::Renderer;
     use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
     use engine_render::transform::Transform;
@@ -41,7 +41,6 @@ mod native {
     const PARALLAX: [f64; 3] = [0.5, 1.0, 1.2];
     const LAYERS: [i32; 3] = [-25, 0, 25];
     const NAMES: [&str; 3] = ["background", "playfield", "foreground"];
-    const LAMP: TextureId = TextureId(990);
 
     /// How far a card's world lies from the reference's grid, so its center sits at the screen's
     /// center with the camera on (64, 64).
@@ -62,16 +61,21 @@ mod native {
     #[derive(Clone, Copy, PartialEq)]
     enum Across {
         Alone,
-        Shared,
         Injected(f32),
-        Coupled(f32),
+        /// D with depth: the playfield's lights injected into the other two at strength 1 across
+        /// the gaps between the receivers' planes (only the lamp's layer, so what arrives is the
+        /// lamp's alone).
+        Deep,
     }
+
+    /// The depth of each card's receivers, back to front: the background's sit 59 deep, in front
+    /// of its face; the playfield's on it; the leaf's at its slab's middle.
+    const DEPTHS: [f64; 3] = [59.0, 0.0, 64.0 / 1.2 - 64.0];
 
     fn gi(across: Across) -> Gi {
         let domain = GiDomain::group(0..=2);
         let domain = match across {
             Across::Alone => domain,
-            Across::Shared => domain.shared(),
             Across::Injected(s) => {
                 let mut d = domain;
                 for from in 0..3 {
@@ -85,11 +89,12 @@ mod native {
             }
             // Neighbours, both ways: the background and the playfield, the playfield and the
             // foreground.
-            Across::Coupled(s) => domain
-                .couple(0, 1, s)
-                .couple(1, 0, s)
-                .couple(1, 2, s)
-                .couple(2, 1, s),
+            Across::Deep => {
+                let gap = |to: usize| (DEPTHS[to] - DEPTHS[1]).abs() as f32;
+                domain
+                    .inject_at(1, 0, 1.0, gap(0))
+                    .inject_at(1, 2, 1.0, gap(2))
+            }
         };
         Gi {
             preset: FULL,
@@ -170,20 +175,6 @@ mod native {
             .collect()
     }
 
-    fn lamp_art() -> Image {
-        let n = 32u32;
-        let mut rgba = vec![0u8; (n * n * 4) as usize];
-        for y in 0..n {
-            for x in 0..n {
-                let (dx, dy) = (x as f64 + 0.5 - 16.0, y as f64 + 0.5 - 16.0);
-                let a = (16.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
-                let i = 4 * (y * n + x) as usize;
-                rgba[i..i + 4].copy_from_slice(&[255, 255, 255, (a * 255.0).round() as u8]);
-            }
-        }
-        Image::new((n, n), rgba).unwrap()
-    }
-
     type Cards = Vec<Vec<(GiNode, TextureId, Image)>>;
 
     fn scene_of(reference: &LayeredScene, cards: &Cards) -> Scene {
@@ -225,27 +216,19 @@ mod native {
                 scene.set_gi(handle, Some(*node)).unwrap();
             }
         }
-        // The reference's lamp, a sphere of radius 3, as a disc emitter where it is.
+        // The reference's lamp as a point light where it is: 3b's falloff with a core of its radius
+        // falls as the inverse square past it, as the reference's sphere does.
         for (k, lamp) in &reference.lamps {
-            let r = lamp.radius;
-            let visual = Visual::Sprite(Sprite {
-                texture: LAMP,
-                source: Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: 32.0,
-                    height: 32.0,
-                },
-                size: (2.0 * r, 2.0 * r),
-                anchor: (0.5, 0.5),
-                tint: Color::WHITE,
-            });
-            let at = Transform::at(lamp.center[0] + offset(*k), lamp.center[1] + offset(*k));
-            let handle = scene.add(Pass::World, None, LAYERS[*k], visual, at);
             let [r, g, b] = lamp.radiance.map(|v| v as f32);
-            let node = GiNode::emitter(Color::linear(r, g, b, 1.0))
-                .albedo(Color::linear(0.0, 0.0, 0.0, 1.0));
-            scene.set_gi(handle, Some(node)).unwrap();
+            let point = PointLight::new(Color::linear(r, g, b, 1.0), 400.0, lamp.radius);
+            let at = Transform::at(lamp.center[0] + offset(*k), lamp.center[1] + offset(*k));
+            scene.add(
+                Pass::World,
+                None,
+                LAYERS[*k],
+                Visual::Light(Light::Point(point)),
+                at,
+            );
         }
         scene
     }
@@ -261,7 +244,6 @@ mod native {
     ) -> Result<Vec<f64>, String> {
         let mut renderer = Renderer::with_samples(gpu, 1)?;
         let mut atlas = AtlasBuilder::new(0);
-        atlas.add(LAMP, lamp_art());
         for card in cards {
             for (_, id, art) in card {
                 atlas.add(*id, art.clone());
@@ -285,11 +267,7 @@ mod native {
             } else {
                 1
             };
-            // A shared domain lies in the playfield's world, where its cards sit at no offset.
-            let (group, shift) = match across {
-                Across::Shared => (1, offset(1)),
-                _ => (k, offset(k)),
-            };
+            let (group, shift) = (k, offset(k));
             let d = block_on(renderer.read_gi_inputs(gpu, group))?.domain;
             // The surface light: what receivers read, and where coupling (C) adds.
             let values = block_on(renderer.read_gi_surface(gpu, group))?;
@@ -313,11 +291,8 @@ mod native {
         let gpu = engine_testkit::pixels::gpu(Rasterizer::Warp)?;
         let target = Target::new(&gpu, reference.size);
         let alone = receivers(&gpu, &reference, &cards, Across::Alone, &target)?;
-        let shared = receivers(&gpu, &reference, &cards, Across::Shared, &target)?;
         let injected = receivers(&gpu, &reference, &cards, Across::Injected(1.0), &target)?;
-        let coupled = receivers(&gpu, &reference, &cards, Across::Coupled(1.0), &target)?;
-        // C at the strength its behind-the-playfield receivers matched at (0.04).
-        let fitted = receivers(&gpu, &reference, &cards, Across::Coupled(0.04), &target)?;
+        let deep = receivers(&gpu, &reference, &cards, Across::Deep, &target)?;
         // Units: each side's playfield light at its receiver by the lamp.
         let unit_ref = from(0, 1);
         let unit_gpu = alone[0];
@@ -325,27 +300,23 @@ mod native {
             "red light at the reference's receivers, in units of the playfield's own light by the lamp \
              (WARP, full scale):"
         );
-        println!(
-            "  receiver: reference total (back, play, front) | A | B | D at 1 | C at 1 | C at 0.04"
-        );
+        println!("  receiver: reference total (back, play, front) | A | D at 1 | D with depth");
         for (r, (name, _)) in LAYERED_RECEIVERS.iter().enumerate() {
             let total: f64 = (0..3).map(|s| from(r, s)).sum();
             println!(
-                "  {name}: {:.4} ({:.4}, {:.4}, {:.4}) | {:.4} | {:.4} | {:.4} | {:.4} | {:.4}",
+                "  {name}: {:.4} ({:.4}, {:.4}, {:.4}) | {:.4} | {:.4} | {:.4}",
                 total / unit_ref,
                 from(r, 0) / unit_ref,
                 from(r, 1) / unit_ref,
                 from(r, 2) / unit_ref,
                 alone[r] / unit_gpu,
-                shared[r] / unit_gpu,
                 injected[r] / unit_gpu,
-                coupled[r] / unit_gpu,
-                fitted[r] / unit_gpu
+                deep[r] / unit_gpu
             );
         }
         // D's injected and C's coupled light are each at 1 less A; the strength that matches is the
         // reference's light from the other cards over it, per receiver.
-        for (option, at_one) in [("D", &injected), ("C", &coupled)] {
+        for (option, at_one) in [("D", &injected), ("D with depth", &deep)] {
             println!(
                 "  {option}'s matching strength (reference's light from the other cards / added at 1):"
             );

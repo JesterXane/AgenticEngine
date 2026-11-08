@@ -4268,3 +4268,61 @@ pub fn check_gi_height_reference(share: &[f64]) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// M11's two-group scene (`DECISIONS.md`, "3b-GI M11, light across layer groups"), at full scale in
+/// a 192 x 128 target with the view on world (20, 0): a back group (layers -20 to -11) and a front
+/// group (-10 to 10), both moving with the camera, each a GI domain; a point light in the front
+/// group at (0, 0) (radius 300, core 8), injected into the back group across `gap` world units
+/// if given (D with depth), else not at all.
+pub fn draw_gi_depth_light(gpu: &Gpu, renderer: &mut Renderer, target: &Target, gap: Option<f32>) {
+    use engine_render::light::{Light, LightRange, PointLight};
+    renderer
+        .set_groups(vec![LayerGroup::new(-20..=-11), LayerGroup::new(-10..=10)])
+        .unwrap();
+    let domain = match gap {
+        Some(gap) => GiDomain::group(0..=1).inject_at(1, 0, 1.0, gap),
+        None => GiDomain::group(0..=1),
+    };
+    renderer
+        .set_gi(Some(Gi {
+            preset: GI_FULL,
+            domains: vec![domain],
+            bounce: 0.0,
+            rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene
+        .set_lighting(vec![LightRange::new(-20..=10, Color::BLACK)])
+        .unwrap();
+    scene.teleport_view(View {
+        center: (20.0, 0.0),
+        zoom: 1.0,
+    });
+    let lamp = PointLight::new(Color::linear(4.0, 4.0, 4.0, 1.0), 300.0, 8.0);
+    let light = Visual::Light(Light::Point(lamp));
+    scene.add(Pass::World, None, 0, light, Transform::at(0.0, 0.0));
+    let viewport = (target.size.0 as f64, target.size.1 as f64);
+    for _ in 0..3 {
+        let frame = scene.frame(1.0, viewport);
+        renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+    }
+}
+
+/// The red surface light of group `group` at world (`x`, `y`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn gi_surface_at(gpu: &Gpu, renderer: &Renderer, group: usize, x: f64, y: f64) -> f64 {
+    use engine_testkit::pixels::block_on;
+    let d = block_on(renderer.read_gi_inputs(gpu, group))
+        .unwrap()
+        .domain;
+    let surface = block_on(renderer.read_gi_surface(gpu, group)).unwrap();
+    let tx = ((x - d.origin.0) / d.texel).floor() as u32;
+    let ty = ((y - d.origin.1) / d.texel).floor() as u32;
+    surface[(ty * d.size.0 + tx) as usize][0] as f64
+}

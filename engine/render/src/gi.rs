@@ -75,38 +75,33 @@ impl GiPreset {
 /// Layer groups (by their index in [`crate::renderer::Renderer::set_groups`]) that get GI, how
 /// the domain treats height, and how light crosses between its groups.
 ///
-/// Light across layer groups (M11; `DECISIONS.md`, "3b-GI M11, light across layer groups") is
-/// being measured: by default each group has its own domain and its light stays in it (design
-/// 4.7's option A); [`GiDomain::shared`] is option B, [`GiDomain::inject`] option D and
-/// [`GiDomain::couple`] option C. The owner keeps one after the measurements. Natively only, for
-/// now.
+/// Light across layer groups (M11; `DECISIONS.md`, "3b-GI M11, light across layer groups"): each
+/// group has its own domain, and its light stays in it unless an injection carries it into
+/// another's (design 4.7's option D, with depth: the owner's choice after measuring A to D).
+/// Natively only, for now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GiDomain {
     pub first: usize,
     pub last: usize,
     pub heights: GiHeights,
-    /// Option B: the groups share one domain, in the space of the first of them that moves and
-    /// zooms with the camera (else the first), each group's art occluding and emitting there by
-    /// its own ranges, placed where it appears on screen; each group reads it where it appears.
-    pub shared: bool,
-    /// Option D: each group keeps its own domain, and each injection adds the light a group's
-    /// emitters and lights give into another group's domain, where they appear on screen, at a
-    /// strength. No shadow crosses.
+    /// Each injection adds the light a group's emitters and lights give into another group's
+    /// domain, where they appear on screen, at a strength. No shadow crosses.
     pub injections: Vec<GiInjection>,
-    /// Option C, a thin volume: each group keeps its own domain, and each coupling adds a
-    /// neighbouring group's surface light, where it appears on screen, to another's at a
-    /// strength: this frame's from a group behind, last frame's from one in front.
-    pub couplings: Vec<GiInjection>,
 }
 
-/// One group's light reaching another's: its emitters and lights ([`GiDomain::inject`]), or its
-/// surface light ([`GiDomain::couple`]).
+/// One group's emitters and lights reaching another's domain ([`GiDomain::inject`],
+/// [`GiDomain::inject_at`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GiInjection {
     pub from: usize,
     pub to: usize,
     /// Finite and at least 0: 1 adds them at their own brightness.
     pub strength: f32,
+    /// How far behind or in front of `from`'s plane `to`'s lies, in `to`'s world units, finite and
+    /// at least 0 (`DECISIONS.md`, "3b-GI M11", D with depth): a point or spot light then arrives
+    /// as a light that far off the plane, spreading smoothly, rather than where it stands. 0 keeps
+    /// it on the plane. Emitting art arrives on the plane either way.
+    pub gap: f32,
 }
 
 impl GiDomain {
@@ -116,9 +111,7 @@ impl GiDomain {
             first: *groups.start(),
             last: *groups.end(),
             heights: GiHeights::Flat,
-            shared: false,
             injections: Vec::new(),
-            couplings: Vec::new(),
         }
     }
 
@@ -128,23 +121,27 @@ impl GiDomain {
         self
     }
 
-    /// The same groups sharing one domain (option B).
-    pub fn shared(mut self) -> GiDomain {
-        self.shared = true;
-        self
-    }
-
     /// The same groups, with group `from`'s emitters and lights also lighting group `to`'s
     /// domain at `strength` (option D).
     pub fn inject(mut self, from: usize, to: usize, strength: f32) -> GiDomain {
-        self.injections.push(GiInjection { from, to, strength });
+        self.injections.push(GiInjection {
+            from,
+            to,
+            strength,
+            gap: 0.0,
+        });
         self
     }
 
-    /// The same groups, with group `from`'s surface light also lighting group `to` at `strength`
-    /// (option C).
-    pub fn couple(mut self, from: usize, to: usize, strength: f32) -> GiDomain {
-        self.couplings.push(GiInjection { from, to, strength });
+    /// As [`GiDomain::inject`], with `to`'s plane `gap` world units off `from`'s: its point and
+    /// spot lights arrive as lights that far away (D with depth).
+    pub fn inject_at(mut self, from: usize, to: usize, strength: f32, gap: f32) -> GiDomain {
+        self.injections.push(GiInjection {
+            from,
+            to,
+            strength,
+            gap,
+        });
         self
     }
 
@@ -995,7 +992,7 @@ impl Gi {
             if k > 0 && d.first <= domains[k - 1].last {
                 return Err(format!("GI domains overlap at group {}", d.first));
             }
-            for i in d.injections.iter().chain(&d.couplings) {
+            for i in &d.injections {
                 if !(d.has(i.from) && d.has(i.to)) || i.from == i.to {
                     return Err(format!(
                         "GI injection {} to {} isn't between two of the domain's groups",
@@ -1008,9 +1005,12 @@ impl Gi {
                         i.strength
                     ));
                 }
-            }
-            if d.shared && !(d.injections.is_empty() && d.couplings.is_empty()) {
-                return Err("a shared GI domain has no injections or couplings".into());
+                if !(i.gap.is_finite() && i.gap >= 0.0) {
+                    return Err(format!(
+                        "GI injection gap {} isn't finite and at least 0",
+                        i.gap
+                    ));
+                }
             }
         }
         let q = self.preset.quality();

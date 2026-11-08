@@ -1,9 +1,10 @@
 //! What 3b-GI M11's options cost on this machine's GPU (`DECISIONS.md`, "3b-GI M11, light across
 //! layer groups"; design 4.7): `cargo run -p gi-level --bin gi-level-m11-times --release`. The
 //! sample level's shaft view at Medium, 1920×1080, with GI on 1, 2 and 3 of its groups (the cavern;
-//! the far group and the cavern; all three), each way light crosses: A, each group alone; B, one
-//! shared domain; D, each group alone plus every group's emitters injected into the others at
-//! strength 1; C, each group alone plus its neighbours' surface light coupled in. The far group is marked emissive-only, a backdrop. Rounds alternate the options, so heat affects all alike; it prints the median GPU
+//! the far group and the cavern; all three), each way light crosses: A, each group alone; D, each
+//! group alone plus every group's emitters injected into the others at strength 1; and D with depth
+//! (Z), the same across gaps. The far group is marked emissive-only, a backdrop. Rounds alternate
+//! the options, so heat affects all alike; it prints the median GPU
 //! milliseconds of GI's passes over the settled half of 60 frames, and GI's memory.
 
 use engine_render::color::Color;
@@ -54,7 +55,6 @@ fn median(mut values: Vec<f64>) -> f64 {
 fn settings(first: usize, last: usize, option: char) -> Gi {
     let mut domain = GiDomain::group(first..=last);
     match option {
-        'B' => domain = domain.shared(),
         'D' => {
             for from in first..=last {
                 for to in first..=last {
@@ -64,10 +64,16 @@ fn settings(first: usize, last: usize, option: char) -> Gi {
                 }
             }
         }
-        // Neighbours both ways, at a strength that doesn't feed back (its cost doesn't depend on it).
-        'C' => {
-            for g in first..last {
-                domain = domain.couple(g, g + 1, 0.04).couple(g + 1, g, 0.04);
+        // D with depth: every pair, across a gap of 32 world units a step back or forward (the cost
+        // doesn't depend on it).
+        'Z' => {
+            for from in first..=last {
+                for to in first..=last {
+                    if from != to {
+                        let gap = 32.0 * from.abs_diff(to) as f32;
+                        domain = domain.inject_at(from, to, 1.0, gap);
+                    }
+                }
             }
         }
         _ => {}
@@ -149,7 +155,7 @@ fn run() -> Result<(), String> {
             let options: &[char] = if first == last {
                 &['A']
             } else {
-                &['A', 'B', 'D', 'C']
+                &['A', 'D', 'Z']
             };
             for &option in options {
                 let (ms, mib) = times(&gpu, &target, settings(first, last, option))?;
