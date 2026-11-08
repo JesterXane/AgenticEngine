@@ -2,8 +2,9 @@
 //! design 4.7 and 6.3): the CPU reference's layered diorama (a background card at parallax 0.5
 //! with a cool glow, the playfield with ground, two pillars and a warm lamp, foreground leaves at
 //! parallax 1.2) as three layer groups, each card drawn where it appears on screen, on WARP at
-//! full scale. Under options A (each group alone), B (one shared domain) and D (each group, plus
-//! every group's emitters injected into the others at a strength), each of the reference's six
+//! full scale. Under options A (each group alone), B (one shared domain), D (each group, plus
+//! every group's emitters injected into the others at a strength) and C (each group, plus its
+//! neighbours' surface light coupled in at a strength), each of the reference's six
 //! receivers' light, in units of the playfield's own light at its receiver by the lamp, against
 //! the reference's (`layers.bin`, light by source layer), and the strength per (from, to) pair at
 //! which D's injected light would match the reference's.
@@ -63,6 +64,7 @@ mod native {
         Alone,
         Shared,
         Injected(f32),
+        Coupled(f32),
     }
 
     fn gi(across: Across) -> Gi {
@@ -81,6 +83,13 @@ mod native {
                 }
                 d
             }
+            // Neighbours, both ways: the background and the playfield, the playfield and the
+            // foreground.
+            Across::Coupled(s) => domain
+                .couple(0, 1, s)
+                .couple(1, 0, s)
+                .couple(1, 2, s)
+                .couple(2, 1, s),
         };
         Gi {
             preset: FULL,
@@ -282,7 +291,8 @@ mod native {
                 _ => (k, offset(k)),
             };
             let d = block_on(renderer.read_gi_inputs(gpu, group))?.domain;
-            let values = block_on(renderer.read_gi_irradiance(gpu, group))?;
+            // The surface light: what receivers read, and where coupling (C) adds.
+            let values = block_on(renderer.read_gi_surface(gpu, group))?;
             let x = ((p[0] + shift - d.origin.0) / d.texel).floor() as u32;
             let y = ((p[1] + shift - d.origin.1) / d.texel).floor() as u32;
             out.push(values[(y * d.size.0 + x) as usize][0] as f64);
@@ -305,6 +315,9 @@ mod native {
         let alone = receivers(&gpu, &reference, &cards, Across::Alone, &target)?;
         let shared = receivers(&gpu, &reference, &cards, Across::Shared, &target)?;
         let injected = receivers(&gpu, &reference, &cards, Across::Injected(1.0), &target)?;
+        let coupled = receivers(&gpu, &reference, &cards, Across::Coupled(1.0), &target)?;
+        // C at the strength its behind-the-playfield receivers matched at (0.04).
+        let fitted = receivers(&gpu, &reference, &cards, Across::Coupled(0.04), &target)?;
         // Units: each side's playfield light at its receiver by the lamp.
         let unit_ref = from(0, 1);
         let unit_gpu = alone[0];
@@ -312,43 +325,49 @@ mod native {
             "red light at the reference's receivers, in units of the playfield's own light by the lamp \
              (WARP, full scale):"
         );
-        println!("  receiver: reference total (back, play, front) | A | B | D at 1");
+        println!(
+            "  receiver: reference total (back, play, front) | A | B | D at 1 | C at 1 | C at 0.04"
+        );
         for (r, (name, _)) in LAYERED_RECEIVERS.iter().enumerate() {
             let total: f64 = (0..3).map(|s| from(r, s)).sum();
             println!(
-                "  {name}: {:.4} ({:.4}, {:.4}, {:.4}) | {:.4} | {:.4} | {:.4}",
+                "  {name}: {:.4} ({:.4}, {:.4}, {:.4}) | {:.4} | {:.4} | {:.4} | {:.4} | {:.4}",
                 total / unit_ref,
                 from(r, 0) / unit_ref,
                 from(r, 1) / unit_ref,
                 from(r, 2) / unit_ref,
                 alone[r] / unit_gpu,
                 shared[r] / unit_gpu,
-                injected[r] / unit_gpu
+                injected[r] / unit_gpu,
+                coupled[r] / unit_gpu,
+                fitted[r] / unit_gpu
             );
         }
-        // D's injected light is D at 1 less A; the strength that matches is the reference's light
-        // from the other layer over it, per receiver.
-        println!(
-            "  D's matching strength (reference's light from the other card / injected at 1):"
-        );
-        for (r, (name, p)) in LAYERED_RECEIVERS.iter().enumerate() {
-            let own = if p[2] > 30.0 {
-                0
-            } else if p[2] < -1.0 {
-                2
-            } else {
-                1
-            };
-            let injected_light = (injected[r] - alone[r]) / unit_gpu;
-            let other: f64 = (0..3)
-                .filter(|&s| s != own)
-                .map(|s| from(r, s))
-                .sum::<f64>()
-                / unit_ref;
-            if injected_light > 1e-9 {
-                println!("    {name} ({}): {:.4}", NAMES[own], other / injected_light);
-            } else {
-                println!("    {name} ({}): nothing injected", NAMES[own]);
+        // D's injected and C's coupled light are each at 1 less A; the strength that matches is the
+        // reference's light from the other cards over it, per receiver.
+        for (option, at_one) in [("D", &injected), ("C", &coupled)] {
+            println!(
+                "  {option}'s matching strength (reference's light from the other cards / added at 1):"
+            );
+            for (r, (name, p)) in LAYERED_RECEIVERS.iter().enumerate() {
+                let own = if p[2] > 30.0 {
+                    0
+                } else if p[2] < -1.0 {
+                    2
+                } else {
+                    1
+                };
+                let added = (at_one[r] - alone[r]) / unit_gpu;
+                let other: f64 = (0..3)
+                    .filter(|&s| s != own)
+                    .map(|s| from(r, s))
+                    .sum::<f64>()
+                    / unit_ref;
+                if added > 1e-9 {
+                    println!("    {name} ({}): {:.4}", NAMES[own], other / added);
+                } else {
+                    println!("    {name} ({}): nothing added", NAMES[own]);
+                }
             }
         }
         Ok(())

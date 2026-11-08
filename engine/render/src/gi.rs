@@ -77,8 +77,9 @@ impl GiPreset {
 ///
 /// Light across layer groups (M11; `DECISIONS.md`, "3b-GI M11, light across layer groups") is
 /// being measured: by default each group has its own domain and its light stays in it (design
-/// 4.7's option A); [`GiDomain::shared`] is option B and [`GiDomain::inject`] option D. The owner
-/// keeps one after the measurements. Natively only, for now.
+/// 4.7's option A); [`GiDomain::shared`] is option B, [`GiDomain::inject`] option D and
+/// [`GiDomain::couple`] option C. The owner keeps one after the measurements. Natively only, for
+/// now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GiDomain {
     pub first: usize,
@@ -92,9 +93,14 @@ pub struct GiDomain {
     /// emitters and lights give into another group's domain, where they appear on screen, at a
     /// strength. No shadow crosses.
     pub injections: Vec<GiInjection>,
+    /// Option C, a thin volume: each group keeps its own domain, and each coupling adds a
+    /// neighbouring group's surface light, where it appears on screen, to another's at a
+    /// strength: this frame's from a group behind, last frame's from one in front.
+    pub couplings: Vec<GiInjection>,
 }
 
-/// One group's emitters and lights lighting another group's domain ([`GiDomain::inject`]).
+/// One group's light reaching another's: its emitters and lights ([`GiDomain::inject`]), or its
+/// surface light ([`GiDomain::couple`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GiInjection {
     pub from: usize,
@@ -112,6 +118,7 @@ impl GiDomain {
             heights: GiHeights::Flat,
             shared: false,
             injections: Vec::new(),
+            couplings: Vec::new(),
         }
     }
 
@@ -131,6 +138,13 @@ impl GiDomain {
     /// domain at `strength` (option D).
     pub fn inject(mut self, from: usize, to: usize, strength: f32) -> GiDomain {
         self.injections.push(GiInjection { from, to, strength });
+        self
+    }
+
+    /// The same groups, with group `from`'s surface light also lighting group `to` at `strength`
+    /// (option C).
+    pub fn couple(mut self, from: usize, to: usize, strength: f32) -> GiDomain {
+        self.couplings.push(GiInjection { from, to, strength });
         self
     }
 
@@ -981,7 +995,7 @@ impl Gi {
             if k > 0 && d.first <= domains[k - 1].last {
                 return Err(format!("GI domains overlap at group {}", d.first));
             }
-            for i in &d.injections {
+            for i in d.injections.iter().chain(&d.couplings) {
                 if !(d.has(i.from) && d.has(i.to)) || i.from == i.to {
                     return Err(format!(
                         "GI injection {} to {} isn't between two of the domain's groups",
@@ -995,8 +1009,8 @@ impl Gi {
                     ));
                 }
             }
-            if d.shared && !d.injections.is_empty() {
-                return Err("a shared GI domain has no injections".into());
+            if d.shared && !(d.injections.is_empty() && d.couplings.is_empty()) {
+                return Err("a shared GI domain has no injections or couplings".into());
             }
         }
         let q = self.preset.quality();

@@ -3,7 +3,7 @@
 //! sample level's shaft view at Medium, 1920×1080, with GI on 1, 2 and 3 of its groups (the cavern;
 //! the far group and the cavern; all three), each way light crosses: A, each group alone; B, one
 //! shared domain; D, each group alone plus every group's emitters injected into the others at
-//! strength 1. The far group is marked emissive-only, a backdrop. Rounds alternate the options, so heat affects all alike; it prints the median GPU
+//! strength 1; C, each group alone plus its neighbours' surface light coupled in. The far group is marked emissive-only, a backdrop. Rounds alternate the options, so heat affects all alike; it prints the median GPU
 //! milliseconds of GI's passes over the settled half of 60 frames, and GI's memory.
 
 use engine_render::color::Color;
@@ -62,6 +62,12 @@ fn settings(first: usize, last: usize, option: char) -> Gi {
                         domain = domain.inject(from, to, 1.0);
                     }
                 }
+            }
+        }
+        // Neighbours both ways, at a strength that doesn't feed back (its cost doesn't depend on it).
+        'C' => {
+            for g in first..last {
+                domain = domain.couple(g, g + 1, 0.04).couple(g + 1, g, 0.04);
             }
         }
         _ => {}
@@ -143,7 +149,7 @@ fn run() -> Result<(), String> {
             let options: &[char] = if first == last {
                 &['A']
             } else {
-                &['A', 'B', 'D']
+                &['A', 'B', 'D', 'C']
             };
             for &option in options {
                 let (ms, mib) = times(&gpu, &target, settings(first, last, option))?;

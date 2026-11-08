@@ -1867,6 +1867,25 @@ fn walked(start: vec2<i32>, size: vec2<i32>) -> vec4<f32> {
 }
 "#;
 
+/// M11's option C, a thin volume (`DECISIONS.md`, "3b-GI M11, light across layer groups"): a
+/// neighbouring group's surface light (`source`), where it appears on screen, at a strength, added
+/// into this group's surface light. rect = (a, b, c, d) and taps[0].xy = (e, f) map this domain's
+/// texel position to the neighbour's UV (x' = a x + c y + e, y' = b x + d y + f); taps[0].z is
+/// the strength. Nothing comes from outside the neighbour's domain; the sky isn't coupled.
+const GI_COUPLE_FS: &str = r#"
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let p = in.position.xy;
+    let m = params.rect;
+    let e = params.taps[0];
+    let uv = vec2(m.x * p.x + m.z * p.y + e.x, m.y * p.x + m.w * p.y + e.y);
+    if any(uv < vec2(0.0)) || any(uv > vec2(1.0)) {
+        return vec4(0.0);
+    }
+    let c = textureSampleLevel(source, source_sampler, uv, 0.0);
+    return vec4(c.rgb * e.z, 0.0);
+}
+"#;
+
 /// P8's upsample (`DECISIONS.md`, "3b-GI M3, the read pass"): the surface light at each pixel of a
 /// group's target, bilinear between GI texels, dropping samples inside an occluder (opacity ≥ 0.5)
 /// the pixel isn't in (design 3.2). `source` is the surface light; `in.uv` the domain's
@@ -3698,6 +3717,8 @@ enum Kind {
     /// K2's lights over one, adding to both.
     GiCascadeHeights,
     GiCascadeLightsHeights,
+    /// A neighbouring group's surface light added to a group's (M11's option C).
+    GiCouple,
 }
 
 /// Which of GI's inject targets a pipeline writes.
@@ -5689,6 +5710,7 @@ impl Renderer {
                 }
             ),
             Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_INTEGRATE_FS}"),
+            Kind::GiCouple => format!("{OFFSCREEN_SHADER}{GI_COUPLE_FS}"),
             Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_SURFACE_FS}"),
             Kind::GiRead => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_READ_FS}"),
             Kind::GiLitRays => format!(
@@ -6084,6 +6106,17 @@ impl Renderer {
                     Some(&self.gi_cascade_layout),
                     Some(&self.gi_bounce_layout),
                 ],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: Some(ADD),
+                samples,
+            },
+            Kind::GiCouple => PipelineDesc {
+                label: "gi couple",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: &[Some(&self.composite_layout), Some(&self.params_layout)],
                 buffers: &[],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: Some(ADD),
@@ -8122,6 +8155,61 @@ impl Renderer {
                 }
             })
             .collect();
+        // M11's option C: each group's couplings, (the neighbour's position in `groups`, its slot):
+        // the map from this domain's texels to the neighbour's UV where they appear on screen.
+        let gi_couplings: Vec<Vec<(usize, usize)>> = (0..groups.len())
+            .map(|i| {
+                let (Some(index), Some((_, domain))) = (gi_index[i], gi_domains[i]) else {
+                    return Vec::new();
+                };
+                let Some(spec) = gi_spec(index).filter(|_| !cfg!(target_arch = "wasm32")) else {
+                    return Vec::new();
+                };
+                let mut out = Vec::new();
+                for c in spec.couplings.iter().filter(|c| c.to == index) {
+                    let Some(j) = (0..groups.len()).find(|&j| gi_index[j] == Some(c.from)) else {
+                        continue;
+                    };
+                    let Some((_, from)) = gi_domains[j] else {
+                        continue;
+                    };
+                    let texel = crate::transform::Affine {
+                        m: [
+                            domain.texel,
+                            0.0,
+                            0.0,
+                            domain.texel,
+                            domain.origin.0,
+                            domain.origin.1,
+                        ],
+                    };
+                    let across = crate::gi::gi_across(
+                        groups[i].frame.world.view,
+                        groups[j].frame.world.view,
+                    );
+                    let (w, h) = (
+                        from.texel * from.size.0 as f64,
+                        from.texel * from.size.1 as f64,
+                    );
+                    let uv = crate::transform::Affine {
+                        m: [
+                            1.0 / w,
+                            0.0,
+                            0.0,
+                            1.0 / h,
+                            -from.origin.0 / w,
+                            -from.origin.1 / h,
+                        ],
+                    };
+                    let m = uv.then_local(across).then_local(texel).m.map(|v| v as f32);
+                    let size = [domain.size.0 as f32, domain.size.1 as f32];
+                    let taps = [[m[4], m[5], c.strength, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]];
+                    params_slots.push(gi_params([m[0], m[1], m[2], m[3]], size, 0.0, 0.0, taps));
+                    out.push((j, params_slots.len() - 1));
+                }
+                out
+            })
+            .collect();
         // A GI debug view's slot: the map from the group target's UV to its domain's, through
         // the group's view (a scale and a shift), and the view's scale.
         // A group sharing another's domain (M11's option B) maps through that group's view, so it
@@ -8570,6 +8658,9 @@ impl Renderer {
                 self.pipeline(gpu, Kind::GiCascadeHeights, half, 1);
                 self.pipeline(gpu, Kind::GiCascadeLightsHeights, half, 1);
             }
+            if !gi_couplings[i].is_empty() {
+                self.pipeline(gpu, Kind::GiCouple, wgpu::TextureFormat::Rgba16Float, 1);
+            }
             self.pipeline(gpu, Kind::GiMarks, gi_emission, 1);
             self.pipeline(gpu, Kind::GiSeed, self.gi_seed_format, 1);
             self.pipeline(gpu, Kind::GiJump, self.gi_seed_format, 1);
@@ -8967,13 +9058,14 @@ impl Renderer {
                     let query = timer.begin_pass(label, &mut encoder);
                     {
                         // Lights add over the level the main pass just drew.
-                        let load =
-                            if matches!(kind, Kind::GiCascadeLights | Kind::GiCascadeLightsHeights)
-                            {
-                                wgpu::LoadOp::Load
-                            } else {
-                                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                            };
+                        let load = if matches!(
+                            kind,
+                            Kind::GiCascadeLights | Kind::GiCascadeLightsHeights | Kind::GiCouple
+                        ) {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                        };
                         let mut pass = match also {
                             // A tinted level also writes its colour transmittance (M9).
                             Some(also) => {
@@ -9142,6 +9234,13 @@ impl Renderer {
                         *gather,
                         None,
                     );
+                    // M11's option C: neighbours' surface light coupled in.
+                    for &(j, slot) in &gi_couplings[i] {
+                        if let Some(from) = self.gi_inputs[j].as_ref() {
+                            let binds = [&from.surface_bind];
+                            field_pass("gi couple", surface, Kind::GiCouple, &binds, slot, None);
+                        }
+                    }
                 }
             }
             // A GI group's light target holds the surface light, read once per pixel; another
