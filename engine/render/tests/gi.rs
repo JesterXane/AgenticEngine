@@ -877,7 +877,8 @@ fn gi_batches_carry_each_item_in_domain_texels_with_its_role() {
     // 64 art texels over 4 GI texels: 16 a texel, mip level 4.
     assert_eq!(rock_i.fog, [1.0, 0.5, 0.0, 0.0]);
     assert_eq!(rock_i.fog_ramp, [0.0, 0.0, 0.0, 4.0]);
-    assert_eq!(rock_i.light, [0.0; 4]);
+    // No albedo override; light.w is its height, -1 for none (M10).
+    assert_eq!(rock_i.light, [0.0, 0.0, 0.0, -1.0]);
     assert_eq!(rock_i.motion, [0.0; 6], "GI items don't move");
     // Lava emits its color and occludes by its layer's rule.
     assert_eq!(lava_i.fog, [1.0, 0.5, 2.0, 0.0]);
@@ -885,7 +886,7 @@ fn gi_batches_carry_each_item_in_domain_texels_with_its_role() {
     // Glass: transmittance, its albedo overridden; 16 units = 8 texels, level 3.
     assert_eq!(glass_i.fog, [2.0, 0.0, 0.0, 1.0]);
     assert_eq!(glass_i.fog_ramp, [0.0, 0.0, 0.0, 3.0]);
-    assert_eq!(glass_i.light, [0.6, 0.8, 1.0, 0.0]);
+    assert_eq!(glass_i.light, [0.6, 0.8, 1.0, -1.0]);
     // The glow emits what it draws and never occludes.
     assert_eq!(glow_i.fog, [0.0, 0.0, 1.0, 0.0]);
     let _ = rock;
