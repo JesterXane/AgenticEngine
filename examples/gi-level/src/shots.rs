@@ -69,7 +69,7 @@ fn run() -> Result<(), String> {
             let mut renderer = Renderer::with_samples(&gpu, 4)?;
             load(&gpu, &mut renderer)?;
             renderer.set_groups(groups())?;
-            let quality = engine_render::gi::gi_auto_level(level);
+            let quality = engine_render::gi::internal::gi_auto_level(level);
             renderer.set_gi(Some(gi(GiPreset::Custom(quality))))?;
             let begun = std::time::Instant::now();
             const FRAMES: usize = 8;

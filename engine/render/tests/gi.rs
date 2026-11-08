@@ -3,9 +3,11 @@
 
 use engine_render::batch::{Region, Source, batch_gi};
 use engine_render::color::Color;
+use engine_render::gi::internal::{
+    Emission, Role, cascades, domain, domain_view, kind_at, role, validate,
+};
 use engine_render::gi::{
-    Emission, Gi, GiDomain, GiLayerKind, GiLayers, GiNode, GiPreset, GiQuality, GiSky, Occlusion,
-    Role, cascades, domain, domain_view, kind_at, role, validate,
+    Gi, GiDomain, GiLayerKind, GiLayers, GiNode, GiPreset, GiQuality, GiSky, Occlusion,
 };
 use engine_render::light::{Light, PointLight, Ray};
 use engine_render::scene::{
@@ -181,7 +183,7 @@ fn light_crosses_groups_only_within_a_domain() {
 fn light_crossing_groups_lands_where_it_appears_on_screen() {
     // M11: one group's world into another's through their views, so a point keeps its place on
     // screen. A playfield view and a background at parallax 0.5 (half the shift).
-    use engine_render::gi::gi_across;
+    use engine_render::gi::internal::gi_across;
     use engine_render::transform::Affine;
     let playfield = Affine {
         m: [2.0, 0.0, 0.0, 2.0, -100.0, -60.0],
@@ -375,7 +377,7 @@ fn a_medium_is_a_transmittance_node_that_scatters_its_color() {
 fn a_domains_fog_is_the_densest_on_the_layers_that_occlude() {
     // `DECISIONS.md`, "3b-GI M9, participating media", fog as a medium.
     use engine_render::fog::{Fog, FogRange};
-    use engine_render::gi::domain_fog;
+    use engine_render::gi::internal::domain_fog;
     let fog = |density: f64| Fog {
         densities: (density, density),
         ..Fog::flat(Color::linear(0.4, 0.5, 0.6, 1.0), 0.1)
@@ -425,7 +427,7 @@ fn a_domains_fog_is_the_densest_on_the_layers_that_occlude() {
 #[test]
 fn a_domains_fog_taps_put_its_heights_in_rows_and_tint_when_coloured() {
     use engine_render::fog::Fog;
-    use engine_render::gi::{Domain, medium_taps, medium_tints};
+    use engine_render::gi::internal::{Domain, medium_taps, medium_tints};
     let d = Domain {
         origin: (-100.0, -40.0),
         texel: 2.0,
@@ -1097,7 +1099,7 @@ fn light_rays_with_density_batch_as_dust_natively() {
 #[test]
 fn a_lights_height_reaches_its_table_row() {
     // M10: K2's table carries each light's height in GI texels, a fourth texel a row.
-    use engine_render::gi::{GI_LIGHT_ROW_BYTES, GI_LIGHT_TEXELS, gi_light_table};
+    use engine_render::gi::internal::{GI_LIGHT_ROW_BYTES, GI_LIGHT_TEXELS, gi_light_table};
     assert_eq!(GI_LIGHT_TEXELS, 4);
     let mut light = table_light(10.0, 10.0);
     light.color[3] = 12.5;
@@ -1207,7 +1209,7 @@ fn table_light(x: f32, y: f32) -> engine_render::batch::LightInstance {
 fn point_lights_cluster_by_touching_marks() {
     // `DECISIONS.md`, "3b-GI M3, part (e)": a mark reaches twice the light's range from it each
     // way, and touching marks share consecutive rows, transitively.
-    use engine_render::gi::gi_light_table;
+    use engine_render::gi::internal::gi_light_table;
     let lights = [
         table_light(10.0, 10.0),   // a
         table_light(30.0, 30.0),   // c, alone
@@ -1242,7 +1244,7 @@ fn point_lights_cluster_by_touching_marks() {
     );
     assert_eq!(table.skipped, 0);
     // A row's bytes: centre, core, radius; colour, count; cone; height (M10).
-    let row: Vec<f32> = table.row_bytes()[..engine_render::gi::GI_LIGHT_ROW_BYTES]
+    let row: Vec<f32> = table.row_bytes()[..engine_render::gi::internal::GI_LIGHT_ROW_BYTES]
         .as_chunks::<4>()
         .0
         .iter()
@@ -1254,12 +1256,13 @@ fn point_lights_cluster_by_touching_marks() {
             10.0, 10.0, 20.0, 100.0, 1.0, 0.5, 0.25, 3.0, 1.0, 0.0, -2.0, -1.0, 0.0, 0.0, 0.0, 0.0
         ]
     );
-    assert_eq!(engine_render::gi::GI_LIGHT_ROW_BYTES, 64);
+    assert_eq!(engine_render::gi::internal::GI_LIGHT_ROW_BYTES, 64);
 }
 
 #[test]
 fn light_marks_stop_at_what_a_half_float_holds() {
-    use engine_render::gi::{GI_MAX_LIGHTS, gi_light_table};
+    use engine_render::gi::GI_MAX_LIGHTS;
+    use engine_render::gi::internal::gi_light_table;
     assert_eq!(GI_MAX_LIGHTS, 2047);
     let lights: Vec<_> = (0..2050)
         .map(|k| {
@@ -1276,13 +1279,13 @@ fn light_marks_stop_at_what_a_half_float_holds() {
     assert_eq!(table.marks[2046].index, 2047.0);
     assert_eq!(
         table.row_bytes().len(),
-        2047 * engine_render::gi::GI_LIGHT_ROW_BYTES
+        2047 * engine_render::gi::internal::GI_LIGHT_ROW_BYTES
     );
 }
 
 #[test]
 fn light_marks_reach_further_at_wider_spacing() {
-    use engine_render::gi::{gi_light_table, gi_mark_reach, gi_mark_step};
+    use engine_render::gi::internal::{gi_light_table, gi_mark_reach, gi_mark_step};
     assert!((gi_mark_reach(1) - 6.1).abs() < 1e-5);
     assert!((gi_mark_reach(2) - 8.2).abs() < 1e-5);
     // The chord a ray at the light's range crosses in a mark, at least: 2 √(reach² − range²).
@@ -1302,7 +1305,7 @@ fn light_marks_reach_further_at_wider_spacing() {
 fn a_coarse_grid_says_how_far_marks_are() {
     // `DECISIONS.md`, "3b-GI M3, part (e)": cells of 16 texels, each its Chebyshev distance in cells
     // to the nearest marked cell.
-    use engine_render::gi::gi_light_table;
+    use engine_render::gi::internal::gi_light_table;
     let table = gi_light_table(&[table_light(24.0, 24.0)], (80, 48), 1);
     assert_eq!(table.grid_size, (5, 3));
     #[rustfmt::skip]
@@ -1328,7 +1331,7 @@ fn a_coarse_grid_says_how_far_marks_are() {
 fn a_domains_size_doesnt_change_while_panning() {
     // Its targets and its bounce history depend on it: a size that changed by a texel as the camera
     // panned would drop both every few frames.
-    use engine_render::gi::domain;
+    use engine_render::gi::internal::domain;
     use engine_render::scene::View;
     let quality = GiPreset::Medium.quality();
     let size = |center| domain(View { center, zoom: 1.0 }, (320.0, 180.0), 1.0, quality).size;
@@ -1379,7 +1382,7 @@ fn a_rim_must_be_finite_and_not_negative() {
 
 #[test]
 fn a_rims_fade_is_in_world_units_and_stays_within_the_fields_reach() {
-    use engine_render::gi::{GI_FIELD_REACH, GI_RIM_START, gi_rim_texels};
+    use engine_render::gi::internal::{GI_FIELD_REACH, GI_RIM_START, gi_rim_texels};
     assert_eq!(gi_rim_texels(10.0, 1.0), (GI_RIM_START, 10.0));
     assert_eq!(gi_rim_texels(10.0, 0.5), (GI_RIM_START, 20.0));
     assert_eq!(gi_rim_texels(10.0, 2.0), (GI_RIM_START, 5.0));
@@ -1394,7 +1397,7 @@ fn a_rims_fade_is_in_world_units_and_stays_within_the_fields_reach() {
 
 #[test]
 fn a_light_fades_in_across_the_margin() {
-    use engine_render::gi::gi_entry_fade;
+    use engine_render::gi::internal::gi_entry_fade;
     // A domain 160 by 120 at a 25% margin: a view of 106.67 by 80, margins 26.67 and 20 wide.
     let (size, margin) = ((160, 120), 0.25);
     // Anywhere in the view, all of it, up to its edge.
@@ -1420,7 +1423,7 @@ fn a_light_fades_in_across_the_margin() {
 
 #[test]
 fn a_small_shape_keeps_its_area_as_a_disc_and_a_big_one_doesnt_become_one() {
-    use engine_render::gi::{GI_LIGHT_DISC, gi_small_disc, gi_small_opaque_disc};
+    use engine_render::gi::internal::{GI_LIGHT_DISC, gi_small_disc, gi_small_opaque_disc};
     // An opaque square 2 wide looks 8 / π wide on average.
     let opaque = gi_small_opaque_disc(2.0, 2.0, 1.0).unwrap();
     assert!((2.0 * opaque - 8.0 / std::f32::consts::PI).abs() < 1e-5);
@@ -1442,7 +1445,7 @@ fn a_small_shape_keeps_its_area_as_a_disc_and_a_big_one_doesnt_become_one() {
 fn a_glow_as_a_disc_emits_the_same_total() {
     // A glow's total is emission × area × the world's units per texel. A disc of radiance L and
     // radius R subtends 2R over distance r, as a glow's total subtends over 2π r.
-    use engine_render::gi::gi_glow_as_disc;
+    use engine_render::gi::internal::gi_glow_as_disc;
     let (emission, radius, unit) = (3.0f32, 1.5f32, 2.0f32);
     let area = std::f32::consts::PI * radius * radius;
     let disc = gi_glow_as_disc(emission, radius, unit) * 2.0 * radius;
@@ -1451,7 +1454,7 @@ fn a_glow_as_a_disc_emits_the_same_total() {
 
 #[test]
 fn an_images_art_is_its_coverage_and_its_mean_where_it_covers() {
-    use engine_render::gi::GiArt;
+    use engine_render::gi::internal::GiArt;
     use engine_render::image::Image;
     // Half transparent black, half opaque white.
     let mut rgba = vec![0u8; 4 * 4];
@@ -1469,7 +1472,8 @@ fn an_images_art_is_its_coverage_and_its_mean_where_it_covers() {
 fn small_glowing_shapes_become_discs_up_to_the_budget() {
     use engine_render::batch::batch_gi_discs;
     use engine_render::color::Color;
-    use engine_render::gi::{GiArt, GiNode, GiPreset, domain, domain_view};
+    use engine_render::gi::internal::{GiArt, domain, domain_view};
+    use engine_render::gi::{GiNode, GiPreset};
     use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
     use engine_render::sway::Sway;
     use engine_render::transform::Transform;
@@ -1564,7 +1568,8 @@ fn ultra_is_full_scale_with_probes_one_apart() {
 
 #[test]
 fn the_auto_ladder_starts_at_the_presets_and_keeps_getting_dearer() {
-    use engine_render::gi::{GiPreset, gi_auto_cost, gi_auto_level};
+    use engine_render::gi::GiPreset;
+    use engine_render::gi::internal::{gi_auto_cost, gi_auto_level};
     assert_eq!(gi_auto_level(0), GiPreset::Low.quality());
     assert_eq!(gi_auto_level(1), GiPreset::Medium.quality());
     assert_eq!(gi_auto_level(2), GiPreset::High.quality());
@@ -1584,7 +1589,8 @@ fn the_auto_ladder_starts_at_the_presets_and_keeps_getting_dearer() {
 
 #[test]
 fn every_auto_level_is_a_valid_setting() {
-    use engine_render::gi::{Gi, GiDomain, GiPreset, GiSky, gi_auto_level};
+    use engine_render::gi::internal::gi_auto_level;
+    use engine_render::gi::{Gi, GiDomain, GiPreset, GiSky};
     for level in 0..32 {
         let settings = Gi {
             preset: GiPreset::Custom(gi_auto_level(level)),
@@ -1602,7 +1608,7 @@ fn every_auto_level_is_a_valid_setting() {
 
 #[test]
 fn a_machine_starts_from_its_type_and_the_web_stays_low() {
-    use engine_render::gi::gi_auto_start;
+    use engine_render::gi::internal::gi_auto_start;
     use engine_render::gpu::Tier;
     use engine_render::wgpu::DeviceType as D;
     assert_eq!(gi_auto_start(Tier::WebGl2, D::DiscreteGpu), 0);
@@ -1614,7 +1620,8 @@ fn a_machine_starts_from_its_type_and_the_web_stays_low() {
 
 #[test]
 fn the_memory_estimate_is_near_what_was_measured() {
-    use engine_render::gi::{GiPreset, gi_auto_memory};
+    use engine_render::gi::GiPreset;
+    use engine_render::gi::internal::gi_auto_memory;
     let mib = |q, size| gi_auto_memory(q, size) as f64 / (1024.0 * 1024.0);
     // Measured with the frame's other targets: 945.5 MiB, 297.6 MiB.
     let ultra = mib(GiPreset::Ultra.quality(), (2560, 1440));
@@ -1624,7 +1631,7 @@ fn the_memory_estimate_is_near_what_was_measured() {
 }
 
 mod gi_auto {
-    use engine_render::gi::GiAuto;
+    use engine_render::gi::internal::GiAuto;
     const PERIOD: f32 = 1000.0 / 60.0;
 
     fn run(auto: &mut GiAuto, frames: usize, frame_ms: f32, gi_ms: f32) -> Vec<usize> {

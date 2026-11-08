@@ -427,7 +427,7 @@ pub fn check_gi_distance(inputs: &GiInputData, distance: &[f32]) -> Result<(), S
     let mut worst = (0.0f32, 0usize);
     for (i, (&got, &e)) in distance.iter().zip(&exact).enumerate() {
         // The JFA reaches GI_FIELD_REACH; beyond, the field reads that far.
-        let reach = engine_render::gi::GI_FIELD_REACH as f32;
+        let reach = engine_render::gi::internal::GI_FIELD_REACH as f32;
         let e = e.max(-reach);
         let error = (got + e).abs();
         if error > worst.0 {
@@ -2248,7 +2248,12 @@ pub struct GiCalibrationReport {
 }
 
 /// Irradiance at a world point, bilinear between texel centres.
-fn irradiance_at(d: engine_render::gi::Domain, irradiance: &[[f32; 4]], x: f64, y: f64) -> f64 {
+fn irradiance_at(
+    d: engine_render::gi::internal::Domain,
+    irradiance: &[[f32; 4]],
+    x: f64,
+    y: f64,
+) -> f64 {
     let gx = (x - d.origin.0) / d.texel - 0.5;
     let gy = (y - d.origin.1) / d.texel - 0.5;
     let (tx, ty) = (gx.floor() as u32, gy.floor() as u32);
@@ -2332,7 +2337,12 @@ pub const GI_LARGE_CALIBRATION: GiCalibration = GiCalibration {
 };
 
 /// The nearest-texel read of [`irradiance_at`]'s domain, for samples beside walls.
-fn nearest_at(d: engine_render::gi::Domain, irradiance: &[[f32; 4]], x: f64, y: f64) -> f64 {
+fn nearest_at(
+    d: engine_render::gi::internal::Domain,
+    irradiance: &[[f32; 4]],
+    x: f64,
+    y: f64,
+) -> f64 {
     let tx = ((x - d.origin.0) / d.texel) as u32;
     let ty = ((y - d.origin.1) / d.texel) as u32;
     irradiance[(ty * d.size.0 + tx) as usize][0] as f64
@@ -2351,7 +2361,10 @@ pub fn draw_gi_wall(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
 
 /// Design 4.6.1's occluder check: behind the wall at most 1% of the open value; and in front of it,
 /// well off the wall, on the curve.
-pub fn check_gi_wall(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> Result<(), String> {
+pub fn check_gi_wall(
+    d: engine_render::gi::internal::Domain,
+    irradiance: &[[f32; 4]],
+) -> Result<(), String> {
     use engine_render::light::falloff;
     let (lx, ly) = GI_WALL_LIGHT_AT;
     let open = |x: f64, y: f64| {
@@ -2403,8 +2416,11 @@ pub fn draw_gi_spot(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
 /// bar where the cone is more than a probe spacing from the inner edge, and at most 0.5% of the
 /// on-axis value (or 1/255) more than one past the outer. Edge values are printed for M5. The
 /// spacing is that of the level holding the sample's distance.
-pub fn check_gi_spot(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> Result<(), String> {
-    use engine_render::gi::cascades;
+pub fn check_gi_spot(
+    d: engine_render::gi::internal::Domain,
+    irradiance: &[[f32; 4]],
+) -> Result<(), String> {
+    use engine_render::gi::internal::cascades;
     use engine_render::light::{Cone, cone_factor, falloff};
     let levels = cascades(d.size, 1);
     let cone = Cone {
@@ -2466,7 +2482,7 @@ pub fn draw_gi_cluster(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
 /// Overlapping lights both arrive (`DECISIONS.md`, "3b-GI M3, part (c), K2"): the sum of their
 /// curves on the bar, at points around them.
 pub fn check_gi_cluster(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     irradiance: &[[f32; 4]],
 ) -> Result<(), String> {
     use engine_render::light::falloff;
@@ -2491,7 +2507,7 @@ pub fn check_gi_cluster(
 /// Judges a calibration's irradiance against 3b's curve; `factor` is what a spot's cone leaves.
 pub fn gi_calibration_report(
     c: GiCalibration,
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     irradiance: &[[f32; 4]],
     factor: impl Fn(f64) -> f64,
 ) -> GiCalibrationReport {
@@ -2642,18 +2658,19 @@ pub struct GiPanReport {
     /// The largest difference between a backdrop pixel and the fixed surface light at its exact
     /// world position, after tone mapping.
     pub largest_shown: f32,
-    last: Option<(engine_render::gi::Domain, Vec<[f32; 4]>)>,
+    last: Option<(engine_render::gi::internal::Domain, Vec<[f32; 4]>)>,
 }
 
 impl GiPanReport {
-    pub fn add(&mut self, d: engine_render::gi::Domain, irradiance: Vec<[f32; 4]>) {
-        use engine_render::gi::cascades;
+    pub fn add(&mut self, d: engine_render::gi::internal::Domain, irradiance: Vec<[f32; 4]>) {
+        use engine_render::gi::internal::cascades;
         self.frames += 1;
         if let Some((old, before)) = &self.last {
-            let coarsest =
-                |d: &engine_render::gi::Domain| cascades(d.size, 1).last().unwrap().spacing as i64;
+            let coarsest = |d: &engine_render::gi::internal::Domain| {
+                cascades(d.size, 1).last().unwrap().spacing as i64
+            };
             let edge = coarsest(&d).max(coarsest(old));
-            let at = |d: &engine_render::gi::Domain| {
+            let at = |d: &engine_render::gi::internal::Domain| {
                 (
                     (d.origin.0 / d.texel).round() as i64,
                     (d.origin.1 / d.texel).round() as i64,
@@ -2697,7 +2714,7 @@ impl GiPanReport {
         &mut self,
         center: (f64, f64),
         frame: &[u8],
-        d: engine_render::gi::Domain,
+        d: engine_render::gi::internal::Domain,
         surface: &[[f32; 4]],
     ) {
         let (w, h) = (GI_SIZE.0 as i32, GI_SIZE.1 as i32);
@@ -2779,10 +2796,10 @@ pub const GI_PAN_SPEEDS: [(f64, u32); 5] =
     [(0.1, 240), (0.25, 240), (0.5, 240), (1.0, 240), (32.0, 32)];
 
 /// The domain a pan's view has at `center`, as the renderer works it out.
-pub fn gi_pan_domain(center: (f64, f64)) -> engine_render::gi::Domain {
+pub fn gi_pan_domain(center: (f64, f64)) -> engine_render::gi::internal::Domain {
     let view = View { center, zoom: 1.0 };
     let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
-    engine_render::gi::domain(view, viewport, 1.0, GI_FULL.quality())
+    engine_render::gi::internal::domain(view, viewport, 1.0, GI_FULL.quality())
 }
 
 /// Whether a pan needs drawing on `frame`: when the domain moves, since between moves the frame's
@@ -2804,7 +2821,7 @@ pub fn draw_gi_close_wall(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
 
 /// A wall inside a light's mark still blocks it: behind the wall at most 1% of the open value.
 pub fn check_gi_close_wall(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     irradiance: &[[f32; 4]],
 ) -> Result<(), String> {
     use engine_render::light::falloff;
@@ -2829,7 +2846,7 @@ pub fn check_gi_close_wall(
 /// scene's domain is far wider than it, so some texels read exactly the reach, and none more.
 pub fn check_gi_field_reach(distance: &[f32]) -> Result<(), String> {
     // Outside, the field measures from a seed texel's edge, half a texel in.
-    let reach = engine_render::gi::GI_FIELD_REACH as f32 - 0.5;
+    let reach = engine_render::gi::internal::GI_FIELD_REACH as f32 - 0.5;
     let furthest = distance.iter().cloned().fold(f32::MIN, f32::max);
     if furthest != reach {
         return Err(format!("the furthest texel reads {furthest}, not {reach}"));
@@ -2946,19 +2963,19 @@ impl GiGrid {
     }
 
     /// The domain a frame of this scene has.
-    pub fn domain(&self) -> engine_render::gi::Domain {
+    pub fn domain(&self) -> engine_render::gi::internal::Domain {
         let (w, h) = (self.size.0 as f64, self.size.1 as f64);
         let view = View {
             center: (w / 2.0, h / 2.0),
             zoom: 1.0,
         };
-        engine_render::gi::domain(view, (w, h), 1.0, self.quality)
+        engine_render::gi::internal::domain(view, (w, h), 1.0, self.quality)
     }
 
     /// The domain a frame of this scene has through `view`.
-    pub fn domain_of(&self, view: View) -> engine_render::gi::Domain {
+    pub fn domain_of(&self, view: View) -> engine_render::gi::internal::Domain {
         let (w, h) = (self.size.0 as f64, self.size.1 as f64);
-        engine_render::gi::domain(view, (w, h), 1.0, self.quality)
+        engine_render::gi::internal::domain(view, (w, h), 1.0, self.quality)
     }
 
     /// Draws one frame.
@@ -3060,7 +3077,10 @@ pub const GI_FOG_BANDS: [(&str, u32, u32); 3] =
 
 /// Each band's mean light in `irradiance`, per channel, over the samples [`check_gi_fog`] takes:
 /// every 8th texel across from 16 and every 4th down, away from the lamp.
-pub fn gi_fog_bands(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> Vec<[f64; 3]> {
+pub fn gi_fog_bands(
+    d: engine_render::gi::internal::Domain,
+    irradiance: &[[f32; 4]],
+) -> Vec<[f64; 3]> {
     GI_FOG_BANDS
         .iter()
         .map(|&(_, from, to)| {
@@ -3095,7 +3115,7 @@ fn gi_fog_samples(from: u32, to: u32) -> Vec<(u32, u32)> {
 /// within 10% (Q9's bar). The reference's fog must matter, the clear band under 0.6 of its light
 /// without fog, so the check can't pass with the fog ignored.
 pub fn check_gi_fog(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     irradiance: &[[f32; 4]],
     density: f64,
 ) -> Result<(), String> {
@@ -3161,7 +3181,7 @@ macro_rules! gi_field {
 /// The mean irradiance over `scene`'s free texels, in red: the GPU's, read through `d`.
 pub fn gi_free_mean(
     scene: &engine_testkit::gi_reference::GiScene,
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     irradiance: &[[f32; 4]],
 ) -> f64 {
     let (w, h) = scene.size;
@@ -3178,7 +3198,7 @@ pub fn gi_free_mean(
 }
 
 /// A reference scene's texel in a domain's arrays.
-fn gi_grid_index(d: engine_render::gi::Domain, x: u32, y: u32) -> usize {
+fn gi_grid_index(d: engine_render::gi::internal::Domain, x: u32, y: u32) -> usize {
     let tx = (x as f64 - d.origin.0) as u32;
     let ty = (y as f64 - d.origin.1) as u32;
     (ty * d.size.0 + tx) as usize
@@ -3250,7 +3270,7 @@ pub fn check_gi_box(
 /// reference's: reflecting texels in column `x`, rows `ys`.
 fn gi_face(
     scene: &engine_testkit::gi_reference::GiScene,
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     surface: &[[f32; 4]],
     reflected: &[f32],
     x: u32,
@@ -3278,7 +3298,10 @@ fn gi_face(
 /// M9: behind the fractional glass pane, the light's mean per channel within 10% of the reference
 /// (Q9's bar), and its tint (blue over red) within 3% (my judgment): tinted light gets through,
 /// and keeps its tint across cascade levels (`DECISIONS.md`, "colour through media").
-pub fn check_gi_glass(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> Result<(), String> {
+pub fn check_gi_glass(
+    d: engine_render::gi::internal::Domain,
+    irradiance: &[[f32; 4]],
+) -> Result<(), String> {
     let scene = engine_testkit::gi_scenes::glass(engine_testkit::gi_scenes::Mode::Fractional);
     let fluence = gi_field!("glass_fractional", "fluence");
     let (w, _) = scene.size;
@@ -3312,7 +3335,10 @@ pub fn check_gi_glass(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> 
 }
 
 /// Q9: `lit_wall`'s lit and unlit faces, each within 10% of the reference on average (design 4.5).
-pub fn check_gi_lit_wall(d: engine_render::gi::Domain, surface: &[[f32; 4]]) -> Result<(), String> {
+pub fn check_gi_lit_wall(
+    d: engine_render::gi::internal::Domain,
+    surface: &[[f32; 4]],
+) -> Result<(), String> {
     let scene = engine_testkit::gi_scenes::lit_wall();
     let reflected = gi_field!("lit_wall", "reflected");
     for (name, x) in [("lit", 56), ("unlit", 71)] {
@@ -3328,7 +3354,7 @@ pub fn check_gi_lit_wall(d: engine_render::gi::Domain, surface: &[[f32; 4]]) -> 
 /// Q6: the white wall's bounce through a red wall has the reference's red over green within 10%, and
 /// through a grey one none at all, within 1/255.
 pub fn check_gi_bleed(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     red: &[[f32; 4]],
     grey: &[[f32; 4]],
 ) -> Result<(), String> {
@@ -3397,7 +3423,7 @@ pub fn gi_furnace() -> engine_testkit::gi_reference::GiScene {
 
 /// [`gi_furnace`]'s check.
 pub fn check_gi_furnace(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     irradiance: &[[f32; 4]],
     surface: &[[f32; 4]],
 ) -> Result<(), String> {
@@ -3412,7 +3438,7 @@ pub fn check_gi_furnace(
 
 /// One GI texel of `field` (as `Renderer::read_gi_surface` returns it) at a world point.
 pub fn gi_texel_at(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     field: &[[f32; 4]],
     world: (f64, f64),
 ) -> [f32; 4] {
@@ -3515,7 +3541,7 @@ pub fn gi_slope() -> engine_testkit::gi_reference::GiScene {
 /// How far the rim's red share strays from its neighbours' `spread` columns to each side, at worst,
 /// `depth` texels into [`gi_slope`]'s rock. A smooth mix has almost none; a stripe stands out.
 pub fn gi_slope_stripes(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     surface: &[[f32; 4]],
     depth: u32,
     spread: u32,
@@ -3528,7 +3554,7 @@ pub fn gi_slope_stripes(
 
 /// The red share of [`gi_slope`]'s rim in column `x`, `depth` texels into the rock.
 pub fn gi_slope_share(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     surface: &[[f32; 4]],
     x: u32,
     depth: u32,
@@ -3561,7 +3587,7 @@ pub fn gi_rising_roof(rise: u32, run: u32) -> engine_testkit::gi_reference::GiSc
 /// The darkest [`gi_rising_roof`]'s rim gets against its neighbours two columns to each side, the
 /// first three texels into the rock: near 1 if smooth, low for a dark tick.
 pub fn gi_roof_darkest(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     surface: &[[f32; 4]],
     rise: u32,
     run: u32,
@@ -3588,7 +3614,7 @@ pub fn gi_roof_darkest(
 /// Rock's lit edge: at `rim` world units across zooms, a lit face, partly lit just inside, and past
 /// the rim no light and no sky. `d` the frame's domain, `surface` its surface light.
 pub fn check_gi_rim(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     surface: &[[f32; 4]],
     rim: f64,
 ) -> Result<(), String> {
@@ -3612,7 +3638,7 @@ pub fn check_gi_rim(
 
 /// The whole surface light of a glowing block's middle is its own emission, with no sky.
 pub fn check_gi_glowing_rock(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     surface: &[[f32; 4]],
 ) -> Result<(), String> {
     let middle = gi_texel_at(d, surface, (64.0, 64.0));
@@ -3626,7 +3652,7 @@ pub fn check_gi_glowing_rock(
 
 /// Past the field's reach rock reads nothing, however wide the rim.
 pub fn check_gi_deep_rock(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     surface: &[[f32; 4]],
 ) -> Result<(), String> {
     for x in [90.0, 128.0, 166.0] {
@@ -3641,7 +3667,7 @@ pub fn check_gi_deep_rock(
 /// With `GiSky::Above`, an open square domain's middle sees the quarter of directions that leave
 /// through its top, and with `GiSky::Ambient` all of them.
 pub fn check_gi_open_sky(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     irradiance: &[[f32; 4]],
     want: f32,
 ) -> Result<(), String> {
@@ -3656,7 +3682,7 @@ pub fn check_gi_open_sky(
 /// A tunnel's middle sees sky through its open ends with `GiSky::Ambient`, and none with
 /// `GiSky::Above`; a gap in its roof lets sky in with either.
 pub fn check_gi_tunnel_sky(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     ambient: &[[f32; 4]],
     above: &[[f32; 4]],
     gap: &[[f32; 4]],
@@ -3706,7 +3732,7 @@ pub struct GiRinging {
     pub samples: usize,
 }
 
-pub fn gi_ringing(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> GiRinging {
+pub fn gi_ringing(d: engine_render::gi::internal::Domain, irradiance: &[[f32; 4]]) -> GiRinging {
     let reference = gi_field!("ringing_probe", "fluence");
     let (mut got_sum, mut want_sum) = (0.0f64, 0.0f64);
     let mut report = GiRinging {
@@ -3748,7 +3774,7 @@ pub fn gi_ringing(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> GiRi
 }
 
 /// The mean of `field`'s red over the thin walls' probe region.
-pub fn gi_thin_region(d: engine_render::gi::Domain, field: &[[f32; 4]]) -> f64 {
+pub fn gi_thin_region(d: engine_render::gi::internal::Domain, field: &[[f32; 4]]) -> f64 {
     let mut sum = 0.0;
     for y in 56..72 {
         for x in 88..104 {
@@ -3761,7 +3787,7 @@ pub fn gi_thin_region(d: engine_render::gi::Domain, field: &[[f32; 4]]) -> f64 {
 /// A profile's numbers along 16 rays from `center`, against `want(distance)`: the largest rise after
 /// tone mapping and encoding in 1/255, and the relative error (largest, mean, share over 5%).
 pub fn gi_profile(
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     irradiance: &[[f32; 4]],
     center: (f64, f64),
     from: u32,
@@ -3878,7 +3904,7 @@ pub fn gi_far_wall(thickness: f64) -> engine_testkit::gi_reference::GiScene {
 /// than 1% of what it takes with the wall gone. A plain merge once let 63% through here.
 pub fn check_gi_leak(
     name: &str,
-    d: engine_render::gi::Domain,
+    d: engine_render::gi::internal::Domain,
     walled: &[[f32; 4]],
     open: &[[f32; 4]],
 ) -> Result<(), String> {

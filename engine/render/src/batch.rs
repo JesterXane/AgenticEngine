@@ -770,8 +770,8 @@ fn batch_items<'a>(
 }
 
 /// Batches a GI domain's inject pass (`DECISIONS.md`, "3b-GI M2" rows): `pass`'s items that take
-/// part in GI ([`crate::gi::role`] under its GI ranges), seen through `view` (world units to the
-/// domain's texels, [`crate::gi::domain_view`]), without motion. GI items take no fog or ambient,
+/// part in GI ([`crate::gi::internal::role`] under its GI ranges), seen through `view` (world units to the
+/// domain's texels, [`crate::gi::internal::domain_view`]), without motion. GI items take no fog or ambient,
 /// so their fog, fog-ramp and light fields carry their role instead:
 /// - fog: occlusion (0 none, 1 binary, 2 transmittance), the binary threshold, emission (0 none,
 ///   1 what it draws, 2 a color), and 1 if its albedo is overridden;
@@ -806,11 +806,12 @@ fn gi_disc(
     item: &DrawItem,
     node: &Affine,
     view: &Affine,
-    role: &crate::gi::Role,
-    art_of: &impl Fn(TextureId) -> Option<crate::gi::GiArt>,
-    mesh_art_of: &impl Fn(MeshId) -> Option<crate::gi::GiArt>,
+    role: &crate::gi::internal::Role,
+    art_of: &impl Fn(TextureId) -> Option<crate::gi::internal::GiArt>,
+    mesh_art_of: &impl Fn(MeshId) -> Option<crate::gi::internal::GiArt>,
 ) -> Option<LightInstance> {
-    use crate::gi::{Emission, Occlusion, gi_glow_as_disc, gi_small_disc, gi_small_opaque_disc};
+    use crate::gi::Occlusion;
+    use crate::gi::internal::{Emission, gi_glow_as_disc, gi_small_disc, gi_small_opaque_disc};
     let emits = role.emits?;
     if item.sway.is_some() || matches!(role.occludes, Some(Occlusion::Transmittance)) {
         return None;
@@ -882,8 +883,8 @@ pub fn batch_gi_discs<'a>(
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
-    art_of: impl Fn(TextureId) -> Option<crate::gi::GiArt>,
-    mesh_art_of: impl Fn(MeshId) -> Option<crate::gi::GiArt>,
+    art_of: impl Fn(TextureId) -> Option<crate::gi::internal::GiArt>,
+    mesh_art_of: impl Fn(MeshId) -> Option<crate::gi::internal::GiArt>,
     budget: usize,
 ) -> Batches {
     batch_gi_with(
@@ -936,12 +937,13 @@ fn batch_gi_with<'a>(
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
-    art_of: impl Fn(TextureId) -> Option<crate::gi::GiArt>,
-    mesh_art_of: impl Fn(MeshId) -> Option<crate::gi::GiArt>,
+    art_of: impl Fn(TextureId) -> Option<crate::gi::internal::GiArt>,
+    mesh_art_of: impl Fn(MeshId) -> Option<crate::gi::internal::GiArt>,
     budget: usize,
     inject: Option<f32>,
 ) -> Batches {
-    use crate::gi::{Emission, Occlusion, role};
+    use crate::gi::Occlusion;
+    use crate::gi::internal::{Emission, role};
     let discs = std::cell::RefCell::new(Vec::new());
     let unit = scale(&view.m) as f32;
     let shade = |item: &DrawItem, node: &Affine| {

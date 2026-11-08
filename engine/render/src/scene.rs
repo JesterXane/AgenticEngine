@@ -498,10 +498,10 @@ impl Scene {
         &self.gi_layers
     }
 
-    /// The world's new GI layer ranges (checked and sorted by [`crate::gi::validate`]), not
+    /// The world's new GI layer ranges (checked and sorted by [`crate::gi::internal::validate`]), not
     /// blended: a layer occludes or it doesn't. A bad range leaves them unchanged.
     pub fn set_gi_layers(&mut self, ranges: Vec<crate::gi::GiLayers>) -> Result<(), String> {
-        self.gi_layers = crate::gi::validate(&ranges)?;
+        self.gi_layers = crate::gi::internal::validate(&ranges)?;
         Ok(())
     }
 

@@ -2875,7 +2875,7 @@ fn settle_gi_fog(
     gpu: &engine_render::gpu::Gpu,
     fog: Vec<engine_render::fog::FogRange>,
     frames: usize,
-) -> (engine_render::gi::Domain, Vec<[f32; 4]>) {
+) -> (engine_render::gi::internal::Domain, Vec<[f32; 4]>) {
     use common::gi::{GiGrid, gi_fog_room};
     let scene = gi_fog_room();
     let mut renderer = common::renderer(gpu, 1);
@@ -2973,7 +2973,11 @@ fn gi_grid_with(
     rim: f32,
     sky: engine_render::gi::GiSky,
     view: Option<engine_render::scene::View>,
-) -> (engine_render::gi::Domain, Vec<[f32; 4]>, Vec<[f32; 4]>) {
+) -> (
+    engine_render::gi::internal::Domain,
+    Vec<[f32; 4]>,
+    Vec<[f32; 4]>,
+) {
     use common::gi::{GI_FULL, GiGrid};
     use engine_render::gi::{Gi, GiDomain};
     let mut renderer = common::renderer(gpu, 1);
@@ -3130,7 +3134,11 @@ fn gi_grid_preset(
     gpu: &engine_render::gpu::Gpu,
     scene: &engine_testkit::gi_reference::GiScene,
     preset: engine_render::gi::GiPreset,
-) -> (engine_render::gi::Domain, Vec<[f32; 4]>, Vec<[f32; 4]>) {
+) -> (
+    engine_render::gi::internal::Domain,
+    Vec<[f32; 4]>,
+    Vec<[f32; 4]>,
+) {
     use common::gi::GiGrid;
     use engine_render::gi::{GI_RIM, Gi, GiDomain, GiSky};
     let mut renderer = common::renderer(gpu, 1);
@@ -3219,7 +3227,8 @@ fn gi_auto_starts_from_the_device_and_changes_level_from_its_timings() {
     // `DECISIONS.md`, "GI follows the machine".
     let _turn = heavy_gi_turn();
     use common::gi::{GiGrid, gi_rock};
-    use engine_render::gi::{GI_RIM, Gi, GiDomain, GiPreset, GiSky, gi_auto_level};
+    use engine_render::gi::internal::gi_auto_level;
+    use engine_render::gi::{GI_RIM, Gi, GiDomain, GiPreset, GiSky};
     let gpu = gpu(Rasterizer::Warp).unwrap();
     let mut renderer = common::renderer(&gpu, 1);
     let settings = Gi {
@@ -3263,7 +3272,8 @@ fn gi_auto_starts_from_the_device_and_changes_level_from_its_timings() {
 #[test]
 fn gi_auto_starts_where_this_machine_settled_last_time() {
     use common::gi::{GiGrid, gi_rock};
-    use engine_render::gi::{GI_RIM, Gi, GiDomain, GiPreset, GiSky, gi_auto_level};
+    use engine_render::gi::internal::gi_auto_level;
+    use engine_render::gi::{GI_RIM, Gi, GiDomain, GiPreset, GiSky};
     let gpu = gpu(Rasterizer::Warp).unwrap();
     let mut renderer = common::renderer(&gpu, 1);
     renderer.set_gi_auto_stored(Some(3));
@@ -3289,7 +3299,8 @@ fn gi_top_levels_stop_walls_and_gather_even_light() {
     // on spacing, and wider spacing is what makes light leak, so it's the harder case for the wall.
     let _turn = heavy_gi_turn();
     use common::gi::{check_gi_furnace, check_gi_leak, gi_far_wall, gi_furnace};
-    use engine_render::gi::{GiPreset, GiQuality, gi_auto_level};
+    use engine_render::gi::internal::gi_auto_level;
+    use engine_render::gi::{GiPreset, GiQuality};
     let gpu = gpu(Rasterizer::Warp).unwrap();
     for level in [4, 5, 6] {
         let preset = GiPreset::Custom(GiQuality {

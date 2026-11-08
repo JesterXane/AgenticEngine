@@ -742,7 +742,11 @@ async fn gi_grid_with(
     scene: &engine_testkit::gi_reference::GiScene,
     rim: f32,
     sky: engine_render::gi::GiSky,
-) -> (engine_render::gi::Domain, Vec<[f32; 4]>, Vec<[f32; 4]>) {
+) -> (
+    engine_render::gi::internal::Domain,
+    Vec<[f32; 4]>,
+    Vec<[f32; 4]>,
+) {
     use common::gi::{GI_FULL, GiGrid};
     use engine_render::gi::{Gi, GiDomain};
     let mut renderer = common::renderer(gpu, 1);

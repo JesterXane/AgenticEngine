@@ -566,7 +566,7 @@ fn solid(t: vec4<f32>, e: vec4<f32>) -> bool {{
 const GI_HEIGHTS_WGSL: &str = r#"
 @group(2) @binding(5) var gi_heights: texture_2d<f32>;
 
-// Half of `crate::gi::GI_FULL_HEIGHT`: an occluder's top at least this tall is full height.
+// Half of `crate::gi::internal::GI_FULL_HEIGHT`: an occluder's top at least this tall is full height.
 const GI_FULL: f32 = 30000.0;
 
 fn height_stops(p: vec2<i32>, h: vec4<f32>) -> bool {
@@ -2248,7 +2248,7 @@ fn gi(in: Out) -> GiOut {
 }
 
 // A height-aware domain's heights, blended by max (M10; `DECISIONS.md`, "3b-GI M10, height-aware
-// occlusion"): r the occluder's top where it dims light, full height (`crate::gi::GI_FULL_HEIGHT`)
+// occlusion"): r the occluder's top where it dims light, full height (`crate::gi::internal::GI_FULL_HEIGHT`)
 // for one with no height; g the receiver's height where its art covers at least half; b the
 // emitter's height where it emits. in.light.w is the node's height in GI texels, or -1 for none.
 @fragment fn fs_gi_heights(in: Out) -> @location(0) vec4<f32> {
@@ -3534,7 +3534,7 @@ const ALL: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 /// given whole.
 /// A shape's art for GI's discs: its bounds, the share of them its triangles cover (overlapping
 /// parts count twice, a judgment for small shapes), and its parts' mean colour.
-fn gi_mesh_art(shape: &Shape, mesh: &crate::shapes::MeshData) -> crate::gi::GiArt {
+fn gi_mesh_art(shape: &Shape, mesh: &crate::shapes::MeshData) -> crate::gi::internal::GiArt {
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for v in &mesh.vertices {
         x0 = x0.min(v.position[0]);
@@ -3569,7 +3569,7 @@ fn gi_mesh_art(shape: &Shape, mesh: &crate::shapes::MeshData) -> crate::gi::GiAr
             }
         }
     }
-    crate::gi::GiArt {
+    crate::gi::internal::GiArt {
         bounds: [x0, y0, w, h],
         coverage: if w * h > 0.0 {
             (area / (w * h)).min(1.0)
@@ -4274,7 +4274,7 @@ fn begin_light_pass<'e>(
 struct GiInputs {
     /// The group's index in [`Renderer::set_groups`].
     group: usize,
-    domain: crate::gi::Domain,
+    domain: crate::gi::internal::Domain,
     emission: Target,
     albedo: Target,
     transmittance: Target,
@@ -4309,7 +4309,7 @@ struct GiInputs {
     surface_bind: wgpu::BindGroup,
     /// Last frame's surface light and this frame's albedo, for the cascades' bounce.
     bounce_bind: wgpu::BindGroup,
-    /// K2's light table, [`crate::gi::GI_LIGHT_TEXELS`] texels a row, its coarse grid of marks,
+    /// K2's light table, [`crate::gi::internal::GI_LIGHT_TEXELS`] texels a row, its coarse grid of marks,
     /// and this frame's marks.
     light_table: wgpu::Texture,
     mark_grid: wgpu::Texture,
@@ -4387,7 +4387,10 @@ impl GiInputs {
         let distance_bind = bind(&distance);
         let light_table = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("gi light table"),
-            size: extent((crate::gi::GI_LIGHT_TEXELS, crate::gi::GI_MAX_LIGHTS as u32)),
+            size: extent((
+                crate::gi::internal::GI_LIGHT_TEXELS,
+                crate::gi::GI_MAX_LIGHTS as u32,
+            )),
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -4398,7 +4401,7 @@ impl GiInputs {
         let table_view = light_table.create_view(&Default::default());
         let mark_grid = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("gi mark grid"),
-            size: extent(crate::gi::gi_grid_size(size)),
+            size: extent(crate::gi::internal::gi_grid_size(size)),
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -4486,7 +4489,7 @@ impl GiInputs {
         });
         GiInputs {
             group: 0,
-            domain: crate::gi::Domain {
+            domain: crate::gi::internal::Domain {
                 origin: (0.0, 0.0),
                 texel: 1.0,
                 size,
@@ -4532,7 +4535,7 @@ impl GiInputs {
 /// transmittance.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GiInputData {
-    pub domain: crate::gi::Domain,
+    pub domain: crate::gi::internal::Domain,
     pub emission: Vec<[f32; 4]>,
     pub albedo: Vec<[f32; 4]>,
     pub transmittance: Vec<[f32; 4]>,
@@ -5022,15 +5025,15 @@ pub struct Renderer {
     shapes: HashMap<MeshId, StoredShape>,
     /// Images' and shapes' art, for sizing GI's discs. Packed pages' images aren't known here.
     /// GI's automatic quality, when its preset is Auto; its current level is in `gi`'s preset.
-    gi_auto: Option<crate::gi::GiAuto>,
+    gi_auto: Option<crate::gi::internal::GiAuto>,
     /// A level stored for this machine by an earlier run.
     gi_auto_stored: Option<usize>,
     gi_device: (Tier, wgpu::DeviceType),
     gi_max_side: u32,
     /// The display's frame period, for GI's automatic quality.
     frame_period_ms: f32,
-    gi_art: HashMap<TextureId, crate::gi::GiArt>,
-    gi_mesh_art: HashMap<MeshId, crate::gi::GiArt>,
+    gi_art: HashMap<TextureId, crate::gi::internal::GiArt>,
+    gi_mesh_art: HashMap<MeshId, crate::gi::internal::GiArt>,
     /// Each shape's mesh per zoom bucket, with the boil frame a pen shape was drawn for.
     meshes: BucketCache<(i64, Option<GpuMesh>)>,
     ramps: Ramps,
@@ -5849,8 +5852,8 @@ impl Renderer {
             | Kind::GiCascadeHeights
             | Kind::GiCascadeLightsHeights => format!(
                 "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\nconst GRID_CELL: i32 = {};\n{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_CASCADE_FS}{}{}",
-                crate::gi::GI_LIGHT_DISC,
-                crate::gi::GI_GRID_CELL,
+                crate::gi::internal::GI_LIGHT_DISC,
+                crate::gi::internal::GI_GRID_CELL,
                 if kind == Kind::GiCascadeTinted {
                     GI_TINTED_FS
                 } else {
@@ -5887,7 +5890,7 @@ impl Renderer {
                     Kind::GiJump => GI_JUMP_FS,
                     _ => GI_DISTANCE_FS,
                 };
-                let far = format!("{:?}", crate::gi::GI_FIELD_REACH as f32);
+                let far = format!("{:?}", crate::gi::internal::GI_FIELD_REACH as f32);
                 gi_field_shader(s, &stage.replace("SEED", s).replace("JFA_FAR", &far))
             }
             Kind::Blur => format!("{OFFSCREEN_SHADER}{BLUR_FS}"),
@@ -6075,7 +6078,7 @@ impl Renderer {
                 source: &source,
                 layouts: &[Some(&self.globals_layout)],
                 buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: crate::gi::GI_MARK_BYTES,
+                    array_stride: crate::gi::internal::GI_MARK_BYTES,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &gi_mark_attributes,
                 })],
@@ -6611,7 +6614,8 @@ impl Renderer {
             );
         }
         for (id, image) in builder.images() {
-            self.gi_art.insert(id, crate::gi::GiArt::of_image(image));
+            self.gi_art
+                .insert(id, crate::gi::internal::GiArt::of_image(image));
             self.masks.insert(id, Mask::from_image(image, MASK_SIDE));
             self.edges.insert(id, Edges::from_image(image));
         }
@@ -7301,11 +7305,15 @@ impl Renderer {
         if let Some(settings) = &mut gi
             && settings.preset == crate::gi::GiPreset::Auto
         {
-            let start = self
-                .gi_auto_stored
-                .unwrap_or_else(|| crate::gi::gi_auto_start(self.gi_device.0, self.gi_device.1));
-            settings.preset = crate::gi::GiPreset::Custom(crate::gi::gi_auto_level(start));
-            self.gi_auto = Some(crate::gi::GiAuto::new(start, self.gi_auto_stored.is_none()));
+            let start = self.gi_auto_stored.unwrap_or_else(|| {
+                crate::gi::internal::gi_auto_start(self.gi_device.0, self.gi_device.1)
+            });
+            settings.preset =
+                crate::gi::GiPreset::Custom(crate::gi::internal::gi_auto_level(start));
+            self.gi_auto = Some(crate::gi::internal::GiAuto::new(
+                start,
+                self.gi_auto_stored.is_none(),
+            ));
             // It steers by GPU time. Where there are no timers it stays where it started.
             self.gpu_timer.set_enabled(true);
         }
@@ -7349,20 +7357,20 @@ impl Renderer {
         };
         let (tier, device) = self.gi_device;
         let (cap, max_side) = (
-            crate::gi::gi_auto_memory_cap(tier, device),
+            crate::gi::internal::gi_auto_memory_cap(tier, device),
             self.gi_max_side,
         );
         let fits = |level: usize| {
-            let q = crate::gi::gi_auto_level(level);
+            let q = crate::gi::internal::gi_auto_level(level);
             let longest = size.0.max(size.1) as f32 * q.scale * (1.0 + 2.0 * q.margin);
             // A cascade target is about twice the domain across, over its spacing.
-            crate::gi::gi_auto_memory(q, size) <= cap
+            crate::gi::internal::gi_auto_memory(q, size) <= cap
                 && 2.0 * longest / q.spacing as f32 <= max_side as f32
         };
         if let Some(level) = auto.observe(frame_ms, gi_ms, self.frame_period_ms, fits)
             && let Some(gi) = &mut self.gi
         {
-            gi.preset = crate::gi::GiPreset::Custom(crate::gi::gi_auto_level(level));
+            gi.preset = crate::gi::GiPreset::Custom(crate::gi::internal::gi_auto_level(level));
         }
     }
 
@@ -7887,7 +7895,7 @@ impl Renderer {
         let gi_source: Vec<Option<usize>> = (0..groups.len())
             .map(|i| gi_spec(gi_index[i]?).map(|_| i))
             .collect();
-        let gi_domains: Vec<Option<(usize, crate::gi::Domain)>> = groups
+        let gi_domains: Vec<Option<(usize, crate::gi::internal::Domain)>> = groups
             .iter()
             .enumerate()
             .map(|(i, g)| {
@@ -7900,7 +7908,7 @@ impl Renderer {
                     let quality = gi.preset.quality();
                     (
                         index,
-                        crate::gi::domain(view, viewport, per_logical, quality),
+                        crate::gi::internal::domain(view, viewport, per_logical, quality),
                     )
                 })
             })
@@ -7933,7 +7941,11 @@ impl Renderer {
                     return None;
                 }
                 let world = &g.frame.world;
-                crate::gi::domain_fog(&world.fog, &world.gi_layers, g.group.layers.clone())
+                crate::gi::internal::domain_fog(
+                    &world.fog,
+                    &world.gi_layers,
+                    g.group.layers.clone(),
+                )
             })
             .collect();
         for (g, source) in groups.iter_mut().zip(&gi_source) {
@@ -7998,7 +8010,8 @@ impl Renderer {
         }
         // GI's inject draws, after every pass's own.
         let mut gi_runs: Vec<Option<std::ops::Range<usize>>> = vec![None; groups.len()];
-        let mut gi_tables: Vec<crate::gi::GiLightTable> = vec![Default::default(); groups.len()];
+        let mut gi_tables: Vec<crate::gi::internal::GiLightTable> =
+            vec![Default::default(); groups.len()];
         // Lights injected across a depth gap, per group (M11, D with depth).
         let mut gi_depth: Vec<Vec<crate::batch::LightInstance>> = vec![Vec::new(); groups.len()];
         {
@@ -8013,7 +8026,7 @@ impl Renderer {
             };
             for (i, group) in groups.iter().enumerate() {
                 if let Some((_, domain)) = gi_domains[i] {
-                    let view = crate::gi::domain_view(&domain);
+                    let view = crate::gi::internal::domain_view(&domain);
                     let budget = self.gi.as_ref().map_or(0, |g| g.disc_budget);
                     let mut added = crate::batch::batch_gi_discs(
                         &group.frame.world,
@@ -8028,7 +8041,7 @@ impl Renderer {
                     );
                     // M11: what other groups add, where it appears on screen.
                     let into = |k: usize| {
-                        let across = crate::gi::gi_across(
+                        let across = crate::gi::internal::gi_across(
                             groups[k].frame.world.view,
                             group.frame.world.view,
                         );
@@ -8077,7 +8090,11 @@ impl Renderer {
                         .gi_lights
                         .iter()
                         .map(|light| {
-                            let fade = crate::gi::gi_entry_fade(light.center, domain.size, margin);
+                            let fade = crate::gi::internal::gi_entry_fade(
+                                light.center,
+                                domain.size,
+                                margin,
+                            );
                             let mut light = *light;
                             light.color[0] *= fade;
                             light.color[1] *= fade;
@@ -8085,7 +8102,8 @@ impl Renderer {
                             light
                         })
                         .collect();
-                    gi_tables[i] = crate::gi::gi_light_table(&lights, domain.size, spacing);
+                    gi_tables[i] =
+                        crate::gi::internal::gi_light_table(&lights, domain.size, spacing);
                     let run = batches.append(added);
                     let end = more
                         .into_iter()
@@ -8101,7 +8119,7 @@ impl Renderer {
             .zip(&gi_media)
             .zip(&gi_heights)
             .map(|((run, medium), heights)| {
-                let tinted_fog = medium.is_some_and(|f| crate::gi::medium_tints(f.color));
+                let tinted_fog = medium.is_some_and(|f| crate::gi::internal::medium_tints(f.color));
                 // A height-aware domain carries one grey transmittance, for now (M10).
                 !cfg!(target_arch = "wasm32")
                     && *heights == crate::gi::GiHeights::Flat
@@ -8173,7 +8191,7 @@ impl Renderer {
         // Then each group's GI inject pass, over its domain's texels, scaling emission into an
         // 8-bit target.
         let gi_scale = if caps.half_float_targets { 1.0 } else { 0.125 };
-        let gi_slot = |d: &Option<(usize, crate::gi::Domain)>| match d {
+        let gi_slot = |d: &Option<(usize, crate::gi::internal::Domain)>| match d {
             Some((_, d)) => slot((d.size.0 as f64, d.size.1 as f64), gi_scale),
             None => slot((1.0, 1.0), gi_scale),
         };
@@ -8213,7 +8231,7 @@ impl Renderer {
                     return Vec::new();
                 };
                 let side = domain.size.0.max(domain.size.1).max(2);
-                let mut k = (side.next_power_of_two() / 2).min(crate::gi::GI_FIELD_REACH);
+                let mut k = (side.next_power_of_two() / 2).min(crate::gi::internal::GI_FIELD_REACH);
                 let mut slots = Vec::new();
                 while k >= 1 {
                     params_slots.push(params(ALL, [0.0; 2], k as f32, &[]));
@@ -8238,9 +8256,9 @@ impl Renderer {
                 };
                 {
                     let heights = height_taps(group);
-                    let levels = crate::gi::cascades(domain.size, gi_spacing);
+                    let levels = crate::gi::internal::cascades(domain.size, gi_spacing);
                     let size = [domain.size.0 as f32, domain.size.1 as f32];
-                    let placed = |c: &crate::gi::Cascade| c.placed(domain);
+                    let placed = |c: &crate::gi::internal::Cascade| c.placed(domain);
                     // Bounce reads last frame's surface light, where the domain only moved.
                     let amount = self.gi.as_ref().map_or(0.0, |g| g.bounce);
                     let last =
@@ -8268,7 +8286,8 @@ impl Renderer {
                             [q.fix_under as f32, q.rays as f32, 0.0, 0.0]
                         },
                     );
-                    let [fog_ramp, fog_color] = crate::gi::medium_taps(gi_media[group], *domain);
+                    let [fog_ramp, fog_color] =
+                        crate::gi::internal::medium_taps(gi_media[group], *domain);
                     let mut slots = Vec::new();
                     for (i, c) in levels.iter().enumerate().rev() {
                         let above = levels.get(i + 1);
@@ -8288,7 +8307,7 @@ impl Renderer {
                             offset.0 as f32,
                             offset.1 as f32,
                         ];
-                        let step = crate::gi::gi_mark_step(gi_spacing);
+                        let step = crate::gi::internal::gi_mark_step(gi_spacing);
                         let up_tap = [up_offset.0 as f32, up_offset.1 as f32, 0.0, step];
                         params_slots.push(gi_params_more(
                             rect,
@@ -8320,7 +8339,8 @@ impl Renderer {
                     let rect = [c.spacing as f32, c.block as f32, 0.0, 0.0];
                     let tap = [offset.0 as f32, offset.1 as f32, 0.0, 0.0];
                     let rim = self.gi.as_ref().map_or(crate::gi::GI_RIM, |g| g.rim);
-                    let (fade_from, fade_to) = crate::gi::gi_rim_texels(rim, domain.texel);
+                    let (fade_from, fade_to) =
+                        crate::gi::internal::gi_rim_texels(rim, domain.texel);
                     let fade = [fade_from, fade_to, gi_emission_scale, sky_above];
                     params_slots.push(gi_params(
                         rect,
@@ -8368,7 +8388,7 @@ impl Renderer {
                 // M12's views: the domain's size, and a level's geometry or the heights' rule.
                 let (_, domain) = gi_domains[gi_source[i]?]?;
                 let size = [domain.size.0 as f32, domain.size.1 as f32];
-                let levels = crate::gi::cascades(domain.size, gi_spacing);
+                let levels = crate::gi::internal::cascades(domain.size, gi_spacing);
                 let level = |k: usize| {
                     let c = levels[k.min(levels.len() - 1)];
                     let (offset, probes) = c.placed(&domain);
@@ -8659,7 +8679,7 @@ impl Renderer {
                 continue;
             };
             let spacing = self.gi.as_ref().map_or(1, |g| g.preset.quality().spacing);
-            let levels = crate::gi::cascades(domain.size, spacing);
+            let levels = crate::gi::internal::cascades(domain.size, spacing);
             let cascade_size = levels.iter().fold((1, 1), |(w, h), c| {
                 // A level's grid can lie part of a probe before the domain's corner.
                 let (across, down) = (c.probes.0 + 1, c.probes.1 + 1);
@@ -8726,7 +8746,7 @@ impl Renderer {
             if let Some(inputs) = self.gi_inputs[i].as_mut() {
                 inputs.group = *index;
                 inputs.domain = *domain;
-                let levels = crate::gi::cascades(domain.size, gi_spacing);
+                let levels = crate::gi::internal::cascades(domain.size, gi_spacing);
                 inputs.levels = levels.len();
                 let c = levels.get(1).copied().unwrap_or(levels[0]);
                 let (offset, probes) = c.placed(domain);
@@ -8764,7 +8784,7 @@ impl Renderer {
                 upload_instances(gpu, &mut inputs.depth_lights, &depth, LIGHT_INSTANCE_BYTES);
                 let table = &gi_tables[i];
                 inputs.mark_count = table.marks.len() as u32;
-                let stride = crate::gi::GI_MARK_BYTES;
+                let stride = crate::gi::internal::GI_MARK_BYTES;
                 upload_instances(gpu, &mut inputs.marks, &table.mark_bytes(), stride);
                 if !table.lights.is_empty() {
                     gpu.queue.write_texture(
@@ -8777,10 +8797,13 @@ impl Renderer {
                         &table.row_bytes(),
                         wgpu::TexelCopyBufferLayout {
                             offset: 0,
-                            bytes_per_row: Some(crate::gi::GI_LIGHT_ROW_BYTES as u32),
+                            bytes_per_row: Some(crate::gi::internal::GI_LIGHT_ROW_BYTES as u32),
                             rows_per_image: None,
                         },
-                        extent((crate::gi::GI_LIGHT_TEXELS, table.lights.len() as u32)),
+                        extent((
+                            crate::gi::internal::GI_LIGHT_TEXELS,
+                            table.lights.len() as u32,
+                        )),
                     );
                     gpu.queue.write_texture(
                         wgpu::TexelCopyTextureInfo {
@@ -9233,7 +9256,7 @@ impl Renderer {
                         let format = inputs.emission.texture.format();
                         pass.set_pipeline(&self.pipelines[&(Kind::GiMarks, format, 1)]);
                         pass.set_bind_group(0, &self.globals.bind_group, &[globals]);
-                        let bytes = n as u64 * crate::gi::GI_MARK_BYTES;
+                        let bytes = n as u64 * crate::gi::internal::GI_MARK_BYTES;
                         pass.set_vertex_buffer(0, marks.slice(0..bytes));
                         pass.draw(0..4, 0..n);
                     }
