@@ -772,8 +772,15 @@ fn fog_lit(texel: vec2<i32>) -> vec3<f32> {
     return textureLoad(last_surface, last, 0).rgb * params.taps[6].rgb * params.taps[3].z;
 }
 
-// The longest step through fog, in texels, so what it shows follows the light along the ray.
+// The longest step through fog, in texels, so what it shows follows the light along the ray: at
+// least FOG_STEP, and the level's probe spacing twice over, so each level samples the fog's light
+// at its own resolution rather than every few texels out to its far interval (`DECISIONS.md`,
+// "3b-GI M11", the fog's cost).
 const FOG_STEP: f32 = 4.0;
+
+fn fog_step() -> f32 {
+    return max(FOG_STEP, 2.0 * params.rect.x);
+}
 
 fn fogged_domain() -> bool {
     return params.taps[6].w > 0.5;
@@ -876,9 +883,9 @@ fn passed_along(base: vec2<i32>, a: vec2<f32>, dir: vec2<f32>, from_t: f32, to_t
         }
         let d = textureLoad(field, texel, 0).r;
         if d >= 1.5 {
-            var next = t + d - 0.71;
+            let next = t + d - 0.71;
+            // What fog passes over a step is exact at any length: no cap here.
             if fogged_domain() {
-                next = min(next, t + FOG_STEP);
                 let y0 = f32(base.y) + q.y;
                 let length = min(next, to_t) - t;
                 through *= fog_passed(fog_depth(y0, y0 + dir.y * length, length));
@@ -1100,11 +1107,11 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
         let d = textureLoad(field, texel, 0).r;
         // Far from anything, step by the distance; near, texel by texel along the grid, so no
         // texel the ray crosses is missed (as the CPU reference's traversal). Fog dims and shows
-        // along every step, at most FOG_STEP long.
+        // along every step, at most `fog_step()` long.
         if d >= 1.5 {
             var next = t + d - 0.71;
             if fogged_domain() {
-                next = min(next, t + FOG_STEP);
+                next = min(next, t + fog_step());
             }
             through_fog(&light, &through, base, q, dir, min(next, end) - t);
             t = next;
