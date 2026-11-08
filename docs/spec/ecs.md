@@ -656,5 +656,6 @@ Tests: `benches/ecs-compare/src/lib.rs` (the target picker).
 
 **A fragmenting relation with zero-sized data** (`DECISIONS.md`, "ECS fragmenting visit for the shared gate, step 11"):
 - **Visit:** every source in an archetype has the same targets, so `Pairs<R>` reads the chunk's first row's list once and gives it to every row of the chunk, in the order that row made its pairs. `world.targets` keeps each source's own order.
-- **Benchmark:** the shared shape is gated with our side's `Likes` FRAGMENTING; the spread shape stays on the default.
+- **Chunk reader:** `ChunkView::pairs::<R>()` gives the same list beside `entities()`, so a visit can loop once per target over the chunk's rows. It returns `None` for any other relation, whose rows can differ. A chunk whose rows have no pairs gives an empty list.
+- **Benchmark:** the shared shape is gated with our side's `Likes` FRAGMENTING, visited through `for_each_chunk` and the chunk reader, and checked at setup to sum the same pairs as a row-by-row visit. The spread shape stays on the default.
 - **Tests:** `tests/hierarchy.rs`.

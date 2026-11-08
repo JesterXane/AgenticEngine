@@ -907,6 +907,25 @@ impl<D: QueryData, F: QueryFilter> ChunkView<'_, D, F> {
         self.chunk.entities(self.layout)
     }
 
+    /// The targets every row of this chunk has through R, for a fragmenting relation whose pairs carry
+    /// no data: its first row's, in the order that row made them (`DECISIONS.md`, "ECS fragmenting
+    /// visit for the shared gate, step 11"). A visit can then loop once per target over `entities()`.
+    /// `None` for any other relation, whose rows can differ.
+    pub fn pairs<R: Relation>(&self) -> Option<&[(Entity, R::Data)]> {
+        if !R::FRAGMENTING || size_of::<R::Data>() != 0 {
+            return None;
+        }
+        let Some(first) = self.entities().first() else {
+            return Some(&[]);
+        };
+        Some(
+            self.sparse
+                .relations
+                .store::<R>()
+                .map_or(&[], |store| store.targets(*first)),
+        )
+    }
+
     /// The qualifying rows. The borrow of the view keeps them from overlapping any other use of it.
     pub fn iter_mut(&mut self) -> ChunkRows<'_, D, F> {
         rows_for_query::<D, F>(

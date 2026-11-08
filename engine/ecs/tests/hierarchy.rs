@@ -359,3 +359,38 @@ fn a_fragmenting_dataless_visit_shares_each_chunks_targets() {
     seen.sort();
     assert_eq!(seen, [(a, vec![red, blue]), (b, vec![blue])]);
 }
+
+#[test]
+fn a_chunk_gives_its_shared_targets_for_a_fragmenting_dataless_relation() {
+    let mut world = World::new();
+    let red = world.spawn((Name("red"),));
+    let blue = world.spawn((Name("blue"),));
+    let a = world.spawn((Name("a"),));
+    let b = world.spawn((Name("b"),));
+    for source in [a, b] {
+        world.relate::<Tagged>(source, red, ());
+        world.relate::<Tagged>(source, blue, ());
+        world.relate::<Follows>(source, red, ());
+    }
+    let mut query = QueryState::<Entity, With<Pairs<Tagged>>>::new(&mut world);
+    let mut seen = Vec::new();
+    query.for_each_chunk(&mut world, |chunk| {
+        let shared: Option<Vec<Entity>> = chunk
+            .pairs::<Tagged>()
+            .map(|pairs| pairs.iter().map(|(t, ())| *t).collect());
+        seen.push((
+            chunk.entities().to_vec(),
+            shared,
+            chunk.pairs::<Follows>().is_none(),
+        ));
+    });
+    // `With<Pairs<_>>` filters rows, so the targets' own chunk is visited too, with no shared targets.
+    assert_eq!(
+        seen,
+        [
+            (vec![red, blue], Some(vec![]), true),
+            (vec![a, b], Some(vec![red, blue]), true)
+        ],
+        "none where rows can differ"
+    );
+}

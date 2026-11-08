@@ -119,8 +119,30 @@ fn build_flecs(picks: &[Vec<u32>], pool: u32, popular: u32) -> Flecs {
     }
 }
 
-/// Visits every pair, folding each (source, target) into a sum so none is skipped.
+/// Visits every pair, folding each (source, target) into a sum so none is skipped. A fragmenting
+/// relation's chunks share their targets, so that visit goes once per target over a chunk's rows, as
+/// Flecs's goes once per pair over a table's; otherwise it goes row by row.
 fn visit_ours<R: Relation<Data = ()>>(ours: &mut Ours<R>) -> u64 {
+    let mut sum = 0u64;
+    if R::FRAGMENTING {
+        ours.query.for_each_chunk(&mut ours.world, |chunk| {
+            let pairs = chunk
+                .pairs::<R>()
+                .expect("a fragmenting relation without data");
+            for (target, ()) in pairs {
+                let target = target.to_bits();
+                for source in chunk.entities() {
+                    sum = sum.wrapping_add(source.to_bits() ^ target);
+                }
+            }
+        });
+        return sum;
+    }
+    visit_rows_ours(ours)
+}
+
+/// The row-by-row visit, which every relation has.
+fn visit_rows_ours<R: Relation<Data = ()>>(ours: &mut Ours<R>) -> u64 {
     let mut sum = 0u64;
     ours.query.for_each(&mut ours.world, |(source, pairs)| {
         for (target, ()) in pairs {
@@ -279,6 +301,11 @@ fn run_shape<R: Relation<Data = ()>>(shape: &str, pool: u32, rounds: u32, lines:
     let mut ours = build_ours::<R>(&picks, pool);
     let flecs = build_flecs(&picks, pool, popular);
     assert_eq!(count_ours(&mut ours), pairs, "our visit reaches every pair");
+    assert_eq!(
+        visit_ours(&mut ours),
+        visit_rows_ours(&mut ours),
+        "the timed visit sums the same pairs as the row-by-row one"
+    );
     assert_eq!(
         count_flecs(&flecs),
         pairs,
