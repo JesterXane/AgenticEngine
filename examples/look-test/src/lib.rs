@@ -376,6 +376,7 @@ pub fn far_fog() -> FogRange {
         heights: (-80.0, 200.0),
         amounts: (0.15, 0.55),
         desaturate: 0.35,
+        densities: (0.0, 0.0),
     };
     LayerRamp {
         layers: -200..=-100,
@@ -391,12 +392,14 @@ pub fn night_fog() -> Vec<FogRange> {
         heights: (-80.0, 200.0),
         amounts: (0.25, 0.6),
         desaturate: 0.5,
+        densities: (0.0, 0.0),
     };
     let mist = Fog {
         color: srgb(30, 40, 72),
         heights: (-40.0, 180.0),
         amounts: (0.3, 0.7),
         desaturate: 0.4,
+        densities: (0.0, 0.0),
     };
     vec![
         LayerRamp {
@@ -486,6 +489,7 @@ pub fn light_ray() -> Ray {
         dust: 0.6,
         dust_scale: 9.0,
         speed: 14.0,
+        density: 0.0,
     }
 }
 

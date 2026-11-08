@@ -214,19 +214,22 @@ impl LightInstance {
 }
 
 /// The size of one ray instance in the vertex buffer.
-pub const RAY_INSTANCE_BYTES: u64 = 72;
+pub const RAY_INSTANCE_BYTES: u64 = 88;
 
 /// One ray as the GPU draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RayInstance {
     /// Maps the unit square (x along the ray, y across it) to logical viewport pixels.
     pub affine: [f32; 6],
-    /// Linear; alpha 0.
+    /// Linear; alpha 0, but 1 for a light ray that is dust in GI's inject pass (M9).
     pub color: [f32; 4],
     /// The start and end widths over the wider one, the softness and the dust amount.
     pub shape: [f32; 4],
-    /// Dust cells along and across the ray, how many cells it has scrolled, and 0.
+    /// Dust cells along and across the ray, how many cells it has scrolled, and its GI density.
     pub dust: [f32; 4],
+    /// A light ray's layer's ambient (alpha 0), which lights it in a GI group as much as it sees
+    /// the sky (M9); 0 for others.
+    pub ambient: [f32; 4],
 }
 
 impl RayInstance {
@@ -238,7 +241,7 @@ impl RayInstance {
     }
 
     pub(crate) fn write(&self, bytes: &mut Vec<u8>) {
-        let fields = [&self.color, &self.shape, &self.dust];
+        let fields = [&self.color, &self.shape, &self.dust, &self.ambient];
         write_floats(
             bytes,
             self.affine.iter().chain(fields.into_iter().flatten()),
@@ -406,7 +409,13 @@ pub(crate) struct Shading {
 
 /// An item's fog through `view`, and its lighting: its layer's ambient and its lit amount.
 fn shading(pass: &PassFrame, item: &DrawItem) -> Shading {
-    let (fog, fog_ramp) = fog_fields(fog_at(&pass.fog, item.layer), &pass.view);
+    let here = fog_at(&pass.fog, item.layer);
+    let (mut fog, fog_ramp) = fog_fields(here, &pass.view);
+    // In a GI group, fog that is also a medium takes GI's light: its desaturation + 2 says so
+    // (M9; `DECISIONS.md`, "fog as a medium").
+    if pass.gi_lit_fog && here.is_some_and(|f| f.is_medium()) {
+        fog[3] += 2.0;
+    }
     let light = match ambient_at(&pass.lighting, item.layer) {
         Some(a) => [a.r, a.g, a.b, item.lit],
         None => [0.0; 4],
@@ -606,8 +615,9 @@ fn ray_instance(ray: &Ray, node: Affine, time: f64) -> RayInstance {
             cells(ray.length),
             cells(width),
             cells(time * ray.speed),
-            0.0,
+            ray.density as f32,
         ],
+        ambient: [0.0; 4],
     }
 }
 
@@ -651,8 +661,9 @@ pub fn batch_passes<'a>(
             &shade,
             true,
         );
-        for (light, node) in lights {
-            push_light(&mut out, &light, node, time, &region, &mesh_known);
+        for (light, node, layer) in lights {
+            let ambient = ambient_at(&pass.lighting, layer).map_or([0.0; 4], |a| [a.r, a.g, a.b, 0.0]);
+            push_light(&mut out, &light, node, ambient, time, &region, &mesh_known);
         }
     }
     finish_stats(&mut out);
@@ -674,7 +685,7 @@ fn batch_items<'a>(
     text: &impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
     shade: &impl Fn(&DrawItem, &Affine) -> Option<Shading>,
     moving: bool,
-) -> Vec<(Light, Affine)> {
+) -> Vec<(Light, Affine, i32)> {
     let mut lights = Vec::new();
     {
         for item in &pass.items {
@@ -707,7 +718,7 @@ fn batch_items<'a>(
                     continue;
                 }
                 Visual::Light(light) => {
-                    lights.push((light, node));
+                    lights.push((light, node, item.layer));
                     continue;
                 }
                 Visual::Distortion(distortion) => {
@@ -931,7 +942,7 @@ pub fn batch_gi_discs<'a>(
         &shade,
         false,
     );
-    for (light, node) in &lights {
+    for (light, node, _) in &lights {
         push_gi_light(&mut out, light, *node, time, &region, &mesh_known);
     }
     out.gi_lights.extend(discs.into_inner());
@@ -940,7 +951,8 @@ pub fn batch_gi_discs<'a>(
 }
 
 /// Adds a light to GI's inject draws, emitting what it draws on any GI layer kind (`DECISIONS.md`,
-/// "3b-GI M3, part (b)"). Point lights go to K2's table instead.
+/// "3b-GI M3, part (b)"). Point lights go to K2's table instead; natively a light ray is dust
+/// instead (M9).
 fn push_gi_light(
     out: &mut Batches,
     light: &Light,
@@ -968,8 +980,18 @@ fn push_gi_light(
                 out.stats.skipped += 1;
                 return;
             }
+            // Natively a light ray is dust, a medium only with density, drawn lit by GI rather
+            // than emitting (M9; `DECISIONS.md`, "3b-GI M9, participating media", rays): its
+            // color's alpha says so to the inject pass. On the web it emits as before, for now.
+            let mut instance = ray_instance(ray, node, time);
+            if !cfg!(target_arch = "wasm32") {
+                if ray.density <= 0.0 {
+                    return;
+                }
+                instance.color[3] = 1.0;
+            }
             let n = out.ray_instances.len() as u32;
-            out.ray_instances.push(ray_instance(ray, node, time));
+            out.ray_instances.push(instance);
             push_draw(&mut out.draws, Source::Rays, n);
             return;
         }
@@ -1071,6 +1093,7 @@ fn push_light(
     out: &mut Batches,
     light: &Light,
     node: Affine,
+    ambient: [f32; 4],
     time: f64,
     region: &impl Fn(TextureId) -> Option<Region>,
     mesh_known: &impl Fn(MeshId) -> bool,
@@ -1093,7 +1116,10 @@ fn push_light(
                 return;
             }
             let n = out.ray_instances.len() as u32;
-            out.ray_instances.push(ray_instance(ray, node, time));
+            out.ray_instances.push(RayInstance {
+                ambient,
+                ..ray_instance(ray, node, time)
+            });
             push_draw(&mut out.light_draws, Source::Rays, n);
             return;
         }

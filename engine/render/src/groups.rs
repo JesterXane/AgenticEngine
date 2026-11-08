@@ -203,6 +203,7 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                                 lighting: frame.world.lighting.clone(),
                                 wind: frame.world.wind,
                                 gi_layers: frame.world.gi_layers.clone(),
+                                gi_lit_fog: false,
                             },
                             screen: PassFrame {
                                 view: Affine::IDENTITY,
@@ -212,6 +213,7 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                                 lighting: Vec::new(),
                                 wind: frame.screen.wind,
                                 gi_layers: Vec::new(),
+                                gi_lit_fog: false,
                             },
                             view,
                             views: frame.views,

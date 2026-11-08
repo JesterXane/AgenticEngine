@@ -27,6 +27,12 @@ pub struct Fog {
     pub amounts: (f64, f64),
     /// From 0 (full color) to 1 (grey).
     pub desaturate: f64,
+    /// GI's extinction per world unit (M9; `DECISIONS.md`, "3b-GI M9, participating media", fog
+    /// as a medium): `densities.0` at `heights.0` and `densities.1` at `heights.1`, as `amounts`.
+    /// In a GI group, the fog of the layers its domain occludes on dims light crossing it, tinted
+    /// by `color`, and shows the light it catches, and fog drawn on art takes GI's light. 0, the
+    /// default, leaves GI and the look as they were; the look is `amounts`, set apart.
+    pub densities: (f64, f64),
 }
 
 impl Fog {
@@ -36,6 +42,7 @@ impl Fog {
         heights: (0.0, 0.0),
         amounts: (0.0, 0.0),
         desaturate: 0.0,
+        densities: (0.0, 0.0),
     };
 
     /// `amount` of `color` at every height, without desaturating.
@@ -45,6 +52,7 @@ impl Fog {
             heights: (0.0, 0.0),
             amounts: (amount, amount),
             desaturate: 0.0,
+            densities: (0.0, 0.0),
         }
     }
 
@@ -57,6 +65,22 @@ impl Fog {
             ((y - self.heights.0) / span).clamp(0.0, 1.0)
         };
         f64::lerp(&self.amounts.0, &self.amounts.1, t)
+    }
+
+    /// GI's density at world height `y`, as the march takes it.
+    pub fn density_at(&self, y: f64) -> f64 {
+        let span = self.heights.1 - self.heights.0;
+        let t = if span == 0.0 {
+            0.0
+        } else {
+            ((y - self.heights.0) / span).clamp(0.0, 1.0)
+        };
+        f64::lerp(&self.densities.0, &self.densities.1, t)
+    }
+
+    /// Whether GI takes this fog as a medium.
+    pub fn is_medium(&self) -> bool {
+        self.densities.0 > 0.0 || self.densities.1 > 0.0
     }
 
     fn check(&self) -> Result<(), String> {
@@ -79,6 +103,13 @@ impl Fog {
                 self.amounts
             ));
         }
+        let density = |v: f64| v.is_finite() && v >= 0.0;
+        if !(density(self.densities.0) && density(self.densities.1)) {
+            return Err(format!(
+                "fog densities must be finite and at least 0, not {:?}",
+                self.densities
+            ));
+        }
         if !unit(self.desaturate) {
             return Err(format!(
                 "a fog's desaturate must be 0 to 1, not {}",
@@ -96,6 +127,7 @@ impl Lerp for Fog {
             heights: <(f64, f64)>::lerp(&a.heights, &b.heights, t),
             amounts: <(f64, f64)>::lerp(&a.amounts, &b.amounts, t),
             desaturate: f64::lerp(&a.desaturate, &b.desaturate, t),
+            densities: <(f64, f64)>::lerp(&a.densities, &b.densities, t),
         }
     }
 }
@@ -113,8 +145,8 @@ impl RampValue for Fog {
 pub type FogRange = LayerRamp<Fog>;
 
 /// Checks `ranges` and returns them sorted back to front. Ranges must not be empty or overlap;
-/// each fog's color must be finite and at least 0, its heights finite, and its amounts and
-/// desaturation 0 to 1.
+/// each fog's color must be finite and at least 0, its heights finite, its amounts and
+/// desaturation 0 to 1, and its densities finite and at least 0.
 pub fn validate(ranges: &[FogRange]) -> Result<Vec<FogRange>, String> {
     ramp::validate(ranges)
 }

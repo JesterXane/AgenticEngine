@@ -1884,10 +1884,11 @@ fn without_groups_hdr_draws_what_8_bit_draws_within_rounding() {
 /// A stalled GPU fails the wait with a clear error after a minute, instead of hanging forever.
 #[test]
 fn waiting_for_the_gpu_is_limited_and_says_why_it_stopped() {
-    assert_eq!(GPU_WAIT_LIMIT, std::time::Duration::from_secs(60));
+    // 180 s since 3b-GI M7 (the calibration test's frames on WARP took past 60 s).
+    assert_eq!(GPU_WAIT_LIMIT, std::time::Duration::from_secs(180));
     let timeout = wait_error(wgpu::PollError::Timeout);
     assert!(
-        timeout.contains("60 s") && timeout.contains("didn't finish"),
+        timeout.contains("180 s") && timeout.contains("didn't finish"),
         "{timeout}"
     );
     let other = wait_error(wgpu::PollError::WrongSubmissionIndex(3, 2));
@@ -1948,8 +1949,8 @@ const GI_OCCLUSION_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Lavapipe, 0xd95311afdca6d188),
 ];
 const GI_FIELD_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0xb875f08d979296fb),
-    (Rasterizer::Lavapipe, 0xd9ad59911e3afc04),
+    (Rasterizer::Warp, 0x2e71c4c1edf843ee),
+    (Rasterizer::Lavapipe, 0x9761793a29a5dc5c),
 ];
 const GI_EMISSION_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Warp, 0x5da4435b88639f9b),
@@ -2108,7 +2109,8 @@ fn gi_irradiance_at_medium_is_reported() {
 
 #[test]
 fn gi_shape_lights_and_rays_emit_what_they_add_to_the_light_buffer() {
-    // Design 4.6's check, for `DECISIONS.md`, "3b-GI M3, part (b)".
+    // Design 4.6's check, for `DECISIONS.md`, "3b-GI M3, part (b)"; natively a light ray emits
+    // nothing since M9 ("3b-GI M9, participating media", rays).
     use common::gi::{GI_SIZE, check_gi_lights, draw_gi_lights};
     for r in NATIVE {
         let gpu = gpu(r).unwrap();
@@ -2120,6 +2122,53 @@ fn gi_shape_lights_and_rays_emit_what_they_add_to_the_light_buffer() {
         draw_gi_lights(&gpu, &mut renderer, &target, true);
         let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
         check_gi_lights(&inputs, &frame).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}
+
+#[test]
+fn gi_light_rays_are_dust_lit_by_gi() {
+    // M9 (`DECISIONS.md`, "3b-GI M9, participating media", rays): natively a light ray in a GI
+    // group draws lit by GI's light, showing where light crosses it and not in shadow; with
+    // density it is also a medium, dimming what crosses it.
+    use common::gi::{GI_SIZE, check_gi_dust_ray, draw_gi_dust_ray, gi_dust_ray};
+    let color = Color::linear(1.5, 1.2, 0.8, 1.0);
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let frame = |ray, ambient| {
+            let mut renderer = common::renderer(&gpu, 1);
+            let target = Target::new(&gpu, GI_SIZE);
+            for _ in 0..4 {
+                draw_gi_dust_ray(&gpu, &mut renderer, &target, ray, ambient);
+            }
+            let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
+            let surface = block_on(renderer.read_gi_surface(&gpu, 0)).unwrap();
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            (inputs, surface, rgba)
+        };
+        for (density, ambient) in [(0.0, false), (0.15, false), (0.15, true)] {
+            let (_, _, without) = frame(None, ambient);
+            let (inputs, surface, with) = frame(Some(gi_dust_ray(color, density)), ambient);
+            // The ambient's red, as the check reads red.
+            let sky = if ambient { common::gi::GI_LIT_AMBIENT[0] } else { 0.0 };
+            check_gi_dust_ray(&inputs, &surface, &with, &without, color, sky).unwrap_or_else(|e| {
+                let name = "gi-dust-ray";
+                panic!("{r:?} {density} {ambient}: {e}{}", write_failure(name, r, GI_SIZE, &with))
+            });
+            // Only the lamp emits: nothing beyond a texel of its 4 x 4 at (-40, -2).
+            let d = inputs.domain;
+            for (k, e) in inputs.emission.iter().enumerate() {
+                let x = d.origin.0 + ((k as u32 % d.size.0) as f64 + 0.5) * d.texel;
+                let y = d.origin.1 + ((k as u32 / d.size.0) as f64 + 0.5) * d.texel;
+                let lamp = (-41.0..-35.0).contains(&x) && (-3.0..3.0).contains(&y);
+                assert!(lamp || e[..3] == [0.0; 3], "{r:?}: ({x}, {y}) emits {e:?}");
+            }
+            let dimmed = inputs.transmittance.iter().filter(|t| t[0] < 0.9 && t[0] > 0.0).count();
+            if density > 0.0 {
+                assert!(dimmed > 50, "{r:?}: {dimmed} texels of dust");
+            } else {
+                assert_eq!(dimmed, 0, "{r:?}: no dust without density");
+            }
+        }
     }
 }
 
@@ -2140,8 +2189,8 @@ fn gi_surfaces_take_the_light_just_outside() {
 }
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x80110515b3e62ac1),
-    (Rasterizer::Lavapipe, 0x4faba9b246c1bc93),
+    (Rasterizer::Warp, 0xa7ad72409a39c372),
+    (Rasterizer::Lavapipe, 0x40199326cbc159cd),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::Warp, 0xdc1288d9047d474e),
@@ -2164,6 +2213,38 @@ fn gi_groups_shade_by_the_light_on_surfaces() {
         check_gi_lit(&inputs, &surface, &rgba)
             .unwrap_or_else(|e| panic!("{r:?}: {e}{}", write_failure(name, r, GI_SIZE, &rgba)));
         assert_pixels(name, r, GI_SIZE, &rgba, &GI_LIT_GOLDENS);
+    }
+}
+
+#[test]
+fn gi_fog_on_art_takes_gis_light_where_its_a_medium() {
+    // M9 (`DECISIONS.md`, "3b-GI M9, participating media", fog as a medium): in a GI group, fog
+    // with GI density on art takes its color times GI's light plus ambient; fog that is only a
+    // look stays a fixed color.
+    use common::gi::{GI_SIZE, check_gi_lit_fog, draw_gi_lit_scene_fogged};
+    use engine_render::fog::Fog;
+    let color = [0.5, 0.45, 0.4];
+    let look = Fog::flat(Color::linear(color[0], color[1], color[2], 1.0), 1.0);
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        for (lit, fog) in [
+            (true, Fog {
+                densities: (0.05, 0.05),
+                ..look
+            }),
+            (false, look),
+        ] {
+            let mut renderer = common::renderer(&gpu, 1);
+            let target = Target::new(&gpu, GI_SIZE);
+            draw_gi_lit_scene_fogged(&gpu, &mut renderer, &target, Some(fog));
+            let inputs = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap();
+            let surface = block_on(renderer.read_gi_surface(&gpu, 0)).unwrap();
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            check_gi_lit_fog(&inputs, &surface, &rgba, color, lit).unwrap_or_else(|e| {
+                let name = "gi-lit-fog";
+                panic!("{r:?}, lit {lit}: {e}{}", write_failure(name, r, GI_SIZE, &rgba))
+            });
+        }
     }
 }
 
@@ -2737,6 +2818,86 @@ fn gi_bounce_settles_in_a_closed_box() {
     let (scene, want) = gi_box(0.99);
     let (totals, _, irradiance) = settle_gi_grid(&gpu, &scene, 100);
     check_gi_box("Warp 0.99", &totals, want, None, &irradiance).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// [`common::gi::gi_fog_room`] under `fog`, settled over `frames`: its domain and irradiance.
+fn settle_gi_fog(
+    gpu: &engine_render::gpu::Gpu,
+    fog: Vec<engine_render::fog::FogRange>,
+    frames: usize,
+) -> (engine_render::gi::Domain, Vec<[f32; 4]>) {
+    use common::gi::{GiGrid, gi_fog_room};
+    let scene = gi_fog_room();
+    let mut renderer = common::renderer(gpu, 1);
+    let mut grid = GiGrid::load(gpu, &mut renderer, &scene, 1.0);
+    grid.fog = fog;
+    let target = Target::new(gpu, grid.size);
+    for _ in 0..frames {
+        grid.draw(gpu, &mut renderer, &target);
+    }
+    let irradiance = block_on(renderer.read_gi_irradiance(gpu, 0)).unwrap();
+    (grid.domain(), irradiance)
+}
+
+#[test]
+fn gi_fog_dims_light_as_the_reference_does() {
+    let _turn = heavy_gi_turn();
+    // M9 (`DECISIONS.md`, "3b-GI M9, participating media", fog as a medium): black fog only
+    // absorbs, which the CPU reference models texel by texel.
+    use common::gi::{check_gi_fog, gi_fog};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let (d, irradiance) = settle_gi_fog(&gpu, vec![gi_fog(Color::BLACK, 0.03)], 3);
+        check_gi_fog(d, &irradiance, 0.03).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}
+
+#[test]
+fn gi_fog_shows_the_light_it_catches() {
+    let _turn = heavy_gi_turn();
+    // M9: white fog passes as much as black, and shows the light it catches, so the room is
+    // brighter in and above it; tinted fog passes its own color most.
+    use common::gi::{gi_fog, gi_fog_bands};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let bands = |color| {
+            let (d, irradiance) = settle_gi_fog(&gpu, vec![gi_fog(color, 0.03)], 12);
+            gi_fog_bands(d, &irradiance)
+        };
+        let black = bands(Color::BLACK);
+        let white = bands(Color::WHITE);
+        let blue = bands(Color::linear(0.3, 0.6, 1.0, 1.0));
+        eprintln!("{r:?}: black {black:?}, white {white:?}, blue {blue:?}");
+        for k in 0..3 {
+            assert!(
+                white[k][0] > 1.05 * black[k][0],
+                "{r:?} band {k}: white {:?}, black {:?}",
+                white[k],
+                black[k]
+            );
+        }
+        let clear = blue[0];
+        assert!(
+            clear[2] > 1.2 * clear[0] && clear[1] > clear[0],
+            "{r:?}: through blue fog {clear:?}"
+        );
+    }
+}
+
+#[test]
+fn gi_tinted_glass_passes_tinted_light_as_the_reference_does() {
+    let _turn = heavy_gi_turn();
+    // M9 (`DECISIONS.md`, "3b-GI M9, participating media").
+    use common::gi::{GiGrid, check_gi_glass};
+    use engine_testkit::gi_scenes::{Mode, glass};
+    for r in NATIVE {
+        let gpu = gpu(r).unwrap();
+        let scene = glass(Mode::Fractional);
+        let mut renderer = common::renderer(&gpu, 1);
+        let d = GiGrid::load(&gpu, &mut renderer, &scene, 1.0).domain();
+        let (_, _, irradiance) = settle_gi_grid(&gpu, &scene, 25);
+        check_gi_glass(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
 }
 
 #[test]

@@ -168,6 +168,9 @@ pub struct PassFrame {
     pub lighting: Vec<LightRange>,
     pub wind: Wind,
     pub gi_layers: Vec<crate::gi::GiLayers>,
+    /// Whether fog that is also a GI medium takes GI's light on these layers (M9): set by the
+    /// renderer for a group with a GI domain, natively.
+    pub gi_lit_fog: bool,
 }
 
 /// Everything a backend draws for one frame: the world pass, then the screen pass on top, the
@@ -658,6 +661,7 @@ impl Scene {
             lighting,
             wind,
             gi_layers,
+            gi_lit_fog: false,
         }
     }
 

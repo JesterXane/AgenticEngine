@@ -159,6 +159,10 @@ fn bad_lights_and_rays_are_errors() {
         },
         "speed",
     );
+    assert_eq!(ray.density, 0.0, "no GI medium by default (M9)");
+    for density in [-0.1, f64::NAN, f64::INFINITY] {
+        bad(Ray { density, ..ray }, "density");
+    }
 }
 
 #[test]
@@ -478,6 +482,7 @@ fn rays_draw_in_the_world_and_light_as_lights() {
         dust: 0.5,
         dust_scale: 2.0,
         speed: 3.0,
+        density: 0.25,
         ..Ray::new(20.0, 4.0, Color::linear(1.0, 0.9, 0.5, 1.0))
     };
     scene.add(
@@ -504,9 +509,33 @@ fn rays_draw_in_the_world_and_light_as_lights() {
     assert_eq!(r.affine, [40.0, 0.0, 0.0, 24.0, 20.0, 18.0]);
     assert_eq!(r.color, [1.0, 0.9, 0.5, 0.0]);
     assert_eq!(r.shape, [1.0 / 3.0, 1.0, 0.25, 0.5]);
-    // Dust cells along and across, and how far it has scrolled (time 2 at speed 3), in cells.
-    assert_eq!(r.dust, [10.0, 6.0, 3.0, 0.0]);
+    // Dust cells along and across, how far it has scrolled (time 2 at speed 3), in cells, and its
+    // GI density (M9).
+    assert_eq!(r.dust, [10.0, 6.0, 3.0, 0.25]);
+    assert_eq!(r.ambient, [0.0; 4], "a ray in the air");
+    // The light ray carries its layer's ambient (M9), here none.
     assert_eq!(b.ray_instances[1], r);
+}
+
+#[test]
+fn a_light_ray_carries_its_layers_ambient() {
+    // M9 (`DECISIONS.md`, "3b-GI M9, participating media", rays): in a GI group a light ray is lit
+    // by GI and its layer's ambient as much as it sees the sky, so its instance carries that
+    // ambient. A ray in the air, and a light ray on a layer without ambient, carry none.
+    let mut scene = zoomed();
+    let sky = Color::linear(0.2, 0.3, 0.5, 1.0);
+    scene
+        .teleport_lighting(vec![LightRange::new(0..=0, sky)])
+        .unwrap();
+    let ray = Ray::new(20.0, 4.0, Color::WHITE);
+    for layer in [0, 1] {
+        let light = Visual::Light(Light::Ray(ray));
+        scene.add(Pass::World, None, layer, light, Transform::at(60.0, 40.0));
+    }
+    scene.add(Pass::World, None, 0, Visual::Ray(ray), Transform::at(60.0, 40.0));
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
+    let ambient: Vec<[f32; 4]> = b.ray_instances.iter().map(|r| r.ambient).collect();
+    assert_eq!(ambient, [[0.0; 4], [0.2, 0.3, 0.5, 0.0], [0.0; 4]], "the air's, then the lights'");
 }
 
 #[test]
@@ -556,15 +585,16 @@ fn light_and_ray_instances_are_their_fields_in_order() {
     for (k, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
     }
-    assert_eq!(RAY_INSTANCE_BYTES, 72);
+    assert_eq!(RAY_INSTANCE_BYTES, 88);
     let r = RayInstance {
         affine: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
         color: [7.0, 8.0, 9.0, 10.0],
         shape: [11.0, 12.0, 13.0, 14.0],
         dust: [15.0, 16.0, 17.0, 18.0],
+        ambient: [19.0, 20.0, 21.0, 22.0],
     };
     let bytes = r.to_bytes();
-    assert_eq!(bytes.len(), 72);
+    assert_eq!(bytes.len(), 88);
     for (k, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
     }

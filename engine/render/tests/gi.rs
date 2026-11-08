@@ -203,6 +203,80 @@ fn item(scene: &mut Scene, layer: i32, visual: Visual, gi: Option<GiNode>) -> Dr
 const DEFAULT: Occlusion = Occlusion::Binary { threshold: 0.5 };
 
 #[test]
+fn a_medium_is_a_transmittance_node_that_scatters_its_color() {
+    // `DECISIONS.md`, "3b-GI M9, participating media": smoke, mist or dust whose coverage is its
+    // density.
+    let mist = Color::linear(0.7, 0.8, 0.9, 1.0);
+    let node = GiNode::medium(mist);
+    assert_eq!(node, GiNode::occluder(Occlusion::Transmittance).albedo(mist));
+    assert!(node.check().is_ok());
+}
+
+#[test]
+fn a_domains_fog_is_the_densest_on_the_layers_that_occlude() {
+    // `DECISIONS.md`, "3b-GI M9, participating media", fog as a medium.
+    use engine_render::fog::{Fog, FogRange};
+    use engine_render::gi::domain_fog;
+    let fog = |density: f64| Fog {
+        densities: (density, density),
+        ..Fog::flat(Color::linear(0.4, 0.5, 0.6, 1.0), 0.1)
+    };
+    // No fog, or fog without density: none.
+    assert_eq!(domain_fog(&[], &[], -5..=5), None);
+    assert_eq!(
+        domain_fog(&[FogRange::new(-5..=5, Fog::flat(Color::WHITE, 0.5))], &[], -5..=5),
+        None
+    );
+    // The densest of the group's layers, every layer occluding by default.
+    let ranges = [
+        FogRange::new(-5..=-1, fog(0.01)),
+        FogRange::new(0..=3, fog(0.04)),
+        FogRange::new(4..=9, fog(0.09)),
+    ];
+    assert_eq!(domain_fog(&ranges, &[], -5..=5), Some(fog(0.09)));
+    assert_eq!(domain_fog(&ranges, &[], -5..=3), Some(fog(0.04)), "the group's layers only");
+    // Layers that don't occlude don't count.
+    let gi_layers = [GiLayers::none(4..=9), GiLayers::emissive_only(1..=3)];
+    assert_eq!(domain_fog(&ranges, &gi_layers, -5..=9), Some(fog(0.04)), "layer 0 occludes");
+    let gi_layers = [GiLayers::none(0..=9)];
+    assert_eq!(domain_fog(&ranges, &gi_layers, -5..=9), Some(fog(0.01)));
+    // A ramp across layers peaks at an end of the occluding run, here layer 6 of 0..=10.
+    let ramp = FogRange {
+        layers: 0..=10,
+        near: fog(0.1),
+        far: fog(0.0),
+    };
+    let gi_layers = [GiLayers::none(7..=10)];
+    let got = domain_fog(&[ramp], &gi_layers, 0..=10).unwrap();
+    assert!((got.densities.0 - 0.06).abs() < 1e-9, "{got:?}");
+}
+
+#[test]
+fn a_domains_fog_taps_put_its_heights_in_rows_and_tint_when_coloured() {
+    use engine_render::fog::Fog;
+    use engine_render::gi::{Domain, medium_taps, medium_tints};
+    let d = Domain {
+        origin: (-100.0, -40.0),
+        texel: 2.0,
+        size: (200, 100),
+    };
+    assert_eq!(medium_taps(None, d), [[0.0; 4]; 2]);
+    let fog = Fog {
+        heights: (0.0, 60.0),
+        densities: (0.01, 0.05),
+        ..Fog::flat(Color::linear(0.25, 0.5, 2.0, 1.0), 0.0)
+    };
+    assert_eq!(
+        medium_taps(Some(fog), d),
+        [[20.0, 50.0, 0.01, 0.05], [0.25, 0.5, 1.0, 1.0]],
+        "rows from the domain's corner; the color an albedo, at most 1"
+    );
+    assert!(medium_tints(Color::linear(0.25, 0.5, 1.0, 1.0)));
+    assert!(!medium_tints(Color::linear(0.5, 0.5, 0.5, 1.0)));
+    assert!(!medium_tints(Color::BLACK));
+}
+
+#[test]
 fn a_glowing_node_emits_its_glow_color_unless_its_gi_says_otherwise() {
     // `DECISIONS.md`, "3b-GI M8, shared distance-field effects": a node's glow lights what's
     // around it, as an emitter node's color does.
@@ -735,8 +809,9 @@ fn cascades_cover_the_domain_by_fours() {
 
 #[test]
 fn shape_lights_and_rays_batch_as_emitters() {
-    // `DECISIONS.md`, "3b-GI M3, part (b)": every shape light and light ray emits what it draws,
-    // on any GI layer kind; point lights go to K2's table; a ray in the air only draws.
+    // `DECISIONS.md`, "3b-GI M3, part (b)": every shape light emits what it draws, on any GI layer
+    // kind; point lights go to K2's table; a ray in the air only draws. A light ray emits on the
+    // web; natively it is dust instead, here without density, so no medium (M9, below).
     let mut scene = Scene::default();
     scene.set_gi_layers(vec![GiLayers::none(0..=0)]).unwrap();
     let Visual::Sprite(cookie) = art(8.0, Color::linear(0.5, 0.25, 1.0, 1.0)) else {
@@ -770,13 +845,45 @@ fn shape_lights_and_rays_batch_as_emitters() {
     assert_eq!(b.instances[1].fog, [0.0, 0.0, 1.0, 0.0], "emits its paint");
     // 64 art texels over 8 GI texels: 8 a texel, mip level 3.
     assert_eq!(b.instances[0].fog_ramp, [0.0, 0.0, 0.0, 3.0]);
-    assert_eq!(b.ray_instances.len(), 1, "the light ray, not the air's");
+    let web = cfg!(target_arch = "wasm32");
+    let rays = if web { 1 } else { 0 };
+    assert_eq!(b.ray_instances.len(), rays, "the light ray on the web, not the air's");
     assert!(b.light_instances.is_empty(), "no point lights");
     assert_eq!(b.gi_lights.len(), 1, "the point light, for the table");
     assert!(b.light_draws.is_empty(), "all in the inject pass's draws");
     let sources: Vec<Source> = b.draws.iter().map(|d| d.source).collect();
     assert!(sources.contains(&Source::Page(0)), "{sources:?}");
-    assert!(sources.contains(&Source::Rays), "{sources:?}");
+    assert_eq!(sources.contains(&Source::Rays), web, "{sources:?}");
+}
+
+#[test]
+fn light_rays_with_density_batch_as_dust_natively() {
+    // M9 (`DECISIONS.md`, "3b-GI M9, participating media", rays): natively a light ray with
+    // density is a medium in GI's inject pass (its color's alpha 1, its density in dust.w); on
+    // the web it emits, its alpha 0.
+    let mut scene = Scene::default();
+    let ray = Ray {
+        density: 0.3,
+        ..Ray::new(40.0, 8.0, Color::linear(2.0, 1.5, 1.0, 1.0))
+    };
+    let at = Transform::at(-10.0, 0.0);
+    scene.add(Pass::World, None, 0, Visual::Light(Light::Ray(ray)), at);
+    let frame = scene.frame(1.0, (96.0, 64.0));
+    let b = batch_gi(
+        &frame.world,
+        engine_render::transform::Affine::IDENTITY,
+        0.0,
+        region,
+        |_| true,
+        |_, _| None,
+    );
+    assert_eq!(b.ray_instances.len(), 1);
+    let r = b.ray_instances[0];
+    let medium = if cfg!(target_arch = "wasm32") { 0.0 } else { 1.0 };
+    assert_eq!(r.color, [2.0, 1.5, 1.0, medium]);
+    assert_eq!(r.dust[3], 0.3);
+    let sources: Vec<Source> = b.draws.iter().map(|d| d.source).collect();
+    assert_eq!(sources, [Source::Rays]);
 }
 
 fn table_light(x: f32, y: f32) -> engine_render::batch::LightInstance {

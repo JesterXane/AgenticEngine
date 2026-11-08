@@ -247,7 +247,7 @@ fn shade(in: Out) -> vec4<f32> {
     let dy = dpdy(in.uv);
     let color = page_color(in.uv) * in.tint;
     let lit = lit_mapped(color, in.light, in.position, in.uv, dx, dy);
-    return fogged(lit, in.fog, in.fog_ramp, in.y);
+    return fogged(lit, in.fog, in.fog_ramp, in.y, in.light, in.position);
 }
 
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
@@ -397,7 +397,14 @@ fn paint(in: Out) -> vec4<f32> {
 }
 
 fn shade(in: Out) -> vec4<f32> {
-    return fogged(lit(paint(in), in.light, in.position), in.fog, in.fog_ramp, in.y);
+    return fogged(
+        lit(paint(in), in.light, in.position),
+        in.fog,
+        in.fog_ramp,
+        in.y,
+        in.light,
+        in.position,
+    );
 }
 
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
@@ -487,7 +494,14 @@ fn drawn(in: Out) -> vec4<f32> {
 }
 
 fn shade(in: Out) -> vec4<f32> {
-    return fogged(lit(drawn(in), in.light, in.position), in.fog, in.fog_ramp, in.y);
+    return fogged(
+        lit(drawn(in), in.light, in.position),
+        in.fog,
+        in.fog_ramp,
+        in.y,
+        in.light,
+        in.position,
+    );
 }
 
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
@@ -536,7 +550,8 @@ struct Out {{
 }}
 const NONE: {s} = {none};
 fn solid(t: vec4<f32>, e: vec4<f32>) -> bool {{
-    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5 || any(e.rgb > vec3(0.0));
+    // Anything that dims light (M9: media and glass too) or emits, so the march walks it.
+    return any(t.rgb < vec3(1.0 - 1.0 / 512.0)) || any(e.rgb > vec3(0.0));
 }}
 {stage}
 "#
@@ -646,8 +661,10 @@ const GI_FIELD_VIEW_FS: &str = r#"
 /// their own rays by `cluster_light`, draw in their own pass, `fs_lights`. A ray
 /// marches through the field: far from anything it steps by the distance (less a texel's
 /// half-diagonal); within 1.5 texels it steps texel by texel along the grid, so it crosses every
-/// texel the CPU reference's traversal would; an occluder (opacity ≥ 0.5) returns its emission
-/// and shows what it reflects (`reflected`), and blocks; a glow adds emission × the length inside it.
+/// texel the CPU reference's traversal would; an opaque texel returns its emission and shows what it
+/// reflects (`reflected`), and blocks; a partly see-through one passes its transmittance per world
+/// unit crossed and shows what it reflects in what it doesn't pass (M9); a glow adds emission × the
+/// length inside it. taps[5] and taps[6] are the domain's fog as a medium, if any (`fog_integral`).
 /// With the sky only above (taps[1].y), a ray leaving by any other side passes nothing.
 /// A merge leaves out upper probes inside occluders. Levels from FIX_UNDER up merge plainly
 /// (`DECISIONS.md`, "3b-GI, the cost spike"), marching the step from where the ray ended to where
@@ -677,23 +694,118 @@ fn children(probe: vec2<i32>, j: i32, b: i32) -> vec4<f32> {
     return sum * 0.25;
 }
 
-// Whether an occluder (opacity ≥ 0.5) lies on the ray from `a`, local to `base`, by `to_t` along it.
-fn blocked_along(base: vec2<i32>, a: vec2<f32>, dir: vec2<f32>, from_t: f32, to_t: f32) -> bool {
+// Fog as a medium (M9; `DECISIONS.md`, "fog as a medium"): taps[5] = (its heights as the domain's
+// rows, its densities per world unit there), taps[6] = (its color as an albedo, 1 where there is
+// fog). The density ramps between the heights and holds beyond them, so a step's optical depth is
+// exact from the ramp's integral.
+fn fog_integral(y: f32) -> f32 {
+    let f = params.taps[5];
+    let lo = min(f.x, f.y);
+    let hi = max(f.x, f.y);
+    var at_lo = select(f.w, f.z, f.x <= f.y);
+    var at_hi = select(f.z, f.w, f.x <= f.y);
+    if hi <= lo {
+        at_lo = f.z;
+        at_hi = f.z;
+    }
+    let u = clamp(y, lo, hi) - lo;
+    let ramp = u * at_lo + (at_hi - at_lo) * u * u / (2.0 * max(hi - lo, 1e-6));
+    return min(y, lo) * at_lo + ramp + max(y - hi, 0.0) * at_hi;
+}
+
+fn fog_density(y: f32) -> f32 {
+    let f = params.taps[5];
+    if f.y == f.x {
+        return f.z;
+    }
+    return mix(f.z, f.w, clamp((y - f.x) / (f.y - f.x), 0.0, 1.0));
+}
+
+// The optical depth from row `y0` to row `y1` over `length` texels.
+fn fog_depth(y0: f32, y1: f32, length: f32) -> f32 {
+    let dy = y1 - y0;
+    var mean = fog_density(0.5 * (y0 + y1));
+    if abs(dy) > 1e-3 {
+        mean = (fog_integral(y1) - fog_integral(y0)) / dy;
+    }
+    return max(mean, 0.0) * length * params.taps[1].x;
+}
+
+// What passes per channel: the fog's color tints it, the channels it has least of lost up to twice
+// as fast. Grey or black fog passes grey.
+fn fog_passed(depth: f32) -> vec3<f32> {
+    let c = params.taps[6].rgb;
+    let most = max(c.r, max(c.g, c.b));
+    let hue = select(vec3(1.0), c / max(most, 1e-6), most > 0.0);
+    return exp(-depth * (2.0 - hue));
+}
+
+// What fog at `texel` shows: last frame's light there times its color (as `reflected`).
+fn fog_lit(texel: vec2<i32>) -> vec3<f32> {
+    if params.taps[3].w < 0.5 {
+        return vec3(0.0);
+    }
+    let size = vec2<i32>(params.step);
+    let last = texel + vec2<i32>(params.taps[3].xy);
+    if last.x < 0 || last.y < 0 || last.x >= size.x || last.y >= size.y {
+        return vec3(0.0);
+    }
+    return textureLoad(last_surface, last, 0).rgb * params.taps[6].rgb * params.taps[3].z;
+}
+
+// The longest step through fog, in texels, so what it shows follows the light along the ray.
+const FOG_STEP: f32 = 4.0;
+
+fn fogged_domain() -> bool {
+    return params.taps[6].w > 0.5;
+}
+
+// A step of `length` texels from `q`, local to `base`, through fog: what passes, and what it shows.
+fn through_fog(
+    light: ptr<function, vec3<f32>>,
+    through: ptr<function, vec3<f32>>,
+    base: vec2<i32>,
+    q: vec2<f32>,
+    dir: vec2<f32>,
+    length: f32,
+) {
+    if !fogged_domain() || length <= 0.0 {
+        return;
+    }
+    let y0 = f32(base.y) + q.y;
+    let passed = fog_passed(fog_depth(y0, y0 + dir.y * length, length));
+    let mid = base + vec2<i32>(floor(q + dir * (0.5 * length)));
+    *light += *through * fog_lit(mid) * (1.0 - passed);
+    *through *= passed;
+}
+
+// What gets through on the ray from `a`, local to `base`, from `from_t` to `to_t` along it, per
+// channel: each texel that dims passes its transmittance to the power of the world length crossed,
+// and fog its own (M9).
+fn passed_along(base: vec2<i32>, a: vec2<f32>, dir: vec2<f32>, from_t: f32, to_t: f32) -> vec3<f32> {
     let size = vec2<i32>(params.step);
     let toward = select(vec2(0.0), vec2(1.0), dir > vec2(0.0));
     var t = from_t;
+    var through = vec3(1.0);
     for (var n = 0; n < 4096; n++) {
         if t >= to_t {
-            return false;
+            return through;
         }
         let q = a + dir * t;
         let texel = base + vec2<i32>(floor(q));
         if texel.x < 0 || texel.y < 0 || texel.x >= size.x || texel.y >= size.y {
-            return false;
+            return through;
         }
         let d = textureLoad(field, texel, 0).r;
         if d >= 1.5 {
-            t += d - 0.71;
+            var next = t + d - 0.71;
+            if fogged_domain() {
+                next = min(next, t + FOG_STEP);
+                let y0 = f32(base.y) + q.y;
+                let length = min(next, to_t) - t;
+                through *= fog_passed(fog_depth(y0, y0 + dir.y * length, length));
+            }
+            t = next;
             continue;
         }
         let edge = (floor(q) + toward - q) / dir;
@@ -701,15 +813,23 @@ fn blocked_along(base: vec2<i32>, a: vec2<f32>, dir: vec2<f32>, from_t: f32, to_
             min(select(1e9, edge.x, dir.x != 0.0), select(1e9, edge.y, dir.y != 0.0)),
             1e-4,
         );
+        let crossed = min(exit, to_t) - t;
         if d < 0.0 {
-            let tr = textureLoad(transmittance, texel, 0);
-            if 1.0 - (tr.r + tr.g + tr.b) / 3.0 >= 0.5 {
-                return true;
-            }
+            // Each texel passes its transmittance to the power of the length crossed, in world
+            // units (M9).
+            let tr = textureLoad(transmittance, texel, 0).rgb;
+            through *= pow(tr, vec3(crossed * params.taps[1].x));
+        }
+        if fogged_domain() {
+            let y0 = f32(base.y) + q.y;
+            through *= fog_passed(fog_depth(y0, y0 + dir.y * crossed, crossed));
+        }
+        if all(through < vec3(1e-4)) {
+            return vec3(0.0);
         }
         t = exit + 1e-4;
     }
-    return false;
+    return through;
 }
 
 // K2 (`DECISIONS.md`, "3b-GI M3, K2's rays and bars" and "the cost spike"): what one direction of a
@@ -775,10 +895,14 @@ fn cluster_light(
                 f *= smoothstep(cone.z, cone.w, c);
             }
         }
-        if f <= 0.0 || blocked_along(base, from_base, dir, 0.0, max(dot(to_light, dir), 0.0)) {
+        if f <= 0.0 {
             continue;
         }
-        sum += textureLoad(light_table, vec2(1, row), 0).rgb * f * level * (overlap / bin)
+        let through = passed_along(base, from_base, dir, 0.0, max(dot(to_light, dir), 0.0));
+        if all(through <= vec3(0.0)) {
+            continue;
+        }
+        sum += textureLoad(light_table, vec2(1, row), 0).rgb * through * f * level * (overlap / bin)
             * select(tau / (2.0 * half), 1.0, is_disc);
     }
     return sum;
@@ -848,6 +972,9 @@ fn reflected(texel: vec2<i32>) -> vec3<f32> {
 // The light along a ray in coordinates local to `base`, a whole texel near its probe, from `a` to
 // `a + span`, and how much passes. Local coordinates keep its arithmetic the same wherever the
 // domain has moved (`DECISIONS.md`, "3b-GI M3, part (d)").
+// What the last march let through, per channel (its alpha is the mean).
+var<private> marched_through: vec3<f32> = vec3(1.0);
+
 fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
     let size = vec2<i32>(params.step);
     let end = length(span);
@@ -858,7 +985,7 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
     // Where the ray leaves a texel: the nearer of its next x and y boundaries.
     let toward = select(vec2(0.0), vec2(1.0), dir > vec2(0.0));
     var light = vec3(0.0);
-    var through = 1.0;
+    var through = vec3(1.0);
     var t = 0.0;
     for (var n = 0; n < 4096; n++) {
         if t >= end {
@@ -870,15 +997,21 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
         if texel.x < 0 || texel.y < 0 || texel.x >= size.x || texel.y >= size.y {
             // With the sky only above (taps[1].y), one leaving by any other side finds none.
             if params.taps[1].y > 0.5 && texel.y >= 0 {
-                through = 0.0;
+                through = vec3(0.0);
             }
             break;
         }
         let d = textureLoad(field, texel, 0).r;
         // Far from anything, step by the distance; near, texel by texel along the grid, so no
-        // texel the ray crosses is missed (as the CPU reference's traversal).
+        // texel the ray crosses is missed (as the CPU reference's traversal). Fog dims and shows
+        // along every step, at most FOG_STEP long.
         if d >= 1.5 {
-            t += d - 0.71;
+            var next = t + d - 0.71;
+            if fogged_domain() {
+                next = min(next, t + FOG_STEP);
+            }
+            through_fog(&light, &through, base, q, dir, min(next, end) - t);
+            t = next;
             continue;
         }
         let edge = (floor(q) + toward - q) / dir;
@@ -887,30 +1020,65 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
             1e-4,
         );
         if d >= 0.0 {
+            through_fog(&light, &through, base, q, dir, min(exit, end) - t);
             t = exit + 1e-4;
             continue;
         }
-        let tr = textureLoad(transmittance, texel, 0);
+        let tr = textureLoad(transmittance, texel, 0).rgb;
         // The step between a plain merge's ray and an upper probe's isn't on any direction's own ray,
         // so what glows there isn't this direction's light, and an emitter there leaves that probe
         // merging plainly. A wall that doesn't glow still blocks and reflects.
         let glow = textureLoad(emission, texel, 0).rgb * params.taps[0].y;
         let e = glow * own_light;
-        if 1.0 - (tr.r + tr.g + tr.b) / 3.0 >= 0.5 {
+        let crossed = min(exit, end) - t;
+        if all(tr < vec3(1.0 / 512.0)) {
             if own_light < 0.5 && max(glow.r, max(glow.g, glow.b)) > 0.0 {
                 return vec4(0.0, 0.0, 0.0, 1.0);
             }
             light += through * (e + reflected(texel));
-            through = 0.0;
+            through = vec3(0.0);
             break;
         }
-        light += through * e * (min(exit, end) - t) * params.taps[1].x;
+        // Partly see-through (M9; `DECISIONS.md`, "3b-GI M9, participating media"): as the CPU
+        // reference, it passes its transmittance to the power of the length crossed, per channel,
+        // and shows what it reflects in what it doesn't pass. The length is in world units
+        // (taps[1].x per texel), as a glow's, so presets agree.
+        let passed = pow(tr, vec3(crossed * params.taps[1].x));
+        light += through * (e * crossed * params.taps[1].x + reflected(texel) * (1.0 - passed));
+        through *= passed;
+        through_fog(&light, &through, base, q, dir, crossed);
+        if all(through < vec3(1e-4)) {
+            through = vec3(0.0);
+            break;
+        }
         t = exit + 1e-4;
     }
-    return vec4(light, through);
+    marched_through = through;
+    return vec4(light, (through.r + through.g + through.b) / 3.0);
 }
 
+// What a level's direction lets through, per channel, once `cascade` has run: tinted domains write it
+// to a second target, which the level below reads (`DECISIONS.md`, "colour through media").
+var<private> out_through: vec3<f32> = vec3(0.0);
+var<private> rays_through: vec3<f32> = vec3(1.0);
+
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    return cascade(in);
+}
+
+struct Tinted {
+    @location(0) light: vec4<f32>,
+    @location(1) through: vec4<f32>,
+};
+
+@fragment fn fs_tinted(in: Out) -> Tinted {
+    var out: Tinted;
+    out.light = cascade(in);
+    out.through = vec4(clamp(out_through, vec3(0.0), vec3(1.0)), 1.0);
+    return out;
+}
+
+fn cascade(in: Out) -> vec4<f32> {
     let c = vec2<i32>(in.position.xy);
     let s = params.rect.x;
     let b = i32(params.rect.y);
@@ -932,7 +1100,9 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
     let base = vec2<i32>(floor(origin));
     let from_base = origin - vec2<f32>(base);
     if params.amount < 0.5 {
-        return near_rays(base, from_base, dir, angle, 6.283185307179586 / f32(b * b), start, end - start, vec2(0.0));
+        let top = near_rays(base, from_base, dir, angle, 6.283185307179586 / f32(b * b), start, end - start, vec2(0.0));
+        out_through = tint(rays_through, top.a);
+        return top;
     }
     let up = vec2<i32>(i32(params.taps[0].z), i32(params.taps[0].w));
     let up_offset = params.taps[2].xy;
@@ -963,7 +1133,9 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
     // From FIX_UNDER up, a plain merge: one ray, the upper probes' average through it.
     if s >= params.taps[4].x {
         let near = near_rays(base, from_base, dir, angle, 6.283185307179586 / f32(b * b), start, end - start, vec2(0.0));
+        let near_through = tint(rays_through, near.a);
         if near.a <= 0.0 {
+            out_through = vec3(0.0);
             return near;
         }
         // An upper probe's ray starts away from where this one ends. A wall between the two would let
@@ -978,25 +1150,32 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
             clear = textureLoad(field, ended_texel, 0).r >= 1.5 * up_spacing;
         }
         var far = vec4(0.0);
+        var far_through = vec3(0.0);
         for (var k = 0; k < 4; k++) {
             if w[k] <= 0.0 {
                 continue;
             }
             let p = clamp(at + vec2(k % 2, k / 2), vec2(0), up - 1);
             let above = children(p, j, b);
+            let above_through = children_through(p, j, b, above.a);
             if clear {
                 far += w[k] * above;
+                far_through += w[k] * above_through;
             } else {
                 let across = (vec2<f32>(p) + 0.5) * up_spacing - up_offset - origin;
                 own_light = 0.0;
                 let step = march(base, ended, across);
                 own_light = 1.0;
-                far += w[k] * vec4(step.rgb + step.a * above.rgb, step.a * above.a);
+                let step_through = tint(marched_through, step.a);
+                far += w[k] * vec4(step.rgb + step_through * above.rgb, step.a * above.a);
+                far_through += w[k] * step_through * above_through;
             }
         }
-        return vec4(near.rgb + near.a * far.rgb, near.a * far.a);
+        out_through = near_through * far_through;
+        return vec4(near.rgb + near_through * far.rgb, near.a * far.a);
     }
     var sum = vec4(0.0);
+    var sum_through = vec3(0.0);
     for (var k = 0; k < 4; k++) {
         if w[k] <= 0.0 {
             continue;
@@ -1004,9 +1183,12 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
         let p = clamp(at + vec2(k % 2, k / 2), vec2(0), up - 1);
         let above = (vec2<f32>(p) + 0.5) * up_spacing - up_offset;
         let near = near_rays(base, from_base, dir, angle, 6.283185307179586 / f32(b * b), start, end - start, above - origin);
+        let near_through = tint(rays_through, near.a);
         let far = children(p, j, b);
-        sum += w[k] * vec4(near.rgb + near.a * far.rgb, near.a * far.a);
+        sum += w[k] * vec4(near.rgb + near_through * far.rgb, near.a * far.a);
+        sum_through += w[k] * near_through * children_through(p, j, b, far.a);
     }
+    out_through = sum_through;
     return sum;
 }
 
@@ -1024,14 +1206,19 @@ fn near_rays(
 ) -> vec4<f32> {
     let rays = i32(params.taps[4].y);
     if rays <= 1 {
-        return march(base, from_base + dir * start, extra + dir * length);
+        let m = march(base, from_base + dir * start, extra + dir * length);
+        rays_through = marched_through;
+        return m;
     }
     var sum = vec4(0.0);
+    var through = vec3(0.0);
     for (var i = 0; i < rays; i++) {
         let a = angle + bin * ((f32(i) + 0.5) / f32(rays) - 0.5);
         let d = vec2(cos(a), sin(a));
         sum += march(base, from_base + d * start, extra + d * length);
+        through += marched_through;
     }
+    rays_through = through / f32(rays);
     return sum / f32(rays);
 }
 
@@ -1066,6 +1253,37 @@ fn opaque_near(q: vec2<f32>) -> bool {
 fn opaque_at(texel: vec2<i32>) -> bool {
     let tr = textureLoad(transmittance, texel, 0);
     return 1.0 - (tr.r + tr.g + tr.b) / 3.0 >= 0.5;
+}
+"#;
+
+/// The cascades' colour through media (M9; `DECISIONS.md`, "colour through media"), where a domain
+/// has tinted media or glass: the upper level's colour transmittance, beside its light in group 0.
+const GI_TINTED_FS: &str = r#"
+@group(0) @binding(2) var source_through: texture_2d<f32>;
+
+fn tint(through: vec3<f32>, mean: f32) -> vec3<f32> {
+    return through;
+}
+
+fn children_through(probe: vec2<i32>, j: i32, b: i32, mean: f32) -> vec3<f32> {
+    let ub = 2 * b;
+    var sum = vec3(0.0);
+    for (var k = 0; k < 4; k++) {
+        let jj = 4 * j + k;
+        sum += textureLoad(source_through, probe * ub + vec2(jj % ub, jj / ub), 0).rgb;
+    }
+    return sum * 0.25;
+}
+"#;
+
+/// Elsewhere one grey transmittance, the cascades' alpha, as before M9.
+const GI_GREY_FS: &str = r#"
+fn tint(through: vec3<f32>, mean: f32) -> vec3<f32> {
+    return vec3(mean);
+}
+
+fn children_through(probe: vec2<i32>, j: i32, b: i32, mean: f32) -> vec3<f32> {
+    return vec3(mean);
 }
 "#;
 
@@ -1338,8 +1556,11 @@ fn occlusion(at: vec2<f32>, size: vec2<i32>, inside: bool, radius: f32) -> f32 {
         for (var k = 0; k < 8; k++) {
             let angle = (f32(k) + 0.5 * f32(ring)) * 0.7853981633974483;
             let s = vec2<i32>(floor(at + r * vec2(cos(angle), sin(angle))));
-            let d = textureLoad(field, clamp(s, vec2(0), size - 1), 0).r;
-            covered += clamp(0.5 - d, 0.0, 1.0);
+            let at_sample = clamp(s, vec2(0), size - 1);
+            let d = textureLoad(field, at_sample, 0).r;
+            // Rock covers; media and glass, also in the field (M9), only as much as they're opaque.
+            let tr = textureLoad(transmittance, at_sample, 0).rgb;
+            covered += clamp(0.5 - d, 0.0, 1.0) * (1.0 - (tr.r + tr.g + tr.b) / 3.0);
         }
     }
     covered /= 16.0;
@@ -1409,7 +1630,10 @@ fn gi_color(in: Out) -> vec4<f32> {
 /// transmittance multiplies (binary: 0 at coverage × alpha ≥ the threshold; fractional:
 /// (1 − a) × mix(1, the straight color, a)); albedo goes over, weighted by opacity, the mean
 /// of 1 − transmittance. `globals.light` scales emission (1/8 into an 8-bit target).
-/// What a ray draws for GI's inject pass: its light, into emission alone.
+/// What a ray draws for GI's inject pass. Natively (color.a 1; M9, `DECISIONS.md`, "3b-GI M9,
+/// participating media", rays) dust: transmittance e^(-density × its intensity) per world unit,
+/// grey, with its color's hue as albedo, and no emission. On the web (color.a 0) its light, into
+/// emission alone, as before.
 const RAY_GI_FS: &str = r#"
 struct GiOut {
     @location(0) emission: vec4<f32>,
@@ -1417,28 +1641,64 @@ struct GiOut {
     @location(2) transmittance: vec4<f32>,
 };
 
-fn gi_emission(in: Out) -> vec4<f32> {
-    return vec4(in.color.rgb * intensity(in) * globals.light, 0.0);
-}
-
-@fragment fn fs_gi(in: Out) -> GiOut {
+fn ray_gi(in: Out) -> GiOut {
     var out: GiOut;
-    out.emission = gi_emission(in);
-    out.albedo = vec4(0.0);
-    out.transmittance = vec4(1.0);
+    if in.color.a < 0.5 {
+        out.emission = vec4(in.color.rgb * intensity(in) * globals.light, 0.0);
+        out.albedo = vec4(0.0);
+        out.transmittance = vec4(1.0);
+        return out;
+    }
+    let t = exp(-in.dust.w * intensity(in));
+    let opacity = 1.0 - t;
+    let c = in.color.rgb;
+    let most = max(c.r, max(c.g, c.b));
+    let hue = select(vec3(0.0), c / max(most, 1e-6), most > 0.0);
+    out.emission = vec4(0.0);
+    out.albedo = vec4(hue * opacity, opacity);
+    out.transmittance = vec4(vec3(t), 1.0);
     return out;
 }
 
+@fragment fn fs_gi(in: Out) -> GiOut {
+    return ray_gi(in);
+}
+
 @fragment fn fs_gi_emission(in: Out) -> @location(0) vec4<f32> {
-    return gi_emission(in);
+    return ray_gi(in).emission;
 }
 
 @fragment fn fs_gi_albedo(in: Out) -> @location(0) vec4<f32> {
-    return vec4(0.0);
+    return ray_gi(in).albedo;
 }
 
 @fragment fn fs_gi_transmittance(in: Out) -> @location(0) vec4<f32> {
-    return vec4(1.0);
+    return ray_gi(in).transmittance;
+}
+"#;
+
+/// A light ray in a GI group, natively (M9; `DECISIONS.md`, "3b-GI M9, participating media",
+/// rays): drawn over the GI read into the group's light target, each pixel its color × its
+/// intensity × GI's light there, from the surface light through the read's map (params' rect),
+/// plus its layer's ambient as much as it sees the sky, as art takes it, and scaled as the read
+/// stores light (params' amount).
+const RAY_GI_LIT_FS: &str = r#"
+struct GiMap {
+    rect: vec4<f32>,
+    step: vec2<f32>,
+    count: f32,
+    amount: f32,
+    taps: array<vec4<f32>, 9>,
+};
+@group(1) @binding(0) var<uniform> gi_map: GiMap;
+@group(2) @binding(0) var gi_surface: texture_2d<f32>;
+@group(2) @binding(1) var gi_surface_sampler: sampler;
+
+@fragment fn fs_gi_lit(in: Out) -> @location(0) vec4<f32> {
+    let uv = gi_map.rect.xy + in.target_uv * gi_map.rect.zw;
+    let gi = textureSampleLevel(gi_surface, gi_surface_sampler, uv, 0.0);
+    let light = gi.rgb + in.ambient.rgb * gi.a;
+    return vec4(in.color.rgb * intensity(in) * light * gi_map.amount, 0.0);
 }
 "#;
 
@@ -2003,6 +2263,7 @@ struct Instance {
     @location(2) color: vec4<f32>,
     @location(3) shape: vec4<f32>,
     @location(4) dust: vec4<f32>,
+    @location(5) ambient: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -2010,6 +2271,9 @@ struct Out {
     @location(1) color: vec4<f32>,
     @location(2) shape: vec4<f32>,
     @location(3) dust: vec4<f32>,
+    // Where on its target, 0 to 1 from the top left.
+    @location(4) target_uv: vec2<f32>,
+    @location(5) ambient: vec4<f32>,
 };
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
@@ -2022,6 +2286,8 @@ struct Out {
         0.0,
         1.0,
     );
+    out.target_uv = p / globals.viewport;
+    out.ambient = i.ambient;
     out.local = corner;
     out.color = i.color;
     out.shape = i.shape;
@@ -2293,13 +2559,29 @@ fn distort_params(viewport: (f64, f64), rect: [f32; 4]) -> Vec<u8> {
 /// Distortion offset buffers: signed viewport-pixel offsets.
 pub const OFFSET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
-/// Per-layer fog ([`crate::fog`]), appended to the sprite, mesh and text shaders: `fog` is the
-/// color and desaturation, `ramp` the two heights in logical viewport pixels and the amounts
-/// there. Without fog the color is returned as it was.
+/// Per-layer fog ([`crate::fog`]), appended to the sprite, mesh and text shaders after
+/// [`LIGHT_SHADER`]: `fog` is the color and desaturation, `ramp` the two heights in logical
+/// viewport pixels and the amounts there. Without fog the color is returned as it was. In a GI
+/// group, fog that is also a medium (desaturation + 2) takes its color times the light GI gives
+/// the pixel, plus the layer's ambient (M9; `DECISIONS.md`, "fog as a medium").
 const FOG_SHADER: &str = r#"
-fn fogged(c: vec4<f32>, fog: vec4<f32>, ramp: vec4<f32>, y: f32) -> vec4<f32> {
+fn fogged(
+    c: vec4<f32>,
+    fog: vec4<f32>,
+    ramp: vec4<f32>,
+    y: f32,
+    light: vec4<f32>,
+    position: vec4<f32>,
+) -> vec4<f32> {
     if fog.w == 0.0 && ramp.z == 0.0 && ramp.w == 0.0 {
         return c;
+    }
+    let gi_lit = fog.w >= 2.0;
+    let desaturate = fog.w - select(0.0, 2.0, gi_lit);
+    var color = fog.rgb;
+    if gi_lit {
+        let l = lights_at(position);
+        color *= ambient_seen(light.rgb, l) + l.u.rgb + l.c.rgb;
     }
     let span = ramp.y - ramp.x;
     var t = 0.0;
@@ -2309,8 +2591,8 @@ fn fogged(c: vec4<f32>, fog: vec4<f32>, ramp: vec4<f32>, y: f32) -> vec4<f32> {
     let amount = mix(ramp.z, ramp.w, t);
     // Rec. 709 luma of linear RGB.
     let grey = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-    let rgb = mix(c.rgb, vec3(grey), fog.w);
-    return vec4(mix(rgb, fog.rgb * c.a, amount), c.a);
+    let rgb = mix(c.rgb, vec3(grey), desaturate);
+    return vec4(mix(rgb, color * c.a, amount), c.a);
 }
 "#;
 
@@ -2332,6 +2614,9 @@ const MIP_SHADER: &str = r#"
     return sum * 0.25;
 }
 "#;
+
+/// A cascade level's colour transmittance in a tinted domain (M9): 0 to 1, so 8 bits.
+const GI_THROUGH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Halo masks and jump floods ([`crate::halo`]): ids and offsets exact in half floats.
 const HALO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -2775,24 +3060,25 @@ fn gi_params(
     amount: f32,
     taps: [[f32; 4]; 4],
 ) -> Vec<u8> {
-    gi_params_more(rect, step, count, amount, taps, [0.0; 4])
+    gi_params_more(rect, step, count, amount, taps, &[])
 }
 
-/// [`gi_params`], with a fifth tap.
+/// [`gi_params`], with taps from the fifth on.
 fn gi_params_more(
     rect: [f32; 4],
     step: [f32; 2],
     count: f32,
     amount: f32,
     taps: [[f32; 4]; 4],
-    fifth: [f32; 4],
+    more: &[[f32; 4]],
 ) -> Vec<u8> {
+    assert!(4 + more.len() <= BLUR_TAPS, "{} taps", 4 + more.len());
     let mut values: Vec<f32> = rect.to_vec();
     values.extend(step);
     values.extend([count, amount]);
     values.extend(taps.into_iter().flatten());
-    values.extend(fifth);
-    values.extend([0.0; 4 * (BLUR_TAPS - 5)]);
+    values.extend(more.iter().flatten());
+    values.extend(std::iter::repeat_n(0.0, 4 * (BLUR_TAPS - 4 - more.len())));
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
@@ -3011,11 +3297,15 @@ enum Kind {
     VelHalos,
     /// K2's lights over a cascade level, additively.
     GiCascadeLights,
+    /// A level of a domain with tinted media or glass, writing its colour transmittance too.
+    GiCascadeTinted,
     GiIntegrate,
     /// Occluder texels take the light just past their surface.
     GiSurface,
     /// The surface light upsampled into a group's light target.
     GiRead,
+    /// Light rays over a GI group's read, lit by GI (M9).
+    GiLitRays,
     /// K2's marks in emission's alpha.
     GiMarks,
 }
@@ -3450,6 +3740,9 @@ struct GiInputs {
     levels: usize,
     cascades: [Target; 2],
     cascade_binds: [wgpu::BindGroup; 2],
+    /// Where the domain has tinted media or glass (natively): each cascade's colour transmittance,
+    /// and each cascade bound with its own as the level below's upper level.
+    through: Option<([Target; 2], [wgpu::BindGroup; 2])>,
     irradiance: Target,
     irradiance_bind: wgpu::BindGroup,
     /// The light on surfaces: irradiance, with occluders' texels taken from just outside.
@@ -3562,6 +3855,7 @@ impl GiInputs {
         let half = wgpu::TextureFormat::Rgba16Float;
         let cascades = [0, 1].map(|_| Target::with_format(gpu, cascade_size, half));
         let cascade_binds = [0, 1].map(|k| bind(&cascades[k]));
+        let through = None;
         let direction_params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gi direction"),
             size: 64,
@@ -3633,6 +3927,7 @@ impl GiInputs {
             levels: 0,
             cascades,
             cascade_binds,
+            through,
             irradiance,
             irradiance_bind,
             surface,
@@ -4047,6 +4342,8 @@ pub struct Renderer {
     gi_seed_layout: wgpu::BindGroupLayout,
     /// The layout binding a domain's field, emission and transmittance for its cascades.
     gi_cascade_layout: wgpu::BindGroupLayout,
+    /// A tinted level's upper cascade and its colour transmittance.
+    gi_tinted_layout: wgpu::BindGroupLayout,
     gi_direction_layout: wgpu::BindGroupLayout,
     /// The layout binding a domain's last surface light and its albedo, for bounce.
     gi_bounce_layout: wgpu::BindGroupLayout,
@@ -4382,6 +4679,14 @@ impl Renderer {
             label: Some("offscreen layer"),
             entries: &[texture_entry(0, true), sampler_entry(1)],
         });
+        let gi_tinted_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gi tinted cascade"),
+            entries: &[
+                texture_entry(0, true),
+                sampler_entry(1),
+                texture_entry(2, true),
+            ],
+        });
         let mip_pipeline = create_pipeline(
             gpu,
             PipelineDesc {
@@ -4534,6 +4839,7 @@ impl Renderer {
             gi_seed_format,
             gi_seed_layout,
             gi_cascade_layout,
+            gi_tinted_layout,
             gi_direction_layout,
             gi_bounce_layout,
             gi_supported: caps.half_float_targets,
@@ -4723,7 +5029,8 @@ impl Renderer {
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4
         ];
         let ray_attributes = wgpu::vertex_attr_array![
-            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+            5 => Float32x4
         ];
         let vertex_attributes = wgpu::vertex_attr_array![
             0 => Float32x2, 1 => Float32x4, 2 => Float32x2
@@ -4907,14 +5214,22 @@ impl Renderer {
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
-            Kind::GiCascade | Kind::GiCascadeLights => format!(
-                "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\nconst GRID_CELL: i32 = {};\n{OFFSCREEN_SHADER}{GI_CASCADE_FS}",
+            Kind::GiCascade | Kind::GiCascadeLights | Kind::GiCascadeTinted => format!(
+                "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\nconst GRID_CELL: i32 = {};\n{OFFSCREEN_SHADER}{GI_CASCADE_FS}{}",
                 crate::gi::GI_LIGHT_DISC,
-                crate::gi::GI_GRID_CELL
+                crate::gi::GI_GRID_CELL,
+                if kind == Kind::GiCascadeTinted {
+                    GI_TINTED_FS
+                } else {
+                    GI_GREY_FS
+                }
             ),
             Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_INTEGRATE_FS}"),
             Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_SURFACE_FS}"),
             Kind::GiRead => format!("{OFFSCREEN_SHADER}{GI_READ_FS}"),
+            Kind::GiLitRays => format!(
+                "{RAY_SHADER}{NOISE_SHADER}{SIX_OUT_SHADER}{VELOCITY_SHADER}{COUNT_FS}{RAY_GI_LIT_FS}"
+            ),
             Kind::GiMarks => GI_MARK_SHADER.to_string(),
             Kind::GiFieldView => format!("{OFFSCREEN_SHADER}{GI_FIELD_VIEW_FS}"),
             Kind::GiSeed | Kind::GiJump | Kind::GiDistance => {
@@ -5139,6 +5454,25 @@ impl Renderer {
                 blend: Some(ADD),
                 samples,
             },
+            Kind::GiLitRays => PipelineDesc {
+                label: "gi lit rays",
+                entry: "fs_gi_lit",
+                format,
+                source: &source,
+                layouts: &[
+                    Some(&self.globals_layout),
+                    Some(&self.params_layout),
+                    Some(&self.composite_layout),
+                ],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: RAY_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &ray_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: Some(ADD),
+                samples,
+            },
             Kind::Rays | Kind::LightRays => PipelineDesc {
                 label: "rays",
                 entry: if kind == Kind::Rays { "fs" } else { "fs_light" },
@@ -5289,6 +5623,22 @@ impl Renderer {
                 buffers: &[],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: Some(ADD),
+                samples,
+            },
+            Kind::GiCascadeTinted => PipelineDesc {
+                label: "gi cascade",
+                entry: "fs_tinted",
+                format,
+                source: &source,
+                layouts: &[
+                    Some(&self.gi_tinted_layout),
+                    Some(&self.params_layout),
+                    Some(&self.gi_cascade_layout),
+                    Some(&self.gi_bounce_layout),
+                ],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: None,
                 samples,
             },
             Kind::GiCascade | Kind::GiIntegrate => PipelineDesc {
@@ -5463,6 +5813,16 @@ impl Renderer {
             create_pipeline_into(gpu, PipelineDesc { entry, ..desc }, SIX_TARGETS)
         } else if kind == Kind::OverBloom {
             create_pipeline_into(gpu, desc, 2)
+        } else if kind == Kind::GiCascadeTinted {
+            let target = |format| {
+                Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })
+            };
+            let light = desc.format;
+            create_pipeline_with(gpu, desc, vec![target(light), target(GI_THROUGH_FORMAT)])
         } else {
             create_pipeline(gpu, desc)
         };
@@ -6414,6 +6774,9 @@ impl Renderer {
             }
             total += crate::gpu::texture_bytes(&inputs.light_table);
             total += crate::gpu::texture_bytes(&inputs.mark_grid);
+            for t in inputs.through.iter().flat_map(|(t, _)| t) {
+                total += bytes(t.texture.format(), t.size, 1);
+            }
         }
         total
     }
@@ -6793,6 +7156,23 @@ impl Renderer {
                 })
             })
             .collect();
+        // Fog as a medium (M9; `DECISIONS.md`, "fog as a medium"), natively for now: each domain's
+        // fog, and fog on its group's art taking GI's light.
+        let gi_media: Vec<Option<crate::fog::Fog>> = groups
+            .iter()
+            .zip(&gi_domains)
+            .map(|(g, d)| {
+                d.as_ref()?;
+                if cfg!(target_arch = "wasm32") {
+                    return None;
+                }
+                let world = &g.frame.world;
+                crate::gi::domain_fog(&world.fog, &world.gi_layers, g.group.layers.clone())
+            })
+            .collect();
+        for (g, d) in groups.iter_mut().zip(&gi_domains) {
+            g.frame.world.gi_lit_fog = d.is_some() && !cfg!(target_arch = "wasm32");
+        }
         #[cfg(feature = "runtime-text")]
         {
             let mut passes: Vec<&PassFrame> = groups.iter().map(|g| &g.frame.world).collect();
@@ -6899,6 +7279,29 @@ impl Renderer {
                 }
             }
         }
+        // Domains with tinted media or glass (transmittance occluders) carry colour through their
+        // cascades, natively for now (`DECISIONS.md`, "3b-GI M9, participating media").
+        let gi_tinted: Vec<bool> = gi_runs
+            .iter()
+            .zip(&gi_media)
+            .map(|(run, medium)| {
+                let tinted_fog = medium.is_some_and(|f| crate::gi::medium_tints(f.color));
+                !cfg!(target_arch = "wasm32")
+                    && run.is_some()
+                    && (tinted_fog
+                        || run.as_ref().is_some_and(|run| {
+                        batches.draws[run.clone()].iter().any(|d| {
+                            matches!(
+                                d.source,
+                                Source::Page(_) | Source::SwayPage(_) | Source::Mesh { .. }
+                            ) && batches.instances
+                                [d.instances.start as usize..d.instances.end as usize]
+                                .iter()
+                                .any(|i| i.fog[0] == 2.0)
+                        })
+                    }))
+            })
+            .collect();
         let after_batch = now(&self.clock);
         self.upload_meshes(gpu, &batches, frame.time);
 
@@ -7009,6 +7412,7 @@ impl Renderer {
                             let q = g.preset.quality();
                             [q.fix_under as f32, q.rays as f32, 0.0, 0.0]
                         });
+                let [fog_ramp, fog_color] = crate::gi::medium_taps(gi_media[group], *domain);
                 let mut slots = Vec::new();
                 for (i, c) in levels.iter().enumerate().rev() {
                     let above = levels.get(i + 1);
@@ -7036,7 +7440,7 @@ impl Renderer {
                         probes.0 as f32,
                         amount,
                         [tap, unit, up_tap, bounce],
-                        knobs,
+                        &[knobs, fog_ramp, fog_color],
                     ));
                     slots.push(params_slots.len() - 1);
                 }
@@ -7471,6 +7875,48 @@ impl Renderer {
             self.pipeline(gpu, Kind::GiJump, self.gi_seed_format, 1);
             self.pipeline(gpu, Kind::GiDistance, wgpu::TextureFormat::R16Float, 1);
             self.pipeline(gpu, Kind::GiCascade, wgpu::TextureFormat::Rgba16Float, 1);
+            if gi_tinted[i] {
+                self.pipeline(
+                    gpu,
+                    Kind::GiCascadeTinted,
+                    wgpu::TextureFormat::Rgba16Float,
+                    1,
+                );
+                let inputs = self.gi_inputs[i].as_mut().expect("the domain's inputs");
+                let size = inputs.cascades[0].size;
+                if inputs
+                    .through
+                    .as_ref()
+                    .is_none_or(|(t, _)| t[0].size != size)
+                {
+                    let through = [0, 1].map(|_| Target::with_format(gpu, size, GI_THROUGH_FORMAT));
+                    let binds = [0, 1].map(|k| {
+                        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("gi tinted cascade"),
+                            layout: &self.gi_tinted_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(
+                                        &inputs.cascades[k].view,
+                                    ),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::Sampler(
+                                        &self.composite_sampler,
+                                    ),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 2,
+                                    resource: wgpu::BindingResource::TextureView(&through[k].view),
+                                },
+                            ],
+                        })
+                    });
+                    inputs.through = Some((through, binds));
+                }
+            }
             self.pipeline(
                 gpu,
                 Kind::GiCascadeLights,
@@ -7618,6 +8064,9 @@ impl Renderer {
                 }
                 if reads_gi {
                     self.pipeline(gpu, Kind::GiRead, light_format, 1);
+                    if !cfg!(target_arch = "wasm32") {
+                        self.pipeline(gpu, Kind::GiLitRays, light_format, 1);
+                    }
                 } else {
                     for kind in if six { SIX_LIGHT_KINDS } else { LIGHT_KINDS } {
                         self.pipeline(gpu, kind, light_format, 1);
@@ -7783,8 +8232,12 @@ impl Renderer {
                                       into: &Target,
                                       kind: Kind,
                                       binds: &[&wgpu::BindGroup],
-                                      slot: usize| {
-                    costs.push(PassCost::new(label, into.size));
+                                      slot: usize,
+                                      also: Option<&Target>| {
+                    costs.push(PassCost {
+                        attachments: if also.is_some() { 2 } else { 1 },
+                        ..PassCost::new(label, into.size)
+                    });
                     let query = timer.begin_pass(label, &mut encoder);
                     {
                         // Lights add over the level the main pass just drew.
@@ -7793,8 +8246,32 @@ impl Renderer {
                         } else {
                             wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
                         };
-                        let mut pass =
-                            begin_pass(&mut encoder, label, &into.view, None, load, &query);
+                        let mut pass = match also {
+                            // A tinted level also writes its colour transmittance (M9).
+                            Some(also) => {
+                                let attachment = |view| {
+                                    Some(wgpu::RenderPassColorAttachment {
+                                        view,
+                                        depth_slice: None,
+                                        resolve_target: None,
+                                        ops: wgpu::Operations {
+                                            load,
+                                            store: wgpu::StoreOp::Store,
+                                        },
+                                    })
+                                };
+                                encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                    label: Some(label),
+                                    color_attachments: &[
+                                        attachment(&into.view),
+                                        attachment(&also.view),
+                                    ],
+                                    timestamp_writes: GpuTimer::pass_writes(&query),
+                                    ..Default::default()
+                                })
+                            }
+                            None => begin_pass(&mut encoder, label, &into.view, None, load, &query),
+                        };
                         let format = into.texture.format();
                         pass.set_pipeline(&self.pipelines[&(kind, format, 1)]);
                         pass.set_bind_group(0, binds[0], &[]);
@@ -7814,31 +8291,59 @@ impl Renderer {
                     Kind::GiSeed,
                     &[trans, emits],
                     0,
+                    None,
                 );
                 let mut current = 0;
                 for &slot in &gi_jumps[i] {
                     let (from, into) = (&inputs.seed_binds[current], &inputs.seeds[1 - current]);
-                    field_pass("gi jfa", into, Kind::GiJump, &[from], slot);
+                    field_pass("gi jfa", into, Kind::GiJump, &[from], slot, None);
                     current = 1 - current;
                 }
                 let seeds = &inputs.seed_binds[current];
                 let binds = [seeds, trans, emits];
-                field_pass("gi distance", &inputs.distance, Kind::GiDistance, &binds, 0);
+                field_pass(
+                    "gi distance",
+                    &inputs.distance,
+                    Kind::GiDistance,
+                    &binds,
+                    0,
+                    None,
+                );
                 // The cascades, top first, each reading the one above from the other target;
                 // then the irradiance from cascade 0.
                 let (slots_down, integrate, gather) = &gi_cascade_slots[i];
                 let mut written = 1;
+                let tinted = inputs.through.as_ref().filter(|_| gi_tinted[i]);
                 for &slot in slots_down {
                     let into = 1 - written;
                     let above = &inputs.cascade_binds[written];
                     let binds = [above, &inputs.field_bind, &inputs.bounce_bind];
-                    field_pass(
-                        "gi cascade",
-                        &inputs.cascades[into],
-                        Kind::GiCascade,
-                        &binds,
-                        slot,
-                    );
+                    match tinted {
+                        // Two targets: the level's light, and its colour transmittance.
+                        Some((through, tinted_binds)) => {
+                            let binds = [
+                                &tinted_binds[written],
+                                &inputs.field_bind,
+                                &inputs.bounce_bind,
+                            ];
+                            field_pass(
+                                "gi cascade",
+                                &inputs.cascades[into],
+                                Kind::GiCascadeTinted,
+                                &binds,
+                                slot,
+                                Some(&through[into]),
+                            );
+                        }
+                        None => field_pass(
+                            "gi cascade",
+                            &inputs.cascades[into],
+                            Kind::GiCascade,
+                            &binds,
+                            slot,
+                            None,
+                        ),
+                    }
                     if !gi_tables[i].lights.is_empty() {
                         field_pass(
                             "gi lights",
@@ -7846,6 +8351,7 @@ impl Renderer {
                             Kind::GiCascadeLights,
                             &binds,
                             slot,
+                            None,
                         );
                     }
                     written = into;
@@ -7853,7 +8359,14 @@ impl Renderer {
                 let below = &inputs.cascade_binds[written];
                 let into = &inputs.irradiance;
                 let binds = [below, &inputs.field_bind];
-                field_pass("gi integrate", into, Kind::GiIntegrate, &binds, *integrate);
+                field_pass(
+                    "gi integrate",
+                    into,
+                    Kind::GiIntegrate,
+                    &binds,
+                    *integrate,
+                    None,
+                );
                 // Cascade 1 is in the other target: the pass wrote cascade 0 last.
                 let upper = &inputs.cascade_binds[1 - written];
                 let binds = [&inputs.irradiance_bind, &inputs.field_bind, upper];
@@ -7863,6 +8376,7 @@ impl Renderer {
                     Kind::GiSurface,
                     &binds,
                     *gather,
+                    None,
                 );
             }
             // A GI group's light target holds the surface light, read once per pixel; another
@@ -7890,6 +8404,26 @@ impl Renderer {
                         pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
                         pass.set_bind_group(2, &inputs.field_bind, &[]);
                         pass.draw(0..3, 0..1);
+                        // Light rays, natively: dust lit by GI (M9), in the same pass.
+                        let rays = batches.light_draws[light_runs[i].clone()]
+                            .iter()
+                            .filter(|d| d.source == Source::Rays && !cfg!(target_arch = "wasm32"));
+                        let mut bound = false;
+                        for draw in rays {
+                            if !bound {
+                                let key = (Kind::GiLitRays, light_format, 1);
+                                pass.set_pipeline(&self.pipelines[&key]);
+                                let globals = self.globals.offset(1 + layouts.len() + i);
+                                pass.set_bind_group(0, &self.globals.bind_group, &[globals]);
+                                pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
+                                pass.set_bind_group(2, &inputs.surface_bind, &[]);
+                                bound = true;
+                            }
+                            let buffer = self.ray_instances.as_ref().unwrap();
+                            let slice = instance_slice(buffer, &draw.instances, RAY_INSTANCE_BYTES);
+                            pass.set_vertex_buffer(0, slice);
+                            pass.draw(0..4, 0..draw.instances.end - draw.instances.start);
+                        }
                     }
                     timer.end_in_encoder(&mut encoder, query);
                     &light.bind_group

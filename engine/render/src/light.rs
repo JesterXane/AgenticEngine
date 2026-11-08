@@ -143,6 +143,12 @@ pub struct Ray {
     pub dust_scale: f64,
     /// World units per second the dust drifts along the ray (by the scene's time).
     pub speed: f64,
+    /// A light ray's dust in a GI group, natively (M9; `DECISIONS.md`, "3b-GI M9, participating
+    /// media", rays): GI's extinction per world unit where the shaft is whole, following its
+    /// shape, fade and dust, so it dims light crossing it and shows what it catches in its color's
+    /// hue. 0, the default, is no medium. Either way a light ray in a GI group draws lit by GI
+    /// rather than emitting into it.
+    pub density: f64,
 }
 
 impl Ray {
@@ -156,6 +162,7 @@ impl Ray {
             dust: 0.0,
             dust_scale: 1.0,
             speed: 0.0,
+            density: 0.0,
         }
     }
 
@@ -165,7 +172,8 @@ impl Ray {
     }
 
     /// The length and dust scale must be positive, the widths at least 0 with one above it,
-    /// the softness and dust 0 to 1, the speed finite and the color finite and at least 0.
+    /// the softness and dust 0 to 1, the speed finite, the density finite and at least 0, and
+    /// the color finite and at least 0.
     pub fn check(&self) -> Result<(), String> {
         let positive = |v: f64| v.is_finite() && v > 0.0;
         let unit = |v: f64| (0.0..=1.0).contains(&v);
@@ -196,6 +204,12 @@ impl Ray {
         }
         if !self.speed.is_finite() {
             return Err(format!("a ray's speed must be finite, not {}", self.speed));
+        }
+        if !(self.density.is_finite() && self.density >= 0.0) {
+            return Err(format!(
+                "a ray's density must be finite and at least 0, not {}",
+                self.density
+            ));
         }
         check_color(self.color, "a ray's color")
     }

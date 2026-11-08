@@ -117,6 +117,43 @@ fn the_level_has_every_kind_of_light() {
     assert_eq!(emitters, 1, "the crystal");
 }
 
+#[test]
+fn the_level_has_participating_media() {
+    // 3b-GI M9 (`DECISIONS.md`, "3b-GI M9, participating media"): natively, mist that is a GI
+    // medium on the cavern's layers, the lantern's dusty beam, its smoke as a medium node and a
+    // tinted glass pane. On the web the mist and the beam are left out for now.
+    use engine_render::gi::{GiNodeKind, Occlusion};
+    let frame = level((0.0, 0.0), 1.0, 1.0).frame(1.0, VIEWPORT);
+    let native = !cfg!(target_arch = "wasm32");
+    let mist = frame
+        .world
+        .fog
+        .iter()
+        .filter(|r| r.near.is_medium() || r.far.is_medium())
+        .count();
+    assert_eq!(mist, usize::from(native), "the mist");
+    let beams = frame
+        .world
+        .items
+        .iter()
+        .filter(|i| matches!(i.visual, Visual::Light(Light::Ray(r)) if r.density > 0.0))
+        .count();
+    assert_eq!(beams, usize::from(native), "the lantern's beam");
+    let see_through: Vec<_> = frame
+        .world
+        .items
+        .iter()
+        .filter_map(|i| i.gi)
+        .filter(|n| n.kind == GiNodeKind::Occluder(Occlusion::Transmittance))
+        .collect();
+    assert_eq!(see_through.len(), 2, "the smoke and the pane");
+    assert_eq!(
+        see_through.iter().filter(|n| n.albedo.is_some()).count(),
+        1,
+        "the smoke, a medium with its own colour"
+    );
+}
+
 /// The linear brightness (mean of a small patch's red, green, blue) at a view's logical point.
 fn patch(rgba: &[u8], size: (u32, u32), at: (f64, f64)) -> [f32; 3] {
     let (px, py) = (

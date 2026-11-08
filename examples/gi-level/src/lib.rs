@@ -5,7 +5,10 @@
 //! - a magenta crystal (an emitter) beside a pale wall, to show bounce and colour bleeding;
 //! - a gap in the roof, where the sky's ambient comes in and a dusty shaft of light falls;
 //! - rock that occludes and reflects, a back wall that catches the light, and parallax depth;
-//! - a traveller, a dark figure standing against the sky.
+//! - a traveller, a dark figure standing against the sky;
+//! - participating media (M9): mist pooling low that dims the light and glows where it's lit, a
+//!   dusty beam from the lantern lit by GI, a crimson pane tinting the lantern's light, and the
+//!   lantern's smoke.
 //!
 //! Run it with `cargo run -p gi-level --bin gi-level-window --release` (arrow keys pan, G turns GI
 //! off and on), or render stills with `cargo run -p gi-level --bin gi-level-shots --release`.
@@ -70,6 +73,7 @@ const LANTERN: MeshId = MeshId(13);
 const STEM: MeshId = MeshId(14);
 const FIGURE: MeshId = MeshId(15);
 const NEAR_ROCK: MeshId = MeshId(16);
+const AMBER_PANE: MeshId = MeshId(18);
 
 const SOFT: TextureId = TextureId(1);
 const FERN: TextureId = TextureId(2);
@@ -94,6 +98,11 @@ pub const COLUMN_GAP: (f64, f64) = (-40.0, 70.0);
 pub const LEDGE_BOX: ((f64, f64), (f64, f64)) = ((0.0, 260.0), (6.0, 52.0));
 /// The pale wall's left face.
 pub const PALE_WALL_AT: f64 = 800.0;
+/// Whether the level shows M9's native-only media: lit mist and the lantern's dusty beam.
+const NATIVE_MEDIA: bool = !cfg!(target_arch = "wasm32");
+
+/// The crimson pane's middle, right of the lantern (3b-GI M9).
+pub const PANE_AT: (f64, f64) = (-565.0, 10.0);
 
 /// The rough edge of the rock: a few sines of `x`, from -1 to 1 or so.
 fn rough(x: f64, seed: f64) -> f64 {
@@ -495,6 +504,16 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         ),
         (FIGURE, figure()),
         (
+            AMBER_PANE,
+            // Thin, as GI's glass is Beer-Lambert per world unit (`DECISIONS.md`, "3b-GI, glass
+            // depth"): 4 wide at alpha 0.1 passes about two thirds of its red and under half of
+            // its blue.
+            shape(
+                &[(-2.0, -80.0), (2.0, -80.0), (2.0, 80.0), (-2.0, 80.0)],
+                Paint::Solid(Color::linear(1.0, 0.2, 0.15, 0.1)),
+            ),
+        ),
+        (
             NEAR_ROCK,
             band(
                 -3000.0,
@@ -691,10 +710,24 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         heights: (-200.0, 300.0),
         amounts: (0.2, 0.75),
         desaturate: 0.3,
+        densities: (0.0, 0.0),
     };
-    scene
-        .teleport_fog(vec![FogRange::new(SKY_LAYER..=FAR_LAYER, haze)])
-        .expect("valid fog");
+    // Mist pooling low in the cavern (3b-GI M9): a GI medium that dims the light crossing it and
+    // glows where it's lit, as fog on art does. Native only: the web doesn't light fog yet, and a
+    // fixed colour would grey the dark rock.
+    let mist = Fog {
+        color: Color::linear(0.7, 0.75, 0.8, 1.0),
+        heights: (40.0, 190.0),
+        amounts: (0.0, 0.25),
+        desaturate: 0.1,
+        densities: (0.0, 0.004),
+    };
+    let mut fog = vec![FogRange::new(SKY_LAYER..=FAR_LAYER, haze)];
+    if NATIVE_MEDIA {
+        // Behind the floor rock and the props, so the figure, the crystal and the ferns stay clear.
+        fog.push(FogRange::new(-50..=-1, mist));
+    }
+    scene.teleport_fog(fog).expect("valid fog");
     scene
         .teleport_bloom(Bloom::new(0.42, 1.1))
         .expect("valid bloom");
@@ -771,6 +804,71 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         .set_gi(handle, Some(GiNode::none()))
         .expect("a valid GI node");
     b.scene.set_lit(handle, 0.0);
+    // Its smoke, drifting up and left: a wisp of GI medium dimming the light above it (3b-GI M9).
+    // GI takes a medium's coverage per world unit, so the medium node is faint; a second, denser
+    // sprite that takes no part in GI is what the eye sees.
+    let wisp = |alpha: f32| {
+        Visual::Sprite(Sprite {
+            texture: SOFT,
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 64.0,
+                height: 64.0,
+            },
+            size: (50.0, 96.0),
+            anchor: (0.5, 0.5),
+            tint: Color::linear(0.85, 0.83, 0.8, alpha),
+        })
+    };
+    let at = Transform {
+        translation: (top.0 - 34.0, top.1 - 64.0),
+        rotation: -0.5,
+        scale: (1.0, 1.0),
+    };
+    let medium = b.scene.add(Pass::World, None, PROP_LAYER, wisp(0.02), at);
+    b.scene
+        .set_gi(medium, Some(GiNode::medium(Color::linear(0.6, 0.6, 0.62, 1.0))))
+        .expect("a valid GI node");
+    let seen = b.scene.add(Pass::World, None, PROP_LAYER, wisp(0.5), at);
+    b.scene
+        .set_gi(seen, Some(GiNode::none()))
+        .expect("a valid GI node");
+    // A crimson pane right of it, tinting the light that passes (3b-GI M9).
+    let pane = b.mesh(
+        PROP_LAYER,
+        AMBER_PANE,
+        PANE_AT,
+        Some(GiNode::occluder(engine_render::gi::Occlusion::Transmittance)),
+    );
+    b.scene.set_lit(pane, 0.6);
+    // A dusty beam from it down across the pane: dust lit by GI's light, bright by the lantern and
+    // reddened and dimmed past the pane (3b-GI M9). Native only: on the web a light ray still
+    // emits, and this one would flood the room.
+    let beam = Ray {
+        length: 460.0,
+        widths: (24.0, 150.0),
+        softness: 0.8,
+        color: Color::linear(0.9, 0.85, 0.75, 1.0),
+        dust: 0.35,
+        dust_scale: 40.0,
+        speed: 6.0,
+        density: 0.003,
+    };
+    let down_right = Transform {
+        translation: (top.0, top.1 + 12.0),
+        rotation: 0.45,
+        scale: (1.0, 1.0),
+    };
+    if NATIVE_MEDIA {
+        b.scene.add(
+            Pass::World,
+            None,
+            PROP_LAYER,
+            Visual::Light(Light::Ray(beam)),
+            down_right,
+        );
+    }
     let warm = Color::linear(3.4, 2.1, 0.95, 1.0);
     let light = Visual::Light(Light::Point(PointLight::new(warm, 520.0, 74.0)));
     b.scene.add(
@@ -851,6 +949,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         dust: 0.22,
         dust_scale: 70.0,
         speed: 8.0,
+        density: 0.0,
     };
     let across = Transform {
         translation: ((GAP.0 + GAP.1) / 2.0 - 40.0, -560.0),

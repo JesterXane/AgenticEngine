@@ -1036,6 +1036,7 @@ pub fn draw_look_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target, scal
         heights: (10.0, 60.0),
         amounts: (0.0, 1.0),
         desaturate: 0.0,
+        densities: (0.0, 0.0),
     };
     let grey = Fog {
         desaturate: 1.0,

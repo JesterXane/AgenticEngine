@@ -631,6 +631,7 @@ fn world_text_carries_its_layers_fog_and_screen_text_none() {
         heights: (10.0, 20.0),
         amounts: (0.25, 0.5),
         desaturate: 0.75,
+        densities: (0.0, 0.0),
     };
     scene.teleport_fog(vec![FogRange::new(0..=0, fog)]).unwrap();
     scene.add(Pass::World, None, 0, text(1), Transform::IDENTITY);

@@ -936,6 +936,13 @@ impl GiNode {
         GiNode::of(GiNodeKind::None)
     }
 
+    /// A participating medium (M9; `DECISIONS.md`, "3b-GI M9, participating media"): smoke, mist or
+    /// dust whose coverage is its density. Light through it loses some of itself, tinted by its art
+    /// and tint, per world unit crossed; what it catches it scatters as `color`.
+    pub fn medium(color: Color) -> GiNode {
+        GiNode::occluder(Occlusion::Transmittance).albedo(color)
+    }
+
     pub fn albedo(mut self, albedo: Color) -> GiNode {
         self.albedo = Some(albedo);
         self
@@ -1048,6 +1055,69 @@ pub enum Emission {
     Art,
     /// This color where its art covers (an emitter node).
     Color(Color),
+}
+
+/// The medium fog makes in a GI domain over a group's `layers` (M9; `DECISIONS.md`, "fog as a
+/// medium"): the fog of the layers that occlude, the densest where they differ, by its peak
+/// density; `None` where none has density.
+pub fn domain_fog(
+    fog: &[crate::fog::FogRange],
+    gi_layers: &[GiLayers],
+    layers: RangeInclusive<i32>,
+) -> Option<crate::fog::Fog> {
+    let (first, last) = (*layers.start(), *layers.end());
+    // A fog range's density is linear in the layer, so over a run of occluding layers its peak is
+    // at the run's ends: every range's and every GI range's ends (and the layers just beyond),
+    // and the group's.
+    let mut candidates = vec![first, last];
+    for r in fog {
+        candidates.extend([*r.layers.start(), *r.layers.end()]);
+    }
+    for g in gi_layers {
+        candidates.extend([
+            g.first,
+            g.last,
+            g.first.saturating_sub(1),
+            g.last.saturating_add(1),
+        ]);
+    }
+    candidates
+        .into_iter()
+        .filter(|&l| first <= l && l <= last && kind_at(gi_layers, l) == GiLayerKind::Occluding)
+        .filter_map(|l| crate::fog::fog_at(fog, l))
+        .filter(|f| f.is_medium())
+        .max_by(|a, b| {
+            let peak = |f: &crate::fog::Fog| f.densities.0.max(f.densities.1);
+            peak(a).total_cmp(&peak(b))
+        })
+}
+
+/// The march's two fog taps for `fog` over `domain` (M9): its heights as rows of the domain and
+/// its densities per world unit there; its color as an albedo (each channel 0 to 1), and 1. All 0
+/// without fog.
+pub fn medium_taps(fog: Option<crate::fog::Fog>, domain: Domain) -> [[f32; 4]; 2] {
+    let Some(f) = fog else {
+        return [[0.0; 4]; 2];
+    };
+    let row = |y: f64| ((y - domain.origin.1) / domain.texel) as f32;
+    let unit = |v: f32| v.clamp(0.0, 1.0);
+    [
+        [
+            row(f.heights.0),
+            row(f.heights.1),
+            f.densities.0 as f32,
+            f.densities.1 as f32,
+        ],
+        [unit(f.color.r), unit(f.color.g), unit(f.color.b), 1.0],
+    ]
+}
+
+/// Whether fog of `color` tints the light it passes, so its domain carries colour through its
+/// cascades (M9): when its channels differ.
+pub fn medium_tints(color: crate::color::Color) -> bool {
+    let most = color.r.max(color.g).max(color.b);
+    let least = color.r.min(color.g).min(color.b);
+    most > 0.0 && least < most * 0.999
 }
 
 /// What an item does in GI: how it occludes, what it emits, and an albedo overriding its art's.

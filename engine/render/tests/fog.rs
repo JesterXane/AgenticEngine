@@ -23,6 +23,7 @@ fn misty() -> Fog {
         heights: (40.0, 60.0),
         amounts: (0.2, 0.6),
         desaturate: 0.3,
+        densities: (0.0, 0.0),
     }
 }
 
@@ -86,6 +87,7 @@ fn every_part_of_the_fog_ramps() {
         heights: (0.0, 20.0),
         amounts: (0.4, 1.0),
         desaturate: 0.5,
+        densities: (0.0, 0.0),
     };
     let range = FogRange {
         layers: 0..=2,
@@ -159,6 +161,15 @@ fn ranges_are_checked_and_sorted() {
         },
         "heights",
     );
+    for densities in [(-0.1, 0.0), (0.0, f64::NAN), (f64::INFINITY, 0.0)] {
+        bad(
+            Fog {
+                densities,
+                ..grey(0.0)
+            },
+            "densities",
+        );
+    }
     // Light brighter than white is a fine fog color in HDR.
     let glow = Fog::flat(Color::linear(4.0, 2.0, 1.0, 1.0), 0.5);
     assert!(validate(&[FogRange::new(0..=1, glow)]).is_ok());
@@ -308,4 +319,59 @@ fn world_instances_carry_their_layers_fog_with_heights_in_viewport_pixels() {
         ([0.0; 4], [0.0; 4]),
         "the screen pass"
     );
+}
+
+// Fog as a GI medium (M9; `DECISIONS.md`, "3b-GI M9, participating media", fog as a medium).
+
+#[test]
+fn fog_has_no_gi_density_unless_given_one_and_it_ramps_as_the_amount() {
+    assert_eq!(Fog::NONE.densities, (0.0, 0.0));
+    assert!(!Fog::NONE.is_medium());
+    assert!(!grey(0.5).is_medium());
+    assert!(!misty().is_medium());
+    let fog = Fog {
+        heights: (100.0, 200.0),
+        densities: (0.0, 0.08),
+        ..grey(0.0)
+    };
+    assert!(fog.is_medium());
+    for (y, density) in [(50.0, 0.0), (150.0, 0.04), (250.0, 0.08)] {
+        assert!((fog.density_at(y) - density).abs() < 1e-12, "{y}");
+    }
+    let flat = Fog {
+        densities: (0.02, 0.5),
+        ..grey(0.0)
+    };
+    assert_eq!(flat.density_at(-1e6), 0.02, "equal heights: the first everywhere");
+    // Steps blend it as every other field.
+    let blended = <Fog as engine_core::timeline::Lerp>::lerp(&grey(0.0), &fog, 0.5);
+    assert_eq!(blended.densities, (0.0, 0.04));
+    assert!(validate(&[FogRange::new(0..=1, fog)]).is_ok());
+}
+
+#[test]
+fn fog_that_is_a_medium_says_so_to_the_shaders_only_in_gi_groups() {
+    // In a GI group, fog that is also a medium takes GI's light: its instances' desaturation + 2.
+    let medium = Fog {
+        densities: (0.05, 0.05),
+        ..misty()
+    };
+    for (lit, fog, desaturate) in [
+        (false, medium, 0.3),
+        (true, medium, 2.3),
+        (true, misty(), 0.3),
+    ] {
+        let mut scene = Scene::default();
+        scene.teleport_view(View {
+            center: (100.0, 50.0),
+            zoom: 1.0,
+        });
+        scene.teleport_fog(vec![FogRange::new(0..=0, fog)]).unwrap();
+        scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+        let mut frame = scene.frame(1.0, VIEWPORT);
+        frame.world.gi_lit_fog = lit;
+        let b = batch(&frame, region, |_| true, no_text);
+        let w = b.instances[0].fog[3];
+        assert!((w - desaturate).abs() < 1e-6, "{lit} {fog:?}: {w}");
+    }
 }

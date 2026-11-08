@@ -409,15 +409,16 @@ pub fn check_gi_distance(inputs: &GiInputData, distance: &[f32]) -> Result<(), S
     if distance.len() != (w * h) as usize {
         return Err(format!("{} distances for {w} × {h} texels", distance.len()));
     }
-    // Inside: occluding (opacity ≥ 0.5) or emitting (`DECISIONS.md`, "3b-GI M3, the march").
+    // Inside: anything that dims light in any channel, or emits (`DECISIONS.md`, "3b-GI M3, the
+    // march", whose 0.5 rule held until M9; "3b-GI M9, participating media").
     let coverage: Vec<u8> = inputs
         .transmittance
         .iter()
         .zip(&inputs.emission)
         .map(|(t, e)| {
-            let opacity = 1.0 - (t[0] + t[1] + t[2]) / 3.0;
+            let dims = t[..3].iter().any(|&t| t < 1.0 - 1.0 / 512.0);
             let emits = e[0] > 0.0 || e[1] > 0.0 || e[2] > 0.0;
-            if opacity >= 0.5 || emits { 255 } else { 0 }
+            if dims || emits { 255 } else { 0 }
         })
         .collect();
     let exact = engine_render::glyphs::distance_field(&coverage, (w, h));
@@ -464,7 +465,8 @@ pub struct GiIrradianceReport {
 
 /// Compares a group's irradiance (`DECISIONS.md`, "3b-GI M3" rows: rgb the mean emitted radiance,
 /// alpha the sky's visibility) with the CPU reference run on the same frame's inputs, direct
-/// light only (bounce is M4), occluders by the 0.5 rule. Every 6th texel in free space is sampled;
+/// light only (bounce is M4), fractional texels passing light per channel as the march does (M9;
+/// until then, by M3's 0.5 rule). Every 6th texel in free space is sampled;
 /// where the reference is at least 1% of the brightest sample, the bar is 15% of it or 3% of the
 /// brightest, whichever is larger. Samples within 2 texels of an occluder or emitter are counted,
 /// not held to it, as Q1 exempts texels near a source. Every miss is printed. A glow's emission
@@ -477,15 +479,21 @@ pub fn gi_irradiance_report(inputs: &GiInputData, irradiance: &[[f32; 4]]) -> Gi
     for (i, free) in free.iter_mut().enumerate() {
         let t = inputs.transmittance[i];
         let e = inputs.emission[i];
-        let opaque = 1.0 - (t[0] + t[1] + t[2]) / 3.0 >= 0.5;
-        scene.opacity[i] = if opaque { [1.0; 3] } else { [0.0; 3] };
-        let u = if opaque {
-            1.0
+        // As the march (M9): opaque where every channel is under 1/512, clear where none dims,
+        // and between, each channel passes t per world unit, so 1 - t^texel per grid texel.
+        let opaque = t[..3].iter().all(|&t| t < 1.0 / 512.0);
+        let dims = t[..3].iter().any(|&t| t < 1.0 - 1.0 / 512.0);
+        let texel = inputs.domain.texel as f32;
+        scene.opacity[i] = if opaque {
+            [1.0; 3]
+        } else if dims {
+            [0, 1, 2].map(|c| 1.0 - engine_core::math::pow(t[c] as f64, texel as f64) as f32)
         } else {
-            inputs.domain.texel as f32
+            [0.0; 3]
         };
+        let u = if opaque { 1.0 } else { texel };
         scene.emission[i] = [e[0] * u, e[1] * u, e[2] * u];
-        *free = !opaque && e[0] <= 0.0 && e[1] <= 0.0 && e[2] <= 0.0;
+        *free = !dims && e[0] <= 0.0 && e[1] <= 0.0 && e[2] <= 0.0;
     }
     let mut sky = scene.clone();
     sky.emission = vec![[0.0; 3]; (w * h) as usize];
@@ -811,6 +819,7 @@ pub fn draw_gi_lights(gpu: &Gpu, renderer: &mut Renderer, target: &Target, gi: b
         dust: 0.6,
         dust_scale: 5.0,
         speed: 0.0,
+        density: 0.0,
     };
     scene.add(
         Pass::World,
@@ -824,14 +833,17 @@ pub fn draw_gi_lights(gpu: &Gpu, renderer: &mut Renderer, target: &Target, gi: b
     renderer.render(gpu, &frame, viewport, target, Color::BLACK);
 }
 
-/// Shape lights and rays emit exactly what they add to 3b's light buffer (design 4.6): each
-/// pixel of `frame` (the [`draw_gi_lights`] scene without GI, sRGB bytes) against the same point
-/// of `inputs`' emission (with GI), in linear light within 3/255, which 8-bit light / 2 allows.
+/// Shape lights emit exactly what they add to 3b's light buffer (design 4.6): each pixel of
+/// `frame` (the [`draw_gi_lights`] scene without GI, sRGB bytes) against the same point of
+/// `inputs`' emission (with GI), in linear light within 3/255, which 8-bit light / 2 allows. The
+/// light ray, below the middle, does too on the web; natively it emits nothing, being dust lit by
+/// GI (M9; `DECISIONS.md`, "3b-GI M9, participating media", rays), though 3b draws it.
 pub fn check_gi_lights(inputs: &GiInputData, frame: &[u8]) -> Result<(), String> {
     let d = inputs.domain;
     let (w, h) = GI_SIZE;
     let (left, top) = (-(w as f64) / 2.0, -(h as f64) / 2.0);
-    let mut lit = 0;
+    let rays_emit = cfg!(target_arch = "wasm32");
+    let (mut lit, mut ray) = (0, 0);
     for y in 0..h {
         for x in 0..w {
             let i = 4 * (y * w + x) as usize;
@@ -839,18 +851,178 @@ pub fn check_gi_lights(inputs: &GiInputData, frame: &[u8]) -> Result<(), String>
             let tx = ((x as f64 + left - d.origin.0) / d.texel) as u32;
             let ty = ((y as f64 + top - d.origin.1) / d.texel) as u32;
             let e = inputs.emission[(ty * d.size.0 + tx) as usize];
-            for (got, want) in [(e[0], c.r), (e[1], c.g), (e[2], c.b)] {
+            let in_ray = y as f64 + top >= 0.0;
+            let want = if in_ray && !rays_emit {
+                [0.0; 3]
+            } else {
+                [c.r, c.g, c.b]
+            };
+            for (got, want) in [(e[0], want[0]), (e[1], want[1]), (e[2], want[2])] {
                 if (got - want).abs() > 3.0 / 255.0 {
-                    return Err(format!("({x}, {y}): emission {e:?} against {c:?}"));
+                    return Err(format!("({x}, {y}): emission {e:?} against {want:?}"));
                 }
             }
             if c.r > 0.05 {
-                lit += 1;
+                if in_ray {
+                    ray += 1;
+                } else {
+                    lit += 1;
+                }
             }
         }
     }
-    if lit < 500 {
-        return Err(format!("only {lit} pixels lit"));
+    if lit < 500 || ray < 200 {
+        return Err(format!("only {lit} pixels lit by shape lights, {ray} by the ray"));
+    }
+    Ok(())
+}
+
+/// M9's dusty ray (`DECISIONS.md`, "3b-GI M9, participating media", rays): over a white backdrop,
+/// under [`GI_LIT_AMBIENT`] if `ambient`, a lamp left of a wall, and a light ray of `density`
+/// crossing from the lamp's side into the wall's shadow, or none.
+pub fn draw_gi_dust_ray(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    ray: Option<engine_render::light::Ray>,
+    ambient: bool,
+) {
+    use engine_render::light::{Light, LightRange};
+    // Once per renderer, so one renderer can draw this frame after frame.
+    if renderer.region(GI_WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(4);
+        atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GI_FULL,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene.teleport_view(View {
+        center: (0.0, 0.0),
+        zoom: 1.0,
+    });
+    let [r, g, b] = if ambient { GI_LIT_AMBIENT } else { [0.0; 3] };
+    scene
+        .set_lighting(vec![LightRange::new(-10..=10, Color::linear(r, g, b, 1.0))])
+        .unwrap();
+    add_backdrop(&mut scene);
+    let lamp = Visual::Sprite(white_sprite(4.0, Color::WHITE));
+    let lamp = scene.add(Pass::World, None, 0, lamp, Transform::at(-40.0, -2.0));
+    scene
+        .set_gi(lamp, Some(GiNode::emitter(Color::linear(6.0, 6.0, 6.0, 1.0))))
+        .unwrap();
+    scene.set_lit(lamp, 0.0);
+    let wall = Visual::Sprite(Sprite {
+        size: (4.0, 64.0),
+        ..white_sprite(4.0, Color::linear(0.3, 0.3, 0.3, 1.0))
+    });
+    scene.add(Pass::World, None, 0, wall, Transform::at(-4.0, -32.0));
+    if let Some(ray) = ray {
+        scene.add(
+            Pass::World,
+            None,
+            0,
+            Visual::Light(Light::Ray(ray)),
+            Transform::at(-30.0, 10.0),
+        );
+    }
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+}
+
+/// The ray [`draw_gi_dust_ray`] draws: 60 long from (-30, 10), 12 wide, half soft, without
+/// dust, of `color` and `density`.
+pub fn gi_dust_ray(color: Color, density: f64) -> engine_render::light::Ray {
+    engine_render::light::Ray {
+        density,
+        ..engine_render::light::Ray::new(60.0, 12.0, color)
+    }
+}
+
+/// The shaft over the backdrop, `with` the ray against `without` (frames, sRGB bytes), in
+/// linear light, never brighter than its color's brightest channel × the light at the pixel
+/// (`surface`'s light plus `ambient` × its sky visibility, the brightest of the nearest 3×3
+/// texels) plus 3/255: lit by GI and only by it. Left of the wall it shows (at least 100 pixels
+/// add over 0.02). Right of it, in the wall's shadow, without ambient it adds less than a fifth
+/// of its most on the left; with ambient the sky lights it (at least 50 pixels add over 0.005).
+pub fn check_gi_dust_ray(
+    inputs: &GiInputData,
+    surface: &[[f32; 4]],
+    with: &[u8],
+    without: &[u8],
+    color: Color,
+    ambient: f32,
+) -> Result<(), String> {
+    let d = inputs.domain;
+    let (w, h) = GI_SIZE;
+    let (left, top) = (-(w as f64) / 2.0, -(h as f64) / 2.0);
+    let most = color.r.max(color.g).max(color.b);
+    let (mut shown, mut lit_most, mut shadow_most, mut sky_lit) = (0, 0.0f32, 0.0f32, 0);
+    for y in 0..h {
+        for x in 0..w {
+            let (wx, wy) = (x as f64 + left, y as f64 + top);
+            if !(-30.0..30.0).contains(&wx) || !(4.0..16.0).contains(&wy) || (-6.0..2.0).contains(&wx)
+            {
+                continue;
+            }
+            let i = 4 * (y * w + x) as usize;
+            let a = Color::srgb8(with[i], with[i + 1], with[i + 2], 255);
+            let b = Color::srgb8(without[i], without[i + 1], without[i + 2], 255);
+            let added = a.r - b.r;
+            let tx = ((wx - d.origin.0) / d.texel).floor() as i32;
+            let ty = ((wy - d.origin.1) / d.texel).floor() as i32;
+            let mut light = 0.0f32;
+            for (dx, dy) in [(-1, -1), (0, -1), (-1, 0), (0, 0), (1, 0), (0, 1), (1, 1), (-1, 1), (1, -1)] {
+                let (sx, sy) = (tx + dx, ty + dy);
+                if sx >= 0 && sy >= 0 && (sx as u32) < d.size.0 && (sy as u32) < d.size.1 {
+                    let s = surface[(sy as u32 * d.size.0 + sx as u32) as usize];
+                    light = light.max(s[0] + ambient * s[3]);
+                }
+            }
+            if b.r > 0.97 {
+                continue; // clamped
+            }
+            if added > most * light + 3.0 / 255.0 {
+                return Err(format!("({x}, {y}): adds {added} under GI light {light}"));
+            }
+            if wx < -6.0 {
+                lit_most = lit_most.max(added);
+                if added > 0.02 {
+                    shown += 1;
+                }
+            } else {
+                shadow_most = shadow_most.max(added);
+                if added > 0.005 {
+                    sky_lit += 1;
+                }
+            }
+        }
+    }
+    let shadow_ok = if ambient > 0.0 {
+        sky_lit >= 50
+    } else {
+        shadow_most < 0.2 * lit_most
+    };
+    if shown < 100 || !shadow_ok {
+        return Err(format!(
+            "{shown} pixels show it on the lamp's side, most {lit_most}; in shadow most {shadow_most}, \
+             {sky_lit} lit by the sky"
+        ));
     }
     Ok(())
 }
@@ -942,6 +1114,17 @@ fn add_backdrop(scene: &mut Scene) {
 /// GI's input scene over a white backdrop, under [`GI_LIT_AMBIENT`] (P8): the glow and the
 /// emitter unlit, so they read as themselves.
 pub fn draw_gi_lit_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
+    draw_gi_lit_scene_fogged(gpu, renderer, target, None);
+}
+
+/// [`draw_gi_lit_scene`] with `fog` on the backdrop's layer, which neither occludes nor emits,
+/// so the fog is no GI medium there and GI's light is as without it (M9).
+pub fn draw_gi_lit_scene_fogged(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    fog: Option<engine_render::fog::Fog>,
+) {
     use engine_render::light::LightRange;
     let shapes = gi_shapes();
     let mut atlas = AtlasBuilder::new(4);
@@ -975,6 +1158,11 @@ pub fn draw_gi_lit_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
     scene
         .set_lighting(vec![LightRange::new(-10..=10, Color::linear(r, g, b, 1.0))])
         .unwrap();
+    if let Some(fog) = fog {
+        use engine_render::fog::FogRange;
+        scene.teleport_fog(vec![FogRange::new(-1..=-1, fog)]).unwrap();
+        scene.set_gi_layers(vec![GiLayers::none(-1..=-1)]).unwrap();
+    }
     add_backdrop(&mut scene);
     for (shape, node) in shapes.iter().zip(add_gi_shapes(&mut scene, &shapes)) {
         if matches!(shape.part, Part::Glow | Part::Emitter(_)) {
@@ -1051,6 +1239,69 @@ pub fn check_gi_lit(
         return Err(format!(
             "{rock} rock, {free} free, {brighter} brighter than ambient"
         ));
+    }
+    Ok(())
+}
+
+/// M9 (`DECISIONS.md`, "fog as a medium"): [`draw_gi_lit_scene_fogged`] under fog of `color` that
+/// hides the backdrop wholly. Where the fog is also a medium (`lit`), each open backdrop pixel is
+/// the fog's color times the light GI gives it plus ambient, as [`check_gi_lit`] holds art, so
+/// it's brighter by the lamps; where it isn't, every one is the fog's color. Within 5/255 in linear
+/// light; light above 1.95 clamps and is skipped.
+pub fn check_gi_lit_fog(
+    inputs: &GiInputData,
+    surface: &[[f32; 4]],
+    frame: &[u8],
+    color: [f32; 3],
+    lit: bool,
+) -> Result<(), String> {
+    let d = inputs.domain;
+    let (w, h) = GI_SIZE;
+    let (left, top) = (-(w as f64) / 2.0, -(h as f64) / 2.0);
+    let shapes = gi_shapes();
+    let open_at = |x: i32, y: i32| {
+        let (wx, wy) = (x + left as i32, y + top as i32);
+        !shapes.iter().any(|s| {
+            let (sw, sh) = (s.size.0 as i32, s.size.1 as i32);
+            wx >= s.at.0 - 2 && wx < s.at.0 + sw + 2 && wy >= s.at.1 - 2 && wy < s.at.1 + sh + 2
+        })
+    };
+    let [ar, ag, ab] = GI_LIT_AMBIENT;
+    let ambient = [ar, ag, ab];
+    let (mut free, mut brighter) = (0, 0);
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            if !open_at(x, y) {
+                continue;
+            }
+            free += 1;
+            let i = 4 * (y as usize * w as usize + x as usize);
+            let c = Color::srgb8(frame[i], frame[i + 1], frame[i + 2], 255);
+            let got = [c.r, c.g, c.b];
+            let tx = ((x as f64 + left - d.origin.0) / d.texel) as i32;
+            let ty = ((y as f64 + top - d.origin.1) / d.texel) as i32;
+            let g = surface[(ty * d.size.0 as i32 + tx) as usize];
+            let light = [0, 1, 2].map(|k| if lit { g[k] + ambient[k] * g[3] } else { 1.0 });
+            for k in 0..3 {
+                if light[k] > 1.95 {
+                    continue;
+                }
+                let want = (color[k] * light[k]).min(1.0);
+                if (got[k] - want).abs() > 5.0 / 255.0 {
+                    return Err(format!(
+                        "({x}, {y}) channel {k}: {} against {want} (light {g:?})",
+                        got[k]
+                    ));
+                }
+            }
+            if got[0] > 1.5 * color[0] * ambient[0] {
+                brighter += 1;
+            }
+        }
+    }
+    let want_brighter = !lit || brighter >= 100;
+    if free < 500 || !want_brighter {
+        return Err(format!("{free} free, {brighter} brighter than the fog by ambient"));
     }
     Ok(())
 }
@@ -1867,9 +2118,12 @@ pub fn draw_gi_points_seen(
     walls: &[(f64, f64, f64, f64)],
 ) {
     use engine_render::light::Light;
-    let mut atlas = AtlasBuilder::new(4);
-    atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
-    renderer.load_atlas(gpu, &atlas).unwrap();
+    // Once per renderer, so one renderer can draw this frame after frame.
+    if renderer.region(GI_WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(4);
+        atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
     renderer
         .set_groups(vec![LayerGroup::new(-10..=10)])
         .unwrap();
@@ -2560,13 +2814,19 @@ pub fn check_gi_field_reach(distance: &[f32]) -> Result<(), String> {
     Ok(())
 }
 
-/// A CPU-reference scene's texels grouped by what they are: one class per distinct albedo and
-/// emission among occluding texels, and a white mask of each, drawn 1:1 at full scale, so the GPU
-/// sees exactly the reference's grid (binary scenes only).
+/// A [`GiGrid`] class of texel: albedo, emission, opacity per channel, and its art.
+type GiClass = ([f32; 3], [f32; 3], [f32; 3], TextureId);
+
+/// A CPU-reference scene's texels grouped by what they are: one class per distinct albedo,
+/// emission and opacity among occluding texels, and a mask of each, drawn 1:1 at full scale, so
+/// the GPU sees exactly the reference's grid (fractional texels as transmittance nodes, M9).
 pub struct GiGrid {
     pub size: (u32, u32),
-    classes: Vec<([f32; 3], [f32; 3], TextureId)>,
+    /// Each class of texel: albedo, emission, opacity per channel, and its art.
+    classes: Vec<GiClass>,
     quality: engine_render::gi::GiQuality,
+    /// Fog over the grid's layer (M9: as a GI medium where it has density).
+    pub fog: Vec<engine_render::fog::FogRange>,
 }
 
 impl GiGrid {
@@ -2597,29 +2857,56 @@ impl GiGrid {
         gi: Gi,
     ) -> GiGrid {
         let (w, h) = scene.size;
-        let mut classes: Vec<([f32; 3], [f32; 3], TextureId)> = Vec::new();
+        let mut classes: Vec<GiClass> = Vec::new();
         let mut masks: Vec<Vec<u8>> = Vec::new();
         for i in 0..(w * h) as usize {
-            if scene.opacity[i][0] < 0.5 {
+            let opacity = scene.opacity[i];
+            // Opaque texels are binary occluders. Partly opaque ones (M9) are transmittance
+            // nodes whose art reproduces each channel's transmittance t under the tinted rule
+            // t = (1 - a) × mix(1, color, a): a = 1 - max t, the color making the rest.
+            let solid = opacity.iter().all(|&o| o >= 1.0);
+            let partial = !solid && opacity.iter().any(|&o| o > 0.0);
+            if !solid && !partial {
                 continue;
             }
+            let key = if solid { [1.0; 3] } else { opacity };
             let (albedo, emission) = (scene.albedo[i], scene.emission[i]);
             let k = match classes
                 .iter()
-                .position(|c| c.0 == albedo && c.1 == emission)
+                .position(|c| c.0 == albedo && c.1 == emission && c.2 == key)
             {
                 Some(k) => k,
                 None => {
-                    classes.push((albedo, emission, TextureId(920 + classes.len() as u32)));
+                    let texture = TextureId(920 + classes.len() as u32);
+                    classes.push((albedo, emission, key, texture));
                     masks.push(vec![0; (w * h * 4) as usize]);
                     classes.len() - 1
                 }
             };
-            masks[k][4 * i..4 * i + 4].copy_from_slice(&[255; 4]);
+            let texel = if solid {
+                [255; 4]
+            } else {
+                let t = key.map(|o| 1.0 - o);
+                let most = t.iter().fold(0.0f32, |m, &v| m.max(v));
+                let a = 1.0 - most;
+                let color = t.map(|v| ((v / most.max(1e-6) - most) / a.max(1e-6)).clamp(0.0, 1.0));
+                let byte = |v: f32| (v * 255.0).round() as u8;
+                // Art is sRGB-encoded; alpha is linear.
+                let srgb = |v: f32| {
+                    if v <= 0.0031308 {
+                        12.92 * v
+                    } else {
+                        1.055 * engine_core::math::pow(v as f64, 1.0 / 2.4) as f32 - 0.055
+                    }
+                };
+                let color = color.map(srgb);
+                [byte(color[0]), byte(color[1]), byte(color[2]), byte(a)]
+            };
+            masks[k][4 * i..4 * i + 4].copy_from_slice(&texel);
         }
         let mut atlas = AtlasBuilder::new(0);
         for (class, mask) in classes.iter().zip(masks) {
-            atlas.add(class.2, Image::new((w, h), mask).unwrap());
+            atlas.add(class.3, Image::new((w, h), mask).unwrap());
         }
         renderer.load_atlas(gpu, &atlas).unwrap();
         renderer
@@ -2631,6 +2918,7 @@ impl GiGrid {
             size: scene.size,
             classes,
             quality,
+            fog: Vec::new(),
         }
     }
 
@@ -2682,7 +2970,8 @@ impl GiGrid {
         let mut scene = Scene::default();
         super::untoned(&mut scene);
         scene.teleport_view(view);
-        for &(albedo, emission, texture) in &self.classes {
+        scene.teleport_fog(self.fog.clone()).unwrap();
+        for &(albedo, emission, opacity, texture) in &self.classes {
             let visual = Visual::Sprite(Sprite {
                 texture,
                 source: Rect {
@@ -2702,8 +2991,10 @@ impl GiGrid {
             let gi = if er > 0.0 || eg > 0.0 || eb > 0.0 {
                 let shines = if lit { 1.0 } else { 0.0 };
                 GiNode::emitter(Color::linear(er * shines, eg * shines, eb * shines, 1.0))
-            } else {
+            } else if opacity == [1.0; 3] {
                 GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
+            } else {
+                GiNode::occluder(Occlusion::Transmittance)
             };
             scene.set_gi(node, Some(gi.albedo(reflects))).unwrap();
         }
@@ -2711,6 +3002,120 @@ impl GiGrid {
         let frame = scene.frame(1.0, viewport);
         renderer.render(gpu, &frame, viewport, target, Color::BLACK);
     }
+}
+
+/// M9's fog room (`DECISIONS.md`, "3b-GI M9, participating media", fog as a medium): a closed room
+/// of black walls, 128 texels a side, with a lamp (radius 3, radiance 8) low in it, at (64, 100).
+pub fn gi_fog_room() -> engine_testkit::gi_reference::GiScene {
+    use engine_testkit::gi_scenes::{Paint, draw, room};
+    let mut scene = room(128, 0.0);
+    let lamp = Shape::Disc {
+        center: (64.0, 100.0),
+        radius: 3.0,
+    };
+    draw(&mut scene, &lamp, &Paint::light([8.0; 3]));
+    scene
+}
+
+/// The fog for [`gi_fog_room`]: clear above y = 40, thickening to `density` per world unit at
+/// y = 80 and below, of `color`, with no look of its own (amount 0).
+pub fn gi_fog(color: Color, density: f64) -> engine_render::fog::FogRange {
+    use engine_render::fog::{Fog, FogRange};
+    FogRange::new(
+        0..=0,
+        Fog {
+            heights: (40.0, 80.0),
+            densities: (0.0, density),
+            ..Fog::flat(color, 0.0)
+        },
+    )
+}
+
+/// The bands [`check_gi_fog`] compares, by name: rows from, to (exclusive).
+pub const GI_FOG_BANDS: [(&str, u32, u32); 3] =
+    [("clear", 12, 40), ("ramp", 44, 80), ("dense", 84, 100)];
+
+/// Each band's mean light in `irradiance`, per channel, over the samples [`check_gi_fog`] takes:
+/// every 8th texel across from 16 and every 4th down, away from the lamp.
+pub fn gi_fog_bands(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> Vec<[f64; 3]> {
+    GI_FOG_BANDS
+        .iter()
+        .map(|&(_, from, to)| {
+            let (mut sum, mut n) = ([0.0f64; 3], 0.0);
+            for (x, y) in gi_fog_samples(from, to) {
+                let g = irradiance[gi_grid_index(d, x, y)];
+                for c in 0..3 {
+                    sum[c] += g[c] as f64;
+                }
+                n += 1.0;
+            }
+            sum.map(|v| v / n)
+        })
+        .collect()
+}
+
+fn gi_fog_samples(from: u32, to: u32) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    for y in (from..to).step_by(4) {
+        for x in (16..=112u32).step_by(8) {
+            let (dx, dy) = (x as f64 - 64.0, y as f64 - 100.0);
+            if dx * dx + dy * dy >= 12.0 * 12.0 {
+                out.push((x, y));
+            }
+        }
+    }
+    out
+}
+
+/// M9: black fog in [`gi_fog_room`] (no light of its own) against the CPU reference with each
+/// free texel absorbing 1 - e^(-density) at its middle's height: each band's mean per channel
+/// within 10% (Q9's bar). The reference's fog must matter, the clear band under 0.6 of its light
+/// without fog, so the check can't pass with the fog ignored.
+pub fn check_gi_fog(
+    d: engine_render::gi::Domain,
+    irradiance: &[[f32; 4]],
+    density: f64,
+) -> Result<(), String> {
+    use engine_testkit::gi_reference::fluence_at;
+    let clear = gi_fog_room();
+    let mut fogged = clear.clone();
+    let fog = gi_fog(Color::BLACK, density).near;
+    let (w, _) = fogged.size;
+    for (i, o) in fogged.opacity.iter_mut().enumerate() {
+        if *o == [0.0; 3] {
+            let y = (i as u32 / w) as f64 + 0.5;
+            let a = 1.0 - engine_core::math::exp(-fog.density_at(y)) as f32;
+            *o = [a; 3];
+        }
+    }
+    let got = gi_fog_bands(d, irradiance);
+    let reference = |scene: &engine_testkit::gi_reference::GiScene, from, to| {
+        let (mut sum, mut n) = ([0.0f64; 3], 0.0);
+        for (x, y) in gi_fog_samples(from, to) {
+            let f = fluence_at(scene, None, (x as f64 + 0.5, y as f64 + 0.5), 1024);
+            for c in 0..3 {
+                sum[c] += f[c] / std::f64::consts::TAU;
+            }
+            n += 1.0;
+        }
+        sum.map(|v| v / n)
+    };
+    for (k, &(name, from, to)) in GI_FOG_BANDS.iter().enumerate() {
+        let want = reference(&fogged, from, to);
+        eprintln!("GI fog, {name}: {:?} against {want:?}", got[k]);
+        for c in 0..3 {
+            if (got[k][c] - want[c]).abs() > 0.1 * want[c] {
+                return Err(format!("{name}, channel {c}: {:?} against {want:?}", got[k]));
+            }
+        }
+        if name == "clear" {
+            let open = reference(&clear, from, to);
+            if want[0] >= 0.6 * open[0] {
+                return Err(format!("the fog barely matters: {want:?} of {open:?}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A reference's field, by name.
@@ -2842,6 +3247,42 @@ fn gi_face(
         }
     }
     (got.map(|v| v / n), want.map(|v| v / n))
+}
+
+/// M9: behind the fractional glass pane, the light's mean per channel within 10% of the reference
+/// (Q9's bar), and its tint (blue over red) within 3% (my judgment): tinted light gets through,
+/// and keeps its tint across cascade levels (`DECISIONS.md`, "colour through media").
+pub fn check_gi_glass(d: engine_render::gi::Domain, irradiance: &[[f32; 4]]) -> Result<(), String> {
+    let scene = engine_testkit::gi_scenes::glass(engine_testkit::gi_scenes::Mode::Fractional);
+    let fluence = gi_field!("glass_fractional", "fluence");
+    let (w, _) = scene.size;
+    let (mut got, mut want, mut n) = ([0.0f64; 3], [0.0f64; 3], 0.0);
+    for y in 44..84u32 {
+        for x in 72..100u32 {
+            let i = (y * w + x) as usize;
+            if scene.opacity[i] != [0.0; 3] {
+                continue;
+            }
+            let g = irradiance[gi_grid_index(d, x, y)];
+            for c in 0..3 {
+                got[c] += g[c] as f64;
+                want[c] += (fluence[3 * i + c] / std::f32::consts::TAU) as f64;
+            }
+            n += 1.0;
+        }
+    }
+    let (got, want) = (got.map(|v| v / n), want.map(|v| v / n));
+    eprintln!("GI glass: behind the pane {got:?} against {want:?}");
+    for c in 0..3 {
+        if (got[c] - want[c]).abs() > 0.1 * want[c] {
+            return Err(format!("channel {c}: {got:?} against {want:?}"));
+        }
+    }
+    let (tint, wanted) = (got[2] / got[0], want[2] / want[0]);
+    if (tint - wanted).abs() > 0.03 * wanted {
+        return Err(format!("blue over red {tint} against {wanted}"));
+    }
+    Ok(())
 }
 
 /// Q9: `lit_wall`'s lit and unlit faces, each within 10% of the reference on average (design 4.5).
