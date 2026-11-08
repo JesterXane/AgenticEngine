@@ -369,7 +369,9 @@ impl Driver {
                 return Err(format!("{url}: {report}"));
             }
             let found = self
-                .execute("return window.__crowd ? String(window.__crowd.steps_run()) : null")?
+                .execute(
+                    "const s = window.__showcase ?? window.__crowd;                      return s ? String(s.steps_run()) : null",
+                )?
                 .and_then(|text| text.parse::<f64>().ok())
                 .map_or(0, |steps| steps as u64);
             if found >= steps {
@@ -381,7 +383,7 @@ impl Driver {
             std::thread::sleep(Duration::from_millis(250));
         };
         let build = self
-            .execute("return String(window.__crowdBuild)")?
+            .execute("return String(window.__showcaseBuild ?? window.__crowdBuild)")?
             .unwrap_or_default();
         // Long enough for a frame drawn after the last step, at any frame rate the page reaches.
         std::thread::sleep(Duration::from_millis(1000));
@@ -539,6 +541,60 @@ pub fn run_crowd(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Re
     Ok(())
 }
 
+/// The Family tree's stills: a name, and the step each is taken at, as `examples/ecs-family`'s
+/// `STAGES` (a test checks they match).
+const FAMILY_STAGES: [(&str, u64); 6] = [
+    ("1-tree-and-web", 60),
+    ("2-day-square", 260),
+    ("3-lineage-gone", 420),
+    ("4-despawn-refused", 480),
+    ("5-night", 690),
+    ("6-dawn-bell", 800),
+];
+
+/// Builds the Family tree's two web builds, checks they reach the same hash at every stage, and has each
+/// draw every stage in the pinned Chrome, saving what it drew in `folder` as `<build>-<stage>.png`
+/// (`DECISIONS.md`, "ECS Phase 2 showcase, Family tree").
+pub fn run_family(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Result<(), String> {
+    let out = build(cargo, root, toolchain, "ecs-family")?;
+    let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
+    let isolated = serve(out.clone(), true)?;
+    let plain = serve(out, false)?;
+    let driver = Driver::start(&chromedriver, &chrome)?;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+
+    let threaded = driver.report_of(&format!("http://127.0.0.1:{isolated}/?check"))?;
+    eprintln!("isolated page: {threaded}");
+    let single = driver.report_of(&format!("http://127.0.0.1:{plain}/?check"))?;
+    eprintln!("plain page: {single}");
+    if report_field(&threaded, "build") != Some("threaded")
+        || report_field(&single, "build") != Some("single")
+    {
+        return Err("a page loaded the wrong build".to_owned());
+    }
+    if report_field(&threaded, "hashes").is_none()
+        || report_field(&threaded, "hashes") != report_field(&single, "hashes")
+    {
+        return Err(format!("the builds disagree: {threaded} and {single}"));
+    }
+    eprintln!(
+        "Both builds reached each stage's hash: {}",
+        report_field(&single, "hashes").unwrap_or("")
+    );
+    driver.fit_viewport(CROWD_VIEWPORT)?;
+    for (name, port) in [("threaded", isolated), ("single", plain)] {
+        for (stage, stop) in FAMILY_STAGES {
+            let (steps, text) = driver.screenshot_after_steps(
+                &crowd_page(port, stop),
+                stop,
+                &folder.join(format!("{name}-{stage}.png")),
+            )?;
+            eprintln!("{name}: drew {stage} at step {steps}: {text}");
+        }
+    }
+    Ok(())
+}
+
 /// Compares what a page reported with what it should have, returning its hash.
 fn expect_report(label: &str, report: &str, build: &str) -> Result<u64, String> {
     eprintln!("{label}: {report}");
@@ -609,6 +665,22 @@ pub fn run(cargo: &str, root: &Path, toolchain: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_familys_stills_are_its_stages() {
+        // This crate doesn't depend on the showcase, so it checks its copy against the source.
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ecs-family/src/sim.rs"),
+        )
+        .unwrap();
+        let compact: String = source.split_whitespace().collect();
+        for (name, step) in FAMILY_STAGES {
+            assert!(
+                compact.contains(&format!("(\"{name}\",{step})")),
+                "{name} at {step}"
+            );
+        }
+    }
 
     #[test]
     fn the_threaded_flags_declare_the_owners_maximum_and_what_workers_need() {

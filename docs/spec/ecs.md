@@ -659,3 +659,31 @@ Tests: `benches/ecs-compare/src/lib.rs` (the target picker).
 - **Chunk reader:** `ChunkView::pairs::<R>()` gives the same list beside `entities()`, so a visit can loop once per target over the chunk's rows. It returns `None` for any other relation, whose rows can differ. A chunk whose rows have no pairs gives an empty list.
 - **Benchmark:** the shared shape is gated with our side's `Likes` FRAGMENTING, visited through `for_each_chunk` and the chunk reader, and checked at setup to sum the same pairs as a row-by-row visit. The spread shape stays on the default.
 - **Tests:** `tests/hierarchy.rs`.
+
+## Phase 2 showcase: Family tree (`examples/ecs-family`)
+
+**Decided** Nov 7 and 8 (`DECISIONS.md`, "ECS Phase 2 showcase, Family tree" and "ECS Family tree fixes").
+
+**The scene:** a village of 48 villagers in four lineages, on a fixed 900-step timeline at 60 Hz.
+- **`sim.rs`** holds the village headless. It runs every Phase 2 feature through the ECS:
+  - `ChildOf` lineages;
+  - `Friends`, symmetric;
+  - `Owes`, refusing;
+  - a reactive query on a sparse `InSquare` with arrival and departure observers;
+  - `Asleep` at dusk, which the walk system then skips;
+  - a dawn bell sent as `signal_after` to each family in turn.
+- **Hashing:** a stage's hash folds every villager's pairs and sleep into the world's hash, since relations aren't components.
+- **`draw.rs`** draws three panels from pools of nodes:
+  - **the tree chart:** lineage lines and debts. Each debt is routed by `debt_paths`, a cheapest path on a 3-unit grid, clear of other villagers' dots, names and earlier debts.
+  - **the web:** every villager on a ring, with friendships as chords.
+  - **the village map.**
+  Three review rounds against `docs/demo-checklist.md` shaped it (`DECISIONS.md`, "ECS Family tree fixes").
+
+**How to run it:**
+- `cargo run -p ecs-family --bin ecs-family-window --release` plays it in a window; Space pauses.
+- `--bin ecs-family-shots` writes the six stills.
+- `cargo xtask web-family <folder>` builds both web builds. It checks they reach each stage's hash, then screenshots every stage from each.
+
+**Engine change:** `Renderer::set_overlay_margin` sets the timing overlay's margin from the frame's edge. The default stays 4; this scene sets 20.
+
+Tests: `examples/ecs-family/tests/family.rs` (the timeline) and `tests/draw.rs` (layout and frames), native and Wasm; `engine/render/tests/overlay_margin.rs`; and `xtask`'s stage-list check.

@@ -63,6 +63,11 @@ enum Task {
     WebCrowd {
         folder: String,
     },
+    /// The ECS Family tree's two web builds, drawing each stage in the pinned Chrome, saving what they
+    /// drew in a folder.
+    WebFamily {
+        folder: String,
+    },
     FetchTools,
     /// [`font::run`] on a font, an output stem and an optional character file.
     BakeFont {
@@ -90,7 +95,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -100,6 +105,9 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         [task] if task == "loom-ecs" => Ok(Task::LoomEcs),
         [task] if task == "web-ecs" => Ok(Task::WebEcs),
         [task, folder] if task == "web-crowd" => Ok(Task::WebCrowd {
+            folder: folder.clone(),
+        }),
+        [task, folder] if task == "web-family" => Ok(Task::WebFamily {
             folder: folder.clone(),
         }),
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
@@ -428,6 +436,21 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(Task::WebFamily { folder }) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_family(
+                &cargo,
+                &root(),
+                MIRI_TOOLCHAIN,
+                std::path::Path::new(&folder),
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: web family: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Task::BenchEcs(args)) => {
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
             let manifest = root().join("benches/ecs-compare/Cargo.toml");
@@ -702,6 +725,17 @@ mod tests {
                 "look test web"
             ]
         );
+    }
+
+    #[test]
+    fn the_familys_web_run_takes_a_folder() {
+        assert_eq!(
+            parse_task(&["web-family".into(), "out".into()]),
+            Ok(Task::WebFamily {
+                folder: "out".into()
+            })
+        );
+        assert!(parse_task(&["web-family".into()]).is_err());
     }
 
     #[test]

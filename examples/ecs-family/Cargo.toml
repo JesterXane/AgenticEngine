@@ -1,0 +1,34 @@
+[package]
+name = "ecs-family"
+version = "0.1.0"
+description = "ECS Phase 2's showcase, Family tree: lineages and a social web, each cleanup policy, a reactive square and a dawn bell"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib for the web builds (`cargo xtask web-family`), rlib for the native binaries and the tests.
+crate-type = ["cdylib", "rlib"]
+
+# Named apart from the library: on Windows both would otherwise write ecs_family.pdb.
+[[bin]]
+name = "ecs-family-window"
+path = "src/main.rs"
+
+# Real renders of each stage.
+[[bin]]
+name = "ecs-family-shots"
+path = "src/shots.rs"
+
+[dependencies]
+engine-core = { path = "../../engine/core" }
+engine-ecs = { path = "../../engine/ecs" }
+engine-host = { path = "../../engine/host" }
+engine-platform = { path = "../../engine/platform" }
+engine-render = { path = "../../engine/render", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
