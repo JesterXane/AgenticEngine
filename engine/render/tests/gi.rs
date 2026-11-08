@@ -165,7 +165,30 @@ fn nodes_are_checked() {
     for node in bad {
         assert!(node.check().is_err(), "{node:?}");
     }
-    assert_eq!(GiNode::none().height(48.0).height, 48.0);
+    assert_eq!(GiNode::none().height(48.0).height, Some(48.0));
+    // M10: no height set is none, which a height-aware domain reads as full height.
+    assert_eq!(GiNode::none().height, None);
+}
+
+#[test]
+fn domains_are_flat_unless_they_ask_for_heights() {
+    // M10 (`DECISIONS.md`, "3b-GI M10, height-aware occlusion"): opt-in per domain.
+    use engine_render::gi::GiHeights;
+    assert_eq!(GiDomain::group(0..=1).heights, GiHeights::Flat);
+    assert_eq!(GiHeights::default(), GiHeights::Flat);
+    let march = GiDomain::group(0..=1).heights(GiHeights::March);
+    assert_eq!(
+        (march.first, march.last, march.heights),
+        (0, 1, GiHeights::March)
+    );
+    // Natively as set; on the web flat, for now.
+    let built = if cfg!(target_arch = "wasm32") {
+        GiHeights::Flat
+    } else {
+        GiHeights::March
+    };
+    assert_eq!(GiHeights::March.built(), built);
+    assert_eq!(GiHeights::Flat.built(), GiHeights::Flat);
 }
 
 #[test]
@@ -324,6 +347,7 @@ fn a_glowing_node_emits_its_glow_color_unless_its_gi_says_otherwise() {
         occludes,
         emits: Some(Emission::Color(gold)),
         albedo: None,
+        height: None,
     };
     assert_eq!(
         glowing(&mut scene, 0, None),
@@ -379,11 +403,13 @@ fn each_item_occludes_and_emits_by_the_decided_rules() {
         occludes: Some(o),
         emits: None,
         albedo: None,
+        height: None,
     };
     let emits = |e| Role {
         occludes: None,
         emits: Some(e),
         albedo: None,
+        height: None,
     };
     let cases: Vec<(&str, i32, Visual, Option<GiNode>, Role)> = vec![
         // Sprites and meshes occlude on occluding and uncovered layers, by the binary rule.
@@ -415,6 +441,20 @@ fn each_item_occludes_and_emits_by_the_decided_rules() {
                 occludes: Some(DEFAULT),
                 emits: Some(Emission::Color(lava)),
                 albedo: None,
+                height: None,
+            },
+        ),
+        // M10: an override's height comes with its role.
+        (
+            "emitter with a height",
+            0,
+            white,
+            Some(GiNode::emitter(lava).height(24.0)),
+            Role {
+                occludes: Some(DEFAULT),
+                emits: Some(Emission::Color(lava)),
+                albedo: None,
+                height: Some(24.0),
             },
         ),
         (
@@ -444,9 +484,21 @@ fn each_item_occludes_and_emits_by_the_decided_rules() {
                 occludes: Some(Occlusion::Binary { threshold: 0.25 }),
                 emits: None,
                 albedo: Some(Color::linear(0.2, 0.4, 0.6, 1.0)),
+                height: None,
             },
         ),
         ("none override", 0, white, Some(GiNode::none()), Role::NONE),
+        // M10: with a height it still receives at it.
+        (
+            "none with a height",
+            0,
+            white,
+            Some(GiNode::none().height(6.0)),
+            Role {
+                height: Some(6.0),
+                ..Role::NONE
+            },
+        ),
     ];
     for (what, layer, visual, node, want) in cases {
         let it = item(&mut scene, layer, visual, node);
@@ -909,6 +961,105 @@ fn light_rays_with_density_batch_as_dust_natively() {
     assert_eq!(sources, [Source::Rays]);
 }
 
+#[test]
+fn a_lights_height_reaches_its_table_row() {
+    // M10: K2's table carries each light's height in GI texels, a fourth texel a row.
+    use engine_render::gi::{GI_LIGHT_ROW_BYTES, GI_LIGHT_TEXELS, gi_light_table};
+    assert_eq!(GI_LIGHT_TEXELS, 4);
+    let mut light = table_light(10.0, 10.0);
+    light.color[3] = 12.5;
+    let table = gi_light_table(&[light], (64, 64), 1);
+    let row: Vec<f32> = table.row_bytes()[..GI_LIGHT_ROW_BYTES]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect();
+    assert_eq!(row[12..], [12.5, 0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn gi_instances_carry_their_nodes_height_in_domain_texels() {
+    // M10 (`DECISIONS.md`, "3b-GI M10, height-aware occlusion"): each GI inject instance's light.w
+    // is its node's height in GI texels, at least 0, or -1 for none; a light node's height goes
+    // with what it emits.
+    use engine_render::batch::gi_height;
+    assert_eq!(gi_height(Some(16.0), 0.5), 8.0);
+    assert_eq!(gi_height(Some(-4.0), 1.0), 0.0);
+    assert_eq!(gi_height(None, 2.0), -1.0);
+    let mut scene = Scene::default();
+    let wall = scene.add(
+        Pass::World,
+        None,
+        0,
+        art(8.0, Color::WHITE),
+        Transform::at(0.0, 0.0),
+    );
+    let floor = scene.add(
+        Pass::World,
+        None,
+        0,
+        art(8.0, Color::WHITE),
+        Transform::at(20.0, 0.0),
+    );
+    scene
+        .set_gi(
+            wall,
+            Some(GiNode::occluder(Occlusion::Binary { threshold: 0.5 }).height(24.0)),
+        )
+        .unwrap();
+    scene
+        .set_gi(
+            floor,
+            Some(GiNode::occluder(Occlusion::Binary { threshold: 0.5 })),
+        )
+        .unwrap();
+    // A node in no part of GI but its height, which receives at it.
+    let table = scene.add(
+        Pass::World,
+        None,
+        0,
+        art(8.0, Color::WHITE),
+        Transform::at(30.0, 0.0),
+    );
+    scene
+        .set_gi(table, Some(GiNode::none().height(3.0)))
+        .unwrap();
+    let shape = Light::Sprite(Sprite {
+        texture: TextureId(1),
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 8.0,
+            height: 8.0,
+        },
+        size: (8.0, 8.0),
+        anchor: (0.0, 0.0),
+        tint: Color::WHITE,
+    });
+    let lamp = scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(shape),
+        Transform::at(40.0, 0.0),
+    );
+    scene
+        .set_gi(lamp, Some(GiNode::none().height(10.0)))
+        .unwrap();
+    let frame = scene.frame(1.0, (96.0, 64.0));
+    // Two GI texels a world unit.
+    let view = engine_render::transform::Affine {
+        m: [2.0, 0.0, 0.0, 2.0, 0.0, 0.0],
+    };
+    let b = batch_gi(&frame.world, view, 0.0, region, |_| true, |_, _| None);
+    let heights: Vec<f32> = b.instances.iter().map(|i| i.light[3]).collect();
+    assert_eq!(heights, [48.0, -1.0, 6.0, 20.0]);
+    // The receiver adds nothing else: no occlusion, no emission.
+    assert_eq!(b.instances[2].fog[0], 0.0);
+    assert_eq!(b.instances[2].fog[2], 0.0);
+}
+
 fn table_light(x: f32, y: f32) -> engine_render::batch::LightInstance {
     engine_render::batch::LightInstance {
         center: [x, y],
@@ -957,8 +1108,8 @@ fn point_lights_cluster_by_touching_marks() {
         ]
     );
     assert_eq!(table.skipped, 0);
-    // A row's bytes: centre, core, radius; colour, count; cone.
-    let row: Vec<f32> = table.row_bytes()[..48]
+    // A row's bytes: centre, core, radius; colour, count; cone; height (M10).
+    let row: Vec<f32> = table.row_bytes()[..engine_render::gi::GI_LIGHT_ROW_BYTES]
         .as_chunks::<4>()
         .0
         .iter()
@@ -967,9 +1118,10 @@ fn point_lights_cluster_by_touching_marks() {
     assert_eq!(
         row,
         [
-            10.0, 10.0, 20.0, 100.0, 1.0, 0.5, 0.25, 3.0, 1.0, 0.0, -2.0, -1.0
+            10.0, 10.0, 20.0, 100.0, 1.0, 0.5, 0.25, 3.0, 1.0, 0.0, -2.0, -1.0, 0.0, 0.0, 0.0, 0.0
         ]
     );
+    assert_eq!(engine_render::gi::GI_LIGHT_ROW_BYTES, 64);
 }
 
 #[test]
@@ -989,7 +1141,10 @@ fn light_marks_stop_at_what_a_half_float_holds() {
     assert_eq!(table.marks.len(), 2047);
     assert_eq!(table.skipped, 3);
     assert_eq!(table.marks[2046].index, 2047.0);
-    assert_eq!(table.row_bytes().len(), 2047 * 48);
+    assert_eq!(
+        table.row_bytes().len(),
+        2047 * engine_render::gi::GI_LIGHT_ROW_BYTES
+    );
 }
 
 #[test]

@@ -558,6 +558,25 @@ fn solid(t: vec4<f32>, e: vec4<f32>) -> bool {{
     )
 }
 
+/// Height-aware domains (M10; `DECISIONS.md`, "3b-GI M10, height-aware occlusion"): each texel's
+/// (occluder top, receiver height, emitter height) in GI texels, in group 2 beside the field, and
+/// whether an opaque texel stops light where `h` = (mode: 0 flat, 1 the height-field march) says:
+/// flat, always; the march, only at full height, since a probe on a lower occluder sits on its
+/// top.
+const GI_HEIGHTS_WGSL: &str = r#"
+@group(2) @binding(5) var gi_heights: texture_2d<f32>;
+
+// Half of `crate::gi::GI_FULL_HEIGHT`: an occluder's top at least this tall is full height.
+const GI_FULL: f32 = 30000.0;
+
+fn height_stops(p: vec2<i32>, h: vec4<f32>) -> bool {
+    if h.x < 0.5 {
+        return true;
+    }
+    return textureLoad(gi_heights, p, 0).r >= GI_FULL;
+}
+"#;
+
 /// P2: inside texels with a free 8-neighbour (outside the domain counts as free) seed
 /// themselves; others hold no seed.
 const GI_SEED_FS: &str = r#"
@@ -779,9 +798,68 @@ fn through_fog(
     *through *= passed;
 }
 
+// Height-aware domains (M10; `DECISIONS.md`, "3b-GI M10, height-aware occlusion"): taps[7].x is 0
+// flat, 1 the height-field march, heights in GI texels. In the march a ray to a light rises or falls
+// in a straight line from `line_from` at its probe to `line_to` over `line_length` texels.
+fn height_mode() -> f32 {
+    return params.taps[7].x;
+}
+
+var<private> line_from: f32 = 0.0;
+var<private> line_to: f32 = 0.0;
+var<private> line_length: f32 = 1.0;
+
+fn line_height(t: f32) -> f32 {
+    return mix(line_from, line_to, clamp(t / max(line_length, 1e-4), 0.0, 1.0));
+}
+
+// The probe a march runs from, local to its base, and the height it receives at (the march).
+var<private> probe_at: vec2<f32> = vec2(0.0);
+var<private> probe_height: f32 = 0.0;
+
+// What the march has seen so far: the horizon, the steepest rise (height over distance) of what it
+// passed, and its light's luminance weighted by the rise it came from, and the luminance, so a
+// level below can tell what passes over its own horizon.
+var<private> horizon: f32 = -1000.0;
+var<private> seen_rise: f32 = 0.0;
+var<private> seen_light: f32 = 0.0;
+
+// Rises are kept within ±1000, so their sums fit in half floats.
+fn rise(height: f32, apart: f32) -> f32 {
+    return clamp((height - probe_height) / max(apart, 0.5), -1000.0, 1000.0);
+}
+
+fn luminance(c: vec3<f32>) -> f32 {
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+fn note_seen(c: vec3<f32>, slope: f32) {
+    let l = luminance(c);
+    seen_rise += l * slope;
+    seen_light += l;
+}
+
+// The receiver height at a probe's texel, local to `base` (0 outside the domain).
+fn receiver_height(texel: vec2<i32>) -> f32 {
+    let size = vec2<i32>(params.step);
+    if texel.x < 0 || texel.y < 0 || texel.x >= size.x || texel.y >= size.y {
+        return 0.0;
+    }
+    return textureLoad(gi_heights, texel, 0).g;
+}
+
+// The share of the sky above a horizon rising `h` (the march; the cosine-weighted share of a
+// quarter circle of elevations, 1 - sin(atan(h))).
+fn sky_share(h: f32) -> f32 {
+    if h <= 0.0 {
+        return 1.0;
+    }
+    return 1.0 - h / sqrt(1.0 + h * h);
+}
+
 // What gets through on the ray from `a`, local to `base`, from `from_t` to `to_t` along it, per
 // channel: each texel that dims passes its transmittance to the power of the world length crossed,
-// and fog its own (M9).
+// and fog its own (M9). In a height-aware domain a texel the ray passes over is no obstacle.
 fn passed_along(base: vec2<i32>, a: vec2<f32>, dir: vec2<f32>, from_t: f32, to_t: f32) -> vec3<f32> {
     let size = vec2<i32>(params.step);
     let toward = select(vec2(0.0), vec2(1.0), dir > vec2(0.0));
@@ -814,7 +892,9 @@ fn passed_along(base: vec2<i32>, a: vec2<f32>, dir: vec2<f32>, from_t: f32, to_t
             1e-4,
         );
         let crossed = min(exit, to_t) - t;
-        if d < 0.0 {
+        let over = height_mode() > 0.5
+            && textureLoad(gi_heights, texel, 0).r <= line_height(t + 0.5 * crossed);
+        if d < 0.0 && !over {
             // Each texel passes its transmittance to the power of the length crossed, in world
             // units (M9).
             let tr = textureLoad(transmittance, texel, 0).rgb;
@@ -898,12 +978,21 @@ fn cluster_light(
         if f <= 0.0 {
             continue;
         }
-        let through = passed_along(base, from_base, dir, 0.0, max(dot(to_light, dir), 0.0));
+        let along = max(dot(to_light, dir), 0.0);
+        let light_height = textureLoad(light_table, vec2(3, row), 0).x;
+        line_from = probe_height;
+        line_to = light_height;
+        line_length = along;
+        let through = passed_along(base, from_base, dir, 0.0, along);
         if all(through <= vec3(0.0)) {
             continue;
         }
-        sum += textureLoad(light_table, vec2(1, row), 0).rgb * through * f * level * (overlap / bin)
+        let c = textureLoad(light_table, vec2(1, row), 0).rgb * through * f * level * (overlap / bin)
             * select(tau / (2.0 * half), 1.0, is_disc);
+        sum += c;
+        if height_mode() > 0.5 {
+            note_seen(c, rise(light_height, d));
+        }
     }
     return sum;
 }
@@ -1001,6 +1090,13 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
             }
             break;
         }
+        // Height-aware (M10): past where anything as tall as the domain's tallest could still rise
+        // over the horizon, nothing further shows.
+        if height_mode() > 0.5
+            && horizon * length(q - probe_at) >= params.taps[7].y - probe_height
+        {
+            break;
+        }
         let d = textureLoad(field, texel, 0).r;
         // Far from anything, step by the distance; near, texel by texel along the grid, so no
         // texel the ray crosses is missed (as the CPU reference's traversal). Fog dims and shows
@@ -1031,7 +1127,60 @@ fn march(base: vec2<i32>, a: vec2<f32>, span: vec2<f32>) -> vec4<f32> {
         let glow = textureLoad(emission, texel, 0).rgb * params.taps[0].y;
         let e = glow * own_light;
         let crossed = min(exit, end) - t;
-        if all(tr < vec3(1.0 / 512.0)) {
+        let opaque = all(tr < vec3(1.0 / 512.0));
+        // Height-aware domains (M10): what the ray passes by.
+        let mode = height_mode();
+        if mode > 0.5 {
+            let h = textureLoad(gi_heights, texel, 0);
+            // The march: below full height, a column or a glow shows only above the horizon,
+            // and a column raises it; what lies under the horizon is passed by, unseen.
+            let top = max(h.r, h.b);
+            if top < GI_FULL {
+                let slope = rise(top, length(q + dir * (0.5 * crossed) - probe_at));
+                if slope <= horizon {
+                    through_fog(&light, &through, base, q, dir, crossed);
+                    t = exit + 1e-4;
+                    continue;
+                }
+                if opaque {
+                    if own_light < 0.5 && max(glow.r, max(glow.g, glow.b)) > 0.0 {
+                        return vec4(0.0, 0.0, 0.0, 1.0);
+                    }
+                    let shown = through * (e + reflected(texel));
+                    light += shown;
+                    note_seen(shown, slope);
+                    horizon = slope;
+                    through_fog(&light, &through, base, q, dir, crossed);
+                    t = exit + 1e-4;
+                    continue;
+                }
+                let passed = pow(tr, vec3(crossed * params.taps[1].x));
+                let shown = through * (e * crossed * params.taps[1].x + reflected(texel) * (1.0 - passed));
+                light += shown;
+                note_seen(shown, slope);
+                through *= passed;
+                through_fog(&light, &through, base, q, dir, crossed);
+                if all(through < vec3(1e-4)) {
+                    through = vec3(0.0);
+                    break;
+                }
+                t = exit + 1e-4;
+                continue;
+            }
+            // Full height: as a flat domain's, and nothing beyond shows.
+            if opaque {
+                if own_light < 0.5 && max(glow.r, max(glow.g, glow.b)) > 0.0 {
+                    return vec4(0.0, 0.0, 0.0, 1.0);
+                }
+                let shown = through * (e + reflected(texel));
+                light += shown;
+                note_seen(shown, 1000.0);
+                horizon = 1000.0;
+                through = vec3(0.0);
+                break;
+            }
+        }
+        if opaque {
             if own_light < 0.5 && max(glow.r, max(glow.g, glow.b)) > 0.0 {
                 return vec4(0.0, 0.0, 0.0, 1.0);
             }
@@ -1252,7 +1401,188 @@ fn opaque_near(q: vec2<f32>) -> bool {
 
 fn opaque_at(texel: vec2<i32>) -> bool {
     let tr = textureLoad(transmittance, texel, 0);
-    return 1.0 - (tr.r + tr.g + tr.b) / 3.0 >= 0.5;
+    return 1.0 - (tr.r + tr.g + tr.b) / 3.0 >= 0.5 && height_stops(texel, params.taps[7]);
+}
+"#;
+
+/// A height-field march level (M10), after the cascade: its upper level's second target beside
+/// its light in group 0, and its own entries.
+const GI_HEIGHTS_CASCADE_FS: &str = r#"
+@group(0) @binding(2) var source_heights: texture_2d<f32>;
+
+// The height-field march's level (M10; `DECISIONS.md`, "3b-GI M10, height-aware occlusion"): light,
+// and in a second target the horizon, the light's luminance weighted by the rise it came from, the
+// luminance, and what passes. Every level merges plainly: what an upper probe saw passes over this
+// ray's horizon by its mean rise, and the sky shows over the steepest horizon.
+struct Heighted {
+    @location(0) light: vec4<f32>,
+    @location(1) heights: vec4<f32>,
+};
+
+fn children_heights(probe: vec2<i32>, j: i32, b: i32) -> vec4<f32> {
+    let ub = 2 * b;
+    var sum = vec4(0.0);
+    for (var k = 0; k < 4; k++) {
+        let jj = 4 * j + k;
+        sum += textureLoad(source_heights, probe * ub + vec2(jj % ub, jj / ub), 0);
+    }
+    return sum * 0.25;
+}
+
+@fragment fn fs_heights(in: Out) -> Heighted {
+    var out: Heighted;
+    out.light = vec4(0.0);
+    out.heights = vec4(0.0);
+    let c = vec2<i32>(in.position.xy);
+    let s = params.rect.x;
+    let b = i32(params.rect.y);
+    let start = params.rect.z;
+    let end = start + params.rect.w;
+    let probes = vec2<i32>(i32(params.count), i32(params.taps[0].x));
+    let probe = c / b;
+    if probe.x >= probes.x || probe.y >= probes.y {
+        return out;
+    }
+    let local = c - probe * b;
+    let j = local.y * b + local.x;
+    let angle = (f32(j) + 0.5) * 6.283185307179586 / f32(b * b);
+    let dir = vec2(cos(angle), sin(angle));
+    let origin = (vec2<f32>(probe) + 0.5) * s - params.taps[1].zw;
+    let base = vec2<i32>(floor(origin));
+    let from_base = origin - vec2<f32>(base);
+    probe_at = from_base;
+    probe_height = receiver_height(base);
+    horizon = -1000.0;
+    seen_rise = 0.0;
+    seen_light = 0.0;
+    let near = march(base, from_base + dir * start, dir * (end - start));
+    let near_through = near.a;
+    let near_horizon = horizon;
+    let near_rise = seen_rise;
+    let near_light = seen_light;
+    if params.amount < 0.5 {
+        out.light = vec4(near.rgb, near_through * sky_share(near_horizon));
+        out.heights = vec4(near_horizon, near_rise, near_light, near_through);
+        return out;
+    }
+    let up = vec2<i32>(i32(params.taps[0].z), i32(params.taps[0].w));
+    let up_offset = params.taps[2].xy;
+    let g = (origin + up_offset) / (2.0 * s) - 0.5;
+    let at = vec2<i32>(floor(g));
+    let f = g - floor(g);
+    let up_spacing = 2.0 * s;
+    var w = vec4(0.0);
+    var kept = 0.0;
+    var plain = vec4(0.0);
+    for (var k = 0; k < 4; k++) {
+        let o = vec2(k % 2, k / 2);
+        let p = clamp(at + o, vec2(0), up - 1);
+        let weight = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
+        plain[k] = weight;
+        let center = (vec2<f32>(p) + 0.5) * up_spacing - up_offset;
+        if !opaque_near(center) {
+            w[k] = weight;
+            kept += weight;
+        }
+    }
+    if kept > 0.0001 {
+        w /= kept;
+    } else {
+        w = plain;
+    }
+    if near_through <= 0.0 {
+        out.light = vec4(near.rgb, 0.0);
+        out.heights = vec4(near_horizon, near_rise, near_light, 0.0);
+        return out;
+    }
+    let ended = from_base + dir * end;
+    let ended_texel = base + vec2<i32>(floor(ended));
+    let size = vec2<i32>(params.step);
+    var clear = true;
+    if ended_texel.x >= 0 && ended_texel.y >= 0 && ended_texel.x < size.x && ended_texel.y < size.y {
+        clear = textureLoad(field, ended_texel, 0).r >= 1.5 * up_spacing;
+    }
+    var far = vec3(0.0);
+    var far_rise = 0.0;
+    var far_light = 0.0;
+    var far_horizon = 0.0;
+    var far_through = 0.0;
+    for (var k = 0; k < 4; k++) {
+        if w[k] <= 0.0 {
+            continue;
+        }
+        let p = clamp(at + vec2(k % 2, k / 2), vec2(0), up - 1);
+        let above = children(p, j, b);
+        let above_heights = children_heights(p, j, b);
+        var step_light = vec3(0.0);
+        var step_through = 1.0;
+        var step_horizon = near_horizon;
+        var step_rise = 0.0;
+        var step_seen = 0.0;
+        if !clear {
+            let across = (vec2<f32>(p) + 0.5) * up_spacing - up_offset - origin;
+            horizon = near_horizon;
+            seen_rise = 0.0;
+            seen_light = 0.0;
+            own_light = 0.0;
+            let step = march(base, ended, across);
+            own_light = 1.0;
+            step_light = step.rgb;
+            step_through = step.a;
+            step_horizon = horizon;
+            step_rise = seen_rise;
+            step_seen = seen_light;
+        }
+        // What the upper probe saw passes over this ray's horizon by its mean rise.
+        var passes = 1.0;
+        if above_heights.z > 1e-6 {
+            let mean = above_heights.y / above_heights.z;
+            passes = smoothstep(step_horizon - 0.05, step_horizon + 0.05, mean);
+        }
+        far += w[k] * (step_light + step_through * passes * above.rgb);
+        far_rise += w[k] * (step_rise + step_through * passes * above_heights.y);
+        far_light += w[k] * (step_seen + step_through * passes * above_heights.z);
+        far_horizon += w[k] * max(step_horizon, above_heights.x);
+        far_through += w[k] * step_through * above_heights.w;
+    }
+    let through = near_through * far_through;
+    out.light = vec4(near.rgb + near_through * far, through * sky_share(far_horizon));
+    out.heights = vec4(
+        far_horizon,
+        near_rise + near_through * far_rise,
+        near_light + near_through * far_light,
+        through,
+    );
+    return out;
+}
+
+// K2's lights over a height-field march level: their light, and in the second target their
+// luminance weighted by the rise to each light, adding to the main pass's.
+@fragment fn fs_lights_heights(in: Out) -> Heighted {
+    var out: Heighted;
+    out.light = vec4(0.0);
+    out.heights = vec4(0.0);
+    let c = vec2<i32>(in.position.xy);
+    let s = params.rect.x;
+    let b = i32(params.rect.y);
+    let probes = vec2<i32>(i32(params.count), i32(params.taps[0].x));
+    let probe = c / b;
+    if probe.x >= probes.x || probe.y >= probes.y {
+        return out;
+    }
+    let local = c - probe * b;
+    let j = local.y * b + local.x;
+    let bin = 6.283185307179586 / f32(b * b);
+    let angle = (f32(j) + 0.5) * bin;
+    let dir = vec2(cos(angle), sin(angle));
+    let origin = (vec2<f32>(probe) + 0.5) * s - params.taps[1].zw;
+    let base = vec2<i32>(floor(origin));
+    probe_height = receiver_height(base);
+    seen_rise = 0.0;
+    seen_light = 0.0;
+    out.light = vec4(lights_along(base, origin - vec2<f32>(base), dir, angle, bin), 0.0);
+    out.heights = vec4(0.0, seen_rise, seen_light, 0.0);
+    return out;
 }
 "#;
 
@@ -1298,7 +1628,7 @@ const GI_INTEGRATE_FS: &str = r#"
 
 fn blocked(p: vec2<i32>) -> bool {
     let t = textureLoad(transmittance, p, 0);
-    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5;
+    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5 && height_stops(p, params.taps[1]);
 }
 
 fn probe_mean(p: vec2<i32>, b: i32) -> vec4<f32> {
@@ -1391,7 +1721,7 @@ const GI_SURFACE_FS: &str = r#"
 
 fn blocked(p: vec2<i32>) -> bool {
     let t = textureLoad(transmittance, p, 0);
-    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5;
+    return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5 && height_stops(p, params.taps[2]);
 }
 
 fn depth(p: vec2<i32>, size: vec2<i32>) -> f32 {
@@ -1541,9 +1871,13 @@ const GI_READ_FS: &str = r#"
 @group(2) @binding(1) var emission: texture_2d<f32>;
 @group(2) @binding(2) var transmittance: texture_2d<f32>;
 
-fn blocked(p: vec2<i32>) -> bool {
+fn opaque(p: vec2<i32>) -> bool {
     let t = textureLoad(transmittance, p, 0);
     return 1.0 - (t.r + t.g + t.b) / 3.0 >= 0.5;
+}
+
+fn blocked(p: vec2<i32>) -> bool {
+    return opaque(p) && height_stops(p, params.taps[1]);
 }
 
 // Ambient occlusion (M8): the share of rock around `at` (in GI texels) at 8 directions on 2 rings
@@ -1568,11 +1902,11 @@ fn occlusion(at: vec2<f32>, size: vec2<i32>, inside: bool, radius: f32) -> f32 {
     return clamp((covered - base) / (1.0 - base), 0.0, 1.0);
 }
 
-@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
-    let size = vec2<i32>(params.step);
-    let at = in.uv * params.step;
+// The surface light at `at`, bilinear, dropping samples inside an occluder the pixel isn't in, by
+// the height rule `h` (`height_stops`).
+fn read_from(at: vec2<f32>, size: vec2<i32>, h: vec4<f32>) -> vec4<f32> {
     let here = clamp(vec2<i32>(floor(at)), vec2(0), size - 1);
-    let inside = blocked(here);
+    let inside = opaque(here) && height_stops(here, h);
     let g = at - 0.5;
     let base = vec2<i32>(floor(g));
     let f = g - floor(g);
@@ -1585,18 +1919,31 @@ fn occlusion(at: vec2<f32>, size: vec2<i32>, inside: bool, radius: f32) -> f32 {
         let w = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
         let c = textureLoad(source, p, 0);
         plain += w * c;
-        if inside || !blocked(p) {
+        if inside || !(opaque(p) && height_stops(p, h)) {
             kept += w * c;
             weight += w;
         }
     }
-    var c = select(plain, kept / max(weight, 1e-4), weight > 1e-4);
+    return select(plain, kept / max(weight, 1e-4), weight > 1e-4);
+}
+
+// Ambient occlusion over `c`, then the light as the light target stores it.
+fn finished(c_in: vec4<f32>, at: vec2<f32>, size: vec2<i32>) -> vec4<f32> {
+    var c = c_in;
+    let here = clamp(vec2<i32>(floor(at)), vec2(0), size - 1);
+    let inside = blocked(here);
     // taps[0]: ambient occlusion's strength and radius in GI texels; 0 strength for none.
     let ao = params.taps[0];
     if ao.x > 0.0 && ao.y > 0.0 {
         c *= 1.0 - ao.x * occlusion(at, size, inside, ao.y);
     }
     return vec4(c.rgb, 1.0 - c.a) * params.amount;
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let size = vec2<i32>(params.step);
+    let at = in.uv * params.step;
+    return finished(read_from(at, size, params.taps[1]), at, size);
 }
 "#;
 
@@ -1674,6 +2021,15 @@ fn ray_gi(in: Out) -> GiOut {
 
 @fragment fn fs_gi_transmittance(in: Out) -> @location(0) vec4<f32> {
     return ray_gi(in).transmittance;
+}
+
+// A height-aware domain's heights (M10): dust has no node height, so it stands full height.
+@fragment fn fs_gi_heights(in: Out) -> @location(0) vec4<f32> {
+    var out = vec4(0.0);
+    if ray_gi(in).albedo.a > 0.0 {
+        out.r = 60000.0;
+    }
+    return out;
 }
 "#;
 
@@ -1753,6 +2109,27 @@ fn gi(in: Out) -> GiOut {
 
 @fragment fn fs_gi_transmittance(in: Out) -> @location(0) vec4<f32> {
     return gi(in).transmittance;
+}
+
+// A height-aware domain's heights, blended by max (M10; `DECISIONS.md`, "3b-GI M10, height-aware
+// occlusion"): r the occluder's top where it dims light, full height (`crate::gi::GI_FULL_HEIGHT`)
+// for one with no height; g the receiver's height where its art covers at least half; b the
+// emitter's height where it emits. in.light.w is the node's height in GI texels, or -1 for none.
+@fragment fn fs_gi_heights(in: Out) -> @location(0) vec4<f32> {
+    let g = gi(in);
+    let given = in.light.w >= 0.0;
+    let h = max(in.light.w, 0.0);
+    var out = vec4(0.0);
+    if g.albedo.a > 0.0 {
+        out.r = select(60000.0, h, given);
+    }
+    if gi_color(in).a >= 0.5 {
+        out.g = h;
+    }
+    if any(g.emission.rgb > vec3(0.0)) {
+        out.b = h;
+    }
+    return out;
 }
 "#;
 
@@ -3307,6 +3684,10 @@ enum Kind {
     GiLitRays,
     /// K2's marks in emission's alpha.
     GiMarks,
+    /// A height-field march level (M10), writing its horizon and the rise of its light too; and
+    /// K2's lights over one, adding to both.
+    GiCascadeHeights,
+    GiCascadeLightsHeights,
 }
 
 /// Which of GI's inject targets a pipeline writes.
@@ -3316,7 +3697,12 @@ enum GiTarget {
     Emission,
     Albedo,
     Transmittance,
+    /// A height-aware domain's heights (M10), a pass of its own.
+    Heights,
 }
+
+/// A height-aware domain's heights target, and a height-field march level's second target (M10).
+const GI_HEIGHTS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// GI's albedo and transmittance targets, and its emission where `Rgba16Float` doesn't render.
 const GI_8BIT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -3385,6 +3771,20 @@ const ADD_MAX_ALPHA: wgpu::BlendState = wgpu::BlendState {
 };
 
 /// Multiplies the target by the source (GI's transmittance).
+/// The larger of the two, per channel: heights (M10).
+const MAX: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Max,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Max,
+    },
+};
+
 const MULTIPLY: wgpu::BlendState = wgpu::BlendState {
     color: wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::Zero,
@@ -3749,11 +4149,20 @@ struct GiInputs {
     surface_bind: wgpu::BindGroup,
     /// Last frame's surface light and this frame's albedo, for the cascades' bounce.
     bounce_bind: wgpu::BindGroup,
-    /// K2's light table, three texels a row, its coarse grid of marks, and this frame's marks.
+    /// K2's light table, [`crate::gi::GI_LIGHT_TEXELS`] texels a row, its coarse grid of marks,
+    /// and this frame's marks.
     light_table: wgpu::Texture,
     mark_grid: wgpu::Texture,
     marks: Option<wgpu::Buffer>,
     mark_count: u32,
+    /// How the domain treats height (M10; `DECISIONS.md`, "3b-GI M10, height-aware occlusion"),
+    /// and its heights target: (occluder top, receiver height, emitter height) per texel, or one
+    /// texel standing in where the domain is flat.
+    heights_mode: crate::gi::GiHeights,
+    heights: Target,
+    /// A height-field march domain's second cascade targets (horizon, the rise of its light, its
+    /// luminance, what passes), each bound with its level's light as the level below's upper level.
+    march: Option<([Target; 2], [wgpu::BindGroup; 2])>,
 }
 
 impl GiInputs {
@@ -3766,7 +4175,7 @@ impl GiInputs {
     fn new(
         gpu: &Gpu,
         size: (u32, u32),
-        emission: wgpu::TextureFormat,
+        (emission, heights_mode): (wgpu::TextureFormat, crate::gi::GiHeights),
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
         (seed_format, seed_layout): (wgpu::TextureFormat, &wgpu::BindGroupLayout),
@@ -3813,7 +4222,7 @@ impl GiInputs {
         let distance_bind = bind(&distance);
         let light_table = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("gi light table"),
-            size: extent((3, crate::gi::GI_MAX_LIGHTS as u32)),
+            size: extent((crate::gi::GI_LIGHT_TEXELS, crate::gi::GI_MAX_LIGHTS as u32)),
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -3833,6 +4242,12 @@ impl GiInputs {
             view_formats: &[],
         });
         let grid_view = mark_grid.create_view(&Default::default());
+        let heights_size = if heights_mode == crate::gi::GiHeights::Flat {
+            (1, 1)
+        } else {
+            size
+        };
+        let heights = Target::with_format(gpu, heights_size, GI_HEIGHTS_FORMAT);
         let field_bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gi cascade inputs"),
             layout: cascade_layout,
@@ -3842,6 +4257,7 @@ impl GiInputs {
                 &transmittance.view,
                 &table_view,
                 &grid_view,
+                &heights.view,
             ]
             .iter()
             .enumerate()
@@ -3936,6 +4352,9 @@ impl GiInputs {
             mark_grid,
             marks: None,
             mark_count: 0,
+            heights_mode,
+            heights,
+            march: None,
         }
     }
 }
@@ -4789,6 +5208,8 @@ impl Renderer {
                 gi_texture(2),
                 gi_texture(3),
                 gi_texture(4),
+                // A height-aware domain's heights (M10), else a texel standing in.
+                gi_texture(5),
             ],
         });
         let gi_direction_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -5238,19 +5659,28 @@ impl Renderer {
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
             Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
-            Kind::GiCascade | Kind::GiCascadeLights | Kind::GiCascadeTinted => format!(
-                "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\nconst GRID_CELL: i32 = {};\n{OFFSCREEN_SHADER}{GI_CASCADE_FS}{}",
+            Kind::GiCascade
+            | Kind::GiCascadeLights
+            | Kind::GiCascadeTinted
+            | Kind::GiCascadeHeights
+            | Kind::GiCascadeLightsHeights => format!(
+                "const DISC: f32 = {:?};\nconst RAMP: f32 = 2.0;\nconst GRID_CELL: i32 = {};\n{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_CASCADE_FS}{}{}",
                 crate::gi::GI_LIGHT_DISC,
                 crate::gi::GI_GRID_CELL,
                 if kind == Kind::GiCascadeTinted {
                     GI_TINTED_FS
                 } else {
                     GI_GREY_FS
+                },
+                if matches!(kind, Kind::GiCascadeHeights | Kind::GiCascadeLightsHeights) {
+                    GI_HEIGHTS_CASCADE_FS
+                } else {
+                    ""
                 }
             ),
-            Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_INTEGRATE_FS}"),
-            Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_SURFACE_FS}"),
-            Kind::GiRead => format!("{OFFSCREEN_SHADER}{GI_READ_FS}"),
+            Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_INTEGRATE_FS}"),
+            Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_SURFACE_FS}"),
+            Kind::GiRead => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_READ_FS}"),
             Kind::GiLitRays => format!(
                 "{RAY_SHADER}{NOISE_SHADER}{SIX_OUT_SHADER}{VELOCITY_SHADER}{COUNT_FS}{RAY_GI_LIT_FS}"
             ),
@@ -5649,6 +6079,34 @@ impl Renderer {
                 blend: Some(ADD),
                 samples,
             },
+            Kind::GiCascadeHeights | Kind::GiCascadeLightsHeights => PipelineDesc {
+                label: if kind == Kind::GiCascadeHeights {
+                    "gi cascade"
+                } else {
+                    "gi lights"
+                },
+                entry: if kind == Kind::GiCascadeHeights {
+                    "fs_heights"
+                } else {
+                    "fs_lights_heights"
+                },
+                format,
+                source: &source,
+                layouts: &[
+                    Some(&self.gi_tinted_layout),
+                    Some(&self.params_layout),
+                    Some(&self.gi_cascade_layout),
+                    Some(&self.gi_bounce_layout),
+                ],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: if kind == Kind::GiCascadeHeights {
+                    None
+                } else {
+                    Some(ADD)
+                },
+                samples,
+            },
             Kind::GiCascadeTinted => PipelineDesc {
                 label: "gi cascade",
                 entry: "fs_tinted",
@@ -5810,6 +6268,7 @@ impl Renderer {
                 GiTarget::Transmittance => {
                     ("fs_gi_transmittance", vec![state(format, Some(MULTIPLY))])
                 }
+                GiTarget::Heights => ("fs_gi_heights", vec![state(format, Some(MAX))]),
             };
             create_pipeline_with(gpu, PipelineDesc { entry, ..desc }, targets)
         } else if velocity {
@@ -5847,6 +6306,17 @@ impl Renderer {
             };
             let light = desc.format;
             create_pipeline_with(gpu, desc, vec![target(light), target(GI_THROUGH_FORMAT)])
+        } else if matches!(kind, Kind::GiCascadeHeights | Kind::GiCascadeLightsHeights) {
+            let blend = desc.blend;
+            let target = |format| {
+                Some(wgpu::ColorTargetState {
+                    format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })
+            };
+            let light = desc.format;
+            create_pipeline_with(gpu, desc, vec![target(light), target(GI_HEIGHTS_FORMAT)])
         } else {
             create_pipeline(gpu, desc)
         };
@@ -6799,6 +7269,10 @@ impl Renderer {
             for t in inputs.through.iter().flat_map(|(t, _)| t) {
                 total += bytes(t.texture.format(), t.size, 1);
             }
+            total += bytes(inputs.heights.texture.format(), inputs.heights.size, 1);
+            for t in inputs.march.iter().flat_map(|(t, _)| t) {
+                total += bytes(t.texture.format(), t.size, 1);
+            }
         }
         total
     }
@@ -7178,6 +7652,23 @@ impl Renderer {
                 })
             })
             .collect();
+        // How each domain treats height (M10; `DECISIONS.md`, "3b-GI M10, height-aware occlusion").
+        let gi_heights: Vec<crate::gi::GiHeights> = gi_domains
+            .iter()
+            .map(|d| {
+                let Some((index, _)) = d else {
+                    return crate::gi::GiHeights::Flat;
+                };
+                self.gi
+                    .as_ref()
+                    .and_then(|gi| {
+                        gi.domains
+                            .iter()
+                            .find(|g| g.first <= *index && *index <= g.last)
+                    })
+                    .map_or(crate::gi::GiHeights::Flat, |g| g.heights.built())
+            })
+            .collect();
         // Fog as a medium (M9; `DECISIONS.md`, "fog as a medium"), natively for now: each domain's
         // fog, and fog on its group's art taking GI's light.
         let gi_media: Vec<Option<crate::fog::Fog>> = groups
@@ -7306,9 +7797,12 @@ impl Renderer {
         let gi_tinted: Vec<bool> = gi_runs
             .iter()
             .zip(&gi_media)
-            .map(|(run, medium)| {
+            .zip(&gi_heights)
+            .map(|((run, medium), heights)| {
                 let tinted_fog = medium.is_some_and(|f| crate::gi::medium_tints(f.color));
+                // A height-aware domain carries one grey transmittance, for now (M10).
                 !cfg!(target_arch = "wasm32")
+                    && *heights == crate::gi::GiHeights::Flat
                     && run.is_some()
                     && (tinted_fog
                         || run.as_ref().is_some_and(|run| {
@@ -7324,6 +7818,42 @@ impl Renderer {
                         }))
             })
             .collect();
+        // Each domain's passes' height rule (M10): 0 flat; 1 the height-field march, with the
+        // tallest height anything in the domain has, in GI texels, past which nothing shows over a
+        // horizon.
+        let gi_tallest: Vec<f32> = gi_runs
+            .iter()
+            .zip(&gi_heights)
+            .map(|(run, heights)| match run {
+                Some(run) if *heights == crate::gi::GiHeights::March => {
+                    let mut tallest = 0.0f32;
+                    for d in &batches.draws[run.clone()] {
+                        let range = d.instances.start as usize..d.instances.end as usize;
+                        match d.source {
+                            Source::Page(_) | Source::SwayPage(_) | Source::Mesh { .. } => {
+                                for i in &batches.instances[range] {
+                                    tallest = tallest.max(i.light[3]);
+                                }
+                            }
+                            Source::Font(_) => {
+                                for i in &batches.text_instances[range] {
+                                    tallest = tallest.max(i.light[3]);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    tallest
+                }
+                _ => 0.0,
+            })
+            .collect();
+        let height_taps = |i: usize| -> [f32; 4] {
+            match gi_heights[i] {
+                crate::gi::GiHeights::Flat => [0.0; 4],
+                crate::gi::GiHeights::March => [1.0, gi_tallest[i], 0.0, 0.0],
+            }
+        };
         let after_batch = now(&self.clock);
         self.upload_meshes(gpu, &batches, frame.time);
 
@@ -7404,98 +7934,101 @@ impl Renderer {
                 let Some((_, domain)) = d else {
                     return (Vec::new(), 0, 0);
                 };
-                let levels = crate::gi::cascades(domain.size, gi_spacing);
-                let size = [domain.size.0 as f32, domain.size.1 as f32];
-                let placed = |c: &crate::gi::Cascade| c.placed(domain);
-                // Bounce reads last frame's surface light, where the domain only moved.
-                let amount = self.gi.as_ref().map_or(0.0, |g| g.bounce);
-                let last = self
-                    .gi_inputs
-                    .get(*i)
-                    .and_then(|g| g.as_ref())
-                    .filter(|g| g.domain.size == domain.size && g.domain.texel == domain.texel);
-                let bounce = match last {
-                    Some(g) if amount > 0.0 => [
-                        ((domain.origin.0 - g.domain.origin.0) / domain.texel).round() as f32,
-                        ((domain.origin.1 - g.domain.origin.1) / domain.texel).round() as f32,
-                        amount,
-                        1.0,
-                    ],
-                    _ => [0.0; 4],
-                };
-                let sky_above = match self.gi.as_ref().map(|g| g.sky) {
-                    Some(crate::gi::GiSky::Above) => 1.0,
-                    _ => 0.0,
-                };
-                let knobs =
-                    self.gi
-                        .as_ref()
-                        .map_or([crate::gi::GI_FIX_UNDER as f32, 1.0, 0.0, 0.0], |g| {
+                {
+                    let heights = height_taps(group);
+                    let levels = crate::gi::cascades(domain.size, gi_spacing);
+                    let size = [domain.size.0 as f32, domain.size.1 as f32];
+                    let placed = |c: &crate::gi::Cascade| c.placed(domain);
+                    // Bounce reads last frame's surface light, where the domain only moved.
+                    let amount = self.gi.as_ref().map_or(0.0, |g| g.bounce);
+                    let last =
+                        self.gi_inputs.get(*i).and_then(|g| g.as_ref()).filter(|g| {
+                            g.domain.size == domain.size && g.domain.texel == domain.texel
+                        });
+                    let bounce = match last {
+                        Some(g) if amount > 0.0 => [
+                            ((domain.origin.0 - g.domain.origin.0) / domain.texel).round() as f32,
+                            ((domain.origin.1 - g.domain.origin.1) / domain.texel).round() as f32,
+                            amount,
+                            1.0,
+                        ],
+                        _ => [0.0; 4],
+                    };
+                    // A height-aware domain's sky comes from above, over walls (M10).
+                    let sky_above = match self.gi.as_ref().map(|g| g.sky) {
+                        Some(crate::gi::GiSky::Above) if heights[0] == 0.0 => 1.0,
+                        _ => 0.0,
+                    };
+                    let knobs = self.gi.as_ref().map_or(
+                        [crate::gi::GI_FIX_UNDER as f32, 1.0, 0.0, 0.0],
+                        |g| {
                             let q = g.preset.quality();
                             [q.fix_under as f32, q.rays as f32, 0.0, 0.0]
-                        });
-                let [fog_ramp, fog_color] = crate::gi::medium_taps(gi_media[group], *domain);
-                let mut slots = Vec::new();
-                for (i, c) in levels.iter().enumerate().rev() {
-                    let above = levels.get(i + 1);
-                    let (offset, probes) = placed(c);
-                    let (up_offset, up) = above.map_or(((0, 0), (0, 0)), placed);
-                    let rect = [
-                        c.spacing as f32,
-                        c.block as f32,
-                        c.start as f32,
-                        c.length as f32,
-                    ];
-                    let tap = [probes.1 as f32, gi_emission_scale, up.0 as f32, up.1 as f32];
-                    let amount = if above.is_some() { 1.0 } else { 0.0 };
-                    let unit = [
-                        domain.texel as f32,
-                        sky_above,
-                        offset.0 as f32,
-                        offset.1 as f32,
-                    ];
-                    let step = crate::gi::gi_mark_step(gi_spacing);
-                    let up_tap = [up_offset.0 as f32, up_offset.1 as f32, 0.0, step];
-                    params_slots.push(gi_params_more(
+                        },
+                    );
+                    let [fog_ramp, fog_color] = crate::gi::medium_taps(gi_media[group], *domain);
+                    let mut slots = Vec::new();
+                    for (i, c) in levels.iter().enumerate().rev() {
+                        let above = levels.get(i + 1);
+                        let (offset, probes) = placed(c);
+                        let (up_offset, up) = above.map_or(((0, 0), (0, 0)), placed);
+                        let rect = [
+                            c.spacing as f32,
+                            c.block as f32,
+                            c.start as f32,
+                            c.length as f32,
+                        ];
+                        let tap = [probes.1 as f32, gi_emission_scale, up.0 as f32, up.1 as f32];
+                        let amount = if above.is_some() { 1.0 } else { 0.0 };
+                        let unit = [
+                            domain.texel as f32,
+                            sky_above,
+                            offset.0 as f32,
+                            offset.1 as f32,
+                        ];
+                        let step = crate::gi::gi_mark_step(gi_spacing);
+                        let up_tap = [up_offset.0 as f32, up_offset.1 as f32, 0.0, step];
+                        params_slots.push(gi_params_more(
+                            rect,
+                            size,
+                            probes.0 as f32,
+                            amount,
+                            [tap, unit, up_tap, bounce],
+                            &[knobs, fog_ramp, fog_color, heights],
+                        ));
+                        slots.push(params_slots.len() - 1);
+                    }
+                    let c = levels[0];
+                    let (offset, probes) = placed(&c);
+                    let rect = [c.spacing as f32, c.block as f32, 0.0, 0.0];
+                    let (across, down) = (probes.0 as f32, probes.1 as f32);
+                    let tap = [offset.0 as f32, offset.1 as f32, 0.0, 0.0];
+                    params_slots.push(gi_params(
+                        rect,
+                        size,
+                        across,
+                        down,
+                        [tap, heights, [0.0; 4], [0.0; 4]],
+                    ));
+                    let integrate = params_slots.len() - 1;
+                    // The surface pass gathers from cascade 1 (the one level there's always above 0's
+                    // own short interval, so a domain of one level gathers from 0).
+                    let c = levels.get(1).copied().unwrap_or(levels[0]);
+                    let (offset, probes) = placed(&c);
+                    let rect = [c.spacing as f32, c.block as f32, 0.0, 0.0];
+                    let tap = [offset.0 as f32, offset.1 as f32, 0.0, 0.0];
+                    let rim = self.gi.as_ref().map_or(crate::gi::GI_RIM, |g| g.rim);
+                    let (fade_from, fade_to) = crate::gi::gi_rim_texels(rim, domain.texel);
+                    let fade = [fade_from, fade_to, gi_emission_scale, sky_above];
+                    params_slots.push(gi_params(
                         rect,
                         size,
                         probes.0 as f32,
-                        amount,
-                        [tap, unit, up_tap, bounce],
-                        &[knobs, fog_ramp, fog_color],
+                        probes.1 as f32,
+                        [tap, fade, heights, [0.0; 4]],
                     ));
-                    slots.push(params_slots.len() - 1);
+                    (slots, integrate, params_slots.len() - 1)
                 }
-                let c = levels[0];
-                let (offset, probes) = placed(&c);
-                let rect = [c.spacing as f32, c.block as f32, 0.0, 0.0];
-                let (across, down) = (probes.0 as f32, probes.1 as f32);
-                let tap = [offset.0 as f32, offset.1 as f32, 0.0, 0.0];
-                params_slots.push(gi_params(
-                    rect,
-                    size,
-                    across,
-                    down,
-                    [tap, [0.0; 4], [0.0; 4], [0.0; 4]],
-                ));
-                let integrate = params_slots.len() - 1;
-                // The surface pass gathers from cascade 1 (the one level there's always above 0's
-                // own short interval, so a domain of one level gathers from 0).
-                let c = levels.get(1).copied().unwrap_or(levels[0]);
-                let (offset, probes) = placed(&c);
-                let rect = [c.spacing as f32, c.block as f32, 0.0, 0.0];
-                let tap = [offset.0 as f32, offset.1 as f32, 0.0, 0.0];
-                let rim = self.gi.as_ref().map_or(crate::gi::GI_RIM, |g| g.rim);
-                let (fade_from, fade_to) = crate::gi::gi_rim_texels(rim, domain.texel);
-                let fade = [fade_from, fade_to, gi_emission_scale, sky_above];
-                params_slots.push(gi_params(
-                    rect,
-                    size,
-                    probes.0 as f32,
-                    probes.1 as f32,
-                    [tap, fade, [0.0; 4], [0.0; 4]],
-                ));
-                (slots, integrate, params_slots.len() - 1)
             })
             .collect();
         // A GI debug view's slot: the map from the group target's UV to its domain's, through
@@ -7536,7 +8069,8 @@ impl Renderer {
             .iter()
             .zip(&gi_domains)
             .zip(groups.iter())
-            .map(|((rect, d), g)| {
+            .enumerate()
+            .map(|(i, ((rect, d), g))| {
                 let (rect, (_, domain)) = ((*rect)?, d.as_ref()?);
                 let size = [domain.size.0 as f32, domain.size.1 as f32];
                 let ao = g.group.ambient_occlusion;
@@ -7547,6 +8081,7 @@ impl Renderer {
                 };
                 let mut taps = [[0.0; 4]; 4];
                 taps[0] = [strength, (ao.radius / domain.texel) as f32, 0.0, 0.0];
+                taps[1] = height_taps(i);
                 params_slots.push(gi_params(rect, size, 0.0, write, taps));
                 Some(params_slots.len() - 1)
             })
@@ -7771,6 +8306,7 @@ impl Renderer {
         let gi_format = |t: GiTarget| match t {
             GiTarget::All | GiTarget::Emission => gi_emission,
             GiTarget::Albedo | GiTarget::Transmittance => GI_8BIT_FORMAT,
+            GiTarget::Heights => GI_HEIGHTS_FORMAT,
         };
         for (i, d) in gi_domains.iter().enumerate() {
             let Some((index, domain)) = d else {
@@ -7788,6 +8324,7 @@ impl Renderer {
                 g.emission.size == domain.size
                     && g.emission.texture.format() == gi_emission
                     && g.cascades[0].size == cascade_size
+                    && g.heights_mode == gi_heights[i]
             });
             if !fits {
                 let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
@@ -7798,15 +8335,47 @@ impl Renderer {
                     &self.gi_bounce_layout,
                     &self.gi_direction_layout,
                 );
-                let inputs = GiInputs::new(
+                let mut inputs = GiInputs::new(
                     gpu,
                     domain.size,
-                    gi_emission,
+                    (gi_emission, gi_heights[i]),
                     layout,
                     sampler,
                     seeds,
                     cascade,
                 );
+                match gi_heights[i] {
+                    crate::gi::GiHeights::Flat => {}
+                    crate::gi::GiHeights::March => {
+                        let march = [0, 1]
+                            .map(|_| Target::with_format(gpu, cascade_size, GI_HEIGHTS_FORMAT));
+                        let binds = [0, 1].map(|k| {
+                            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                                label: Some("gi march cascade"),
+                                layout: &self.gi_tinted_layout,
+                                entries: &[
+                                    wgpu::BindGroupEntry {
+                                        binding: 0,
+                                        resource: wgpu::BindingResource::TextureView(
+                                            &inputs.cascades[k].view,
+                                        ),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 1,
+                                        resource: wgpu::BindingResource::Sampler(sampler),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 2,
+                                        resource: wgpu::BindingResource::TextureView(
+                                            &march[k].view,
+                                        ),
+                                    },
+                                ],
+                            })
+                        });
+                        inputs.march = Some((march, binds));
+                    }
+                }
                 self.gi_inputs[i] = Some(inputs);
             }
             if let Some(inputs) = self.gi_inputs[i].as_mut() {
@@ -7860,10 +8429,10 @@ impl Renderer {
                         &table.row_bytes(),
                         wgpu::TexelCopyBufferLayout {
                             offset: 0,
-                            bytes_per_row: Some(48),
+                            bytes_per_row: Some(crate::gi::GI_LIGHT_ROW_BYTES as u32),
                             rows_per_image: None,
                         },
-                        extent((3, table.lights.len() as u32)),
+                        extent((crate::gi::GI_LIGHT_TEXELS, table.lights.len() as u32)),
                     );
                     gpu.queue.write_texture(
                         wgpu::TexelCopyTextureInfo {
@@ -7891,6 +8460,22 @@ impl Renderer {
                 ] {
                     self.pipeline(gpu, kind, gi_format(t), 1);
                 }
+            }
+            if gi_heights[i] != crate::gi::GiHeights::Flat {
+                let t = GiTarget::Heights;
+                for kind in [
+                    Kind::GiSprites(t),
+                    Kind::GiMeshes(t),
+                    Kind::GiText(t),
+                    Kind::GiRays(t),
+                ] {
+                    self.pipeline(gpu, kind, GI_HEIGHTS_FORMAT, 1);
+                }
+            }
+            if gi_heights[i] == crate::gi::GiHeights::March {
+                let half = wgpu::TextureFormat::Rgba16Float;
+                self.pipeline(gpu, Kind::GiCascadeHeights, half, 1);
+                self.pipeline(gpu, Kind::GiCascadeLightsHeights, half, 1);
             }
             self.pipeline(gpu, Kind::GiMarks, gi_emission, 1);
             self.pipeline(gpu, Kind::GiSeed, self.gi_seed_format, 1);
@@ -8204,6 +8789,7 @@ impl Renderer {
                         GiTarget::Emission => &all[0..1],
                         GiTarget::Albedo => &all[1..2],
                         GiTarget::Transmittance => &all[2..3],
+                        GiTarget::Heights => unreachable!("heights are a pass of their own"),
                     };
                     costs.push(PassCost {
                         attachments: views.len() as u32,
@@ -8221,6 +8807,31 @@ impl Renderer {
                             velocity: false,
                             count: false,
                             gi: Some(t),
+                            flat_maps: false,
+                            direction: None,
+                            halo: None,
+                            mask: false,
+                        };
+                        resources.draw(&mut pass, draws, &setup, timer, &query);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                }
+                // A height-aware domain's heights (M10), a pass of their own, cleared to 0.
+                if inputs.heights_mode != crate::gi::GiHeights::Flat {
+                    let views = [(&inputs.heights.view, wgpu::Color::TRANSPARENT)];
+                    costs.push(PassCost::new("gi heights", inputs.heights.size));
+                    let query = timer.begin_pass("gi heights", &mut encoder);
+                    {
+                        let mut pass = begin_gi_pass(&mut encoder, &views, &query);
+                        let setup = Setup {
+                            format: GI_HEIGHTS_FORMAT,
+                            samples: 1,
+                            globals,
+                            light: Some(&self.no_light.bind_group),
+                            six: false,
+                            velocity: false,
+                            count: false,
+                            gi: Some(GiTarget::Heights),
                             flat_maps: false,
                             direction: None,
                             halo: None,
@@ -8263,11 +8874,13 @@ impl Renderer {
                     let query = timer.begin_pass(label, &mut encoder);
                     {
                         // Lights add over the level the main pass just drew.
-                        let load = if kind == Kind::GiCascadeLights {
-                            wgpu::LoadOp::Load
-                        } else {
-                            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                        };
+                        let load =
+                            if matches!(kind, Kind::GiCascadeLights | Kind::GiCascadeLightsHeights)
+                            {
+                                wgpu::LoadOp::Load
+                            } else {
+                                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                            };
                         let mut pass = match also {
                             // A tinted level also writes its colour transmittance (M9).
                             Some(also) => {
@@ -8333,73 +8946,110 @@ impl Renderer {
                 );
                 // The cascades, top first, each reading the one above from the other target;
                 // then the irradiance from cascade 0.
-                let (slots_down, integrate, gather) = &gi_cascade_slots[i];
-                let mut written = 1;
-                let tinted = inputs.through.as_ref().filter(|_| gi_tinted[i]);
-                for &slot in slots_down {
-                    let into = 1 - written;
-                    let above = &inputs.cascade_binds[written];
-                    let binds = [above, &inputs.field_bind, &inputs.bounce_bind];
-                    match tinted {
-                        // Two targets: the level's light, and its colour transmittance.
-                        Some((through, tinted_binds)) => {
-                            let binds = [
-                                &tinted_binds[written],
-                                &inputs.field_bind,
-                                &inputs.bounce_bind,
-                            ];
+                {
+                    let (slots_down, integrate, gather) = &gi_cascade_slots[i];
+                    let (
+                        cascades,
+                        cascade_binds,
+                        irradiance,
+                        irradiance_bind,
+                        surface,
+                        bounce_bind,
+                    ) = (
+                        &inputs.cascades,
+                        &inputs.cascade_binds,
+                        &inputs.irradiance,
+                        &inputs.irradiance_bind,
+                        &inputs.surface,
+                        &inputs.bounce_bind,
+                    );
+                    let mut written = 1;
+                    let tinted = inputs.through.as_ref().filter(|_| gi_tinted[i]);
+                    for &slot in slots_down {
+                        let into = 1 - written;
+                        let above = &cascade_binds[written];
+                        let binds = [above, &inputs.field_bind, bounce_bind];
+                        if let Some((march, march_binds)) = &inputs.march {
+                            // The height-field march (M10): each level's light and its second target.
+                            let binds = [&march_binds[written], &inputs.field_bind, bounce_bind];
                             field_pass(
                                 "gi cascade",
-                                &inputs.cascades[into],
-                                Kind::GiCascadeTinted,
+                                &cascades[into],
+                                Kind::GiCascadeHeights,
                                 &binds,
                                 slot,
-                                Some(&through[into]),
+                                Some(&march[into]),
+                            );
+                            if !gi_tables[i].lights.is_empty() {
+                                field_pass(
+                                    "gi lights",
+                                    &cascades[into],
+                                    Kind::GiCascadeLightsHeights,
+                                    &binds,
+                                    slot,
+                                    Some(&march[into]),
+                                );
+                            }
+                            written = into;
+                            continue;
+                        }
+                        match tinted {
+                            // Two targets: the level's light, and its colour transmittance.
+                            Some((through, tinted_binds)) => {
+                                let binds =
+                                    [&tinted_binds[written], &inputs.field_bind, bounce_bind];
+                                field_pass(
+                                    "gi cascade",
+                                    &cascades[into],
+                                    Kind::GiCascadeTinted,
+                                    &binds,
+                                    slot,
+                                    Some(&through[into]),
+                                );
+                            }
+                            None => field_pass(
+                                "gi cascade",
+                                &cascades[into],
+                                Kind::GiCascade,
+                                &binds,
+                                slot,
+                                None,
+                            ),
+                        }
+                        if !gi_tables[i].lights.is_empty() {
+                            field_pass(
+                                "gi lights",
+                                &cascades[into],
+                                Kind::GiCascadeLights,
+                                &binds,
+                                slot,
+                                None,
                             );
                         }
-                        None => field_pass(
-                            "gi cascade",
-                            &inputs.cascades[into],
-                            Kind::GiCascade,
-                            &binds,
-                            slot,
-                            None,
-                        ),
+                        written = into;
                     }
-                    if !gi_tables[i].lights.is_empty() {
-                        field_pass(
-                            "gi lights",
-                            &inputs.cascades[into],
-                            Kind::GiCascadeLights,
-                            &binds,
-                            slot,
-                            None,
-                        );
-                    }
-                    written = into;
+                    let below = &cascade_binds[written];
+                    let binds = [below, &inputs.field_bind];
+                    field_pass(
+                        "gi integrate",
+                        irradiance,
+                        Kind::GiIntegrate,
+                        &binds,
+                        *integrate,
+                        None,
+                    );
+                    // Cascade 1 is in the other target: the pass wrote cascade 0 last.
+                    let upper = &cascade_binds[1 - written];
+                    let binds = [irradiance_bind, &inputs.field_bind, upper];
+                    field_pass(
+                        "gi surface",
+                        surface,
+                        Kind::GiSurface,
+                        &binds,
+                        *gather,
+                        None,
+                    );
                 }
-                let below = &inputs.cascade_binds[written];
-                let into = &inputs.irradiance;
-                let binds = [below, &inputs.field_bind];
-                field_pass(
-                    "gi integrate",
-                    into,
-                    Kind::GiIntegrate,
-                    &binds,
-                    *integrate,
-                    None,
-                );
-                // Cascade 1 is in the other target: the pass wrote cascade 0 last.
-                let upper = &inputs.cascade_binds[1 - written];
-                let binds = [&inputs.irradiance_bind, &inputs.field_bind, upper];
-                field_pass(
-                    "gi surface",
-                    &inputs.surface,
-                    Kind::GiSurface,
-                    &binds,
-                    *gather,
-                    None,
-                );
             }
             // A GI group's light target holds the surface light, read once per pixel; another
             // group's lights add into its light buffer.

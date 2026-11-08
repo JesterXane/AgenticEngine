@@ -3989,3 +3989,282 @@ pub fn gi_disc_curve(size: f64, r: f64) -> f64 {
     let radius = 2.0 * size / std::f64::consts::PI;
     8.0 * 2.0 * engine_core::math::asin(radius / r) / std::f64::consts::TAU
 }
+
+/// M10's wall scene's target (`DECISIONS.md`, "3b-GI M10, height-aware occlusion").
+pub const GI_HEIGHT_WALL_SIZE: (u32, u32) = (128, 64);
+
+/// M10's wall scene, at full scale in [`GI_HEIGHT_WALL_SIZE`], the view on world (20, 0): a lamp at
+/// (0, 0) at height 16; a wall 4 wide and 24 long from x = 10 (`wall` none: no wall, its height
+/// none: none set); a white floor taking no part in GI; and a white patch from x = 24 to 36,
+/// raised to `raised` if given, else on the floor. GI's domain treats height as `heights`.
+pub fn draw_gi_height_wall(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    heights: engine_render::gi::GiHeights,
+    wall: Option<Option<f32>>,
+    raised: Option<f32>,
+) {
+    use engine_render::light::{Light, LightRange, PointLight};
+    if renderer.region(GI_WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(4);
+        atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GI_FULL,
+            domains: vec![GiDomain::group(0..=0).heights(heights)],
+            bounce: 0.0,
+            rim: engine_render::gi::GI_RIM,
+            disc_budget: 0,
+            elevation: engine_render::gi::GI_ELEVATION,
+            height_scale: engine_render::gi::GI_HEIGHT_SCALE,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    super::untoned(&mut scene);
+    scene
+        .set_lighting(vec![LightRange::new(-10..=10, Color::BLACK)])
+        .unwrap();
+    scene.teleport_view(View {
+        center: (20.0, 0.0),
+        zoom: 1.0,
+    });
+    let floor = Visual::Sprite(Sprite {
+        size: (200.0, 120.0),
+        ..white_sprite(1.0, Color::WHITE)
+    });
+    let at = Transform::at(-80.0, -60.0);
+    let node = scene.add(Pass::World, None, -1, floor, at);
+    scene.set_gi(node, Some(GiNode::none())).unwrap();
+    let patch = Visual::Sprite(Sprite {
+        size: (12.0, 12.0),
+        ..white_sprite(1.0, Color::WHITE)
+    });
+    let node = scene.add(Pass::World, None, 0, patch, Transform::at(24.0, -6.0));
+    let receives = match raised {
+        Some(h) => GiNode::none().height(h),
+        None => GiNode::none(),
+    };
+    scene.set_gi(node, Some(receives)).unwrap();
+    if let Some(height) = wall {
+        let visual = Visual::Sprite(Sprite {
+            size: (4.0, 24.0),
+            ..white_sprite(1.0, Color::linear(0.1, 0.1, 0.1, 1.0))
+        });
+        let node = scene.add(Pass::World, None, 0, visual, Transform::at(10.0, -12.0));
+        let rock = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
+            .albedo(Color::linear(0.0, 0.0, 0.0, 1.0));
+        let rock = match height {
+            Some(h) => rock.height(h),
+            None => rock,
+        };
+        scene.set_gi(node, Some(rock)).unwrap();
+    }
+    let mut lamp = PointLight::new(Color::linear(4.0, 4.0, 4.0, 1.0), 200.0, 8.0);
+    lamp.height = 16.0;
+    let light = Visual::Light(Light::Point(lamp));
+    scene.add(Pass::World, None, 0, light, Transform::at(0.0, 0.0));
+    let viewport = (target.size.0 as f64, target.size.1 as f64);
+    for _ in 0..3 {
+        let frame = scene.frame(1.0, viewport);
+        renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+    }
+}
+
+/// The linear red light of [`draw_gi_height_wall`]'s frame at world (`x`, `y`).
+pub fn gi_height_light(frame: &[u8], x: f64, y: f64) -> f64 {
+    let (w, h) = GI_HEIGHT_WALL_SIZE;
+    let px = (x - 20.0 + w as f64 / 2.0).floor() as u32;
+    let py = (y + h as f64 / 2.0).floor() as u32;
+    let v = frame[4 * (py * w + px) as usize] as f64 / 255.0;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        engine_core::math::pow((v + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// M10's measure (design 6.2; `DECISIONS.md`, "3b-GI M10, height-aware occlusion"): the CPU
+/// reference's heights scene drawn 1:1 at full scale, its columns as occluders at their heights,
+/// a lamp at height 16 where the reference's is; each floor texel's share of the lamp is GI's
+/// irradiance with the walls over that with the room's walls alone (as `examples/gi_heights.rs`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn gi_height_visibility(gpu: &Gpu, heights: engine_render::gi::GiHeights) -> Vec<f64> {
+    use engine_render::light::{Light, LightRange, PointLight};
+    let scene = engine_testkit::gi_scenes::height_walls();
+    let (w, h) = scene.size;
+    // Each height's columns: the room's (64) always, the inner walls only with `walls`.
+    let masks = |walls: bool| -> Vec<(f64, Vec<u8>)> {
+        let mut out: Vec<(f64, Vec<u8>)> = Vec::new();
+        for i in 0..(w * h) as usize {
+            let height = scene.heights[i];
+            if height <= 0.0 || (!walls && height < 64.0) {
+                continue;
+            }
+            let k = match out.iter().position(|c| c.0 == height) {
+                Some(k) => k,
+                None => {
+                    out.push((height, vec![0; (w * h * 4) as usize]));
+                    out.len() - 1
+                }
+            };
+            out[k].1[4 * i..4 * i + 4].copy_from_slice(&[255; 4]);
+        }
+        out
+    };
+    let target = Target::new(gpu, scene.size);
+    let viewport = (w as f64, h as f64);
+    let light_with = |walls: bool| -> Vec<f64> {
+        let mut renderer = Renderer::with_samples(gpu, 1).unwrap();
+        let set = masks(walls);
+        let mut atlas = AtlasBuilder::new(0);
+        for (k, (_, mask)) in set.iter().enumerate() {
+            let image = Image::new((w, h), mask.clone()).unwrap();
+            atlas.add(TextureId(970 + k as u32), image);
+        }
+        renderer.load_atlas(gpu, &atlas).unwrap();
+        renderer
+            .set_groups(vec![LayerGroup::new(-10..=10)])
+            .unwrap();
+        renderer
+            .set_gi(Some(Gi {
+                preset: GI_FULL,
+                domains: vec![GiDomain::group(0..=0).heights(heights)],
+                bounce: 0.0,
+                rim: engine_render::gi::GI_RIM,
+                disc_budget: 0,
+                elevation: engine_render::gi::GI_ELEVATION,
+                height_scale: engine_render::gi::GI_HEIGHT_SCALE,
+                sky: GiSky::Ambient,
+            }))
+            .unwrap();
+        let mut s = Scene::default();
+        super::untoned(&mut s);
+        s.set_lighting(vec![LightRange::new(-10..=10, Color::BLACK)])
+            .unwrap();
+        s.teleport_view(View {
+            center: (w as f64 / 2.0, h as f64 / 2.0),
+            zoom: 1.0,
+        });
+        for (k, (height, _)) in set.iter().enumerate() {
+            let visual = Visual::Sprite(Sprite {
+                texture: TextureId(970 + k as u32),
+                source: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: w as f64,
+                    height: h as f64,
+                },
+                size: (w as f64, h as f64),
+                anchor: (0.0, 0.0),
+                tint: Color::WHITE,
+            });
+            let node = s.add(Pass::World, None, 0, visual, Transform::IDENTITY);
+            let rock = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
+                .albedo(Color::linear(0.0, 0.0, 0.0, 1.0))
+                .height(*height as f32);
+            s.set_gi(node, Some(rock)).unwrap();
+        }
+        let lamp = scene.lamps[0];
+        let mut point = PointLight::new(Color::linear(8.0, 8.0, 8.0, 1.0), 400.0, 4.0);
+        point.height = lamp.center[2];
+        let at = Transform::at(lamp.center[0], lamp.center[1]);
+        s.add(Pass::World, None, 0, Visual::Light(Light::Point(point)), at);
+        for _ in 0..3 {
+            let frame = s.frame(1.0, viewport);
+            renderer.render(gpu, &frame, viewport, &target, Color::BLACK);
+        }
+        let d = engine_testkit::pixels::block_on(renderer.read_gi_inputs(gpu, 0))
+            .unwrap()
+            .domain;
+        let irradiance =
+            engine_testkit::pixels::block_on(renderer.read_gi_irradiance(gpu, 0)).unwrap();
+        (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .map(|(x, y)| irradiance[gi_grid_index(d, x, y)][0] as f64)
+            .collect()
+    };
+    let lit = light_with(true);
+    let free = light_with(false);
+    lit.iter()
+        .zip(&free)
+        .map(|(l, f)| {
+            if *f > 1e-9 {
+                (l / f).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+/// [`gi_height_visibility`] against the reference's visibility, over floor texels a texel or more
+/// from any column: a mean error of at most 0.08, at least 95% on the same side of half-lit, and
+/// the shadow past the 8-tall wall within 3 texels of the reference's (M10 measured 0.056, 97.1%
+/// and 14 against 13 on WARP).
+pub fn check_gi_height_reference(share: &[f64]) -> Result<(), String> {
+    let scene = engine_testkit::gi_scenes::height_walls();
+    let reference = gi_field!("heights", "visibility");
+    let (w, h) = scene.size;
+    let column = |x: i32, y: i32| {
+        x < 0
+            || y < 0
+            || x >= w as i32
+            || y >= h as i32
+            || scene.heights[scene.index(x as u32, y as u32)] > 0.0
+    };
+    let (mut sum, mut n, mut agree) = (0.0, 0.0, 0.0);
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            if (-1..=1).any(|dy| (-1..=1).any(|dx| column(x + dx, y + dy))) {
+                continue;
+            }
+            let i = scene.index(x as u32, y as u32);
+            let (g, r) = (share[i], reference[i] as f64);
+            sum += (g - r).abs();
+            n += 1.0;
+            if (g >= 0.5) == (r >= 0.5) {
+                agree += 1.0;
+            }
+        }
+    }
+    let (error, agree) = (sum / n, agree / n);
+    // Out from the lamp along +x past the 8-tall wall, to the first texel at least half lit.
+    let shadow = |v: &dyn Fn(usize) -> f64| -> i32 {
+        let mut k = 15;
+        loop {
+            let x = 64 + k;
+            if column(x, 64) || v(scene.index(x as u32, 64)) >= 0.5 {
+                return k - 15;
+            }
+            k += 1;
+        }
+    };
+    let (got, want) = (shadow(&|i| share[i]), shadow(&|i| reference[i] as f64));
+    eprintln!(
+        "GI heights: mean error {error:.3}, {:.1}% on the same side of half-lit, shadow {got} \
+         against {want}",
+        100.0 * agree
+    );
+    if error > 0.08 {
+        return Err(format!("a mean error of {error:.3}"));
+    }
+    if agree < 0.95 {
+        return Err(format!(
+            "{:.1}% on the same side of half-lit",
+            100.0 * agree
+        ));
+    }
+    if (got - want).abs() > 3 {
+        return Err(format!(
+            "the low wall's shadow is {got} texels, the reference's {want}"
+        ));
+    }
+    Ok(())
+}

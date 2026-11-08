@@ -72,21 +72,67 @@ impl GiPreset {
 }
 
 /// Layer groups (by their index in [`crate::renderer::Renderer::set_groups`]) that get GI, each
-/// in its own domain (cross-group light is M11's).
+/// in its own domain (cross-group light is M11's), and how the domain treats height.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GiDomain {
     pub first: usize,
     pub last: usize,
+    pub heights: GiHeights,
 }
 
 impl GiDomain {
+    /// Plain 2D GI for these groups.
     pub fn group(groups: RangeInclusive<usize>) -> GiDomain {
         GiDomain {
             first: *groups.start(),
             last: *groups.end(),
+            heights: GiHeights::Flat,
+        }
+    }
+
+    /// The same groups, treating height as `heights` says.
+    pub fn heights(mut self, heights: GiHeights) -> GiDomain {
+        self.heights = heights;
+        self
+    }
+}
+
+/// How a GI domain treats height (M10; `DECISIONS.md`, "3b-GI M10, height-aware occlusion"), for
+/// top-down and isometric games. In a height-aware domain each occluder stands as tall as its
+/// [`GiNode::height`], and one with no height set stays full height, blocking at every height; a
+/// node's art receives light at its height, the floor and nodes without one at 0; point and spot
+/// lights shine from [`crate::light::PointLight::height`], other emitters from their node's
+/// height; and the sky comes from above, over walls. Natively only, for now: on the web every
+/// domain is flat.
+///
+/// The owner kept the design's option (a), the height-field march, over height slices after
+/// measuring both against the CPU reference (`DECISIONS.md`, "3b-GI M10", 2026-11-08).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GiHeights {
+    /// Plain 2D: every occluder blocks at every height (the default).
+    #[default]
+    Flat,
+    /// The height-field march: a ray rises or falls in a straight line from the probe's height
+    /// toward what it reaches, and an occluder blocks it only where it stands taller. Exact along
+    /// each cascade's own interval and for each point or spot light's own ray; levels merge
+    /// through each other's horizon, which is approximate.
+    March,
+}
+
+impl GiHeights {
+    /// What this build does with it: natively as set, on the web always flat, for now.
+    pub fn built(self) -> GiHeights {
+        if cfg!(target_arch = "wasm32") {
+            GiHeights::Flat
+        } else {
+            self
         }
     }
 }
+
+/// The height, in GI texels, that a height-aware domain's inputs give an occluder with no height
+/// set: taller than anything, so it blocks at every height. 60000 is exact in a half float.
+pub const GI_FULL_HEIGHT: f32 = 60000.0;
 
 /// Where a GI domain lies: its top-left corner and its texel's side in world units, and its size
 /// in texels.
@@ -263,6 +309,12 @@ pub const GI_GRID_CELL: u32 = 16;
 /// The bytes of one [`GiMark`] in its vertex buffer.
 pub const GI_MARK_BYTES: u64 = 20;
 
+/// Texels in a row of K2's light table ([`GiLightTable::row_bytes`]).
+pub const GI_LIGHT_TEXELS: u32 = 4;
+
+/// Bytes in a row of K2's light table.
+pub const GI_LIGHT_ROW_BYTES: usize = GI_LIGHT_TEXELS as usize * 16;
+
 /// A light's square in emission's alpha, in GI texels: left, top, right and bottom, and its
 /// cluster's first row + 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -292,10 +344,11 @@ impl GiLightTable {
         self.grid.iter().flat_map(|v| v.to_le_bytes()).collect()
     }
 
-    /// The table texture's rows, three `Rgba32Float` texels each: centre, core and radius; colour
-    /// and the cluster's size (on every row, read at its first); the cone.
+    /// The table texture's rows, [`GI_LIGHT_TEXELS`] `Rgba32Float` texels each: centre, core and
+    /// radius; colour and the cluster's size (on every row, read at its first); the cone; the
+    /// light's height in GI texels (M10, read by height-aware domains).
     pub fn row_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(self.lights.len() * 48);
+        let mut bytes = Vec::with_capacity(self.lights.len() * GI_LIGHT_ROW_BYTES);
         for (l, count) in self.lights.iter().zip(&self.counts) {
             let row = [
                 l.center[0],
@@ -310,6 +363,10 @@ impl GiLightTable {
                 l.cone[1],
                 l.cone[2],
                 l.cone[3],
+                l.color[3],
+                0.0,
+                0.0,
+                0.0,
             ];
             bytes.extend(row.iter().flat_map(|v| v.to_le_bytes()));
         }
@@ -907,12 +964,13 @@ pub enum GiNodeKind {
 }
 
 /// A node's GI override: what it does, the albedo it reflects with (else its art's color ×
-/// tint), and its height toward the viewer in world units (used from M10).
+/// tint), and its height toward the viewer in world units, used by height-aware domains
+/// ([`GiHeights`]; with none, an occluder is full height and a receiver or emitter at 0).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GiNode {
     pub kind: GiNodeKind,
     pub albedo: Option<Color>,
-    pub height: f32,
+    pub height: Option<f32>,
 }
 
 impl GiNode {
@@ -920,7 +978,7 @@ impl GiNode {
         GiNode {
             kind,
             albedo: None,
-            height: 0.0,
+            height: None,
         }
     }
 
@@ -949,7 +1007,7 @@ impl GiNode {
     }
 
     pub fn height(mut self, height: f32) -> GiNode {
-        self.height = height;
+        self.height = Some(height);
         self
     }
 
@@ -977,8 +1035,10 @@ impl GiNode {
         {
             return Err(format!("GI albedo {albedo:?} isn't 0 to 1"));
         }
-        if !self.height.is_finite() {
-            return Err(format!("GI height {} isn't finite", self.height));
+        if let Some(height) = self.height
+            && !height.is_finite()
+        {
+            return Err(format!("GI height {height} isn't finite"));
         }
         Ok(())
     }
@@ -1126,6 +1186,8 @@ pub struct Role {
     pub occludes: Option<Occlusion>,
     pub emits: Option<Emission>,
     pub albedo: Option<Color>,
+    /// The node's [`GiNode::height`], in world units.
+    pub height: Option<f32>,
 }
 
 impl Role {
@@ -1133,6 +1195,7 @@ impl Role {
         occludes: None,
         emits: None,
         albedo: None,
+        height: None,
     };
 }
 
@@ -1163,22 +1226,29 @@ pub fn role(item: &DrawItem, ranges: &[GiLayers]) -> Role {
         occludes: occludes_here.then_some(DEFAULT),
         emits: emits_here.then_some(Emission::Art).or(glows),
         albedo: None,
+        height: None,
     };
     let Some(node) = item.gi else {
         return layer_role;
     };
-    let albedo = node.albedo;
+    let (albedo, height) = (node.albedo, node.height);
     match node.kind {
-        GiNodeKind::None => Role::NONE,
+        // With a height it still receives at it (M10), so it goes to the inject's heights.
+        GiNodeKind::None => Role {
+            height,
+            ..Role::NONE
+        },
         GiNodeKind::Occluder(occlusion) => Role {
             occludes: Some(occlusion),
             emits: layer_role.emits,
             albedo,
+            height,
         },
         GiNodeKind::Emitter(color) => Role {
             occludes: (kind == GiLayerKind::Occluding).then_some(DEFAULT),
             emits: Some(Emission::Color(color)),
             albedo,
+            height,
         },
     }
 }

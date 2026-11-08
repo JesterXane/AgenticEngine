@@ -661,7 +661,7 @@ pub fn batch_passes<'a>(
             &shade,
             true,
         );
-        for (light, node, layer) in lights {
+        for (light, node, layer, _) in lights {
             let ambient =
                 ambient_at(&pass.lighting, layer).map_or([0.0; 4], |a| [a.r, a.g, a.b, 0.0]);
             push_light(&mut out, &light, node, ambient, time, &region, &mesh_known);
@@ -686,7 +686,7 @@ fn batch_items<'a>(
     text: &impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
     shade: &impl Fn(&DrawItem, &Affine) -> Option<Shading>,
     moving: bool,
-) -> Vec<(Light, Affine, i32)> {
+) -> Vec<ItemLight> {
     let mut lights = Vec::new();
     {
         for item in &pass.items {
@@ -719,7 +719,8 @@ fn batch_items<'a>(
                     continue;
                 }
                 Visual::Light(light) => {
-                    lights.push((light, node, item.layer));
+                    let height = item.gi.and_then(|g| g.height);
+                    lights.push((light, node, item.layer, height));
                     continue;
                 }
                 Visual::Distortion(distortion) => {
@@ -887,13 +888,16 @@ pub fn batch_gi_discs<'a>(
 ) -> Batches {
     use crate::gi::{Emission, Occlusion, role};
     let discs = std::cell::RefCell::new(Vec::new());
+    let unit = scale(&view.m) as f32;
     let shade = |item: &DrawItem, node: &Affine| {
         // Lights come back from `batch_items`, to emit below.
         if matches!(item.visual, Visual::Light(_)) {
             return Some(Shading::default());
         }
         let r = role(item, &pass.gi_layers);
-        if r.occludes.is_none() && r.emits.is_none() {
+        // A node that neither occludes nor emits still goes in with a height, for height-aware
+        // domains' receivers (M10); it adds nothing to the other targets.
+        if r.occludes.is_none() && r.emits.is_none() && r.height.is_none() {
             return None;
         }
         if discs.borrow().len() < budget
@@ -920,6 +924,8 @@ pub fn batch_gi_discs<'a>(
             Visual::Sprite(sprite) => gi_mip_level(&sprite, node),
             _ => 0.0,
         };
+        let mut light = r.albedo.map_or([0.0; 4], straight);
+        light[3] = gi_height(r.height, unit);
         Some(Shading {
             fog: [
                 occlusion,
@@ -928,7 +934,7 @@ pub fn batch_gi_discs<'a>(
                 r.albedo.map_or(0.0, |_| 1.0),
             ],
             fog_ramp: [color[0], color[1], color[2], level],
-            light: r.albedo.map_or([0.0; 4], straight),
+            light,
         })
     };
     let mut out = Batches::default();
@@ -943,8 +949,10 @@ pub fn batch_gi_discs<'a>(
         &shade,
         false,
     );
-    for (light, node, _) in &lights {
-        push_gi_light(&mut out, light, *node, time, &region, &mesh_known);
+    let unit = scale(&view.m) as f32;
+    for (light, node, _, height) in &lights {
+        let height = gi_height(*height, unit);
+        push_gi_light(&mut out, light, *node, height, time, &region, &mesh_known);
     }
     out.gi_lights.extend(discs.into_inner());
     finish_stats(&mut out);
@@ -958,6 +966,7 @@ fn push_gi_light(
     out: &mut Batches,
     light: &Light,
     node: Affine,
+    height: f32,
     time: f64,
     region: &impl Fn(TextureId) -> Option<Region>,
     mesh_known: &impl Fn(MeshId) -> bool,
@@ -965,7 +974,7 @@ fn push_gi_light(
     let emits = |level| Shading {
         fog: [0.0, 0.0, 1.0, 0.0],
         fog_ramp: [0.0, 0.0, 0.0, level],
-        light: [0.0; 4],
+        light: [0.0, 0.0, 0.0, height],
     };
     let (source, instance) = match light {
         Light::Point(point) => {
@@ -1022,6 +1031,16 @@ fn push_gi_light(
     push_draw(&mut out.draws, source, n);
 }
 
+/// A GI inject instance's height (M10; `DECISIONS.md`, "3b-GI M10, height-aware occlusion"): a
+/// node's [`crate::gi::GiNode::height`] in GI texels (`unit` per world unit), at least 0, or -1 for
+/// none, which height-aware domains read as a full-height occluder and a receiver or emitter at 0.
+pub fn gi_height(height: Option<f32>, unit: f32) -> f32 {
+    match height {
+        Some(h) => (h * unit).max(0.0),
+        None => -1.0,
+    }
+}
+
 /// The mip level at which a sprite's art covers one GI texel's footprint: log2 of art texels per
 /// GI texel along its longer drawn side, at least 0 (0 for other visuals).
 fn gi_mip_level(sprite: &Sprite, node: &Affine) -> f32 {
@@ -1036,6 +1055,10 @@ fn gi_mip_level(sprite: &Sprite, node: &Affine) -> f32 {
         0.0
     }
 }
+
+/// A light `batch_items` hands back: the light, its node's transform, its layer, and its node's
+/// [`crate::gi::GiNode::height`].
+pub type ItemLight = (Light, Affine, i32, Option<f32>);
 
 /// Counts a batch's draws and instances into its stats.
 /// A sprite's or mesh's halo, drawn just before it, and its silhouette in the mask.

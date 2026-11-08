@@ -3566,3 +3566,89 @@ fn gi_history_starts_again_when_the_grid_changes() {
     let first = frame(&mut fresh, &grid, 2.0, &target);
     assert_eq!(after, first);
 }
+
+/// M10's wall scene's frame on `r` (`DECISIONS.md`, "3b-GI M10, height-aware occlusion").
+fn gi_height_wall_frame(
+    r: Rasterizer,
+    heights: engine_render::gi::GiHeights,
+    wall: Option<Option<f32>>,
+    raised: Option<f32>,
+) -> Vec<u8> {
+    use common::gi::{GI_HEIGHT_WALL_SIZE, draw_gi_height_wall};
+    let gpu = gpu(r).unwrap();
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, GI_HEIGHT_WALL_SIZE);
+    draw_gi_height_wall(&gpu, &mut renderer, &target, heights, wall, raised);
+    block_on(read_rgba(&gpu, &target)).unwrap()
+}
+
+#[test]
+fn gi_march_lets_a_high_light_over_a_low_wall() {
+    // M10 (`DECISIONS.md`, "3b-GI M10, height-aware occlusion"): a lamp at height 16 and a wall 4
+    // tall from x = 10 to 14. From the floor at x, the line to the lamp clears the wall's far face
+    // where 16 (x - 14) / x > 4, past x = 18.7: just behind it is shadowed, further out lit. A flat
+    // domain's wall, and a height-aware domain's wall with no height set, block at every height.
+    use common::gi::gi_height_light;
+    use engine_render::gi::GiHeights;
+    for r in native() {
+        let open = gi_height_wall_frame(r, GiHeights::March, None, None);
+        let share =
+            |frame: &[u8], x: f64| gi_height_light(frame, x, 0.0) / gi_height_light(&open, x, 0.0);
+        let low = gi_height_wall_frame(r, GiHeights::March, Some(Some(4.0)), None);
+        assert!(
+            share(&low, 16.0) < 0.3,
+            "{r:?}: just behind: {}",
+            share(&low, 16.0)
+        );
+        assert!(
+            share(&low, 30.0) > 0.7,
+            "{r:?}: further out: {}",
+            share(&low, 30.0)
+        );
+        let flat = gi_height_wall_frame(r, GiHeights::Flat, Some(Some(4.0)), None);
+        assert!(
+            share(&flat, 30.0) < 0.3,
+            "{r:?}: flat: {}",
+            share(&flat, 30.0)
+        );
+        let full = gi_height_wall_frame(r, GiHeights::March, Some(None), None);
+        assert!(
+            share(&full, 30.0) < 0.3,
+            "{r:?}: no height set: {}",
+            share(&full, 30.0)
+        );
+    }
+}
+
+#[test]
+fn gi_march_lights_a_receiver_at_its_height() {
+    // M10: a wall 12 tall from x = 10 to 14 hides the lamp (height 16) from the floor at x = 30
+    // (the line there is 8.5 high at the wall's far face), but not from a patch raised to 10 (13.2
+    // there, 14 at the near face).
+    use common::gi::gi_height_light;
+    use engine_render::gi::GiHeights;
+    for r in native() {
+        let open = gi_height_wall_frame(r, GiHeights::March, None, None);
+        let share =
+            |frame: &[u8]| gi_height_light(frame, 30.0, 0.0) / gi_height_light(&open, 30.0, 0.0);
+        let floor = gi_height_wall_frame(r, GiHeights::March, Some(Some(12.0)), None);
+        let raised = gi_height_wall_frame(r, GiHeights::March, Some(Some(12.0)), Some(10.0));
+        assert!(share(&floor) < 0.3, "{r:?}: the floor: {}", share(&floor));
+        assert!(
+            share(&raised) > 0.6,
+            "{r:?}: the raised patch: {}",
+            share(&raised)
+        );
+    }
+}
+
+#[test]
+fn gi_march_matches_the_height_reference() {
+    // M10's milestone test (design 6.2): the heights scene against the CPU reference's visibility.
+    use common::gi::{check_gi_height_reference, gi_height_visibility};
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let share = gi_height_visibility(&gpu, engine_render::gi::GiHeights::March);
+        check_gi_height_reference(&share).unwrap_or_else(|e| panic!("{r:?}: {e}"));
+    }
+}
