@@ -219,8 +219,14 @@ fn native_tests_run_on_the_rasterizers_the_runner_names() {
     assert_eq!(rasterizers_named(None), Ok(both.clone()));
     assert_eq!(rasterizers_named(Some("")), Ok(both.clone()));
     assert_eq!(rasterizers_named(Some("warp")), Ok(vec![Rasterizer::Warp]));
-    assert_eq!(rasterizers_named(Some("lavapipe")), Ok(vec![Rasterizer::Lavapipe]));
-    assert_eq!(rasterizers_named(Some("lavapipe,warp")), Ok(vec![Rasterizer::Lavapipe, Rasterizer::Warp]));
+    assert_eq!(
+        rasterizers_named(Some("lavapipe")),
+        Ok(vec![Rasterizer::Lavapipe])
+    );
+    assert_eq!(
+        rasterizers_named(Some("lavapipe,warp")),
+        Ok(vec![Rasterizer::Lavapipe, Rasterizer::Warp])
+    );
     let e = rasterizers_named(Some("swiftshader")).unwrap_err();
     assert!(e.contains("swiftshader") && e.contains("warp"), "{e}");
 }

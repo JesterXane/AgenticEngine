@@ -145,11 +145,7 @@ fn check_steps() -> Vec<Step> {
         },
         Step {
             name: "test without runtime text",
-            action: Action::Tests(vec![
-                "--package",
-                "engine-render",
-                "--no-default-features",
-            ]),
+            action: Action::Tests(vec!["--package", "engine-render", "--no-default-features"]),
         },
         Step {
             name: "test wasm",

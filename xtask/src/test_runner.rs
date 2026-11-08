@@ -300,7 +300,11 @@ mod tests {
 
     #[test]
     fn options_take_jobs_and_filters_and_pass_the_rest_to_cargo() {
-        let o = parse(&s(&["-p", "engine-render", "--jobs", "6", "--", "gi_", "fog"]), 4).unwrap();
+        let o = parse(
+            &s(&["-p", "engine-render", "--jobs", "6", "--", "gi_", "fog"]),
+            4,
+        )
+        .unwrap();
         assert_eq!(
             o,
             Options {
@@ -334,7 +338,10 @@ mod tests {
         let list = "a_test: test\nsome::nested: test\nbench_x: bench\n\n2 tests, 1 benchmark\n";
         assert_eq!(listed(list), ["a_test", "some::nested"]);
         assert_eq!(binary_name("C:\\t\\deps\\gpu-3ead0bfe8e35f7be.exe"), "gpu");
-        assert_eq!(binary_name("/t/deps/look_gate-0123456789abcdef"), "look_gate");
+        assert_eq!(
+            binary_name("/t/deps/look_gate-0123456789abcdef"),
+            "look_gate"
+        );
         assert_eq!(binary_name("/t/deps/plain"), "plain");
     }
 
@@ -353,7 +360,10 @@ mod tests {
             ]
         );
         let jobs = jobs_for("/t/fog-3ead0bfe8e35f7be", &tests, &s(&["fog"]));
-        assert_eq!(jobs.iter().map(Job::name).collect::<Vec<_>>(), ["fog::gi_fog"]);
+        assert_eq!(
+            jobs.iter().map(Job::name).collect::<Vec<_>>(),
+            ["fog::gi_fog"]
+        );
     }
 
     #[test]

@@ -828,7 +828,10 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     };
     let medium = b.scene.add(Pass::World, None, PROP_LAYER, wisp(0.02), at);
     b.scene
-        .set_gi(medium, Some(GiNode::medium(Color::linear(0.6, 0.6, 0.62, 1.0))))
+        .set_gi(
+            medium,
+            Some(GiNode::medium(Color::linear(0.6, 0.6, 0.62, 1.0))),
+        )
         .expect("a valid GI node");
     let seen = b.scene.add(Pass::World, None, PROP_LAYER, wisp(0.5), at);
     b.scene
@@ -839,7 +842,9 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         PROP_LAYER,
         AMBER_PANE,
         PANE_AT,
-        Some(GiNode::occluder(engine_render::gi::Occlusion::Transmittance)),
+        Some(GiNode::occluder(
+            engine_render::gi::Occlusion::Transmittance,
+        )),
     );
     b.scene.set_lit(pane, 0.6);
     // A dusty beam from it down across the pane: dust lit by GI's light, bright by the lantern and
