@@ -10,7 +10,11 @@ use engine_testkit::pixels::{
     Rasterizer, assert_pixels, block_on, check_test_triangle, draw_test_triangle, gpu,
 };
 
-const NATIVE: [Rasterizer; 2] = [Rasterizer::Warp, Rasterizer::Lavapipe];
+/// The native rasterizers this run draws on: both, or the one `cargo xtask test` names
+/// (`DECISIONS.md`, "Test speed").
+fn native() -> Vec<Rasterizer> {
+    engine_testkit::pixels::native_rasterizers()
+}
 
 fn orange() -> Color {
     Color::srgb8(255, 128, 0, 255)
@@ -18,7 +22,7 @@ fn orange() -> Color {
 
 #[test]
 fn the_pinned_rasterizers_are_the_ones_used() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap_or_else(|e| panic!("{e}"));
         let info = gpu.adapter.get_info();
         assert_eq!(info.device_type, wgpu::DeviceType::Cpu, "{info:?}");
@@ -27,7 +31,7 @@ fn the_pinned_rasterizers_are_the_ones_used() {
 
 #[test]
 fn native_devices_open_with_their_adapters_own_limits() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let limits = gpu.device.limits();
         assert_eq!(limits, gpu.adapter.limits(), "{r:?}");
@@ -40,7 +44,7 @@ fn native_devices_open_with_their_adapters_own_limits() {
 
 #[test]
 fn compute_fills_a_storage_buffer_and_a_storage_texture_natively() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let words = block_on(common::compute_buffer(&gpu));
         let wanted: Vec<u32> = (0..256).map(|i| i * i + 7).collect();
@@ -52,7 +56,7 @@ fn compute_fills_a_storage_buffer_and_a_storage_texture_natively() {
 
 #[test]
 fn a_target_copies_into_part_of_another() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let tile = Target::new(&gpu, (4, 2));
         tile.clear(&gpu, orange());
@@ -77,7 +81,7 @@ fn a_target_copies_into_part_of_another() {
 
 #[test]
 fn a_cleared_target_reads_back_its_color_with_unaligned_rows() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         // 37 pixels make 148-byte rows, which the copy pads to 256.
         let target = Target::new(&gpu, (37, 5));
@@ -104,7 +108,7 @@ const TRIANGLE_GOLDENS: [(Rasterizer, u64); 2] = [
 
 #[test]
 fn a_triangle_matches_its_golden_on_each_rasterizer() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let target = Target::new(&gpu, (64, 48));
         target.clear(&gpu, Color::BLACK);
@@ -125,7 +129,7 @@ const SPRITE_GOLDENS: [(Rasterizer, u64); 2] = [
 
 #[test]
 fn sprites_match_their_golden_on_each_rasterizer() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, common::SIZE);
@@ -179,7 +183,7 @@ fn draw_shapes(r: Rasterizer, samples: u32) -> Vec<u8> {
 
 #[test]
 fn shapes_match_their_goldens_with_and_without_msaa() {
-    for r in NATIVE {
+    for r in native() {
         let single = draw_shapes(r, 1);
         let msaa = draw_shapes(r, 4);
         let (a, b) = (
@@ -203,7 +207,7 @@ fn shapes_match_their_goldens_with_and_without_msaa() {
 
 #[test]
 fn the_pinned_rasterizers_support_4x_msaa_on_targets() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let features = gpu.adapter.get_texture_format_features(TARGET_FORMAT);
         assert!(features.flags.sample_count_supported(4), "{r:?}");
@@ -321,7 +325,7 @@ fn zoom_buckets_are_tessellated_on_use_and_freed_after_120_unused_frames() {
 fn pages_are_capped_by_the_device() {
     use engine_render::atlas::MAX_PAGE;
     use engine_render::renderer::Renderer;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let limit = Renderer::page_limit(&gpu);
         // Natively, the device's own limit (`DECISIONS.md`, "Web-era caps come off native").
@@ -375,7 +379,7 @@ fn draw_texts(r: Rasterizer, samples: u32) -> Vec<u8> {
 
 #[test]
 fn text_matches_its_goldens_with_and_without_msaa() {
-    for r in NATIVE {
+    for r in native() {
         let single = draw_texts(r, 1);
         let msaa = draw_texts(r, 4);
         assert_pixels("text-1x", r, common::TEXT_SIZE, &single, &TEXT_GOLDENS);
@@ -458,7 +462,7 @@ fn draw_runtime_texts(r: Rasterizer, samples: u32) -> Vec<u8> {
 #[cfg(feature = "runtime-text")]
 #[test]
 fn runtime_text_matches_its_goldens_with_and_without_msaa() {
-    for r in NATIVE {
+    for r in native() {
         let single = draw_runtime_texts(r, 1);
         let msaa = draw_runtime_texts(r, 4);
         let size = common::TEXT_SIZE;
@@ -614,7 +618,7 @@ fn cpu_timings_come_from_the_engines_clock() {
 
 #[test]
 fn a_lost_device_is_noticed_and_rendering_on_it_never_panics() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         common::add_shapes(&gpu, &mut renderer);
@@ -645,7 +649,7 @@ fn a_lost_device_is_noticed_and_rendering_on_it_never_panics() {
 
 #[test]
 fn gpu_timings_name_each_pass_of_an_hdr_group_frame() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         if !gpu
             .device
@@ -688,7 +692,7 @@ fn gpu_timings_name_each_pass_of_an_hdr_group_frame() {
 
 #[test]
 fn every_finished_frames_gpu_timings_can_be_taken_once() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         if !gpu
             .device
@@ -729,7 +733,7 @@ fn every_finished_frames_gpu_timings_can_be_taken_once() {
 
 #[test]
 fn gpu_timings_arrive_where_the_adapter_has_timestamps() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let has = gpu
             .device
@@ -810,7 +814,7 @@ const OVERLAY_GOLDENS: [(Rasterizer, u64); 2] = [
 
 #[test]
 fn the_overlay_shows_timings_draws_and_the_target_size() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, common::SIZE);
@@ -835,7 +839,7 @@ const PRESENT_GOLDENS: [(Rasterizer, u64); 2] = [
 
 #[test]
 fn presenting_letterboxes_and_upscales_into_the_surface() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let surface = common::present_scene(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
         let rgba = block_on(read_rgba(&gpu, &surface)).unwrap();
@@ -857,7 +861,7 @@ fn presenting_letterboxes_and_upscales_into_the_surface() {
 #[test]
 fn the_pinned_rasterizers_render_hdr_and_renderers_start_with_it_on() {
     use engine_render::renderer::{Renderer, hdr_support};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         for samples in [1, 4] {
             hdr_support(&gpu, samples).unwrap_or_else(|e| panic!("{r:?}: {e}"));
@@ -911,7 +915,7 @@ fn layer_groups_match_their_goldens_in_hdr_and_8_bit() {
         (true, "groups-hdr", &GROUP_GOLDENS_HDR),
         (false, "groups-8bit", &GROUP_GOLDENS_8BIT),
     ];
-    for r in NATIVE {
+    for r in native() {
         for (hdr, name, goldens) in modes {
             let gpu = gpu(r).unwrap();
             let mut renderer = common::renderer(&gpu, 4);
@@ -946,7 +950,7 @@ fn blur_and_fog_match_their_goldens_in_hdr_and_8_bit() {
         (true, "look-hdr", &LOOK_GOLDENS_HDR),
         (false, "look-8bit", &LOOK_GOLDENS_8BIT),
     ];
-    for r in NATIVE {
+    for r in native() {
         for (hdr, name, goldens) in modes {
             let gpu = gpu(r).unwrap();
             let mut renderer = common::renderer(&gpu, 4);
@@ -969,7 +973,7 @@ fn blur_and_fog_match_their_goldens_in_hdr_and_8_bit() {
 /// frame after frame.
 #[test]
 fn a_full_scale_blurred_group_draws_with_msaa_frame_after_frame() {
-    for r in NATIVE {
+    for r in native() {
         for hdr in [true, false] {
             let gpu = gpu(r).unwrap();
             let mut renderer = common::renderer(&gpu, 4);
@@ -987,7 +991,7 @@ fn a_full_scale_blurred_group_draws_with_msaa_frame_after_frame() {
 
 #[test]
 fn meshes_and_text_are_fogged_like_sprites() {
-    for r in NATIVE {
+    for r in native() {
         for hdr in [true, false] {
             let gpu = gpu(r).unwrap();
             let mut renderer = common::renderer(&gpu, 4);
@@ -1021,7 +1025,7 @@ fn lighting_matches_its_goldens_in_hdr_and_8_bit() {
         (true, "lit-hdr", &LIT_GOLDENS_HDR),
         (false, "lit-8bit", &LIT_GOLDENS_8BIT),
     ];
-    for r in NATIVE {
+    for r in native() {
         for (hdr, name, goldens) in modes {
             let gpu = gpu(r).unwrap();
             let mut renderer = common::renderer(&gpu, 4);
@@ -1045,7 +1049,7 @@ fn lighting_matches_its_goldens_in_hdr_and_8_bit() {
 #[test]
 fn lights_in_a_layer_group_light_the_same() {
     use engine_render::groups::LayerGroup;
-    for r in NATIVE {
+    for r in native() {
         for hdr in [true, false] {
             let gpu = gpu(r).unwrap();
             let mut drawn = Vec::new();
@@ -1076,7 +1080,7 @@ const SIX_WAY_GOLDENS_8BIT: [(Rasterizer, u64); 2] = [
 fn normal_art_lights_as_six_way_art_under_3bs_lights_whatever_its_height() {
     // Under 3b's half-axis samples, a normal and six-way maps painted from it agree. A height must
     // not read as back light (`DECISIONS.md`, "3b-GI M7, normal art").
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let draw = |normal: bool| {
             let mut renderer = common::renderer(&gpu, 1);
@@ -1106,7 +1110,7 @@ fn six_way_light_maps_match_their_goldens_in_hdr_and_8_bit() {
         (true, "six-way-hdr", &SIX_WAY_GOLDENS_HDR),
         (false, "six-way-8bit", &SIX_WAY_GOLDENS_8BIT),
     ];
-    for r in NATIVE {
+    for r in native() {
         for (hdr, name, goldens) in modes {
             let gpu = gpu(r).unwrap();
             let mut renderer = common::renderer(&gpu, 4);
@@ -1133,7 +1137,7 @@ const BLOOM_GOLDENS: [(Rasterizer, u64); 2] = [
 
 #[test]
 fn bloom_matches_its_golden_in_hdr() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 4);
         renderer.set_hdr(&gpu, true).unwrap();
@@ -1153,7 +1157,7 @@ fn bloom_matches_its_golden_in_hdr() {
 /// Bloom is HDR only: in 8-bit the frame is the same with it on as off.
 #[test]
 fn bloom_leaves_8_bit_alone() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut drawn = Vec::new();
         for on in [false, true] {
@@ -1182,7 +1186,7 @@ fn the_final_pass_matches_its_goldens_in_hdr_and_8_bit() {
         (true, "finish-hdr", &FINISH_GOLDENS_HDR),
         (false, "finish-8bit", &FINISH_GOLDENS_8BIT),
     ];
-    for r in NATIVE {
+    for r in native() {
         for (hdr, name, goldens) in modes {
             let gpu = gpu(r).unwrap();
             let mut renderer = common::renderer(&gpu, 4);
@@ -1213,7 +1217,7 @@ fn hdr_output_lifts_highlights_by_the_eetf_and_keeps_the_ui_at_paper_white() {
     use engine_render::gpu::{HDR_OUTPUT_FORMAT, read_pixels};
     use engine_testkit::pixels::check_preview;
     let name = "hdr-output";
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 4);
         renderer.set_hdr(&gpu, true).unwrap();
@@ -1252,7 +1256,7 @@ const HDR_PRESENT_GOLDENS_HDR10: [(Rasterizer, u64); 2] = [
 fn hdr_presenting_encodes_scrgb_and_hdr10_with_the_bars_encoded_too() {
     use engine_render::hdr::Output;
     use engine_testkit::pixels::check_preview;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         for (output, name, goldens) in [
             (
@@ -1333,7 +1337,7 @@ fn draw_motion(r: Rasterizer, hdr: bool) -> [Vec<u8>; 2] {
 
 #[test]
 fn distortion_and_sway_match_their_golden_in_hdr() {
-    for r in NATIVE {
+    for r in native() {
         let [with, without] = draw_motion(r, true);
         common::check_motion_scene(&with, &without).unwrap_or_else(|e| {
             panic!(
@@ -1348,7 +1352,7 @@ fn distortion_and_sway_match_their_golden_in_hdr() {
 /// Distortion is HDR only: in 8-bit the frame is the same with it as without.
 #[test]
 fn distortion_leaves_8_bit_alone() {
-    for r in NATIVE {
+    for r in native() {
         let [with, without] = draw_motion(r, false);
         assert!(with == without, "{r:?}");
     }
@@ -1459,7 +1463,7 @@ fn motion_blur_can_be_turned_off_for_every_scene() {
 #[test]
 fn native_adapters_are_the_native_tier_with_their_own_capabilities() {
     use engine_render::gpu::Tier;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         assert_eq!(gpu.tier(), Tier::Native, "{r:?}");
         let caps = gpu.capabilities();
@@ -1496,7 +1500,7 @@ fn native_adapters_are_the_native_tier_with_their_own_capabilities() {
 
 #[test]
 fn the_native_tier_has_motion_blur() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         assert!(common::renderer(&gpu, 1).motion_blur_supported(), "{r:?}");
     }
@@ -1504,7 +1508,7 @@ fn the_native_tier_has_motion_blur() {
 
 #[test]
 fn motion_blur_matches_its_golden() {
-    for r in NATIVE {
+    for r in native() {
         let [with, without] = draw_motion_blur(r, true, false);
         common::check_motion_blur_scene(&with, &without).unwrap_or_else(|e| {
             panic!(
@@ -1524,7 +1528,7 @@ fn motion_blur_matches_its_golden() {
 
 #[test]
 fn motion_blur_works_in_8_bit_and_follows_the_camera() {
-    for r in NATIVE {
+    for r in native() {
         let [with, without] = draw_motion_blur(r, false, false);
         common::check_motion_blur_scene(&with, &without)
             .unwrap_or_else(|e| panic!("{r:?} 8-bit: {e}"));
@@ -1541,7 +1545,7 @@ const OVERDRAW_GOLDENS: [(Rasterizer, u64); 2] = [
 
 #[test]
 fn the_overdraw_view_counts_layers_and_matches_its_golden() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 4);
         assert!(!renderer.overdraw_view());
@@ -1644,7 +1648,7 @@ const PEN_GOLDENS: [(Rasterizer, u64); 2] = [
 
 #[test]
 fn the_pen_scene_matches_its_golden_and_boils() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 4);
         let target = Target::new(&gpu, common::PEN_SIZE);
@@ -1677,7 +1681,7 @@ const LETTERS_GOLDENS: [(Rasterizer, u64); 2] = [
 
 #[test]
 fn the_letters_scene_matches_its_golden() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 4);
         let target = Target::new(&gpu, common::LETTERS_SIZE);
@@ -1716,7 +1720,7 @@ const ETC2_TOLERANCE: u8 = 33;
 #[test]
 fn packed_atlases_draw_like_runtime_atlases_in_every_format_the_device_has() {
     use engine_render::packed::PageFormat;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let features = gpu.device.features();
         let bc = features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
@@ -1845,7 +1849,7 @@ fn a_packed_atlas_with_a_missing_or_wrong_file_fails_clearly() {
 #[test]
 fn hdr_keeps_light_above_white_until_the_output() {
     use engine_render::renderer::Renderer;
-    for r in NATIVE {
+    for r in native() {
         for hdr in [true, false] {
             let gpu = gpu(r).unwrap();
             let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
@@ -1862,7 +1866,7 @@ fn hdr_keeps_light_above_white_until_the_output() {
 /// from 8-bit by a few sRGB levels; 3 is the most measured on WARP and lavapipe.
 #[test]
 fn without_groups_hdr_draws_what_8_bit_draws_within_rounding() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut drawn = Vec::new();
         for hdr in [false, true] {
@@ -1881,7 +1885,7 @@ fn without_groups_hdr_draws_what_8_bit_draws_within_rounding() {
     }
 }
 
-/// A stalled GPU fails the wait with a clear error after a minute, instead of hanging forever.
+/// A stalled GPU fails the wait with a clear error after three minutes, instead of hanging forever.
 #[test]
 fn waiting_for_the_gpu_is_limited_and_says_why_it_stopped() {
     // 180 s since 3b-GI M7 (the calibration test's frames on WARP took past 60 s).
@@ -1933,7 +1937,7 @@ fn gi_inputs_hold_the_occluder_set_as_the_cpu_reference_does() {
     // 4/255; binary texels within 0.1 of the threshold over non-uniform art are counted, not
     // compared.
     use common::gi::{GI_SIZE, check_gi_inputs, draw_gi_inputs_scene};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
@@ -1961,7 +1965,7 @@ const GI_EMISSION_GOLDENS: [(Rasterizer, u64); 2] = [
 fn gi_debug_views_draw_each_gi_groups_inputs_in_place() {
     use common::gi::{GI_SIZE, check_gi_view, draw_gi_inputs_scene};
     use engine_render::gi::GiDebug;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         for (view, name, goldens) in [
             (
@@ -1999,7 +2003,7 @@ fn gi_distance_matches_the_exact_transform() {
     // P2-P4 (`DECISIONS.md`, "3b-GI M2, part (c)"): one JFA from boundary seeds, within 1 texel
     // of the CPU's exact transform of the same frame's occupancy.
     use common::gi::{GI_SIZE, check_gi_distance, draw_gi_inputs_scene};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
@@ -2023,7 +2027,7 @@ fn gi_irradiance_matches_the_cpu_reference() {
     // P5-P6 (`DECISIONS.md`, "3b-GI M3" rows): vanilla radiance cascades against the CPU
     // reference on the frame's own inputs, 15% a texel and 5% on average.
     use common::gi::{GI_SIZE, check_gi_irradiance, draw_gi_inputs_scene};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
@@ -2062,7 +2066,7 @@ fn gi_glow_brightness_doesnt_follow_scale_or_zoom() {
     // `DECISIONS.md`, "3b-GI M3, part (b)": a glow's emission counts per world unit crossed.
     use common::gi::{GI_SIZE, check_gi_glow_unit, draw_gi_glow, gi_glow_samples};
     use engine_render::gi::GiPreset;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let glow = |preset, zoom| {
             let mut renderer = common::renderer(&gpu, 1);
@@ -2087,7 +2091,7 @@ fn gi_irradiance_at_medium_is_reported() {
     // printed for M5 and M6, not held to M3's bar (the scene's 2-unit bars are 1 GI texel wide there).
     use common::gi::{GI_SIZE, draw_gi_inputs_scene_at, gi_irradiance_report};
     use engine_render::gi::GiPreset;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
@@ -2112,7 +2116,7 @@ fn gi_shape_lights_and_rays_emit_what_they_add_to_the_light_buffer() {
     // Design 4.6's check, for `DECISIONS.md`, "3b-GI M3, part (b)"; natively a light ray emits
     // nothing since M9 ("3b-GI M9, participating media", rays).
     use common::gi::{GI_SIZE, check_gi_lights, draw_gi_lights};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
@@ -2132,7 +2136,7 @@ fn gi_light_rays_are_dust_lit_by_gi() {
     // density it is also a medium, dimming what crosses it.
     use common::gi::{GI_SIZE, check_gi_dust_ray, draw_gi_dust_ray, gi_dust_ray};
     let color = Color::linear(1.5, 1.2, 0.8, 1.0);
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let frame = |ray, ambient| {
             let mut renderer = common::renderer(&gpu, 1);
@@ -2149,10 +2153,17 @@ fn gi_light_rays_are_dust_lit_by_gi() {
             let (_, _, without) = frame(None, ambient);
             let (inputs, surface, with) = frame(Some(gi_dust_ray(color, density)), ambient);
             // The ambient's red, as the check reads red.
-            let sky = if ambient { common::gi::GI_LIT_AMBIENT[0] } else { 0.0 };
+            let sky = if ambient {
+                common::gi::GI_LIT_AMBIENT[0]
+            } else {
+                0.0
+            };
             check_gi_dust_ray(&inputs, &surface, &with, &without, color, sky).unwrap_or_else(|e| {
                 let name = "gi-dust-ray";
-                panic!("{r:?} {density} {ambient}: {e}{}", write_failure(name, r, GI_SIZE, &with))
+                panic!(
+                    "{r:?} {density} {ambient}: {e}{}",
+                    write_failure(name, r, GI_SIZE, &with)
+                )
             });
             // Only the lamp emits: nothing beyond a texel of its 4 x 4 at (-40, -2).
             let d = inputs.domain;
@@ -2162,7 +2173,11 @@ fn gi_light_rays_are_dust_lit_by_gi() {
                 let lamp = (-41.0..-35.0).contains(&x) && (-3.0..3.0).contains(&y);
                 assert!(lamp || e[..3] == [0.0; 3], "{r:?}: ({x}, {y}) emits {e:?}");
             }
-            let dimmed = inputs.transmittance.iter().filter(|t| t[0] < 0.9 && t[0] > 0.0).count();
+            let dimmed = inputs
+                .transmittance
+                .iter()
+                .filter(|t| t[0] < 0.9 && t[0] > 0.0)
+                .count();
             if density > 0.0 {
                 assert!(dimmed > 50, "{r:?}: {dimmed} texels of dust");
             } else {
@@ -2176,7 +2191,7 @@ fn gi_light_rays_are_dust_lit_by_gi() {
 fn gi_surfaces_take_the_light_just_outside() {
     // `DECISIONS.md`, "3b-GI M3, part (b)" and "3b-GI M4": P7, so solid art isn't black.
     use common::gi::{GI_SIZE, check_gi_surface, draw_gi_inputs_scene};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
@@ -2198,10 +2213,39 @@ const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
 ];
 
 #[test]
+fn renderers_on_one_device_share_compiled_pipelines() {
+    // `DECISIONS.md`, "Test speed": a renderer's first frame compiled every pipeline it drew,
+    // 6 s on WARP and 9.5 s on lavapipe for a GI frame, again for each new renderer. Now the
+    // device keeps them, so a second renderer compiles nothing and draws the same.
+    use common::gi::{GI_SIZE, draw_gi_lit_scene};
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let target = Target::new(&gpu, GI_SIZE);
+        let mut first = common::renderer(&gpu, 1);
+        draw_gi_lit_scene(&gpu, &mut first, &target);
+        let drawn = block_on(read_rgba(&gpu, &target)).unwrap();
+        let compiled = gpu.compiled_pipelines();
+        assert!(compiled > 10, "{r:?}: {compiled} pipelines for a GI frame");
+        let mut second = common::renderer(&gpu, 1);
+        draw_gi_lit_scene(&gpu, &mut second, &target);
+        assert_eq!(
+            gpu.compiled_pipelines(),
+            compiled,
+            "{r:?}: the second compiled more"
+        );
+        let again = block_on(read_rgba(&gpu, &target)).unwrap();
+        assert!(
+            drawn == again,
+            "{r:?}: the second renderer drew differently"
+        );
+    }
+}
+
+#[test]
 fn gi_groups_shade_by_the_light_on_surfaces() {
     // P8 (`DECISIONS.md`, "3b-GI M3, part (b)" and "the read pass").
     use common::gi::{GI_SIZE, check_gi_lit, draw_gi_lit_scene};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
@@ -2225,13 +2269,16 @@ fn gi_fog_on_art_takes_gis_light_where_its_a_medium() {
     use engine_render::fog::Fog;
     let color = [0.5, 0.45, 0.4];
     let look = Fog::flat(Color::linear(color[0], color[1], color[2], 1.0), 1.0);
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         for (lit, fog) in [
-            (true, Fog {
-                densities: (0.05, 0.05),
-                ..look
-            }),
+            (
+                true,
+                Fog {
+                    densities: (0.05, 0.05),
+                    ..look
+                },
+            ),
             (false, look),
         ] {
             let mut renderer = common::renderer(&gpu, 1);
@@ -2242,7 +2289,10 @@ fn gi_fog_on_art_takes_gis_light_where_its_a_medium() {
             let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
             check_gi_lit_fog(&inputs, &surface, &rgba, color, lit).unwrap_or_else(|e| {
                 let name = "gi-lit-fog";
-                panic!("{r:?}, lit {lit}: {e}{}", write_failure(name, r, GI_SIZE, &rgba))
+                panic!(
+                    "{r:?}, lit {lit}: {e}{}",
+                    write_failure(name, r, GI_SIZE, &rgba)
+                )
             });
         }
     }
@@ -2252,7 +2302,7 @@ fn gi_fog_on_art_takes_gis_light_where_its_a_medium() {
 fn gi_ambient_reaches_what_sees_the_sky() {
     // No 3b light pass in a GI group, and rays leaving the domain see the layer's ambient.
     use common::gi::{GI_SIZE, check_gi_room, draw_gi_room};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
@@ -2279,7 +2329,7 @@ fn gi_ambient_occlusion_darkens_beside_rock_and_most_in_corners() {
     // `DECISIONS.md`, "3b-GI M8, shared distance-field effects".
     use common::gi::{GI_SIZE, check_gi_ao, draw_gi_ao};
     use engine_render::groups::{AO_RADIUS, AmbientOcclusion};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let target = Target::new(&gpu, GI_SIZE);
         let mut frames = Vec::new();
@@ -2305,7 +2355,7 @@ fn gi_ambient_occlusion_darkens_beside_rock_and_most_in_corners() {
 fn outlines_and_glows_draw_behind_their_nodes_and_over_what_is_behind() {
     // `DECISIONS.md`, "3b-GI M8, shared distance-field effects".
     use common::gi::{GI_SIZE, check_halos, draw_halos};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let target = Target::new(&gpu, GI_SIZE);
         let mut renderer = common::renderer(&gpu, 1);
@@ -2320,7 +2370,7 @@ fn outlines_and_glows_draw_behind_their_nodes_and_over_what_is_behind() {
 fn gi_read_keeps_a_walls_far_side_off_its_dark_side() {
     // Design 3.2's occlusion-guarded upsample, at Medium.
     use common::gi::{GI_SIZE, check_gi_guard, draw_gi_guard};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
@@ -2338,7 +2388,7 @@ fn gi_lights_art_facing_the_viewer_by_the_lights_elevation() {
     // GI's elevation, set to 30 degrees here: half at both, against the plain sprite (`DECISIONS.md`, "3b-GI M7,
     // reading cascade 1").
     use common::gi::{GI_SIZE, check_gi_mapped_native, draw_gi_mapped};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
@@ -2356,7 +2406,7 @@ fn gi_point_lights_mark_emission_and_the_field() {
     use engine_render::transform::Transform;
     let light = PointLight::new(Color::linear(1.0, 1.0, 1.0, 1.0), 200.0, 40.0);
     let at = [(-10.0, 0.0), (-7.0, 0.0), (30.0, 10.0)].map(|(x, y)| Transform::at(x, y));
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, GI_SIZE);
@@ -2429,7 +2479,7 @@ fn gi_lights_normal_art_from_the_lights_direction() {
     // `DECISIONS.md`, "3b-GI M7, reading cascade 1".
     use common::gi::{GiSphereArt, gi_direction_error};
     let lambert = |n: [f64; 3], d: [f64; 3]| (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]).max(0.0);
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         for lamps in [
             vec![((60.0, 0.0), [0.8, 0.8, 0.8])],
@@ -2507,7 +2557,7 @@ fn gi_height_casts_a_shadow_as_long_as_it_should() {
     // A 16-unit bar, lit from the left at 45 degrees: its shadow falls to the right, 16 units long
     // (`DECISIONS.md`, "3b-GI M7, height self-shadowing"), at any zoom.
     use common::gi::{GI_HEIGHT_BAR, gi_height_at};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         for zoom in [1.0, 2.0] {
             // Inside the zoomed view's domain.
@@ -2588,7 +2638,7 @@ fn gi_lights_take_a_pass_only_where_there_are_lights() {
         let cost = renderer.last_frame_cost().unwrap();
         cost.passes.iter().filter(|p| p.label == label).count()
     };
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let target = Target::new(&gpu, GI_SIZE);
 
@@ -2622,7 +2672,7 @@ fn gi_point_lights_follow_3bs_curve() {
         gi_calibration_report,
     };
     use engine_render::gi::GiPreset;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let run = |c: common::gi::GiCalibration, preset| {
             let mut renderer = common::renderer(&gpu, 1);
@@ -2652,7 +2702,7 @@ fn gi_point_lights_follow_3bs_curve() {
 #[test]
 fn gi_spots_keep_3bs_cone_away_from_its_edge() {
     use common::gi::{check_gi_spot, draw_gi_spot};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, (320, 320));
@@ -2666,7 +2716,7 @@ fn gi_spots_keep_3bs_cone_away_from_its_edge() {
 #[test]
 fn gi_walls_shadow_point_lights() {
     use common::gi::{check_gi_wall, draw_gi_wall};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, (320, 320));
@@ -2682,7 +2732,7 @@ fn gi_walls_shadow_point_lights() {
 #[test]
 fn gi_overlapping_lights_both_arrive() {
     use common::gi::{check_gi_cluster, draw_gi_cluster};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, (320, 320));
@@ -2733,7 +2783,7 @@ fn gi_irradiance_holds_still_while_panning() {
         }
         report
     };
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let share = if r == Rasterizer::Lavapipe {
             0.002
@@ -2755,7 +2805,7 @@ fn gi_irradiance_holds_still_while_panning() {
 #[test]
 fn gi_walls_inside_a_lights_mark_still_shadow_it() {
     use common::gi::{check_gi_close_wall, draw_gi_close_wall};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, (320, 320));
@@ -2800,7 +2850,7 @@ fn gi_bounce_settles_in_a_closed_box() {
     let _turn = heavy_gi_turn();
     // Q5 (`DECISIONS.md`, "3b-GI M4, the bars").
     use common::gi::{check_gi_box, gi_box};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let (scene, want) = gi_box(0.9);
         let (totals, _, irradiance) = settle_gi_grid(&gpu, &scene, 60);
@@ -2845,7 +2895,7 @@ fn gi_fog_dims_light_as_the_reference_does() {
     // M9 (`DECISIONS.md`, "3b-GI M9, participating media", fog as a medium): black fog only
     // absorbs, which the CPU reference models texel by texel.
     use common::gi::{check_gi_fog, gi_fog};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let (d, irradiance) = settle_gi_fog(&gpu, vec![gi_fog(Color::BLACK, 0.03)], 3);
         check_gi_fog(d, &irradiance, 0.03).unwrap_or_else(|e| panic!("{r:?}: {e}"));
@@ -2858,7 +2908,7 @@ fn gi_fog_shows_the_light_it_catches() {
     // M9: white fog passes as much as black, and shows the light it catches, so the room is
     // brighter in and above it; tinted fog passes its own color most.
     use common::gi::{gi_fog, gi_fog_bands};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let bands = |color| {
             let (d, irradiance) = settle_gi_fog(&gpu, vec![gi_fog(color, 0.03)], 12);
@@ -2890,7 +2940,7 @@ fn gi_tinted_glass_passes_tinted_light_as_the_reference_does() {
     // M9 (`DECISIONS.md`, "3b-GI M9, participating media").
     use common::gi::{GiGrid, check_gi_glass};
     use engine_testkit::gi_scenes::{Mode, glass};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let scene = glass(Mode::Fractional);
         let mut renderer = common::renderer(&gpu, 1);
@@ -2906,7 +2956,7 @@ fn gi_walls_match_the_reference_on_both_faces() {
     // Q9.
     use common::gi::{GiGrid, check_gi_lit_wall};
     use engine_testkit::gi_scenes::lit_wall;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let scene = lit_wall();
         let mut renderer = common::renderer(&gpu, 1);
@@ -3004,7 +3054,7 @@ fn gi_entry_run(gpu: &engine_render::gpu::Gpu, radius: f64, pan: bool) -> Vec<f6
 fn gi_lights_enter_from_off_screen_without_popping() {
     let _turn = heavy_gi_turn();
     use common::gi::check_gi_entry;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         for radius in [64.0, 192.0] {
             for pan in [false, true] {
@@ -3042,7 +3092,7 @@ fn gi_point_lights_dont_ring() {
     use engine_render::color::Color;
     use engine_render::light::PointLight;
     use engine_render::transform::Transform;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         for (name, preset) in gi_m5_presets() {
             let mut renderer = common::renderer(&gpu, 1);
@@ -3133,7 +3183,7 @@ fn gi_thin_walls_hold(r: Rasterizer, thicknesses: &[f64], offsets: &[u32]) {
 fn gi_walls_at_the_minimum_thickness_dont_leak() {
     // Q2's check on a sample of its cases; the whole grid is the ignored test below.
     let _turn = heavy_gi_turn();
-    for r in NATIVE {
+    for r in native() {
         gi_thin_walls_hold(r, &[2.0, 2.25, 3.0], &[0, 8]);
     }
 }
@@ -3151,7 +3201,7 @@ fn gi_walls_stop_light_however_far_behind_them() {
     // Q2 at every distance (`DECISIONS.md`, "3b-GI M5").
     let _turn = heavy_gi_turn();
     use common::gi::{check_gi_leak, gi_far_wall};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         for (name, preset) in gi_m5_presets() {
             let (d, _, open) = gi_grid_preset(&gpu, &gi_far_wall(0.0), preset);
@@ -3262,7 +3312,7 @@ fn gi_small_glowing_shapes_dont_ring() {
     let _turn = heavy_gi_turn();
     use common::gi::{check_gi_disc, draw_gi_small_emitter, gi_disc_curve, gi_profile, gi_ringing};
     use engine_render::gi::GI_DISC_BUDGET;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let read = |budget: usize| {
             let mut renderer = common::renderer(&gpu, 1);
@@ -3287,7 +3337,7 @@ fn gi_walls_shadow_small_glowing_shapes() {
     let _turn = heavy_gi_turn();
     use common::gi::{draw_gi_small_emitter, gi_texel_at};
     use engine_render::gi::GI_DISC_BUDGET;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let target = Target::new(&gpu, (256, 256));
@@ -3316,7 +3366,7 @@ fn gi_rock_keeps_a_lit_rim_in_world_units() {
     use common::gi::{check_gi_rim, gi_rock};
     use engine_render::gi::GiSky;
     use engine_render::scene::View;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let scene = gi_rock();
         let (d, surface, _) = gi_grid_with(&gpu, &scene, 10.0, GiSky::Ambient, None);
@@ -3335,7 +3385,7 @@ fn gi_rim_along_a_slope_has_no_stripes() {
     let _turn = heavy_gi_turn();
     use common::gi::{gi_slope, gi_slope_stripes};
     use engine_render::gi::GiSky;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let (d, surface, _) = gi_grid_with(&gpu, &gi_slope(), 10.0, GiSky::Ambient, None);
         // A one-texel gradient faced each stair's riser sideways, losing one lamp: 0.82 here.
@@ -3356,7 +3406,7 @@ fn gi_rim_under_a_rising_roof_has_no_dark_ticks() {
     let _turn = heavy_gi_turn();
     use common::gi::{gi_rising_roof, gi_roof_darkest};
     use engine_render::gi::GiSky;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         // A probe tucked into a stair's corner sees little: 0.20 to 0.47 here, gathering there.
         for (rise, run) in [(1, 3), (1, 5), (1, 8), (3, 16), (1, 12)] {
@@ -3373,7 +3423,7 @@ fn gi_glowing_rock_keeps_its_own_light_inside() {
     let _turn = heavy_gi_turn();
     use common::gi::{check_gi_glowing_rock, gi_glowing_rock};
     use engine_render::gi::GiSky;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let (d, surface, _) = gi_grid_with(&gpu, &gi_glowing_rock(), 4.0, GiSky::Ambient, None);
         check_gi_glowing_rock(d, &surface).unwrap_or_else(|e| panic!("{r:?}: {e}"));
@@ -3385,7 +3435,7 @@ fn gi_rock_past_the_fields_reach_reads_nothing() {
     let _turn = heavy_gi_turn();
     use common::gi::{check_gi_deep_rock, gi_deep_rock};
     use engine_render::gi::GiSky;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let (d, surface, _) = gi_grid_with(&gpu, &gi_deep_rock(), 100_000.0, GiSky::Ambient, None);
         check_gi_deep_rock(d, &surface).unwrap_or_else(|e| panic!("{r:?}: {e}"));
@@ -3399,7 +3449,7 @@ fn gi_sky_above_comes_only_through_the_top() {
         check_gi_open_sky, check_gi_tunnel_sky, gi_open, gi_tunnel, gi_tunnel_with_gap,
     };
     use engine_render::gi::GiSky;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let open = gi_open();
         let (d, _, irradiance) = gi_grid_with(&gpu, &open, 10.0, GiSky::Ambient, None);
@@ -3419,7 +3469,7 @@ fn gi_bounce_carries_a_walls_colour() {
     // Q6, and no bounce at all at 0.
     use common::gi::{GiGrid, check_gi_bleed};
     use engine_testkit::gi_scenes::bleed_box;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let scene = bleed_box(true);
         let mut renderer = common::renderer(&gpu, 1);
@@ -3448,7 +3498,7 @@ fn gi_light_follows_its_switch() {
     // Q8.
     use common::gi::{GiGrid, check_gi_switch, gi_free_mean};
     use engine_testkit::gi_scenes::switch_room;
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let scene = switch_room(true);
         let mut renderer = common::renderer(&gpu, 1);
@@ -3473,7 +3523,7 @@ fn gi_light_follows_its_switch() {
 fn gi_walls_gather_even_light() {
     // The Lambertian gather's normalization.
     use common::gi::{GiGrid, check_gi_furnace, gi_furnace};
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = common::renderer(&gpu, 1);
         let grid = GiGrid::load(&gpu, &mut renderer, &gi_furnace(), 1.0);

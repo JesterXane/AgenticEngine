@@ -208,7 +208,10 @@ fn a_medium_is_a_transmittance_node_that_scatters_its_color() {
     // density.
     let mist = Color::linear(0.7, 0.8, 0.9, 1.0);
     let node = GiNode::medium(mist);
-    assert_eq!(node, GiNode::occluder(Occlusion::Transmittance).albedo(mist));
+    assert_eq!(
+        node,
+        GiNode::occluder(Occlusion::Transmittance).albedo(mist)
+    );
     assert!(node.check().is_ok());
 }
 
@@ -224,7 +227,11 @@ fn a_domains_fog_is_the_densest_on_the_layers_that_occlude() {
     // No fog, or fog without density: none.
     assert_eq!(domain_fog(&[], &[], -5..=5), None);
     assert_eq!(
-        domain_fog(&[FogRange::new(-5..=5, Fog::flat(Color::WHITE, 0.5))], &[], -5..=5),
+        domain_fog(
+            &[FogRange::new(-5..=5, Fog::flat(Color::WHITE, 0.5))],
+            &[],
+            -5..=5
+        ),
         None
     );
     // The densest of the group's layers, every layer occluding by default.
@@ -234,10 +241,18 @@ fn a_domains_fog_is_the_densest_on_the_layers_that_occlude() {
         FogRange::new(4..=9, fog(0.09)),
     ];
     assert_eq!(domain_fog(&ranges, &[], -5..=5), Some(fog(0.09)));
-    assert_eq!(domain_fog(&ranges, &[], -5..=3), Some(fog(0.04)), "the group's layers only");
+    assert_eq!(
+        domain_fog(&ranges, &[], -5..=3),
+        Some(fog(0.04)),
+        "the group's layers only"
+    );
     // Layers that don't occlude don't count.
     let gi_layers = [GiLayers::none(4..=9), GiLayers::emissive_only(1..=3)];
-    assert_eq!(domain_fog(&ranges, &gi_layers, -5..=9), Some(fog(0.04)), "layer 0 occludes");
+    assert_eq!(
+        domain_fog(&ranges, &gi_layers, -5..=9),
+        Some(fog(0.04)),
+        "layer 0 occludes"
+    );
     let gi_layers = [GiLayers::none(0..=9)];
     assert_eq!(domain_fog(&ranges, &gi_layers, -5..=9), Some(fog(0.01)));
     // A ramp across layers peaks at an end of the occluding run, here layer 6 of 0..=10.
@@ -847,7 +862,11 @@ fn shape_lights_and_rays_batch_as_emitters() {
     assert_eq!(b.instances[0].fog_ramp, [0.0, 0.0, 0.0, 3.0]);
     let web = cfg!(target_arch = "wasm32");
     let rays = if web { 1 } else { 0 };
-    assert_eq!(b.ray_instances.len(), rays, "the light ray on the web, not the air's");
+    assert_eq!(
+        b.ray_instances.len(),
+        rays,
+        "the light ray on the web, not the air's"
+    );
     assert!(b.light_instances.is_empty(), "no point lights");
     assert_eq!(b.gi_lights.len(), 1, "the point light, for the table");
     assert!(b.light_draws.is_empty(), "all in the inject pass's draws");
@@ -879,7 +898,11 @@ fn light_rays_with_density_batch_as_dust_natively() {
     );
     assert_eq!(b.ray_instances.len(), 1);
     let r = b.ray_instances[0];
-    let medium = if cfg!(target_arch = "wasm32") { 0.0 } else { 1.0 };
+    let medium = if cfg!(target_arch = "wasm32") {
+        0.0
+    } else {
+        1.0
+    };
     assert_eq!(r.color, [2.0, 1.5, 1.0, medium]);
     assert_eq!(r.dust[3], 0.3);
     let sources: Vec<Source> = b.draws.iter().map(|d| d.source).collect();

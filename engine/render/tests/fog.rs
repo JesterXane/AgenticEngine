@@ -342,7 +342,11 @@ fn fog_has_no_gi_density_unless_given_one_and_it_ramps_as_the_amount() {
         densities: (0.02, 0.5),
         ..grey(0.0)
     };
-    assert_eq!(flat.density_at(-1e6), 0.02, "equal heights: the first everywhere");
+    assert_eq!(
+        flat.density_at(-1e6),
+        0.02,
+        "equal heights: the first everywhere"
+    );
     // Steps blend it as every other field.
     let blended = <Fog as engine_core::timeline::Lerp>::lerp(&grey(0.0), &fog, 0.5);
     assert_eq!(blended.densities, (0.0, 0.04));

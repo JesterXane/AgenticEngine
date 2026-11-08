@@ -872,7 +872,9 @@ pub fn check_gi_lights(inputs: &GiInputData, frame: &[u8]) -> Result<(), String>
         }
     }
     if lit < 500 || ray < 200 {
-        return Err(format!("only {lit} pixels lit by shape lights, {ray} by the ray"));
+        return Err(format!(
+            "only {lit} pixels lit by shape lights, {ray} by the ray"
+        ));
     }
     Ok(())
 }
@@ -923,7 +925,10 @@ pub fn draw_gi_dust_ray(
     let lamp = Visual::Sprite(white_sprite(4.0, Color::WHITE));
     let lamp = scene.add(Pass::World, None, 0, lamp, Transform::at(-40.0, -2.0));
     scene
-        .set_gi(lamp, Some(GiNode::emitter(Color::linear(6.0, 6.0, 6.0, 1.0))))
+        .set_gi(
+            lamp,
+            Some(GiNode::emitter(Color::linear(6.0, 6.0, 6.0, 1.0))),
+        )
         .unwrap();
     scene.set_lit(lamp, 0.0);
     let wall = Visual::Sprite(Sprite {
@@ -976,7 +981,9 @@ pub fn check_gi_dust_ray(
     for y in 0..h {
         for x in 0..w {
             let (wx, wy) = (x as f64 + left, y as f64 + top);
-            if !(-30.0..30.0).contains(&wx) || !(4.0..16.0).contains(&wy) || (-6.0..2.0).contains(&wx)
+            if !(-30.0..30.0).contains(&wx)
+                || !(4.0..16.0).contains(&wy)
+                || (-6.0..2.0).contains(&wx)
             {
                 continue;
             }
@@ -987,7 +994,17 @@ pub fn check_gi_dust_ray(
             let tx = ((wx - d.origin.0) / d.texel).floor() as i32;
             let ty = ((wy - d.origin.1) / d.texel).floor() as i32;
             let mut light = 0.0f32;
-            for (dx, dy) in [(-1, -1), (0, -1), (-1, 0), (0, 0), (1, 0), (0, 1), (1, 1), (-1, 1), (1, -1)] {
+            for (dx, dy) in [
+                (-1, -1),
+                (0, -1),
+                (-1, 0),
+                (0, 0),
+                (1, 0),
+                (0, 1),
+                (1, 1),
+                (-1, 1),
+                (1, -1),
+            ] {
                 let (sx, sy) = (tx + dx, ty + dy);
                 if sx >= 0 && sy >= 0 && (sx as u32) < d.size.0 && (sy as u32) < d.size.1 {
                     let s = surface[(sy as u32 * d.size.0 + sx as u32) as usize];
@@ -1160,7 +1177,9 @@ pub fn draw_gi_lit_scene_fogged(
         .unwrap();
     if let Some(fog) = fog {
         use engine_render::fog::FogRange;
-        scene.teleport_fog(vec![FogRange::new(-1..=-1, fog)]).unwrap();
+        scene
+            .teleport_fog(vec![FogRange::new(-1..=-1, fog)])
+            .unwrap();
         scene.set_gi_layers(vec![GiLayers::none(-1..=-1)]).unwrap();
     }
     add_backdrop(&mut scene);
@@ -1301,7 +1320,9 @@ pub fn check_gi_lit_fog(
     }
     let want_brighter = !lit || brighter >= 100;
     if free < 500 || !want_brighter {
-        return Err(format!("{free} free, {brighter} brighter than the fog by ambient"));
+        return Err(format!(
+            "{free} free, {brighter} brighter than the fog by ambient"
+        ));
     }
     Ok(())
 }
@@ -3105,7 +3126,10 @@ pub fn check_gi_fog(
         eprintln!("GI fog, {name}: {:?} against {want:?}", got[k]);
         for c in 0..3 {
             if (got[k][c] - want[c]).abs() > 0.1 * want[c] {
-                return Err(format!("{name}, channel {c}: {:?} against {want:?}", got[k]));
+                return Err(format!(
+                    "{name}, channel {c}: {:?} against {want:?}",
+                    got[k]
+                ));
             }
         }
         if name == "clear" {

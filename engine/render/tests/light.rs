@@ -532,10 +532,20 @@ fn a_light_ray_carries_its_layers_ambient() {
         let light = Visual::Light(Light::Ray(ray));
         scene.add(Pass::World, None, layer, light, Transform::at(60.0, 40.0));
     }
-    scene.add(Pass::World, None, 0, Visual::Ray(ray), Transform::at(60.0, 40.0));
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Ray(ray),
+        Transform::at(60.0, 40.0),
+    );
     let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
     let ambient: Vec<[f32; 4]> = b.ray_instances.iter().map(|r| r.ambient).collect();
-    assert_eq!(ambient, [[0.0; 4], [0.2, 0.3, 0.5, 0.0], [0.0; 4]], "the air's, then the lights'");
+    assert_eq!(
+        ambient,
+        [[0.0; 4], [0.2, 0.3, 0.5, 0.0], [0.0; 4]],
+        "the air's, then the lights'"
+    );
 }
 
 #[test]

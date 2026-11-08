@@ -209,3 +209,18 @@ fn float_pixels_hash_their_bytes_and_fail_with_an_8_bit_preview() {
     assert_eq!(&buffer[..info.buffer_size()], &preview[..]);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn native_tests_run_on_the_rasterizers_the_runner_names() {
+    // `DECISIONS.md`, "Test speed": `cargo xtask test` runs each native GPU test once per
+    // rasterizer through `ENGINE_RASTERIZERS`; unset, a test runs on both.
+    use engine_testkit::pixels::rasterizers_named;
+    let both = vec![Rasterizer::Warp, Rasterizer::Lavapipe];
+    assert_eq!(rasterizers_named(None), Ok(both.clone()));
+    assert_eq!(rasterizers_named(Some("")), Ok(both.clone()));
+    assert_eq!(rasterizers_named(Some("warp")), Ok(vec![Rasterizer::Warp]));
+    assert_eq!(rasterizers_named(Some("lavapipe")), Ok(vec![Rasterizer::Lavapipe]));
+    assert_eq!(rasterizers_named(Some("lavapipe,warp")), Ok(vec![Rasterizer::Lavapipe, Rasterizer::Warp]));
+    let e = rasterizers_named(Some("swiftshader")).unwrap_err();
+    assert!(e.contains("swiftshader") && e.contains("warp"), "{e}");
+}

@@ -13,6 +13,7 @@ mod look_art;
 mod pack;
 mod safari;
 mod sha256;
+mod test_runner;
 mod tools;
 mod web;
 mod zip;
@@ -28,6 +29,8 @@ enum Action {
     Cargo(Vec<&'static str>),
     /// The same, with the pinned Chrome for Testing set up for browser tests on that GPU.
     CargoInChrome(BrowserGpu, Vec<&'static str>),
+    /// [`test_runner::run`] with these `cargo test` arguments: each test its own process.
+    Tests(Vec<&'static str>),
     /// [`safari::run`]: release Wasm binaries validated against Safari 26's features.
     SafariGate,
     /// [`web::build_demo`] on a package, then its final `.wasm` through the Safari 26 gate.
@@ -44,6 +47,8 @@ struct Step {
 enum Task {
     Check,
     FetchTools,
+    /// [`test_runner::run`] with these arguments.
+    Test(Vec<String>),
     /// [`font::run`] on a font, an output stem and an optional character file.
     BakeFont {
         font: String,
@@ -68,11 +73,12 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask fetch-tools |                      cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask fetch-tools |                      cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
         [task] if task == "check" => Ok(Task::Check),
+        [task, rest @ ..] if task == "test" => Ok(Task::Test(rest.to_vec())),
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         [task] if task == "bake-font" => Ok(Task::BakeFont {
             font: font::NOTO_SANS.into(),
@@ -132,16 +138,19 @@ fn check_steps() -> Vec<Step> {
                 &DENY_WARNINGS,
             ],
         ),
-        cargo("test native", &[&["test", "--workspace"]]),
-        cargo(
-            "test without runtime text",
-            &[&[
-                "test",
+        // Each test its own process, several at a time (`DECISIONS.md`, "Test speed").
+        Step {
+            name: "test native",
+            action: Action::Tests(vec!["--workspace"]),
+        },
+        Step {
+            name: "test without runtime text",
+            action: Action::Tests(vec![
                 "--package",
                 "engine-render",
                 "--no-default-features",
-            ]],
-        ),
+            ]),
+        },
         Step {
             name: "test wasm",
             action: Action::CargoInChrome(
@@ -204,6 +213,11 @@ fn run_cargo(
 fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
     match &step.action {
         Action::Cargo(args) => run_cargo(step.name, cargo, args, &[]),
+        Action::Tests(args) => {
+            eprintln!("==> {}: cargo xtask test {}", step.name, args.join(" "));
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            test_runner::run(cargo, &root(), &args).map(|_| ())
+        }
         Action::CargoInChrome(gpu, args) => {
             let env = web::chrome_env(&root(), *gpu)?;
             run_cargo(step.name, cargo, args, &env)
@@ -252,6 +266,16 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse_task(&args) {
         Ok(Task::Check) => run(&check_steps()),
+        Ok(Task::Test(args)) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match test_runner::run(&cargo, &root(), &args) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Task::FetchTools) => match tools::fetch_all(&root()) {
             Ok(_) => {
                 eprintln!("All tools are installed.");
@@ -388,7 +412,7 @@ mod tests {
     fn args_of(name: &str) -> Vec<&'static str> {
         match check_steps().into_iter().find(|s| s.name == name) {
             Some(Step {
-                action: Action::Cargo(args) | Action::CargoInChrome(_, args),
+                action: Action::Cargo(args) | Action::CargoInChrome(_, args) | Action::Tests(args),
                 ..
             }) => args,
             other => panic!("no cargo step named {name}: {other:?}"),
@@ -473,12 +497,7 @@ mod tests {
         );
         assert_eq!(
             args_of("test without runtime text"),
-            [
-                "test",
-                "--package",
-                "engine-render",
-                "--no-default-features"
-            ]
+            ["--package", "engine-render", "--no-default-features"]
         );
     }
 
@@ -568,6 +587,9 @@ mod tests {
 
     #[test]
     fn native_tests_cover_the_whole_workspace() {
-        assert_eq!(args_of("test native"), ["test", "--workspace"]);
+        // Through the runner, each test its own process (`DECISIONS.md`, "Test speed").
+        let steps = check_steps();
+        let step = steps.iter().find(|s| s.name == "test native").unwrap();
+        assert_eq!(step.action, Action::Tests(vec!["--workspace"]));
     }
 }

@@ -662,7 +662,8 @@ pub fn batch_passes<'a>(
             true,
         );
         for (light, node, layer) in lights {
-            let ambient = ambient_at(&pass.lighting, layer).map_or([0.0; 4], |a| [a.r, a.g, a.b, 0.0]);
+            let ambient =
+                ambient_at(&pass.lighting, layer).map_or([0.0; 4], |a| [a.r, a.g, a.b, 0.0]);
             push_light(&mut out, &light, node, ambient, time, &region, &mesh_known);
         }
     }

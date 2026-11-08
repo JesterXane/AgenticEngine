@@ -14,7 +14,11 @@ use engine_render::scene::View;
 use engine_testkit::pixels::{Rasterizer, assert_pixels, block_on, check_pixels, gpu};
 use look_test::{GOLDEN_TIME, SIZE, VIEWPORT, camera_x, diorama, diorama_groups};
 
-const NATIVE: [Rasterizer; 2] = [Rasterizer::Warp, Rasterizer::Lavapipe];
+/// The native rasterizers this run draws on: both, or the one `cargo xtask test` names
+/// (`DECISIONS.md`, "Test speed").
+fn native() -> Vec<Rasterizer> {
+    engine_testkit::pixels::native_rasterizers()
+}
 
 /// Recorded on Nov 1, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
 const DIORAMA_GOLDENS: [(Rasterizer, u64); 2] = [
@@ -63,7 +67,7 @@ fn checked(test: &str, r: Rasterizer, rgba: &[u8], check: Result<(), String>) {
 
 #[test]
 fn the_diorama_matches_its_golden_on_warp_and_lavapipe() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = renderer(&gpu);
         let rgba = draw_diorama(&gpu, &mut renderer, false);
@@ -87,7 +91,7 @@ fn the_diorama_matches_its_golden_on_warp_and_lavapipe() {
 
 #[test]
 fn the_grid_matches_its_golden_on_warp_and_lavapipe() {
-    for r in NATIVE {
+    for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = renderer(&gpu);
         let target = Target::new(&gpu, SIZE);

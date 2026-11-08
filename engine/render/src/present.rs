@@ -172,7 +172,7 @@ impl Presenter {
         encoding: Encoding,
     ) -> Self {
         let device = &gpu.device;
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("present"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
