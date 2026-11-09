@@ -474,6 +474,10 @@ pub struct Camera {
     pub zoom: f64,
     /// Added to the position last, unclamped (for shake).
     pub offset: (f64, f64),
+    /// How far the camera is in front of the playfield plane (depth 0), in world units: above 0
+    /// and finite, for perspective layer groups (`engine-render`'s `LayerGroup::depth`). None, the
+    /// default, is the flat view. Set by the game; changing it is a dolly.
+    pub distance: Option<f64>,
 }
 
 impl Camera {
@@ -497,6 +501,7 @@ impl Camera {
             cues: Vec::new(),
             zoom: 1.0,
             offset: (0.0, 0.0),
+            distance: None,
         }
     }
 
@@ -614,6 +619,12 @@ impl Camera {
     /// One step of `dt` seconds following `targets` (the first is the lead), with a view of
     /// `view` logical units at zoom 1.
     pub fn update(&mut self, dt: f64, targets: &[Target], view: (f64, f64)) {
+        if let Some(distance) = self.distance {
+            assert!(
+                distance > 0.0 && distance.is_finite(),
+                "a camera's distance must be above 0 and finite, got {distance}"
+            );
+        }
         assert!(
             self.zoom > 0.0 && self.zoom.is_finite(),
             "zoom must be above 0 and finite, got {}",
@@ -815,5 +826,10 @@ impl StateHash for Camera {
         hash_option(&self.edges.to, hasher);
         self.edges.elapsed.hash_state(hasher);
         self.edges.time.hash_state(hasher);
+        // Last, and only when set, so a camera without one hashes as it did before distances.
+        if let Some(distance) = self.distance {
+            1u8.hash_state(hasher);
+            distance.hash_state(hasher);
+        }
     }
 }

@@ -3394,10 +3394,7 @@ fn gi_rock_keeps_a_lit_rim_in_world_units() {
         let scene = gi_rock();
         let (d, surface, _) = gi_grid_with(&gpu, &scene, 10.0, GiSky::Ambient, None);
         check_gi_rim(d, &surface, 10.0).unwrap_or_else(|e| panic!("{r:?} at zoom 1: {e}"));
-        let view = View {
-            center: (40.0, 64.0),
-            zoom: 2.0,
-        };
+        let view = View::new((40.0, 64.0), 2.0);
         let (d, surface, _) = gi_grid_with(&gpu, &scene, 10.0, GiSky::Ambient, Some(view));
         check_gi_rim(d, &surface, 10.0).unwrap_or_else(|e| panic!("{r:?} at zoom 2: {e}"));
     }
@@ -3619,10 +3616,7 @@ fn gi_history_starts_again_when_the_grid_changes() {
     use engine_testkit::gi_scenes::lit_wall;
     let gpu = gpu(Rasterizer::Warp).unwrap();
     let scene = lit_wall();
-    let view = |zoom| View {
-        center: (64.0, 64.0),
-        zoom,
-    };
+    let view = |zoom| View::new((64.0, 64.0), zoom);
     let frame = |renderer: &mut Renderer, grid: &GiGrid, zoom: f64, target: &Target| {
         grid.draw_zoomed(&gpu, renderer, target, view(zoom));
         block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap()

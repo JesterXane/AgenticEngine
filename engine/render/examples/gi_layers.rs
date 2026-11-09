@@ -185,10 +185,7 @@ mod native {
             ..engine_render::finish::Finish::DEFAULT
         };
         scene.teleport_finish(finish).unwrap();
-        scene.teleport_view(View {
-            center: (64.0, 64.0),
-            zoom: 1.0,
-        });
+        scene.teleport_view(View::new((64.0, 64.0), 1.0));
         scene
             .set_lighting(vec![LightRange::new(-30..=30, Color::BLACK)])
             .unwrap();

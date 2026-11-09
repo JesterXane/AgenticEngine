@@ -703,7 +703,7 @@ pub const FIREFLIES: usize = FIREFLY_HOMES.len();
 /// The level at `time`, seen from `center`.
 pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     let mut scene = Scene::default();
-    scene.teleport_view(View { center, zoom });
+    scene.teleport_view(View::new(center, zoom));
     scene.teleport_time(time);
     // The cavern's ambient is the sky's colour: GI lets it in only where the sky can be seen.
     let sky = Color::linear(0.55, 0.78, 1.05, 1.0);
@@ -716,6 +716,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         amounts: (0.2, 0.75),
         desaturate: 0.3,
         densities: (0.0, 0.0),
+        ..Fog::NONE
     };
     // Mist pooling low in the cavern (3b-GI M9): a GI medium that dims the light crossing it and
     // glows where it's lit, as fog on art does. Native only: the web doesn't light fog yet, and a
@@ -726,6 +727,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         amounts: (0.0, 0.25),
         desaturate: 0.1,
         densities: (0.0, 0.004),
+        ..Fog::NONE
     };
     let mut fog = vec![FogRange::new(SKY_LAYER..=FAR_LAYER, haze)];
     if NATIVE_MEDIA {

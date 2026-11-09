@@ -186,10 +186,7 @@ looks the same"
 /// panel shows only its own feature), at `time`.
 fn tile_scene(time: f64) -> Scene {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     scene.teleport_time(time);
     let plain = Finish {
         tone_map: false,
@@ -440,15 +437,9 @@ fn motion_blur(on: bool, time: f64) -> Side {
     // Panning: the camera comes from 14 units left over the step and ends where the still one
     // is, so only the motion differs (without motion blur, the halves match).
     let from = if on { -14.0 } else { 0.0 };
-    scene.teleport_view(View {
-        center: (from, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((from, 0.0), 1.0));
     scene.begin_step();
-    scene.set_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.set_view(View::new((0.0, 0.0), 1.0));
     side(scene, Vec::new())
 }
 

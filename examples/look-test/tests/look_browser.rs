@@ -42,10 +42,7 @@ async fn draw_diorama(gpu: &Gpu, renderer: &mut Renderer, still: bool) -> Vec<u8
     let target = Target::new(gpu, SIZE);
     let mut scene = diorama(GOLDEN_TIME);
     if still {
-        scene.teleport_view(View {
-            center: (camera_x(GOLDEN_TIME), 0.0),
-            zoom: 1.0,
-        });
+        scene.teleport_view(View::new((camera_x(GOLDEN_TIME), 0.0), 1.0));
     }
     renderer.render(
         gpu,

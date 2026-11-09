@@ -167,6 +167,7 @@ Tests: `tests/scene.rs`.
         - *physics-smoothing* (`Spring { omega }`) is a critically damped spring, integrated exactly, so it eases in and out, never overshoots, and gives the same result for any step size.
         - The position is clamped to the edges again. If the clamp moves it, its speed drops to 0.
 - **`zoom`** (default 1) and **`offset`** are set by the game. The offset is added last and unclamped, as the hook for shake in the juice layer: `view_center()`.
+- **`distance`** (track G M4 step 2; `DECISIONS.md`, 2026-11-09, "Track G, ... M4 depth" and "Track G wave 1, the builders' questions"): how far the camera is in front of the playfield plane, in world units, for `engine-render`'s perspective layer groups; none (the default) is the flat view. The game sets it, and changing it is a dolly. It moves nothing else in the camera. `update` refuses one that isn't above 0 and finite. `StateHash` appends a marker byte and the distance only when it is set, so a camera without one hashes exactly as before (both goldens unchanged). Tests: `tests/camera_dolly.rs`, with a 600-step dolly golden to record.
 - **Reading:** `position()`, `goal()` and `velocity()`. `StateHash` covers the changing state but not the rig.
 - **Modes** (`camera.mode`, part 6b). A new mode only sets the goal, so the axis smoothing carries the camera there.
     - `Follow`: the pipeline above.
@@ -210,11 +211,11 @@ Tests:
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation" (M6).
 - **Clips:** shared data in a slice the game keeps, indexed by `ClipId`. Each frame has its own duration (finite, above 0) and a generic image.
-- **Modes:** `Once` holds the last frame; `Loop`; `PingPong` shows the end frames once per turn and loops.
+- **Modes:** `Once` holds the last frame; `Loop`; `PingPong` shows the end frames once per turn and loops; `ReverseOnce` plays backward once and holds the first frame; `ReverseLoop` plays backward again and again (`DECISIONS.md`, 2026-11-09, "Track G wave 1, the builders' questions"). A reverse pass is the frames last to first, so events fire as each is entered.
 - **Player:** lives in the entity and is hashed. It runs on scaled seconds through `Playhead`, multiplied by a speed scale of 0 or more.
 - **Events:** a frame's events fire when the frame is entered, over (previous, now]. The first advance after a start includes the start. `Looped` fires at each wrap, and `Finished` at a once clip's end. Only the destination clip fires events.
 - **Switching:** `play` switches `Immediate`, `Sync` (normalized time) or `AtEnd` (the end of the current pass), and drops the queue. `queue` plays after the pass before it, without using its switch. `offset` is 0 to 1 of the destination's pass.
 - **Weight:** goes from 0 to 1 over the duration from the switch. An interruption restarts it from 0.
 - **Tracks:** one. The data state graph comes later.
-- **Proposed** (the builder's details, awaiting the owner): see the M6 notes in the track G wave 1 report.
+- **Details** (Decided Nov 9, "Track G wave 1, the builders' questions": the builder's details accepted): ping-pong loops with its end frames once a turn; sync and offset are in normalized time, the offset 0 to 1, durations in seconds; `queue` doesn't use its transition's switch; seeking into the middle of a frame doesn't fire that frame's events; at-end from a loop fires `Looped` but not the next pass's first frame; the module is `engine_core::animation`.
 - **Tests:** `tests/animation.rs` and `tests/animation_transitions.rs`.

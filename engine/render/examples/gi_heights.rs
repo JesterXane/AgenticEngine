@@ -306,10 +306,7 @@ mod native {
         let mut renderer = Renderer::with_samples(gpu, 1)?;
         load(gpu, &mut renderer, &[columns], size);
         renderer.set_gi(Some(gi(heights, GiPreset::Medium)))?;
-        let view = View {
-            center: (64.0, 64.0),
-            zoom: 1080.0 / 128.0,
-        };
+        let view = View::new((64.0, 64.0), 1080.0 / 128.0);
         let scene = scene_of(columns, size, view);
         let viewport = (1920.0, 1080.0);
         let mut times = Vec::new();
@@ -377,10 +374,7 @@ mod native {
         let only_cost = std::env::args().nth(2).as_deref() == Some("cost");
         let warp = engine_testkit::pixels::gpu(Rasterizer::Warp)?;
         let target = Target::new(&warp, size);
-        let view = View {
-            center: (64.0, 64.0),
-            zoom: 1.0,
-        };
+        let view = View::new((64.0, 64.0), 1.0);
         println!("accuracy on WARP, full scale, floor texels a texel or more from any column:");
         for (name, heights) in MODES.into_iter().filter(|_| !only_cost) {
             let mut renderer = Renderer::with_samples(&warp, 1)?;

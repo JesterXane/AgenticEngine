@@ -33,10 +33,7 @@ fn sprite() -> Visual {
 /// One world sprite on each of `layers`, plus a screen sprite.
 fn scene(layers: &[i32]) -> Scene {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (40.0, 20.0),
-        zoom: 2.0,
-    });
+    scene.teleport_view(View::new((40.0, 20.0), 2.0));
     for &layer in layers {
         scene.add(
             Pass::World,
@@ -169,13 +166,7 @@ fn groups_with_nothing_to_draw_are_left_out() {
 #[test]
 fn a_group_sees_the_view_through_its_parallax_and_zoom() {
     let frame = scene(&[-20, 0]).frame(1.0, VIEWPORT);
-    assert_eq!(
-        frame.view,
-        View {
-            center: (40.0, 20.0),
-            zoom: 2.0
-        }
-    );
+    assert_eq!(frame.view, View::new((40.0, 20.0), 2.0));
     let mut far = LayerGroup::new(-60..=-10);
     far.parallax = (0.5, 0.25);
     far.zoom = 0.5;
@@ -192,10 +183,7 @@ fn a_group_sees_the_view_through_its_parallax_and_zoom() {
 fn the_frame_carries_the_interpolated_view() {
     let mut scene = scene(&[0]);
     scene.begin_step();
-    scene.set_view(View {
-        center: (60.0, 20.0),
-        zoom: 2.0,
-    });
+    scene.set_view(View::new((60.0, 20.0), 2.0));
     let frame = scene.frame(0.5, VIEWPORT);
     assert_eq!(frame.view.center, (50.0, 20.0));
 }

@@ -84,10 +84,7 @@ fn the_scene_blends_motion_blur_and_cuts_its_samples() {
 #[test]
 fn frames_carry_each_items_step_transforms_and_views() {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (100.0, 50.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((100.0, 50.0), 1.0));
     let parent = scene.add(
         Pass::World,
         None,
@@ -105,10 +102,7 @@ fn frames_carry_each_items_step_transforms_and_views() {
     scene.begin_step();
     scene.set_transform(parent, Transform::at(30.0, 0.0));
     scene.set_transform(child, Transform::at(6.0, 0.0));
-    scene.set_view(View {
-        center: (110.0, 50.0),
-        zoom: 1.0,
-    });
+    scene.set_view(View::new((110.0, 50.0), 1.0));
     let frame = scene.frame(0.25, VIEWPORT);
     let item = &frame.world.items[0];
     assert_eq!(
@@ -132,16 +126,10 @@ fn frames_carry_each_items_step_transforms_and_views() {
 #[test]
 fn parallax_groups_see_both_step_views_through_their_factors() {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (100.0, 50.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((100.0, 50.0), 1.0));
     scene.add(Pass::World, None, -20, sprite(), Transform::IDENTITY);
     scene.begin_step();
-    scene.set_view(View {
-        center: (120.0, 50.0),
-        zoom: 1.0,
-    });
+    scene.set_view(View::new((120.0, 50.0), 1.0));
     let frame = scene.frame(1.0, VIEWPORT);
     let mut far = LayerGroup::new(-30..=-10);
     far.parallax = (0.5, 0.5);
@@ -169,10 +157,7 @@ fn the_step_motion_is_the_current_affine_less_the_previous() {
 #[test]
 fn moving_sprites_carry_their_step_motion_in_viewport_pixels() {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (100.0, 50.0),
-        zoom: 2.0,
-    });
+    scene.teleport_view(View::new((100.0, 50.0), 2.0));
     let mover = scene.add(Pass::World, None, 0, sprite(), Transform::at(0.0, 0.0));
     scene.add(Pass::World, None, 0, sprite(), Transform::at(50.0, 0.0));
     scene.add(Pass::Screen, None, 0, sprite(), Transform::IDENTITY);

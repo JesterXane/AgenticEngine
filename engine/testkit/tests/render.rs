@@ -10,10 +10,7 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 
 fn scene() -> Scene {
     let mut scene = Scene::new();
-    scene.teleport_view(View {
-        center: (100.0, 50.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((100.0, 50.0), 1.0));
     scene.add(
         Pass::World,
         None,

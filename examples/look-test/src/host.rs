@@ -81,10 +81,8 @@ impl Game for LookTest {
         self.push = (self.push + push).clamp(-300.0, 300.0);
         self.time += STEP;
         self.scene.begin_step();
-        self.scene.set_view(View {
-            center: (camera_x(self.time) + self.push, 0.0),
-            zoom: 1.0,
-        });
+        self.scene
+            .set_view(View::new((camera_x(self.time) + self.push, 0.0), 1.0));
         self.scene.set_time(self.time);
     }
 

@@ -108,20 +108,32 @@ impl Pass {
 }
 
 /// What the world pass looks at: `center` is shown at the viewport's middle, `zoom` times
-/// bigger (usually from the engine's camera).
+/// bigger (usually from the engine's camera), with the camera `distance` in front of the
+/// playfield plane (depth 0) for perspective layer groups ([`crate::groups::LayerGroup::depth`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub center: (f64, f64),
     pub zoom: f64,
+    /// In world units; perspective needs it above 0 and finite. None, the default, is flat.
+    pub distance: Option<f64>,
 }
 
 impl View {
+    /// Looking at `center`, `zoom` times bigger, with no distance (the flat view).
+    pub const fn new(center: (f64, f64), zoom: f64) -> View {
+        View {
+            center,
+            zoom,
+            distance: None,
+        }
+    }
+
     /// The engine camera's view: its center (shake offset included) and zoom. A render-sync
     /// system passes this to `set_view` each step, or to `teleport_view` on a cut.
     pub fn from_camera(camera: &engine_core::camera::Camera) -> View {
         View {
-            center: camera.view_center(),
-            zoom: camera.zoom,
+            distance: camera.distance,
+            ..View::new(camera.view_center(), camera.zoom)
         }
     }
 
@@ -156,6 +168,14 @@ pub struct DrawItem {
     pub gi: Option<crate::gi::GiNode>,
     pub outline: Option<crate::halo::Outline>,
     pub glow: Option<crate::halo::Glow>,
+    /// Its Z down the tree ([`Scene::set_z`]; none where nothing above it set one), interpolated,
+    /// and at the previous and current steps.
+    pub z: Option<f64>,
+    pub z_previous: Option<f64>,
+    pub z_current: Option<f64>,
+    /// Its depth for depth fog ([`crate::fog::Fog::at_depth`]): its Z in the scene's frame, plus
+    /// its layer group's depth once [`crate::groups::split`] has placed it in a group.
+    pub depth: Option<f64>,
 }
 
 /// A pass's items in draw order, the map from its space to logical viewport pixels, and its
@@ -270,10 +290,7 @@ pub struct Scene {
 
 impl Default for Scene {
     fn default() -> Self {
-        let view = View {
-            center: (0.0, 0.0),
-            zoom: 1.0,
-        };
+        let view = View::new((0.0, 0.0), 1.0);
         Scene {
             nodes: World::new(),
             roots: [Vec::new(), Vec::new()],
@@ -700,13 +717,14 @@ impl Scene {
         // Each node's parent's transform interpolated, at the previous step and at the current,
         // its parent's Z down the tree, and the outermost sort root's point above it.
         let identity = (Affine::IDENTITY, Affine::IDENTITY, Affine::IDENTITY);
-        type Entry = (Handle, (Affine, Affine, Affine), Option<f64>, Option<SortPoint>);
+        type Zs = (Option<f64>, Option<f64>, Option<f64>);
+        type Entry = (Handle, (Affine, Affine, Affine), Zs, Option<SortPoint>);
         let mut stack: Vec<Entry> = self.roots[pass.index()]
             .iter()
             .rev()
-            .map(|&h| (h, identity, None, None))
+            .map(|&h| (h, identity, (None, None, None), None))
             .collect();
-        while let Some((handle, (parent, parent_previous, parent_current), parent_z, unit)) =
+        while let Some((handle, (parent, parent_previous, parent_current), parent_zs, unit)) =
             stack.pop()
         {
             let node = self.nodes.get(handle).expect("tree links stay valid");
@@ -717,7 +735,12 @@ impl Scene {
             let transform = parent.then_local(local.matrix());
             let previous = parent_previous.then_local(node.previous.matrix());
             let current = parent_current.then_local(node.current.matrix());
-            let z = add_z(parent_z, node.z(alpha));
+            let z = add_z(parent_zs.0, node.z(alpha));
+            let zs = (
+                z,
+                add_z(parent_zs.1, node.z(0.0)),
+                add_z(parent_zs.2, node.z(1.0)),
+            );
             let point = (z, (transform.m[4], transform.m[5]));
             let sort_root = node.sort_root.unwrap_or(node.parent.is_none());
             let unit = unit.or(if sort_root { Some(point) } else { None });
@@ -737,11 +760,15 @@ impl Scene {
                     gi: node.gi,
                     outline: node.outline,
                     glow: node.glow,
+                    z,
+                    z_previous: zs.1,
+                    z_current: zs.2,
+                    depth: z,
                 });
                 points.push(unit.unwrap_or(point));
             }
             let chain = (transform, previous, current);
-            stack.extend(node.children.iter().rev().map(|&h| (h, chain, z, unit)));
+            stack.extend(node.children.iter().rev().map(|&h| (h, chain, zs, unit)));
         }
         if pass == Pass::World && !self.sorting.is_empty() {
             // By layer, then a sorted layer's keys from the biggest (farthest); stable, so equal
@@ -776,6 +803,12 @@ impl Scene {
     /// The frame to draw, `alpha` (0 to 1) of the way from the previous step to the current
     /// one, for a viewport of `viewport` logical pixels.
     pub fn frame(&self, alpha: f64, viewport: (f64, f64)) -> Frame {
+        // The distance blends like the rest where both steps have one; one set this step with
+        // none before holds over the whole step, as Z does.
+        let distance = match (self.view_previous.distance, self.view_current.distance) {
+            (Some(a), Some(b)) => Some(f64::lerp(&a, &b, alpha)),
+            (_, current) => current,
+        };
         let view = View {
             center: <(f64, f64)>::lerp(
                 &self.view_previous.center,
@@ -783,6 +816,7 @@ impl Scene {
                 alpha,
             ),
             zoom: f64::lerp(&self.view_previous.zoom, &self.view_current.zoom, alpha),
+            distance,
         };
         Frame {
             world: self.pass_frame(

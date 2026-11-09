@@ -110,7 +110,13 @@ fn layers_still_come_first_and_only_sorted_layers_sort() {
 fn equal_keys_keep_tree_order() {
     let mut scene = Scene::new();
     for id in [4, 2, 9, 1] {
-        scene.add(Pass::World, None, 0, sprite(id), Transform::at(id as f64, 25.0));
+        scene.add(
+            Pass::World,
+            None,
+            0,
+            sprite(id),
+            Transform::at(id as f64, 25.0),
+        );
     }
     scene.set_sorting(sorting(0..=0, DOWN_IS_NEAR)).unwrap();
     assert_eq!(world(&scene, 1.0), [4, 2, 9, 1], "a stable sort");
@@ -157,9 +163,27 @@ fn z_adds_down_the_tree() {
 fn a_sort_root_sorts_its_whole_subtree_at_its_own_key_in_tree_order() {
     // A character of parts: its root at its feet (y 30), its body and head above.
     let mut scene = Scene::new();
-    let chef = scene.add(Pass::World, None, 0, Visual::Group, Transform::at(0.0, 30.0));
-    scene.add(Pass::World, Some(chef), 0, sprite(1), Transform::at(0.0, -20.0)); // body
-    scene.add(Pass::World, Some(chef), 0, sprite(2), Transform::at(0.0, -28.0)); // head
+    let chef = scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Group,
+        Transform::at(0.0, 30.0),
+    );
+    scene.add(
+        Pass::World,
+        Some(chef),
+        0,
+        sprite(1),
+        Transform::at(0.0, -20.0),
+    ); // body
+    scene.add(
+        Pass::World,
+        Some(chef),
+        0,
+        sprite(2),
+        Transform::at(0.0, -28.0),
+    ); // head
     // A counter whose front edge is at y 20.
     scene.add(Pass::World, None, 0, sprite(9), Transform::at(0.0, 20.0));
     scene.set_sorting(sorting(0..=0, DOWN_IS_NEAR)).unwrap();
@@ -176,11 +200,35 @@ fn a_marked_child_is_a_sort_root_under_an_unmarked_parent() {
     let mut scene = Scene::new();
     let room = scene.add(Pass::World, None, 0, Visual::Group, Transform::IDENTITY);
     assert!(scene.set_sort_root(room, false));
-    let chef = scene.add(Pass::World, Some(room), 0, Visual::Group, Transform::at(0.0, 30.0));
+    let chef = scene.add(
+        Pass::World,
+        Some(room),
+        0,
+        Visual::Group,
+        Transform::at(0.0, 30.0),
+    );
     assert!(scene.set_sort_root(chef, true));
-    scene.add(Pass::World, Some(chef), 0, sprite(1), Transform::at(0.0, -20.0));
-    scene.add(Pass::World, Some(chef), 0, sprite(2), Transform::at(0.0, -28.0));
-    scene.add(Pass::World, Some(room), 0, sprite(9), Transform::at(0.0, 20.0));
+    scene.add(
+        Pass::World,
+        Some(chef),
+        0,
+        sprite(1),
+        Transform::at(0.0, -20.0),
+    );
+    scene.add(
+        Pass::World,
+        Some(chef),
+        0,
+        sprite(2),
+        Transform::at(0.0, -28.0),
+    );
+    scene.add(
+        Pass::World,
+        Some(room),
+        0,
+        sprite(9),
+        Transform::at(0.0, 20.0),
+    );
     scene.set_sorting(sorting(0..=0, DOWN_IS_NEAR)).unwrap();
     assert_eq!(world(&scene, 1.0), [9, 1, 2]);
 }
@@ -189,10 +237,28 @@ fn a_marked_child_is_a_sort_root_under_an_unmarked_parent() {
 fn a_sort_root_inside_another_keeps_the_outer_roots_tree_order() {
     // The outermost sort root decides: its subtree keeps tree order inside.
     let mut scene = Scene::new();
-    let cart = scene.add(Pass::World, None, 0, Visual::Group, Transform::at(0.0, 50.0));
-    let back = scene.add(Pass::World, Some(cart), 0, sprite(1), Transform::at(0.0, 10.0));
+    let cart = scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Group,
+        Transform::at(0.0, 50.0),
+    );
+    let back = scene.add(
+        Pass::World,
+        Some(cart),
+        0,
+        sprite(1),
+        Transform::at(0.0, 10.0),
+    );
     assert!(scene.set_sort_root(back, true));
-    scene.add(Pass::World, Some(cart), 0, sprite(2), Transform::at(0.0, -40.0));
+    scene.add(
+        Pass::World,
+        Some(cart),
+        0,
+        sprite(2),
+        Transform::at(0.0, -40.0),
+    );
     scene.set_sorting(sorting(0..=0, DOWN_IS_NEAR)).unwrap();
     assert_eq!(world(&scene, 1.0), [1, 2]);
 }
@@ -200,7 +266,13 @@ fn a_sort_root_inside_another_keeps_the_outer_roots_tree_order() {
 #[test]
 fn a_subtree_on_several_layers_sorts_within_each_layer() {
     let mut scene = Scene::new();
-    let chef = scene.add(Pass::World, None, 0, Visual::Group, Transform::at(0.0, 30.0));
+    let chef = scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Group,
+        Transform::at(0.0, 30.0),
+    );
     scene.add(Pass::World, Some(chef), 0, sprite(1), Transform::IDENTITY);
     scene.add(Pass::World, Some(chef), 1, sprite(11), Transform::IDENTITY); // a hat on layer 1
     scene.add(Pass::World, None, 0, sprite(2), Transform::at(0.0, 40.0));
@@ -267,7 +339,13 @@ fn the_screen_pass_never_sorts() {
 #[test]
 fn hidden_subtrees_stay_hidden_when_sorted() {
     let mut scene = Scene::new();
-    let chef = scene.add(Pass::World, None, 0, Visual::Group, Transform::at(0.0, 30.0));
+    let chef = scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Group,
+        Transform::at(0.0, 30.0),
+    );
     scene.add(Pass::World, Some(chef), 0, sprite(1), Transform::IDENTITY);
     scene.add(Pass::World, None, 0, sprite(2), Transform::at(0.0, 10.0));
     scene.set_sorting(sorting(0..=0, DOWN_IS_NEAR)).unwrap();
@@ -335,10 +413,7 @@ fn sorting_ranges_come_back_in_layer_order() {
 #[test]
 fn the_recording_backend_sees_the_sorted_order() {
     let mut scene = Scene::new();
-    scene.teleport_view(View {
-        center: (160.0, 90.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((160.0, 90.0), 1.0));
     scene.add(Pass::World, None, 0, sprite(1), Transform::at(0.0, 50.0));
     scene.add(Pass::World, None, 0, sprite(2), Transform::at(0.0, 10.0));
     scene.set_sorting(sorting(0..=0, DOWN_IS_NEAR)).unwrap();
@@ -373,10 +448,7 @@ fn the_coverage_report_follows_the_sorted_order() {
     // sort: the nearer of two overlapping opaque squares contributes, the farther is hidden.
     let viewport = (40.0, 20.0);
     let mut scene = Scene::new();
-    scene.teleport_view(View {
-        center: (20.0, 10.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((20.0, 10.0), 1.0));
     let near = scene.add(Pass::World, None, 0, sprite(1), Transform::at(4.0, 6.0));
     let far = scene.add(Pass::World, None, 0, sprite(2), Transform::at(4.0, 5.0));
     scene.set_sorting(sorting(0..=0, DOWN_IS_NEAR)).unwrap();

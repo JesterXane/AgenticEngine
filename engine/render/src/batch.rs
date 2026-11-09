@@ -409,7 +409,11 @@ pub(crate) struct Shading {
 
 /// An item's fog through `view`, and its lighting: its layer's ambient and its lit amount.
 fn shading(pass: &PassFrame, item: &DrawItem) -> Shading {
-    let here = fog_at(&pass.fog, item.layer);
+    // At a depth, the larger of the height's and the depth's amounts (track G M4, depth fog).
+    let here = fog_at(&pass.fog, item.layer).map(|f| match item.depth {
+        Some(depth) => f.at_depth(depth),
+        None => f,
+    });
     let (mut fog, fog_ramp) = fog_fields(here, &pass.view);
     // In a GI group, fog that is also a medium takes GI's light: its desaturation + 2 says so
     // (M9; `DECISIONS.md`, "fog as a medium").

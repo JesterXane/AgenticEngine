@@ -105,10 +105,7 @@ fn render(gpu: &Gpu, ramp: Ramp, path: Path_) -> (Vec<u8>, Vec<u32>) {
         Path_::Hdr | Path_::Control => {}
     }
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (W as f64 / 2.0, H as f64 / 2.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((W as f64 / 2.0, H as f64 / 2.0), 1.0));
     let finish = Finish {
         dither: path != Path_::Control,
         ..Finish::DEFAULT

@@ -7,8 +7,9 @@
 //!   a player names its clip by [`ClipId`], an index into that slice.
 //! - **Clips:** frames with their own durations in seconds (each above 0) and a generic image
 //!   payload (`engine-render`'s sprite helper maps it to a sprite: one atlas image a frame), played
-//!   [`Mode::Once`] (holding the last frame), [`Mode::Loop`] or [`Mode::PingPong`] (there and back,
-//!   the end frames shown once a turn). A player's speed scale (0 or more) multiplies its time.
+//!   [`Mode::Once`] (holding the last frame), [`Mode::Loop`], [`Mode::PingPong`] (there and back,
+//!   the end frames shown once a turn), [`Mode::ReverseOnce`] (backward, holding the first frame)
+//!   or [`Mode::ReverseLoop`]. A player's speed scale (0 or more) multiplies its time.
 //! - **Events:** a frame's events fire when the frame is entered, over the span from the previous
 //!   time (excluded) to the new time (included), the first advance after a start including the
 //!   start, as [`Playhead::crossed`] does: one long step fires everything it skips, in order, once
@@ -49,9 +50,21 @@ pub enum Mode {
     Loop,
     /// Forward, then back, again and again; the first and last frames show once a turn.
     PingPong,
+    /// Backward once, holding the first frame.
+    ReverseOnce,
+    /// Backward, again and again.
+    ReverseLoop,
 }
 
-/// Frames and how they play. A pass is its frames in order (there and back for ping-pong).
+impl Mode {
+    /// Whether a pass plays once and holds, rather than wrapping.
+    fn once(self) -> bool {
+        matches!(self, Mode::Once | Mode::ReverseOnce)
+    }
+}
+
+/// Frames and how they play. A pass is its frames in order (there and back for ping-pong,
+/// last to first in reverse).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clip<F, E> {
     frames: Vec<ClipFrame<F, E>>,
@@ -73,7 +86,10 @@ impl<F, E> Clip<F, E> {
             );
         }
         let n = frames.len();
-        let mut order: Vec<usize> = (0..n).collect();
+        let mut order: Vec<usize> = match mode {
+            Mode::ReverseOnce | Mode::ReverseLoop => (0..n).rev().collect(),
+            _ => (0..n).collect(),
+        };
         if mode == Mode::PingPong && n > 2 {
             order.extend((1..n - 1).rev());
         }
@@ -108,8 +124,8 @@ impl<F, E> Clip<F, E> {
     /// ping-pong, and held at the end for a once clip.
     fn local(&self, time: f64) -> f64 {
         match self.mode {
-            Mode::Once => time.min(self.length),
-            Mode::Loop | Mode::PingPong => {
+            Mode::Once | Mode::ReverseOnce => time.min(self.length),
+            Mode::Loop | Mode::PingPong | Mode::ReverseLoop => {
                 let mut local = time - (time / self.length).floor() * self.length;
                 if local < 0.0 {
                     local += self.length;
@@ -121,8 +137,8 @@ impl<F, E> Clip<F, E> {
 
     /// The frame shown at `time` seconds from the clip's start.
     pub fn frame_at(&self, time: f64) -> usize {
-        if self.mode == Mode::Once && time >= self.length {
-            return self.frames.len() - 1;
+        if self.mode.once() && time >= self.length {
+            return self.steps[self.steps.len() - 1].1;
         }
         let local = self.local(time);
         let next = self.steps.partition_point(|&(start, _)| start <= local);
@@ -132,8 +148,8 @@ impl<F, E> Clip<F, E> {
     /// The start time for a position `share` (0 to 1) of the way through a pass.
     fn start_at(&self, share: f64) -> f64 {
         match self.mode {
-            Mode::Once => (share * self.length).clamp(0.0, self.length),
-            Mode::Loop | Mode::PingPong => self.local(share * self.length),
+            Mode::Once | Mode::ReverseOnce => (share * self.length).clamp(0.0, self.length),
+            Mode::Loop | Mode::PingPong | Mode::ReverseLoop => self.local(share * self.length),
         }
     }
 
@@ -141,8 +157,8 @@ impl<F, E> Clip<F, E> {
     /// next wrap after `time`.
     fn pass_end(&self, time: f64) -> f64 {
         match self.mode {
-            Mode::Once => self.length.max(time),
-            Mode::Loop | Mode::PingPong => {
+            Mode::Once | Mode::ReverseOnce => self.length.max(time),
+            Mode::Loop | Mode::PingPong | Mode::ReverseLoop => {
                 let mut n = (time / self.length).floor() + 1.0;
                 if (n - 1.0) * self.length > time {
                     n -= 1.0;
@@ -180,13 +196,13 @@ impl<F, E: Clone> Clip<F, E> {
             }
         };
         match self.mode {
-            Mode::Once => {
+            Mode::Once | Mode::ReverseOnce => {
                 frame_events(0.0, &mut fire);
                 if in_span(self.length) {
                     fire(ClipEvent::Finished);
                 }
             }
-            Mode::Loop | Mode::PingPong => {
+            Mode::Loop | Mode::PingPong | Mode::ReverseLoop => {
                 // One pass either side of the span's own, in case its ends round across a wrap;
                 // the span decides what fires.
                 let first_pass = ((from / self.length).floor() as u64).saturating_sub(1);

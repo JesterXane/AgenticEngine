@@ -24,6 +24,7 @@ fn misty() -> Fog {
         amounts: (0.2, 0.6),
         desaturate: 0.3,
         densities: (0.0, 0.0),
+        ..Fog::NONE
     }
 }
 
@@ -88,6 +89,7 @@ fn every_part_of_the_fog_ramps() {
         amounts: (0.4, 1.0),
         desaturate: 0.5,
         densities: (0.0, 0.0),
+        ..Fog::NONE
     };
     let range = FogRange {
         layers: 0..=2,
@@ -289,10 +291,7 @@ fn no_text(_: TextId, _: f64) -> Option<(&'static TextLayout, u32)> {
 fn world_instances_carry_their_layers_fog_with_heights_in_viewport_pixels() {
     let mut scene = Scene::default();
     // World y lands on 2 y - 50 in viewport pixels.
-    scene.teleport_view(View {
-        center: (100.0, 50.0),
-        zoom: 2.0,
-    });
+    scene.teleport_view(View::new((100.0, 50.0), 2.0));
     scene
         .teleport_fog(vec![FogRange::new(-5..=5, misty())])
         .unwrap();
@@ -366,10 +365,7 @@ fn fog_that_is_a_medium_says_so_to_the_shaders_only_in_gi_groups() {
         (true, misty(), 0.3),
     ] {
         let mut scene = Scene::default();
-        scene.teleport_view(View {
-            center: (100.0, 50.0),
-            zoom: 1.0,
-        });
+        scene.teleport_view(View::new((100.0, 50.0), 1.0));
         scene.teleport_fog(vec![FogRange::new(0..=0, fog)]).unwrap();
         scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
         let mut frame = scene.frame(1.0, VIEWPORT);

@@ -174,10 +174,7 @@ pub fn draw_gi_inputs_scene_at(
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     add_gi_shapes(&mut scene, &shapes);
     let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
     let frame = scene.frame(1.0, viewport);
@@ -628,10 +625,7 @@ pub fn draw_gi_glow(
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), zoom));
     let (w, h) = (shape.size.0 as f64, shape.size.1 as f64);
     let visual = Visual::Sprite(Sprite {
         texture: shape.id,
@@ -761,10 +755,7 @@ pub fn draw_gi_lights(gpu: &Gpu, renderer: &mut Renderer, target: &Target, gi: b
     renderer.set_gi(settings).unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     let sprite = |texture, size: f64, art: f64, tint| Sprite {
         texture,
         source: Rect {
@@ -915,10 +906,7 @@ pub fn draw_gi_dust_ray(
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     let [r, g, b] = if ambient { GI_LIT_AMBIENT } else { [0.0; 3] };
     scene
         .set_lighting(vec![LightRange::new(-10..=10, Color::linear(r, g, b, 1.0))])
@@ -1169,10 +1157,7 @@ pub fn draw_gi_lit_scene_fogged(
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     let [r, g, b] = GI_LIT_AMBIENT;
     scene
         .set_lighting(vec![LightRange::new(-10..=10, Color::linear(r, g, b, 1.0))])
@@ -1353,10 +1338,7 @@ pub fn draw_gi_room(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     let half = Color::linear(0.5, 0.5, 0.5, 1.0);
     scene
         .set_lighting(vec![LightRange::new(-10..=4, half)])
@@ -1462,10 +1444,7 @@ pub fn draw_gi_ao(
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     let grey = Color::linear(0.5, 0.5, 0.5, 1.0);
     scene
         .set_lighting(vec![LightRange::new(-10..=10, grey)])
@@ -1541,10 +1520,7 @@ pub fn draw_halos(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     let grey = Color::linear(0.25, 0.25, 0.25, 1.0);
     let squares = [
         (-1, (-48.0, -32.0, 96.0, 64.0), grey),
@@ -1677,10 +1653,7 @@ pub fn draw_gi_guard(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     scene
         .set_lighting(vec![engine_render::light::LightRange::new(
             -10..=10,
@@ -1766,10 +1739,7 @@ pub fn draw_gi_mapped(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     let half = Color::linear(0.5, 0.5, 0.5, 1.0);
     scene
         .set_lighting(vec![engine_render::light::LightRange::new(-10..=10, half)])
@@ -1862,10 +1832,7 @@ fn draw_gi_sphere(
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     let black = Color::linear(0.0, 0.0, 0.0, 1.0);
     scene
         .set_lighting(vec![LightRange::new(-10..=10, black)])
@@ -1945,10 +1912,7 @@ pub fn draw_gi_height(
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (n as f64 / 2.0, n as f64 / 2.0),
-        zoom,
-    });
+    scene.teleport_view(View::new((n as f64 / 2.0, n as f64 / 2.0), zoom));
     let black = Color::linear(0.0, 0.0, 0.0, 1.0);
     scene
         .set_lighting(vec![LightRange::new(-10..=10, black)])
@@ -2164,7 +2128,7 @@ pub fn draw_gi_points_seen(
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View { center, zoom });
+    scene.teleport_view(View::new(center, zoom));
     for (light, place) in lights.iter().zip(at) {
         let visual = Visual::Light(Light::Point(*light));
         scene.add(Pass::World, None, 0, visual, *place);
@@ -2596,7 +2560,7 @@ pub fn draw_gi_pan(
     }
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View { center, zoom: 1.0 });
+    scene.teleport_view(View::new(center, 1.0));
     let [r, g, b] = GI_PAN_AMBIENT;
     let dim = Color::linear(r, g, b, 1.0);
     let place = |tidy: (f64, f64), other: (f64, f64)| {
@@ -2797,7 +2761,7 @@ pub const GI_PAN_SPEEDS: [(f64, u32); 5] =
 
 /// The domain a pan's view has at `center`, as the renderer works it out.
 pub fn gi_pan_domain(center: (f64, f64)) -> engine_render::gi::internal::Domain {
-    let view = View { center, zoom: 1.0 };
+    let view = View::new(center, 1.0);
     let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
     engine_render::gi::internal::domain(view, viewport, 1.0, GI_FULL.quality())
 }
@@ -2965,10 +2929,7 @@ impl GiGrid {
     /// The domain a frame of this scene has.
     pub fn domain(&self) -> engine_render::gi::internal::Domain {
         let (w, h) = (self.size.0 as f64, self.size.1 as f64);
-        let view = View {
-            center: (w / 2.0, h / 2.0),
-            zoom: 1.0,
-        };
+        let view = View::new((w / 2.0, h / 2.0), 1.0);
         engine_render::gi::internal::domain(view, (w, h), 1.0, self.quality)
     }
 
@@ -2986,10 +2947,7 @@ impl GiGrid {
     /// Draws one frame, `lit` false leaving the emitters dark, as a lamp switched off.
     pub fn draw_lit(&self, gpu: &Gpu, renderer: &mut Renderer, target: &Target, lit: bool) {
         let (w, h) = (self.size.0 as f64, self.size.1 as f64);
-        let view = View {
-            center: (w / 2.0, h / 2.0),
-            zoom: 1.0,
-        };
+        let view = View::new((w / 2.0, h / 2.0), 1.0);
         self.draw_view(gpu, renderer, target, lit, view);
     }
 
@@ -3962,10 +3920,7 @@ pub fn draw_gi_small_emitter(
         .unwrap();
     let mut scene = Scene::default();
     super::untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (128.0, 128.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((128.0, 128.0), 1.0));
     let sprite = Visual::Sprite(Sprite {
         size: (size, size),
         anchor: (0.5, 0.5),
@@ -4059,10 +4014,7 @@ pub fn draw_gi_height_wall(
     scene
         .set_lighting(vec![LightRange::new(-10..=10, Color::BLACK)])
         .unwrap();
-    scene.teleport_view(View {
-        center: (20.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((20.0, 0.0), 1.0));
     let floor = Visual::Sprite(Sprite {
         size: (200.0, 120.0),
         ..white_sprite(1.0, Color::WHITE)
@@ -4176,10 +4128,7 @@ pub fn gi_height_visibility(gpu: &Gpu, heights: engine_render::gi::GiHeights) ->
         super::untoned(&mut s);
         s.set_lighting(vec![LightRange::new(-10..=10, Color::BLACK)])
             .unwrap();
-        s.teleport_view(View {
-            center: (w as f64 / 2.0, h as f64 / 2.0),
-            zoom: 1.0,
-        });
+        s.teleport_view(View::new((w as f64 / 2.0, h as f64 / 2.0), 1.0));
         for (k, (height, _)) in set.iter().enumerate() {
             let visual = Visual::Sprite(Sprite {
                 texture: TextureId(970 + k as u32),
@@ -4333,10 +4282,7 @@ pub fn draw_gi_two_groups(gpu: &Gpu, renderer: &mut Renderer, target: &Target, d
     scene
         .set_lighting(vec![LightRange::new(-20..=10, Color::BLACK)])
         .unwrap();
-    scene.teleport_view(View {
-        center: (20.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((20.0, 0.0), 1.0));
     // A floor in each group, taking no part in GI but its light: a group with nothing drawn has
     // no domain.
     if renderer.region(GI_WHITE).is_none() {

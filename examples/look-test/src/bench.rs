@@ -912,10 +912,7 @@ pub const GI_LIGHT_COUNTS: [usize; 5] = [0, 1, 10, 100, 1000];
 /// emitters at seeded positions and colors inside the view.
 pub fn gi_light_scene(kind: GiLightKind, n: usize, viewport: (f64, f64), time: f64) -> Scene {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     let dim = Color::linear(0.05, 0.05, 0.06, 1.0);
     scene
         .set_lighting(vec![LightRange::new(-10..=10, dim)])

@@ -238,10 +238,7 @@ fn whole(side: f64) -> Rect {
 
 fn base(ambient: f32) -> Result<Scene, String> {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     let dim = Color::linear(ambient, ambient, ambient, 1.0);
     scene.teleport_lighting(vec![LightRange::new(-10..=10, dim)])?;
     Ok(scene)

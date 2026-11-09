@@ -115,10 +115,7 @@ fn renderer(gpu: &Gpu) -> Result<Renderer, String> {
 /// The room: a lit back wall between a dark roof and floor.
 fn room() -> Result<Scene, String> {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     scene.teleport_finish(Finish {
         exposure: 0.0,
         tone_map: true,

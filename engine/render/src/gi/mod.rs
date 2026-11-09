@@ -200,6 +200,25 @@ pub struct GiInjection {
     /// as a light that far off the plane, spreading smoothly, rather than where it stands. 0 keeps
     /// it on the plane. Emitting art arrives on the plane either way.
     pub gap: f32,
+    /// Whether the gap comes from the two groups' depths ([`GiInjection::gap_between`];
+    /// `DECISIONS.md`, 2026-11-09, "Track G, ... M4 depth"): set by [`GiDomain::inject`], which
+    /// passes no gap; [`GiDomain::inject_at`]'s gap is the game's.
+    pub gap_from_depths: bool,
+}
+
+impl GiInjection {
+    /// The gap from group `from` to group `to`: their depths' difference in world units when the
+    /// injection takes its gap from depths and both groups have one, else [`GiInjection::gap`].
+    pub fn gap_between(
+        &self,
+        from: &crate::groups::LayerGroup,
+        to: &crate::groups::LayerGroup,
+    ) -> f32 {
+        match (self.gap_from_depths, from.depth, to.depth) {
+            (true, Some(a), Some(b)) => (b - a).abs() as f32,
+            _ => self.gap,
+        }
+    }
 }
 
 impl GiDomain {
@@ -222,7 +241,8 @@ impl GiDomain {
     }
 
     /// The same groups, with group `from`'s emitters and lights also lighting group `to`'s
-    /// domain at `strength` (option D).
+    /// domain at `strength` (option D): on `to`'s plane, or across the two groups' depth
+    /// difference when both have a depth.
     pub fn inject(mut self, from: usize, to: usize, strength: f32) -> GiDomain {
         self.injections.push(GiInjection {
             from,
@@ -230,6 +250,7 @@ impl GiDomain {
             strength,
             art: strength,
             gap: 0.0,
+            gap_from_depths: true,
         });
         self
     }
@@ -243,6 +264,7 @@ impl GiDomain {
             strength,
             art: strength,
             gap,
+            gap_from_depths: false,
         });
         self
     }

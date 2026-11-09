@@ -165,10 +165,7 @@ fn haze_fades_out_at_its_edges() {
 #[test]
 fn distortions_batch_apart_and_never_on_screen() {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (100.0, 50.0),
-        zoom: 2.0,
-    });
+    scene.teleport_view(View::new((100.0, 50.0), 2.0));
     let ring = Distortion::Ring {
         radius: 10.0,
         width: 4.0,
@@ -344,10 +341,7 @@ fn the_scene_keeps_sway_and_blends_wind() {
 #[test]
 fn swaying_sprites_carry_their_shift_and_draw_apart() {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (100.0, 50.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((100.0, 50.0), 1.0));
     scene.teleport_time(0.5);
     scene.add(
         Pass::World,

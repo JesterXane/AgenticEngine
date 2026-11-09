@@ -58,11 +58,14 @@ fn a_frame_image_is_a_sprite_of_its_whole_image() {
 fn the_node_shows_the_players_frame_each_step() {
     let clips = clips();
     let mut scene = Scene::new();
-    scene.teleport_view(View {
-        center: (160.0, 90.0),
-        zoom: 1.0,
-    });
-    let node = scene.add(Pass::World, None, 0, Visual::Group, Transform::at(100.0, 120.0));
+    scene.teleport_view(View::new((160.0, 90.0), 1.0));
+    let node = scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Group,
+        Transform::at(100.0, 120.0),
+    );
     let mut player = Player::new(ClipId(0));
     let mut backend = RecordingBackend::default();
     for _ in 0..5 {

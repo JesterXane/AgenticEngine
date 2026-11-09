@@ -219,6 +219,54 @@ fn players_hash_their_state() {
     );
 }
 
+#[test]
+fn reverse_once_plays_backward_and_holds_the_first_frame() {
+    // `DECISIONS.md`, 2026-11-09, "Track G wave 1, the builders' questions": `ReverseOnce`.
+    let clip = walk(Mode::ReverseOnce);
+    assert_eq!(clip.length(), 1.0);
+    // Backward: 12 for 0.25 s, then 11 for 0.5, then 10 for 0.25.
+    let at = |t| clip.frame_at(t);
+    assert_eq!(
+        [
+            at(0.0),
+            at(0.2499),
+            at(0.25),
+            at(0.7499),
+            at(0.75),
+            at(1.0),
+            at(5.0)
+        ],
+        [2, 2, 1, 1, 0, 0, 0]
+    );
+    let clips = [clip];
+    let mut player = Player::new(WALK);
+    assert_eq!(short(&player.advance(&clips, 10.0)), [3, 2, 1, 200]);
+    assert_eq!(*player.image(&clips), 10, "it holds the first frame");
+    assert!(player.advance(&clips, 1.0).is_empty());
+}
+
+#[test]
+fn reverse_loop_plays_backward_again_and_again() {
+    let clip = walk(Mode::ReverseLoop);
+    assert_eq!(clip.length(), 1.0);
+    let at = |t| clip.frame_at(t);
+    assert_eq!([at(1.0), at(1.25), at(1.8), at(2.0)], [2, 1, 0, 2]);
+    let clips = [clip];
+    let mut player = Player::new(WALK);
+    assert_eq!(
+        short(&player.advance(&clips, 2.0)),
+        [3, 2, 1, 100, 3, 2, 1, 100, 3]
+    );
+    // Many small steps land where one long one does.
+    let mut steps = Player::new(WALK);
+    let mut fired = Vec::new();
+    for _ in 0..16 {
+        fired.extend(steps.advance(&clips, 0.125));
+    }
+    assert_eq!(short(&fired), [3, 2, 1, 100, 3, 2, 1, 100, 3]);
+    assert_eq!(steps.frame(&clips), player.frame(&clips));
+}
+
 // Frame events (step 1b).
 
 #[test]

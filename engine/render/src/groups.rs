@@ -4,12 +4,19 @@
 //! scroll slower than the playfield and a near one faster. World layers outside every group
 //! draw in implicit groups (scale 1, no parallax or zoom) between them, keeping layer order.
 //!
+//! A group can have a depth (`DECISIONS.md`, 2026-11-09, "Track G, ... M4 depth" and "Track G
+//! wave 1, the builders' questions"): with the view's distance `D` in front of the playfield plane
+//! and the group `d` behind it, it draws at `s = D / (D + d)` and scrolls by `s`, its art-directed
+//! factors multiplying: its view is (center · parallax, zoom · s · zoom factor). A group at or
+//! behind the camera isn't drawn. A billboard group also draws each node at its Z, at
+//! `D / (D + d + z)` about the view's center, still facing the camera.
+//!
 //! A group can be blurred (`DECISIONS.md`, "Per-group blur and per-layer fog"): a separable
 //! Gaussian over its target, with sigma a third of its radius, sampled in bilinear pairs
 //! ([`blur_taps`]). A blurred group renders a guard band beyond the viewport ([`guard_band`]),
 //! so art coming in from off screen blurs in rather than appearing at the edge.
 
-use crate::scene::{Frame, PassFrame, View};
+use crate::scene::{DrawItem, Frame, PassFrame, View};
 use crate::transform::Affine;
 use engine_core::math::exp;
 use std::ops::RangeInclusive;
@@ -53,6 +60,13 @@ pub struct LayerGroup {
     pub bloom: f64,
     /// Ambient occlusion from the GI field, in a GI group; none by default.
     pub ambient_occlusion: AmbientOcclusion,
+    /// How far behind the playfield plane the group lies, in world units (finite; negative is in
+    /// front): under a view with a distance it draws in perspective. None, the default, keeps the
+    /// group flat, as before.
+    pub depth: Option<f64>,
+    /// Whether nodes with a Z draw at their own depth inside the group (billboard Z): only in a
+    /// group with a depth, under a view with a distance. Off by default.
+    pub billboard: bool,
 }
 
 impl LayerGroup {
@@ -69,25 +83,84 @@ impl LayerGroup {
                 strength: 0.0,
                 radius: AO_RADIUS,
             },
+            depth: None,
+            billboard: false,
         }
     }
 
-    /// What the group sees of the camera's `view`.
+    /// The scale the group's depth gives it under `view`: `D / (D + depth)` with a depth and a
+    /// distance `D` above 0 and finite, else 1; none when the group is at or behind the camera,
+    /// so it isn't drawn.
+    pub fn depth_scale(&self, view: View) -> Option<f64> {
+        match (self.depth, perspective(view)) {
+            (Some(depth), Some(distance)) => {
+                let far = distance + depth;
+                if far > 0.0 {
+                    Some(distance / far)
+                } else {
+                    None
+                }
+            }
+            _ => Some(1.0),
+        }
+    }
+
+    /// What the group sees of the camera's `view`: its center times the parallax and its zoom
+    /// times the depth's scale and the zoom factor (a group at or behind the camera, which isn't
+    /// drawn, takes no depth scale).
     pub fn view(&self, view: View) -> View {
+        let s = self.depth_scale(view).unwrap_or(1.0);
         View {
             center: (
                 view.center.0 * self.parallax.0,
                 view.center.1 * self.parallax.1,
             ),
-            zoom: view.zoom * self.zoom,
+            zoom: view.zoom * s * self.zoom,
+            distance: view.distance,
         }
     }
+
+    /// Projects a billboard group's `item` by its Z at each step (see the module's notes), seen
+    /// through `views` (interpolated, previous, current). False when it is at or behind the camera.
+    fn billboard(&self, item: &mut DrawItem, views: [View; 3]) -> bool {
+        let Some(depth) = self.depth else {
+            return true;
+        };
+        let project = |view: View, z: Option<f64>, transform| {
+            let (Some(distance), Some(z)) = (perspective(view), z) else {
+                return Some(transform);
+            };
+            let far = distance + depth;
+            let to = far + z;
+            if !(far > 0.0 && to > 0.0) {
+                return None;
+            }
+            let r = far / to;
+            let (x, y) = self.view(view).center;
+            let about = Affine {
+                m: [r, 0.0, 0.0, r, x * (1.0 - r), y * (1.0 - r)],
+            };
+            Some(about.then_local(transform))
+        };
+        let Some(transform) = project(views[0], item.z, item.transform) else {
+            return false;
+        };
+        item.previous = project(views[1], item.z_previous, item.previous).unwrap_or(transform);
+        item.current = project(views[2], item.z_current, item.current).unwrap_or(transform);
+        item.transform = transform;
+        true
+    }
+}
+
+/// A view's distance where perspective can use it: above 0 and finite.
+fn perspective(view: View) -> Option<f64> {
+    view.distance.filter(|d| *d > 0.0 && d.is_finite())
 }
 
 /// Checks `groups` and returns them sorted back to front, with their scales rounded to
 /// sixteenths. Ranges must not be empty or overlap; scales must be [`MIN_SCALE`] to 1; zooms
 /// above zero; parallax finite; blur finite and at least 0; bloom 0 to 1; ambient occlusion's
-/// strength 0 to 1 and its radius finite and at least 0.
+/// strength 0 to 1 and its radius finite and at least 0; depths finite.
 pub fn validate(groups: &[LayerGroup]) -> Result<Vec<LayerGroup>, String> {
     let mut checked = Vec::with_capacity(groups.len());
     for group in groups {
@@ -127,6 +200,12 @@ pub fn validate(groups: &[LayerGroup]) -> Result<Vec<LayerGroup>, String> {
                 group.bloom
             ));
         }
+        if group.depth.is_some_and(|d| !d.is_finite()) {
+            return Err(format!(
+                "a group's depth must be finite, not {:?}",
+                group.depth
+            ));
+        }
         let ao = group.ambient_occlusion;
         if !((0.0..=1.0).contains(&ao.strength) && ao.radius.is_finite() && ao.radius >= 0.0) {
             return Err(format!(
@@ -160,11 +239,29 @@ pub struct GroupFrame {
 }
 
 /// Splits `frame`'s world pass by `groups` (checked by [`validate`]), back to front. Groups
-/// with nothing to draw are left out. The screen pass is drawn apart, after the groups.
+/// with nothing to draw, or at or behind the camera, are left out. A group's items get its depth
+/// added to theirs, and a billboard group's items are projected by their Z. The screen pass is
+/// drawn apart, after the groups.
 pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<GroupFrame> {
     let mut out: Vec<(Option<usize>, GroupFrame)> = Vec::new();
+    let views = [frame.view, frame.views.0, frame.views.1];
     for item in &frame.world.items {
         let index = groups.iter().position(|g| g.layers.contains(&item.layer));
+        let mut item = item.clone();
+        if let Some(g) = index.map(|i| &groups[i]) {
+            if g.depth_scale(frame.view).is_none() {
+                continue;
+            }
+            item.depth = match (g.depth, item.z) {
+                (Some(d), Some(z)) => Some(d + z),
+                (Some(d), None) => Some(d),
+                (None, z) => z,
+            };
+            if g.billboard && !g.billboard(&mut item, views) {
+                continue;
+            }
+        }
+        let item = &item;
         match out.last_mut() {
             Some((last, group)) if *last == index => {
                 group.frame.world.items.push(item.clone());
@@ -178,7 +275,11 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                     Some(i) => {
                         let g = &groups[i];
                         let view = g.view(frame.view);
-                        let step = |v: View| g.view(v).matrix(viewport);
+                        // A step at or behind the camera takes this frame's view.
+                        let step = |v: View| match g.depth_scale(v) {
+                            Some(_) => g.view(v).matrix(viewport),
+                            None => view.matrix(viewport),
+                        };
                         let views = (step(frame.views.0), step(frame.views.1));
                         (g.clone(), view, view.matrix(viewport), views)
                     }

@@ -61,14 +61,29 @@ fn room() -> Scene {
         ..Finish::DEFAULT
     };
     scene.teleport_finish(finish).unwrap();
-    scene.teleport_view(View {
-        center: (48.0, 32.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((48.0, 32.0), 1.0));
     let world = Pass::World;
-    scene.add(world, None, 0, standing(FRONT, (8.0, 16.0)), Transform::at(56.0, 44.0));
-    scene.add(world, None, 0, standing(COUNTER, (32.0, 8.0)), Transform::at(48.0, 36.0));
-    scene.add(world, None, 0, standing(BEHIND, (8.0, 16.0)), Transform::at(40.0, 30.0));
+    scene.add(
+        world,
+        None,
+        0,
+        standing(FRONT, (8.0, 16.0)),
+        Transform::at(56.0, 44.0),
+    );
+    scene.add(
+        world,
+        None,
+        0,
+        standing(COUNTER, (32.0, 8.0)),
+        Transform::at(48.0, 36.0),
+    );
+    scene.add(
+        world,
+        None,
+        0,
+        standing(BEHIND, (8.0, 16.0)),
+        Transform::at(40.0, 30.0),
+    );
     scene
         .set_sorting(vec![LayerSort {
             layers: 0..=0,

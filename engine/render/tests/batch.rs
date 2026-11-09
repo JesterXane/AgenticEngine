@@ -249,10 +249,7 @@ fn an_empty_frame_has_no_draws() {
 #[test]
 fn the_instance_maps_the_unit_quad_through_anchor_size_node_and_view() {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (100.0, 50.0),
-        zoom: 2.0,
-    });
+    scene.teleport_view(View::new((100.0, 50.0), 2.0));
     let s = Sprite {
         texture: TextureId(3),
         source: Rect {
@@ -403,10 +400,7 @@ fn sprites_and_meshes_alternate_in_draw_order() {
 #[test]
 fn a_mesh_instance_is_its_node_through_the_view_with_its_tint() {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (100.0, 50.0),
-        zoom: 2.0,
-    });
+    scene.teleport_view(View::new((100.0, 50.0), 2.0));
     scene.add(Pass::World, None, 0, mesh(3), at(110.0, 1.5));
     let b = batch(&scene.frame(1.0, VIEWPORT), region, meshes, no_text);
     let i = b.instances[0];
@@ -550,10 +544,7 @@ fn shadows_draw_before_the_fills_and_carry_the_outline_width() {
 fn the_screen_scale_of_a_texel_follows_the_view_and_node() {
     let plain = text_layout("I", |_| {});
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 2.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 2.0));
     let mut node = Transform::IDENTITY;
     node.scale = (3.0, 3.0);
     scene.add(Pass::World, None, 0, text(1), node);
@@ -622,16 +613,14 @@ fn world_text_carries_its_layers_fog_and_screen_text_none() {
     let laid_out = text_layout("Hi", |_| {});
     let lookup = |_: TextId, _: f64| Some((&laid_out, 0));
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (100.0, 50.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((100.0, 50.0), 1.0));
     let fog = Fog {
         color: Color::linear(0.1, 0.2, 0.3, 1.0),
         heights: (10.0, 20.0),
         amounts: (0.25, 0.5),
         desaturate: 0.75,
         densities: (0.0, 0.0),
+        ..Fog::NONE
     };
     scene.teleport_fog(vec![FogRange::new(0..=0, fog)]).unwrap();
     scene.add(Pass::World, None, 0, text(1), Transform::IDENTITY);

@@ -377,6 +377,7 @@ pub fn far_fog() -> FogRange {
         amounts: (0.15, 0.55),
         desaturate: 0.35,
         densities: (0.0, 0.0),
+        ..Fog::NONE
     };
     LayerRamp {
         layers: -200..=-100,
@@ -393,6 +394,7 @@ pub fn night_fog() -> Vec<FogRange> {
         amounts: (0.25, 0.6),
         desaturate: 0.5,
         densities: (0.0, 0.0),
+        ..Fog::NONE
     };
     let mist = Fog {
         color: srgb(30, 40, 72),
@@ -400,6 +402,7 @@ pub fn night_fog() -> Vec<FogRange> {
         amounts: (0.3, 0.7),
         desaturate: 0.4,
         densities: (0.0, 0.0),
+        ..Fog::NONE
     };
     vec![
         LayerRamp {
@@ -544,10 +547,7 @@ pub fn diorama_night(time: f64) -> Scene {
 
 fn build(time: f64, night: bool) -> Scene {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (camera_x(time - STEP), 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((camera_x(time - STEP), 0.0), 1.0));
     scene.teleport_time(time - STEP);
     let world = Pass::World;
     let white = Color::WHITE;
@@ -766,10 +766,7 @@ fn build(time: f64, night: bool) -> Scene {
 
     // One step of the pan.
     scene.begin_step();
-    scene.set_view(View {
-        center: (camera_x(time), 0.0),
-        zoom: 1.0,
-    });
+    scene.set_view(View::new((camera_x(time), 0.0), 1.0));
     scene.set_time(time);
     scene
 }

@@ -912,7 +912,7 @@ fn a_domain_covers_the_view_and_margin_on_whole_texels() {
     // the texel 1 / (zoom × pixels per logical pixel × scale) world units with the zoom rounded
     // to a power of two (design 4.2).
     let medium = GiPreset::Medium.quality();
-    let at = |center, zoom| View { center, zoom };
+    let at = |center, zoom| View::new(center, zoom);
     let d = domain(at((0.0, 0.0), 1.0), (320.0, 180.0), 1.0, medium);
     assert_eq!(d.texel, 2.0);
     assert_eq!(
@@ -1062,10 +1062,7 @@ fn gi_batches_carry_each_item_in_domain_texels_with_its_role() {
     );
     let frame = scene.frame(1.0, VIEWPORT);
     let d = domain(
-        View {
-            center: (0.0, 0.0),
-            zoom: 1.0,
-        },
+        View::new((0.0, 0.0), 1.0),
         VIEWPORT,
         1.0,
         GiPreset::Medium.quality(),
@@ -1136,10 +1133,7 @@ fn gi_batches_keep_sway_and_draw_overridden_text() {
         .unwrap();
     let frame = scene.frame(1.0, VIEWPORT);
     let d = domain(
-        View {
-            center: (0.0, 0.0),
-            zoom: 1.0,
-        },
+        View::new((0.0, 0.0), 1.0),
         VIEWPORT,
         1.0,
         GiPreset::Medium.quality(),
@@ -1549,7 +1543,7 @@ fn a_domains_size_doesnt_change_while_panning() {
     use engine_render::gi::internal::domain;
     use engine_render::scene::View;
     let quality = GiPreset::Medium.quality();
-    let size = |center| domain(View { center, zoom: 1.0 }, (320.0, 180.0), 1.0, quality).size;
+    let size = |center| domain(View::new(center, 1.0), (320.0, 180.0), 1.0, quality).size;
     let first = size((0.0, 0.0));
     for k in 0..400 {
         let t = k as f64 * 0.137;
@@ -1558,15 +1552,7 @@ fn a_domains_size_doesnt_change_while_panning() {
     // And it still covers the view plus its margin, wherever the view is.
     for k in 0..400 {
         let t = k as f64 * 0.137;
-        let d = domain(
-            View {
-                center: (t, 0.0),
-                zoom: 1.0,
-            },
-            (320.0, 180.0),
-            1.0,
-            quality,
-        );
+        let d = domain(View::new((t, 0.0), 1.0), (320.0, 180.0), 1.0, quality);
         assert!(d.origin.0 <= t - 240.0, "{t}: {d:?}");
         assert!(
             d.origin.0 + d.size.0 as f64 * d.texel >= t + 240.0,
@@ -1722,10 +1708,7 @@ fn small_glowing_shapes_become_discs_up_to_the_budget() {
     scene
         .set_sway(swaying, Some(Sway::new(1.0, 1.0, 10.0)))
         .unwrap();
-    let view = View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    };
+    let view = View::new((0.0, 0.0), 1.0);
     let quality = GiPreset::High.quality();
     let d = domain(view, (960.0, 540.0), 2.0, quality);
     let frame = scene.frame(1.0, (960.0, 540.0));

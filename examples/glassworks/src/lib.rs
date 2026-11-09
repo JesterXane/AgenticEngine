@@ -1047,7 +1047,7 @@ pub const BACK_AMBIENT: Color = Color {
 /// The level at `time`, seen from `center` at `zoom`.
 pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     let mut scene = Scene::default();
-    scene.teleport_view(View { center, zoom });
+    scene.teleport_view(View::new(center, zoom));
     scene.teleport_time(time);
     // The workshop's ambient is the sky: GI lets it in only where the sky is seen, down through
     // the hall's skylights, so it is bright, as daylight is beside the dark inside.
@@ -1064,6 +1064,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         amounts: (0.15, 0.55),
         desaturate: 0.3,
         densities: (0.0, 0.0),
+        ..Fog::NONE
     };
     // Mist low over the water (3b-GI M9): a GI medium that dims what crosses it and glows where lit.
     let mist = Fog {
@@ -1072,6 +1073,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         amounts: (0.0, 0.3),
         desaturate: 0.1,
         densities: (0.0, 0.004),
+        ..Fog::NONE
     };
     let mut fog = vec![FogRange::new(FAR_LAYER - 10..=FAR_LAYER + 10, haze)];
     if NATIVE_MEDIA {

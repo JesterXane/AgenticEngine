@@ -33,7 +33,8 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
     - `Text` has a `TextId` (laid out by the renderer's `set_text`) and a tint, drawn from the node's origin in text units.
     - `Light` (world pass only; the scene leaves it out of the screen pass) adds into its layer group's light buffer and draws nothing in the scene. `Ray` is a shaft of light drawn additively (see "Lighting I").
     - `Distortion` (world pass only) bends what's behind it in its layer group and draws nothing itself (see "Distortion and sway").
-- **Camera:** `View::from_camera(&camera)` is the engine camera's view center (shake offset included) and zoom. A render-sync system passes it to `set_view` each step, or to `teleport_view` on a cut.
+- **Camera:** `View::from_camera(&camera)` is the engine camera's view center (shake offset included), zoom and distance. A render-sync system passes it to `set_view` each step, or to `teleport_view` on a cut.
+- **`View::new(center, zoom)`** makes a flat view (no distance); every `View` in the engine, its tests and examples is made this way or by struct update, so new fields don't break them (`DECISIONS.md`, 2026-11-09, "Track G wave 1, the builders' questions"). `distance` (see "Depth and perspective") blends between steps where both steps have one; one set with none before holds over the step.
 - **Interpolation:** `begin_step()` copies each node's (and the view's) current transform to its previous one, and `set_*` changes the current. `frame(alpha, viewport)` blends by alpha, so motion is smooth at display rates above the step rate. `teleport` and `teleport_view` skip the blend.
 - **Lighting:** `set_lighting(ranges)` and `teleport_lighting(ranges)` set the world's ambient light ranges (checked by `light::validate`), blended or cut between steps like fog; `lighting()` gives them. `set_lit(handle, amount)`: how much light and ambient change a node, 0 (emissive) to 1 (the default), clamped, NaN counting as 1. `set_time(seconds)` and `teleport_time(seconds)`: the scene's time, blended between steps, for animated looks such as rays' dust.
 - **Motion blur:** `set_motion_blur(blur)` and `teleport_motion_blur(blur)` (checked; blended between steps with the samples cut; `motion_blur()` gives it), off by default. Each `DrawItem` also carries its transform at the previous and current steps (`previous`, `current`), each `PassFrame` its views at both (`views`; identity for the screen pass), and the `Frame` the camera's `View` at both (`views`); layer groups see both through their parallax and zoom (see "Motion blur").
@@ -478,9 +479,33 @@ Tests: `tests/color_transform.rs`, `tests/scene.rs`.
 - **Sort roots** (as Unity's Sorting Group): a sort root's whole subtree sorts at the root's key and keeps tree order inside. Root nodes are sort roots unless `set_sort_root(handle, false)` unmarks them; other nodes only when marked. The outermost sort root above an item decides; an item under none sorts alone.
 - **Order:** by layer, then within a sorted layer by key, with a stable sort, so equal keys (−0 counts as 0) and unsorted layers keep tree order. With no sorted layers the order is exactly as before.
 - **Where:** in `Scene::pass_frame`, so the recording backend, the coverage report, the lint, halos and GI batching all see the one order. GI's inject pass blends albedo in that order, back to front.
-- **My details** (owner to confirm): the sort settings are per layer range on the scene, since the sort runs where layer groups aren't known; sorting is world-only; nested sort roots don't sort inside an outer one.
+- **Details** (Decided Nov 9, "Track G wave 1, the builders' questions": the builder's details accepted): the sort settings are per layer range on the scene, since the sort runs where layer groups aren't known; sorting is world-only; nested sort roots don't sort inside an outer one; Z is an `Option`, so "Z if set" can be told apart, with `teleport_z` beside `set_z`.
 
 Tests: `tests/sorting.rs` (order by key then tree order, Z and its inheritance, sort roots, blending and teleporting, refusals, the recording backend, the coverage report, GI batching) and `tests/gpu_sorting.rs` (a three-quarter room with figures behind and in front of a counter, WARP and lavapipe; goldens to record).
+
+## Depth and perspective (`groups`, `scene`, track G M4 steps 1, 2 and 5)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G, ... M4 depth" (M4-Q1, Q2, Q4) and "Track G wave 1, the builders' questions" (the distance on `View`; groups scroll by s).
+
+- **The camera's distance:** `View::distance` (and `engine_core::camera::Camera::distance`, passed by `View::from_camera`): how far the camera is in front of the playfield plane (depth 0), in world units. Perspective uses it only above 0 and finite; otherwise, or with none, the view is flat. A dolly is the game changing it.
+- **A group's depth:** `LayerGroup::depth` (finite, checked by `validate`; negative is in front of the playfield). With a distance `D`, `depth_scale(view)` is `s = D / (D + depth)` (1 without a depth or a distance), and the group's view is (center · parallax, zoom · s · zoom factor) at the frame's view and at both steps: true perspective with factors 1, the art-directed factors multiplying. A painted backdrop keeps its painted size with zoom `1/s`.
+- **At or behind the camera** (`D + depth` at most 0): `depth_scale` is none and `split` leaves the group's items out; a step's view there takes the frame's.
+- **Billboard Z:** `LayerGroup::billboard` (off by default; only in a group with a depth, under a distance): `split` draws a node at its Z at `D / (D + depth + z)`, which is the group's scale times `(D + depth) / (D + depth + z)` about the group's view center (the vanishing point), still facing the camera. Each item's map stays a 2D affine, so instances, shaders and GI's affine views are unchanged; its previous and current transforms are projected at their own steps, so motion follows. A node at or behind the camera isn't drawn. Light between billboard nodes ignores their Z (the group stays one GI plane).
+- **Draw items** carry `z`, `z_previous` and `z_current` (Z down the tree) and `depth`: Z in the scene's frame, plus the group's depth once split (for depth fog).
+- **GI across depth:** `GiDomain::inject` (no gap given) now marks its injection `gap_from_depths`, and `GiInjection::gap_between(from, to)` is the two groups' depth difference when both have a depth, else the stored gap; the renderer uses it. `inject_at`'s gap is the game's, even 0. GI under a dolly is M5's (M4-Q14): today a depth group's GI domain size follows the zoom, so a dolly remakes its targets, which `tests/gi_depth.rs` pins.
+- **Not built:** group blur from depth (M4 step 7: no curve decided), the depth pass (step 8, after the sorting prototype).
+
+Tests: `tests/depth.rs` (defaults, s exactly, factors multiplying, groups at or behind the camera, refusals, the dolly at both steps, the camera's distance, billboard Z in front and behind, relative to the group, unchanged without Z or billboarding, motion from projected affines, items' Z and depth), `tests/gi_depth.rs` (the derived gap, the game's gap winning, the dolly pin), `tests/gpu_depth.rs` (a perspective diorama and billboard Z, WARP and lavapipe; goldens to record).
+
+## Depth fog (`fog`, `batch`, track G M4 step 6)
+
+**Decided** (Nov 9): the same rows (M4-Q11 A: per instance by Z).
+
+- **`Fog::depths` and `depth_amounts`:** a fog also runs between two depths (equal depths: the first amount everywhere), 0 by default (no depth fog). `validate` checks depths finite and depth amounts 0 to 1; frames blend them like the rest.
+- **Per instance:** `amount_at_depth(depth)`; an item's fog is `at_depth(item.depth)`: the height ramp raised to at least the depth's amount, still one clamped ramp (moved to start where the ramp crosses that amount, or flat when the amount tops the ramp), so the shader's amount is the larger of the two at every height. It is folded on the CPU into the instance's existing fog fields, so shaders and the instance layout are unchanged. GI's densities keep the fog's own heights.
+- Without depth fog, or below the ramp, the fog is exactly as before; items without a depth get none; the screen pass has no fog.
+
+Tests: `tests/depth_fog.rs` (defaults, the depth ramp, the larger of the two at every height for rising, falling and flat ramps, refusals, blending, instances' folded fog, a group's depth counting), `tests/gpu_depth.rs` (squares at three depths, WARP and lavapipe; golden to record).
 
 ## Flipbook sprites (`flipbook`, track G M6 step 1c)
 

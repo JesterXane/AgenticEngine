@@ -78,10 +78,7 @@ fn square(texture: TextureId, size: f64, tint: Color) -> Visual {
 /// A scene viewing world (20, 10) at zoom 1: world units are viewport pixels.
 fn scene() -> Scene {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (20.0, 10.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((20.0, 10.0), 1.0));
     scene
 }
 
@@ -265,10 +262,7 @@ fn text_covers_its_glyph_boxes_at_its_alpha() {
 #[test]
 fn groups_see_through_their_parallax_and_count_apart() {
     let mut scene = scene();
-    scene.teleport_view(View {
-        center: (30.0, 10.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((30.0, 10.0), 1.0));
     scene.add(
         Pass::World,
         None,

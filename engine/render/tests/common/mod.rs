@@ -142,10 +142,7 @@ pub fn renderer(gpu: &Gpu, samples: u32) -> Renderer {
 pub fn sprite_scene() -> Scene {
     let mut scene = Scene::default();
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (48.0, 32.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((48.0, 32.0), 1.0));
     let white = Color::WHITE;
     let world = Pass::World;
     scene.add(
@@ -374,10 +371,7 @@ pub fn shape_scene() -> Scene {
     let mut scene = Scene::default();
     // Untoned: 8-bit runs the final pass for the default dither since the 3b-P gate.
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (64.0, 48.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((64.0, 48.0), 1.0));
     let world = Pass::World;
     scene.add(world, None, 0, mesh(PANEL), Transform::at(4.0, 4.0));
     scene.add(world, None, 0, mesh(ORB), Transform::at(70.0, 22.0));
@@ -523,10 +517,7 @@ pub fn text_scene() -> Scene {
     let mut scene = Scene::default();
     // Untoned: 8-bit runs the final pass for the default dither since the 3b-P gate.
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (64.0, 48.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((64.0, 48.0), 1.0));
     for (id, _, (x, y), rotation) in texts() {
         let visual = Visual::Text {
             text: id,
@@ -648,10 +639,7 @@ pub fn runtime_text_scene() -> Scene {
     let mut scene = Scene::default();
     // Untoned: 8-bit runs the final pass for the default dither since the 3b-P gate.
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (64.0, 48.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((64.0, 48.0), 1.0));
     for (id, _, (x, y), rotation, scale) in runtime_texts() {
         let visual = Visual::Text {
             text: id,
@@ -843,10 +831,7 @@ pub fn draw_group_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> 
     renderer.set_groups(vec![far, near]).unwrap();
     let mut scene = Scene::default();
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (64.0, 36.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((64.0, 36.0), 1.0));
     let white = Color::WHITE;
     let world = Pass::World;
     scene.add(
@@ -933,10 +918,7 @@ pub fn draw_hdr_proof(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
         .unwrap();
     let mut scene = Scene::default();
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (32.0, 24.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((32.0, 24.0), 1.0));
     // Alpha 0: premultiplied "over" adds the color.
     let glow = Color {
         r: 1.0,
@@ -1026,10 +1008,7 @@ pub fn draw_look_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target, scal
     renderer.set_groups(vec![far]).unwrap();
     let mut scene = Scene::default();
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (64.0, 36.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((64.0, 36.0), 1.0));
     let blue = Fog::flat(Color::linear(0.0, 0.0, 1.0, 1.0), 0.5);
     let gradient = Fog {
         color: Color::BLACK,
@@ -1037,6 +1016,7 @@ pub fn draw_look_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target, scal
         amounts: (0.0, 1.0),
         desaturate: 0.0,
         densities: (0.0, 0.0),
+        ..Fog::NONE
     };
     let grey = Fog {
         desaturate: 1.0,
@@ -1182,10 +1162,7 @@ pub fn draw_fogged_kinds(gpu: &Gpu, renderer: &mut Renderer, target: &Target, fo
     use engine_render::fog::{Fog, FogRange};
     let mut scene = Scene::default();
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (64.0, 36.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((64.0, 36.0), 1.0));
     if fogged {
         let blue = Fog::flat(Color::linear(0.0, 0.0, 1.0, 1.0), 0.5);
         scene
@@ -1279,10 +1256,7 @@ pub fn draw_lit_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> St
     }
     let mut scene = Scene::default();
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (80.0, 45.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((80.0, 45.0), 1.0));
     let ambient = Color::linear(AMBIENT, AMBIENT, AMBIENT, 1.0);
     scene
         .teleport_lighting(vec![LightRange::new(0..=2, ambient)])
@@ -1590,10 +1564,7 @@ pub fn draw_normal_or_six_way_sphere(
         .unwrap();
     let mut scene = Scene::default();
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (128.0, 24.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((128.0, 24.0), 1.0));
     let ambient = Color::linear(SIX_AMBIENT, SIX_AMBIENT, SIX_AMBIENT, 1.0);
     scene
         .teleport_lighting(vec![LightRange::new(0..=0, ambient)])
@@ -1622,10 +1593,7 @@ pub fn draw_six_way_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -
     renderer.set_groups(groups).unwrap();
     let mut scene = Scene::default();
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (128.0, 24.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((128.0, 24.0), 1.0));
     let ambient = Color::linear(SIX_AMBIENT, SIX_AMBIENT, SIX_AMBIENT, 1.0);
     scene
         .teleport_lighting(vec![LightRange::new(0..=4, ambient)])
@@ -1760,10 +1728,7 @@ pub fn draw_bloom_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target, on:
         .unwrap();
     let mut scene = Scene::default();
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (64.0, 36.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((64.0, 36.0), 1.0));
     if on {
         let bloom = Bloom {
             mips: 3,
@@ -1901,10 +1866,7 @@ pub fn draw_finish_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
             .unwrap();
     }
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (64.0, 36.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((64.0, 36.0), 1.0));
     scene.teleport_finish(finish()).unwrap();
     for (i, v) in STRIP.iter().enumerate() {
         let tint = Color::linear(*v, *v, *v, 1.0);
@@ -2245,10 +2207,7 @@ pub fn draw_motion_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target, di
         .unwrap();
     let mut scene = Scene::default();
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (64.0, 36.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((64.0, 36.0), 1.0));
     scene.teleport_time(2.0);
     let world = Pass::World;
     let stripes = Visual::Sprite(Sprite {
@@ -2403,10 +2362,7 @@ pub fn draw_motion_blur_scene(
     if on {
         scene.teleport_motion_blur(MotionBlur::new(0.5)).unwrap();
     }
-    let start = View {
-        center: (64.0, 36.0),
-        zoom: 1.0,
-    };
+    let start = View::new((64.0, 36.0), 1.0);
     scene.teleport_view(start);
     let world = Pass::World;
     let grey = Color::linear(0.05, 0.05, 0.05, 1.0);
@@ -2514,10 +2470,7 @@ pub fn draw_overdraw_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) 
         renderer.load_atlas(gpu, &atlas).unwrap();
     }
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (32.0, 16.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((32.0, 16.0), 1.0));
     for (i, x) in [4.0, 10.0, 16.0].into_iter().enumerate() {
         let square = white_sprite(16.0, 16.0, Color::WHITE);
         scene.add(Pass::World, None, i as i32, square, Transform::at(x, 4.0));
@@ -2584,10 +2537,7 @@ pub fn draw_pen_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target, time:
     let mut scene = Scene::default();
     untoned(&mut scene);
     scene.set_time(time);
-    scene.teleport_view(View {
-        center: (48.0, 32.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((48.0, 32.0), 1.0));
     let world = Pass::World;
     scene.add(world, None, 0, mesh(PEN_CIRCLE), Transform::IDENTITY);
     scene.add(world, None, 0, mesh(PEN_LINE), Transform::IDENTITY);
@@ -2648,10 +2598,7 @@ pub fn draw_letters_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
     renderer.add_shape(gpu, LETTERS, shape).unwrap();
     let mut scene = Scene::default();
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (64.0, 24.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((64.0, 24.0), 1.0));
     let at = Transform::at(64.0, 24.0);
     scene.add(Pass::World, None, 0, mesh(LETTERS), at);
     let frame = scene.frame(1.0, LETTERS_VIEWPORT);
@@ -2747,10 +2694,7 @@ pub fn draw_packed_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) {
     let mut scene = Scene::default();
     // Untoned: 8-bit runs the final pass for the default dither since the 3b-P gate.
     untoned(&mut scene);
-    scene.teleport_view(View {
-        center: (48.0, 20.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((48.0, 20.0), 1.0));
     for (i, (id, side)) in PACKED_IDS.into_iter().enumerate() {
         let visual = |size: f64| {
             Visual::Sprite(Sprite {

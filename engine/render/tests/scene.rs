@@ -176,10 +176,7 @@ fn the_world_pass_is_seen_through_the_view_and_the_screen_pass_is_not() {
     let mut scene = Scene::new();
     scene.add(Pass::World, None, 0, sprite(1), Transform::at(110.0, 60.0));
     scene.add(Pass::Screen, None, 0, sprite(2), Transform::at(8.0, 8.0));
-    scene.teleport_view(View {
-        center: (100.0, 50.0),
-        zoom: 2.0,
-    });
+    scene.teleport_view(View::new((100.0, 50.0), 2.0));
     let frame = scene.frame(1.0, VIEWPORT);
     // (110, 60) is 10 right and 10 below the center; at zoom 2 that's 20 from the
     // viewport's middle (160, 90).
@@ -198,15 +195,9 @@ fn the_world_pass_is_seen_through_the_view_and_the_screen_pass_is_not() {
 #[test]
 fn the_view_blends_between_steps_too() {
     let mut scene = Scene::new();
-    scene.teleport_view(View {
-        center: (0.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
     scene.begin_step();
-    scene.set_view(View {
-        center: (20.0, 0.0),
-        zoom: 1.0,
-    });
+    scene.set_view(View::new((20.0, 0.0), 1.0));
     let view = scene.frame(0.5, VIEWPORT).world.view;
     assert_eq!(
         view.apply((10.0, 0.0)),
@@ -252,11 +243,5 @@ fn the_view_follows_a_camera_with_its_offset_and_zoom() {
     let mut camera = Camera::new(CameraRig::default(), (10.0, 20.0));
     camera.offset = (1.0, -2.0);
     camera.zoom = 2.0;
-    assert_eq!(
-        View::from_camera(&camera),
-        View {
-            center: (11.0, 18.0),
-            zoom: 2.0
-        }
-    );
+    assert_eq!(View::from_camera(&camera), View::new((11.0, 18.0), 2.0));
 }

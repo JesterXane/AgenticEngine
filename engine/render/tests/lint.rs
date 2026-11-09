@@ -140,10 +140,7 @@ fn sprite(texture: TextureId, texels: (f64, f64), size: (f64, f64), anchor: (f64
 /// World units are viewport pixels; the ground's top runs along y = 60 across the view.
 fn scene() -> Scene {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (96.0, 54.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((96.0, 54.0), 1.0));
     let ground = sprite(GROUND, (2.0, 2.0), (192.0, 20.0), (0.0, 0.0));
     scene.add(Pass::World, None, 0, ground, Transform::at(0.0, 60.0));
     scene
@@ -236,10 +233,7 @@ fn a_mesh_props_feet_come_from_its_triangles() {
 #[test]
 fn a_prop_with_no_surface_under_it_floats() {
     let mut s = Scene::default();
-    s.teleport_view(View {
-        center: (96.0, 54.0),
-        zoom: 1.0,
-    });
+    s.teleport_view(View::new((96.0, 54.0), 1.0));
     let ground = sprite(GROUND, (2.0, 2.0), (60.0, 20.0), (0.0, 0.0));
     s.add(Pass::World, None, 0, ground, Transform::at(0.0, 60.0));
     table(&mut s, 150.0, 60.0);
@@ -253,10 +247,7 @@ fn a_prop_with_no_surface_under_it_floats() {
 fn grounding_is_measured_through_a_layer_groups_view() {
     let mut s = scene();
     table(&mut s, 50.0, 60.0);
-    s.set_view(View {
-        center: (120.0, 54.0),
-        zoom: 1.0,
-    });
+    s.set_view(View::new((120.0, 54.0), 1.0));
     // Both the ground and the table pan at half speed, together.
     let groups = [LayerGroup {
         parallax: (0.5, 1.0),

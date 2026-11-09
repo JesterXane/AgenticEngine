@@ -8135,13 +8135,15 @@ impl Renderer {
                             injection.strength,
                             injection.art,
                         );
-                        faint &= injection.gap > 0.0
+                        // The game's gap, or the groups' depth difference (track G M4).
+                        let across = injection.gap_between(&groups[k].group, &group.group);
+                        faint &= across > 0.0
                             && (extra.instances.is_empty()
                                 || skip_below.is_some_and(|below| injection.art < below));
                         // Across a gap, its point and spot lights light this group from that far
                         // off its plane, in GI texels.
-                        if injection.gap > 0.0 {
-                            let gap = (injection.gap as f64 / domain.texel) as f32;
+                        if across > 0.0 {
+                            let gap = (across as f64 / domain.texel) as f32;
                             for mut light in extra.gi_lights.drain(..) {
                                 light.color[3] = gap;
                                 gi_depth[i].push(light);

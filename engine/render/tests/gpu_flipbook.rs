@@ -81,7 +81,9 @@ fn check(rgba: &[u8], k: usize) -> Result<(), String> {
     for ((x, y), want, what) in wanted {
         let got = pixel(rgba, x, y);
         if !near(got, want) {
-            return Err(format!("frame {k}, {what}: ({x}, {y}) is {got:?}, not {want:?}"));
+            return Err(format!(
+                "frame {k}, {what}: ({x}, {y}) is {got:?}, not {want:?}"
+            ));
         }
     }
     Ok(())
@@ -110,11 +112,14 @@ fn a_flipbook_shows_each_frame_at_its_time() {
             ..Finish::DEFAULT
         };
         scene.teleport_finish(finish).unwrap();
-        scene.teleport_view(View {
-            center: (32.0, 24.0),
-            zoom: 1.0,
-        });
-        let node = scene.add(Pass::World, None, 0, Visual::Group, Transform::at(32.0, 40.0));
+        scene.teleport_view(View::new((32.0, 24.0), 1.0));
+        let node = scene.add(
+            Pass::World,
+            None,
+            0,
+            Visual::Group,
+            Transform::at(32.0, 40.0),
+        );
         let mut player = Player::new(ClipId(0));
         let mut now = 0.0;
         for (shot, &(time, k)) in times.iter().enumerate() {
@@ -123,7 +128,13 @@ fn a_flipbook_shows_each_frame_at_its_time() {
             assert_eq!(player.frame(&clips), k);
             show(&mut scene, node, &player, &clips, Color::WHITE);
             let target = Target::new(&gpu, SIZE);
-            renderer.render(&gpu, &scene.frame(1.0, VIEWPORT), VIEWPORT, &target, background);
+            renderer.render(
+                &gpu,
+                &scene.frame(1.0, VIEWPORT),
+                VIEWPORT,
+                &target,
+                background,
+            );
             let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
             check(&rgba, k).unwrap_or_else(|e| panic!("{rasterizer:?}: {e}"));
             let name = format!("flipbook-{shot}");

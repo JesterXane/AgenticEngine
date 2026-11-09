@@ -305,10 +305,7 @@ fn no_text(_: TextId, _: f64) -> Option<(&'static TextLayout, u32)> {
 /// on (2x - 100, 2y - 50).
 fn zoomed() -> Scene {
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (100.0, 50.0),
-        zoom: 2.0,
-    });
+    scene.teleport_view(View::new((100.0, 50.0), 2.0));
     scene
 }
 

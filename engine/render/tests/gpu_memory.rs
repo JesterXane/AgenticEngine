@@ -127,10 +127,7 @@ fn the_renderer_counts_what_it_makes_by_kind() {
 
     // After a frame, the targets are what the frame cost reports.
     let mut scene = Scene::default();
-    scene.teleport_view(View {
-        center: (32.0, 32.0),
-        zoom: 1.0,
-    });
+    scene.teleport_view(View::new((32.0, 32.0), 1.0));
     let sprite = Visual::Sprite(Sprite {
         texture: TextureId(1),
         source: Rect {
