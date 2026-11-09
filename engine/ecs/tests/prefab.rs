@@ -169,6 +169,29 @@ fn writing_reaches_only_owned_values_until_overridden() {
 }
 
 #[test]
+fn removing_takes_only_an_owned_value() {
+    let mut world = World::new();
+    let prefab = orc_prefab(&mut world);
+    let orc = world.instantiate(prefab).unwrap();
+    assert_eq!(world.remove::<Mesh>(orc), None, "the orc only inherits it");
+    assert_eq!(world.get::<Mesh>(orc), Some(&Mesh(7)), "still read through");
+    assert_eq!(
+        world.get::<Mesh>(prefab),
+        Some(&Mesh(7)),
+        "the prefab keeps it"
+    );
+
+    assert!(world.override_component::<Mesh>(orc));
+    world.get_mut::<Mesh>(orc).unwrap().0 = 9;
+    assert_eq!(world.remove::<Mesh>(orc), Some(Mesh(9)), "its own copy");
+    assert_eq!(
+        world.get::<Mesh>(orc),
+        Some(&Mesh(7)),
+        "back to the prefab's"
+    );
+}
+
+#[test]
 fn isa_chains_count_and_the_nearest_value_wins() {
     let mut world = World::new();
     let base = orc_prefab(&mut world);

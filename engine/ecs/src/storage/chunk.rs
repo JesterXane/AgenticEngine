@@ -182,6 +182,7 @@ pub struct Ticks {
 
 impl Ticks {
     /// Both at `tick`: a value added then.
+    #[inline]
     pub fn new(tick: u64) -> Ticks {
         Ticks {
             changed: tick,
@@ -190,6 +191,7 @@ impl Ticks {
     }
 
     /// The later of each.
+    #[inline]
     fn latest(self, other: Ticks) -> Ticks {
         Ticks {
             changed: self.changed.max(other.changed),
@@ -384,6 +386,7 @@ impl ChunkLayout {
     }
 
     /// Where a tick pair sits: a chunk's, at `index` among the ticked.
+    #[inline]
     fn chunk_ticks_offset(&self, index: u32) -> u32 {
         assert!(
             (index as usize) < self.ticked.len(),
@@ -393,6 +396,7 @@ impl ChunkLayout {
     }
 
     /// Where a tracked component's row ticks start.
+    #[inline]
     pub(super) fn row_ticks_offset(&self, tracked: u32) -> u32 {
         self.tracked_offsets[tracked as usize]
     }
@@ -630,6 +634,7 @@ impl Chunk {
     }
 
     /// The first of a mask's words. Panics unless `mask` is below the layout's enable count.
+    #[inline]
     fn mask_words(&self, layout: &ChunkLayout, mask: u32) -> *mut u64 {
         assert!(mask < layout.enable_count(), "no enable mask {mask}");
         // SAFETY: the masks lie end to end from `enable_offset`, inside the block, on an 8-byte
@@ -763,6 +768,7 @@ impl Chunk {
 
     /// Records an addition at `tick` in every ticked component's chunk ticks, once for a chunk a batch
     /// filled. The condition is `mark_changed`'s.
+    #[inline]
     pub(crate) fn mark_all_added(&self, layout: &ChunkLayout, tick: u64) {
         for index in 0..layout.ticked.len() as u32 {
             self.mark_added(layout, index, tick);

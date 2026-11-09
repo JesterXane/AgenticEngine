@@ -417,7 +417,20 @@ impl World {
     /// nothing, if the handle is stale or the entity has none.
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
         let id = self.components.id_of(TypeId::of::<T>())?;
-        self.get_owned::<T>(entity)?;
+        let at = self.entities.location(entity)?;
+        let owns = if T::STORAGE == Storage::Sparse {
+            self.sparse.get::<T>(entity).is_some()
+        } else {
+            self.archetypes[at.archetype() as usize].has(id)
+        };
+        if !owns {
+            return None;
+        }
+        // With no hooks or reactive queries there's nothing to fire, so it's just the move (`DECISIONS.md`,
+        // "ECS Gate 2, layout-sensitive loops").
+        if self.observers.reactive.is_empty() && !self.watches_changes() {
+            return self.remove_now::<T>(entity, at, id);
+        }
         let entering = self.reactive_leave(
             entity,
             &Delta {
@@ -428,24 +441,29 @@ impl World {
         if self.watches_changes() {
             self.fire_losing(&[id], entity);
         }
-        let removed = self.remove_now::<T>(entity);
+        // Hooks ran in between, so the entity's place is looked up again.
+        let removed = self
+            .entities
+            .location(entity)
+            .and_then(|at| self.remove_now::<T>(entity, at, id));
         self.reactive_enter(entity, entering);
         self.settle_hooks();
         removed
     }
 
     /// Takes a component off an entity, its hooks already fired.
-    fn remove_now<T: Component>(&mut self, entity: Entity) -> Option<T> {
-        let at = self.entities.location(entity)?;
+    fn remove_now<T: Component>(
+        &mut self,
+        entity: Entity,
+        at: Location,
+        id: ComponentId,
+    ) -> Option<T> {
         if T::STORAGE == Storage::Sparse {
             let value = self.sparse.remove::<T>(entity)?;
-            if let Some(id) = self.components.id_of(TypeId::of::<T>()) {
-                self.components.count_remove(id);
-                self.messages.record_removal(id, entity);
-            }
+            self.components.count_remove(id);
+            self.messages.record_removal(id, entity);
             return Some(value);
         }
-        let id = self.components.id_of(TypeId::of::<T>())?;
         let from = at.archetype();
         if !self.archetypes[from as usize].has(id) {
             return None;
@@ -1436,7 +1454,15 @@ impl World {
     }
 
     /// Applies what hooks recorded, unless a batch of commands is applying, which does it at its end.
+    #[inline]
     pub(crate) fn settle_hooks(&mut self) {
+        // Nothing to apply and no chain to clear: the usual case, decided without a call.
+        if self.hook_commands.is_empty()
+            && self.observer_commands.is_empty()
+            && self.hook_chain.is_empty()
+        {
+            return;
+        }
         if self.write_tick.is_none() {
             self.run_hook_commands();
         }
@@ -1610,6 +1636,30 @@ impl World {
         let Some(mask) = archetype.layout().enable_of(id) else {
             return false;
         };
+        // Turning a component on or off fires no hooks; only reactive queries care, so without them
+        // it's just the bit (`DECISIONS.md`, "ECS Gate 2, layout-sensitive loops").
+        if self.observers.reactive.is_empty() {
+            let archetype = &mut self.archetypes[at.archetype() as usize];
+            let (chunk, layout) = archetype.chunk_and_layout(at.chunk());
+            chunk.set_enabled(layout, mask, at.row(), on);
+            return true;
+        }
+        self.set_enabled_reacting(entity, at, id, mask, on);
+        true
+    }
+
+    /// `set_enabled` once there are reactive queries, which may need telling. Kept out of line so the
+    /// usual flip stays small where it's inlined.
+    #[inline(never)]
+    fn set_enabled_reacting(
+        &mut self,
+        entity: Entity,
+        at: Location,
+        id: ComponentId,
+        mask: u32,
+        on: bool,
+    ) {
+        let archetype = &self.archetypes[at.archetype() as usize];
         let was = archetype
             .chunk(at.chunk())
             .is_enabled(archetype.layout(), mask, at.row());
@@ -1635,7 +1685,6 @@ impl World {
         chunk.set_enabled(layout, mask, at.row(), on);
         self.reactive_enter(entity, entering);
         self.settle_hooks();
-        true
     }
 
     /// Whether an entity's component is on: `None` if the handle is stale or the entity has none.

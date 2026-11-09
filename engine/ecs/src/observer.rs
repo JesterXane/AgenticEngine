@@ -556,10 +556,16 @@ impl World {
 
     /// Before a change: fires what the entity leaves, and returns what it will enter, for
     /// [`World::reactive_enter`] after.
+    #[inline]
     pub(crate) fn reactive_leave(&mut self, entity: Entity, delta: &Delta<'_>) -> Vec<usize> {
         if self.observers.reactive.is_empty() {
             return Vec::new();
         }
+        self.reactive_leave_slow(entity, delta)
+    }
+
+    /// `reactive_leave` once there are reactive queries.
+    fn reactive_leave_slow(&mut self, entity: Entity, delta: &Delta<'_>) -> Vec<usize> {
         let mut leaving = Vec::new();
         let mut entering = Vec::new();
         for (at, reactive) in self.observers.reactive.iter().enumerate() {
@@ -578,7 +584,11 @@ impl World {
     }
 
     /// After a change: fires what the entity entered.
+    #[inline]
     pub(crate) fn reactive_enter(&mut self, entity: Entity, entering: Vec<usize>) {
+        if entering.is_empty() {
+            return;
+        }
         for at in entering {
             let key = self.observers.reactive[at].enter;
             self.deliver(key, Some(entity), None);
@@ -586,10 +596,16 @@ impl World {
     }
 
     /// After a spawn: fires what the new entity entered.
+    #[inline]
     pub(crate) fn reactive_spawned(&mut self, entity: Entity) {
         if self.observers.reactive.is_empty() {
             return;
         }
+        self.reactive_spawned_slow(entity);
+    }
+
+    /// `reactive_spawned` once there are reactive queries.
+    fn reactive_spawned_slow(&mut self, entity: Entity) {
         let entering: Vec<usize> = (0..self.observers.reactive.len())
             .filter(|at| self.matches_after(&self.observers.reactive[*at].plan, entity, None))
             .collect();

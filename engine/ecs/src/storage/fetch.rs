@@ -557,7 +557,9 @@ unsafe impl<T: Component> QueryData for &mut T {
                 return None;
             }
         }
-        if !fetch.row_ticks.is_null() {
+        // Only a component tracked per row has row ticks; for the rest the check compiles away, so a
+        // visit's loop keeps one block per row (`DECISIONS.md`, "ECS Gate 2, layout-sensitive loops").
+        if T::TRACK == crate::component::Track::Entity && !fetch.row_ticks.is_null() {
             // SAFETY: the row is live, so its ticks were written, and this term is its only writer.
             unsafe { mark_ticks(fetch.row_ticks.add(row), fetch.this_run) };
         }

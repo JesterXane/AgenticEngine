@@ -262,7 +262,12 @@ impl Messages {
     }
 
     /// Records that an entity lost a component, if anything reads that.
+    #[inline]
     pub(crate) fn record_removal(&mut self, component: ComponentId, entity: Entity) {
+        // No reader of any removal, the usual case, needs no hashing.
+        if self.removed.is_empty() {
+            return;
+        }
         if let Some(queue) = self.removed.get_mut(&component) {
             queue.push(entity);
         }
