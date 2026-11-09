@@ -13,6 +13,14 @@ engine-core = { path = "../core" }
 engine-ecs-derive = { path = "../ecs-derive" }
 
 # Built only under `--cfg loom` (`cargo xtask loom-ecs`; `DECISIONS.md`, "ECS executor").
+[features]
+# The rewind ring, for dev builds and the showcase; off by default (`DECISIONS.md`, "ECS rewind, step 9").
+rewind = []
+
+[[test]]
+name = "rewind"
+required-features = ["rewind"]
+
 [target.'cfg(loom)'.dependencies]
 loom = "=0.7.2"
 

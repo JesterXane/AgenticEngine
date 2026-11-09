@@ -191,61 +191,15 @@ impl Snapshots {
             .expect("the first snapshot is a base");
         let mut merged = self.list[base].clone();
         for delta in &self.list[base + 1..=index] {
-            for chunk in &delta.chunks {
-                match merged
-                    .chunks
-                    .iter_mut()
-                    .find(|c| (c.archetype, c.chunk) == (chunk.archetype, chunk.chunk))
-                {
-                    Some(old) => *old = chunk.clone(),
-                    None => merged.chunks.push(chunk.clone()),
-                }
-            }
-            for sparse in &delta.sparse {
-                match merged
-                    .sparse
-                    .iter_mut()
-                    .find(|s| s.stable_id == sparse.stable_id)
-                {
-                    Some(old) => *old = sparse.clone(),
-                    None => merged.sparse.push(sparse.clone()),
-                }
-            }
-            for relation in &delta.relations {
-                match merged
-                    .relations
-                    .iter_mut()
-                    .find(|r| r.path == relation.path)
-                {
-                    Some(old) => *old = relation.clone(),
-                    None => merged.relations.push(relation.clone()),
-                }
-            }
-            for resource in &delta.resources {
-                match merged
-                    .resources
-                    .iter_mut()
-                    .find(|r| r.stable_id == resource.stable_id)
-                {
-                    Some(old) => *old = resource.clone(),
-                    None => merged.resources.push(resource.clone()),
-                }
-            }
+            merged.lay_over(delta);
         }
-        let last = &self.list[index];
-        merged.step = last.step;
-        merged.change_tick = last.change_tick;
-        merged.rng = last.rng;
-        merged.signals = last.signals.clone();
         merged
     }
 
     /// Takes the next snapshot: a base every `base_every`, else what changed since the last one.
     pub fn take(&mut self, world: &World) {
-        let base = self
-            .list
-            .len()
-            .is_multiple_of(self.config.base_every as usize);
+        let run = self.list.iter().rev().take_while(|s| !s.base).count() + 1;
+        let base = self.since.is_none() || run >= self.config.base_every as usize;
         let since = if base { None } else { self.since };
         let mark = Since {
             tick: world.change_tick(),
@@ -253,6 +207,77 @@ impl Snapshots {
         };
         self.list.push(world.capture(since));
         self.since = Some(mark);
+    }
+
+    /// Drops the oldest snapshot, folding it into the next, which becomes a base, so every snapshot
+    /// left still restores (`DECISIONS.md`, "ECS rewind, step 9").
+    #[cfg(feature = "rewind")]
+    pub(crate) fn drop_oldest(&mut self) {
+        if self.list.is_empty() {
+            return;
+        }
+        let mut oldest = self.list.remove(0);
+        if let Some(next) = self.list.first_mut()
+            && !next.base
+        {
+            oldest.lay_over(next);
+            *next = oldest;
+        }
+    }
+
+    /// Drops every snapshot after `index`, and takes the next as a base: a restored world lays its
+    /// chunks out afresh, so a delta of it can't lay over the snapshots before.
+    #[cfg(feature = "rewind")]
+    pub(crate) fn truncate_after(&mut self, index: usize) {
+        self.list.truncate(index + 1);
+        self.since = None;
+    }
+}
+
+impl Snapshot {
+    /// Lays a later delta over this one: its chunks, sparse sets, relations and resources replace
+    /// these, and its step, ticks, generator and signals are taken whole.
+    fn lay_over(&mut self, delta: &Snapshot) {
+        for chunk in &delta.chunks {
+            match self
+                .chunks
+                .iter_mut()
+                .find(|c| (c.archetype, c.chunk) == (chunk.archetype, chunk.chunk))
+            {
+                Some(old) => *old = chunk.clone(),
+                None => self.chunks.push(chunk.clone()),
+            }
+        }
+        for sparse in &delta.sparse {
+            match self
+                .sparse
+                .iter_mut()
+                .find(|s| s.stable_id == sparse.stable_id)
+            {
+                Some(old) => *old = sparse.clone(),
+                None => self.sparse.push(sparse.clone()),
+            }
+        }
+        for relation in &delta.relations {
+            match self.relations.iter_mut().find(|r| r.path == relation.path) {
+                Some(old) => *old = relation.clone(),
+                None => self.relations.push(relation.clone()),
+            }
+        }
+        for resource in &delta.resources {
+            match self
+                .resources
+                .iter_mut()
+                .find(|r| r.stable_id == resource.stable_id)
+            {
+                Some(old) => *old = resource.clone(),
+                None => self.resources.push(resource.clone()),
+            }
+        }
+        self.step = delta.step;
+        self.change_tick = delta.change_tick;
+        self.rng = delta.rng;
+        self.signals = delta.signals.clone();
     }
 }
 

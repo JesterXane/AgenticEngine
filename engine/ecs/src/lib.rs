@@ -33,6 +33,8 @@ pub mod query;
 pub mod reflect;
 pub mod relation;
 mod resource;
+#[cfg(feature = "rewind")]
+pub mod rewind;
 pub mod save;
 pub mod schedule;
 pub mod shared;

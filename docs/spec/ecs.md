@@ -981,3 +981,18 @@ Tests: `tests/restore.rs`, native and Wasm.
 - **Order:** every list is sorted, so the same diff is the same text.
 
 Tests: `tests/diff.rs`, native and Wasm.
+
+## Rewind ring (`rewind`, Phase 3 step 9, `rewind` feature)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS rewind, step 9"). It's built only with the `rewind` cargo feature, off by default. `cargo xtask check-ecs` tests with it on and lints both with it on (native) and off (Wasm).
+
+- **Making one:** `Rewind::new(RewindConfig { every, seconds, base_every }, world.step_hz())`. The default is every step, 5 seconds and a base every 60, which holds 300 at 60 Hz (`capacity`).
+- **Recording:** call `record(&world)` once a fixed step. It takes a snapshot when the step is a multiple of `every` and isn't held yet, and says whether it took one.
+- **When it's full:** the oldest snapshot is folded into the next, which becomes a base. Nothing is retaken from the world.
+- **Base cadence:** it counts the snapshots since the last base, not places in the list, so folding and resuming keep it.
+- **Scrubbing:** `view(index, &mut fresh)` restores a snapshot and keeps them all.
+- **Resuming:** `resume(index, &mut fresh)` restores one, drops every snapshot after it, and records on from the restored world. The next snapshot is then a base, since a restored world lays its chunks out afresh.
+- **Reading it:** `len`, `get`, `step_at`.
+- **Refusals:** a bad index or a busy world is refused as by `Snapshots::restore`, and the ring is left as it was.
+
+Tests: `tests/rewind.rs` (`required-features = ["rewind"]`), native and Wasm.

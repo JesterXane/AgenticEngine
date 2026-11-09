@@ -260,6 +260,8 @@ fn ecs_steps() -> Vec<Step> {
     const DERIVE: [&str; 2] = ["--package", "engine-ecs-derive"];
     const WASM: [&str; 2] = ["--target", "wasm32-unknown-unknown"];
     const DENY_WARNINGS: [&str; 3] = ["--", "-D", "warnings"];
+    // The dev-only rewind ring (`DECISIONS.md`, "ECS rewind, step 9").
+    const REWIND: [&str; 2] = ["--features", "rewind"];
     let cargo = |name, parts: &[&[&'static str]]| Step {
         name,
         action: Action::Cargo(parts.concat()),
@@ -272,6 +274,7 @@ fn ecs_steps() -> Vec<Step> {
                 &["clippy"],
                 &ECS,
                 &DERIVE,
+                &REWIND,
                 &["--all-targets"],
                 &DENY_WARNINGS,
             ],
@@ -280,8 +283,8 @@ fn ecs_steps() -> Vec<Step> {
             "clippy ecs wasm",
             &[&["clippy"], &ECS, &["--all-targets"], &WASM, &DENY_WARNINGS],
         ),
-        cargo("test ecs native", &[&["test"], &ECS]),
-        cargo("test ecs wasm", &[&["test"], &ECS, &WASM]),
+        cargo("test ecs native", &[&["test"], &ECS, &REWIND]),
+        cargo("test ecs wasm", &[&["test"], &ECS, &REWIND, &WASM]),
     ]
 }
 
@@ -808,6 +811,14 @@ mod tests {
                     let derive = args.contains(&"engine-ecs-derive");
                     let wants = matches!(step.name, "format ecs" | "clippy ecs native");
                     assert_eq!(derive, wants, "{}", step.name);
+                    // The dev-only rewind ring is linted and tested; Wasm clippy runs without it, so
+                    // the build without the feature is linted too (`DECISIONS.md`, "ECS rewind, step 9").
+                    let rewind = args.windows(2).any(|w| w == ["--features", "rewind"]);
+                    let wants = matches!(
+                        step.name,
+                        "clippy ecs native" | "test ecs native" | "test ecs wasm"
+                    );
+                    assert_eq!(rewind, wants, "{}", step.name);
                 }
                 other => panic!("{} runs {other:?}", step.name),
             }
