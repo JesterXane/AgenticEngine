@@ -82,6 +82,8 @@ pub const BACK_WALL_REACH: f32 = 0.9;
 /// plane spreads far brighter than the reference (`DECISIONS.md`, "3b-GI M11, an injection's art
 /// strength").
 pub const BACK_WALL_ART: f32 = 0.02;
+/// The most GI quality the back wall's own domain runs at.
+pub const BACK_WALL_GI: GiPreset = GiPreset::Low;
 
 /// The skylights' openings in the hall's ceiling, x from and to.
 pub const SKYLIGHTS: [(f64, f64); 2] = [(-1700.0, -1610.0), (-1310.0, -1200.0)];
@@ -779,7 +781,10 @@ pub fn gi(preset: GiPreset) -> Gi {
         domains: vec![
             GiDomain::group(1..=2)
                 .inject_at(2, 1, BACK_WALL_REACH, BACK_WALL_GAP)
-                .art(BACK_WALL_ART),
+                .art(BACK_WALL_ART)
+                // The back wall's light is soft, mostly the playfield's lights across the gap: its
+                // own domain runs coarser ("3b-GI's cost").
+                .at_most(1, BACK_WALL_GI),
         ],
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,

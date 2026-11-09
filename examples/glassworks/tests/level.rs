@@ -135,6 +135,11 @@ fn the_setup_is_valid() {
     assert!(reach.strength > 0.0 && reach.strength <= 1.0);
     // Its emitting art on the back wall's plane far lower than its lights across the gap.
     assert!(reach.art > 0.0 && reach.art < reach.strength / 10.0);
+    // The back wall's own domain runs coarser than the game's preset.
+    assert_eq!(
+        settings.domains[0].caps,
+        vec![(1, glassworks::BACK_WALL_GI)]
+    );
 }
 
 #[test]
