@@ -65,6 +65,15 @@ fn the_level_has_what_each_screen_proves() {
         if native { 2 } else { 0 },
         "a dusty shaft through each skylight"
     );
+    let beams = items
+        .iter()
+        .filter(|i| matches!(i.visual, Visual::Ray(_)))
+        .count();
+    assert_eq!(
+        beams,
+        SKYLIGHTS.len(),
+        "a beam in the air through each skylight"
+    );
     let glass = items
         .iter()
         .filter(|i| {

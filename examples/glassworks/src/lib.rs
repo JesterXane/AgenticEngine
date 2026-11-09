@@ -1089,6 +1089,15 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
             Visual::Light(Light::Ray(shaft)),
             at,
         );
+        // The beam the eye sees: a ray in the air draws additively, so it shows over the open hall
+        // where the dust (lit only on the playfield's surfaces) has nothing behind it.
+        let beam = Ray {
+            color: Color::linear(0.30, 0.34, 0.42, 1.0),
+            density: 0.0,
+            ..shaft
+        };
+        b.scene
+            .add(Pass::World, None, PROP_LAYER, Visual::Ray(beam), at);
     }
     // The pool: what the eye sees, and a faint medium that dims light crossing it.
     b.mesh_tinted(
@@ -1163,7 +1172,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     );
     b.scene.set_lit(mouth, 0.0);
     b.mesh(ROCK_LAYER, CHIMNEY, (middle, 0.0), None);
-    let furnace_light = PointLight::new(Color::linear(3.2, 2.4, 1.5, 1.0), 1100.0, 500.0);
+    let furnace_light = PointLight::new(Color::linear(3.2, 2.4, 1.5, 1.0), 800.0, 500.0);
     b.scene.add(
         Pass::World,
         None,
