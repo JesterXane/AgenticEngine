@@ -3516,6 +3516,56 @@ fn gi_bounce_carries_a_walls_colour() {
 }
 
 #[test]
+fn gi_upper_levels_march_every_other_frame_once_settled() {
+    let _turn = heavy_gi_turn();
+    // "3b-GI's cost", settle-aware: every level marches while a domain's light settles (for
+    // GI_SETTLE_FRAMES after it changes); then levels from GI_KEEP_FROM up march every other frame,
+    // a copy going out on marching frames and back on reusing ones, and the light holds within 1%.
+    // Switching the light off marches every level again.
+    use common::gi::{GiGrid, gi_free_mean};
+    use engine_render::gi::internal::{GI_KEEP_FROM, GI_SETTLE_FRAMES};
+    use engine_testkit::gi_scenes::switch_room;
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let scene = switch_room(true);
+        let mut renderer = common::renderer(&gpu, 1);
+        let grid = GiGrid::load(&gpu, &mut renderer, &scene, 1.0);
+        let target = Target::new(&gpu, grid.size);
+        let mut frame = |lit: bool| {
+            grid.draw_lit(&gpu, &mut renderer, &target, lit);
+            let cost = renderer.last_frame_cost().unwrap();
+            let count = |label: &str| cost.passes.iter().filter(|p| p.label == label).count();
+            let irradiance = block_on(renderer.read_gi_irradiance(&gpu, 0)).unwrap();
+            let mean = gi_free_mean(&scene, grid.domain(), &irradiance);
+            (count("gi cascade"), count("gi keep"), mean)
+        };
+        let on: Vec<_> = (0..50).map(|_| frame(true)).collect();
+        let levels = on.iter().map(|f| f.0).max().unwrap();
+        assert!(levels > GI_KEEP_FROM, "{r:?}: {levels} levels");
+        let settle = GI_SETTLE_FRAMES as usize;
+        assert!(
+            on[..settle].iter().all(|f| f.0 == levels),
+            "{r:?}: settling marches every level: {on:?}"
+        );
+        for pair in on[settle + 2..].windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let (march, reuse) = if a.0 == levels { (a, b) } else { (b, a) };
+            assert_eq!((march.0, reuse.0), (levels, GI_KEEP_FROM), "{r:?}: {on:?}");
+            assert_eq!((march.1, reuse.1), (1, 1), "{r:?}: {on:?}");
+        }
+        let last = on[49].2;
+        for f in &on[40..] {
+            assert!((f.2 - last).abs() <= 0.01 * last, "{r:?}: {on:?}");
+        }
+        let off: Vec<_> = (0..settle).map(|_| frame(false)).collect();
+        assert!(
+            off.iter().all(|f| f.0 == levels),
+            "{r:?}: switched off, every level marches: {off:?}"
+        );
+    }
+}
+
+#[test]
 fn gi_light_follows_its_switch() {
     let _turn = heavy_gi_turn();
     // Q8.

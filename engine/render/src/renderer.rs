@@ -4328,6 +4328,30 @@ struct GiInputs {
     depth_count: u32,
     /// The cascade level the `Cascade(i)` debug view shows, copied as it was drawn (M12).
     debug_cascade: Option<(Target, wgpu::BindGroup)>,
+    /// Levels from [`crate::gi::internal::GI_KEEP_FROM`] up as last marched, for the next frame.
+    kept: Option<GiKept>,
+    /// The domain's emitted light last frame, and the frame until which it marches every level
+    /// since that last changed ([`crate::gi::internal::GI_SETTLE_FRAMES`]).
+    power: f32,
+    settle_until: u64,
+}
+
+/// A domain's levels from [`crate::gi::internal::GI_KEEP_FROM`] up, as its last marched frame
+/// left them ("3b-GI's cost"): that level's light and, where tinted, its colour transmittance,
+/// each bound to be copied back, with the cascade's transmittance targets bound to be copied in;
+/// and where its grid lay then.
+struct GiKept {
+    light: Target,
+    light_bind: wgpu::BindGroup,
+    through: Option<(Target, wgpu::BindGroup, [wgpu::BindGroup; 2])>,
+    /// The level's grid offset and probes across and down, the domain's origin, texel and size,
+    /// and the frame it marched.
+    offset: (u32, u32),
+    probes: (u32, u32),
+    origin: (f64, f64),
+    texel: f64,
+    size: (u32, u32),
+    frame: u64,
 }
 
 impl GiInputs {
@@ -4526,6 +4550,9 @@ impl GiInputs {
             depth_lights: None,
             depth_count: 0,
             debug_cascade: None,
+            kept: None,
+            power: 0.0,
+            settle_until: u64::MAX,
         }
     }
 }
@@ -5059,6 +5086,8 @@ pub struct Renderer {
     gi: Option<crate::gi::Gi>,
     /// Each layer group's GI inject targets, by its place in the frame.
     gi_inputs: Vec<Option<GiInputs>>,
+    /// Frames rendered, for the cascades' upper levels marching every other one.
+    gi_frame: u64,
     /// The GI debug view drawn in place of GI groups' items, if any.
     gi_debug: Option<crate::gi::GiDebug>,
     overdraw_target: Option<Offscreen>,
@@ -5546,6 +5575,7 @@ impl Renderer {
             overdraw: false,
             gi: None,
             gi_inputs: Vec::new(),
+            gi_frame: 0,
             gi_debug: None,
             overdraw_target: None,
             frame_cost: None,
@@ -7891,6 +7921,7 @@ impl Renderer {
         let gi_specs: Vec<crate::gi::GiDomain> =
             self.gi.as_ref().map_or(Vec::new(), |g| g.domains.clone());
         let gi_spec = |index: usize| gi_specs.iter().find(|d| d.has(index));
+        self.gi_frame = self.gi_frame.wrapping_add(1);
         // Each group's GI quality: the game's, under its domain's cap if it has one ("3b-GI's cost").
         let gi_game = self
             .gi
@@ -8031,6 +8062,8 @@ impl Renderer {
         let mut gi_depth: Vec<Vec<crate::batch::LightInstance>> = vec![Vec::new(); groups.len()];
         // Groups skipping their field and cascades this frame ("3b-GI's cost").
         let mut gi_skip = vec![false; groups.len()];
+        // Each domain's emitted light this frame, to tell when it changes ("3b-GI's cost").
+        let mut gi_power = vec![0.0f32; groups.len()];
         {
             let region = |id: TextureId| self.regions.get(&id).copied();
             let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
@@ -8140,6 +8173,11 @@ impl Renderer {
                         .collect();
                     gi_tables[i] =
                         crate::gi::internal::gi_light_table(&lights, domain.size, spacing);
+                    gi_power[i] = crate::gi::internal::gi_light_power(&added.instances, &lights)
+                        + more
+                            .iter()
+                            .map(|m| crate::gi::internal::gi_light_power(&m.instances, &[]))
+                            .sum::<f32>();
                     let run = batches.append(added);
                     let end = more
                         .into_iter()
@@ -8279,6 +8317,59 @@ impl Renderer {
                 slots
             })
             .collect();
+        // "3b-GI's cost": levels from GI_KEEP_FROM up march every other frame. Between, a flat
+        // domain reuses them where it marched the frame before, kept its size and texel, moved no
+        // further than its margin and isn't showing a cascade: level GI_KEEP_FROM - 1 then reads
+        // the kept grid where it lies now (its offset and probes across and down).
+        let keep_from = crate::gi::internal::GI_KEEP_FROM;
+        let gi_reuse: Vec<Option<[f32; 4]>> = gi_domains
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let (_, domain) = d.as_ref()?;
+                let showing = matches!(self.gi_debug, Some(crate::gi::GiDebug::Cascade(_)));
+                if self.gi_frame.is_multiple_of(2)
+                    || showing
+                    || gi_heights[i] != crate::gi::GiHeights::Flat
+                    || crate::gi::internal::cascades(domain.size, gi_qualities[i].spacing).len()
+                        <= keep_from
+                {
+                    return None;
+                }
+                let inputs = self.gi_inputs.get(i)?.as_ref()?;
+                let kept = inputs.kept.as_ref()?;
+                // Settling: every level marches for a while after the light changes.
+                if inputs.settle_until >= self.gi_frame
+                    || crate::gi::internal::gi_light_changed(inputs.power, gi_power[i])
+                {
+                    return None;
+                }
+                if kept.frame.wrapping_add(1) != self.gi_frame
+                    || kept.size != domain.size
+                    || kept.texel != domain.texel
+                    || kept.through.is_some() != gi_tinted[i]
+                {
+                    return None;
+                }
+                let margin =
+                    gi_qualities[i].margin as f64 / (1.0 + 2.0 * gi_qualities[i].margin as f64);
+                let moved = (
+                    (domain.origin.0 - kept.origin.0) / domain.texel,
+                    (domain.origin.1 - kept.origin.1) / domain.texel,
+                );
+                if moved.0.abs() > domain.size.0 as f64 * margin
+                    || moved.1.abs() > domain.size.1 as f64 * margin
+                {
+                    return None;
+                }
+                Some([
+                    (kept.offset.0 as f64 + moved.0) as f32,
+                    (kept.offset.1 as f64 + moved.1) as f32,
+                    kept.probes.0 as f32,
+                    kept.probes.1 as f32,
+                ])
+            })
+            .collect();
         // Each GI group's cascades, top first, and its integration (`DECISIONS.md`, "3b-GI M3").
         let gi_emission_scale = if caps.half_float_targets { 1.0 } else { 8.0 };
         let gi_cascade_slots: Vec<(Vec<usize>, usize, usize)> = gi_domains
@@ -8335,7 +8426,8 @@ impl Renderer {
                             c.start as f32,
                             c.length as f32,
                         ];
-                        let tap = [probes.1 as f32, gi_emission_scale, up.0 as f32, up.1 as f32];
+                        let mut tap =
+                            [probes.1 as f32, gi_emission_scale, up.0 as f32, up.1 as f32];
                         let amount = if above.is_some() { 1.0 } else { 0.0 };
                         let unit = [
                             domain.texel as f32,
@@ -8344,7 +8436,14 @@ impl Renderer {
                             offset.1 as f32,
                         ];
                         let step = crate::gi::internal::gi_mark_step(gi_spacing);
-                        let up_tap = [up_offset.0 as f32, up_offset.1 as f32, 0.0, step];
+                        let mut up_tap = [up_offset.0 as f32, up_offset.1 as f32, 0.0, step];
+                        // Reading the kept levels where they lie now.
+                        if let Some(kept) = gi_reuse[group].filter(|_| i + 1 == keep_from) {
+                            up_tap[0] = kept[0];
+                            up_tap[1] = kept[1];
+                            tap[2] = kept[2];
+                            tap[3] = kept[3];
+                        }
                         params_slots.push(gi_params_more(
                             rect,
                             size,
@@ -8785,6 +8884,71 @@ impl Renderer {
                 inputs.domain = *domain;
                 let levels = crate::gi::internal::cascades(domain.size, gi_qualities[i].spacing);
                 inputs.levels = levels.len();
+                let changed = crate::gi::internal::gi_light_changed(inputs.power, gi_power[i]);
+                if changed || inputs.settle_until == u64::MAX {
+                    inputs.settle_until = self.gi_frame + crate::gi::internal::GI_SETTLE_FRAMES;
+                }
+                inputs.power = gi_power[i];
+                let keeps = gi_heights[i] == crate::gi::GiHeights::Flat && levels.len() > keep_from;
+                if !keeps {
+                    inputs.kept = None;
+                } else if gi_reuse[i].is_none() {
+                    let size = inputs.cascades[0].size;
+                    let tinted = gi_tinted[i] && inputs.through.is_some();
+                    let bind = |target: &Target| {
+                        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("gi kept"),
+                            layout: &self.composite_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(&target.view),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::Sampler(
+                                        &self.composite_sampler,
+                                    ),
+                                },
+                            ],
+                        })
+                    };
+                    if inputs
+                        .kept
+                        .as_ref()
+                        .is_none_or(|k| k.light.size != size || k.through.is_some() != tinted)
+                    {
+                        let light =
+                            Target::with_format(gpu, size, wgpu::TextureFormat::Rgba16Float);
+                        let light_bind = bind(&light);
+                        let through = inputs.through.as_ref().filter(|_| tinted).map(|(t, _)| {
+                            let kept = Target::with_format(gpu, size, GI_THROUGH_FORMAT);
+                            let kept_bind = bind(&kept);
+                            (kept, kept_bind, [bind(&t[0]), bind(&t[1])])
+                        });
+                        inputs.kept = Some(GiKept {
+                            light,
+                            light_bind,
+                            through,
+                            offset: (0, 0),
+                            probes: (0, 0),
+                            origin: (0.0, 0.0),
+                            texel: 0.0,
+                            size: (0, 0),
+                            frame: 0,
+                        });
+                    }
+                    let (offset, probes) = levels[keep_from].placed(domain);
+                    let frame = self.gi_frame;
+                    if let Some(kept) = inputs.kept.as_mut() {
+                        kept.offset = offset;
+                        kept.probes = probes;
+                        kept.origin = domain.origin;
+                        kept.texel = domain.texel;
+                        kept.size = domain.size;
+                        kept.frame = frame;
+                    }
+                }
                 let c = levels.get(1).copied().unwrap_or(levels[0]);
                 let (offset, probes) = c.placed(domain);
                 let elevation = self
@@ -8920,6 +9084,10 @@ impl Renderer {
                     });
                     inputs.debug_cascade = Some((target, bind));
                 }
+            }
+            if self.gi_inputs[i].as_ref().is_some_and(|g| g.kept.is_some()) {
+                self.pipeline(gpu, Kind::GiCopy, wgpu::TextureFormat::Rgba16Float, 1);
+                self.pipeline(gpu, Kind::GiCopy, GI_THROUGH_FORMAT, 1);
             }
             self.pipeline(gpu, Kind::GiMarks, gi_emission, 1);
             self.pipeline(gpu, Kind::GiSeed, self.gi_seed_format, 1);
@@ -9448,6 +9616,39 @@ impl Renderer {
                         };
                         for (n, &slot) in slots_down.iter().enumerate() {
                             let level = slots_down.len() - 1 - n;
+                            let kept = inputs.kept.as_ref();
+                            if let (Some(_), Some(kept)) = (gi_reuse[i], kept) {
+                                if level >= keep_from {
+                                    continue;
+                                }
+                                if level + 1 == keep_from {
+                                    // Where the kept level would have been drawn, top first.
+                                    let at = (slots_down.len() - 1 - keep_from) % 2;
+                                    let binds = [&kept.light_bind];
+                                    field_pass(
+                                        "gi keep",
+                                        &cascades[at],
+                                        Kind::GiCopy,
+                                        &binds,
+                                        0,
+                                        None,
+                                    );
+                                    if let (Some((through, _)), Some((_, kept_bind, _))) =
+                                        (tinted, &kept.through)
+                                    {
+                                        let binds = [kept_bind];
+                                        field_pass(
+                                            "gi keep",
+                                            &through[at],
+                                            Kind::GiCopy,
+                                            &binds,
+                                            0,
+                                            None,
+                                        );
+                                    }
+                                    written = at;
+                                }
+                            }
                             let into = 1 - written;
                             let above = &cascade_binds[written];
                             let binds = [above, &inputs.field_bind, bounce_bind];
@@ -9527,6 +9728,26 @@ impl Renderer {
                             {
                                 let binds = [&cascade_binds[into]];
                                 field_pass("gi debug copy", copy, Kind::GiCopy, &binds, 0, None);
+                            }
+                            // On a frame that marches them, the kept levels for the next.
+                            if let (None, Some(kept)) = (gi_reuse[i], kept)
+                                && level == keep_from
+                            {
+                                let binds = [&cascade_binds[into]];
+                                field_pass("gi keep", &kept.light, Kind::GiCopy, &binds, 0, None);
+                                if let (Some(_), Some((kept_through, _, sources))) =
+                                    (tinted, &kept.through)
+                                {
+                                    let binds = [&sources[into]];
+                                    field_pass(
+                                        "gi keep",
+                                        kept_through,
+                                        Kind::GiCopy,
+                                        &binds,
+                                        0,
+                                        None,
+                                    );
+                                }
                             }
                             written = into;
                         }

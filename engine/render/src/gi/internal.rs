@@ -115,6 +115,59 @@ impl Cascade {
     }
 }
 
+/// The first cascade level that marches only every other frame, reused between ("3b-GI's cost"):
+/// a domain with more levels than this keeps this level's light, merged with those above, for the
+/// next frame, while its light is settled ([`GI_SETTLE_FRAMES`]).
+pub const GI_KEEP_FROM: usize = 3;
+
+/// How many frames a domain marches every level after its light changes, so bounce builds at full
+/// speed and Q8's settle holds ("3b-GI's cost": the owner's settle-aware choice).
+pub const GI_SETTLE_FRAMES: u64 = 16;
+
+/// Whether a domain's emitted light changed between frames: its total (`gi_light_power`) moved by
+/// more than 1%.
+pub fn gi_light_changed(before: f32, now: f32) -> bool {
+    (now - before).abs() > 0.01 * now.abs().max(before.abs()) + 1e-6
+}
+
+/// A domain's emitted light, to tell when it changes: each emitting instance's colour (its
+/// emission's, or its tint for art) × its area, and each light's colour, summed. Moving a light or
+/// an ember keeps it; switching one changes it.
+pub fn gi_light_power(
+    instances: &[crate::batch::Instance],
+    lights: &[crate::batch::LightInstance],
+) -> f32 {
+    let art: f32 = instances
+        .iter()
+        .map(|i| {
+            let mode = i.fog[2];
+            if mode < 0.5 {
+                return 0.0;
+            }
+            let a = &i.affine;
+            let area = (a[0] * a[3] - a[1] * a[2]).abs();
+            let rgb = if mode > 2.5 {
+                // Injected art: its strength × its tint.
+                [
+                    i.fog_ramp[0] * i.tint[0],
+                    i.fog_ramp[0] * i.tint[1],
+                    i.fog_ramp[0] * i.tint[2],
+                ]
+            } else if mode > 1.5 {
+                [i.fog_ramp[0], i.fog_ramp[1], i.fog_ramp[2]]
+            } else {
+                [i.tint[0], i.tint[1], i.tint[2]]
+            };
+            area * (rgb[0] + rgb[1] + rgb[2])
+        })
+        .sum();
+    let lit: f32 = lights
+        .iter()
+        .map(|l| l.color[0] + l.color[1] + l.color[2])
+        .sum();
+    art + lit
+}
+
 /// A domain's cascades, cascade 0 first: 4 directions at `spacing`, each level 4× the
 /// directions and 2× the spacing, intervals t0 × 4^i end to end with t0 = `spacing`, and N the
 /// fewest levels reaching the diagonal; the top may overrun it, and its rays stop at the domain's
