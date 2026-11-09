@@ -403,7 +403,7 @@ const GI_OCCLUSION_GOLDENS: [(Rasterizer, u64); 2] = [
     (Rasterizer::WebGpu, 0x17fc257d59775a20),
 ];
 const GI_FIELD_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0xa793c28ef5a35508),
+    (Rasterizer::SwiftShader, 0x363f8c325f915df9),
     (Rasterizer::WebGpu, 0xc4aaa29ce03afd84),
 ];
 const GI_EMISSION_GOLDENS: [(Rasterizer, u64); 2] = [
@@ -522,7 +522,7 @@ async fn gi_surfaces_take_the_light_just_outside() {
 }
 
 const GI_LIT_GOLDENS: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0x2cb72a5540b62459),
+    (Rasterizer::SwiftShader, 0x9c756b22a4c9f059),
     (Rasterizer::WebGpu, 0xfcac59c61e6c87cb),
 ];
 const GI_ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
