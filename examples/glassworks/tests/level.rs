@@ -216,3 +216,19 @@ fn a_web_page_can_start_at_a_held_view_with_gi_off() {
     let odd = Glassworks::from_query("?hold=9&gi=maybe&x=1");
     assert!(!odd.paused() && odd.gi_on());
 }
+
+#[test]
+fn the_blowpipe_rests_on_a_stand_on_the_floor() {
+    // Grounding (docs/demo-checklist.md item 1): the pipe lies above the floor, along its length
+    // where the stand holds it, on the furnace's screen.
+    use glassworks::{PIPE_AT, PIPE_STAND_AT};
+    let stand = PIPE_AT.0 + PIPE_STAND_AT;
+    assert!(floor_at(stand) - PIPE_AT.1 > 20.0, "room for a stand");
+    const {
+        assert!(
+            PIPE_STAND_AT > 0.0 && PIPE_STAND_AT < 190.0,
+            "under the pipe"
+        )
+    };
+    assert!(stand > SCREENS[2] - 480.0 && stand < FURNACE.0);
+}

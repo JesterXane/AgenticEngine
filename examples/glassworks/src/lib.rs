@@ -95,6 +95,11 @@ pub const SCREEN_WINDOW: (f64, f64) = (-170.0, 145.0);
 /// The furnace's body and mouth.
 pub const FURNACE: (f64, f64) = (170.0, 530.0);
 pub const FURNACE_MOUTH: ((f64, f64), (f64, f64)) = ((290.0, 410.0), (60.0, 150.0));
+/// Where the blowpipe lies, its left end (where the gather is), resting on its stand.
+pub const PIPE_AT: (f64, f64) = (FURNACE_MOUTH.0.0 - 210.0, FURNACE_MOUTH.1.1 - 30.0);
+/// How far along the blowpipe its stand holds it.
+pub const PIPE_STAND_AT: f64 = 40.0;
+
 /// The furnace's light: above its mouth, so it comes down through the stained glass.
 pub const FURNACE_LIGHT: (f64, f64) = (310.0, 10.0);
 /// Over the hall the playfield's wall is broken off above about this, so the back wall and the
@@ -130,6 +135,7 @@ const WATER_CISTERN: MeshId = MeshId(28);
 const PALE_SLAB: MeshId = MeshId(29);
 const STEPS: MeshId = MeshId(30);
 const PLASTER: MeshId = MeshId(31);
+const PIPE_STAND: MeshId = MeshId(32);
 
 const SOFT: TextureId = TextureId(1);
 const STONE: TextureId = TextureId(2);
@@ -456,6 +462,41 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         ),
         // The back wall, in its own group's world: brick tiles are sprites over it; this is the
         // plaster behind, with its top broken open over the hall so the cliff shows.
+        // The blowpipe's stand: a post from the pipe down to the floor, and its foot.
+        (PIPE_STAND, {
+            let tall = (floor_at(PIPE_AT.0 + PIPE_STAND_AT) - PIPE_AT.1) as f32;
+            let iron = Paint::Solid(Color::linear(0.10, 0.10, 0.11, 1.0));
+            Shape {
+                parts: vec![
+                    Part::fill(
+                        Path::polygon(&[(-2.5, 0.0), (2.5, 0.0), (2.5, tall), (-2.5, tall)]),
+                        iron.clone(),
+                    ),
+                    Part::fill(
+                        Path::polygon(&[
+                            (-14.0, tall - 4.0),
+                            (14.0, tall - 4.0),
+                            (14.0, tall),
+                            (-14.0, tall),
+                        ]),
+                        iron.clone(),
+                    ),
+                    // The yoke the pipe lies in.
+                    Part::fill(
+                        Path::polygon(&[
+                            (-7.0, -5.0),
+                            (-5.0, -5.0),
+                            (0.0, 1.0),
+                            (5.0, -5.0),
+                            (7.0, -5.0),
+                            (0.0, 3.0),
+                        ]),
+                        iron,
+                    ),
+                ],
+                pen: None,
+            }
+        }),
         // The colour room's pale plaster, in the playfield's world.
         (
             PLASTER,
@@ -1203,8 +1244,10 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
             [3.0 * bright, 1.2 * bright, 0.3 * bright],
         );
     }
-    let pipe_at = (FURNACE_MOUTH.0.0 - 210.0, FURNACE_MOUTH.1.1 - 30.0);
+    let pipe_at = PIPE_AT;
     b.mesh(PROP_LAYER, PIPE, pipe_at, Some(GiNode::none()));
+    let stand_at = (pipe_at.0 + PIPE_STAND_AT, pipe_at.1);
+    b.mesh(PROP_LAYER, PIPE_STAND, stand_at, Some(GiNode::none()));
     let gather = b.mesh_tinted(
         PROP_LAYER,
         GATHER,
@@ -1240,7 +1283,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     }
     let raft = raft_at(time);
     b.mesh(PROP_LAYER, RAFT, raft, Some(GiNode::none()));
-    let lantern_at = (raft.0, raft.1 - 30.0);
+    // On the raft: the lantern's shape reaches 14 below its middle, the raft's top is 6 above its.
+    let lantern_at = (raft.0, raft.1 - 6.0 - 14.0);
     let lantern = b.mesh_tinted(
         PROP_LAYER,
         LANTERN,
