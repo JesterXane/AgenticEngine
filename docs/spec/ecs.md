@@ -737,3 +737,19 @@ Tests: `tests/reflect.rs`, native and Wasm.
 - **Checks:** `cargo xtask check-ecs` formats and lints the derive crate with the ECS crate; its code runs in the ECS crate's tests.
 
 Tests: `tests/derive.rs`, native and Wasm.
+
+## Stable ids (`reflect`, `world`, Phase 3 step 3)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS stable ids, step 3").
+
+- **Stable type ids:** a `Schema` has a `path`, by default `module_path!()` plus the type's name. `#[component(id = "game::Health")]` fixes it, so moving or renaming the code keeps it.
+  - `Schema::stable_id()` hashes the path with 64-bit FNV-1a (`fnv1a_64`; RFC 9923, "The FNV Non-Cryptographic Hash Algorithm", Table 1 and section 2). The version isn't part of the id, so a type keeps its id across versions.
+  - The tests check the published vectors from `test_fnv.c` in github.com/lcn2/fnv.
+  - Registering a second reflected component with the same id is refused with `EcsError::DuplicateStableId`, naming both types and the path.
+  - `world.component_by_stable_id(id)` finds the registered component.
+- **Stable entity ids:** `StableId(u128)` is an opt-in component.
+  - **Storage:** it's sparse; an instance of a prefab never copies it; and it reflects as 32 hex digits.
+  - **The map:** its hooks keep a map from id to entity. Inserting one files the entity, replacing it refiles, and removing it or despawning unfiles. An id another entity already holds panics, naming both.
+  - **API:** `world.give_stable_id(e)` returns the entity's id, drawing one if it has none: four 32-bit draws from a `Pcg32` seeded by `WorldConfig::seed` (default 0) on a stream of its own, redrawn if another entity holds it. `world.stable_id(e)` and `world.find_stable(id)` look ids up.
+
+Tests: `tests/stable.rs`, native and Wasm, except the duplicate-id panic, which is native only, as the crate's other refusal tests are.

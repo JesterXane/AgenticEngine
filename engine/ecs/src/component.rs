@@ -274,6 +274,8 @@ pub struct Components {
     pub(crate) relations: crate::relation::Relations,
     /// A fragmenting relation's mark for each target it has had. Looked up, never iterated.
     pair_marks: FastMap<(crate::relation::RelationId, crate::entity::Entity), ComponentId>,
+    /// Reflected components by stable type id. Looked up, never iterated.
+    stable_types: FastMap<u64, ComponentId>,
 }
 
 impl Components {
@@ -288,6 +290,7 @@ impl Components {
             hooked_sparse: Vec::new(),
             relations: crate::relation::Relations::default(),
             pair_marks: FastMap::default(),
+            stable_types: FastMap::default(),
         }
     }
 
@@ -307,6 +310,16 @@ impl Components {
             return Err(EcsError::SparseEnableable { name });
         }
         let id = ComponentId(u32::try_from(self.infos.len()).expect("under 2^32 components"));
+        let stable = T::REFLECT.map(|r| (r.schema)());
+        if let Some(schema) = &stable
+            && let Some(first) = self.stable_types.get(&schema.stable_id().0)
+        {
+            return Err(EcsError::DuplicateStableId {
+                path: schema.path.to_owned(),
+                first: self.infos[first.0 as usize].name,
+                second: name,
+            });
+        }
         if !sparse && spec.size() > 0 && ChunkLayout::new(self.chunk_bytes, &[(id, spec)]).is_err()
         {
             return Err(EcsError::ComponentTooLarge {
@@ -323,6 +336,9 @@ impl Components {
             ));
         }
         self.by_type.insert(type_id, id);
+        if let Some(schema) = &stable {
+            self.stable_types.insert(schema.stable_id().0, id);
+        }
         if T::HOOKS.any() {
             self.any_hooks = true;
             if sparse {
@@ -544,6 +560,11 @@ impl Components {
     }
 
     /// The registered components with this short name or full path, in registration order.
+    /// The reflected component registered under a stable type id.
+    pub fn by_stable_id(&self, id: crate::reflect::StableTypeId) -> Option<ComponentId> {
+        self.stable_types.get(&id.0).copied()
+    }
+
     pub fn by_name(&self, name: &str) -> Vec<ComponentId> {
         (0..self.infos.len())
             .filter(|i| self.infos[*i].short_name() == name || self.infos[*i].full_name() == name)

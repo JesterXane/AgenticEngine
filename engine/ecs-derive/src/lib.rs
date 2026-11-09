@@ -1,7 +1,7 @@
 //! `#[derive(Component, Reflect)]` for engine-ecs (`docs/design/ecs.md`, "Reflection, schema and
 //! serialization"; `DECISIONS.md`, "ECS derive, step 2").
 //!
-//! On the type, `#[component(version = 2, storage = "sparse", track = "entity", instance = "inherit",
+//! On the type, `#[component(version = 2, id = "game::Health", storage = "sparse", track = "entity", instance = "inherit",
 //! enableable, opaque, on_add = path, on_insert = path, on_replace = path, on_remove = path)]`. On a
 //! field, `#[schema(range = 0..=1000, unit = "hp", step = 1, slider, color = "linear",
 //! angle = "degrees", hidden, read_only, multiline)]`, and `#[reflect(skip)]` to leave it out.
@@ -38,6 +38,8 @@ pub fn derive_reflect(input: TokenStream) -> TokenStream {
 #[derive(Default)]
 struct ComponentAttrs {
     version: Option<u32>,
+    /// A fixed path for the stable type id, so moving the code keeps it.
+    id: Option<LitStr>,
     storage: Option<String>,
     track: Option<String>,
     instance: Option<String>,
@@ -77,6 +79,7 @@ fn component_attrs(attrs: &[Attribute]) -> syn::Result<ComponentAttrs> {
                     let lit: syn::LitInt = meta.value()?.parse()?;
                     out.version = Some(lit.base10_parse()?);
                 }
+                "id" => out.id = Some(meta.value()?.parse()?),
                 "storage" => {
                     let value: LitStr = meta.value()?.parse()?;
                     match value.value().as_str() {
@@ -365,6 +368,11 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
     let version = attrs.version.unwrap_or(1);
     let name = &input.ident;
     let name_text = name.to_string();
+    // The stable type id hashes this (`DECISIONS.md`, "ECS stable ids, step 3").
+    let path = match &attrs.id {
+        Some(id) => quote!(#id),
+        None => quote!(::core::concat!(::core::module_path!(), "::", #name_text)),
+    };
     let type_docs = docs(&input.attrs);
     let mut generics = input.generics.clone();
     for param in generics.type_params_mut() {
@@ -392,6 +400,7 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
             fn schema() -> ::engine_ecs::reflect::Schema {
                 ::engine_ecs::reflect::Schema {
                     name: #name_text,
+                    path: #path,
                     docs: #type_docs,
                     version: #version,
                     shape: #shape,

@@ -25,6 +25,9 @@ use std::any::TypeId;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// The `Pcg32` stream stable entity ids are drawn on, apart from any other draw from the same seed.
+const STABLE_ID_STREAM: u64 = 0x57ab_1e1d;
+
 /// Settings passed in when a world is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorldConfig {
@@ -42,6 +45,8 @@ pub struct WorldConfig {
     pub step_hz: u32,
     /// Collects per-system numbers for `Schedule::profile` (`DECISIONS.md`, "ECS profiler").
     pub profile: bool,
+    /// Seeds the world's draws, such as stable entity ids (`DECISIONS.md`, "ECS stable ids, step 3").
+    pub seed: u64,
 }
 
 /// How many threads a world runs on, counting the one that calls it.
@@ -83,6 +88,7 @@ impl Default for WorldConfig {
             deterministic: false,
             step_hz: 60,
             profile: false,
+            seed: 0,
         }
     }
 }
@@ -151,6 +157,11 @@ pub struct World {
     pub(crate) step: u64,
     /// The last change tick handed out (`DECISIONS.md`, "ECS change ticks, step 1").
     change_tick: u64,
+    /// Stable entity ids to their entities. Looked up, never iterated (`DECISIONS.md`, "ECS stable ids,
+    /// step 3").
+    pub(crate) stable_ids: crate::fast_hash::FastMap<u128, Entity>,
+    /// Draws stable entity ids, from the config's seed on a stream of its own.
+    pub(crate) stable_rng: engine_core::rng::Pcg32,
     /// The tick every change in a batch of commands is recorded at, while one applies.
     pub(crate) write_tick: Option<u64>,
     pub(crate) profiling: bool,
@@ -255,6 +266,8 @@ impl World {
             hashed: Hashed::default(),
             step: 0,
             change_tick: 0,
+            stable_ids: crate::fast_hash::FastMap::default(),
+            stable_rng: engine_core::rng::Pcg32::new(config.seed, STABLE_ID_STREAM),
             write_tick: None,
             profiling: config.profile,
             profile_base: ProfileBase::default(),

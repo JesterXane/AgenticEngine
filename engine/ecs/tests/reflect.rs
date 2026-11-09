@@ -37,6 +37,7 @@ impl Reflect for Health {
     fn schema() -> Schema {
         Schema {
             name: "Health",
+            path: "reflect::Health",
             docs: "Hit points; the entity despawns at zero.",
             version: 2,
             shape: Shape::Struct {
@@ -111,6 +112,7 @@ impl Reflect for Mood {
     fn schema() -> Schema {
         Schema {
             name: "Mood",
+            path: "reflect::Mood",
             docs: "A villager's mood.",
             version: 1,
             shape: Shape::Enum {
@@ -192,6 +194,7 @@ impl Reflect for Pack {
     fn schema() -> Schema {
         Schema {
             name: "Pack",
+            path: "reflect::Pack",
             docs: "",
             version: 1,
             shape: Shape::Struct {

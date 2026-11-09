@@ -321,11 +321,40 @@ impl std::error::Error for ReflectError {}
 pub struct Schema {
     /// Its name, as its derive or impl gives it.
     pub name: &'static str,
+    /// Its path, which its stable id hashes: `module::Name` by default, or what
+    /// `#[component(id = "...")]` fixes, so moving the code keeps it (`DECISIONS.md`, "ECS stable ids,
+    /// step 3").
+    pub path: &'static str,
     /// Its doc comment.
     pub docs: &'static str,
     /// Its data's version, which migrations step between.
     pub version: u32,
     pub shape: Shape,
+}
+
+impl Schema {
+    /// Its stable id: its path hashed with 64-bit FNV-1a. The version isn't part of it, so a type keeps
+    /// its id across versions and a save names the version beside it.
+    pub fn stable_id(&self) -> StableTypeId {
+        StableTypeId(fnv1a_64(self.path.as_bytes()))
+    }
+}
+
+/// A type's id that's the same in every build and on every platform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StableTypeId(pub u64);
+
+/// 64-bit FNV-1a: XOR each byte in, then multiply by the prime (RFC 9923, "The FNV Non-Cryptographic
+/// Hash Algorithm", Table 1 and section 2).
+pub fn fnv1a_64(bytes: &[u8]) -> u64 {
+    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut hash = OFFSET_BASIS;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(PRIME);
+    }
+    hash
 }
 
 /// The shape of a type's data.
@@ -499,10 +528,11 @@ pub trait Reflect: Any {
     }
 }
 
-/// A schema for a type with no docs, at version 1.
+/// A schema for a type with no docs, at version 1, its path its name.
 fn plain(name: &'static str, shape: Shape) -> Schema {
     Schema {
         name,
+        path: name,
         docs: "",
         version: 1,
         shape,
@@ -885,5 +915,119 @@ impl World {
             .filter(|info| info.reflect.is_some() == reflected)
             .map(crate::component::ComponentInfo::short_name)
             .collect()
+    }
+}
+
+/// An entity's 128-bit id for saves, the network and agent references, opt-in
+/// (`docs/design/ecs.md`, "Entities"; `DECISIONS.md`, "ECS stable ids, step 3"). The world keeps a map
+/// from it to the entity, and `World::give_stable_id` draws one from the world's seed.
+///
+/// It's sparse, since few entities have one, and an instance of a prefab never copies it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StableId(pub u128);
+
+impl Component for StableId {
+    const STORAGE: crate::component::Storage = crate::component::Storage::Sparse;
+    const INSTANCE: crate::component::Instance = crate::component::Instance::Skip;
+    const HOOKS: crate::component::Hooks = crate::component::Hooks {
+        on_add: None,
+        on_insert: Some(stable_inserted),
+        on_replace: Some(stable_leaving),
+        on_remove: Some(stable_leaving),
+    };
+    const REFLECT: Option<Reflection> = Some(Reflection::of::<StableId>());
+}
+
+/// Files the entity under its new id, refusing an id another entity holds.
+fn stable_inserted(world: &mut crate::hook::HookWorld<'_>, entity: Entity) {
+    let id = world.get::<StableId>(entity).expect("just inserted").0;
+    let held = world.world.stable_ids.insert(id, entity);
+    if let Some(other) = held
+        && other != entity
+    {
+        world.world.stable_ids.insert(id, other);
+        panic!("stable id {id:032x} is already {other:?}'s, so {entity:?} can't have it too");
+    }
+}
+
+/// Unfiles the entity's id as it's replaced or removed.
+fn stable_leaving(world: &mut crate::hook::HookWorld<'_>, entity: Entity) {
+    let id = world.get::<StableId>(entity).expect("still there").0;
+    if world.world.stable_ids.get(&id) == Some(&entity) {
+        world.world.stable_ids.remove(&id);
+    }
+}
+
+/// Written as 32 hex digits, which reads well in JSON and keeps all 128 bits.
+impl Reflect for StableId {
+    fn schema() -> Schema {
+        Schema {
+            name: "StableId",
+            path: "engine_ecs::StableId",
+            docs: "An entity's 128-bit id for saves, the network and agent references.",
+            version: 1,
+            shape: Shape::String,
+        }
+    }
+    fn to_value(&self) -> Value {
+        Value::Str(format!("{:032x}", self.0))
+    }
+    fn from_value(value: &Value) -> Result<StableId, ReflectError> {
+        let Value::Str(text) = value else {
+            return Err(ReflectError::mismatch("a string", value));
+        };
+        if text.len() != 32 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(ReflectError::OutOfRange {
+                path: String::new(),
+                value: text.clone(),
+                target: "a stable id of 32 hex digits",
+            });
+        }
+        u128::from_str_radix(text, 16)
+            .map(StableId)
+            .map_err(|_| ReflectError::OutOfRange {
+                path: String::new(),
+                value: text.clone(),
+                target: "a stable id of 32 hex digits",
+            })
+    }
+}
+
+impl World {
+    /// The component registered under a stable type id, if any.
+    pub fn component_by_stable_id(&self, id: StableTypeId) -> Option<ComponentId> {
+        self.components.by_stable_id(id)
+    }
+
+    /// An entity's stable id, if it has one.
+    pub fn stable_id(&self, entity: Entity) -> Option<StableId> {
+        self.get::<StableId>(entity).copied()
+    }
+
+    /// The live entity with this stable id, if any.
+    pub fn find_stable(&self, id: StableId) -> Option<Entity> {
+        self.stable_ids.get(&id.0).copied()
+    }
+
+    /// The entity's stable id, drawn from the world's seed if it has none yet: four 32-bit draws from
+    /// a `Pcg32` stream of its own, so the same seed and order give the same ids. An id another entity
+    /// holds is drawn again. None if the entity isn't live.
+    pub fn give_stable_id(&mut self, entity: Entity) -> Option<StableId> {
+        if !self.contains(entity) {
+            return None;
+        }
+        if let Some(id) = self.stable_id(entity) {
+            return Some(id);
+        }
+        let id = loop {
+            let draw = (0..4).fold(0u128, |id, _| {
+                (id << 32) | u128::from(self.stable_rng.next_u32())
+            });
+            if !self.stable_ids.contains_key(&draw) {
+                break StableId(draw);
+            }
+        };
+        self.insert(entity, id);
+        Some(id)
     }
 }

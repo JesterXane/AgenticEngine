@@ -22,11 +22,26 @@ pub enum EcsError {
     NoThreads,
     /// Tick rates are turned into steps, so a step rate has to be more than zero.
     NoStepRate,
+    /// Two reflected components hash to one stable type id, usually one path fixed twice.
+    DuplicateStableId {
+        path: String,
+        first: &'static str,
+        second: &'static str,
+    },
 }
 
 impl fmt::Display for EcsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            EcsError::DuplicateStableId {
+                path,
+                first,
+                second,
+            } => write!(
+                f,
+                "`{second}` has the stable id of `{first}` (path `{path}`); give one of them a \
+                 different `#[component(id = \"...\")]`"
+            ),
             EcsError::BadChunkSize { chunk_bytes } => write!(
                 f,
                 "chunk size {chunk_bytes} must be a power of two from 4096 to 262144 bytes"

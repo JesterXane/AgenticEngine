@@ -102,6 +102,7 @@ struct Secret(#[allow(dead_code, reason = "only its being stored matters")] u8);
 fn a_derived_struct_has_the_schema_a_hand_written_one_would() {
     let expected = Schema {
         name: "Health",
+        path: concat!(module_path!(), "::Health"),
         docs: "Hit points; the entity despawns at zero.",
         version: 2,
         shape: Shape::Struct {
