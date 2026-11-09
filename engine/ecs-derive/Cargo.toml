@@ -1,0 +1,16 @@
+[package]
+name = "engine-ecs-derive"
+version = "0.1.0"
+description = "#[derive(Component, Reflect)] for engine-ecs"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true
+
+# Pinned to the versions already in Cargo.lock (`DECISIONS.md`, "ECS Phase 3 plan").
+[dependencies]
+proc-macro2 = "=1.0.107"
+quote = "=1.0.47"
+syn = "=2.0.119"

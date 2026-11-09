@@ -718,3 +718,22 @@ Tests: `examples/ecs-family/tests/family.rs` (the timeline) and `tests/draw.rs` 
   - `reflected()` and `opaque()` list a game's registered components; relation marks and the engine's own components are left out.
 
 Tests: `tests/reflect.rs`, native and Wasm.
+
+## The derive (`engine-ecs-derive`, Phase 3 step 2)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS derive, step 2").
+
+- **`#[derive(Component)]`** reads `#[component(...)]`:
+  - keys: `storage = "chunked"` or `"sparse"`; `track = "chunk"` or `"entity"`; `instance = "copy"`, `"inherit"` or `"skip"`; `enableable`; `opaque`; and `on_add`, `on_insert`, `on_replace` or `on_remove` set to a path to a `fn(&mut HookWorld, Entity)`;
+  - `REFLECT` is set to the type's reflection unless the type is `opaque`, so a reflected component needs `#[derive(Reflect)]` too;
+  - with `instance = "copy"`, the default, it writes `instance_copy` as `self.clone()`;
+  - `storage = "auto"` is refused until adaptive storage exists.
+- **`#[derive(Reflect)]`** works on structs (named, tuple and unit), enums, and generic types, where each type parameter gains a `Reflect` bound.
+  - **Schema:** its name is the type's, its version comes from `#[component(version = N)]` (1 if none), and its docs from the doc comment.
+  - **Fields:** a tuple struct's fields are named `"0"`, `"1"` and so on. A field's docs come from its doc comment and its hints from `#[schema(...)]`: `range = lo..=hi` (integer or float, either may be negative), `unit = "hp"`, `step = n`, `slider`, `color = "srgb"` or `"linear"`, `angle = "degrees"` or `"radians"`, `hidden`, `read_only` and `multiline`.
+  - **Skipping:** `#[reflect(skip)]` leaves a field out of the schema and the value, and reading a value fills it with `Default::default()`.
+- **Paths:** the generated code names `::engine_ecs`; the ECS crate names itself so with `extern crate self as engine_ecs`. Both derives are re-exported as `engine_ecs::{Component, Reflect}`.
+- **Dependencies:** `syn =2.0.119`, `quote =1.0.47`, `proc-macro2 =1.0.107`, the versions already in `Cargo.lock`.
+- **Checks:** `cargo xtask check-ecs` formats and lints the derive crate with the ECS crate; its code runs in the ECS crate's tests.
+
+Tests: `tests/derive.rs`, native and Wasm.

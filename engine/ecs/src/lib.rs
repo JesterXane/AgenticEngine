@@ -6,6 +6,12 @@
 
 #![deny(unsafe_code)]
 
+// The derives name `::engine_ecs`, which this lets the crate use on itself.
+extern crate self as engine_ecs;
+
+/// `#[derive(Component, Reflect)]` (`DECISIONS.md`, "ECS derive, step 2").
+pub use engine_ecs_derive::{Component, Reflect};
+
 pub mod archetype;
 pub mod bundle;
 pub mod commands;

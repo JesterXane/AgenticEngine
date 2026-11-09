@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 # `StateHash`, for the world hash (`DECISIONS.md`, "ECS deterministic mode").
 engine-core = { path = "../core" }
+# `#[derive(Component, Reflect)]` (`DECISIONS.md`, "ECS derive, step 2").
+engine-ecs-derive = { path = "../ecs-derive" }
 
 # Built only under `--cfg loom` (`cargo xtask loom-ecs`; `DECISIONS.md`, "ECS executor").
 [target.'cfg(loom)'.dependencies]

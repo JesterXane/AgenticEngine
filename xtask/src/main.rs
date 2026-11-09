@@ -256,6 +256,8 @@ fn miri_args() -> [&'static str; 7] {
 /// The checks for a commit on the ECS track: the ECS crate alone. Miri runs at the end of a phase.
 fn ecs_steps() -> Vec<Step> {
     const ECS: [&str; 2] = ["--package", "engine-ecs"];
+    // Formatted and linted with the ECS crate; its code runs in that crate's tests.
+    const DERIVE: [&str; 2] = ["--package", "engine-ecs-derive"];
     const WASM: [&str; 2] = ["--target", "wasm32-unknown-unknown"];
     const DENY_WARNINGS: [&str; 3] = ["--", "-D", "warnings"];
     let cargo = |name, parts: &[&[&'static str]]| Step {
@@ -263,10 +265,16 @@ fn ecs_steps() -> Vec<Step> {
         action: Action::Cargo(parts.concat()),
     };
     vec![
-        cargo("format ecs", &[&["fmt"], &ECS, &["--check"]]),
+        cargo("format ecs", &[&["fmt"], &ECS, &DERIVE, &["--check"]]),
         cargo(
             "clippy ecs native",
-            &[&["clippy"], &ECS, &["--all-targets"], &DENY_WARNINGS],
+            &[
+                &["clippy"],
+                &ECS,
+                &DERIVE,
+                &["--all-targets"],
+                &DENY_WARNINGS,
+            ],
         ),
         cargo(
             "clippy ecs wasm",
@@ -795,6 +803,11 @@ mod tests {
                     let at = args.iter().position(|a| *a == "--package").unwrap();
                     assert_eq!(args[at + 1], "engine-ecs", "{}", step.name);
                     assert!(!args.contains(&"--workspace"), "{}", step.name);
+                    // The derive crate is formatted and linted with it; its code runs in the ECS
+                    // crate's tests, native and Wasm (`DECISIONS.md`, "ECS derive, step 2").
+                    let derive = args.contains(&"engine-ecs-derive");
+                    let wants = matches!(step.name, "format ecs" | "clippy ecs native");
+                    assert_eq!(derive, wants, "{}", step.name);
                 }
                 other => panic!("{} runs {other:?}", step.name),
             }
