@@ -1,0 +1,48 @@
+# The engine's minimal test bible: one rule of each kind, all proposed or pending, since agents
+# write only those (DECISIONS.md, 2026-11-09, "Track G, M15 style bible, wave 1").
+format = 1
+name = "minimal"
+styles = ["hand_painted"]
+
+[palette]
+# Backed by a published guide: "pure black (RGB #000000) should never be used" (Battle for
+# Wesnoth, "Creating Unit Art").
+no_pure_black = { value = true, status = "proposed", check = "pixel", source = "https://wiki.wesnoth.org/Creating_Unit_Art" }
+# Thresholds wait on the owner's 5090 test.
+near = { status = "pending", check = "pixel" }
+share_within = { status = "pending", check = "pixel" }
+
+[[palette.color]]
+id = "ink"
+value = "#1e1a24"
+status = "proposed"
+check = "exact"
+rationale = "A test colour, not a style choice."
+
+[characters]
+canvas = { status = "pending", check = "exact" }
+
+[[motion.note]]
+id = "settle"
+text = "Heavy things settle slowly."
+status = "proposed"
+check = "owner"
+
+[places.test-room]
+script = { status = "pending", check = "pixel" }
+
+[classes.prop]
+style = "hand_painted"
+
+[[subjects.rule]]
+id = "no-test-term"
+applies_to = ["brief", "prompt", "asset-name"]
+forbid = ["forbiddenword"]
+source = "A test term, not a real rule."
+status = "proposed"
+
+[[forbidden_work]]
+id = "a-test-work"
+names = ["Test Work Title"]
+source = "A test name, not a real work."
+status = "proposed"

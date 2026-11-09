@@ -1,0 +1,123 @@
+# The drowned glassworks' style bible (docs/design/gi-proof-level.md): the engine's second user
+# of the schema, so the boundary test is shown, not claimed (docs/design/g-style-bible.md,
+# M15-Q4). It lives here, not under examples/glassworks. Every value is proposed or pending:
+# agents write only those (DECISIONS.md, 2026-11-09, "Track G, M15 style bible, wave 1").
+format = 1
+name = "glassworks"
+# Its art is drawn in code first; painted art replaces it piece by piece later.
+styles = ["vector"]
+
+[palette]
+# Backed by published guides: Battle for Wesnoth's "pure black (RGB #000000) should never be
+# used", and the League of Legends VFX guide's "avoid 0% pure black" (via VFX Apprentice).
+no_pure_black = { value = true, status = "proposed", check = "pixel", source = "https://wiki.wesnoth.org/Creating_Unit_Art; https://www.vfxapprentice.com/blog/10-league-of-legends-vfx-design-tips" }
+# Thresholds for painted art wait on the owner's 5090 test.
+near = { status = "pending", check = "pixel" }
+share_within = { status = "pending", check = "pixel" }
+max_chroma = { status = "pending", check = "pixel" }
+
+# The code art's solid fills, as the sRGB bytes (IEC 61966-2-1's curve, rounded) of the linear
+# values in examples/glassworks/src/lib.rs.
+[[palette.color]]
+id = "furnace-mouth"
+value = "#271919"
+status = "proposed"
+check = "exact"
+source = "examples/glassworks/src/lib.rs, furnace_body: Color::linear(0.02, 0.01, 0.01)"
+
+[[palette.color]]
+id = "shelf"
+value = "#907659"
+status = "proposed"
+check = "exact"
+source = "examples/glassworks/src/lib.rs, SHELF: Color::linear(0.28, 0.18, 0.10)"
+
+[[palette.color]]
+id = "pipe"
+value = "#616165"
+status = "proposed"
+check = "exact"
+source = "examples/glassworks/src/lib.rs, PIPE: Color::linear(0.12, 0.12, 0.13)"
+
+[[palette.color]]
+id = "lantern"
+value = "#ffedc4"
+status = "proposed"
+check = "exact"
+source = "examples/glassworks/src/lib.rs, LANTERN: Color::linear(1.0, 0.85, 0.55)"
+
+[[palette.color]]
+id = "chain"
+value = "#303035"
+status = "proposed"
+check = "exact"
+source = "examples/glassworks/src/lib.rs, CHAIN: Color::linear(0.03, 0.03, 0.035)"
+
+[[palette.color]]
+id = "pale-slab"
+value = "#edeae2"
+status = "proposed"
+check = "exact"
+source = "examples/glassworks/src/lib.rs, the skylight hall's pale slabs: Color::linear(0.85, 0.82, 0.76)"
+
+[[palette.color]]
+id = "bottle-amber"
+value = "#ffb359"
+status = "proposed"
+check = "exact"
+source = "examples/glassworks/src/lib.rs, bottle_colors: [1.0, 0.45, 0.1]"
+
+[[palette.color]]
+id = "bottle-green"
+value = "#7ceda0"
+status = "proposed"
+check = "exact"
+source = "examples/glassworks/src/lib.rs, bottle_colors: [0.2, 0.85, 0.35]"
+
+[[palette.color]]
+id = "bottle-blue"
+value = "#89aaff"
+status = "proposed"
+check = "exact"
+source = "examples/glassworks/src/lib.rs, bottle_colors: [0.25, 0.4, 1.0]"
+
+[[palette.color]]
+id = "bottle-red"
+value = "#f97c89"
+status = "proposed"
+check = "exact"
+source = "examples/glassworks/src/lib.rs, bottle_colors: [0.95, 0.2, 0.25]"
+
+[[palette.color]]
+id = "bottle-yellow"
+value = "#f3e77c"
+status = "proposed"
+check = "exact"
+source = "examples/glassworks/src/lib.rs, bottle_colors: [0.9, 0.8, 0.2]"
+
+[[palette.note]]
+id = "lit-by-gi"
+text = "Final colours are moved by GI and the finish; palette checks read the master, before engine lighting."
+status = "proposed"
+check = "owner"
+source = "docs/research/asset-models.md, section 6"
+
+# The level's four rooms (examples/glassworks/src/lib.rs, `level`). Their colour scripts wait on
+# painted art.
+[places.skylight-hall]
+script = { status = "pending", check = "pixel" }
+
+[places.colour-room]
+script = { status = "pending", check = "pixel" }
+
+[places.furnace]
+script = { status = "pending", check = "pixel" }
+
+[places.cistern]
+script = { status = "pending", check = "pixel" }
+
+[classes.prop]
+style = "vector"
+
+[classes.environment]
+style = "vector"

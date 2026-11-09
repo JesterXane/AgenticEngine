@@ -1,3 +1,45 @@
 //! Agent layer: the style bible as data, later recipes, critics and provenance (track G, M15).
 //!
-//! Design: `docs/design/game-modules-plan.md` and the track G decisions in `DECISIONS.md`.
+//! Design: `docs/design/g-style-bible.md`, decided in `DECISIONS.md` (2026-11-09, "Track G, M15
+//! style bible, wave 1"). Spec: `docs/spec/agent.md`.
+//!
+//! - [`doc`]: our own strict TOML-subset reader and writer, and the canonical form the content
+//!   hash is taken over.
+//! - [`bible`]: the bible's types, read from a file with [`bible::Bible::parse`].
+//! - [`layers`]: global, then place, then asset class, then a per-asset override.
+//! - [`check`]: the bible's own validity report, and the text checker for subjects, the never-do
+//!   list and forbidden works.
+//!
+//! Read by tools and tests only, never at runtime.
+
+pub mod bible;
+pub mod check;
+pub mod doc;
+pub mod layers;
+mod load;
+
+use std::fmt;
+
+/// An error reading a bible or its text, at a 1-based line of the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Error {
+    pub line: usize,
+    pub message: String,
+}
+
+impl Error {
+    pub fn at(line: usize, message: impl Into<String>) -> Error {
+        Error {
+            line,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+impl std::error::Error for Error {}
