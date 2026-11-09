@@ -22,14 +22,20 @@ Layer 5 of the architecture in `SPEC.md`. Track G, M8 collision and movement. De
     - It keeps Meat Grinder's flat `head` and `next` arrays (`engine/gore/solver.js`, `collideParticles`) over bounds the game gives. Actors outside the bounds sit in the edge cells.
     - `query(aabb, mask)` returns handles sorted and once each. Actors don't block each other.
 
-**My judgments**, inside the decided scope:
+**Decided** (Nov 9, `DECISIONS.md`, "Track G wave 1, the builders' questions": the builder's own judgments, accepted as built):
 - Layers and masks are `u32` bit sets.
 - Ties at the stopping unit name the smallest `SolidRef`.
+- The outside of a tile map is four half-planes.
 - Moves are clamped so `pos + size` stays inside i32.
 - `move_*` debug-asserts a finite amount.
 
+**Hitbox shrink** (Decided Nov 9, same row: the game gives it in whole units per side):
+- `Aabb::shrunk(per_side)` moves each side in by the amount for its axis, so the box stays centred, as Meat Grinder's `hitbox` (`src/game.js:549-557`) does with a fraction.
+- The game applies it where it needs hitboxes, for example before `ActorGrid::insert`. Moves still use the full box.
+- An amount that is negative, or more than half the size on its axis, panics (the builder's judgment, not yet confirmed). Exactly half leaves a zero-size box at the centre.
+
 Tests:
-- `tests/aabb.rs`: the overlap truth table, the i32 ends, the `StateHash` bytes.
+- `tests/aabb.rs`: the overlap truth table, the i32 ends, the `StateHash` bytes, the shrink.
 - `tests/solids.rs`: equals brute force on 10,000 seeded cases; no change with cell size; the sort order; the outside.
 - `tests/moves.rs`: equals the unit-by-unit reference on 2,000 seeded cases × 10 moves; never ends inside a solid; the 0.25 remainder; flush stops; masks; tile and outside hits; sliding.
 - `tests/actor_grid.rs`: equals brute force; sorted; no despawned handle.
@@ -37,5 +43,4 @@ Tests:
 
 ## Open
 
-- **Hitbox shrink:** design step 1 lists "the hitbox shrink as a setting" (Meat Grinder's `hitbox`, `src/game.js:549-557`: a fraction `s`, each side shrinking by `s × size / 2`). On i32 boxes that needs a rounding rule (or a shrink in whole units instead of a fraction), which no decision gives. Not built.
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.

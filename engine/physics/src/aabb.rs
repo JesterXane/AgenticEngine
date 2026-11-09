@@ -35,6 +35,22 @@ impl Aabb {
         }
     }
 
+    /// The hitbox: this box with each side moved in by `per_side` units for its axis, so it
+    /// stays centred (Meat Grinder's `hitbox`, with the shrink in whole units as the game
+    /// gives it). Panics if an amount is negative or more than half the size on its axis.
+    pub fn shrunk(&self, per_side: IVec2) -> Aabb {
+        let fits = |s: i32, size: i32| s >= 0 && s as i64 * 2 <= size as i64;
+        assert!(
+            fits(per_side.x, self.size.x) && fits(per_side.y, self.size.y),
+            "a shrink must be 0 to half the size per axis: {per_side:?} on {:?}",
+            self.size
+        );
+        Aabb {
+            pos: self.pos + per_side,
+            size: self.size - per_side * 2,
+        }
+    }
+
     /// Whether the two boxes share area. A zero-size box overlaps a box it lies strictly
     /// inside.
     pub fn overlaps(&self, other: &Aabb) -> bool {

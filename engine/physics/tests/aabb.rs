@@ -74,3 +74,62 @@ fn aabb_hashes_as_position_then_size() {
     }
     assert_eq!(state_hash(&b(1, -2, 3, 4)), expected.finish());
 }
+
+// The hitbox shrink (`DECISIONS.md`, "Track G wave 1, the builders' questions"): the game gives
+// it in whole units per side. Like Meat Grinder's `hitbox` (`src/game.js:549-557`), the box
+// stays centred: each side moves in by the amount for its axis.
+
+#[test]
+fn a_shrink_moves_each_side_in_by_its_axis_amount() {
+    assert_eq!(
+        b(10, 20, 50, 30).shrunk(IVec2::new(5, 3)),
+        b(15, 23, 40, 24)
+    );
+    assert_eq!(
+        b(-8, -8, 16, 16).shrunk(IVec2::new(2, 0)),
+        b(-6, -8, 12, 16)
+    );
+}
+
+#[test]
+fn a_shrink_of_zero_changes_nothing() {
+    let a = b(3, 4, 5, 6);
+    assert_eq!(a.shrunk(IVec2::ZERO), a);
+}
+
+#[test]
+fn a_shrink_keeps_the_box_centred() {
+    let a = b(0, 0, 40, 20);
+    let s = a.shrunk(IVec2::new(7, 4));
+    assert_eq!(s.pos + s.max(), a.pos + a.max(), "same centre, doubled");
+}
+
+#[test]
+fn shrinking_by_half_the_size_leaves_a_zero_size_box_at_the_centre() {
+    assert_eq!(b(0, 0, 10, 6).shrunk(IVec2::new(5, 3)), b(5, 3, 0, 0));
+}
+
+#[test]
+fn shrunk_hitboxes_stop_overlapping_where_the_drawn_boxes_just_meet() {
+    // Drawn boxes overlapping by 3 units; shrunk by 2 per side they are 1 unit apart.
+    let a = b(0, 0, 10, 10);
+    let c = b(7, 0, 10, 10);
+    assert!(a.overlaps(&c));
+    let per_side = IVec2::new(2, 2);
+    assert!(!a.shrunk(per_side).overlaps(&c.shrunk(per_side)));
+    // Overlapping by 5, they still overlap by 1.
+    let d = b(5, 0, 10, 10);
+    assert!(a.shrunk(per_side).overlaps(&d.shrunk(per_side)));
+}
+
+#[test]
+#[should_panic(expected = "shrink")]
+fn a_negative_shrink_is_refused() {
+    let _ = b(0, 0, 10, 10).shrunk(IVec2::new(-1, 0));
+}
+
+#[test]
+#[should_panic(expected = "shrink")]
+fn a_shrink_past_half_the_size_is_refused() {
+    let _ = b(0, 0, 10, 10).shrunk(IVec2::new(0, 6));
+}

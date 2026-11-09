@@ -29,7 +29,7 @@ Layer 7 of the architecture in `SPEC.md`. Track G: M11 behavior, and M12 pathfin
 - **Trace:** `tick_traced` appends "tick N", then one line per node visited (indented, with its status), plus scores, random choices, cooldowns and timeouts. It never changes the brain.
 - **`StateHash`:** `BrainState` and `Status`.
 
-**My judgments**, where the decisions name a node but not its exact rule (please confirm):
+**Decided** (Nov 9, `DECISIONS.md`, "Track G wave 1, the builders' questions": the builder's own judgments, accepted as built), the exact node rules:
 - **Memory:** without memory, a sequence or selector starts from its first child every step. So `selector` is the reactive selector: a higher-priority child that succeeds or runs aborts a lower one. With memory, it resumes at the running child.
 - **Aborts:** any node that was running but isn't reached in a step is aborted. Its running memory is cleared, except a cooldown's ready time.
 - **Restarts:** an action reached again after its report was read starts again, fresh.
@@ -59,8 +59,8 @@ Tests: `tests/build.rs`, `tick.rs`, `utility.rs`, `random.rs`, `decorators.rs`, 
     - `SizeClasses` re-inflates only around a stamp.
 - **`Follower`:** turns waypoints into `Steer::Move(desired velocity)`, `Arrived`, or `Repath` after `blocked_steps` steps without `min_progress`.
 
-**My judgments:**
-- A step's cost uses the entered cell's cost.
+**Decided** (Nov 9, "Track G wave 1, the builders' questions": the builder's own judgments, accepted as built):
+- A step's cost uses the entered cell's cost, and a cell cost of 0 is refused.
 - Smoothing ignores cell costs, so it may cut across costlier cells.
 - The change log is never trimmed.
 
