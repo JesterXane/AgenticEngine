@@ -201,3 +201,18 @@ fn the_furnace_light_reaches_the_colour_room_through_gis_margin() {
         assert!(SCREEN_WALL.1 < right && SCREEN_WALL.0 > SCREENS[1] - VIEWPORT.0 / 2.0);
     }
 }
+
+#[test]
+fn a_web_page_can_start_at_a_held_view_with_gi_off() {
+    // `cargo xtask web-shots` loads the page with a query per held view.
+    use glassworks::host::Glassworks;
+    let game = Glassworks::from_query("?hold=2&gi=0");
+    assert_eq!(game.path_time(), hold_time(2));
+    assert!(game.paused() && !game.gi_on());
+    let plain = Glassworks::from_query("");
+    assert_eq!(plain.path_time(), 0.0);
+    assert!(!plain.paused() && plain.gi_on());
+    // Out of range or unknown: ignored.
+    let odd = Glassworks::from_query("?hold=9&gi=maybe&x=1");
+    assert!(!odd.paused() && odd.gi_on());
+}

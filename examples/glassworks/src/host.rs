@@ -42,9 +42,44 @@ impl Glassworks {
         }
     }
 
+    /// What a web page's query asks for (`?hold=2&gi=0`): `hold=k` starts paused at held view k (0
+    /// to 3), `gi=0` starts with GI off. Anything else is ignored.
+    pub fn from_query(query: &str) -> Self {
+        let mut game = Glassworks::new();
+        for pair in query.trim_start_matches('?').split('&') {
+            match pair.split_once('=') {
+                Some(("hold", k)) => {
+                    if let Ok(k) = k.parse::<usize>()
+                        && k < 4
+                    {
+                        game.path = hold_time(k);
+                        game.paused = true;
+                        game.scene = level(camera_at(game.path), 1.0, 0.0);
+                    }
+                }
+                Some(("gi", "0")) => {
+                    game.gi_on = false;
+                    game.gi_changed = true;
+                }
+                _ => {}
+            }
+        }
+        game
+    }
+
     /// Where the camera is along its path, in seconds.
     pub fn path_time(&self) -> f64 {
         self.path
+    }
+
+    /// Whether the camera path is paused.
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Whether GI is on.
+    pub fn gi_on(&self) -> bool {
+        self.gi_on
     }
 }
 
@@ -151,11 +186,15 @@ fn say(line: &str) {
     web_sys::console::log_1(&line.into());
 }
 
-/// The web build's entry point: runs the level in a canvas appended to the page.
+/// The web build's entry point: runs the level in a canvas appended to the page, as its query asks
+/// ([`Glassworks::from_query`]).
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-    if let Err(error) = engine_host::run(Glassworks::new()) {
+    let query = web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .unwrap_or_default();
+    if let Err(error) = engine_host::run(Glassworks::from_query(&query)) {
         web_sys::console::error_1(&error.into());
     }
 }
