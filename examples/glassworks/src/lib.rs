@@ -136,6 +136,7 @@ const PALE_SLAB: MeshId = MeshId(29);
 const STEPS: MeshId = MeshId(30);
 const PLASTER: MeshId = MeshId(31);
 const PIPE_STAND: MeshId = MeshId(32);
+const STAINED_GLASS: MeshId = MeshId(33);
 
 const SOFT: TextureId = TextureId(1);
 const STONE: TextureId = TextureId(2);
@@ -462,6 +463,42 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         ),
         // The back wall, in its own group's world: brick tiles are sprites over it; this is the
         // plaster behind, with its top broken open over the hall so the cliff shows.
+        // The stained-glass screen as the eye sees it, filling the window: three panes, lit from
+        // behind, in their leading (GI's panes, thin, are what the light passes).
+        (STAINED_GLASS, {
+            let (x0, x1) = (SCREEN_WALL.0 as f32, SCREEN_WALL.1 as f32);
+            let (y0, y1) = (SCREEN_WINDOW.0 as f32, SCREEN_WINDOW.1 as f32);
+            let third = (y1 - y0) / 3.0;
+            let quad =
+                |a: f32, b: f32, c: f32, d: f32| Path::polygon(&[(a, b), (c, b), (c, d), (a, d)]);
+            let glass = [
+                Color::linear(0.75, 0.30, 0.03, 1.0),
+                Color::linear(0.06, 0.55, 0.12, 1.0),
+                Color::linear(0.07, 0.16, 0.75, 1.0),
+            ];
+            let lead = Paint::Solid(Color::linear(0.03, 0.03, 0.035, 1.0));
+            let mut parts: Vec<Part> = glass
+                .iter()
+                .enumerate()
+                .map(|(k, c)| {
+                    let top = y0 + third * k as f32;
+                    Part::fill(quad(x0, top, x1, top + third), Paint::Solid(*c))
+                })
+                .collect();
+            // The leading: the frame, the bars between panes, and a mullion down the middle.
+            let w = 3.0;
+            parts.push(Part::fill(quad(x0, y0, x0 + w, y1), lead.clone()));
+            parts.push(Part::fill(quad(x1 - w, y0, x1, y1), lead.clone()));
+            parts.push(Part::fill(quad(-w / 2.0, y0, w / 2.0, y1), lead.clone()));
+            for k in 0..=3 {
+                let y = y0 + third * k as f32;
+                parts.push(Part::fill(
+                    quad(x0, y - w / 2.0, x1, y + w / 2.0),
+                    lead.clone(),
+                ));
+            }
+            Shape { parts, pen: None }
+        }),
         // The blowpipe's stand: a post from the pipe down to the floor, and its foot.
         (PIPE_STAND, {
             let tall = (floor_at(PIPE_AT.0 + PIPE_STAND_AT) - PIPE_AT.1) as f32;
@@ -610,7 +647,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                 window.0,
                 3.0,
                 window.0 + 105.0,
-                Paint::Solid(Color::linear(1.0, 0.55, 0.12, 0.12)),
+                Paint::Solid(Color::linear(1.0, 0.4, 0.05, 0.2)),
             ),
         ),
         (
@@ -620,7 +657,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                 window.0 + 105.0,
                 3.0,
                 window.0 + 210.0,
-                Paint::Solid(Color::linear(0.25, 0.9, 0.3, 0.12)),
+                Paint::Solid(Color::linear(0.1, 0.9, 0.15, 0.2)),
             ),
         ),
         (
@@ -630,7 +667,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                 window.0 + 210.0,
                 3.0,
                 window.1,
-                Paint::Solid(Color::linear(0.2, 0.35, 1.0, 0.12)),
+                Paint::Solid(Color::linear(0.1, 0.25, 1.0, 0.2)),
             ),
         ),
         (
@@ -1201,6 +1238,14 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         );
         b.scene.set_lit(handle, 0.5);
     }
+    // The screen as seen: lit from behind by the furnace, so it shows its own colour.
+    let screen = b.mesh(
+        GLASS_LAYER + 1,
+        STAINED_GLASS,
+        (0.0, 0.0),
+        Some(GiNode::none()),
+    );
+    b.scene.set_lit(screen, 0.0);
 
     // 3, the furnace: its body, its glowing mouth (an emitter), its chimney, embers, a gather of hot
     // glass on a blowpipe, and smoke.
