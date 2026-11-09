@@ -69,6 +69,8 @@ pub enum LoadError {
     UnsupportedFormat { found: u32 },
     /// The world already has entities; a save loads into a fresh one.
     NotFresh,
+    /// No snapshot at this place.
+    NoSnapshot { index: usize },
     /// A saved component or resource this build doesn't know, by its stable path.
     UnknownType { path: String },
     /// Damaged bytes.
@@ -85,6 +87,7 @@ impl std::fmt::Display for LoadError {
                 write!(f, "save layout {found} is newer than this build's {FORMAT}")
             }
             LoadError::NotFresh => write!(f, "a save loads into a world with no entities"),
+            LoadError::NoSnapshot { index } => write!(f, "there's no snapshot {index}"),
             LoadError::UnknownType { path } => write!(
                 f,
                 "the save holds `{path}`, which this build doesn't register"
@@ -283,264 +286,40 @@ impl World {
         self.components.relations.register::<R>();
     }
 
-    /// Every live entity, in storage order: archetype by archetype, chunk by chunk, row by row.
-    fn stored_entities(&self) -> Vec<Entity> {
-        let mut out = Vec::new();
-        for archetype in &self.archetypes {
-            for chunk in archetype.chunks() {
-                out.extend_from_slice(chunk.entities(archetype.layout()));
-            }
-        }
-        out
-    }
-
-    /// The world as bytes: every entity, its reflected components and enable bits, and the reflected
-    /// resources. The same world always gives the same bytes.
+    /// The world as bytes: every entity, its reflected components with their enable bits and ticks, its
+    /// reflected sparse components, relations, resources and pending signals. The same world always
+    /// gives the same bytes. It's a base snapshot written in the save layout, so saves and restores share
+    /// one writer.
     pub fn save(&self) -> Result<Vec<u8>, SaveError> {
-        let pending = self.timers.pending();
-        let mut signal_types: Vec<SignalReflection> = Vec::new();
-        for signal in &pending {
-            let reflect = self
+        for signal in self.timers.pending() {
+            if !self
                 .reflected_signals
                 .iter()
-                .find(|s| s.type_id == signal.payload_type)
-                .ok_or(SaveError::UnreflectedSignal {
-                    payload: signal.payload_name,
-                })?;
-            if !signal_types.iter().any(|s| s.type_id == reflect.type_id) {
-                signal_types.push(*reflect);
-            }
-        }
-        let entities = self.stored_entities();
-        let index: FastMap<u64, u32> = entities
-            .iter()
-            .enumerate()
-            .map(|(i, e)| (e.to_bits(), u32::try_from(i).expect("under 2^32 entities")))
-            .collect();
-
-        // The types with data: reflected chunked components in use, reflected sparse ones held by
-        // anyone, then the reflected resources present.
-        let mut component_types: Vec<ComponentId> = Vec::new();
-        for archetype in &self.archetypes {
-            if archetype
-                .chunks()
-                .iter()
-                .all(crate::storage::Chunk::is_empty)
+                .any(|s| s.type_id == signal.payload_type)
             {
-                continue;
-            }
-            for id in archetype.signature() {
-                let info = self.components.info(*id);
-                if info.reflect.is_some() && !component_types.contains(id) {
-                    component_types.push(*id);
-                }
+                return Err(SaveError::UnreflectedSignal {
+                    payload: signal.payload_name,
+                });
             }
         }
-        let sparse: Vec<ComponentId> = self
-            .components
-            .sparse_ids()
-            .filter(|id| {
-                let info = self.components.info(*id);
-                info.reflect.is_some()
-                    && entities
-                        .iter()
-                        .any(|e| self.sparse.contains_erased(info.type_id, *e))
-            })
-            .collect();
-        component_types.extend(sparse.iter().copied());
-        component_types.sort_by_key(|id| id.index());
-        let resources: Vec<ResourceReflection> = self
-            .reflected_resources
-            .iter()
-            .copied()
-            .filter(|r| (r.get)(self).is_some())
-            .collect();
-        let relations: Vec<(RelationReflection, crate::reflect::Pairs)> = self
-            .components
-            .relations
-            .reflections()
-            .map(|r| (r, (r.pairs)(self, &entities)))
-            .filter(|(_, pairs)| !pairs.is_empty())
-            .collect();
-        let type_index = |id: ComponentId| {
-            u32::try_from(
-                component_types
-                    .iter()
-                    .position(|c| *c == id)
-                    .expect("listed"),
-            )
-            .expect("under 2^32 types")
-        };
+        let snapshot = self.capture(None);
+        Ok(write_save(&snapshot, self).expect("a world's own reflected types are registered"))
+    }
 
-        let mut out = Writer::new();
-        for byte in MAGIC {
-            out.u8(*byte);
-        }
-        out.u32(FORMAT);
-        out.u64(self.step());
-        out.u64(self.change_tick());
-        let (state, inc) = self.stable_rng.to_parts();
-        out.u64(state);
-        out.u64(inc);
-
-        out.u32(
-            u32::try_from(
-                component_types.len() + resources.len() + relations.len() + signal_types.len(),
-            )
-            .expect("few types"),
-        );
-        for id in &component_types {
-            let reflect = self.components.info(*id).reflect.expect("reflected");
-            out.u8(COMPONENT);
-            out.schema_as(&(reflect.schema)(), (reflect.stable_id)());
-        }
-        for resource in &resources {
-            out.u8(RESOURCE);
-            out.schema(&(resource.schema)());
-        }
-        for (relation, _) in &relations {
-            out.u8(RELATION);
-            out.str(relation.path);
-            out.schema(&(relation.data_schema)());
-        }
-        for signal in &signal_types {
-            out.u8(SIGNAL);
-            out.schema(&(signal.schema)());
-        }
-
-        out.u32(u32::try_from(entities.len()).expect("under 2^32 entities"));
-        for e in &entities {
-            out.u64(e.to_bits());
-        }
-
-        // Chunks with rows and reflected components, a column at a time.
-        let mut sections = Writer::new();
-        let mut section_count = 0u32;
-        for archetype in &self.archetypes {
-            let layout = archetype.layout();
-            let reflected: Vec<ComponentId> = archetype
-                .signature()
-                .iter()
-                .copied()
-                .filter(|id| self.components.info(*id).reflect.is_some())
-                .collect();
-            if reflected.is_empty() {
-                continue;
-            }
-            for chunk in archetype.chunks() {
-                let rows = chunk.entities(layout);
-                if rows.is_empty() {
-                    continue;
-                }
-                section_count += 1;
-                sections.u32(u32::try_from(rows.len()).expect("rows fit a chunk"));
-                for e in rows {
-                    sections.u32(index[&e.to_bits()]);
-                }
-                sections.u32(u32::try_from(reflected.len()).expect("few components"));
-                for id in &reflected {
-                    let reflect = self.components.info(*id).reflect.expect("reflected");
-                    let schema = (reflect.schema)();
-                    sections.u32(type_index(*id));
-                    let values: Vec<Value> = rows
-                        .iter()
-                        .map(|e| (reflect.get)(self, *e).expect("in its archetype"))
-                        .collect();
-                    sections.column(&values, &schema.shape);
-                    match layout.enable_of(*id) {
-                        Some(mask) => {
-                            sections.u8(1);
-                            for row in 0..rows.len() {
-                                let row = u32::try_from(row).expect("rows fit a chunk");
-                                sections.u8(u8::from(chunk.is_enabled(layout, mask, row)));
-                            }
-                        }
-                        None => sections.u8(0),
-                    }
-                    // Change ticks: the chunk's, then each row's if tracked per row.
-                    match layout.tick_of(*id) {
-                        Some(index) => {
-                            sections.u8(1);
-                            write_ticks(&mut sections, chunk.ticks(layout, index));
-                        }
-                        None => sections.u8(0),
-                    }
-                    match layout.tracked_of(*id) {
-                        Some(tracked) => {
-                            sections.u8(1);
-                            for row in 0..rows.len() {
-                                let row = u32::try_from(row).expect("rows fit a chunk");
-                                write_ticks(&mut sections, chunk.row_ticks(layout, tracked, row));
-                            }
-                        }
-                        None => sections.u8(0),
-                    }
-                }
-            }
-        }
-        out.u32(section_count);
-        let mut bytes = out.into_bytes();
-        bytes.extend(sections.into_bytes());
-        let mut out = Writer::new();
-
-        out.u32(u32::try_from(sparse.len()).expect("few components"));
-        for id in &sparse {
-            let info = self.components.info(*id);
-            let reflect = info.reflect.expect("reflected");
-            let schema = (reflect.schema)();
-            let holders: Vec<&Entity> = entities
-                .iter()
-                .filter(|e| self.sparse.contains_erased(info.type_id, **e))
-                .collect();
-            out.u32(type_index(*id));
-            out.u32(u32::try_from(holders.len()).expect("under 2^32 entities"));
-            for e in holders {
-                out.u32(index[&e.to_bits()]);
-                out.value(&(reflect.get)(self, *e).expect("held"), &schema.shape);
-                let ticks = self.sparse.ticks_erased(info.type_id, *e).expect("held");
-                write_ticks(&mut out, ticks);
-            }
-        }
-
-        out.u32(u32::try_from(relations.len()).expect("few relations"));
-        for (i, (relation, pairs)) in relations.iter().enumerate() {
-            let shape = (relation.data_schema)().shape;
-            out.u32(u32::try_from(component_types.len() + resources.len() + i).expect("few types"));
-            out.u32(u32::try_from(pairs.len()).expect("under 2^32 pairs"));
-            for (source, target, data) in pairs {
-                out.u32(index[&source.to_bits()]);
-                out.u32(index[&target.to_bits()]);
-                out.value(data, &shape);
-            }
-        }
-
-        out.u32(u32::try_from(resources.len()).expect("few resources"));
-        for (i, resource) in resources.iter().enumerate() {
-            out.u32(u32::try_from(component_types.len() + i).expect("few types"));
-            out.value(
-                &(resource.get)(self).expect("present"),
-                &(resource.schema)().shape,
-            );
-        }
-
-        let first_signal = component_types.len() + resources.len() + relations.len();
-        out.u32(u32::try_from(pending.len()).expect("under 2^32 signals"));
-        for signal in &pending {
-            let at = signal_types
-                .iter()
-                .position(|s| s.type_id == signal.payload_type)
-                .expect("listed above");
-            out.u32(u32::try_from(first_signal + at).expect("few types"));
-            out.u64(signal.due);
-            // A signal for an entity that's gone is kept: it does nothing when it's due.
-            out.u64(signal.entity.to_bits());
-            out.value(
-                &(signal_types[at].to_value)(&signal.payload),
-                &(signal_types[at].schema)().shape,
-            );
-        }
-        bytes.extend(out.into_bytes());
-        Ok(bytes)
+    /// The engine's own reflected types, which a game never registers itself: registered when a save
+    /// loads or a snapshot restores, not in every world, so worlds that don't keep their component ids.
+    pub(crate) fn register_builtins(&mut self) {
+        self.components
+            .register::<StableId>()
+            .expect("StableId can be stored");
+        self.components
+            .register::<crate::relation::Prefab>()
+            .expect("Prefab can be stored");
+        self.components
+            .register::<crate::signal::Asleep>()
+            .expect("Asleep can be stored");
+        self.register_relation::<crate::relation::ChildOf>();
+        self.register_relation::<crate::relation::IsA>();
     }
 
     /// Builds a save's world in this one, which must have no entities and must register every type the
@@ -568,19 +347,7 @@ impl World {
         let change_tick = input.u64()?;
         let rng = (input.u64()?, input.u64()?);
 
-        // The engine's own reflected components, which a game never registers itself. Registered here,
-        // not in every world, so worlds that don't load keep their component ids.
-        self.components
-            .register::<StableId>()
-            .expect("StableId can be stored");
-        self.components
-            .register::<crate::relation::Prefab>()
-            .expect("Prefab can be stored");
-        self.components
-            .register::<crate::signal::Asleep>()
-            .expect("Asleep can be stored");
-        self.register_relation::<crate::relation::ChildOf>();
-        self.register_relation::<crate::relation::IsA>();
+        self.register_builtins();
 
         let type_count = input.u32()? as usize;
         let mut types = Vec::with_capacity(type_count.min(1024));
@@ -889,4 +656,255 @@ impl World {
             chunk.set_enabled(layout, mask, at.row(), on);
         }
     }
+}
+
+/// A type a save's table names, resolved in the registry world.
+enum Stored {
+    Component(Reflection),
+    Resource(ResourceReflection),
+    Relation(RelationReflection),
+    Signal(SignalReflection),
+}
+
+/// A full capture, a base or a merged series of snapshots, written in the save layout. `registry`
+/// gives each type's schema: the world the capture came from, or the fresh one a snapshot restores
+/// into, which registers the same types.
+pub(crate) fn write_save(
+    capture: &crate::snapshot::Snapshot,
+    registry: &World,
+) -> Result<Vec<u8>, LoadError> {
+    let unknown = |id: crate::reflect::StableTypeId| LoadError::UnknownType {
+        path: format!("stable id {:016x}", id.0),
+    };
+    let mut chunks: Vec<&crate::snapshot::ChunkRecord> = capture
+        .chunks
+        .iter()
+        .filter(|c| !c.entities.is_empty())
+        .collect();
+    chunks.sort_by_key(|c| (c.archetype, c.chunk));
+    let entities: Vec<u64> = chunks
+        .iter()
+        .flat_map(|c| c.entities.iter().copied())
+        .collect();
+    let index: FastMap<u64, u32> = entities
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (*e, u32::try_from(i).expect("under 2^32 entities")))
+        .collect();
+
+    // The table: components in registration order, then resources, relations and signals in the
+    // capture's order.
+    let mut component_ids: Vec<ComponentId> = Vec::new();
+    for id in chunks
+        .iter()
+        .flat_map(|c| c.columns.iter().map(|col| col.stable_id))
+        .chain(
+            capture
+                .sparse
+                .iter()
+                .filter(|s| !s.holders.is_empty())
+                .map(|s| s.stable_id),
+        )
+    {
+        let cid = registry
+            .components
+            .by_stable_id(id)
+            .ok_or_else(|| unknown(id))?;
+        if !component_ids.contains(&cid) {
+            component_ids.push(cid);
+        }
+    }
+    component_ids.sort_by_key(|id| id.index());
+    let mut table: Vec<(crate::reflect::StableTypeId, Stored)> = Vec::new();
+    for cid in &component_ids {
+        let reflect = registry
+            .components
+            .info(*cid)
+            .reflect
+            .expect("found by its stable id");
+        table.push(((reflect.stable_id)(), Stored::Component(reflect)));
+    }
+    for resource in &capture.resources {
+        let reflect = registry
+            .reflected_resources
+            .iter()
+            .find(|r| (r.schema)().stable_id() == resource.stable_id)
+            .ok_or_else(|| unknown(resource.stable_id))?;
+        table.push((resource.stable_id, Stored::Resource(*reflect)));
+    }
+    let relations: Vec<&crate::snapshot::RelationRecord> = capture
+        .relations
+        .iter()
+        .filter(|r| !r.pairs.is_empty())
+        .collect();
+    for relation in &relations {
+        let reflect = registry
+            .components
+            .relations
+            .reflections()
+            .find(|r| r.path == relation.path)
+            .ok_or_else(|| LoadError::UnknownType {
+                path: relation.path.to_owned(),
+            })?;
+        table.push((reflect.stable_id(), Stored::Relation(reflect)));
+    }
+    for signal in &capture.signals {
+        if table
+            .iter()
+            .any(|(id, kind)| *id == signal.stable_id && matches!(kind, Stored::Signal(_)))
+        {
+            continue;
+        }
+        let reflect = registry
+            .reflected_signals
+            .iter()
+            .find(|s| (s.schema)().stable_id() == signal.stable_id)
+            .ok_or_else(|| unknown(signal.stable_id))?;
+        table.push((signal.stable_id, Stored::Signal(*reflect)));
+    }
+    let at = |id: crate::reflect::StableTypeId, signal: bool| {
+        u32::try_from(
+            table
+                .iter()
+                .position(|(t, kind)| *t == id && matches!(kind, Stored::Signal(_)) == signal)
+                .expect("in the table"),
+        )
+        .expect("few types")
+    };
+    let shape =
+        |id: crate::reflect::StableTypeId, signal: bool| match &table[at(id, signal) as usize].1 {
+            Stored::Component(r) => (r.schema)().shape,
+            Stored::Resource(r) => (r.schema)().shape,
+            Stored::Relation(r) => (r.data_schema)().shape,
+            Stored::Signal(r) => (r.schema)().shape,
+        };
+
+    let mut out = Writer::new();
+    for byte in MAGIC {
+        out.u8(*byte);
+    }
+    out.u32(FORMAT);
+    out.u64(capture.step);
+    out.u64(capture.change_tick);
+    out.u64(capture.rng.0);
+    out.u64(capture.rng.1);
+
+    out.u32(u32::try_from(table.len()).expect("few types"));
+    for (id, kind) in &table {
+        match kind {
+            Stored::Component(r) => {
+                out.u8(COMPONENT);
+                out.schema_as(&(r.schema)(), *id);
+            }
+            Stored::Resource(r) => {
+                out.u8(RESOURCE);
+                out.schema(&(r.schema)());
+            }
+            Stored::Relation(r) => {
+                out.u8(RELATION);
+                out.str(r.path);
+                out.schema(&(r.data_schema)());
+            }
+            Stored::Signal(r) => {
+                out.u8(SIGNAL);
+                out.schema(&(r.schema)());
+            }
+        }
+    }
+
+    out.u32(u32::try_from(entities.len()).expect("under 2^32 entities"));
+    for e in &entities {
+        out.u64(*e);
+    }
+
+    let sections: Vec<&&crate::snapshot::ChunkRecord> =
+        chunks.iter().filter(|c| !c.columns.is_empty()).collect();
+    out.u32(u32::try_from(sections.len()).expect("under 2^32 chunks"));
+    for chunk in sections {
+        out.u32(u32::try_from(chunk.entities.len()).expect("rows fit a chunk"));
+        for e in &chunk.entities {
+            out.u32(index[e]);
+        }
+        out.u32(u32::try_from(chunk.columns.len()).expect("few components"));
+        for column in &chunk.columns {
+            out.u32(at(column.stable_id, false));
+            out.column(&column.values, &shape(column.stable_id, false));
+            match &column.enabled {
+                Some(bits) => {
+                    out.u8(1);
+                    for on in bits {
+                        out.u8(u8::from(*on));
+                    }
+                }
+                None => out.u8(0),
+            }
+            match column.ticks {
+                Some(ticks) => {
+                    out.u8(1);
+                    write_ticks(&mut out, ticks);
+                }
+                None => out.u8(0),
+            }
+            match &column.row_ticks {
+                Some(rows) => {
+                    out.u8(1);
+                    for ticks in rows {
+                        write_ticks(&mut out, *ticks);
+                    }
+                }
+                None => out.u8(0),
+            }
+        }
+    }
+
+    let sparse: Vec<&crate::snapshot::SparseRecord> = capture
+        .sparse
+        .iter()
+        .filter(|s| !s.holders.is_empty())
+        .collect();
+    out.u32(u32::try_from(sparse.len()).expect("few components"));
+    for record in sparse {
+        let shape = shape(record.stable_id, false);
+        out.u32(at(record.stable_id, false));
+        out.u32(u32::try_from(record.holders.len()).expect("under 2^32 entities"));
+        for (entity, value, ticks) in &record.holders {
+            out.u32(index[entity]);
+            out.value(value, &shape);
+            write_ticks(&mut out, *ticks);
+        }
+    }
+
+    out.u32(u32::try_from(relations.len()).expect("few relations"));
+    for record in relations {
+        let reflect = registry
+            .components
+            .relations
+            .reflections()
+            .find(|r| r.path == record.path)
+            .expect("in the table");
+        let id = reflect.stable_id();
+        let shape = shape(id, false);
+        out.u32(at(id, false));
+        out.u32(u32::try_from(record.pairs.len()).expect("under 2^32 pairs"));
+        for (source, target, value) in &record.pairs {
+            out.u32(index[source]);
+            out.u32(index[target]);
+            out.value(value, &shape);
+        }
+    }
+
+    out.u32(u32::try_from(capture.resources.len()).expect("few resources"));
+    for resource in &capture.resources {
+        out.u32(at(resource.stable_id, false));
+        out.value(&resource.value, &shape(resource.stable_id, false));
+    }
+
+    out.u32(u32::try_from(capture.signals.len()).expect("under 2^32 signals"));
+    for signal in &capture.signals {
+        out.u32(at(signal.stable_id, true));
+        out.u64(signal.due);
+        out.u64(signal.entity);
+        out.value(&signal.value, &shape(signal.stable_id, true));
+    }
+    Ok(out.into_bytes())
 }

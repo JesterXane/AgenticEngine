@@ -129,7 +129,7 @@ impl Snapshot {
 
 /// Where the last snapshot left off: the world's change tick and the structural marks handed out.
 #[derive(Clone, Copy, Debug)]
-struct Since {
+pub(crate) struct Since {
     tick: u64,
     version: u64,
 }
@@ -166,6 +166,80 @@ impl Snapshots {
         self.list.get(index)
     }
 
+    /// Builds the world as it was at a snapshot in `world`, which must have no entities and must
+    /// register the same types: the base before it and every delta up to it merge into one save, which
+    /// loads silently (`DECISIONS.md`, "ECS snapshots, step 7").
+    pub fn restore(&self, index: usize, world: &mut World) -> Result<(), crate::save::LoadError> {
+        if index >= self.list.len() {
+            return Err(crate::save::LoadError::NoSnapshot { index });
+        }
+        if !world.is_empty() {
+            return Err(crate::save::LoadError::NotFresh);
+        }
+        let merged = self.merged(index);
+        world.register_builtins();
+        let bytes = crate::save::write_save(&merged, world)?;
+        world.load(&bytes)
+    }
+
+    /// The base before `index` with every delta up to it laid over it: a later chunk, sparse set,
+    /// relation or resource replaces the earlier one, and the signals are the last snapshot's.
+    fn merged(&self, index: usize) -> Snapshot {
+        let base = (0..=index)
+            .rev()
+            .find(|i| self.list[*i].base)
+            .expect("the first snapshot is a base");
+        let mut merged = self.list[base].clone();
+        for delta in &self.list[base + 1..=index] {
+            for chunk in &delta.chunks {
+                match merged
+                    .chunks
+                    .iter_mut()
+                    .find(|c| (c.archetype, c.chunk) == (chunk.archetype, chunk.chunk))
+                {
+                    Some(old) => *old = chunk.clone(),
+                    None => merged.chunks.push(chunk.clone()),
+                }
+            }
+            for sparse in &delta.sparse {
+                match merged
+                    .sparse
+                    .iter_mut()
+                    .find(|s| s.stable_id == sparse.stable_id)
+                {
+                    Some(old) => *old = sparse.clone(),
+                    None => merged.sparse.push(sparse.clone()),
+                }
+            }
+            for relation in &delta.relations {
+                match merged
+                    .relations
+                    .iter_mut()
+                    .find(|r| r.path == relation.path)
+                {
+                    Some(old) => *old = relation.clone(),
+                    None => merged.relations.push(relation.clone()),
+                }
+            }
+            for resource in &delta.resources {
+                match merged
+                    .resources
+                    .iter_mut()
+                    .find(|r| r.stable_id == resource.stable_id)
+                {
+                    Some(old) => *old = resource.clone(),
+                    None => merged.resources.push(resource.clone()),
+                }
+            }
+        }
+        let last = &self.list[index];
+        merged.step = last.step;
+        merged.change_tick = last.change_tick;
+        merged.rng = last.rng;
+        merged.signals = last.signals.clone();
+        merged
+    }
+
     /// Takes the next snapshot: a base every `base_every`, else what changed since the last one.
     pub fn take(&mut self, world: &World) {
         let base = self
@@ -184,7 +258,7 @@ impl Snapshots {
 
 impl World {
     /// What changed since `since`, or everything if none.
-    fn capture(&self, since: Option<Since>) -> Snapshot {
+    pub(crate) fn capture(&self, since: Option<Since>) -> Snapshot {
         let changed_tick = |ticks: Ticks| since.is_none_or(|s| ticks.changed > s.tick);
         let moved = |version: u64| since.is_none_or(|s| version > s.version);
 

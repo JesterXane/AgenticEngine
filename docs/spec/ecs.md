@@ -950,3 +950,16 @@ Tests: `tests/save_ticks.rs`, native and Wasm.
 - **Still to come:** restoring and diffing are step 8, and the atomic add's cost is measured with step 12's benchmarks.
 
 Tests: `tests/snapshot.rs`, native and Wasm.
+
+## Restoring snapshots (`snapshot`, `save`, Phase 3 step 8, first part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS snapshots, step 7").
+
+- **Restoring:** `snapshots.restore(index, &mut world)` builds the world as it was at a snapshot, in a world with no entities that registers the same types.
+  - **Merging:** the base before it and every delta up to it are laid over each other. A later chunk, sparse set, relation or resource replaces the earlier one, and the signals are the snapshot's own.
+  - **Loading:** the merge is written in the save layout and loaded silently, as a save is.
+  - **Refusals:** a world with entities (`LoadError::NotFresh`), and an index beyond the list (`LoadError::NoSnapshot`).
+- **One writer:** `World::save` is now a base capture written by the same writer, `save::write_save`. The writer takes each type's schema from a registry world: for a save, the saving world; for a restore, the fresh one. An unregistered type is refused by its stable id.
+- **Built-ins:** the engine's own types are registered by loading and restoring alike, through `World::register_builtins`.
+
+Tests: `tests/restore.rs`, native and Wasm.
