@@ -19,7 +19,8 @@ Layer 6 of `SPEC.md`. Part A is the mixer: a pure graph (no device code), a reco
 
 ## Decided (`DECISIONS.md`, 2026-11-09, "Track G wave 1, the builders' questions")
 
-- **Equal-power pan** for each voice (`pan_gains`, `Command::Play`'s `pan`, `Command::VoicePan`, `Sender::play_panned`), by the Web Audio `StereoPannerNode` law for a mono input (Editor's Draft, section 6.3.3, opened Nov 9, 2026): `x = (pan + 1) / 2`, `gainL = cos(x * pi / 2)`, `gainR = sin(x * pi / 2)`. Pan runs from -1 (left) to 1 (right); the centre, the default, is about -3 dB on each side. My details: pan is clamped, NaN is the centre, and a pan change ramps the two gains over the ramp time.
+- **Equal-power pan** for each voice (`pan_gains`, `Command::Play`'s `pan`, `Command::VoicePan`, `Sender::play_panned`), by the Web Audio `StereoPannerNode` law for a mono input (Editor's Draft, section 6.3.3, opened Nov 9, 2026): `x = (pan + 1) / 2`, `gainL = cos(x * pi / 2)`, `gainR = sin(x * pi / 2)`, **normalized to unity at the centre** (both gains times the square root of 2; the owner's follow-up the same day), so a hard pan reaches the square root of 2 (about +3 dB) on one side. Pan runs from -1 (left) to 1 (right), centre by default. My details: pan is clamped, NaN is the centre, the gains are exactly 1 and 0 at the ends of the quarter turn, and a pan change ramps the two gains over the ramp time.
+- **Bus balance** for stereo buses (`balance_matrix`, `BusDesc::balance`, `Command::BusBalance`, `SnapshotDesc::balance`), by the same section's law for a stereo input: for balance <= 0, `x = balance + 1`, left = left + right * gainL and right = right * gainR; otherwise `x = balance`, left = left * gainL and right = right + left * gainR. The centre passes stereo through unchanged. It applies after the bus's gain and mute, so sends and keys take it too (my detail). A change ramps the four coefficients of its matrix over the ramp time; snapshots move the balance value along their curve, setting the matrix at each piece's end. A settled centre balance is skipped, so it passes exactly. A config or snapshot balance that isn't finite is refused; a command's is clamped, NaN the centre.
 - **Audio through `Game` and `run`** (`engine-host`, `audio`): a game returns an `AudioSetup` (config, PCM buffers, `OutputSettings`) from `Game::audio`. Natively, `run` starts the output on the default device once, before the first frame (`Runner::start_audio_with`), and calls `Game::audio_started` with the `Sender` and an `AudioInfo` (rate, buffer size). The runner passes focus changes to the output and updates it every frame, and calls `Game::audio_state_changed` on each change of state (also the first). An invalid setup reports `Failed` and prints the reason. On the web nothing starts yet.
 - **PCM into a running graph** waits for part C.
 - **The builder's details below**, accepted as built:
@@ -36,11 +37,10 @@ Layer 6 of `SPEC.md`. Part A is the mixer: a pure graph (no device code), a reco
 
 ## Open
 
-- Bus balance (a pan on a stereo bus). Only voices pan now. The Web Audio `StereoPannerNode`'s stereo law (same section) is one option.
 - The web output: the worklet path, its xtask build step and `worklet.js`, wait for prototype 10 (`prototypes/p10-audio-worklet/README.md`). The web unlock glue (context, listeners, session type) comes with it.
 
 ## Tests (written, not yet run)
 
-- `engine/audio/tests/`: `config.rs`, `adapter.rs`, `voices.rs`, `buses.rs`, `compressor.rs`, `snapshots.rs`, `commands.rs`, `no_alloc.rs` (a counting allocator), `lifecycle.rs` (a fake context), `settings.rs`, `pan.rs`. Level tests play voices hard left (pan -1, a left gain of exactly 1) so levels read exactly. Goldens `VOICES_GOLDEN`, `BUSES_GOLDEN`, `COMPRESSOR_GOLDEN` and `PAN_GOLDEN` are recorded on first run.
+- `engine/audio/tests/`: `config.rs`, `adapter.rs`, `voices.rs`, `buses.rs`, `compressor.rs`, `snapshots.rs`, `commands.rs`, `no_alloc.rs` (a counting allocator), `lifecycle.rs` (a fake context), `settings.rs`, `pan.rs`, `balance.rs`. Level tests play voices centred (both gains exactly 1) so levels read exactly; `pan.rs` and `balance.rs` test hard pans and balance. Goldens `VOICES_GOLDEN`, `BUSES_GOLDEN`, `COMPRESSOR_GOLDEN`, `PAN_GOLDEN` and `BALANCE_GOLDEN` are recorded on first run.
 - `engine/testkit/tests/audio.rs`: the sink.
 - `engine/host/tests/audio_output.rs` (a fake device), `audio_hookup.rs` (`Game` and the runner on a fake device) and `audio_device.rs` (the real default device, 1 s, `harness = false`).

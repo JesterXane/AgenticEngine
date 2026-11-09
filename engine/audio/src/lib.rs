@@ -26,7 +26,7 @@ pub use config::{
 pub use gain::Gain;
 pub use graph::{BLOCK_FRAMES, CHANNELS, Graph, PENDING_CAPACITY, Stats};
 pub use lifecycle::{Action, AudioState, DeviceState, Lifecycle};
-pub use pan::pan_gains;
+pub use pan::{balance_matrix, pan_gains};
 pub use queue::{Consumer, Producer, command_queue};
 pub use sender::Sender;
 pub use settings::{NativeLatency, OutputSettings, SessionType, WebLatency};

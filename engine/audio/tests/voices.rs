@@ -6,9 +6,9 @@ use engine_testkit::audio::{RecordingSink, max_step, peak};
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 const RATE: u32 = 48_000;
-/// Voices play hard left (pan -1), where the left gain is exactly 1, so levels read exactly
-/// on the left channel; centred and panned playback is tested in `pan.rs`.
-const LEFT: f32 = -1.0;
+/// Voices play centred, where both pan gains are exactly 1, so levels read exactly; hard pans
+/// are tested in `pan.rs`.
+const CENTRE: f32 = 0.0;
 /// 5 ms at 48 kHz.
 const RAMP: usize = 240;
 
@@ -38,13 +38,17 @@ fn a_sound_starts_on_exactly_the_requested_frame() {
         let mut sink = sink();
         let sfx = sink.layout().bus("sfx").unwrap();
         let source = ones(&mut sink, 10_000);
-        sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(at));
+        sink.play_panned(source, sfx, Gain::UNITY, CENTRE, Some(at));
         sink.render(2000);
         let left = sink.left();
         let first = left.iter().position(|&s| s != 0.0);
         assert_eq!(first, Some(at as usize), "start at frame {at}");
         assert_eq!(left[at as usize], 1.0);
-        assert_eq!(sink.right()[at as usize], 0.0, "hard left");
+        assert_eq!(
+            sink.right()[at as usize],
+            1.0,
+            "a centred source plays on both channels"
+        );
     }
 }
 
@@ -54,8 +58,8 @@ fn several_times_inside_one_block_each_land_on_their_frame() {
     let sfx = sink.layout().bus("sfx").unwrap();
     let a = ones(&mut sink, 10_000);
     let b = ones(&mut sink, 10_000);
-    sink.play_panned(a, sfx, Gain::linear(0.25), LEFT, Some(130));
-    sink.play_panned(b, sfx, Gain::linear(0.5), LEFT, Some(200));
+    sink.play_panned(a, sfx, Gain::linear(0.25), CENTRE, Some(130));
+    sink.play_panned(b, sfx, Gain::linear(0.5), CENTRE, Some(200));
     sink.render(256);
     let left = sink.left();
     assert_eq!(left[129], 0.0);
@@ -70,7 +74,7 @@ fn an_untimed_command_starts_at_the_next_block() {
     let sfx = sink.layout().bus("sfx").unwrap();
     sink.render(100); // renders block 0 (frames 0..128) and hands out 100 of them
     let source = ones(&mut sink, 10_000);
-    sink.play_panned(source, sfx, Gain::UNITY, LEFT, None);
+    sink.play_panned(source, sfx, Gain::UNITY, CENTRE, None);
     sink.render(300);
     let first = sink.left().iter().position(|&s| s != 0.0);
     assert_eq!(first, Some(128));
@@ -82,7 +86,7 @@ fn a_time_already_past_starts_at_the_next_block() {
     let sfx = sink.layout().bus("sfx").unwrap();
     sink.render(256);
     let source = ones(&mut sink, 10_000);
-    sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(10));
+    sink.play_panned(source, sfx, Gain::UNITY, CENTRE, Some(10));
     sink.render(256);
     let first = sink.left().iter().position(|&s| s != 0.0);
     assert_eq!(first, Some(256));
@@ -93,7 +97,7 @@ fn stop_ramps_out_over_the_ramp_time() {
     let mut sink = sink();
     let sfx = sink.layout().bus("sfx").unwrap();
     let source = ones(&mut sink, 10_000);
-    let voice = sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(0));
+    let voice = sink.play_panned(source, sfx, Gain::UNITY, CENTRE, Some(0));
     sink.send(Command::Stop { voice }, Some(1000));
     sink.render(2000);
     let left = sink.left();
@@ -114,7 +118,7 @@ fn a_pcm_voice_ends_with_its_buffer() {
     let mut sink = sink();
     let sfx = sink.layout().bus("sfx").unwrap();
     let source = ones(&mut sink, 50);
-    let voice = sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(10));
+    let voice = sink.play_panned(source, sfx, Gain::UNITY, CENTRE, Some(10));
     sink.render(256);
     let left = sink.left();
     assert_eq!(left[59], 1.0);
@@ -127,7 +131,13 @@ fn a_pcm_voice_ends_with_its_buffer() {
 fn a_sine_has_the_requested_frequency_and_full_scale() {
     let mut sink = sink();
     let sfx = sink.layout().bus("sfx").unwrap();
-    sink.play_panned(Source::Sine { hz: 480.0 }, sfx, Gain::UNITY, LEFT, Some(0));
+    sink.play_panned(
+        Source::Sine { hz: 480.0 },
+        sfx,
+        Gain::UNITY,
+        CENTRE,
+        Some(0),
+    );
     sink.render(RATE as usize);
     let left = sink.left();
     assert_eq!(left[0], 0.0, "it starts at phase 0");
@@ -145,7 +155,7 @@ fn seeded_noise_repeats_per_seed_and_stays_in_range() {
     let render = |seed: u64| {
         let mut sink = sink();
         let sfx = sink.layout().bus("sfx").unwrap();
-        sink.play_panned(Source::Noise { seed }, sfx, Gain::UNITY, LEFT, Some(0));
+        sink.play_panned(Source::Noise { seed }, sfx, Gain::UNITY, CENTRE, Some(0));
         sink.render(4800);
         sink.left()
     };
@@ -164,21 +174,21 @@ fn the_cap_steals_the_quietest_voice() {
         Source::Sine { hz: 100.0 },
         sfx,
         Gain::linear(0.5),
-        LEFT,
+        CENTRE,
         Some(0),
     );
     let quiet = sink.play_panned(
         Source::Sine { hz: 200.0 },
         sfx,
         Gain::linear(0.2),
-        LEFT,
+        CENTRE,
         Some(0),
     );
     let new = sink.play_panned(
         Source::Sine { hz: 300.0 },
         sfx,
         Gain::linear(0.1),
-        LEFT,
+        CENTRE,
         Some(128),
     );
     sink.render(1024);
@@ -198,21 +208,21 @@ fn among_equally_quiet_voices_the_oldest_is_stolen() {
         Source::Sine { hz: 100.0 },
         sfx,
         Gain::linear(0.3),
-        LEFT,
+        CENTRE,
         Some(0),
     );
     let young = sink.play_panned(
         Source::Sine { hz: 200.0 },
         sfx,
         Gain::linear(0.3),
-        LEFT,
+        CENTRE,
         Some(10),
     );
     let new = sink.play_panned(
         Source::Sine { hz: 300.0 },
         sfx,
         Gain::linear(0.3),
-        LEFT,
+        CENTRE,
         Some(128),
     );
     sink.render(1024);
@@ -228,8 +238,8 @@ fn a_stolen_voice_fades_out_instead_of_clicking() {
     let sfx = sink.layout().bus("sfx").unwrap();
     let a = ones(&mut sink, 10_000);
     let b = ones(&mut sink, 10_000);
-    sink.play_panned(a, sfx, Gain::linear(0.5), LEFT, Some(0));
-    sink.play_panned(b, sfx, Gain::linear(0.5), LEFT, Some(500));
+    sink.play_panned(a, sfx, Gain::linear(0.5), CENTRE, Some(0));
+    sink.play_panned(b, sfx, Gain::linear(0.5), CENTRE, Some(500));
     sink.render(1500);
     let left = sink.left();
     assert_eq!(left[499], 0.5);
@@ -247,7 +257,7 @@ fn the_cap_holds_however_many_sounds_are_played() {
             Source::Noise { seed: i },
             sfx,
             Gain::linear(0.1),
-            LEFT,
+            CENTRE,
             Some(i * 7),
         );
     }
@@ -261,7 +271,7 @@ fn voice_gain_changes_ramp() {
     let mut sink = sink();
     let sfx = sink.layout().bus("sfx").unwrap();
     let source = ones(&mut sink, 10_000);
-    let voice = sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(0));
+    let voice = sink.play_panned(source, sfx, Gain::UNITY, CENTRE, Some(0));
     sink.send(
         Command::VoiceGain {
             voice,

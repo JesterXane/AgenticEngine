@@ -95,8 +95,8 @@ impl Backend for Fake {
     }
 }
 
-/// Voices play hard left (pan -1), where the left gain is exactly 1.
-const LEFT: f32 = -1.0;
+/// Voices play centred, where both pan gains are exactly 1.
+const CENTRE: f32 = 0.0;
 
 fn config() -> AudioConfig {
     AudioConfig::new(vec![BusDesc::root("master")])
@@ -169,7 +169,7 @@ fn the_output_asks_for_256_frames_and_plays_the_graph() {
         Source::Pcm { buffer: PcmId(0) },
         engine_audio::BusId(0),
         Gain::linear(0.5),
-        LEFT,
+        CENTRE,
         Some(0),
     );
     let out = fake.pull(256);
@@ -191,7 +191,7 @@ fn a_refused_fixed_size_falls_back_to_the_default() {
         Source::Pcm { buffer: PcmId(0) },
         engine_audio::BusId(0),
         Gain::UNITY,
-        LEFT,
+        CENTRE,
         Some(0),
     );
     assert_eq!(fake.pull(128)[0], 1.0);
@@ -232,7 +232,7 @@ fn losing_focus_ramps_to_silence_then_pauses_and_focus_resumes() {
         Source::Pcm { buffer: PcmId(0) },
         engine_audio::BusId(0),
         Gain::UNITY,
-        LEFT,
+        CENTRE,
         Some(0),
     );
     assert_eq!(fake.pull(256)[0], 1.0);

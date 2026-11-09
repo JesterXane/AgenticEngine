@@ -1,7 +1,8 @@
 //! The mixer graph: voices into a bus tree, rendered in fixed 128-frame stereo blocks at the
 //! device's rate (`DECISIONS.md`, 2026-11-09, M3-Q6 (a)), adapted to any callback size.
 //!
-//! Voices are mono, panned by the equal-power law (`crate::pan`).
+//! Voices are mono, panned by the equal-power law; each bus has a stereo balance after its
+//! gain and mute (`crate::pan`).
 //!
 //! Each block is split at the frames where timed commands fall, so a command takes effect on
 //! exactly its frame (M3-Q13 (b)). Within a piece, voices add into their buses, then every
@@ -16,7 +17,7 @@ use crate::command::{Command, CompressorParam, decode};
 use crate::compressor::Compressor;
 use crate::config::{AudioConfig, BusId, ConfigError, Layout, Target};
 use crate::gain::{Gain, Ramp};
-use crate::pan::pan_gains;
+use crate::pan::{balance_matrix, pan_gains};
 use crate::queue::Consumer;
 use crate::source::{Oscillator, PcmId, Source, VoiceId};
 use engine_core::ease::Ease;
@@ -59,6 +60,9 @@ struct Bus {
     samples: [f32; BLOCK_SAMPLES],
     gain: Ramp,
     mute: Ramp,
+    /// The balance last set (clamped), and its matrix's four coefficients, each ramped.
+    balance: f32,
+    matrix: [Ramp; 4],
     parent: Option<u16>,
     sends: Range<usize>,
     compressors: Vec<Compressor>,
@@ -125,6 +129,53 @@ fn frames(seconds: f32, rate: u32) -> u64 {
     }
 }
 
+/// A balance as stored: clamped to [-1, 1], NaN the centre.
+fn clamp_balance(balance: f32) -> f32 {
+    if balance.is_nan() {
+        0.0
+    } else {
+        balance.clamp(-1.0, 1.0)
+    }
+}
+
+/// A target's current value (a balance is the one last set).
+fn current(buses: &mut [Bus], sends: &mut [SendState], target: Target) -> Option<f32> {
+    match target {
+        Target::Balance(b) => buses.get(b.0 as usize).map(|b| b.balance),
+        other => param(buses, sends, other).map(|r| r.value()),
+    }
+}
+
+/// Ramps a target to `value` over `frames`; false if it doesn't exist. A balance ramps its
+/// matrix's coefficients.
+fn move_to(
+    buses: &mut [Bus],
+    sends: &mut [SendState],
+    target: Target,
+    value: f32,
+    frames: u32,
+) -> bool {
+    match target {
+        Target::Balance(b) => match buses.get_mut(b.0 as usize) {
+            Some(bus) => {
+                bus.balance = clamp_balance(value);
+                for (ramp, to) in bus.matrix.iter_mut().zip(balance_matrix(bus.balance)) {
+                    ramp.set(to, frames);
+                }
+                true
+            }
+            None => false,
+        },
+        other => match param(buses, sends, other) {
+            Some(r) => {
+                r.set(value, frames);
+                true
+            }
+            None => false,
+        },
+    }
+}
+
 fn param<'a>(
     buses: &'a mut [Bus],
     sends: &'a mut [SendState],
@@ -148,6 +199,7 @@ fn param<'a>(
             .compressors
             .get_mut(e as usize)
             .map(|c| &mut c.makeup),
+        Target::Balance(_) => None,
     }
 }
 
@@ -183,6 +235,8 @@ impl Graph {
                     samples: [0.0; BLOCK_SAMPLES],
                     gain: Ramp::new(plan.gain),
                     mute: Ramp::new(if plan.muted { 0.0 } else { 1.0 }),
+                    balance: clamp_balance(plan.balance),
+                    matrix: balance_matrix(plan.balance).map(Ramp::new),
                     parent: plan.parent.map(|p| p.0),
                     sends: start..start + count,
                     compressors: plan
@@ -382,6 +436,20 @@ impl Graph {
                 bus.samples[2 * f] *= g;
                 bus.samples[2 * f + 1] *= g;
             }
+            // Balance, skipped while it is settled at the centre so that passes exactly.
+            let centred = bus
+                .matrix
+                .iter()
+                .zip([1.0, 0.0, 0.0, 1.0])
+                .all(|(r, c)| r.settled() && r.value() == c);
+            if !centred {
+                let [ll, lr, rl, rr] = &mut bus.matrix;
+                for f in from..to {
+                    let (l, r) = (bus.samples[2 * f], bus.samples[2 * f + 1]);
+                    bus.samples[2 * f] = ll.next() * l + lr.next() * r;
+                    bus.samples[2 * f + 1] = rl.next() * l + rr.next() * r;
+                }
+            }
             self.scratch[range.clone()].copy_from_slice(&bus.samples[range.clone()]);
             let parent = bus.parent;
             let sends = bus.sends.clone();
@@ -435,9 +503,13 @@ impl Graph {
             } else {
                 value.from + (value.to - value.from) * eased
             };
-            if let Some(ramp) = param(&mut self.buses, &mut self.sends, value.target) {
-                ramp.set(v, step as u32);
-            }
+            move_to(
+                &mut self.buses,
+                &mut self.sends,
+                value.target,
+                v,
+                step as u32,
+            );
         }
         if end {
             snapshot.active = false;
@@ -455,10 +527,8 @@ impl Graph {
 
     fn set(&mut self, target: Target, value: f32) {
         self.take_over(target);
-        let ramp = self.ramp;
-        match param(&mut self.buses, &mut self.sends, target) {
-            Some(r) => r.set(value, ramp),
-            None => self.stats.invalid += 1,
+        if !move_to(&mut self.buses, &mut self.sends, target, value, self.ramp) {
+            self.stats.invalid += 1;
         }
     }
 
@@ -514,6 +584,7 @@ impl Graph {
                     None => self.stats.invalid += 1,
                 }
             }
+            Command::BusBalance { bus, balance } => self.set(Target::Balance(bus), balance),
             Command::SendGain { send, gain } => self.set(Target::SendGain(send), gain.as_linear()),
             Command::Compressor {
                 bus,
@@ -553,17 +624,15 @@ impl Graph {
             // No time to move: one ordinary ramp, like a direct change.
             let ramp = self.ramp;
             for &(target, to) in values {
-                if let Some(r) = param(&mut self.buses, &mut self.sends, target) {
-                    r.set(to, ramp);
-                }
+                move_to(&mut self.buses, &mut self.sends, target, to, ramp);
             }
             return;
         }
         for &(target, to) in values {
-            if let Some(r) = param(&mut self.buses, &mut self.sends, target) {
+            if let Some(from) = current(&mut self.buses, &mut self.sends, target) {
                 self.snapshot.values.push(MoveValue {
                     target,
-                    from: r.value(),
+                    from,
                     to,
                     live: true,
                 });

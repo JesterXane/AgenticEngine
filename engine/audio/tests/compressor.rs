@@ -6,9 +6,9 @@ use engine_testkit::audio::{RecordingSink, to_db};
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 const RATE: u32 = 48_000;
-/// Voices play hard left (pan -1), where the left gain is exactly 1, so levels read exactly
-/// on the left channel; centred and panned playback is tested in `pan.rs`.
-const LEFT: f32 = -1.0;
+/// Voices play centred, where both pan gains are exactly 1, so levels read exactly; hard pans
+/// are tested in `pan.rs`.
+const CENTRE: f32 = 0.0;
 /// 1 - 1/e: a one-pole smoother covers this much of a step in one time constant.
 const ONE_TAU: f32 = 0.632_120_6;
 
@@ -45,7 +45,7 @@ fn a_signal_under_the_threshold_passes_unchanged() {
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let master = sink.layout().root();
     let source = dc(&mut sink, 0.01, 4800);
-    sink.play_panned(source, master, Gain::UNITY, LEFT, Some(0));
+    sink.play_panned(source, master, Gain::UNITY, CENTRE, Some(0));
     sink.render(4800);
     assert!(sink.left().iter().all(|&s| s == 0.01));
 }
@@ -58,7 +58,7 @@ fn makeup_gain_applies_after_the_curve() {
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let master = sink.layout().root();
     let source = dc(&mut sink, 0.5, 4800);
-    sink.play_panned(source, master, Gain::UNITY, LEFT, Some(0));
+    sink.play_panned(source, master, Gain::UNITY, CENTRE, Some(0));
     sink.render(128);
     let expected = 0.5 * Gain::db(6.0).as_linear();
     assert!((sink.left()[0] - expected).abs() < 1e-5);
@@ -73,7 +73,7 @@ fn attack_covers_63_percent_of_the_reduction_in_its_time() {
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let master = sink.layout().root();
     let source = dc(&mut sink, 1.0, 48_000);
-    sink.play_panned(source, master, Gain::UNITY, LEFT, Some(0));
+    sink.play_panned(source, master, Gain::UNITY, CENTRE, Some(0));
     sink.render(48_000);
     let left = sink.left();
     let attack = (0.01 * RATE as f32) as usize; // 480 frames
@@ -99,8 +99,8 @@ fn ducked(start: u64, len: usize) -> (RecordingSink, Vec<f32>) {
     let sfx = sink.layout().bus("sfx").unwrap();
     let bed = dc(&mut sink, 0.1, 192_000);
     let hit = dc(&mut sink, 1.0, len);
-    sink.play_panned(bed, music, Gain::UNITY, LEFT, Some(0));
-    sink.play_panned(hit, sfx, Gain::UNITY, LEFT, Some(start));
+    sink.play_panned(bed, music, Gain::UNITY, CENTRE, Some(0));
+    sink.play_panned(hit, sfx, Gain::UNITY, CENTRE, Some(start));
     sink.render(144_000);
     let left = sink.left();
     // The music's own gain reduction, frame by frame (the sfx adds 1.0 while it plays).
@@ -170,8 +170,8 @@ fn a_bus_keyed_by_itself_compresses_its_own_signal_only() {
     let sfx = sink.layout().bus("sfx").unwrap();
     let bed = dc(&mut sink, 0.01, 4800);
     let hit = dc(&mut sink, 1.0, 4800);
-    sink.play_panned(bed, music, Gain::UNITY, LEFT, Some(0));
-    sink.play_panned(hit, sfx, Gain::UNITY, LEFT, Some(0));
+    sink.play_panned(bed, music, Gain::UNITY, CENTRE, Some(0));
+    sink.play_panned(hit, sfx, Gain::UNITY, CENTRE, Some(0));
     sink.render(4800);
     assert!(sink.left().iter().all(|&s| s == 1.01));
 }

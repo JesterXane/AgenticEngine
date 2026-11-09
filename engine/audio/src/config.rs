@@ -48,7 +48,7 @@ impl AudioConfig {
     }
 }
 
-/// One bus: a gain, mute, an ordered effect chain and its sends.
+/// One bus: a gain, mute, balance, an ordered effect chain and its sends.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BusDesc {
     pub name: String,
@@ -56,6 +56,9 @@ pub struct BusDesc {
     pub parent: Option<String>,
     pub gain: Gain,
     pub muted: bool,
+    /// The stereo balance in [-1 (left), 1 (right)], 0 the centre (`crate::pan`); applied
+    /// after the gain and mute.
+    pub balance: f32,
     pub effects: Vec<Effect>,
     pub sends: Vec<SendDesc>,
 }
@@ -68,6 +71,7 @@ impl BusDesc {
             parent: None,
             gain: Gain::UNITY,
             muted: false,
+            balance: 0.0,
             effects: Vec::new(),
             sends: Vec::new(),
         }
@@ -88,6 +92,11 @@ impl BusDesc {
 
     pub fn muted(mut self) -> BusDesc {
         self.muted = true;
+        self
+    }
+
+    pub fn balance(mut self, balance: f32) -> BusDesc {
+        self.balance = balance;
         self
     }
 
@@ -197,6 +206,10 @@ pub enum SnapshotValue {
         effect: usize,
         db: f32,
     },
+    Balance {
+        bus: String,
+        balance: f32,
+    },
 }
 
 impl SnapshotDesc {
@@ -247,6 +260,14 @@ impl SnapshotDesc {
             bus: bus.to_string(),
             effect,
             db,
+        });
+        self
+    }
+
+    pub fn balance(mut self, bus: &str, balance: f32) -> SnapshotDesc {
+        self.values.push(SnapshotValue::Balance {
+            bus: bus.to_string(),
+            balance,
         });
         self
     }
@@ -343,6 +364,7 @@ pub(crate) struct BusPlan {
     pub parent: Option<BusId>,
     pub gain: f32,
     pub muted: bool,
+    pub balance: f32,
     pub compressors: Vec<CompressorPlan>,
 }
 
@@ -361,6 +383,7 @@ pub(crate) enum Target {
     Threshold(BusId, u8),
     Ratio(BusId, u8),
     Makeup(BusId, u8),
+    Balance(BusId),
 }
 
 /// A checked config: names, ids and the process order.
@@ -457,6 +480,12 @@ impl Layout {
                     Some(id)
                 }
             };
+            if !desc.balance.is_finite() {
+                return Err(bad(format!(
+                    "bus {:?}: balance {}",
+                    desc.name, desc.balance
+                )));
+            }
             if desc.effects.len() > u8::MAX as usize {
                 return Err(ConfigError::TooMany {
                     what: format!("effects on bus {:?}", desc.name),
@@ -503,6 +532,7 @@ impl Layout {
                 parent,
                 gain: desc.gain.as_linear(),
                 muted: desc.muted,
+                balance: desc.balance,
                 compressors,
             });
         }
@@ -629,6 +659,9 @@ impl Layout {
             } => {
                 let (id, e) = effect(name, *e)?;
                 (Target::Makeup(id, e), finite(*db, "makeup")?)
+            }
+            SnapshotValue::Balance { bus: name, balance } => {
+                (Target::Balance(bus(name)?), finite(*balance, "balance")?)
             }
         })
     }

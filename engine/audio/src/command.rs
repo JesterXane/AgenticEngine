@@ -59,6 +59,11 @@ pub enum Command {
         bus: BusId,
         muted: bool,
     },
+    /// Moves a bus's stereo balance in [-1 (left), 1 (right)], ramped like a gain.
+    BusBalance {
+        bus: BusId,
+        balance: f32,
+    },
     SendGain {
         send: SendId,
         gain: Gain,
@@ -98,6 +103,7 @@ const SEND_GAIN: u8 = 6;
 const COMPRESSOR: u8 = 7;
 const SNAPSHOT: u8 = 8;
 const VOICE_PAN: u8 = 9;
+const BUS_BALANCE: u8 = 10;
 
 const SINE: u8 = 1;
 const NOISE: u8 = 2;
@@ -227,6 +233,11 @@ pub fn encode(command: &Command, at: Option<u64>) -> [u8; COMMAND_BYTES] {
             w.u16(16, bus.0);
             w.f32(20, gain.as_linear());
         }
+        Command::BusBalance { bus, balance } => {
+            w.u8(0, BUS_BALANCE);
+            w.u16(16, bus.0);
+            w.f32(20, balance);
+        }
         Command::BusMute { bus, muted } => {
             w.u8(0, BUS_MUTE);
             w.u16(16, bus.0);
@@ -311,6 +322,10 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
         BUS_GAIN => Command::BusGain {
             bus: BusId(r.u16(16)),
             gain: r.gain(20),
+        },
+        BUS_BALANCE => Command::BusBalance {
+            bus: BusId(r.u16(16)),
+            balance: r.f32(20),
         },
         BUS_MUTE => Command::BusMute {
             bus: BusId(r.u16(16)),

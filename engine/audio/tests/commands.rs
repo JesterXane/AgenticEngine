@@ -55,6 +55,10 @@ fn every_command() -> Vec<Command> {
             bus: BusId(1),
             muted: false,
         },
+        Command::BusBalance {
+            bus: BusId(3),
+            balance: -0.25,
+        },
         Command::SendGain {
             send: SendId(4),
             gain: Gain::db(-3.0),
@@ -226,7 +230,7 @@ fn the_sender_numbers_voices_and_the_graph_plays_what_it_drains() {
         Source::Pcm { buffer },
         master,
         Gain::linear(0.5),
-        -1.0,
+        0.0,
         Some(10),
     );
     let b = sender.play(Source::Sine { hz: 100.0 }, master, Gain::SILENT, None);
@@ -267,7 +271,7 @@ fn a_compressor_value_changes_by_command() {
             source: Source::Pcm { buffer },
             bus: master,
             gain: Gain::UNITY,
-            pan: -1.0,
+            pan: 0.0,
         },
         Some(0),
     );

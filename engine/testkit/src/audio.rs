@@ -171,6 +171,7 @@ fn describe_command(command: &Command) -> String {
         Command::BusMute { bus, muted } => {
             format!("bus {} {}", bus.0, if *muted { "mute" } else { "unmute" })
         }
+        Command::BusBalance { bus, balance } => format!("bus {} balance {balance:.2}", bus.0),
         Command::SendGain { send, gain } => format!("send {} gain {}", send.0, db(*gain)),
         Command::Compressor {
             bus,

@@ -9,9 +9,9 @@ use engine_testkit::audio::{RecordingSink, max_step, to_db};
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 const RATE: u32 = 48_000;
-/// Voices play hard left (pan -1), where the left gain is exactly 1, so levels read exactly
-/// on the left channel; centred and panned playback is tested in `pan.rs`.
-const LEFT: f32 = -1.0;
+/// Voices play centred, where both pan gains are exactly 1, so levels read exactly; hard pans
+/// are tested in `pan.rs`.
+const CENTRE: f32 = 0.0;
 const RAMP: usize = 240;
 /// 40 blocks: block boundaries fall on the move's quarter points.
 const MOVE: usize = 5120;
@@ -36,7 +36,7 @@ fn sink_with(config: &AudioConfig) -> RecordingSink {
     let mut sink = RecordingSink::new(config, RATE).unwrap();
     let music = sink.layout().bus("music").unwrap();
     let buffer = sink.graph_mut().add_pcm(vec![1.0; 96_000]);
-    sink.play_panned(Source::Pcm { buffer }, music, Gain::UNITY, LEFT, Some(0));
+    sink.play_panned(Source::Pcm { buffer }, music, Gain::UNITY, CENTRE, Some(0));
     sink
 }
 
@@ -159,7 +159,7 @@ fn snapshots_move_compressor_values() {
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let master = sink.layout().root();
     let buffer = sink.graph_mut().add_pcm(vec![1.0; 96_000]);
-    sink.play_panned(Source::Pcm { buffer }, master, Gain::UNITY, LEFT, Some(0));
+    sink.play_panned(Source::Pcm { buffer }, master, Gain::UNITY, CENTRE, Some(0));
     snapshot(&mut sink, "open", MOVE_SECONDS, Ease::Linear, 48_000);
     sink.render(96_000);
     let left = sink.left();

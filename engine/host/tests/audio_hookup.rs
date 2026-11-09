@@ -187,7 +187,7 @@ fn the_game_plays_through_its_sender() {
         Source::Pcm { buffer: PcmId(0) },
         BusId(0),
         Gain::linear(0.5),
-        -1.0,
+        0.0,
         Some(0),
     );
     assert_eq!(fake.pull(128)[0], 0.5);
