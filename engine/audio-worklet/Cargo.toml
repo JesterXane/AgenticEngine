@@ -1,0 +1,9 @@
+[package]
+name = "engine-audio-worklet"
+version = "0.1.0"
+description = "The audio graph exported to a Web Audio worklet module (track G, M3)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]

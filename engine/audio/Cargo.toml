@@ -1,0 +1,9 @@
+[package]
+name = "engine-audio"
+version = "0.1.0"
+description = "Audio layer: the mixer graph, buses, compressor, snapshots and recording sink (track G, M3)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]

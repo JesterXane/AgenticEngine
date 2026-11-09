@@ -1,0 +1,9 @@
+[package]
+name = "engine-ui"
+version = "0.1.0"
+description = "UI layer: retained screens, layout, focus and widgets (track G, M1)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]

@@ -1,0 +1,9 @@
+[package]
+name = "engine-agent"
+version = "0.1.0"
+description = "Agent layer: the style bible as data, later recipes, critics and provenance (track G, M15)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
