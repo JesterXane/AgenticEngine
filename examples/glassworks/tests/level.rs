@@ -1,0 +1,151 @@
+//! The glassworks: its camera path, its layout and its setup (`docs/design/gi-proof-level.md`).
+//! Pixel checks wait for the owner's review of its look; it holds no goldens.
+
+use engine_render::gi::{GiNodeKind, Occlusion};
+use engine_render::light::Light;
+use engine_render::scene::Visual;
+use glassworks::{
+    CISTERN, FURNACE, HOLD, PAN, PATH_LENGTH, SCREEN_WALL, SCREENS, SKYLIGHTS, VIEWPORT,
+    WALL_BRICK, WALL_LAYER, camera_at, ceiling_at, floor_at, gi, groups, hold_time, level, raft_at,
+};
+
+#[test]
+fn the_camera_holds_each_screen_and_pans_smoothly_between() {
+    assert_eq!(PATH_LENGTH, 4.0 * HOLD + 3.0 * PAN);
+    for (k, x) in SCREENS.iter().enumerate() {
+        assert_eq!(camera_at(hold_time(k)), (*x, 0.0), "screen {k}");
+        // Held for the whole hold.
+        let start = k as f64 * (HOLD + PAN);
+        assert_eq!(camera_at(start + 0.01).0, *x);
+        assert_eq!(camera_at(start + HOLD - 0.01).0, *x);
+    }
+    // Continuous: no step bigger than a fast pan's, 1/60 s apart, all the way round but the wrap.
+    let mut last = camera_at(0.0).0;
+    let mut t = 1.0 / 60.0;
+    while t < PATH_LENGTH {
+        let x = camera_at(t).0;
+        assert!((x - last).abs() < 8.0, "at {t}: {last} to {x}");
+        last = x;
+        t += 1.0 / 60.0;
+    }
+}
+
+#[test]
+fn the_rooms_stand_where_the_design_puts_them() {
+    // The skylights open the hall's ceiling; the floor steps down to the hall's pool and the cistern.
+    for (x0, x1) in SKYLIGHTS {
+        assert!(x0 < x1 && x1 < SCREENS[0] + 480.0 && x0 > SCREENS[0] - 480.0);
+    }
+    assert!(floor_at(SCREENS[0]) > floor_at(SCREENS[1]));
+    assert!(floor_at(SCREENS[3]) > floor_at(SCREENS[2]));
+    assert!(ceiling_at(0.0) < floor_at(0.0) - 300.0);
+    // The furnace on its screen, the raft on the cistern's water, inside it.
+    assert!(FURNACE.0 > SCREENS[2] - 480.0 && FURNACE.1 < SCREENS[2] + 480.0);
+    for t in [0.0, 3.0, 11.0, 30.0] {
+        let (x, y) = raft_at(t);
+        assert!(x > CISTERN.0 + 60.0 && x < CISTERN.1 - 60.0, "raft at {x}");
+        assert!((y - CISTERN.2).abs() < 8.0);
+    }
+}
+
+#[test]
+fn the_level_has_what_each_screen_proves() {
+    let scene = level((0.0, 0.0), 1.0, 5.0);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let items = &frame.world.items;
+    // Media and glass natively; on the web the dust rays carry no density.
+    let native = !cfg!(target_arch = "wasm32");
+    let dusty = items
+        .iter()
+        .filter(|i| matches!(i.visual, Visual::Light(Light::Ray(r)) if r.density > 0.0))
+        .count();
+    assert_eq!(
+        dusty,
+        if native { 2 } else { 0 },
+        "a dusty shaft through each skylight"
+    );
+    let glass = items
+        .iter()
+        .filter(|i| {
+            i.gi.is_some_and(|g| g.kind == GiNodeKind::Occluder(Occlusion::Transmittance))
+                && i.gi
+                    .is_some_and(|g| g.albedo.is_some() || g.height.is_none())
+        })
+        .count();
+    assert!(
+        glass >= 3 + 32,
+        "the stained glass's 3 panes and the racks' bottles: {glass}"
+    );
+    let emitters = items
+        .iter()
+        .filter(|i| {
+            i.gi.is_some_and(|g| matches!(g.kind, GiNodeKind::Emitter(_)))
+        })
+        .count();
+    assert_eq!(
+        emitters, 2,
+        "the furnace's mouth and the gather of hot glass"
+    );
+    let points = items
+        .iter()
+        .filter(|i| matches!(i.visual, Visual::Light(Light::Point(_))))
+        .count();
+    assert_eq!(
+        points,
+        2 + SKYLIGHTS.len(),
+        "the furnace's light, the lantern and the daylight in each skylight"
+    );
+    // The lantern drifts with the raft.
+    let lantern_x = |t: f64| {
+        level((0.0, 0.0), 1.0, t)
+            .frame(1.0, VIEWPORT)
+            .world
+            .items
+            .iter()
+            .filter(|i| matches!(i.visual, Visual::Light(Light::Point(_))))
+            .map(|i| i.transform.m[4])
+            .fold(f64::MIN, f64::max)
+    };
+    assert_ne!(lantern_x(1.0), lantern_x(9.0));
+}
+
+#[test]
+fn the_setup_is_valid() {
+    let checked = engine_render::groups::validate(&groups()).unwrap();
+    assert_eq!(checked.len(), 4);
+    let settings = gi(engine_render::gi::GiPreset::Medium);
+    assert_eq!(settings.check(), Ok(()));
+    // The back wall and the playfield have GI; the playfield's lights reach the back wall.
+    assert_eq!(
+        (settings.domains[0].first, settings.domains[0].last),
+        (1, 2)
+    );
+    let reach = settings.domains[0].injections[0];
+    assert_eq!((reach.from, reach.to), (2, 1));
+    assert!(reach.gap > 0.0);
+    assert!(reach.strength > 0.0 && reach.strength <= 1.0);
+}
+
+#[test]
+fn the_playfield_wall_stands_over_the_hall_and_the_colour_room_only() {
+    // Owner's choice (Nov 9): shafts and tinted pools land on the playfield's own wall; behind the
+    // furnace and the cistern the back group is the wall, so the lantern reaches it across depth.
+    let scene = level((0.0, 0.0), 1.0, 5.0);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let xs: Vec<f64> = frame
+        .world
+        .items
+        .iter()
+        .filter(|i| i.layer == WALL_LAYER)
+        .map(|i| i.transform.m[4])
+        .collect();
+    assert!(!xs.is_empty(), "the playfield has its wall");
+    assert!(
+        xs.iter().all(|x| x + WALL_BRICK <= SCREEN_WALL.0),
+        "none past the stained-glass screen"
+    );
+    assert!(
+        xs.iter().any(|x| *x < SCREENS[0]),
+        "it reaches into the hall"
+    );
+}

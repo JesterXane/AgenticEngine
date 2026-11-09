@@ -1,0 +1,1248 @@
+//! 3b-GI's proof level (`docs/design/gi-proof-level.md`; `DECISIONS.md`, "3b-GI proof level"): a
+//! drowned glassworks, a half-flooded glassblowers' workshop cut into a cliff. Original, and drawn
+//! for now from shapes and art made in code; painted art replaces it piece by piece later. Four
+//! screens, left to right, along a camera path:
+//! 1. the skylight hall: daylight shafts through broken skylights as dusty rays, mist over the
+//!    flooded floor, pale stone bouncing the daylight;
+//! 2. the colour room: racks of coloured bottles and a stained-glass screen between the furnace and
+//!    the room, throwing tinted pools of light;
+//! 3. the furnace: its mouth as the main emitter, embers, a gather of hot glass on a blowpipe, smoke;
+//! 4. the cistern: a lantern on a drifting raft, its light reaching the back wall across depth.
+//!
+//! Run it with `cargo run -p glassworks --bin glassworks-window --release`, or render the held
+//! views with `cargo run -p glassworks --bin glassworks-shots --release`.
+
+pub mod host;
+
+use engine_core::math;
+use engine_core::world::Handle;
+use engine_render::atlas::AtlasBuilder;
+use engine_render::bloom::Bloom;
+use engine_render::color::Color;
+use engine_render::finish::{Finish, Vignette};
+use engine_render::fog::{Fog, FogRange};
+use engine_render::gi::{Gi, GiDomain, GiNode, GiPreset, GiSky, Occlusion};
+use engine_render::gpu::Gpu;
+use engine_render::groups::LayerGroup;
+use engine_render::image::Image;
+use engine_render::light::{Light, LightRange, PointLight, Ray};
+use engine_render::renderer::Renderer;
+use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+use engine_render::shapes::{Paint, Part, Path, Shape, Spread, Stop};
+use engine_render::transform::Transform;
+
+/// The logical viewport, and the window's size at 2× (1920×1080).
+pub const VIEWPORT: (f64, f64) = (960.0, 540.0);
+pub const SIZE: (u32, u32) = (1920, 1080);
+/// The step, 60 a second.
+pub const STEP: f64 = 1.0 / 60.0;
+
+/// The four screens' middles, left to right: the skylight hall, the colour room, the furnace and
+/// the cistern.
+pub const SCREENS: [f64; 4] = [-1440.0, -480.0, 480.0, 1440.0];
+pub const SCREEN_NAMES: [&str; 4] = ["skylight hall", "colour room", "furnace", "cistern"];
+
+/// How long the camera holds each screen, and pans between neighbours, in seconds.
+pub const HOLD: f64 = 6.0;
+pub const PAN: f64 = 5.0;
+/// The camera path's length: four holds and three pans.
+pub const PATH_LENGTH: f64 = 4.0 * HOLD + 3.0 * PAN;
+
+// The layer groups, back to front, and their layers.
+const FAR_LAYER: i32 = -400;
+const BACK_LAYER: i32 = -100;
+const BACK_PROP_LAYER: i32 = -95;
+/// The playfield's layers: first its own wall over the hall and the colour room, which takes the
+/// playfield's light (shafts and tinted pools land on it; owner's choice, Nov 9).
+pub const WALL_LAYER: i32 = -40;
+/// The side of the playfield wall's brick tiles.
+pub const WALL_BRICK: f64 = 128.0;
+const STONE_LAYER: i32 = -2;
+const ROCK_LAYER: i32 = 0;
+const PROP_LAYER: i32 = 5;
+const GLASS_LAYER: i32 = 6;
+const WATER_LAYER: i32 = 8;
+const NEAR_LAYER: i32 = 100;
+
+/// Each group's parallax: the far cliff, the back wall, the playfield, the near pillars.
+pub const PARALLAX: [f64; 4] = [0.3, 0.6, 1.0, 1.3];
+/// How far behind the playfield the back wall stands, in its world units: the gap the playfield's
+/// lights cross to reach it (3b-GI M11, D with depth). My judgment for this level.
+pub const BACK_WALL_GAP: f32 = 80.0;
+/// How strongly the playfield's lights reach the back wall: under full, so the furnace's wide light
+/// doesn't wash the whole wall and the lantern's pool reads.
+pub const BACK_WALL_REACH: f32 = 0.15;
+
+/// The skylights' openings in the hall's ceiling, x from and to.
+pub const SKYLIGHTS: [(f64, f64); 2] = [(-1700.0, -1610.0), (-1310.0, -1200.0)];
+/// The stained-glass screen's window in the wall between the colour room and the furnace.
+pub const SCREEN_WALL: (f64, f64) = (-30.0, 30.0);
+pub const SCREEN_WINDOW: (f64, f64) = (-170.0, 145.0);
+/// The furnace's body and mouth.
+pub const FURNACE: (f64, f64) = (170.0, 530.0);
+pub const FURNACE_MOUTH: ((f64, f64), (f64, f64)) = ((290.0, 410.0), (60.0, 150.0));
+/// Over the hall the playfield's wall is broken off above about this, so the back wall and the
+/// cliff show.
+pub const HALL_BREAK: f64 = -40.0;
+/// Where the water stands: the hall's pool and the cistern, x from and to, and its surface.
+pub const POOL: (f64, f64, f64) = (-1920.0, -980.0, 150.0);
+pub const CISTERN: (f64, f64, f64) = (1000.0, 1920.0, 205.0);
+
+const SKY: MeshId = MeshId(1);
+const CLIFF: MeshId = MeshId(2);
+const BACK_WALL: MeshId = MeshId(3);
+const BACK_ARCH: MeshId = MeshId(4);
+const FLOOR: MeshId = MeshId(5);
+const CEILING: [MeshId; 3] = [MeshId(6), MeshId(7), MeshId(8)];
+const END_WALLS: [MeshId; 2] = [MeshId(9), MeshId(10)];
+const PARTITION_TOP: MeshId = MeshId(11);
+const PARTITION_BOTTOM: MeshId = MeshId(12);
+const PANES: [MeshId; 3] = [MeshId(13), MeshId(14), MeshId(15)];
+const SHELF: MeshId = MeshId(16);
+const BOTTLE: MeshId = MeshId(17);
+const FURNACE_BODY: MeshId = MeshId(18);
+const FURNACE_GLOW: MeshId = MeshId(19);
+const CHIMNEY: MeshId = MeshId(20);
+const PIPE: MeshId = MeshId(21);
+const GATHER: MeshId = MeshId(22);
+const RAFT: MeshId = MeshId(23);
+const LANTERN: MeshId = MeshId(24);
+const PILLAR: MeshId = MeshId(25);
+const CHAIN: MeshId = MeshId(26);
+const WATER_POOL: MeshId = MeshId(27);
+const WATER_CISTERN: MeshId = MeshId(28);
+const PALE_SLAB: MeshId = MeshId(29);
+const STEPS: MeshId = MeshId(30);
+
+const SOFT: TextureId = TextureId(1);
+const STONE: TextureId = TextureId(2);
+const BRICK: TextureId = TextureId(3);
+/// The stones' and bricks' art sides.
+pub const STONE_SIDE: u32 = 128;
+pub const BRICK_SIDE: u32 = 256;
+
+/// A gentle, repeatable wobble along x.
+fn rough(x: f64, seed: f64) -> f64 {
+    0.55 * math::sin(x * 0.0071 + seed)
+        + 0.3 * math::sin(x * 0.019 + 2.1 * seed)
+        + 0.15 * math::sin(x * 0.053 + 4.3 * seed)
+}
+
+/// The floor's top at `x`, y down: the hall's pool bottom, the raised workshop floor, the cistern's
+/// bottom, with steps between.
+pub fn floor_at(x: f64) -> f64 {
+    let base = if x < -990.0 {
+        212.0
+    } else if x < 1000.0 {
+        176.0
+    } else {
+        262.0
+    };
+    base + 5.0 * rough(x, 1.7)
+}
+
+/// The ceiling's underside at `x`.
+pub fn ceiling_at(x: f64) -> f64 {
+    -228.0 + 18.0 * rough(x, 4.1)
+}
+
+/// The camera's middle at `time` along the path: a hold at each screen, eased pans between.
+pub fn camera_at(time: f64) -> (f64, f64) {
+    let t = time.rem_euclid(PATH_LENGTH);
+    let leg = HOLD + PAN;
+    let k = ((t / leg).floor() as usize).min(3);
+    let into = t - k as f64 * leg;
+    if k == 3 || into <= HOLD {
+        return (SCREENS[k], 0.0);
+    }
+    let u = ((into - HOLD) / PAN).clamp(0.0, 1.0);
+    let eased = u * u * (3.0 - 2.0 * u);
+    (SCREENS[k] + (SCREENS[k + 1] - SCREENS[k]) * eased, 0.0)
+}
+
+/// When the camera holds screen `k` at its middle.
+pub fn hold_time(k: usize) -> f64 {
+    k as f64 * (HOLD + PAN) + HOLD / 2.0
+}
+
+/// Where the raft is at `time`: it drifts back and forth across the cistern.
+pub fn raft_at(time: f64) -> (f64, f64) {
+    let x = 1440.0 + 230.0 * math::sin(time * 0.22);
+    (x, CISTERN.2 - 4.0 + 2.0 * math::sin(time * 1.3))
+}
+
+fn stop(offset: f32, c: [f32; 3]) -> Stop {
+    Stop {
+        offset,
+        color: Color::linear(c[0], c[1], c[2], 1.0),
+    }
+}
+
+/// A vertical gradient from `a` at `y0` to `b` at `y1`.
+fn down(y0: f32, y1: f32, a: [f32; 3], b: [f32; 3]) -> Paint {
+    Paint::Linear {
+        start: (0.0, y0),
+        end: (0.0, y1),
+        stops: vec![stop(0.0, a), stop(1.0, b)],
+        spread: Spread::Pad,
+    }
+}
+
+fn shape(points: &[(f32, f32)], paint: Paint) -> Shape {
+    Shape {
+        parts: vec![Part::fill(Path::polygon(points), paint)],
+        pen: None,
+    }
+}
+
+fn rect(x0: f64, y0: f64, x1: f64, y1: f64, paint: Paint) -> Shape {
+    shape(
+        &[
+            (x0 as f32, y0 as f32),
+            (x1 as f32, y0 as f32),
+            (x1 as f32, y1 as f32),
+            (x0 as f32, y1 as f32),
+        ],
+        paint,
+    )
+}
+
+/// The rock below (`below` true) or above an edge from `x0` to `x1`, out to `far` in y.
+fn band(x0: f64, x1: f64, far: f64, edge: impl Fn(f64) -> f64, paint: Paint) -> Shape {
+    let mut points = Vec::new();
+    let mut x = x0;
+    while x < x1 {
+        points.push((x as f32, edge(x) as f32));
+        x += 12.0;
+    }
+    points.push((x1 as f32, edge(x1) as f32));
+    points.push((x1 as f32, far as f32));
+    points.push((x0 as f32, far as f32));
+    shape(&points, paint)
+}
+
+/// A soft round glow's art.
+fn soft_disc() -> Image {
+    let side = 64u32;
+    let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let dx = (x as f64 + 0.5) / side as f64 * 2.0 - 1.0;
+            let dy = (y as f64 + 0.5) / side as f64 * 2.0 - 1.0;
+            let d = (dx * dx + dy * dy).sqrt().min(1.0);
+            let a = (1.0 - d) * (1.0 - d);
+            rgba.extend([255, 255, 255, (a * 255.0).round() as u8]);
+        }
+    }
+    Image::new((side, side), rgba).expect("the art's size matches its bytes")
+}
+
+/// Value noise, 0 to 1, smooth across cells of `cell` texels, repeatable by `seed`.
+fn noise(x: f64, y: f64, cell: f64, seed: u32) -> f64 {
+    let hash = |i: i64, j: i64| {
+        let mut h =
+            (i as u32).wrapping_mul(0x8da6_b343) ^ (j as u32).wrapping_mul(0xd816_3841) ^ seed;
+        h ^= h >> 13;
+        h = h.wrapping_mul(0x9e37_79b1);
+        h ^= h >> 16;
+        (h & 0xffff) as f64 / 65535.0
+    };
+    let (fx, fy) = (x / cell, y / cell);
+    let (i, j) = (fx.floor() as i64, fy.floor() as i64);
+    let (u, v) = (fx - fx.floor(), fy - fy.floor());
+    let (u, v) = (u * u * (3.0 - 2.0 * u), v * v * (3.0 - 2.0 * v));
+    let a = hash(i, j) + (hash(i + 1, j) - hash(i, j)) * u;
+    let b = hash(i, j + 1) + (hash(i + 1, j + 1) - hash(i, j + 1)) * u;
+    a + (b - a) * v
+}
+
+/// The back wall's brickwork, [`BRICK_SIDE`] square and tiling: courses of warm brick with mortar
+/// lines, each brick's tone and a fine grain varied by noise.
+pub fn brick_art() -> Image {
+    let side = BRICK_SIDE;
+    let (bw, bh) = (64.0, 24.0);
+    let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let (fx, fy) = (x as f64, y as f64);
+            let row = (fy / bh).floor();
+            let shift = if row as i64 % 2 == 0 { 0.0 } else { bw / 2.0 };
+            let col = ((fx + shift) / bw).floor();
+            let (in_x, in_y) = ((fx + shift).rem_euclid(bw), fy.rem_euclid(bh));
+            let mortar = in_x < 3.0 || in_y < 3.0;
+            let tone = 0.75 + 0.25 * noise(col * 7.0, row * 5.0, 1.0, 11);
+            let grain = 0.88 + 0.12 * noise(fx, fy, 3.0, 23);
+            let (r, g, b) = if mortar {
+                (0.55, 0.52, 0.47)
+            } else {
+                (0.62 * tone, 0.44 * tone, 0.36 * tone)
+            };
+            let byte = |v: f64| ((v * grain).clamp(0.0, 1.0) * 255.0).round() as u8;
+            rgba.extend([byte(r), byte(g), byte(b), 255]);
+        }
+    }
+    Image::new((side, side), rgba).expect("the art's size matches its bytes")
+}
+
+/// A rough stone's height at (dx, dy), each -1 to 1 across its art, or none outside it.
+fn stone_height(dx: f64, dy: f64) -> Option<f64> {
+    let (ex, ey) = (dx / 0.94, (dy - 0.1) / 0.8);
+    let r = (ex * ex + ey * ey).sqrt();
+    let edge = 0.88 + 0.08 * noise(dx * 40.0 + 100.0, dy * 40.0 + 100.0, 9.0, 5);
+    if r >= edge {
+        return None;
+    }
+    let dome = (1.0 - (r / edge) * (r / edge)).sqrt();
+    let lumps = noise(dx * 64.0 + 64.0, dy * 64.0 + 64.0, 14.0, 7);
+    Some((0.55 * dome + 0.35 * lumps * dome).clamp(0.0, 1.0))
+}
+
+/// A cistern stone's art, normal map and height map, [`STONE_SIDE`] square (3b-GI M7: lit from GI's
+/// direction).
+pub fn stone_art() -> [Image; 3] {
+    let side = STONE_SIDE;
+    let at = |x: f64, y: f64| {
+        let dx = (x + 0.5) / side as f64 * 2.0 - 1.0;
+        let dy = (y + 0.5) / side as f64 * 2.0 - 1.0;
+        stone_height(dx, dy)
+    };
+    let texels = (side * side * 4) as usize;
+    let (mut art, mut normal, mut height) = (
+        Vec::with_capacity(texels),
+        Vec::with_capacity(texels),
+        Vec::with_capacity(texels),
+    );
+    let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    for y in 0..side {
+        for x in 0..side {
+            let (fx, fy) = (x as f64, y as f64);
+            let here = at(fx, fy);
+            let h = here.unwrap_or(0.0);
+            let slope = |a: Option<f64>, b: Option<f64>| {
+                (a.unwrap_or(0.0) - b.unwrap_or(0.0)) * side as f64 / 4.0
+            };
+            // A normal's y is up, and the art's rows go down.
+            let (nx, ny) = (
+                -slope(at(fx + 1.0, fy), at(fx - 1.0, fy)),
+                slope(at(fx, fy + 1.0), at(fx, fy - 1.0)),
+            );
+            let length = (nx * nx + ny * ny + 1.0).sqrt();
+            let encode = |v: f64| byte(v / length * 0.5 + 0.5);
+            let shade = 0.5 + 0.3 * h;
+            art.extend([
+                byte(shade * 0.92),
+                byte(shade * 0.96),
+                byte(shade),
+                if here.is_some() { 255 } else { 0 },
+            ]);
+            normal.extend([encode(nx), encode(ny), encode(1.0), 255]);
+            height.extend([byte(h), 0, 0, 255]);
+        }
+    }
+    let image = |rgba| Image::new((side, side), rgba).expect("the art's size matches its bytes");
+    [image(art), image(normal), image(height)]
+}
+
+/// A bottle's outline, about 14 wide and 34 tall, its base at 0.
+fn bottle() -> Shape {
+    shape(
+        &[
+            (-7.0, 0.0),
+            (7.0, 0.0),
+            (7.0, -20.0),
+            (3.0, -26.0),
+            (3.0, -34.0),
+            (-3.0, -34.0),
+            (-3.0, -26.0),
+            (-7.0, -20.0),
+        ],
+        Paint::Solid(Color::WHITE),
+    )
+}
+
+/// The furnace's brick body: a squat dome with its mouth cut from the front, x 0 at its middle.
+fn furnace_body() -> Shape {
+    let half = (FURNACE.1 - FURNACE.0) / 2.0;
+    // Its base at 0, on the floor.
+    let mut points = vec![(-half as f32, 0.0)];
+    for k in 0..=20 {
+        let a = std::f64::consts::PI * k as f64 / 20.0;
+        let x = -half * math::cos(a);
+        let y = -150.0 - 110.0 * math::sin(a);
+        points.push((x as f32, y as f32));
+    }
+    points.push((half as f32, 0.0));
+    let ((m0, m1), (top, bottom)) = FURNACE_MOUTH;
+    let middle = (FURNACE.0 + FURNACE.1) / 2.0;
+    let (m0, m1) = ((m0 - middle) as f32, (m1 - middle) as f32);
+    let (top, bottom) = (
+        (top - floor_at(middle)) as f32,
+        (bottom - floor_at(middle)) as f32,
+    );
+    let brick = down(-260.0, 0.0, [0.30, 0.17, 0.12], [0.16, 0.09, 0.07]);
+    let mouth = Path::polygon(&[
+        (m0, bottom),
+        (m1, bottom),
+        (m1, top + 14.0),
+        (0.5 * (m0 + m1), top),
+        (m0, top + 14.0),
+    ]);
+    Shape {
+        parts: vec![
+            Part::fill(Path::polygon(&points), brick),
+            Part::fill(mouth, Paint::Solid(Color::linear(0.02, 0.01, 0.01, 1.0))),
+        ],
+        pen: None,
+    }
+}
+
+/// Makes the level's art and shapes.
+pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
+    let mut atlas = AtlasBuilder::new(4);
+    atlas.add(SOFT, soft_disc());
+    atlas.add(BRICK, brick_art());
+    renderer.load_atlas(gpu, &atlas)?;
+    // Its own page, so art without maps skips reading GI's direction.
+    let mut stones = AtlasBuilder::new(4);
+    let [stone, normal, height] = stone_art();
+    stones.add_normal(STONE, stone, normal, Some(height))?;
+    renderer.load_atlas(gpu, &stones)?;
+
+    let stone_floor = down(150.0, 330.0, [0.34, 0.33, 0.31], [0.10, 0.10, 0.11]);
+    let ceiling = down(-420.0, -200.0, [0.05, 0.05, 0.06], [0.22, 0.21, 0.20]);
+    let (s0, s1) = (SKYLIGHTS[0], SKYLIGHTS[1]);
+    let window = SCREEN_WINDOW;
+    let middle = (FURNACE.0 + FURNACE.1) / 2.0;
+    let mouth_top = FURNACE_MOUTH.1.0 - floor_at(middle);
+    let mouth_bottom = FURNACE_MOUTH.1.1 - floor_at(middle);
+    let (m0, m1) = (FURNACE_MOUTH.0.0 - middle, FURNACE_MOUTH.0.1 - middle);
+    let shapes: Vec<(MeshId, Shape)> = vec![
+        (
+            SKY,
+            rect(
+                -2400.0,
+                -900.0,
+                2400.0,
+                900.0,
+                down(-600.0, 200.0, [0.42, 0.58, 0.78], [0.10, 0.16, 0.24]),
+            ),
+        ),
+        (
+            CLIFF,
+            band(
+                -2400.0,
+                2400.0,
+                900.0,
+                |x| -60.0 + 90.0 * rough(x * 0.8, 2.0),
+                down(-150.0, 300.0, [0.16, 0.20, 0.24], [0.05, 0.06, 0.08]),
+            ),
+        ),
+        // The back wall, in its own group's world: brick tiles are sprites over it; this is the
+        // plaster behind, with its top broken open over the hall so the cliff shows.
+        (
+            BACK_WALL,
+            band(
+                -1500.0,
+                1500.0,
+                700.0,
+                |x| {
+                    if x < -560.0 {
+                        -150.0 + 30.0 * rough(x * 2.0, 3.3)
+                    } else {
+                        -700.0
+                    }
+                },
+                down(-300.0, 300.0, [0.46, 0.42, 0.37], [0.20, 0.18, 0.17]),
+            ),
+        ),
+        (
+            BACK_ARCH,
+            // A tall arch's dark opening, set into the back wall behind the cistern.
+            shape(
+                &[
+                    (-70.0, 200.0),
+                    (70.0, 200.0),
+                    (70.0, -40.0),
+                    (40.0, -95.0),
+                    (0.0, -112.0),
+                    (-40.0, -95.0),
+                    (-70.0, -40.0),
+                ],
+                down(-112.0, 200.0, [0.04, 0.04, 0.05], [0.015, 0.015, 0.02]),
+            ),
+        ),
+        (FLOOR, band(-2400.0, 2400.0, 900.0, floor_at, stone_floor)),
+        (
+            CEILING[0],
+            band(-2400.0, s0.0, -1200.0, ceiling_at, ceiling.clone()),
+        ),
+        (
+            CEILING[1],
+            band(s0.1, s1.0, -1200.0, ceiling_at, ceiling.clone()),
+        ),
+        (CEILING[2], band(s1.1, 2400.0, -1200.0, ceiling_at, ceiling)),
+        (
+            END_WALLS[0],
+            rect(
+                -2400.0,
+                -800.0,
+                -1890.0,
+                800.0,
+                down(-300.0, 300.0, [0.62, 0.60, 0.56], [0.28, 0.27, 0.26]),
+            ),
+        ),
+        (
+            END_WALLS[1],
+            rect(
+                1890.0,
+                -800.0,
+                2400.0,
+                800.0,
+                down(-300.0, 300.0, [0.30, 0.30, 0.32], [0.10, 0.10, 0.12]),
+            ),
+        ),
+        // The wall between the colour room and the furnace, with the stained glass's window.
+        (
+            PARTITION_TOP,
+            rect(
+                SCREEN_WALL.0,
+                -800.0,
+                SCREEN_WALL.1,
+                window.0,
+                down(
+                    -300.0,
+                    window.0 as f32,
+                    [0.10, 0.09, 0.09],
+                    [0.24, 0.22, 0.21],
+                ),
+            ),
+        ),
+        (
+            PARTITION_BOTTOM,
+            rect(
+                SCREEN_WALL.0,
+                window.1,
+                SCREEN_WALL.1,
+                800.0,
+                down(
+                    window.1 as f32,
+                    260.0,
+                    [0.24, 0.22, 0.21],
+                    [0.08, 0.08, 0.08],
+                ),
+            ),
+        ),
+        // The stained glass: three panes, amber, green and blue, each thin (GI's glass passes per
+        // world unit crossed).
+        (
+            PANES[0],
+            rect(
+                -3.0,
+                window.0,
+                3.0,
+                window.0 + 105.0,
+                Paint::Solid(Color::linear(1.0, 0.55, 0.12, 0.07)),
+            ),
+        ),
+        (
+            PANES[1],
+            rect(
+                -3.0,
+                window.0 + 105.0,
+                3.0,
+                window.0 + 210.0,
+                Paint::Solid(Color::linear(0.25, 0.9, 0.3, 0.07)),
+            ),
+        ),
+        (
+            PANES[2],
+            rect(
+                -3.0,
+                window.0 + 210.0,
+                3.0,
+                window.1,
+                Paint::Solid(Color::linear(0.2, 0.35, 1.0, 0.07)),
+            ),
+        ),
+        (
+            SHELF,
+            rect(
+                -130.0,
+                -4.0,
+                130.0,
+                4.0,
+                Paint::Solid(Color::linear(0.28, 0.18, 0.10, 1.0)),
+            ),
+        ),
+        (BOTTLE, bottle()),
+        (FURNACE_BODY, furnace_body()),
+        (
+            FURNACE_GLOW,
+            shape(
+                &[
+                    (m0 as f32, mouth_bottom as f32),
+                    (m1 as f32, mouth_bottom as f32),
+                    (m1 as f32, (mouth_top + 14.0) as f32),
+                    ((0.5 * (m0 + m1)) as f32, mouth_top as f32),
+                    (m0 as f32, (mouth_top + 14.0) as f32),
+                ],
+                Paint::Radial {
+                    center: (
+                        (0.5 * (m0 + m1)) as f32,
+                        ((mouth_top + mouth_bottom) * 0.5) as f32,
+                    ),
+                    radius: 80.0,
+                    stops: vec![stop(0.0, [1.0, 0.85, 0.55]), stop(1.0, [0.9, 0.35, 0.08])],
+                    spread: Spread::Pad,
+                },
+            ),
+        ),
+        (
+            CHIMNEY,
+            rect(
+                -26.0,
+                -800.0,
+                26.0,
+                -230.0,
+                down(-500.0, -230.0, [0.06, 0.05, 0.05], [0.20, 0.13, 0.10]),
+            ),
+        ),
+        (
+            PIPE,
+            rect(
+                0.0,
+                -1.5,
+                190.0,
+                1.5,
+                Paint::Solid(Color::linear(0.12, 0.12, 0.13, 1.0)),
+            ),
+        ),
+        (
+            GATHER,
+            Shape {
+                parts: vec![Part::fill(
+                    Path::circle(0.0, 0.0, 9.0),
+                    Paint::Solid(Color::WHITE),
+                )],
+                pen: None,
+            },
+        ),
+        (
+            RAFT,
+            rect(
+                -60.0,
+                -6.0,
+                60.0,
+                6.0,
+                down(-6.0, 6.0, [0.30, 0.20, 0.12], [0.12, 0.08, 0.05]),
+            ),
+        ),
+        (
+            LANTERN,
+            shape(
+                &[
+                    (-7.0, -12.0),
+                    (7.0, -12.0),
+                    (9.0, 8.0),
+                    (0.0, 14.0),
+                    (-9.0, 8.0),
+                ],
+                Paint::Solid(Color::linear(1.0, 0.85, 0.55, 1.0)),
+            ),
+        ),
+        (
+            PILLAR,
+            rect(
+                -34.0,
+                -900.0,
+                34.0,
+                900.0,
+                down(-400.0, 400.0, [0.012, 0.010, 0.010], [0.004, 0.004, 0.005]),
+            ),
+        ),
+        (
+            CHAIN,
+            rect(
+                -2.0,
+                -600.0,
+                2.0,
+                0.0,
+                Paint::Solid(Color::linear(0.03, 0.03, 0.035, 1.0)),
+            ),
+        ),
+        (
+            WATER_POOL,
+            rect(
+                POOL.0,
+                POOL.2,
+                POOL.1,
+                800.0,
+                down(POOL.2 as f32, 300.0, [0.20, 0.32, 0.38], [0.04, 0.08, 0.12]),
+            ),
+        ),
+        (
+            WATER_CISTERN,
+            rect(
+                CISTERN.0,
+                CISTERN.2,
+                CISTERN.1,
+                800.0,
+                down(
+                    CISTERN.2 as f32,
+                    320.0,
+                    [0.12, 0.24, 0.28],
+                    [0.02, 0.05, 0.08],
+                ),
+            ),
+        ),
+        (
+            PALE_SLAB,
+            rect(
+                -90.0,
+                -10.0,
+                90.0,
+                10.0,
+                down(-10.0, 10.0, [0.80, 0.78, 0.72], [0.55, 0.53, 0.50]),
+            ),
+        ),
+        (
+            STEPS,
+            shape(
+                &[
+                    (-990.0, 176.0),
+                    (-960.0, 176.0),
+                    (-960.0, 196.0),
+                    (-940.0, 196.0),
+                    (-940.0, 230.0),
+                    (-990.0, 230.0),
+                ],
+                down(170.0, 230.0, [0.32, 0.31, 0.29], [0.14, 0.14, 0.15]),
+            ),
+        ),
+    ];
+    for (id, s) in shapes {
+        renderer.add_shape(gpu, id, s)?;
+    }
+    Ok(())
+}
+
+/// The level's depth, back to front: the far cliff and sky, the back wall, the playfield and the
+/// near pillars and chains.
+pub fn groups() -> Vec<LayerGroup> {
+    let mut far = LayerGroup::new(FAR_LAYER - 10..=FAR_LAYER + 10);
+    far.parallax = (PARALLAX[0], PARALLAX[0]);
+    far.scale = 0.5;
+    far.blur = 2.0;
+    far.bloom = 0.0;
+    let mut back = LayerGroup::new(BACK_LAYER - 10..=BACK_LAYER + 10);
+    back.parallax = (PARALLAX[1], PARALLAX[1]);
+    back.ambient_occlusion.strength = 0.4;
+    let mut play = LayerGroup::new(-50..=50);
+    // Ambient occlusion from GI's field (3b-GI M8), a strength chosen by eye.
+    play.ambient_occlusion.strength = 0.6;
+    let mut near = LayerGroup::new(NEAR_LAYER - 5..=NEAR_LAYER + 5);
+    near.parallax = (PARALLAX[3], PARALLAX[3]);
+    near.blur = 3.0;
+    near.bloom = 0.0;
+    vec![far, back, play, near]
+}
+
+/// GI over the back wall (group 1) and the playfield (2), each its own domain, the playfield's
+/// point lights reaching the back wall across its gap (3b-GI M11, D with depth), at `preset`.
+pub fn gi(preset: GiPreset) -> Gi {
+    Gi {
+        preset,
+        domains: vec![GiDomain::group(1..=2).inject_at(2, 1, BACK_WALL_REACH, BACK_WALL_GAP)],
+        bounce: 1.0,
+        rim: engine_render::gi::GI_RIM,
+        disc_budget: engine_render::gi::GI_DISC_BUDGET,
+        elevation: engine_render::gi::GI_ELEVATION,
+        height_scale: engine_render::gi::GI_HEIGHT_SCALE,
+        sky: GiSky::Above,
+    }
+}
+
+/// Media and depth injection are native only for now (3b-GI M9, M11).
+const NATIVE_MEDIA: bool = !cfg!(target_arch = "wasm32");
+
+struct Build<'a> {
+    scene: &'a mut Scene,
+}
+
+impl Build<'_> {
+    fn mesh(&mut self, layer: i32, mesh: MeshId, at: (f64, f64), node: Option<GiNode>) -> Handle {
+        self.mesh_tinted(layer, mesh, at, Color::WHITE, node)
+    }
+
+    fn mesh_tinted(
+        &mut self,
+        layer: i32,
+        mesh: MeshId,
+        at: (f64, f64),
+        tint: Color,
+        node: Option<GiNode>,
+    ) -> Handle {
+        let visual = Visual::Mesh { mesh, tint };
+        let handle = self
+            .scene
+            .add(Pass::World, None, layer, visual, Transform::at(at.0, at.1));
+        self.scene.set_gi(handle, node).expect("a valid GI node");
+        handle
+    }
+
+    /// A soft glow of `size` at `at`: its own light, not lit by anything.
+    fn glow(&mut self, layer: i32, at: (f64, f64), size: f64, color: [f32; 3]) -> Handle {
+        let visual = Visual::Sprite(Sprite {
+            texture: SOFT,
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 64.0,
+                height: 64.0,
+            },
+            size: (size, size),
+            anchor: (0.5, 0.5),
+            tint: Color::glow(color[0], color[1], color[2]),
+        });
+        let node = self
+            .scene
+            .add(Pass::World, None, layer, visual, Transform::at(at.0, at.1));
+        self.scene.set_lit(node, 0.0);
+        node
+    }
+
+    /// A wisp of soft art at `at`, `size`, turned `rotation`: as GI's medium (its coverage a
+    /// density per world unit, so faint) and as what the eye sees, which takes no part in GI.
+    fn wisp(
+        &mut self,
+        at: (f64, f64),
+        size: (f64, f64),
+        rotation: f64,
+        color: [f32; 3],
+        seen: f32,
+    ) {
+        let art = |alpha: f32| {
+            Visual::Sprite(Sprite {
+                texture: SOFT,
+                source: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 64.0,
+                    height: 64.0,
+                },
+                size,
+                anchor: (0.5, 0.5),
+                tint: Color::linear(color[0], color[1], color[2], alpha),
+            })
+        };
+        let place = Transform {
+            translation: at,
+            rotation,
+            scale: (1.0, 1.0),
+        };
+        if NATIVE_MEDIA {
+            let medium = self
+                .scene
+                .add(Pass::World, None, PROP_LAYER, art(0.02), place);
+            let grey = Color::linear(color[0] * 0.8, color[1] * 0.8, color[2] * 0.8, 1.0);
+            self.scene
+                .set_gi(medium, Some(GiNode::medium(grey)))
+                .expect("a valid GI node");
+        }
+        let visible = self
+            .scene
+            .add(Pass::World, None, PROP_LAYER, art(seen), place);
+        self.scene
+            .set_gi(visible, Some(GiNode::none()))
+            .expect("a valid GI node");
+    }
+
+    fn stone(&mut self, x: f64, size: f64) {
+        let side = STONE_SIDE as f64;
+        let visual = Visual::Sprite(Sprite {
+            texture: STONE,
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: side,
+                height: side,
+            },
+            size: (size, size * 0.8),
+            anchor: (0.5, 1.0),
+            tint: Color::WHITE,
+        });
+        let at = Transform::at(x, floor_at(x) + size * 0.12);
+        let node = self.scene.add(Pass::World, None, STONE_LAYER, visual, at);
+        self.scene
+            .set_gi(node, Some(GiNode::none()))
+            .expect("a valid GI node");
+    }
+
+    /// Brick tiles of `side` on `layer`, tinted `tint`, across `xs` and `ys`, where `keep` says:
+    /// they take light and block none.
+    fn bricks(
+        &mut self,
+        layer: i32,
+        (xs, ys): ((f64, f64), (f64, f64)),
+        side: f64,
+        tint: Color,
+        keep: impl Fn(f64, f64) -> bool,
+    ) {
+        let mut y = ys.0;
+        while y < ys.1 {
+            let mut x = xs.0;
+            while x < xs.1 {
+                if keep(x + side / 2.0, y + side / 2.0) {
+                    let visual = Visual::Sprite(Sprite {
+                        texture: BRICK,
+                        source: Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: BRICK_SIDE as f64,
+                            height: BRICK_SIDE as f64,
+                        },
+                        size: (side, side),
+                        anchor: (0.0, 0.0),
+                        tint,
+                    });
+                    let node =
+                        self.scene
+                            .add(Pass::World, None, layer, visual, Transform::at(x, y));
+                    self.scene
+                        .set_gi(node, Some(GiNode::none()))
+                        .expect("a valid GI node");
+                }
+                x += side;
+            }
+            y += side;
+        }
+    }
+}
+
+/// The back wall's ambient: dim, since nothing in its GI domain shades it from the sky, so it is
+/// lit mostly by the playfield's lights across depth.
+pub const BACK_AMBIENT: Color = Color {
+    r: 0.10,
+    g: 0.12,
+    b: 0.16,
+    a: 1.0,
+};
+
+/// The level at `time`, seen from `center` at `zoom`.
+pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
+    let mut scene = Scene::default();
+    scene.teleport_view(View { center, zoom });
+    scene.teleport_time(time);
+    // The workshop's ambient is the sky's colour: GI lets it in only where the sky is seen.
+    let sky = Color::linear(0.62, 0.74, 0.95, 1.0);
+    scene
+        .teleport_lighting(vec![
+            LightRange::new(BACK_LAYER - 10..=BACK_LAYER + 10, BACK_AMBIENT),
+            LightRange::new(-50..=50, sky),
+        ])
+        .expect("valid ranges");
+    let haze = Fog {
+        color: Color::linear(0.30, 0.38, 0.48, 1.0),
+        heights: (-300.0, 300.0),
+        amounts: (0.15, 0.55),
+        desaturate: 0.3,
+        densities: (0.0, 0.0),
+    };
+    // Mist low over the water (3b-GI M9): a GI medium that dims what crosses it and glows where lit.
+    let mist = Fog {
+        color: Color::linear(0.72, 0.76, 0.80, 1.0),
+        heights: (60.0, 220.0),
+        amounts: (0.0, 0.3),
+        desaturate: 0.1,
+        densities: (0.0, 0.004),
+    };
+    let mut fog = vec![FogRange::new(FAR_LAYER - 10..=FAR_LAYER + 10, haze)];
+    if NATIVE_MEDIA {
+        fog.push(FogRange::new(-50..=-3, mist));
+    }
+    scene.teleport_fog(fog).expect("valid fog");
+    scene
+        .teleport_bloom(Bloom::new(0.45, 1.05))
+        .expect("valid bloom");
+    scene
+        .teleport_finish(Finish {
+            exposure: 0.8,
+            tone_map: true,
+            dither: true,
+            grade: None,
+            vignette: Some(Vignette {
+                strength: 0.35,
+                radius: 0.75,
+                softness: 0.5,
+                color: Color::BLACK,
+            }),
+        })
+        .expect("a valid finish");
+
+    let mut b = Build { scene: &mut scene };
+    // The far group: the sky and the cliff beyond the broken wall.
+    b.mesh(FAR_LAYER - 5, SKY, (0.0, 0.0), None);
+    b.mesh(FAR_LAYER, CLIFF, (0.0, 0.0), None);
+    // The workshop's back wall (the back group): plaster and brick that take light and block none,
+    // seen behind the furnace and the cistern, and through the hall's broken playfield wall. The
+    // playfield's lights reach it across depth (3b-GI M11).
+    b.mesh(BACK_LAYER, BACK_WALL, (0.0, 0.0), Some(GiNode::none()));
+    let back_tint = Color::linear(0.85, 0.85, 0.85, 1.0);
+    b.bricks(
+        BACK_PROP_LAYER,
+        ((-1500.0, 1500.0), (-400.0, 380.0)),
+        96.0,
+        back_tint,
+        |x, y| x >= -560.0 || y >= -100.0,
+    );
+    b.mesh(
+        BACK_PROP_LAYER + 1,
+        BACK_ARCH,
+        (SCREENS[3] * PARALLAX[1], 0.0),
+        Some(GiNode::none()),
+    );
+    // The playfield's own wall over the hall and the colour room, up to the stained-glass screen:
+    // it takes the playfield's GI, so the shafts and the tinted pools land on it. Broken off over
+    // the hall, so the back wall and the cliff show.
+    let wall_tint = Color::linear(0.9, 0.9, 0.9, 1.0);
+    b.bricks(
+        WALL_LAYER,
+        ((-1920.0, SCREEN_WALL.0), (-260.0, 300.0)),
+        WALL_BRICK,
+        wall_tint,
+        |x, y| {
+            x + WALL_BRICK / 2.0 <= SCREEN_WALL.0
+                && !(x < -980.0 && y < HALL_BREAK + 30.0 * rough(x * 3.0, 1.1))
+        },
+    );
+
+    // The playfield's rock: floor, ceiling with its skylights, end walls, the partition.
+    b.mesh(ROCK_LAYER, FLOOR, (0.0, 0.0), None);
+    for id in CEILING {
+        b.mesh(ROCK_LAYER, id, (0.0, 0.0), None);
+    }
+    for id in END_WALLS {
+        b.mesh(ROCK_LAYER, id, (0.0, 0.0), None);
+    }
+    b.mesh(ROCK_LAYER, PARTITION_TOP, (0.0, 0.0), None);
+    b.mesh(ROCK_LAYER, PARTITION_BOTTOM, (0.0, 0.0), None);
+    b.mesh(ROCK_LAYER, STEPS, (0.0, 0.0), None);
+
+    // Daylight high in each skylight's shaft: a cool light GI carries down through the opening,
+    // lighting the hall and the dust. A light, not an emitter, so it reaches the back wall across
+    // depth
+    // (3b-GI M11) rather than flat, which would flood it.
+    for (x0, x1) in SKYLIGHTS {
+        let day = PointLight::new(Color::linear(2.2, 2.45, 2.8, 1.0), 900.0, 70.0);
+        let at = Transform::at((x0 + x1) / 2.0, ceiling_at(x0) - 110.0);
+        b.scene.add(
+            Pass::World,
+            None,
+            ROCK_LAYER,
+            Visual::Light(Light::Point(day)),
+            at,
+        );
+    }
+    // 1, the skylight hall: pale slabs that bounce the daylight, and dusty shafts through the
+    // skylights (3b-GI M9: dust lit by GI, a medium with density).
+    let pale = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
+        .albedo(Color::linear(0.85, 0.82, 0.76, 1.0));
+    for (x, y) in [(-1780.0, 118.0), (-1460.0, 96.0), (-1120.0, 126.0)] {
+        b.mesh(ROCK_LAYER, PALE_SLAB, (x, y), Some(pale));
+    }
+    for (k, (x0, x1)) in SKYLIGHTS.iter().enumerate() {
+        let width = x1 - x0;
+        let shaft = Ray {
+            length: 520.0,
+            widths: (width - 6.0, width * 2.6),
+            softness: 0.85,
+            color: Color::linear(0.55, 0.62, 0.72, 1.0),
+            dust: 0.3,
+            dust_scale: 60.0,
+            speed: 5.0 + k as f64,
+            density: if NATIVE_MEDIA { 0.002 } else { 0.0 },
+        };
+        let at = Transform {
+            translation: ((x0 + x1) / 2.0 - 20.0, ceiling_at(*x0) - 40.0),
+            rotation: std::f64::consts::FRAC_PI_2 - 0.12,
+            scale: (1.0, 1.0),
+        };
+        b.scene.add(
+            Pass::World,
+            None,
+            PROP_LAYER,
+            Visual::Light(Light::Ray(shaft)),
+            at,
+        );
+    }
+    // The pool: what the eye sees, and a faint medium that dims light crossing it.
+    b.mesh_tinted(
+        WATER_LAYER,
+        WATER_POOL,
+        (0.0, 0.0),
+        Color::linear(1.0, 1.0, 1.0, 0.55),
+        Some(GiNode::none()),
+    );
+
+    // 2, the colour room: racks of coloured bottles, and the stained glass in the partition.
+    let bottle_colors = [
+        [1.0, 0.45, 0.1],
+        [0.2, 0.85, 0.35],
+        [0.25, 0.4, 1.0],
+        [0.95, 0.2, 0.25],
+        [0.9, 0.8, 0.2],
+    ];
+    let mut n = 0;
+    for (rack, y) in [
+        (-760.0, 70.0),
+        (-760.0, 128.0),
+        (-330.0, 52.0),
+        (-330.0, 112.0),
+    ] {
+        b.mesh(PROP_LAYER, SHELF, (rack, y), None);
+        for k in 0..8 {
+            // The colours in turn, stepping by 2 so neighbours differ.
+            let c = bottle_colors[(2 * n) % bottle_colors.len()];
+            n += 1;
+            let x = rack - 105.0 + 30.0 * k as f64;
+            let glass = GiNode::occluder(Occlusion::Transmittance)
+                .albedo(Color::linear(c[0], c[1], c[2], 1.0));
+            let handle = b.mesh_tinted(
+                GLASS_LAYER,
+                BOTTLE,
+                (x, y - 4.0),
+                Color::linear(c[0], c[1], c[2], 0.3),
+                Some(glass),
+            );
+            b.scene.set_lit(handle, 0.7);
+        }
+    }
+    for pane in PANES {
+        let handle = b.mesh(
+            GLASS_LAYER,
+            pane,
+            (0.0, 0.0),
+            Some(GiNode::occluder(Occlusion::Transmittance)),
+        );
+        b.scene.set_lit(handle, 0.5);
+    }
+
+    // 3, the furnace: its body, its glowing mouth (an emitter), its chimney, embers, a gather of hot
+    // glass on a blowpipe, and smoke.
+    let middle = (FURNACE.0 + FURNACE.1) / 2.0;
+    let base = floor_at(middle);
+    // The body is seen, not in GI: from the side its mouth faces the room, so the fire's light
+    // spreads out rather than staying shut in the brick.
+    b.mesh(
+        ROCK_LAYER,
+        FURNACE_BODY,
+        (middle, base),
+        Some(GiNode::none()),
+    );
+    let heat = Color::linear(2.4, 1.0, 0.3, 1.0);
+    let mouth = b.mesh(
+        PROP_LAYER,
+        FURNACE_GLOW,
+        (middle, base),
+        Some(GiNode::emitter(heat)),
+    );
+    b.scene.set_lit(mouth, 0.0);
+    b.mesh(ROCK_LAYER, CHIMNEY, (middle, 0.0), None);
+    let furnace_light = PointLight::new(Color::linear(3.6, 1.65, 0.5, 1.0), 1000.0, 130.0);
+    b.scene.add(
+        Pass::World,
+        None,
+        PROP_LAYER,
+        Visual::Light(Light::Point(furnace_light)),
+        // Above the mouth, so its light comes down through the stained glass.
+        Transform::at(middle - 40.0, FURNACE_MOUTH.1.0 - 50.0),
+    );
+    for k in 0..9 {
+        let kf = k as f64;
+        let rise = (time * (0.35 + 0.05 * kf) + kf * 0.37).rem_euclid(1.0);
+        let x = middle - 60.0 + 15.0 * kf + 14.0 * math::sin(time * 1.7 + kf);
+        let y = FURNACE_MOUTH.1.0 - 10.0 - 140.0 * rise;
+        let bright = (1.0 - rise) as f32;
+        b.glow(
+            PROP_LAYER,
+            (x, y),
+            5.0 + 3.0 * (1.0 - rise),
+            [3.0 * bright, 1.2 * bright, 0.3 * bright],
+        );
+    }
+    let pipe_at = (FURNACE_MOUTH.0.0 - 210.0, FURNACE_MOUTH.1.1 - 30.0);
+    b.mesh(PROP_LAYER, PIPE, pipe_at, Some(GiNode::none()));
+    let gather = b.mesh_tinted(
+        PROP_LAYER,
+        GATHER,
+        (pipe_at.0 - 6.0, pipe_at.1),
+        Color::linear(2.4, 1.1, 0.35, 1.0),
+        Some(GiNode::emitter(Color::linear(2.6, 1.0, 0.3, 1.0))),
+    );
+    b.scene.set_lit(gather, 0.0);
+    b.wisp(
+        (middle - 30.0, ceiling_at(middle) + 70.0),
+        (120.0, 70.0),
+        -0.2,
+        [0.55, 0.52, 0.5],
+        0.35,
+    );
+    b.wisp(
+        (middle + 70.0, ceiling_at(middle) + 40.0),
+        (150.0, 60.0),
+        0.15,
+        [0.5, 0.48, 0.47],
+        0.3,
+    );
+
+    // 4, the cistern: stones lit from GI's direction (3b-GI M7), the water, and a lantern on a
+    // drifting raft, its light reaching the back wall across depth (3b-GI M11).
+    for (x, size) in [
+        (1060.0, 90.0),
+        (1250.0, 70.0),
+        (1700.0, 110.0),
+        (1860.0, 80.0),
+    ] {
+        b.stone(x, size);
+    }
+    let raft = raft_at(time);
+    b.mesh(PROP_LAYER, RAFT, raft, Some(GiNode::none()));
+    let lantern_at = (raft.0, raft.1 - 30.0);
+    let lantern = b.mesh_tinted(
+        PROP_LAYER,
+        LANTERN,
+        lantern_at,
+        Color::linear(3.0, 2.2, 1.1, 1.0),
+        Some(GiNode::none()),
+    );
+    b.scene.set_lit(lantern, 0.0);
+    let warm = Color::linear(6.5, 4.75, 2.5, 1.0);
+    b.scene.add(
+        Pass::World,
+        None,
+        PROP_LAYER,
+        Visual::Light(Light::Point(PointLight::new(warm, 360.0, 50.0))),
+        Transform::at(lantern_at.0, lantern_at.1),
+    );
+    b.mesh_tinted(
+        WATER_LAYER,
+        WATER_CISTERN,
+        (0.0, 0.0),
+        Color::linear(1.0, 1.0, 1.0, 0.6),
+        Some(GiNode::none()),
+    );
+
+    // Near the camera: pillars and hanging chains, dark, between the screens.
+    for x in [-2000.0, -800.0, 260.0, 1300.0, 2400.0] {
+        b.mesh(NEAR_LAYER, PILLAR, (x * PARALLAX[3], 0.0), None);
+    }
+    for (x, y) in [
+        (-1600.0, -40.0),
+        (-420.0, -10.0),
+        (700.0, -60.0),
+        (1750.0, -20.0),
+    ] {
+        b.mesh(NEAR_LAYER, CHAIN, (x * PARALLAX[3], y), None);
+    }
+    scene
+}

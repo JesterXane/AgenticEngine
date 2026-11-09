@@ -1,0 +1,33 @@
+[package]
+name = "glassworks"
+version = "0.1.0"
+description = "3b-GI's proof level: a drowned glassworks, drawn from shapes and art made in code."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Named apart from the library: on Windows both would otherwise write glassworks.pdb.
+[[bin]]
+name = "glassworks-window"
+path = "src/main.rs"
+
+# Real renders of the level's held views, GI on and off, with GI's cost.
+[[bin]]
+name = "glassworks-shots"
+path = "src/shots.rs"
+
+[dependencies]
+engine-core = { path = "../../engine/core" }
+engine-host = { path = "../../engine/host" }
+engine-platform = { path = "../../engine/platform" }
+engine-render = { path = "../../engine/render", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+web-sys = { version = "=0.3.107", features = ["console"] }
+
+[dev-dependencies]
+engine-testkit = { path = "../../engine/testkit" }
