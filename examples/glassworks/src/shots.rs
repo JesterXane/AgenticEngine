@@ -1,6 +1,6 @@
 //! Real renders of the glassworks' held views, on this machine's GPU: `cargo run -p glassworks
 //! --bin glassworks-shots --release [<folder>] [medium]` writes each screen's view with GI on
-//! (settled, so bounce has arrived) and off, at 1920×1080, into `target/glassworks` by default, and
+//! (settled, so bounce has arrived; no off renders, by the owner's choice), at 1920×1080, into `target/glassworks` by default, and
 //! prints GI's median GPU milliseconds at each view (High, or Medium with `medium`). A third
 //! argument, `occlusion`, `light` or `field`, draws that GI debug view instead (`none` for the plain
 //! render); a fourth, a world x, centres every view there instead of on its screen. With
@@ -90,15 +90,15 @@ fn run() -> Result<(), String> {
     let gpu = device()?;
     println!("rendering on {}, {preset:?}", gpu.adapter.get_info().name);
     let target = Target::new(&gpu, SIZE);
-    for with_gi in [true, false] {
+    {
         for (k, name) in SCREEN_NAMES.iter().enumerate() {
             let mut renderer = Renderer::with_samples(&gpu, 4)?;
             load(&gpu, &mut renderer)?;
             renderer.set_groups(groups())?;
-            renderer.set_gi(with_gi.then(|| gi(preset)))?;
-            renderer.set_gi_debug(debug.filter(|_| with_gi));
+            renderer.set_gi(Some(gi(preset)))?;
+            renderer.set_gi_debug(debug);
             let at = hold_time(k);
-            let frames = if with_gi { SETTLE } else { 1 };
+            let frames = SETTLE;
             let mut times = Vec::new();
             let mut passes: Vec<(String, Vec<f64>)> = Vec::new();
             for i in 0..frames {
@@ -128,10 +128,9 @@ fn run() -> Result<(), String> {
             }
             let rgba = block_on(read_rgba(&gpu, &target))?;
             let png = Image::new(SIZE, rgba)?.encode_png()?;
-            let suffix = if with_gi { "gi" } else { "no-gi" };
-            let path = format!("{folder}/{}-{suffix}.png", name.replace(' ', "-"));
+            let path = format!("{folder}/{}-gi.png", name.replace(' ', "-"));
             std::fs::write(&path, png).map_err(|e| e.to_string())?;
-            if with_gi {
+            {
                 // The mean too: with upper levels marching every other frame, frames alternate.
                 let mean = times.iter().sum::<f64>() / times.len().max(1) as f64;
                 println!(
@@ -148,8 +147,6 @@ fn run() -> Result<(), String> {
                         println!("    {ms:7.2} ms  {label}");
                     }
                 }
-            } else {
-                println!("wrote {path}");
             }
         }
     }
