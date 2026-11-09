@@ -886,6 +886,8 @@ pub struct Reflection {
     /// Whether a value reads as the type, changing nothing.
     pub(crate) check: fn(&Value) -> Result<(), ReflectError>,
     pub(crate) migrations: fn() -> Vec<Migration>,
+    /// Its stable id: its type's, or for a special kind, the kind's name with its value type's path.
+    pub(crate) stable_id: fn() -> StableTypeId,
 }
 
 impl std::fmt::Debug for Reflection {
@@ -903,6 +905,158 @@ impl Reflection {
             set: set_value::<T>,
             check: check_value::<T>,
             migrations: <T as Reflect>::migrations,
+            stable_id: type_stable_id::<T>,
+        }
+    }
+}
+
+fn type_stable_id<T: Reflect>() -> StableTypeId {
+    T::schema().stable_id()
+}
+
+/// FNV-1a over several byte strings, as if joined.
+fn fnv1a_64_parts(parts: &[&[u8]]) -> u64 {
+    let mut joined = Vec::new();
+    for part in parts {
+        joined.extend_from_slice(part);
+    }
+    fnv1a_64(&joined)
+}
+
+/// A special kind's stable id: `Kind<path>` hashed, so one type's kinds don't collide.
+fn kind_stable_id<T: Reflect>(kind: &str) -> StableTypeId {
+    StableTypeId(fnv1a_64_parts(&[
+        kind.as_bytes(),
+        b"<",
+        T::schema().path.as_bytes(),
+        b">",
+    ]))
+}
+
+fn shared_id<T: Reflect>() -> StableTypeId {
+    kind_stable_id::<T>("Shared")
+}
+
+fn const_shared_id<T: Reflect>() -> StableTypeId {
+    kind_stable_id::<T>("ConstShared")
+}
+
+fn per_chunk_id<T: Reflect>() -> StableTypeId {
+    kind_stable_id::<T>("PerChunk")
+}
+
+fn get_shared<T: crate::component::SharedComponent + Reflect>(
+    world: &World,
+    entity: Entity,
+) -> Option<Value> {
+    world.shared::<T>(entity).map(Reflect::to_value)
+}
+
+fn set_shared<T: crate::component::SharedComponent + Reflect>(
+    world: &mut World,
+    entity: Entity,
+    value: &Value,
+) -> Result<(), ReflectError> {
+    let value = T::from_value(value)?;
+    if world.set_shared(entity, value) {
+        Ok(())
+    } else {
+        Err(ReflectError::NoEntity)
+    }
+}
+
+fn get_const_shared<T: crate::component::SharedComponent + Reflect>(
+    world: &World,
+    entity: Entity,
+) -> Option<Value> {
+    world.const_shared::<T>(entity).map(Reflect::to_value)
+}
+
+fn set_const_shared<T: crate::component::SharedComponent + Reflect>(
+    world: &mut World,
+    entity: Entity,
+    value: &Value,
+) -> Result<(), ReflectError> {
+    let value = T::from_value(value)?;
+    if world.set_const_shared(entity, value) {
+        Ok(())
+    } else {
+        Err(ReflectError::NoEntity)
+    }
+}
+
+fn get_per_chunk<T: crate::component::ChunkComponent + Reflect>(
+    world: &World,
+    entity: Entity,
+) -> Option<Value> {
+    world.chunk_component::<T>(entity).map(Reflect::to_value)
+}
+
+/// Gives the entity's chunk the component if it lacks it, then sets the chunk's value.
+fn set_per_chunk<T: crate::component::ChunkComponent + Reflect>(
+    world: &mut World,
+    entity: Entity,
+    value: &Value,
+) -> Result<(), ReflectError> {
+    let value = T::from_value(value)?;
+    if !world.add_per_chunk::<T>(entity) {
+        return Err(ReflectError::NoEntity);
+    }
+    *world
+        .chunk_component_mut::<T>(entity)
+        .ok_or(ReflectError::NoEntity)? = value;
+    Ok(())
+}
+
+/// How saves reach a shared component type's values, both as `Shared<T>` and as `ConstShared<T>`:
+/// set as [`crate::component::SharedComponent::REFLECT`] (`DECISIONS.md`, "ECS saves, step 6").
+#[derive(Clone, Copy, Debug)]
+pub struct SharedReflection {
+    pub(crate) shared: Reflection,
+    pub(crate) const_shared: Reflection,
+}
+
+impl SharedReflection {
+    pub const fn of<T: crate::component::SharedComponent + Reflect>() -> SharedReflection {
+        SharedReflection {
+            shared: Reflection {
+                schema: <T as Reflect>::schema,
+                get: get_shared::<T>,
+                set: set_shared::<T>,
+                check: check_value::<T>,
+                migrations: <T as Reflect>::migrations,
+                stable_id: shared_id::<T>,
+            },
+            const_shared: Reflection {
+                schema: <T as Reflect>::schema,
+                get: get_const_shared::<T>,
+                set: set_const_shared::<T>,
+                check: check_value::<T>,
+                migrations: <T as Reflect>::migrations,
+                stable_id: const_shared_id::<T>,
+            },
+        }
+    }
+}
+
+/// How saves reach a chunk component type's values: set as
+/// [`crate::component::ChunkComponent::REFLECT`]. A row's value is its chunk's.
+#[derive(Clone, Copy, Debug)]
+pub struct ChunkReflection {
+    pub(crate) per_chunk: Reflection,
+}
+
+impl ChunkReflection {
+    pub const fn of<T: crate::component::ChunkComponent + Reflect>() -> ChunkReflection {
+        ChunkReflection {
+            per_chunk: Reflection {
+                schema: <T as Reflect>::schema,
+                get: get_per_chunk::<T>,
+                set: set_per_chunk::<T>,
+                check: check_value::<T>,
+                migrations: <T as Reflect>::migrations,
+                stable_id: per_chunk_id::<T>,
+            },
         }
     }
 }

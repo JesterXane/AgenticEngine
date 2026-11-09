@@ -885,3 +885,21 @@ Tests: `tests/save.rs`, native and Wasm.
 - **Bytes:** a save is the same bytes for the same world. A loaded world may store its entities in another order, since relating fragmenting pairs makes archetypes in another order. Its save can then differ in bytes while holding the same world.
 
 Tests: `tests/save_relations.rs`, native and Wasm.
+
+## Saved special kinds (`save`, `reflect`, Phase 3 step 6, third part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS saves, step 6").
+
+- **Opting in:**
+  - A shared component type opts in with `const REFLECT = Some(SharedReflection::of::<Team>())` on `SharedComponent`, which covers it as `Shared<T>` and as `ConstShared<T>`.
+  - A chunk component type opts in with `Some(ChunkReflection::of::<Bounds>())` on `ChunkComponent`.
+  - Both need the type to be `Reflect`, and both default to `None`, which keeps the type out of saves.
+- **Stable ids:** each kind's id hashes the kind's name and the value type's path, such as `Shared<game::Team>`, so one type's kinds don't collide. Every `Reflection` now carries its stable id, and saves record it with `Writer::schema_as`.
+- **Saving and loading:** the kinds go through the same per-chunk columns as other components.
+  - A `Shared` value is set back with `set_shared`, so equal values are stored once again.
+  - A `ConstShared` value is set back with `set_const_shared`, which regroups the rows' chunks.
+  - A `PerChunk` value is set on the chunk each row lands in, after the chunk component is added if the row's new chunk lacks it.
+  - If rows from two saved chunks land in one chunk, the last one loaded sets its value.
+- **Registering for a load:** `world.register_shared::<T>()`, `register_const_shared::<T>()` and `register_per_chunk::<T>()`.
+
+Tests: `tests/save_kinds.rs`, native and Wasm.

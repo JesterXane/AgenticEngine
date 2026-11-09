@@ -243,7 +243,13 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - `()` reflects as an empty tuple, so dataless relations opt in the same way.
 - The built-ins are reflected: `ChildOf`, `IsA` and the `Prefab` marker, with `engine_ecs::` paths.
 - `world.register_relation::<R>()` lets a loading world know relations it hasn't used yet. The load registers the built-ins itself.
-- An existing pair's data is set directly on load, so each side of a symmetric pair keeps its own copy. |
+- An existing pair's data is set directly on load, so each side of a symmetric pair keeps its own copy.
+
+**My judgment, not asked, in building the third part:**
+- The special kinds opt in with `SharedReflection::of::<T>()`, which covers both `Shared` and `ConstShared`, and `ChunkReflection::of::<T>()`.
+- Each kind's stable id hashes `Kind<path>`.
+- If rows from two saved chunks land in one chunk on load, the last one loaded sets its value.
+- The world gains `register_shared`, `register_const_shared` and `register_per_chunk`, so a fresh world can load these kinds. |
 | 2026-11-09 | **ECS migrations, step 5 (the owner's answers):**
 - **Form:** a migration is `fn(Value) -> Result<Value, ReflectError>` turning version N's value into version N+1's. Steps chain, so a version 1 save reaches version 4 through 1→2→3→4, and no old types are kept in the code.
 - **Declaring:** migrations are declared on the type: `#[component(version = 3, migrate(from = 1, with = health_v1), migrate(from = 2, with = health_v2))]`. Registering a component whose version is above 1 without a step from every earlier version is refused, with an error naming the missing step.

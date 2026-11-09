@@ -196,11 +196,18 @@ pub enum Storage {
 
 /// A type with one value per chunk rather than per entity, such as a chunk's bounds. Every new
 /// chunk starts with the default. Entities ask for one with [`crate::bundle::PerChunk`].
-pub trait ChunkComponent: Default + Send + Sync + 'static {}
+pub trait ChunkComponent: Default + Send + Sync + 'static {
+    /// How saves reach its values, or `None` to leave it out (`DECISIONS.md`, "ECS saves, step 6").
+    const REFLECT: Option<crate::reflect::ChunkReflection> = None;
+}
 
 /// A type whose values many entities can share, deduplicated by value. Entities ask for one with
 /// [`crate::bundle::Shared`], or with [`crate::bundle::ConstShared`] to group chunks by it as well.
-pub trait SharedComponent: Eq + Hash + Send + Sync + 'static {}
+pub trait SharedComponent: Eq + Hash + Send + Sync + 'static {
+    /// How saves reach its values, as `Shared<T>` and as `ConstShared<T>`, or `None` to leave it out
+    /// (`DECISIONS.md`, "ECS saves, step 6").
+    const REFLECT: Option<crate::reflect::SharedReflection> = None;
+}
 
 /// A const-shared component's mark in a signature: the value itself lives in the chunk's group.
 struct ConstMark;
@@ -337,18 +344,9 @@ impl Components {
             return Err(EcsError::SparseEnableable { name });
         }
         let id = ComponentId(u32::try_from(self.infos.len()).expect("under 2^32 components"));
-        let stable = T::REFLECT.map(|r| (r.schema)());
-        if let (Some(schema), Some(reflect)) = (&stable, T::REFLECT) {
-            check_migrations(name, schema.version, &(reflect.migrations)())?;
-        }
-        if let Some(schema) = &stable
-            && let Some(first) = self.stable_types.get(&schema.stable_id().0)
-        {
-            return Err(EcsError::DuplicateStableId {
-                path: schema.path.to_owned(),
-                first: self.infos[first.0 as usize].name,
-                second: name,
-            });
+        if let Some(reflect) = T::REFLECT {
+            check_migrations(name, (reflect.schema)().version, &(reflect.migrations)())?;
+            self.check_stable_id(name, reflect)?;
         }
         if !sparse && spec.size() > 0 && ChunkLayout::new(self.chunk_bytes, &[(id, spec)]).is_err()
         {
@@ -366,8 +364,8 @@ impl Components {
             ));
         }
         self.by_type.insert(type_id, id);
-        if let Some(schema) = &stable {
-            self.stable_types.insert(schema.stable_id().0, id);
+        if let Some(reflect) = T::REFLECT {
+            self.stable_types.insert((reflect.stable_id)().0, id);
         }
         if T::HOOKS.any() {
             self.any_hooks = true;
@@ -438,6 +436,7 @@ impl Components {
             copy: None,
             reflect: None,
         });
+        self.file_kind(id, T::REFLECT.map(|r| r.per_chunk))?;
         Ok(id)
     }
 
@@ -503,7 +502,7 @@ impl Components {
     /// A shared component's id: a column of references to its values. It is a different component
     /// from `T` as a row component or a const-shared one.
     pub fn register_shared<T: SharedComponent>(&mut self) -> ComponentId {
-        self.add(
+        let id = self.add(
             TypeId::of::<Shared<T>>(),
             ComponentInfo {
                 name: std::any::type_name::<T>(),
@@ -521,12 +520,16 @@ impl Components {
                 copy: None,
                 reflect: None,
             },
-        )
+        );
+        if let Err(error) = self.file_kind(id, T::REFLECT.map(|r| r.shared)) {
+            panic!("{error}");
+        }
+        id
     }
 
     /// A const-shared component's id: no column, since the value belongs to the chunk's group.
     pub fn register_const_shared<T: SharedComponent>(&mut self) -> ComponentId {
-        self.add(
+        let id = self.add(
             TypeId::of::<ConstShared<T>>(),
             ComponentInfo {
                 name: std::any::type_name::<T>(),
@@ -544,7 +547,11 @@ impl Components {
                 copy: None,
                 reflect: None,
             },
-        )
+        );
+        if let Err(error) = self.file_kind(id, T::REFLECT.map(|r| r.const_shared)) {
+            panic!("{error}");
+        }
+        id
     }
 
     /// Whether a sparse component has already been seen in the bundle being planned.
@@ -590,6 +597,41 @@ impl Components {
     }
 
     /// The registered components with this short name or full path, in registration order.
+    /// Refuses a reflected component whose stable id another already has.
+    fn check_stable_id(
+        &self,
+        name: &'static str,
+        reflect: crate::reflect::Reflection,
+    ) -> Result<(), EcsError> {
+        match self.stable_types.get(&(reflect.stable_id)().0) {
+            Some(first) => Err(EcsError::DuplicateStableId {
+                path: (reflect.schema)().path.to_owned(),
+                first: self.infos[first.0 as usize].name,
+                second: name,
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// Files a special kind's reflection under its stable id, refusing one that's taken.
+    fn file_kind(
+        &mut self,
+        id: ComponentId,
+        reflect: Option<crate::reflect::Reflection>,
+    ) -> Result<(), EcsError> {
+        let Some(reflect) = reflect else {
+            return Ok(());
+        };
+        let name = self.infos[id.0 as usize].name;
+        check_migrations(name, (reflect.schema)().version, &(reflect.migrations)())?;
+        if self.infos[id.0 as usize].reflect.is_none() {
+            self.check_stable_id(name, reflect)?;
+            self.infos[id.0 as usize].reflect = Some(reflect);
+            self.stable_types.insert((reflect.stable_id)().0, id);
+        }
+        Ok(())
+    }
+
     /// The reflected component registered under a stable type id.
     pub fn by_stable_id(&self, id: crate::reflect::StableTypeId) -> Option<ComponentId> {
         self.stable_types.get(&id.0).copied()

@@ -167,6 +167,36 @@ impl World {
         });
     }
 
+    /// Registers a shared component type as `Shared<T>`, so a save holding it can load first.
+    pub fn register_shared<T: crate::component::SharedComponent>(&mut self) -> ComponentId {
+        self.components.register_shared::<T>()
+    }
+
+    /// Registers a shared component type as `ConstShared<T>`, so a save holding it can load first.
+    pub fn register_const_shared<T: crate::component::SharedComponent>(&mut self) -> ComponentId {
+        self.components.register_const_shared::<T>()
+    }
+
+    /// Registers a chunk component type, so a save holding it can load first.
+    pub fn register_per_chunk<T: crate::component::ChunkComponent>(
+        &mut self,
+    ) -> Result<ComponentId, crate::error::EcsError> {
+        self.components.register_per_chunk::<T>()
+    }
+
+    /// Gives an entity's chunk a chunk component it lacks, at its default. Returns false if the handle
+    /// is stale.
+    pub(crate) fn add_per_chunk<T: crate::component::ChunkComponent>(
+        &mut self,
+        entity: Entity,
+    ) -> bool {
+        let id = match self.components.register_per_chunk::<T>() {
+            Ok(id) => id,
+            Err(error) => panic!("{error}"),
+        };
+        self.add_mark(entity, id)
+    }
+
     /// Registers a relation, so a save holding it can load before the relation is first used.
     pub fn register_relation<R: crate::relation::Relation>(&mut self) {
         self.components.relations.register::<R>();
@@ -264,7 +294,7 @@ impl World {
         for id in &component_types {
             let reflect = self.components.info(*id).reflect.expect("reflected");
             out.u8(COMPONENT);
-            out.schema(&(reflect.schema)());
+            out.schema_as(&(reflect.schema)(), (reflect.stable_id)());
         }
         for resource in &resources {
             out.u8(RESOURCE);

@@ -275,7 +275,12 @@ impl Writer {
 
     /// A component's schema record: its stable id, version, path and shape.
     pub fn schema(&mut self, schema: &Schema) {
-        self.u64(schema.stable_id().0);
+        self.schema_as(schema, schema.stable_id());
+    }
+
+    /// A schema record under another stable id, as a special kind's is.
+    pub fn schema_as(&mut self, schema: &Schema, id: StableTypeId) {
+        self.u64(id.0);
         self.u32(schema.version);
         self.str(schema.path);
         self.shape(&schema.shape);
