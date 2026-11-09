@@ -6,7 +6,7 @@ use ecs_family::draw::{
     debt_paths, head_points, lineage_rects, log_text, map_point, name_plate, refusal_label_rect,
     tree_slot, web_slot,
 };
-use ecs_family::sim::{HOME_CORNERS, SQUARE_RADIUS};
+use ecs_family::sim::{HOME_CORNERS, REPAINT_CREST, REPAINT_FAMILY, REPAINT_STEP, SQUARE_RADIUS};
 use ecs_family::{DESPAWN_STEP, REFUSE_STEP, STAGES, Village};
 use engine_render::scene::Visual;
 
@@ -247,7 +247,11 @@ fn the_refusal_shows_only_once_tried() {
 fn a_sleeping_villager_still_draws_on_its_home() {
     let mut village = Village::new();
     let mut view = FamilyView::new();
-    run_to(&mut village, STAGES[4].1);
+    let night = STAGES
+        .iter()
+        .find(|(name, _)| *name == "6-night")
+        .expect("a night still");
+    run_to(&mut village, night.1);
     view.sync(&village);
     let frame = view.scene().frame(1.0, VIEWPORT);
     for v in village.villagers().iter().filter(|v| v.alive) {
@@ -436,5 +440,98 @@ fn every_arrowhead_keeps_clear_of_bystanders_and_no_debt_runs_under_the_refusal_
                 people[from].name
             );
         }
+    }
+}
+
+#[test]
+fn the_counters_name_each_feature_the_demo_added_with_its_count() {
+    let mut village = Village::new();
+    run_to(&mut village, DESPAWN_STEP + 1);
+    let text = counters_text(&village);
+    for part in [
+        "gone (Removed<InSquare>)",
+        "Changed<Position>: ",
+        "Added<InSquare>: ",
+        "Home hooks: 48 homes taken, 12 freed",
+        "crests read through IsA from 4 family prefabs",
+        "Up<ChildOf> read 36 surnames this step (sleepers skipped)",
+        "cascade visited 36 villagers, parents first (sleepers skipped)",
+        "arrived in the last 30 steps, ",
+        "query 'Name, (Owes, $l), $l: InSquare': ",
+    ] {
+        assert!(
+            text.contains(part),
+            "{part:?} in
+{text}"
+        );
+    }
+}
+
+#[test]
+fn the_repaint_recolours_every_dot_of_the_family_and_no_other() {
+    let mut village = Village::new();
+    let mut view = FamilyView::new();
+    run_to(&mut village, REPAINT_STEP + 1);
+    view.sync(&village);
+    let frame = view.scene().frame(1.0, VIEWPORT);
+    let tint_at = |(x, y): (f64, f64)| {
+        frame
+            .screen
+            .items
+            .iter()
+            .filter(|item| {
+                let t = item.transform.apply((0.0, 0.0));
+                (t.0 - x).abs() < 0.5 && (t.1 - y).abs() < 0.5
+            })
+            .filter_map(|item| match &item.visual {
+                Visual::Sprite(s) => Some((item.layer, (s.tint.r, s.tint.g, s.tint.b))),
+                _ => None,
+            })
+            .max_by_key(|(layer, _)| *layer)
+            .map(|(_, tint)| tint)
+    };
+    let lender = village.lender();
+    // The lender's dot sits under the red ring of his refused despawn.
+    for (_, v) in village
+        .villagers()
+        .iter()
+        .enumerate()
+        .filter(|(i, v)| v.alive && *i != lender)
+    {
+        let tint = tint_at(tree_slot(v.family, v.place)).expect("a dot");
+        let want = if v.family == REPAINT_FAMILY {
+            REPAINT_CREST
+        } else {
+            ecs_family::draw::family_color(v.family)
+        };
+        assert_eq!(tint, (want[0], want[1], want[2]), "{}'s dot", v.name);
+    }
+}
+
+#[test]
+fn every_ring_name_ends_clear_of_its_dot() {
+    use ecs_family::draw::{NAME_SIZE, WEB_NODE, text_width, web_name};
+    let village = Village::new();
+    for (i, v) in village.villagers().iter().enumerate() {
+        let ((x, y), angle) = web_slot(i);
+        let (c, s) = (engine_core::math::cos(angle), engine_core::math::sin(angle));
+        let name = web_name(i, v.name);
+        // The name runs from its translation along its rotation, as wide as the font lays it out.
+        let width = text_width(v.name, NAME_SIZE);
+        let (dx, dy) = (
+            engine_core::math::cos(name.rotation),
+            engine_core::math::sin(name.rotation),
+        );
+        let (sx, sy) = name.translation;
+        let near = [(sx, sy), (sx + dx * width, sy + dy * width)]
+            .iter()
+            .map(|(ex, ey)| (ex - x) * c + (ey - y) * s)
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            near - WEB_NODE / 2.0 >= 5.0,
+            "{}'s name comes within {:.1} of its dot",
+            v.name,
+            near - WEB_NODE / 2.0
+        );
     }
 }

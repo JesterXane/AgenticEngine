@@ -662,7 +662,7 @@ Tests: `benches/ecs-compare/src/lib.rs` (the target picker).
 
 ## Phase 2 showcase: Family tree (`examples/ecs-family`)
 
-**Decided** Nov 7 and 8 (`DECISIONS.md`, "ECS Phase 2 showcase, Family tree" and "ECS Family tree fixes").
+**Decided** Nov 7 to 9 (`DECISIONS.md`, "ECS Phase 2 showcase, Family tree", "ECS Family tree fixes", "ECS Phase 2 demo, how the village shows them" and "ECS Family tree, review of the extended village").
 
 **The scene:** a village of 48 villagers in four lineages, on a fixed 900-step timeline at 60 Hz.
 - **`sim.rs`** holds the village headless. It runs every Phase 2 feature through the ECS:
@@ -670,18 +670,27 @@ Tests: `benches/ecs-compare/src/lib.rs` (the target picker).
   - `Friends`, symmetric;
   - `Owes`, refusing;
   - a reactive query on a sparse `InSquare` with arrival and departure observers;
-  - `Asleep` at dusk, which the walk system then skips;
-  - a dawn bell sent as `signal_after` to each family in turn.
+  - `Asleep` at dusk, which the walk systems then skip;
+  - a dawn bell sent as `signal_after` to each family in turn;
+  - four family `IsA` prefabs holding an inherited `Crest`; every villager is an instance, and at step 500 Coldridge's prefab gets a new crest;
+  - `Home`'s `on_add` and `on_remove` hooks counting homes taken and freed;
+  - the log sent as `LogLine` messages and kept by a log system;
+  - departures counted by `Removed<InSquare>`;
+  - `Changed<Position>` (`Position` is tracked per row, and the walk is planned then written, so only movers change) and `Added<InSquare>` counted after the square's marks apply;
+  - surnames held by lineage heads and read through `Up<ChildOf, &Surname>`;
+  - a `for_each_cascade::<ChildOf>` visit, whose order lays out the lineage lines parents first;
+  - the text query `Name, (Owes, $l), $l: InSquare`.
 - **Hashing:** a stage's hash folds every villager's pairs and sleep into the world's hash, since relations aren't components.
 - **`draw.rs`** draws three panels from pools of nodes:
   - **the tree chart:** lineage lines and debts. Each debt is routed by `debt_paths`, a cheapest path on a 3-unit grid, clear of other villagers' dots, names and earlier debts.
   - **the web:** every villager on a ring, with friendships as chords.
   - **the village map.**
-  Three review rounds against `docs/demo-checklist.md` shaped it (`DECISIONS.md`, "ECS Family tree fixes").
+  Each villager's colour is the crest they read through their prefab, each column's title the surname `Up` read, and the counters name each feature with its count.
+  Review rounds against `docs/demo-checklist.md` shaped it, and two more the extended village (`DECISIONS.md`, "ECS Family tree fixes" and "ECS Family tree, review of the extended village").
 
 **How to run it:**
 - `cargo run -p ecs-family --bin ecs-family-window --release` plays it in a window; Space pauses.
-- `--bin ecs-family-shots` writes the six stills.
+- `--bin ecs-family-shots` writes the seven stills.
 - `cargo xtask web-family <folder>` builds both web builds. It checks they reach each stage's hash, then screenshots every stage from each.
 
 **Engine change:** `Renderer::set_overlay_margin` sets the timing overlay's margin from the frame's edge. The default stays 4; this scene sets 20.

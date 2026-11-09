@@ -543,13 +543,14 @@ pub fn run_crowd(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Re
 
 /// The Family tree's stills: a name, and the step each is taken at, as `examples/ecs-family`'s
 /// `STAGES` (a test checks they match).
-const FAMILY_STAGES: [(&str, u64); 6] = [
+const FAMILY_STAGES: [(&str, u64); 7] = [
     ("1-tree-and-web", 60),
     ("2-day-square", 260),
     ("3-lineage-gone", 420),
     ("4-despawn-refused", 480),
-    ("5-night", 690),
-    ("6-dawn-bell", 800),
+    ("5-repaint", 520),
+    ("6-night", 690),
+    ("7-dawn-bell", 800),
 ];
 
 /// Builds the Family tree's two web builds, checks they reach the same hash at every stage, and has each

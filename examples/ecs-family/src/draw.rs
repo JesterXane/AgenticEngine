@@ -6,8 +6,8 @@
 //! sync, so a frame only changes visibility, tint and place.
 
 use crate::sim::{
-    BELL_FAMILIES, DUSK_STEP, RING_STEPS, SQUARE_RADIUS, STAGES, SURNAMES, Village, Villager,
-    bell_step,
+    BELL_FAMILIES, DUSK_STEP, REPAINT_STEP, RING_STEPS, SQUARE_RADIUS, STAGES, SURNAMES, Village,
+    Villager, bell_step,
 };
 use crate::{DESPAWN_STEP, REFUSE_STEP};
 use engine_core::world::Handle;
@@ -58,7 +58,7 @@ pub const LOG_AT: (f64, f64) = (560.0, 545.0);
 /// room for above the key.
 pub const LOG_SIZE: f32 = 16.0;
 pub const LOG_WRAP: usize = 76;
-pub const LOG_LINES: usize = 12;
+pub const LOG_LINES: usize = 13;
 /// A line of text's height, in ems, at a line height of 1: measured on `ecs-crowd`'s renders (20-point
 /// lines 27.3 apart).
 pub const LINE_EM: f64 = 1.365;
@@ -73,20 +73,15 @@ pub const KEY_AT: (f64, f64) = (
 pub const WEB: (f64, f64, f64, f64) = (TREE_LEFT, 540.0, 520.0, 520.0);
 const WEB_CENTER: (f64, f64) = (WEB.0 + WEB.2 / 2.0, WEB.1 + WEB.3 / 2.0 + 10.0);
 pub const WEB_RADIUS: f64 = 170.0;
-const WEB_NODE: f64 = 10.0;
+pub const WEB_NODE: f64 = 10.0;
 /// How far in from the ring a chord's middle reaches, at least.
 const CHORD_DEPTH: f64 = 14.0;
-/// About how wide a 15-point character of a name is, for setting a name end-on to the ring.
-const NAME_CHAR: f64 = 7.8;
+/// The size names are drawn at, in the tree and on the ring.
+pub const NAME_SIZE: f32 = 15.0;
 const COUNTERS_AT: (f64, f64) = (MAP.0, 590.0);
 
-/// Each lineage's color in linear light, and the colors for sleep, ghosts, the web and debts.
-const FAMILY_COLORS: [[f32; 3]; 4] = [
-    [1.0, 0.45, 0.2],
-    [0.25, 0.65, 1.0],
-    [0.35, 0.85, 0.4],
-    [0.85, 0.45, 0.95],
-];
+/// The colors for sleep, ghosts, the web and debts, in linear light. Each villager's own is the crest
+/// they read through their family's prefab (`crate::sim::CRESTS`).
 const ASLEEP: [f32; 3] = [0.32, 0.33, 0.38];
 const LINEAGE_LINE: [f32; 3] = [0.55, 0.56, 0.62];
 /// Pale cyan, apart from every lineage's color and from the cut friendships' red.
@@ -263,12 +258,28 @@ pub fn chord_points(a: usize, b: usize) -> Vec<(f64, f64)> {
     )
 }
 
+/// How wide the font lays a line out at a size: each glyph's advance and the kerning between them.
+pub fn text_width(text: &str, size: f32) -> f64 {
+    static FONT_METRICS: std::sync::OnceLock<Font> = std::sync::OnceLock::new();
+    let font = FONT_METRICS.get_or_init(|| Font::parse(METRICS).expect("the baked font parses"));
+    let chars: Vec<char> = text.chars().collect();
+    let em: f32 = chars
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            font.glyph(*c).advance + chars.get(i + 1).map_or(0.0, |n| font.kerning(*c, *n))
+        })
+        .sum();
+    f64::from(em * size)
+}
+
 /// Where a name on the ring starts and how it turns: outward along its radius, reading left to right on
 /// either side of the ring, its middle on the radius.
-fn web_name(index: usize, chars: usize) -> Transform {
+pub fn web_name(index: usize, name: &str) -> Transform {
     let ((x, y), angle) = web_slot(index);
     let (c, s) = (engine_core::math::cos(angle), engine_core::math::sin(angle));
-    let width = chars as f64 * NAME_CHAR;
+    // Measured, so a name with wide letters still ends where it should beside its dot.
+    let width = text_width(name, NAME_SIZE);
     // On the left the text turns over, so it starts at its far end and reads back toward the dot.
     let (reach, rotation) = if c >= 0.0 {
         (WEB_NODE / 2.0 + 6.0, angle)
@@ -624,8 +635,10 @@ pub fn caption(step: u64) -> &'static str {
         "Day: villagers walk to the square, and a reactive query rings each arrival and departure."
     } else if step <= REFUSE_STEP {
         "Alder is despawned: ChildOf takes the lineage, Friends cuts their friendships."
-    } else if step <= DUSK_STEP {
+    } else if step <= REPAINT_STEP {
         "Despawning Bram is refused: Owes keeps a lender while anyone owes him."
+    } else if step <= DUSK_STEP {
+        "Coldridge's prefab gets a new crest: every member reads it through IsA."
     } else if step < bell_step(0) {
         "Night: everyone sleeps, and every query that doesn't name Asleep skips them."
     } else {
@@ -638,7 +651,7 @@ pub fn key_text() -> String {
     "Tree: a column per lineage, the head on top, grey lines down to each\n\
      child. Dashed gold path: a debt, its arrowhead pointing toward the\n\
      lender; faint gold: gone with its debtor. Red ring around Bram: his\n\
-     refused despawn. Web: every villager around a ring, by lineage color;\n\
+     refused despawn. Web: every villager around a ring, by family crest;\n\
      a cyan chord joins friends, a red chord is a friendship the despawn cut.\n\
      Despawned: faint dot, name and home, lineage lines gone. Grey: asleep.\n\
      Map: homes are outlined boxes, the village square the dotted circle;\n\
@@ -655,18 +668,26 @@ pub fn counters_text(village: &Village) -> String {
     let inside = people.iter().filter(|v| v.in_square).count();
     let asleep = people.iter().filter(|v| v.alive && v.asleep).count();
     let woken: Vec<&str> = tally.woken.iter().map(|f| SURNAMES[*f as usize]).collect();
+    let alive = people.iter().filter(|v| v.alive).count();
+    let (taken, freed) = village.homes();
     format!(
         "step {}, {}\n\
-         villagers {} of 48, asleep {asleep}\n\
+         villagers {alive} of 48, asleep {asleep}\n\
          friendships {}, cut {}\n\
          debts {}, gone with their debtors {}\n\
-         square: {inside} in, {} arrived, {} left or despawned\n\
+         square: {inside} in, {} arrived, {} gone (Removed<InSquare>)\n\
          walk system reached {} rows last step\n\
+         Changed<Position>: {} moved this step\n\
+         Added<InSquare>: {} arrived in the last 30 steps, {} in all\n\
+         Home hooks: {taken} homes taken, {freed} freed\n\
+         crests read through IsA from 4 family prefabs\n\
+         Up<ChildOf> read {} surnames this step (sleepers skipped)\n\
+         cascade visited {} villagers, parents first (sleepers skipped)\n\
+         query 'Name, (Owes, $l), $l: InSquare': {}\n\
          bell: {} woken{}{}\n\
          world hash {:016x}",
         village.step_number(),
         village.time_of_day(),
-        people.iter().filter(|v| v.alive).count(),
         village.friendships().len(),
         village.cut_friendships().len(),
         village.debts().len(),
@@ -674,6 +695,12 @@ pub fn counters_text(village: &Village) -> String {
         tally.arrivals,
         tally.departures,
         tally.walked_last_step,
+        tally.moved_last_step,
+        tally.arrived_recently(),
+        tally.added_arrivals,
+        people.iter().filter(|v| v.surname.is_some()).count(),
+        village.cascade_order().len(),
+        village.debtors_query_count(),
         tally.wakes,
         if woken.is_empty() { "" } else { ": " },
         woken.join(", "),
@@ -818,16 +845,10 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     let mut key = TextSpec::new(FONT, &key_text(), KEY_SIZE);
     key.line_height = 1.0;
     renderer.set_text(KEY_TEXT, key)?;
-    for (family, surname) in SURNAMES.iter().enumerate() {
-        renderer.set_text(
-            TextId(SURNAME_TEXT + family as u32),
-            TextSpec::new(FONT, surname, 20.0),
-        )?;
-    }
     for (family, names) in crate::sim::FIRST_NAMES.iter().enumerate() {
         for (place, name) in names.iter().enumerate() {
             let id = TextId(NAME_TEXT + (family * 12 + place) as u32);
-            renderer.set_text(id, TextSpec::new(FONT, name, 15.0))?;
+            renderer.set_text(id, TextSpec::new(FONT, name, NAME_SIZE))?;
         }
     }
     renderer.set_text(REFUSAL_TEXT, TextSpec::new(FONT, &refusal_label(), 16.0))?;
@@ -1099,7 +1120,7 @@ impl FamilyView {
         let homes = &mut self.homes;
         for (i, v) in people.iter().enumerate() {
             let (x, y) = slot(v);
-            let tint = color(FAMILY_COLORS[v.family as usize], 1.0);
+            let tint = color(v.crest, 1.0);
             self.nodes.push(scene.add(
                 Pass::Screen,
                 None,
@@ -1128,7 +1149,7 @@ impl FamilyView {
             ));
             // A home: a dark square in a thin outline of its lineage's color, under its walker's dot.
             let (hx, hy) = map_point(v.home);
-            let outline = color(FAMILY_COLORS[v.family as usize], 0.6);
+            let outline = color(v.crest, 0.6);
             let inside = color([0.06, 0.065, 0.08], 1.0);
             for (size, tint) in [(HOME, outline), (HOME - 4.0, inside)] {
                 homes.push(scene.add(
@@ -1158,7 +1179,13 @@ impl FamilyView {
         // Lineage lines: from a parent's node down to a bar, along it, and down to the child; a
         // grandchild hangs off a trunk beside its parent.
         let line = color(LINEAGE_LINE, 1.0);
-        for (child, parent) in village.lineage() {
+        let parents: std::collections::HashMap<usize, usize> =
+            village.lineage().into_iter().collect();
+        let parents_first = village
+            .cascade_order()
+            .iter()
+            .filter_map(|child| Some((*child, *parents.get(child)?)));
+        for (child, parent) in parents_first {
             let handles = lineage_rects(child, parent, &people)
                 .into_iter()
                 .map(|(x, y, width, height)| {
@@ -1176,7 +1203,7 @@ impl FamilyView {
         // The web: each villager on the ring, their name outward, and a chord per friendship.
         for (i, v) in people.iter().enumerate() {
             let ((x, y), _) = web_slot(i);
-            let tint = color(FAMILY_COLORS[v.family as usize], 1.0);
+            let tint = color(v.crest, 1.0);
             let dot = scene.add(
                 Pass::Screen,
                 None,
@@ -1192,7 +1219,7 @@ impl FamilyView {
                     text: TextId(NAME_TEXT + i as u32),
                     tint: Color::WHITE,
                 },
-                web_name(i, v.name.len()),
+                web_name(i, v.name),
             );
             self.web.push((dot, name));
         }
@@ -1277,7 +1304,7 @@ impl FamilyView {
         }
         let people = village.villagers();
         for (i, v) in people.iter().enumerate() {
-            let base = FAMILY_COLORS[v.family as usize];
+            let base = v.crest;
             let (node, name, walker) = match (v.alive, v.asleep) {
                 (false, _) => (color(base, 0.18), color([0.6, 0.6, 0.65], 0.35), None),
                 (true, true) => (
@@ -1375,7 +1402,7 @@ impl FamilyView {
         // A despawned villager's home fades with them.
         for (i, v) in people.iter().enumerate() {
             let fade = if v.alive { 1.0 } else { 0.25 };
-            let outline = color(FAMILY_COLORS[v.family as usize], 0.6 * fade);
+            let outline = color(v.crest, 0.6 * fade);
             self.scene.set_visual(
                 self.homes[2 * i],
                 sprite(SOLID, (HOME, HOME), (0.5, 0.5), outline),
@@ -1444,11 +1471,19 @@ impl FamilyView {
         renderer.set_text(LOG_TEXT, log)?;
         let mut counters = TextSpec::new(FONT, &counters_text(village), 20.0);
         counters.line_height = 1.1;
-        renderer.set_text(COUNTERS_TEXT, counters)
+        renderer.set_text(COUNTERS_TEXT, counters)?;
+        // Each column's title is its lineage's surname as `Up<ChildOf, &Surname>` read it.
+        for family in 0..crate::sim::FAMILIES {
+            renderer.set_text(
+                TextId(SURNAME_TEXT + u32::from(family)),
+                TextSpec::new(FONT, village.surname_of(family).unwrap_or("?"), 20.0),
+            )?;
+        }
+        Ok(())
     }
 }
 
-/// Which color a lineage is drawn in, for tests.
+/// Which color a lineage starts in, its prefab's crest, for tests.
 pub fn family_color(family: u8) -> [f32; 3] {
-    FAMILY_COLORS[family as usize]
+    crate::sim::CRESTS[family as usize]
 }
