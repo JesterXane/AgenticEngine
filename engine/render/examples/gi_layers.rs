@@ -9,7 +9,7 @@
 //! the reference's (`layers.bin`, light by source layer), and the strength per (from, to) pair at
 //! which D's injected light would match the reference's.
 //!
-//! `cargo run -p engine-render --example gi_layers --release`
+//! `cargo run -p engine-render --example gi_layers --release [-- <folder for the frames>]`
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -257,6 +257,18 @@ mod native {
         for _ in 0..3 {
             let frame = scene.frame(1.0, viewport);
             renderer.render(gpu, &frame, viewport, target, Color::BLACK);
+        }
+        // With a folder as the first argument, the frame as a PNG, named by the option.
+        if let Some(dir) = std::env::args().nth(1) {
+            let name = match across {
+                Across::Alone => "alone".to_string(),
+                Across::Injected(s) => format!("injected-{s}"),
+                Across::Deep => "deep".to_string(),
+            };
+            let rgba = block_on(engine_render::gpu::read_rgba(gpu, target))?;
+            let png = Image::new(target.size, rgba)?.encode_png()?;
+            let path = std::path::Path::new(&dir).join(format!("layers-{name}.png"));
+            std::fs::write(&path, png).map_err(|e| e.to_string())?;
         }
         let mut out = Vec::new();
         for (_, p) in LAYERED_RECEIVERS {
