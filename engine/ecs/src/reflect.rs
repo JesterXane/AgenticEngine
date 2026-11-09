@@ -205,6 +205,8 @@ pub enum ReflectError {
     NoEntity,
     /// A field that was to be added is already there.
     AlreadyThere { path: String },
+    /// The world refused a change, such as a relation pair.
+    Refused { message: String },
     /// Data saved by a later build than this one.
     NewerVersion {
         name: String,
@@ -349,6 +351,7 @@ impl std::fmt::Display for ReflectError {
                 f,
                 "{name} was saved at version {found}, newer than this build's {current}"
             ),
+            ReflectError::Refused { message } => write!(f, "{message}"),
             ReflectError::NoMigration { name, from } => {
                 write!(f, "{name} has no migration from version {from}")
             }
@@ -670,6 +673,27 @@ macro_rules! reflect_float {
 }
 
 reflect_float!(f32, f64);
+
+/// The unit type: an empty tuple, so a dataless relation's data reflects.
+impl Reflect for () {
+    fn schema() -> Schema {
+        plain("()", Shape::Tuple(Vec::new()))
+    }
+    fn to_value(&self) -> Value {
+        Value::List(Vec::new())
+    }
+    fn from_value(value: &Value) -> Result<(), ReflectError> {
+        match value {
+            Value::List(items) if items.is_empty() => Ok(()),
+            Value::List(items) => Err(ReflectError::WrongLength {
+                path: String::new(),
+                expected: 0,
+                found: items.len(),
+            }),
+            other => Err(ReflectError::mismatch("an empty list", other)),
+        }
+    }
+}
 
 impl Reflect for String {
     fn schema() -> Schema {
@@ -1219,4 +1243,84 @@ impl World {
         let (_, reflect) = self.reflected_component(name)?;
         run_migrations(&(reflect.schema)(), &(reflect.migrations)(), value, from)
     }
+}
+
+/// A relation's pairs: each source, its target, and the pair's data.
+pub type Pairs = Vec<(Entity, Entity, Value)>;
+
+/// How saves reach a relation without its type: its stable path, and its data's reflection
+/// (`DECISIONS.md`, "ECS saves, step 6"). Set as [`crate::relation::Relation::REFLECT`].
+#[derive(Clone, Copy)]
+pub struct RelationReflection {
+    pub(crate) path: &'static str,
+    pub(crate) data_schema: fn() -> Schema,
+    pub(crate) data_migrations: fn() -> Vec<Migration>,
+    /// Every pair the entities are sources of, in their order, with its data.
+    pub(crate) pairs: fn(&World, &[Entity]) -> Pairs,
+    /// Makes a pair, or sets an existing one's data, so each side of a symmetric pair keeps its own.
+    pub(crate) set_pair: fn(&mut World, Entity, Entity, &Value) -> Result<(), ReflectError>,
+}
+
+impl std::fmt::Debug for RelationReflection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RelationReflection")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RelationReflection {
+    /// The reflection of a relation whose data is reflected, filed under `path`, which its stable id
+    /// hashes, so moving the code keeps it.
+    pub const fn of<R: crate::relation::Relation>(path: &'static str) -> RelationReflection
+    where
+        R::Data: Reflect,
+    {
+        RelationReflection {
+            path,
+            data_schema: <R::Data as Reflect>::schema,
+            data_migrations: <R::Data as Reflect>::migrations,
+            pairs: relation_pairs::<R>,
+            set_pair: relation_set::<R>,
+        }
+    }
+
+    /// Its stable id: its path hashed with 64-bit FNV-1a, as a type's is.
+    pub fn stable_id(&self) -> StableTypeId {
+        StableTypeId(fnv1a_64(self.path.as_bytes()))
+    }
+}
+
+fn relation_pairs<R: crate::relation::Relation>(world: &World, entities: &[Entity]) -> Pairs
+where
+    R::Data: Reflect,
+{
+    let mut out = Vec::new();
+    for source in entities {
+        for (target, data) in world.targets::<R>(*source) {
+            out.push((*source, target, data.to_value()));
+        }
+    }
+    out
+}
+
+fn relation_set<R: crate::relation::Relation>(
+    world: &mut World,
+    source: Entity,
+    target: Entity,
+    value: &Value,
+) -> Result<(), ReflectError>
+where
+    R::Data: Reflect,
+{
+    let data = <R::Data as Reflect>::from_value(value)?;
+    if let Some(pair) = world.pair_mut::<R>(source, target) {
+        *pair = data;
+        return Ok(());
+    }
+    world
+        .try_relate::<R>(source, target, data)
+        .map_err(|e| ReflectError::Refused {
+            message: e.to_string(),
+        })
 }

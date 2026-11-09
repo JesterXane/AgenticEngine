@@ -7,7 +7,8 @@
 //! 3. every live entity's handle, in storage order;
 //! 4. each chunk's reflected components, a column at a time, with enable bits;
 //! 5. each sparse component's entities and values;
-//! 6. each reflected resource.
+//! 6. each reflected relation's pairs and their data;
+//! 7. each reflected resource.
 //!
 //! Loading builds the saved world in a fresh one, silently: hooks, observers and reactive queries don't
 //! fire, since the save holds what they had already done. Entities get new handles, and every entity a
@@ -18,7 +19,8 @@ use crate::component::ComponentId;
 use crate::entity::Entity;
 use crate::fast_hash::FastMap;
 use crate::reflect::{
-    Migration, Reflect, ReflectError, Reflection, Schema, StableId, Value, run_migrations,
+    Migration, Reflect, ReflectError, Reflection, RelationReflection, Schema, StableId, Value,
+    run_migrations,
 };
 use crate::world::World;
 use std::any::TypeId;
@@ -29,6 +31,7 @@ const FORMAT: u32 = 1;
 
 const COMPONENT: u8 = 0;
 const RESOURCE: u8 = 1;
+const RELATION: u8 = 2;
 
 /// Why a world couldn't be saved. None can happen yet; pending signals with unreflected payloads will
 /// be one (`DECISIONS.md`, "ECS saves, step 6").
@@ -119,6 +122,7 @@ fn set_resource<R: Reflect + Send + Sync>(
 enum Target {
     Component(Reflection),
     Resource(ResourceReflection),
+    Relation(RelationReflection),
 }
 
 struct Resolved {
@@ -161,6 +165,11 @@ impl World {
             set: set_resource::<R>,
             migrations: <R as Reflect>::migrations,
         });
+    }
+
+    /// Registers a relation, so a save holding it can load before the relation is first used.
+    pub fn register_relation<R: crate::relation::Relation>(&mut self) {
+        self.components.relations.register::<R>();
     }
 
     /// Every live entity, in storage order: archetype by archetype, chunk by chunk, row by row.
@@ -221,6 +230,13 @@ impl World {
             .copied()
             .filter(|r| (r.get)(self).is_some())
             .collect();
+        let relations: Vec<(RelationReflection, crate::reflect::Pairs)> = self
+            .components
+            .relations
+            .reflections()
+            .map(|r| (r, (r.pairs)(self, &entities)))
+            .filter(|(_, pairs)| !pairs.is_empty())
+            .collect();
         let type_index = |id: ComponentId| {
             u32::try_from(
                 component_types
@@ -241,7 +257,10 @@ impl World {
         out.u64(state);
         out.u64(inc);
 
-        out.u32(u32::try_from(component_types.len() + resources.len()).expect("few types"));
+        out.u32(
+            u32::try_from(component_types.len() + resources.len() + relations.len())
+                .expect("few types"),
+        );
         for id in &component_types {
             let reflect = self.components.info(*id).reflect.expect("reflected");
             out.u8(COMPONENT);
@@ -250,6 +269,11 @@ impl World {
         for resource in &resources {
             out.u8(RESOURCE);
             out.schema(&(resource.schema)());
+        }
+        for (relation, _) in &relations {
+            out.u8(RELATION);
+            out.str(relation.path);
+            out.schema(&(relation.data_schema)());
         }
 
         out.u32(u32::try_from(entities.len()).expect("under 2^32 entities"));
@@ -326,6 +350,18 @@ impl World {
             }
         }
 
+        out.u32(u32::try_from(relations.len()).expect("few relations"));
+        for (i, (relation, pairs)) in relations.iter().enumerate() {
+            let shape = (relation.data_schema)().shape;
+            out.u32(u32::try_from(component_types.len() + resources.len() + i).expect("few types"));
+            out.u32(u32::try_from(pairs.len()).expect("under 2^32 pairs"));
+            for (source, target, data) in pairs {
+                out.u32(index[&source.to_bits()]);
+                out.u32(index[&target.to_bits()]);
+                out.value(data, &shape);
+            }
+        }
+
         out.u32(u32::try_from(resources.len()).expect("few resources"));
         for (i, resource) in resources.iter().enumerate() {
             out.u32(u32::try_from(component_types.len() + i).expect("few types"));
@@ -367,12 +403,25 @@ impl World {
         self.components
             .register::<StableId>()
             .expect("StableId can be stored");
+        self.components
+            .register::<crate::relation::Prefab>()
+            .expect("Prefab can be stored");
+        self.register_relation::<crate::relation::ChildOf>();
+        self.register_relation::<crate::relation::IsA>();
 
         let type_count = input.u32()? as usize;
         let mut types = Vec::with_capacity(type_count.min(1024));
         for _ in 0..type_count {
             let kind = input.u8()?;
-            let record = input.schema()?;
+            let relation_path = if kind == RELATION {
+                Some(input.str()?)
+            } else {
+                None
+            };
+            let mut record = input.schema()?;
+            if let Some(path) = relation_path {
+                record.path = path;
+            }
             let unknown = || LoadError::UnknownType {
                 path: record.path.clone(),
             };
@@ -384,6 +433,13 @@ impl World {
                         .ok_or_else(unknown)?;
                     Target::Component(self.components.info(id).reflect.ok_or_else(unknown)?)
                 }
+                RELATION => Target::Relation(
+                    self.components
+                        .relations
+                        .reflections()
+                        .find(|r| r.path == record.path)
+                        .ok_or_else(unknown)?,
+                ),
                 RESOURCE => Target::Resource(
                     *self
                         .reflected_resources
@@ -496,6 +552,24 @@ impl World {
                 let entity = entity_at(&input, i)?;
                 let value = current(input.value(&ty.shape)?, ty, &schema, &migrations)?;
                 (reflect.set)(self, entity, &value)?;
+            }
+        }
+
+        let relations = input.u32()?;
+        for _ in 0..relations {
+            let at = input.u32()?;
+            let ty = resolved(&input, at)?;
+            let Target::Relation(reflect) = ty.target else {
+                return Err(LoadError::NotASave);
+            };
+            let schema = (reflect.data_schema)();
+            let migrations = (reflect.data_migrations)();
+            let pairs = input.u32()?;
+            for _ in 0..pairs {
+                let (s, t) = (input.u32()?, input.u32()?);
+                let (source, target) = (entity_at(&input, s)?, entity_at(&input, t)?);
+                let value = current(input.value(&ty.shape)?, ty, &schema, &migrations)?;
+                (reflect.set_pair)(self, source, target, &value)?;
             }
         }
 

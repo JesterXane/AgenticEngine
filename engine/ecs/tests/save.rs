@@ -170,7 +170,7 @@ fn the_same_world_saves_to_the_same_bytes() {
     assert_eq!(
         loaded(&again).save().unwrap(),
         again,
-        "a loaded world saves stably"
+        "with no fragmenting relations, a loaded world keeps its storage order, so it saves stably"
     );
 }
 

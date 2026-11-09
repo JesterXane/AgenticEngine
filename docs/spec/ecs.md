@@ -870,3 +870,18 @@ Tests: `tests/migrate.rs`, native and Wasm. Earlier tests' version 2 fixtures ga
 - **Still to come in step 6:** relations, the shared kinds, sleep and pending signals, and change ticks.
 
 Tests: `tests/save.rs`, native and Wasm.
+
+## Saved relations (`save`, `relation`, Phase 3 step 6, second part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS saves, step 6").
+
+- **Opting in:** `Relation::REFLECT` is `None` by default, which keeps a relation out of saves. A relation opts in with `Some(RelationReflection::of::<Friends>("game::Friends"))`, which needs its data to be `Reflect`. `()` reflects as an empty tuple, so a dataless relation opts in the same way. The path is the relation's stable path, hashed like a type's.
+- **Built-ins:** `ChildOf` (`engine_ecs::ChildOf`) and `IsA` (`engine_ecs::IsA`) are reflected. So is the `Prefab` marker (`engine_ecs::Prefab`), so saves keep hierarchies and prefabs.
+- **Saving:** a save stores each reflected relation with pairs in its type table, as its path and its data's schema record. Its pairs follow the sparse section: source and target by their place in the entity table, then the data.
+- **Loading:**
+  - Pairs are made after the components, so fragmenting marks land as usual.
+  - An existing pair, such as the mirror of a symmetric one, gets its saved data set directly, so each side keeps its own copy.
+  - A loading world registers its relations with `world.register_relation::<R>()`. An unregistered one refuses the load, naming its path. The load registers the built-ins itself.
+- **Bytes:** a save is the same bytes for the same world. A loaded world may store its entities in another order, since relating fragmenting pairs makes archetypes in another order. Its save can then differ in bytes while holding the same world.
+
+Tests: `tests/save_relations.rs`, native and Wasm.

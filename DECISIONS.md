@@ -236,7 +236,14 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - Loading registers the engine's own `StableId` itself; every world doesn't, so worlds that don't load keep their component ids.
 - The save layout has its own version, 1, apart from each type's version.
 - On an error the world is left partly loaded, to be dropped.
-- Saving the same world twice gives the same bytes. |
+- Saving the same world twice gives the same bytes. A loaded world may differ in bytes, as the second part found, while holding the same world.
+
+**My judgment, not asked, in building the second part:**
+- A relation opts in with `const REFLECT = Some(RelationReflection::of::<R>("path"))`; with no derive for relations, the path is given there.
+- `()` reflects as an empty tuple, so dataless relations opt in the same way.
+- The built-ins are reflected: `ChildOf`, `IsA` and the `Prefab` marker, with `engine_ecs::` paths.
+- `world.register_relation::<R>()` lets a loading world know relations it hasn't used yet. The load registers the built-ins itself.
+- An existing pair's data is set directly on load, so each side of a symmetric pair keeps its own copy. |
 | 2026-11-09 | **ECS migrations, step 5 (the owner's answers):**
 - **Form:** a migration is `fn(Value) -> Result<Value, ReflectError>` turning version N's value into version N+1's. Steps chain, so a version 1 save reaches version 4 through 1→2→3→4, and no old types are kept in the code.
 - **Declaring:** migrations are declared on the type: `#[component(version = 3, migrate(from = 1, with = health_v1), migrate(from = 2, with = health_v2))]`. Registering a component whose version is above 1 without a step from every earlier version is refused, with an error naming the missing step.

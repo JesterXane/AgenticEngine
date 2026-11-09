@@ -45,6 +45,10 @@ pub trait Relation: Send + Sync + 'static {
     /// scene hierarchy.
     const FRAGMENTING: bool = false;
 
+    /// How saves reach it, or `None` to leave it out of them (`DECISIONS.md`, "ECS saves, step 6"):
+    /// `Some(RelationReflection::of::<Self>("game::Friends"))`, which needs its data to be reflected.
+    const REFLECT: Option<crate::reflect::RelationReflection> = None;
+
     /// The other side's copy of a symmetric pair's data. A symmetric relation implements it, usually
     /// as `data.clone()`, since a constant can't require `Clone`.
     fn reverse(_data: &Self::Data) -> Self::Data {
@@ -67,6 +71,9 @@ pub struct ChildOf;
 
 impl Relation for ChildOf {
     type Data = ();
+    const REFLECT: Option<crate::reflect::RelationReflection> = Some(
+        crate::reflect::RelationReflection::of::<ChildOf>("engine_ecs::ChildOf"),
+    );
     const EXCLUSIVE: bool = true;
     const ACYCLIC: bool = true;
     const FRAGMENTING: bool = true;
@@ -80,6 +87,37 @@ pub struct Prefab;
 
 impl crate::component::Component for Prefab {
     const INSTANCE: crate::component::Instance = crate::component::Instance::Skip;
+    const REFLECT: Option<crate::reflect::Reflection> =
+        Some(crate::reflect::Reflection::of::<Prefab>());
+}
+
+/// A marker, so saves keep which entities are prefabs.
+impl crate::reflect::Reflect for Prefab {
+    fn schema() -> crate::reflect::Schema {
+        crate::reflect::Schema {
+            name: "Prefab",
+            path: "engine_ecs::Prefab",
+            docs: "Marks a prefab: a template every query skips unless it names `Prefab`.",
+            version: 1,
+            shape: crate::reflect::Shape::Struct {
+                name: "Prefab",
+                fields: Vec::new(),
+            },
+        }
+    }
+    fn to_value(&self) -> crate::reflect::Value {
+        crate::reflect::Value::Struct(Vec::new())
+    }
+    fn from_value(value: &crate::reflect::Value) -> Result<Prefab, crate::reflect::ReflectError> {
+        match value {
+            crate::reflect::Value::Struct(_) => Ok(Prefab),
+            other => Err(crate::reflect::ReflectError::Mismatch {
+                path: String::new(),
+                expected: "a struct",
+                found: other.kind(),
+            }),
+        }
+    }
 }
 
 /// An instance points at its prefab. Exclusive and acyclic, so a prefab can be an instance of another
@@ -90,6 +128,9 @@ pub struct IsA;
 
 impl Relation for IsA {
     type Data = ();
+    const REFLECT: Option<crate::reflect::RelationReflection> = Some(
+        crate::reflect::RelationReflection::of::<IsA>("engine_ecs::IsA"),
+    );
     const EXCLUSIVE: bool = true;
     const ACYCLIC: bool = true;
     const TRANSITIVE: bool = true;
@@ -363,6 +404,8 @@ impl<D: Send + Sync + 'static> AnyRelation for RelationStore<D> {
 #[derive(Default)]
 pub struct Relations {
     stores: Vec<Box<dyn AnyRelation>>,
+    /// Each relation's reflection, if saves hold it.
+    reflections: Vec<Option<crate::reflect::RelationReflection>>,
     traits: Vec<Traits>,
     names: Vec<&'static str>,
     /// Looked up, never iterated.
@@ -385,6 +428,7 @@ impl Relations {
         }
         let id = RelationId(u32::try_from(self.stores.len()).expect("under 2^32 relations"));
         self.stores.push(Box::new(RelationStore::<R::Data>::new()));
+        self.reflections.push(R::REFLECT);
         self.traits.push(Traits {
             transitive: R::TRANSITIVE,
             cleanup: R::CLEANUP,
@@ -410,6 +454,13 @@ impl Relations {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.stores.is_empty()
+    }
+
+    /// The reflected relations, in registration order.
+    pub(crate) fn reflections(
+        &self,
+    ) -> impl Iterator<Item = crate::reflect::RelationReflection> + '_ {
+        self.reflections.iter().filter_map(|r| *r)
     }
 
     /// Removes every pair the entity is in, in every relation.
