@@ -21,6 +21,10 @@ use super::text::{parse_text, valid_namespace};
 use crate::timing::WallClock;
 use std::collections::BTreeMap;
 
+/// The web's budget for every slot together, with metadata and last good copies: 1 MiB
+/// (`DECISIONS.md`, Nov 9). Going over it is reported ([`Slots::over_budget`]), not refused.
+pub const WEB_BUDGET: usize = 1 << 20;
+
 /// The metadata namespaces' own format version.
 const META_VERSION: u32 = 1;
 
@@ -366,6 +370,13 @@ impl<B: Backend> Slots<B> {
                 .map_err(SaveError::Backend)?;
         }
         Ok(())
+    }
+
+    /// The bytes every slot takes ([`Slots::bytes`]) when that is over `budget`, for the game
+    /// to report; `None` within it. Saves over budget are still written.
+    pub fn over_budget(&mut self, budget: usize) -> Option<usize> {
+        let bytes = self.bytes();
+        (bytes > budget).then_some(bytes)
     }
 
     /// The bytes of save text every slot takes, with metadata and last good copies: for

@@ -200,7 +200,8 @@ pub fn demo_files(root: &Path, package: &str) -> DemoFiles {
 }
 
 /// The itch.io upload's files (`DECISIONS.md`, "3b-P gate, itch.io packaging"), each name and
-/// where it comes from: the start page as `index.html`, then the look test's web bindings.
+/// where it comes from: the start page as `index.html`, the look test's web bindings, and the
+/// page's Wasm download bar (`loader.js`, track G, M16).
 pub fn itch_files(root: &Path) -> Vec<(String, PathBuf)> {
     let files = demo_files(root, "look-test");
     vec![
@@ -210,6 +211,10 @@ pub fn itch_files(root: &Path) -> Vec<(String, PathBuf)> {
         ),
         ("look_test.js".into(), files.out.join("look_test.js")),
         ("look_test_bg.wasm".into(), files.final_wasm),
+        (
+            "loader.js".into(),
+            root.join("examples/look-test/web/loader.js"),
+        ),
     ]
 }
 
@@ -219,8 +224,8 @@ pub fn itch_zip(root: &Path) -> PathBuf {
 }
 
 /// The first load's download budget in unpacked bytes: "first load at most 20 MB"
-/// (`DECISIONS.md`, "Render foundation (Phase 3a)"), counted unpacked (track G, M16-Q6). I
-/// read MB as 10^6 bytes.
+/// (`DECISIONS.md`, "Render foundation (Phase 3a)"), counted unpacked in 10^6-byte MB (track G;
+/// confirmed Nov 9, "Track G wave 1, the builders' questions").
 pub const FIRST_LOAD_BUDGET: u64 = 20_000_000;
 
 /// The upload's unpacked total, or an error listing its files largest first when it is over
@@ -242,10 +247,19 @@ pub fn check_budget(files: &[(String, u64)], budget: u64) -> Result<u64, String>
     ))
 }
 
-/// Builds the look test's web demo, checks [`itch_files`] against [`FIRST_LOAD_BUDGET`], and
-/// packs them into [`itch_zip`] as a stored zip; returns the zip's path and size.
+/// Builds the look test's web demo, checks [`itch_files`] against [`FIRST_LOAD_BUDGET`], checks
+/// the page's download bar reaches 100% in headless Chrome ([`crate::itch_page`]), and packs the
+/// files into [`itch_zip`] as a stored zip; returns the zip's path and size.
 pub fn package_itch(cargo: &str, root: &Path) -> Result<(PathBuf, usize), String> {
     build_demo(cargo, root, "look-test")?;
+    let (chrome, _) = chrome_paths(root, platform());
+    if !chrome.is_file() {
+        return Err(format!(
+            "Chrome for Testing {CHROME_VERSION} is not unpacked in {}: the page check needs it",
+            tools_dir(root).display()
+        ));
+    }
+    crate::itch_page::check_page(&chrome, itch_files(root))?;
     let mut contents = Vec::new();
     for (name, path) in itch_files(root) {
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -383,7 +397,15 @@ mod tests {
         // `DECISIONS.md`, "3b-P gate, itch.io packaging".
         let files = itch_files(Path::new("/repo"));
         let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names, ["index.html", "look_test.js", "look_test_bg.wasm"]);
+        assert_eq!(
+            names,
+            [
+                "index.html",
+                "look_test.js",
+                "look_test_bg.wasm",
+                "loader.js"
+            ]
+        );
         assert_eq!(
             files[0].1,
             Path::new("/repo/examples/look-test/web/itch.html")
@@ -395,6 +417,11 @@ mod tests {
         assert_eq!(
             files[2].1,
             Path::new("/repo/target/look-test-web/look_test_bg.wasm")
+        );
+        // The page's Wasm download bar (track G, M16, Nov 9).
+        assert_eq!(
+            files[3].1,
+            Path::new("/repo/examples/look-test/web/loader.js")
         );
         assert_eq!(
             itch_zip(Path::new("/repo")),

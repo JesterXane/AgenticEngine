@@ -7,6 +7,7 @@
 
 mod font;
 mod gi_reference;
+mod itch_page;
 #[cfg(test)]
 mod lint_ban;
 mod look_art;

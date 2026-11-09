@@ -679,7 +679,8 @@ fn golden_hash_of_a_scripted_session() {
         frames.push(feed(&mut map, &events));
     }
     let actual = state_hash(&frames);
-    assert_eq!(actual, 0x52e4c231a1d74987, "actual: {actual:#018x}");
+    // GOLDEN: re-record on first run (input gained last-device and press/release, Nov 9)
+    assert_eq!(actual, 0, "actual: {actual:#018x}");
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -718,4 +719,181 @@ fn auto_repeat_after_losing_focus_is_not_a_new_press() {
     feed(&mut map, &[down(Space), FocusLost]);
     let frame = feed(&mut map, &[repeat(Space), repeat(Space)]);
     assert_eq!(frame.button(Act::Jump), ButtonState::default());
+}
+
+// The last device and pointer presses per step (track G, M1 input, Nov 9).
+
+#[test]
+fn nothing_has_been_used_at_start() {
+    let mut map = meat_grinder();
+    let frame = map.take_step();
+    assert_eq!(frame.last_device(), None);
+    assert!(frame.pointer_presses().is_empty());
+}
+
+#[test]
+fn the_last_device_is_whatever_was_used_last_and_stays() {
+    let mut map = meat_grinder();
+    assert_eq!(
+        feed(&mut map, &[down(Space)]).last_device(),
+        Some(Device::Keyboard)
+    );
+    assert_eq!(
+        feed(&mut map, &[]).last_device(),
+        Some(Device::Keyboard),
+        "it stays"
+    );
+    let pad = PadButtonDown {
+        pad: 0,
+        button: PadButton::South,
+    };
+    assert_eq!(feed(&mut map, &[pad]).last_device(), Some(Device::Gamepad));
+    assert_eq!(
+        feed(&mut map, &[click(0, MouseButton::Left)]).last_device(),
+        Some(Device::Mouse)
+    );
+    assert_eq!(
+        feed(&mut map, &[touch_down(9)]).last_device(),
+        Some(Device::Touch)
+    );
+    let pen = PointerMoved {
+        id: 1,
+        kind: PointerKind::Pen,
+        x: 0.0,
+        y: 0.0,
+    };
+    assert_eq!(feed(&mut map, &[pen]).last_device(), Some(Device::Pen));
+    assert_eq!(
+        feed(&mut map, &[Wheel { dx: 0.0, dy: 1.0 }]).last_device(),
+        Some(Device::Mouse)
+    );
+    // Within one step, the latest wins.
+    assert_eq!(
+        feed(&mut map, &[pad, down(KeyW)]).last_device(),
+        Some(Device::Keyboard)
+    );
+}
+
+#[test]
+fn releases_and_resting_sticks_dont_change_the_last_device() {
+    let mut map = meat_grinder();
+    feed(&mut map, &[down(Space)]);
+    let pad_up = PadButtonUp {
+        pad: 0,
+        button: PadButton::South,
+    };
+    assert_eq!(
+        feed(&mut map, &[pad_up]).last_device(),
+        Some(Device::Keyboard)
+    );
+    // A stick drifting inside the default dead zone isn't the player picking up the pad.
+    let drift = pad_axis(0, PadAxis::LeftX, DEFAULT_DEAD_ZONE / 2.0);
+    assert_eq!(
+        feed(&mut map, &[drift]).last_device(),
+        Some(Device::Keyboard)
+    );
+    let push = pad_axis(0, PadAxis::LeftX, 0.9);
+    assert_eq!(feed(&mut map, &[push]).last_device(), Some(Device::Gamepad));
+    feed(&mut map, &[down(KeyW), up(KeyW)]);
+    assert_eq!(
+        feed(&mut map, &[unclick(0, MouseButton::Left)]).last_device(),
+        Some(Device::Keyboard),
+        "a release isn't a use"
+    );
+}
+
+#[test]
+fn pointer_presses_and_releases_are_listed_in_order_for_their_step() {
+    let mut map = meat_grinder();
+    let frame = feed(
+        &mut map,
+        &[
+            click(0, MouseButton::Left),
+            unclick(0, MouseButton::Left),
+            touch_down(7),
+        ],
+    );
+    assert_eq!(
+        frame.pointer_presses(),
+        [
+            PointerPress {
+                id: 0,
+                kind: PointerKind::Mouse,
+                button: MouseButton::Left,
+                x: 5.0,
+                y: 6.0,
+                down: true,
+            },
+            PointerPress {
+                id: 0,
+                kind: PointerKind::Mouse,
+                button: MouseButton::Left,
+                x: 5.0,
+                y: 6.0,
+                down: false,
+            },
+            PointerPress {
+                id: 7,
+                kind: PointerKind::Touch,
+                button: MouseButton::Left,
+                x: 1.0,
+                y: 2.0,
+                down: true,
+            },
+        ]
+    );
+    assert!(
+        map.take_step().pointer_presses().is_empty(),
+        "each step's own"
+    );
+}
+
+#[test]
+fn a_tap_inside_one_step_is_still_seen() {
+    let mut map = meat_grinder();
+    let frame = feed(&mut map, &[touch_down(3), touch_up(3)]);
+    assert!(
+        frame.pointers().is_empty(),
+        "the finger is gone by the step"
+    );
+    let downs: Vec<bool> = frame.pointer_presses().iter().map(|p| p.down).collect();
+    assert_eq!(downs, [true, false]);
+}
+
+#[test]
+fn a_pointer_gone_without_lifting_lists_no_release() {
+    let mut map = meat_grinder();
+    feed(&mut map, &[touch_down(3)]);
+    let frame = feed(&mut map, &[PointerGone { id: 3 }]);
+    assert!(
+        frame.pointer_presses().is_empty(),
+        "a cancelled touch, not a tap"
+    );
+}
+
+#[test]
+fn frames_hash_their_last_device_and_presses() {
+    let mut a = meat_grinder();
+    let mut b = meat_grinder();
+    a.handle(down(KeyX));
+    a.handle(up(KeyX));
+    b.handle(PadButtonDown {
+        pad: 0,
+        button: PadButton::North,
+    });
+    b.handle(PadButtonUp {
+        pad: 0,
+        button: PadButton::North,
+    });
+    // Neither presses a bound action, so only the last device differs.
+    assert_ne!(state_hash(&a.take_step()), state_hash(&b.take_step()));
+    a.handle(click(0, MouseButton::Right));
+    b.handle(click(0, MouseButton::Right));
+    b.handle(unclick(0, MouseButton::Right));
+    a.handle(unclick(0, MouseButton::Right));
+    assert_eq!(
+        state_hash(&a.take_step()),
+        state_hash(&b.take_step()),
+        "the same presses in the same order"
+    );
 }

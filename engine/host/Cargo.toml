@@ -27,7 +27,10 @@ js-sys = "=0.3.107"
 wasm-bindgen = "=0.2.130"
 # Awaits the WebGL2 device before the loop starts (DECISIONS.md, "Window surface").
 wasm-bindgen-futures = "=0.4.80"
-web-sys = { version = "=0.3.107", features = ["console", "CssStyleDeclaration", "Document", "Element", "HtmlCanvasElement", "Location", "Node", "Performance", "Storage", "Window"] }
+# ReadableStream, ReadableStreamDefaultReader and Response: the asset loader's fetches, read in
+# counted chunks (track G, M16; DECISIONS.md, "Track G, M1 UI, M14 save slots, M16 loading": only
+# web-sys features).
+web-sys = { version = "=0.3.107", features = ["console", "CssStyleDeclaration", "Document", "Element", "HtmlCanvasElement", "Location", "Node", "Performance", "ReadableStream", "ReadableStreamDefaultReader", "Response", "Storage", "Window"] }
 
 [dev-dependencies]
 engine-testkit = { path = "../testkit" }

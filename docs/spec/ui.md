@@ -15,7 +15,7 @@ A ninth layer after rendering (track G, M1): retained screens, layout, focus and
 
 ## Layout
 
-**Decided:** anchors, stacks and grid. My details:
+**Decided:** anchors, stacks and grid. The builder's details below were accepted as built (`DECISIONS.md`, "Track G wave 1, the builders' questions", Nov 9):
 - `Place::At { anchor, offset }` (the widget's anchor point on the parent's) or `Place::Fill { margins }`, in free parents.
 - `Arrange::Stack { axis, spacing, align, cross }` and `Arrange::Grid { columns, spacing }`; `Length::Px`, `Fit` or `Fill` (an equal share along a stack).
 - `Kind::List`: a vertical scroll list; children not wholly inside aren't drawn or hit, but keys can focus them, which scrolls them in.
@@ -28,11 +28,13 @@ A ninth layer after rendering (track G, M1): retained screens, layout, focus and
 
 ## Focus and pointers
 
-**Decided:** automatic pad focus with overrides, a fixed tie-break, no wrap, focus remembered per screen; hover and focus separate, with a last-device mode. My details (`focus.rs`):
+**Decided:** automatic pad focus with overrides, a fixed tie-break, no wrap, focus remembered per screen; hover and focus separate, with a last-device mode. These details were accepted as built (Nov 9, same row) (`focus.rs`):
 - A move goes to a candidate whose centre is past the current one that way; ones overlapping across come first, then the least edge gap plus twice the distance across, then the earlier in tree order.
 - `Spec::neighbour(direction, Neighbour::To(id) | Stop)` overrides. `next`/`previous` follow tree order. A screen with `wrap` wraps both.
 - `InputMode`: `Navigate` after a key or pad press (the first press only reveals focus), `Pointer` when the mouse moves or presses, `Touch` when a finger lands. The ring shows only in `Navigate`, gliding over `ring_steps` steps.
-- Pointers activate on release inside; a press moving more than `drag_cancel` cancels (and drags a list); sliders follow their press; the wheel scrolls the list under the mouse.
+- Pointers act on the step's presses and releases in order (`InputFrame::pointer_presses`), so a tap or click shorter than one step still activates. A press activates on release inside; a press moving more than `drag_cancel` cancels (and drags a list); sliders follow their press; a pointer gone without lifting (a cancelled touch) cancels; the wheel scrolls the list under the mouse.
+- **Held-direction repeat** (Decided Nov 9, "Track G wave 1, the builders' questions"): a game setting, `UiConfig::repeat` (`Repeat { delay, every }`, by default 0.4 s then every 0.1 s), timed by `UiConfig::step_seconds` and rounded to whole steps. A held direction repeats its focus move, slider step or choice step; a new press restarts the delay.
+- **Prompts:** the game reads `InputFrame::last_device()` (keyboard, mouse, pen, touch or gamepad) to pick its button glyphs (Decided Nov 9).
 
 ## Widgets and drawing
 
@@ -43,12 +45,9 @@ A ninth layer after rendering (track G, M1): retained screens, layout, focus and
 
 ## Tests
 
-`tests/layout.rs`, `navigation.rs`, `pointer.rs`, `widgets.rs`, `draw.rs` (recorded draws through the test kit's `describe`), `loading.rs`, `slot_screen.rs`; `pixels.rs` (WARP, lavapipe) and `browser.rs` (SwiftShader, WebGPU) with goldens to record.
+`tests/layout.rs`, `navigation.rs`, `pointer.rs`, `widgets.rs`, `draw.rs` (recorded draws through the test kit's `describe`), `loading.rs`, `slot_screen.rs` (`navigation.rs` and `pointer.rs` also cover repeat and taps within a step); `pixels.rs` (WARP, lavapipe) and `browser.rs` (SwiftShader, WebGPU) with goldens to record.
 
 ## Open
 
 - **UI at display resolution** (Decided, not built): it changes `renderer.rs`, which waits for the GI session's edits.
-- Keyboard versus pad in `InputMode` (for prompts): the input frame doesn't say which device pressed an action.
-- A tap shorter than one fixed step (down and up between steps) never reaches the input frame's pointers.
-- Holding a direction doesn't repeat.
 - Demo document (rule 9).

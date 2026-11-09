@@ -216,6 +216,40 @@ pub struct ButtonState {
     pub releases: u32,
 }
 
+/// The kind of device an input came from: what the player used last, for button prompts
+/// (track G, M1 input, Nov 9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Device {
+    Keyboard,
+    Mouse,
+    Pen,
+    Touch,
+    Gamepad,
+}
+
+impl Device {
+    fn of(kind: PointerKind) -> Device {
+        match kind {
+            PointerKind::Mouse => Device::Mouse,
+            PointerKind::Pen => Device::Pen,
+            PointerKind::Touch => Device::Touch,
+        }
+    }
+}
+
+/// A pointer button pressed (`down`) or released during a step, where it happened. A step's
+/// presses are listed in order, so a tap shorter than one step still shows (track G, M1
+/// input, Nov 9). A pointer gone without lifting (a cancelled touch) lists no release.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerPress {
+    pub id: u64,
+    pub kind: PointerKind,
+    pub button: MouseButton,
+    pub x: f64,
+    pub y: f64,
+    pub down: bool,
+}
+
 /// A pointer the host knows about. `buttons` has bit `MouseButton as u8` set per held button.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pointer {
@@ -234,6 +268,8 @@ pub struct InputFrame<A> {
     sticks: Vec<(A, (f64, f64))>,
     pointers: Vec<Pointer>,
     wheel: (f64, f64),
+    pointer_presses: Vec<PointerPress>,
+    last_device: Option<Device>,
 }
 
 fn lookup<A: Ord, V: Copy>(list: &[(A, V)], action: A) -> Option<V> {
@@ -286,6 +322,18 @@ impl<A: Copy + Ord> InputFrame<A> {
     pub fn wheel(&self) -> (f64, f64) {
         self.wheel
     }
+
+    /// Pointer buttons pressed and released during the step, in order.
+    pub fn pointer_presses(&self) -> &[PointerPress] {
+        &self.pointer_presses
+    }
+
+    /// The device the player used last, in this step or before: a key or pad button pressed,
+    /// a pointer moved or pressed, the wheel turned, or a pad stick pushed past
+    /// [`DEFAULT_DEAD_ZONE`]. Releases don't count. `None` until something is used.
+    pub fn last_device(&self) -> Option<Device> {
+        self.last_device
+    }
 }
 
 impl StateHash for ButtonState {
@@ -293,6 +341,17 @@ impl StateHash for ButtonState {
         self.held.hash_state(hasher);
         self.presses.hash_state(hasher);
         self.releases.hash_state(hasher);
+    }
+}
+
+impl StateHash for PointerPress {
+    fn hash_state(&self, hasher: &mut StateHasher) {
+        self.id.hash_state(hasher);
+        (self.kind as u8).hash_state(hasher);
+        (self.button as u8).hash_state(hasher);
+        self.x.hash_state(hasher);
+        self.y.hash_state(hasher);
+        self.down.hash_state(hasher);
     }
 }
 
@@ -313,6 +372,12 @@ impl<A: StateHash> StateHash for InputFrame<A> {
         self.sticks.hash_state(hasher);
         self.pointers.hash_state(hasher);
         self.wheel.hash_state(hasher);
+        self.pointer_presses.hash_state(hasher);
+        let device: u8 = match self.last_device {
+            None => 0,
+            Some(d) => d as u8 + 1,
+        };
+        device.hash_state(hasher);
     }
 }
 
@@ -382,6 +447,8 @@ pub struct ActionMap<A> {
     pointers: BTreeMap<u64, Pointer>,
     wheel: (f64, f64),
     counts: BTreeMap<A, (u32, u32)>,
+    pointer_presses: Vec<PointerPress>,
+    last_device: Option<Device>,
 }
 
 impl<A: Copy + Ord> Default for ActionMap<A> {
@@ -401,6 +468,8 @@ impl<A: Copy + Ord> ActionMap<A> {
             pointers: BTreeMap::new(),
             wheel: (0.0, 0.0),
             counts: BTreeMap::new(),
+            pointer_presses: Vec::new(),
+            last_device: None,
         }
     }
 
@@ -427,6 +496,7 @@ impl<A: Copy + Ord> ActionMap<A> {
 
     /// Applies one host event.
     pub fn handle(&mut self, event: InputEvent) {
+        self.note_device(event);
         match event {
             InputEvent::KeyDown { key, repeat } => {
                 if !repeat {
@@ -445,6 +515,14 @@ impl<A: Copy + Ord> ActionMap<A> {
                 y,
             } => {
                 self.place_pointer(id, kind, x, y).buttons |= 1 << (button as u8);
+                self.pointer_presses.push(PointerPress {
+                    id,
+                    kind,
+                    button,
+                    x,
+                    y,
+                    down: true,
+                });
                 self.press(Source::Pointer { id, kind, button });
             }
             InputEvent::PointerUp {
@@ -455,6 +533,14 @@ impl<A: Copy + Ord> ActionMap<A> {
                 y,
             } => {
                 self.place_pointer(id, kind, x, y).buttons &= !(1 << (button as u8));
+                self.pointer_presses.push(PointerPress {
+                    id,
+                    kind,
+                    button,
+                    x,
+                    y,
+                    down: false,
+                });
                 self.release(Source::Pointer { id, kind, button });
                 if kind == PointerKind::Touch {
                     self.pointers.remove(&id);
@@ -560,10 +646,29 @@ impl<A: Copy + Ord> ActionMap<A> {
             sticks,
             pointers: self.pointers.values().copied().collect(),
             wheel: self.wheel,
+            pointer_presses: std::mem::take(&mut self.pointer_presses),
+            last_device: self.last_device,
         };
         self.counts.clear();
         self.wheel = (0.0, 0.0);
         frame
+    }
+
+    /// Notes the device of an event that uses one (not releases).
+    fn note_device(&mut self, event: InputEvent) {
+        let device = match event {
+            InputEvent::KeyDown { .. } => Device::Keyboard,
+            InputEvent::PointerMoved { kind, .. } | InputEvent::PointerDown { kind, .. } => {
+                Device::of(kind)
+            }
+            InputEvent::Wheel { .. } => Device::Mouse,
+            InputEvent::PadButtonDown { .. } => Device::Gamepad,
+            InputEvent::PadAxisMoved { value, .. } if value.abs() > DEFAULT_DEAD_ZONE => {
+                Device::Gamepad
+            }
+            _ => return,
+        };
+        self.last_device = Some(device);
     }
 
     fn place_pointer(&mut self, id: u64, kind: PointerKind, x: f64, y: f64) -> &mut Pointer {

@@ -409,3 +409,157 @@ fn the_state_hash_changes_with_focus() {
     press(&mut ui, Key::ArrowRight);
     assert_ne!(state_hash(&ui), before);
 }
+
+// Held-direction repeat (Nov 9: game settings, by default 0.4 s, then every 0.1 s).
+
+fn held_steps(
+    ui: &mut engine_ui::Ui,
+    map: &mut engine_platform::input::ActionMap<Action>,
+    steps: u32,
+) -> Vec<u32> {
+    // Steps (from 1) on which focus moved.
+    let fonts = fonts();
+    (1..=steps)
+        .filter(|_| {
+            step(ui, map, &fonts, &[])
+                .iter()
+                .any(|e| matches!(e, UiEvent::FocusMoved(_)))
+        })
+        .collect()
+}
+
+fn column(n: usize) -> (engine_ui::Ui, Vec<WidgetId>) {
+    let mut ui = ui();
+    let screen = ui.add_screen(ScreenSpec::default());
+    let root = ui.root(screen);
+    let ids = (0..n)
+        .map(|i| ui.add(root, button_at(0.0, 12.0 * i as f64)))
+        .collect();
+    ui.open(screen);
+    ui.set_mode(InputMode::Navigate);
+    (ui, ids)
+}
+
+#[test]
+fn holding_a_direction_repeats_after_the_delay_then_at_the_interval() {
+    let (mut ui, ids) = column(10);
+    let mut map = map();
+    let fonts = fonts();
+    let events = step(
+        &mut ui,
+        &mut map,
+        &fonts,
+        &[InputEvent::KeyDown {
+            key: Key::ArrowDown,
+            repeat: false,
+        }],
+    );
+    assert_eq!(
+        events,
+        [UiEvent::FocusMoved(ids[1])],
+        "the press moves at once"
+    );
+    // At 60 steps a second: 0.4 s is 24 steps, 0.1 s is 6.
+    assert_eq!(held_steps(&mut ui, &mut map, 36), [24, 30, 36]);
+    assert_eq!(ui.focused(), Some(ids[4]));
+    step(
+        &mut ui,
+        &mut map,
+        &fonts,
+        &[InputEvent::KeyUp {
+            key: Key::ArrowDown,
+        }],
+    );
+    assert_eq!(
+        held_steps(&mut ui, &mut map, 30),
+        Vec::<u32>::new(),
+        "released"
+    );
+}
+
+#[test]
+fn a_new_press_restarts_the_delay() {
+    let (mut ui, _) = column(10);
+    let mut map = map();
+    let fonts = fonts();
+    let down = InputEvent::KeyDown {
+        key: Key::ArrowDown,
+        repeat: false,
+    };
+    step(&mut ui, &mut map, &fonts, &[down]);
+    held_steps(&mut ui, &mut map, 20);
+    step(
+        &mut ui,
+        &mut map,
+        &fonts,
+        &[
+            InputEvent::KeyUp {
+                key: Key::ArrowDown,
+            },
+            down,
+        ],
+    );
+    assert_eq!(held_steps(&mut ui, &mut map, 24), [24]);
+}
+
+#[test]
+fn the_repeat_timing_is_the_games_setting() {
+    let mut ui = engine_ui::Ui::new(
+        engine_ui::UiConfig {
+            theme: theme(),
+            layer: 100,
+            texts: 1000..1100,
+            repeat: engine_ui::Repeat {
+                delay: 0.25,
+                every: 0.05,
+            },
+            step_seconds: 1.0 / 60.0,
+        },
+        engine_ui::UiSettings::DEFAULT,
+    );
+    ui.set_area(VIEW, VIEW);
+    let screen = ui.add_screen(ScreenSpec::default());
+    let root = ui.root(screen);
+    for i in 0..10 {
+        ui.add(root, button_at(0.0, 12.0 * i as f64));
+    }
+    ui.open(screen);
+    ui.set_mode(InputMode::Navigate);
+    let mut map = map();
+    step(
+        &mut ui,
+        &mut map,
+        &fonts(),
+        &[InputEvent::KeyDown {
+            key: Key::ArrowDown,
+            repeat: false,
+        }],
+    );
+    // 0.25 s is 15 steps, 0.05 s is 3.
+    assert_eq!(held_steps(&mut ui, &mut map, 21), [15, 18, 21]);
+}
+
+#[test]
+fn a_held_direction_steps_a_slider_too() {
+    let mut ui = ui();
+    let screen = ui.add_screen(ScreenSpec::default());
+    let slider = ui.add(ui.root(screen), Spec::slider(0.0, 0.0, 1.0, 0.1));
+    ui.open(screen);
+    ui.set_mode(InputMode::Navigate);
+    let mut map = map();
+    let fonts = fonts();
+    step(
+        &mut ui,
+        &mut map,
+        &fonts,
+        &[InputEvent::KeyDown {
+            key: Key::ArrowRight,
+            repeat: false,
+        }],
+    );
+    for _ in 0..30 {
+        step(&mut ui, &mut map, &fonts, &[]);
+    }
+    // The press, then repeats at steps 24 and 30.
+    assert!((ui.slider_value(slider).unwrap() - 0.3).abs() < 1e-9);
+}

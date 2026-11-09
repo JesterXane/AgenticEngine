@@ -52,6 +52,11 @@ Tests: `tests/timing.rs`, which includes Meat Grinder's `tests/loop.test.js` cas
     - Pointers are listed by id, and the wheel accumulates per step.
 - **`InputFrame<A>`:** one per simulation step, implementing `StateHash` so replays can record it. Presses since the last step go to the first step of a frame.
 
+- **Last device and pointer presses** (track G, M1 input; `DECISIONS.md`, "Track G wave 1, the builders' questions", Nov 9):
+    - `InputFrame::last_device()`: `Device::{Keyboard, Mouse, Pen, Touch, Gamepad}` of the latest key or pad press, pointer move or press, wheel turn, or pad stick pushed past `DEFAULT_DEAD_ZONE`; releases don't count. It stays until another device is used; `None` until one is. For button prompts.
+    - `InputFrame::pointer_presses()`: each pointer button pressed or released during the step, in order, with where (`PointerPress`), so a tap shorter than one step still shows. A pointer gone without lifting lists no release.
+    - Both are in the frame's `StateHash`, so the 600-step golden is re-recorded on its next run.
+
 Tests: `tests/input.rs` ports Meat Grinder's `tests/input.test.js` button cases, and covers axes, dead zones, pointers, gamepads, and a 600-step golden.
 
 ## Saves (`storage`)
@@ -82,14 +87,14 @@ Tests: `tests/save_text.rs` (RFC 4648 vectors, format), `tests/save_store.rs`, `
 
 ## Save slots (`storage::slots`)
 
-**Decided** (Nov 9): track G, M14 (`DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading ..."; design `docs/design/g-ui-saves-loading.md`, M14-Q1 to Q8). Written test-first; not yet run.
+**Decided** (Nov 9): track G, M14 (`DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading ..."; design `docs/design/g-ui-saves-loading.md`, M14-Q1 to Q8). Written test-first; not yet run. The builder's details (namespaces, metadata keys, save order, roll order) were accepted as built (Nov 9, "Track G wave 1, the builders' questions").
 - **`Slots::new(backend, SlotConfig { game, manual, auto, version, migrations, build }, wall_clock)`:** the counts are the game's. Slots are `Slot::Manual(n)` and `Slot::Auto(n)` from 1.
 - **Namespaces:** `<game>.slot-<n>` or `<game>.auto-<n>` for the data, plus `<namespace>.meta`; each keeps its last good copy and is written in format 2. Data is written before metadata, and deleted after it, so a listed slot always has its data.
 - **Metadata:** saved-at (Unix ms from the wall clock), playtime (ms, from the game), build, save version, a save order (`sequence`), the game's own bytes, and an optional thumbnail (`None` by default). Stored as text values (decimal numbers).
 - **`list()`** reads metadata only and never writes: `Empty`, `Saved(meta)`, `Damaged` (neither the metadata nor its last good copy reads) or `Newer` (a newer game's; never overwritten).
 - **`load(slot)`** gives the values (`Opened::Recovered` from the last good copy where needed); **`save(slot, values, info)`** replaces every value; **`delete(slot)`**.
 - **Auto saves roll:** `next_auto()` picks an empty auto slot, then a damaged one, then the oldest by save order (not the wall clock, which the player can change). The game marks one in its step (`mark_auto_save`) and the host's `Game::after_present` writes it (`flush_pending`); a failed write keeps the mark.
-- **`bytes()`:** every slot's text with metadata and copies, for the web's "all slots under 1 MiB, measured first".
+- **`bytes()`:** every slot's text with metadata and copies, for the web's "all slots under 1 MiB, measured first". `over_budget(WEB_BUDGET)` (1 MiB, 1,048,576 bytes) gives the total when it is over, for the game to report; saves over it are still written (Decided Nov 9, "Track G wave 1, the builders' questions").
 
 The slot screen is `engine_ui::slot_screen` (`docs/spec/ui.md`).
 

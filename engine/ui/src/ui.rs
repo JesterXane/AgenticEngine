@@ -23,7 +23,7 @@ use crate::style::{Rect, SpriteStyle, Theme, UiSettings};
 use engine_core::ease;
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::world::Handle;
-use engine_platform::input::{InputFrame, Pointer, PointerKind};
+use engine_platform::input::{InputFrame, MouseButton, Pointer, PointerKind, PointerPress};
 use engine_platform::viewport::{Insets, Viewport};
 use engine_render::scene::TextId;
 use engine_render::text::TextSpec;
@@ -42,6 +42,33 @@ pub struct UiConfig {
     pub theme: Theme,
     pub layer: i32,
     pub texts: Range<u32>,
+    /// How a held direction repeats its focus move.
+    pub repeat: Repeat,
+    /// The game's fixed step in seconds, which times the repeat.
+    pub step_seconds: f64,
+}
+
+/// Held-direction repeat for focus moves (and slider and choice steps), a game setting
+/// (`DECISIONS.md`, "Track G wave 1, the builders' questions": by default 0.4 s, then every
+/// 0.1 s). Both are rounded to whole fixed steps, at least one; an `every` of 0 or less never
+/// repeats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Repeat {
+    pub delay: f64,
+    pub every: f64,
+}
+
+impl Repeat {
+    pub const DEFAULT: Repeat = Repeat {
+        delay: 0.4,
+        every: 0.1,
+    };
+}
+
+impl Default for Repeat {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
 }
 
 /// A screen's own settings: a sprite stretched over the whole view behind it (a modal's dim),
@@ -149,6 +176,8 @@ pub struct Ui {
     pub(crate) free_texts: BTreeSet<u32>,
     pub(crate) removed_texts: Vec<TextId>,
     pub(crate) doomed: Vec<Handle>,
+    /// Fixed steps each direction (up, down, left, right) has been held since its press.
+    pub(crate) held: [u32; 4],
 }
 
 /// Whether a kind draws a text.
@@ -181,6 +210,7 @@ impl Ui {
             free_texts,
             removed_texts: Vec::new(),
             doomed: Vec::new(),
+            held: [0; 4],
         }
     }
 
@@ -663,7 +693,6 @@ impl Ui {
     }
 
     fn pointer_step<A: Copy + Ord>(&mut self, input: &InputFrame<A>, events: &mut Vec<UiEvent>) {
-        const LEFT: u8 = 1;
         let current = input.pointers().to_vec();
         let previous = std::mem::take(&mut self.pointers);
         let before = |id: u64| previous.iter().find(|p| p.id == id).copied();
@@ -676,11 +705,24 @@ impl Ui {
                 _ => {}
             }
         }
+        let presses: Vec<PointerPress> = input
+            .pointer_presses()
+            .iter()
+            .copied()
+            .filter(|e| e.button == MouseButton::Left)
+            .collect();
+        // A tap shorter than a step has no pointer left in the frame, only its presses.
+        for e in &presses {
+            match e.kind {
+                PointerKind::Touch if e.down => self.mode = InputMode::Touch,
+                PointerKind::Mouse | PointerKind::Pen if e.down => self.mode = InputMode::Pointer,
+                _ => {}
+            }
+        }
         if self.top().is_none() {
             self.pointers = current;
             return;
         }
-        let scale = self.settings.ui_scale();
         // Hover: the mouse or pen, in pointer mode.
         self.hover = if self.mode == InputMode::Pointer {
             current
@@ -690,63 +732,28 @@ impl Ui {
         } else {
             None
         };
-        for p in &current {
-            let at = (p.x, p.y);
-            let down = p.buttons & LEFT != 0;
-            let was_down = before(p.id).is_some_and(|q| q.buttons & LEFT != 0);
-            if down && !was_down && self.press.is_none() {
-                let widget = self.top_hit(at);
-                let list = self.list_at(at);
-                if widget.is_some() || list.is_some() {
-                    self.press = Some(Press {
-                        pointer: p.id,
-                        widget,
-                        list,
-                        start: at,
-                        last: at,
-                        cancelled: false,
-                    });
-                    if let Some(w) = widget
-                        && matches!(self.node(w).spec.kind, Kind::Slider { .. })
-                    {
-                        self.slide_to(w, at.0, events);
-                    }
+        // The step's presses and releases, in order, where they happened.
+        for e in &presses {
+            let at = (e.x, e.y);
+            if e.down {
+                if self.press.is_none() {
+                    self.start_press(e.id, at, events);
                 }
-                continue;
-            }
-            let Some(mut press) = self.press.filter(|press| press.pointer == p.id) else {
-                continue;
-            };
-            if down {
-                let slider = press
-                    .widget
-                    .is_some_and(|w| matches!(self.node(w).spec.kind, Kind::Slider { .. }));
-                if slider {
-                    self.slide_to(press.widget.unwrap(), at.0, events);
-                } else {
-                    let (dx, dy) = (at.0 - press.start.0, at.1 - press.start.1);
-                    if (dx * dx + dy * dy).sqrt() > self.config.theme.drag_cancel * scale {
-                        press.cancelled = true;
-                    }
-                    if press.cancelled
-                        && let Some(list) = press.list
-                    {
-                        let by = press.last.1 - at.1;
-                        let scroll = self.list_scroll(list).unwrap_or(0.0) + by;
-                        self.set_list_scroll(list, scroll);
-                    }
-                }
-                press.last = at;
-                self.press = Some(press);
-            } else {
+            } else if let Some(press) = self.press.filter(|p| p.pointer == e.id) {
+                let press = self.track(press, at, events);
                 self.release(press, at, events);
             }
         }
-        // A pointer gone while pressed (a lifted finger) releases where it was last seen.
-        if let Some(press) = self.press
-            && !current.iter().any(|p| p.id == press.pointer)
-        {
-            self.release(press, press.last, events);
+        // A press still held follows its pointer; one whose pointer went without lifting (a
+        // cancelled touch) is cancelled.
+        if let Some(press) = self.press {
+            match current.iter().find(|p| p.id == press.pointer) {
+                Some(p) => {
+                    let press = self.track(press, (p.x, p.y), events);
+                    self.press = Some(press);
+                }
+                None => self.press = None,
+            }
         }
         // The wheel scrolls the list under the mouse.
         let (_, dy) = input.wheel();
@@ -758,6 +765,56 @@ impl Ui {
             self.set_list_scroll(list, scroll);
         }
         self.pointers = current;
+    }
+
+    /// A press lands at `at`: on the widget under it, and the list it is in (for dragging).
+    fn start_press(&mut self, pointer: u64, at: (f64, f64), events: &mut Vec<UiEvent>) {
+        let widget = self.top_hit(at);
+        let list = self.list_at(at);
+        if widget.is_none() && list.is_none() {
+            return;
+        }
+        self.press = Some(Press {
+            pointer,
+            widget,
+            list,
+            start: at,
+            last: at,
+            cancelled: false,
+        });
+        if let Some(w) = widget
+            && matches!(self.node(w).spec.kind, Kind::Slider { .. })
+        {
+            self.slide_to(w, at.0, events);
+        }
+    }
+
+    /// A press's pointer is at `at`: a slider follows it; anything else is cancelled once it
+    /// moves past the drag allowance, and then drags its list.
+    fn track(&mut self, mut press: Press, at: (f64, f64), events: &mut Vec<UiEvent>) -> Press {
+        let slider = press
+            .widget
+            .filter(|&w| self.contains(w))
+            .filter(|&w| matches!(self.node(w).spec.kind, Kind::Slider { .. }));
+        if let Some(slider) = slider {
+            self.slide_to(slider, at.0, events);
+        } else {
+            let (dx, dy) = (at.0 - press.start.0, at.1 - press.start.1);
+            let allowance = self.config.theme.drag_cancel * self.settings.ui_scale();
+            if (dx * dx + dy * dy).sqrt() > allowance {
+                press.cancelled = true;
+            }
+            if press.cancelled
+                && let Some(list) = press.list
+                && self.contains(list)
+            {
+                let by = press.last.1 - at.1;
+                let scroll = self.list_scroll(list).unwrap_or(0.0) + by;
+                self.set_list_scroll(list, scroll);
+            }
+        }
+        press.last = at;
+        press
     }
 
     fn release(&mut self, press: Press, at: (f64, f64), events: &mut Vec<UiEvent>) {
@@ -871,6 +928,41 @@ impl Ui {
         }
     }
 
+    /// Which directions act this step: a new press at once, then, while it stays held, after
+    /// the repeat's delay and at each interval after it.
+    fn repeat_step<A: Copy + Ord>(
+        &mut self,
+        input: &InputFrame<A>,
+        directions: &[(A, Direction); 4],
+    ) -> [bool; 4] {
+        let step = self.config.step_seconds;
+        let in_steps = |seconds: f64| -> u32 {
+            if step > 0.0 && seconds.is_finite() {
+                (seconds / step).round().max(1.0) as u32
+            } else {
+                1
+            }
+        };
+        let repeat = self.config.repeat;
+        let delay = in_steps(repeat.delay);
+        let every = (repeat.every > 0.0).then(|| in_steps(repeat.every));
+        let mut fires = [false; 4];
+        for (i, &(action, _)) in directions.iter().enumerate() {
+            if input.presses(action) > 0 {
+                self.held[i] = 0;
+                fires[i] = true;
+            } else if input.held(action) {
+                self.held[i] = self.held[i].saturating_add(1);
+                let held = self.held[i];
+                fires[i] = every
+                    .is_some_and(|every| held >= delay && (held - delay).is_multiple_of(every));
+            } else {
+                self.held[i] = 0;
+            }
+        }
+        fires
+    }
+
     fn navigate_step<A: Copy + Ord>(
         &mut self,
         input: &InputFrame<A>,
@@ -885,7 +977,8 @@ impl Ui {
             (b.left, Direction::Left),
             (b.right, Direction::Right),
         ];
-        let any = directions.iter().any(|&(a, _)| pressed(a))
+        let fires = self.repeat_step(input, &directions);
+        let any = fires.iter().any(|&f| f)
             || pressed(b.confirm)
             || pressed(b.back)
             || optional(b.next)
@@ -914,8 +1007,8 @@ impl Ui {
         {
             self.activate(focus, None, events);
         }
-        for (action, direction) in directions {
-            if !pressed(action) {
+        for (i, (_, direction)) in directions.into_iter().enumerate() {
+            if !fires[i] {
                 continue;
             }
             let Some(focus) = self.focus else {
@@ -1167,5 +1260,6 @@ impl StateHash for Ui {
         self.ring.from.hash_state(hasher);
         self.ring.to.hash_state(hasher);
         self.ring.step.hash_state(hasher);
+        self.held.hash_state(hasher);
     }
 }

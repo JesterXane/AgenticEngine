@@ -10,8 +10,8 @@ use engine_render::color::Color;
 use engine_render::scene::{Rect as Source, TextureId};
 use engine_render::text::{Font, FontId};
 use engine_ui::{
-    ButtonLook, ChoiceLook, Fonts, NineSlice, Rect, SliderLook, SpriteStyle, TextStyle, Theme,
-    ToggleLook, Ui, UiBindings, UiConfig, UiSettings,
+    ButtonLook, ChoiceLook, Fonts, NineSlice, Rect, Repeat, SliderLook, SpriteStyle, TextStyle,
+    Theme, ToggleLook, Ui, UiBindings, UiConfig, UiSettings,
 };
 
 pub const METRICS: &str = include_str!("../../../../assets/fonts/noto-sans.msdf.txt");
@@ -159,6 +159,8 @@ pub fn ui_with(settings: UiSettings) -> Ui {
             theme: theme(),
             layer: 100,
             texts: 1000..1100,
+            repeat: Repeat::DEFAULT,
+            step_seconds: 1.0 / 60.0,
         },
         settings,
     );

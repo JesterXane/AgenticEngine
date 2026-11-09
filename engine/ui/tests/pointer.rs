@@ -272,3 +272,51 @@ fn a_scripted_pointer_session_replays_to_its_golden_hashes() {
     });
     assert_golden(&checkpoints, &POINTER_GOLDEN);
 }
+
+// Press and release events per step (Nov 9).
+
+#[test]
+fn a_tap_shorter_than_a_step_still_activates() {
+    let (mut ui, button) = one_button();
+    let mut map = map();
+    let fonts = fonts();
+    let mut tap = vec![touch_down(2, 70.0, 60.0)];
+    tap.extend(touch_up(2, 70.0, 60.0));
+    assert_eq!(
+        step(&mut ui, &mut map, &fonts, &tap),
+        [UiEvent::Activated(button)]
+    );
+    assert_eq!(ui.mode(), InputMode::Touch);
+}
+
+#[test]
+fn a_click_inside_one_step_activates() {
+    let (mut ui, button) = one_button();
+    let mut map = map();
+    assert_eq!(
+        step(
+            &mut ui,
+            &mut map,
+            &fonts(),
+            &[mouse_down(60.0, 55.0), mouse_up(60.0, 55.0)]
+        ),
+        [UiEvent::Activated(button)]
+    );
+}
+
+#[test]
+fn a_touch_cancelled_without_lifting_does_nothing() {
+    let (mut ui, _) = one_button();
+    let mut map = map();
+    let fonts = fonts();
+    step(&mut ui, &mut map, &fonts, &[touch_down(2, 70.0, 60.0)]);
+    assert_eq!(
+        step(
+            &mut ui,
+            &mut map,
+            &fonts,
+            &[InputEvent::PointerGone { id: 2 }]
+        ),
+        []
+    );
+}

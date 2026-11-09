@@ -29,4 +29,4 @@ pub use style::{
     ButtonLook, ChoiceLook, NineSlice, Rect, SliderLook, SpriteStyle, TextStyle, Theme, ToggleLook,
     UiSettings,
 };
-pub use ui::{InputMode, ScreenId, ScreenSpec, Ui, UiBindings, UiConfig, UiEvent};
+pub use ui::{InputMode, Repeat, ScreenId, ScreenSpec, Ui, UiBindings, UiConfig, UiEvent};

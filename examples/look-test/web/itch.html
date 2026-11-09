@@ -22,6 +22,12 @@
     }
     #menu a:hover, #menu a:focus { background: #3b3158; }
     #menu a small { display: block; font-weight: 400; color: #c8bfd8; }
+    /* The Wasm download bar (track G, M16: loader.js). */
+    #loader {
+      position: fixed; left: 50%; top: 50%; width: min(320px, 80%); height: 10px;
+      transform: translate(-50%, -50%); border-radius: 5px; background: #2a2340; overflow: hidden;
+    }
+    #loader-fill { height: 100%; width: 0; background: #f2ecdf; }
   </style>
 </head>
 <body>
@@ -37,8 +43,18 @@
     if (location.search) {
       document.getElementById('menu').remove();
       document.body.style.overflow = location.search.startsWith('?bench') ? 'auto' : 'hidden';
+      const bar = document.createElement('div');
+      bar.id = 'loader';
+      bar.setAttribute('role', 'progressbar');
+      bar.setAttribute('aria-valuemin', '0');
+      bar.setAttribute('aria-valuemax', '100');
+      bar.appendChild(document.createElement('div')).id = 'loader-fill';
+      document.body.appendChild(bar);
       const { default: init } = await import('./look_test.js');
-      init();
+      const { loadWasm } = await import('./loader.js');
+      await loadWasm(init, 'look_test_bg.wasm', bar);
+      // The game draws its own loading from here; the bar stays in the page, hidden.
+      bar.hidden = true;
     }
   </script>
 </body>

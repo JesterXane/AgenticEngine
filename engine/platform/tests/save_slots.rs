@@ -465,3 +465,26 @@ fn a_slot_outside_the_counts_is_a_bug() {
     let (mut slots, _) = slots(MemoryBackend::new());
     let _ = slots.save(Slot::Manual(4), &values(&[]), info(0, ""));
 }
+
+#[test]
+fn slots_over_the_web_budget_are_reported_and_still_saved() {
+    use engine_platform::storage::slots::WEB_BUDGET;
+    assert_eq!(WEB_BUDGET, 1_048_576, "1 MiB");
+    let (mut slots, _) = slots(MemoryBackend::new());
+    assert_eq!(slots.over_budget(WEB_BUDGET), None);
+    let big = vec![7u8; 400_000];
+    slots
+        .save(Slot::Manual(1), &values(&[("world", &big)]), info(0, ""))
+        .unwrap();
+    assert_eq!(slots.over_budget(WEB_BUDGET), None, "one copy fits");
+    slots
+        .save(Slot::Manual(2), &values(&[("world", &big)]), info(0, ""))
+        .unwrap();
+    let bytes = slots.bytes();
+    assert!(bytes > WEB_BUDGET, "{bytes}");
+    assert_eq!(slots.over_budget(WEB_BUDGET), Some(bytes), "reported");
+    assert!(
+        slots.load(Slot::Manual(2)).values.contains_key("world"),
+        "not refused"
+    );
+}
