@@ -32,7 +32,7 @@ Layer 5 of the architecture in `SPEC.md`. Track G, M8 collision and movement. De
 **Hitbox shrink** (Decided Nov 9, same row: the game gives it in whole units per side):
 - `Aabb::shrunk(per_side)` moves each side in by the amount for its axis, so the box stays centred, as Meat Grinder's `hitbox` (`src/game.js:549-557`) does with a fraction.
 - The game applies it where it needs hitboxes, for example before `ActorGrid::insert`. Moves still use the full box.
-- An amount that is negative, or more than half the size on its axis, panics (the builder's judgment, not yet confirmed). Exactly half leaves a zero-size box at the centre.
+- An amount that is negative, or more than half the size on its axis, panics (confirmed by the owner, Nov 9). Exactly half leaves a zero-size box at the centre.
 
 Tests:
 - `tests/aabb.rs`: the overlap truth table, the i32 ends, the `StateHash` bytes, the shrink.
