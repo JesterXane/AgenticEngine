@@ -11,7 +11,8 @@
    - **Drawing and audio tests** use stand-ins: a recording render backend that logs draw commands, and a recording audio sink. Pixel-level checks render offscreen, natively and in headless Chrome for the web build.
    - **Replay test:** each build reaches the same state hashes from the same inputs, every run. Native and WebAssembly may differ from each other (decided Nov 4); today's shared goldens stay until they first diverge, then each target gets its own.
    - **Golden hashes** live as constants in test code. Changing one means simulation behavior changed: the commit message must say what changed and why.
-   - During development, run only the test files affected by the change. Run the full suite (`cargo xtask check`) before every commit. Never skip, weaken, or delete a test to get a pass.
+   - Run tests only when I say so (decided Nov 9), and then only the test files affected by the change; write them with the code either way. Commits say which tests ran. Never skip, weaken, or delete a test to get a pass.
+   - Never run a command as a background shell: every command runs in the foreground (decided Nov 9).
 6. **Facts need sources.** When you state a fact about a browser, an API, another engine or a paper, cite the page you opened. If you couldn't confirm it, say "not confirmed". Label your own design ideas and judgments as such.
 7. **Meat Grinder is the reference, not this repo.** Its code lives at `C:\Users\jgodowns\Desktop\MeatGrinder` (gore-engine branch, with uncommitted work) and `C:\Users\jgodowns\Desktop\MeatGrinder-reuse-research` (master). Read it freely to port modules (see `docs/source-map.md`); never modify it from a session in this repo.
 8. **Keep instruction files short.** This file stays under 200 lines. Put each system's detail in its own `docs/spec/<system>.md`, created when that system is first built, rather than growing `SPEC.md`.
