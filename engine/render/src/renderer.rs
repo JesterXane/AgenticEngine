@@ -1729,6 +1729,11 @@ fn tint(through: vec3<f32>, mean: f32) -> vec3<f32> {
 }
 
 fn children_through(probe: vec2<i32>, j: i32, b: i32, mean: f32) -> vec3<f32> {
+    // "3b-GI's cost": where the children's mean passes all or nothing, so does every channel (none
+    // is below 0 or above 1), and their colour needn't be read.
+    if mean >= 1.0 || mean <= 0.0 {
+        return vec3(clamp(mean, 0.0, 1.0));
+    }
     let ub = 2 * b;
     var sum = vec3(0.0);
     for (var k = 0; k < 4; k++) {
