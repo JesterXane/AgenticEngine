@@ -1,0 +1,196 @@
+//! M8 step 5: a replay golden. A kitchen-like room of tiles and counter boxes, one chef walking
+//! between counters and 40 wanderers driven by `Pcg32`, for 600 steps, hashed every 60.
+//!
+//! The same constant is checked natively and as WebAssembly. Today's shared golden stays until
+//! the two builds first differ; then each target gets its own (CLAUDE.md rule 5).
+
+use engine_core::rng::Pcg32;
+use engine_core::state_hash::{StateHash, StateHasher, state_hash};
+use engine_core::vec::{IVec2, Vec2};
+use engine_core::world::World;
+use engine_physics::{Aabb, Actor, ActorGrid, SolidBox, Solids, TileMap};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+const WALLS: u32 = 1 << 0;
+const COUNTERS: u32 = 1 << 1;
+const PEOPLE: u32 = 1 << 0;
+const DT: f64 = 1.0 / 60.0;
+const ROOM: [&str; 14] = [
+    "####################",
+    "#..................#",
+    "#..................#",
+    "#....####..........#",
+    "#..................#",
+    "#..........#.......#",
+    "#..........#.......#",
+    "#..................#",
+    "#..................#",
+    "#...........####...#",
+    "#..................#",
+    "#..................#",
+    "#..................#",
+    "####################",
+];
+
+#[derive(Clone, Copy, Debug)]
+struct Person {
+    actor: Actor,
+    vel: Vec2,
+    chef: bool,
+}
+
+impl StateHash for Person {
+    fn hash_state(&self, hasher: &mut StateHasher) {
+        self.actor.hash_state(hasher);
+        self.vel.hash_state(hasher);
+        self.chef.hash_state(hasher);
+    }
+}
+
+struct Kitchen {
+    world: World<Person>,
+    solids: Solids,
+    grid: ActorGrid,
+    counters: Vec<IVec2>,
+    target: u32,
+    bumps: u32,
+    rng: Pcg32,
+}
+
+impl StateHash for Kitchen {
+    fn hash_state(&self, hasher: &mut StateHasher) {
+        self.world.hash_state(hasher);
+        self.target.hash_state(hasher);
+        self.bumps.hash_state(hasher);
+        self.rng.hash_state(hasher);
+    }
+}
+
+fn kitchen() -> Kitchen {
+    let tile = IVec2::new(16, 16);
+    let mut map = TileMap::from_rows(IVec2::ZERO, tile, &ROOM, WALLS);
+    map.outside_solid = true;
+    let boxes = vec![
+        SolidBox {
+            aabb: Aabb::new(IVec2::new(40, 170), IVec2::new(60, 12)),
+            layer: COUNTERS,
+        },
+        SolidBox {
+            aabb: Aabb::new(IVec2::new(250, 40), IVec2::new(12, 50)),
+            layer: COUNTERS,
+        },
+    ];
+    let solids = Solids::new(boxes, Some(map), 32);
+    let mut rng = Pcg32::new(1621, 8);
+    let mut world = World::new();
+    world.spawn(
+        Person {
+            actor: Actor::new(
+                IVec2::new(30, 30),
+                IVec2::new(10, 12),
+                PEOPLE,
+                WALLS | COUNTERS,
+            ),
+            vel: Vec2::ZERO,
+            chef: true,
+        },
+        0,
+    );
+    while world.len() < 41 {
+        let pos = IVec2::new(20 + rng.below(280) as i32, 20 + rng.below(180) as i32);
+        let actor = Actor::new(pos, IVec2::new(8, 8), PEOPLE, WALLS | COUNTERS);
+        if !solids.collides(&actor.aabb(), actor.mask) {
+            world.spawn(
+                Person {
+                    actor,
+                    vel: Vec2::ZERO,
+                    chef: false,
+                },
+                0,
+            );
+        }
+    }
+    Kitchen {
+        world,
+        solids,
+        grid: ActorGrid::new(Aabb::new(IVec2::ZERO, IVec2::new(320, 224)), 32),
+        counters: vec![
+            IVec2::new(30, 150),
+            IVec2::new(230, 50),
+            IVec2::new(200, 170),
+            IVec2::new(120, 30),
+        ],
+        target: 0,
+        bumps: 0,
+        rng,
+    }
+}
+
+fn step(k: &mut Kitchen) {
+    let goal = k.counters[k.target as usize];
+    for (_, p) in k.world.iter_mut() {
+        if p.chef {
+            let to = (goal - p.actor.pos).as_vec2();
+            if to.length() < 4.0 {
+                k.target = (k.target + 1) % k.counters.len() as u32;
+            }
+            p.vel = to.normalized_or_zero() * 50.0;
+        } else if k.rng.below(40) == 0 {
+            p.vel = Vec2::new(k.rng.range_f64(-40.0, 40.0), k.rng.range_f64(-40.0, 40.0));
+        }
+        if p.actor.move_x(p.vel.x * DT, &k.solids).is_some() {
+            p.vel.x = -p.vel.x;
+            p.actor.remainder.x = 0.0;
+        }
+        if p.actor.move_y(p.vel.y * DT, &k.solids).is_some() {
+            p.vel.y = -p.vel.y;
+            p.actor.remainder.y = 0.0;
+        }
+    }
+    k.grid.clear();
+    for (h, p) in k.world.iter() {
+        k.grid.insert(h, p.actor.aabb(), p.actor.layer);
+    }
+    let (chef, chef_box) = k
+        .world
+        .iter()
+        .find(|(_, p)| p.chef)
+        .map(|(h, p)| (h, p.actor.aabb()))
+        .unwrap();
+    let near = k.grid.query(&chef_box, PEOPLE);
+    k.bumps += near.iter().filter(|&&h| h != chef).count() as u32;
+}
+
+fn run() -> Vec<(u32, u64)> {
+    let mut k = kitchen();
+    let mut checkpoints = vec![(0, state_hash(&k))];
+    for n in 1..=600 {
+        step(&mut k);
+        for (_, p) in k.world.iter() {
+            assert!(
+                !k.solids.collides(&p.actor.aabb(), p.actor.mask),
+                "step {n}"
+            );
+        }
+        if n % 60 == 0 {
+            checkpoints.push((n, state_hash(&k)));
+        }
+    }
+    checkpoints
+}
+
+// GOLDEN: record on first run (native, then check the wasm build reaches the same values).
+const GOLDEN: [u64; 11] = [0; 11];
+
+#[test]
+fn the_kitchen_replay_matches_its_golden_hashes() {
+    let got = run();
+    let hashes: Vec<u64> = got.iter().map(|&(_, h)| h).collect();
+    assert_eq!(hashes, GOLDEN, "checkpoints (step, hash): {:#018x?}", got);
+}
+
+#[test]
+fn the_kitchen_replay_is_the_same_every_run() {
+    assert_eq!(run(), run());
+}

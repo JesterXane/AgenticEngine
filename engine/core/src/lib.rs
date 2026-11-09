@@ -12,5 +12,6 @@ pub mod scene;
 pub mod schedule;
 pub mod state_hash;
 pub mod timeline;
+pub mod vec;
 pub mod world;
 pub mod xxh3;

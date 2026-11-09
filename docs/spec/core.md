@@ -195,3 +195,13 @@ Tests: `tests/scene.rs`.
 Tests:
 - `tests/camera.rs` (6a, 19 tests). Its 600-step golden comes with a positions-only golden, which shows that 6b didn't move any 6a position.
 - `tests/camera_modes.rs` (6b, 18 tests). Its 600-step golden uses every 6b technique. Both goldens are checked on native and Wasm.
+
+## Vectors (`vec`)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G, M8 collision, M11 behavior and M12 pathfinding" (M8-Q10 A). Shared by collision, behavior, pathfinding and perception.
+
+- **`Vec2`** (f64) and **`IVec2`** (i32), with public `x` and `y`.
+- **Operations:** `+`, `-`, unary `-`, `*` by a scalar, `+=` and `-=`; `Vec2` also has `/` by a scalar, `dot`, `length_squared`, `length` (std's `sqrt`) and `normalized_or_zero`. `IVec2::as_vec2` is exact. Only exactly rounded operations, so results match on every target. Integer overflow follows Rust (a panic in debug, wrapping in release).
+- **Conversions:** `Vec2` to and from `(f64, f64)`, `IVec2` to and from `[i32; 2]`.
+- **`StateHash`:** x then y, as their own encodings. `IVec2` orders by x, then y.
+- **Tests:** `tests/vec.rs`. Std's trig is banned by `clippy.toml` here as everywhere.

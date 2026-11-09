@@ -1,0 +1,413 @@
+//! Static solids: boxes and a solid-tile map, with a static grid over the boxes.
+
+use engine_core::vec::IVec2;
+
+use crate::aabb::{Aabb, FAR, Span};
+
+/// A solid box, found by its index in the list given to [`Solids::new`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SolidId(pub u32);
+
+/// Which solid a query or a move met. Results sort in this order: tiles by row, then column;
+/// then boxes by id; then the outside of the tile map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SolidRef {
+    Tile {
+        row: i32,
+        col: i32,
+    },
+    Box(SolidId),
+    /// Outside the tile map's bounds, when [`TileMap::outside_solid`] is set.
+    Outside,
+}
+
+/// A solid box on the layers in `layer` (a bit set).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SolidBox {
+    pub aabb: Aabb,
+    pub layer: u32,
+}
+
+/// A grid of solid or empty tiles, `tile` units each, with tile (0, 0) at `origin`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TileMap {
+    origin: IVec2,
+    tile: IVec2,
+    cols: u32,
+    rows: u32,
+    solid: Vec<bool>,
+    /// The layers every tile (and the outside) is on.
+    pub layer: u32,
+    /// Whether everything outside the map's bounds counts as solid.
+    pub outside_solid: bool,
+}
+
+impl TileMap {
+    /// An empty map. Panics if a tile side is below 1.
+    pub fn new(origin: IVec2, tile: IVec2, cols: u32, rows: u32, layer: u32) -> Self {
+        assert!(
+            tile.x >= 1 && tile.y >= 1,
+            "tiles must be at least 1 unit: {tile:?}"
+        );
+        TileMap {
+            origin,
+            tile,
+            cols,
+            rows,
+            solid: vec![false; cols as usize * rows as usize],
+            layer,
+            outside_solid: false,
+        }
+    }
+
+    /// A map from text rows, top row first, where `#` is solid. Panics if the rows differ in
+    /// length.
+    pub fn from_rows(origin: IVec2, tile: IVec2, rows: &[&str], layer: u32) -> Self {
+        let cols = rows.first().map_or(0, |r| r.len());
+        let mut map = TileMap::new(origin, tile, cols as u32, rows.len() as u32, layer);
+        for (row, text) in rows.iter().enumerate() {
+            assert_eq!(text.len(), cols, "tile rows must be the same length");
+            for (col, c) in text.bytes().enumerate() {
+                map.set(col as i32, row as i32, c == b'#');
+            }
+        }
+        map
+    }
+
+    pub fn cols(&self) -> u32 {
+        self.cols
+    }
+
+    pub fn rows(&self) -> u32 {
+        self.rows
+    }
+
+    pub fn origin(&self) -> IVec2 {
+        self.origin
+    }
+
+    pub fn tile(&self) -> IVec2 {
+        self.tile
+    }
+
+    fn index(&self, col: i32, row: i32) -> Option<usize> {
+        let inside = col >= 0 && row >= 0 && (col as u32) < self.cols && (row as u32) < self.rows;
+        inside.then(|| row as usize * self.cols as usize + col as usize)
+    }
+
+    /// Sets one tile. Panics outside the map.
+    pub fn set(&mut self, col: i32, row: i32, solid: bool) {
+        let i = self
+            .index(col, row)
+            .unwrap_or_else(|| panic!("tile ({col}, {row}) is outside the map"));
+        self.solid[i] = solid;
+    }
+
+    /// Whether a tile in the map is solid; tiles outside the map read as empty here (see
+    /// [`TileMap::outside_solid`]).
+    pub fn is_solid(&self, col: i32, row: i32) -> bool {
+        self.index(col, row).is_some_and(|i| self.solid[i])
+    }
+
+    /// The box one tile covers.
+    pub fn tile_box(&self, col: i32, row: i32) -> Aabb {
+        Aabb::new(
+            IVec2::new(
+                self.origin.x + col * self.tile.x,
+                self.origin.y + row * self.tile.y,
+            ),
+            self.tile,
+        )
+    }
+
+    /// The box the whole map covers.
+    pub fn bounds(&self) -> Aabb {
+        Aabb::new(
+            self.origin,
+            IVec2::new(
+                self.cols as i32 * self.tile.x,
+                self.rows as i32 * self.tile.y,
+            ),
+        )
+    }
+
+    /// The tiles a span overlaps, clamped to the map: `(col0, col1, row0, row1)`, inclusive,
+    /// empty when `col0 > col1` or `row0 > row1`.
+    fn covered(&self, s: &Span) -> (i64, i64, i64, i64) {
+        let (ox, oy) = (self.origin.x as i64, self.origin.y as i64);
+        let (tw, th) = (self.tile.x as i64, self.tile.y as i64);
+        // Tile c overlaps [x0, x1) when ox + c*tw < x1 and x0 < ox + (c + 1)*tw.
+        let c0 = (s.x0 - ox).div_euclid(tw).max(0);
+        let c1 = ceil_div(s.x1 - ox, tw).min(self.cols as i64) - 1;
+        let r0 = (s.y0 - oy).div_euclid(th).max(0);
+        let r1 = ceil_div(s.y1 - oy, th).min(self.rows as i64) - 1;
+        (c0, c1, r0, r1)
+    }
+
+    fn tile_span(&self, col: i64, row: i64) -> Span {
+        let x0 = self.origin.x as i64 + col * self.tile.x as i64;
+        let y0 = self.origin.y as i64 + row * self.tile.y as i64;
+        Span {
+            x0,
+            y0,
+            x1: x0 + self.tile.x as i64,
+            y1: y0 + self.tile.y as i64,
+        }
+    }
+
+    /// The outside of the map as four half-planes (they overlap at the corners).
+    fn outside(&self) -> [Span; 4] {
+        let b = Span::of(&self.bounds());
+        [
+            Span {
+                x0: -FAR,
+                y0: -FAR,
+                x1: b.x0,
+                y1: FAR,
+            },
+            Span {
+                x0: b.x1,
+                y0: -FAR,
+                x1: FAR,
+                y1: FAR,
+            },
+            Span {
+                x0: -FAR,
+                y0: -FAR,
+                x1: FAR,
+                y1: b.y0,
+            },
+            Span {
+                x0: -FAR,
+                y0: b.y1,
+                x1: FAR,
+                y1: FAR,
+            },
+        ]
+    }
+}
+
+fn ceil_div(a: i64, b: i64) -> i64 {
+    -((-a).div_euclid(b))
+}
+
+/// A dense uniform grid over the boxes' bounds. Each box is listed in every cell its closed
+/// extent touches (so zero-size boxes are found too), in id order.
+#[derive(Clone, Debug)]
+struct StaticGrid {
+    x0: i64,
+    y0: i64,
+    cell: i64,
+    cols: i64,
+    rows: i64,
+    /// Cell `i`'s boxes are `items[start[i]..start[i + 1]]`.
+    start: Vec<u32>,
+    items: Vec<u32>,
+}
+
+impl StaticGrid {
+    fn new(boxes: &[SolidBox], cell: i32) -> Self {
+        let cell = cell as i64;
+        let bounds = boxes
+            .iter()
+            .map(|b| Span::of(&b.aabb))
+            .reduce(|a, b| a.union(&b));
+        let Some(bounds) = bounds else {
+            return StaticGrid {
+                x0: 0,
+                y0: 0,
+                cell,
+                cols: 0,
+                rows: 0,
+                start: vec![0],
+                items: Vec::new(),
+            };
+        };
+        let mut grid = StaticGrid {
+            x0: bounds.x0,
+            y0: bounds.y0,
+            cell,
+            cols: (bounds.x1 - bounds.x0).div_euclid(cell) + 1,
+            rows: (bounds.y1 - bounds.y0).div_euclid(cell) + 1,
+            start: Vec::new(),
+            items: Vec::new(),
+        };
+        let cells = (grid.cols * grid.rows) as usize;
+        let mut count = vec![0u32; cells + 1];
+        for b in boxes {
+            grid.for_cells(&Span::of(&b.aabb), |i| count[i + 1] += 1);
+        }
+        for i in 0..cells {
+            count[i + 1] += count[i];
+        }
+        let mut fill = count.clone();
+        grid.items = vec![0; count[cells] as usize];
+        for (id, b) in boxes.iter().enumerate() {
+            let items = &mut grid.items;
+            let (x0, y0, cell, cols, rows) = (grid.x0, grid.y0, grid.cell, grid.cols, grid.rows);
+            for_cells_in(x0, y0, cell, cols, rows, &Span::of(&b.aabb), |i| {
+                items[fill[i] as usize] = id as u32;
+                fill[i] += 1;
+            });
+        }
+        grid.start = count;
+        grid
+    }
+
+    fn for_cells(&self, s: &Span, f: impl FnMut(usize)) {
+        for_cells_in(self.x0, self.y0, self.cell, self.cols, self.rows, s, f);
+    }
+
+    /// The ids in every cell `s` touches, with repeats.
+    fn candidates(&self, s: &Span, out: &mut Vec<u32>) {
+        self.for_cells(s, |i| {
+            out.extend_from_slice(&self.items[self.start[i] as usize..self.start[i + 1] as usize]);
+        });
+    }
+}
+
+/// Calls `f` for each cell index the closed extent of `s` touches, clamped to the grid.
+fn for_cells_in(
+    x0: i64,
+    y0: i64,
+    cell: i64,
+    cols: i64,
+    rows: i64,
+    s: &Span,
+    mut f: impl FnMut(usize),
+) {
+    if cols == 0 || rows == 0 {
+        return;
+    }
+    let clamp_x = |v: i64| (v - x0).div_euclid(cell).clamp(0, cols - 1);
+    let clamp_y = |v: i64| (v - y0).div_euclid(cell).clamp(0, rows - 1);
+    for cy in clamp_y(s.y0)..=clamp_y(s.y1) {
+        for cx in clamp_x(s.x0)..=clamp_x(s.x1) {
+            f((cy * cols + cx) as usize);
+        }
+    }
+}
+
+/// Every static solid in a level: the game keeps one as a resource.
+#[derive(Clone, Debug)]
+pub struct Solids {
+    boxes: Vec<SolidBox>,
+    tiles: Option<TileMap>,
+    grid: StaticGrid,
+}
+
+impl Solids {
+    /// Builds the static grid over `boxes` with cells `cell` units wide. The cell size changes
+    /// speed only, never results. Panics if `cell` is below 1.
+    pub fn new(boxes: Vec<SolidBox>, tiles: Option<TileMap>, cell: i32) -> Self {
+        assert!(cell >= 1, "the grid cell must be at least 1 unit: {cell}");
+        let grid = StaticGrid::new(&boxes, cell);
+        Solids { boxes, tiles, grid }
+    }
+
+    pub fn boxes(&self) -> &[SolidBox] {
+        &self.boxes
+    }
+
+    pub fn tiles(&self) -> Option<&TileMap> {
+        self.tiles.as_ref()
+    }
+
+    /// Every solid on a layer in `mask` that `aabb` overlaps, sorted (see [`SolidRef`]).
+    pub fn query(&self, aabb: &Aabb, mask: u32) -> Vec<SolidRef> {
+        let s = Span::of(aabb);
+        let mut out = Vec::new();
+        let map = self.tiles.as_ref().filter(|m| m.layer & mask != 0);
+        if let Some(map) = map {
+            let (c0, c1, r0, r1) = map.covered(&s);
+            for row in r0..=r1 {
+                for col in c0..=c1 {
+                    if map.is_solid(col as i32, row as i32) {
+                        out.push(SolidRef::Tile {
+                            row: row as i32,
+                            col: col as i32,
+                        });
+                    }
+                }
+            }
+        }
+        let mut ids = Vec::new();
+        self.grid.candidates(&s, &mut ids);
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            let b = &self.boxes[id as usize];
+            if b.layer & mask != 0 && Span::of(&b.aabb).overlaps(&s) {
+                out.push(SolidRef::Box(SolidId(id)));
+            }
+        }
+        if let Some(map) = map
+            && map.outside_solid
+            && map.outside().iter().any(|o| o.overlaps(&s))
+        {
+            out.push(SolidRef::Outside);
+        }
+        out
+    }
+
+    /// Whether `aabb` overlaps any solid on a layer in `mask`.
+    pub fn collides(&self, aabb: &Aabb, mask: u32) -> bool {
+        !self.query(aabb, mask).is_empty()
+    }
+
+    /// The first unit `k` in `1..=n` at which `s`, moved `k * sign` along `axis`, overlaps a
+    /// solid on a layer in `mask`, with the smallest such solid.
+    pub(crate) fn first_block(
+        &self,
+        s: &Span,
+        axis: usize,
+        sign: i64,
+        n: i64,
+        mask: u32,
+    ) -> Option<(i64, SolidRef)> {
+        let swept = s.union(&s.shifted(axis, sign * n));
+        let mut best: Option<(i64, SolidRef)> = None;
+        let mut offer = |k: Option<i64>, solid: SolidRef| {
+            if let Some(k) = k
+                && best.is_none_or(|b| (k, solid) < b)
+            {
+                best = Some((k, solid));
+            }
+        };
+        let map = self.tiles.as_ref().filter(|m| m.layer & mask != 0);
+        if let Some(map) = map {
+            let (c0, c1, r0, r1) = map.covered(&swept);
+            for row in r0..=r1 {
+                for col in c0..=c1 {
+                    if map.is_solid(col as i32, row as i32) {
+                        let tile = map.tile_span(col, row);
+                        offer(
+                            s.first_overlap(&tile, axis, sign, n),
+                            SolidRef::Tile {
+                                row: row as i32,
+                                col: col as i32,
+                            },
+                        );
+                    }
+                }
+            }
+            if map.outside_solid {
+                for o in map.outside() {
+                    offer(s.first_overlap(&o, axis, sign, n), SolidRef::Outside);
+                }
+            }
+        }
+        let mut ids = Vec::new();
+        self.grid.candidates(&swept, &mut ids);
+        for id in ids {
+            let b = &self.boxes[id as usize];
+            if b.layer & mask != 0 {
+                offer(
+                    s.first_overlap(&Span::of(&b.aabb), axis, sign, n),
+                    SolidRef::Box(SolidId(id)),
+                );
+            }
+        }
+        best
+    }
+}

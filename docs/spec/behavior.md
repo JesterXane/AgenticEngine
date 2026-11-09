@@ -1,0 +1,73 @@
+# Behavior (`engine/behavior`, crate `engine-behavior`)
+
+Layer 7 of the architecture in `SPEC.md`. Track G: M11 behavior, and M12 pathfinding in its `path` module. M13, perception and flocking, is wave 2 and not built. Design questions and sources: `docs/design/g-collision-behavior-paths.md` (M11-Q1 to Q10, M12-Q1 to Q10).
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G, M8 collision, M11 behavior and M12 pathfinding". The modules are written test-first. Their tests haven't run yet: track G tests wait until 3b-GI is code complete.
+
+## Behavior trees (M11)
+
+**Decided:**
+- **Authoring:** `Node<A, C, K>` is a plain Rust value. Its leaves are the game's own action (`A`), condition (`C`) and utility input (`K`) types, and it has no closures. Builder functions: `action`, `condition`, `sequence`, `sequence_with_memory`, `selector`, `selector_with_memory`, `utility` with `option(..).weight(..).consider(input, curve).running_bonus(..)`, `random`, `invert`, `succeed`, `repeat`, `cooldown` and `timeout`.
+- **`Tree::build`** flattens the tree depth-first and returns every `BuildError` at once:
+    - an empty composite;
+    - a utility option without considerations;
+    - an unreachable child (after a selector child that can't fail, after a sequence child that can't succeed, or an option or random child of weight 0);
+    - a count of 0;
+    - a bad weight or bonus;
+    - a bad piecewise curve.
+- **`plan()`** prints one indented line per node.
+- **Ticking:** one shared `Tree` per kind, and one `BrainState` per entity in the game's struct. `tick(&mut brain, &ctx, Dice)` runs from the root every step.
+    - `Context` answers conditions and inputs read-only. There is no blackboard.
+- **Intents:** a running action becomes the intent (`tree.intent(&brain)`), and the game writes it to the entity. The game's systems carry it out and call `brain.report(Success | Failure)`. The tree reads that report on the next tick.
+    - `intent_is_new()` says whether it just started.
+    - A report for an intent the tree no longer reaches is dropped.
+- **Utility:** each score is the weight × the product of the curves, times `1 + running_bonus` for the running option.
+    - Inputs and curve outputs are clamped to [0, 1]. Curves are `Curve::Ease(Ease)` or `Curve::Piecewise` points.
+    - The best positive score runs, and ties go to the earlier option. With every score at 0, the node fails.
+    - `utility_scores` shows the scores.
+- **Randomness:** `random` draws `hash3(entity, step, node index, seed)` from `Dice`, and keeps its choice while that child runs.
+- **Trace:** `tick_traced` appends "tick N", then one line per node visited (indented, with its status), plus scores, random choices, cooldowns and timeouts. It never changes the brain.
+- **`StateHash`:** `BrainState` and `Status`.
+
+**My judgments**, where the decisions name a node but not its exact rule (please confirm):
+- **Memory:** without memory, a sequence or selector starts from its first child every step. So `selector` is the reactive selector: a higher-priority child that succeeds or runs aborts a lower one. With memory, it resumes at the running child.
+- **Aborts:** any node that was running but isn't reached in a step is aborted. Its running memory is cleared, except a cooldown's ready time.
+- **Restarts:** an action reached again after its report was read starts again, fresh.
+- **Repeat N:** loops within the step while the child succeeds at once (as conditions do), and fails on the first failure.
+- **Cooldown N:** after the child finishes either way, it fails for N steps.
+- **Timeout N:** fails, aborting the child, on the step when it has run N steps.
+- **Random:** picks one child (it doesn't fall through to the others on failure).
+- **The running bonus** multiplies, so a vetoed option stays vetoed.
+- Steps are the brain's own tick count.
+
+Tests: `tests/build.rs`, `tick.rs`, `utility.rs`, `random.rs`, `decorators.rs`, `trace.rs`, and `replay.rs` (60 animals, 600 steps; its golden is not recorded yet).
+
+## Pathfinding (`path`, M12)
+
+**Decided:**
+- **`Graph`** is the generic interface: `node_count`, `neighbors` in a fixed order, a consistent `heuristic` and `passable`. `NavGrid` is the first implementation.
+- **`NavGrid`:** `u8` costs, where 1 to 254 is the cost to enter a cell and `WALL` (255) means never. Outside the grid is wall. `StepCosts` defaults to 10 and 14, and must keep `straight <= diagonal <= 2 × straight`.
+    - 8 neighbours, with no corner cutting.
+    - A step costs straight or diagonal × the entered cell's cost.
+    - The heuristic is octile.
+- **`astar(graph, start, goal, node_cap)`** (or `astar_with` a given `OpenList`) returns `Path { nodes, cost }`, or `Unreachable`, `TooFar` (cap reached) or `OutOfRange`.
+    - Queue keys order by (f, h, node), so any correct queue gives the same path.
+- **`smooth`** pulls the string greedily with `line_of_sight`. That is an exact integer grid walk, and a corner crossed exactly needs both side cells open.
+- **Size classes:** `SizeClasses` keeps a base grid plus one grid per clearance. Each is inflated by square distance, with outside counting as wall.
+- **Stamps:** `stamp(rect, cost) -> StampId` and `unstamp`. The latest live stamp over a cell wins, and removing a stamp restores the costs byte for byte.
+    - `revision()` and `changed_since(revision, nodes)` tell a game which paths to plan again.
+    - `SizeClasses` re-inflates only around a stamp.
+- **`Follower`:** turns waypoints into `Steer::Move(desired velocity)`, `Arrived`, or `Repath` after `blocked_steps` steps without `min_progress`.
+
+**My judgments:**
+- A step's cost uses the entered cell's cost.
+- Smoothing ignores cell costs, so it may cut across costlier cells.
+- The change log is never trimmed.
+
+Tests: `tests/path_grid.rs`, `astar.rs` (equals Dijkstra on 5,000 seeded grids; two queues agree; a path golden is not recorded yet), `smooth.rs`, `stamps.rs`, `follow.rs`, and `path_replay.rs` (31 walkers and a door shut at step 300, 900 steps; its golden is not recorded yet).
+
+## Open
+
+- **Flow fields:** decided for later (Dijkstra maps, "away" fields). Not built.
+- **Local avoidance** for moving obstacles is decided alongside repaths. It belongs with M13's steering (wave 2), so only the repath half is built.
+- **Demos** (M11 step 8, M12 step 8): debug views, native and web. They need real renders, so they wait until tests may run.
