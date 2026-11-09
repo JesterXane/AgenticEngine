@@ -3677,6 +3677,34 @@ fn gi_march_matches_the_height_reference() {
 }
 
 #[test]
+fn a_capped_groups_domain_is_coarser_and_still_lit() {
+    // "3b-GI's cost": the back group capped at Low runs at Low's scale while the front keeps the
+    // game's, and the front's lamp still reaches it across the gap.
+    use common::gi::{draw_gi_two_groups, gi_surface_at};
+    use engine_render::gi::{GiDomain, GiPreset};
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = common::renderer(&gpu, 1);
+        let target = Target::new(&gpu, (192, 128));
+        let domain = GiDomain::group(0..=1)
+            .inject_at(1, 0, 1.0, 40.0)
+            .at_most(0, GiPreset::Low);
+        draw_gi_two_groups(&gpu, &mut renderer, &target, domain);
+        let back = block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap().domain;
+        let front = block_on(renderer.read_gi_inputs(&gpu, 1)).unwrap().domain;
+        let ratio = GiPreset::Low.quality().scale as f64;
+        assert!(
+            (back.texel * ratio - front.texel).abs() < 1e-9,
+            "{r:?}: back texel {} against front {}",
+            back.texel,
+            front.texel
+        );
+        let lit = gi_surface_at(&gpu, &renderer, 0, 0.0, 0.0);
+        assert!(lit > 0.0, "{r:?}: the lamp across the gap reads {lit}");
+    }
+}
+
+#[test]
 fn gi_lights_reach_another_group_across_its_depth_gap() {
     // M11, D with depth (`DECISIONS.md`, "3b-GI M11, light across layer groups"): a light injected
     // into a group 40 units back lights it as it would at the distance through the gap, sqrt(r^2 +

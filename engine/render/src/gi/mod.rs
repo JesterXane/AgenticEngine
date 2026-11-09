@@ -79,6 +79,44 @@ pub struct GiQuality {
     pub fix_under: u32,
 }
 
+impl GiQuality {
+    /// This quality with each knob no finer than `cap`'s: scale, rays and the bilinear fix's reach
+    /// at most `cap`'s, probe spacing at least `cap`'s. The margin stays this one's, so every domain
+    /// reaches as far past the view.
+    pub fn no_finer_than(self, cap: GiQuality) -> GiQuality {
+        GiQuality {
+            scale: self.scale.min(cap.scale),
+            spacing: self.spacing.max(cap.spacing),
+            margin: self.margin,
+            rays: self.rays.min(cap.rays),
+            fix_under: self.fix_under.min(cap.fix_under),
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let q = self;
+        if !(q.scale > 0.0 && q.scale <= 4.0) {
+            return Err(format!("GI scale {} isn't above 0 and at most 4", q.scale));
+        }
+        if q.rays < 1 {
+            return Err("GI needs at least 1 ray per direction".into());
+        }
+        if q.fix_under < 1 {
+            return Err("GI's fix_under must be at least 1".into());
+        }
+        if q.spacing < 1 {
+            return Err("GI probe spacing must be at least 1".into());
+        }
+        if !(q.margin.is_finite() && q.margin >= 0.0) {
+            return Err(format!(
+                "GI margin {} isn't finite and at least 0",
+                q.margin
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// A quality preset (`DECISIONS.md`, "3b-GI design approvals" and "3b-GI M2, part (a)").
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GiPreset {
@@ -131,6 +169,9 @@ pub struct GiDomain {
     pub first: usize,
     pub last: usize,
     pub heights: GiHeights,
+    /// Groups whose own domain runs at no more than a preset: each knob no finer than the preset's,
+    /// the margin the game's (`DECISIONS.md`, "3b-GI's cost"). Set with [`GiDomain::at_most`].
+    pub caps: Vec<(usize, GiPreset)>,
     /// Each injection adds the light a group's emitters and lights give into another group's
     /// domain, where they appear on screen, at a strength. No shadow crosses.
     pub injections: Vec<GiInjection>,
@@ -164,6 +205,7 @@ impl GiDomain {
             first: *groups.start(),
             last: *groups.end(),
             heights: GiHeights::Flat,
+            caps: Vec::new(),
             injections: Vec::new(),
         }
     }
@@ -207,6 +249,22 @@ impl GiDomain {
             last.art = strength;
         }
         self
+    }
+
+    /// The same groups, with `group`'s own domain at no more than `preset`: a coarser GI for a group
+    /// whose light matters less, such as a soft back wall. Setting a group again replaces its cap.
+    pub fn at_most(mut self, group: usize, preset: GiPreset) -> GiDomain {
+        self.caps.retain(|(g, _)| *g != group);
+        self.caps.push((group, preset));
+        self
+    }
+
+    /// The quality `group`'s domain runs at under the game's `game`: `game` itself unless capped.
+    pub fn quality(&self, group: usize, game: GiQuality) -> GiQuality {
+        match self.caps.iter().find(|(g, _)| *g == group) {
+            Some((_, cap)) => game.no_finer_than(cap.quality()),
+            None => game,
+        }
     }
 
     /// Whether `group` is one of the domain's.
@@ -404,26 +462,20 @@ impl Gi {
                 }
             }
         }
-        let q = self.preset.quality();
-        if !(q.scale > 0.0 && q.scale <= 4.0) {
-            return Err(format!("GI scale {} isn't above 0 and at most 4", q.scale));
+        for d in &domains {
+            for (group, cap) in &d.caps {
+                if !d.has(*group) {
+                    return Err(format!(
+                        "GI cap on group {group}, which isn't one of the domain's"
+                    ));
+                }
+                if *cap == GiPreset::Auto {
+                    return Err("a GI cap is a fixed preset, not Auto".into());
+                }
+                cap.quality().check()?;
+            }
         }
-        if q.rays < 1 {
-            return Err("GI needs at least 1 ray per direction".into());
-        }
-        if q.fix_under < 1 {
-            return Err("GI's fix_under must be at least 1".into());
-        }
-        if q.spacing < 1 {
-            return Err("GI probe spacing must be at least 1".into());
-        }
-        if !(q.margin.is_finite() && q.margin >= 0.0) {
-            return Err(format!(
-                "GI margin {} isn't finite and at least 0",
-                q.margin
-            ));
-        }
-        Ok(())
+        self.preset.quality().check()
     }
 }
 

@@ -139,6 +139,53 @@ fn settings_are_checked() {
 }
 
 #[test]
+fn a_groups_domain_can_run_below_the_games_preset() {
+    // "3b-GI's cost": a cap makes a group's own domain no finer than a preset, knob by knob, and
+    // keeps the game's margin; other groups run at the game's quality.
+    let d = GiDomain::group(0..=2).at_most(0, GiPreset::Low);
+    let high = GiPreset::High.quality();
+    let low = GiPreset::Low.quality();
+    let capped = d.quality(0, high);
+    assert_eq!(capped.scale, low.scale.min(high.scale));
+    assert_eq!(capped.spacing, low.spacing.max(high.spacing));
+    assert_eq!(capped.rays, 1);
+    assert_eq!(capped.margin, high.margin);
+    assert_eq!(d.quality(1, high), high, "uncapped groups take the game's");
+    // A cap never raises a coarser game quality.
+    assert_eq!(d.quality(0, low), low);
+    let medium_under_high = GiDomain::group(0..=1)
+        .at_most(1, GiPreset::Medium)
+        .quality(1, high);
+    assert_eq!(
+        (medium_under_high.scale, medium_under_high.spacing),
+        (0.5, 2)
+    );
+    // Capping a group again replaces its cap.
+    let again = GiDomain::group(0..=1)
+        .at_most(1, GiPreset::Low)
+        .at_most(1, GiPreset::Medium);
+    assert_eq!(again.caps, vec![(1, GiPreset::Medium)]);
+    let with = |d: GiDomain| Gi {
+        domains: vec![d],
+        ..gi(GiPreset::High)
+    };
+    assert_eq!(with(d).check(), Ok(()));
+    for bad in [
+        GiDomain::group(0..=1).at_most(2, GiPreset::Low),
+        GiDomain::group(0..=1).at_most(0, GiPreset::Auto),
+        GiDomain::group(0..=1).at_most(
+            0,
+            GiPreset::Custom(GiQuality {
+                scale: 0.0,
+                ..GiPreset::Low.quality()
+            }),
+        ),
+    ] {
+        assert!(with(bad.clone()).check().is_err(), "{bad:?}");
+    }
+}
+
+#[test]
 fn light_crosses_groups_only_within_a_domain() {
     // M11 (`DECISIONS.md`, "3b-GI M11, light across layer groups"): a domain's groups each alone by
     // default, or with injections between two of its own groups at a finite strength of at least 0,

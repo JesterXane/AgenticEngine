@@ -7891,6 +7891,21 @@ impl Renderer {
         let gi_specs: Vec<crate::gi::GiDomain> =
             self.gi.as_ref().map_or(Vec::new(), |g| g.domains.clone());
         let gi_spec = |index: usize| gi_specs.iter().find(|d| d.has(index));
+        // Each group's GI quality: the game's, under its domain's cap if it has one ("3b-GI's cost").
+        let gi_game = self
+            .gi
+            .as_ref()
+            .map_or(crate::gi::GiPreset::Medium.quality(), |g| {
+                g.preset.quality()
+            });
+        let gi_qualities: Vec<crate::gi::GiQuality> = gi_index
+            .iter()
+            .map(|index| {
+                index
+                    .and_then(|index| gi_spec(index).map(|d| d.quality(index, gi_game)))
+                    .unwrap_or(gi_game)
+            })
+            .collect();
         // Each GI group reads its own domain (M11 kept each group's own domain).
         let gi_source: Vec<Option<usize>> = (0..groups.len())
             .map(|i| gi_spec(gi_index[i]?).map(|_| i))
@@ -7899,13 +7914,13 @@ impl Renderer {
             .iter()
             .enumerate()
             .map(|(i, g)| {
-                let gi = self.gi.as_ref()?;
+                self.gi.as_ref()?;
                 let index = gi_index[i]?;
                 let named = gi_source[i] == Some(i);
                 let per_logical = target.size.0 as f64 / viewport.0;
                 let view = g.group.view(frame.view);
                 named.then(|| {
-                    let quality = gi.preset.quality();
+                    let quality = gi_qualities[i];
                     (
                         index,
                         crate::gi::internal::domain(view, viewport, per_logical, quality),
@@ -8083,7 +8098,7 @@ impl Renderer {
                     for extra in &mut more {
                         added.gi_lights.append(&mut extra.gi_lights);
                     }
-                    let quality = self.gi.as_ref().map(|g| g.preset.quality());
+                    let quality = self.gi.as_ref().map(|_| gi_qualities[i]);
                     let spacing = quality.map_or(1, |q| q.spacing);
                     let margin = quality.map_or(0.0, |q| q.margin);
                     // Lights fade in across the margin, so none pops as it enters.
@@ -8246,7 +8261,6 @@ impl Renderer {
             .collect();
         // Each GI group's cascades, top first, and its integration (`DECISIONS.md`, "3b-GI M3").
         let gi_emission_scale = if caps.half_float_targets { 1.0 } else { 8.0 };
-        let gi_spacing = self.gi.as_ref().map_or(1, |g| g.preset.quality().spacing);
         let gi_cascade_slots: Vec<(Vec<usize>, usize, usize)> = gi_domains
             .iter()
             .enumerate()
@@ -8257,6 +8271,7 @@ impl Renderer {
                 };
                 {
                     let heights = height_taps(group);
+                    let gi_spacing = gi_qualities[group].spacing;
                     let levels = crate::gi::internal::cascades(domain.size, gi_spacing);
                     let size = [domain.size.0 as f32, domain.size.1 as f32];
                     let placed = |c: &crate::gi::internal::Cascade| c.placed(domain);
@@ -8282,8 +8297,8 @@ impl Renderer {
                     };
                     let knobs = self.gi.as_ref().map_or(
                         [crate::gi::GI_FIX_UNDER as f32, 1.0, 0.0, 0.0],
-                        |g| {
-                            let q = g.preset.quality();
+                        |_| {
+                            let q = gi_qualities[group];
                             [q.fix_under as f32, q.rays as f32, 0.0, 0.0]
                         },
                     );
@@ -8389,6 +8404,7 @@ impl Renderer {
                 // M12's views: the domain's size, and a level's geometry or the heights' rule.
                 let (_, domain) = gi_domains[gi_source[i]?]?;
                 let size = [domain.size.0 as f32, domain.size.1 as f32];
+                let gi_spacing = gi_qualities[gi_source[i]?].spacing;
                 let levels = crate::gi::internal::cascades(domain.size, gi_spacing);
                 let level = |k: usize| {
                     let c = levels[k.min(levels.len() - 1)];
@@ -8679,7 +8695,7 @@ impl Renderer {
                 self.gi_inputs[i] = None;
                 continue;
             };
-            let spacing = self.gi.as_ref().map_or(1, |g| g.preset.quality().spacing);
+            let spacing = gi_qualities[i].spacing;
             let levels = crate::gi::internal::cascades(domain.size, spacing);
             let cascade_size = levels.iter().fold((1, 1), |(w, h), c| {
                 // A level's grid can lie part of a probe before the domain's corner.
@@ -8747,7 +8763,7 @@ impl Renderer {
             if let Some(inputs) = self.gi_inputs[i].as_mut() {
                 inputs.group = *index;
                 inputs.domain = *domain;
-                let levels = crate::gi::internal::cascades(domain.size, gi_spacing);
+                let levels = crate::gi::internal::cascades(domain.size, gi_qualities[i].spacing);
                 inputs.levels = levels.len();
                 let c = levels.get(1).copied().unwrap_or(levels[0]);
                 let (offset, probes) = c.placed(domain);

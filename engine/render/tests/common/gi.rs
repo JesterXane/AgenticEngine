@@ -4303,14 +4303,19 @@ pub fn check_gi_height_reference(share: &[f64]) -> Result<(), String> {
 /// group at (0, 0) (radius 300, core 8), injected into the back group across `gap` world units
 /// if given (D with depth), else not at all.
 pub fn draw_gi_depth_light(gpu: &Gpu, renderer: &mut Renderer, target: &Target, gap: Option<f32>) {
-    use engine_render::light::{Light, LightRange, PointLight};
-    renderer
-        .set_groups(vec![LayerGroup::new(-20..=-11), LayerGroup::new(-10..=10)])
-        .unwrap();
     let domain = match gap {
         Some(gap) => GiDomain::group(0..=1).inject_at(1, 0, 1.0, gap),
         None => GiDomain::group(0..=1),
     };
+    draw_gi_two_groups(gpu, renderer, target, domain);
+}
+
+/// [`draw_gi_depth_light`]'s scene with its GI domains set by `domain`.
+pub fn draw_gi_two_groups(gpu: &Gpu, renderer: &mut Renderer, target: &Target, domain: GiDomain) {
+    use engine_render::light::{Light, LightRange, PointLight};
+    renderer
+        .set_groups(vec![LayerGroup::new(-20..=-11), LayerGroup::new(-10..=10)])
+        .unwrap();
     renderer
         .set_gi(Some(Gi {
             preset: GI_FULL,
