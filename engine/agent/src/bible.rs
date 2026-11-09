@@ -445,12 +445,24 @@ pub struct Note {
     pub text: String,
 }
 
-/// A term the text checker looks for: one or more words, matched whole and in a row, case-folded.
-/// Plurals and other forms match only when listed.
+/// A term the text checker looks for, case-folded. Plurals and other forms match only when
+/// listed.
+/// - Without punctuation, it is one or more words, matched whole and in a row: "war whooping"
+///   matches "War-whooping" but not "warwhooping".
+/// - With punctuation (any character neither a letter, a digit nor whitespace), it matches only
+///   with that punctuation (the owner, Nov 9): "How!" matches "How!" but not "how". Whitespace
+///   in it matches any run of whitespace, and a letter or digit at either end must not touch
+///   another, so "How!" doesn't match "somehow!".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Term {
     pub text: String,
     words: Vec<String>,
+    /// The folded text ([`fold`]), set when the term has punctuation.
+    punctuated: Option<String>,
+}
+
+fn is_punctuation(c: char) -> bool {
+    !c.is_alphanumeric() && !c.is_whitespace()
 }
 
 impl Term {
@@ -462,11 +474,33 @@ impl Term {
         Ok(Term {
             text: text.to_string(),
             words,
+            punctuated: text.contains(is_punctuation).then(|| fold(text)),
         })
     }
 
     pub fn words(&self) -> &[String] {
         &self.words
+    }
+
+    pub fn is_punctuated(&self) -> bool {
+        self.punctuated.is_some()
+    }
+
+    /// Whether the term appears in a text whose [`words`] are `words` and whose [`fold`] is
+    /// `folded`.
+    pub fn found_in(&self, words: &[String], folded: &str) -> bool {
+        let Some(term) = &self.punctuated else {
+            let w = &self.words;
+            return words.windows(w.len()).any(|window| window == w.as_slice());
+        };
+        let first = term.chars().next().is_some_and(char::is_alphanumeric);
+        let last = term.chars().last().is_some_and(char::is_alphanumeric);
+        folded.match_indices(term.as_str()).any(|(at, _)| {
+            let before = folded[..at].chars().last();
+            let after = folded[at + term.len()..].chars().next();
+            !(first && before.is_some_and(char::is_alphanumeric))
+                && !(last && after.is_some_and(char::is_alphanumeric))
+        })
     }
 }
 
@@ -476,6 +510,15 @@ pub fn words(text: &str) -> Vec<String> {
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
         .collect()
+}
+
+/// `text` lowercased, with each run of whitespace made one space and the ends trimmed: what a
+/// punctuated term is matched against.
+pub fn fold(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// A text rule of the never-do or subjects domain.

@@ -2,6 +2,7 @@
 //! canonical form (M15-Q13 B), which provenance records.
 
 use engine_agent::bible::{Bible, FORMAT_VERSION};
+use engine_agent::doc;
 
 fn hash(text: &str) -> u64 {
     match Bible::parse(text) {
@@ -123,6 +124,45 @@ status = "proposed"
 check = "exact"
 "##;
     assert_ne!(hash(&two), hash(swapped));
+}
+
+// Numbers hash by value (the owner, Nov 9): `1` and `1.0` are one value.
+#[test]
+fn integers_and_floats_of_one_value_hash_the_same() {
+    let with = |v: &str| {
+        hash(&format!(
+            "format = 1\nname = \"t\"\nstyles = [\"vector\"]\n[palette]\nshare_within = {{ value = {v}, status = \"proposed\", check = \"pixel\" }}\n"
+        ))
+    };
+    assert_eq!(with("1"), with("1.0"));
+    assert_eq!(with("0"), with("0.0"));
+    assert_eq!(with("0"), with("-0.0"));
+    assert_ne!(with("1"), with("0.5"));
+    // The canonical form itself, over values a bible's reader would reject in places.
+    let canon = |text: &str| doc::canonical(&doc::parse(text).unwrap());
+    assert_eq!(canon("a = 1"), canon("a = 1.0"));
+    assert_eq!(canon("a = 100"), canon("a = 1e2"));
+    assert_eq!(canon("a = -3"), canon("a = -3.0"));
+    assert_eq!(canon("a = [1, 2.0]"), canon("a = [1.0, 2]"));
+    assert_ne!(canon("a = 1"), canon("a = 1.5"));
+    assert_ne!(canon("a = 1"), canon("a = \"1\""));
+    assert_ne!(canon("a = 1"), canon("a = true"));
+}
+
+#[test]
+fn large_integers_keep_every_digit() {
+    // 2^53 + 1 has no exact f64, so it must not collide with its rounded float.
+    let canon = |text: &str| doc::canonical(&doc::parse(text).unwrap());
+    assert_ne!(
+        canon("a = 9007199254740993"),
+        canon("a = 9007199254740992.0")
+    );
+    assert_eq!(
+        canon("a = 9007199254740992"),
+        canon("a = 9007199254740992.0")
+    );
+    assert_ne!(canon("a = 9223372036854775807"), canon("a = 9.3e18"));
+    assert_eq!(canon("a = 1e21"), canon("a = 1e21"));
 }
 
 /// GOLDEN: record on first run. The minimal fixture's content hash; changing it means the

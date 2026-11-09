@@ -106,6 +106,58 @@ fn a_term_of_several_words_matches_them_in_a_row() {
     }
 }
 
+// A term with punctuation matches only with that punctuation (the owner, Nov 9): "How!"
+// matches "How!" but not a plain "how". Case still folds.
+#[test]
+fn a_punctuated_term_matches_only_with_its_punctuation() {
+    let b = approved("no-how", "[\"How!\"]");
+    for dirty in ["He said How! loudly", "HOW!", "how!", "(How!)", "\"How!\""] {
+        assert_eq!(
+            check(&b, TextKind::Brief, dirty).findings.len(),
+            1,
+            "{dirty:?}"
+        );
+    }
+    for clean in [
+        "how are you",
+        "How did the harvest go?",
+        "How ! with a space",
+        "How.",
+        "somehow!",
+        "",
+    ] {
+        assert!(
+            check(&b, TextKind::Brief, clean).findings.is_empty(),
+            "{clean:?}"
+        );
+    }
+}
+
+#[test]
+fn a_hyphenated_term_needs_its_hyphen() {
+    let b = approved("no-war-whoop", "[\"war-whoop\"]");
+    assert_eq!(check(&b, TextKind::Prompt, "a War-Whoop at dawn").findings.len(), 1);
+    assert!(check(&b, TextKind::Prompt, "a war whoop at dawn").findings.is_empty());
+    assert!(check(&b, TextKind::Prompt, "a war-whooping").findings.is_empty());
+    assert!(check(&b, TextKind::Prompt, "prewar-whoop").findings.is_empty());
+}
+
+#[test]
+fn spaces_in_a_punctuated_term_match_any_run_of_whitespace() {
+    let b = approved("no-how-how", "[\"How, how!\"]");
+    assert_eq!(check(&b, TextKind::Brief, "how,\n   how!").findings.len(), 1);
+    assert!(check(&b, TextKind::Brief, "how,how!").findings.is_empty());
+}
+
+#[test]
+fn punctuated_and_plain_terms_mix_in_one_rule() {
+    let b = approved("rule-8", "[\"How!\", \"squaw\"]");
+    let report = check(&b, TextKind::Brief, "Squaw. How");
+    assert_eq!(report.findings.len(), 1);
+    assert!(report.findings[0].message.contains("squaw"));
+    assert_eq!(check(&b, TextKind::Brief, "squaw, How!").findings.len(), 2);
+}
+
 #[test]
 fn asset_names_split_on_punctuation() {
     let b = approved("no-tepees", "[\"tepee\"]");

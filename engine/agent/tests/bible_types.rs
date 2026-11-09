@@ -3,7 +3,7 @@
 //! domain tests go through `Bible::parse`.
 
 use engine_agent::bible::{
-    Bible, Check, Date, Domain, Field, Kind, Metric, Srgb8, Status, Style, TextKind, Value,
+    Bible, Check, Date, Domain, Field, Kind, Metric, Srgb8, Status, Style, Term, TextKind, Value,
 };
 
 const HEAD: &str = "format = 1\nname = \"test\"\nstyles = [\"vector\"]\n";
@@ -568,6 +568,19 @@ fn a_text_rule_needs_somewhere_to_apply_and_something_to_find() {
         "[[subjects.rule]]\nid = \"x\"\napplies_to = [\"brief\"]\nforbid = [\"!!\"]\nstatus = \"proposed\"\n",
     );
     assert!(e.message.contains("!!"), "{e}");
+}
+
+#[test]
+fn a_term_records_whether_it_has_punctuation() {
+    // Any character that is neither a letter, a digit nor whitespace counts (the owner, Nov 9).
+    assert!(Term::new("How!").unwrap().is_punctuated());
+    assert!(Term::new("war-whoop").unwrap().is_punctuated());
+    assert!(Term::new("chief's").unwrap().is_punctuated());
+    assert!(!Term::new("war whooping").unwrap().is_punctuated());
+    assert!(!Term::new("Tepee").unwrap().is_punctuated());
+    // A term still needs a letter or digit.
+    assert!(Term::new("!!").is_err());
+    assert!(Term::new("   ").is_err());
 }
 
 #[test]

@@ -813,9 +813,11 @@ fn write_string(out: &mut String, s: &str) {
     out.push('"');
 }
 
-/// The document's canonical bytes: tables in key order, arrays in order, numbers by their bits,
-/// and nothing of comments, spacing, line ends or whether a table was written inline. Integers
-/// and floats differ, so `1` and `1.0` do.
+/// The document's canonical bytes: tables in key order, arrays in order, and nothing of
+/// comments, spacing, line ends or whether a table was written inline. Numbers go by value (the
+/// owner, Nov 9): a whole float is written as the integer it equals, so `1`, `1.0` and `1e0` are
+/// one value, as are `0` and `-0.0`; other floats go by their bits. An integer too large for an
+/// exact f64 keeps every digit.
 pub fn canonical(table: &Table) -> Vec<u8> {
     let mut out = Vec::new();
     put_table(&mut out, table);
@@ -830,6 +832,18 @@ pub fn content_hash(table: &Table) -> u64 {
 
 fn put_len(out: &mut Vec<u8>, n: usize) {
     out.extend_from_slice(&(n as u64).to_le_bytes());
+}
+
+fn put_integer(out: &mut Vec<u8>, i: i64) {
+    out.push(b'i');
+    out.extend_from_slice(&i.to_le_bytes());
+}
+
+/// The integer a float equals exactly, if it is whole and in i64's range. `-0.0` gives 0.
+fn whole(f: f64) -> Option<i64> {
+    // 2^63 is exact as an f64; i64 holds -2^63 to 2^63 - 1.
+    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+    (f.fract() == 0.0 && (-LIMIT..LIMIT).contains(&f)).then_some(f as i64)
 }
 
 fn put_table(out: &mut Vec<u8>, table: &Table) {
@@ -849,14 +863,14 @@ fn put_item(out: &mut Vec<u8>, item: &Item) {
             put_len(out, s.len());
             out.extend_from_slice(s.as_bytes());
         }
-        Item::Int(i) => {
-            out.push(b'i');
-            out.extend_from_slice(&i.to_le_bytes());
-        }
-        Item::Float(f) => {
-            out.push(b'f');
-            out.extend_from_slice(&f.to_bits().to_le_bytes());
-        }
+        Item::Int(i) => put_integer(out, *i),
+        Item::Float(f) => match whole(*f) {
+            Some(i) => put_integer(out, i),
+            None => {
+                out.push(b'f');
+                out.extend_from_slice(&f.to_bits().to_le_bytes());
+            }
+        },
         Item::Bool(b) => {
             out.push(b'b');
             out.push(u8::from(*b));

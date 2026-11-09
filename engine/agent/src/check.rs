@@ -5,7 +5,7 @@
 //! (M15-Q10 A, Q11 B). A fault in the bible itself (a subject rule with no source, an approved
 //! rule citing no decision) always fails.
 
-use crate::bible::{words, Bible, Record, Status, Term, TextKind};
+use crate::bible::{fold, words, Bible, Record, Status, Term, TextKind};
 
 /// Whether a finding fails the check or only reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,14 +61,11 @@ pub struct TextItem<'a> {
     pub citations: &'a [&'a str],
 }
 
-/// The `terms` whose words appear in a row in `words`, in list order.
-fn find<'t>(words: &[String], terms: &'t [Term]) -> Vec<&'t Term> {
+/// The `terms` found in a text with these [`words`] and this [`fold`], in list order.
+fn find<'t>(words: &[String], folded: &str, terms: &'t [Term]) -> Vec<&'t Term> {
     terms
         .iter()
-        .filter(|term| {
-            let w = term.words();
-            words.windows(w.len()).any(|window| window == w)
-        })
+        .filter(|term| term.found_in(words, folded))
         .collect()
 }
 
@@ -137,10 +134,11 @@ impl Bible {
     }
 
     /// Checks a brief, prompt or asset name against the text rules that apply to its kind and
-    /// against every forbidden work. Terms match whole words in a row, case-folded; each term is
+    /// against every forbidden work. Terms are case-folded and match as [`Term`] says; each term is
     /// reported once.
     pub fn check_text(&self, item: &TextItem<'_>) -> Report {
         let words = words(item.text);
+        let folded = fold(item.text);
         let cited = item.citations.iter().any(|c| !c.trim().is_empty());
         let mut report = Report::default();
         for rule in self.text_rules() {
@@ -148,7 +146,7 @@ impl Bible {
                 continue;
             }
             let key = format!("{}.{}", rule.domain.name(), rule.record.id);
-            for term in find(&words, &rule.forbid) {
+            for term in find(&words, &folded, &rule.forbid) {
                 report.findings.push(Finding {
                     rule: key.clone(),
                     line: rule.record.line,
@@ -156,7 +154,7 @@ impl Bible {
                     message: format!("the {} uses the forbidden term \"{}\"", item.kind.name(), term.text),
                 });
             }
-            if !cited && let Some(term) = find(&words, &rule.cite_when).first() {
+            if !cited && let Some(term) = find(&words, &folded, &rule.cite_when).first() {
                 report.findings.push(Finding {
                     rule: key.clone(),
                     line: rule.record.line,
@@ -170,7 +168,7 @@ impl Bible {
             }
         }
         for work in self.forbidden_works() {
-            if let Some(name) = find(&words, &work.names).first() {
+            if let Some(name) = find(&words, &folded, &work.names).first() {
                 report.findings.push(Finding {
                     rule: format!("forbidden_work.{}", work.record.id),
                     line: work.record.line,
