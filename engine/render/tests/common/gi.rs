@@ -4332,6 +4332,27 @@ pub fn draw_gi_depth_light(gpu: &Gpu, renderer: &mut Renderer, target: &Target, 
         center: (20.0, 0.0),
         zoom: 1.0,
     });
+    // A floor in each group, taking no part in GI but its light: a group with nothing drawn has
+    // no domain.
+    if renderer.region(GI_WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(4);
+        atlas.add(GI_WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    for layer in [-15, -5] {
+        let floor = Visual::Sprite(Sprite {
+            size: (400.0, 400.0),
+            ..white_sprite(1.0, Color::WHITE)
+        });
+        let node = scene.add(
+            Pass::World,
+            None,
+            layer,
+            floor,
+            Transform::at(-200.0, -200.0),
+        );
+        scene.set_gi(node, Some(GiNode::none())).unwrap();
+    }
     let lamp = PointLight::new(Color::linear(4.0, 4.0, 4.0, 1.0), 300.0, 8.0);
     let light = Visual::Light(Light::Point(lamp));
     scene.add(Pass::World, None, 0, light, Transform::at(0.0, 0.0));

@@ -2173,13 +2173,25 @@ fn gi_light_rays_are_dust_lit_by_gi() {
                 let lamp = (-41.0..-35.0).contains(&x) && (-3.0..3.0).contains(&y);
                 assert!(lamp || e[..3] == [0.0; 3], "{r:?}: ({x}, {y}) emits {e:?}");
             }
+            // Dust dims what it covers, by e^(-density x its intensity) per world unit (a GI texel
+            // here), so never below e^(-density); its intensity fades along the ray, so only near
+            // its start does it pass under 0.9. The shaft covers about 720 texels.
             let dimmed = inputs
                 .transmittance
                 .iter()
-                .filter(|t| t[0] < 0.9 && t[0] > 0.0)
+                .filter(|t| t[0] < 1.0 - 1.0 / 255.0 && t[0] > 0.0)
                 .count();
+            // Leaving out the wall, which passes nothing.
+            let least = inputs
+                .transmittance
+                .iter()
+                .map(|t| t[0])
+                .filter(|t| *t > 0.0)
+                .fold(1.0f32, f32::min);
             if density > 0.0 {
-                assert!(dimmed > 50, "{r:?}: {dimmed} texels of dust");
+                assert!(dimmed > 200, "{r:?}: {dimmed} texels of dust");
+                let floor = (-density).exp() as f32 - 0.01;
+                assert!(least >= floor && least < 0.9, "{r:?}: dims to {least}");
             } else {
                 assert_eq!(dimmed, 0, "{r:?}: no dust without density");
             }
