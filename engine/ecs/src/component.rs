@@ -33,6 +33,11 @@ pub trait Component: Send + Sync + 'static {
     /// What instantiating a prefab does with it (`DECISIONS.md`, "ECS IsA prefabs, step 10").
     const INSTANCE: Instance = Instance::Copy;
 
+    /// How tools, saves and agents reach it without its type, or `None` to keep it opaque
+    /// (`DECISIONS.md`, "ECS reflection, step 1"). The derive sets it; by hand it's
+    /// `Some(Reflection::of::<Self>())` beside an `impl Reflect`.
+    const REFLECT: Option<crate::reflect::Reflection> = None;
+
     /// An instance's own copy, for [`Instance::Copy`] and for
     /// [`crate::world::World::override_component`]. A component that's copied implements it, usually as
     /// `self.clone()` or `*self`, since a constant can't require `Clone`.
@@ -224,6 +229,8 @@ pub struct ComponentInfo {
     pub instance: Instance,
     /// How to copy it onto an instance, for a copied component.
     pub(crate) copy: Option<CopyFn>,
+    /// How to reach it without its type; none if it's opaque.
+    pub reflect: Option<crate::reflect::Reflection>,
 }
 
 impl ComponentInfo {
@@ -336,6 +343,7 @@ impl Components {
             kind: None,
             instance: T::INSTANCE,
             copy: (T::INSTANCE == Instance::Copy).then_some(copy_onto::<T> as CopyFn),
+            reflect: T::REFLECT,
         });
         Ok(id)
     }
@@ -382,6 +390,7 @@ impl Components {
             kind: Some("PerChunk"),
             instance: Instance::Skip,
             copy: None,
+            reflect: None,
         });
         Ok(id)
     }
@@ -421,6 +430,7 @@ impl Components {
             kind: Some("Pair"),
             instance: Instance::Skip,
             copy: None,
+            reflect: None,
         });
         self.pair_marks.insert((relation, target), id);
         id
@@ -463,6 +473,7 @@ impl Components {
                 kind: Some("Shared"),
                 instance: Instance::Skip,
                 copy: None,
+                reflect: None,
             },
         )
     }
@@ -485,6 +496,7 @@ impl Components {
                 kind: Some("ConstShared"),
                 instance: Instance::Skip,
                 copy: None,
+                reflect: None,
             },
         )
     }

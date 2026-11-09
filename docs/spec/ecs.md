@@ -696,3 +696,25 @@ Tests: `benches/ecs-compare/src/lib.rs` (the target picker).
 **Engine change:** `Renderer::set_overlay_margin` sets the timing overlay's margin from the frame's edge. The default stays 4; this scene sets 20.
 
 Tests: `examples/ecs-family/tests/family.rs` (the timeline) and `tests/draw.rs` (layout and frames), native and Wasm; `engine/render/tests/overlay_margin.rs`; and `xtask`'s stage-list check.
+
+## Reflection and schema (`reflect`, Phase 3 step 1)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS Phase 3 plan" and "ECS reflection, step 1").
+
+- **`Reflect`:** a type gives its `Schema` and converts to and from a `Value`. A struct also reaches its fields by name: `field::<u16>("current")`, `field_mut`. The wrong type finds nothing.
+- **`Value`:** bool, int, uint, float, string, entity, list (`Vec`, arrays, tuples), map (entries in key order), option, struct (named fields in declared order), and enum (variant and fields). `Value::order` is a total order (by kind, then content; floats by `total_cmp`). Maps are written in it, so their output doesn't depend on how they were filled.
+- **Reading a value:** reading a `Value` as a type checks it whole. An integer that doesn't fit is refused, not wrapped. A float takes an integer; an integer takes no float. An error names its path: `Health.max: missing`, `current: expected an unsigned integer, found a string`.
+- **`Schema`:** a name, docs, a version and a `Shape`:
+  - the primitives, with their bit widths;
+  - `String` and `Entity`;
+  - `Option`, list, array with its length, tuple and map;
+  - a struct's fields, and an enum's variants (unit, tuple or struct).
+- **Fields:** each carries docs and `Hints`: unit, range, step, slider, colour space, angle unit, hidden, read-only and multiline. Hints describe a field; nothing here enforces them.
+- **Reflected types:** `bool`, all the integers (`isize` and `usize` as 64 bits, refused if a value doesn't fit), `f32`, `f64`, `String`, `Entity`, `Option`, `Vec`, arrays, tuples up to six, `HashMap` and `BTreeMap`.
+- **Components:**
+  - `Component::REFLECT` is `None`, which means opaque, unless set. By hand it's `Some(Reflection::of::<Self>())` beside an `impl Reflect`; step 2's derive will set it.
+  - The world finds a reflected component by short name or full type path: `schema(name)`, `value(entity, name)`, `set_value(entity, name, value)`.
+  - `set_value` reads the whole value before changing anything, then inserts it as a game would, so hooks fire and it counts as a change.
+  - `reflected()` and `opaque()` list a game's registered components; relation marks and the engine's own components are left out.
+
+Tests: `tests/reflect.rs`, native and Wasm.

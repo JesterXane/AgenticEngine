@@ -22,6 +22,7 @@ pub mod message;
 pub mod observer;
 pub mod profile;
 pub mod query;
+pub mod reflect;
 pub mod relation;
 mod resource;
 pub mod schedule;

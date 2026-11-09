@@ -1,0 +1,889 @@
+//! Reflection and schema (`docs/design/ecs.md`, "Reflection, schema and serialization"; `DECISIONS.md`,
+//! "ECS Phase 3 plan" step 1 and "ECS reflection, step 1").
+//!
+//! A reflected type describes itself as a [`Schema`] and converts to and from a dynamic [`Value`], so
+//! code that doesn't know the type (JSON, diffs, agents, migrations) can read and write it. Typed
+//! access by field name serves code that knows the field's type. A component is reflected when its
+//! [`crate::component::Component::REFLECT`] is set; one that isn't is opaque.
+
+use crate::component::{Component, ComponentId};
+use crate::entity::Entity;
+use crate::world::World;
+use std::any::Any;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasher, Hash};
+
+/// A reflected value, with no type attached: what JSON, diffs and migrations read and write.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Bool(bool),
+    Int(i64),
+    UInt(u64),
+    Float(f64),
+    Str(String),
+    Entity(Entity),
+    /// A `Vec`, an array or a tuple.
+    List(Vec<Value>),
+    /// A map's entries, in key order.
+    Map(Vec<(Value, Value)>),
+    Option(Option<Box<Value>>),
+    /// A struct's fields, in declared order.
+    Struct(Vec<(String, Value)>),
+    /// An enum's variant, and its fields: a `List` for a tuple variant, a `Struct` for a struct
+    /// variant, nothing for a unit variant.
+    Enum {
+        variant: String,
+        value: Option<Box<Value>>,
+    },
+}
+
+/// The fields of a unit variant, read as an empty list.
+static NO_FIELDS: Value = Value::List(Vec::new());
+
+impl Value {
+    /// What kind of value it is, as an error message says it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Value::Bool(_) => "a bool",
+            Value::Int(_) => "an integer",
+            Value::UInt(_) => "an unsigned integer",
+            Value::Float(_) => "a float",
+            Value::Str(_) => "a string",
+            Value::Entity(_) => "an entity",
+            Value::List(_) => "a list",
+            Value::Map(_) => "a map",
+            Value::Option(_) => "an option",
+            Value::Struct(_) => "a struct",
+            Value::Enum { .. } => "an enum",
+        }
+    }
+
+    /// A struct's field, read as `T`. An error names the field.
+    pub fn field<T: Reflect>(&self, name: &str) -> Result<T, ReflectError> {
+        let Value::Struct(fields) = self else {
+            return Err(ReflectError::mismatch("a struct", self));
+        };
+        let value = fields
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v)
+            .ok_or_else(|| ReflectError::Missing {
+                path: name.to_owned(),
+            })?;
+        T::from_value(value).map_err(|e| e.within(name))
+    }
+
+    /// A list's element, read as `T`. An error names its index.
+    pub fn element<T: Reflect>(&self, index: usize) -> Result<T, ReflectError> {
+        let Value::List(items) = self else {
+            return Err(ReflectError::mismatch("a list", self));
+        };
+        let value = items.get(index).ok_or_else(|| ReflectError::Missing {
+            path: format!("[{index}]"),
+        })?;
+        T::from_value(value).map_err(|e| e.within(&format!("[{index}]")))
+    }
+
+    /// An enum's variant name and its fields; a unit variant's fields are an empty list.
+    pub fn variant(&self) -> Result<(&str, &Value), ReflectError> {
+        match self {
+            Value::Enum { variant, value } => Ok((variant, value.as_deref().unwrap_or(&NO_FIELDS))),
+            other => Err(ReflectError::mismatch("an enum", other)),
+        }
+    }
+
+    /// Its place in a total order: by kind, then by content, floats by `total_cmp`. Maps are written in
+    /// this order, so their output doesn't depend on how they were filled.
+    pub fn order(&self, other: &Value) -> Ordering {
+        fn rank(v: &Value) -> u8 {
+            match v {
+                Value::Bool(_) => 0,
+                Value::Int(_) => 1,
+                Value::UInt(_) => 2,
+                Value::Float(_) => 3,
+                Value::Str(_) => 4,
+                Value::Entity(_) => 5,
+                Value::List(_) => 6,
+                Value::Map(_) => 7,
+                Value::Option(_) => 8,
+                Value::Struct(_) => 9,
+                Value::Enum { .. } => 10,
+            }
+        }
+        fn lists(a: &[Value], b: &[Value]) -> Ordering {
+            for (x, y) in a.iter().zip(b) {
+                let o = x.order(y);
+                if o != Ordering::Equal {
+                    return o;
+                }
+            }
+            a.len().cmp(&b.len())
+        }
+        match (self, other) {
+            (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
+            (Value::Int(a), Value::Int(b)) => a.cmp(b),
+            (Value::UInt(a), Value::UInt(b)) => a.cmp(b),
+            (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
+            (Value::Str(a), Value::Str(b)) => a.cmp(b),
+            (Value::Entity(a), Value::Entity(b)) => a.cmp(b),
+            (Value::List(a), Value::List(b)) => lists(a, b),
+            (Value::Map(a), Value::Map(b)) => {
+                let keys = |m: &[(Value, Value)]| {
+                    m.iter()
+                        .flat_map(|(k, v)| [k.clone(), v.clone()])
+                        .collect::<Vec<_>>()
+                };
+                lists(&keys(a), &keys(b))
+            }
+            (Value::Option(a), Value::Option(b)) => match (a, b) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Less,
+                (Some(_), None) => Ordering::Greater,
+                (Some(a), Some(b)) => a.order(b),
+            },
+            (Value::Struct(a), Value::Struct(b)) => {
+                for ((na, va), (nb, vb)) in a.iter().zip(b) {
+                    let o = na.cmp(nb).then_with(|| va.order(vb));
+                    if o != Ordering::Equal {
+                        return o;
+                    }
+                }
+                a.len().cmp(&b.len())
+            }
+            (
+                Value::Enum {
+                    variant: va,
+                    value: a,
+                },
+                Value::Enum {
+                    variant: vb,
+                    value: b,
+                },
+            ) => va
+                .cmp(vb)
+                .then_with(|| Value::Option(a.clone()).order(&Value::Option(b.clone()))),
+            (a, b) => rank(a).cmp(&rank(b)),
+        }
+    }
+}
+
+/// What went wrong reading a [`Value`] as a type, or reaching a component by name.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReflectError {
+    /// The value was the wrong kind.
+    Mismatch {
+        path: String,
+        expected: &'static str,
+        found: &'static str,
+    },
+    /// A struct lacked a field, or a list an element.
+    Missing { path: String },
+    /// A number that doesn't fit the field's type.
+    OutOfRange {
+        path: String,
+        value: String,
+        target: &'static str,
+    },
+    /// An enum value named a variant the type doesn't have.
+    UnknownVariant { path: String, name: String },
+    /// An array or tuple of the wrong length.
+    WrongLength {
+        path: String,
+        expected: usize,
+        found: usize,
+    },
+    /// No component has this name.
+    UnknownComponent { name: String },
+    /// More than one component has this name; the full type path tells them apart.
+    Ambiguous { name: String },
+    /// The component isn't reflected.
+    Opaque { name: String },
+    /// The entity isn't live.
+    NoEntity,
+}
+
+impl ReflectError {
+    fn mismatch(expected: &'static str, found: &Value) -> ReflectError {
+        ReflectError::Mismatch {
+            path: String::new(),
+            expected,
+            found: found.kind(),
+        }
+    }
+
+    /// The same error, one step further out: `name` goes before its path.
+    pub fn within(self, name: &str) -> ReflectError {
+        let join = |path: String| {
+            if path.is_empty() {
+                name.to_owned()
+            } else if path.starts_with('[') {
+                format!("{name}{path}")
+            } else {
+                format!("{name}.{path}")
+            }
+        };
+        match self {
+            ReflectError::Mismatch {
+                path,
+                expected,
+                found,
+            } => ReflectError::Mismatch {
+                path: join(path),
+                expected,
+                found,
+            },
+            ReflectError::Missing { path } => ReflectError::Missing { path: join(path) },
+            ReflectError::OutOfRange {
+                path,
+                value,
+                target,
+            } => ReflectError::OutOfRange {
+                path: join(path),
+                value,
+                target,
+            },
+            ReflectError::UnknownVariant { path, name: n } => ReflectError::UnknownVariant {
+                path: join(path),
+                name: n,
+            },
+            ReflectError::WrongLength {
+                path,
+                expected,
+                found,
+            } => ReflectError::WrongLength {
+                path: join(path),
+                expected,
+                found,
+            },
+            other => other,
+        }
+    }
+}
+
+impl std::fmt::Display for ReflectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let at = |f: &mut std::fmt::Formatter<'_>, path: &str| {
+            if path.is_empty() {
+                Ok(())
+            } else {
+                write!(f, "{path}: ")
+            }
+        };
+        match self {
+            ReflectError::Mismatch {
+                path,
+                expected,
+                found,
+            } => {
+                at(f, path)?;
+                write!(f, "expected {expected}, found {found}")
+            }
+            ReflectError::Missing { path } => {
+                at(f, path)?;
+                write!(f, "missing")
+            }
+            ReflectError::OutOfRange {
+                path,
+                value,
+                target,
+            } => {
+                at(f, path)?;
+                write!(f, "{value} doesn't fit in {target}")
+            }
+            ReflectError::UnknownVariant { path, name } => {
+                at(f, path)?;
+                write!(f, "no variant named `{name}`")
+            }
+            ReflectError::WrongLength {
+                path,
+                expected,
+                found,
+            } => {
+                at(f, path)?;
+                write!(f, "expected {expected} elements, found {found}")
+            }
+            ReflectError::UnknownComponent { name } => write!(f, "no component is named `{name}`"),
+            ReflectError::Ambiguous { name } => write!(
+                f,
+                "more than one component is named `{name}`; use its full type path"
+            ),
+            ReflectError::Opaque { name } => write!(f, "`{name}` isn't reflected"),
+            ReflectError::NoEntity => write!(f, "the entity isn't live"),
+        }
+    }
+}
+
+impl std::error::Error for ReflectError {}
+
+/// A type's description: what tools and agents read about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Schema {
+    /// Its name, as its derive or impl gives it.
+    pub name: &'static str,
+    /// Its doc comment.
+    pub docs: &'static str,
+    /// Its data's version, which migrations step between.
+    pub version: u32,
+    pub shape: Shape,
+}
+
+/// The shape of a type's data.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    Bool,
+    Int {
+        bits: u8,
+    },
+    UInt {
+        bits: u8,
+    },
+    Float {
+        bits: u8,
+    },
+    String,
+    Entity,
+    Option(Box<Shape>),
+    /// A `Vec`.
+    List(Box<Shape>),
+    /// A fixed-length array.
+    Array(Box<Shape>, usize),
+    Tuple(Vec<Shape>),
+    /// A map's key and value.
+    Map(Box<Shape>, Box<Shape>),
+    Struct {
+        name: &'static str,
+        fields: Vec<Field>,
+    },
+    Enum {
+        name: &'static str,
+        variants: Vec<Variant>,
+    },
+}
+
+/// A struct's or a struct variant's field.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    pub name: &'static str,
+    pub docs: &'static str,
+    pub shape: Shape,
+    pub hints: Hints,
+}
+
+impl Field {
+    /// A field with no docs and no hints.
+    pub fn new(name: &'static str, shape: Shape) -> Field {
+        Field {
+            name,
+            docs: "",
+            shape,
+            hints: Hints::NONE,
+        }
+    }
+}
+
+/// An enum's variant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Variant {
+    pub name: &'static str,
+    pub docs: &'static str,
+    pub fields: VariantFields,
+}
+
+/// What a variant carries.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VariantFields {
+    Unit,
+    Tuple(Vec<Shape>),
+    Struct(Vec<Field>),
+}
+
+/// What tools show and agents read about a field, beside its docs (`DECISIONS.md`, "ECS reflection,
+/// step 1"). Hints describe; they aren't enforced here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hints {
+    /// Its unit, as written: `hp`, `m/s`.
+    pub unit: Option<&'static str>,
+    /// Its lowest and highest values.
+    pub range: Option<(f64, f64)>,
+    /// How far one nudge moves it.
+    pub step: Option<f64>,
+    /// Show its range as a slider.
+    pub slider: bool,
+    /// It's a colour, in this space.
+    pub color: Option<ColorSpace>,
+    /// It's an angle, in this unit.
+    pub angle: Option<AngleUnit>,
+    /// Tools don't show it.
+    pub hidden: bool,
+    /// Tools and agents may see it but not change it.
+    pub read_only: bool,
+    /// A string shown as a text area.
+    pub multiline: bool,
+}
+
+impl Hints {
+    /// No hints.
+    pub const NONE: Hints = Hints {
+        unit: None,
+        range: None,
+        step: None,
+        slider: false,
+        color: None,
+        angle: None,
+        hidden: false,
+        read_only: false,
+        multiline: false,
+    };
+}
+
+impl Default for Hints {
+    fn default() -> Hints {
+        Hints::NONE
+    }
+}
+
+/// The space a colour field's channels are in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorSpace {
+    Srgb,
+    Linear,
+}
+
+/// The unit an angle field is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AngleUnit {
+    Degrees,
+    Radians,
+}
+
+/// A type that describes itself and converts to and from a [`Value`].
+pub trait Reflect: Any {
+    /// Its description.
+    fn schema() -> Schema
+    where
+        Self: Sized;
+
+    /// Its data as a value.
+    fn to_value(&self) -> Value;
+
+    /// A new one read from a value, or what didn't fit, and where.
+    fn from_value(value: &Value) -> Result<Self, ReflectError>
+    where
+        Self: Sized;
+
+    /// A field by name, for a struct; none by default.
+    fn field_any(&self, _name: &str) -> Option<&dyn Any> {
+        None
+    }
+
+    /// A field by name, to change, for a struct; none by default.
+    fn field_any_mut(&mut self, _name: &str) -> Option<&mut dyn Any> {
+        None
+    }
+
+    /// A field by name, if it has that type.
+    fn field<T: Any>(&self, name: &str) -> Option<&T>
+    where
+        Self: Sized,
+    {
+        self.field_any(name)?.downcast_ref()
+    }
+
+    /// A field by name, to change, if it has that type.
+    fn field_mut<T: Any>(&mut self, name: &str) -> Option<&mut T>
+    where
+        Self: Sized,
+    {
+        self.field_any_mut(name)?.downcast_mut()
+    }
+}
+
+/// A schema for a type with no docs, at version 1.
+fn plain(name: &'static str, shape: Shape) -> Schema {
+    Schema {
+        name,
+        docs: "",
+        version: 1,
+        shape,
+    }
+}
+
+impl Reflect for bool {
+    fn schema() -> Schema {
+        plain("bool", Shape::Bool)
+    }
+    fn to_value(&self) -> Value {
+        Value::Bool(*self)
+    }
+    fn from_value(value: &Value) -> Result<bool, ReflectError> {
+        match value {
+            Value::Bool(b) => Ok(*b),
+            other => Err(ReflectError::mismatch("a bool", other)),
+        }
+    }
+}
+
+macro_rules! reflect_int {
+    ($($t:ty, $signed:literal);+) => {$(
+        impl Reflect for $t {
+            fn schema() -> Schema {
+                let bits = (std::mem::size_of::<$t>() * 8) as u8;
+                if $signed {
+                    plain(stringify!($t), Shape::Int { bits })
+                } else {
+                    plain(stringify!($t), Shape::UInt { bits })
+                }
+            }
+            fn to_value(&self) -> Value {
+                if $signed {
+                    Value::Int(*self as i64)
+                } else {
+                    Value::UInt(*self as u64)
+                }
+            }
+            fn from_value(value: &Value) -> Result<$t, ReflectError> {
+                let out_of_range = |v: String| ReflectError::OutOfRange {
+                    path: String::new(),
+                    value: v,
+                    target: stringify!($t),
+                };
+                match value {
+                    Value::Int(i) => <$t>::try_from(*i).map_err(|_| out_of_range(i.to_string())),
+                    Value::UInt(u) => <$t>::try_from(*u).map_err(|_| out_of_range(u.to_string())),
+                    other => Err(ReflectError::mismatch(
+                        if $signed { "an integer" } else { "an unsigned integer" },
+                        other,
+                    )),
+                }
+            }
+        }
+    )+};
+}
+
+reflect_int!(i8, true; i16, true; i32, true; i64, true; isize, true; u8, false; u16, false; u32, false; u64, false; usize, false);
+
+macro_rules! reflect_float {
+    ($($t:ty),+) => {$(
+        impl Reflect for $t {
+            fn schema() -> Schema {
+                plain(stringify!($t), Shape::Float { bits: (std::mem::size_of::<$t>() * 8) as u8 })
+            }
+            fn to_value(&self) -> Value {
+                Value::Float(f64::from(*self))
+            }
+            #[allow(clippy::cast_possible_truncation, reason = "a float field takes the nearest value")]
+            fn from_value(value: &Value) -> Result<$t, ReflectError> {
+                match value {
+                    Value::Float(f) => Ok(*f as $t),
+                    Value::Int(i) => Ok(*i as $t),
+                    Value::UInt(u) => Ok(*u as $t),
+                    other => Err(ReflectError::mismatch("a float", other)),
+                }
+            }
+        }
+    )+};
+}
+
+reflect_float!(f32, f64);
+
+impl Reflect for String {
+    fn schema() -> Schema {
+        plain("String", Shape::String)
+    }
+    fn to_value(&self) -> Value {
+        Value::Str(self.clone())
+    }
+    fn from_value(value: &Value) -> Result<String, ReflectError> {
+        match value {
+            Value::Str(s) => Ok(s.clone()),
+            other => Err(ReflectError::mismatch("a string", other)),
+        }
+    }
+}
+
+impl Reflect for Entity {
+    fn schema() -> Schema {
+        plain("Entity", Shape::Entity)
+    }
+    fn to_value(&self) -> Value {
+        Value::Entity(*self)
+    }
+    fn from_value(value: &Value) -> Result<Entity, ReflectError> {
+        match value {
+            Value::Entity(e) => Ok(*e),
+            other => Err(ReflectError::mismatch("an entity", other)),
+        }
+    }
+}
+
+impl<T: Reflect> Reflect for Option<T> {
+    fn schema() -> Schema {
+        plain("Option", Shape::Option(Box::new(T::schema().shape)))
+    }
+    fn to_value(&self) -> Value {
+        Value::Option(self.as_ref().map(|v| Box::new(v.to_value())))
+    }
+    fn from_value(value: &Value) -> Result<Option<T>, ReflectError> {
+        match value {
+            Value::Option(None) => Ok(None),
+            Value::Option(Some(v)) => T::from_value(v).map(Some),
+            other => Err(ReflectError::mismatch("an option", other)),
+        }
+    }
+}
+
+/// Each element of a list, read in turn, an error naming its index.
+fn elements<T: Reflect>(value: &Value) -> Result<Vec<T>, ReflectError> {
+    let Value::List(items) = value else {
+        return Err(ReflectError::mismatch("a list", value));
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, v)| T::from_value(v).map_err(|e| e.within(&format!("[{i}]"))))
+        .collect()
+}
+
+impl<T: Reflect> Reflect for Vec<T> {
+    fn schema() -> Schema {
+        plain("Vec", Shape::List(Box::new(T::schema().shape)))
+    }
+    fn to_value(&self) -> Value {
+        Value::List(self.iter().map(Reflect::to_value).collect())
+    }
+    fn from_value(value: &Value) -> Result<Vec<T>, ReflectError> {
+        elements(value)
+    }
+}
+
+impl<T: Reflect, const N: usize> Reflect for [T; N] {
+    fn schema() -> Schema {
+        plain("array", Shape::Array(Box::new(T::schema().shape), N))
+    }
+    fn to_value(&self) -> Value {
+        Value::List(self.iter().map(Reflect::to_value).collect())
+    }
+    fn from_value(value: &Value) -> Result<[T; N], ReflectError> {
+        let items = elements::<T>(value)?;
+        let found = items.len();
+        items.try_into().map_err(|_| ReflectError::WrongLength {
+            path: String::new(),
+            expected: N,
+            found,
+        })
+    }
+}
+
+macro_rules! reflect_tuple {
+    ($($name:ident $index:tt),+) => {
+        impl<$($name: Reflect),+> Reflect for ($($name,)+) {
+            fn schema() -> Schema {
+                plain("tuple", Shape::Tuple(vec![$($name::schema().shape),+]))
+            }
+            fn to_value(&self) -> Value {
+                Value::List(vec![$(self.$index.to_value()),+])
+            }
+            fn from_value(value: &Value) -> Result<Self, ReflectError> {
+                let expected = [$($index),+].len();
+                if let Value::List(items) = value
+                    && items.len() != expected
+                {
+                    return Err(ReflectError::WrongLength {
+                        path: String::new(),
+                        expected,
+                        found: items.len(),
+                    });
+                }
+                Ok(($(value.element::<$name>($index)?,)+))
+            }
+        }
+    };
+}
+
+reflect_tuple!(A 0);
+reflect_tuple!(A 0, B 1);
+reflect_tuple!(A 0, B 1, C 2);
+reflect_tuple!(A 0, B 1, C 2, D 3);
+reflect_tuple!(A 0, B 1, C 2, D 3, E 4);
+reflect_tuple!(A 0, B 1, C 2, D 3, E 4, F 5);
+
+/// A map's entries as values, in key order.
+fn map_value<'a, K: Reflect + 'a, V: Reflect + 'a>(
+    entries: impl Iterator<Item = (&'a K, &'a V)>,
+) -> Value {
+    let mut entries: Vec<(Value, Value)> =
+        entries.map(|(k, v)| (k.to_value(), v.to_value())).collect();
+    entries.sort_by(|a, b| a.0.order(&b.0));
+    Value::Map(entries)
+}
+
+/// A map's entries read from a value, an error naming the entry's place.
+fn map_entries<K: Reflect, V: Reflect>(value: &Value) -> Result<Vec<(K, V)>, ReflectError> {
+    let Value::Map(entries) = value else {
+        return Err(ReflectError::mismatch("a map", value));
+    };
+    entries
+        .iter()
+        .enumerate()
+        .map(|(i, (k, v))| {
+            let at = format!("[{i}]");
+            Ok((
+                K::from_value(k).map_err(|e| e.within(&format!("{at}.key")))?,
+                V::from_value(v).map_err(|e| e.within(&format!("{at}.value")))?,
+            ))
+        })
+        .collect()
+}
+
+impl<K: Reflect + Eq + Hash, V: Reflect, S: BuildHasher + Default + 'static> Reflect
+    for HashMap<K, V, S>
+{
+    fn schema() -> Schema {
+        plain(
+            "HashMap",
+            Shape::Map(Box::new(K::schema().shape), Box::new(V::schema().shape)),
+        )
+    }
+    fn to_value(&self) -> Value {
+        map_value(self.iter())
+    }
+    fn from_value(value: &Value) -> Result<Self, ReflectError> {
+        Ok(map_entries(value)?.into_iter().collect())
+    }
+}
+
+impl<K: Reflect + Ord, V: Reflect> Reflect for BTreeMap<K, V> {
+    fn schema() -> Schema {
+        plain(
+            "BTreeMap",
+            Shape::Map(Box::new(K::schema().shape), Box::new(V::schema().shape)),
+        )
+    }
+    fn to_value(&self) -> Value {
+        map_value(self.iter())
+    }
+    fn from_value(value: &Value) -> Result<Self, ReflectError> {
+        Ok(map_entries(value)?.into_iter().collect())
+    }
+}
+
+/// How the world reaches a reflected component without its type: set as
+/// [`crate::component::Component::REFLECT`].
+#[derive(Clone, Copy)]
+pub struct Reflection {
+    pub(crate) schema: fn() -> Schema,
+    pub(crate) get: fn(&World, Entity) -> Option<Value>,
+    pub(crate) set: fn(&mut World, Entity, &Value) -> Result<(), ReflectError>,
+}
+
+impl std::fmt::Debug for Reflection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Reflection")
+    }
+}
+
+impl Reflection {
+    /// The reflection of a component that implements [`Reflect`].
+    pub const fn of<T: Component + Reflect>() -> Reflection {
+        Reflection {
+            schema: <T as Reflect>::schema,
+            get: get_value::<T>,
+            set: set_value::<T>,
+        }
+    }
+}
+
+fn get_value<T: Component + Reflect>(world: &World, entity: Entity) -> Option<Value> {
+    world.get::<T>(entity).map(Reflect::to_value)
+}
+
+/// Reads the whole value first, so a bad one changes nothing, then inserts it as a game would.
+fn set_value<T: Component + Reflect>(
+    world: &mut World,
+    entity: Entity,
+    value: &Value,
+) -> Result<(), ReflectError> {
+    let value = T::from_value(value)?;
+    if world.insert(entity, value) {
+        Ok(())
+    } else {
+        Err(ReflectError::NoEntity)
+    }
+}
+
+impl World {
+    /// The one component with this name, short (`Health`) or as its full type path.
+    fn reflected_id(&self, name: &str) -> Result<(ComponentId, Reflection), ReflectError> {
+        let id = match self.components.by_name(name).as_slice() {
+            [] => {
+                return Err(ReflectError::UnknownComponent {
+                    name: name.to_owned(),
+                });
+            }
+            [id] => *id,
+            _ => {
+                return Err(ReflectError::Ambiguous {
+                    name: name.to_owned(),
+                });
+            }
+        };
+        let reflect = self
+            .components
+            .info(id)
+            .reflect
+            .ok_or_else(|| ReflectError::Opaque {
+                name: name.to_owned(),
+            })?;
+        Ok((id, reflect))
+    }
+
+    /// A reflected component's schema, by name; none for an unknown or opaque one.
+    pub fn schema(&self, name: &str) -> Option<Schema> {
+        self.reflected_id(name).ok().map(|(_, r)| (r.schema)())
+    }
+
+    /// An entity's component, by name, as a value. An entity without it has none.
+    pub fn value(&self, entity: Entity, name: &str) -> Result<Value, ReflectError> {
+        let (_, reflect) = self.reflected_id(name)?;
+        if !self.contains(entity) {
+            return Err(ReflectError::NoEntity);
+        }
+        (reflect.get)(self, entity).ok_or_else(|| ReflectError::Missing {
+            path: name.to_owned(),
+        })
+    }
+
+    /// Sets an entity's component, by name, from a value, as `insert` would: hooks fire and it counts
+    /// as a change. A value that doesn't fit changes nothing, and the error names the field.
+    pub fn set_value(
+        &mut self,
+        entity: Entity,
+        name: &str,
+        value: &Value,
+    ) -> Result<(), ReflectError> {
+        let (_, reflect) = self.reflected_id(name)?;
+        (reflect.set)(self, entity, value).map_err(|e| e.within(name))
+    }
+
+    /// The registered components that are reflected, by short name, in registration order.
+    pub fn reflected(&self) -> Vec<String> {
+        self.named_components(true)
+    }
+
+    /// The registered components that aren't reflected, by short name, in registration order.
+    pub fn opaque(&self) -> Vec<String> {
+        self.named_components(false)
+    }
+
+    /// Components a game registered (not relation marks or the engine's own), reflected or not.
+    fn named_components(&self, reflected: bool) -> Vec<String> {
+        self.components
+            .ids()
+            .map(|id| self.components.info(id))
+            .filter(|info| info.kind != Some("Pair") && !info.name.starts_with("engine_ecs::"))
+            .filter(|info| info.reflect.is_some() == reflected)
+            .map(crate::component::ComponentInfo::short_name)
+            .collect()
+    }
+}
