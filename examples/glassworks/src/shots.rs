@@ -132,7 +132,12 @@ fn run() -> Result<(), String> {
             let path = format!("{folder}/{}-{suffix}.png", name.replace(' ', "-"));
             std::fs::write(&path, png).map_err(|e| e.to_string())?;
             if with_gi {
-                println!("wrote {path}: GI {:.2} ms (median GPU)", median(times));
+                // The mean too: with upper levels marching every other frame, frames alternate.
+                let mean = times.iter().sum::<f64>() / times.len().max(1) as f64;
+                println!(
+                    "wrote {path}: GI {:.2} ms (median GPU), {mean:.2} ms (mean)",
+                    median(times)
+                );
                 if std::env::var_os("GLASSWORKS_PASSES").is_some() {
                     let mut each: Vec<(String, f64)> = passes
                         .into_iter()
