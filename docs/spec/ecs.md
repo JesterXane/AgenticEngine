@@ -803,3 +803,29 @@ Tests: `tests/json.rs`, native and Wasm.
 - **Sources:** confirmed on the json-schema.org 2020-12 pages: the `$schema` URI, `prefixItems` and `items`, `minimum` and `maximum`, the meta-data keywords, unknown keywords as annotations, and `const`, `enum`, `required`, `minItems`, `maxItems` and `pattern`. `anyOf`, `oneOf` and `additionalProperties` appear in the core spec's section headings, but their definitions weren't read.
 
 Tests: `tests/json_schema.rs`, native and Wasm.
+
+## The binary format (`binary`, Phase 3 step 4, third part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS formats, step 4").
+
+- **Self-describing:**
+  - `Writer::schema` records a component's stable id, version, path and shape. `Reader::schema` reads it back as a `SchemaRecord`.
+  - A stored shape is a `StoredShape`, which owns its names, since they come from bytes. Old data decodes by it, without the old type, so a migration can take it from there.
+- **Values:** `Writer::value` and `Reader::value` encode a value from its shape, little-endian:
+  - bool, one byte;
+  - an integer, its width, two's complement;
+  - a float, its IEEE bits;
+  - a string, a `u32` byte count then UTF-8;
+  - an entity, its handle's `u64` bits;
+  - an option, a tag byte then the value;
+  - a list or map, a `u32` count then items, or each key then its value;
+  - an array or tuple, its items;
+  - a struct, its fields in schema order;
+  - an enum, a `u32` variant index, then its fields.
+- **Columns:** `Writer::column` and `Reader::column` hold one chunk's column: a count, then each value.
+- **Damaged bytes:** the reader returns a `DecodeError` naming the byte where it found the problem, and never panics.
+  - A count the remaining bytes can't hold is refused before anything is allocated for it. Every item is taken to be at least a byte.
+  - Shapes and values nest at most 128 levels.
+  - A seeded test feeds the reader 3,000 random byte strings.
+
+Tests: `tests/binary.rs`, native and Wasm.

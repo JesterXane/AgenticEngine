@@ -240,7 +240,16 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - The JSON Schema puts a range on the numbers it bounds, even inside an option, list or array, since `minimum` and `maximum` only constrain numbers.
 - A struct's schema requires every field and allows no others, matching the reader.
 - Nested types are written inline, without `$defs`.
-- `x-path`, `x-version` and `x-entity` are added beside the agreed `x-` hints. |
+- `x-path`, `x-version` and `x-entity` are added beside the agreed `x-` hints.
+- **The binary layout:**
+    - A string is a `u32` byte count then UTF-8, and an entity is its handle's `u64` bits.
+    - An option is a tag byte, and a list or map is a `u32` count.
+    - An enum is a `u32` variant index in schema order.
+    - A stored shape keeps its names but not docs or hints, which decoding doesn't need.
+- **The binary reader's guards:**
+    - A count that the remaining bytes can't hold is refused, taking every item to be at least a byte.
+    - Nesting stops at 128 levels.
+    - Damaged bytes return an error naming the byte, never a panic. |
 | 2026-11-09 | **ECS stable ids, step 3 (the owner's answers):**
 - **Type id:** the stable type id hashes the type's path alone, so it stays the same across versions. A save stores the version beside it, and loading picks the migration from that.
 - **Path:** by default `module_path!()` plus the type's name, from the derive. `#[component(id = "game::Health")]` fixes it, so moving or renaming the code keeps the id.

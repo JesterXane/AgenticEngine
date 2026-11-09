@@ -13,6 +13,7 @@ extern crate self as engine_ecs;
 pub use engine_ecs_derive::{Component, Reflect};
 
 pub mod archetype;
+pub mod binary;
 pub mod bundle;
 pub mod commands;
 pub mod component;
