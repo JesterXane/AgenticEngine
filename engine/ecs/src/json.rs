@@ -87,7 +87,7 @@ fn tuple_fields(names: impl Iterator<Item = &'static str>) -> bool {
     names.enumerate().all(|(i, n)| n == i.to_string())
 }
 
-fn write_str(out: &mut String, text: &str) {
+pub(crate) fn write_str(out: &mut String, text: &str) {
     out.push('"');
     for c in text.chars() {
         match c {

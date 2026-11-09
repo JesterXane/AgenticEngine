@@ -184,7 +184,7 @@ impl Snapshots {
 
     /// The base before `index` with every delta up to it laid over it: a later chunk, sparse set,
     /// relation or resource replaces the earlier one, and the signals are the last snapshot's.
-    fn merged(&self, index: usize) -> Snapshot {
+    pub(crate) fn merged(&self, index: usize) -> Snapshot {
         let base = (0..=index)
             .rev()
             .find(|i| self.list[*i].base)

@@ -963,3 +963,21 @@ Tests: `tests/snapshot.rs`, native and Wasm.
 - **Built-ins:** the engine's own types are registered by loading and restoring alike, through `World::register_builtins`.
 
 Tests: `tests/restore.rs`, native and Wasm.
+
+## Snapshot diff (`snapshot_diff`, Phase 3 step 8, second part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS snapshot diff, step 8").
+
+- **Calling it:** `snapshots.diff(from, to, &registry)` gives JSON for agents. `registry` names each type and gives its schema; it's the world the snapshots came from, or one that registers its types.
+- **Shape:** `{"from", "to", "spawned", "despawned", "changed", "relations": {"added", "removed", "changed"}, "resources", "signals": {"sent", "delivered"}}`.
+- **Naming:** an entity is named by its stable id when either snapshot gives one, and otherwise by its handle.
+- **Entities:**
+  - `spawned` gives each new entity with its components.
+  - `despawned` gives names.
+  - `changed` gives `{"entity", "component", "fields": [{"path", "from", "to"}]}`, listing only the fields that differ. Paths descend into structs (`stats.max`), lists, arrays and tuples (`tags[1]`). A value that changed shape, such as a list of another length, another enum variant or an option set or cleared, is given whole at its path. A component added or removed is `"added"` or `"removed"` with its whole value.
+- **Relations:** each entry names its relation (`"relation": "game::Owes"`), its source and its target, with `data` when added and `from` and `to` when changed.
+- **Resources:** `{"resource", "fields"}`, or added or removed whole.
+- **Signals:** `sent` holds the pending signals only in the later snapshot, and `delivered` those only in the earlier one: `{"signal", "entity", "due", "payload"}`.
+- **Order:** every list is sorted, so the same diff is the same text.
+
+Tests: `tests/diff.rs`, native and Wasm.

@@ -1,0 +1,375 @@
+//! The JSON diff between two snapshots, for agents (`DECISIONS.md`, "ECS snapshot diff, step 8").
+//!
+//! `{"from", "to", "spawned", "despawned", "changed", "relations": {"added", "removed", "changed"},
+//! "resources", "signals": {"sent", "delivered"}}`. A changed component lists only the fields that
+//! differ, each by its path (`current`, `stats.max`, `tags[1]`) with both values; a component added or
+//! removed is given whole. An entity is named by its stable id when it has one, else by its handle.
+//! Every list is sorted, so the same diff is the same text.
+
+use crate::json::{to_json, write_str};
+use crate::reflect::{Reflect, Shape, StableId, StableTypeId, Value};
+use crate::save::LoadError;
+use crate::snapshot::{SignalRecord, Snapshot, Snapshots};
+use crate::world::World;
+use std::collections::BTreeMap;
+
+/// One snapshot's world, as the diff reads it.
+struct State {
+    /// Each entity's reflected components, by the registry's component order.
+    entities: BTreeMap<u64, BTreeMap<u32, Value>>,
+    /// Entities' stable ids, as their hex text.
+    stable: BTreeMap<u64, String>,
+    relations: BTreeMap<&'static str, BTreeMap<(u64, u64), Value>>,
+    resources: BTreeMap<StableTypeId, Value>,
+    signals: Vec<SignalRecord>,
+}
+
+impl State {
+    fn of(snapshot: &Snapshot, registry: &World) -> Result<State, LoadError> {
+        let stable_id = <StableId as Reflect>::schema().stable_id();
+        let order = |id: StableTypeId| {
+            registry
+                .components
+                .by_stable_id(id)
+                .map(|c| c.index())
+                .ok_or_else(|| LoadError::UnknownType {
+                    path: format!("stable id {:016x}", id.0),
+                })
+        };
+        let mut state = State {
+            entities: BTreeMap::new(),
+            stable: BTreeMap::new(),
+            relations: BTreeMap::new(),
+            resources: BTreeMap::new(),
+            signals: snapshot.signals.clone(),
+        };
+        for chunk in &snapshot.chunks {
+            for (row, entity) in chunk.entities.iter().enumerate() {
+                let components = state.entities.entry(*entity).or_default();
+                for column in &chunk.columns {
+                    components.insert(order(column.stable_id)?, column.values[row].clone());
+                }
+            }
+        }
+        for sparse in &snapshot.sparse {
+            for (entity, value, _) in &sparse.holders {
+                if sparse.stable_id == stable_id {
+                    if let Value::Str(hex) = value {
+                        state.stable.insert(*entity, hex.clone());
+                    }
+                    continue;
+                }
+                state
+                    .entities
+                    .entry(*entity)
+                    .or_default()
+                    .insert(order(sparse.stable_id)?, value.clone());
+            }
+        }
+        for relation in &snapshot.relations {
+            let pairs = state.relations.entry(relation.path).or_default();
+            for (source, target, data) in &relation.pairs {
+                pairs.insert((*source, *target), data.clone());
+            }
+        }
+        for resource in &snapshot.resources {
+            state
+                .resources
+                .insert(resource.stable_id, resource.value.clone());
+        }
+        Ok(state)
+    }
+}
+
+/// An entity's name: its stable id if either state gives one, else its handle.
+fn name(entity: u64, a: &State, b: &State) -> String {
+    b.stable
+        .get(&entity)
+        .or_else(|| a.stable.get(&entity))
+        .cloned()
+        .unwrap_or_else(|| crate::entity::Entity::from_bits(entity).to_string())
+}
+
+fn quoted(text: &str) -> String {
+    let mut out = String::new();
+    write_str(&mut out, text);
+    out
+}
+
+/// The fields that differ between two values of one shape, by path, each with both values as JSON.
+fn field_changes(path: &str, a: &Value, b: &Value, shape: &Shape, out: &mut Vec<String>) {
+    if a == b {
+        return;
+    }
+    let join = |name: &str| {
+        if path.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{path}.{name}")
+        }
+    };
+    match (a, b, shape) {
+        (Value::Struct(fa), Value::Struct(fb), Shape::Struct { fields, .. })
+            if !fields.is_empty() && fa.len() == fb.len() =>
+        {
+            for field in fields {
+                let find = |values: &[(String, Value)]| {
+                    values
+                        .iter()
+                        .find(|(n, _)| n == field.name)
+                        .map(|(_, v)| v.clone())
+                };
+                if let (Some(va), Some(vb)) = (find(fa), find(fb)) {
+                    field_changes(&join(field.name), &va, &vb, &field.shape, out);
+                }
+            }
+        }
+        (Value::List(la), Value::List(lb), Shape::List(inner) | Shape::Array(inner, _))
+            if la.len() == lb.len() =>
+        {
+            for (i, (va, vb)) in la.iter().zip(lb).enumerate() {
+                field_changes(&format!("{path}[{i}]"), va, vb, inner, out);
+            }
+        }
+        (Value::List(la), Value::List(lb), Shape::Tuple(shapes)) if la.len() == lb.len() => {
+            for (i, ((va, vb), s)) in la.iter().zip(lb).zip(shapes).enumerate() {
+                field_changes(&format!("{path}[{i}]"), va, vb, s, out);
+            }
+        }
+        _ => out.push(format!(
+            "{{\"path\":{},\"from\":{},\"to\":{}}}",
+            quoted(path),
+            to_json(a, shape),
+            to_json(b, shape)
+        )),
+    }
+}
+
+impl Snapshots {
+    /// What changed from snapshot `from` to snapshot `to`, as JSON for agents. `registry` gives each
+    /// type's name and schema: the world the snapshots came from, or one that registers its types.
+    pub fn diff(&self, from: usize, to: usize, registry: &World) -> Result<String, LoadError> {
+        for index in [from, to] {
+            if index >= self.len() {
+                return Err(LoadError::NoSnapshot { index });
+            }
+        }
+        let a = State::of(&self.merged(from), registry)?;
+        let b = State::of(&self.merged(to), registry)?;
+        let info = |index: u32| {
+            let info = registry
+                .components
+                .info(crate::component::ComponentId::from_index(index));
+            let reflect = info.reflect.expect("found by its stable id");
+            (info.short_name(), (reflect.schema)().shape)
+        };
+
+        let mut spawned: Vec<(String, String)> = Vec::new();
+        let mut despawned: Vec<String> = Vec::new();
+        let mut changed: Vec<(String, u32, String)> = Vec::new();
+        for (entity, components) in &b.entities {
+            let named = name(*entity, &a, &b);
+            match a.entities.get(entity) {
+                None => {
+                    let parts: Vec<String> = components
+                        .iter()
+                        .map(|(index, value)| {
+                            let (component, shape) = info(*index);
+                            format!("{}:{}", quoted(&component), to_json(value, &shape))
+                        })
+                        .collect();
+                    spawned.push((
+                        named.clone(),
+                        format!(
+                            "{{\"entity\":{},\"components\":{{{}}}}}",
+                            quoted(&named),
+                            parts.join(",")
+                        ),
+                    ));
+                }
+                Some(before) => {
+                    let indices: std::collections::BTreeSet<u32> =
+                        before.keys().chain(components.keys()).copied().collect();
+                    for index in indices {
+                        let (component, shape) = info(index);
+                        let head = format!(
+                            "{{\"entity\":{},\"component\":{}",
+                            quoted(&named),
+                            quoted(&component)
+                        );
+                        let entry = match (before.get(&index), components.get(&index)) {
+                            (Some(va), Some(vb)) => {
+                                let mut fields = Vec::new();
+                                field_changes("", va, vb, &shape, &mut fields);
+                                if fields.is_empty() {
+                                    continue;
+                                }
+                                format!("{head},\"fields\":[{}]}}", fields.join(","))
+                            }
+                            (None, Some(vb)) => {
+                                format!("{head},\"added\":{}}}", to_json(vb, &shape))
+                            }
+                            (Some(va), None) => {
+                                format!("{head},\"removed\":{}}}", to_json(va, &shape))
+                            }
+                            (None, None) => continue,
+                        };
+                        changed.push((named.clone(), index, entry));
+                    }
+                }
+            }
+        }
+        for entity in a.entities.keys() {
+            if !b.entities.contains_key(entity) {
+                despawned.push(name(*entity, &a, &b));
+            }
+        }
+        spawned.sort();
+        despawned.sort();
+        changed.sort_by(|x, y| (&x.0, x.1).cmp(&(&y.0, y.1)));
+
+        // Relations, by path, then pair names.
+        let mut added = Vec::new();
+        let mut removed = Vec::new();
+        let mut moved = Vec::new();
+        let paths: std::collections::BTreeSet<&'static str> = a
+            .relations
+            .keys()
+            .chain(b.relations.keys())
+            .copied()
+            .collect();
+        let empty = BTreeMap::new();
+        for path in paths {
+            let shape = registry
+                .components
+                .relations
+                .reflections()
+                .find(|r| r.path == path)
+                .map(|r| (r.data_schema)().shape)
+                .ok_or_else(|| LoadError::UnknownType {
+                    path: path.to_owned(),
+                })?;
+            let before = a.relations.get(path).unwrap_or(&empty);
+            let after = b.relations.get(path).unwrap_or(&empty);
+            let pair = |(source, target): (u64, u64)| {
+                format!(
+                    "{{\"relation\":{},\"source\":{},\"target\":{}",
+                    quoted(path),
+                    quoted(&name(source, &a, &b)),
+                    quoted(&name(target, &a, &b))
+                )
+            };
+            for (key, data) in after {
+                match before.get(key) {
+                    None => added.push(format!(
+                        "{},\"data\":{}}}",
+                        pair(*key),
+                        to_json(data, &shape)
+                    )),
+                    Some(old) if old != data => moved.push(format!(
+                        "{},\"from\":{},\"to\":{}}}",
+                        pair(*key),
+                        to_json(old, &shape),
+                        to_json(data, &shape)
+                    )),
+                    Some(_) => {}
+                }
+            }
+            for key in before.keys() {
+                if !after.contains_key(key) {
+                    removed.push(format!("{}}}", pair(*key)));
+                }
+            }
+        }
+        added.sort();
+        removed.sort();
+        moved.sort();
+
+        // Resources, by name.
+        let mut resources: Vec<(String, String)> = Vec::new();
+        let ids: std::collections::BTreeSet<StableTypeId> = a
+            .resources
+            .keys()
+            .chain(b.resources.keys())
+            .copied()
+            .collect();
+        for id in ids {
+            let schema = registry
+                .reflected_resources
+                .iter()
+                .map(|r| (r.schema)())
+                .find(|s| s.stable_id() == id)
+                .ok_or_else(|| LoadError::UnknownType {
+                    path: format!("stable id {:016x}", id.0),
+                })?;
+            let head = format!("{{\"resource\":{}", quoted(schema.name));
+            let entry = match (a.resources.get(&id), b.resources.get(&id)) {
+                (Some(va), Some(vb)) => {
+                    let mut fields = Vec::new();
+                    field_changes("", va, vb, &schema.shape, &mut fields);
+                    if fields.is_empty() {
+                        continue;
+                    }
+                    format!("{head},\"fields\":[{}]}}", fields.join(","))
+                }
+                (None, Some(vb)) => format!("{head},\"added\":{}}}", to_json(vb, &schema.shape)),
+                (Some(va), None) => format!("{head},\"removed\":{}}}", to_json(va, &schema.shape)),
+                (None, None) => continue,
+            };
+            resources.push((schema.name.to_owned(), entry));
+        }
+        resources.sort();
+
+        // Signals: sent if only in the later snapshot, delivered if only in the earlier.
+        let signal = |s: &SignalRecord| -> Result<(u64, String, String), LoadError> {
+            let schema = registry
+                .reflected_signals
+                .iter()
+                .map(|r| (r.schema)())
+                .find(|schema| schema.stable_id() == s.stable_id)
+                .ok_or_else(|| LoadError::UnknownType {
+                    path: format!("stable id {:016x}", s.stable_id.0),
+                })?;
+            let entity = name(s.entity, &a, &b);
+            Ok((
+                s.due,
+                entity.clone(),
+                format!(
+                    "{{\"signal\":{},\"entity\":{},\"due\":{},\"payload\":{}}}",
+                    quoted(schema.name),
+                    quoted(&entity),
+                    s.due,
+                    to_json(&s.value, &schema.shape)
+                ),
+            ))
+        };
+        let mut sent = Vec::new();
+        for s in &b.signals {
+            if !a.signals.contains(s) {
+                sent.push(signal(s)?);
+            }
+        }
+        let mut delivered = Vec::new();
+        for s in &a.signals {
+            if !b.signals.contains(s) {
+                delivered.push(signal(s)?);
+            }
+        }
+        sent.sort();
+        delivered.sort();
+
+        let list = |items: Vec<String>| format!("[{}]", items.join(","));
+        Ok(format!(
+            "{{\"from\":{from},\"to\":{to},\"spawned\":{},\"despawned\":{},\"changed\":{},\"relations\":{{\"added\":{},\"removed\":{},\"changed\":{}}},\"resources\":{},\"signals\":{{\"sent\":{},\"delivered\":{}}}}}",
+            list(spawned.into_iter().map(|(_, s)| s).collect()),
+            list(despawned.iter().map(|d| quoted(d)).collect()),
+            list(changed.into_iter().map(|(_, _, c)| c).collect()),
+            list(added),
+            list(removed),
+            list(moved),
+            list(resources.into_iter().map(|(_, r)| r).collect()),
+            list(sent.into_iter().map(|(_, _, s)| s).collect()),
+            list(delivered.into_iter().map(|(_, _, s)| s).collect()),
+        ))
+    }
+}
