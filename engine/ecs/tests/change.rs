@@ -503,3 +503,38 @@ fn the_query_language_says_added_and_changed_against_a_tick_it_is_given() {
         "a changed term needs a tick to compare against"
     );
 }
+
+#[test]
+fn a_batch_spawned_over_many_chunks_is_added_in_every_one() {
+    use engine_ecs::dsl::DslQuery;
+    let mut world = World::new();
+    world.spawn((Position(0.0), Velocity(0.0), Health(0)));
+    let before = world.change_tick();
+    // Enough rows to fill several chunks, with chunk-tracked and row-tracked components.
+    let made =
+        world.spawn_batch((0..5_000).map(|i| (Position(f64::from(i)), Velocity(0.0), Health(1))));
+    assert!(
+        world.chunk_stats().len() >= 3,
+        "the batch spans several chunks"
+    );
+    let since = |text: &str, tick: u64| {
+        DslQuery::parse(&world, text)
+            .unwrap()
+            .count_since(&world, tick)
+    };
+    // Chunk ticks cover the whole chunk, so the row spawned first shares the batch's first chunk and
+    // counts too; the row-tracked Health tells rows apart.
+    for (text, rows) in [
+        ("added Position", 5_001),
+        ("changed Velocity", 5_001),
+        ("added Health", 5_000),
+    ] {
+        assert_eq!(since(text, before), rows, "{text}");
+    }
+    // Nothing is new to a reader that has seen the batch.
+    let after = world.change_tick();
+    for text in ["added Position", "changed Velocity", "added Health"] {
+        assert_eq!(since(text, after), 0, "{text}");
+    }
+    assert_eq!(made.len(), 5_000);
+}

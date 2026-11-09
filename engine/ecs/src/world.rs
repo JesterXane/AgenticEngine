@@ -1256,9 +1256,11 @@ impl World {
                     tick,
                 };
                 bundle.write(&mut writer);
-                writer.row.finish(entity, tick);
+                writer.row.finish_in_batch(entity, tick);
                 made.push(entity);
             }
+            // The chunk's ticks, once for every row the batch put in it.
+            chunk.mark_all_added(layout, tick);
             archetype.chunk_filled(chunk_index);
         }
     }

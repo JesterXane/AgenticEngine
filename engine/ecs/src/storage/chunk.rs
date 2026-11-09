@@ -728,11 +728,16 @@ impl Chunk {
     #[inline]
     pub(crate) fn mark_changed(&self, layout: &ChunkLayout, index: u32, tick: u64) {
         let at = self.chunk_ticks_at(layout, index);
-        // SAFETY: as in `ticks`, and the condition above makes this the only access.
+        // SAFETY: as in `ticks`, and the condition above makes this the only access. A tick already
+        // as late is left alone, so a run of writes in one chunk reads it and writes it once.
         unsafe {
-            let mut ticks = at.read();
-            ticks.changed = ticks.changed.max(tick);
-            at.write(ticks);
+            let ticks = at.read();
+            if ticks.changed < tick {
+                at.write(Ticks {
+                    changed: tick,
+                    ..ticks
+                });
+            }
         }
     }
 
@@ -746,8 +751,22 @@ impl Chunk {
     #[inline]
     fn merge_ticks(&self, layout: &ChunkLayout, index: u32, other: Ticks) {
         let at = self.chunk_ticks_at(layout, index);
-        // SAFETY: as in `mark_changed`.
-        unsafe { at.write(at.read().latest(other)) }
+        // SAFETY: as in `mark_changed`; ticks already as late are left alone.
+        unsafe {
+            let now = at.read();
+            let latest = now.latest(other);
+            if latest != now {
+                at.write(latest);
+            }
+        }
+    }
+
+    /// Records an addition at `tick` in every ticked component's chunk ticks, once for a chunk a batch
+    /// filled. The condition is `mark_changed`'s.
+    pub(crate) fn mark_all_added(&self, layout: &ChunkLayout, tick: u64) {
+        for index in 0..layout.ticked.len() as u32 {
+            self.mark_added(layout, index, tick);
+        }
     }
 
     /// A row's tick pair for a tracked component. The row is below the capacity.
@@ -1097,9 +1116,14 @@ impl RowWriter<'_> {
     /// Panics unless every column was written.
     #[inline]
     pub fn finish(self, entity: Entity, tick: u64) -> u32 {
-        for index in 0..self.layout.ticked.len() as u32 {
-            self.chunk.mark_added(self.layout, index, tick);
-        }
+        self.chunk.mark_all_added(self.layout, tick);
+        self.finish_in_batch(entity, tick)
+    }
+
+    /// As [`RowWriter::finish`], for a row of a batch: its own tracked ticks are written, and the chunk's
+    /// are left for the batch to mark once with [`Chunk::mark_all_added`] when it has filled the chunk.
+    #[inline]
+    pub(crate) fn finish_in_batch(self, entity: Entity, tick: u64) -> u32 {
         for tracked in 0..self.layout.tracked.len() as u32 {
             // SAFETY: `begin_row` checked the row is below the capacity, and its ticks are written
             // here, before it joins the chunk.
