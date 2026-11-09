@@ -4,13 +4,9 @@
 //! `tests/window.rs`. Native only.
 
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(dead_code)]
-#[path = "../src/audio_native.rs"]
-mod audio_native;
-
-#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     use engine_audio::{AudioConfig, AudioState, BusDesc, Gain, OutputSettings, Source};
+    use engine_host::audio_native;
     use std::time::{Duration, Instant};
 
     let config = AudioConfig::new(vec![BusDesc::root("master")]);
@@ -18,7 +14,11 @@ fn main() {
         audio_native::NativeOutput::start(&config, Vec::new(), &OutputSettings::default())
             .expect("a valid config");
     if output.state() != AudioState::Running {
-        eprintln!("audio_device: no running output ({:?}, {:?})", output.state(), output.error());
+        eprintln!(
+            "audio_device: no running output ({:?}, {:?})",
+            output.state(),
+            output.error()
+        );
         std::process::exit(1);
     }
     let rate = output.sample_rate().expect("a running output has a rate");

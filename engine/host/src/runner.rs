@@ -1,6 +1,7 @@
 //! The loop's logic, without a window: clock, pacer, input, fit and focus.
 
 use crate::game::{Config, Game};
+use engine_audio::AudioState;
 use engine_platform::input::{ActionMap, InputEvent};
 use engine_platform::timing::{Clock, FixedStep, Frame, Pacer};
 use engine_platform::viewport::{SafeArea, Viewport, fit};
@@ -17,6 +18,14 @@ pub struct Runner<G: Game, C: Clock> {
     surface: (u32, u32),
     safe_area: SafeArea,
     focused: bool,
+    /// The game's audio output, once started (native only, for now).
+    #[cfg(not(target_arch = "wasm32"))]
+    audio: Option<crate::audio_native::NativeOutput>,
+    /// Whether audio was started (or refused), so it starts once.
+    #[cfg(not(target_arch = "wasm32"))]
+    audio_tried: bool,
+    /// The last audio state reported to the game.
+    audio_state: Option<AudioState>,
 }
 
 impl<G: Game, C: Clock> Runner<G, C> {
@@ -40,6 +49,11 @@ impl<G: Game, C: Clock> Runner<G, C> {
             surface: (surface_width, surface_height),
             safe_area: SafeArea::ZERO,
             focused: true,
+            #[cfg(not(target_arch = "wasm32"))]
+            audio: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            audio_tried: false,
+            audio_state: None,
         }
     }
 
@@ -108,6 +122,11 @@ impl<G: Game, C: Clock> Runner<G, C> {
             self.map.handle(InputEvent::FocusLost);
         }
         self.game.focus_changed(focused);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(audio) = &mut self.audio {
+            audio.set_focused(focused);
+        }
+        self.report_audio();
     }
 
     pub fn wants_quit(&self) -> bool {
@@ -122,7 +141,66 @@ impl<G: Game, C: Clock> Runner<G, C> {
             self.game.step(&input);
         }
         self.game.draw(frame.alpha, &self.viewport);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(audio) = &mut self.audio {
+            audio.update();
+        }
+        self.report_audio();
         frame
+    }
+
+    /// Starts the game's audio on `backend` if [`Game::audio`] asks for it: `run` passes
+    /// cpal's default device. Only the first call does anything. An invalid setup is reported
+    /// to the game as `Failed` and printed; a failed device gives a silent output.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start_audio_with<B: crate::audio_native::Backend>(&mut self, backend: B) {
+        if self.audio_tried {
+            return;
+        }
+        self.audio_tried = true;
+        let Some(setup) = self.game.audio() else {
+            return;
+        };
+        use crate::audio_native::NativeOutput;
+        match NativeOutput::start_with(backend, &setup.config, setup.pcm, &setup.settings) {
+            Ok((mut output, sender)) => {
+                if !self.focused {
+                    output.set_focused(false);
+                }
+                let info = crate::audio::AudioInfo {
+                    sample_rate: output.sample_rate(),
+                    buffer_frames: output.buffer_frames(),
+                };
+                if let Some(error) = output.error() {
+                    eprintln!("engine-host: audio output: {}", error.0);
+                }
+                self.audio = Some(output);
+                self.game.audio_started(sender, info);
+            }
+            Err(error) => {
+                eprintln!("engine-host: audio setup refused: {error}");
+                self.audio_state = Some(AudioState::Failed);
+                self.game.audio_state_changed(AudioState::Failed);
+            }
+        }
+        self.report_audio();
+    }
+
+    /// The audio state last reported to the game; `None` before audio starts or without it.
+    pub fn audio_state(&self) -> Option<AudioState> {
+        self.audio_state
+    }
+
+    /// Tells the game when its audio state changes.
+    fn report_audio(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(audio) = &self.audio {
+            let state = audio.state();
+            if self.audio_state != Some(state) {
+                self.audio_state = Some(state);
+                self.game.audio_state_changed(state);
+            }
+        }
     }
 
     /// The frame was presented (or there's nothing to present it to yet): tells the game, so it

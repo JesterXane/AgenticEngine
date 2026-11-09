@@ -17,11 +17,16 @@ Layer 6 of `SPEC.md`. Part A is the mixer: a pure graph (no device code), a reco
 - **Recording sink** (`engine_testkit::audio::RecordingSink`): logs each command (through the byte encoding), records every sample, hashes them with `StateHash`, and has numeric checks (`peak`, `max_step`, `first_at_or_above`, `to_db`). DSP maths uses the pinned `libm =0.2.16`.
 - **Native output** (`engine-host`, `audio_native::NativeOutput`): `start(config, pcm, settings)` opens the default device, builds the graph at its rate and returns a `Sender`. `set_focused` and `update` drive the lifecycle. Behind a `Backend` trait for tests.
 
-## Proposed (my details, built; to confirm with the owner)
+## Decided (`DECISIONS.md`, 2026-11-09, "Track G wave 1, the builders' questions")
+
+- **Equal-power pan** for each voice (`pan_gains`, `Command::Play`'s `pan`, `Command::VoicePan`, `Sender::play_panned`), by the Web Audio `StereoPannerNode` law for a mono input (Editor's Draft, section 6.3.3, opened Nov 9, 2026): `x = (pan + 1) / 2`, `gainL = cos(x * pi / 2)`, `gainR = sin(x * pi / 2)`. Pan runs from -1 (left) to 1 (right); the centre, the default, is about -3 dB on each side. My details: pan is clamped, NaN is the centre, and a pan change ramps the two gains over the ramp time.
+- **Audio through `Game` and `run`** (`engine-host`, `audio`): a game returns an `AudioSetup` (config, PCM buffers, `OutputSettings`) from `Game::audio`. Natively, `run` starts the output on the default device once, before the first frame (`Runner::start_audio_with`), and calls `Game::audio_started` with the `Sender` and an `AudioInfo` (rate, buffer size). The runner passes focus changes to the output and updates it every frame, and calls `Game::audio_state_changed` on each change of state (also the first). An invalid setup reports `Failed` and prints the reason. On the web nothing starts yet.
+- **PCM into a running graph** waits for part C.
+- **The builder's details below**, accepted as built:
 
 - Exactly one bus has no parent; it feeds the output.
 - Sends and sidechain keys take a bus's output after its gain and mute (post-fader).
-- Sources are mono and play equally on both channels; there is no pan yet (see Open).
+- Sources are mono, panned by the law above.
 - A voice starts at full gain on its frame; `Stop` and stealing ramp it out. "Quietest" compares voices' gain targets. Room is kept for the cap plus as many voices fading out; if every slot is busy, the fading voice nearest silence is cut.
 - Untimed commands, and times already rendered, take effect at the next block. Up to 1024 commands wait for their frame (`PENDING_CAPACITY`); the native queue holds 1024.
 - Snapshot values move in their own units (linear gain), as straight ramps between curve points at each piece of a block. A zero duration moves in one 5 ms ramp. A direct command takes its value out of a running move.
@@ -31,14 +36,11 @@ Layer 6 of `SPEC.md`. Part A is the mixer: a pure graph (no device code), a reco
 
 ## Open
 
-- Pan law for mono sources and bus balance (equal-power or another), and whether part A has pan at all.
-- How PCM reaches a running graph (today only before start, `Graph::add_pcm` or `NativeOutput::start`'s `pcm`); part C's file playback needs an answer.
-- Whether the host owns audio through `Game` and `run` (automatic focus and update) or the game owns its `NativeOutput`, as now.
+- Bus balance (a pan on a stereo bus). Only voices pan now. The Web Audio `StereoPannerNode`'s stereo law (same section) is one option.
 - The web output: the worklet path, its xtask build step and `worklet.js`, wait for prototype 10 (`prototypes/p10-audio-worklet/README.md`). The web unlock glue (context, listeners, session type) comes with it.
-- `engine-host`'s `lib.rs` doesn't declare `audio_native` yet; its tests compile the file directly (`#[path]`).
 
 ## Tests (written, not yet run)
 
-- `engine/audio/tests/`: `config.rs`, `adapter.rs`, `voices.rs`, `buses.rs`, `compressor.rs`, `snapshots.rs`, `commands.rs`, `no_alloc.rs` (a counting allocator), `lifecycle.rs` (a fake context), `settings.rs`. Goldens `VOICES_GOLDEN`, `BUSES_GOLDEN` and `COMPRESSOR_GOLDEN` are recorded on first run.
+- `engine/audio/tests/`: `config.rs`, `adapter.rs`, `voices.rs`, `buses.rs`, `compressor.rs`, `snapshots.rs`, `commands.rs`, `no_alloc.rs` (a counting allocator), `lifecycle.rs` (a fake context), `settings.rs`, `pan.rs`. Level tests play voices hard left (pan -1, a left gain of exactly 1) so levels read exactly. Goldens `VOICES_GOLDEN`, `BUSES_GOLDEN`, `COMPRESSOR_GOLDEN` and `PAN_GOLDEN` are recorded on first run.
 - `engine/testkit/tests/audio.rs`: the sink.
-- `engine/host/tests/audio_output.rs` (a fake device) and `audio_device.rs` (the real default device, 1 s, `harness = false`).
+- `engine/host/tests/audio_output.rs` (a fake device), `audio_hookup.rs` (`Game` and the runner on a fake device) and `audio_device.rs` (the real default device, 1 s, `harness = false`).

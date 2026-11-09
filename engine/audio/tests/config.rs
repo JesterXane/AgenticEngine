@@ -61,7 +61,10 @@ fn a_tree_needs_exactly_one_root() {
 
 #[test]
 fn unknown_parents_send_targets_and_keys_are_rejected() {
-    let parent = AudioConfig::new(vec![BusDesc::root("master"), BusDesc::child("sfx", "mastr")]);
+    let parent = AudioConfig::new(vec![
+        BusDesc::root("master"),
+        BusDesc::child("sfx", "mastr"),
+    ]);
     assert_eq!(
         parent.layout().unwrap_err(),
         ConfigError::UnknownParent {

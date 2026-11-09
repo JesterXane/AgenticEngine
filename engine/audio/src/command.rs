@@ -5,7 +5,7 @@
 //! Record layout (my design), little-endian:
 //! - byte 0: the command's tag; byte 1: 1 if a time follows, else 0; bytes 8..16: the time,
 //!   in sample frames since the graph started;
-//! - bytes 16..64: the command's fields, as `encode` writes them.
+//! - bytes 16..64: the command's fields, as `encode` writes them (`Play`'s pan at 40..44).
 
 use crate::config::{BusId, SendId, SnapshotId};
 use crate::gain::Gain;
@@ -29,19 +29,40 @@ pub enum CompressorParam {
 /// One change to the mixer. Gains ramp over the config's ramp time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
-    /// Starts a voice on a bus. Past the voice cap it steals the quietest, then the oldest.
+    /// Starts a voice on a bus at a pan in [-1 (left), 1 (right)], 0 the centre. Past the
+    /// voice cap it steals the quietest, then the oldest.
     Play {
         voice: VoiceId,
         source: Source,
         bus: BusId,
         gain: Gain,
+        pan: f32,
     },
     /// Ramps a voice out and frees it.
-    Stop { voice: VoiceId },
-    VoiceGain { voice: VoiceId, gain: Gain },
-    BusGain { bus: BusId, gain: Gain },
-    BusMute { bus: BusId, muted: bool },
-    SendGain { send: SendId, gain: Gain },
+    Stop {
+        voice: VoiceId,
+    },
+    VoiceGain {
+        voice: VoiceId,
+        gain: Gain,
+    },
+    /// Moves a voice's pan, ramped like a gain.
+    VoicePan {
+        voice: VoiceId,
+        pan: f32,
+    },
+    BusGain {
+        bus: BusId,
+        gain: Gain,
+    },
+    BusMute {
+        bus: BusId,
+        muted: bool,
+    },
+    SendGain {
+        send: SendId,
+        gain: Gain,
+    },
     /// Sets a value of the `effect`-th effect in a bus's chain.
     Compressor {
         bus: BusId,
@@ -76,6 +97,7 @@ const BUS_MUTE: u8 = 5;
 const SEND_GAIN: u8 = 6;
 const COMPRESSOR: u8 = 7;
 const SNAPSHOT: u8 = 8;
+const VOICE_PAN: u8 = 9;
 
 const SINE: u8 = 1;
 const NOISE: u8 = 2;
@@ -164,11 +186,13 @@ pub fn encode(command: &Command, at: Option<u64>) -> [u8; COMMAND_BYTES] {
             source,
             bus,
             gain,
+            pan,
         } => {
             w.u8(0, PLAY);
             w.u32(20, voice.0);
             w.u16(24, bus.0);
             w.f32(28, gain.as_linear());
+            w.f32(40, pan);
             match source {
                 Source::Sine { hz } => {
                     w.u8(16, SINE);
@@ -192,6 +216,11 @@ pub fn encode(command: &Command, at: Option<u64>) -> [u8; COMMAND_BYTES] {
             w.u8(0, VOICE_GAIN);
             w.u32(16, voice.0);
             w.f32(20, gain.as_linear());
+        }
+        Command::VoicePan { voice, pan } => {
+            w.u8(0, VOICE_PAN);
+            w.u32(16, voice.0);
+            w.f32(20, pan);
         }
         Command::BusGain { bus, gain } => {
             w.u8(0, BUS_GAIN);
@@ -258,6 +287,7 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
             voice: VoiceId(r.u32(20)),
             bus: BusId(r.u16(24)),
             gain: r.gain(28),
+            pan: r.f32(40),
             source: match r.u8(16) {
                 SINE => Source::Sine { hz: r.f32(32) },
                 NOISE => Source::Noise { seed: r.u64(32) },
@@ -273,6 +303,10 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
         VOICE_GAIN => Command::VoiceGain {
             voice: VoiceId(r.u32(16)),
             gain: r.gain(20),
+        },
+        VOICE_PAN => Command::VoicePan {
+            voice: VoiceId(r.u32(16)),
+            pan: r.f32(20),
         },
         BUS_GAIN => Command::BusGain {
             bus: BusId(r.u16(16)),

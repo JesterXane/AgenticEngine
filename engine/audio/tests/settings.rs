@@ -24,6 +24,13 @@ fn session_types_use_the_audio_session_names() {
     let names: Vec<_> = SessionType::ALL.iter().map(|s| s.as_str()).collect();
     assert_eq!(
         names,
-        ["auto", "playback", "transient", "transient-solo", "ambient", "play-and-record"]
+        [
+            "auto",
+            "playback",
+            "transient",
+            "transient-solo",
+            "ambient",
+            "play-and-record"
+        ]
     );
 }

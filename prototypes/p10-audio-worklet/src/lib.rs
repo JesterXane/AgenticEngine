@@ -51,7 +51,10 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn p10_init(rate: u32) -> u32 {
-    let config = AudioConfig::new(vec![BusDesc::root("master"), BusDesc::child("tone", "master")]);
+    let config = AudioConfig::new(vec![
+        BusDesc::root("master"),
+        BusDesc::child("tone", "master"),
+    ]);
     let Ok(mut graph) = Graph::new(&config, rate) else {
         return 0;
     };
@@ -63,6 +66,7 @@ pub extern "C" fn p10_init(rate: u32) -> u32 {
             source: Source::Sine { hz: 440.0 },
             bus: tone,
             gain: Gain::db(-12.0),
+            pan: 0.0,
         },
         Some(0),
     );
@@ -104,6 +108,7 @@ pub extern "C" fn p10_tone(hz: f32, db: f32) {
                 source: Source::Sine { hz },
                 bus: tone,
                 gain: Gain::db(db),
+                pan: 0.0,
             },
             None,
         );

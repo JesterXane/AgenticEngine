@@ -1,6 +1,8 @@
 //! The mixer graph: voices into a bus tree, rendered in fixed 128-frame stereo blocks at the
 //! device's rate (`DECISIONS.md`, 2026-11-09, M3-Q6 (a)), adapted to any callback size.
 //!
+//! Voices are mono, panned by the equal-power law (`crate::pan`).
+//!
 //! Each block is split at the frames where timed commands fall, so a command takes effect on
 //! exactly its frame (M3-Q13 (b)). Within a piece, voices add into their buses, then every
 //! bus runs in the layout's order: its compressors, its gain and mute, then its output goes to
@@ -14,6 +16,7 @@ use crate::command::{Command, CompressorParam, decode};
 use crate::compressor::Compressor;
 use crate::config::{AudioConfig, BusId, ConfigError, Layout, Target};
 use crate::gain::{Gain, Ramp};
+use crate::pan::pan_gains;
 use crate::queue::Consumer;
 use crate::source::{Oscillator, PcmId, Source, VoiceId};
 use engine_core::ease::Ease;
@@ -44,6 +47,9 @@ struct Voice {
     bus: u16,
     oscillator: Oscillator,
     gain: Ramp,
+    /// The pan's left and right gains, ramped separately.
+    left: Ramp,
+    right: Ramp,
     stopping: bool,
     /// When it started, for stealing the oldest.
     started: u64,
@@ -119,7 +125,11 @@ fn frames(seconds: f32, rate: u32) -> u64 {
     }
 }
 
-fn param<'a>(buses: &'a mut [Bus], sends: &'a mut [SendState], target: Target) -> Option<&'a mut Ramp> {
+fn param<'a>(
+    buses: &'a mut [Bus],
+    sends: &'a mut [SendState],
+    target: Target,
+) -> Option<&'a mut Ramp> {
     match target {
         Target::BusGain(b) => buses.get_mut(b.0 as usize).map(|b| &mut b.gain),
         Target::SendGain(s) => sends.get_mut(s.0 as usize).map(|s| &mut s.gain),
@@ -163,7 +173,11 @@ impl Graph {
             .enumerate()
             .map(|(i, plan)| {
                 let first = layout.sends.iter().position(|s| s.from.0 as usize == i);
-                let count = layout.sends.iter().filter(|s| s.from.0 as usize == i).count();
+                let count = layout
+                    .sends
+                    .iter()
+                    .filter(|s| s.from.0 as usize == i)
+                    .count();
                 let start = first.unwrap_or(0);
                 Bus {
                     samples: [0.0; BLOCK_SAMPLES],
@@ -332,8 +346,8 @@ impl Graph {
                     break;
                 };
                 let y = sample * voice.gain.next();
-                bus.samples[2 * f] += y;
-                bus.samples[2 * f + 1] += y;
+                bus.samples[2 * f] += y * voice.left.next();
+                bus.samples[2 * f + 1] += y * voice.right.next();
                 if voice.stopping && voice.gain.settled() {
                     ended = true;
                     break;
@@ -352,7 +366,8 @@ impl Graph {
             let b = self.layout.order()[i].0 as usize;
             for c in 0..self.buses[b].compressors.len() {
                 let key = self.buses[b].compressors[c].key.unwrap_or(b as u16) as usize;
-                self.scratch[range.clone()].copy_from_slice(&self.buses[key].samples[range.clone()]);
+                self.scratch[range.clone()]
+                    .copy_from_slice(&self.buses[key].samples[range.clone()]);
                 let bus = &mut self.buses[b];
                 let compressor = &mut bus.compressors[c];
                 for f in from..to {
@@ -461,7 +476,8 @@ impl Graph {
                 source,
                 bus,
                 gain,
-            } => self.play(voice, source, bus, gain),
+                pan,
+            } => self.play(voice, source, bus, gain, pan),
             Command::Stop { voice } => {
                 let ramp = self.ramp;
                 let stopped = match self.voice_mut(voice) {
@@ -480,6 +496,14 @@ impl Graph {
                 let ramp = self.ramp;
                 if let Some(v) = self.voice_mut(voice) {
                     v.gain.set(gain.as_linear(), ramp);
+                }
+            }
+            Command::VoicePan { voice, pan } => {
+                let ramp = self.ramp;
+                let (l, r) = pan_gains(pan);
+                if let Some(v) = self.voice_mut(voice) {
+                    v.left.set(l, ramp);
+                    v.right.set(r, ramp);
                 }
             }
             Command::BusGain { bus, gain } => self.set(Target::BusGain(bus), gain.as_linear()),
@@ -551,8 +575,9 @@ impl Graph {
         self.snapshot.active = true;
     }
 
-    fn play(&mut self, id: VoiceId, source: Source, bus: BusId, gain: Gain) {
-        let bad_buffer = matches!(source, Source::Pcm { buffer } if buffer.0 as usize >= self.pcm.len());
+    fn play(&mut self, id: VoiceId, source: Source, bus: BusId, gain: Gain, pan: f32) {
+        let bad_buffer =
+            matches!(source, Source::Pcm { buffer } if buffer.0 as usize >= self.pcm.len());
         if bus.0 as usize >= self.buses.len() || bad_buffer {
             self.stats.invalid += 1;
             return;
@@ -577,11 +602,14 @@ impl Graph {
                 }
             }
         };
+        let (left, right) = pan_gains(pan);
         self.voices[slot] = Some(Voice {
             id,
             bus: bus.0,
             oscillator: Oscillator::new(source, self.rate),
             gain: Ramp::new(gain.as_linear()),
+            left: Ramp::new(left),
+            right: Ramp::new(right),
             stopping: false,
             started: self.started,
         });

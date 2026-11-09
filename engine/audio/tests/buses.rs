@@ -6,6 +6,9 @@ use engine_testkit::audio::{RecordingSink, max_step};
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 const RATE: u32 = 48_000;
+/// Voices play hard left (pan -1), where the left gain is exactly 1, so levels read exactly
+/// on the left channel; centred and panned playback is tested in `pan.rs`.
+const LEFT: f32 = -1.0;
 const RAMP: usize = 240;
 
 fn ones(sink: &mut RecordingSink) -> Source {
@@ -44,18 +47,21 @@ fn a_declared_bus_gain_applies_from_the_first_frame() {
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let sfx = sink.layout().bus("sfx").unwrap();
     let source = ones(&mut sink);
-    sink.play(source, sfx, Gain::UNITY, Some(0));
+    sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(0));
     sink.render(256);
     assert_eq!(sink.left()[0], 0.25);
 }
 
 #[test]
 fn a_gain_change_reaches_its_value_after_the_ramp_without_a_click() {
-    let config = AudioConfig::new(vec![BusDesc::root("master"), BusDesc::child("sfx", "master")]);
+    let config = AudioConfig::new(vec![
+        BusDesc::root("master"),
+        BusDesc::child("sfx", "master"),
+    ]);
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let sfx = sink.layout().bus("sfx").unwrap();
     let source = ones(&mut sink);
-    sink.play(source, sfx, Gain::UNITY, Some(0));
+    sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(0));
     sink.send(
         Command::BusGain {
             bus: sfx,
@@ -71,7 +77,11 @@ fn a_gain_change_reaches_its_value_after_the_ramp_without_a_click() {
     assert_eq!(left[1000 + RAMP - 1], target, "reached after the ramp");
     assert!(left[1000 + RAMP..].iter().all(|&s| s == target));
     let bound = (1.0 - target) / RAMP as f32 + 1e-6;
-    assert!(max_step(&left) <= bound, "step {} above {bound}", max_step(&left));
+    assert!(
+        max_step(&left) <= bound,
+        "step {} above {bound}",
+        max_step(&left)
+    );
 }
 
 #[test]
@@ -81,7 +91,7 @@ fn the_ramp_time_is_a_setting() {
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let master = sink.layout().root();
     let source = ones(&mut sink);
-    sink.play(source, master, Gain::UNITY, Some(0));
+    sink.play_panned(source, master, Gain::UNITY, LEFT, Some(0));
     sink.send(
         Command::BusGain {
             bus: master,
@@ -104,9 +114,21 @@ fn mute_ramps_to_silence_and_back_keeping_the_gain() {
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let sfx = sink.layout().bus("sfx").unwrap();
     let source = ones(&mut sink);
-    sink.play(source, sfx, Gain::UNITY, Some(0));
-    sink.send(Command::BusMute { bus: sfx, muted: true }, Some(500));
-    sink.send(Command::BusMute { bus: sfx, muted: false }, Some(1500));
+    sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(0));
+    sink.send(
+        Command::BusMute {
+            bus: sfx,
+            muted: true,
+        },
+        Some(500),
+    );
+    sink.send(
+        Command::BusMute {
+            bus: sfx,
+            muted: false,
+        },
+        Some(1500),
+    );
     sink.render(3000);
     let left = sink.left();
     assert_eq!(left[499], 0.5);
@@ -125,7 +147,7 @@ fn a_muted_bus_starts_silent() {
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let sfx = sink.layout().bus("sfx").unwrap();
     let source = ones(&mut sink);
-    sink.play(source, sfx, Gain::UNITY, Some(0));
+    sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(0));
     sink.render(256);
     assert!(sink.left().iter().all(|&s| s == 0.0));
 }
@@ -143,8 +165,8 @@ fn child_buses_sum_into_their_parent_through_its_gain() {
     let steps = sink.layout().bus("steps").unwrap();
     let a = ones(&mut sink);
     let b = ones(&mut sink);
-    sink.play(a, music, Gain::UNITY, Some(0));
-    sink.play(b, steps, Gain::UNITY, Some(0));
+    sink.play_panned(a, music, Gain::UNITY, LEFT, Some(0));
+    sink.play_panned(b, steps, Gain::UNITY, LEFT, Some(0));
     sink.render(128);
     // (1 * 0.5 + 1 * 0.25) * 0.5
     assert_eq!(sink.left()[0], 0.375);
@@ -160,7 +182,7 @@ fn send_levels_add_up() {
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let sfx = sink.layout().bus("sfx").unwrap();
     let source = ones(&mut sink);
-    sink.play(source, sfx, Gain::linear(0.5), Some(0));
+    sink.play_panned(source, sfx, Gain::linear(0.5), LEFT, Some(0));
     sink.render(128);
     // Direct 0.5, plus 0.5 sent at 0.5 through verb at 0.5.
     assert_eq!(sink.left()[0], 0.625);
@@ -178,8 +200,14 @@ fn sends_are_taken_after_the_bus_gain_and_mute() {
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let sfx = sink.layout().bus("sfx").unwrap();
     let source = ones(&mut sink);
-    sink.play(source, sfx, Gain::UNITY, Some(0));
-    sink.send(Command::BusMute { bus: sfx, muted: true }, Some(128));
+    sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(0));
+    sink.send(
+        Command::BusMute {
+            bus: sfx,
+            muted: true,
+        },
+        Some(128),
+    );
     sink.render(1024);
     let left = sink.left();
     assert_eq!(left[0], 1.0, "0.5 direct and 0.5 sent");
@@ -206,7 +234,7 @@ fn send_gain_changes_ramp() {
         Some(0),
     );
     let source = ones(&mut sink);
-    sink.play(source, sfx, Gain::UNITY, Some(0));
+    sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(0));
     sink.send(
         Command::SendGain {
             send,
@@ -226,7 +254,7 @@ fn bad_bus_ids_are_counted_and_ignored() {
     let config = AudioConfig::new(vec![BusDesc::root("master")]);
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let source = ones(&mut sink);
-    sink.play(source, engine_audio::BusId(9), Gain::UNITY, Some(0));
+    sink.play_panned(source, engine_audio::BusId(9), Gain::UNITY, LEFT, Some(0));
     sink.render(128);
     assert!(sink.left().iter().all(|&s| s == 0.0));
     assert_eq!(sink.graph().stats().invalid, 1);
@@ -258,7 +286,18 @@ fn buses_golden() {
         },
         Some(2000),
     );
-    sink.send(Command::BusMute { bus: sfx, muted: true }, Some(6000));
+    sink.send(
+        Command::BusMute {
+            bus: sfx,
+            muted: true,
+        },
+        Some(6000),
+    );
     sink.render(9600);
-    assert_eq!(sink.hash(), BUSES_GOLDEN, "buses golden: {:#018x}", sink.hash());
+    assert_eq!(
+        sink.hash(),
+        BUSES_GOLDEN,
+        "buses golden: {:#018x}",
+        sink.hash()
+    );
 }

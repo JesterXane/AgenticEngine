@@ -7,7 +7,10 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 const RATE: u32 = 48_000;
 
 fn config() -> AudioConfig {
-    AudioConfig::new(vec![BusDesc::root("master"), BusDesc::child("sfx", "master")])
+    AudioConfig::new(vec![
+        BusDesc::root("master"),
+        BusDesc::child("sfx", "master"),
+    ])
 }
 
 #[test]
@@ -34,6 +37,7 @@ fn render_in(chunk: usize, total: usize) -> Vec<f32> {
                 source: Source::Noise { seed: 7 },
                 bus: sfx,
                 gain: Gain::db(-12.0),
+                pan: -0.6,
             },
             37,
         ),
@@ -43,6 +47,7 @@ fn render_in(chunk: usize, total: usize) -> Vec<f32> {
                 source: Source::Sine { hz: 440.0 },
                 bus: sfx,
                 gain: Gain::linear(0.5),
+                pan: 0.3,
             },
             300,
         ),
@@ -52,6 +57,7 @@ fn render_in(chunk: usize, total: usize) -> Vec<f32> {
                 source: Source::Pcm { buffer: pcm },
                 bus: sfx,
                 gain: Gain::UNITY,
+                pan: 0.0,
             },
             1000,
         ),

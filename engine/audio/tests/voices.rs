@@ -6,11 +6,17 @@ use engine_testkit::audio::{RecordingSink, max_step, peak};
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 const RATE: u32 = 48_000;
+/// Voices play hard left (pan -1), where the left gain is exactly 1, so levels read exactly
+/// on the left channel; centred and panned playback is tested in `pan.rs`.
+const LEFT: f32 = -1.0;
 /// 5 ms at 48 kHz.
 const RAMP: usize = 240;
 
 fn sink_with_cap(cap: u32) -> RecordingSink {
-    let mut config = AudioConfig::new(vec![BusDesc::root("master"), BusDesc::child("sfx", "master")]);
+    let mut config = AudioConfig::new(vec![
+        BusDesc::root("master"),
+        BusDesc::child("sfx", "master"),
+    ]);
     config.voice_cap = cap;
     RecordingSink::new(&config, RATE).unwrap()
 }
@@ -32,13 +38,13 @@ fn a_sound_starts_on_exactly_the_requested_frame() {
         let mut sink = sink();
         let sfx = sink.layout().bus("sfx").unwrap();
         let source = ones(&mut sink, 10_000);
-        sink.play(source, sfx, Gain::UNITY, Some(at));
+        sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(at));
         sink.render(2000);
         let left = sink.left();
         let first = left.iter().position(|&s| s != 0.0);
         assert_eq!(first, Some(at as usize), "start at frame {at}");
         assert_eq!(left[at as usize], 1.0);
-        assert_eq!(sink.right()[at as usize], 1.0, "mono sources play on both channels");
+        assert_eq!(sink.right()[at as usize], 0.0, "hard left");
     }
 }
 
@@ -48,8 +54,8 @@ fn several_times_inside_one_block_each_land_on_their_frame() {
     let sfx = sink.layout().bus("sfx").unwrap();
     let a = ones(&mut sink, 10_000);
     let b = ones(&mut sink, 10_000);
-    sink.play(a, sfx, Gain::linear(0.25), Some(130));
-    sink.play(b, sfx, Gain::linear(0.5), Some(200));
+    sink.play_panned(a, sfx, Gain::linear(0.25), LEFT, Some(130));
+    sink.play_panned(b, sfx, Gain::linear(0.5), LEFT, Some(200));
     sink.render(256);
     let left = sink.left();
     assert_eq!(left[129], 0.0);
@@ -64,7 +70,7 @@ fn an_untimed_command_starts_at_the_next_block() {
     let sfx = sink.layout().bus("sfx").unwrap();
     sink.render(100); // renders block 0 (frames 0..128) and hands out 100 of them
     let source = ones(&mut sink, 10_000);
-    sink.play(source, sfx, Gain::UNITY, None);
+    sink.play_panned(source, sfx, Gain::UNITY, LEFT, None);
     sink.render(300);
     let first = sink.left().iter().position(|&s| s != 0.0);
     assert_eq!(first, Some(128));
@@ -76,7 +82,7 @@ fn a_time_already_past_starts_at_the_next_block() {
     let sfx = sink.layout().bus("sfx").unwrap();
     sink.render(256);
     let source = ones(&mut sink, 10_000);
-    sink.play(source, sfx, Gain::UNITY, Some(10));
+    sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(10));
     sink.render(256);
     let first = sink.left().iter().position(|&s| s != 0.0);
     assert_eq!(first, Some(256));
@@ -87,12 +93,15 @@ fn stop_ramps_out_over_the_ramp_time() {
     let mut sink = sink();
     let sfx = sink.layout().bus("sfx").unwrap();
     let source = ones(&mut sink, 10_000);
-    let voice = sink.play(source, sfx, Gain::UNITY, Some(0));
+    let voice = sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(0));
     sink.send(Command::Stop { voice }, Some(1000));
     sink.render(2000);
     let left = sink.left();
     assert_eq!(left[999], 1.0);
-    assert!(left[1000] < 1.0 && left[1000] > 0.99, "the ramp starts at the stop");
+    assert!(
+        left[1000] < 1.0 && left[1000] > 0.99,
+        "the ramp starts at the stop"
+    );
     assert_eq!(left[1000 + RAMP - 1], 0.0, "silent after {RAMP} frames");
     assert!(left[1000 + RAMP..].iter().all(|&s| s == 0.0));
     let bound = 1.0 / RAMP as f32 + 1e-6;
@@ -105,7 +114,7 @@ fn a_pcm_voice_ends_with_its_buffer() {
     let mut sink = sink();
     let sfx = sink.layout().bus("sfx").unwrap();
     let source = ones(&mut sink, 50);
-    let voice = sink.play(source, sfx, Gain::UNITY, Some(10));
+    let voice = sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(10));
     sink.render(256);
     let left = sink.left();
     assert_eq!(left[59], 1.0);
@@ -118,11 +127,14 @@ fn a_pcm_voice_ends_with_its_buffer() {
 fn a_sine_has_the_requested_frequency_and_full_scale() {
     let mut sink = sink();
     let sfx = sink.layout().bus("sfx").unwrap();
-    sink.play(Source::Sine { hz: 480.0 }, sfx, Gain::UNITY, Some(0));
+    sink.play_panned(Source::Sine { hz: 480.0 }, sfx, Gain::UNITY, LEFT, Some(0));
     sink.render(RATE as usize);
     let left = sink.left();
     assert_eq!(left[0], 0.0, "it starts at phase 0");
-    let rising = left.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+    let rising = left
+        .windows(2)
+        .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+        .count();
     assert!((479..=480).contains(&rising), "{rising} cycles in 1 s");
     let p = peak(&left);
     assert!(p > 0.999 && p <= 1.0, "peak {p}");
@@ -133,7 +145,7 @@ fn seeded_noise_repeats_per_seed_and_stays_in_range() {
     let render = |seed: u64| {
         let mut sink = sink();
         let sfx = sink.layout().bus("sfx").unwrap();
-        sink.play(Source::Noise { seed }, sfx, Gain::UNITY, Some(0));
+        sink.play_panned(Source::Noise { seed }, sfx, Gain::UNITY, LEFT, Some(0));
         sink.render(4800);
         sink.left()
     };
@@ -148,9 +160,27 @@ fn seeded_noise_repeats_per_seed_and_stays_in_range() {
 fn the_cap_steals_the_quietest_voice() {
     let mut sink = sink_with_cap(2);
     let sfx = sink.layout().bus("sfx").unwrap();
-    let loud = sink.play(Source::Sine { hz: 100.0 }, sfx, Gain::linear(0.5), Some(0));
-    let quiet = sink.play(Source::Sine { hz: 200.0 }, sfx, Gain::linear(0.2), Some(0));
-    let new = sink.play(Source::Sine { hz: 300.0 }, sfx, Gain::linear(0.1), Some(128));
+    let loud = sink.play_panned(
+        Source::Sine { hz: 100.0 },
+        sfx,
+        Gain::linear(0.5),
+        LEFT,
+        Some(0),
+    );
+    let quiet = sink.play_panned(
+        Source::Sine { hz: 200.0 },
+        sfx,
+        Gain::linear(0.2),
+        LEFT,
+        Some(0),
+    );
+    let new = sink.play_panned(
+        Source::Sine { hz: 300.0 },
+        sfx,
+        Gain::linear(0.1),
+        LEFT,
+        Some(128),
+    );
     sink.render(1024);
     let graph = sink.graph();
     assert!(graph.is_playing(loud));
@@ -164,9 +194,27 @@ fn the_cap_steals_the_quietest_voice() {
 fn among_equally_quiet_voices_the_oldest_is_stolen() {
     let mut sink = sink_with_cap(2);
     let sfx = sink.layout().bus("sfx").unwrap();
-    let old = sink.play(Source::Sine { hz: 100.0 }, sfx, Gain::linear(0.3), Some(0));
-    let young = sink.play(Source::Sine { hz: 200.0 }, sfx, Gain::linear(0.3), Some(10));
-    let new = sink.play(Source::Sine { hz: 300.0 }, sfx, Gain::linear(0.3), Some(128));
+    let old = sink.play_panned(
+        Source::Sine { hz: 100.0 },
+        sfx,
+        Gain::linear(0.3),
+        LEFT,
+        Some(0),
+    );
+    let young = sink.play_panned(
+        Source::Sine { hz: 200.0 },
+        sfx,
+        Gain::linear(0.3),
+        LEFT,
+        Some(10),
+    );
+    let new = sink.play_panned(
+        Source::Sine { hz: 300.0 },
+        sfx,
+        Gain::linear(0.3),
+        LEFT,
+        Some(128),
+    );
     sink.render(1024);
     let graph = sink.graph();
     assert!(!graph.is_playing(old), "the oldest is stolen");
@@ -180,8 +228,8 @@ fn a_stolen_voice_fades_out_instead_of_clicking() {
     let sfx = sink.layout().bus("sfx").unwrap();
     let a = ones(&mut sink, 10_000);
     let b = ones(&mut sink, 10_000);
-    sink.play(a, sfx, Gain::linear(0.5), Some(0));
-    sink.play(b, sfx, Gain::linear(0.5), Some(500));
+    sink.play_panned(a, sfx, Gain::linear(0.5), LEFT, Some(0));
+    sink.play_panned(b, sfx, Gain::linear(0.5), LEFT, Some(500));
     sink.render(1500);
     let left = sink.left();
     assert_eq!(left[499], 0.5);
@@ -195,7 +243,13 @@ fn the_cap_holds_however_many_sounds_are_played() {
     let mut sink = sink_with_cap(3);
     let sfx = sink.layout().bus("sfx").unwrap();
     for i in 0..20u64 {
-        sink.play(Source::Noise { seed: i }, sfx, Gain::linear(0.1), Some(i * 7));
+        sink.play_panned(
+            Source::Noise { seed: i },
+            sfx,
+            Gain::linear(0.1),
+            LEFT,
+            Some(i * 7),
+        );
     }
     sink.render(4096);
     assert_eq!(sink.graph().voices(), 3);
@@ -207,7 +261,7 @@ fn voice_gain_changes_ramp() {
     let mut sink = sink();
     let sfx = sink.layout().bus("sfx").unwrap();
     let source = ones(&mut sink, 10_000);
-    let voice = sink.play(source, sfx, Gain::UNITY, Some(0));
+    let voice = sink.play_panned(source, sfx, Gain::UNITY, LEFT, Some(0));
     sink.send(
         Command::VoiceGain {
             voice,
@@ -246,5 +300,10 @@ fn voices_golden() {
     sink.play(Source::Pcm { buffer: pcm }, sfx, Gain::db(-3.0), Some(1500));
     sink.send(Command::Stop { voice: sine }, Some(4000));
     sink.render(9600);
-    assert_eq!(sink.hash(), VOICES_GOLDEN, "voices golden: {:#018x}", sink.hash());
+    assert_eq!(
+        sink.hash(),
+        VOICES_GOLDEN,
+        "voices golden: {:#018x}",
+        sink.hash()
+    );
 }

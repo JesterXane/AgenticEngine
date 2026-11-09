@@ -3,15 +3,12 @@
 //! step 7). Native only: the web output is a later step.
 #![cfg(not(target_arch = "wasm32"))]
 
-// `engine/host/src/lib.rs` doesn't declare the module yet (another session's uncommitted
-// changes are in that file), so the test compiles it in directly. Once `lib.rs` has
-// `pub mod audio_native;`, this becomes `use engine_host::audio_native::...`.
-#[allow(dead_code)]
-#[path = "../src/audio_native.rs"]
-mod audio_native;
-
-use audio_native::{Backend, DeviceInfo, ErrorFn, NativeOutput, OutputError, RenderFn, StreamControl};
-use engine_audio::{AudioConfig, AudioState, BusDesc, Gain, NativeLatency, OutputSettings, PcmId, Source};
+use engine_audio::{
+    AudioConfig, AudioState, BusDesc, Gain, NativeLatency, OutputSettings, PcmId, Source,
+};
+use engine_host::audio_native::{
+    Backend, DeviceInfo, ErrorFn, NativeOutput, OutputError, RenderFn, StreamControl,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -98,6 +95,9 @@ impl Backend for Fake {
     }
 }
 
+/// Voices play hard left (pan -1), where the left gain is exactly 1.
+const LEFT: f32 = -1.0;
+
 fn config() -> AudioConfig {
     AudioConfig::new(vec![BusDesc::root("master")])
 }
@@ -121,7 +121,12 @@ fn no_device_gives_a_silent_failed_output_not_a_panic() {
     assert_eq!(output.sample_rate(), None);
     // Everything still works, silently.
     for _ in 0..2000 {
-        sender.play(Source::Sine { hz: 440.0 }, engine_audio::BusId(0), Gain::UNITY, None);
+        sender.play(
+            Source::Sine { hz: 440.0 },
+            engine_audio::BusId(0),
+            Gain::UNITY,
+            None,
+        );
     }
     output.set_focused(false);
     output.update();
@@ -137,7 +142,11 @@ fn a_stream_that_cant_be_built_fails_silently() {
     fake.0.borrow_mut().refuse_build = true;
     let (output, _sender) = start(&fake, OutputSettings::default());
     assert_eq!(output.state(), AudioState::Failed);
-    assert_eq!(fake.0.borrow().builds, [Some(256), None], "the default was tried too");
+    assert_eq!(
+        fake.0.borrow().builds,
+        [Some(256), None],
+        "the default was tried too"
+    );
 }
 
 #[test]
@@ -156,10 +165,16 @@ fn the_output_asks_for_256_frames_and_plays_the_graph() {
     assert_eq!(output.buffer_frames(), Some(256));
     assert_eq!(fake.0.borrow().builds, [Some(256)]);
     assert_eq!(fake.0.borrow().plays, 1);
-    sender.play(Source::Pcm { buffer: PcmId(0) }, engine_audio::BusId(0), Gain::linear(0.5), Some(0));
+    sender.play_panned(
+        Source::Pcm { buffer: PcmId(0) },
+        engine_audio::BusId(0),
+        Gain::linear(0.5),
+        LEFT,
+        Some(0),
+    );
     let out = fake.pull(256);
     assert_eq!(out[0], 0.5);
-    assert_eq!(out[511], 0.5);
+    assert_eq!(out[510], 0.5);
     assert_eq!(output.frames_rendered(), 256);
 }
 
@@ -172,7 +187,13 @@ fn a_refused_fixed_size_falls_back_to_the_default() {
     assert_eq!(output.buffer_frames(), None);
     assert_eq!(fake.0.borrow().builds, [Some(256), None]);
     // The graph reached the second stream.
-    sender.play(Source::Pcm { buffer: PcmId(0) }, engine_audio::BusId(0), Gain::UNITY, Some(0));
+    sender.play_panned(
+        Source::Pcm { buffer: PcmId(0) },
+        engine_audio::BusId(0),
+        Gain::UNITY,
+        LEFT,
+        Some(0),
+    );
     assert_eq!(fake.pull(128)[0], 1.0);
 }
 
@@ -207,7 +228,13 @@ fn the_latency_setting_is_used() {
 fn losing_focus_ramps_to_silence_then_pauses_and_focus_resumes() {
     let fake = Fake::new();
     let (mut output, mut sender) = start(&fake, OutputSettings::default());
-    sender.play(Source::Pcm { buffer: PcmId(0) }, engine_audio::BusId(0), Gain::UNITY, Some(0));
+    sender.play_panned(
+        Source::Pcm { buffer: PcmId(0) },
+        engine_audio::BusId(0),
+        Gain::UNITY,
+        LEFT,
+        Some(0),
+    );
     assert_eq!(fake.pull(256)[0], 1.0);
     output.set_focused(false);
     output.update();
@@ -237,7 +264,11 @@ fn a_refused_resume_is_interrupted_and_retried_each_update() {
     assert_eq!(output.state(), AudioState::Interrupted);
     output.update();
     output.update();
-    assert_eq!(fake.0.borrow().plays, 4, "the start, the resume and two retries");
+    assert_eq!(
+        fake.0.borrow().plays,
+        4,
+        "the start, the resume and two retries"
+    );
     fake.0.borrow_mut().refuse_play = false;
     output.update();
     assert_eq!(output.state(), AudioState::Running);

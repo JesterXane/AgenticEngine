@@ -70,8 +70,20 @@ impl RecordingSink {
         self.graph.send(decoded, decoded_at);
     }
 
-    /// Plays a source on a new voice, numbered from 1.
+    /// Plays a source in the centre on a new voice, numbered from 1.
     pub fn play(&mut self, source: Source, bus: BusId, gain: Gain, at: Option<u64>) -> VoiceId {
+        self.play_panned(source, bus, gain, 0.0, at)
+    }
+
+    /// Plays a source at a pan in [-1 (left), 1 (right)] on a new voice.
+    pub fn play_panned(
+        &mut self,
+        source: Source,
+        bus: BusId,
+        gain: Gain,
+        pan: f32,
+        at: Option<u64>,
+    ) -> VoiceId {
         let voice = VoiceId(self.next_voice);
         self.next_voice += 1;
         self.send(
@@ -80,6 +92,7 @@ impl RecordingSink {
                 source,
                 bus,
                 gain,
+                pan,
             },
             at,
         );
@@ -137,16 +150,23 @@ fn describe_command(command: &Command) -> String {
             source,
             bus,
             gain,
+            pan,
         } => {
             let source = match source {
                 Source::Sine { hz } => format!("sine {hz:.2} Hz"),
                 Source::Noise { seed } => format!("noise seed {seed}"),
                 Source::Pcm { buffer } => format!("pcm {}", buffer.0),
             };
-            format!("play voice {} {source} on bus {} at {}", voice.0, bus.0, db(*gain))
+            format!(
+                "play voice {} {source} on bus {} at {} pan {pan:.2}",
+                voice.0,
+                bus.0,
+                db(*gain)
+            )
         }
         Command::Stop { voice } => format!("stop voice {}", voice.0),
         Command::VoiceGain { voice, gain } => format!("voice {} gain {}", voice.0, db(*gain)),
+        Command::VoicePan { voice, pan } => format!("voice {} pan {pan:.2}", voice.0),
         Command::BusGain { bus, gain } => format!("bus {} gain {}", bus.0, db(*gain)),
         Command::BusMute { bus, muted } => {
             format!("bus {} {}", bus.0, if *muted { "mute" } else { "unmute" })

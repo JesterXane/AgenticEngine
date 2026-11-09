@@ -61,7 +61,11 @@ fn a_locked_context_resumes_on_each_gesture_until_it_runs() {
     fake.can_resume = false;
     let action = life.gesture();
     fake.run(&mut life, action);
-    assert_eq!(life.state(), AudioState::Locked, "a refused resume stays locked");
+    assert_eq!(
+        life.state(),
+        AudioState::Locked,
+        "a refused resume stays locked"
+    );
     fake.can_resume = true;
     let action = life.gesture();
     fake.run(&mut life, action);
@@ -89,12 +93,21 @@ fn losing_focus_ramps_to_silence_then_suspends_and_focus_resumes() {
     fake.run(&mut life, action);
     assert_eq!(fake.log, [Action::FadeOut, Action::Suspend]);
     assert_eq!(fake.device, DeviceState::Suspended);
-    assert_eq!(life.state(), AudioState::Running, "a suspend of our own isn't a failure");
+    assert_eq!(
+        life.state(),
+        AudioState::Running,
+        "a suspend of our own isn't a failure"
+    );
     let action = life.focus(true);
     fake.run(&mut life, action);
     assert_eq!(
         fake.log,
-        [Action::FadeOut, Action::Suspend, Action::Resume, Action::FadeIn]
+        [
+            Action::FadeOut,
+            Action::Suspend,
+            Action::Resume,
+            Action::FadeIn
+        ]
     );
     assert_eq!(fake.device, DeviceState::Running);
 }

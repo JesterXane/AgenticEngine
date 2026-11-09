@@ -1,0 +1,272 @@
+//! Audio through `Game` and the runner (`DECISIONS.md`, 2026-11-09, "Track G wave 1, the
+//! builders' questions": audio hooks into `Game` and `run`, so focus and update are automatic).
+//! Native only, on a fake device; the web output waits for prototype 10.
+#![cfg(not(target_arch = "wasm32"))]
+
+use engine_audio::{AudioConfig, AudioState, BusDesc, BusId, Gain, PcmId, Sender, Source};
+use engine_host::audio_native::{
+    Backend, DeviceInfo, ErrorFn, OutputError, RenderFn, StreamControl,
+};
+use engine_host::{AudioInfo, AudioSetup, Config, Game, GraphicsConfig, Runner};
+use engine_platform::input::{ActionMap, InputFrame};
+use engine_platform::viewport::{Fit, Viewport};
+use engine_testkit::clock::FakeClock;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+const MS: u64 = 1_000_000;
+
+#[derive(Default)]
+struct Device {
+    no_device: bool,
+    opened: u32,
+    plays: u32,
+    pauses: u32,
+    render: Option<RenderFn>,
+}
+
+#[derive(Clone)]
+struct Fake(Rc<RefCell<Device>>);
+
+impl Fake {
+    fn new() -> Fake {
+        Fake(Rc::new(RefCell::new(Device::default())))
+    }
+
+    fn pull(&self, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0; 2 * frames];
+        if let Some(render) = self.0.borrow_mut().render.as_mut() {
+            render(&mut out);
+        }
+        out
+    }
+}
+
+struct FakeStream(Rc<RefCell<Device>>);
+
+impl StreamControl for FakeStream {
+    fn play(&self) -> Result<(), OutputError> {
+        self.0.borrow_mut().plays += 1;
+        Ok(())
+    }
+
+    fn pause(&self) -> Result<(), OutputError> {
+        self.0.borrow_mut().pauses += 1;
+        Ok(())
+    }
+}
+
+impl Backend for Fake {
+    fn open(&mut self) -> Result<DeviceInfo, OutputError> {
+        let mut d = self.0.borrow_mut();
+        d.opened += 1;
+        if d.no_device {
+            return Err(OutputError("no output device".into()));
+        }
+        Ok(DeviceInfo {
+            sample_rate: 44_100,
+            buffer_range: None,
+        })
+    }
+
+    fn build(
+        &mut self,
+        _frames: Option<u32>,
+        render: RenderFn,
+        _on_error: ErrorFn,
+    ) -> Result<Box<dyn StreamControl>, OutputError> {
+        self.0.borrow_mut().render = Some(render);
+        Ok(Box::new(FakeStream(self.0.clone())))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Action {}
+
+#[derive(Default)]
+struct Listener {
+    /// What `Game::audio` returns.
+    setup: Option<AudioConfig>,
+    sender: Option<Sender>,
+    info: Option<AudioInfo>,
+    started: u32,
+    states: Vec<AudioState>,
+}
+
+impl Game for Listener {
+    type Action = Action;
+
+    fn config(&self) -> Config {
+        Config {
+            title: "listener".into(),
+            rate_hz: 60,
+            max_frame_ns: 250 * MS,
+            max_steps: 8,
+            fit: Fit::Fixed {
+                width: 960.0,
+                height: 540.0,
+                max_scale: 4.0,
+            },
+            wheel_line_px: 40.0,
+            graphics: GraphicsConfig::default(),
+        }
+    }
+
+    fn bind(&self, _map: &mut ActionMap<Action>) {}
+
+    fn step(&mut self, _input: &InputFrame<Action>) {}
+
+    fn draw(&mut self, _alpha: f64, _viewport: &Viewport) {}
+
+    fn focus_changed(&mut self, _focused: bool) {}
+
+    fn audio(&self) -> Option<AudioSetup> {
+        self.setup.clone().map(|config| AudioSetup {
+            pcm: vec![vec![1.0; 48_000]],
+            ..AudioSetup::new(config)
+        })
+    }
+
+    fn audio_started(&mut self, sender: Sender, info: AudioInfo) {
+        self.started += 1;
+        self.sender = Some(sender);
+        self.info = Some(info);
+    }
+
+    fn audio_state_changed(&mut self, state: AudioState) {
+        self.states.push(state);
+    }
+}
+
+fn with_audio() -> Listener {
+    Listener {
+        setup: Some(AudioConfig::new(vec![BusDesc::root("master")])),
+        ..Listener::default()
+    }
+}
+
+fn runner(game: Listener) -> Runner<Listener, FakeClock> {
+    Runner::new(game, FakeClock::new(1_000 * MS), 1280, 720)
+}
+
+#[test]
+fn a_game_without_audio_opens_no_device() {
+    let fake = Fake::new();
+    let mut runner = runner(Listener::default());
+    runner.start_audio_with(fake.clone());
+    assert_eq!(fake.0.borrow().opened, 0);
+    assert_eq!(runner.game().started, 0);
+    assert_eq!(runner.audio_state(), None);
+}
+
+#[test]
+fn the_game_gets_its_sender_the_output_info_and_the_state() {
+    let fake = Fake::new();
+    let mut runner = runner(with_audio());
+    runner.start_audio_with(fake.clone());
+    let game = runner.game();
+    assert_eq!(game.started, 1);
+    assert_eq!(
+        game.info,
+        Some(AudioInfo {
+            sample_rate: Some(44_100),
+            buffer_frames: Some(256),
+        })
+    );
+    assert_eq!(game.states, [AudioState::Running]);
+    assert_eq!(runner.audio_state(), Some(AudioState::Running));
+}
+
+#[test]
+fn the_game_plays_through_its_sender() {
+    let fake = Fake::new();
+    let mut runner = runner(with_audio());
+    runner.start_audio_with(fake.clone());
+    let sender = runner.game_mut().sender.as_mut().unwrap();
+    sender.play_panned(
+        Source::Pcm { buffer: PcmId(0) },
+        BusId(0),
+        Gain::linear(0.5),
+        -1.0,
+        Some(0),
+    );
+    assert_eq!(fake.pull(128)[0], 0.5);
+}
+
+#[test]
+fn focus_and_frames_drive_the_output() {
+    let fake = Fake::new();
+    let mut runner = runner(with_audio());
+    runner.start_audio_with(fake.clone());
+    runner.set_focused(false);
+    fake.pull(512); // the fade to silence
+    runner.frame();
+    assert_eq!(
+        fake.0.borrow().pauses,
+        1,
+        "a frame after the fade pauses the stream"
+    );
+    runner.set_focused(true);
+    assert_eq!(fake.0.borrow().plays, 2, "the start, then the resume");
+    assert_eq!(
+        runner.game().states,
+        [AudioState::Running],
+        "no change to report"
+    );
+}
+
+#[test]
+fn audio_started_while_unfocused_starts_faded_out() {
+    let fake = Fake::new();
+    let mut runner = runner(with_audio());
+    runner.set_focused(false);
+    runner.start_audio_with(fake.clone());
+    let out = fake.pull(512);
+    assert_eq!(out[2 * 300], 0.0, "silent while unfocused");
+    runner.frame();
+    assert_eq!(fake.0.borrow().pauses, 1);
+}
+
+#[test]
+fn no_device_is_reported_as_failed() {
+    let fake = Fake::new();
+    fake.0.borrow_mut().no_device = true;
+    let mut runner = runner(with_audio());
+    runner.start_audio_with(fake);
+    let game = runner.game();
+    assert_eq!(game.started, 1, "the sender still works, silently");
+    assert_eq!(
+        game.info,
+        Some(AudioInfo {
+            sample_rate: None,
+            buffer_frames: None,
+        })
+    );
+    assert_eq!(game.states, [AudioState::Failed]);
+    runner.set_focused(false);
+    runner.frame();
+    assert_eq!(runner.game().states, [AudioState::Failed]);
+}
+
+#[test]
+fn an_invalid_config_is_reported_as_failed() {
+    let fake = Fake::new();
+    let mut runner = runner(Listener {
+        setup: Some(AudioConfig::new(vec![])),
+        ..Listener::default()
+    });
+    runner.start_audio_with(fake.clone());
+    assert_eq!(fake.0.borrow().opened, 0);
+    assert_eq!(runner.game().started, 0);
+    assert_eq!(runner.game().states, [AudioState::Failed]);
+}
+
+#[test]
+fn audio_starts_once() {
+    let fake = Fake::new();
+    let mut runner = runner(with_audio());
+    runner.start_audio_with(fake.clone());
+    runner.start_audio_with(fake.clone());
+    assert_eq!(fake.0.borrow().opened, 1);
+    assert_eq!(runner.game().started, 1);
+}

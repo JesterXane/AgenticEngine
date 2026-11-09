@@ -396,6 +396,11 @@ impl<G: Game> ApplicationHandler for App<G> {
         let size = window.surface_size();
         let (width, height) = self.surface_size((size.width, size.height));
         self.runner = Some(Runner::new(game, HostClock::new(), width, height));
+        // The game's audio, on the default output device (`crate::audio`).
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(runner) = &mut self.runner {
+            runner.start_audio_with(crate::audio_native::CpalBackend::default());
+        }
         window.request_redraw();
         self.window = Some(Arc::from(window));
         self.create_display();

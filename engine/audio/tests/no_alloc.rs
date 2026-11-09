@@ -95,8 +95,18 @@ fn pushing_draining_and_rendering_never_allocate() {
     let pushes = counted(|| {
         sender.play(Source::Sine { hz: 220.0 }, music, Gain::UNITY, Some(0));
         for i in 0..12u64 {
-            sender.play(Source::Noise { seed: i }, sfx, Gain::linear(0.1), Some(i * 300));
-            sender.play(Source::Pcm { buffer: pcm }, sfx, Gain::linear(0.2), Some(i * 450));
+            sender.play(
+                Source::Noise { seed: i },
+                sfx,
+                Gain::linear(0.1),
+                Some(i * 300),
+            );
+            sender.play(
+                Source::Pcm { buffer: pcm },
+                sfx,
+                Gain::linear(0.2),
+                Some(i * 450),
+            );
         }
         let snap = |snapshot, curve| Command::Snapshot {
             snapshot,

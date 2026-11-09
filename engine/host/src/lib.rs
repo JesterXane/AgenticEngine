@@ -2,6 +2,9 @@
 //! input to a game.
 
 mod app;
+pub mod audio;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod audio_native;
 mod clock;
 mod display;
 mod game;
@@ -21,6 +24,7 @@ pub mod unsupported;
 mod web_storage;
 
 pub use app::run;
+pub use audio::{AudioInfo, AudioSetup};
 pub use clock::{HostClock, HostWallClock};
 pub use game::{Config, Game, Graphics, GraphicsConfig, HdrSignal};
 pub use runner::Runner;

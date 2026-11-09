@@ -1,8 +1,10 @@
 //! What a game gives the host.
 
+use crate::audio::{AudioInfo, AudioSetup};
 use crate::gpu_choice::GraphicsPreference;
 use crate::quality::{Quality, QualitySettings};
 use crate::unsupported::UnsupportedText;
+use engine_audio::{AudioState, Sender};
 use engine_platform::input::{ActionMap, InputFrame};
 use engine_platform::viewport::{Fit, Viewport};
 use engine_render::color::Color;
@@ -175,6 +177,25 @@ pub trait Game: 'static {
     /// as `Slots::flush_pending`, so the fixed step stays pure (`DECISIONS.md`, "Track G, M1
     /// UI, M14 save slots ...": the game marks an auto-save, the host flushes after presenting).
     fn after_present(&mut self) {}
+
+    /// The game's mixer and output settings (`crate::audio`); `None`, the default, plays no
+    /// audio. Read once, before the first frame.
+    fn audio(&self) -> Option<AudioSetup> {
+        None
+    }
+
+    /// The output started: the sender for the game's audio commands, and what the output runs
+    /// at. Called once, natively, if [`Game::audio`] gave a valid setup; if the device failed,
+    /// the sender still works and its commands are dropped.
+    fn audio_started(&mut self, sender: Sender, info: AudioInfo) {
+        let _ = (sender, info);
+    }
+
+    /// The audio state changed (`Locked`, `Running`, `Interrupted`, `Failed`); also called
+    /// with the first state once audio starts, and with `Failed` for an invalid setup.
+    fn audio_state_changed(&mut self, state: AudioState) {
+        let _ = state;
+    }
 
     /// True to close the window (native) or stop the loop (web).
     fn wants_quit(&self) -> bool {

@@ -1,14 +1,19 @@
 //! The recording audio sink: the audio stand-in of CLAUDE.md rule 5 (track G, M3 step 1).
 
 use engine_audio::{AudioConfig, BusDesc, Command, Gain, Source};
-use engine_testkit::audio::{RecordingSink, first_at_or_above, hash_samples, max_step, peak, to_db};
+use engine_testkit::audio::{
+    RecordingSink, first_at_or_above, hash_samples, max_step, peak, to_db,
+};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 const RATE: u32 = 48_000;
 
 fn sink() -> RecordingSink {
-    let config = AudioConfig::new(vec![BusDesc::root("master"), BusDesc::child("sfx", "master")]);
+    let config = AudioConfig::new(vec![
+        BusDesc::root("master"),
+        BusDesc::child("sfx", "master"),
+    ]);
     RecordingSink::new(&config, RATE).unwrap()
 }
 
@@ -37,7 +42,7 @@ fn the_sink_logs_commands_with_the_frame_they_were_sent_at() {
     assert_eq!(
         sink.describe(),
         [
-            "frame 0: play voice 1 sine 440.00 Hz on bus 1 at -6.00 dB at frame 64",
+            "frame 0: play voice 1 sine 440.00 Hz on bus 1 at -6.00 dB pan 0.00 at frame 64",
             "frame 300: stop voice 1 now",
         ]
     );

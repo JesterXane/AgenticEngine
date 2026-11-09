@@ -2,7 +2,7 @@
 
 use engine_audio::{
     AudioConfig, BusDesc, BusId, COMMAND_BYTES, Command, CompressorDesc, CompressorParam,
-    DecodeError, Gain, Graph, PcmId, Sender, SendId, SnapshotDesc, SnapshotId, Source, VoiceId,
+    DecodeError, Gain, Graph, PcmId, SendId, Sender, SnapshotDesc, SnapshotId, Source, VoiceId,
     command_queue, decode, encode,
 };
 use engine_core::ease::Ease;
@@ -16,6 +16,7 @@ fn every_command() -> Vec<Command> {
             source: Source::Sine { hz: 440.5 },
             bus: BusId(2),
             gain: Gain::db(-6.0),
+            pan: 0.25,
         },
         Command::Play {
             voice: VoiceId(u32::MAX),
@@ -24,12 +25,18 @@ fn every_command() -> Vec<Command> {
             },
             bus: BusId(0),
             gain: Gain::SILENT,
+            pan: -1.0,
         },
         Command::Play {
             voice: VoiceId(0),
             source: Source::Pcm { buffer: PcmId(3) },
             bus: BusId(u16::MAX),
             gain: Gain::UNITY,
+            pan: 1.0,
+        },
+        Command::VoicePan {
+            voice: VoiceId(9),
+            pan: -0.5,
         },
         Command::Stop { voice: VoiceId(9) },
         Command::VoiceGain {
@@ -110,6 +117,7 @@ fn unknown_tags_fail_to_decode() {
             source: Source::Sine { hz: 1.0 },
             bus: BusId(0),
             gain: Gain::UNITY,
+            pan: 0.0,
         },
         None,
     );
@@ -128,11 +136,21 @@ fn the_queue_keeps_order_across_its_wrap() {
     let mut expect = 0u32;
     for _ in 0..10 {
         for _ in 0..3 {
-            assert!(producer.push(&encode(&Command::Stop { voice: VoiceId(next) }, None)));
+            assert!(producer.push(&encode(
+                &Command::Stop {
+                    voice: VoiceId(next)
+                },
+                None
+            )));
             next += 1;
         }
         while let Some(bytes) = consumer.pop() {
-            assert_eq!(decode(&bytes).unwrap().0, Command::Stop { voice: VoiceId(expect) });
+            assert_eq!(
+                decode(&bytes).unwrap().0,
+                Command::Stop {
+                    voice: VoiceId(expect)
+                }
+            );
             expect += 1;
         }
     }
@@ -152,7 +170,9 @@ fn a_full_queue_drops_new_commands_and_counts_them() {
         .collect();
     assert_eq!(
         kept,
-        (0..4).map(|i| Command::Stop { voice: VoiceId(i) }).collect::<Vec<_>>(),
+        (0..4)
+            .map(|i| Command::Stop { voice: VoiceId(i) })
+            .collect::<Vec<_>>(),
         "the oldest are kept"
     );
 }
@@ -164,7 +184,12 @@ fn the_queue_carries_commands_between_threads_in_order() {
     let sender = std::thread::spawn(move || {
         let mut sent = 0u32;
         while sent < 100_000 {
-            if producer.push(&encode(&Command::Stop { voice: VoiceId(sent) }, None)) {
+            if producer.push(&encode(
+                &Command::Stop {
+                    voice: VoiceId(sent),
+                },
+                None,
+            )) {
                 sent += 1;
             } else {
                 std::thread::yield_now();
@@ -175,7 +200,12 @@ fn the_queue_carries_commands_between_threads_in_order() {
     while expect < 100_000 {
         match consumer.pop() {
             Some(bytes) => {
-                assert_eq!(decode(&bytes).unwrap().0, Command::Stop { voice: VoiceId(expect) });
+                assert_eq!(
+                    decode(&bytes).unwrap().0,
+                    Command::Stop {
+                        voice: VoiceId(expect)
+                    }
+                );
                 expect += 1;
             }
             None => std::thread::yield_now(),
@@ -192,7 +222,13 @@ fn the_sender_numbers_voices_and_the_graph_plays_what_it_drains() {
     let buffer = graph.add_pcm(vec![1.0; 1000]);
     let (producer, mut consumer) = command_queue(16);
     let mut sender = Sender::new(producer);
-    let a = sender.play(Source::Pcm { buffer }, master, Gain::linear(0.5), Some(10));
+    let a = sender.play_panned(
+        Source::Pcm { buffer },
+        master,
+        Gain::linear(0.5),
+        -1.0,
+        Some(10),
+    );
     let b = sender.play(Source::Sine { hz: 100.0 }, master, Gain::SILENT, None);
     assert_ne!(a, b);
     assert_eq!(sender.dropped(), 0);
@@ -218,9 +254,9 @@ fn the_graph_counts_commands_it_cannot_decode() {
 
 #[test]
 fn a_compressor_value_changes_by_command() {
-    let mut config = AudioConfig::new(vec![BusDesc::root("master").compressor(CompressorDesc::new(
-        -20.0, 4.0, 0.0, 0.0, 0.0, 0.0,
-    ))]);
+    let mut config = AudioConfig::new(vec![
+        BusDesc::root("master").compressor(CompressorDesc::new(-20.0, 4.0, 0.0, 0.0, 0.0, 0.0)),
+    ]);
     config.snapshots = vec![SnapshotDesc::new("unused")];
     let mut graph = Graph::new(&config, 48_000).unwrap();
     let master = graph.layout().root();
@@ -231,6 +267,7 @@ fn a_compressor_value_changes_by_command() {
             source: Source::Pcm { buffer },
             bus: master,
             gain: Gain::UNITY,
+            pan: -1.0,
         },
         Some(0),
     );
@@ -246,6 +283,10 @@ fn a_compressor_value_changes_by_command() {
     let mut out = vec![0.0; 2 * 2000];
     graph.render(&mut out);
     // Instant attack and release: 15 dB of reduction, then none once the ratio is 1.
-    assert!((out[0] - Gain::db(-15.0).as_linear()).abs() < 1e-5, "{}", out[0]);
+    assert!(
+        (out[0] - Gain::db(-15.0).as_linear()).abs() < 1e-5,
+        "{}",
+        out[0]
+    );
     assert!((out[2 * 1999] - 1.0).abs() < 1e-5, "{}", out[2 * 1999]);
 }

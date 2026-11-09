@@ -173,11 +173,30 @@ pub struct SnapshotDesc {
 /// One value a snapshot sets. Effects are named by their index in the bus's chain.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SnapshotValue {
-    BusGain { bus: String, gain: Gain },
-    SendGain { bus: String, to: String, gain: Gain },
-    Threshold { bus: String, effect: usize, db: f32 },
-    Ratio { bus: String, effect: usize, ratio: f32 },
-    Makeup { bus: String, effect: usize, db: f32 },
+    BusGain {
+        bus: String,
+        gain: Gain,
+    },
+    SendGain {
+        bus: String,
+        to: String,
+        gain: Gain,
+    },
+    Threshold {
+        bus: String,
+        effect: usize,
+        db: f32,
+    },
+    Ratio {
+        bus: String,
+        effect: usize,
+        ratio: f32,
+    },
+    Makeup {
+        bus: String,
+        effect: usize,
+        db: f32,
+    },
 }
 
 impl SnapshotDesc {
@@ -240,15 +259,31 @@ pub enum ConfigError {
     NoRoot,
     /// The first two buses with no parent.
     SeveralRoots(String, String),
-    UnknownParent { bus: String, parent: String },
-    UnknownSend { bus: String, to: String },
-    UnknownKey { bus: String, key: String },
+    UnknownParent {
+        bus: String,
+        parent: String,
+    },
+    UnknownSend {
+        bus: String,
+        to: String,
+    },
+    UnknownKey {
+        bus: String,
+        key: String,
+    },
     /// The buses that can't be ordered, in declaration order.
     Cycle(Vec<String>),
-    BadValue { what: String },
+    BadValue {
+        what: String,
+    },
     DuplicateSnapshot(String),
-    UnknownSnapshotValue { snapshot: String, value: String },
-    TooMany { what: String },
+    UnknownSnapshotValue {
+        snapshot: String,
+        value: String,
+    },
+    TooMany {
+        what: String,
+    },
 }
 
 impl fmt::Display for ConfigError {
@@ -391,7 +426,12 @@ impl Layout {
                 return Err(ConfigError::DuplicateBus(name.clone()));
             }
         }
-        let find = |name: &str| names.iter().position(|n| n == name).map(|i| BusId(i as u16));
+        let find = |name: &str| {
+            names
+                .iter()
+                .position(|n| n == name)
+                .map(|i| BusId(i as u16))
+        };
         let mut roots = config.buses.iter().filter(|b| b.parent.is_none());
         let root = match (roots.next(), roots.next()) {
             (None, _) => return Err(ConfigError::NoRoot),
@@ -552,17 +592,29 @@ impl Layout {
             SnapshotValue::BusGain { bus: name, gain } => {
                 (Target::BusGain(bus(name)?), gain.as_linear())
             }
-            SnapshotValue::SendGain { bus: name, to, gain } => {
+            SnapshotValue::SendGain {
+                bus: name,
+                to,
+                gain,
+            } => {
                 let send = self
                     .send(name, to)
                     .map_err(|_| unknown(format!("the send from {name:?} to {to:?}")))?;
                 (Target::SendGain(send), gain.as_linear())
             }
-            SnapshotValue::Threshold { bus: name, effect: e, db } => {
+            SnapshotValue::Threshold {
+                bus: name,
+                effect: e,
+                db,
+            } => {
                 let (id, e) = effect(name, *e)?;
                 (Target::Threshold(id, e), finite(*db, "threshold")?)
             }
-            SnapshotValue::Ratio { bus: name, effect: e, ratio } => {
+            SnapshotValue::Ratio {
+                bus: name,
+                effect: e,
+                ratio,
+            } => {
                 let (id, e) = effect(name, *e)?;
                 let ratio = finite(*ratio, "ratio")?;
                 if ratio < 1.0 {
@@ -570,7 +622,11 @@ impl Layout {
                 }
                 (Target::Ratio(id, e), ratio)
             }
-            SnapshotValue::Makeup { bus: name, effect: e, db } => {
+            SnapshotValue::Makeup {
+                bus: name,
+                effect: e,
+                db,
+            } => {
                 let (id, e) = effect(name, *e)?;
                 (Target::Makeup(id, e), finite(*db, "makeup")?)
             }

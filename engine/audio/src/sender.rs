@@ -26,8 +26,21 @@ impl Sender {
         self.producer.push(&encode(&command, at))
     }
 
-    /// Plays a source and returns its new voice. The id is valid even if the queue dropped it.
+    /// Plays a source in the centre and returns its new voice. The id is valid even if the
+    /// queue dropped it.
     pub fn play(&mut self, source: Source, bus: BusId, gain: Gain, at: Option<u64>) -> VoiceId {
+        self.play_panned(source, bus, gain, 0.0, at)
+    }
+
+    /// Plays a source at a pan in [-1 (left), 1 (right)].
+    pub fn play_panned(
+        &mut self,
+        source: Source,
+        bus: BusId,
+        gain: Gain,
+        pan: f32,
+        at: Option<u64>,
+    ) -> VoiceId {
         let voice = self.next_voice();
         self.send(
             Command::Play {
@@ -35,6 +48,7 @@ impl Sender {
                 source,
                 bus,
                 gain,
+                pan,
             },
             at,
         );

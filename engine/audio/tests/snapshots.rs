@@ -9,6 +9,9 @@ use engine_testkit::audio::{RecordingSink, max_step, to_db};
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 const RATE: u32 = 48_000;
+/// Voices play hard left (pan -1), where the left gain is exactly 1, so levels read exactly
+/// on the left channel; centred and panned playback is tested in `pan.rs`.
+const LEFT: f32 = -1.0;
 const RAMP: usize = 240;
 /// 40 blocks: block boundaries fall on the move's quarter points.
 const MOVE: usize = 5120;
@@ -33,7 +36,7 @@ fn sink_with(config: &AudioConfig) -> RecordingSink {
     let mut sink = RecordingSink::new(config, RATE).unwrap();
     let music = sink.layout().bus("music").unwrap();
     let buffer = sink.graph_mut().add_pcm(vec![1.0; 96_000]);
-    sink.play(Source::Pcm { buffer }, music, Gain::UNITY, Some(0));
+    sink.play_panned(Source::Pcm { buffer }, music, Gain::UNITY, LEFT, Some(0));
     sink
 }
 
@@ -68,15 +71,29 @@ fn the_curve_shapes_the_move() {
         sink.render(MOVE);
         sink.left()[MOVE / 2 - 1]
     };
-    assert!((half(Ease::Linear) - 0.625).abs() < 1e-5, "{}", half(Ease::Linear));
-    assert!((half(Ease::InQuad) - 0.8125).abs() < 1e-5, "{}", half(Ease::InQuad));
+    assert!(
+        (half(Ease::Linear) - 0.625).abs() < 1e-5,
+        "{}",
+        half(Ease::Linear)
+    );
+    assert!(
+        (half(Ease::InQuad) - 0.8125).abs() < 1e-5,
+        "{}",
+        half(Ease::InQuad)
+    );
 }
 
 #[test]
 fn an_interrupt_starts_from_the_current_values() {
     let mut sink = sink_with(&config());
     snapshot(&mut sink, "quiet", MOVE_SECONDS, Ease::Linear, 0);
-    snapshot(&mut sink, "loud", MOVE_SECONDS, Ease::Linear, MOVE as u64 / 2);
+    snapshot(
+        &mut sink,
+        "loud",
+        MOVE_SECONDS,
+        Ease::Linear,
+        MOVE as u64 / 2,
+    );
     sink.render(3 * MOVE);
     let left = sink.left();
     // No jump where the second move takes over: steps stay at the moves' own rates.
@@ -84,7 +101,11 @@ fn an_interrupt_starts_from_the_current_values() {
     assert!(max_step(&left) <= bound, "step {}", max_step(&left));
     let turn = left[MOVE / 2 - 1];
     assert!((turn - 0.625).abs() < 1e-5);
-    assert_eq!(left[MOVE / 2 + MOVE - 1], 1.0, "the second target at its duration");
+    assert_eq!(
+        left[MOVE / 2 + MOVE - 1],
+        1.0,
+        "the second target at its duration"
+    );
 }
 
 #[test]
@@ -127,21 +148,29 @@ fn a_direct_change_takes_its_value_out_of_the_move() {
 
 #[test]
 fn snapshots_move_compressor_values() {
-    let mut config = AudioConfig::new(vec![BusDesc::root("master").compressor(CompressorDesc::new(
-        -20.0, 4.0, 0.0, 0.01, 0.1, 0.0,
-    ))]);
-    config.snapshots = vec![SnapshotDesc::new("open").threshold("master", 0, 0.0).makeup(
-        "master", 0, 0.0,
-    )];
+    let mut config = AudioConfig::new(vec![
+        BusDesc::root("master").compressor(CompressorDesc::new(-20.0, 4.0, 0.0, 0.01, 0.1, 0.0)),
+    ]);
+    config.snapshots = vec![
+        SnapshotDesc::new("open")
+            .threshold("master", 0, 0.0)
+            .makeup("master", 0, 0.0),
+    ];
     let mut sink = RecordingSink::new(&config, RATE).unwrap();
     let master = sink.layout().root();
     let buffer = sink.graph_mut().add_pcm(vec![1.0; 96_000]);
-    sink.play(Source::Pcm { buffer }, master, Gain::UNITY, Some(0));
+    sink.play_panned(Source::Pcm { buffer }, master, Gain::UNITY, LEFT, Some(0));
     snapshot(&mut sink, "open", MOVE_SECONDS, Ease::Linear, 48_000);
     sink.render(96_000);
     let left = sink.left();
-    assert!((-to_db(left[47_999]) - 15.0).abs() < 1e-3, "compressed first");
-    assert!(-to_db(left[95_999]) < 0.01, "a 0 dB threshold doesn't touch 0 dBFS");
+    assert!(
+        (-to_db(left[47_999]) - 15.0).abs() < 1e-3,
+        "compressed first"
+    );
+    assert!(
+        -to_db(left[95_999]) < 0.01,
+        "a 0 dB threshold doesn't touch 0 dBFS"
+    );
 }
 
 #[test]
@@ -159,9 +188,8 @@ fn snapshots_naming_missing_values_are_rejected() {
     let base = || {
         AudioConfig::new(vec![
             BusDesc::root("master"),
-            BusDesc::child("music", "master").compressor(CompressorDesc::new(
-                -20.0, 4.0, 0.0, 0.01, 0.1, 0.0,
-            )),
+            BusDesc::child("music", "master")
+                .compressor(CompressorDesc::new(-20.0, 4.0, 0.0, 0.01, 0.1, 0.0)),
         ])
     };
     let mut bus = base();

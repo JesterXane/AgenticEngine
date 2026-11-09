@@ -10,8 +10,8 @@ fn main() {
     while p10_audio_worklet::p10_hash_done() == 0 {
         p10_audio_worklet::p10_render();
     }
-    let hash = ((p10_audio_worklet::p10_hash_hi() as u64) << 32)
-        | p10_audio_worklet::p10_hash_lo() as u64;
+    let hash =
+        ((p10_audio_worklet::p10_hash_hi() as u64) << 32) | p10_audio_worklet::p10_hash_lo() as u64;
     println!(
         "rate {rate} Hz: first {} frames hash {hash:016x}",
         p10_audio_worklet::HASH_FRAMES
