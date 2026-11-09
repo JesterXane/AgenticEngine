@@ -558,7 +558,7 @@ impl World {
     /// [`World::reactive_enter`] after.
     #[inline]
     pub(crate) fn reactive_leave(&mut self, entity: Entity, delta: &Delta<'_>) -> Vec<usize> {
-        if self.observers.reactive.is_empty() {
+        if self.silent || self.observers.reactive.is_empty() {
             return Vec::new();
         }
         self.reactive_leave_slow(entity, delta)
@@ -598,7 +598,7 @@ impl World {
     /// After a spawn: fires what the new entity entered.
     #[inline]
     pub(crate) fn reactive_spawned(&mut self, entity: Entity) {
-        if self.observers.reactive.is_empty() {
+        if self.silent || self.observers.reactive.is_empty() {
             return;
         }
         self.reactive_spawned_slow(entity);
@@ -614,7 +614,7 @@ impl World {
 
     /// Before a despawn: fires what the entity leaves.
     pub(crate) fn reactive_despawning(&mut self, entity: Entity) {
-        if self.observers.reactive.is_empty() {
+        if self.silent || self.observers.reactive.is_empty() {
             return;
         }
         let leaving: Vec<EventKey> = self

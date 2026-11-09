@@ -26,6 +26,13 @@ impl std::fmt::Display for Entity {
 }
 
 impl Entity {
+    /// A handle that's never live: its generation is the retired one, which no live slot has. A loaded
+    /// save points references to entities it didn't hold here (`DECISIONS.md`, "ECS saves, step 6").
+    pub const DANGLING: Entity = Entity {
+        index: 0,
+        generation: RETIRED,
+    };
+
     /// The slot this handle names.
     #[inline]
     pub fn index(self) -> u32 {

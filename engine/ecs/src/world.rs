@@ -162,6 +162,11 @@ pub struct World {
     pub(crate) stable_ids: crate::fast_hash::FastMap<u128, Entity>,
     /// Draws stable entity ids, from the config's seed on a stream of its own.
     pub(crate) stable_rng: engine_core::rng::Pcg32,
+    /// While a save loads: hooks, observers and reactive queries don't fire (`DECISIONS.md`, "ECS
+    /// saves, step 6").
+    pub(crate) silent: bool,
+    /// Resources declared reflected, in registration order, which saves hold.
+    pub(crate) reflected_resources: Vec<crate::save::ResourceReflection>,
     /// The tick every change in a batch of commands is recorded at, while one applies.
     pub(crate) write_tick: Option<u64>,
     pub(crate) profiling: bool,
@@ -268,6 +273,8 @@ impl World {
             change_tick: 0,
             stable_ids: crate::fast_hash::FastMap::default(),
             stable_rng: engine_core::rng::Pcg32::new(config.seed, STABLE_ID_STREAM),
+            silent: false,
+            reflected_resources: Vec::new(),
             write_tick: None,
             profiling: config.profile,
             profile_base: ProfileBase::default(),
@@ -1100,6 +1107,11 @@ impl World {
         self.change_tick
     }
 
+    /// Moves the change tick up to `tick` if it's behind, as a loaded save's is.
+    pub(crate) fn raise_change_tick(&mut self, tick: u64) {
+        self.change_tick = self.change_tick.max(tick);
+    }
+
     /// A fresh tick, for a system's run, a query's visit or a change.
     #[inline]
     pub(crate) fn next_tick(&mut self) -> u64 {
@@ -1419,7 +1431,7 @@ impl World {
     /// Whether a component change has anything to fire: a hook or an observer.
     #[inline]
     fn watches_changes(&self) -> bool {
-        self.components.any_hooks() || self.observers.watch_changes()
+        !self.silent && (self.components.any_hooks() || self.observers.watch_changes())
     }
 
     /// Fires one kind of hook for each of these components that has it, in order, each followed by

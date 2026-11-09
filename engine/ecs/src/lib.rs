@@ -33,6 +33,7 @@ pub mod query;
 pub mod reflect;
 pub mod relation;
 mod resource;
+pub mod save;
 pub mod schedule;
 pub mod shared;
 pub mod signal;

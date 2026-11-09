@@ -845,3 +845,28 @@ Tests: `tests/binary.rs`, native and Wasm.
 - **With the binary format:** old binary data decodes by its stored schema, then migrates; `tests/migrate.rs` reads a version 1 column into today's type.
 
 Tests: `tests/migrate.rs`, native and Wasm. Earlier tests' version 2 fixtures gained a no-op step from version 1, as the strict policy requires.
+
+## Saves (`save`, Phase 3 step 6, first part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS saves, step 6").
+
+- **Saving:** `world.save()` gives the world as bytes in the binary format. The same world always gives the same bytes. The layout:
+  1. `AESV`, the save layout's version (1), the change tick and the stable-id generator's state;
+  2. a table of every stored type's schema record, marked component or resource;
+  3. every live entity's handle, in storage order;
+  4. each chunk's reflected components, a column at a time, each with its enable bits;
+  5. each reflected sparse component's holders and values;
+  6. each reflected resource.
+- **What's left out:** opaque components and unregistered resources. An entity with only opaque components is still saved, as an empty entity.
+- **Resources:** `world.register_reflected_resource::<R>()` declares a resource type as reflected.
+- **Loading:** `world.load(bytes)` builds the save in a world with no entities. Otherwise it's refused (`LoadError::NotFresh`).
+  - **Types:** the world must register every saved component and resource type. An unknown one refuses the load, naming its stable path (`LoadError::UnknownType`). The engine's own `StableId` is registered by the load itself.
+  - **Silent:** hooks, observers and reactive queries don't fire.
+  - **Versions:** values saved at an older version are migrated; a newer one is refused.
+  - **Entities:** every entity gets a new handle, and every entity a value names is remapped. One that wasn't saved becomes `Entity::DANGLING`, a handle that's never live.
+  - **State:** the stable-id map is rebuilt, the change tick is raised to the saved one, and the stable-id generator carries on where it was.
+  - **Bad bytes:** damaged or foreign bytes are refused (`LoadError::NotASave`, `UnsupportedFormat`, `Decode`).
+  - **On an error,** the world is left partly loaded; drop it.
+- **Still to come in step 6:** relations, the shared kinds, sleep and pending signals, and change ticks.
+
+Tests: `tests/save.rs`, native and Wasm.
