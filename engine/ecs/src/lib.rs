@@ -23,6 +23,7 @@ pub mod executor;
 pub mod fast_hash;
 mod hash;
 pub mod hook;
+pub mod json;
 pub mod lod;
 pub mod message;
 pub mod observer;

@@ -753,3 +753,31 @@ Tests: `tests/derive.rs`, native and Wasm.
   - **API:** `world.give_stable_id(e)` returns the entity's id, drawing one if it has none: four 32-bit draws from a `Pcg32` seeded by `WorldConfig::seed` (default 0) on a stream of its own, redrawn if another entity holds it. `world.stable_id(e)` and `world.find_stable(id)` look ids up.
 
 Tests: `tests/stable.rs`, native and Wasm, except the duplicate-id panic, which is native only, as the crate's other refusal tests are.
+
+## JSON (`json`, Phase 3 step 4, first part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS formats, step 4").
+
+- **Codec:** the crate's own writer and reader, driven by a value's `Shape`, so there's no serde. `json::write(&value)` and `json::read::<T>(text)` take a reflected type; `to_json(value, shape)` and `from_json(text, shape)` take a value.
+- **Forms:** serde_json's usual ones.
+  - A struct is an object with its fields in declared order.
+  - A tuple struct with one field is that field, one with more is an array, and a unit struct is `null`.
+  - A unit variant is `"Calm"`; a variant with data is `{"Angry": 3}` (one field), `{"Torn": [3, true]}` or `{"Lost": {"since": 12}}`.
+  - An option is `null` or its value.
+  - A map with string keys is an object; any other map is an array of `[key, value]` pairs.
+  - An entity is its handle, `"12v0"`.
+- **Numbers:**
+  - Integers beyond ±2^53 are written as decimal strings.
+  - NaN, inf and -inf are written as the strings `"NaN"`, `"inf"` and `"-inf"`.
+  - A float is written as the shortest text that reads back as itself: an `f32` as the `f32` it is, and with an exponent from 1e16 up or below 1e-5.
+  - The reader takes a number or a string for any of these.
+- **Reading:**
+  - A struct's fields may come in any order, but every field must be there and an unknown one is refused.
+  - Maps are put in key order.
+  - Nesting stops at 128 levels.
+  - A syntax error gives its line and column, and a value error its path.
+- **Entities:**
+  - `world.entity_json(e)` writes `{"entity": "12v0", "stable_id": "...", "components": {...}, "opaque": [...]}`. `stable_id` appears only if the entity has one. Components are the ones it owns, by short name, in registration order. `opaque` names its unreflected components.
+  - `world.set_entity_json(e, text)` sets each component under `"components"` as `set_value` would. Every one is read and checked first, so a bad one changes nothing.
+
+Tests: `tests/json.rs`, native and Wasm.

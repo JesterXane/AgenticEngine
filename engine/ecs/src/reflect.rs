@@ -187,6 +187,8 @@ pub enum ReflectError {
     },
     /// An enum value named a variant the type doesn't have.
     UnknownVariant { path: String, name: String },
+    /// A struct value named a field the type doesn't have.
+    UnknownField { path: String, name: String },
     /// An array or tuple of the wrong length.
     WrongLength {
         path: String,
@@ -247,6 +249,10 @@ impl ReflectError {
                 path: join(path),
                 name: n,
             },
+            ReflectError::UnknownField { path, name: n } => ReflectError::UnknownField {
+                path: join(path),
+                name: n,
+            },
             ReflectError::WrongLength {
                 path,
                 expected,
@@ -294,6 +300,10 @@ impl std::fmt::Display for ReflectError {
             ReflectError::UnknownVariant { path, name } => {
                 at(f, path)?;
                 write!(f, "no variant named `{name}`")
+            }
+            ReflectError::UnknownField { path, name } => {
+                at(f, path)?;
+                write!(f, "no field named `{name}`")
             }
             ReflectError::WrongLength {
                 path,
@@ -805,6 +815,8 @@ pub struct Reflection {
     pub(crate) schema: fn() -> Schema,
     pub(crate) get: fn(&World, Entity) -> Option<Value>,
     pub(crate) set: fn(&mut World, Entity, &Value) -> Result<(), ReflectError>,
+    /// Whether a value reads as the type, changing nothing.
+    pub(crate) check: fn(&Value) -> Result<(), ReflectError>,
 }
 
 impl std::fmt::Debug for Reflection {
@@ -820,8 +832,13 @@ impl Reflection {
             schema: <T as Reflect>::schema,
             get: get_value::<T>,
             set: set_value::<T>,
+            check: check_value::<T>,
         }
     }
+}
+
+fn check_value<T: Reflect>(value: &Value) -> Result<(), ReflectError> {
+    T::from_value(value).map(|_| ())
 }
 
 fn get_value<T: Component + Reflect>(world: &World, entity: Entity) -> Option<Value> {
@@ -844,7 +861,10 @@ fn set_value<T: Component + Reflect>(
 
 impl World {
     /// The one component with this name, short (`Health`) or as its full type path.
-    fn reflected_id(&self, name: &str) -> Result<(ComponentId, Reflection), ReflectError> {
+    pub(crate) fn reflected_component(
+        &self,
+        name: &str,
+    ) -> Result<(ComponentId, Reflection), ReflectError> {
         let id = match self.components.by_name(name).as_slice() {
             [] => {
                 return Err(ReflectError::UnknownComponent {
@@ -870,12 +890,14 @@ impl World {
 
     /// A reflected component's schema, by name; none for an unknown or opaque one.
     pub fn schema(&self, name: &str) -> Option<Schema> {
-        self.reflected_id(name).ok().map(|(_, r)| (r.schema)())
+        self.reflected_component(name)
+            .ok()
+            .map(|(_, r)| (r.schema)())
     }
 
     /// An entity's component, by name, as a value. An entity without it has none.
     pub fn value(&self, entity: Entity, name: &str) -> Result<Value, ReflectError> {
-        let (_, reflect) = self.reflected_id(name)?;
+        let (_, reflect) = self.reflected_component(name)?;
         if !self.contains(entity) {
             return Err(ReflectError::NoEntity);
         }
@@ -892,7 +914,7 @@ impl World {
         name: &str,
         value: &Value,
     ) -> Result<(), ReflectError> {
-        let (_, reflect) = self.reflected_id(name)?;
+        let (_, reflect) = self.reflected_component(name)?;
         (reflect.set)(self, entity, value).map_err(|e| e.within(name))
     }
 

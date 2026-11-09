@@ -266,7 +266,7 @@ fn split_terms(text: &str) -> Vec<&str> {
 }
 
 /// An entity as it prints: `12v0`, index then generation.
-fn parse_entity(text: &str) -> Option<Entity> {
+pub(crate) fn parse_entity(text: &str) -> Option<Entity> {
     let (index, generation) = text.split_once('v')?;
     let index: u32 = index.parse().ok()?;
     let generation: u32 = generation.parse().ok()?;
