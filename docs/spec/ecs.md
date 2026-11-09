@@ -829,3 +829,19 @@ Tests: `tests/json_schema.rs`, native and Wasm.
   - A seeded test feeds the reader 3,000 random byte strings.
 
 Tests: `tests/binary.rs`, native and Wasm.
+
+## Migrations (`reflect`, Phase 3 step 5)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS migrations, step 5").
+
+- **A migration step:** `Migration { from, run }`, where `run` is `fn(Value) -> Result<Value, ReflectError>`, turns version `from`'s value into version `from + 1`'s. No old Rust types are kept.
+- **Declaring:** on the type, with `#[component(version = 3, migrate(from = 1, with = health_v1), migrate(from = 2, with = health_v2))]`. The derive writes `Reflect::migrations()`.
+- **Strict at registration:** a reflected component above version 1 needs exactly one step from each earlier version. A missing step is refused (`EcsError::MissingMigration`, naming it). So is a step from version 0, from the current version or above, or a second step from one version (`EcsError::StrayMigration`).
+- **Running:**
+  - `reflect::migrate::<T>(value, from)` and `world.migrate(name, value, from)` chain the steps up to the current version.
+  - Data from a later version is refused: "Health was saved at version 4, newer than this build's 3".
+  - A failing step names itself: "Health, migrating from version 1: hp: missing".
+- **Helpers** on a struct value: `rename_field`, `add_field`, `remove_field` and `map_field`. Each errors clearly if the field is missing, or for `add_field`, if it's already there.
+- **With the binary format:** old binary data decodes by its stored schema, then migrates; `tests/migrate.rs` reads a version 1 column into today's type.
+
+Tests: `tests/migrate.rs`, native and Wasm. Earlier tests' version 2 fixtures gained a no-op step from version 1, as the strict policy requires.

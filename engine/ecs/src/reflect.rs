@@ -203,6 +203,22 @@ pub enum ReflectError {
     Opaque { name: String },
     /// The entity isn't live.
     NoEntity,
+    /// A field that was to be added is already there.
+    AlreadyThere { path: String },
+    /// Data saved by a later build than this one.
+    NewerVersion {
+        name: String,
+        found: u32,
+        current: u32,
+    },
+    /// No migration steps from this version.
+    NoMigration { name: String, from: u32 },
+    /// A migration step failed.
+    Migrating {
+        name: String,
+        from: u32,
+        error: Box<ReflectError>,
+    },
 }
 
 impl ReflectError {
@@ -253,6 +269,7 @@ impl ReflectError {
                 path: join(path),
                 name: n,
             },
+            ReflectError::AlreadyThere { path } => ReflectError::AlreadyThere { path: join(path) },
             ReflectError::WrongLength {
                 path,
                 expected,
@@ -320,6 +337,24 @@ impl std::fmt::Display for ReflectError {
             ),
             ReflectError::Opaque { name } => write!(f, "`{name}` isn't reflected"),
             ReflectError::NoEntity => write!(f, "the entity isn't live"),
+            ReflectError::AlreadyThere { path } => {
+                at(f, path)?;
+                write!(f, "already there")
+            }
+            ReflectError::NewerVersion {
+                name,
+                found,
+                current,
+            } => write!(
+                f,
+                "{name} was saved at version {found}, newer than this build's {current}"
+            ),
+            ReflectError::NoMigration { name, from } => {
+                write!(f, "{name} has no migration from version {from}")
+            }
+            ReflectError::Migrating { name, from, error } => {
+                write!(f, "{name}, migrating from version {from}: {error}")
+            }
         }
     }
 }
@@ -510,6 +545,15 @@ pub trait Reflect: Any {
     fn from_value(value: &Value) -> Result<Self, ReflectError>
     where
         Self: Sized;
+
+    /// Its migrations: one step from each earlier version to the next (`DECISIONS.md`, "ECS migrations,
+    /// step 5"). None by default; the derive writes them from `#[component(migrate(...))]`.
+    fn migrations() -> Vec<Migration>
+    where
+        Self: Sized,
+    {
+        Vec::new()
+    }
 
     /// A field by name, for a struct; none by default.
     fn field_any(&self, _name: &str) -> Option<&dyn Any> {
@@ -817,6 +861,7 @@ pub struct Reflection {
     pub(crate) set: fn(&mut World, Entity, &Value) -> Result<(), ReflectError>,
     /// Whether a value reads as the type, changing nothing.
     pub(crate) check: fn(&Value) -> Result<(), ReflectError>,
+    pub(crate) migrations: fn() -> Vec<Migration>,
 }
 
 impl std::fmt::Debug for Reflection {
@@ -833,6 +878,7 @@ impl Reflection {
             get: get_value::<T>,
             set: set_value::<T>,
             check: check_value::<T>,
+            migrations: <T as Reflect>::migrations,
         }
     }
 }
@@ -1051,5 +1097,126 @@ impl World {
         };
         self.insert(entity, id);
         Some(id)
+    }
+}
+
+/// One migration step: a value at version `from`, turned into version `from + 1`'s.
+#[derive(Clone, Copy, Debug)]
+pub struct Migration {
+    pub from: u32,
+    pub run: fn(Value) -> Result<Value, ReflectError>,
+}
+
+/// A value saved at version `from`, brought to the type's current version through its migrations,
+/// one step at a time. Data from a later version than this build's is refused.
+pub fn migrate<T: Reflect>(value: Value, from: u32) -> Result<Value, ReflectError> {
+    run_migrations(&T::schema(), &T::migrations(), value, from)
+}
+
+pub(crate) fn run_migrations(
+    schema: &Schema,
+    migrations: &[Migration],
+    mut value: Value,
+    from: u32,
+) -> Result<Value, ReflectError> {
+    let name = schema.name.to_owned();
+    if from > schema.version {
+        return Err(ReflectError::NewerVersion {
+            name,
+            found: from,
+            current: schema.version,
+        });
+    }
+    for step in from..schema.version {
+        let migration = migrations.iter().find(|m| m.from == step).ok_or_else(|| {
+            ReflectError::NoMigration {
+                name: name.clone(),
+                from: step,
+            }
+        })?;
+        value = (migration.run)(value).map_err(|error| ReflectError::Migrating {
+            name: name.clone(),
+            from: step,
+            error: Box::new(error),
+        })?;
+    }
+    Ok(value)
+}
+
+/// Edits for migrations, on a struct value.
+impl Value {
+    fn fields_mut(&mut self) -> Result<&mut Vec<(String, Value)>, ReflectError> {
+        match self {
+            Value::Struct(fields) => Ok(fields),
+            other => Err(ReflectError::mismatch("a struct", other)),
+        }
+    }
+
+    fn missing(name: &str) -> ReflectError {
+        ReflectError::Missing {
+            path: name.to_owned(),
+        }
+    }
+
+    /// Renames a field, keeping its place.
+    pub fn rename_field(&mut self, from: &str, to: &str) -> Result<(), ReflectError> {
+        let fields = self.fields_mut()?;
+        if fields.iter().any(|(n, _)| n == to) {
+            return Err(ReflectError::AlreadyThere {
+                path: to.to_owned(),
+            });
+        }
+        let field = fields
+            .iter_mut()
+            .find(|(n, _)| n == from)
+            .ok_or_else(|| Value::missing(from))?;
+        to.clone_into(&mut field.0);
+        Ok(())
+    }
+
+    /// Adds a field at the end.
+    pub fn add_field(&mut self, name: &str, value: Value) -> Result<(), ReflectError> {
+        let fields = self.fields_mut()?;
+        if fields.iter().any(|(n, _)| n == name) {
+            return Err(ReflectError::AlreadyThere {
+                path: name.to_owned(),
+            });
+        }
+        fields.push((name.to_owned(), value));
+        Ok(())
+    }
+
+    /// Removes a field, returning its value.
+    pub fn remove_field(&mut self, name: &str) -> Result<Value, ReflectError> {
+        let fields = self.fields_mut()?;
+        let at = fields
+            .iter()
+            .position(|(n, _)| n == name)
+            .ok_or_else(|| Value::missing(name))?;
+        Ok(fields.remove(at).1)
+    }
+
+    /// Changes a field through `change`; an error from it is named by the field.
+    pub fn map_field(
+        &mut self,
+        name: &str,
+        change: impl FnOnce(Value) -> Result<Value, ReflectError>,
+    ) -> Result<(), ReflectError> {
+        let fields = self.fields_mut()?;
+        let field = fields
+            .iter_mut()
+            .find(|(n, _)| n == name)
+            .ok_or_else(|| Value::missing(name))?;
+        let old = std::mem::replace(&mut field.1, Value::Bool(false));
+        field.1 = change(old).map_err(|e| e.within(name))?;
+        Ok(())
+    }
+}
+
+impl World {
+    /// A component's value saved at version `from`, by name, brought to its current version.
+    pub fn migrate(&self, name: &str, value: Value, from: u32) -> Result<Value, ReflectError> {
+        let (_, reflect) = self.reflected_component(name)?;
+        run_migrations(&(reflect.schema)(), &(reflect.migrations)(), value, from)
     }
 }

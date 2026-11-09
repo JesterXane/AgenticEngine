@@ -22,6 +22,18 @@ pub enum EcsError {
     NoThreads,
     /// Tick rates are turned into steps, so a step rate has to be more than zero.
     NoStepRate,
+    /// A reflected component above version 1 lacks the step from an earlier version.
+    MissingMigration {
+        name: &'static str,
+        from: u32,
+        version: u32,
+    },
+    /// A migration from a version the component never had, or a second step from one version.
+    StrayMigration {
+        name: &'static str,
+        from: u32,
+        version: u32,
+    },
     /// Two reflected components hash to one stable type id, usually one path fixed twice.
     DuplicateStableId {
         path: String,
@@ -33,6 +45,24 @@ pub enum EcsError {
 impl fmt::Display for EcsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            EcsError::MissingMigration {
+                name,
+                from,
+                version,
+            } => write!(
+                f,
+                "`{name}` is at version {version} but has no migration from version {from}; add \
+                 `migrate(from = {from}, with = ...)` to its `#[component(...)]`"
+            ),
+            EcsError::StrayMigration {
+                name,
+                from,
+                version,
+            } => write!(
+                f,
+                "`{name}` is at version {version} and has a stray migration from version {from}: \
+                 steps go from 1 up to {version} minus one, one each"
+            ),
             EcsError::DuplicateStableId {
                 path,
                 first,

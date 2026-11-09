@@ -53,6 +53,33 @@ pub trait Component: Send + Sync + 'static {
     }
 }
 
+/// Every version below `version` has exactly one step, and none starts elsewhere (`DECISIONS.md`,
+/// "ECS migrations, step 5").
+fn check_migrations(
+    name: &'static str,
+    version: u32,
+    migrations: &[crate::reflect::Migration],
+) -> Result<(), EcsError> {
+    for (i, m) in migrations.iter().enumerate() {
+        let repeated = migrations[..i].iter().any(|n| n.from == m.from);
+        if m.from == 0 || m.from >= version || repeated {
+            return Err(EcsError::StrayMigration {
+                name,
+                from: m.from,
+                version,
+            });
+        }
+    }
+    if let Some(from) = (1..version).find(|v| !migrations.iter().any(|m| m.from == *v)) {
+        return Err(EcsError::MissingMigration {
+            name,
+            from,
+            version,
+        });
+    }
+    Ok(())
+}
+
 /// What instantiating a prefab does with one of its components.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Instance {
@@ -311,6 +338,9 @@ impl Components {
         }
         let id = ComponentId(u32::try_from(self.infos.len()).expect("under 2^32 components"));
         let stable = T::REFLECT.map(|r| (r.schema)());
+        if let (Some(schema), Some(reflect)) = (&stable, T::REFLECT) {
+            check_migrations(name, schema.version, &(reflect.migrations)())?;
+        }
         if let Some(schema) = &stable
             && let Some(first) = self.stable_types.get(&schema.stable_id().0)
         {

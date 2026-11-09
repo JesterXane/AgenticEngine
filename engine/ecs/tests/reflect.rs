@@ -83,6 +83,11 @@ impl Reflect for Health {
         })
     }
 
+    /// Version 1 had the same fields, so its step changes nothing.
+    fn migrations() -> Vec<engine_ecs::reflect::Migration> {
+        vec![engine_ecs::reflect::Migration { from: 1, run: Ok }]
+    }
+
     fn field_any(&self, name: &str) -> Option<&dyn std::any::Any> {
         match name {
             "current" => Some(&self.current),

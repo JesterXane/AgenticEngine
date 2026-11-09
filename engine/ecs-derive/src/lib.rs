@@ -1,7 +1,7 @@
 //! `#[derive(Component, Reflect)]` for engine-ecs (`docs/design/ecs.md`, "Reflection, schema and
 //! serialization"; `DECISIONS.md`, "ECS derive, step 2").
 //!
-//! On the type, `#[component(version = 2, id = "game::Health", storage = "sparse", track = "entity", instance = "inherit",
+//! On the type, `#[component(version = 2, id = "game::Health", migrate(from = 1, with = path), storage = "sparse", track = "entity", instance = "inherit",
 //! enableable, opaque, on_add = path, on_insert = path, on_replace = path, on_remove = path)]`. On a
 //! field, `#[schema(range = 0..=1000, unit = "hp", step = 1, slider, color = "linear",
 //! angle = "degrees", hidden, read_only, multiline)]`, and `#[reflect(skip)]` to leave it out.
@@ -40,6 +40,8 @@ struct ComponentAttrs {
     version: Option<u32>,
     /// A fixed path for the stable type id, so moving the code keeps it.
     id: Option<LitStr>,
+    /// Migration steps: the version each starts from, and its function.
+    migrations: Vec<(u32, Path)>,
     storage: Option<String>,
     track: Option<String>,
     instance: Option<String>,
@@ -80,6 +82,25 @@ fn component_attrs(attrs: &[Attribute]) -> syn::Result<ComponentAttrs> {
                     out.version = Some(lit.base10_parse()?);
                 }
                 "id" => out.id = Some(meta.value()?.parse()?),
+                "migrate" => {
+                    let mut from = None;
+                    let mut with = None;
+                    meta.parse_nested_meta(|step| {
+                        if step.path.is_ident("from") {
+                            let lit: syn::LitInt = step.value()?.parse()?;
+                            from = Some(lit.base10_parse::<u32>()?);
+                        } else if step.path.is_ident("with") {
+                            with = Some(step.value()?.parse::<Path>()?);
+                        } else {
+                            return Err(step.error("expected `from = N` or `with = path`"));
+                        }
+                        Ok(())
+                    })?;
+                    match (from, with) {
+                        (Some(from), Some(with)) => out.migrations.push((from, with)),
+                        _ => return Err(meta.error("`migrate` needs `from = N` and `with = path`")),
+                    }
+                }
                 "storage" => {
                     let value: LitStr = meta.value()?.parse()?;
                     match value.value().as_str() {
@@ -395,6 +416,18 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
         field_any,
         field_any_mut,
     } = body;
+    let migrations = if attrs.migrations.is_empty() {
+        Tokens::new()
+    } else {
+        let steps = attrs.migrations.iter().map(
+            |(from, with)| quote!(::engine_ecs::reflect::Migration { from: #from, run: #with }),
+        );
+        quote! {
+            fn migrations() -> ::std::vec::Vec<::engine_ecs::reflect::Migration> {
+                ::std::vec![#(#steps),*]
+            }
+        }
+    };
     Ok(quote! {
         impl #impl_generics ::engine_ecs::reflect::Reflect for #name #ty_generics #where_clause {
             fn schema() -> ::engine_ecs::reflect::Schema {
@@ -414,6 +447,7 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
             ) -> ::core::result::Result<Self, ::engine_ecs::reflect::ReflectError> {
                 #from_value
             }
+            #migrations
             #field_any
             #field_any_mut
         }

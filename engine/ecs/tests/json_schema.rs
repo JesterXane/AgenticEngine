@@ -10,9 +10,16 @@ use std::collections::{BTreeMap, HashMap};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
+/// Version 1 had the same fields, so its step changes nothing.
+fn same_as_v1(
+    value: engine_ecs::reflect::Value,
+) -> Result<engine_ecs::reflect::Value, engine_ecs::reflect::ReflectError> {
+    Ok(value)
+}
+
 /// Hit points.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
-#[component(version = 2)]
+#[component(version = 2, migrate(from = 1, with = same_as_v1))]
 struct Health {
     #[schema(range = 0..=1000, unit = "hp", step = 1, slider)]
     current: u16,
