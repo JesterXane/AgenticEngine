@@ -65,4 +65,37 @@ impl Backend for FileBackend {
         fs::rename(&from, self.path(&name)).map_err(|e| describe("cannot set aside", &from, e))?;
         Ok(name)
     }
+
+    fn list(&mut self) -> Result<Vec<String>, String> {
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(describe("cannot list", &self.dir, e)),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| describe("cannot list", &self.dir, e))?;
+            let Ok(file) = entry.file_name().into_string() else {
+                continue;
+            };
+            if let Some(namespace) = file.strip_suffix(".save")
+                && super::text::valid_namespace(namespace)
+                && !super::is_set_aside(namespace)
+                && entry.file_type().is_ok_and(|t| t.is_file())
+            {
+                names.push(namespace.to_string());
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    fn remove(&mut self, namespace: &str) -> Result<(), String> {
+        let path = self.path(&format!("{namespace}.save"));
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(describe("cannot remove", &path, e)),
+        }
+    }
 }

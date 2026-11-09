@@ -48,9 +48,100 @@ pub struct Viewport {
     pub display_scale: f64,
     /// Device pixels per logical pixel in the render, at most the fit's `max_scale`.
     pub render_scale: f64,
+    /// How far in from each edge of the view the display is unobstructed (notches, rounded
+    /// corners, home bars), in logical pixels: none until the host gives a safe area
+    /// ([`Viewport::with_safe_area`]). Art fills the view; UI keeps to [`Viewport::safe_rect`].
+    pub safe: Insets,
+}
+
+/// Distances in from each edge, in logical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Insets {
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub left: f64,
+}
+
+impl Insets {
+    pub const ZERO: Insets = Insets {
+        top: 0.0,
+        right: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+    };
+
+    /// The same distance on every side.
+    pub fn all(v: f64) -> Insets {
+        Insets {
+            top: v,
+            right: v,
+            bottom: v,
+            left: v,
+        }
+    }
+}
+
+/// The surface's unobstructed area as the window reports it: device pixels in from each edge
+/// of the whole surface (winit's `Window::safe_area`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SafeArea {
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+    pub left: u32,
+}
+
+impl SafeArea {
+    pub const ZERO: SafeArea = SafeArea {
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+    };
 }
 
 impl Viewport {
+    /// This view with the surface's safe area: the part of each inset that reaches into the
+    /// view (past any bar), in logical pixels, never covering more than the view.
+    /// `surface` is the whole surface's size in device pixels.
+    pub fn with_safe_area(self, surface: (u32, u32), area: SafeArea) -> Viewport {
+        if self.display_scale <= 0.0 {
+            return Viewport {
+                safe: Insets::ZERO,
+                ..self
+            };
+        }
+        let rect = self.rect;
+        let right_bar = surface.0.saturating_sub(rect.x + rect.width);
+        let bottom_bar = surface.1.saturating_sub(rect.y + rect.height);
+        let inside = |inset: u32, bar: u32| inset.saturating_sub(bar) as f64 / self.display_scale;
+        let top = inside(area.top, rect.y).min(self.height);
+        let bottom = inside(area.bottom, bottom_bar).min(self.height - top);
+        let left = inside(area.left, rect.x).min(self.width);
+        let right = inside(area.right, right_bar).min(self.width - left);
+        Viewport {
+            safe: Insets {
+                top,
+                right,
+                bottom,
+                left,
+            },
+            ..self
+        }
+    }
+
+    /// The safe part of the view, in logical pixels: (x, y, width, height).
+    pub fn safe_rect(&self) -> (f64, f64, f64, f64) {
+        let s = self.safe;
+        (
+            s.left,
+            s.top,
+            (self.width - s.left - s.right).max(0.0),
+            (self.height - s.top - s.bottom).max(0.0),
+        )
+    }
+
     /// The size to render at, in device pixels: at least 1x1.
     pub fn render_size(&self) -> (u32, u32) {
         (
@@ -133,5 +224,6 @@ pub fn fit(fit: Fit, surface_width: u32, surface_height: u32) -> Viewport {
         rect,
         display_scale,
         render_scale,
+        safe: Insets::ZERO,
     }
 }

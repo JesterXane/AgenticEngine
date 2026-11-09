@@ -170,6 +170,12 @@ pub trait Game: 'static {
     /// runs no steps but keeps drawing, so the game can show its pause screen.
     fn focus_changed(&mut self, focused: bool);
 
+    /// Called at the end of every frame, after presenting (or, before there is a display,
+    /// after the steps and draw): where the game writes saves it marked during its steps, such
+    /// as `Slots::flush_pending`, so the fixed step stays pure (`DECISIONS.md`, "Track G, M1
+    /// UI, M14 save slots ...": the game marks an auto-save, the host flushes after presenting).
+    fn after_present(&mut self) {}
+
     /// True to close the window (native) or stop the loop (web).
     fn wants_quit(&self) -> bool {
         false

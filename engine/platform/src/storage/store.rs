@@ -9,6 +9,12 @@
 //! - unreadable text: the save is set aside (kept under a new name) and the store starts fresh;
 //!   if it cannot be set aside, the store is read-only instead;
 //! - storage that cannot be read: an empty store that keeps trying to save on each flush.
+//!
+//! A store opened with [`SaveStore::open_keeping_last_good`] also keeps the last good copy
+//! (`DECISIONS.md`, "Track G, M1 UI, M14 save slots ..."): each flush first writes the save
+//! being replaced to `<namespace>.last-good`, then the new one. A save that is unreadable
+//! (damaged, or cut short by a failed write) is set aside as usual, and the last good copy is
+//! loaded in its place ([`Opened::Recovered`]).
 
 use super::text::{SaveText, parse_text, valid_namespace, write_text};
 use std::collections::BTreeMap;
@@ -24,6 +30,40 @@ pub trait Backend {
     fn store(&mut self, namespace: &str, text: &str) -> Result<(), String>;
     /// Moves a corrupt save out of the way, keeping it, and returns its new name.
     fn set_aside(&mut self, namespace: &str) -> Result<String, String>;
+    /// Every namespace with a save, sorted. Saves set aside as corrupt are not listed.
+    fn list(&mut self) -> Result<Vec<String>, String>;
+    /// Deletes the save for `namespace`. Nothing saved there is not an error.
+    fn remove(&mut self, namespace: &str) -> Result<(), String>;
+}
+
+/// A borrowed backend, so several stores (a game's save slots) can take turns with one.
+impl<B: Backend + ?Sized> Backend for &mut B {
+    fn load(&mut self, namespace: &str) -> Result<Option<String>, String> {
+        (**self).load(namespace)
+    }
+    fn store(&mut self, namespace: &str, text: &str) -> Result<(), String> {
+        (**self).store(namespace, text)
+    }
+    fn set_aside(&mut self, namespace: &str) -> Result<String, String> {
+        (**self).set_aside(namespace)
+    }
+    fn list(&mut self) -> Result<Vec<String>, String> {
+        (**self).list()
+    }
+    fn remove(&mut self, namespace: &str) -> Result<(), String> {
+        (**self).remove(namespace)
+    }
+}
+
+/// Whether `name` is a save set aside as corrupt: `<namespace>.corrupt-<n>`. Backends leave
+/// these out of [`Backend::list`].
+pub fn is_set_aside(name: &str) -> bool {
+    match name.rsplit_once(".corrupt-") {
+        Some((namespace, n)) => {
+            !namespace.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+        }
+        None => false,
+    }
 }
 
 /// What opening found.
@@ -42,6 +82,13 @@ pub enum Opened {
         error: String,
     },
     Corrupt {
+        error: String,
+        set_aside_as: Option<String>,
+    },
+    /// The save was unreadable (`error`), and the last good copy was loaded instead; it is
+    /// saved again on the next flush. The unreadable save was set aside as `set_aside_as`; if
+    /// it could not be, the store is read-only, so it is never overwritten.
+    Recovered {
         error: String,
         set_aside_as: Option<String>,
     },
@@ -68,6 +115,14 @@ pub struct SaveStore<B> {
     values: BTreeMap<String, Vec<u8>>,
     dirty: bool,
     read_only: bool,
+    keep_last_good: bool,
+    /// The readable save text now in the backend, which a flush keeps as the last good copy.
+    saved: Option<String>,
+}
+
+/// The namespace holding `namespace`'s last good copy.
+pub fn last_good_namespace(namespace: &str) -> String {
+    format!("{namespace}.last-good")
 }
 
 impl<B: Backend> SaveStore<B> {
@@ -78,6 +133,26 @@ impl<B: Backend> SaveStore<B> {
         namespace: &str,
         version: u32,
         migrations: &[Migration],
+    ) -> (Self, Opened) {
+        Self::open_with(backend, namespace, version, migrations, false)
+    }
+
+    /// [`SaveStore::open`], keeping the last good copy beside the save (twice the space).
+    pub fn open_keeping_last_good(
+        backend: B,
+        namespace: &str,
+        version: u32,
+        migrations: &[Migration],
+    ) -> (Self, Opened) {
+        Self::open_with(backend, namespace, version, migrations, true)
+    }
+
+    fn open_with(
+        backend: B,
+        namespace: &str,
+        version: u32,
+        migrations: &[Migration],
+        keep_last_good: bool,
     ) -> (Self, Opened) {
         assert!(
             valid_namespace(namespace),
@@ -98,9 +173,33 @@ impl<B: Backend> SaveStore<B> {
             values: BTreeMap::new(),
             dirty: false,
             read_only: false,
+            keep_last_good,
+            saved: None,
         };
         let opened = store.load();
         (store, opened)
+    }
+
+    /// After an unreadable save was set aside (or not, `set_aside_as` `None`): the last good
+    /// copy, if there is a readable one at this version or older.
+    fn recover(&mut self, error: &str, set_aside_as: &Option<String>) -> Option<Opened> {
+        if !self.keep_last_good {
+            return None;
+        }
+        let text = self
+            .backend
+            .load(&last_good_namespace(&self.namespace))
+            .ok()
+            .flatten()?;
+        let (values, _) = self.read(&text).ok()?;
+        self.values = values;
+        self.dirty = true;
+        self.saved = Some(text);
+        self.read_only = set_aside_as.is_none();
+        Some(Opened::Recovered {
+            error: error.to_string(),
+            set_aside_as: set_aside_as.clone(),
+        })
     }
 
     fn load(&mut self) -> Opened {
@@ -112,6 +211,7 @@ impl<B: Backend> SaveStore<B> {
         match self.read(&text) {
             Ok((values, from)) => {
                 self.values = values;
+                self.saved = Some(text);
                 if from < self.version {
                     self.dirty = true;
                     Opened::Migrated { from }
@@ -127,19 +227,17 @@ impl<B: Backend> SaveStore<B> {
                 self.read_only = true;
                 Opened::MigrationFailed { from, error }
             }
-            Err(Rejected::Corrupt(error)) => match self.backend.set_aside(&self.namespace) {
-                Ok(name) => Opened::Corrupt {
-                    error,
-                    set_aside_as: Some(name),
-                },
-                Err(_) => {
-                    self.read_only = true;
-                    Opened::Corrupt {
-                        error,
-                        set_aside_as: None,
-                    }
+            Err(Rejected::Corrupt(error)) => {
+                let set_aside_as = self.backend.set_aside(&self.namespace).ok();
+                if let Some(recovered) = self.recover(&error, &set_aside_as) {
+                    return recovered;
                 }
-            },
+                self.read_only = set_aside_as.is_none();
+                Opened::Corrupt {
+                    error,
+                    set_aside_as,
+                }
+            }
         }
     }
 
@@ -214,9 +312,17 @@ impl<B: Backend> SaveStore<B> {
             return Ok(());
         }
         let text = self.export();
+        if self.keep_last_good
+            && let Some(old) = &self.saved
+        {
+            self.backend
+                .store(&last_good_namespace(&self.namespace), old)
+                .map_err(SaveError::Backend)?;
+        }
         self.backend
             .store(&self.namespace, &text)
             .map_err(SaveError::Backend)?;
+        self.saved = Some(text);
         self.dirty = false;
         Ok(())
     }

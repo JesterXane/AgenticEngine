@@ -110,3 +110,46 @@ fn a_corrupt_file_is_kept_beside_a_fresh_save() {
     );
     assert!(dir.join("game.save").exists());
 }
+
+#[test]
+fn list_is_empty_without_the_directory() {
+    let dir = dir("list-none");
+    assert_eq!(FileBackend::new(&dir).list(), Ok(Vec::new()));
+}
+
+#[test]
+fn list_names_every_saved_namespace_sorted_without_set_aside_or_other_files() {
+    let dir = dir("list");
+    let mut files = FileBackend::new(&dir);
+    files.store("game.slot-2", "b").unwrap();
+    files.store("game.slot-1", "a").unwrap();
+    files.store("bad", "x").unwrap();
+    files.set_aside("bad").unwrap();
+    fs::write(dir.join("notes.txt"), "not a save").unwrap();
+    fs::write(dir.join("half.save.tmp"), "left by a crash").unwrap();
+    assert_eq!(
+        files.list(),
+        Ok(vec!["game.slot-1".to_string(), "game.slot-2".to_string()])
+    );
+}
+
+#[test]
+fn remove_deletes_one_save_and_a_missing_one_is_fine() {
+    let dir = dir("remove");
+    let mut files = FileBackend::new(&dir);
+    files.store("a", "1").unwrap();
+    files.store("b", "2").unwrap();
+    files.remove("a").unwrap();
+    assert_eq!(files.load("a"), Ok(None));
+    assert_eq!(files.load("b"), Ok(Some("2".into())));
+    assert_eq!(files.remove("a"), Ok(()), "already gone");
+    assert_eq!(files.remove("never"), Ok(()));
+}
+
+#[test]
+fn remove_of_an_unremovable_save_is_an_error_not_a_crash() {
+    let dir = dir("remove-blocked");
+    // A non-empty directory where the save file should be can't be removed as a file.
+    fs::create_dir_all(dir.join("game.save").join("inside")).unwrap();
+    assert!(FileBackend::new(&dir).remove("game").is_err());
+}

@@ -1,6 +1,6 @@
-//! A clock that tests move by hand.
+//! Clocks that tests move by hand.
 
-use engine_platform::timing::Clock;
+use engine_platform::timing::{Clock, WallClock};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -32,5 +32,36 @@ impl FakeClock {
 impl Clock for FakeClock {
     fn now_ns(&self) -> u64 {
         self.now_ns.get()
+    }
+}
+
+/// A [`WallClock`] reading whatever Unix time the test sets, in milliseconds. Clones share
+/// one time, like [`FakeClock`].
+#[derive(Clone, Debug, Default)]
+pub struct FakeWallClock {
+    unix_ms: Rc<Cell<u64>>,
+}
+
+impl FakeWallClock {
+    pub fn new(unix_ms: u64) -> Self {
+        FakeWallClock {
+            unix_ms: Rc::new(Cell::new(unix_ms)),
+        }
+    }
+
+    /// Moves the time forward by `ms`, saturating.
+    pub fn advance_ms(&self, ms: u64) {
+        self.unix_ms.set(self.unix_ms.get().saturating_add(ms));
+    }
+
+    /// Sets the time, backward too, as a player changing their clock can.
+    pub fn set_ms(&self, unix_ms: u64) {
+        self.unix_ms.set(unix_ms);
+    }
+}
+
+impl WallClock for FakeWallClock {
+    fn unix_ms(&self) -> u64 {
+        self.unix_ms.get()
     }
 }

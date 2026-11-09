@@ -3,7 +3,7 @@
 use crate::game::{Config, Game};
 use engine_platform::input::{ActionMap, InputEvent};
 use engine_platform::timing::{Clock, FixedStep, Frame, Pacer};
-use engine_platform::viewport::{Viewport, fit};
+use engine_platform::viewport::{SafeArea, Viewport, fit};
 
 /// Runs a game: each frame reads the clock, runs the due steps with the game's input, then
 /// draws. The window hosts feed it events, sizes and focus.
@@ -14,6 +14,8 @@ pub struct Runner<G: Game, C: Clock> {
     map: ActionMap<G::Action>,
     pacer: Pacer,
     viewport: Viewport,
+    surface: (u32, u32),
+    safe_area: SafeArea,
     focused: bool,
 }
 
@@ -35,6 +37,8 @@ impl<G: Game, C: Clock> Runner<G, C> {
             map,
             pacer,
             viewport,
+            surface: (surface_width, surface_height),
+            safe_area: SafeArea::ZERO,
             focused: true,
         }
     }
@@ -62,7 +66,24 @@ impl<G: Game, C: Clock> Runner<G, C> {
 
     /// The surface's new size in device pixels.
     pub fn resize(&mut self, surface_width: u32, surface_height: u32) {
-        self.viewport = fit(self.config.fit, surface_width, surface_height);
+        self.surface = (surface_width, surface_height);
+        self.refit();
+    }
+
+    /// The surface's safe area (notches, rounded corners), in device pixels from its edges;
+    /// it stays through resizes until the host reports another.
+    pub fn set_safe_area(&mut self, area: SafeArea) {
+        self.safe_area = area;
+        self.refit();
+    }
+
+    pub fn safe_area(&self) -> SafeArea {
+        self.safe_area
+    }
+
+    fn refit(&mut self) {
+        let (w, h) = self.surface;
+        self.viewport = fit(self.config.fit, w, h).with_safe_area(self.surface, self.safe_area);
     }
 
     pub fn handle(&mut self, event: InputEvent) {
@@ -102,5 +123,11 @@ impl<G: Game, C: Clock> Runner<G, C> {
         }
         self.game.draw(frame.alpha, &self.viewport);
         frame
+    }
+
+    /// The frame was presented (or there's nothing to present it to yet): tells the game, so it
+    /// can write the saves it marked ([`Game::after_present`]).
+    pub fn after_present(&mut self) {
+        self.game.after_present();
     }
 }

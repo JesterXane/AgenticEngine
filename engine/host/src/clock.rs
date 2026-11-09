@@ -53,3 +53,24 @@ impl Default for HostClock {
         Self::new()
     }
 }
+
+/// The host's wall clock, for records such as when a slot was saved: `SystemTime` natively,
+/// `Date.now()` in the browser. A clock before 1970 reads 0.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HostWallClock;
+
+impl engine_platform::timing::WallClock for HostWallClock {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn unix_ms(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| {
+                u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+            })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn unix_ms(&self) -> u64 {
+        js_sys::Date::now().max(0.0) as u64
+    }
+}

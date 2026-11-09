@@ -25,6 +25,7 @@ enum Call {
     Step { jump_presses: u32, jump_held: bool },
     Draw { alpha: f64, viewport: Viewport },
     Focus(bool),
+    Presented,
 }
 
 #[derive(Default)]
@@ -77,6 +78,10 @@ impl Game for Recorder {
 
     fn focus_changed(&mut self, focused: bool) {
         self.calls.push(Call::Focus(focused));
+    }
+
+    fn after_present(&mut self) {
+        self.calls.push(Call::Presented);
     }
 
     fn wants_quit(&self) -> bool {
@@ -211,4 +216,47 @@ fn the_runner_reports_the_games_quit_request_and_config() {
     r.game_mut().quit = true;
     assert!(r.wants_quit());
     assert_eq!(r.config().title, "recorder");
+}
+
+#[test]
+fn after_presenting_the_host_tells_the_game_so_it_can_flush_its_saves() {
+    let (mut r, clock) = runner();
+    clock.advance(STEP_NS);
+    r.frame();
+    assert!(
+        !r.game().calls.contains(&Call::Presented),
+        "a frame alone isn't presented"
+    );
+    r.after_present();
+    assert_eq!(r.game().calls.last(), Some(&Call::Presented));
+}
+
+#[test]
+fn the_safe_area_reaches_the_games_viewport_and_survives_a_resize() {
+    use engine_platform::viewport::{Insets, SafeArea};
+    let (mut r, _clock) = runner();
+    assert_eq!(r.viewport().safe, Insets::ZERO);
+    // 1280x720 shows the 960x540 view at 4/3 device pixels per logical pixel, with no bars.
+    let notch = SafeArea {
+        left: 88,
+        ..SafeArea::ZERO
+    };
+    r.set_safe_area(notch);
+    assert_eq!(r.viewport().safe.left, 66.0);
+    r.frame();
+    let drawn = r.game().calls.iter().rev().find_map(|c| match c {
+        Call::Draw { viewport, .. } => Some(*viewport),
+        _ => None,
+    });
+    assert_eq!(drawn.unwrap().safe.left, 66.0);
+    r.resize(1920, 1080);
+    assert_eq!(
+        r.viewport().safe.left,
+        44.0,
+        "2 device pixels per logical pixel"
+    );
+    assert_eq!(
+        r.viewport(),
+        &fit(FIT, 1920, 1080).with_safe_area((1920, 1080), notch)
+    );
 }

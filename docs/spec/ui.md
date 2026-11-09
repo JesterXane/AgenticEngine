@@ -1,0 +1,54 @@
+# UI (`engine/ui`, crate `engine-ui`)
+
+A ninth layer after rendering (track G, M1): retained screens, layout, focus and widgets, drawn in the scene's screen pass. Design questions and sources: `docs/design/g-ui-saves-loading.md` (M1-Q1 to Q14).
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation". Written test-first; the tests haven't run yet (track G's rule until 3b-GI is code complete), and the goldens are placeholders until their first run.
+
+## Screens and the step (`Ui`)
+
+**Decided:** retained screens, an immediate-style builder for lists, run in the fixed step so menus replay.
+- `Ui::new(UiConfig { theme, layer, texts }, UiSettings)`: the look, the screen-pass layer it draws from, and the text ids it may use.
+- `add_screen(ScreenSpec { backdrop, wrap, default_focus })`, then `add(parent, Spec)` under `root(screen)`. `open` pushes a screen and `close` pops it; the top one takes input, and the ones below still draw.
+- `step(&InputFrame, &UiBindings, &Fonts)` lays out, applies pointers and the game's bound actions (up, down, left, right, confirm, back, optional next and previous), and returns `UiEvent`s: `Activated`, `Toggled`, `SliderChanged`, `ChoiceChanged`, `FocusMoved`, `Back(screen)`.
+- `set_list(list, Vec<Spec>)`: the list builder. Children whose `key` matches keep their widget (focus, hover); others are made or removed.
+- `StateHash` covers mode, focus, hover, press, the stack, remembered focus, values, rects, settings and the ring.
+
+## Layout
+
+**Decided:** anchors, stacks and grid. My details:
+- `Place::At { anchor, offset }` (the widget's anchor point on the parent's) or `Place::Fill { margins }`, in free parents.
+- `Arrange::Stack { axis, spacing, align, cross }` and `Arrange::Grid { columns, spacing }`; `Length::Px`, `Fit` or `Fill` (an equal share along a stack).
+- `Kind::List`: a vertical scroll list; children not wholly inside aren't drawn or hit, but keys can focus them, which scrolls them in.
+- Screens lay out in the viewport's safe rectangle (`Ui::set_viewport`); hidden widgets take no space.
+- Text is measured with the renderer's own `text::layout` (`Fonts`), so layout is exact headless.
+
+## Settings
+
+**Decided:** text size 0.75 to 2.0 and UI scale 0.75 to 1.5, passed in and saved by the game. `UiSettings::new` clamps; `to_bytes` and `from_bytes` are what the game stores. UI scale multiplies every length; text sizes are also multiplied by the text size. `Ui::overflows` lists widgets whose text or box doesn't fit (the 200%-text check).
+
+## Focus and pointers
+
+**Decided:** automatic pad focus with overrides, a fixed tie-break, no wrap, focus remembered per screen; hover and focus separate, with a last-device mode. My details (`focus.rs`):
+- A move goes to a candidate whose centre is past the current one that way; ones overlapping across come first, then the least edge gap plus twice the distance across, then the earlier in tree order.
+- `Spec::neighbour(direction, Neighbour::To(id) | Stop)` overrides. `next`/`previous` follow tree order. A screen with `wrap` wraps both.
+- `InputMode`: `Navigate` after a key or pad press (the first press only reveals focus), `Pointer` when the mouse moves or presses, `Touch` when a finger lands. The ring shows only in `Navigate`, gliding over `ring_steps` steps.
+- Pointers activate on release inside; a press moving more than `drag_cancel` cancels (and drags a list); sliders follow their press; the wheel scrolls the list under the mouse.
+
+## Widgets and drawing
+
+**Decided:** the full proposed set, styled in code (`Theme`) until M15; no text entry. Panel (a group with a nine-slice background), label, image, button, toggle, slider, choice, scroll list, modal confirm (`modal::confirm`, focus on "no"), focus ring.
+- `Ui::sync(&mut Scene, &Fonts)` adds or updates screen-pass nodes: nine-slices as nine unit sprites scaled by their transforms (so the scene blends them), and texts whose specs it returns in `TextChanges` for `Renderer::set_text` and `remove_text`. Each open screen draws on two layers up from the config's, the ring above the top screen.
+- `loading::LoadingScreen` (track G, M16): the title, a bar and "x of y MB", or the error and a Retry button.
+- `slot_screen::SlotScreen` (track G, M14): a title, a scroll list with a button per slot from `Slots::list` (worded by the game; disabled where loading or saving can't use it, and a newer game's slot never), and Back; `slot_of` maps an activated button to its slot.
+
+## Tests
+
+`tests/layout.rs`, `navigation.rs`, `pointer.rs`, `widgets.rs`, `draw.rs` (recorded draws through the test kit's `describe`), `loading.rs`, `slot_screen.rs`; `pixels.rs` (WARP, lavapipe) and `browser.rs` (SwiftShader, WebGPU) with goldens to record.
+
+## Open
+
+- **UI at display resolution** (Decided, not built): it changes `renderer.rs`, which waits for the GI session's edits.
+- Keyboard versus pad in `InputMode` (for prompts): the input frame doesn't say which device pressed an action.
+- A tap shorter than one fixed step (down and up between steps) never reaches the input frame's pointers.
+- Holding a direction doesn't repeat.
+- Demo document (rule 9).

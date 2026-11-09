@@ -17,6 +17,7 @@ Layer 1 of the architecture in `SPEC.md`: fixed-step loop, input, storage and si
 - **`FpsCounter::new(sample_ns)`:** `tick(elapsed_ns)` counts frames. `value()` is the last completed window's rate, rounded half up, and reads 0 until the first window ends (Meat Grinder's behavior).
 
 - **`Clock`** (`now_ns()`): the host passes a real clock; tests pass the test kit's `FakeClock`.
+- **`WallClock`** (`unix_ms()`, track G M14): wall time for records such as when a slot was saved; it can jump, so nothing ordered or replayed reads it. The host's is `HostWallClock`; tests pass the test kit's `FakeWallClock`.
 - **`Pacer::new(FixedStep)`** (Phase 1 step 8): `frame(now_ns)` steps by the time since the previous frame. The first frame, and the first after `resume()`, step by nothing, so time spent paused is never caught up. While paused (`pause()`), frames run no steps and keep the draw fraction. A clock going backward counts as no time.
 
 Tests: `tests/timing.rs`, which includes Meat Grinder's `tests/loop.test.js` cases converted to nanoseconds; `tests/pacer.rs`.
@@ -68,13 +69,31 @@ Tests: `tests/input.rs` ports Meat Grinder's `tests/input.test.js` button cases,
     - `Unavailable`: storage can't be read; the store is empty and keeps trying on each flush.
     - A save claiming version 0, or naming another namespace, counts as corrupt.
 - **Export and import:** `export()` is the save text. `import(text)` replaces every value, migrating older backups; rejected or newer text changes nothing.
-- **Text format** (`text`): `agentic-save 1 <namespace> <version>`, then sorted `key<TAB>base64` lines.
+- **Text format** (`text`): `agentic-save 2 <namespace> <version>`, then sorted `key<TAB>base64` lines, then `checksum <16 hex digits>`.
+    - Format 2 (track G, M14, Nov 9): the checksum is the XXH3-64 of every line before it, each ending in `\n` (so `\r\n` still reads). A save cut short, altered, or with text after its checksum is rejected (corrupt). Format 1, the same without the checksum line, still reads; saves are always written as format 2.
     - Keys escape `\`, `\t`, `\n` and `\r`; `\r\n` is accepted.
     - Namespaces use ASCII letters, digits, `.`, `_` and `-`, and don't start with `.`.
     - `base64` follows RFC 4648 with the standard alphabet and padding, and decodes strictly.
+- **The last good copy** (track G, M14): `SaveStore::open_keeping_last_good` writes the save being replaced to `<namespace>.last-good` before each new one. An unreadable save is set aside as usual and the last good copy loads instead (`Opened::Recovered`, saved again on the next flush; read-only if the bad save couldn't be set aside). A write failing midway leaves the old save.
+- **`Backend`:** `load`, `store`, `set_aside`, plus `list` (every namespace saved, sorted, without set-aside `<namespace>.corrupt-<n>` copies, `is_set_aside`) and `remove` (nothing saved is not an error). A `&mut` backend is a backend, so several stores take turns with one.
 - **`FileBackend::new(dir)`** (native only): `<namespace>.save`, replaced by writing a temp file, syncing it, then renaming. Whether that rename is atomic on Windows is not confirmed. The browser's localStorage backend is in `engine-host` (`docs/spec/host.md`).
 
 Tests: `tests/save_text.rs` (RFC 4648 vectors, format), `tests/save_store.rs`, `tests/file_backend.rs`.
+
+## Save slots (`storage::slots`)
+
+**Decided** (Nov 9): track G, M14 (`DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading ..."; design `docs/design/g-ui-saves-loading.md`, M14-Q1 to Q8). Written test-first; not yet run.
+- **`Slots::new(backend, SlotConfig { game, manual, auto, version, migrations, build }, wall_clock)`:** the counts are the game's. Slots are `Slot::Manual(n)` and `Slot::Auto(n)` from 1.
+- **Namespaces:** `<game>.slot-<n>` or `<game>.auto-<n>` for the data, plus `<namespace>.meta`; each keeps its last good copy and is written in format 2. Data is written before metadata, and deleted after it, so a listed slot always has its data.
+- **Metadata:** saved-at (Unix ms from the wall clock), playtime (ms, from the game), build, save version, a save order (`sequence`), the game's own bytes, and an optional thumbnail (`None` by default). Stored as text values (decimal numbers).
+- **`list()`** reads metadata only and never writes: `Empty`, `Saved(meta)`, `Damaged` (neither the metadata nor its last good copy reads) or `Newer` (a newer game's; never overwritten).
+- **`load(slot)`** gives the values (`Opened::Recovered` from the last good copy where needed); **`save(slot, values, info)`** replaces every value; **`delete(slot)`**.
+- **Auto saves roll:** `next_auto()` picks an empty auto slot, then a damaged one, then the oldest by save order (not the wall clock, which the player can change). The game marks one in its step (`mark_auto_save`) and the host's `Game::after_present` writes it (`flush_pending`); a failed write keeps the mark.
+- **`bytes()`:** every slot's text with metadata and copies, for the web's "all slots under 1 MiB, measured first".
+
+The slot screen is `engine_ui::slot_screen` (`docs/spec/ui.md`).
+
+Tests: `tests/save_slots.rs`. The itch.io embed device test (`docs/device-tests/itch-storage/`) is prepared but not run; export/import and `persist()` come after it.
 
 ## Size fit (`viewport`)
 
@@ -86,5 +105,6 @@ Tests: `tests/save_text.rs` (RFC 4648 vectors, format), `tests/save_store.rs`, `
 - **`Viewport`:** the logical `width` and `height`; `rect`, where the view is drawn (centered, with an odd leftover pixel after the image); `display_scale`, device pixels per logical pixel on screen.
 - **Render size:** `render_scale` is the display scale capped at `max_scale`, so the render is crisp at the device pixels it covers but never larger. `render_size()` is at least 1x1. Past the cap, the render is stretched to fill `rect`, as in Meat Grinder.
 - **Coordinates:** `to_logical(x, y)` maps device pixels to logical coordinates (top-left origin, y down). Points on a bar fall outside the view and are not clamped. `length_to_logical` scales lengths, such as wheel deltas. An empty surface maps everything to 0 instead of NaN.
+- **Safe area** (track G, M1): `with_safe_area(surface, SafeArea)` takes the window's unobstructed insets in device pixels from the surface's edges and keeps, in `Viewport::safe` (logical `Insets`), the part reaching into the view past any bar, never more than the view. `safe_rect()` is where UI goes; art fills the view.
 
 Tests: `tests/viewport.rs`, including Meat Grinder's `tests/display.test.js` cases.

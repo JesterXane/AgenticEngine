@@ -82,4 +82,28 @@ impl Backend for LocalStorageBackend {
             .map_err(|e| describe("remove failed", e))?;
         Ok(name)
     }
+
+    fn list(&mut self) -> Result<Vec<String>, String> {
+        let storage = storage()?;
+        let count = storage.length().map_err(|e| describe("read failed", e))?;
+        let mut names = Vec::new();
+        for i in 0..count {
+            let Some(key) = storage.key(i).map_err(|e| describe("read failed", e))? else {
+                continue;
+            };
+            if let Some(namespace) = key.strip_prefix(PREFIX)
+                && !engine_platform::storage::is_set_aside(namespace)
+            {
+                names.push(namespace.to_string());
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    fn remove(&mut self, namespace: &str) -> Result<(), String> {
+        storage()?
+            .remove_item(&key(namespace))
+            .map_err(|e| describe("remove failed", e))
+    }
 }

@@ -218,8 +218,32 @@ pub fn itch_zip(root: &Path) -> PathBuf {
     root.join("target/itch/look-test.zip")
 }
 
-/// Builds the look test's web demo and packs [`itch_files`] into [`itch_zip`] as a stored zip;
-/// returns the zip's path and size.
+/// The first load's download budget in unpacked bytes: "first load at most 20 MB"
+/// (`DECISIONS.md`, "Render foundation (Phase 3a)"), counted unpacked (track G, M16-Q6). I
+/// read MB as 10^6 bytes.
+pub const FIRST_LOAD_BUDGET: u64 = 20_000_000;
+
+/// The upload's unpacked total, or an error listing its files largest first when it is over
+/// `budget` bytes.
+pub fn check_budget(files: &[(String, u64)], budget: u64) -> Result<u64, String> {
+    let total: u64 = files.iter().map(|(_, size)| size).sum();
+    if total <= budget {
+        return Ok(total);
+    }
+    let mut largest: Vec<&(String, u64)> = files.iter().collect();
+    largest.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let list: Vec<String> = largest
+        .iter()
+        .map(|(name, size)| format!("{name} {size}"))
+        .collect();
+    Err(format!(
+        "the upload is {total} bytes unpacked, over its budget of {budget}: {}",
+        list.join(", ")
+    ))
+}
+
+/// Builds the look test's web demo, checks [`itch_files`] against [`FIRST_LOAD_BUDGET`], and
+/// packs them into [`itch_zip`] as a stored zip; returns the zip's path and size.
 pub fn package_itch(cargo: &str, root: &Path) -> Result<(PathBuf, usize), String> {
     build_demo(cargo, root, "look-test")?;
     let mut contents = Vec::new();
@@ -227,6 +251,11 @@ pub fn package_itch(cargo: &str, root: &Path) -> Result<(PathBuf, usize), String
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         contents.push((name, bytes));
     }
+    let sizes: Vec<(String, u64)> = contents
+        .iter()
+        .map(|(n, b)| (n.clone(), b.len() as u64))
+        .collect();
+    check_budget(&sizes, FIRST_LOAD_BUDGET)?;
     let entries: Vec<(&str, &[u8])> = contents
         .iter()
         .map(|(n, b)| (n.as_str(), b.as_slice()))
@@ -432,5 +461,41 @@ mod tests {
                 .unwrap();
         let entry = format!("name = \"wasm-bindgen\"\nversion = \"{WASM_BINDGEN_VERSION}\"");
         assert!(lock.replace("\r\n", "\n").contains(&entry));
+    }
+
+    // The download budget (track G, M16: counted in unpacked bytes, checked by package-itch).
+
+    #[test]
+    fn an_upload_within_its_budget_passes() {
+        let files = [
+            ("index.html".to_string(), 1_000),
+            ("game_bg.wasm".to_string(), 8_000_000),
+        ];
+        assert_eq!(check_budget(&files, 20_000_000), Ok(8_001_000));
+        assert_eq!(
+            check_budget(&files, 8_001_000),
+            Ok(8_001_000),
+            "exactly at it"
+        );
+    }
+
+    #[test]
+    fn an_over_budget_upload_fails_naming_its_largest_files() {
+        let files = [
+            ("index.html".to_string(), 1_000),
+            ("title.pck".to_string(), 6_000_000),
+            ("world.pck".to_string(), 15_000_000),
+        ];
+        let error = check_budget(&files, FIRST_LOAD_BUDGET).unwrap_err();
+        assert!(error.contains("21001000 bytes unpacked"), "{error}");
+        assert!(error.contains("20000000"), "{error}");
+        let world = error.find("world.pck").unwrap();
+        let title = error.find("title.pck").unwrap();
+        assert!(world < title, "largest first: {error}");
+    }
+
+    #[test]
+    fn the_first_load_budget_is_twenty_megabytes() {
+        assert_eq!(FIRST_LOAD_BUDGET, 20_000_000);
     }
 }

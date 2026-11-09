@@ -198,3 +198,105 @@ fn viewports_compare_by_value() {
     assert_eq!(a, fit(MEAT_GRINDER, 1280, 800));
     assert_ne!(a, fit(MEAT_GRINDER, 1290, 800));
 }
+
+// The safe area (track G, M1: insets from the host, the page at `viewport-fit=cover`).
+
+use engine_platform::viewport::{Insets, SafeArea};
+
+#[test]
+fn a_fitted_view_starts_with_no_safe_insets() {
+    let v = fit(MEAT_GRINDER, 1280, 800);
+    assert_eq!(v.safe, Insets::ZERO);
+    assert_eq!(v.safe_rect(), (0.0, 0.0, 960.0, 540.0));
+}
+
+#[test]
+fn insets_inside_the_view_become_logical_pixels() {
+    // A 960x540 view filling a 1920x1080 surface: 2 device pixels per logical pixel. A notch
+    // on the left of a landscape phone, and a home bar at the bottom.
+    let v = fit(MEAT_GRINDER, 1920, 1080).with_safe_area(
+        (1920, 1080),
+        SafeArea {
+            top: 0,
+            right: 0,
+            bottom: 42,
+            left: 120,
+        },
+    );
+    assert_eq!(
+        v.safe,
+        Insets {
+            top: 0.0,
+            right: 0.0,
+            bottom: 21.0,
+            left: 60.0,
+        }
+    );
+    assert_eq!(v.safe_rect(), (60.0, 0.0, 900.0, 519.0));
+}
+
+#[test]
+fn insets_covered_by_bars_leave_the_view_alone() {
+    // 1280x800 shows the 960x540 view at (0, 40), 4/3 device pixels per logical pixel: a top
+    // inset of 30 device pixels lies inside the top bar, and one of 60 reaches 20 into the view.
+    let surface = (1280, 800);
+    let v = fit(MEAT_GRINDER, 1280, 800);
+    let within_bar = v.with_safe_area(
+        surface,
+        SafeArea {
+            top: 30,
+            ..SafeArea::ZERO
+        },
+    );
+    assert_eq!(within_bar.safe, Insets::ZERO);
+    let past_bar = v.with_safe_area(
+        surface,
+        SafeArea {
+            top: 60,
+            ..SafeArea::ZERO
+        },
+    );
+    assert!(
+        (past_bar.safe.top - 15.0).abs() < 1e-9,
+        "{:?}",
+        past_bar.safe
+    );
+    let right = v.with_safe_area(
+        surface,
+        SafeArea {
+            right: 100,
+            ..SafeArea::ZERO
+        },
+    );
+    assert_eq!(right.safe.right, 75.0, "no bar at the sides");
+}
+
+#[test]
+fn insets_never_cover_more_than_the_view() {
+    let v = fit(MEAT_GRINDER, 1920, 1080).with_safe_area(
+        (1920, 1080),
+        SafeArea {
+            top: 5000,
+            right: 0,
+            bottom: 5000,
+            left: 0,
+        },
+    );
+    let (_, _, w, h) = v.safe_rect();
+    assert!(h >= 0.0 && w == 960.0, "{:?}", v.safe_rect());
+    assert!(v.safe.top + v.safe.bottom <= 540.0);
+}
+
+#[test]
+fn an_empty_surface_has_no_insets() {
+    let v = fit(MEAT_GRINDER, 0, 0).with_safe_area(
+        (0, 0),
+        SafeArea {
+            top: 10,
+            right: 10,
+            bottom: 10,
+            left: 10,
+        },
+    );
+    assert_eq!(v.safe, Insets::ZERO);
+}

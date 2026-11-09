@@ -298,3 +298,147 @@ fn a_save_claiming_version_0_is_corrupt() {
     let (_, opened) = SaveStore::open(MemoryBackend::with(NS, &text(0, &[])), NS, 3, &V3);
     assert!(matches!(opened, Opened::Corrupt { .. }), "{opened:?}");
 }
+
+// The checksum (save format 2).
+
+#[test]
+fn a_save_cut_short_counts_as_corrupt() {
+    let full = text(1, &[("best", b"1050"), ("deaths", b"42")]);
+    let cut = &full[..full.len() - 10];
+    let (_, opened) = open(MemoryBackend::with(NS, cut));
+    match opened {
+        Opened::Corrupt { error, .. } => assert!(error.contains("checksum"), "{error}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_format_1_save_still_loads_and_is_rewritten_as_format_2() {
+    let old = "agentic-save 1 meatGrinder 1\nbest\tMTA1MA==\n";
+    let (mut store, opened) = open(MemoryBackend::with(NS, old));
+    assert_eq!(opened, Opened::Loaded);
+    assert_eq!(store.get("best"), Some(&b"1050"[..]));
+    store.set("deaths", b"1").unwrap();
+    store.flush().unwrap();
+    assert!(store.backend().saves[NS].starts_with("agentic-save 2 meatGrinder 1\n"));
+}
+
+// The last good copy.
+
+const LAST_GOOD: &str = "meatGrinder.last-good";
+
+fn open_kept(backend: MemoryBackend) -> (SaveStore<MemoryBackend>, Opened) {
+    SaveStore::open_keeping_last_good(backend, NS, 1, &[])
+}
+
+#[test]
+fn a_store_keeping_the_last_good_copy_writes_the_old_save_beside_the_new() {
+    let (mut store, _) = open_kept(MemoryBackend::new());
+    store.set("best", b"1").unwrap();
+    store.flush().unwrap();
+    assert!(
+        !store.backend().saves.contains_key(LAST_GOOD),
+        "nothing older to keep yet"
+    );
+    store.set("best", b"2").unwrap();
+    store.flush().unwrap();
+    assert_eq!(store.backend().saves[NS], text(1, &[("best", b"2")]));
+    assert_eq!(store.backend().saves[LAST_GOOD], text(1, &[("best", b"1")]));
+    let writes = &store.backend().writes;
+    assert_eq!(
+        writes[writes.len() - 2..],
+        [format!("store {LAST_GOOD}"), format!("store {NS}")],
+        "the old copy is kept before the new one replaces it"
+    );
+}
+
+#[test]
+fn a_damaged_save_falls_back_to_the_last_good_copy() {
+    let mut backend = MemoryBackend::new();
+    backend.saves.insert(
+        NS.into(),
+        "agentic-save 2 meatGrinder 1\nbest\tMg==\n".into(),
+    );
+    backend
+        .saves
+        .insert(LAST_GOOD.into(), text(1, &[("best", b"1")]));
+    let (mut store, opened) = open_kept(backend);
+    match &opened {
+        Opened::Recovered {
+            error,
+            set_aside_as: Some(name),
+        } => {
+            assert!(error.contains("checksum"), "{error}");
+            assert_eq!(name, "meatGrinder.corrupt-1.save");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(store.get("best"), Some(&b"1"[..]));
+    assert!(!store.is_read_only());
+    assert!(
+        store.is_dirty(),
+        "the recovered copy is saved again on the next flush"
+    );
+    store.flush().unwrap();
+    assert_eq!(store.backend().saves[NS], text(1, &[("best", b"1")]));
+    assert_eq!(
+        store.backend().saves[LAST_GOOD],
+        text(1, &[("best", b"1")]),
+        "the damaged save never becomes the last good copy"
+    );
+}
+
+#[test]
+fn a_damaged_save_with_a_damaged_last_good_copy_is_corrupt() {
+    let mut backend = MemoryBackend::new();
+    backend.saves.insert(NS.into(), "garbage".into());
+    backend
+        .saves
+        .insert(LAST_GOOD.into(), "also garbage".into());
+    let (store, opened) = open_kept(backend);
+    assert!(matches!(opened, Opened::Corrupt { .. }), "{opened:?}");
+    assert!(store.keys().is_empty());
+}
+
+#[test]
+fn a_write_failing_mid_save_keeps_the_old_copy() {
+    let (mut store, _) = open_kept(MemoryBackend::new());
+    store.set("best", b"1").unwrap();
+    store.flush().unwrap();
+    let saved = store.backend().clone();
+    // The last good copy is written, then storage fills before the new save lands.
+    let failing = engine_testkit::storage::FailingBackend::wrapping(saved, 1);
+    let (mut store, opened) = SaveStore::open_keeping_last_good(failing, NS, 1, &[]);
+    assert_eq!(opened, Opened::Loaded);
+    store.set("best", b"2").unwrap();
+    assert!(store.flush().is_err());
+    assert!(store.is_dirty(), "kept for the next flush");
+    let mut backend = store.backend().inner.clone();
+    // Storage now holds the old save, whole, in both places.
+    let (reopened, opened) = open_kept(std::mem::take(&mut backend));
+    assert_eq!(opened, Opened::Loaded);
+    assert_eq!(reopened.get("best"), Some(&b"1"[..]));
+}
+
+#[test]
+fn a_failed_last_good_write_leaves_the_save_untouched() {
+    let (mut store, _) = open_kept(MemoryBackend::new());
+    store.set("best", b"1").unwrap();
+    store.flush().unwrap();
+    let saved = store.backend().clone();
+    let failing = engine_testkit::storage::FailingBackend::wrapping(saved, 0);
+    let (mut store, _) = SaveStore::open_keeping_last_good(failing, NS, 1, &[]);
+    store.set("best", b"2").unwrap();
+    assert!(store.flush().is_err());
+    assert_eq!(store.backend().inner.saves[NS], text(1, &[("best", b"1")]));
+}
+
+#[test]
+fn a_plain_store_writes_no_last_good_copy() {
+    let (mut store, _) = open(MemoryBackend::new());
+    store.set("best", b"1").unwrap();
+    store.flush().unwrap();
+    store.set("best", b"2").unwrap();
+    store.flush().unwrap();
+    assert_eq!(store.backend().saves.keys().collect::<Vec<_>>(), [NS]);
+}

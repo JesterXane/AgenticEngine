@@ -86,6 +86,36 @@ fn a_full_storage_reports_an_error_instead_of_throwing() {
     assert!(backend.store("big", &huge).is_err());
 }
 
+#[wasm_bindgen_test]
+fn list_names_this_engines_saves_sorted_without_set_aside_or_other_keys() {
+    let storage = local_storage();
+    storage.clear().unwrap();
+    let mut backend = LocalStorageBackend::new();
+    assert_eq!(backend.list(), Ok(Vec::new()));
+    backend.store("g.slot-2", "b").unwrap();
+    backend.store("g.slot-1", "a").unwrap();
+    backend.store("bad", "x").unwrap();
+    backend.set_aside("bad").unwrap();
+    storage.set_item("someone-else", "not ours").unwrap();
+    assert_eq!(
+        backend.list(),
+        Ok(vec!["g.slot-1".to_string(), "g.slot-2".to_string()])
+    );
+}
+
+#[wasm_bindgen_test]
+fn remove_deletes_one_local_storage_save() {
+    let storage = local_storage();
+    storage.clear().unwrap();
+    let mut backend = LocalStorageBackend::new();
+    backend.store("a", "1").unwrap();
+    backend.store("b", "2").unwrap();
+    assert_eq!(backend.remove("a"), Ok(()));
+    assert_eq!(storage.get_item("agentic-save:a").unwrap(), None);
+    assert_eq!(backend.load("b"), Ok(Some("2".into())));
+    assert_eq!(backend.remove("a"), Ok(()), "already gone");
+}
+
 mod host {
     use engine_host::{Config, Game, GraphicsConfig, run};
     use engine_platform::input::{
@@ -285,6 +315,12 @@ mod host {
             assert!(
                 viewport.rect.width > 0,
                 "the canvas has a size: {viewport:?}"
+            );
+            // The host reads the safe area each frame; desktop headless Chrome has none.
+            assert_eq!(
+                viewport.safe,
+                engine_platform::viewport::Insets::ZERO,
+                "{viewport:?}"
             );
         }
 

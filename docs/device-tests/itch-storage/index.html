@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Storage probe</title>
+  <style>
+    body { margin: 0; padding: 16px; background: #14181f; color: #e8e8e8; font: 16px/1.4 system-ui, sans-serif; }
+    h1 { font-size: 20px; margin: 0 0 12px; }
+    button { font: inherit; padding: 10px 14px; margin: 4px 8px 4px 0; }
+    pre { white-space: pre-wrap; word-break: break-word; background: #0b0d11; padding: 12px; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <!-- Track G, M14: the device test of storage in the itch.io embed (DECISIONS.md, Nov 9:
+       "a device test of storage in the itch.io embed comes first, then export/import and
+       persist()"). It uses localStorage under the engine's own key prefix, as
+       engine-host's LocalStorageBackend does, and never calls navigator.storage.persist(). -->
+  <h1>Storage probe</h1>
+  <div>
+    <button id="save">Save 100 KB</button>
+    <button id="clear">Clear</button>
+  </div>
+  <pre id="out">Running...</pre>
+  <script>
+    const KEY = "agentic-save:storage-probe";
+    const out = document.getElementById("out");
+    const lines = [];
+    const say = (line) => { lines.push(line); out.textContent = lines.join("\n"); };
+
+    function storage() {
+      try { return window.localStorage; } catch (e) { say("localStorage throws: " + e); return null; }
+    }
+
+    function read(store) {
+      try { return JSON.parse(store.getItem(KEY) || "null"); } catch (e) { return { damaged: String(e) }; }
+    }
+
+    async function report() {
+      say("Now: " + new Date().toISOString());
+      say("User agent: " + navigator.userAgent);
+      let framed = "unknown";
+      try { framed = window.top !== window ? "yes" : "no"; } catch (e) { framed = "yes (cross-origin)"; }
+      say("In an iframe: " + framed);
+      say("Origin: " + location.origin);
+      say("Referrer: " + (document.referrer || "(none)"));
+      if (navigator.storage && navigator.storage.persisted) {
+        try { say("persisted(): " + await navigator.storage.persisted()); } catch (e) { say("persisted() throws: " + e); }
+      } else {
+        say("navigator.storage.persisted: not available");
+      }
+      if (navigator.storage && navigator.storage.estimate) {
+        try {
+          const e = await navigator.storage.estimate();
+          say("estimate(): usage " + e.usage + ", quota " + e.quota);
+        } catch (e) { say("estimate() throws: " + e); }
+      }
+      const store = storage();
+      if (!store) { return; }
+      const saved = read(store);
+      if (saved && saved.visits) {
+        say("FOUND an earlier save: " + saved.visits.length + " visit(s), first " + saved.visits[0]);
+        say("Padding kept: " + (saved.padding ? saved.padding.length : 0) + " characters");
+      } else {
+        say("NO earlier save found" + (saved && saved.damaged ? " (damaged: " + saved.damaged + ")" : ""));
+      }
+      const next = saved && saved.visits ? saved : { visits: [], padding: "" };
+      next.visits.push(new Date().toISOString());
+      try {
+        store.setItem(KEY, JSON.stringify(next));
+        say("Wrote this visit (" + next.visits.length + " in all).");
+      } catch (e) {
+        say("Writing failed: " + e);
+      }
+    }
+
+    document.getElementById("save").onclick = () => {
+      const store = storage();
+      if (!store) { return; }
+      const saved = read(store) || { visits: [] };
+      saved.visits = saved.visits || [];
+      saved.padding = "x".repeat(100000);
+      try { store.setItem(KEY, JSON.stringify(saved)); say("Saved 100 KB."); } catch (e) { say("100 KB save failed: " + e); }
+    };
+    document.getElementById("clear").onclick = () => {
+      const store = storage();
+      if (store) { store.removeItem(KEY); say("Cleared."); }
+    };
+    report();
+  </script>
+</body>
+</html>

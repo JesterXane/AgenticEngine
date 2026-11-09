@@ -1,5 +1,6 @@
 //! Base64 and the save text format.
 
+use engine_core::xxh3::xxh3_64;
 use engine_platform::storage::base64::{decode, encode};
 use engine_platform::storage::text::{SaveText, parse_text, valid_namespace, write_text};
 use std::collections::BTreeMap;
@@ -64,17 +65,74 @@ fn values(pairs: &[(&str, &[u8])]) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+/// The line format 2 ends with: the XXH3-64 of everything before it, as 16 hex digits.
+fn checksum_line(body: &str) -> String {
+    format!("checksum {:016x}\n", xxh3_64(body.as_bytes()))
+}
+
 #[test]
-fn the_text_is_a_header_then_sorted_key_lines() {
+fn the_text_is_a_header_then_sorted_key_lines_then_a_checksum() {
     let text = write_text(
         "meatGrinder",
         3,
         &values(&[("deaths", b"42"), ("best", b"1050")]),
     );
+    let body = "agentic-save 2 meatGrinder 3\nbest\tMTA1MA==\ndeaths\tNDI=\n";
+    assert_eq!(text, format!("{body}{}", checksum_line(body)));
+}
+
+#[test]
+fn format_1_saves_without_a_checksum_still_read() {
+    let parsed =
+        parse_text("agentic-save 1 meatGrinder 3\nbest\tMTA1MA==\ndeaths\tNDI=\n").unwrap();
+    assert_eq!(parsed.namespace, "meatGrinder");
+    assert_eq!(parsed.version, 3);
     assert_eq!(
-        text,
-        "agentic-save 1 meatGrinder 3\nbest\tMTA1MA==\ndeaths\tNDI=\n"
+        parsed.values,
+        values(&[("deaths", b"42"), ("best", b"1050")])
     );
+}
+
+#[test]
+fn a_format_2_save_cut_short_is_rejected() {
+    let text = write_text("g", 1, &values(&[("a", b"one"), ("b", b"two")]));
+    // Every cut that loses the checksum line, or part of it, is caught. Only the final
+    // newline may go.
+    for cut in 0..text.len() - 1 {
+        let short = &text[..cut];
+        assert!(
+            parse_text(short).is_err(),
+            "a cut at byte {cut} should be rejected: {short:?}"
+        );
+    }
+    assert!(parse_text(&text[..text.len() - 1]).is_ok());
+}
+
+#[test]
+fn a_format_2_save_with_an_altered_byte_is_rejected() {
+    let text = write_text("g", 1, &values(&[("score", b"1050")]));
+    let key_changed = text.replacen("score", "scorf", 1);
+    let error = parse_text(&key_changed).expect_err("altered key");
+    assert!(error.contains("checksum"), "{error}");
+    let value_changed = text.replacen("MTA1MA==", "MTA1MQ==", 1);
+    let error = parse_text(&value_changed).expect_err("altered value");
+    assert!(error.contains("checksum"), "{error}");
+}
+
+#[test]
+fn a_format_2_save_must_end_at_its_checksum() {
+    let text = write_text("g", 1, &values(&[("k", b"v")]));
+    let error = parse_text(&format!("{text}extra\tdg==\n")).expect_err("lines after");
+    assert!(error.contains("after the checksum"), "{error}");
+    let error = parse_text("agentic-save 2 g 1\n").expect_err("no checksum");
+    assert!(error.contains("checksum"), "{error}");
+}
+
+#[test]
+fn a_format_2_checksum_reads_across_windows_line_endings() {
+    let text = write_text("g", 1, &values(&[("k", b"v")]));
+    let crlf = text.replace('\n', "\r\n");
+    assert_eq!(parse_text(&crlf).unwrap().values, values(&[("k", b"v")]));
 }
 
 #[test]
@@ -87,7 +145,11 @@ fn text_round_trips_including_awkward_keys_and_empty_values() {
         ("unicode \u{e9}\u{1f600}", b"y"),
     ]);
     let text = write_text("g", 7, &original);
-    assert_eq!(text.lines().count(), 1 + original.len(), "one line per key");
+    assert_eq!(
+        text.lines().count(),
+        2 + original.len(),
+        "a header, one line per key, then the checksum"
+    );
     assert_eq!(
         parse_text(&text).unwrap(),
         SaveText {
@@ -109,7 +171,7 @@ fn parsing_rejects_broken_text_naming_the_line() {
     let cases = [
         ("", "header"),
         ("not-a-save 1 g 1\n", "header"),
-        ("agentic-save 2 g 1\n", "format"),
+        ("agentic-save 3 g 1\n", "format"),
         ("agentic-save 1 bad/ns 1\n", "namespace"),
         ("agentic-save 1 g x\n", "version"),
         ("agentic-save 1 g 1\nno tab here\n", "line 2"),

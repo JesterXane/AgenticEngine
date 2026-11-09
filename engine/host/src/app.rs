@@ -272,7 +272,44 @@ impl<G: Game> App<G> {
         }
     }
 
+    /// One frame, then [`Game::after_present`] (saves the game marked), whether or not there
+    /// was a display to present to.
     fn frame(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.update_safe_area();
+        self.draw_frame(event_loop);
+        if let Some(runner) = &mut self.runner {
+            runner.after_present();
+        }
+    }
+
+    /// Reads the window's safe area each frame (winit sends no event when it changes; on the
+    /// web it comes from `env(safe-area-inset-*)`) and gives it to the runner, scaled like
+    /// the surface ([`clamped_surface`]).
+    fn update_safe_area(&mut self) {
+        let (Some(window), Some(runner)) = (self.window.as_ref(), self.runner.as_mut()) else {
+            return;
+        };
+        let size = window.surface_size();
+        let clamped = clamped_surface((size.width, size.height));
+        let scale = if size.width > 0 {
+            clamped.0 as f64 / size.width as f64
+        } else {
+            1.0
+        };
+        let insets = window.safe_area();
+        let scaled = |v: u32| (v as f64 * scale).round() as u32;
+        let area = engine_platform::viewport::SafeArea {
+            top: scaled(insets.top),
+            right: scaled(insets.right),
+            bottom: scaled(insets.bottom),
+            left: scaled(insets.left),
+        };
+        if area != runner.safe_area() {
+            runner.set_safe_area(area);
+        }
+    }
+
+    fn draw_frame(&mut self, event_loop: &dyn ActiveEventLoop) {
         self.poll_gamepads();
         let Some(runner) = &mut self.runner else {
             return;

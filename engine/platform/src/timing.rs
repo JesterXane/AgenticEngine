@@ -108,6 +108,13 @@ pub trait Clock {
     fn now_ns(&self) -> u64;
 }
 
+/// Reads wall-clock time: Unix time in milliseconds, for records such as when a slot was
+/// saved. It can jump (the player sets their clock), so nothing that must be ordered or
+/// replayed reads it. The host passes a real one; tests pass the test kit's fake one.
+pub trait WallClock {
+    fn unix_ms(&self) -> u64;
+}
+
 /// Drives a [`FixedStep`] from clock readings, one per drawn frame. Each frame steps by the
 /// time since the previous one; the first frame, and the first after [`Pacer::resume`], step
 /// by nothing, so time spent paused is never caught up.

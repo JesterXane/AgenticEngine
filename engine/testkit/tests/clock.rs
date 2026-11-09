@@ -30,3 +30,18 @@ fn advancing_saturates() {
     clock.advance(10);
     assert_eq!(clock.now_ns(), u64::MAX);
 }
+
+#[test]
+fn the_fake_wall_clock_reads_what_the_test_sets_and_clones_share_it() {
+    use engine_platform::timing::WallClock;
+    use engine_testkit::clock::FakeWallClock;
+    let clock = FakeWallClock::new(1_000);
+    let given = clock.clone();
+    clock.advance_ms(500);
+    assert_eq!(given.unix_ms(), 1_500);
+    clock.set_ms(10);
+    assert_eq!(given.unix_ms(), 10, "a player can set their clock back");
+    clock.set_ms(u64::MAX - 1);
+    clock.advance_ms(5);
+    assert_eq!(clock.unix_ms(), u64::MAX);
+}

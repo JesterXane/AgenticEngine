@@ -13,6 +13,7 @@ Runs a game in a native window or a browser canvas: the fixed-step loop, input a
     - `render(graphics, target) -> bool` (Nov 1, `DECISIONS.md`, "Host render hook"): called each frame after `draw`. False, the default, has the host render `scene()`. True means the game drew the frame itself into `target` (the host's offscreen target at the render scale's size), for example several scenes composed into one with `Target::copy_from`; the host presents it as usual. The window smoke test draws every other frame itself, including after its device loss.
     - `load(&mut Graphics)`: loads atlases, shapes and fonts into `graphics.renderer` with `graphics.gpu`, and can turn on the overlay. It's called once the GPU is ready, and again with a new renderer after a device loss.
     - `focus_changed(bool)`: shows or hides its pause screen.
+    - `after_present()` (track G, M14): called at the end of every frame, after presenting (or, with no display yet, after the steps and draw), where the game writes the saves it marked in its steps (`Slots::flush_pending`).
     - `wants_quit()`: optional.
 - `run(game)` owns the window, clock and loop. Natively it returns when the window closes or the game quits. On the web it returns at once, and the browser's animation frames drive the loop.
 
@@ -23,6 +24,8 @@ The loop's logic without a window, generic over a `Clock`, so tests run it with 
 - **`frame()`** reads the clock, runs the due steps (each with `ActionMap::take_step()`), then draws.
 - **`handle(InputEvent)`** feeds input, and `resize(w, h)` refits the viewport.
 - **`set_focused(false)`** pauses the `Pacer`, sends `FocusLost` to the action map (releasing everything), and tells the game. Frames keep drawing. `set_focused(true)` resumes without catching up and tells the game. Repeats are ignored.
+- **`set_safe_area(SafeArea)`** (track G, M1): the window host reads `Window::safe_area()` each frame (winit sends no event when it changes), scaled like the surface on the web, and the runner keeps it through resizes in the viewport it fits (`Viewport::safe`). The example pages use `viewport-fit=cover` so the page fills the display and the insets apply (`tests/pages.rs`).
+- **`after_present()`** calls the game's `after_present`.
 
 Tests: `tests/runner.rs`.
 
@@ -61,10 +64,12 @@ Tests: `tests/translate.rs`.
 - The canvas is appended to the page and styled to fill its parent. winit reports its size in device pixels.
 - Each redraw requests the next animation frame.
 - The clock is `performance.now()`, since `Instant` is a stub on `wasm32-unknown-unknown`.
+- `HostWallClock` (track G, M14) is the platform `WallClock`: `Date.now()` on the web, `SystemTime` natively; a clock before 1970 reads 0 (`tests/wall_clock.rs`).
 - **`LocalStorageBackend`** (web only):
     - One key per game, `agentic-save:<namespace>`, holding the same save text as a native file.
     - Corrupt saves move to `agentic-save:<namespace>.corrupt-<n>`.
     - Storage is looked up on every call, so blocked storage (where reading `window.localStorage` throws), missing storage and full storage all become errors that the save store degrades on.
+    - `list` scans the page's keys with the prefix (without set-aside copies) and `remove` deletes one key (track G, M14).
 
 ## Quality tiers (`quality`, 3b-P gate)
 
@@ -142,3 +147,13 @@ Once there is a display, each frame requests the next redraw and presenting pace
 - Steam Input through steamworks-rs (glyphs, gyro, Deck), once that crate is approved.
 - A held stick reads 0 after focus returns until it moves, because gilrs only reports changes.
 - The Linux and macOS Chrome for Testing layouts in `xtask/src/web.rs` are not confirmed.
+
+## Asset packs and loading (`pack`, `loader`, `pack_files`; track G, M16)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading ..."; design `docs/design/g-ui-saves-loading.md` (M16-Q1 to Q8). Written test-first; not yet run.
+- **Pack format** (`pack`, my layout): `AGNTPACK`, format 1, an entry count, then per entry (sorted by name) the name, size and XXH3-64; an index checksum; then the files' bytes. `write_pack`, `read_index` (from a download's first bytes), `Pack::parse` (rejects short, long, not-a-pack, unknown format, damaged index), `get` and `file` (check the file's hash), `lookup` (for `Renderer::load_packed_atlas`). Files are stored as they are; a `.pck` name travels gzipped from itch.io.
+- **`Loader`** (`loader`, no I/O): named groups of packs (`GroupSpec`, optional ones don't block), asked for in order and fetched one pack at a time (`poll` gives `Command::Fetch`); the fetcher reports `fetch_progress`, `fetch_done` and `fetch_failed`. Failures (including damaged or cut-short packs) retry after doubling delays (`RetryPolicy`), then fail the group until `retry`. `decode(clock, budget, decoder)` time-slices the main thread: it checks every file's hash, then hands files to the game's `Decoder`, until the budget is spent (at least one file a call); a file that won't decode fails its group. `progress(group)` gives bytes and files; `Progress::fraction` weighs receiving and decoding half each (my choice). `StateHash` for replay goldens.
+- **Native** (`pack_files::FileFetcher`): the same pack files, read from beside the executable by default.
+- **Budget:** `cargo xtask package-itch` fails when the upload's files add up to more than `FIRST_LOAD_BUDGET` unpacked bytes (20 MB, "first load at most 20 MB", read as 10^6 bytes), listing them largest first (`xtask/src/web.rs`, `check_budget`).
+- **Not built yet:** the web fetcher (`fetch` with counted chunks; needs web-sys features in this crate's `Cargo.toml`, which another builder was editing) and the page's Wasm download bar.
+- Tests: `tests/pack.rs`, `tests/loader.rs` (natively and as Wasm), `tests/pack_files.rs` (native).

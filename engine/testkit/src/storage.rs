@@ -1,15 +1,18 @@
 //! Storage stand-ins for save-store tests: an in-memory backend whose contents tests can read
-//! and seed, and a backend that fails on demand (blocked storage, a full disk or quota).
+//! and seed, and a backend that fails on demand (blocked storage, a full disk or quota, or a
+//! write that fails partway through a save).
 
 use engine_platform::storage::Backend;
 use std::collections::BTreeMap;
 
 /// Saves kept in maps. `saves` holds each namespace's text; `set_aside` holds corrupt saves
-/// moved out of the way, by their new names.
+/// moved out of the way, by their new names; `writes` logs each store and remove in order
+/// (`"store <namespace>"`, `"remove <namespace>"`), so tests can check what was written first.
 #[derive(Clone, Debug, Default)]
 pub struct MemoryBackend {
     pub saves: BTreeMap<String, String>,
     pub set_aside: BTreeMap<String, String>,
+    pub writes: Vec<String>,
 }
 
 impl MemoryBackend {
@@ -23,6 +26,11 @@ impl MemoryBackend {
         backend.saves.insert(namespace.into(), text.into());
         backend
     }
+
+    /// The total length of every live save's text, in bytes.
+    pub fn bytes(&self) -> usize {
+        self.saves.values().map(String::len).sum()
+    }
 }
 
 impl Backend for MemoryBackend {
@@ -32,6 +40,7 @@ impl Backend for MemoryBackend {
 
     fn store(&mut self, namespace: &str, text: &str) -> Result<(), String> {
         self.saves.insert(namespace.into(), text.into());
+        self.writes.push(format!("store {namespace}"));
         Ok(())
     }
 
@@ -47,14 +56,27 @@ impl Backend for MemoryBackend {
         self.set_aside.insert(name.clone(), text);
         Ok(name)
     }
+
+    fn list(&mut self) -> Result<Vec<String>, String> {
+        Ok(self.saves.keys().cloned().collect())
+    }
+
+    fn remove(&mut self, namespace: &str) -> Result<(), String> {
+        self.saves.remove(namespace);
+        self.writes.push(format!("remove {namespace}"));
+        Ok(())
+    }
 }
 
-/// A [`MemoryBackend`] whose calls fail where the flags say.
+/// A [`MemoryBackend`] whose calls fail where the flags say. `list` fails with `fail_load`
+/// and `remove` with `fail_store`. With `stores_left` set, that many stores succeed and every
+/// later one fails, like storage filling up partway through a save.
 #[derive(Clone, Debug)]
 pub struct FailingBackend {
     pub fail_load: bool,
     pub fail_store: bool,
     pub fail_set_aside: bool,
+    pub stores_left: Option<u32>,
     pub inner: MemoryBackend,
 }
 
@@ -65,6 +87,7 @@ impl FailingBackend {
             fail_load: true,
             fail_store: true,
             fail_set_aside: true,
+            stores_left: None,
             inner: MemoryBackend::new(),
         }
     }
@@ -74,6 +97,22 @@ impl FailingBackend {
         FailingBackend {
             fail_load: false,
             ..Self::everything()
+        }
+    }
+
+    /// Everything works for `stores` stores, then every store fails.
+    pub fn after_stores(stores: u32) -> Self {
+        Self::wrapping(MemoryBackend::new(), stores)
+    }
+
+    /// `inner`'s saves, working for `stores` stores, then every store fails.
+    pub fn wrapping(inner: MemoryBackend, stores: u32) -> Self {
+        FailingBackend {
+            fail_load: false,
+            fail_store: false,
+            fail_set_aside: false,
+            stores_left: Some(stores),
+            inner,
         }
     }
 }
@@ -87,8 +126,11 @@ impl Backend for FailingBackend {
     }
 
     fn store(&mut self, namespace: &str, text: &str) -> Result<(), String> {
-        if self.fail_store {
+        if self.fail_store || self.stores_left == Some(0) {
             return Err("storage full".into());
+        }
+        if let Some(left) = &mut self.stores_left {
+            *left -= 1;
         }
         self.inner.store(namespace, text)
     }
@@ -98,5 +140,19 @@ impl Backend for FailingBackend {
             return Err("cannot rename".into());
         }
         self.inner.set_aside(namespace)
+    }
+
+    fn list(&mut self) -> Result<Vec<String>, String> {
+        if self.fail_load {
+            return Err("storage unavailable".into());
+        }
+        self.inner.list()
+    }
+
+    fn remove(&mut self, namespace: &str) -> Result<(), String> {
+        if self.fail_store {
+            return Err("storage full".into());
+        }
+        self.inner.remove(namespace)
     }
 }

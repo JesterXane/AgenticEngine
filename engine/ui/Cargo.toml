@@ -7,3 +7,15 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+engine-core = { path = "../core" }
+# Input frames and the viewport's safe area.
+engine-platform = { path = "../platform" }
+# The screen pass and baked (MSDF) text; runtime text stays the game's choice.
+engine-render = { path = "../render", default-features = false }
+
+[dev-dependencies]
+# Recorded draws, input stand-ins and pixel goldens.
+engine-testkit = { path = "../testkit" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
