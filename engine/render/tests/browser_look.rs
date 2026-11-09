@@ -667,39 +667,64 @@ async fn gi_spots_walls_and_clusters() {
     common::gi::check_gi_cluster(d, &irradiance).unwrap_or_else(|e| panic!("{r:?}: {e}"));
 }
 
-#[wasm_bindgen_test]
-async fn gi_irradiance_holds_still_while_panning() {
-    // As `tests/gpu.rs`'s: bit-identical on both.
+/// Q3's pan at `GI_PAN_SPEEDS[k]`, as `tests/gpu.rs`'s: bit-identical on both. One test a speed,
+/// so each stays well within wasm-bindgen's limit for a test file on SwiftShader (`DECISIONS.md`,
+/// "Browser test time": the five speeds in one test took 933 s, past its 900).
+async fn gi_pan_holds_still(k: usize) {
     use common::gi::{
         GI_PAN_SETTLE, GI_PAN_SPEEDS, GI_SIZE, GiPanReport, draw_gi_pan, gi_pan_center,
         gi_pan_domain, gi_pan_draws,
     };
     let (gpu, r) = browser_gpu().await.unwrap();
-    for (speed, frames) in GI_PAN_SPEEDS {
-        let mut renderer = common::renderer(&gpu, 1);
-        let target = Target::new(&gpu, GI_SIZE);
-        let mut report = GiPanReport::default();
-        for frame in (0..frames).filter(|f| gi_pan_draws(speed, *f)) {
-            let center = gi_pan_center(speed, frame);
-            // Bounce settles first: Q3 is about a steady scene.
-            if frame == 0 {
-                draw_gi_pan(&gpu, &mut renderer, &target, center, true, false);
-                for _ in 0..GI_PAN_SETTLE {
-                    draw_gi_pan(&gpu, &mut renderer, &target, center, false, false);
-                    let _ = read_rgba(&gpu, &target).await;
-                }
+    let (speed, frames) = GI_PAN_SPEEDS[k];
+    let mut renderer = common::renderer(&gpu, 1);
+    let target = Target::new(&gpu, GI_SIZE);
+    let mut report = GiPanReport::default();
+    for frame in (0..frames).filter(|f| gi_pan_draws(speed, *f)) {
+        let center = gi_pan_center(speed, frame);
+        // Bounce settles first: Q3 is about a steady scene.
+        if frame == 0 {
+            draw_gi_pan(&gpu, &mut renderer, &target, center, true, false);
+            for _ in 0..GI_PAN_SETTLE {
+                draw_gi_pan(&gpu, &mut renderer, &target, center, false, false);
+                let _ = read_rgba(&gpu, &target).await;
             }
-            draw_gi_pan(&gpu, &mut renderer, &target, center, false, false);
-            let d = gi_pan_domain(center);
-            let surface = renderer.read_gi_surface(&gpu, 0).await.unwrap();
-            report.add(d, renderer.read_gi_irradiance(&gpu, 0).await.unwrap());
-            let rgba = read_rgba(&gpu, &target).await.unwrap();
-            report.add_frame(center, &rgba, d, &surface);
         }
-        report
-            .check(&format!("{r:?} at {speed}"), 0.0)
-            .unwrap_or_else(|e| panic!("{e}"));
+        draw_gi_pan(&gpu, &mut renderer, &target, center, false, false);
+        let d = gi_pan_domain(center);
+        let surface = renderer.read_gi_surface(&gpu, 0).await.unwrap();
+        report.add(d, renderer.read_gi_irradiance(&gpu, 0).await.unwrap());
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        report.add_frame(center, &rgba, d, &surface);
     }
+    report
+        .check(&format!("{r:?} at {speed}"), 0.0)
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[wasm_bindgen_test]
+async fn gi_irradiance_holds_still_while_panning_at_0_1() {
+    gi_pan_holds_still(0).await;
+}
+
+#[wasm_bindgen_test]
+async fn gi_irradiance_holds_still_while_panning_at_0_25() {
+    gi_pan_holds_still(1).await;
+}
+
+#[wasm_bindgen_test]
+async fn gi_irradiance_holds_still_while_panning_at_0_5() {
+    gi_pan_holds_still(2).await;
+}
+
+#[wasm_bindgen_test]
+async fn gi_irradiance_holds_still_while_panning_at_1() {
+    gi_pan_holds_still(3).await;
+}
+
+#[wasm_bindgen_test]
+async fn gi_irradiance_holds_still_while_panning_at_32() {
+    gi_pan_holds_still(4).await;
 }
 
 #[wasm_bindgen_test]
