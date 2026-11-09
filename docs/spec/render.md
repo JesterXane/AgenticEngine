@@ -42,6 +42,7 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
 - **Bloom:** `set_bloom(bloom)` and `teleport_bloom(bloom)` (checked by `Bloom::check`; a bad setting is an error and leaves bloom as it was), blended between steps with the mip count cut; `bloom()` gives it. Off by default (see "Bloom").
 - **Fog:** `set_fog(ranges)` and `teleport_fog(ranges)` set the world's fog ranges (checked by `fog::validate`; a bad range is an error and leaves the fog as it was), and `fog()` gives them. Frames blend fog from the previous step when the ranges cover the same layers, and cut to the new ones otherwise (see "Blur and fog").
 - **Draw order** within a pass: by layer, then tree order (depth-first, a node before its children, siblings and roots in insertion order). Hiding a node hides its subtree.
+- **Sorted layers:** world layers the game sorts draw back to front by a key instead of tree order (see "Z and sorting").
 - **`Frame`:** a world `PassFrame` and a screen `PassFrame`, each with its map to logical viewport pixels, its `DrawItem`s (node, layer, transform, visual, lit amount) in draw order and its fog and ambient light ranges (none for the screen pass), plus the interpolated `View` the world pass was made with (`View::matrix(viewport)` is its map), the interpolated scene time and the interpolated bloom and finish.
 
 ## GPU (`gpu`, Phase 3a step 2)
@@ -466,6 +467,29 @@ Tests: `tests/scale.rs` (headless). `tests/gpu.rs` covers CPU timings with a ste
 `RenderBackend::submit(&Frame)` draws a frame. The test kit's `RecordingBackend` keeps frames, and `describe(&frame)` gives one readable line per item (`docs/spec/testkit.md`).
 
 Tests: `tests/color_transform.rs`, `tests/scene.rs`.
+
+## Z and sorting (`sort`, `scene`, track G M4 step 4)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation" (M4-Q3, Q5 to Q7, Q16; design in `docs/design/g-depth-animation.md`). The painter's sort; a depth buffer stays opt-in for later, after the sorting prototype.
+
+- **Z:** `Scene::set_z(handle, Option<f64>)` and `teleport_z` (finite, or none to clear; `Ok(false)` for a stale handle). Z adds down the tree and blends between steps like a transform. A Z set this step with none before holds over the whole step.
+- **Sorted layers:** `Scene::set_sorting(Vec<LayerSort>)` (checked and put in layer order by `sort::validate`: ranges not empty and not overlapping, axes finite; a bad setting leaves the sorting as it was), `sorting()` gives them. Not blended. Only the world pass sorts.
+- **Key:** Z where the node or an ancestor set one, else `axis · origin`, the node's interpolated origin in its pass's space. Keys are depths, as Unity's custom sort axis is: the biggest draws first. The y axis points down, so a top-down or three-quarter layer sorts along `(0, -1)`.
+- **Sort roots** (as Unity's Sorting Group): a sort root's whole subtree sorts at the root's key and keeps tree order inside. Root nodes are sort roots unless `set_sort_root(handle, false)` unmarks them; other nodes only when marked. The outermost sort root above an item decides; an item under none sorts alone.
+- **Order:** by layer, then within a sorted layer by key, with a stable sort, so equal keys (−0 counts as 0) and unsorted layers keep tree order. With no sorted layers the order is exactly as before.
+- **Where:** in `Scene::pass_frame`, so the recording backend, the coverage report, the lint, halos and GI batching all see the one order. GI's inject pass blends albedo in that order, back to front.
+- **My details** (owner to confirm): the sort settings are per layer range on the scene, since the sort runs where layer groups aren't known; sorting is world-only; nested sort roots don't sort inside an outer one.
+
+Tests: `tests/sorting.rs` (order by key then tree order, Z and its inheritance, sort roots, blending and teleporting, refusals, the recording backend, the coverage report, GI batching) and `tests/gpu_sorting.rs` (a three-quarter room with figures behind and in front of a counter, WARP and lavapipe; goldens to record).
+
+## Flipbook sprites (`flipbook`, track G M6 step 1c)
+
+**Decided** (Nov 9): the same row (M6-Q4: one atlas image per frame). Clips and players live in the simulation (`engine_core::animation`, `docs/spec/core.md`).
+
+- **`FrameImage { texture, texels, size, anchor }`:** all of one atlas image, so each frame keeps its mip border; `sprite(tint)` is its `Sprite` (source `0, 0, texels`).
+- **`show(scene, node, player, clips, tint)`:** a render-sync system's call each step: sets the node's visual to the sprite of the frame the player shows (false for a stale handle). Visuals don't blend, so a frame between steps shows the current step's image.
+
+Tests: `tests/flipbook.rs` (the recording backend's lines per step, between steps, tint and stale nodes) and `tests/gpu_flipbook.rs` (a ping-pong flipbook at four times, WARP and lavapipe; goldens to record).
 
 ## Open
 

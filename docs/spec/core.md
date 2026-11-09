@@ -205,3 +205,16 @@ Tests:
 - **Conversions:** `Vec2` to and from `(f64, f64)`, `IVec2` to and from `[i32; 2]`.
 - **`StateHash`:** x then y, as their own encodings. `IVec2` orders by x, then y.
 - **Tests:** `tests/vec.rs`. Std's trig is banned by `clippy.toml` here as everywhere.
+
+## Animation (`animation`)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation" (M6).
+- **Clips:** shared data in a slice the game keeps, indexed by `ClipId`. Each frame has its own duration (finite, above 0) and a generic image.
+- **Modes:** `Once` holds the last frame; `Loop`; `PingPong` shows the end frames once per turn and loops.
+- **Player:** lives in the entity and is hashed. It runs on scaled seconds through `Playhead`, multiplied by a speed scale of 0 or more.
+- **Events:** a frame's events fire when the frame is entered, over (previous, now]. The first advance after a start includes the start. `Looped` fires at each wrap, and `Finished` at a once clip's end. Only the destination clip fires events.
+- **Switching:** `play` switches `Immediate`, `Sync` (normalized time) or `AtEnd` (the end of the current pass), and drops the queue. `queue` plays after the pass before it, without using its switch. `offset` is 0 to 1 of the destination's pass.
+- **Weight:** goes from 0 to 1 over the duration from the switch. An interruption restarts it from 0.
+- **Tracks:** one. The data state graph comes later.
+- **Proposed** (the builder's details, awaiting the owner): see the M6 notes in the track G wave 1 report.
+- **Tests:** `tests/animation.rs` and `tests/animation_transitions.rs`.

@@ -9,7 +9,9 @@
 //!
 //! Draw order within a pass: by integer layer, then tree order (depth-first, a node before its
 //! children, siblings and roots in the order they were added). Hiding a node hides its
-//! subtree; groups draw nothing themselves.
+//! subtree; groups draw nothing themselves. World layers the game sorts ([`crate::sort`]) draw
+//! back to front by a key instead: a node's Z ([`Scene::set_z`]) where set, else its origin along
+//! the layer's axis, with sort roots keeping their subtrees together.
 //!
 //! The scene also keeps the world's fog ranges ([`crate::fog`]), ambient light ranges
 //! ([`crate::light`]), bloom and final-pass settings ([`crate::bloom`], [`crate::finish`]) and
@@ -26,6 +28,7 @@ use crate::fog::{self, FogRange};
 use crate::light::{Light, LightRange, Ray};
 use crate::motion::MotionBlur;
 use crate::ramp;
+use crate::sort::{self, LayerSort};
 use crate::sway::{Sway, Wind};
 use crate::transform::{Affine, Transform};
 use engine_core::timeline::Lerp;
@@ -204,6 +207,41 @@ struct Node {
     glow: Option<crate::halo::Glow>,
     previous: Transform,
     current: Transform,
+    /// Z toward the far side (none unless set), at the previous and current steps.
+    z_previous: Option<f64>,
+    z_current: Option<f64>,
+    /// Whether the node is a sort root; none for the default (roots are, other nodes aren't).
+    sort_root: Option<bool>,
+}
+
+impl Node {
+    /// Z blended `alpha` of the way from the previous step's, as a transform is; a Z set this step
+    /// with none before holds over the whole step.
+    fn z(&self, alpha: f64) -> Option<f64> {
+        match (self.z_previous, self.z_current) {
+            (Some(a), Some(b)) => Some(f64::lerp(&a, &b, alpha)),
+            (_, current) => current,
+        }
+    }
+}
+
+/// Z down the tree: a parent's plus a child's, set where either is.
+fn add_z(parent: Option<f64>, own: Option<f64>) -> Option<f64> {
+    match (parent, own) {
+        (Some(a), Some(b)) => Some(a + b),
+        (a, None) => a,
+        (None, b) => b,
+    }
+}
+
+/// A sort point: Z down the tree (if set) and the origin in the pass's space.
+type SortPoint = (Option<f64>, (f64, f64));
+
+fn check_z(z: Option<f64>) -> Result<(), String> {
+    match z {
+        Some(z) if !z.is_finite() => Err(format!("a node's Z must be finite, not {z}")),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -227,6 +265,7 @@ pub struct Scene {
     motion_previous: MotionBlur,
     motion_current: MotionBlur,
     gi_layers: Vec<crate::gi::GiLayers>,
+    sorting: Vec<LayerSort>,
 }
 
 impl Default for Scene {
@@ -255,6 +294,7 @@ impl Default for Scene {
             motion_previous: MotionBlur::OFF,
             motion_current: MotionBlur::OFF,
             gi_layers: Vec::new(),
+            sorting: Vec::new(),
         }
     }
 }
@@ -293,6 +333,9 @@ impl Scene {
             glow: None,
             previous: transform,
             current: transform,
+            z_previous: None,
+            z_current: None,
+            sort_root: None,
         };
         let handle = self.nodes.spawn(node, 0);
         match parent {
@@ -411,6 +454,42 @@ impl Scene {
         Ok(())
     }
 
+    /// The node's new Z (none clears it), blended from the previous step's like a transform; it
+    /// adds down the tree, and is a sorted layer's key where set ([`crate::sort`]). Z must be
+    /// finite. Ok(false) for a stale handle.
+    pub fn set_z(&mut self, handle: Handle, z: Option<f64>) -> Result<bool, String> {
+        check_z(z)?;
+        Ok(self.update(handle, |n| n.z_current = z))
+    }
+
+    /// The node's new Z, without blending.
+    pub fn teleport_z(&mut self, handle: Handle, z: Option<f64>) -> Result<bool, String> {
+        check_z(z)?;
+        Ok(self.update(handle, |n| {
+            n.z_current = z;
+            n.z_previous = z;
+        }))
+    }
+
+    /// Marks or unmarks the node as a sort root ([`crate::sort`]): its whole subtree sorts at its
+    /// key, in tree order inside. Root nodes are sort roots until unmarked; other nodes aren't
+    /// until marked.
+    pub fn set_sort_root(&mut self, handle: Handle, sort_root: bool) -> bool {
+        self.update(handle, |n| n.sort_root = Some(sort_root))
+    }
+
+    /// The world's sorted layer ranges, in layer order.
+    pub fn sorting(&self) -> &[LayerSort] {
+        &self.sorting
+    }
+
+    /// The world's new sorted layer ranges (checked and ordered by [`sort::validate`]), not
+    /// blended. A bad range leaves the sorting unchanged.
+    pub fn set_sorting(&mut self, sorts: Vec<LayerSort>) -> Result<(), String> {
+        self.sorting = sort::validate(&sorts)?;
+        Ok(())
+    }
+
     /// Hides or shows the node and its subtree.
     pub fn set_visible(&mut self, handle: Handle, visible: bool) -> bool {
         self.update(handle, |n| n.visible = visible)
@@ -452,6 +531,7 @@ impl Scene {
     pub fn begin_step(&mut self) {
         for (_, node) in self.nodes.iter_mut() {
             node.previous = node.current;
+            node.z_previous = node.z_current;
         }
         self.view_previous = self.view_current;
         self.fog_previous.clone_from(&self.fog_current);
@@ -614,15 +694,21 @@ impl Scene {
             Pass::Screen => (Vec::new(), Vec::new(), Wind::DEFAULT, Vec::new()),
         };
         let mut items = Vec::new();
+        // Each item's sort point: the outermost sort root's above it, or its own.
+        let mut points: Vec<SortPoint> = Vec::new();
         // Depth-first, parents before children, in insertion order.
-        // Each node's parent's transform interpolated, at the previous step and at the current.
+        // Each node's parent's transform interpolated, at the previous step and at the current,
+        // its parent's Z down the tree, and the outermost sort root's point above it.
         let identity = (Affine::IDENTITY, Affine::IDENTITY, Affine::IDENTITY);
-        let mut stack: Vec<(Handle, (Affine, Affine, Affine))> = self.roots[pass.index()]
+        type Entry = (Handle, (Affine, Affine, Affine), Option<f64>, Option<SortPoint>);
+        let mut stack: Vec<Entry> = self.roots[pass.index()]
             .iter()
             .rev()
-            .map(|&h| (h, identity))
+            .map(|&h| (h, identity, None, None))
             .collect();
-        while let Some((handle, (parent, parent_previous, parent_current))) = stack.pop() {
+        while let Some((handle, (parent, parent_previous, parent_current), parent_z, unit)) =
+            stack.pop()
+        {
             let node = self.nodes.get(handle).expect("tree links stay valid");
             if !node.visible {
                 continue;
@@ -631,6 +717,10 @@ impl Scene {
             let transform = parent.then_local(local.matrix());
             let previous = parent_previous.then_local(node.previous.matrix());
             let current = parent_current.then_local(node.current.matrix());
+            let z = add_z(parent_z, node.z(alpha));
+            let point = (z, (transform.m[4], transform.m[5]));
+            let sort_root = node.sort_root.unwrap_or(node.parent.is_none());
+            let unit = unit.or(if sort_root { Some(point) } else { None });
             // Groups draw nothing, and the screen pass is never lit or bent.
             let world_only = matches!(node.visual, Visual::Light(_) | Visual::Distortion(_));
             let light = world_only && pass == Pass::Screen;
@@ -648,11 +738,29 @@ impl Scene {
                     outline: node.outline,
                     glow: node.glow,
                 });
+                points.push(unit.unwrap_or(point));
             }
             let chain = (transform, previous, current);
-            stack.extend(node.children.iter().rev().map(|&h| (h, chain)));
+            stack.extend(node.children.iter().rev().map(|&h| (h, chain, z, unit)));
         }
-        items.sort_by_key(|item| item.layer);
+        if pass == Pass::World && !self.sorting.is_empty() {
+            // By layer, then a sorted layer's keys from the biggest (farthest); stable, so equal
+            // keys and unsorted layers keep tree order. Adding 0 makes -0 a plain 0, so the two
+            // tie.
+            let mut keyed: Vec<(f64, DrawItem)> = items
+                .into_iter()
+                .zip(points)
+                .map(|(item, (z, origin))| {
+                    let key = sort::axis_at(&self.sorting, item.layer)
+                        .map_or(0.0, |axis| sort::key(axis, z, origin) + 0.0);
+                    (key, item)
+                })
+                .collect();
+            keyed.sort_by(|a, b| a.1.layer.cmp(&b.1.layer).then(b.0.total_cmp(&a.0)));
+            items = keyed.into_iter().map(|(_, item)| item).collect();
+        } else {
+            items.sort_by_key(|item| item.layer);
+        }
         PassFrame {
             view,
             views,

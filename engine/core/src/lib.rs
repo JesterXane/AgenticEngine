@@ -1,5 +1,6 @@
 //! Core layer: the parts every game and system builds on.
 
+pub mod animation;
 pub mod bezier;
 pub mod camera;
 pub mod ease;
