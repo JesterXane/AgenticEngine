@@ -3,7 +3,8 @@
 //! (settled, so bounce has arrived) and off, at 1920×1080, into `target/glassworks` by default, and
 //! prints GI's median GPU milliseconds at each view (High, or Medium with `medium`). A third
 //! argument, `occlusion`, `light` or `field`, draws that GI debug view instead (`none` for the plain
-//! render); a fourth, a world x, centres every view there instead of on its screen.
+//! render); a fourth, a world x, centres every view there instead of on its screen. With
+//! `GLASSWORKS_PASSES` set, it also prints each GI pass's median milliseconds.
 
 // Built for wasm only so the check can lint every target; its native helpers go unused there.
 #![cfg_attr(target_arch = "wasm32", allow(unused))]
@@ -99,6 +100,7 @@ fn run() -> Result<(), String> {
             let at = hold_time(k);
             let frames = if with_gi { SETTLE } else { 1 };
             let mut times = Vec::new();
+            let mut passes: Vec<(String, Vec<f64>)> = Vec::new();
             for i in 0..frames {
                 let time = at - (frames - 1 - i) as f64 * STEP;
                 let camera = centre.map_or(camera_at(at), |x| (x, 0.0));
@@ -108,6 +110,12 @@ fn run() -> Result<(), String> {
                 let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
                 for t in renderer.take_gpu_timings() {
                     if i >= frames / 2 {
+                        for (label, ms) in t.passes.iter().filter(|(l, _)| l.starts_with("gi ")) {
+                            match passes.iter_mut().find(|(l, _)| l == label) {
+                                Some((_, all)) => all.push(*ms),
+                                None => passes.push((label.clone(), vec![*ms])),
+                            }
+                        }
                         times.push(
                             t.passes
                                 .iter()
@@ -125,6 +133,16 @@ fn run() -> Result<(), String> {
             std::fs::write(&path, png).map_err(|e| e.to_string())?;
             if with_gi {
                 println!("wrote {path}: GI {:.2} ms (median GPU)", median(times));
+                if std::env::var_os("GLASSWORKS_PASSES").is_some() {
+                    let mut each: Vec<(String, f64)> = passes
+                        .into_iter()
+                        .map(|(label, all)| (label, median(all)))
+                        .collect();
+                    each.sort_by(|a, b| b.1.total_cmp(&a.1));
+                    for (label, ms) in each {
+                        println!("    {ms:7.2} ms  {label}");
+                    }
+                }
             } else {
                 println!("wrote {path}");
             }
