@@ -4,6 +4,9 @@
 //! and a studded plate with no maps, a normal map, and normal and height maps, then prints what a
 //! screenful of mapped art costs against plain art.
 
+// Built for wasm only so the check can lint every target; its native helpers go unused there.
+#![cfg_attr(target_arch = "wasm32", allow(unused))]
+
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gi::{GI_DISC_BUDGET, GI_RIM, Gi, GiDomain, GiNode, GiPreset, GiSky};
@@ -28,6 +31,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn device() -> Result<Gpu, String> {
     let mut last = String::from("no backends to try");
     for backends in engine_host::hdr_output::native_backends(cfg!(windows)) {
@@ -45,6 +49,13 @@ fn device() -> Result<Gpu, String> {
         }
     }
     Err(last)
+}
+
+/// A native tool: the web build compiles it (the check lints every target for wasm) but it has
+/// no browser GPU to run on.
+#[cfg(target_arch = "wasm32")]
+fn device() -> Result<Gpu, String> {
+    Err("a native tool; run it natively".into())
 }
 
 const SIZE: (u32, u32) = (1280, 480);

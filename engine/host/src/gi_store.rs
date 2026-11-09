@@ -44,7 +44,8 @@ pub fn native_dir() -> Option<std::path::PathBuf> {
     Some(base.join("AgenticEngine"))
 }
 
-#[cfg(test)]
+// Native only: it saves through the file backend, which the web build doesn't have.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use engine_platform::storage::FileBackend;

@@ -2190,7 +2190,7 @@ fn gi_light_rays_are_dust_lit_by_gi() {
                 .fold(1.0f32, f32::min);
             if density > 0.0 {
                 assert!(dimmed > 200, "{r:?}: {dimmed} texels of dust");
-                let floor = (-density).exp() as f32 - 0.01;
+                let floor = engine_core::math::exp(-density) as f32 - 0.01;
                 assert!(least >= floor && least < 0.9, "{r:?}: dims to {least}");
             } else {
                 assert_eq!(dimmed, 0, "{r:?}: no dust without density");

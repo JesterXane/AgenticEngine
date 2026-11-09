@@ -5,6 +5,9 @@
 //! argument, `occlusion`, `light` or `field`, draws that GI debug view instead (`none` for the plain
 //! render); a fourth, a world x, centres every view there instead of on its screen.
 
+// Built for wasm only so the check can lint every target; its native helpers go unused there.
+#![cfg_attr(target_arch = "wasm32", allow(unused))]
+
 use engine_render::color::Color;
 use engine_render::gi::GiPreset;
 use engine_render::gpu::{Gpu, Target, read_rgba};
@@ -27,6 +30,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn device() -> Result<Gpu, String> {
     let mut last = String::from("no backends to try");
     for backends in engine_host::hdr_output::native_backends(cfg!(windows)) {
@@ -44,6 +48,13 @@ fn device() -> Result<Gpu, String> {
         }
     }
     Err(last)
+}
+
+/// A native tool: the web build compiles it (the check lints every target for wasm) but it has
+/// no browser GPU to run on.
+#[cfg(target_arch = "wasm32")]
+fn device() -> Result<Gpu, String> {
+    Err("a native tool; run it natively".into())
 }
 
 fn median(mut values: Vec<f64>) -> f64 {

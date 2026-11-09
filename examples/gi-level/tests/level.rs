@@ -1,6 +1,8 @@
 //! The sample level: what's in it is where it should be, its setup is valid, and GI lights it where
 //! GI should, on a real (software) rasterizer. It isn't a gate yet, so it holds no goldens.
 
+#![cfg(not(target_arch = "wasm32"))]
+
 use engine_render::color::Color;
 use engine_render::gi::{GI_RIM, GiPreset, GiSky};
 use engine_render::gpu::{Target, read_rgba};

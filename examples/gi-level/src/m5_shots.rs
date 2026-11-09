@@ -2,6 +2,9 @@
 //! [<folder>]`. Three simple rooms, each showing one thing: light behind a wall, a large light entering
 //! from off-screen, and a point light beside a small glowing shape.
 
+// Built for wasm only so the check can lint every target; its native helpers go unused there.
+#![cfg_attr(target_arch = "wasm32", allow(unused))]
+
 use engine_render::color::Color;
 use engine_render::finish::Finish;
 use engine_render::gi::{GI_RIM, Gi, GiDomain, GiNode, GiPreset, GiSky};
@@ -37,6 +40,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn device() -> Result<Gpu, String> {
     let mut last = String::from("no backends to try");
     for backends in engine_host::hdr_output::native_backends(cfg!(windows)) {
@@ -54,6 +58,13 @@ fn device() -> Result<Gpu, String> {
         }
     }
     Err(last)
+}
+
+/// A native tool: the web build compiles it (the check lints every target for wasm) but it has
+/// no browser GPU to run on.
+#[cfg(target_arch = "wasm32")]
+fn device() -> Result<Gpu, String> {
+    Err("a native tool; run it natively".into())
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32, shade: f32) -> Shape {
