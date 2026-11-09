@@ -124,6 +124,9 @@ trait AnySet: Send + Sync {
     /// An entity's ticks, if it has a value.
     fn ticks(&self, entity: Entity) -> Option<Ticks>;
 
+    /// Sets an entity's ticks outright, as a loaded save restores them.
+    fn set_ticks(&mut self, entity: Entity, ticks: Ticks);
+
     /// How many values it holds.
     fn len(&self) -> u32;
 
@@ -143,6 +146,12 @@ impl<T: Component> AnySet for SparseSet<T> {
 
     fn ticks(&self, entity: Entity) -> Option<Ticks> {
         self.ticks_of(entity)
+    }
+
+    fn set_ticks(&mut self, entity: Entity, ticks: Ticks) {
+        if let Some(position) = self.position(entity) {
+            *self.ticks[position].get_mut() = ticks;
+        }
     }
 
     fn len(&self) -> u32 {
@@ -272,6 +281,13 @@ impl SparseSets {
     /// An entity's ticks for the sparse type with this id, with the type erased.
     pub(crate) fn ticks_erased(&self, type_id: TypeId, entity: Entity) -> Option<Ticks> {
         self.sets[*self.by_type.get(&type_id)?].ticks(entity)
+    }
+
+    /// Sets an entity's ticks for the sparse type with this id, with the type erased.
+    pub(crate) fn set_ticks_erased(&mut self, type_id: TypeId, entity: Entity, ticks: Ticks) {
+        if let Some(index) = self.by_type.get(&type_id) {
+            self.sets[*index].set_ticks(entity, ticks);
+        }
     }
 
     /// How many values the sparse type with this id holds, with the type erased.

@@ -917,3 +917,18 @@ Tests: `tests/save_kinds.rs`, native and Wasm.
   - Loading queues each signal again for the same step, with its entity remapped. A signal for an entity the save didn't hold does nothing when it's due.
 
 Tests: `tests/save_signals.rs`, native and Wasm.
+
+## Saved change ticks (`save`, Phase 3 step 6, fifth part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS saves, step 6").
+
+- **What's saved:**
+  - each component column's chunk ticks (changed and added);
+  - each row's ticks, for a component tracked per row;
+  - each sparse value's ticks.
+- **Loading:** once every row has landed, the saved ticks are written over the ones loading stamped. A chunk that gathered rows from several saved chunks takes the latest of their ticks. Ticks are written with `Chunk::set_ticks`, `Chunk::set_row_ticks` and `SparseSets::set_ticks_erased`, crate-only setters in `storage/` and `sparse`.
+- **The world's change tick** is raised to the saved one, never lowered. Ticks that loading stamps and nothing restores, such as fragmenting relations' marks, then stay behind it.
+- **Result:** `changed T` and `added T` asked since a tick from before the save answer as they would have. A fresh schedule's systems still see everything as changed on their first run, as on any new world.
+- **Not saved:** resources' change ticks. A loaded resource reads as changed at the load.
+
+Tests: `tests/save_ticks.rs`, native and Wasm.

@@ -6,8 +6,9 @@
 //!    state;
 //! 2. a table of every stored type's schema record, each marked component or resource;
 //! 3. every live entity's handle, in storage order;
-//! 4. each chunk's reflected components, a column at a time, with enable bits;
-//! 5. each sparse component's entities and values;
+//! 4. each chunk's reflected components, a column at a time, with enable bits, the chunk's ticks
+//!    and, for a component tracked per row, each row's;
+//! 5. each sparse component's entities, values and ticks;
 //! 6. each reflected relation's pairs and their data;
 //! 7. each reflected resource;
 //! 8. each pending signal: its type, due step, entity and payload.
@@ -24,6 +25,7 @@ use crate::reflect::{
     Migration, Reflect, ReflectError, Reflection, RelationReflection, Schema, StableId, Value,
     run_migrations,
 };
+use crate::storage::Ticks;
 use crate::world::World;
 use std::any::TypeId;
 
@@ -170,6 +172,18 @@ struct Resolved {
     shape: StoredShape,
     version: u32,
     target: Target,
+}
+
+fn write_ticks(out: &mut Writer, ticks: Ticks) {
+    out.u64(ticks.changed);
+    out.u64(ticks.added);
+}
+
+fn read_ticks(input: &mut Reader<'_>) -> Result<Ticks, DecodeError> {
+    Ok(Ticks {
+        changed: input.u64()?,
+        added: input.u64()?,
+    })
 }
 
 /// Points every entity a value names at its loaded entity, or at [`Entity::DANGLING`].
@@ -433,6 +447,24 @@ impl World {
                         }
                         None => sections.u8(0),
                     }
+                    // Change ticks: the chunk's, then each row's if tracked per row.
+                    match layout.tick_of(*id) {
+                        Some(index) => {
+                            sections.u8(1);
+                            write_ticks(&mut sections, chunk.ticks(layout, index));
+                        }
+                        None => sections.u8(0),
+                    }
+                    match layout.tracked_of(*id) {
+                        Some(tracked) => {
+                            sections.u8(1);
+                            for row in 0..rows.len() {
+                                let row = u32::try_from(row).expect("rows fit a chunk");
+                                write_ticks(&mut sections, chunk.row_ticks(layout, tracked, row));
+                            }
+                        }
+                        None => sections.u8(0),
+                    }
                 }
             }
         }
@@ -455,6 +487,8 @@ impl World {
             for e in holders {
                 out.u32(index[&e.to_bits()]);
                 out.value(&(reflect.get)(self, *e).expect("held"), &schema.shape);
+                let ticks = self.sparse.ticks_erased(info.type_id, *e).expect("held");
+                write_ticks(&mut out, ticks);
             }
         }
 
@@ -624,6 +658,11 @@ impl World {
             Ok::<Value, LoadError>(value)
         };
 
+        // Ticks to restore once every row has landed: each row's chunk ticks and row ticks.
+        let mut chunk_ticks: Vec<(Entity, ComponentId, Ticks)> = Vec::new();
+        let mut row_ticks: Vec<(Entity, ComponentId, Ticks)> = Vec::new();
+        let mut sparse_ticks: Vec<(Entity, TypeId, Ticks)> = Vec::new();
+
         let sections = input.u32()?;
         for _ in 0..sections {
             let rows = input.u32()? as usize;
@@ -658,16 +697,25 @@ impl World {
                     let value = current(value, ty, &schema, &migrations)?;
                     (reflect.set)(self, *entity, &value)?;
                 }
+                let id = self
+                    .components
+                    .by_stable_id((reflect.stable_id)())
+                    .expect("resolved above");
                 if input.u8()? == 1 {
-                    let id = self
-                        .components
-                        .by_stable_id(schema.stable_id())
-                        .expect("resolved above");
                     for entity in &members {
                         let on = input.u8()? != 0;
                         if !on {
                             self.set_enabled_by_id(*entity, id, false);
                         }
+                    }
+                }
+                if input.u8()? == 1 {
+                    let ticks = read_ticks(&mut input)?;
+                    chunk_ticks.extend(members.iter().map(|e| (*e, id, ticks)));
+                }
+                if input.u8()? == 1 {
+                    for entity in &members {
+                        row_ticks.push((*entity, id, read_ticks(&mut input)?));
                     }
                 }
             }
@@ -688,6 +736,15 @@ impl World {
                 let entity = entity_at(&input, i)?;
                 let value = current(input.value(&ty.shape)?, ty, &schema, &migrations)?;
                 (reflect.set)(self, entity, &value)?;
+                let id = self
+                    .components
+                    .by_stable_id((reflect.stable_id)())
+                    .expect("resolved above");
+                sparse_ticks.push((
+                    entity,
+                    self.components.info(id).type_id,
+                    read_ticks(&mut input)?,
+                ));
             }
         }
 
@@ -743,6 +800,7 @@ impl World {
             }));
         }
         self.step = step;
+        self.restore_ticks(&chunk_ticks, &row_ticks, &sparse_ticks);
 
         // Stable ids were inserted silently, so their map is rebuilt here.
         for entity in &loaded {
@@ -754,6 +812,60 @@ impl World {
         self.stable_rng = engine_core::rng::Pcg32::from_parts(rng.0, rng.1);
         self.raise_change_tick(change_tick);
         Ok(())
+    }
+
+    /// Puts saved change ticks back over the ones loading stamped. A chunk that gathered rows from
+    /// several saved chunks takes the latest of their ticks.
+    fn restore_ticks(
+        &mut self,
+        chunk_ticks: &[(Entity, ComponentId, Ticks)],
+        row_ticks: &[(Entity, ComponentId, Ticks)],
+        sparse_ticks: &[(Entity, TypeId, Ticks)],
+    ) {
+        let mut per_chunk: FastMap<(u32, u32, u32), Ticks> = FastMap::default();
+        let mut order = Vec::new();
+        for (entity, id, ticks) in chunk_ticks {
+            let Some(at) = self.location(*entity) else {
+                continue;
+            };
+            let Some(index) = self.archetypes[at.archetype() as usize]
+                .layout()
+                .tick_of(*id)
+            else {
+                continue;
+            };
+            let key = (at.archetype(), at.chunk(), index);
+            match per_chunk.get_mut(&key) {
+                Some(kept) => *kept = kept.latest(*ticks),
+                None => {
+                    per_chunk.insert(key, *ticks);
+                    order.push(key);
+                }
+            }
+        }
+        for key @ (archetype, chunk, index) in order {
+            let archetype = &self.archetypes[archetype as usize];
+            archetype
+                .chunk(chunk)
+                .set_ticks(archetype.layout(), index, per_chunk[&key]);
+        }
+        for (entity, id, ticks) in row_ticks {
+            let Some(at) = self.location(*entity) else {
+                continue;
+            };
+            let archetype = &self.archetypes[at.archetype() as usize];
+            if let Some(tracked) = archetype.layout().tracked_of(*id) {
+                archetype.chunk(at.chunk()).set_row_ticks(
+                    archetype.layout(),
+                    tracked,
+                    at.row(),
+                    *ticks,
+                );
+            }
+        }
+        for (entity, type_id, ticks) in sparse_ticks {
+            self.sparse.set_ticks_erased(*type_id, *entity, *ticks);
+        }
     }
 
     /// Turns a component on or off by id, without its type.

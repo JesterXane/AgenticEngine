@@ -192,7 +192,7 @@ impl Ticks {
 
     /// The later of each.
     #[inline]
-    fn latest(self, other: Ticks) -> Ticks {
+    pub(crate) fn latest(self, other: Ticks) -> Ticks {
         Ticks {
             changed: self.changed.max(other.changed),
             added: self.added.max(other.added),
@@ -788,6 +788,22 @@ impl Chunk {
                 .cast::<Ticks>()
                 .add(row as usize)
         }
+    }
+
+    /// Sets a component's chunk ticks outright, as a loaded save restores them. The condition is
+    /// `mark_changed`'s.
+    pub(crate) fn set_ticks(&self, layout: &ChunkLayout, index: u32, ticks: Ticks) {
+        let at = self.chunk_ticks_at(layout, index);
+        // SAFETY: as in `mark_changed`.
+        unsafe { at.write(ticks) }
+    }
+
+    /// Sets a live row's ticks outright, as a loaded save restores them. The condition is
+    /// `mark_changed`'s, for this row. Panics if the row isn't live.
+    pub(crate) fn set_row_ticks(&self, layout: &ChunkLayout, tracked: u32, row: u32, ticks: Ticks) {
+        assert!(row < self.len(), "row {row} is not live");
+        // SAFETY: as in `row_ticks`, and the condition makes this the only access.
+        unsafe { self.row_ticks_at(layout, tracked, row).write(ticks) }
     }
 
     /// A live row's ticks for a component tracked per row, by its index among the tracked. Panics if
