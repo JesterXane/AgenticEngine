@@ -781,3 +781,25 @@ Tests: `tests/stable.rs`, native and Wasm, except the duplicate-id panic, which 
   - `world.set_entity_json(e, text)` sets each component under `"components"` as `set_value` would. Every one is read and checked first, so a bad one changes nothing.
 
 Tests: `tests/json.rs`, native and Wasm.
+
+## JSON Schema (`json`, Phase 3 step 4, second part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS formats, step 4").
+
+- **Calls:** `json::schema(&schema)`, `json::schema_of::<T>()` and `world.json_schema(name)` write a type's JSON Schema, draft 2020-12.
+- **Top level:** `$schema` (`https://json-schema.org/draft/2020-12/schema`, JSON Schema Validation 2020-12, section 5), `title`, `description` from the docs, `x-path` and `x-version`, then the shape.
+- **Shapes:**
+  - Each shape's schema matches the JSON the writer produces.
+  - An integer is bounded by its width, and one wider than 53 bits may also be a decimal string. A float may also be `"NaN"`, `"inf"` or `"-inf"`.
+  - An entity is a string matching `^[0-9]+v[0-9]+$`. An option is `anyOf` its value or `null`.
+  - A tuple is a closed array, using `prefixItems` with `items: false` (2020-12 release notes, "Changes to items and additionalItems").
+  - A string-keyed map is an object of `additionalProperties`; any other map is an array of pairs.
+  - A struct is an object: every field required, with `additionalProperties: false`. A tuple struct and a unit struct follow their JSON forms.
+  - An enum is `oneOf` its variants' forms: `const` for a unit variant, and a one-key object otherwise.
+- **Hints:**
+  - A range becomes `minimum` and `maximum` on the numbers it bounds. It's carried through options, lists and arrays, since those keywords only constrain numbers (Validation 2020-12, section 6.2).
+  - The other hints are `x-unit`, `x-step`, `x-slider`, `x-color`, `x-angle`, `x-hidden`, `x-readOnly` (with the standard `readOnly`) and `x-multiline`. Validators treat unknown keywords as annotations (JSON Schema Core 2020-12, section 6.5).
+- **Not checked:** the output hasn't been run through an independent JSON Schema validator, which would be a new dependency.
+- **Sources:** confirmed on the json-schema.org 2020-12 pages: the `$schema` URI, `prefixItems` and `items`, `minimum` and `maximum`, the meta-data keywords, unknown keywords as annotations, and `const`, `enum`, `required`, `minItems`, `maxItems` and `pattern`. `anyOf`, `oneOf` and `additionalProperties` appear in the core spec's section headings, but their definitions weren't read.
+
+Tests: `tests/json_schema.rs`, native and Wasm.

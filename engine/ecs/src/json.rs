@@ -911,3 +911,286 @@ impl World {
         Ok(())
     }
 }
+
+/// The JSON Schema meta-schema for draft 2020-12 (JSON Schema Validation 2020-12, section 5).
+const DRAFT: &str = "https://json-schema.org/draft/2020-12/schema";
+
+/// A JSON object written in the order its keys were added, each value already JSON text.
+#[derive(Default)]
+struct Object(Vec<(&'static str, String)>);
+
+impl Object {
+    fn with(mut self, key: &'static str, value: String) -> Object {
+        self.0.push((key, value));
+        self
+    }
+
+    fn text(&self) -> String {
+        let mut out = String::from("{");
+        for (i, (k, v)) in self.0.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            write_str(&mut out, k);
+            out.push(':');
+            out.push_str(v);
+        }
+        out.push('}');
+        out
+    }
+}
+
+fn quoted(text: &str) -> String {
+    let mut out = String::new();
+    write_str(&mut out, text);
+    out
+}
+
+fn array(items: impl IntoIterator<Item = String>) -> String {
+    format!("[{}]", items.into_iter().collect::<Vec<_>>().join(","))
+}
+
+/// A bound as JSON: whole numbers without a fraction.
+fn bound(value: f64) -> String {
+    let mut out = String::new();
+    write_float(&mut out, value, 64);
+    out
+}
+
+/// An integer's bounds: its width's, narrowed by a range hint.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "a hint's bound is rounded inward to a whole number inside the width's"
+)]
+fn integer_bounds(signed: bool, bits: u8, range: Option<(f64, f64)>) -> (i128, i128) {
+    let (mut low, mut high) = if signed {
+        (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+    } else {
+        (0, (1i128 << bits) - 1)
+    };
+    if let Some((lo, hi)) = range {
+        low = low.max(lo.ceil() as i128);
+        high = high.min(hi.floor() as i128);
+    }
+    (low, high)
+}
+
+/// A closed tuple: an array with these element schemas and no others (`prefixItems` with
+/// `items: false`, JSON Schema 2020-12 release notes, "Changes to items and additionalItems").
+fn tuple_schema(shapes: &[Shape]) -> Object {
+    Object::default()
+        .with("type", quoted("array"))
+        .with(
+            "prefixItems",
+            array(shapes.iter().map(|s| shape_schema(s, None).text())),
+        )
+        .with("items", "false".into())
+        .with("minItems", shapes.len().to_string())
+        .with("maxItems", shapes.len().to_string())
+}
+
+/// A shape's JSON Schema, with a range hint carried down to the numbers it holds, since `minimum`
+/// and `maximum` only constrain numbers (JSON Schema Validation 2020-12, section 6.2).
+fn shape_schema(shape: &Shape, range: Option<(f64, f64)>) -> Object {
+    match shape {
+        Shape::Bool => Object::default().with("type", quoted("boolean")),
+        Shape::Int { bits } | Shape::UInt { bits } => {
+            let signed = matches!(shape, Shape::Int { .. });
+            let (low, high) = integer_bounds(signed, *bits, range);
+            let object = if *bits > 53 {
+                // Beyond 2^53 the JSON writer uses a decimal string.
+                Object::default().with(
+                    "anyOf",
+                    array([
+                        Object::default().with("type", quoted("integer")).text(),
+                        Object::default()
+                            .with("type", quoted("string"))
+                            .with("pattern", quoted("^-?[0-9]+$"))
+                            .text(),
+                    ]),
+                )
+            } else {
+                Object::default().with("type", quoted("integer"))
+            };
+            object
+                .with("minimum", low.to_string())
+                .with("maximum", high.to_string())
+        }
+        Shape::Float { .. } => {
+            let object = Object::default().with(
+                "anyOf",
+                array([
+                    Object::default().with("type", quoted("number")).text(),
+                    Object::default()
+                        .with("enum", array(["NaN", "inf", "-inf"].map(quoted)))
+                        .text(),
+                ]),
+            );
+            match range {
+                Some((lo, hi)) => object.with("minimum", bound(lo)).with("maximum", bound(hi)),
+                None => object,
+            }
+        }
+        Shape::String => Object::default().with("type", quoted("string")),
+        Shape::Entity => Object::default()
+            .with("type", quoted("string"))
+            .with("pattern", quoted("^[0-9]+v[0-9]+$"))
+            .with("x-entity", "true".into()),
+        Shape::Option(inner) => Object::default().with(
+            "anyOf",
+            array([
+                shape_schema(inner, range).text(),
+                Object::default().with("type", quoted("null")).text(),
+            ]),
+        ),
+        Shape::List(inner) => Object::default()
+            .with("type", quoted("array"))
+            .with("items", shape_schema(inner, range).text()),
+        Shape::Array(inner, len) => Object::default()
+            .with("type", quoted("array"))
+            .with("items", shape_schema(inner, range).text())
+            .with("minItems", len.to_string())
+            .with("maxItems", len.to_string()),
+        Shape::Tuple(shapes) => tuple_schema(shapes),
+        Shape::Map(key, inner) => {
+            if **key == Shape::String {
+                Object::default()
+                    .with("type", quoted("object"))
+                    .with("additionalProperties", shape_schema(inner, None).text())
+            } else {
+                Object::default().with("type", quoted("array")).with(
+                    "items",
+                    tuple_schema(&[(**key).clone(), (**inner).clone()]).text(),
+                )
+            }
+        }
+        Shape::Struct { fields, .. } => {
+            if fields.is_empty() {
+                Object::default().with("type", quoted("null"))
+            } else if tuple_fields(fields.iter().map(|f| f.name)) {
+                if let [only] = fields.as_slice() {
+                    field_schema(only)
+                } else {
+                    let shapes: Vec<Shape> = fields.iter().map(|f| f.shape.clone()).collect();
+                    tuple_schema(&shapes)
+                }
+            } else {
+                object_schema(fields)
+            }
+        }
+        Shape::Enum { variants, .. } => {
+            let forms = variants.iter().map(|v| {
+                let start = if v.docs.is_empty() {
+                    Object::default()
+                } else {
+                    Object::default().with("description", quoted(v.docs))
+                };
+                let payload = match &v.fields {
+                    VariantFields::Unit => return start.with("const", quoted(v.name)).text(),
+                    VariantFields::Tuple(shapes) => match shapes.as_slice() {
+                        [only] => shape_schema(only, None),
+                        _ => tuple_schema(shapes),
+                    },
+                    VariantFields::Struct(fields) => object_schema(fields),
+                };
+                start
+                    .with("type", quoted("object"))
+                    .with("properties", Object(vec![(v.name, payload.text())]).text())
+                    .with("required", array([quoted(v.name)]))
+                    .with("additionalProperties", "false".into())
+                    .text()
+            });
+            Object::default().with("oneOf", array(forms))
+        }
+    }
+}
+
+/// A struct's or struct variant's fields as an object schema: every field required, no others.
+fn object_schema(fields: &[crate::reflect::Field]) -> Object {
+    let properties = Object(
+        fields
+            .iter()
+            .map(|f| (f.name, field_schema(f).text()))
+            .collect(),
+    );
+    Object::default()
+        .with("type", quoted("object"))
+        .with("properties", properties.text())
+        .with("required", array(fields.iter().map(|f| quoted(f.name))))
+        .with("additionalProperties", "false".into())
+}
+
+/// A field's schema: its docs, its shape with its range, then its other hints.
+fn field_schema(field: &crate::reflect::Field) -> Object {
+    let hints = field.hints;
+    let mut object = Object::default();
+    if !field.docs.is_empty() {
+        object = object.with("description", quoted(field.docs));
+    }
+    object.0.extend(shape_schema(&field.shape, hints.range).0);
+    if let Some(unit) = hints.unit {
+        object = object.with("x-unit", quoted(unit));
+    }
+    if let Some(step) = hints.step {
+        object = object.with("x-step", bound(step));
+    }
+    if hints.slider {
+        object = object.with("x-slider", "true".into());
+    }
+    if let Some(space) = hints.color {
+        let name = match space {
+            crate::reflect::ColorSpace::Srgb => "srgb",
+            crate::reflect::ColorSpace::Linear => "linear",
+        };
+        object = object.with("x-color", quoted(name));
+    }
+    if let Some(unit) = hints.angle {
+        let name = match unit {
+            crate::reflect::AngleUnit::Degrees => "degrees",
+            crate::reflect::AngleUnit::Radians => "radians",
+        };
+        object = object.with("x-angle", quoted(name));
+    }
+    if hints.hidden {
+        object = object.with("x-hidden", "true".into());
+    }
+    if hints.read_only {
+        object = object
+            .with("readOnly", "true".into())
+            .with("x-readOnly", "true".into());
+    }
+    if hints.multiline {
+        object = object.with("x-multiline", "true".into());
+    }
+    object
+}
+
+/// A type's JSON Schema, draft 2020-12: its title, docs, path and version, then its shape. Docs become
+/// `description`; a range becomes `minimum` and `maximum` on the numbers it bounds; integer widths
+/// bound too; the other hints are `x-` keywords, which validators treat as annotations (JSON Schema
+/// Core 2020-12, section 6.5), with the standard `readOnly` beside `x-readOnly`.
+pub fn schema(schema: &crate::reflect::Schema) -> String {
+    let mut object = Object::default()
+        .with("$schema", quoted(DRAFT))
+        .with("title", quoted(schema.name));
+    if !schema.docs.is_empty() {
+        object = object.with("description", quoted(schema.docs));
+    }
+    object = object
+        .with("x-path", quoted(schema.path))
+        .with("x-version", schema.version.to_string());
+    object.0.extend(shape_schema(&schema.shape, None).0);
+    object.text()
+}
+
+/// A reflected type's JSON Schema.
+pub fn schema_of<T: Reflect>() -> String {
+    schema(&T::schema())
+}
+
+impl World {
+    /// A reflected component's JSON Schema, by name; none for an unknown or opaque one.
+    pub fn json_schema(&self, name: &str) -> Option<String> {
+        self.schema(name).map(|s| schema(&s))
+    }
+}

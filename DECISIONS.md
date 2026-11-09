@@ -236,7 +236,11 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - A struct's unknown field is refused, and every field is required.
 - An entity's JSON lists only the components it owns, not those it inherits through `IsA`.
 - `set_entity_json` reads and checks every component before setting any, and ignores keys other than `components`.
-- Nesting stops at 128 levels, so a hostile document can't overflow the stack. |
+- Nesting stops at 128 levels, so a hostile document can't overflow the stack.
+- The JSON Schema puts a range on the numbers it bounds, even inside an option, list or array, since `minimum` and `maximum` only constrain numbers.
+- A struct's schema requires every field and allows no others, matching the reader.
+- Nested types are written inline, without `$defs`.
+- `x-path`, `x-version` and `x-entity` are added beside the agreed `x-` hints. |
 | 2026-11-09 | **ECS stable ids, step 3 (the owner's answers):**
 - **Type id:** the stable type id hashes the type's path alone, so it stays the same across versions. A save stores the version beside it, and loading picks the migration from that.
 - **Path:** by default `module_path!()` plus the type's name, from the derive. `#[component(id = "game::Health")]` fixes it, so moving or renaming the code keeps the id.
