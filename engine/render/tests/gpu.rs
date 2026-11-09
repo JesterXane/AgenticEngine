@@ -3677,6 +3677,50 @@ fn gi_march_matches_the_height_reference() {
 }
 
 #[test]
+fn a_faint_group_skips_its_cascades_and_keeps_its_depth_light() {
+    // "3b-GI's cost": the back group has nothing of its own in GI and the front's lamp reaches it
+    // across a gap, so with skip_faint it draws no field or cascades of its own, only clears, and
+    // reads the same light. Injected on the plane instead, it can't skip.
+    use common::gi::{draw_gi_two_groups, gi_surface_at};
+    use engine_render::gi::GiDomain;
+    let count = |renderer: &engine_render::renderer::Renderer, label: &str| {
+        let cost = renderer.last_frame_cost().unwrap();
+        cost.passes.iter().filter(|p| p.label == label).count()
+    };
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let target = Target::new(&gpu, (192, 128));
+        let deep = GiDomain::group(0..=1).inject_at(1, 0, 1.0, 40.0);
+        let mut full = common::renderer(&gpu, 1);
+        draw_gi_two_groups(&gpu, &mut full, &target, deep.clone());
+        let mut skipping = common::renderer(&gpu, 1);
+        draw_gi_two_groups(&gpu, &mut skipping, &target, deep.skip_faint(0, 0.05));
+        let levels = count(&full, "gi cascade");
+        assert!(levels > 0, "{r:?}");
+        assert_eq!(count(&skipping, "gi cascade") * 2, levels, "{r:?}");
+        assert_eq!(
+            count(&skipping, "gi seed"),
+            1,
+            "{r:?}: the front's field only"
+        );
+        assert_eq!(count(&skipping, "gi clear"), 3, "{r:?}");
+        for (x, y) in [(0.0, 0.0), (40.0, 0.0), (-60.0, 20.0)] {
+            let a = gi_surface_at(&gpu, &full, 0, x, y);
+            let b = gi_surface_at(&gpu, &skipping, 0, x, y);
+            assert!(
+                (a - b).abs() <= 0.02 * a + 1e-4,
+                "{r:?}: at ({x}, {y}) {a} in full, {b} skipping"
+            );
+        }
+        let mut plane = common::renderer(&gpu, 1);
+        let flat = GiDomain::group(0..=1).inject(1, 0, 1.0).skip_faint(0, 0.05);
+        draw_gi_two_groups(&gpu, &mut plane, &target, flat);
+        assert_eq!(count(&plane, "gi cascade"), levels, "{r:?}");
+        assert_eq!(count(&plane, "gi clear"), 0, "{r:?}");
+    }
+}
+
+#[test]
 fn a_capped_groups_domain_is_coarser_and_still_lit() {
     // "3b-GI's cost": the back group capped at Low runs at Low's scale while the front keeps the
     // game's, and the front's lamp still reaches it across the gap.

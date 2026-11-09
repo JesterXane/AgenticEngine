@@ -172,6 +172,10 @@ pub struct GiDomain {
     /// Groups whose own domain runs at no more than a preset: each knob no finer than the preset's,
     /// the margin the game's (`DECISIONS.md`, "3b-GI's cost"). Set with [`GiDomain::at_most`].
     pub caps: Vec<(usize, GiPreset)>,
+    /// Groups that skip their distance field and cascades when nothing of their own is in GI and
+    /// every injection into them crosses a gap with art below a strength (`DECISIONS.md`, "3b-GI's
+    /// cost"). Set with [`GiDomain::skip_faint`].
+    pub skips: Vec<(usize, f32)>,
     /// Each injection adds the light a group's emitters and lights give into another group's
     /// domain, where they appear on screen, at a strength. No shadow crosses.
     pub injections: Vec<GiInjection>,
@@ -206,6 +210,7 @@ impl GiDomain {
             last: *groups.end(),
             heights: GiHeights::Flat,
             caps: Vec::new(),
+            skips: Vec::new(),
             injections: Vec::new(),
         }
     }
@@ -257,6 +262,24 @@ impl GiDomain {
         self.caps.retain(|(g, _)| *g != group);
         self.caps.push((group, preset));
         self
+    }
+
+    /// The same groups, with `group` skipping its distance field and cascades on frames when it has
+    /// no occluders, emitters, lights or medium of its own and every injection into it crosses a
+    /// gap with art under `below`: its light is then the lights across the gap, and its art is
+    /// dropped. Setting a group again replaces its threshold.
+    pub fn skip_faint(mut self, group: usize, below: f32) -> GiDomain {
+        self.skips.retain(|(g, _)| *g != group);
+        self.skips.push((group, below));
+        self
+    }
+
+    /// The art strength under which `group` may skip its cascades, if it may.
+    pub fn skip_below(&self, group: usize) -> Option<f32> {
+        self.skips
+            .iter()
+            .find(|(g, _)| *g == group)
+            .map(|(_, below)| *below)
     }
 
     /// The quality `group`'s domain runs at under the game's `game`: `game` itself unless capped.
@@ -473,6 +496,18 @@ impl Gi {
                     return Err("a GI cap is a fixed preset, not Auto".into());
                 }
                 cap.quality().check()?;
+            }
+            for (group, below) in &d.skips {
+                if !d.has(*group) {
+                    return Err(format!(
+                        "GI skip on group {group}, which isn't one of the domain's"
+                    ));
+                }
+                if !(below.is_finite() && *below >= 0.0) {
+                    return Err(format!(
+                        "GI skip threshold {below} isn't finite and at least 0"
+                    ));
+                }
             }
         }
         self.preset.quality().check()

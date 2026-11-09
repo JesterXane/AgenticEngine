@@ -8029,6 +8029,8 @@ impl Renderer {
             vec![Default::default(); groups.len()];
         // Lights injected across a depth gap, per group (M11, D with depth).
         let mut gi_depth: Vec<Vec<crate::batch::LightInstance>> = vec![Vec::new(); groups.len()];
+        // Groups skipping their field and cascades this frame ("3b-GI's cost").
+        let mut gi_skip = vec![false; groups.len()];
         {
             let region = |id: TextureId| self.regions.get(&id).copied();
             let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
@@ -8063,6 +8065,12 @@ impl Renderer {
                         view.then_local(across)
                     };
                     let mut more = Vec::new();
+                    // Whether it may skip its field and cascades: nothing of its own in GI, and
+                    // what comes in only lights across a gap and art below the threshold.
+                    let skip_below = gi_index[i]
+                        .and_then(|index| gi_spec(index).and_then(|s| s.skip_below(index)));
+                    let own_empty = added.instances.is_empty() && added.gi_lights.is_empty();
+                    let mut faint = true;
                     // Option D: other groups' emitters and lights injected at a strength.
                     let injections = gi_index[i]
                         .and_then(gi_spec)
@@ -8084,6 +8092,9 @@ impl Renderer {
                             injection.strength,
                             injection.art,
                         );
+                        faint &= injection.gap > 0.0
+                            && (extra.instances.is_empty()
+                                || skip_below.is_some_and(|below| injection.art < below));
                         // Across a gap, its point and spot lights light this group from that far
                         // off its plane, in GI texels.
                         if injection.gap > 0.0 {
@@ -8094,6 +8105,15 @@ impl Renderer {
                             }
                         }
                         more.push(extra);
+                    }
+                    if skip_below.is_some()
+                        && own_empty
+                        && faint
+                        && gi_media[i].is_none()
+                        && gi_heights[i] == crate::gi::GiHeights::Flat
+                    {
+                        gi_skip[i] = true;
+                        more.clear();
                     }
                     for extra in &mut more {
                         added.gi_lights.append(&mut extra.gi_lights);
@@ -9279,6 +9299,35 @@ impl Renderer {
                     }
                     timer.end_in_encoder(&mut encoder, query);
                 }
+                // A skipping group ("3b-GI's cost"): no field, no light of its own, the whole sky.
+                if gi_skip[i] {
+                    let far = wgpu::Color {
+                        r: 1024.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 0.0,
+                    };
+                    let open = wgpu::Color {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 1.0,
+                    };
+                    for (t, color) in [
+                        (&inputs.distance, far),
+                        (&inputs.irradiance, open),
+                        (&inputs.surface, open),
+                    ] {
+                        costs.push(PassCost::new("gi clear", t.size));
+                        let query = timer.begin_pass("gi clear", &mut encoder);
+                        {
+                            let clear = wgpu::LoadOp::Clear(color);
+                            let _pass =
+                                begin_pass(&mut encoder, "gi clear", &t.view, None, clear, &query);
+                        }
+                        timer.end_in_encoder(&mut encoder, query);
+                    }
+                }
                 // The distance field: seeds, the JFA's steps between the two seed targets, then
                 // the signed distance.
                 let mut field_pass = |label: &'static str,
@@ -9340,30 +9389,34 @@ impl Renderer {
                 };
                 let trans = &inputs.transmittance_bind;
                 let emits = &inputs.emission_bind;
-                field_pass(
-                    "gi seed",
-                    &inputs.seeds[0],
-                    Kind::GiSeed,
-                    &[trans, emits],
-                    0,
-                    None,
-                );
-                let mut current = 0;
-                for &slot in &gi_jumps[i] {
-                    let (from, into) = (&inputs.seed_binds[current], &inputs.seeds[1 - current]);
-                    field_pass("gi jfa", into, Kind::GiJump, &[from], slot, None);
-                    current = 1 - current;
+                let skip = gi_skip[i];
+                if !skip {
+                    field_pass(
+                        "gi seed",
+                        &inputs.seeds[0],
+                        Kind::GiSeed,
+                        &[trans, emits],
+                        0,
+                        None,
+                    );
+                    let mut current = 0;
+                    for &slot in &gi_jumps[i] {
+                        let (from, into) =
+                            (&inputs.seed_binds[current], &inputs.seeds[1 - current]);
+                        field_pass("gi jfa", into, Kind::GiJump, &[from], slot, None);
+                        current = 1 - current;
+                    }
+                    let seeds = &inputs.seed_binds[current];
+                    let binds = [seeds, trans, emits];
+                    field_pass(
+                        "gi distance",
+                        &inputs.distance,
+                        Kind::GiDistance,
+                        &binds,
+                        0,
+                        None,
+                    );
                 }
-                let seeds = &inputs.seed_binds[current];
-                let binds = [seeds, trans, emits];
-                field_pass(
-                    "gi distance",
-                    &inputs.distance,
-                    Kind::GiDistance,
-                    &binds,
-                    0,
-                    None,
-                );
                 // The cascades, top first, each reading the one above from the other target;
                 // then the irradiance from cascade 0.
                 {
@@ -9383,39 +9436,90 @@ impl Renderer {
                         &inputs.surface,
                         &inputs.bounce_bind,
                     );
-                    let mut written = 1;
-                    let tinted = inputs.through.as_ref().filter(|_| gi_tinted[i]);
-                    // The level the Cascade(i) view shows, top first as the levels draw.
-                    let viewed = match self.gi_debug {
-                        Some(crate::gi::GiDebug::Cascade(k)) => {
-                            Some((k as usize).min(slots_down.len().saturating_sub(1)))
-                        }
-                        _ => None,
-                    };
-                    for (n, &slot) in slots_down.iter().enumerate() {
-                        let level = slots_down.len() - 1 - n;
-                        let into = 1 - written;
-                        let above = &cascade_binds[written];
-                        let binds = [above, &inputs.field_bind, bounce_bind];
-                        if let Some((march, march_binds)) = &inputs.march {
-                            // The height-field march (M10): each level's light and its second target.
-                            let binds = [&march_binds[written], &inputs.field_bind, bounce_bind];
-                            field_pass(
-                                "gi cascade",
-                                &cascades[into],
-                                Kind::GiCascadeHeights,
-                                &binds,
-                                slot,
-                                Some(&march[into]),
-                            );
+                    if !skip {
+                        let mut written = 1;
+                        let tinted = inputs.through.as_ref().filter(|_| gi_tinted[i]);
+                        // The level the Cascade(i) view shows, top first as the levels draw.
+                        let viewed = match self.gi_debug {
+                            Some(crate::gi::GiDebug::Cascade(k)) => {
+                                Some((k as usize).min(slots_down.len().saturating_sub(1)))
+                            }
+                            _ => None,
+                        };
+                        for (n, &slot) in slots_down.iter().enumerate() {
+                            let level = slots_down.len() - 1 - n;
+                            let into = 1 - written;
+                            let above = &cascade_binds[written];
+                            let binds = [above, &inputs.field_bind, bounce_bind];
+                            if let Some((march, march_binds)) = &inputs.march {
+                                // The height-field march (M10): each level's light and its second target.
+                                let binds =
+                                    [&march_binds[written], &inputs.field_bind, bounce_bind];
+                                field_pass(
+                                    "gi cascade",
+                                    &cascades[into],
+                                    Kind::GiCascadeHeights,
+                                    &binds,
+                                    slot,
+                                    Some(&march[into]),
+                                );
+                                if !gi_tables[i].lights.is_empty() {
+                                    field_pass(
+                                        "gi lights",
+                                        &cascades[into],
+                                        Kind::GiCascadeLightsHeights,
+                                        &binds,
+                                        slot,
+                                        Some(&march[into]),
+                                    );
+                                }
+                                if let (Some(k), Some((copy, _))) = (viewed, &inputs.debug_cascade)
+                                    && k == level
+                                {
+                                    let binds = [&cascade_binds[into]];
+                                    field_pass(
+                                        "gi debug copy",
+                                        copy,
+                                        Kind::GiCopy,
+                                        &binds,
+                                        0,
+                                        None,
+                                    );
+                                }
+                                written = into;
+                                continue;
+                            }
+                            match tinted {
+                                // Two targets: the level's light, and its colour transmittance.
+                                Some((through, tinted_binds)) => {
+                                    let binds =
+                                        [&tinted_binds[written], &inputs.field_bind, bounce_bind];
+                                    field_pass(
+                                        "gi cascade",
+                                        &cascades[into],
+                                        Kind::GiCascadeTinted,
+                                        &binds,
+                                        slot,
+                                        Some(&through[into]),
+                                    );
+                                }
+                                None => field_pass(
+                                    "gi cascade",
+                                    &cascades[into],
+                                    Kind::GiCascade,
+                                    &binds,
+                                    slot,
+                                    None,
+                                ),
+                            }
                             if !gi_tables[i].lights.is_empty() {
                                 field_pass(
                                     "gi lights",
                                     &cascades[into],
-                                    Kind::GiCascadeLightsHeights,
+                                    Kind::GiCascadeLights,
                                     &binds,
                                     slot,
-                                    Some(&march[into]),
+                                    None,
                                 );
                             }
                             if let (Some(k), Some((copy, _))) = (viewed, &inputs.debug_cascade)
@@ -9425,70 +9529,29 @@ impl Renderer {
                                 field_pass("gi debug copy", copy, Kind::GiCopy, &binds, 0, None);
                             }
                             written = into;
-                            continue;
                         }
-                        match tinted {
-                            // Two targets: the level's light, and its colour transmittance.
-                            Some((through, tinted_binds)) => {
-                                let binds =
-                                    [&tinted_binds[written], &inputs.field_bind, bounce_bind];
-                                field_pass(
-                                    "gi cascade",
-                                    &cascades[into],
-                                    Kind::GiCascadeTinted,
-                                    &binds,
-                                    slot,
-                                    Some(&through[into]),
-                                );
-                            }
-                            None => field_pass(
-                                "gi cascade",
-                                &cascades[into],
-                                Kind::GiCascade,
-                                &binds,
-                                slot,
-                                None,
-                            ),
-                        }
-                        if !gi_tables[i].lights.is_empty() {
-                            field_pass(
-                                "gi lights",
-                                &cascades[into],
-                                Kind::GiCascadeLights,
-                                &binds,
-                                slot,
-                                None,
-                            );
-                        }
-                        if let (Some(k), Some((copy, _))) = (viewed, &inputs.debug_cascade)
-                            && k == level
-                        {
-                            let binds = [&cascade_binds[into]];
-                            field_pass("gi debug copy", copy, Kind::GiCopy, &binds, 0, None);
-                        }
-                        written = into;
+                        let below = &cascade_binds[written];
+                        let binds = [below, &inputs.field_bind];
+                        field_pass(
+                            "gi integrate",
+                            irradiance,
+                            Kind::GiIntegrate,
+                            &binds,
+                            *integrate,
+                            None,
+                        );
+                        // Cascade 1 is in the other target: the pass wrote cascade 0 last.
+                        let upper = &cascade_binds[1 - written];
+                        let binds = [irradiance_bind, &inputs.field_bind, upper];
+                        field_pass(
+                            "gi surface",
+                            surface,
+                            Kind::GiSurface,
+                            &binds,
+                            *gather,
+                            None,
+                        );
                     }
-                    let below = &cascade_binds[written];
-                    let binds = [below, &inputs.field_bind];
-                    field_pass(
-                        "gi integrate",
-                        irradiance,
-                        Kind::GiIntegrate,
-                        &binds,
-                        *integrate,
-                        None,
-                    );
-                    // Cascade 1 is in the other target: the pass wrote cascade 0 last.
-                    let upper = &cascade_binds[1 - written];
-                    let binds = [irradiance_bind, &inputs.field_bind, upper];
-                    field_pass(
-                        "gi surface",
-                        surface,
-                        Kind::GiSurface,
-                        &binds,
-                        *gather,
-                        None,
-                    );
                     // M11, D with depth: lights from other groups across a gap.
                     if let (Some(buffer), n @ 1..) = (&inputs.depth_lights, inputs.depth_count) {
                         costs.push(PassCost::new("gi depth lights", surface.size));

@@ -139,6 +139,30 @@ fn settings_are_checked() {
 }
 
 #[test]
+fn a_group_can_skip_its_cascades_when_only_faint_art_reaches_it() {
+    // "3b-GI's cost": a per-group threshold, replaced when set again, checked like the rest.
+    let d = GiDomain::group(0..=1)
+        .inject_at(1, 0, 1.0, 40.0)
+        .skip_faint(0, 0.1)
+        .skip_faint(0, 0.05);
+    assert_eq!(d.skips, vec![(0, 0.05)]);
+    assert_eq!(d.skip_below(0), Some(0.05));
+    assert_eq!(d.skip_below(1), None);
+    let with = |d: GiDomain| Gi {
+        domains: vec![d],
+        ..gi(GiPreset::High)
+    };
+    assert_eq!(with(d).check(), Ok(()));
+    for bad in [
+        GiDomain::group(0..=1).skip_faint(2, 0.05),
+        GiDomain::group(0..=1).skip_faint(0, -0.1),
+        GiDomain::group(0..=1).skip_faint(0, f32::NAN),
+    ] {
+        assert!(with(bad.clone()).check().is_err(), "{bad:?}");
+    }
+}
+
+#[test]
 fn a_groups_domain_can_run_below_the_games_preset() {
     // "3b-GI's cost": a cap makes a group's own domain no finer than a preset, knob by knob, and
     // keeps the game's margin; other groups run at the game's quality.
