@@ -8067,6 +8067,7 @@ impl Renderer {
                             mesh_known,
                             text,
                             injection.strength,
+                            injection.art,
                         );
                         // Across a gap, its point and spot lights light this group from that far
                         // off its plane, in GI texels.

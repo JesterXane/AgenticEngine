@@ -142,8 +142,14 @@ pub struct GiDomain {
 pub struct GiInjection {
     pub from: usize,
     pub to: usize,
-    /// Finite and at least 0: 1 adds them at their own brightness.
+    /// The point and spot lights' strength, finite and at least 0: 1 adds them at their own
+    /// brightness.
     pub strength: f32,
+    /// The strength of what draws on `to`'s plane, finite and at least 0: emitting art, emitter
+    /// nodes, sprite and mesh lights (`DECISIONS.md`, "3b-GI M11, an injection's art strength"). [`GiDomain::inject`] and
+    /// [`GiDomain::inject_at`] set it to `strength`; [`GiDomain::art`] sets it apart, since art on
+    /// the plane spreads far brighter than the 3D reference (about 90× at 1).
+    pub art: f32,
     /// How far behind or in front of `from`'s plane `to`'s lies, in `to`'s world units, finite and
     /// at least 0 (`DECISIONS.md`, "3b-GI M11", D with depth): a point or spot light then arrives
     /// as a light that far off the plane, spreading smoothly, rather than where it stands. 0 keeps
@@ -175,6 +181,7 @@ impl GiDomain {
             from,
             to,
             strength,
+            art: strength,
             gap: 0.0,
         });
         self
@@ -187,8 +194,18 @@ impl GiDomain {
             from,
             to,
             strength,
+            art: strength,
             gap,
         });
+        self
+    }
+
+    /// The same groups, with the last injection's art (what arrives on its plane) at `strength`
+    /// rather than its lights' strength. With no injection yet it does nothing.
+    pub fn art(mut self, strength: f32) -> GiDomain {
+        if let Some(last) = self.injections.last_mut() {
+            last.art = strength;
+        }
         self
     }
 
@@ -371,6 +388,12 @@ impl Gi {
                     return Err(format!(
                         "GI injection strength {} isn't finite and at least 0",
                         i.strength
+                    ));
+                }
+                if !(i.art.is_finite() && i.art >= 0.0) {
+                    return Err(format!(
+                        "GI injection art strength {} isn't finite and at least 0",
+                        i.art
                     ));
                 }
                 if !(i.gap.is_finite() && i.gap >= 0.0) {

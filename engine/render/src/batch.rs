@@ -901,11 +901,13 @@ pub fn batch_gi_discs<'a>(
     )
 }
 
-/// What `pass`'s emitters and lights add to another group's GI domain at `strength` (M11's option
-/// D; `DECISIONS.md`, "3b-GI M11, light across layer groups"): only what emits, its emission
-/// scaled, occluding nothing, through `view` (the other domain's texels, where it appears on
-/// screen). Emitting art reads its strength from fog_ramp.x (emission mode 3); light rays, dust
-/// natively, add nothing.
+/// What `pass`'s emitters and lights add to another group's GI domain (M11's option D;
+/// `DECISIONS.md`, "3b-GI M11, light across layer groups"): only what emits, occluding nothing,
+/// through `view` (the other domain's texels, where it appears on screen). Point lights are scaled
+/// by `lights`; what draws on the plane (emitting art, emitter nodes, sprite and mesh lights) by
+/// `art` ("3b-GI M11, an injection's art strength"). Emitting art reads its strength from
+/// fog_ramp.x (emission mode 3); light rays, dust natively, add nothing.
+#[allow(clippy::too_many_arguments)]
 pub fn batch_gi_injected<'a>(
     pass: &PassFrame,
     view: Affine,
@@ -913,7 +915,8 @@ pub fn batch_gi_injected<'a>(
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
-    strength: f32,
+    lights: f32,
+    art: f32,
 ) -> Batches {
     batch_gi_with(
         pass,
@@ -925,8 +928,15 @@ pub fn batch_gi_injected<'a>(
         |_| None,
         |_| None,
         0,
-        Some(strength),
+        Some(Injected { lights, art }),
     )
+}
+
+/// An injection's two strengths (`batch_gi_injected`).
+#[derive(Clone, Copy)]
+struct Injected {
+    lights: f32,
+    art: f32,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -940,7 +950,7 @@ fn batch_gi_with<'a>(
     art_of: impl Fn(TextureId) -> Option<crate::gi::internal::GiArt>,
     mesh_art_of: impl Fn(MeshId) -> Option<crate::gi::internal::GiArt>,
     budget: usize,
-    inject: Option<f32>,
+    inject: Option<Injected>,
 ) -> Batches {
     use crate::gi::Occlusion;
     use crate::gi::internal::{Emission, role};
@@ -953,7 +963,7 @@ fn batch_gi_with<'a>(
         }
         let r = role(item, &pass.gi_layers);
         // Injected (M11's option D): only what emits, scaled, occluding nothing.
-        if let Some(strength) = inject {
+        if let Some(Injected { art: strength, .. }) = inject {
             let (emission, color) = match r.emits? {
                 Emission::Art => (3.0, [strength, 0.0, 0.0]),
                 Emission::Color(c) => (2.0, [c.r * strength, c.g * strength, c.b * strength]),
@@ -1027,8 +1037,8 @@ fn batch_gi_with<'a>(
         let height = gi_height(*height, unit);
         match inject {
             None => push_gi_light(&mut out, light, *node, height, time, &region, &mesh_known),
-            Some(strength) => {
-                push_injected_light(&mut out, light, *node, strength, &region, &mesh_known)
+            Some(strengths) => {
+                push_injected_light(&mut out, light, *node, strengths, &region, &mesh_known)
             }
         }
     }
@@ -1116,13 +1126,13 @@ fn push_injected_light(
     out: &mut Batches,
     light: &Light,
     node: Affine,
-    strength: f32,
+    Injected { lights, art }: Injected,
     region: &impl Fn(TextureId) -> Option<Region>,
     mesh_known: &impl Fn(MeshId) -> bool,
 ) {
     let emits = |level| Shading {
         fog: [0.0, 0.0, 3.0, 0.0],
-        fog_ramp: [strength, 0.0, 0.0, level],
+        fog_ramp: [art, 0.0, 0.0, level],
         light: [0.0, 0.0, 0.0, -1.0],
     };
     let (source, instance) = match light {
@@ -1130,7 +1140,7 @@ fn push_injected_light(
             if point.check().is_ok() {
                 let mut instance = light_instance(point, node);
                 for c in &mut instance.color[..3] {
-                    *c *= strength;
+                    *c *= lights;
                 }
                 out.gi_lights.push(instance);
             }

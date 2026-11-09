@@ -162,6 +162,23 @@ fn light_crosses_groups_only_within_a_domain() {
     );
     // On the plane unless a gap is given (D with depth).
     assert_eq!(d.injections[0].gap, 0.0);
+    // Art on the plane takes the lights' strength unless set apart, on the last injection only
+    // ("3b-GI M11, an injection's art strength"); with no injection, setting it does nothing.
+    assert_eq!(d.injections[0].art, 0.25);
+    let apart = GiDomain::group(0..=2)
+        .inject_at(1, 0, 0.9, 40.0)
+        .inject(1, 2, 0.5)
+        .art(0.02);
+    assert_eq!(
+        (apart.injections[0].strength, apart.injections[0].art),
+        (0.9, 0.9)
+    );
+    assert_eq!(
+        (apart.injections[1].strength, apart.injections[1].art),
+        (0.5, 0.02)
+    );
+    assert_eq!(with(apart).check(), Ok(()));
+    assert_eq!(GiDomain::group(0..=2).art(0.3), GiDomain::group(0..=2));
     let deep = GiDomain::group(0..=2).inject_at(1, 0, 1.0, 59.0);
     assert_eq!(deep.injections[0].gap, 59.0);
     assert_eq!(with(deep).check(), Ok(()));
@@ -174,6 +191,8 @@ fn light_crosses_groups_only_within_a_domain() {
         GiDomain::group(0..=2).inject(1, 0, f32::NAN),
         GiDomain::group(0..=2).inject_at(1, 0, 1.0, -2.0),
         GiDomain::group(0..=2).inject_at(1, 0, 1.0, f32::INFINITY),
+        GiDomain::group(0..=2).inject(1, 0, 1.0).art(-0.1),
+        GiDomain::group(0..=2).inject(1, 0, 1.0).art(f32::NAN),
     ] {
         assert!(with(bad.clone()).check().is_err(), "{bad:?}");
     }
@@ -258,7 +277,16 @@ fn injected_light_is_only_what_emits_at_its_strength() {
     );
     let frame = scene.frame(1.0, VIEWPORT);
     let view = engine_render::transform::Affine::IDENTITY;
-    let b = batch_gi_injected(&frame.world, view, 0.0, region, |_| true, |_, _| None, 0.5);
+    let b = batch_gi_injected(
+        &frame.world,
+        view,
+        0.0,
+        region,
+        |_| true,
+        |_, _| None,
+        0.5,
+        0.5,
+    );
     // The glow (mode 3, strength 0.5) and the emitter node (its color halved), nothing occluding.
     assert_eq!(b.instances.len(), 2);
     assert_eq!(b.instances[0].fog, [0.0, 0.0, 3.0, 0.0]);
@@ -269,6 +297,61 @@ fn injected_light_is_only_what_emits_at_its_strength() {
     assert_eq!(b.gi_lights.len(), 1);
     assert_eq!(b.gi_lights[0].color[..3], [2.0, 1.0, 0.5]);
     assert!(b.ray_instances.is_empty());
+}
+
+#[test]
+fn injected_art_and_lights_take_their_own_strengths() {
+    // "3b-GI M11, an injection's art strength": what draws on the other group's plane (emitting
+    // art, an emitter node) at the art strength; a point light at the lights' strength.
+    use engine_render::batch::batch_gi_injected;
+    let mut scene = Scene::default();
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        art(8.0, Color::linear(1.0, 0.5, 0.2, 0.0)),
+        Transform::at(0.0, 0.0),
+    );
+    let lava = scene.add(
+        Pass::World,
+        None,
+        0,
+        art(8.0, Color::WHITE),
+        Transform::at(20.0, 0.0),
+    );
+    scene
+        .set_gi(
+            lava,
+            Some(GiNode::emitter(Color::linear(2.0, 1.0, 0.5, 1.0))),
+        )
+        .unwrap();
+    let lamp = PointLight::new(Color::linear(4.0, 2.0, 1.0, 1.0), 50.0, 10.0);
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Point(lamp)),
+        Transform::at(30.0, 0.0),
+    );
+    let frame = scene.frame(1.0, VIEWPORT);
+    let view = engine_render::transform::Affine::IDENTITY;
+    let b = batch_gi_injected(
+        &frame.world,
+        view,
+        0.0,
+        region,
+        |_| true,
+        |_, _| None,
+        0.75,
+        0.25,
+    );
+    assert_eq!(b.instances.len(), 2);
+    assert_eq!(b.instances[0].fog, [0.0, 0.0, 3.0, 0.0]);
+    assert_eq!(b.instances[0].fog_ramp[0], 0.25);
+    assert_eq!(b.instances[1].fog, [0.0, 0.0, 2.0, 0.0]);
+    assert_eq!(b.instances[1].fog_ramp[..3], [0.5, 0.25, 0.125]);
+    assert_eq!(b.gi_lights.len(), 1);
+    assert_eq!(b.gi_lights[0].color[..3], [3.0, 1.5, 0.75]);
 }
 
 #[test]
