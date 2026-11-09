@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Prototype 10: audio worklet</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 16px; background: #111; color: #eee; }
+  button, select { font-size: 18px; padding: 10px 14px; margin: 4px 4px 4px 0; }
+  table { border-collapse: collapse; margin: 12px 0; }
+  td { padding: 2px 12px 2px 0; }
+  td:first-child { color: #9ab; }
+  pre { white-space: pre-wrap; font-size: 13px; background: #000; padding: 8px; max-height: 40vh; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>Prototype 10: audio worklet</h1>
+<p>Tap anywhere to start. A 440 Hz tone at -12 dB should play.</p>
+<table>
+  <tr><td>Context state</td><td id="state">-</td></tr>
+  <tr><td>Sample rate</td><td id="rate">-</td></tr>
+  <tr><td>Base latency</td><td id="base">-</td></tr>
+  <tr><td>Output latency</td><td id="outlat">-</td></tr>
+  <tr><td>Audio session</td><td id="session">-</td></tr>
+  <tr><td>Module posted as</td><td id="mode">-</td></tr>
+  <tr><td>Worklet</td><td id="blocks">-</td></tr>
+  <tr><td>Hash (first 48000 frames)</td><td id="hash">-</td></tr>
+</table>
+<p>
+  Session type
+  <select id="type">
+    <option value="auto">auto</option>
+    <option value="playback">playback</option>
+    <option value="ambient">ambient</option>
+  </select>
+</p>
+<p>
+  <button id="low">220 Hz</button><button id="mid">440 Hz</button><button id="high">880 Hz</button>
+</p>
+<p><button id="stall">Stall the main thread 500 ms</button></p>
+<pre id="log"></pre>
+<script src="main.js"></script>
+</body>
+</html>

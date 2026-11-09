@@ -1,0 +1,20 @@
+# Research prototype 10 (throwaway, not part of the workspace): the engine-audio graph in a
+# second wasm module inside an AudioWorklet, with no wasm-bindgen and no shared memory.
+# See README.md. Its own [workspace] keeps it out of the engine's.
+[package]
+name = "p10-audio-worklet"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+engine-audio = { path = "../../engine/audio" }
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+
+[workspace]

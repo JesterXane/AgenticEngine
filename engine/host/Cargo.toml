@@ -14,6 +14,13 @@ engine-render = { path = "../render", default-features = false }
 winit = "=0.31.0-beta.4"
 # XInput rather than the default Windows.Gaming.Input backend (DECISIONS.md, "Window host").
 gilrs = { version = "=0.11.2", default-features = false, features = ["xinput"] }
+# The mixer graph the audio outputs play (track G, M3 part A).
+engine-audio = { path = "../audio" }
+
+# The native audio output, with default features only: no audioworklet or pipewire
+# (DECISIONS.md, 2026-11-09, "Track G, M3 audio part A").
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpal = "=0.18.2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "=0.3.107"
@@ -32,4 +39,9 @@ web-sys = { version = "=0.3.107", features = ["Document", "Element", "EventTarge
 
 [[test]]
 name = "window"
+harness = false
+
+# Plays a real stream for 1 s on the default output device (needs a desktop session).
+[[test]]
+name = "audio_device"
 harness = false

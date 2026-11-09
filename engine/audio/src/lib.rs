@@ -1,3 +1,31 @@
 //! Audio layer: the mixer graph, buses, compressor, snapshots and recording sink (track G, M3).
 //!
-//! Design: `docs/design/game-modules-plan.md` and the track G decisions in `DECISIONS.md`.
+//! Part A (`DECISIONS.md`, 2026-11-09, "Track G, M3 audio part A"; `docs/spec/audio.md`): a pure
+//! graph with no device code. It renders 128-frame stereo blocks at the device's rate; the game
+//! talks to it through fixed-size encoded commands. The outputs live in `engine-host`, and the
+//! recording sink in `engine-testkit`.
+
+pub mod command;
+pub mod compressor;
+pub mod config;
+pub mod gain;
+pub mod graph;
+pub mod lifecycle;
+pub mod queue;
+pub mod sender;
+pub mod settings;
+pub mod source;
+
+pub use command::{COMMAND_BYTES, Command, CompressorParam, DecodeError, decode, encode};
+pub use compressor::static_curve;
+pub use config::{
+    AudioConfig, BusDesc, BusId, CompressorDesc, ConfigError, Effect, Layout, SendDesc, SendId,
+    SnapshotDesc, SnapshotId, SnapshotValue, UnknownName,
+};
+pub use gain::Gain;
+pub use graph::{BLOCK_FRAMES, CHANNELS, Graph, PENDING_CAPACITY, Stats};
+pub use lifecycle::{Action, AudioState, DeviceState, Lifecycle};
+pub use queue::{Consumer, Producer, command_queue};
+pub use sender::Sender;
+pub use settings::{NativeLatency, OutputSettings, SessionType, WebLatency};
+pub use source::{PcmId, Source, VoiceId};
