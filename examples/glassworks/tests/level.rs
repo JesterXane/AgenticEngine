@@ -5,8 +5,9 @@ use engine_render::gi::{GiNodeKind, Occlusion};
 use engine_render::light::Light;
 use engine_render::scene::Visual;
 use glassworks::{
-    CISTERN, FURNACE, HOLD, PAN, PATH_LENGTH, SCREEN_WALL, SCREENS, SKYLIGHTS, VIEWPORT,
-    WALL_BRICK, WALL_LAYER, camera_at, ceiling_at, floor_at, gi, groups, hold_time, level, raft_at,
+    CISTERN, COLOUR_ROOM_START, FURNACE, FURNACE_LIGHT, HOLD, PAN, PATH_LENGTH, PLASTER_LAYER,
+    SCREEN_WALL, SCREENS, SKYLIGHTS, VIEWPORT, WALL_BRICK, WALL_LAYER, camera_at, ceiling_at,
+    floor_at, gi, groups, hold_time, level, raft_at,
 };
 
 #[test]
@@ -91,9 +92,8 @@ fn the_level_has_what_each_screen_proves() {
         .filter(|i| matches!(i.visual, Visual::Light(Light::Point(_))))
         .count();
     assert_eq!(
-        points,
-        2 + SKYLIGHTS.len(),
-        "the furnace's light, the lantern and the daylight in each skylight"
+        points, 2,
+        "the furnace's light and the lantern; daylight is GI's sky"
     );
     // The lantern drifts with the raft.
     let lantern_x = |t: f64| {
@@ -124,6 +124,8 @@ fn the_setup_is_valid() {
     assert_eq!((reach.from, reach.to), (2, 1));
     assert!(reach.gap > 0.0);
     assert!(reach.strength > 0.0 && reach.strength <= 1.0);
+    // Its emitting art on the back wall's plane far lower than its lights across the gap.
+    assert!(reach.art > 0.0 && reach.art < reach.strength / 10.0);
 }
 
 #[test]
@@ -141,11 +143,41 @@ fn the_playfield_wall_stands_over_the_hall_and_the_colour_room_only() {
         .collect();
     assert!(!xs.is_empty(), "the playfield has its wall");
     assert!(
-        xs.iter().all(|x| x + WALL_BRICK <= SCREEN_WALL.0),
-        "none past the stained-glass screen"
+        xs.iter().all(|x| x + WALL_BRICK <= COLOUR_ROOM_START),
+        "brick only over the hall"
     );
+    assert!(COLOUR_ROOM_START < SCREEN_WALL.0);
+    // The colour room's plaster, one piece, up to the stained-glass screen.
+    let plaster = frame
+        .world
+        .items
+        .iter()
+        .filter(|i| i.layer == PLASTER_LAYER)
+        .count();
+    assert_eq!(plaster, 1, "the colour room's plaster");
     assert!(
         xs.iter().any(|x| *x < SCREENS[0]),
         "it reaches into the hall"
     );
+}
+
+#[test]
+fn the_furnace_light_reaches_the_colour_room_through_gis_margin() {
+    // GI's domain is the view and a margin each side, and lights fade in across the margin; one
+    // beyond it adds nothing. At the colour room's hold the furnace's light must be on screen or at
+    // least half faded in, with the stained-glass screen in view.
+    for preset in [
+        engine_render::gi::GiPreset::Medium,
+        engine_render::gi::GiPreset::High,
+    ] {
+        let margin = preset.quality().margin as f64 * VIEWPORT.0;
+        let right = SCREENS[1] + VIEWPORT.0 / 2.0;
+        assert!(
+            FURNACE_LIGHT.0 < right + margin / 2.0,
+            "{preset:?}: the furnace light at {} past {}",
+            FURNACE_LIGHT.0,
+            right + margin / 2.0
+        );
+        assert!(SCREEN_WALL.1 < right && SCREEN_WALL.0 > SCREENS[1] - VIEWPORT.0 / 2.0);
+    }
 }

@@ -2,7 +2,8 @@
 //! --bin glassworks-shots --release [<folder>] [medium]` writes each screen's view with GI on
 //! (settled, so bounce has arrived) and off, at 1920×1080, into `target/glassworks` by default, and
 //! prints GI's median GPU milliseconds at each view (High, or Medium with `medium`). A third
-//! argument, `occlusion`, `light` or `field`, draws that GI debug view instead.
+//! argument, `occlusion`, `light` or `field`, draws that GI debug view instead (`none` for the plain
+//! render); a fourth, a world x, centres every view there instead of on its screen.
 
 use engine_render::color::Color;
 use engine_render::gi::GiPreset;
@@ -69,6 +70,10 @@ fn run() -> Result<(), String> {
         Some("field") => Some(engine_render::gi::GiDebug::DistanceField),
         _ => None,
     };
+    let centre = match std::env::args().nth(4) {
+        Some(x) => Some(x.parse::<f64>().map_err(|e| format!("centre {x}: {e}"))?),
+        None => None,
+    };
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let gpu = device()?;
     println!("rendering on {}, {preset:?}", gpu.adapter.get_info().name);
@@ -85,7 +90,8 @@ fn run() -> Result<(), String> {
             let mut times = Vec::new();
             for i in 0..frames {
                 let time = at - (frames - 1 - i) as f64 * STEP;
-                let scene = level(camera_at(at), 1.0, time);
+                let camera = centre.map_or(camera_at(at), |x| (x, 0.0));
+                let scene = level(camera, 1.0, time);
                 let frame = scene.frame(1.0, VIEWPORT);
                 renderer.render(&gpu, &frame, VIEWPORT, &target, Color::BLACK);
                 let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());

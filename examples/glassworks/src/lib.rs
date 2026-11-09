@@ -37,9 +37,11 @@ pub const SIZE: (u32, u32) = (1920, 1080);
 /// The step, 60 a second.
 pub const STEP: f64 = 1.0 / 60.0;
 
-/// The four screens' middles, left to right: the skylight hall, the colour room, the furnace and
-/// the cistern.
-pub const SCREENS: [f64; 4] = [-1440.0, -480.0, 480.0, 1440.0];
+/// Where the camera holds at each screen, left to right: the skylight hall, the colour room, the
+/// furnace and the cistern. The colour room's hold sits right of its room's middle, so the
+/// stained-glass screen is in view and the furnace's light inside GI's margin, where it reaches the
+/// room (lights beyond the margin add nothing).
+pub const SCREENS: [f64; 4] = [-1440.0, -240.0, 480.0, 1440.0];
 pub const SCREEN_NAMES: [&str; 4] = ["skylight hall", "colour room", "furnace", "cistern"];
 
 /// How long the camera holds each screen, and pans between neighbours, in seconds.
@@ -57,6 +59,10 @@ const BACK_PROP_LAYER: i32 = -95;
 pub const WALL_LAYER: i32 = -40;
 /// The side of the playfield wall's brick tiles.
 pub const WALL_BRICK: f64 = 128.0;
+/// The colour room's wall, pale plaster so the tinted pools read on it, just behind the hall's bricks.
+pub const PLASTER_LAYER: i32 = WALL_LAYER - 1;
+/// Where the colour room begins, going right: the hall's bricks stop here, its plaster starts.
+pub const COLOUR_ROOM_START: f64 = -960.0;
 const STONE_LAYER: i32 = -2;
 const ROCK_LAYER: i32 = 0;
 const PROP_LAYER: i32 = 5;
@@ -69,9 +75,13 @@ pub const PARALLAX: [f64; 4] = [0.3, 0.6, 1.0, 1.3];
 /// How far behind the playfield the back wall stands, in its world units: the gap the playfield's
 /// lights cross to reach it (3b-GI M11, D with depth). My judgment for this level.
 pub const BACK_WALL_GAP: f32 = 80.0;
-/// How strongly the playfield's lights reach the back wall: under full, so the furnace's wide light
-/// doesn't wash the whole wall and the lantern's pool reads.
-pub const BACK_WALL_REACH: f32 = 0.15;
+/// How strongly the playfield's point lights reach the back wall across the gap: about the 3D
+/// reference's (M11 measured 0.90 to 0.93).
+pub const BACK_WALL_REACH: f32 = 0.9;
+/// How strongly the playfield's emitting art lands on the back wall's plane: low, since art on the
+/// plane spreads far brighter than the reference (`DECISIONS.md`, "3b-GI M11, an injection's art
+/// strength").
+pub const BACK_WALL_ART: f32 = 0.02;
 
 /// The skylights' openings in the hall's ceiling, x from and to.
 pub const SKYLIGHTS: [(f64, f64); 2] = [(-1700.0, -1610.0), (-1310.0, -1200.0)];
@@ -81,6 +91,8 @@ pub const SCREEN_WINDOW: (f64, f64) = (-170.0, 145.0);
 /// The furnace's body and mouth.
 pub const FURNACE: (f64, f64) = (170.0, 530.0);
 pub const FURNACE_MOUTH: ((f64, f64), (f64, f64)) = ((290.0, 410.0), (60.0, 150.0));
+/// The furnace's light: above its mouth, so it comes down through the stained glass.
+pub const FURNACE_LIGHT: (f64, f64) = (310.0, 10.0);
 /// Over the hall the playfield's wall is broken off above about this, so the back wall and the
 /// cliff show.
 pub const HALL_BREAK: f64 = -40.0;
@@ -113,6 +125,7 @@ const WATER_POOL: MeshId = MeshId(27);
 const WATER_CISTERN: MeshId = MeshId(28);
 const PALE_SLAB: MeshId = MeshId(29);
 const STEPS: MeshId = MeshId(30);
+const PLASTER: MeshId = MeshId(31);
 
 const SOFT: TextureId = TextureId(1);
 const STONE: TextureId = TextureId(2);
@@ -439,6 +452,17 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         ),
         // The back wall, in its own group's world: brick tiles are sprites over it; this is the
         // plaster behind, with its top broken open over the hall so the cliff shows.
+        // The colour room's pale plaster, in the playfield's world.
+        (
+            PLASTER,
+            rect(
+                COLOUR_ROOM_START,
+                -260.0,
+                SCREEN_WALL.0,
+                300.0,
+                down(-260.0, 300.0, [0.74, 0.70, 0.64], [0.50, 0.47, 0.44]),
+            ),
+        ),
         (
             BACK_WALL,
             band(
@@ -541,7 +565,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                 window.0,
                 3.0,
                 window.0 + 105.0,
-                Paint::Solid(Color::linear(1.0, 0.55, 0.12, 0.07)),
+                Paint::Solid(Color::linear(1.0, 0.55, 0.12, 0.12)),
             ),
         ),
         (
@@ -551,7 +575,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                 window.0 + 105.0,
                 3.0,
                 window.0 + 210.0,
-                Paint::Solid(Color::linear(0.25, 0.9, 0.3, 0.07)),
+                Paint::Solid(Color::linear(0.25, 0.9, 0.3, 0.12)),
             ),
         ),
         (
@@ -561,7 +585,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                 window.0 + 210.0,
                 3.0,
                 window.1,
-                Paint::Solid(Color::linear(0.2, 0.35, 1.0, 0.07)),
+                Paint::Solid(Color::linear(0.2, 0.35, 1.0, 0.12)),
             ),
         ),
         (
@@ -752,7 +776,11 @@ pub fn groups() -> Vec<LayerGroup> {
 pub fn gi(preset: GiPreset) -> Gi {
     Gi {
         preset,
-        domains: vec![GiDomain::group(1..=2).inject_at(2, 1, BACK_WALL_REACH, BACK_WALL_GAP)],
+        domains: vec![
+            GiDomain::group(1..=2)
+                .inject_at(2, 1, BACK_WALL_REACH, BACK_WALL_GAP)
+                .art(BACK_WALL_ART),
+        ],
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,
         disc_budget: engine_render::gi::GI_DISC_BUDGET,
@@ -933,8 +961,9 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     let mut scene = Scene::default();
     scene.teleport_view(View { center, zoom });
     scene.teleport_time(time);
-    // The workshop's ambient is the sky's colour: GI lets it in only where the sky is seen.
-    let sky = Color::linear(0.62, 0.74, 0.95, 1.0);
+    // The workshop's ambient is the sky: GI lets it in only where the sky is seen, down through
+    // the hall's skylights, so it is bright, as daylight is beside the dark inside.
+    let sky = Color::linear(10.0, 12.0, 15.0, 1.0);
     scene
         .teleport_lighting(vec![
             LightRange::new(BACK_LAYER - 10..=BACK_LAYER + 10, BACK_AMBIENT),
@@ -1002,8 +1031,9 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Some(GiNode::none()),
     );
     // The playfield's own wall over the hall and the colour room, up to the stained-glass screen:
-    // it takes the playfield's GI, so the shafts and the tinted pools land on it. Broken off over
-    // the hall, so the back wall and the cliff show.
+    // it takes the playfield's GI, so the shafts and the tinted pools land on it. Brick over the
+    // hall, broken off so the back wall and the cliff show; pale plaster in the colour room.
+    b.mesh(PLASTER_LAYER, PLASTER, (0.0, 0.0), Some(GiNode::none()));
     let wall_tint = Color::linear(0.9, 0.9, 0.9, 1.0);
     b.bricks(
         WALL_LAYER,
@@ -1011,8 +1041,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         WALL_BRICK,
         wall_tint,
         |x, y| {
-            x + WALL_BRICK / 2.0 <= SCREEN_WALL.0
-                && !(x < -980.0 && y < HALL_BREAK + 30.0 * rough(x * 3.0, 1.1))
+            x + WALL_BRICK / 2.0 <= COLOUR_ROOM_START
+                && y >= HALL_BREAK + 30.0 * rough(x * 3.0, 1.1)
         },
     );
 
@@ -1028,21 +1058,6 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     b.mesh(ROCK_LAYER, PARTITION_BOTTOM, (0.0, 0.0), None);
     b.mesh(ROCK_LAYER, STEPS, (0.0, 0.0), None);
 
-    // Daylight high in each skylight's shaft: a cool light GI carries down through the opening,
-    // lighting the hall and the dust. A light, not an emitter, so it reaches the back wall across
-    // depth
-    // (3b-GI M11) rather than flat, which would flood it.
-    for (x0, x1) in SKYLIGHTS {
-        let day = PointLight::new(Color::linear(2.2, 2.45, 2.8, 1.0), 900.0, 70.0);
-        let at = Transform::at((x0 + x1) / 2.0, ceiling_at(x0) - 110.0);
-        b.scene.add(
-            Pass::World,
-            None,
-            ROCK_LAYER,
-            Visual::Light(Light::Point(day)),
-            at,
-        );
-    }
     // 1, the skylight hall: pale slabs that bounce the daylight, and dusty shafts through the
     // skylights (3b-GI M9: dust lit by GI, a medium with density).
     let pale = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
@@ -1056,7 +1071,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
             length: 520.0,
             widths: (width - 6.0, width * 2.6),
             softness: 0.85,
-            color: Color::linear(0.55, 0.62, 0.72, 1.0),
+            color: Color::linear(1.9, 2.15, 2.5, 1.0),
             dust: 0.3,
             dust_scale: 60.0,
             speed: 5.0 + k as f64,
@@ -1148,14 +1163,13 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     );
     b.scene.set_lit(mouth, 0.0);
     b.mesh(ROCK_LAYER, CHIMNEY, (middle, 0.0), None);
-    let furnace_light = PointLight::new(Color::linear(3.6, 1.65, 0.5, 1.0), 1000.0, 130.0);
+    let furnace_light = PointLight::new(Color::linear(3.2, 2.4, 1.5, 1.0), 1100.0, 500.0);
     b.scene.add(
         Pass::World,
         None,
         PROP_LAYER,
         Visual::Light(Light::Point(furnace_light)),
-        // Above the mouth, so its light comes down through the stained glass.
-        Transform::at(middle - 40.0, FURNACE_MOUTH.1.0 - 50.0),
+        Transform::at(FURNACE_LIGHT.0, FURNACE_LIGHT.1),
     );
     for k in 0..9 {
         let kf = k as f64;
@@ -1216,12 +1230,12 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Some(GiNode::none()),
     );
     b.scene.set_lit(lantern, 0.0);
-    let warm = Color::linear(6.5, 4.75, 2.5, 1.0);
+    let warm = Color::linear(5.0, 3.6, 1.9, 1.0);
     b.scene.add(
         Pass::World,
         None,
         PROP_LAYER,
-        Visual::Light(Light::Point(PointLight::new(warm, 360.0, 50.0))),
+        Visual::Light(Light::Point(PointLight::new(warm, 480.0, 50.0))),
         Transform::at(lantern_at.0, lantern_at.1),
     );
     b.mesh_tinted(
