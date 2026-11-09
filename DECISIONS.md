@@ -249,7 +249,14 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - The special kinds opt in with `SharedReflection::of::<T>()`, which covers both `Shared` and `ConstShared`, and `ChunkReflection::of::<T>()`.
 - Each kind's stable id hashes `Kind<path>`.
 - If rows from two saved chunks land in one chunk on load, the last one loaded sets its value.
-- The world gains `register_shared`, `register_const_shared` and `register_per_chunk`, so a fresh world can load these kinds. |
+- The world gains `register_shared`, `register_const_shared` and `register_per_chunk`, so a fresh world can load these kinds.
+
+**My judgment, not asked, in building the fourth part:**
+- `Asleep` is reflected, so sleep rides on its enable bit in the chunk columns.
+- A save now carries the world's step.
+- A pending signal keeps its entity and boxed payload rather than a closure, so saves can read it.
+- `register_reflected_signal::<P>()` declares a payload type.
+- Signals are written by due step, then send order. One for an entity the save didn't hold does nothing when it's due. |
 | 2026-11-09 | **ECS migrations, step 5 (the owner's answers):**
 - **Form:** a migration is `fn(Value) -> Result<Value, ReflectError>` turning version N's value into version N+1's. Steps chain, so a version 1 save reaches version 4 through 1→2→3→4, and no old types are kept in the code.
 - **Declaring:** migrations are declared on the type: `#[component(version = 3, migrate(from = 1, with = health_v1), migrate(from = 2, with = health_v2))]`. Registering a component whose version is above 1 without a step from every earlier version is refused, with an error naming the missing step.

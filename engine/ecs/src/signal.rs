@@ -24,6 +24,37 @@ impl Component for Asleep {
     const ENABLEABLE: bool = true;
     /// An instance starts awake.
     const INSTANCE: crate::component::Instance = crate::component::Instance::Skip;
+    const REFLECT: Option<crate::reflect::Reflection> =
+        Some(crate::reflect::Reflection::of::<Asleep>());
+}
+
+/// A marker, so saves keep who sleeps; its on or off bit says whether it's asleep now.
+impl crate::reflect::Reflect for Asleep {
+    fn schema() -> crate::reflect::Schema {
+        crate::reflect::Schema {
+            name: "Asleep",
+            path: "engine_ecs::Asleep",
+            docs: "An entity asleep until a signal wakes it.",
+            version: 1,
+            shape: crate::reflect::Shape::Struct {
+                name: "Asleep",
+                fields: Vec::new(),
+            },
+        }
+    }
+    fn to_value(&self) -> crate::reflect::Value {
+        crate::reflect::Value::Struct(Vec::new())
+    }
+    fn from_value(value: &crate::reflect::Value) -> Result<Asleep, crate::reflect::ReflectError> {
+        match value {
+            crate::reflect::Value::Struct(_) => Ok(Asleep),
+            other => Err(crate::reflect::ReflectError::Mismatch {
+                path: String::new(),
+                expected: "a struct",
+                found: other.kind(),
+            }),
+        }
+    }
 }
 
 /// A signal's arrival at its entity, with its payload.
@@ -38,12 +69,28 @@ impl<P: Send + Sync + 'static> Event for Signal<P> {}
 /// judgment).
 const SLOTS: u64 = 256;
 
-/// A signal waiting for its step.
-struct Pending {
-    due: u64,
+/// A signal's payload, boxed, so a save can read it through its reflection.
+pub(crate) type Payload = Box<dyn std::any::Any + Send + Sync>;
+
+/// A signal waiting for its step: whom it's for, and its payload, which a save reads by its type
+/// (`DECISIONS.md`, "ECS saves, step 6").
+pub(crate) struct Pending {
+    pub(crate) due: u64,
     /// The order it was sent in, for signals due together.
     sent: u64,
-    deliver: Box<dyn FnOnce(&mut World) + Send + Sync>,
+    pub(crate) entity: Entity,
+    pub(crate) payload: Payload,
+    pub(crate) payload_type: std::any::TypeId,
+    pub(crate) payload_name: &'static str,
+    deliver: fn(&mut World, Entity, Payload),
+}
+
+/// Fires a pending signal's payload at its entity.
+fn deliver<P: Send + Sync + 'static>(world: &mut World, entity: Entity, payload: Payload) {
+    let payload = *payload
+        .downcast::<P>()
+        .expect("a pending signal's payload has the type it was sent with");
+    world.signal(entity, payload);
 }
 
 /// Delayed signals, in a hashed timer wheel: one slot per step, modulo [`SLOTS`].
@@ -62,13 +109,28 @@ impl std::fmt::Debug for Timers {
 }
 
 impl Timers {
-    fn add(&mut self, due: u64, deliver: Box<dyn FnOnce(&mut World) + Send + Sync>) {
+    fn add<P: Send + Sync + 'static>(&mut self, due: u64, entity: Entity, payload: P) {
         if self.slots.is_empty() {
             self.slots.resize_with(SLOTS as usize, Vec::new);
         }
         let sent = self.sent;
         self.sent += 1;
-        self.slots[(due % SLOTS) as usize].push(Pending { due, sent, deliver });
+        self.slots[(due % SLOTS) as usize].push(Pending {
+            due,
+            sent,
+            entity,
+            payload: Box::new(payload),
+            payload_type: std::any::TypeId::of::<P>(),
+            payload_name: std::any::type_name::<P>(),
+            deliver: deliver::<P>,
+        });
+    }
+
+    /// Every waiting signal, by when it's due, then in the order sent.
+    pub(crate) fn pending(&self) -> Vec<&Pending> {
+        let mut all: Vec<&Pending> = self.slots.iter().flatten().collect();
+        all.sort_unstable_by_key(|p| (p.due, p.sent));
+        all
     }
 
     /// The signals due at `step`, in the order sent.
@@ -154,17 +216,24 @@ impl World {
             return;
         }
         let due = self.step() + steps;
-        self.timers.add(
-            due,
-            Box::new(move |world: &mut World| world.signal(entity, payload)),
-        );
+        self.timers.add(due, entity, payload);
+    }
+
+    /// Queues a signal due at a step, as a loaded save's pending ones are.
+    pub(crate) fn signal_at<P: Send + Sync + 'static>(
+        &mut self,
+        entity: Entity,
+        payload: P,
+        due: u64,
+    ) {
+        self.timers.add(due, entity, payload);
     }
 
     /// Delivers the signals due as a step begins.
     pub(crate) fn deliver_due_signals(&mut self) {
         let step = self.step();
         for pending in self.timers.take_due(step) {
-            (pending.deliver)(self);
+            (pending.deliver)(self, pending.entity, pending.payload);
         }
     }
 }

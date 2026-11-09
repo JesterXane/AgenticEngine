@@ -2,13 +2,15 @@
 //! readiness"; `DECISIONS.md`, "ECS Phase 3 plan" step 6 and "ECS saves, step 6").
 //!
 //! A save is the binary format ([`crate::binary`]):
-//! 1. `AESV`, the format's version, the world's change tick and its stable-id generator's state;
+//! 1. `AESV`, the format's version, the world's step, its change tick and its stable-id generator's
+//!    state;
 //! 2. a table of every stored type's schema record, each marked component or resource;
 //! 3. every live entity's handle, in storage order;
 //! 4. each chunk's reflected components, a column at a time, with enable bits;
 //! 5. each sparse component's entities and values;
 //! 6. each reflected relation's pairs and their data;
-//! 7. each reflected resource.
+//! 7. each reflected resource;
+//! 8. each pending signal: its type, due step, entity and payload.
 //!
 //! Loading builds the saved world in a fresh one, silently: hooks, observers and reactive queries don't
 //! fire, since the save holds what they had already done. Entities get new handles, and every entity a
@@ -32,15 +34,25 @@ const FORMAT: u32 = 1;
 const COMPONENT: u8 = 0;
 const RESOURCE: u8 = 1;
 const RELATION: u8 = 2;
+const SIGNAL: u8 = 3;
 
-/// Why a world couldn't be saved. None can happen yet; pending signals with unreflected payloads will
-/// be one (`DECISIONS.md`, "ECS saves, step 6").
+/// Why a world couldn't be saved.
 #[derive(Clone, Debug, PartialEq)]
-pub enum SaveError {}
+pub enum SaveError {
+    /// A pending signal's payload type isn't registered as reflected, so the save can't hold it
+    /// (`DECISIONS.md`, "ECS saves, step 6").
+    UnreflectedSignal { payload: &'static str },
+}
 
 impl std::fmt::Display for SaveError {
-    fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match *self {}
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SaveError::UnreflectedSignal { payload } => write!(
+                f,
+                "a pending signal carries `{payload}`, which isn't registered with \
+                 `register_reflected_signal`, so the save can't hold it"
+            ),
+        }
     }
 }
 
@@ -118,8 +130,37 @@ fn set_resource<R: Reflect + Send + Sync>(
     Ok(())
 }
 
+/// How saves reach a pending signal's payload without its type.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SignalReflection {
+    type_id: TypeId,
+    schema: fn() -> Schema,
+    to_value: fn(&crate::signal::Payload) -> Value,
+    queue: fn(&mut World, Entity, &Value, u64) -> Result<(), ReflectError>,
+    migrations: fn() -> Vec<Migration>,
+}
+
+fn payload_value<P: Reflect>(payload: &crate::signal::Payload) -> Value {
+    payload
+        .downcast_ref::<P>()
+        .expect("the payload's type was checked by its id")
+        .to_value()
+}
+
+fn queue_signal<P: Reflect + Send + Sync>(
+    world: &mut World,
+    entity: Entity,
+    value: &Value,
+    due: u64,
+) -> Result<(), ReflectError> {
+    let payload = P::from_value(value)?;
+    world.signal_at(entity, payload, due);
+    Ok(())
+}
+
 /// A stored type as loading resolves it.
 enum Target {
+    Signal(SignalReflection),
     Component(Reflection),
     Resource(ResourceReflection),
     Relation(RelationReflection),
@@ -164,6 +205,22 @@ impl World {
             get: get_resource::<R>,
             set: set_resource::<R>,
             migrations: <R as Reflect>::migrations,
+        });
+    }
+
+    /// Declares a signal payload type as reflected, so saves hold its pending signals (`DECISIONS.md`,
+    /// "ECS saves, step 6").
+    pub fn register_reflected_signal<P: Reflect + Send + Sync>(&mut self) {
+        let type_id = TypeId::of::<P>();
+        if self.reflected_signals.iter().any(|s| s.type_id == type_id) {
+            return;
+        }
+        self.reflected_signals.push(SignalReflection {
+            type_id,
+            schema: <P as Reflect>::schema,
+            to_value: payload_value::<P>,
+            queue: queue_signal::<P>,
+            migrations: <P as Reflect>::migrations,
         });
     }
 
@@ -216,6 +273,20 @@ impl World {
     /// The world as bytes: every entity, its reflected components and enable bits, and the reflected
     /// resources. The same world always gives the same bytes.
     pub fn save(&self) -> Result<Vec<u8>, SaveError> {
+        let pending = self.timers.pending();
+        let mut signal_types: Vec<SignalReflection> = Vec::new();
+        for signal in &pending {
+            let reflect = self
+                .reflected_signals
+                .iter()
+                .find(|s| s.type_id == signal.payload_type)
+                .ok_or(SaveError::UnreflectedSignal {
+                    payload: signal.payload_name,
+                })?;
+            if !signal_types.iter().any(|s| s.type_id == reflect.type_id) {
+                signal_types.push(*reflect);
+            }
+        }
         let entities = self.stored_entities();
         let index: FastMap<u64, u32> = entities
             .iter()
@@ -282,14 +353,17 @@ impl World {
             out.u8(*byte);
         }
         out.u32(FORMAT);
+        out.u64(self.step());
         out.u64(self.change_tick());
         let (state, inc) = self.stable_rng.to_parts();
         out.u64(state);
         out.u64(inc);
 
         out.u32(
-            u32::try_from(component_types.len() + resources.len() + relations.len())
-                .expect("few types"),
+            u32::try_from(
+                component_types.len() + resources.len() + relations.len() + signal_types.len(),
+            )
+            .expect("few types"),
         );
         for id in &component_types {
             let reflect = self.components.info(*id).reflect.expect("reflected");
@@ -304,6 +378,10 @@ impl World {
             out.u8(RELATION);
             out.str(relation.path);
             out.schema(&(relation.data_schema)());
+        }
+        for signal in &signal_types {
+            out.u8(SIGNAL);
+            out.schema(&(signal.schema)());
         }
 
         out.u32(u32::try_from(entities.len()).expect("under 2^32 entities"));
@@ -400,6 +478,23 @@ impl World {
                 &(resource.schema)().shape,
             );
         }
+
+        let first_signal = component_types.len() + resources.len() + relations.len();
+        out.u32(u32::try_from(pending.len()).expect("under 2^32 signals"));
+        for signal in &pending {
+            let at = signal_types
+                .iter()
+                .position(|s| s.type_id == signal.payload_type)
+                .expect("listed above");
+            out.u32(u32::try_from(first_signal + at).expect("few types"));
+            out.u64(signal.due);
+            // A signal for an entity that's gone is kept: it does nothing when it's due.
+            out.u64(signal.entity.to_bits());
+            out.value(
+                &(signal_types[at].to_value)(&signal.payload),
+                &(signal_types[at].schema)().shape,
+            );
+        }
         bytes.extend(out.into_bytes());
         Ok(bytes)
     }
@@ -425,6 +520,7 @@ impl World {
         if format != FORMAT {
             return Err(LoadError::UnsupportedFormat { found: format });
         }
+        let step = input.u64()?;
         let change_tick = input.u64()?;
         let rng = (input.u64()?, input.u64()?);
 
@@ -436,6 +532,9 @@ impl World {
         self.components
             .register::<crate::relation::Prefab>()
             .expect("Prefab can be stored");
+        self.components
+            .register::<crate::signal::Asleep>()
+            .expect("Asleep can be stored");
         self.register_relation::<crate::relation::ChildOf>();
         self.register_relation::<crate::relation::IsA>();
 
@@ -468,6 +567,13 @@ impl World {
                         .relations
                         .reflections()
                         .find(|r| r.path == record.path)
+                        .ok_or_else(unknown)?,
+                ),
+                SIGNAL => Target::Signal(
+                    *self
+                        .reflected_signals
+                        .iter()
+                        .find(|s| (s.schema)().stable_id() == record.stable_id)
                         .ok_or_else(unknown)?,
                 ),
                 RESOURCE => Target::Resource(
@@ -615,12 +721,28 @@ impl World {
             let value = current(input.value(&ty.shape)?, ty, &schema, &migrations)?;
             (reflect.set)(self, &value)?;
         }
+        let signals = input.u32()?;
+        for _ in 0..signals {
+            let at = input.u32()?;
+            let ty = resolved(&input, at)?;
+            let Target::Signal(reflect) = ty.target else {
+                return Err(LoadError::NotASave);
+            };
+            let due = input.u64()?;
+            let entity = map.get(&input.u64()?).copied().unwrap_or(Entity::DANGLING);
+            let schema = (reflect.schema)();
+            let migrations = (reflect.migrations)();
+            let value = current(input.value(&ty.shape)?, ty, &schema, &migrations)?;
+            (reflect.queue)(self, entity, &value, due)?;
+        }
+
         if !input.is_done() {
             return Err(LoadError::Decode(DecodeError {
                 at: input.position(),
                 message: "more after the save".into(),
             }));
         }
+        self.step = step;
 
         // Stable ids were inserted silently, so their map is rebuilt here.
         for entity in &loaded {

@@ -167,6 +167,8 @@ pub struct World {
     pub(crate) silent: bool,
     /// Resources declared reflected, in registration order, which saves hold.
     pub(crate) reflected_resources: Vec<crate::save::ResourceReflection>,
+    /// Signal payload types declared reflected, whose pending signals saves hold.
+    pub(crate) reflected_signals: Vec<crate::save::SignalReflection>,
     /// The tick every change in a batch of commands is recorded at, while one applies.
     pub(crate) write_tick: Option<u64>,
     pub(crate) profiling: bool,
@@ -275,6 +277,7 @@ impl World {
             stable_rng: engine_core::rng::Pcg32::new(config.seed, STABLE_ID_STREAM),
             silent: false,
             reflected_resources: Vec::new(),
+            reflected_signals: Vec::new(),
             write_tick: None,
             profiling: config.profile,
             profile_base: ProfileBase::default(),

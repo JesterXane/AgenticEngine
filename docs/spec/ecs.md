@@ -903,3 +903,17 @@ Tests: `tests/save_relations.rs`, native and Wasm.
 - **Registering for a load:** `world.register_shared::<T>()`, `register_const_shared::<T>()` and `register_per_chunk::<T>()`.
 
 Tests: `tests/save_kinds.rs`, native and Wasm.
+
+## Saved sleep and signals (`save`, `signal`, Phase 3 step 6, fourth part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS saves, step 6").
+
+- **Sleep:** `Asleep` is reflected (`engine_ecs::Asleep`), so it's saved in its chunk's column, and its enable bit says whether the entity is asleep now. A load registers it itself.
+- **The step:** a save's header now carries the world's step, so delays count from the same place after loading.
+- **Pending signals:**
+  - A pending signal now keeps its entity and its payload, boxed with the payload's type, beside a typed delivery function. It was a closure, which a save couldn't read.
+  - `world.register_reflected_signal::<P>()` declares a payload type as reflected.
+  - A save writes each pending signal by its due step, then its send order: its payload type, due step, entity handle and payload. Saving with a pending payload of an unregistered type is refused (`SaveError::UnreflectedSignal`), naming the type.
+  - Loading queues each signal again for the same step, with its entity remapped. A signal for an entity the save didn't hold does nothing when it's due.
+
+Tests: `tests/save_signals.rs`, native and Wasm.
