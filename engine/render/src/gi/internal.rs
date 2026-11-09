@@ -131,21 +131,28 @@ pub fn gi_light_changed(before: f32, now: f32) -> bool {
 }
 
 /// A domain's emitted light, to tell when it changes: each emitting instance's colour (its
-/// emission's, or its tint for art) × its area, and each light's colour, summed. Moving a light or
-/// an ember keeps it; switching one changes it.
+/// emission's, or its tint for art) × its area (a sprite's quad, or a mesh's own area through
+/// `mesh_area`), and each light's colour, summed. Moving a light or an ember keeps it; switching
+/// one changes it.
 pub fn gi_light_power(
-    instances: &[crate::batch::Instance],
+    batches: &crate::batch::Batches,
+    mesh_area: impl Fn(crate::scene::MeshId) -> Option<f32>,
     lights: &[crate::batch::LightInstance],
 ) -> f32 {
-    let art: f32 = instances
-        .iter()
-        .map(|i| {
+    let mut art = 0.0;
+    for draw in &batches.draws {
+        let own = match draw.source {
+            crate::batch::Source::Mesh { mesh, .. } => mesh_area(mesh).unwrap_or(0.0),
+            _ => 1.0,
+        };
+        let range = draw.instances.start as usize..draw.instances.end as usize;
+        for i in batches.instances.get(range).unwrap_or(&[]) {
             let mode = i.fog[2];
             if mode < 0.5 {
-                return 0.0;
+                continue;
             }
             let a = &i.affine;
-            let area = (a[0] * a[3] - a[1] * a[2]).abs();
+            let area = own * (a[0] * a[3] - a[1] * a[2]).abs();
             let rgb = if mode > 2.5 {
                 // Injected art: its strength × its tint.
                 [
@@ -158,9 +165,9 @@ pub fn gi_light_power(
             } else {
                 [i.tint[0], i.tint[1], i.tint[2]]
             };
-            area * (rgb[0] + rgb[1] + rgb[2])
-        })
-        .sum();
+            art += area * (rgb[0] + rgb[1] + rgb[2]);
+        }
+    }
     let lit: f32 = lights
         .iter()
         .map(|l| l.color[0] + l.color[1] + l.color[2])

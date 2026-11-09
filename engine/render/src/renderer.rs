@@ -5066,6 +5066,8 @@ pub struct Renderer {
     frame_period_ms: f32,
     gi_art: HashMap<TextureId, crate::gi::internal::GiArt>,
     gi_mesh_art: HashMap<MeshId, crate::gi::internal::GiArt>,
+    /// Each shape's area, for weighing a mesh's light ("3b-GI's cost").
+    mesh_areas: HashMap<MeshId, f32>,
     /// Each shape's mesh per zoom bucket, with the boil frame a pen shape was drawn for.
     meshes: BucketCache<(i64, Option<GpuMesh>)>,
     ramps: Ramps,
@@ -5564,6 +5566,7 @@ impl Renderer {
             frame_period_ms: 1000.0 / 60.0,
             gi_art: HashMap::new(),
             gi_mesh_art: HashMap::new(),
+            mesh_areas: HashMap::new(),
             meshes: BucketCache::default(),
             ramps,
             msaa: HashMap::new(),
@@ -6823,6 +6826,7 @@ impl Renderer {
         shape.validate()?;
         let mesh = tessellate(&shape, &[], bucket_tolerance(0))?;
         self.gi_mesh_art.insert(id, gi_mesh_art(&shape, &mesh));
+        self.mesh_areas.insert(id, mesh.area());
         let mut rows = Vec::new();
         for part in &shape.parts {
             rows.push(match part.paint.stops() {
@@ -6844,6 +6848,7 @@ impl Renderer {
             return false;
         };
         self.gi_mesh_art.remove(&id);
+        self.mesh_areas.remove(&id);
         for (part, row) in stored.shape.parts.iter().zip(stored.rows) {
             if part.paint.stops().is_some() {
                 self.ramps.rows[row as usize] = None;
@@ -8178,10 +8183,11 @@ impl Renderer {
                         .collect();
                     gi_tables[i] =
                         crate::gi::internal::gi_light_table(&lights, domain.size, spacing);
-                    gi_power[i] = crate::gi::internal::gi_light_power(&added.instances, &lights)
+                    let area = |id: MeshId| self.mesh_areas.get(&id).copied();
+                    gi_power[i] = crate::gi::internal::gi_light_power(&added, area, &lights)
                         + more
                             .iter()
-                            .map(|m| crate::gi::internal::gi_light_power(&m.instances, &[]))
+                            .map(|m| crate::gi::internal::gi_light_power(m, area, &[]))
                             .sum::<f32>();
                     let run = batches.append(added);
                     let end = more

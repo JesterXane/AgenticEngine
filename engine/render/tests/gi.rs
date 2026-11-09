@@ -141,9 +141,11 @@ fn settings_are_checked() {
 #[test]
 fn a_domains_light_changes_when_switched_not_when_moved() {
     // "3b-GI's cost", settle-aware: a domain's emitted light is its emitting instances' colour ×
-    // area and its lights' colour; moving them keeps it, switching one changes it by over 1%.
-    use engine_render::batch::{Instance, LightInstance};
+    // area (a sprite's quad, a mesh's own area through its transform) and its lights' colour;
+    // moving them keeps it, switching one changes it by over 1%.
+    use engine_render::batch::{Batches, Draw, Instance, LightInstance, Source};
     use engine_render::gi::internal::{gi_light_changed, gi_light_power};
+    use engine_render::scene::MeshId;
     let glow = |x: f32, mode: f32, color: [f32; 3]| Instance {
         affine: [4.0, 0.0, 0.0, 2.0, x, 3.0],
         uv: [0.0; 4],
@@ -154,6 +156,16 @@ fn a_domains_light_changes_when_switched_not_when_moved() {
         sway: [0.0; 4],
         motion: [0.0; 6],
     };
+    let one = |source: Source, instance: Instance| Batches {
+        instances: vec![instance],
+        draws: vec![Draw {
+            source,
+            instances: 0..1,
+        }],
+        ..Default::default()
+    };
+    let sprite = |instance| one(Source::Page(0), instance);
+    let none = |_: MeshId| None;
     let lamp = |x: f32, on: f32| LightInstance {
         center: [x, 0.0],
         radius: 40.0,
@@ -162,15 +174,24 @@ fn a_domains_light_changes_when_switched_not_when_moved() {
         cone: [0.0, 0.0, -2.0, -1.0],
     };
     // A mode-2 emitter: area 8 × (1 + 2 + 3); art (mode 1) takes its tint; plain art gives nothing.
-    assert_eq!(
-        gi_light_power(&[glow(0.0, 2.0, [1.0, 2.0, 3.0])], &[]),
-        48.0
-    );
-    assert_eq!(gi_light_power(&[glow(0.0, 1.0, [0.0; 3])], &[]), 14.0);
-    assert_eq!(gi_light_power(&[glow(0.0, 0.0, [9.0; 3])], &[]), 0.0);
+    let power = |b: &Batches| gi_light_power(b, none, &[]);
+    assert_eq!(power(&sprite(glow(0.0, 2.0, [1.0, 2.0, 3.0]))), 48.0);
+    assert_eq!(power(&sprite(glow(0.0, 1.0, [0.0; 3]))), 14.0);
+    assert_eq!(power(&sprite(glow(0.0, 0.0, [9.0; 3]))), 0.0);
     // Injected art (mode 3): its strength × its tint.
-    assert_eq!(gi_light_power(&[glow(0.0, 3.0, [0.5, 0.0, 0.0])], &[]), 7.0);
-    let at = |x: f32, on: f32| gi_light_power(&[glow(x, 2.0, [1.0, 1.0, 1.0])], &[lamp(x, on)]);
+    assert_eq!(power(&sprite(glow(0.0, 3.0, [0.5, 0.0, 0.0]))), 7.0);
+    // A mesh: its own area (here 10) × its transform's, 8.
+    let mesh = one(
+        Source::Mesh {
+            mesh: MeshId(3),
+            bucket: 0,
+        },
+        glow(0.0, 2.0, [1.0, 2.0, 3.0]),
+    );
+    assert_eq!(gi_light_power(&mesh, |_| Some(10.0), &[]), 480.0);
+    let at = |x: f32, on: f32| {
+        gi_light_power(&sprite(glow(x, 2.0, [1.0, 1.0, 1.0])), none, &[lamp(x, on)])
+    };
     assert!(!gi_light_changed(at(0.0, 1.0), at(25.0, 1.0)), "moved");
     assert!(gi_light_changed(at(0.0, 1.0), at(0.0, 0.0)), "switched off");
     assert!(gi_light_changed(at(0.0, 0.0), at(0.0, 1.0)), "switched on");

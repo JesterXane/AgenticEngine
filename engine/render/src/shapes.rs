@@ -583,6 +583,21 @@ pub struct MeshData {
     pub indices: Vec<u32>,
 }
 
+impl MeshData {
+    /// The area its triangles cover, in the shape's units (overlaps count twice).
+    pub fn area(&self) -> f32 {
+        self.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| self.vertices[i as usize].position);
+                ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0
+            })
+            .sum()
+    }
+}
+
 fn spread_mode(spread: Spread) -> f32 {
     match spread {
         Spread::Pad => 0.0,

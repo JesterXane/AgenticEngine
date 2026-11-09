@@ -57,6 +57,21 @@ fn mesh(shape: &Shape) -> MeshData {
     tessellate(shape, &[0; 8], 0.01).unwrap_or_else(|e| panic!("{e}"))
 }
 
+#[test]
+fn a_meshs_area_is_its_triangles() {
+    // "3b-GI's cost": GI weighs a mesh's light by its area. A 10 by 4 rectangle and a right
+    // triangle with legs 6 and 8.
+    let rect = fill(Path::polygon(&[
+        (0.0, 0.0),
+        (10.0, 0.0),
+        (10.0, 4.0),
+        (0.0, 4.0),
+    ]));
+    assert!((mesh(&rect).area() - 40.0).abs() < 1e-3);
+    let triangle = fill(Path::polygon(&[(0.0, 0.0), (6.0, 0.0), (0.0, 8.0)]));
+    assert!((mesh(&triangle).area() - 24.0).abs() < 1e-3);
+}
+
 // Paths and flattening.
 
 #[test]
