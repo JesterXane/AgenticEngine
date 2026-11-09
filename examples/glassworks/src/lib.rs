@@ -84,6 +84,8 @@ pub const BACK_WALL_REACH: f32 = 0.9;
 pub const BACK_WALL_ART: f32 = 0.02;
 /// The most GI quality the back wall's own domain runs at.
 pub const BACK_WALL_GI: GiPreset = GiPreset::Low;
+/// The back wall skips its cascades while the art reaching it is under this (`BACK_WALL_ART` is).
+pub const BACK_WALL_SKIP: f32 = 0.05;
 
 /// The skylights' openings in the hall's ceiling, x from and to.
 pub const SKYLIGHTS: [(f64, f64); 2] = [(-1700.0, -1610.0), (-1310.0, -1200.0)];
@@ -784,7 +786,10 @@ pub fn gi(preset: GiPreset) -> Gi {
                 .art(BACK_WALL_ART)
                 // The back wall's light is soft, mostly the playfield's lights across the gap: its
                 // own domain runs coarser ("3b-GI's cost").
-                .at_most(1, BACK_WALL_GI),
+                .at_most(1, BACK_WALL_GI)
+                // With nothing of its own in GI and only faint art reaching it, it skips its
+                // cascades: its light is the playfield's lights across the gap.
+                .skip_faint(1, BACK_WALL_SKIP),
         ],
         bounce: 1.0,
         rim: engine_render::gi::GI_RIM,

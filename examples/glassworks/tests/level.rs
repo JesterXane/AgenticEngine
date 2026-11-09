@@ -140,6 +140,12 @@ fn the_setup_is_valid() {
         settings.domains[0].caps,
         vec![(1, glassworks::BACK_WALL_GI)]
     );
+    // It skips its cascades: its art is under the threshold.
+    assert_eq!(
+        settings.domains[0].skip_below(1),
+        Some(glassworks::BACK_WALL_SKIP)
+    );
+    assert!(reach.art < glassworks::BACK_WALL_SKIP);
 }
 
 #[test]
