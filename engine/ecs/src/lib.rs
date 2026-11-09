@@ -37,6 +37,7 @@ pub mod save;
 pub mod schedule;
 pub mod shared;
 pub mod signal;
+pub mod snapshot;
 pub mod sparse;
 pub mod storage;
 pub mod world;

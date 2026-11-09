@@ -233,7 +233,9 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - Sparse sets, relations and resources are re-encoded per type when anything in them changed. Each relation store gains a changed tick for this.
 - Pending signals are encoded in every snapshot, since there are few.
 - In memory, a snapshot keeps decoded values. The binary format is for disk.
-- **The structural mark:** each chunk header's `version` field takes the next number from one counter shared by every chunk whenever a row joins or leaves. "Changed since a snapshot" is then "above the number recorded then". A chunk can't see the world's tick where rows join or leave, and a counter shared by all chunks can't repeat a number the way a recreated chunk's own count could. Sparse sets and relation stores get the same mark, since removals don't move their ticks. |
+- **The structural mark:** each chunk header's `version` field takes the next number from one counter shared by every chunk whenever a row joins or leaves. "Changed since a snapshot" is then "above the number recorded then". A chunk can't see the world's tick where rows join or leave, and a counter shared by all chunks can't repeat a number the way a recreated chunk's own count could. Sparse sets and relation stores get the same mark, since removals don't move their ticks.
+- A pending signal whose payload type isn't registered is left out of a snapshot rather than refusing it, since taking a snapshot can't fail mid-game. A save still refuses it.
+- A relation store's mark also moves when a pair's data is handed out to change, through `pair_mut`. |
 | 2026-11-09 | **ECS saves, step 6 (the owner's answers):**
 - **Resources:** a reflected resource is declared with `world.register_reflected_resource::<Score>()` for a type that derives `Reflect`. Saves include registered resources and skip the rest, and the lint lists unreflected ones.
 - **Loading** goes into a fresh world, built with the caller's config and registered types. Every saved entity gets a new handle, and entity references in components, relations and the stable-id map are remapped.

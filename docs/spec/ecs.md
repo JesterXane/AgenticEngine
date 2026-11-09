@@ -932,3 +932,21 @@ Tests: `tests/save_signals.rs`, native and Wasm.
 - **Not saved:** resources' change ticks. A loaded resource reads as changed at the load.
 
 Tests: `tests/save_ticks.rs`, native and Wasm.
+
+## Delta snapshots (`snapshot`, Phase 3 step 7)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS snapshots, step 7"). This replaces the plan's copy-on-write chunks, since copying a chunk's bytes is unsound for components that own heap memory.
+
+- **Taking them:** `Snapshots::new(SnapshotConfig { base_every })` (default 60). `take(&world)` adds the next snapshot: a base every `base_every`, and otherwise a delta of what changed since the last one.
+- **What's held:** decoded values.
+  - **Chunks:** a chunk whose column ticks or structural mark moved is held whole: its entities' handles, and each reflected column's values, enable bits, chunk ticks and row ticks. A chunk that emptied is held with no rows.
+  - **Other parts:** a sparse set, relation or resource that changed is held whole.
+  - **Signals:** every pending signal with a reflected payload is held in every snapshot. One whose payload type isn't registered is left out, since taking a snapshot can't fail.
+- **Structural marks:**
+  - One counter shared by every chunk, sparse set and relation store hands out marks: `storage::next_version` (an atomic add) and `current_version`.
+  - A chunk takes one when it's made and whenever its row count changes. A sparse set takes one when a value is added or removed. A relation store takes one when a pair is made, removed or forgotten, or its data handed out to change.
+  - A delta compares them, and column ticks, with what the last snapshot recorded.
+- **Reading a snapshot:** `is_base`, `chunk_count`, `row_count` (what it cost, roughly), `types` (sparse components, relations and resources it holds) and `step`.
+- **Still to come:** restoring and diffing are step 8, and the atomic add's cost is measured with step 12's benchmarks.
+
+Tests: `tests/snapshot.rs`, native and Wasm.

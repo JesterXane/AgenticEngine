@@ -229,6 +229,9 @@ pub struct RelationStore<D> {
     forward: crate::storage::Lists<(Entity, D)>,
     /// Each target's sources, in the order made.
     backward: FastMap<Entity, Vec<Entity>>,
+    /// Its structural mark: a fresh one whenever a pair is made, removed or handed out to change
+    /// (`DECISIONS.md`, "ECS snapshots, step 7").
+    version: u64,
 }
 
 impl<D> RelationStore<D> {
@@ -236,11 +239,13 @@ impl<D> RelationStore<D> {
         RelationStore {
             forward: crate::storage::Lists::new(),
             backward: FastMap::default(),
+            version: 0,
         }
     }
 
     /// Makes a pair, or replaces its data, returning the old data.
     fn relate(&mut self, source: Entity, target: Entity, data: D) -> Option<D> {
+        self.version = crate::storage::next_version();
         if let Some(pair) = self
             .forward
             .get_mut(source)
@@ -255,6 +260,7 @@ impl<D> RelationStore<D> {
     }
 
     fn unrelate(&mut self, source: Entity, target: Entity) -> Option<D> {
+        self.version = crate::storage::next_version();
         let at = self
             .forward
             .get(source)
@@ -325,6 +331,7 @@ impl<D> RelationStore<D> {
     }
 
     fn pair_mut(&mut self, source: Entity, target: Entity) -> Option<&mut D> {
+        self.version = crate::storage::next_version();
         self.forward
             .get_mut(source)
             .iter_mut()
@@ -344,10 +351,17 @@ trait AnyRelation: Send + Sync {
     fn targets_of(&self, source: Entity) -> Vec<Entity>;
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
+    /// Its structural mark.
+    fn version(&self) -> u64;
 }
 
 impl<D: Send + Sync + 'static> AnyRelation for RelationStore<D> {
+    fn version(&self) -> u64 {
+        self.version
+    }
+
     fn forget(&mut self, entity: Entity) {
+        self.version = crate::storage::next_version();
         for (target, _) in self.forward.take(entity) {
             if let Some(sources) = self.backward.get_mut(&target) {
                 sources.retain(|s| *s != entity);
@@ -461,6 +475,16 @@ impl Relations {
         &self,
     ) -> impl Iterator<Item = crate::reflect::RelationReflection> + '_ {
         self.reflections.iter().filter_map(|r| *r)
+    }
+
+    /// The reflected relations with their structural marks, in registration order.
+    pub(crate) fn reflections_with_versions(
+        &self,
+    ) -> impl Iterator<Item = (crate::reflect::RelationReflection, u64)> + '_ {
+        self.reflections
+            .iter()
+            .zip(&self.stores)
+            .filter_map(|(r, store)| r.map(|r| (r, store.version())))
     }
 
     /// Removes every pair the entity is in, in every relation.

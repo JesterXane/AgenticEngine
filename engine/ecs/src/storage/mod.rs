@@ -24,3 +24,18 @@ pub use fetch::{
 };
 pub(crate) use fetch::{chunk_may_pass, one_row, rows_for_query};
 pub use lists::Lists;
+
+/// The structural marks' counter, shared by every chunk, sparse set and relation store, so a mark
+/// never repeats (`DECISIONS.md`, "ECS snapshots, step 7").
+static VERSIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A fresh structural mark: higher than every one handed out before.
+#[inline]
+pub(crate) fn next_version() -> u64 {
+    VERSIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+/// The highest structural mark handed out so far: anything marked later is above it.
+pub(crate) fn current_version() -> u64 {
+    VERSIONS.load(std::sync::atomic::Ordering::Relaxed)
+}

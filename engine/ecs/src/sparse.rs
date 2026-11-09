@@ -21,11 +21,14 @@ pub struct SparseSet<T> {
     values: Vec<SyncCell<T>>,
     /// Each value's changed and added ticks, beside it: a sparse component is tracked per entity.
     ticks: Vec<SyncCell<Ticks>>,
+    /// Its structural mark: a fresh one whenever a value is added or removed.
+    version: u64,
 }
 
 impl<T> SparseSet<T> {
     fn new() -> SparseSet<T> {
         SparseSet {
+            version: 0,
             pages: Vec::new(),
             entities: Vec::new(),
             values: Vec::new(),
@@ -56,10 +59,12 @@ impl<T> SparseSet<T> {
     /// addition too.
     fn insert(&mut self, entity: Entity, value: T, tick: u64) -> Option<T> {
         if let Some(position) = self.position(entity) {
+            // A replaced value is a change its ticks record; only a new one is structural.
             let ticks = self.ticks[position].get_mut();
             ticks.changed = ticks.changed.max(tick);
             return Some(std::mem::replace(self.values[position].get_mut(), value));
         }
+        self.version = crate::storage::next_version();
         self.entities.push(entity);
         self.values.push(SyncCell::new(value));
         self.ticks.push(SyncCell::new(Ticks::new(tick)));
@@ -70,6 +75,7 @@ impl<T> SparseSet<T> {
 
     fn remove(&mut self, entity: Entity) -> Option<T> {
         let position = self.position(entity)?;
+        self.version = crate::storage::next_version();
         self.set_position(entity, 0);
         self.entities.swap_remove(position);
         self.ticks.swap_remove(position);
@@ -124,6 +130,12 @@ trait AnySet: Send + Sync {
     /// An entity's ticks, if it has a value.
     fn ticks(&self, entity: Entity) -> Option<Ticks>;
 
+    /// Its structural mark.
+    fn version(&self) -> u64;
+
+    /// Every holder's ticks, for checking what changed.
+    fn all_ticks(&self) -> Vec<Ticks>;
+
     /// Sets an entity's ticks outright, as a loaded save restores them.
     fn set_ticks(&mut self, entity: Entity, ticks: Ticks);
 
@@ -146,6 +158,14 @@ impl<T: Component> AnySet for SparseSet<T> {
 
     fn ticks(&self, entity: Entity) -> Option<Ticks> {
         self.ticks_of(entity)
+    }
+
+    fn version(&self) -> u64 {
+        self.version
+    }
+
+    fn all_ticks(&self) -> Vec<Ticks> {
+        self.ticks.iter().map(|t| *t.shared()).collect()
     }
 
     fn set_ticks(&mut self, entity: Entity, ticks: Ticks) {
@@ -281,6 +301,12 @@ impl SparseSets {
     /// An entity's ticks for the sparse type with this id, with the type erased.
     pub(crate) fn ticks_erased(&self, type_id: TypeId, entity: Entity) -> Option<Ticks> {
         self.sets[*self.by_type.get(&type_id)?].ticks(entity)
+    }
+
+    /// The structural mark and holders' ticks of the sparse type with this id, if it has a set.
+    pub(crate) fn changes_erased(&self, type_id: TypeId) -> Option<(u64, Vec<Ticks>)> {
+        let set = &self.sets[*self.by_type.get(&type_id)?];
+        Some((set.version(), set.all_ticks()))
     }
 
     /// Sets an entity's ticks for the sparse type with this id, with the type erased.

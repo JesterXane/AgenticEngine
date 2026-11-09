@@ -112,11 +112,20 @@ impl From<ReflectError> for LoadError {
 /// How the world reaches a reflected resource without its type.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ResourceReflection {
-    type_id: TypeId,
-    schema: fn() -> Schema,
-    get: fn(&World) -> Option<Value>,
+    pub(crate) type_id: TypeId,
+    pub(crate) schema: fn() -> Schema,
+    pub(crate) get: fn(&World) -> Option<Value>,
     set: fn(&mut World, &Value) -> Result<(), ReflectError>,
     migrations: fn() -> Vec<Migration>,
+    /// The tick it last changed at, if it's set.
+    pub(crate) changed: fn(&World) -> Option<u64>,
+}
+
+fn resource_changed<R: Send + Sync + 'static>(world: &World) -> Option<u64> {
+    world
+        .resources
+        .cell::<R>()
+        .map(crate::resource::ResourceCell::changed)
 }
 
 fn get_resource<R: Reflect + Send + Sync>(world: &World) -> Option<Value> {
@@ -135,9 +144,9 @@ fn set_resource<R: Reflect + Send + Sync>(
 /// How saves reach a pending signal's payload without its type.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SignalReflection {
-    type_id: TypeId,
-    schema: fn() -> Schema,
-    to_value: fn(&crate::signal::Payload) -> Value,
+    pub(crate) type_id: TypeId,
+    pub(crate) schema: fn() -> Schema,
+    pub(crate) to_value: fn(&crate::signal::Payload) -> Value,
     queue: fn(&mut World, Entity, &Value, u64) -> Result<(), ReflectError>,
     migrations: fn() -> Vec<Migration>,
 }
@@ -219,6 +228,7 @@ impl World {
             get: get_resource::<R>,
             set: set_resource::<R>,
             migrations: <R as Reflect>::migrations,
+            changed: resource_changed::<R>,
         });
     }
 

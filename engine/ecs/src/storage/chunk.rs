@@ -29,7 +29,8 @@ pub const MAX_COLUMNS: u32 = 128;
 struct Header {
     len: u32,
     reserved: u32,
-    /// Bumped by Phase 3's snapshots.
+    /// Its structural mark: a fresh one whenever a row joins or leaves (`DECISIONS.md`, "ECS
+    /// snapshots, step 7").
     version: u64,
 }
 
@@ -520,6 +521,9 @@ impl Chunk {
         // and all-zero bytes are valid for each.
         unsafe { block.write_bytes(0, layout.entities_offset as usize) };
         let chunk = Chunk { block };
+        // A new chunk counts as a structural change.
+        // SAFETY: the header is at the block's start, just zeroed, and nothing else holds the block.
+        unsafe { (*chunk.header()).version = super::next_version() };
         for slot in &layout.per_chunk {
             let init = slot
                 .spec
@@ -550,8 +554,19 @@ impl Chunk {
 
     #[inline]
     fn set_len(&mut self, len: u32) {
+        let version = super::next_version();
         // SAFETY: as in `len`, with `&mut self` for exclusive access.
-        unsafe { (*self.header()).len = len }
+        unsafe {
+            (*self.header()).len = len;
+            (*self.header()).version = version;
+        }
+    }
+
+    /// Its structural mark: above a snapshot's if rows joined or left since.
+    #[inline]
+    pub fn version(&self) -> u64 {
+        // SAFETY: as in `len`.
+        unsafe { (*self.header()).version }
     }
 
     #[inline]
