@@ -101,7 +101,7 @@ pub const PIPE_AT: (f64, f64) = (FURNACE_MOUTH.0.0 - 210.0, FURNACE_MOUTH.1.1 - 
 pub const PIPE_STAND_AT: f64 = 40.0;
 
 /// The furnace's light: above its mouth, so it comes down through the stained glass.
-pub const FURNACE_LIGHT: (f64, f64) = (310.0, 10.0);
+pub const FURNACE_LIGHT: (f64, f64) = (350.0, -60.0);
 /// Over the hall the playfield's wall is broken off above about this, so the back wall and the
 /// cliff show.
 pub const HALL_BREAK: f64 = -40.0;
@@ -833,7 +833,7 @@ pub fn gi(preset: GiPreset) -> Gi {
                 .skip_faint(1, BACK_WALL_SKIP),
         ],
         bounce: 1.0,
-        rim: engine_render::gi::GI_RIM,
+        rim: 3.0,
         disc_budget: engine_render::gi::GI_DISC_BUDGET,
         elevation: engine_render::gi::GI_ELEVATION,
         height_scale: engine_render::gi::GI_HEIGHT_SCALE,
@@ -1119,7 +1119,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     for (k, (x0, x1)) in SKYLIGHTS.iter().enumerate() {
         let width = x1 - x0;
         let shaft = Ray {
-            length: 520.0,
+            length: 640.0,
             widths: (width - 6.0, width * 2.6),
             softness: 0.85,
             color: Color::linear(1.9, 2.15, 2.5, 1.0),
@@ -1143,7 +1143,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         // The beam the eye sees: a ray in the air draws additively, so it shows over the open hall
         // where the dust (lit only on the playfield's surfaces) has nothing behind it.
         let beam = Ray {
-            color: Color::linear(0.30, 0.34, 0.42, 1.0),
+            color: Color::linear(0.45, 0.50, 0.62, 1.0),
             density: 0.0,
             ..shaft
         };
