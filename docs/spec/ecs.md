@@ -1140,3 +1140,15 @@ Tests: `engine/agent/tests/watch.rs`; `engine/ecs/tests/inspect.rs` for `rows_js
 - **The ops:** `systems.graph` and `profile.capture` read the host's phases. A host passes them with `Service::serve_phases(&mut world, &phases, &clock)`. Through `serve`, without phases, the two ops fail and say why.
 
 Tests: `engine/agent/tests/reads.rs`.
+
+## Agent snapshots (`engine-agent`, Phase 4 step 5)
+
+**Decided** Nov 10 (`DECISIONS.md`, "ECS agent snapshots and transactions, Phase 4 steps 5 and 6").
+
+- **The ops:**
+  - `snapshot.take` returns `{"snapshot", "step"}`, with the snapshot's index.
+  - `snapshot.diff {from, to}` gives `Snapshots::diff`'s JSON.
+  - `snapshot.clear` drops them all and returns `{"dropped"}`.
+- **The cap:** an agent holds up to `AgentConfig::max_snapshots` (64); the next take is refused until cleared. Each is a delta on the one before, with a base every 60.
+
+Tests: `engine/agent/tests/snapshots.rs`.

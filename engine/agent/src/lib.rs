@@ -9,9 +9,11 @@
 //! size limits are refused, never served or sent.
 
 mod reads;
+mod snapshots;
 mod watch;
 
 pub use reads::register_reads;
+pub use snapshots::register_snapshots;
 pub use watch::register_watch;
 
 use engine_ecs::json::{self, Json, JsonError};
@@ -56,16 +58,20 @@ pub struct AgentConfig {
     pub watch_idle_ns: u64,
     /// How many watches may be open at once.
     pub max_watches: usize,
+    /// How many snapshots an agent may hold.
+    pub max_snapshots: usize,
 }
 
 impl Default for AgentConfig {
-    /// 2 ms a frame, [`Limits::default`], watches dropped after 60 s unpolled, 16 at once.
+    /// 2 ms a frame, [`Limits::default`], watches dropped after 60 s unpolled, 16 at once, and 64
+    /// snapshots.
     fn default() -> AgentConfig {
         AgentConfig {
             budget_ns: 2_000_000,
             limits: Limits::default(),
             watch_idle_ns: 60_000_000_000,
             max_watches: 16,
+            max_snapshots: 64,
         }
     }
 }
@@ -117,10 +123,23 @@ impl From<JsonError> for AgentError {
     }
 }
 
-/// What the service keeps between requests: open watches, and more as later steps add them.
-#[derive(Debug, Default)]
+/// What the service keeps between requests: open watches, the agent's snapshots, and more as later
+/// steps add them.
+#[derive(Debug)]
 pub struct AgentState {
     pub(crate) watches: watch::Watches,
+    pub(crate) snapshots: engine_ecs::snapshot::Snapshots,
+}
+
+impl Default for AgentState {
+    fn default() -> AgentState {
+        AgentState {
+            watches: watch::Watches::default(),
+            snapshots: engine_ecs::snapshot::Snapshots::new(
+                engine_ecs::snapshot::SnapshotConfig::default(),
+            ),
+        }
+    }
 }
 
 /// What an operation sees: the world, to itself, the service's config and state, and when this frame's
