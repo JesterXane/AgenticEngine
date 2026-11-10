@@ -16,13 +16,13 @@
 //! Each point is a median over rounds, in milliseconds. Each size takes `rounds_for` rounds unless
 //! `--rounds` overrides them.
 
-use ecs_compare::{SIZES, median, rounds_for};
+use crate::{SIZES, median, rounds_for};
 use engine_ecs::entity::Entity;
 use engine_ecs::snapshot::{SnapshotConfig, Snapshots};
 use engine_ecs::world::World;
 use engine_ecs::{Component, Reflect};
 use std::hint::black_box;
-use std::time::Instant;
+use crate::clock::Instant;
 
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
 struct Position {
@@ -101,7 +101,7 @@ pub fn run(rounds: Option<u32>) -> bool {
     let mut met = true;
     for entities in SIZES {
         let rounds = rounds.unwrap_or_else(|| rounds_for(entities)).max(1);
-        println!("
+        say!("
 {entities} entities, {rounds} rounds");
         met &= run_at(rounds, entities as usize);
     }
@@ -109,7 +109,7 @@ pub fn run(rounds: Option<u32>) -> bool {
 }
 
 /// Every point at one size; true if its gates were met.
-fn run_at(rounds: u32, entities: usize) -> bool {
+pub fn run_at(rounds: u32, entities: usize) -> bool {
     let (mut world, groups) = crowd(entities);
     let never = SnapshotConfig {
         base_every: u32::MAX,
@@ -136,8 +136,8 @@ fn run_at(rounds: u32, entities: usize) -> bool {
         }
     }
     let base_ms = median(&base);
-    println!("snapshot | ms | rows held | share of a base | gate | result");
-    println!("base | {base_ms:.3} | {entities} | 1.000 | - | -");
+    say!("snapshot | ms | rows held | share of a base | gate | result");
+    say!("base | {base_ms:.3} | {entities} | 1.000 | - | -");
     let mut met = true;
     for (k, percent) in FRACTIONS.iter().enumerate() {
         let delta = median(&deltas[k]);
@@ -152,7 +152,7 @@ fn run_at(rounds: u32, entities: usize) -> bool {
             None => "report only",
         };
         let gate = gate.map_or("-".to_owned(), |g| format!("< {g:.2}"));
-        println!(
+        say!(
             "delta {percent}% | {delta:.3} | {} | {share:.3} | {gate} | {result}",
             rows[k]
         );
@@ -174,12 +174,12 @@ fn run_at(rounds: u32, entities: usize) -> bool {
         load.push(ms(begun));
         black_box(&fresh);
     }
-    println!(
+    say!(
         "save | {:.3} ms | {bytes} bytes, {:.1} per entity",
         median(&save),
         bytes as f64 / entities as f64
     );
-    println!("load | {:.3} ms", median(&load));
+    say!("load | {:.3} ms", median(&load));
 
     // Restoring 59 deltas after a base.
     let mut snapshots = Snapshots::new(SnapshotConfig { base_every: 60 });
@@ -196,7 +196,7 @@ fn run_at(rounds: u32, entities: usize) -> bool {
         restore.push(ms(begun));
         black_box(&fresh);
     }
-    println!("restore 59 deltas after a base | {:.3} ms", median(&restore));
+    say!("restore 59 deltas after a base | {:.3} ms", median(&restore));
 
     // A template's bulk spawn against spawn_batch of the same bundle.
     let mut template = Vec::new();
@@ -233,7 +233,7 @@ fn run_at(rounds: u32, entities: usize) -> bool {
         batch.push(ms(begun));
     }
     let (template, batch) = (median(&template), median(&batch));
-    println!(
+    say!(
         "template spawn {entities} | {template:.3} ms | spawn_batch {batch:.3} ms | {:.2}x",
         template / batch
     );

@@ -84,6 +84,8 @@ enum Task {
     },
     /// Builds the hot reload showcase's systems library twice, v1 and v2, into `target/ecs-hotreload`.
     HotreloadLibs,
+    /// The ECS benchmark suite in both web builds, in Chrome (`DECISIONS.md`, "ECS Phase 7 step 4").
+    BenchEcsWeb(web_threads::BenchWeb),
     FetchTools,
     /// [`font::run`] on a font, an output stem and an optional character file.
     BakeFont {
@@ -111,7 +113,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -136,6 +138,9 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
             folder: folder.clone(),
         }),
         [task] if task == "hotreload-libs" => Ok(Task::HotreloadLibs),
+        [task, rest @ ..] if task == "bench-ecs-web" => {
+            web_threads::BenchWeb::parse(rest).map(Task::BenchEcsWeb)
+        }
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         [task] if task == "bake-font" => Ok(Task::BakeFont {
             font: font::NOTO_SANS.into(),
@@ -533,6 +538,16 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("FAILED: web hotreload: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::BenchEcsWeb(asked)) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_bench(&cargo, &root(), MIRI_TOOLCHAIN, &asked) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: bench-ecs-web: {error}");
                     ExitCode::FAILURE
                 }
             }

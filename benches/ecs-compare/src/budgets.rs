@@ -8,15 +8,16 @@
 //! - **warm restart:** the world saved through `engine_reload::warm::prepare`, this binary relaunched
 //!   with `--restore`, and the child loading the save into a fresh world and exiting; timed from before
 //!   the save until the child exits. Against the design's 2 s. The save and an in-process restore are
-//!   reported apart.
+//!   reported apart. On the web there's no process to relaunch, so the page saves to bytes and restores
+//!   into a fresh world, as Phase 5's warm restart does there, reported and not gated.
 
 use crate::snapshots::{crowd, types};
-use ecs_compare::{
-    AGENT_BUDGET_MS, RESTART_BUDGET_MS, SIZES, budget_check, median, rounds_for,
-};
+use crate::{AGENT_BUDGET_MS, SIZES, budget_check, median, rounds_for};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::RESTART_BUDGET_MS;
 use engine_ecs::world::World;
 use std::hint::black_box;
-use std::time::Instant;
+use crate::clock::Instant;
 
 /// The agent's query: two components read, one excluded, as an agent asking for movers would.
 pub const AGENT_QUERY: &str = "Position, Velocity, !Health";
@@ -24,6 +25,7 @@ pub const AGENT_QUERY: &str = "Position, Velocity, !Health";
 /// The page the agent takes by default (`DECISIONS.md`, "ECS Phase 4 plan": 100 rows).
 const PAGE: usize = 100;
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A restart's child: loads the save named after `--restore` into a world with the benchmark's types
 /// and exits, non-zero if it didn't load or holds a different number of entities than `--expect`.
 pub fn restore_child(args: &[String]) -> std::process::ExitCode {
@@ -64,11 +66,19 @@ fn verdict(check: Option<bool>) -> &'static str {
 
 /// Prints both scenarios at every size; true if the gated ones fit their budgets.
 pub fn run(rounds: Option<u32>) -> bool {
-    let exe = std::env::current_exe().expect("this binary's path");
     let mut met = true;
-    println!("scenario | size | median ms | budget ms | result");
     for size in SIZES {
-        let rounds = rounds.unwrap_or_else(|| rounds_for(size)).max(1);
+        met &= run_size(size, rounds.unwrap_or_else(|| rounds_for(size)));
+    }
+    met
+}
+
+/// Both scenarios at one size; true unless a gated one went over.
+pub fn run_size(size: u64, rounds: u32) -> bool {
+    let rounds = rounds.max(1);
+    let mut met = true;
+    say!("scenario | size | median ms | budget ms | result");
+    {
         eprintln!("size {size}: making the world");
         let (world, _) = crowd(size as usize);
 
@@ -82,16 +92,32 @@ pub fn run(rounds: Option<u32>) -> bool {
         let query = median(&query);
         let check = budget_check(size, query, AGENT_BUDGET_MS);
         met &= check != Some(false);
-        println!(
+        say!(
             "agent query, a {PAGE}-row page | {size} | {query:.3} | {AGENT_BUDGET_MS} | {}",
             verdict(check)
         );
 
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            met &= restart(&world, size, rounds);
+        }
+        #[cfg(target_arch = "wasm32")]
+        restart_in_page(&world, size, rounds);
+    }
+    met
+}
+
+/// The relaunch, timed whole, with the save and an in-process restore apart; true unless the gated size
+/// went over.
+#[cfg(not(target_arch = "wasm32"))]
+fn restart(world: &World, size: u64, rounds: u32) -> bool {
+    let exe = std::env::current_exe().expect("this binary's path");
+    let mut met = true;
         let (mut whole, mut saves, mut restores) = (Vec::new(), Vec::new(), Vec::new());
         for round in 0..rounds {
             eprint!("\rsize {size}: restart {}/{rounds}", round + 1);
             let begun = Instant::now();
-            let file = engine_reload::warm::prepare(&world).expect("the world saves");
+            let file = engine_reload::warm::prepare(world).expect("the world saves");
             saves.push(ms(begun));
             let status = engine_reload::warm::relaunch(
                 &exe,
@@ -105,7 +131,7 @@ pub fn run(rounds: Option<u32>) -> bool {
             assert!(status.success(), "the child restored the world");
 
             // The restore alone, in this process, from a fresh save.
-            let file = engine_reload::warm::prepare(&world).expect("the world saves");
+            let file = engine_reload::warm::prepare(world).expect("the world saves");
             let begun = Instant::now();
             let mut fresh = World::new();
             types(&mut fresh);
@@ -117,15 +143,38 @@ pub fn run(rounds: Option<u32>) -> bool {
         let whole = median(&whole);
         let check = budget_check(size, whole, RESTART_BUDGET_MS);
         met &= check != Some(false);
-        println!(
+        say!(
             "warm restart: save, relaunch, restore | {size} | {whole:.1} | {RESTART_BUDGET_MS} | {}",
             verdict(check)
         );
-        println!("  save alone | {size} | {:.1} | - | reported", median(&saves));
-        println!(
+        say!("  save alone | {size} | {:.1} | - | reported", median(&saves));
+        say!(
             "  restore alone, in process | {size} | {:.1} | - | reported",
             median(&restores)
         );
-    }
     met
+}
+
+/// The web's warm restart: save to bytes and restore into a fresh world, reported.
+#[cfg(target_arch = "wasm32")]
+fn restart_in_page(world: &World, size: u64, rounds: u32) {
+    let (mut saves, mut restores) = (Vec::new(), Vec::new());
+    for _ in 0..rounds {
+        let begun = Instant::now();
+        let bytes = world.save().expect("the world saves");
+        saves.push(ms(begun));
+        let begun = Instant::now();
+        let mut fresh = World::new();
+        types(&mut fresh);
+        fresh.load(&bytes).expect("the world restores");
+        restores.push(ms(begun));
+        black_box(fresh);
+    }
+    let (save, restore) = (median(&saves), median(&restores));
+    say!(
+        "warm restart in the page: save, restore | {size} | {:.1} | - | reported",
+        save + restore
+    );
+    say!("  save alone | {size} | {save:.1} | - | reported");
+    say!("  restore alone | {size} | {restore:.1} | - | reported");
 }

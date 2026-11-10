@@ -13,7 +13,7 @@
 //! Each round times both engines, the first rotating, and a ratio is the median of each round's own
 //! ratio, as the other benchmarks do.
 
-use ecs_compare::{
+use crate::{
     PAIRS_PER_SOURCE, SEED, SHAPES, SIZES, Target, median, meets, paired_ratio, passes_for,
     pick_targets, rounds_for,
 };
@@ -27,7 +27,7 @@ use flecs_ecs::prelude::{
     Builder as _, FlecsConstantId as _, IdOperations as _, QueryAPI as _, QueryBuilderImpl as _,
 };
 use std::hint::black_box;
-use std::time::Instant;
+use crate::clock::Instant;
 
 struct Likes;
 impl Relation for Likes {
@@ -434,13 +434,13 @@ fn run_shape<R: Relation<Data = ()>>(
 
 /// Prints every line; true if each gated one is within 10% of Flecs.
 fn print_lines(lines: &[Line]) -> bool {
-    println!("scenario | engine-ecs ns | flecs_ecs ns | ratio | target | result");
+    say!("scenario | engine-ecs ns | flecs_ecs ns | ratio | target | result");
     let mut met = true;
     for l in lines {
         let ratio = paired_ratio(&l.ours, &l.flecs);
         let ok = !l.gated || meets(Target::Match, ratio);
         met &= ok;
-        println!(
+        say!(
             "{} | {:.3} | {:.3} | {ratio:.2} | {} | {}",
             l.name,
             median(&l.ours),

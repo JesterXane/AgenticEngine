@@ -1,5 +1,26 @@
-//! Judging timings: medians, the plan's targets and baselines (`docs/design/ecs.md`, "Performance
-//! targets and benchmark plan"; `DECISIONS.md`, "ECS benchmarks").
+//! The ECS benchmark suite and judging its timings: medians, the plan's targets and baselines
+//! (`docs/design/ecs.md`, "Performance targets and benchmark plan"; `DECISIONS.md`, "ECS benchmarks"
+//! and "ECS Phase 7, scale and platform proof"). The suite lives here rather than in the binary, so the
+//! web build runs the same code (step 4).
+
+/// A line of the report: printed natively, and kept for a web page to read either way.
+macro_rules! say {
+    ($($arg:tt)*) => {
+        $crate::out::line(format!($($arg)*))
+    };
+}
+
+pub mod budgets;
+pub mod clock;
+pub mod compare;
+pub mod out;
+// flecs_ecs builds natively only (`DECISIONS.md`, "ECS relation benchmarks, step 11").
+#[cfg(not(target_arch = "wasm32"))]
+pub mod relations;
+pub mod scheduling;
+pub mod snapshots;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 /// What one scenario must do against `bevy_ecs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

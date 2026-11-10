@@ -757,6 +757,215 @@ pub fn run_hotreload(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -
     Ok(())
 }
 
+/// The benchmark's sizes, as `benches/ecs-compare/src/lib.rs`'s `SIZES` (a test checks they match).
+const BENCH_SIZES: [u64; 3] = [10_000, 100_000, 1_000_000];
+
+/// The benchmark's web modes; relations need flecs_ecs, which builds natively only.
+const BENCH_MODES: [&str; 4] = ["main", "snapshots", "budgets", "scheduling"];
+
+/// How long one mode at one size may take in the page: 1M entities run for minutes.
+const BENCH_PAGE_LIMIT: Duration = Duration::from_secs(3 * 60 * 60);
+
+/// What `cargo xtask bench-ecs-web` was asked for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BenchWeb {
+    pub folder: String,
+    pub device: Option<String>,
+    pub rounds: Option<u32>,
+    pub save: bool,
+    pub check: bool,
+}
+
+impl BenchWeb {
+    /// `<folder> [--device <name>] [--rounds <n>] [--save] [--check]`.
+    pub fn parse(args: &[String]) -> Result<BenchWeb, String> {
+        let mut out = BenchWeb::default();
+        let mut rest = args.iter();
+        while let Some(arg) = rest.next() {
+            match arg.as_str() {
+                "--device" => out.device = Some(rest.next().ok_or("--device takes a name")?.clone()),
+                "--rounds" => {
+                    out.rounds = Some(
+                        rest.next()
+                            .and_then(|n| n.parse().ok())
+                            .ok_or("--rounds takes a count")?,
+                    )
+                }
+                "--save" => out.save = true,
+                "--check" => out.check = true,
+                folder if out.folder.is_empty() && !folder.starts_with("--") => {
+                    out.folder = folder.to_owned()
+                }
+                other => return Err(format!("unexpected {other}")),
+            }
+        }
+        if out.folder.is_empty() {
+            return Err("bench-ecs-web needs a folder for its reports".to_owned());
+        }
+        Ok(out)
+    }
+}
+
+/// The benchmark's main-comparison medians from a page's report: its `LINE name value` lines, as
+/// baseline lines.
+fn bench_lines(report: &str) -> String {
+    report
+        .lines()
+        .filter_map(|line| line.strip_prefix("LINE "))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// Builds `benches/ecs-compare` for the web, both builds, into `target/ecs-bench-web` beside its page.
+fn build_bench(cargo: &str, root: &Path, toolchain: &str) -> Result<PathBuf, String> {
+    let bench = root.join("benches/ecs-compare");
+    let manifest = bench.join("Cargo.toml");
+    let out = bench.join("target/ecs-bench-web");
+    let lib = "ecs_compare";
+    let status = Command::new(cargo)
+        .args(["build", "--lib", "--release", "--target", "wasm32-unknown-unknown"])
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!("the single-thread build: {status}"));
+    }
+    let threaded_target = bench.join("target/wasm-threads");
+    let status = Command::new("rustup")
+        .args([
+            "run",
+            toolchain,
+            "cargo",
+            "build",
+            "-Zbuild-std=std,panic_abort",
+            "--lib",
+            "--release",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--manifest-path",
+        ])
+        .arg(&manifest)
+        .env("RUSTFLAGS", threaded_rustflags())
+        .env("CARGO_TARGET_DIR", &threaded_target)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .env_remove("CARGO")
+        .env_remove("RUSTC")
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!("the threaded build: {status}"));
+    }
+    let release = PathBuf::from(format!("wasm32-unknown-unknown/release/{lib}.wasm"));
+    bind(&bench.join("target").join(&release), &out.join("single"), lib)?;
+    bind(&threaded_target.join(&release), &out.join("threaded"), lib)?;
+    for (from, to) in [
+        (bench.join("web/index.html"), "index.html"),
+        (root.join("engine/host/web/ecs-loader.js"), "ecs-loader.js"),
+        (root.join("engine/host/web/ecs-worker.js"), "ecs-worker.js"),
+    ] {
+        std::fs::copy(&from, out.join(to)).map_err(|e| format!("{}: {e}", from.display()))?;
+    }
+    Ok(out)
+}
+
+impl Driver {
+    /// Opens the benchmark page and waits for its report, however long the run blocks the page: a poll
+    /// that fails while the page is busy is tried again.
+    fn bench_report_of(&self, url: &str) -> Result<(String, String), String> {
+        let session = &self.session;
+        driver_request(
+            self.port,
+            "POST",
+            &format!("/session/{session}/url"),
+            &format!(r#"{{"url":"{url}"}}"#),
+        )?;
+        let begun = Instant::now();
+        while begun.elapsed() < BENCH_PAGE_LIMIT {
+            std::thread::sleep(Duration::from_secs(2));
+            // The driver's JSON reader keeps an escape's letter, not its meaning, so lines travel joined
+            // by `~~`, which the report never holds.
+            let Ok(Some(text)) = self.execute(
+                "return window.__benchText == null ? null : window.__benchText.split('\\\\n').join('~~')",
+            ) else {
+                continue;
+            };
+            let text = text.replace("~~", "\n");
+            let build = self
+                .execute("return String(window.__benchBuild)")?
+                .unwrap_or_default();
+            return Ok((build, text));
+        }
+        Err(format!("{url} never reported"))
+    }
+}
+
+/// Runs the benchmark suite in both web builds, each mode at each size a page load, and writes each
+/// build's report and its main-comparison lines to `folder`. With `--save` or `--check`, the native
+/// benchmark judges each build's lines against `<device>--web-<build>.txt` (`DECISIONS.md`, "ECS Phase 7
+/// step 4").
+pub fn run_bench(cargo: &str, root: &Path, toolchain: &str, asked: &BenchWeb) -> Result<(), String> {
+    let out = build_bench(cargo, root, toolchain)?;
+    let folder = Path::new(&asked.folder);
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
+    let isolated = serve(out.clone(), true)?;
+    let plain = serve(out, false)?;
+    let driver = Driver::start(&chromedriver, &chrome)?;
+    let rounds = asked.rounds.map_or(String::new(), |n| format!("&rounds={n}"));
+    let mut failed = Vec::new();
+    for (build, port) in [("threaded", isolated), ("single", plain)] {
+        let (mut report, mut lines) = (String::new(), String::new());
+        for size in BENCH_SIZES {
+            for mode in BENCH_MODES {
+                eprintln!("{build}: {mode} at {size}");
+                let url = format!("http://127.0.0.1:{port}/?mode={mode}&size={size}{rounds}");
+                let (ran, text) = driver.bench_report_of(&url)?;
+                if ran != build {
+                    return Err(format!("{url} ran the {ran} build, not {build}"));
+                }
+                report.push_str(&format!("=== {mode} at {size}\n{text}\n"));
+                lines.push_str(&bench_lines(&text));
+                if text.starts_with("ERROR") || text.contains("MET false") {
+                    failed.push(format!("{build} {mode} {size}"));
+                }
+            }
+        }
+        std::fs::write(folder.join(format!("{build}.txt")), &report).map_err(|e| e.to_string())?;
+        let lines_file = folder.join(format!("{build}-lines.txt"));
+        std::fs::write(&lines_file, &lines).map_err(|e| e.to_string())?;
+        if asked.save || asked.check {
+            let mut judge = Command::new(cargo);
+            judge
+                .args(["run", "--release", "--manifest-path"])
+                .arg(root.join("benches/ecs-compare/Cargo.toml"))
+                .args(["--", "--from"])
+                .arg(&lines_file)
+                .args(["--build", &format!("web-{build}")]);
+            if let Some(device) = &asked.device {
+                judge.args(["--device", device]);
+            }
+            if asked.save {
+                judge.arg("--save");
+            }
+            if asked.check {
+                judge.arg("--check");
+            }
+            let status = judge.status().map_err(|e| e.to_string())?;
+            if !status.success() {
+                failed.push(format!("{build} baseline check"));
+            }
+        }
+    }
+    if failed.is_empty() {
+        eprintln!("Both web builds ran every mode at every size.");
+        Ok(())
+    } else {
+        // The limits report reads which sizes didn't fit; this lists them.
+        Err(format!("missed or didn't run: {}", failed.join(", ")))
+    }
+}
+
 /// Compares what a page reported with what it should have, returning its hash.
 fn expect_report(label: &str, report: &str, build: &str) -> Result<u64, String> {
     eprintln!("{label}: {report}");
@@ -842,6 +1051,41 @@ mod tests {
                 "{name} at {step}"
             );
         }
+    }
+
+    #[test]
+    fn the_bench_sizes_are_the_benchmarks() {
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../benches/ecs-compare/src/lib.rs"),
+        )
+        .unwrap();
+        assert!(source.contains("pub const SIZES: [u64; 3] = [10_000, 100_000, 1_000_000];"));
+        assert_eq!(BENCH_SIZES, [10_000, 100_000, 1_000_000]);
+    }
+
+    #[test]
+    fn bench_web_reads_its_arguments() {
+        let args: Vec<String> = ["out", "--device", "laptop", "--rounds", "3", "--check"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            BenchWeb::parse(&args),
+            Ok(BenchWeb {
+                folder: "out".into(),
+                device: Some("laptop".into()),
+                rounds: Some(3),
+                save: false,
+                check: true,
+            })
+        );
+        assert!(BenchWeb::parse(&[]).is_err());
+        assert!(BenchWeb::parse(&["out".into(), "--rounds".into()]).is_err());
+    }
+
+    #[test]
+    fn only_line_rows_become_baseline_lines() {
+        let report = "scenario | x\nLINE insert 10000 56.700\nMET true\nLINE iterate 10000 0.400\n";
+        assert_eq!(bench_lines(report), "insert 10000 56.700\niterate 10000 0.400\n");
     }
 
     #[test]

@@ -8,11 +8,17 @@
 //! 100K only, as Gate 1 set it, and reported at the other sizes. The small-systems comparison is sized
 //! by its system count, not its entities, so it runs once.
 
-use ecs_compare::{
+use crate::{
     FLOOR, OVERHEAD_BUDGET_NS, SIZES, break_even, median, paired_ratio, percentile, rounds_for,
 };
 use std::hint::black_box;
-use std::time::{Duration, Instant};
+use crate::clock::Instant;
+use std::time::Duration;
+
+/// Whether the lines that run on several threads run here. On the web, a world's workers start only
+/// once the page's event loop turns, which a run that never yields doesn't allow, so the web runs the
+/// one-thread lines (`DECISIONS.md`, "ECS Phase 7 step 4").
+const MULTI: bool = cfg!(not(target_arch = "wasm32"));
 
 /// How many small systems a frame runs, for "hundreds of small systems per frame".
 const SMALL_SYSTEMS: u64 = 200;
@@ -249,6 +255,8 @@ fn timed(run: impl FnOnce()) -> f64 {
 fn paced(frames: u32, mut run: impl FnMut()) -> (f64, f64) {
     let mut samples = Vec::with_capacity(frames as usize);
     for _ in 0..frames {
+        // A page's main thread can't block, so on the web paced frames run back to back.
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::sleep(FRAME);
         samples.push(timed(&mut run));
     }
@@ -260,15 +268,18 @@ fn scheduling_against_bevy(rounds: u32) -> bool {
     use engine_ecs::world::Threads;
     let mut met = true;
     let systems = SMALL_SYSTEMS as f64;
-    println!(
+    say!(
         "\nSmall systems: {SMALL_SYSTEMS} systems of {ROWS_EACH} rows, ns per system per frame"
     );
-    println!("executor | engine-ecs | bevy_ecs | ratio | result");
+    say!("executor | engine-ecs | bevy_ecs | ratio | result");
     let cases: [(&str, Threads, bool); 2] = [
         ("one thread", Threads::Exactly(1), false),
         ("all cores, running flat out", Threads::PerCore, true),
     ];
     for (label, threads, multi) in cases {
+        if multi && !MULTI {
+            continue;
+        }
         let (mut our_world, mut our_schedule) = ours::small_systems(threads);
         let (mut bevy_world, mut bevy_schedule) = if multi {
             bv::small_systems(MultiThreadedExecutor::new())
@@ -296,7 +307,7 @@ fn scheduling_against_bevy(rounds: u32) -> bool {
         let ratio = paired_ratio(&our_times, &bevy_times);
         let ok = ratio <= FLOOR;
         met &= ok;
-        println!(
+        say!(
             "{label} | {:.1} | {:.1} | {ratio:.2} | {}",
             median(&our_times),
             median(&bevy_times),
@@ -304,33 +315,35 @@ fn scheduling_against_bevy(rounds: u32) -> bool {
         );
     }
 
-    println!("\nThe same, one frame every 16 ms, so workers sleep between frames: us per frame");
-    println!("executor | engine-ecs median | p99 | bevy_ecs median | p99");
+    say!("\nThe same, one frame every 16 ms, so workers sleep between frames: us per frame");
+    say!("executor | engine-ecs median | p99 | bevy_ecs median | p99");
     let frames = (rounds * 2).clamp(60, 240);
     let (mut our_world, mut our_schedule) = ours::small_systems(Threads::Exactly(1));
     let (mut bevy_world, mut bevy_schedule) = bv::small_systems(SingleThreadedExecutor::new());
     bevy_schedule.run(&mut bevy_world);
     let (ours_median, ours_p99) = paced(frames, || our_schedule.run(&mut our_world));
     let (bevy_median, bevy_p99) = paced(frames, || bevy_schedule.run(&mut bevy_world));
-    println!(
+    say!(
         "one thread | {:.1} | {:.1} | {:.1} | {:.1}",
         ours_median / 1e3,
         ours_p99 / 1e3,
         bevy_median / 1e3,
         bevy_p99 / 1e3
     );
-    let (mut our_world, mut our_schedule) = ours::small_systems(Threads::PerCore);
-    let (mut bevy_world, mut bevy_schedule) = bv::small_systems(MultiThreadedExecutor::new());
-    bevy_schedule.run(&mut bevy_world);
-    let (ours_median, ours_p99) = paced(frames, || our_schedule.run(&mut our_world));
-    let (bevy_median, bevy_p99) = paced(frames, || bevy_schedule.run(&mut bevy_world));
-    println!(
-        "all cores | {:.1} | {:.1} | {:.1} | {:.1}",
-        ours_median / 1e3,
-        ours_p99 / 1e3,
-        bevy_median / 1e3,
-        bevy_p99 / 1e3
-    );
+    if MULTI {
+        let (mut our_world, mut our_schedule) = ours::small_systems(Threads::PerCore);
+        let (mut bevy_world, mut bevy_schedule) = bv::small_systems(MultiThreadedExecutor::new());
+        bevy_schedule.run(&mut bevy_world);
+        let (ours_median, ours_p99) = paced(frames, || our_schedule.run(&mut our_world));
+        let (bevy_median, bevy_p99) = paced(frames, || bevy_schedule.run(&mut bevy_world));
+        say!(
+            "all cores | {:.1} | {:.1} | {:.1} | {:.1}",
+            ours_median / 1e3,
+            ours_p99 / 1e3,
+            bevy_median / 1e3,
+            bevy_p99 / 1e3
+        );
+    }
     met
 }
 
@@ -341,8 +354,8 @@ fn speedup(rounds: u32, rows: u64) {
         ("heavy rows (about 5 us each)", true),
         ("light rows (about 1 ns each)", false),
     ] {
-        println!("\nSpeedup with threads, par_for_each_chunk over {rows} {label}");
-        println!("threads | ms per pass | speedup");
+        say!("\nSpeedup with threads, par_for_each_chunk over {rows} {label}");
+        say!("threads | ms per pass | speedup");
         let mut base = 0.0;
         for threads in [1, 2, 4, 8, 12, 16, cores] {
             if threads > cores {
@@ -363,7 +376,7 @@ fn speedup(rounds: u32, rows: u64) {
             if threads == 1 {
                 base = took;
             }
-            println!("{threads} | {:.3} | {:.2}", took / 1e6, base / took);
+            say!("{threads} | {:.3} | {:.2}", took / 1e6, base / took);
         }
     }
 }
@@ -372,17 +385,20 @@ fn speedup(rounds: u32, rows: u64) {
 fn overhead(rounds: u32, rows: u64) -> bool {
     use engine_ecs::world::Threads;
     let gated = rows == 100_000;
-    println!(
+    say!(
         "\nECS overhead at {rows} entities: 20 systems visiting every chunk, 1% of rows changing archetype{}",
         if gated { "" } else { " (reported, not gated)" }
     );
-    println!("threads | step and frame, median ms | p99 ms | budget");
+    say!("threads | step and frame, median ms | p99 ms | budget");
     let frames = (rounds * 2).clamp(60, 240);
     let mut met = true;
     for (label, threads) in [
         ("one", Threads::Exactly(1)),
         ("all cores", Threads::PerCore),
     ] {
+        if label != "one" && !MULTI {
+            continue;
+        }
         let (mut world, mut phases) = ours::overhead_frame(threads, rows);
         phases.run_step(&mut world);
         phases.run_frame(&mut world);
@@ -394,7 +410,7 @@ fn overhead(rounds: u32, rows: u64) -> bool {
         if gated {
             met &= ok;
         }
-        println!(
+        say!(
             "{label} | {:.3} | {:.3} | {}",
             took / 1e6,
             p99 / 1e6,
@@ -478,18 +494,18 @@ fn storage_costs(rounds: u32, rows: u64) {
     }
     let (move_cost, sparse_cost) = (median(&move_cost), median(&sparse_cost));
     black_box(CommandBuffer::new());
-    println!("\nWhat G1's thresholds weigh at {rows_made} rows, ns");
-    println!("read a row, chunked | {read_chunked:.2}");
-    println!("read a row, sparse | {read_sparse:.2}");
-    println!("add or remove, moving a row | {move_cost:.1}");
-    println!("add or remove, sparse | {sparse_cost:.1}");
+    say!("\nWhat G1's thresholds weigh at {rows_made} rows, ns");
+    say!("read a row, chunked | {read_chunked:.2}");
+    say!("read a row, sparse | {read_sparse:.2}");
+    say!("add or remove, moving a row | {move_cost:.1}");
+    say!("add or remove, sparse | {sparse_cost:.1}");
     let extra = read_sparse - read_chunked;
     let saved = move_cost - sparse_cost;
-    println!(
+    say!(
         "break-even, read once a step at 60 Hz: {:.2} changes per row per second",
         break_even(60.0, extra, saved)
     );
-    println!(
+    say!(
         "break-even as visits per change: {:.1}",
         saved / extra.max(f64::EPSILON)
     );
@@ -503,7 +519,7 @@ fn lod_cost(rounds: u32, rows: u64) {
     for _ in 0..rounds.min(21) {
         samples.push(timed(|| schedule.run(&mut world)));
     }
-    println!(
+    say!(
         "\nupdate_bands over {rows} rows, with the default maximum counts: {:.2} ms a run",
         median(&samples) / 1e6
     );
@@ -515,13 +531,25 @@ fn lod_cost(rounds: u32, rows: u64) {
 /// Each size takes [`rounds_for`] rounds unless `rounds` overrides them; the small-systems comparison
 /// takes the 10K count.
 pub fn run(rounds: Option<u32>) -> bool {
-    let mut met = scheduling_against_bevy(rounds.unwrap_or_else(|| rounds_for(SIZES[0])));
+    let mut met = run_small_systems(rounds.unwrap_or_else(|| rounds_for(SIZES[0])));
     for rows in SIZES {
-        let rounds = rounds.unwrap_or_else(|| rounds_for(rows));
-        speedup(rounds, rows);
-        met &= overhead(rounds, rows);
-        storage_costs(rounds, rows);
-        lod_cost(rounds, rows);
+        met &= run_size(rows, rounds.unwrap_or_else(|| rounds_for(rows)));
     }
+    met
+}
+
+/// The small-systems comparison against `bevy_ecs`; true if within 10%.
+pub fn run_small_systems(rounds: u32) -> bool {
+    scheduling_against_bevy(rounds)
+}
+
+/// The crowd measurements at one size; true unless the gated budget was missed.
+pub fn run_size(rows: u64, rounds: u32) -> bool {
+    if MULTI {
+        speedup(rounds, rows);
+    }
+    let met = overhead(rounds, rows);
+    storage_costs(rounds, rows);
+    lod_cost(rounds, rows);
     met
 }
