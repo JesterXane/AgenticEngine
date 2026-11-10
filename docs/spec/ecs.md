@@ -1010,3 +1010,15 @@ Tests: `tests/rewind.rs` (`required-features = ["rewind"]`), native and Wasm.
 - **Reading:** `traits_json()` and `templates_json()` give every entry in name order, in the form they load from, so they round-trip. `template_json(name)` gives a compiled template: its traits and every component's value. `trait_names()` and `template_names()` list the names.
 
 Tests: `tests/template.rs`, native and Wasm.
+
+## Bulk spawns from templates (`template`, Phase 3 step 10, second part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS templates, step 10").
+
+- **Spawning:** `world.spawn_template(name, count)` makes `count` entities in the template's one archetype, a chunk at a time. Each row's components are written straight from the compiled values; sparse ones are filed beside them. Hooks, observers and reactive queries see the entities as they see any batch spawn.
+- **Per-entity edits:** `world.spawn_template_with(name, count, |i, row| row.set(Pos(..)))` runs the edit before each row is begun, so a panicking edit leaves no half-written row. `TemplateRow::set` replaces the template's value with a typed one. Setting a component the template doesn't give panics, naming both.
+- **Plans:** the archetype and column plan are found once per template, at its first spawn after a load, and dropped whenever traits or templates load. Entities spawned earlier keep their values.
+- **Refusals:** an unknown name gives `TemplateError::UnknownTemplate` and spawns nothing.
+- **How rows are written:** `Reflection` gains `row: Option<RowWriting>`, which writes a checked `Value` or a boxed typed value through the safe `BundleWriter`. Special kinds have none.
+
+Tests: `tests/template_spawn.rs`, native and Wasm (the panic test natively only).

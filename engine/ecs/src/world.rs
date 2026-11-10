@@ -125,6 +125,9 @@ pub struct World {
     /// Looked up, never iterated, so their order can't reach the simulation.
     by_signature: FastMap<Box<[ComponentId]>, u32>,
     bundles: FastMap<TypeId, BundlePlan>,
+    /// Each template's plan, by name, dropped whenever traits or templates load. Looked up, never
+    /// iterated.
+    template_plans: FastMap<String, BundlePlan>,
     shared: SharedStores,
     /// Const-shared values, kept apart so editing an equal shared value can't change them: a
     /// chunk's group is fixed by its value.
@@ -258,6 +261,7 @@ impl World {
             archetypes: Vec::new(),
             by_signature: FastMap::default(),
             bundles: FastMap::default(),
+            template_plans: FastMap::default(),
             shared: SharedStores::default(),
             const_values: SharedStores::default(),
             sparse: SparseSets::default(),
@@ -1273,6 +1277,97 @@ impl World {
         let entity = self.spawn_planned(bundle);
         self.settle_hooks();
         entity
+    }
+
+    /// Drops every template's plan, since a load may change what a template gives.
+    pub(crate) fn clear_template_plans(&mut self) {
+        self.template_plans.clear();
+    }
+
+    /// Makes `count` entities with the components `ids`, a template's, one chunk at a time: the
+    /// archetype is found once, when the template is first spawned after a load. For each row, `source`
+    /// prepares before the row is begun, then writes each component in `ids`' order, sparse ones
+    /// included (`DECISIONS.md`, "ECS templates, step 10").
+    pub(crate) fn spawn_rows(
+        &mut self,
+        template: &str,
+        ids: &[ComponentId],
+        count: usize,
+        source: &mut dyn crate::template::RowSource,
+    ) -> Vec<Entity> {
+        if !self.template_plans.contains_key(template) {
+            let rows: Vec<ComponentId> = ids
+                .iter()
+                .copied()
+                .filter(|id| !self.components.info(*id).sparse)
+                .collect();
+            let archetype = self.archetype_for(rows.clone());
+            let layout = self.archetypes[archetype as usize].layout();
+            let columns = rows
+                .iter()
+                .map(|id| layout.column_of(*id).unwrap_or(NO_COLUMN))
+                .collect();
+            let grouped = self.archetypes[archetype as usize].is_grouped();
+            assert!(!grouped, "a template gives no const-shared component");
+            self.template_plans.insert(
+                template.to_owned(),
+                BundlePlan {
+                    archetype,
+                    columns,
+                    grouped,
+                },
+            );
+        }
+        let plan = self
+            .template_plans
+            .remove(template)
+            .expect("the template was just planned");
+        let mut made = Vec::with_capacity(count);
+        self.entities.reserve(count);
+        let tick = self.tick_for_write();
+        let archetype = &mut self.archetypes[plan.archetype as usize];
+        let mut i = 0;
+        while i < count {
+            let chunk_index = archetype.open_chunk(0);
+            let (chunk, layout) = archetype.chunk_and_layout(chunk_index);
+            let room = (layout.capacity() - chunk.len()) as usize;
+            for _ in 0..room.min(count - i) {
+                source.prepare(i);
+                let row = chunk.begin_row(layout);
+                let entity =
+                    self.entities
+                        .alloc_at(Location::new(plan.archetype, chunk_index, row.row()));
+                let mut writer = BundleWriter {
+                    row,
+                    columns: &plan.columns,
+                    next: 0,
+                    shared: &mut self.shared,
+                    sparse: &mut self.sparse,
+                    entity,
+                    tick,
+                };
+                source.write(&mut writer);
+                writer.row.finish_in_batch(entity, tick);
+                made.push(entity);
+                i += 1;
+            }
+            // The chunk's ticks, once for every row the spawn put in it.
+            chunk.mark_all_added(layout, tick);
+            archetype.chunk_filled(chunk_index);
+        }
+        self.template_plans.insert(template.to_owned(), plan);
+        if self.watches_changes() {
+            for entity in made.clone() {
+                self.fire_spawned(entity, true);
+            }
+        }
+        if !self.observers.reactive.is_empty() {
+            for entity in made.clone() {
+                self.reactive_spawned(entity);
+            }
+        }
+        self.settle_hooks();
+        made
     }
 
     /// Fills one chunk at a time from an ungrouped bundle's values, so the chunk is looked up once

@@ -888,6 +888,40 @@ pub struct Reflection {
     pub(crate) migrations: fn() -> Vec<Migration>,
     /// Its stable id: its type's, or for a special kind, the kind's name with its value type's path.
     pub(crate) stable_id: fn() -> StableTypeId,
+    /// How a template writes it into a new row; none for a special kind, which templates refuse.
+    pub(crate) row: Option<RowWriting>,
+}
+
+/// How a template writes a plain component into a new row without its type (`DECISIONS.md`, "ECS
+/// templates, step 10").
+#[derive(Clone, Copy)]
+pub(crate) struct RowWriting {
+    /// The component's own type, to match a typed value a per-entity edit sets.
+    pub(crate) type_id: fn() -> std::any::TypeId,
+    /// Writes a checked value.
+    pub(crate) from_value: fn(&Value, &mut crate::bundle::BundleWriter<'_, '_>),
+    /// Writes a typed value, boxed.
+    pub(crate) from_any: fn(Box<dyn Any + Send>, &mut crate::bundle::BundleWriter<'_, '_>),
+}
+
+/// Writes a template's value, checked when the template loaded, as its type.
+fn write_from_value<T: Component + Reflect>(
+    value: &Value,
+    writer: &mut crate::bundle::BundleWriter<'_, '_>,
+) {
+    let value = T::from_value(value).expect("a template's values are checked when it loads");
+    crate::bundle::BundleItem::write(value, writer);
+}
+
+/// Writes a typed value a per-entity edit set.
+fn write_from_any<T: Component>(
+    value: Box<dyn Any + Send>,
+    writer: &mut crate::bundle::BundleWriter<'_, '_>,
+) {
+    let value = *value
+        .downcast::<T>()
+        .expect("a template row holds each value as its own type");
+    crate::bundle::BundleItem::write(value, writer);
 }
 
 impl std::fmt::Debug for Reflection {
@@ -906,6 +940,11 @@ impl Reflection {
             check: check_value::<T>,
             migrations: <T as Reflect>::migrations,
             stable_id: type_stable_id::<T>,
+            row: Some(RowWriting {
+                type_id: std::any::TypeId::of::<T>,
+                from_value: write_from_value::<T>,
+                from_any: write_from_any::<T>,
+            }),
         }
     }
 }
@@ -1026,6 +1065,7 @@ impl SharedReflection {
                 check: check_value::<T>,
                 migrations: <T as Reflect>::migrations,
                 stable_id: shared_id::<T>,
+                row: None,
             },
             const_shared: Reflection {
                 schema: <T as Reflect>::schema,
@@ -1034,6 +1074,7 @@ impl SharedReflection {
                 check: check_value::<T>,
                 migrations: <T as Reflect>::migrations,
                 stable_id: const_shared_id::<T>,
+                row: None,
             },
         }
     }
@@ -1056,6 +1097,7 @@ impl ChunkReflection {
                 check: check_value::<T>,
                 migrations: <T as Reflect>::migrations,
                 stable_id: per_chunk_id::<T>,
+                row: None,
             },
         }
     }

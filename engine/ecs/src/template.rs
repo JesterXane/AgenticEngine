@@ -42,6 +42,8 @@ pub enum TemplateError {
     },
     /// A template overrides a component none of its traits gives.
     NotGiven { template: String, path: String },
+    /// No template has this name.
+    UnknownTemplate { name: String },
 }
 
 impl std::fmt::Display for TemplateError {
@@ -86,6 +88,7 @@ impl std::fmt::Display for TemplateError {
                 f,
                 "template `{template}`: traits `{a}` and `{b}` both give `{component}`"
             ),
+            TemplateError::UnknownTemplate { name } => write!(f, "no template is named `{name}`"),
             TemplateError::NotGiven { template, path } => write!(
                 f,
                 "template `{template}` overrides `{path}`, but none of its traits gives that component"
@@ -513,6 +516,7 @@ impl World {
         }
         next.compiled = next.compile_all(&self.components)?;
         self.templates = next;
+        self.clear_template_plans();
         Ok(())
     }
 
@@ -573,6 +577,7 @@ impl World {
         }
         next.compiled = next.compile_all(&self.components)?;
         self.templates = next;
+        self.clear_template_plans();
         Ok(())
     }
 
@@ -666,5 +671,115 @@ impl World {
     /// The loaded templates' names, in order.
     pub fn template_names(&self) -> Vec<String> {
         self.templates.templates.keys().cloned().collect()
+    }
+}
+
+/// One row of a bulk spawn, as a per-entity edit sees it: set a typed value for any component the
+/// template gives, and the rest take the template's values.
+pub struct TemplateRow<'a> {
+    template: &'a str,
+    types: Vec<std::any::TypeId>,
+    values: Vec<Option<Box<dyn std::any::Any + Send>>>,
+}
+
+impl TemplateRow<'_> {
+    /// Gives this entity `value` in place of the template's. Panics if the template doesn't give
+    /// `T`, since a spawn writes only the template's archetype.
+    pub fn set<T: crate::component::Component>(&mut self, value: T) {
+        let Some(at) = self
+            .types
+            .iter()
+            .position(|t| *t == std::any::TypeId::of::<T>())
+        else {
+            panic!(
+                "template `{}` doesn't give `{}`",
+                self.template,
+                std::any::type_name::<T>()
+            );
+        };
+        self.values[at] = Some(Box::new(value));
+    }
+}
+
+/// What a bulk spawn writes each row from.
+pub(crate) trait RowSource {
+    /// Before row `i` is begun: whatever may panic happens here, so no row is left half written.
+    fn prepare(&mut self, i: usize);
+    /// Writes the row's components in the template's order.
+    fn write(&mut self, writer: &mut crate::bundle::BundleWriter<'_, '_>);
+}
+
+/// A template's values, with a per-entity edit laid over each row.
+struct Edited<'a, F> {
+    row: TemplateRow<'a>,
+    writing: Vec<crate::reflect::RowWriting>,
+    defaults: Vec<Value>,
+    edit: F,
+}
+
+impl<F: FnMut(usize, &mut TemplateRow<'_>)> RowSource for Edited<'_, F> {
+    fn prepare(&mut self, i: usize) {
+        (self.edit)(i, &mut self.row);
+    }
+
+    fn write(&mut self, writer: &mut crate::bundle::BundleWriter<'_, '_>) {
+        for (k, writing) in self.writing.iter().enumerate() {
+            match self.row.values[k].take() {
+                Some(value) => (writing.from_any)(value, writer),
+                None => (writing.from_value)(&self.defaults[k], writer),
+            }
+        }
+    }
+}
+
+impl World {
+    /// Makes `count` entities from a template, its compiled values written straight into chunks of
+    /// its one archetype. Hooks and observers see them as they see any spawn.
+    pub fn spawn_template(
+        &mut self,
+        name: &str,
+        count: usize,
+    ) -> Result<Vec<crate::entity::Entity>, TemplateError> {
+        self.spawn_template_with(name, count, |_, _| {})
+    }
+
+    /// As [`World::spawn_template`], with `edit` setting typed values on each entity as its row is
+    /// written: `|i, row| row.set(Pos(i as f32, 0.0))`.
+    pub fn spawn_template_with(
+        &mut self,
+        name: &str,
+        count: usize,
+        edit: impl FnMut(usize, &mut TemplateRow<'_>),
+    ) -> Result<Vec<crate::entity::Entity>, TemplateError> {
+        let compiled = self
+            .templates
+            .compiled
+            .get(name)
+            .ok_or_else(|| TemplateError::UnknownTemplate {
+                name: name.to_owned(),
+            })?;
+        let ids: Vec<ComponentId> = compiled.components.iter().map(|(id, _)| *id).collect();
+        let defaults: Vec<Value> = compiled.components.iter().map(|(_, v)| v.clone()).collect();
+        let writing: Vec<crate::reflect::RowWriting> = ids
+            .iter()
+            .map(|id| {
+                self.components
+                    .info(*id)
+                    .reflect
+                    .and_then(|r| r.row)
+                    .expect("a template gives plain reflected components")
+            })
+            .collect();
+        let mut source = Edited {
+            row: TemplateRow {
+                template: name,
+                types: writing.iter().map(|w| (w.type_id)()).collect(),
+                values: (0..ids.len()).map(|_| None).collect(),
+            },
+            writing,
+            defaults,
+            edit,
+        };
+        Ok(self.spawn_rows(name, &ids, count, &mut source))
     }
 }

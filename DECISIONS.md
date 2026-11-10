@@ -237,7 +237,10 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - Override paths descend through structs, lists, arrays and tuples, written as the snapshot diff writes them.
 - Shared, const-shared and per-chunk components are refused in traits for now (`TemplateError::Kind`).
 - Unknown keys and repeated keys in a document are refused, so an agent's typo isn't silently dropped.
-- `templates_json` always writes `traits` and `overrides`, and writes `parent` only when there is one. |
+- `templates_json` always writes `traits` and `overrides`, and writes `parent` only when there is one.
+- A per-entity edit runs before its row is begun, so a panic leaves no half-written row. Setting a component the template doesn't give panics, as a type mismatch does elsewhere.
+- Each row decodes the template's `Value`s as it's written, so components needn't be `Clone`. Its cost is measured with step 12's benchmarks.
+- A template's plan is kept by name until the next load. |
 | 2026-11-09 | **ECS rewind, step 9 (the owner's answers):**
 - **History:** one snapshot every fixed step, keeping the last 5 seconds (300 at 60 Hz). Both are configurable.
 - **Eviction:** when the oldest snapshot drops out, it's folded into the next one, which becomes the new base. Nothing is retaken from the world, and every snapshot still in the ring restores.
