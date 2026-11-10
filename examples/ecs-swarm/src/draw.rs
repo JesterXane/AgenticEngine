@@ -3,7 +3,7 @@
 
 use crate::sim::stopwatch;
 use crate::{BurstView, Dot, Flock, HALF_FIELD, Swarm};
-use engine_core::world::Handle;
+use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
@@ -175,12 +175,12 @@ pub fn hud_text(swarm: &Swarm) -> String {
 /// The retained scene: pools of nodes that follow the simulation, outside its state.
 pub struct SwarmView {
     scene: Scene,
-    dots: Vec<Handle>,
+    dots: Vec<NodeId>,
     /// What each dot node last showed: its flock and glow, or hidden.
     dot_shown: Vec<Option<(u32, bool)>>,
     visible_dots: usize,
-    bursts: Vec<Handle>,
-    cells: Vec<(Handle, Handle)>,
+    bursts: Vec<NodeId>,
+    cells: Vec<(NodeId, NodeId)>,
     visible_cells: usize,
     dot_list: Vec<Dot>,
     burst_list: Vec<BurstView>,

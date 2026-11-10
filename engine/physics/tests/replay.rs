@@ -7,7 +7,9 @@
 use engine_core::rng::Pcg32;
 use engine_core::state_hash::{StateHash, StateHasher, state_hash};
 use engine_core::vec::{IVec2, Vec2};
-use engine_core::world::World;
+use engine_ecs::component::Component;
+use engine_ecs::entity::Entity;
+use engine_ecs::world::World;
 use engine_physics::{Aabb, Actor, ActorGrid, SolidBox, Solids, TileMap};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -40,6 +42,9 @@ struct Person {
     chef: bool,
 }
 
+/// A component of the test's ECS world (`DECISIONS.md`, "ECS Phase 6, the engine port").
+impl Component for Person {}
+
 impl StateHash for Person {
     fn hash_state(&self, hasher: &mut StateHasher) {
         self.actor.hash_state(hasher);
@@ -49,9 +54,11 @@ impl StateHash for Person {
 }
 
 struct Kitchen {
-    world: World<Person>,
+    world: World,
+    /// Every entity, in spawn order: the order the old world's slots were visited in.
+    order: Vec<Entity>,
     solids: Solids,
-    grid: ActorGrid,
+    grid: ActorGrid<Entity>,
     counters: Vec<IVec2>,
     target: u32,
     bumps: u32,
@@ -60,7 +67,11 @@ struct Kitchen {
 
 impl StateHash for Kitchen {
     fn hash_state(&self, hasher: &mut StateHasher) {
-        self.world.hash_state(hasher);
+        (self.order.len() as u64).hash_state(hasher);
+        for &e in &self.order {
+            e.index().hash_state(hasher);
+            self.world.get::<Person>(e).expect("alive").hash_state(hasher);
+        }
         self.target.hash_state(hasher);
         self.bumps.hash_state(hasher);
         self.rng.hash_state(hasher);
@@ -84,8 +95,8 @@ fn kitchen() -> Kitchen {
     let solids = Solids::new(boxes, Some(map), 32);
     let mut rng = Pcg32::new(1621, 8);
     let mut world = World::new();
-    world.spawn(
-        Person {
+    let mut order: Vec<Entity> = Vec::new();
+    order.push(world.spawn((Person {
             actor: Actor::new(
                 IVec2::new(30, 30),
                 IVec2::new(10, 12),
@@ -94,25 +105,21 @@ fn kitchen() -> Kitchen {
             ),
             vel: Vec2::ZERO,
             chef: true,
-        },
-        0,
-    );
-    while world.len() < 41 {
+        },)));
+    while order.len() < 41 {
         let pos = IVec2::new(20 + rng.below(280) as i32, 20 + rng.below(180) as i32);
         let actor = Actor::new(pos, IVec2::new(8, 8), PEOPLE, WALLS | COUNTERS);
         if !solids.collides(&actor.aabb(), actor.mask) {
-            world.spawn(
-                Person {
+            order.push(world.spawn((Person {
                     actor,
                     vel: Vec2::ZERO,
                     chef: false,
-                },
-                0,
-            );
+                },)));
         }
     }
     Kitchen {
         world,
+        order,
         solids,
         grid: ActorGrid::new(Aabb::new(IVec2::ZERO, IVec2::new(320, 224)), 32),
         counters: vec![
@@ -129,7 +136,8 @@ fn kitchen() -> Kitchen {
 
 fn step(k: &mut Kitchen) {
     let goal = k.counters[k.target as usize];
-    for (_, p) in k.world.iter_mut() {
+    for &e in &k.order {
+        let p = k.world.get_mut::<Person>(e).expect("alive");
         if p.chef {
             let to = (goal - p.actor.pos).as_vec2();
             if to.length() < 4.0 {
@@ -149,14 +157,16 @@ fn step(k: &mut Kitchen) {
         }
     }
     k.grid.clear();
-    for (h, p) in k.world.iter() {
-        k.grid.insert(h, p.actor.aabb(), p.actor.layer);
+    for &e in &k.order {
+        let p = k.world.get::<Person>(e).expect("alive");
+        k.grid.insert(e, p.actor.aabb(), p.actor.layer);
     }
     let (chef, chef_box) = k
-        .world
+        .order
         .iter()
+        .map(|&e| (e, k.world.get::<Person>(e).expect("alive")))
         .find(|(_, p)| p.chef)
-        .map(|(h, p)| (h, p.actor.aabb()))
+        .map(|(e, p)| (e, p.actor.aabb()))
         .unwrap();
     let near = k.grid.query(&chef_box, PEOPLE);
     k.bumps += near.iter().filter(|&&h| h != chef).count() as u32;
@@ -167,7 +177,8 @@ fn run() -> Vec<(u32, u64)> {
     let mut checkpoints = vec![(0, state_hash(&k))];
     for n in 1..=600 {
         step(&mut k);
-        for (_, p) in k.world.iter() {
+        for &e in &k.order {
+            let p = k.world.get::<Person>(e).expect("alive");
             assert!(
                 !k.solids.collides(&p.actor.aabb(), p.actor.mask),
                 "step {n}"

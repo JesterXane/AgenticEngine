@@ -15,9 +15,9 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 fn the_scripted_playthrough_wins_and_matches_its_golden_checkpoints() {
     let mut sim = Sim::new();
     let checkpoints = replay(&mut sim, &frames(), 60, |sim, frame| sim.step(frame));
-    assert_eq!(sim.state.score, 2, "collected sparks");
-    assert_eq!(sim.state.lives, 2, "took one hit");
-    assert_eq!(sim.state.scenes.top(), Some(&Sc::Win));
+    assert_eq!(sim.score(), 2, "collected sparks");
+    assert_eq!(sim.lives(), 2, "took one hit");
+    assert_eq!(sim.top_scene(), Some(Sc::Win));
     assert_golden(
         &checkpoints,
         &[

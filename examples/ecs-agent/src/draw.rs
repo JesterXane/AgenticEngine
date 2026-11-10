@@ -5,7 +5,7 @@
 
 use crate::sim::{AgentScene, STAGES};
 use ecs_rewind::draw::{FLOOR, fit, floor_point, role_color, wrap};
-use engine_core::world::Handle;
+use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
@@ -236,11 +236,11 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
 /// The retained scene.
 pub struct AgentView {
     scene: Scene,
-    walkers: Vec<Handle>,
-    goods: Vec<Handle>,
+    walkers: Vec<NodeId>,
+    goods: Vec<NodeId>,
     goods_placed: usize,
-    bars: Vec<Handle>,
-    prompt: [Handle; 2],
+    bars: Vec<NodeId>,
+    prompt: [NodeId; 2],
 }
 
 impl Default for AgentView {

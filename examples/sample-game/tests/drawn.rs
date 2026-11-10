@@ -14,7 +14,7 @@ use sample_game::{Sim, VIEW};
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 fn frame(sim: &Sim, alpha: f64) -> Frame {
-    sim.state.render.scene.frame(alpha, VIEW)
+    sim.render().scene.frame(alpha, VIEW)
 }
 
 fn lines(sim: &Sim) -> Vec<String> {
@@ -32,7 +32,7 @@ fn has_text(lines: &[String], id: u32) -> bool {
 #[test]
 fn the_first_step_draws_every_tile_entity_and_the_hud() {
     let sim = sim_at(1);
-    let level = &sim.state.level;
+    let level = sim.level();
     let solid = (0..level.height as i64)
         .flat_map(|y| (0..level.width as i64).map(move |x| (x, y)))
         .filter(|&(x, y)| level.solid(x, y))
@@ -91,7 +91,7 @@ fn the_player_blinks_while_safe_after_a_hit() {
 fn the_view_is_the_camera_and_moves_are_interpolated() {
     let sim = sim_at(30);
     let at_one = frame(&sim, 1.0);
-    let expected = View::from_camera(&sim.state.camera);
+    let expected = View::from_camera(sim.camera());
     let probe = at_one.world.view.apply(expected.center);
     assert_eq!(
         probe,
@@ -111,7 +111,7 @@ fn the_render_state_stays_out_of_the_simulation_hash() {
     use engine_core::state_hash::state_hash;
     let mut sim = sim_at(30);
     let before = state_hash(&sim);
-    sim.state.render = Default::default();
+    sim.reset_render();
     assert_eq!(state_hash(&sim), before);
 }
 

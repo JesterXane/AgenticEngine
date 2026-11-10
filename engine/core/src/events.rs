@@ -1,8 +1,8 @@
 //! Event queues (`DECISIONS.md`, "Event queues").
 //!
 //! - [`Events`]: a queue inside the simulation. Systems send during a step, and later systems
-//!   in the same step read every event in send order (reading doesn't consume). The schedule
-//!   clears registered queues when the step ends, so nothing carries over.
+//!   in the same step read every event in send order (reading doesn't consume). The game clears
+//!   a queue once a step (an ECS game in a system of its own), so nothing carries over.
 //! - [`Outbox`]: events leaving the simulation, such as sounds, which the host drains after
 //!   each frame (Meat Grinder's `drainSounds`). It keeps only the latest `cap` events, so it
 //!   can't grow while nothing drains it.

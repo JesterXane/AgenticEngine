@@ -4,7 +4,7 @@
 
 use crate::show::{Dot, Kind, Show};
 use crate::Scene;
-use engine_core::world::Handle;
+use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
@@ -145,7 +145,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
 
 pub struct ScaleView {
     drawn: Drawn,
-    dots: Vec<Handle>,
+    dots: Vec<NodeId>,
 }
 
 impl Default for ScaleView {

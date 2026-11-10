@@ -13,7 +13,9 @@ use engine_behavior::path::{
 use engine_core::rng::Pcg32;
 use engine_core::state_hash::{StateHash, StateHasher, state_hash};
 use engine_core::vec::Vec2;
-use engine_core::world::World;
+use engine_ecs::component::Component;
+use engine_ecs::entity::Entity;
+use engine_ecs::world::World;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -58,6 +60,9 @@ struct Walker {
     waits: u32,
 }
 
+/// A component of the test's ECS world (`DECISIONS.md`, "ECS Phase 6, the engine port").
+impl Component for Walker {}
+
 impl StateHash for Walker {
     fn hash_state(&self, hasher: &mut StateHasher) {
         self.pos.hash_state(hasher);
@@ -72,14 +77,20 @@ impl StateHash for Walker {
 
 struct Hall {
     classes: SizeClasses,
-    world: World<Walker>,
+    world: World,
+    /// Every entity, in spawn order: the order the old world's slots were visited in.
+    order: Vec<Entity>,
     step: u32,
 }
 
 impl StateHash for Hall {
     fn hash_state(&self, hasher: &mut StateHasher) {
         self.classes.base().hash_state(hasher);
-        self.world.hash_state(hasher);
+        (self.order.len() as u64).hash_state(hasher);
+        for &e in &self.order {
+            e.index().hash_state(hasher);
+            self.world.get::<Walker>(e).expect("alive").hash_state(hasher);
+        }
         self.step.hash_state(hasher);
     }
 }
@@ -132,6 +143,7 @@ fn hall() -> Hall {
     let base = NavGrid::from_rows(&HALL, StepCosts::default()).unwrap();
     let classes = SizeClasses::new(base, &[0, 1]);
     let mut world = World::new();
+    let mut order: Vec<Entity> = Vec::new();
     let mut rng = Pcg32::new(1621, 21);
     let mut spawned = 0;
     while spawned < 31 {
@@ -157,12 +169,13 @@ fn hall() -> Hall {
             waits: 0,
         };
         plan(&classes, &mut w);
-        world.spawn(w, 0);
+        order.push(world.spawn((w,)));
         spawned += 1;
     }
     Hall {
         classes,
         world,
+        order,
         step: 0,
     }
 }
@@ -171,7 +184,8 @@ fn step(h: &mut Hall) {
     if h.step == 300 {
         h.classes.stamp(DOOR, WALL);
     }
-    for (handle, w) in h.world.iter_mut() {
+    for &handle in &h.order {
+        let w = h.world.get_mut::<Walker>(handle).expect("alive");
         if w.waits > 0 {
             w.waits -= 1;
             if w.waits == 0 {
@@ -231,7 +245,8 @@ fn nobody_plans_through_the_shut_door() {
         step(&mut h);
         if h.step > 300 {
             let door = h.classes.base().index(DOOR.x, DOOR.y);
-            for (_, w) in h.world.iter() {
+            for &e in &h.order {
+                let w = h.world.get::<Walker>(e).expect("alive");
                 assert!(!w.path.contains(&door), "step {}", h.step);
             }
         }

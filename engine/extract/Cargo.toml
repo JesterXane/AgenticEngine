@@ -1,0 +1,12 @@
+[package]
+name = "engine-extract"
+version = "0.1.0"
+description = "Extraction: copies what changed in an ECS world's render components into the renderer's Scene nodes"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The two sides it joins (`DECISIONS.md`, "ECS Phase 6 step 5, extraction").
+engine-ecs = { path = "../ecs" }
+engine-render = { path = "../render", default-features = false }

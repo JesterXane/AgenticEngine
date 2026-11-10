@@ -35,7 +35,7 @@ fn losing_focus_during_play_pauses_the_game() {
     clock.advance(STEP_NS);
     r.frame();
     r.set_focused(false);
-    assert_eq!(r.game().sim().state.scenes.top(), Some(&Sc::Paused));
+    assert_eq!(r.game().sim().top_scene(), Some(Sc::Paused));
     assert_eq!(
         r.game().log().last().map(String::as_str),
         Some("paused: focus lost")
@@ -44,8 +44,8 @@ fn losing_focus_during_play_pauses_the_game() {
     clock.advance(STEP_NS);
     r.frame();
     assert_eq!(
-        r.game().sim().state.scenes.top(),
-        Some(&Sc::Paused),
+        r.game().sim().top_scene(),
+        Some(Sc::Paused),
         "still paused until the player unpauses"
     );
 }

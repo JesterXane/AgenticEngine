@@ -1,16 +1,17 @@
 //! The dynamic actor grid: rebuilt each step from the game's actors, it answers which actors
 //! overlap a box. Actors never block each other; this is how they find each other.
 
-use engine_core::world::Handle;
-
 use crate::aabb::{Aabb, Span};
 
 /// A dense uniform grid over `bounds`, in Meat Grinder's flat `head` and `next` arrays
 /// (`engine/gore/solver.js`, `collideParticles`). Actors outside the bounds are kept in the edge
-/// cells, so they are still found, only more slowly. Results are sorted by handle, so neither
+/// cells, so they are still found, only more slowly. Results are sorted by key, so neither
 /// insertion order nor cell size changes them.
+///
+/// `K` names an actor: any copyable, ordered key, so the grid doesn't depend on how a game stores
+/// its entities (`DECISIONS.md`, "ECS Phase 6, the engine port": an ECS game uses `Entity`).
 #[derive(Clone, Debug)]
-pub struct ActorGrid {
+pub struct ActorGrid<K> {
     x0: i64,
     y0: i64,
     cell: i64,
@@ -22,10 +23,10 @@ pub struct ActorGrid {
     next: Vec<i32>,
     /// Which item each entry lists.
     entry_item: Vec<u32>,
-    items: Vec<(Handle, Span, u32)>,
+    items: Vec<(K, Span, u32)>,
 }
 
-impl ActorGrid {
+impl<K: Copy + Ord> ActorGrid<K> {
     /// An empty grid. Panics if `cell` is below 1.
     pub fn new(bounds: Aabb, cell: i32) -> Self {
         assert!(cell >= 1, "the grid cell must be at least 1 unit: {cell}");
@@ -64,10 +65,10 @@ impl ActorGrid {
     }
 
     /// Adds an actor's box on the layers in `layer`.
-    pub fn insert(&mut self, handle: Handle, aabb: Aabb, layer: u32) {
+    pub fn insert(&mut self, key: K, aabb: Aabb, layer: u32) {
         let item = self.items.len() as u32;
         let s = Span::of(&aabb);
-        self.items.push((handle, s, layer));
+        self.items.push((key, s, layer));
         let (c0, c1, r0, r1) = self.cells(&s);
         for cy in r0..=r1 {
             for cx in c0..=c1 {
@@ -80,8 +81,8 @@ impl ActorGrid {
     }
 
     /// Every actor on a layer in `mask` whose box overlaps `aabb` (touching doesn't count),
-    /// sorted by handle, each once.
-    pub fn query(&self, aabb: &Aabb, mask: u32) -> Vec<Handle> {
+    /// sorted by key, each once.
+    pub fn query(&self, aabb: &Aabb, mask: u32) -> Vec<K> {
         let s = Span::of(aabb);
         let (c0, c1, r0, r1) = self.cells(&s);
         let mut found = Vec::new();
@@ -89,9 +90,9 @@ impl ActorGrid {
             for cx in c0..=c1 {
                 let mut e = self.head[(cy * self.cols + cx) as usize];
                 while e >= 0 {
-                    let (handle, span, layer) = self.items[self.entry_item[e as usize] as usize];
+                    let (key, span, layer) = self.items[self.entry_item[e as usize] as usize];
                     if layer & mask != 0 && span.overlaps(&s) {
-                        found.push(handle);
+                        found.push(key);
                     }
                     e = self.next[e as usize];
                 }

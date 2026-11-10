@@ -3,7 +3,7 @@
 
 use crate::sim::{HotScene, STAGES};
 use ecs_rewind::draw::{FLOOR, fit, floor_point, role_color};
-use engine_core::world::Handle;
+use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
@@ -212,8 +212,8 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
 
 pub struct HotView {
     scene: Scene,
-    walkers: Vec<Handle>,
-    goods: Vec<Handle>,
+    walkers: Vec<NodeId>,
+    goods: Vec<NodeId>,
     goods_placed: usize,
 }
 

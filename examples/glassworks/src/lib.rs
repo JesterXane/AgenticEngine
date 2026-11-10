@@ -15,7 +15,7 @@
 pub mod host;
 
 use engine_core::math;
-use engine_core::world::Handle;
+use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::bloom::Bloom;
 use engine_render::color::Color;
@@ -1069,7 +1069,7 @@ struct Build<'a> {
 }
 
 impl Build<'_> {
-    fn mesh(&mut self, layer: i32, mesh: MeshId, at: (f64, f64), node: Option<GiNode>) -> Handle {
+    fn mesh(&mut self, layer: i32, mesh: MeshId, at: (f64, f64), node: Option<GiNode>) -> NodeId {
         self.mesh_tinted(layer, mesh, at, Color::WHITE, node)
     }
 
@@ -1080,7 +1080,7 @@ impl Build<'_> {
         at: (f64, f64),
         tint: Color,
         node: Option<GiNode>,
-    ) -> Handle {
+    ) -> NodeId {
         let visual = Visual::Mesh { mesh, tint };
         let handle = self
             .scene
@@ -1090,7 +1090,7 @@ impl Build<'_> {
     }
 
     /// A soft glow of `size` at `at`: its own light, not lit by anything.
-    fn glow(&mut self, layer: i32, at: (f64, f64), size: f64, color: [f32; 3]) -> Handle {
+    fn glow(&mut self, layer: i32, at: (f64, f64), size: f64, color: [f32; 3]) -> NodeId {
         let visual = Visual::Sprite(Sprite {
             texture: SOFT,
             source: Rect {

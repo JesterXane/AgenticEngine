@@ -13,7 +13,9 @@ use engine_core::math::{cos, sin};
 use engine_core::rng::Pcg32;
 use engine_core::state_hash::{StateHash, StateHasher, state_hash};
 use engine_core::vec::Vec2;
-use engine_core::world::World;
+use engine_ecs::component::Component;
+use engine_ecs::entity::Entity;
+use engine_ecs::world::World;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -51,6 +53,9 @@ struct Animal {
     brain: BrainState,
     intent: Option<Act>,
 }
+
+/// A component of the test's ECS world (`DECISIONS.md`, "ECS Phase 6, the engine port").
+impl Component for Animal {}
 
 impl StateHash for Animal {
     fn hash_state(&self, hasher: &mut StateHasher) {
@@ -118,14 +123,20 @@ fn herd_tree() -> HerdTree {
 
 struct Herd {
     tree: HerdTree,
-    world: World<Animal>,
+    world: World,
+    /// Every entity, in spawn order: the order the old world's slots were visited in.
+    order: Vec<Entity>,
     player: Vec2,
     step: u32,
 }
 
 impl StateHash for Herd {
     fn hash_state(&self, hasher: &mut StateHasher) {
-        self.world.hash_state(hasher);
+        (self.order.len() as u64).hash_state(hasher);
+        for &e in &self.order {
+            e.index().hash_state(hasher);
+            self.world.get::<Animal>(e).expect("alive").hash_state(hasher);
+        }
         self.player.hash_state(hasher);
         self.step.hash_state(hasher);
     }
@@ -135,22 +146,21 @@ fn herd() -> Herd {
     let tree = herd_tree();
     let mut rng = Pcg32::new(SEED, 3);
     let mut world = World::new();
+    let mut order: Vec<Entity> = Vec::new();
     for _ in 0..60 {
-        world.spawn(
-            Animal {
+        order.push(world.spawn((Animal {
                 pos: Vec2::new(rng.range_f64(0.0, 320.0), rng.range_f64(0.0, 240.0)),
                 vel: Vec2::ZERO,
                 hunger: rng.next_f64(),
                 counter: 0,
                 brain: tree.brain(),
                 intent: None,
-            },
-            0,
-        );
+            },)));
     }
     Herd {
         tree,
         world,
+        order,
         player: Vec2::ZERO,
         step: 0,
     }
@@ -160,7 +170,8 @@ fn step(h: &mut Herd) {
     let t = h.step as f64;
     h.player = Vec2::new(160.0 + 120.0 * cos(t * 0.02), 120.0 + 80.0 * sin(t * 0.031));
     // The brain system.
-    for (handle, a) in h.world.iter_mut() {
+    for &handle in &h.order {
+        let a = h.world.get_mut::<Animal>(handle).expect("alive");
         let view = View {
             pos: a.pos,
             hunger: a.hunger,
@@ -175,7 +186,8 @@ fn step(h: &mut Herd) {
         a.intent = h.tree.intent(&a.brain).copied();
     }
     // The game's own systems carry the intents out and report.
-    for (handle, a) in h.world.iter_mut() {
+    for &handle in &h.order {
+        let a = h.world.get_mut::<Animal>(handle).expect("alive");
         let away = a.pos - h.player;
         match a.intent {
             Some(Act::Flee) => {
@@ -257,7 +269,8 @@ fn the_herd_uses_every_action() {
     let mut seen = [false; 4];
     for _ in 0..600 {
         step(&mut h);
-        for (_, a) in h.world.iter() {
+        for &e in &h.order {
+            let a = h.world.get::<Animal>(e).expect("alive");
             if let Some(act) = a.intent {
                 seen[act as usize] = true;
             }

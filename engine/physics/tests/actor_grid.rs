@@ -3,7 +3,6 @@
 
 use engine_core::rng::Pcg32;
 use engine_core::vec::IVec2;
-use engine_core::world::{Handle, World};
 use engine_physics::{Aabb, Actor, ActorGrid};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -39,18 +38,57 @@ fn random_actor(rng: &mut Pcg32) -> Actor {
     )
 }
 
-fn rebuild(grid: &mut ActorGrid, world: &World<Actor>) {
-    grid.clear();
-    for (handle, actor) in world.iter() {
-        grid.insert(handle, actor.aabb(), actor.layer);
+/// The actors, keyed by plain numbers as the grid's tests do (`DECISIONS.md`, "ECS Phase 6, the
+/// engine port"): a key is a slot, and a removed actor's slot stays empty, so keys aren't reused.
+#[derive(Default)]
+struct Actors(Vec<Option<Actor>>);
+
+impl Actors {
+    fn spawn(&mut self, actor: Actor) -> u32 {
+        self.0.push(Some(actor));
+        (self.0.len() - 1) as u32
+    }
+
+    fn despawn(&mut self, key: u32) {
+        self.0[key as usize] = None;
+    }
+
+    fn contains(&self, key: u32) -> bool {
+        self.0.get(key as usize).is_some_and(Option::is_some)
+    }
+
+    fn get(&self, key: u32) -> Option<&Actor> {
+        self.0.get(key as usize).and_then(Option::as_ref)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (u32, &Actor)> {
+        self.0
+            .iter()
+            .enumerate()
+            .filter_map(|(k, a)| a.as_ref().map(|a| (k as u32, a)))
+    }
+
+    fn len(&self) -> usize {
+        self.iter().count()
+    }
+
+    fn keys(&self) -> Vec<u32> {
+        self.iter().map(|(k, _)| k).collect()
     }
 }
 
-fn brute_force(world: &World<Actor>, query: &Aabb, mask: u32) -> Vec<Handle> {
-    let mut out: Vec<Handle> = world
+fn rebuild(grid: &mut ActorGrid<u32>, world: &Actors) {
+    grid.clear();
+    for (key, actor) in world.iter() {
+        grid.insert(key, actor.aabb(), actor.layer);
+    }
+}
+
+fn brute_force(world: &Actors, query: &Aabb, mask: u32) -> Vec<u32> {
+    let mut out: Vec<u32> = world
         .iter()
         .filter(|(_, a)| a.layer & mask != 0 && a.aabb().overlaps(query))
-        .map(|(h, _)| h)
+        .map(|(k, _)| k)
         .collect();
     out.sort();
     out
@@ -60,9 +98,9 @@ fn brute_force(world: &World<Actor>, query: &Aabb, mask: u32) -> Vec<Handle> {
 fn queries_equal_brute_force_and_come_back_sorted() {
     let mut rng = Pcg32::new(85, 1);
     for case in 0..300 {
-        let mut world = World::new();
+        let mut world = Actors::default();
         for _ in 0..60 {
-            world.spawn(random_actor(&mut rng), 0);
+            world.spawn(random_actor(&mut rng));
         }
         // Grid bounds smaller than the actors' spread: items outside still answer.
         let cell = [1, 8, 32, 500][case % 4];
@@ -79,18 +117,18 @@ fn queries_equal_brute_force_and_come_back_sorted() {
 }
 
 #[test]
-fn a_despawned_handle_is_never_returned() {
+fn a_despawned_actor_is_never_returned() {
     let mut rng = Pcg32::new(86, 1);
-    let mut world = World::new();
+    let mut world = Actors::default();
     let mut grid = ActorGrid::new(b(0, 0, 200, 200), 16);
     let everything = b(-1000, -1000, 3000, 3000);
     for step in 0..200 {
         if world.len() < 40 || rng.below(2) == 0 {
-            world.spawn(random_actor(&mut rng), 0);
+            world.spawn(random_actor(&mut rng));
         }
-        let handles: Vec<Handle> = world.handles().collect();
-        if !handles.is_empty() && rng.below(2) == 0 {
-            let gone = handles[rng.below(handles.len() as u32) as usize];
+        let keys = world.keys();
+        if !keys.is_empty() && rng.below(2) == 0 {
+            let gone = keys[rng.below(keys.len() as u32) as usize];
             world.despawn(gone);
         }
         rebuild(&mut grid, &world);
@@ -106,25 +144,22 @@ fn a_despawned_handle_is_never_returned() {
 
 #[test]
 fn touching_actors_dont_overlap_and_layers_filter() {
-    let mut world = World::new();
-    let chef = world.spawn(Actor::new(IVec2::new(0, 0), IVec2::new(10, 10), CHEF, 0), 0);
-    let diner = world.spawn(
-        Actor::new(IVec2::new(10, 0), IVec2::new(10, 10), DINER, 0),
-        0,
-    );
-    let prop = world.spawn(Actor::new(IVec2::new(5, 5), IVec2::new(10, 10), PROP, 0), 0);
+    let mut world = Actors::default();
+    let chef = world.spawn(Actor::new(IVec2::new(0, 0), IVec2::new(10, 10), CHEF, 0));
+    let diner = world.spawn(Actor::new(IVec2::new(10, 0), IVec2::new(10, 10), DINER, 0));
+    let prop = world.spawn(Actor::new(IVec2::new(5, 5), IVec2::new(10, 10), PROP, 0));
     let mut grid = ActorGrid::new(b(0, 0, 100, 100), 10);
     rebuild(&mut grid, &world);
     let chef_box = world.get(chef).unwrap().aabb();
     assert_eq!(grid.query(&chef_box, u32::MAX), [chef, prop]);
-    assert_eq!(grid.query(&chef_box, DINER), Vec::<Handle>::new());
+    assert_eq!(grid.query(&chef_box, DINER), Vec::<u32>::new());
     assert_eq!(grid.query(&b(9, 0, 2, 2), DINER | CHEF), [chef, diner]);
 }
 
 #[test]
 fn clearing_empties_the_grid() {
-    let mut world = World::new();
-    let h = world.spawn(Actor::new(IVec2::ZERO, IVec2::new(4, 4), CHEF, 0), 0);
+    let mut world = Actors::default();
+    let h = world.spawn(Actor::new(IVec2::ZERO, IVec2::new(4, 4), CHEF, 0));
     let mut grid = ActorGrid::new(b(0, 0, 64, 64), 8);
     grid.insert(h, b(0, 0, 4, 4), CHEF);
     assert_eq!(grid.len(), 1);
@@ -136,5 +171,5 @@ fn clearing_empties_the_grid() {
 #[test]
 #[should_panic(expected = "cell")]
 fn a_cell_size_below_1_is_refused() {
-    let _ = ActorGrid::new(b(0, 0, 10, 10), 0);
+    let _ = ActorGrid::<u32>::new(b(0, 0, 10, 10), 0);
 }

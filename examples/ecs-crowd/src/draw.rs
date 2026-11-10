@@ -3,7 +3,7 @@
 //! the numbers. Everything is made in code.
 
 use crate::sim::{BAND_NAMES, Crowd, DECLARED_HZ, Dot, HALF_FIELD, LOD_HZ, LOD_MARGIN};
-use engine_core::world::Handle;
+use engine_render::scene::NodeId;
 use engine_ecs::lod::Band;
 use engine_ecs::schedule::Phase;
 use engine_render::atlas::AtlasBuilder;
@@ -378,17 +378,17 @@ pub fn lane_rects(boxes: &[LaneBox], lanes: usize) -> Vec<LaneRect> {
 /// The retained scene: pools of nodes that follow the simulation, outside its state.
 pub struct CrowdView {
     scene: Scene,
-    dots: Vec<Handle>,
+    dots: Vec<NodeId>,
     shown: Vec<Option<usize>>,
     visible_dots: usize,
-    camera_marks: Vec<(Handle, f32, f32)>,
+    camera_marks: Vec<(NodeId, f32, f32)>,
     /// How many ring marks there are, each an outline under a fill.
     ring_count: usize,
     /// The marks ahead of the camera, each an outline under a fill.
-    heading: Vec<Handle>,
-    boxes: Vec<Handle>,
-    lane_backs: Vec<Handle>,
-    panel: Vec<Handle>,
+    heading: Vec<NodeId>,
+    boxes: Vec<NodeId>,
+    lane_backs: Vec<NodeId>,
+    panel: Vec<NodeId>,
     sync_ms: f64,
 }
 

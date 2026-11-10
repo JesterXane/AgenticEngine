@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgenticEngine sample game</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <script type="module">
+    // The sample game; with `?stop=<step>`, the scripted playthrough held at that step, for
+    // `cargo xtask web-sample` (ECS Phase 6's showcase). The game starts itself when its module
+    // loads; the module is on `window.__showcase` for the driver to count steps.
+    import { loadEngine } from './ecs-loader.js';
+
+    try {
+      const { glue, build } = await loadEngine('sample_game');
+      window.__showcase = glue;
+      window.__showcaseBuild = build;
+    } catch (error) {
+      // winit's web event loop returns control by throwing, which isn't a failure.
+      if (!String(error).includes('Using exceptions for control flow')) {
+        window.__ecsCheck = `error=${error}`;
+      }
+    }
+  </script>
+</body>
+</html>

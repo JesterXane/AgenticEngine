@@ -10,7 +10,7 @@ use crate::sim::{
     Villager, bell_step,
 };
 use crate::{DESPAWN_STEP, REFUSE_STEP};
-use engine_core::world::Handle;
+use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
@@ -934,7 +934,7 @@ pub fn set_overlay(renderer: &mut Renderer, on: bool) -> Result<(), String> {
 /// One relation drawn between two villagers, as the nodes it's made of.
 struct Link {
     ends: (usize, usize),
-    nodes: Vec<Handle>,
+    nodes: Vec<NodeId>,
     /// Each node's size, to remake its sprite with another tint.
     sizes: Vec<(f64, f64)>,
 }
@@ -943,23 +943,23 @@ struct Link {
 pub struct FamilyView {
     scene: Scene,
     made: bool,
-    nodes: Vec<Handle>,
-    names: Vec<Handle>,
-    lineage: Vec<(usize, Vec<Handle>)>,
+    nodes: Vec<NodeId>,
+    names: Vec<NodeId>,
+    lineage: Vec<(usize, Vec<NodeId>)>,
     friends: Vec<Link>,
     /// The debts' routes, kept to place the refusal's label clear of them.
     debt_routes: Vec<DebtPath>,
     /// Each villager's dot and name on the web's ring.
-    web: Vec<(Handle, Handle)>,
+    web: Vec<(NodeId, NodeId)>,
     debts: Vec<Link>,
-    refused: Handle,
-    walkers: Vec<(Handle, Handle)>,
+    refused: NodeId,
+    walkers: Vec<(NodeId, NodeId)>,
     /// Each villager's home, as its outline then its inside.
-    homes: Vec<Handle>,
+    homes: Vec<NodeId>,
     /// The refusal's plate and label.
-    refusal_label: [Handle; 2],
+    refusal_label: [NodeId; 2],
     /// A ring per villager, shown while they've just arrived or left.
-    rings: Vec<Handle>,
+    rings: Vec<NodeId>,
 }
 
 impl Default for FamilyView {
@@ -1249,7 +1249,7 @@ impl FamilyView {
         self.debt_routes = debt_paths(&debts, &people);
         for (&(from, to), path) in debts.iter().zip(self.debt_routes.clone()) {
             let mut sizes = Vec::new();
-            let mut nodes: Vec<Handle> = path
+            let mut nodes: Vec<NodeId> = path
                 .dashes
                 .iter()
                 .map(|&((x, y), length, angle)| {

@@ -19,6 +19,10 @@ path = "src/main.rs"
 name = "look-test-bench"
 path = "src/bench_main.rs"
 
+[[bin]]
+name = "look-test-shots"
+path = "src/shots.rs"
+
 [dependencies]
 # Deterministic sine and cosine for the camera and the cart.
 engine-core = { path = "../../engine/core" }

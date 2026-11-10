@@ -688,6 +688,7 @@ name = "engine-behavior"
 version = "0.1.0"
 dependencies = [
  "engine-core",
+ "engine-ecs",
  "wasm-bindgen-test",
 ]
 
@@ -727,6 +728,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-extract"
+version = "0.1.0"
+dependencies = [
+ "engine-ecs",
+ "engine-render",
+]
+
+[[package]]
 name = "engine-host"
 version = "0.1.0"
 dependencies = [
@@ -751,6 +760,7 @@ name = "engine-physics"
 version = "0.1.0"
 dependencies = [
  "engine-core",
+ "engine-ecs",
  "wasm-bindgen-test",
 ]
 
@@ -2557,6 +2567,8 @@ name = "sample-game"
 version = "0.1.0"
 dependencies = [
  "engine-core",
+ "engine-ecs",
+ "engine-extract",
  "engine-host",
  "engine-platform",
  "engine-render",
