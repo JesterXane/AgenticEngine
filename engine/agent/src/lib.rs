@@ -11,12 +11,14 @@
 mod access;
 mod reads;
 mod snapshots;
+mod time;
 mod tx;
 mod watch;
 
 pub use access::{Approval, Scope, SessionId};
 pub use reads::register_reads;
 pub use snapshots::register_snapshots;
+pub use time::{TimeControl, register_time};
 pub use tx::{JOURNAL_KEPT, register_tx};
 pub use watch::register_watch;
 
@@ -137,6 +139,7 @@ pub struct AgentState {
     pub(crate) watches: watch::Watches,
     pub(crate) snapshots: engine_ecs::snapshot::Snapshots,
     pub(crate) journal: tx::Journal,
+    pub(crate) time: time::TimeControl,
 }
 
 impl Default for AgentState {
@@ -144,6 +147,7 @@ impl Default for AgentState {
         AgentState {
             watches: watch::Watches::default(),
             journal: tx::Journal::default(),
+            time: time::TimeControl::default(),
             snapshots: engine_ecs::snapshot::Snapshots::new(
                 engine_ecs::snapshot::SnapshotConfig::default(),
             ),
@@ -583,6 +587,27 @@ impl Service {
             },
             pending,
         ));
+    }
+
+    /// Whether an agent has paused play. A host that honours it runs no fixed steps while paused,
+    /// except those [`Service::take_step`] hands out.
+    pub fn is_paused(&self) -> bool {
+        self.state.time.paused
+    }
+
+    /// Takes one step an agent owed with `time.step`, if any: true means the host runs one fixed step.
+    pub fn take_step(&mut self) -> bool {
+        let time = &mut self.state.time;
+        if time.steps_owed == 0 {
+            return false;
+        }
+        time.steps_owed -= 1;
+        true
+    }
+
+    /// The pause state, for the host's agent panel.
+    pub fn time(&self) -> TimeControl {
+        self.state.time
     }
 
     /// The requests waiting for the person's answer, for the game window's prompt.

@@ -232,7 +232,11 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - `Handle::send` stays the host's own trusted channel, which never waits for approval. The game's own tools and tests use it, and transports send as a session.
 - **The token's randomness:** it comes from two SipHash outputs under the standard library's per-process random keys, mixed with the time and process id. It's not confirmed to be cryptographic-grade, which is accepted for a loopback-only dev server. Its file is `<temp>/agenticengine-agent-<pid>.token`, mode 0600 on Unix. On Windows the temp folder is per-user, by my understanding, not confirmed.
 - An approval's one-line summary counts the dry run's changed components, spawned and despawned entities. The full diff rides with it.
-- Closing a session refuses its waiting requests, and its later ones. |
+- Closing a session refuses its waiting requests, and its later ones.
+
+**My judgment, not asked, in building step 8:**
+- `time.pause {"paused": false}` resumes play rather than adding a third op. Resuming drops owed steps.
+- `time.step` is refused unless play is paused. Steps are owed to the host, which takes them with `Service::take_step`, since the service can't drive the host's loop. |
 | 2026-11-10 | **ECS agent snapshots and transactions, Phase 4 steps 5 and 6 (the owner's answers):**
 - **Snapshots:** `snapshot.take` returns an index. An agent holds up to 64; the 65th is refused until `snapshot.clear` drops them all. `snapshot.diff {from, to}` gives the JSON diff.
 - **Edits:** a transaction is a list of edits applied in order:

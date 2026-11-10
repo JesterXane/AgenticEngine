@@ -1191,3 +1191,14 @@ Tests: `engine/ecs/tests/edit.rs`, `engine/agent/tests/tx.rs`.
 - **Who sent it:** `OpContext::who` is the session's name, or "host", and `tx.commit` journals it.
 
 Tests: `engine/agent/tests/access.rs`.
+
+## time.pause and time.step (`engine-agent`, Phase 4 step 8)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS Phase 4 plan" step 8), with step 7's control scope.
+
+- **The ops:** both are `Scope::Control`, so a session's first one asks for approval, which then holds. Both answer `{"paused", "steps_owed"}`.
+  - `time.pause` pauses play, and `time.pause {"paused": false}` resumes it, dropping owed steps.
+  - `time.step {count?}` owes the host `count` single steps, 1 by default, and is refused unless play is paused.
+- **The host's side:** the service holds the state and the host honours it. Each frame the host checks `Service::is_paused()`; while paused, it runs a fixed step only when `take_step()` returns true. `time()` gives the state for the agent panel.
+
+Tests: `engine/agent/tests/time.rs`.
