@@ -721,12 +721,13 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         // The sky up a skylight's shaft, one unit wide, stretched across each opening.
         (
             SKY_PATCH,
+            // Its bottom at 0, placed at the ceiling's underside: up the shaft only.
             rect(
                 0.0,
-                -520.0,
+                -320.0,
                 1.0,
-                -200.0,
-                down(-520.0, -200.0, [0.42, 0.55, 0.80], [0.85, 0.90, 1.0]),
+                0.0,
+                down(-320.0, 0.0, [0.16, 0.30, 0.62], [0.62, 0.74, 0.92]),
             ),
         ),
         // A block of blue-green glazed tiles by the furnace, to show its colour bouncing.
@@ -842,11 +843,11 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             LANTERN,
             shape(
                 &[
-                    (-7.0, -12.0),
-                    (7.0, -12.0),
-                    (9.0, 8.0),
-                    (0.0, 14.0),
-                    (-9.0, 8.0),
+                    (-11.0, -19.0),
+                    (11.0, -19.0),
+                    (14.0, 12.0),
+                    (0.0, 22.0),
+                    (-14.0, 12.0),
                 ],
                 Paint::Solid(Color::linear(1.0, 0.85, 0.55, 1.0)),
             ),
@@ -1290,8 +1291,12 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
             mesh: SKY_PATCH,
             tint: Color::WHITE,
         };
+        // Up from the ceiling's highest underside across the opening, so none hangs into the room.
+        let top = (0..=8)
+            .map(|k| ceiling_at(x0 + (x1 - x0) * k as f64 / 8.0))
+            .fold(f64::MAX, f64::min);
         let at = Transform {
-            translation: (x0, 0.0),
+            translation: (x0, top),
             rotation: 0.0,
             scale: (x1 - x0, 1.0),
         };
@@ -1499,8 +1504,27 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     );
     let glaze = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
         .albedo(Color::linear(0.05, 0.75, 0.8, 1.0));
-    let glazed_at = (GLAZED_CEILING.0, ceiling_at(GLAZED_CEILING.0) - 4.0);
-    let glazed = b.mesh(PROP_LAYER, GLAZE, glazed_at, Some(glaze));
+    // From above the ceiling's highest underside across it down past its lowest, so it lines
+    // the ceiling with no gap (the rock covers what's inside it).
+    let under = |k: usize| {
+        ceiling_at(GLAZED_CEILING.0 - GLAZED_CEILING.1 + GLAZED_CEILING.1 * k as f64 / 8.0)
+    };
+    let low = (0..=16).map(under).fold(f64::MIN, f64::max);
+    let high = (0..=16).map(under).fold(f64::MAX, f64::min);
+    let glazed_at = (GLAZED_CEILING.0, low + 2.0);
+    let visual = Visual::Mesh {
+        mesh: GLAZE,
+        tint: Color::WHITE,
+    };
+    let at = Transform {
+        translation: (glazed_at.0, high - 2.0),
+        rotation: 0.0,
+        scale: (1.0, (glazed_at.1 + 16.0 - (high - 2.0)) / 16.0),
+    };
+    let glazed = b.scene.add(Pass::World, None, PROP_LAYER, visual, at);
+    b.scene
+        .set_gi(glazed, Some(glaze))
+        .expect("a valid GI node");
     // Seen as its glaze, not GI's dark rock inside.
     b.scene.set_lit(glazed, 0.8);
     // The side port toward the stained glass, and its glow: the furnace's light that the screen
@@ -1580,18 +1604,18 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     for (x, size) in [(1060.0, 90.0), (1250.0, 70.0), (1640.0, 80.0)] {
         b.stone(x, size);
     }
-    // A big stone out of the water, in front of the raft's path at the cistern's right end: in
+    // A big stone out of the water at the cistern's right end, behind the water's surface: in
     // the air, its normal map shows the lantern's side lit and the far side dark (3b-GI M7).
-    b.stone_on(1810.0, 170.0, CISTERN.2 + 60.0, WATER_LAYER + 1);
+    b.stone_on(1810.0, 170.0, CISTERN.2 + 60.0, STONE_LAYER);
     let raft = raft_at(time);
     b.mesh(PROP_LAYER, RAFT, raft, Some(GiNode::none()));
-    // On the raft: the lantern's shape reaches 14 below its middle, the raft's top is 6 above its.
-    let lantern_at = (raft.0, raft.1 - 6.0 - 14.0);
+    // On the raft: the lantern's shape reaches 22 below its middle, the raft's top is 6 above its.
+    let lantern_at = (raft.0, raft.1 - 6.0 - 22.0);
     let lantern = b.mesh_tinted(
         PROP_LAYER,
         LANTERN,
         lantern_at,
-        Color::linear(3.0, 2.2, 1.1, 1.0),
+        Color::linear(6.0, 4.4, 2.0, 1.0),
         Some(GiNode::none()),
     );
     b.scene.set_lit(lantern, 0.0);
