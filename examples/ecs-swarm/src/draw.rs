@@ -202,10 +202,7 @@ fn view_center() -> (f64, f64) {
 impl SwarmView {
     pub fn new() -> SwarmView {
         let mut scene = Scene::new();
-        scene.teleport_view(View {
-            center: view_center(),
-            zoom: 1.0,
-        });
+        scene.teleport_view(View::new(view_center(), 1.0));
         scene.add(
             Pass::Screen,
             None,

@@ -406,10 +406,7 @@ fn view_center() -> (f64, f64) {
 impl CrowdView {
     pub fn new() -> CrowdView {
         let mut scene = Scene::new();
-        scene.teleport_view(View {
-            center: view_center(),
-            zoom: 1.0,
-        });
+        scene.teleport_view(View::new(view_center(), 1.0));
         let mut panel = Vec::new();
         let texts = [
             (TITLE_TEXT, (PANEL_X, 16.0)),
