@@ -43,6 +43,9 @@ enum Action {
     Loom,
     /// The ECS's two web builds, run in the pinned Chrome.
     WebEcs,
+    /// [`old_ecs_uses`]: no source names the deleted world or schedule (`DECISIONS.md`, "ECS Phase
+    /// 6, the engine port").
+    OldEcsBan,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -210,6 +213,10 @@ fn check_steps() -> Vec<Step> {
         action: Action::Cargo(parts.concat()),
     };
     vec![
+        Step {
+            name: "old ECS ban",
+            action: Action::OldEcsBan,
+        },
         cargo("format", &[&["fmt", "--all", "--check"]]),
         cargo(
             "clippy native",
@@ -398,6 +405,58 @@ fn hotreload_libs() -> Result<(), String> {
     Ok(())
 }
 
+/// The deleted modules' paths, built here so this file doesn't name them itself.
+fn old_ecs_paths() -> [String; 2] {
+    let core = "engine_core::";
+    [format!("{core}world"), format!("{core}schedule")]
+}
+
+/// Whether a line of source names the deleted world or schedule.
+fn names_old_ecs(line: &str) -> bool {
+    old_ecs_paths().iter().any(|path| {
+        line.match_indices(path.as_str()).any(|(at, _)| {
+            // The path itself, not a longer name that starts with it.
+            !line[at + path.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        })
+    })
+}
+
+/// Every Rust source line under the repo's crates that names the deleted world or schedule
+/// (`DECISIONS.md`, "ECS Phase 6, the engine port"), as (file, line number). Build output is skipped.
+fn old_ecs_uses(root: &std::path::Path) -> Vec<(std::path::PathBuf, usize)> {
+    let mut found = Vec::new();
+    let mut folders: Vec<std::path::PathBuf> = ["engine", "examples", "xtask", "benches"]
+        .iter()
+        .map(|f| root.join(f))
+        .collect();
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|n| n != "target") {
+                    folders.push(path);
+                }
+            } else if path.extension().is_some_and(|e| e == "rs")
+                && let Ok(text) = std::fs::read_to_string(&path)
+            {
+                for (n, line) in text.lines().enumerate() {
+                    if names_old_ecs(line) {
+                        found.push((path.clone(), n + 1));
+                    }
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 /// The repo root: this crate's parent folder.
 fn root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -488,6 +547,19 @@ fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
                 step.name
             );
             web_threads::run(cargo, &root(), MIRI_TOOLCHAIN)
+        }
+        Action::OldEcsBan => {
+            eprintln!("==> {}: no source names the deleted world or schedule", step.name);
+            let found = old_ecs_uses(&root());
+            if found.is_empty() {
+                Ok(())
+            } else {
+                Err(found
+                    .iter()
+                    .map(|(path, line)| format!("{}:{line}", path.display()))
+                    .collect::<Vec<_>>()
+                    .join(", "))
+            }
         }
         Action::Miri => {
             let args = miri_args();
@@ -939,6 +1011,21 @@ mod tests {
                 "look test web"
             ]
         );
+    }
+
+    #[test]
+    fn the_old_ecs_ban_finds_the_deleted_paths_and_nothing_else() {
+        let [world, schedule] = old_ecs_paths();
+        assert!(names_old_ecs(&format!("use {world}::{{Handle, World}};")));
+        assert!(names_old_ecs(&format!("let s: {schedule}::Schedule<S, I>;")));
+        assert!(!names_old_ecs(&format!("use {world}s::Other;")));
+        assert!(!names_old_ecs("use engine_ecs::world::World;"));
+        assert!(!names_old_ecs("use engine_core::scene::SceneStack;"));
+    }
+
+    #[test]
+    fn check_runs_the_old_ecs_ban_first() {
+        assert_eq!(check_steps()[0].action, Action::OldEcsBan);
     }
 
     #[test]

@@ -5,9 +5,9 @@
 //!   the slot's next entity.
 //! - **[`Location`]** is the 8-byte record of an entity's archetype, chunk and row, giving O(1)
 //!   lookup from a handle to its data.
-//! - **Reuse:** the most recently freed slot first (a stack), as `engine_core::world` does. A
+//! - **Reuse:** the most recently freed slot first (a stack), as engine-core's fat-struct world did (deleted in Phase 6). A
 //!   slot whose generation reaches `u32::MAX` is retired rather than wrapped, so a new handle
-//!   never equals an old one (my judgment, kept from `engine_core::world`).
+//!   never equals an old one (my judgment, kept from that old world).
 
 /// Refers to one entity; stale once that entity is despawned.
 ///

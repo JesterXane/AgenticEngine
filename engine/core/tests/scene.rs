@@ -173,7 +173,7 @@ fn title(s: &mut State, _: &()) {
 }
 
 fn director() -> Director<State, Sc> {
-    Director::check(Sc::NAMES).unwrap();
+    Director::<State, Sc>::check(Sc::NAMES).unwrap();
     Director::new(|s: &mut State| &mut s.scenes)
 }
 
@@ -341,12 +341,4 @@ fn the_stack_hashes_scenes_inboxes_and_order() {
         "the exited outbox is outside the simulation"
     );
     undrained.drain_exited();
-}
-
-#[test]
-fn the_directors_plan_lists_each_scenes_schedule() {
-    assert_eq!(
-        director().plan(),
-        "title:\n1. title\nplay:\n1. play\npause:\n1. pause\ndialog:\n1. dialog\n"
-    );
 }

@@ -62,36 +62,9 @@ Tests:
 - `tests/xxh3.rs` checks all 8,322 XXH3-64 entries of xxHash's sanity vectors (`tests/fixtures/xxh3-64-sanity.txt`, BSD 2-Clause notice included).
 - `tests/state_hash.rs` checks the encoding byte for byte.
 
-## World (`world`)
+## World and scheduler (removed)
 
-**Decided** (Oct 30): Phase 2 step 1 (`DECISIONS.md`, "Phase 2 plan" and "World").
-
-- **`World<E>`** holds the game's own entity struct `E`, one per slot, in a growable array (`new`, `with_capacity`).
-- **`spawn(entity, flags) -> Handle`** and **`despawn(handle) -> Option<E>`**. Despawn is immediate, and the most recently freed slot is reused first (a stack). With none free, the array grows.
-- **`Handle`:** a slot index plus the slot's generation, which goes up each time the slot is freed. `get`, `get_mut`, `flags`, `set_flags` and `contains` treat a stale handle as gone. A slot whose generation reaches `u32::MAX` is retired instead of wrapping, so a new handle never equals an old one (my judgment). Handles implement `StateHash`, so entities can store them.
-- **Flags:** a `u64` per entity, named by the game's own constants, so kinds become flag combinations. Despawn clears them.
-- **Iteration** is in slot order: `iter`, `iter_mut`, `iter_matching(mask)` and `iter_matching_mut(mask)`. An entity matches when every bit of `mask` is set, so mask 0 matches all. `handles()` lists live handles; collect them to despawn while looping.
-- **`StateHash`** covers every slot's generation, flags and entity, then the free stack, since it decides future handles.
-
-Tests: `tests/world.rs` (with a golden hash, native and Wasm) and a unit test for slot retirement.
-
-## Scheduler (`schedule`)
-
-**Decided** (Oct 30): Phase 2 step 2 (`DECISIONS.md`, "Scheduler").
-
-- **Systems:** `System::new(name, f)` wraps `f: fn(&mut S, &I)`, where `S` is the game's own state struct and `I` the step's read-only input (an `InputFrame` for games). Declarations name what it touches: `.reads(&[..])`, `.writes(&[..])`, `.sends(&[queues])`, `.receives(&[queues])`.
-- **`Schedule::builder()`** registers `.queue(name, |s| &mut s.field)` (an `Events<T>` in the state), `.outbox(name)` and `.given(&[resources])`, then takes `.system(..)` or `.systems(..)`. `.build()` returns `Err(Vec<ScheduleError>)` listing every problem, in this order:
-    - duplicate system names, then duplicate queue names;
-    - a queue name that isn't registered;
-    - a queue received before any earlier system sent it (a system's own sends don't count), a queue never sent, or an outbox received by a system;
-    - a queue never received (outboxes are exempt);
-    - a resource read but neither written nor given, then a given resource that a system writes.
-  Each error has a readable `Display` message. `Schedule::build(systems)` is shorthand for a schedule with no registrations.
-- Reading a resource that is written later in the step is allowed, since it sees the previous step's value. Receiving a queue is not.
-- **`run(&mut state, &input)`** runs every system once, in order, then clears the registered queues. `names()` lists the systems. `plan()` lists the registrations, then one line per system with its declarations, for agents and debugging.
-- The declarations are names checked against each other; Rust can't check that a system's function keeps to them.
-
-Tests: `tests/schedule.rs`.
+**Removed Nov 10** (ECS Phase 6, `DECISIONS.md`, "ECS Phase 6, the engine port"). The fat-struct `World<E>`, its `Handle`, and the `Schedule` of `fn(&mut S, &I)` systems are deleted. Games use the ECS (`engine-ecs`, `docs/spec/ecs.md`) and its `Phases`, the renderer names its nodes with `engine_render::scene::NodeId`, and `cargo xtask check` fails on any source that names `engine_core::world` or `engine_core::schedule` again.
 
 ## Event queues (`events`)
 
