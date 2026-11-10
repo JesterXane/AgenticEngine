@@ -345,15 +345,19 @@ impl World {
             }
         }
 
-        let entities: Vec<crate::entity::Entity> = self
-            .archetypes
-            .iter()
-            .flat_map(|a| {
-                a.chunks()
+        // Every live entity, for sparse holders and relation pairs: gathered only when a changed
+        // sparse set or relation needs it, so a delta's cost follows what changed, not the world's
+        // size (the snapshot gate, `DECISIONS.md`, "ECS snapshot benchmarks, step 12").
+        let all = std::cell::OnceCell::new();
+        let entities = || -> &Vec<crate::entity::Entity> {
+            all.get_or_init(|| {
+                self.archetypes
                     .iter()
-                    .flat_map(|c| c.entities(a.layout()).to_vec())
+                    .flat_map(|a| a.chunks().iter().flat_map(|c| c.entities(a.layout())))
+                    .copied()
+                    .collect()
             })
-            .collect();
+        };
 
         let mut sparse = Vec::new();
         for id in self.components.sparse_ids() {
@@ -371,7 +375,7 @@ impl World {
             if !changed {
                 continue;
             }
-            let holders = entities
+            let holders = entities()
                 .iter()
                 .filter_map(|e| {
                     let ticks = self.sparse.ticks_erased(info.type_id, *e)?;
@@ -387,11 +391,12 @@ impl World {
 
         let mut relations = Vec::new();
         for (reflect, version) in self.components.relations.reflections_with_versions() {
-            let pairs: crate::reflect::Pairs = (reflect.pairs)(self, &entities);
-            let changed = match since {
-                None => !pairs.is_empty(),
-                Some(_) => moved(version),
-            };
+            // A delta skips an unmoved relation before collecting its pairs.
+            if since.is_some() && !moved(version) {
+                continue;
+            }
+            let pairs: crate::reflect::Pairs = (reflect.pairs)(self, entities());
+            let changed = since.is_some() || !pairs.is_empty();
             if changed {
                 relations.push(RelationRecord {
                     path: reflect.path,
