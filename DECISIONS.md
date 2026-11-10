@@ -229,6 +229,29 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - **The watch's rows:** its first rows and each poll's re-reads come from one pass with the fields picked once (`rows_each`): 5.5 ms for 2,000 rows against 10.1 to 11.4 ms.
 - **The preview:** 69.3 ms fell to 26.9 ms. What's left is the scratch copy: a base capture of 3.4 ms, then a restore of about 15 to 17 ms that writes a save and loads it.
 - **What still misses 16.7 ms**, measured on the agent's serving alone in the showcase's native run: two frames, both whole-world previews. They're tick 150's `tx.preview` at 34.7 ms, and tick 200's commit, at 36.6 ms, whose approval prompt runs its own preview for the summary. Every other frame's serving peaks at 10.3 ms. Whole-frame times weren't logged per frame. These two are the listed limit for sign-off. |
+| 2026-11-10 | **ECS Phase 7, scale and platform proof (the owner's answers):**
+- **Handheld:** the Deck run is built and ready (a Linux build, and a task that runs the suite and saves a device baseline), and its results are marked unverified until the owner runs it on a Deck. Nothing stands in for a Deck.
+- **Web:** the full comparison runs on the web. engine-ecs, bevy_ecs and hecs are built to wasm and timed in the same page in headless Chrome, single-thread and threaded, with the same 10% floor. flecs_ecs's relation benchmark stays native.
+- **Sizes:** every scenario runs at 10K, 100K and 1M, relations included (10M pairs at 1M). Where something can't fit, such as wasm32's 4 GiB, the limits report says so.
+- **Realistic scenes:** two new scenes, each timed per frame at the three sizes against the 0.5 ms ECS-overhead budget:
+  - a stand-in village: minds split hot and cold, LOD bands, sleeping and signals, relation pairs;
+  - a particle-heavy action scene.
+- **Limits:** a limit is the first size where time per entity grows more than 2x over the size below, or where a realistic scene passes 16.7 ms a frame or the 0.5 ms overhead budget. This is judged per scenario and platform. Each limit gets a measured cause, else "cause not found".
+- **Showcase:** the two realistic scenes rendered at the three sizes, natively and on the web, with an overlay of frame time, ECS overhead and entity count. The demo document adds charts of the suite's ratios and the limits report.
+- **Rounds:** 101 at 10K, 31 at 100K, 11 at 1M, using medians and paired ratios as now. The regression check uses the same counts.
+- **Gate scope:** every platform measured gets its own baseline: desktop native, web single-thread, web threaded, and the Deck once run. Each platform's check fails past 5%.
+
+**Step plan (approved):** each step is test-first, with no runs until the owner allows them.
+1. **Sizes and rounds:** every scenario at the three sizes, with baseline lines per size.
+2. **Two engine-only scenarios:** an agent query (against the 2 ms budget) and a warm restart (against 2 s at 100K).
+3. **Per-platform baselines:** the device key gains the build.
+4. **The web compare:** `cargo xtask bench-ecs-web`, single-thread and threaded.
+5. **The Deck:** a Linux build and instructions, its results marked unverified.
+6. **The stand-in village scene.**
+7. **The particle action scene,** with the village in a new `examples/ecs-scale`.
+8. **The limits report:** a generator that writes `docs/reports/ecs-limits-<device>.md`.
+9. **The showcase and its demo document.** |
+| 2026-11-10 | **ECS Phase 7 before Phase 6 (the owner's choice):** after Phase 5's code and demo document, Phase 7 (scale and platform proof) is planned and coded next on the `ecs` branch, with its design questions first. Phase 6, the engine port, keeps waiting for 3b-GI's gate, as "ECS placement" (Nov 4) set. |
 | 2026-11-10 | **ECS Phase 5 showcase, Change the game while it runs (the owner's answers):**
 - **Scene:** a new example, `ecs-hotreload`. The market's components stay in the host, and its systems move into a cdylib crate built twice: v1 as today, and v2, where walkers turn twice as often and merchants are paid double. The timeline swaps v1 for v2 mid-run through `GameLibrary`, and the stills show the same walkers before and after, with the reload's report. In the window, editing the crate and running `cargo build` reloads it live.
 - **Restart and fields:** for the stills, the timeline saves the world, drops it and restores it into a fresh world, the same code path a relaunched process runs; a type that gained a field has it filled from `Default` (tier 2). The window's R key does the real relaunch of the newly built binary, timed against the 2 s target.
