@@ -589,3 +589,28 @@ fn running_unbuilt_phases_panics() {
     let mut world = World::new();
     Phases::new().run_step(&mut world);
 }
+
+#[test]
+fn a_removed_system_stops_running_and_the_rest_rebuild() {
+    #[derive(Default)]
+    struct Runs(Vec<&'static str>);
+    fn first(mut runs: ResMut<Runs>) {
+        runs.0.push("first");
+    }
+    fn second(mut runs: ResMut<Runs>) {
+        runs.0.push("second");
+    }
+
+    let mut world = engine_ecs::world::World::new();
+    world.insert_resource(Runs::default());
+    let mut phases = Phases::new();
+    phases.add(Phase::Physics, first.named("first"));
+    phases.add(Phase::PostPhysics, second.named("second"));
+    phases.build(&mut world).unwrap();
+    phases.run_step(&mut world);
+    assert_eq!(phases.remove(&mut world, "first"), 1);
+    assert_eq!(phases.remove(&mut world, "nobody"), 0);
+    phases.build(&mut world).unwrap();
+    phases.run_step(&mut world);
+    assert_eq!(world.resource::<Runs>().unwrap().0, ["first", "second", "second"]);
+}

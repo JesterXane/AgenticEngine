@@ -1283,3 +1283,21 @@ Tests: `engine/reload/tests/warm.rs`. Relaunching a process is exercised by the 
 - **Version bumps:** a schema change with a version bump still needs its registered migration, as in Phase 3.
 
 Tests: `engine/ecs/tests/layout.rs`.
+
+## Systems from a dylib (`engine-reload`, Phase 5 step 3)
+
+**Decided** Nov 10 (`DECISIONS.md`, "ECS tier 1, systems from a dylib, Phase 5 step 3").
+
+- **What lives where:** the game's component and resource types live in a crate the host links and never reloads. Its systems live in a `cdylib`.
+- **The dylib's side:** `engine_reload::export_systems!(register)` exports `agentic_build_id` and `agentic_register`. `register` adds ordinary typed systems with `Registrar::system(name, phase, system)`, so they keep their access sets and run in parallel.
+- **Loading:** `GameLibrary::new(path)` names the built library, `changed()` says whether the file is newer than the one loaded (the host polls it each second), and `load(&mut world, &mut phases)` (re)loads. In order, `load`:
+  1. copies the file to a fresh temp name;
+  2. opens the copy, and refuses it unless its `build_id()` (a hash of the world type's `TypeId`) matches the host's;
+  3. removes the old library's systems with `Phases::remove`, closes the old library, and registers the new systems;
+  4. rebuilds the phases.
+- **On an error:** the old library and its systems stay. `ReloadError` is `Copy`, `Open`, `NoSymbol`, `BuildMismatch` (a warm restart picks such a build up) or `Build`.
+- **Unloading:** `unload` takes the systems out and closes the library. A `GameLibrary` dropped with systems still registered stays open until the process ends rather than leave them pointing at unloaded code.
+- **`unsafe`:** the crate denies it except in `os`, which holds the OS loader: `LoadLibraryW`, `GetProcAddress` and `FreeLibrary`, or `dlopen`, `dlsym` and `dlclose`.
+- **The ECS's side:** `Schedule::remove(world, name)` and `Phases::remove(world, name)` take a system out, releasing what it registered.
+
+Tests: `engine/reload/tests/dylib.rs`; `engine/ecs/tests/phases.rs` for removal. A reload with a built library is exercised by the showcase.

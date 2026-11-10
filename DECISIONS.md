@@ -229,6 +229,17 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - **The watch's rows:** its first rows and each poll's re-reads come from one pass with the fields picked once (`rows_each`): 5.5 ms for 2,000 rows against 10.1 to 11.4 ms.
 - **The preview:** 69.3 ms fell to 26.9 ms. What's left is the scratch copy: a base capture of 3.4 ms, then a restore of about 15 to 17 ms that writes a save and loads it.
 - **What still misses 16.7 ms**, measured on the agent's serving alone in the showcase's native run: two frames, both whole-world previews. They're tick 150's `tx.preview` at 34.7 ms, and tick 200's commit, at 36.6 ms, whose approval prompt runs its own preview for the summary. Every other frame's serving peaks at 10.3 ms. Whole-frame times weren't logged per frame. These two are the listed limit for sign-off. |
+| 2026-11-10 | **ECS tier 1, systems from a dylib, Phase 5 step 3 (the owner's answers):**
+- **Typed systems:** the dylib registers ordinary typed systems, with their parameters, so access sets and parallelism are kept. The host and the dylib must be built by the same toolchain from the same workspace, checked at load against a build id both embed. A mismatch refuses the reload and suggests a warm restart.
+- **Removing systems:** before unloading, the reload removes the dylib's systems from `Phases` with a new `Phases::remove` by name and drops them. Then it loads the new library and rebuilds.
+- **Noticing a rebuild:** the host polls the built dylib's modified time each second. When it changes, it copies the file to a fresh temp name, so the next build can overwrite it, and reloads at the next frame's sync point.
+
+**My judgment, not asked:**
+- **The build id:** a hash of `TypeId::of::<engine_ecs::world::World>()`, taken in both binaries. Equal ids mean both builds agree on the `TypeId`s the world keys components by, by my understanding of how `TypeId` is derived; not confirmed.
+- **The entry point:** the dylib exports `extern "C"` entry points taking raw pointers to the host's `Phases` and a name list, so only addresses cross the C boundary.
+- **`unsafe`:** it lives only in `engine-reload`'s `os` module: loading a library, looking up a symbol, and unloading. The crate denies `unsafe_code` and allows it only there.
+- **Dropping a loaded library:** a `GameLibrary` dropped with systems still registered stays open until the process ends. `unload` takes the systems out first.
+- **The registration entry point:** it's a Rust-ABI `fn(&mut Registrar)` exported with `#[unsafe(no_mangle)]` by `export_systems!`. That attribute is the one unsafe-marked item a game's systems crate carries. |
 | 2026-11-10 | **ECS Phase 5 plan (the owner's answers):**
 - **Steps:**
   1. **Warm restart:** save the world, with registered camera and editor state, to a temp file. Relaunch the new binary with `--restore <file>`, and load the file before the first step. Measured at 100K entities against 2 s.

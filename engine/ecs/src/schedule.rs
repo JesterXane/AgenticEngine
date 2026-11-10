@@ -1134,6 +1134,24 @@ impl Schedule {
         self.push(config.name, config.body, config.place);
     }
 
+    /// Removes the system with this name, releasing what it registered, so its code can be unloaded
+    /// (`DECISIONS.md`, "ECS tier 1, systems from a dylib, Phase 5 step 3"). It needs a
+    /// [`Schedule::build`] before the schedule runs again. False if no system has the name.
+    pub fn remove(&mut self, world: &mut World, name: &str) -> bool {
+        let Some(at) = self.entries.iter().position(|e| e.name == name) else {
+            return false;
+        };
+        let mut entry = self.entries.remove(at);
+        if let Body::System(system) = &mut entry.body {
+            system.release(world);
+        }
+        for condition in &mut entry.place.conditions {
+            condition.release(world);
+        }
+        self.built = None;
+        true
+    }
+
     /// Adds a system with the whole world to itself, at a sync point, as agent transactions and editor
     /// tools need (`docs/design/ecs.md`, "Structural changes and commands"). Say `.after` or `.before`
     /// on the result to order it.
@@ -2193,6 +2211,18 @@ impl Phases {
             schedule.clear_numbers();
         }
         world.reset_profile_base();
+    }
+
+    /// Removes every system with this name from every phase, as [`Schedule::remove`] does; how many it
+    /// removed. It needs a [`Phases::build`] before they run again.
+    pub fn remove(&mut self, world: &mut World, name: &str) -> usize {
+        let mut removed = 0;
+        for schedule in &mut self.schedules {
+            while schedule.remove(world, name) {
+                removed += 1;
+            }
+        }
+        removed
     }
 
     /// Unregisters every reader in every phase, as [`Schedule::release`] does.
