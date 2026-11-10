@@ -3472,6 +3472,40 @@ const MAX_BLUR: f32 = {max_blur:?};
     )
 }
 
+/// Water's mirrored emission in GI (`DECISIONS.md`, "Water reflections and refraction"; step 3 of
+/// `docs/spec/water.md`): over each water quad in the domain's texels, the emission (`source`, a
+/// copy taken after the inject pass) mirrored about its line, times the reflectance (strength
+/// faded with depth) and the tint, added to emission's colour; alpha, K2's marks, is left as it
+/// is. No ripples or gloss in GI. `params.step` is a texel's UV.
+const GI_WATER_SHADER: &str = r#"
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var source_sampler: sampler;
+
+struct Params {
+    rect: vec4<f32>,
+    step: vec2<f32>,
+    count: f32,
+    amount: f32,
+    taps: array<vec4<f32>, 9>,
+};
+@group(1) @binding(0) var<uniform> params: Params;
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: WaterInstance) -> WaterOut {
+    return water_out(v, i, vec2(0.0), 1.0 / params.step);
+}
+
+@fragment fn fs(in: WaterOut) -> @location(0) vec4<f32> {
+    let depth = in.screen.y - in.line;
+    let mirrored = vec2(in.screen.x, in.line - depth);
+    if mirrored.y < 0.0 {
+        return vec4(0.0);
+    }
+    let e = textureSampleLevel(source, source_sampler, mirrored * params.step, 0.0).rgb;
+    let w = in.look.x * exp(-in.local.y * in.look.y);
+    return vec4(e * in.tint.rgb * w, 0.0);
+}
+"#;
+
 /// The water mirror's parameters: the scene's UV per viewport pixel, the group's rectangle in
 /// its ripple buffer, and its guard band's margin in logical pixels.
 fn water_params(viewport: (f64, f64), rect: [f32; 4], margin: (f64, f64)) -> Vec<u8> {
@@ -4180,6 +4214,8 @@ enum Kind {
     /// mirror over the scene.
     Ripples,
     Mirror,
+    /// Water's mirrored emission, added into a GI domain's emission.
+    GiMirror,
     /// The item kinds writing a velocity target beside their color.
     VelSprites,
     VelMeshes,
@@ -5476,6 +5512,8 @@ pub struct Renderer {
     /// Each rippling water group's ripple buffer, at half its target's size
     /// (`docs/spec/water.md`).
     group_ripples: Vec<Option<Offscreen>>,
+    /// Each GI group with water: a copy of its domain's emission, which the water mirrors.
+    gi_water: Vec<Option<Offscreen>>,
     /// Each moving group's velocity target, its tile maxima and their neighbourhood maxima.
     group_motion: Vec<Option<[Offscreen; 3]>>,
     /// Whether the device has motion blur: not the WebGL2 tier, with float targets and two
@@ -5996,6 +6034,7 @@ impl Renderer {
             group_lights: Vec::new(),
             group_offsets: Vec::new(),
             group_ripples: Vec::new(),
+            gi_water: Vec::new(),
             group_motion: Vec::new(),
             // Motion blur skips the WebGL2 tier (`DECISIONS.md`, "Motion blur"); its velocity
             // target is an `Rg16Float` buffer written beside the color one.
@@ -6339,6 +6378,7 @@ impl Renderer {
             Kind::Distort => format!("{OFFSCREEN_SHADER}{DISTORT_FS}"),
             Kind::Ripples => format!("{}{RIPPLES_SHADER}", water_shader()),
             Kind::Mirror => format!("{}{}", water_shader(), water_mirror_shader()),
+            Kind::GiMirror => format!("{}{GI_WATER_SHADER}", water_shader()),
             Kind::HaloMaskSprites => format!(
                 "{SPRITE_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}{COUNT_FS}{HALO_MASK_SPRITE_FS}"
             ),
@@ -6814,19 +6854,19 @@ impl Renderer {
                 blend: None,
                 samples,
             },
-            Kind::Ripples | Kind::Mirror => PipelineDesc {
+            Kind::Ripples | Kind::Mirror | Kind::GiMirror => PipelineDesc {
                 label: "water",
                 entry: "fs",
                 format,
                 source: &source,
-                layouts: if kind == Kind::Ripples {
-                    &[Some(&self.globals_layout)]
-                } else {
-                    &[
+                layouts: match kind {
+                    Kind::Ripples => &[Some(&self.globals_layout)],
+                    Kind::GiMirror => &[Some(&self.composite_layout), Some(&self.params_layout)],
+                    _ => &[
                         Some(&self.composite_layout),
                         Some(&self.params_layout),
                         Some(&self.composite_layout),
-                    ]
+                    ],
                 },
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: WATER_INSTANCE_BYTES,
@@ -6834,10 +6874,10 @@ impl Renderer {
                     attributes: &water_attributes,
                 })],
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
-                blend: Some(if kind == Kind::Ripples {
-                    ADD
-                } else {
+                blend: Some(if kind == Kind::Mirror {
                     wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+                } else {
+                    ADD
                 }),
                 samples,
             },
@@ -8075,6 +8115,9 @@ impl Renderer {
             w as u64 * h as u64 * layers as u64 * texel
         };
         let mut total = 0;
+        for copy in self.gi_water.iter().flatten() {
+            total += bytes(copy.format, copy.size, 1);
+        }
         for inputs in self.gi_inputs.iter().flatten() {
             let field = [
                 &inputs.seeds[0],
@@ -8619,6 +8662,8 @@ impl Renderer {
         }
         // GI's inject draws, after every pass's own.
         let mut gi_runs: Vec<Option<std::ops::Range<usize>>> = vec![None; groups.len()];
+        // Each GI group's own water, in its domain's texels (`docs/spec/water.md`).
+        let mut gi_water_runs: Vec<std::ops::Range<u32>> = vec![0..0; groups.len()];
         let mut gi_tables: Vec<crate::gi::internal::GiLightTable> =
             vec![Default::default(); groups.len()];
         // Lights injected across a depth gap, per group (M11, D with depth).
@@ -8744,7 +8789,9 @@ impl Renderer {
                             .iter()
                             .map(|m| crate::gi::internal::gi_light_power(m, area, &[]))
                             .sum::<f32>();
+                    let waters = batches.water_instances.len() as u32;
                     let run = batches.append(added);
+                    gi_water_runs[i] = waters..batches.water_instances.len() as u32;
                     let end = more
                         .into_iter()
                         .fold(run.end, |_, extra| batches.append(extra).end);
@@ -9214,6 +9261,20 @@ impl Renderer {
                 params_slots.push(water_params(viewport, layout.rect(), margin));
             }
         }
+        // GI's mirrored emission: the groups with a domain and water, and the slots of their
+        // emission's copy and mirror, over the domain.
+        let gi_waters: Vec<bool> = (0..groups.len())
+            .map(|i| gi_domains[i].is_some() && !gi_water_runs[i].is_empty())
+            .collect();
+        let mut gi_water_slots = vec![(0, 0); groups.len()];
+        for (i, d) in gi_domains.iter().enumerate() {
+            if let (true, Some((_, domain))) = (gi_waters[i], d) {
+                let size = (domain.size.0 as f64, domain.size.1 as f64);
+                gi_water_slots[i] = (params_slots.len(), params_slots.len() + 1);
+                params_slots.push(distort_params(size, ALL));
+                params_slots.push(water_params(size, ALL, (0.0, 0.0)));
+            }
+        }
         // Motion blur: the groups whose sprites or meshes moved over the step.
         let blur = frame.motion_blur;
         let moving: Vec<bool> = (0..groups.len())
@@ -9398,6 +9459,18 @@ impl Renderer {
             GiTarget::Albedo | GiTarget::Transmittance => GI_8BIT_FORMAT,
             GiTarget::Heights => GI_HEIGHTS_FORMAT,
         };
+        if self.gi_water.len() < groups.len() {
+            self.gi_water.resize_with(groups.len(), || None);
+        }
+        for (i, d) in gi_domains.iter().enumerate() {
+            if let (true, Some((_, domain))) = (gi_waters[i], d) {
+                let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+                let slot = &mut self.gi_water[i];
+                fit_offscreen(slot, gpu, layout, sampler, gi_emission, domain.size);
+                self.pipeline(gpu, Kind::Distort, gi_emission, 1);
+                self.pipeline(gpu, Kind::GiMirror, gi_emission, 1);
+            }
+        }
         for (i, d) in gi_domains.iter().enumerate() {
             let Some((index, domain)) = d else {
                 self.gi_inputs[i] = None;
@@ -10028,6 +10101,45 @@ impl Renderer {
                             mask: false,
                         };
                         resources.draw(&mut pass, draws, &setup, timer, &query);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                }
+                // Water's mirrored emission (`docs/spec/water.md`): emission copied, then each
+                // water quad adds what's above its line, mirrored, before the field and cascades.
+                if let Some(copy) = self.gi_water[i].as_ref().filter(|_| gi_waters[i]) {
+                    let format = inputs.emission.texture.format();
+                    let (copied, mirror) = gi_water_slots[i];
+                    costs.push(PassCost::new("gi water", inputs.emission.size));
+                    let query = timer.begin_pass("gi water", &mut encoder);
+                    {
+                        let mut pass = begin_pass(
+                            &mut encoder,
+                            "gi water",
+                            &copy.view,
+                            None,
+                            transparent,
+                            &query,
+                        );
+                        pass.set_pipeline(&self.pipelines[&(Kind::Distort, format, 1)]);
+                        pass.set_bind_group(0, &inputs.emission_bind, &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(copied)]);
+                        pass.set_bind_group(2, &self.no_bloom, &[]);
+                        pass.draw(0..3, 0..1);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                    costs.push(PassCost::new("gi water", inputs.emission.size));
+                    let query = timer.begin_pass("gi water", &mut encoder);
+                    {
+                        let load = wgpu::LoadOp::Load;
+                        let view = &inputs.emission.view;
+                        let mut pass =
+                            begin_pass(&mut encoder, "gi water", view, None, load, &query);
+                        pass.set_pipeline(&self.pipelines[&(Kind::GiMirror, format, 1)]);
+                        pass.set_bind_group(0, &copy.bind_group, &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(mirror)]);
+                        let instances = self.water_instances.as_ref().expect("water instances");
+                        pass.set_vertex_buffer(0, instances.slice(..));
+                        pass.draw(0..4, gi_water_runs[i].clone());
                     }
                     timer.end_in_encoder(&mut encoder, query);
                 }

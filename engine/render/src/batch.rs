@@ -1159,6 +1159,11 @@ fn batch_gi_with<'a>(
         if matches!(item.visual, Visual::Light(_) | Visual::Particles(_)) {
             return Some(Shading::default());
         }
+        // Water comes back as its instances, for its mirrored emission's own pass
+        // (`docs/spec/water.md`); another group's water isn't injected.
+        if matches!(item.visual, Visual::Water(_)) {
+            return inject.is_none().then(Shading::default);
+        }
         let r = role(item, &pass.gi_layers);
         // Injected (M11's option D): only what emits, scaled, occluding nothing.
         if let Some(Injected { art: strength, .. }) = inject {

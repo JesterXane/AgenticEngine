@@ -61,10 +61,30 @@ and the gloss growing with the mirrored distance.
 - **8-bit:** a frame with water always runs the final pass, so there is a scene target to mirror
   from, and the scene target pair is in the scene's format (`Rgba8UnormSrgb` in 8-bit). Ripples and
   refraction drop there; the mirror stays.
-- **Not yet:** the reflection isn't in bloom's source; GI's mirrored emission is step 3.
+- **Not yet:** the reflection isn't in bloom's source.
 
 My details within the owner's choices: the eight-tap gloss and its cap, the line taken straight up
 the quad, the black texture for no ripples, and running the refraction and mirror as one pass.
+
+## GI (step 3)
+
+Reflected light enters GI by mirroring the domain's emission above each water line below it,
+before the field and cascades, in the same frame (`DECISIONS.md`, "Water reflections and
+refraction"):
+- **Batching:** GI batching lets a group's own water through as `WaterInstance`s in the domain's
+  texels (another group's injected water isn't); they draw nothing in the inject pass.
+- **"gi water", after the inject pass:** the emission is copied into a scratch target the
+  domain's size (`Renderer::gi_water`, counted in GI's memory) through the distort shader with no
+  offsets, then each water quad adds the copy mirrored about its line × strength × e^(−depth /
+  fade) × the tint into emission's colour (`GI_WATER_SHADER`, blended by adding); emission's
+  alpha, K2's marks, is unchanged. No ripples or gloss in GI. What's added is emission without
+  occlusion, so the field and cascades treat it as glow: light from the water that blocks
+  nothing.
+- **Not yet:** a change in water's strength alone doesn't count as GI's light changing for the
+  settle-aware upper levels ("3b-GI's cost").
+
+My details within the owner's choices: the fade and tint applied as well as the strength, no
+ripples or gloss in GI, and the copy through the distort shader.
 
 ## Tests
 
@@ -75,4 +95,6 @@ refraction, shading, wave shifts, the instance's fields and bytes, and water bat
 (world pass only, bad water skipped). `tests/gpu.rs` (written, not run):
 `water_mirrors_what_is_above_its_line_on_every_backend` (8-bit and HDR: the mirrored row half red
 over black, the bar above the line unchanged, black past the bar's top and beside it) and
-`ripples_bend_the_reflection_in_hdr_and_drop_in_8_bit`.
+`ripples_bend_the_reflection_in_hdr_and_drop_in_8_bit`; step 3:
+`water_mirrors_emission_into_gi_below_its_line` (a glow above the line unchanged, its mirror half
+as strong in each channel, nothing where nothing is mirrored or without water).

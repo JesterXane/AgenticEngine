@@ -4089,3 +4089,96 @@ fn ripples_bend_the_reflection_in_hdr_and_drop_in_8_bit() {
         );
     }
 }
+
+/// GI's emission with a glowing square from (−6, −28) to (6, −16) above water from y 0 down,
+/// half strength (`docs/spec/water.md`, step 3), or without the water.
+fn gi_water_emission(r: Rasterizer, water: bool) -> engine_render::renderer::GiInputData {
+    use common::gi::{GI_FULL, GI_SIZE};
+    use engine_render::atlas::AtlasBuilder;
+    use engine_render::gi::{GI_ELEVATION, GI_HEIGHT_SCALE, GI_RIM, Gi, GiDomain, GiSky};
+    use engine_render::groups::LayerGroup;
+    use engine_render::image::Image;
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+    use engine_render::transform::Transform;
+    use engine_render::water::Water;
+    const WHITE: TextureId = TextureId(9);
+    let gpu = gpu(r).unwrap();
+    let target = Target::new(&gpu, GI_SIZE);
+    let mut renderer = common::renderer(&gpu, 1);
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(&gpu, &atlas).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GI_FULL,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            rim: GI_RIM,
+            disc_budget: 0,
+            elevation: GI_ELEVATION,
+            height_scale: GI_HEIGHT_SCALE,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    common::untoned(&mut scene);
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
+    let glow = Visual::Sprite(Sprite {
+        texture: WHITE,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 4.0,
+            height: 4.0,
+        },
+        size: (12.0, 12.0),
+        anchor: (0.0, 0.0),
+        tint: Color::glow(1.0, 0.5, 0.25),
+    });
+    scene.add(Pass::World, None, 0, glow, Transform::at(-6.0, -28.0));
+    if water {
+        let water = Water {
+            strength: 0.5,
+            ..Water::new((96.0, 32.0))
+        };
+        let at = Transform::at(-48.0, 0.0);
+        scene.add(Pass::World, None, 0, Visual::Water(water), at);
+    }
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(&gpu, &frame, viewport, &target, Color::BLACK);
+    block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap()
+}
+
+#[test]
+fn water_mirrors_emission_into_gi_below_its_line() {
+    for r in native() {
+        let (plain, mirrored) = (gi_water_emission(r, false), gi_water_emission(r, true));
+        let at = |d: &engine_render::renderer::GiInputData, (x, y): (f64, f64)| {
+            let domain = d.domain;
+            let tx = ((x - domain.origin.0) / domain.texel).floor() as usize;
+            let ty = ((y - domain.origin.1) / domain.texel).floor() as usize;
+            d.emission[ty * domain.size.0 as usize + tx]
+        };
+        let glow = at(&plain, (0.0, -22.0));
+        assert!(glow[0] > 0.1, "{r:?}: the glow emits {glow:?}");
+        // Above the line, unchanged.
+        assert_eq!(at(&mirrored, (0.0, -22.0)), glow, "{r:?}: the glow itself");
+        // Its mirror, half as strong, in each channel.
+        let image = at(&mirrored, (0.0, 22.0));
+        for c in 0..3 {
+            assert!(
+                (image[c] - 0.5 * glow[c]).abs() <= 0.02 * glow[c].max(0.05),
+                "{r:?}: channel {c} of the mirror reads {image:?} for a glow of {glow:?}"
+            );
+        }
+        // Where nothing is mirrored, and without water, nothing.
+        for p in [(0.0, 6.0), (30.0, 22.0)] {
+            assert_eq!(at(&mirrored, p)[..3], [0.0; 3], "{r:?}: at {p:?}");
+        }
+        assert_eq!(at(&plain, (0.0, 22.0))[..3], [0.0; 3], "{r:?}: no water");
+    }
+}
