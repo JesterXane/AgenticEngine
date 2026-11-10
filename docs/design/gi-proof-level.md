@@ -48,6 +48,12 @@ lights inject into the back wall across a gap (D with depth). The far and near g
 
 Not shown: height-aware occlusion (M10), which is for top-down and isometric games.
 
+Water (`docs/spec/water.md`; added after the reference stills, `DECISIONS.md`, "Glassworks against
+the references"): the hall's pool and the cistern each have a water surface over their water mesh,
+mirroring the playfield and what's behind it, rippling, and mirroring their emission into GI. The
+hall's is pale and lively under the daylight; the cistern's darker, stiller and a clearer mirror
+of the raft's lantern (`POOL_WATER`, `CISTERN_WATER`; my judgment for this level).
+
 ## What's measured and checked
 
 - GI's cost at Medium and High, 1920×1080, on this laptop's Intel Arc, at each held view.

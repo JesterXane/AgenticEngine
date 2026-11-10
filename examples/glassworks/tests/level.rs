@@ -6,8 +6,8 @@ use engine_render::light::Light;
 use engine_render::scene::Visual;
 use glassworks::{
     CISTERN, COLOUR_ROOM_START, FURNACE, FURNACE_LIGHT, HOLD, PAN, PATH_LENGTH, PLASTER_LAYER,
-    SCREEN_WALL, SCREENS, SKYLIGHTS, VIEWPORT, WALL_BRICK, WALL_LAYER, camera_at, ceiling_at,
-    floor_at, gi, groups, hold_time, level, raft_at,
+    POOL, SCREEN_WALL, SCREENS, SKYLIGHTS, VIEWPORT, WALL_BRICK, WALL_LAYER, WATER_DEPTH,
+    camera_at, ceiling_at, floor_at, gi, groups, hold_time, level, raft_at,
 };
 
 #[test]
@@ -292,4 +292,30 @@ fn the_lantern_crosses_the_cistern_during_its_hold() {
     let spread =
         xs.iter().cloned().fold(f64::MIN, f64::max) - xs.iter().cloned().fold(f64::MAX, f64::min);
     assert!(spread > 300.0, "the raft drifts {spread} during the hold");
+}
+
+#[test]
+fn the_hall_pool_and_the_cistern_mirror_from_their_surfaces() {
+    // `docs/spec/water.md`: a water node over each, its top edge on the surface, spanning the
+    // water, on the playfield's group so the hall and the raft's lantern reflect.
+    let scene = level((0.0, 0.0), 1.0, 5.0);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let mut waters: Vec<_> = frame
+        .world
+        .items
+        .iter()
+        .filter_map(|i| match i.visual {
+            Visual::Water(w) => Some((w, i.transform.apply((0.0, 0.0)), i.layer)),
+            _ => None,
+        })
+        .collect();
+    waters.sort_by(|a, b| a.1.0.total_cmp(&b.1.0));
+    assert_eq!(waters.len(), 2, "the hall's pool and the cistern");
+    let play = &groups()[2];
+    for ((water, corner, layer), (from, to, surface)) in waters.into_iter().zip([POOL, CISTERN]) {
+        assert_eq!(water.check(), Ok(()));
+        assert_eq!(corner, (from, surface), "its top edge on the surface");
+        assert_eq!(water.size, (to - from, WATER_DEPTH));
+        assert!(play.layers.contains(&layer), "on the playfield's group");
+    }
 }

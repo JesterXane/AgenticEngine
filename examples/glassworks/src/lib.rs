@@ -31,6 +31,7 @@ use engine_render::renderer::Renderer;
 use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
 use engine_render::shapes::{Paint, Part, Path, Shape, Spread, Stop};
 use engine_render::transform::Transform;
+use engine_render::water::{Ripples, Water};
 
 /// The logical viewport, and the window's size at 2× (1920×1080).
 pub const VIEWPORT: (f64, f64) = (960.0, 540.0);
@@ -127,6 +128,46 @@ pub const FURNACE_LIGHT: (f64, f64) = (350.0, -60.0);
 /// Where the water stands: the hall's pool and the cistern, x from and to, and its surface.
 pub const POOL: (f64, f64, f64) = (-1920.0, -980.0, 150.0);
 pub const CISTERN: (f64, f64, f64) = (1000.0, 1920.0, 205.0);
+/// How deep each water's surface reaches, as its mesh does.
+pub const WATER_DEPTH: f64 = 800.0;
+/// The water surfaces' looks (`docs/spec/water.md`), my judgment for this level: the hall's pool
+/// pale and lively under the daylight, the cistern darker, stiller and a clearer mirror.
+pub const POOL_WATER: Water = Water {
+    size: (0.0, WATER_DEPTH),
+    strength: 0.5,
+    fade: 140.0,
+    tint: Color {
+        r: 0.82,
+        g: 0.92,
+        b: 1.0,
+        a: 1.0,
+    },
+    gloss: 0.015,
+    ripples: Ripples {
+        amplitude: 1.5,
+        wavelength: 90.0,
+        speed: 22.0,
+        seed: 11,
+    },
+};
+pub const CISTERN_WATER: Water = Water {
+    size: (0.0, WATER_DEPTH),
+    strength: 0.6,
+    fade: 200.0,
+    tint: Color {
+        r: 0.75,
+        g: 0.88,
+        b: 0.95,
+        a: 1.0,
+    },
+    gloss: 0.008,
+    ripples: Ripples {
+        amplitude: 1.0,
+        wavelength: 120.0,
+        speed: 12.0,
+        seed: 12,
+    },
+};
 
 const SKY: MeshId = MeshId(1);
 const CLIFF: MeshId = MeshId(2);
@@ -1073,6 +1114,18 @@ impl Build<'_> {
         self.mesh_tinted(layer, mesh, at, Color::WHITE, node)
     }
 
+    /// A water surface over `(from, to, surface)`, its top edge on the surface, on the water's
+    /// layer; `look` gives everything but its width.
+    fn water(&mut self, (from, to, surface): (f64, f64, f64), look: Water) {
+        let water = Water {
+            size: (to - from, look.size.1),
+            ..look
+        };
+        let at = Transform::at(from, surface);
+        self.scene
+            .add(Pass::World, None, WATER_LAYER, Visual::Water(water), at);
+    }
+
     fn mesh_tinted(
         &mut self,
         layer: i32,
@@ -1511,6 +1564,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Color::linear(1.0, 1.0, 1.0, 0.55),
         Some(GiNode::none()),
     );
+    // And its surface: the hall mirrored in it, rippling in the daylight.
+    b.water(POOL, POOL_WATER);
 
     // 2, the colour room: racks of coloured bottles, and the stained glass in the partition.
     let bottle_colors = [
@@ -1905,6 +1960,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Color::linear(1.0, 1.0, 1.0, 0.6),
         Some(GiNode::none()),
     );
+    // Its surface: darker and stiller than the hall's, the raft's lantern mirrored in it.
+    b.water(CISTERN, CISTERN_WATER);
 
     // Near the camera: pillars and hanging chains, dark, between the screens.
     // Clear of each held view's subject: the furnace's held view has its pillar at the left edge.
