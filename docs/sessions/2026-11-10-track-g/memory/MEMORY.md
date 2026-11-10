@@ -7,4 +7,4 @@
 - [Tests only when told](tests-only-when-told.md) — run no tests unless the owner says so; on ECS also no checks/builds for now (2026-11-09)
 - [No background shells](no-background-shells.md) — never use run_in_background; every command in the foreground (2026-11-09)
 - [Thanksgiving game brief](thanksgiving-game-brief.md) — 1621 hunt+cook game, answered Nov 9; brief link; cut order, module plan, research still open
-- [Track G and the ECS merge](track-g-waits-for-ecs.md) — track G resumed Nov 10 but builds nothing until ECS Phase 6 is on phase-1-rust; resume list
+- [Track G and the ECS merge](track-g-waits-for-ecs.md) — Phase 6 landed Nov 10, so track G may build wave 2; Nov 10 resume decisions; handoff folder

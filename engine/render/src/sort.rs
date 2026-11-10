@@ -37,10 +37,7 @@ pub fn validate(sorts: &[LayerSort]) -> Result<Vec<LayerSort>, String> {
             ));
         }
         if !(sort.axis.0.is_finite() && sort.axis.1.is_finite()) {
-            return Err(format!(
-                "a sort's axis must be finite, not {:?}",
-                sort.axis
-            ));
+            return Err(format!("a sort's axis must be finite, not {:?}", sort.axis));
         }
         checked.push(sort.clone());
     }

@@ -6,8 +6,9 @@ Read `CLAUDE.md`, `SPEC.md` and `DECISIONS.md` first, as always. This note only 
 
 ## Where track G stands
 
-- **Paused for building.** The owner chose on Nov 10 that track G builds nothing until ECS Phase 6 (the engine port) is on `phase-1-rust`. Until then it only asks design questions and records answers (`DECISIONS.md`, "Track G resumes after the ECS merge").
-- **Check before building:** `git log --oneline phase-1-rust..ecs` lists Phase 6's commits that are not yet on `phase-1-rust`. It listed 9 when this was written.
+- **Free to build wave 2.** The owner chose on Nov 10 that track G builds nothing until ECS Phase 6 (the engine port) is on `phase-1-rust` (`DECISIONS.md`, "Track G resumes after the ECS merge"). Phase 6 landed later the same day, in merge commit 494a81a, so that condition is met. No wave 2 code has been written yet.
+- **Start by rereading the ported code:** Phase 6 changed the renderer's node id to `NodeId`, made `ActorGrid<K>` generic, added `engine-extract` and deleted the old `engine_core::world` and `schedule`.
+- **Another session built particles** on `phase-1-rust` on Nov 10 (commits "particles step 1" and "step 2"). Check it against track G's M7 before starting M7.
 - **Wave 1** (M1, M3 part A, M4, M6 steps 1 and 5, M8, M11, M12, M14, M15 wave 1, M16) is committed on `phase-1-rust`, every commit marked untested. Golden constants set to 0 are owed a first run.
 - **Wave 2** is designed and answered, not built: M2, M5, M3 parts C and E with music loops, the rest of M6, M7, M9, M13 and M15 wave 2. The design documents are `docs/design/g-*.md`; the answers are the Nov 9 and Nov 10 track G rows in `DECISIONS.md`.
 
@@ -26,9 +27,7 @@ Read `CLAUDE.md`, `SPEC.md` and `DECISIONS.md` first, as always. This note only 
 
 ## What did not travel with this commit
 
-- **Other sessions' uncommitted work** in this working tree (`engine/render/...`, `engine/testkit/src/render.rs`, `examples/glassworks/src/lib.rs`) and in the `ecs` worktree (Phase 6's step 7). Each belongs to the session that made it.
-- **Untracked folders:** `still_references/` and `engine_plan_docs/`.
-- **The game repo:** `harvest-1621` is a separate repo beside this one.
+- **The game repo:** `harvest-1621` is a separate repo beside this one, pushed as its own private GitHub repo. It holds only `CLAUDE.md`, `SPEC.md` and `DECISIONS.md` so far; no game code exists yet.
 - **Meat Grinder:** the two reference checkouts named in `CLAUDE.md` rule 7.
 - **Claude's memory notes** live outside the repo. Copies are in `memory/` here. To restore them, copy those files into the `memory` folder Claude Code keeps for this repo under `~/.claude/projects/` on the new machine. One note about an unrelated project was left out.
 
