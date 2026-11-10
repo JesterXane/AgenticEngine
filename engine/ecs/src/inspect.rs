@@ -210,22 +210,7 @@ impl World {
             .map_err(|e| InspectError::Query {
                 message: e.to_string(),
             })?;
-        let mut picked = Vec::new();
-        for path in fields {
-            let field = |error| InspectError::Field {
-                path: path.clone(),
-                error,
-            };
-            let (component, steps) = split_key(path).map_err(field)?;
-            let (_, reflect) = self.reflected_component(component).map_err(field)?;
-            let shape = shape_at(&(reflect.schema)().shape, &steps, component).map_err(field)?;
-            picked.push(Picked {
-                component: component.to_owned(),
-                below: path[component.len()..].trim_start_matches('.').to_owned(),
-                steps,
-                shape,
-            });
-        }
+        let picked = self.pick(fields)?;
         let total = entities.len();
         let start = offset.min(total);
         let end = (offset + limit).min(total);
@@ -242,6 +227,39 @@ impl World {
             "{{\"total\":{total},\"next\":{next},\"rows\":[{}]}}",
             rows.join(",")
         ))
+    }
+
+    /// Each field path read against the registry: its component, the path below it and its shape.
+    fn pick(&self, fields: &[String]) -> Result<Vec<Picked>, InspectError> {
+        let mut picked = Vec::new();
+        for path in fields {
+            let field = |error| InspectError::Field {
+                path: path.clone(),
+                error,
+            };
+            let (component, steps) = split_key(path).map_err(field)?;
+            let (_, reflect) = self.reflected_component(component).map_err(field)?;
+            let shape = shape_at(&(reflect.schema)().shape, &steps, component).map_err(field)?;
+            picked.push(Picked {
+                component: component.to_owned(),
+                below: path[component.len()..].trim_start_matches('.').to_owned(),
+                steps,
+                shape,
+            });
+        }
+        Ok(picked)
+    }
+
+    /// The rows of these entities as a JSON list, each as a query's page gives it, fields picked by
+    /// path as there. A dead entity is left out.
+    pub fn rows_json(&self, entities: &[Entity], fields: &[String]) -> Result<String, InspectError> {
+        let picked = self.pick(fields)?;
+        let rows: Vec<String> = entities
+            .iter()
+            .filter(|e| self.contains(**e))
+            .map(|e| self.row_json(*e, &picked))
+            .collect();
+        Ok(format!("[{}]", rows.join(",")))
     }
 
     /// One row of a query's page.

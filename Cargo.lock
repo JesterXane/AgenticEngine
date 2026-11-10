@@ -512,6 +512,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecs-rewind"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+ "engine-ecs",
+ "engine-host",
+ "engine-platform",
+ "engine-render",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "ecs-swarm"
 version = "0.1.0"
 dependencies = [
@@ -523,6 +536,14 @@ dependencies = [
  "engine-testkit",
  "wasm-bindgen",
  "wasm-bindgen-test",
+]
+
+[[package]]
+name = "engine-agent"
+version = "0.1.0"
+dependencies = [
+ "engine-ecs",
+ "engine-platform",
 ]
 
 [[package]]

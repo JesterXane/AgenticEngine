@@ -101,6 +101,18 @@ fn a_query_pages_its_rows_and_projects_fields_by_path() {
 }
 
 #[test]
+fn rows_for_given_entities_leave_out_the_dead() {
+    let mut world = world();
+    let a = world.spawn((Pos { x: 1.0, y: 2.0 },));
+    let b = world.spawn((Pos { x: 3.0, y: 4.0 },));
+    world.despawn(b);
+    assert_eq!(
+        world.rows_json(&[a, b], &["Pos.y".to_owned()]).unwrap(),
+        format!(r#"[{{"entity":"{a}","components":{{"Pos":{{"y":2}}}}}}]"#)
+    );
+}
+
+#[test]
 fn an_entity_comes_with_its_relationships_both_ways() {
     let mut world = world();
     let a = world.spawn((Pos { x: 1.0, y: 2.0 }, Cache(1)));

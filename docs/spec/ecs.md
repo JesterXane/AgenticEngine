@@ -1115,3 +1115,16 @@ Tests: `engine/agent/tests/service.rs`; `engine/ecs/tests/json.rs` for the publi
 - **Systems** join the schema list with `systems.graph` in step 4, since the schedule isn't in the world.
 
 Tests: `engine/ecs/tests/inspect.rs`, `engine/agent/tests/reads.rs`.
+
+## world.watch (`engine-agent`, Phase 4 step 3)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS world.watch, Phase 4 step 3").
+
+- **Opening one:** `world.watch {query, fields?}` returns `{"watch", "total", "rows"}`, with the first page of current rows.
+- **Polling:** `world.watch.poll {watch}` returns `{"watch", "changed", "entered", "left"}` since that watch's last poll. `world.watch.stop {watch}` ends it.
+- **Finding changes:** change ticks narrow a poll to candidates, the query with a `changed` term for each component the fields name. A candidate is reported as changed only if its row differs from the one the watch kept, since ticks are per chunk unless a component tracks rows. With no fields, every member's row is compared.
+- **Limits:** a watch unpolled for `AgentConfig::watch_idle_ns` (60 s) is dropped at the next serve. At most `max_watches` (16) are open at once, and the next is refused with the open ids.
+- **Shared state:** `OpContext` now carries the service's config, its `AgentState` (open watches, and later steps' state) and `now_ns`, when the frame's serving began.
+- **Rows:** the ECS gains `rows_json(entities, fields)`, which leaves out dead entities.
+
+Tests: `engine/agent/tests/watch.rs`; `engine/ecs/tests/inspect.rs` for `rows_json`.

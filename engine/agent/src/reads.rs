@@ -58,19 +58,7 @@ pub fn register_reads(service: &mut Service) {
         "world.query",
         Op::new(|context, params| {
             let query = text(params, "query")?;
-            let fields: Vec<String> = match params.get("fields") {
-                None | Some(Json::Null) => Vec::new(),
-                Some(list) => list
-                    .as_array()
-                    .ok_or_else(|| bad("`fields` is a list of paths"))?
-                    .iter()
-                    .map(|f| {
-                        f.as_str()
-                            .map(str::to_owned)
-                            .ok_or_else(|| bad("`fields` is a list of paths"))
-                    })
-                    .collect::<Result<_, _>>()?,
-            };
+            let fields = crate::watch::field_list(params)?;
             let limits = context.limits;
             let page = match params.get("page") {
                 None | Some(Json::Null) => limits.page_default,

@@ -9,8 +9,10 @@
 //! size limits are refused, never served or sent.
 
 mod reads;
+mod watch;
 
 pub use reads::register_reads;
+pub use watch::register_watch;
 
 use engine_ecs::json::{self, Json, JsonError};
 use engine_ecs::world::World;
@@ -50,14 +52,20 @@ pub struct AgentConfig {
     /// How much of a frame requests may take, in nanoseconds.
     pub budget_ns: u64,
     pub limits: Limits,
+    /// A watch not polled for this long is dropped, in nanoseconds.
+    pub watch_idle_ns: u64,
+    /// How many watches may be open at once.
+    pub max_watches: usize,
 }
 
 impl Default for AgentConfig {
-    /// 2 ms a frame, and [`Limits::default`].
+    /// 2 ms a frame, [`Limits::default`], watches dropped after 60 s unpolled, 16 at once.
     fn default() -> AgentConfig {
         AgentConfig {
             budget_ns: 2_000_000,
             limits: Limits::default(),
+            watch_idle_ns: 60_000_000_000,
+            max_watches: 16,
         }
     }
 }
@@ -109,10 +117,20 @@ impl From<JsonError> for AgentError {
     }
 }
 
-/// What an operation sees: the world, to itself, and the limits.
+/// What the service keeps between requests: open watches, and more as later steps add them.
+#[derive(Debug, Default)]
+pub struct AgentState {
+    pub(crate) watches: watch::Watches,
+}
+
+/// What an operation sees: the world, to itself, the service's config and state, and when this frame's
+/// serving began, by the service's clock.
 pub struct OpContext<'a> {
     pub world: &'a mut World,
     pub limits: Limits,
+    pub config: AgentConfig,
+    pub state: &'a mut AgentState,
+    pub now_ns: u64,
 }
 
 /// One operation: its params as parsed JSON in, its result as JSON text out.
@@ -206,6 +224,7 @@ pub const FRAMES_KEPT: usize = 600;
 /// The agent service: its operations, its inbox and its frames' reports.
 pub struct Service {
     config: AgentConfig,
+    state: AgentState,
     ops: BTreeMap<String, Op>,
     inbox: Inbox,
     frames: VecDeque<ServeReport>,
@@ -224,6 +243,7 @@ impl Service {
     pub fn new(config: AgentConfig) -> Service {
         Service {
             config,
+            state: AgentState::default(),
             ops: BTreeMap::new(),
             inbox: Arc::default(),
             frames: VecDeque::new(),
@@ -260,6 +280,7 @@ impl Service {
     /// its fixed steps and before drawing.
     pub fn serve(&mut self, world: &mut World, clock: &dyn Clock) -> ServeReport {
         let began = clock.now_ns();
+        self.state.watches.expire(began, self.config.watch_idle_ns);
         let mut report = ServeReport::default();
         loop {
             let used = clock.now_ns().saturating_sub(began);
@@ -274,7 +295,7 @@ impl Service {
             let Some(pending) = next else {
                 break;
             };
-            let answer = self.answer(world, &pending.op, &pending.params);
+            let answer = self.answer(world, &pending.op, &pending.params, began);
             // An agent that stopped waiting isn't an error here.
             let _ = pending.reply.send(answer);
             report.served += 1;
@@ -294,7 +315,13 @@ impl Service {
     }
 
     /// One request's answer, within the limits.
-    fn answer(&mut self, world: &mut World, op: &str, params: &str) -> Result<String, AgentError> {
+    fn answer(
+        &mut self,
+        world: &mut World,
+        op: &str,
+        params: &str,
+        now_ns: u64,
+    ) -> Result<String, AgentError> {
         let limits = self.config.limits;
         if params.len() > limits.request_bytes {
             return Err(AgentError::RequestTooLarge {
@@ -314,7 +341,13 @@ impl Service {
         } else {
             json::parse(params)?
         };
-        let mut context = OpContext { world, limits };
+        let mut context = OpContext {
+            world,
+            limits,
+            config: self.config,
+            state: &mut self.state,
+            now_ns,
+        };
         let result = (run.0)(&mut context, &params)?;
         if result.len() > limits.response_bytes {
             return Err(AgentError::ResponseTooLarge {
