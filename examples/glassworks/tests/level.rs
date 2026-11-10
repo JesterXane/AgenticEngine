@@ -4,6 +4,7 @@
 use engine_render::gi::{GiNodeKind, Occlusion};
 use engine_render::light::Light;
 use engine_render::scene::Visual;
+use glassworks::{BIG_STONE, HALL_SLABS, RAFT_HALF, RAFT_STONE, SLAB_LEG_HALF};
 use glassworks::{
     CISTERN, COLOUR_ROOM_START, FURNACE, FURNACE_LIGHT, HOLD, PAN, PATH_LENGTH, PLASTER_LAYER,
     POOL, SCREEN_WALL, SCREENS, SKYLIGHTS, VIEWPORT, WALL_BRICK, WALL_LAYER, WATER_DEPTH,
@@ -348,20 +349,62 @@ fn wet_stone_glosses_and_glints_catch_the_light_on_glass_and_water() {
             .count()
     };
     assert!(
-        on_water(POOL) >= 8,
+        on_water(POOL) >= 5,
         "along the hall's pool: {}",
         on_water(POOL)
     );
     assert!(
-        on_water(CISTERN) >= 5,
+        on_water(CISTERN) >= 3,
         "along the cistern: {}",
         on_water(CISTERN)
     );
     assert!(
-        glints.len() >= 32 + 13,
+        glints.len() >= 32 + 8,
         "a glint per bottle and the water's: {}",
         glints.len()
     );
+    // None on what stands in the water or floats on it (the version 5 review): the slabs'
+    // pedestals, the two stones out of the cistern, and the raft where it is.
+    let raft = raft_at(5.0).0;
+    let mut props: Vec<(f64, f64)> = HALL_SLABS
+        .iter()
+        .map(|(x, _)| (x - SLAB_LEG_HALF, x + SLAB_LEG_HALF))
+        .collect();
+    props.extend([
+        (raft - RAFT_HALF, raft + RAFT_HALF),
+        (
+            RAFT_STONE.0 - RAFT_STONE.1 / 2.0,
+            RAFT_STONE.0 + RAFT_STONE.1 / 2.0,
+        ),
+        (
+            BIG_STONE.0 - BIG_STONE.1 / 2.0,
+            BIG_STONE.0 + BIG_STONE.1 / 2.0,
+        ),
+    ]);
+    for (_, (x, y)) in &glints {
+        let on_a_surface = [POOL, CISTERN]
+            .iter()
+            .any(|(from, to, s)| *x >= *from && *x <= *to && (y - s).abs() < 2.0);
+        if on_a_surface {
+            assert!(
+                !props.iter().any(|(a, b)| x > a && x < b),
+                "a water glint at {x} sits on a prop"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_raft_never_drifts_into_the_stone_beside_it() {
+    // The version 5 review: the raft and its lantern passed through the pale stone.
+    for k in 0..=2000 {
+        let x = raft_at(k as f64 * PATH_LENGTH / 2000.0).0;
+        assert!(
+            x + RAFT_HALF < RAFT_STONE.0 - RAFT_STONE.1 / 2.0,
+            "the raft reaches {} at {x}",
+            x + RAFT_HALF
+        );
+    }
 }
 
 #[test]
