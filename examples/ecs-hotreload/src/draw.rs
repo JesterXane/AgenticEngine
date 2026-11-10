@@ -65,14 +65,34 @@ pub fn caption(scene: &HotScene) -> String {
 /// The panel: each tier's report so far, then the log.
 pub fn panel_text(scene: &HotScene) -> String {
     let mut out = String::new();
-    match scene.reloaded() {
-        Some(r) => out.push_str(&format!(
-            "tier 1, code: {} reloaded in {:.1} ms; systems {} re-registered with their access, still running in parallel\n\n",
+    let (start, swap) = scene.money_marks();
+    let now = scene.money();
+    let stretch = |from: crate::sim::Money, to: crate::sim::Money| {
+        format!(
+            "{} trades, merchants gained {} coins",
+            to.trades - from.trades,
+            to.merchant_coins as i64 - from.merchant_coins as i64
+        )
+    };
+    match (scene.reloaded(), scene.has_library()) {
+        (Some(r), _) => out.push_str(&format!(
+            "tier 1, code: {} reloaded in {:.1} ms; its systems {} replaced the old ones by name\n",
             r.variant,
             r.ms,
             r.systems.join(" and ")
         )),
-        None => out.push_str("tier 1, code: not yet\n\n"),
+        (None, true) => out.push_str("tier 1, code: v1 loaded, not yet swapped\n"),
+        (None, false) => out.push_str(
+            "tier 1, code: desktop only; the market's own systems run here, unchanged\n",
+        ),
+    }
+    match swap {
+        Some(swap) => out.push_str(&format!(
+            "before the swap: {}\nsince the swap: {}\n\n",
+            stretch(start, swap),
+            stretch(swap, now)
+        )),
+        None => out.push_str(&format!("so far: {}\n\n", stretch(start, now))),
     }
     match scene.restarted() {
         Some(r) => {

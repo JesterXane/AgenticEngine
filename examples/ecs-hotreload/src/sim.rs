@@ -92,6 +92,14 @@ pub struct Reloaded {
     pub ms: f64,
 }
 
+/// Trades and the merchants' coins, to show what the systems do: under v1 a trade pays a merchant one
+/// coin, under v2 two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Money {
+    pub trades: u32,
+    pub merchant_coins: u64,
+}
+
 /// What the warm restart did.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Restarted {
@@ -119,6 +127,9 @@ pub struct HotScene {
     tick: u64,
     log: Vec<String>,
     reloaded: Option<Reloaded>,
+    /// The money at the start and at the swap, to measure each variant over its own stretch.
+    money_at_start: Money,
+    money_at_swap: Option<Money>,
     restarted: Option<Restarted>,
     field: Option<FieldAdded>,
     clock: engine_host::HostClock,
@@ -149,6 +160,8 @@ impl HotScene {
             tick: 0,
             log: Vec::new(),
             reloaded: None,
+            money_at_start: Money::default(),
+            money_at_swap: None,
             restarted: None,
             field: None,
             clock: engine_host::HostClock::new(),
@@ -168,6 +181,7 @@ impl HotScene {
                 .log
                 .push("tier 1 is desktop-only: the market's own systems run on the web".to_owned());
         }
+        scene.money_at_start = scene.money();
         scene
     }
 
@@ -214,6 +228,39 @@ impl HotScene {
 
     pub fn reloaded(&self) -> Option<&Reloaded> {
         self.reloaded.as_ref()
+    }
+
+    /// The trades so far and the coins the merchants hold now.
+    pub fn money(&self) -> Money {
+        let trades = self
+            .market
+            .world()
+            .resource::<Ledger>()
+            .map_or(0, |l| l.trades);
+        let merchant_coins = self
+            .market
+            .walkers()
+            .iter()
+            .filter(|w| w.role == Role::Merchant)
+            .map(|w| u64::from(w.coins))
+            .sum();
+        Money {
+            trades,
+            merchant_coins,
+        }
+    }
+
+    /// The money at the start and at the swap, if it happened.
+    pub fn money_marks(&self) -> (Money, Option<Money>) {
+        (self.money_at_start, self.money_at_swap)
+    }
+
+    /// Whether tier 1 can run here: a library is loaded (never on the web).
+    pub fn has_library(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.library.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
     }
 
     pub fn restarted(&self) -> Option<&Restarted> {
@@ -328,6 +375,7 @@ impl HotScene {
                 self.log.push(format!("v2 couldn't be copied: {error}"));
                 return;
             }
+            self.money_at_swap = Some(self.money());
             self.variant = "v2";
             self.reload();
         }

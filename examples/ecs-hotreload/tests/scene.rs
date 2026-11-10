@@ -41,3 +41,17 @@ fn the_warm_restart_keeps_the_scene_and_the_field_loads() {
     hashes.push(scene.hash());
     assert_eq!(hashes, STAGE_GOLDENS, "stage hashes (record once reviewed): {hashes:016x?}");
 }
+
+#[test]
+fn the_built_in_trade_pays_a_merchant_one_coin_a_trade() {
+    let mut scene = HotScene::new(None);
+    run_to(&mut scene, STAGES[0].1);
+    let (start, swap) = scene.money_marks();
+    let now = scene.money();
+    assert!(swap.is_none(), "no library, no swap");
+    assert!(now.trades > start.trades, "the market trades");
+    assert_eq!(
+        now.merchant_coins - start.merchant_coins,
+        u64::from(now.trades - start.trades)
+    );
+}
