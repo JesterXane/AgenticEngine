@@ -1100,6 +1100,11 @@ impl Build<'_> {
     }
 
     fn stone(&mut self, x: f64, size: f64) {
+        self.stone_on(x, size, floor_at(x) + size * 0.12, STONE_LAYER);
+    }
+
+    /// A cistern stone of `size` whose base is at `base` on `layer`.
+    fn stone_on(&mut self, x: f64, size: f64, base: f64, layer: i32) {
         let side = STONE_SIDE as f64;
         let visual = Visual::Sprite(Sprite {
             texture: STONE,
@@ -1113,8 +1118,8 @@ impl Build<'_> {
             anchor: (0.5, 1.0),
             tint: Color::WHITE,
         });
-        let at = Transform::at(x, floor_at(x) + size * 0.12);
-        let node = self.scene.add(Pass::World, None, STONE_LAYER, visual, at);
+        let at = Transform::at(x, base);
+        let node = self.scene.add(Pass::World, None, layer, visual, at);
         self.scene
             .set_gi(node, Some(GiNode::none()))
             .expect("a valid GI node");
@@ -1572,15 +1577,12 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
 
     // 4, the cistern: stones lit from GI's direction (3b-GI M7), the water, and a lantern on a
     // drifting raft, its light reaching the back wall across depth (3b-GI M11).
-    for (x, size) in [
-        (1060.0, 90.0),
-        (1250.0, 70.0),
-        (1640.0, 80.0),
-        // Breaking the water, clear of the raft's path, lit on the side facing the lantern.
-        (1810.0, 140.0),
-    ] {
+    for (x, size) in [(1060.0, 90.0), (1250.0, 70.0), (1640.0, 80.0)] {
         b.stone(x, size);
     }
+    // A big stone out of the water, in front of the raft's path at the cistern's right end: in
+    // the air, its normal map shows the lantern's side lit and the far side dark (3b-GI M7).
+    b.stone_on(1810.0, 170.0, CISTERN.2 + 60.0, WATER_LAYER + 1);
     let raft = raft_at(time);
     b.mesh(PROP_LAYER, RAFT, raft, Some(GiNode::none()));
     // On the raft: the lantern's shape reaches 14 below its middle, the raft's top is 6 above its.
@@ -1598,7 +1600,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Pass::World,
         None,
         PROP_LAYER,
-        Visual::Light(Light::Point(PointLight::new(warm, 480.0, 50.0))),
+        Visual::Light(Light::Point(PointLight::new(warm, 480.0, 110.0))),
         Transform::at(lantern_at.0, lantern_at.1),
     );
     b.mesh_tinted(
