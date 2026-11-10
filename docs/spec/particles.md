@@ -14,7 +14,7 @@ reference the shader is checked against. Visual effects may differ slightly betw
   second; `life` seconds varied by up to `life_spread` of itself; `velocity` turned at random by up
   to `spread` radians either way, its speed varied by up to `speed_spread`; `gravity` (down is
   positive y); `drag`, an exponential decay rate; `wobble` (amplitude, cycles a second) across the
-  initial direction; `size` and `color` (straight, alpha included) at birth and death; `art`
+  initial direction; `size` and `color` (a `Color`, linear and premultiplied) at birth and death; `art`
   (`ParticleArt::Dot`, a soft round dot, or `Sprite { texture, source }`); `glow` (added over
   what's behind rather than blended); `streak` (stretched along the motion by speed × `streak`
   seconds); `gi` (a glowing particle's emission into GI, × its colour).
@@ -33,9 +33,29 @@ reference the shader is checked against. Visual effects may differ slightly betw
 My details within the owner's choices: the parameter names and ranges above, the hash, the
 always-running slots, and particles in their emitter's space.
 
+## Drawing (step 2)
+
+- **`Visual::Particles(Emitter)`**, a node's visual: its particles in its space. Batching gives one
+  `ParticleInstance` per emitter (200 bytes: its node's affine to viewport pixels, the emitter's
+  settings, the scene's time, the layer's ambient and lit amount, and the smallest drawn size)
+  on `Source::Particles(page)`, the page of its sprite art or `PARTICLE_DOTS`, and its slots in
+  `Batches::particle_slots`. A draw is instanced over its emitters with 6 × the largest's slots
+  vertices; the vertex shader (`PARTICLE_SHADER`) evaluates slot `vertex / 6` as `particle_at`
+  does, and a slot between lives draws nothing.
+- **Look:** a soft dot (coverage (1 − d²)², d the distance from the middle over the radius) or
+  the sprite's art, × its colour; a glow adds (alpha 0) and isn't lit; others are lit like other
+  art (`rgb × mix(1, ambient × sky visibility + light, lit)`). Streaking particles stretch along
+  their velocity by speed × `streak`. Particles have no fog and no motion blur (they write zero
+  velocity), and aren't placed on the coverage grid.
+- **GI:** in GI's inject pass glowing particles add `colour × art × gi` to emission and block
+  nothing; each draws at least `PARTICLE_GI_MIN` (3) GI texels across, its emission scaled down by
+  the area it grew, so it doesn't ring. Others add nothing to GI.
+- **Kinds:** `Particles` and its velocity, count and GI kinds, one pipeline path on every backend
+  (no compute); light passes skip particles.
+
 ## Tests
 
-`tests/particles.rs` (written, not yet run, by the owner's rule): slots and the cap, the checks,
+`tests/gpu.rs`, `particles_draw_where_their_closed_form_puts_them` (step 2), and `tests/particles.rs` (written, not yet run, by the owner's rule): slots and the cap, the checks,
 the hash, slot births and lives, motion in closed form with and without drag, spread and speed
 bounds, spawn areas, size and colour over life, the wobble's sway, and the same seed and time
 giving the same particles.

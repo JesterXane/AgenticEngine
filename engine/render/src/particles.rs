@@ -63,7 +63,7 @@ pub struct Emitter {
     pub wobble: (f64, f64),
     /// Diameter at birth and at death.
     pub size: (f64, f64),
-    /// Linear, straight (not premultiplied) colour and alpha at birth and at death.
+    /// Colour and alpha at birth and at death, as [`Color`] holds them (linear, premultiplied).
     pub color: (Color, Color),
     pub art: ParticleArt,
     /// Added over what's behind (light), rather than blended over it.
@@ -174,7 +174,7 @@ pub struct Particle {
     /// 0 at birth to 1 at death.
     pub life: f64,
     pub size: f64,
-    /// Straight colour and alpha.
+    /// Colour and alpha, premultiplied as [`Color`] holds them.
     pub color: Color,
 }
 

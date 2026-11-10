@@ -2364,6 +2364,54 @@ fn gi_ambient_occlusion_darkens_beside_rock_and_most_in_corners() {
 }
 
 #[test]
+fn particles_draw_where_their_closed_form_puts_them() {
+    // `docs/spec/particles.md`, step 2: the vertex shader evaluates each slot as
+    // `particle_at` does. One slot (1 a second, living 1 s) moving 40 units a second right from
+    // the origin: at 0.5 s it's at x 20, a white glowing dot 8 across; nothing at x −20.
+    use engine_render::particles::{Emitter, particle_at};
+    use engine_render::scene::{Pass, Scene, View, Visual};
+    use engine_render::transform::Transform;
+    let emitter = Emitter {
+        velocity: (40.0, 0.0),
+        size: (8.0, 8.0),
+        color: (Color::WHITE, Color::WHITE),
+        glow: true,
+        ..Emitter::new(1, 1.0, 1.0)
+    };
+    assert_eq!(emitter.slots(), 1);
+    let p = particle_at(&emitter, 0, 0.5).unwrap();
+    assert!((p.position.0 - 20.0).abs() < 1e-9 && p.position.1 == 0.0);
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let size = (96, 64);
+        let target = Target::new(&gpu, size);
+        let mut renderer = common::renderer(&gpu, 1);
+        let mut scene = Scene::default();
+        common::untoned(&mut scene);
+        scene.teleport_view(View::new((0.0, 0.0), 1.0));
+        scene.teleport_time(0.5);
+        scene.add(
+            Pass::World,
+            None,
+            0,
+            Visual::Particles(emitter),
+            Transform::at(0.0, 0.0),
+        );
+        let viewport = (size.0 as f64, size.1 as f64);
+        let frame = scene.frame(1.0, viewport);
+        renderer.render(&gpu, &frame, viewport, &target, Color::BLACK);
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        let at = |x: i32, y: i32| {
+            let (px, py) = ((x + 48) as usize, (y + 32) as usize);
+            rgba[4 * (py * size.0 as usize + px)]
+        };
+        assert!(at(20, 0) > 200, "{r:?}: the particle at x 20 reads {}", at(20, 0));
+        assert_eq!(at(-20, 0), 0, "{r:?}: nothing at x −20");
+        assert_eq!(at(20, 10), 0, "{r:?}: the dot is 8 across");
+    }
+}
+
+#[test]
 fn gi_ambient_occlusion_stays_smooth_at_a_large_radius() {
     // "3b-GI's cost": at four times the default radius each sample's cover fades over the gap
     // between samples, so moving away from the wall shows no steps.

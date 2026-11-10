@@ -88,6 +88,8 @@ pub enum Visual {
     /// Bends what's behind it in its layer group; nothing in the scene itself. World pass
     /// only.
     Distortion(Distortion),
+    /// Particles from an emitter at the node, in its space (`docs/spec/particles.md`).
+    Particles(crate::particles::Emitter),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

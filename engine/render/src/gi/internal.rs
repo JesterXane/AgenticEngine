@@ -898,7 +898,11 @@ pub fn role(item: &DrawItem, ranges: &[GiLayers]) -> Role {
         Visual::Sprite(s) => (true, s.tint.a == 0.0),
         Visual::Mesh { tint, .. } => (true, tint.a == 0.0),
         Visual::Text { .. } => (false, false),
-        Visual::Group | Visual::Light(_) | Visual::Ray(_) | Visual::Distortion(_) => {
+        Visual::Group
+        | Visual::Light(_)
+        | Visual::Ray(_)
+        | Visual::Distortion(_)
+        | Visual::Particles(_) => {
             return Role::NONE;
         }
     };

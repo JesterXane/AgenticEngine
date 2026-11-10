@@ -2792,6 +2792,228 @@ fn strength(in: Out) -> f32 {
 /// start to its end, soft at its sides, fading in over its first tenth and out as the square
 /// of what is left, broken up by value noise scrolled along it. `fs` adds it over the scene
 /// (premultiplied with alpha 0); `fs_light` adds it into the light buffer.
+/// Particles (`docs/spec/particles.md`): one instance per emitter, six vertices per slot. The
+/// vertex shader evaluates each slot's particle in closed form, as `particles::particle_at` does;
+/// a slot between lives, or past the emitter's own, draws nothing.
+const PARTICLE_SHADER: &str = r#"
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+@group(0) @binding(0) var<uniform> globals: Globals;
+@group(1) @binding(0) var art: texture_2d<f32>;
+@group(1) @binding(1) var art_sampler: sampler;
+
+struct Instance {
+    @location(0) linear: vec4<f32>,
+    @location(1) offset: vec2<f32>,
+    @location(2) ids: vec4<u32>,
+    @location(3) timing: vec4<f32>,
+    @location(4) velocity: vec4<f32>,
+    @location(5) gravity: vec4<f32>,
+    @location(6) wobble: vec4<f32>,
+    @location(7) color0: vec4<f32>,
+    @location(8) color1: vec4<f32>,
+    @location(9) spawn: vec4<f32>,
+    @location(10) uv: vec4<f32>,
+    @location(11) light: vec4<f32>,
+    @location(12) extra: vec4<f32>,
+};
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) light: vec4<f32>,
+    @location(3) @interpolate(flat) flags: vec4<u32>,
+    @location(4) uv: vec4<f32>,
+    @location(5) gi: f32,
+};
+
+fn particle_hash(seed: u32, slot: u32, generation: u32, k: u32) -> u32 {
+    var h = seed ^ (slot * 0x9e3779b9u) ^ (generation * 0x85ebca6bu);
+    h = h ^ (k * 0xc2b2ae35u);
+    h = h ^ (h >> 16u);
+    h = h * 0x7feb352du;
+    h = h ^ (h >> 15u);
+    h = h * 0x846ca68bu;
+    h = h ^ (h >> 16u);
+    return h;
+}
+
+fn particle_random(seed: u32, slot: u32, generation: u32, k: u32) -> f32 {
+    return f32(particle_hash(seed, slot, generation, k) >> 8u) / 16777216.0;
+}
+
+const TAU: f32 = 6.283185307179586;
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
+    var out: Out;
+    // Off screen and empty unless the slot holds a particle.
+    out.position = vec4(2.0, 2.0, 2.0, 1.0);
+    out.local = vec2(0.0);
+    out.color = vec4(0.0);
+    out.light = vec4(0.0);
+    out.flags = vec4(i.ids.z, i.ids.w, 0u, 0u);
+    out.uv = i.uv;
+    out.gi = 0.0;
+    let slot = v / 6u;
+    let corner_index = v % 6u;
+    if slot >= i.ids.y {
+        return out;
+    }
+    let rate = i.timing.x;
+    let period = f32(i.ids.y) / rate;
+    let first = f32(slot) / rate;
+    let generation_f = floor((i.timing.w - first) / period);
+    let age = i.timing.w - (first + generation_f * period);
+    let generation = bitcast<u32>(i32(generation_f));
+    let seed = i.ids.x;
+    let life = i.timing.y * (1.0 + i.timing.z * (2.0 * particle_random(seed, slot, generation, 0u) - 1.0));
+    if age >= life {
+        return out;
+    }
+    let s = age / life;
+    var born = vec2(0.0);
+    if i.spawn.x > 1.5 {
+        born = vec2(
+            (particle_random(seed, slot, generation, 1u) - 0.5) * i.spawn.y,
+            (particle_random(seed, slot, generation, 2u) - 0.5) * i.spawn.z,
+        );
+    } else if i.spawn.x > 0.5 {
+        born = vec2((particle_random(seed, slot, generation, 1u) - 0.5) * i.spawn.y, 0.0);
+    }
+    let turn = i.velocity.z * (2.0 * particle_random(seed, slot, generation, 3u) - 1.0);
+    let speed = 1.0 + i.velocity.w * (2.0 * particle_random(seed, slot, generation, 4u) - 1.0);
+    let c = cos(turn);
+    let sn = sin(turn);
+    let v0 = vec2(i.velocity.x * c - i.velocity.y * sn, i.velocity.x * sn + i.velocity.y * c) * speed;
+    let k = i.gravity.z;
+    var f = age;
+    var g_of = 0.5 * age * age;
+    var decay = 1.0;
+    if k > 0.0 {
+        decay = exp(-k * age);
+        f = (1.0 - decay) / k;
+        g_of = (age - f) / k;
+    }
+    let g = i.gravity.xy;
+    var position = born + v0 * f + g * g_of;
+    let velocity = v0 * decay + g * f;
+    if i.wobble.x != 0.0 {
+        let len = length(v0);
+        var across = vec2(0.0, 1.0);
+        if len > 1e-9 {
+            across = vec2(-v0.y, v0.x) / len;
+        }
+        let phase = TAU * particle_random(seed, slot, generation, 5u);
+        position = position + across * i.wobble.x * sin(TAU * i.wobble.y * age + phase);
+    }
+    let size = mix(i.wobble.z, i.wobble.w, s);
+    // Its quad: along its motion when it streaks, stretched by speed × streak.
+    var dir = vec2(1.0, 0.0);
+    let moving = length(velocity);
+    if i.gravity.w > 0.0 && moving > 1e-6 {
+        dir = velocity / moving;
+    }
+    var along = size + moving * i.gravity.w;
+    var across_size = size;
+    // At least the smallest drawn size (GI's inject pass), keeping its total.
+    let scale = length(i.linear.xy);
+    var gi_scale = 1.0;
+    if i.extra.x > 0.0 && size * scale < i.extra.x && size > 0.0 {
+        let grow = i.extra.x / (size * scale);
+        along = along * grow;
+        across_size = across_size * grow;
+        gi_scale = 1.0 / (grow * grow);
+    }
+    var corners = array<vec2<f32>, 6>(
+        vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
+        vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
+    );
+    let corner = corners[corner_index];
+    let q = corner - vec2(0.5);
+    let side = vec2(-dir.y, dir.x);
+    let local = position + dir * q.x * along + side * q.y * across_size;
+    let p = i.linear.xy * local.x + i.linear.zw * local.y + i.offset;
+    out.position = vec4(
+        p.x / globals.viewport.x * 2.0 - 1.0,
+        1.0 - p.y / globals.viewport.y * 2.0,
+        0.0,
+        1.0,
+    );
+    out.local = corner;
+    out.color = mix(i.color0, i.color1, s);
+    out.light = i.light;
+    out.gi = i.spawn.w * gi_scale;
+    return out;
+}
+
+// Its art's coverage and colour: a soft dot, or the sprite (premultiplied).
+fn particle_art(in: Out) -> vec4<f32> {
+    if in.flags.x == 0u {
+        let d = length(in.local * 2.0 - 1.0);
+        let a = clamp(1.0 - d * d, 0.0, 1.0);
+        return vec4(a * a);
+    }
+    return textureSampleLevel(art, art_sampler, mix(in.uv.xy, in.uv.zw, in.local), 0.0);
+}
+
+// Premultiplied: its colour × its art; a glow adds, its alpha 0.
+fn particle_color(in: Out) -> vec4<f32> {
+    let a = particle_art(in);
+    var c = vec4(in.color.rgb * a.rgb, in.color.a * a.a);
+    if in.flags.y == 1u {
+        c.a = 0.0;
+    }
+    return c;
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    return lit(particle_color(in), in.light, in.position);
+}
+
+@fragment fn fs_velocity(in: Out) -> WithVelocity {
+    return with_velocity(lit(particle_color(in), in.light, in.position), vec2(0.0));
+}
+"#;
+/// Glowing particles in GI's inject pass: what they add, scaled by their GI strength; they block
+/// nothing.
+const PARTICLE_GI_FS: &str = r#"
+struct GiOut {
+    @location(0) emission: vec4<f32>,
+    @location(1) albedo: vec4<f32>,
+    @location(2) transmittance: vec4<f32>,
+};
+
+fn particle_gi(in: Out) -> GiOut {
+    var out: GiOut;
+    out.emission = vec4(0.0);
+    if in.flags.y == 1u {
+        let a = particle_art(in);
+        out.emission = vec4(in.color.rgb * a.rgb * in.gi * globals.light, 0.0);
+    }
+    out.albedo = vec4(0.0);
+    out.transmittance = vec4(1.0);
+    return out;
+}
+
+@fragment fn fs_gi(in: Out) -> GiOut {
+    return particle_gi(in);
+}
+
+@fragment fn fs_gi_emission(in: Out) -> @location(0) vec4<f32> {
+    return particle_gi(in).emission;
+}
+
+@fragment fn fs_gi_albedo(in: Out) -> @location(0) vec4<f32> {
+    return particle_gi(in).albedo;
+}
+
+@fragment fn fs_gi_transmittance(in: Out) -> @location(0) vec4<f32> {
+    return particle_gi(in).transmittance;
+}
+
+@fragment fn fs_gi_heights(in: Out) -> @location(0) vec4<f32> {
+    return vec4(-1.0);
+}
+"#;
 const RAY_SHADER: &str = r#"
 struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -3809,6 +4031,11 @@ enum Kind {
     GiMeshes(GiTarget),
     GiText(GiTarget),
     GiRays(GiTarget),
+    /// Particles and their velocity, count and GI kinds (`docs/spec/particles.md`).
+    Particles,
+    VelParticles,
+    CountParticles,
+    GiParticles(GiTarget),
     /// A GI debug view in place of a group's items: a target as it is, or the distance field.
     GiView,
     GiFieldView,
@@ -3879,18 +4106,26 @@ const GI_HEIGHTS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// GI's albedo and transmittance targets, and its emission where `Rgba16Float` doesn't render.
 const GI_8BIT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-const ITEM_KINDS: [Kind; 4] = [Kind::Sprites, Kind::Meshes, Kind::Text, Kind::Rays];
-const VELOCITY_KINDS: [Kind; 4] = [
+const ITEM_KINDS: [Kind; 5] = [
+    Kind::Sprites,
+    Kind::Meshes,
+    Kind::Text,
+    Kind::Rays,
+    Kind::Particles,
+];
+const VELOCITY_KINDS: [Kind; 5] = [
     Kind::VelSprites,
     Kind::VelMeshes,
     Kind::VelText,
     Kind::VelRays,
+    Kind::VelParticles,
 ];
-const COUNT_KINDS: [Kind; 4] = [
+const COUNT_KINDS: [Kind; 5] = [
     Kind::CountSprites,
     Kind::CountMeshes,
     Kind::CountText,
     Kind::CountRays,
+    Kind::CountParticles,
 ];
 const LIGHT_KINDS: [Kind; 4] = [
     Kind::LightSprites,
@@ -4637,6 +4872,12 @@ struct Resources<'a> {
     distortion_instances: &'a wgpu::Buffer,
     halo_instances: &'a wgpu::Buffer,
     mask_instances: &'a wgpu::Buffer,
+    /// Particle emitters, each one's slots, and their art: a page's bind group (texture and
+    /// sampler) by page, or the white texel for dots.
+    particle_instances: &'a wgpu::Buffer,
+    particle_slots: &'a [u32],
+    particle_pages: &'a HashMap<u32, wgpu::BindGroup>,
+    particle_dots: &'a wgpu::BindGroup,
 }
 
 /// A pass's pipelines (`format`, `samples`), its globals slot, and either the light buffer its
@@ -4697,6 +4938,10 @@ impl Resources<'_> {
                         | Kind::GiSprites(_)
                         | Kind::GiMeshes(_)
                         | Kind::GiText(_)
+                        | Kind::Particles
+                        | Kind::VelParticles
+                        | Kind::CountParticles
+                        | Kind::GiParticles(_)
                 );
                 if let (Some(light), true) = (setup.light, reads_light) {
                     pass.set_bind_group(2, light, &[]);
@@ -4723,10 +4968,12 @@ impl Resources<'_> {
             (true, _, Kind::Meshes) => Kind::CountMeshes,
             (true, _, Kind::Text) => Kind::CountText,
             (true, _, Kind::Rays) => Kind::CountRays,
+            (true, _, Kind::Particles) => Kind::CountParticles,
             (_, true, Kind::Sprites) => Kind::VelSprites,
             (_, true, Kind::Meshes) => Kind::VelMeshes,
             (_, true, Kind::Text) => Kind::VelText,
             (_, true, Kind::Rays) => Kind::VelRays,
+            (_, true, Kind::Particles) => Kind::VelParticles,
             (_, _, kind) => kind,
         };
         let gi = |kind: Kind| match (setup.gi, kind) {
@@ -4734,6 +4981,7 @@ impl Resources<'_> {
             (Some(t), Kind::Meshes) => Kind::GiMeshes(t),
             (Some(t), Kind::Text) => Kind::GiText(t),
             (Some(t), Kind::Rays) => Kind::GiRays(t),
+            (Some(t), Kind::Particles) => Kind::GiParticles(t),
             (_, kind) => kind,
         };
         let pick = |item: Kind, light: Kind, six: Kind| match (items, setup.six) {
@@ -4754,6 +5002,7 @@ impl Resources<'_> {
                 Source::SwayPage(_) => "sprites",
                 Source::Distort | Source::DistortPage(_) => "distortion",
                 Source::Halo => "halos",
+                Source::Particles(_) => "particles",
             };
             let query = timer.begin(label, pass, parent);
             match draw.source {
@@ -4879,6 +5128,31 @@ impl Resources<'_> {
                         let slice = instance_slice(self.light_instances, &draw.instances, stride);
                         pass.set_vertex_buffer(0, slice);
                         pass.draw(0..4, 0..count);
+                    }
+                }
+                Source::Particles(page) => {
+                    // Particles aren't lights; light passes skip them.
+                    if items {
+                        bind(pass, gi(moving(Kind::Particles)));
+                        let art = if page == crate::batch::PARTICLE_DOTS {
+                            Some(self.particle_dots)
+                        } else {
+                            self.particle_pages.get(&page)
+                        };
+                        if let Some(art) = art {
+                            pass.set_bind_group(1, art, &[]);
+                            let stride = crate::batch::PARTICLE_INSTANCE_BYTES;
+                            let slice =
+                                instance_slice(self.particle_instances, &draw.instances, stride);
+                            pass.set_vertex_buffer(0, slice);
+                            let range = draw.instances.start as usize..draw.instances.end as usize;
+                            let slots = self.particle_slots[range]
+                                .iter()
+                                .copied()
+                                .max()
+                                .unwrap_or(0);
+                            pass.draw(0..6 * slots, 0..count);
+                        }
                     }
                 }
                 Source::Rays => {
@@ -5012,6 +5286,11 @@ pub struct Renderer {
     text_instances: Option<wgpu::Buffer>,
     light_instances: Option<wgpu::Buffer>,
     ray_instances: Option<wgpu::Buffer>,
+    /// Particle emitters' instances and slots, and their art's bind groups (`docs/spec/particles.md`).
+    particle_instances: Option<wgpu::Buffer>,
+    particle_slots: Vec<u32>,
+    particle_pages: HashMap<u32, wgpu::BindGroup>,
+    particle_dots: Option<wgpu::BindGroup>,
     hdr: bool,
     /// HDR display output's levels, when on: the output target is then `HDR_OUTPUT_FORMAT`.
     hdr_output: Option<Levels>,
@@ -5531,6 +5810,10 @@ impl Renderer {
             text_instances: None,
             light_instances: None,
             ray_instances: None,
+            particle_instances: None,
+            particle_slots: Vec::new(),
+            particle_pages: HashMap::new(),
+            particle_dots: None,
             hdr: hdr_support(gpu, samples).is_ok(),
             hdr_output: None,
             groups: Vec::new(),
@@ -5706,6 +5989,11 @@ impl Renderer {
         let point_light_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4
         ];
+        let particle_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x2, 2 => Uint32x4, 3 => Float32x4, 4 => Float32x4,
+            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4,
+            10 => Float32x4, 11 => Float32x4, 12 => Float32x4
+        ];
         let ray_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
             5 => Float32x4
@@ -5790,6 +6078,7 @@ impl Renderer {
             Kind::GiMeshes(t) => (Kind::Meshes, Some(t)),
             Kind::GiText(t) => (Kind::Text, Some(t)),
             Kind::GiRays(t) => (Kind::Rays, Some(t)),
+            Kind::GiParticles(t) => (Kind::Particles, Some(t)),
             other => (other, None),
         };
         let (kind, count) = match kind {
@@ -5797,6 +6086,7 @@ impl Renderer {
             Kind::CountMeshes => (Kind::Meshes, true),
             Kind::CountText => (Kind::Text, true),
             Kind::CountRays => (Kind::Rays, true),
+            Kind::CountParticles => (Kind::Particles, true),
             other => (other, false),
         };
         let (kind, velocity) = match kind {
@@ -5805,6 +6095,7 @@ impl Renderer {
             Kind::VelText => (Kind::Text, true),
             Kind::VelRays => (Kind::Rays, true),
             Kind::VelHalos => (Kind::Halos, true),
+            Kind::VelParticles => (Kind::Particles, true),
             other => (other, false),
         };
         let requested = match (velocity, kind) {
@@ -5812,6 +6103,7 @@ impl Renderer {
             (true, Kind::Meshes) => Kind::VelMeshes,
             (true, Kind::Text) => Kind::VelText,
             (true, Kind::Halos) => Kind::VelHalos,
+            (true, Kind::Particles) => Kind::VelParticles,
             (true, _) => Kind::VelRays,
             (false, other) => other,
         };
@@ -5852,6 +6144,9 @@ impl Renderer {
             Kind::Rays | Kind::LightRays => {
                 format!("{RAY_SHADER}{NOISE_SHADER}{SIX_OUT_SHADER}{VELOCITY_SHADER}{COUNT_FS}")
             }
+            Kind::Particles => {
+                format!("{PARTICLE_SHADER}{LIGHT_SHADER}{VELOCITY_SHADER}{COUNT_FS}")
+            }
             Kind::Heat => format!("{OFFSCREEN_SHADER}{}", heat_fs()),
             Kind::MotionTiles => format!("{OFFSCREEN_SHADER}{}", motion_max_fs(MOTION_TILE, 0)),
             Kind::MotionNeighbors => format!("{OFFSCREEN_SHADER}{}", motion_max_fs(1, 1)),
@@ -5889,7 +6184,10 @@ impl Renderer {
             | Kind::GiSprites(_)
             | Kind::GiMeshes(_)
             | Kind::GiText(_)
-            | Kind::GiRays(_) => {
+            | Kind::GiRays(_)
+            | Kind::VelParticles
+            | Kind::CountParticles
+            | Kind::GiParticles(_) => {
                 unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
@@ -5953,6 +6251,7 @@ impl Renderer {
                 Kind::Sprites => format!("{source}{SPRITE_GI}{GI_FS}"),
                 Kind::Meshes => format!("{source}{MESH_GI}{GI_FS}"),
                 Kind::Rays => format!("{source}{RAY_GI_FS}"),
+                Kind::Particles => format!("{source}{PARTICLE_GI_FS}"),
                 _ => format!("{source}{TEXT_GI}{GI_FS}"),
             },
             None => source,
@@ -6220,6 +6519,21 @@ impl Renderer {
                 blend: Some(ADD),
                 samples,
             },
+            Kind::Particles => PipelineDesc {
+                label: "particles",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: &item_layouts(&self.page_layout),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: crate::batch::PARTICLE_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &particle_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: over,
+                samples,
+            },
             Kind::Rays | Kind::LightRays => PipelineDesc {
                 label: "rays",
                 entry: if kind == Kind::Rays { "fs" } else { "fs_light" },
@@ -6255,7 +6569,10 @@ impl Renderer {
             | Kind::GiSprites(_)
             | Kind::GiMeshes(_)
             | Kind::GiText(_)
-            | Kind::GiRays(_) => {
+            | Kind::GiRays(_)
+            | Kind::VelParticles
+            | Kind::CountParticles
+            | Kind::GiParticles(_) => {
                 unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::DistortProcedural | Kind::DistortTexture => PipelineDesc {
@@ -9058,6 +9375,7 @@ impl Renderer {
                     Kind::GiMeshes(t),
                     Kind::GiText(t),
                     Kind::GiRays(t),
+                    Kind::GiParticles(t),
                 ] {
                     self.pipeline(gpu, kind, gi_format(t), 1);
                 }
@@ -9069,6 +9387,7 @@ impl Renderer {
                     Kind::GiMeshes(t),
                     Kind::GiText(t),
                     Kind::GiRays(t),
+                    Kind::GiParticles(t),
                 ] {
                     self.pipeline(gpu, kind, GI_HEIGHTS_FORMAT, 1);
                 }
@@ -9400,6 +9719,10 @@ impl Renderer {
             distortion_instances: self.distortion_instances.as_ref().unwrap(),
             halo_instances: self.halo_instances.as_ref().unwrap(),
             mask_instances: self.mask_instances.as_ref().unwrap(),
+            particle_instances: self.particle_instances.as_ref().unwrap(),
+            particle_slots: &self.particle_slots,
+            particle_pages: &self.particle_pages,
+            particle_dots: self.particle_dots.as_ref().unwrap(),
         };
         let slots = &self.params;
         let timer = &mut self.gpu_timer;
@@ -10439,6 +10762,14 @@ impl Renderer {
         }
         upload_instances(gpu, &mut self.ray_instances, &bytes, RAY_INSTANCE_BYTES);
         let mut bytes = Vec::new();
+        for instance in &batches.particle_instances {
+            instance.write(&mut bytes);
+        }
+        let stride = crate::batch::PARTICLE_INSTANCE_BYTES;
+        upload_instances(gpu, &mut self.particle_instances, &bytes, stride);
+        self.particle_slots.clone_from(&batches.particle_slots);
+        self.particle_art(gpu, batches);
+        let mut bytes = Vec::new();
         for instance in &batches.distortion_instances {
             instance.write(&mut bytes);
         }
@@ -10546,6 +10877,10 @@ impl Renderer {
             distortion_instances: self.distortion_instances.as_ref().unwrap(),
             halo_instances: self.halo_instances.as_ref().unwrap(),
             mask_instances: self.mask_instances.as_ref().unwrap(),
+            particle_instances: self.particle_instances.as_ref().unwrap(),
+            particle_slots: &self.particle_slots,
+            particle_pages: &self.particle_pages,
+            particle_dots: self.particle_dots.as_ref().unwrap(),
         };
         let counts = self.overdraw_target.as_ref().expect("the count target");
         let timer = &mut self.gpu_timer;
@@ -10688,6 +11023,67 @@ fn instance_slice<'a>(
 
 /// Writes instance bytes into `buffer`, growing it to the next power of two when needed (and
 /// to at least one instance, so a buffer always exists to bind).
+impl Renderer {
+    /// Makes the bind groups particle draws read: a white texel for dots, and each atlas page
+    /// their sprite art is on (its colour texture and a linear sampler).
+    fn particle_art(&mut self, gpu: &Gpu, batches: &Batches) {
+        let bind = |view: &wgpu::TextureView| {
+            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("particle art"),
+                layout: &self.page_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.composite_sampler),
+                    },
+                ],
+            })
+        };
+        if self.particle_dots.is_none() {
+            let white = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("particle dots"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            write_rows(gpu, &white, (0, 0), &[255; 4], (1, 1));
+            self.particle_dots = Some(bind(&white.create_view(&Default::default())));
+        }
+        let pages: Vec<u32> = batches
+            .draws
+            .iter()
+            .filter_map(|d| match d.source {
+                Source::Particles(page) if page != crate::batch::PARTICLE_DOTS => Some(page),
+                _ => None,
+            })
+            .filter(|page| !self.particle_pages.contains_key(page))
+            .collect();
+        for page in pages {
+            let texture = self
+                .pages
+                .get(page as usize)
+                .and_then(|p| p.as_ref())
+                .and_then(|p| p.textures.first());
+            if let Some(texture) = texture {
+                let group = bind(&texture.create_view(&Default::default()));
+                self.particle_pages.insert(page, group);
+            }
+        }
+    }
+}
+
 fn upload_instances(gpu: &Gpu, buffer: &mut Option<wgpu::Buffer>, bytes: &[u8], stride: u64) {
     let needed = (bytes.len() as u64).max(stride);
     if buffer.as_ref().is_none_or(|b| b.size() < needed) {

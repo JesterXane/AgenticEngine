@@ -282,6 +282,154 @@ pub enum Source {
     DistortPage(u32),
     /// Outlines and glows ([`Batches::halo_instances`]).
     Halo,
+    /// Particle emitters ([`Batches::particle_instances`]), their art on this atlas page, or
+    /// [`PARTICLE_DOTS`] for soft dots.
+    Particles(u32),
+}
+
+/// The smallest a particle draws in GI's inject pass, in GI texels, so a glowing one doesn't ring
+/// (`DECISIONS.md`, "Particles"; M5 found small glowing shapes ring); its emission is scaled to
+/// keep its total.
+pub const PARTICLE_GI_MIN: f32 = 3.0;
+
+/// [`Source::Particles`]'s page for soft dots, which read no art.
+pub const PARTICLE_DOTS: u32 = u32::MAX;
+
+/// The size of one particle emitter instance in the vertex buffer.
+pub const PARTICLE_INSTANCE_BYTES: u64 = 200;
+
+/// One emitter, drawn as all its slots' particles from one instance (`docs/spec/particles.md`):
+/// the vertex shader evaluates each particle from these and the time.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ParticleInstance {
+    /// Maps the emitter's space to logical viewport pixels: the linear part, then the offset.
+    pub linear: [f32; 4],
+    pub offset: [f32; 2],
+    /// Seed, slots, art (0 a dot, 1 a sprite) and glow (0 or 1).
+    pub ids: [u32; 4],
+    /// Rate, life, life spread and the scene's time.
+    pub timing: [f32; 4],
+    /// Velocity, spread and speed spread.
+    pub velocity: [f32; 4],
+    /// Gravity, drag and streak.
+    pub gravity: [f32; 4],
+    /// Wobble amplitude and frequency, size at birth and at death.
+    pub wobble: [f32; 4],
+    /// Colour (premultiplied) at birth and at death.
+    pub color0: [f32; 4],
+    pub color1: [f32; 4],
+    /// Spawn kind (0 point, 1 line, 2 box), its two sizes, and GI's strength.
+    pub spawn: [f32; 4],
+    /// A sprite's UVs at its top left and bottom right.
+    pub uv: [f32; 4],
+    /// The layer's ambient and the node's lit amount (0 for glows and unlit).
+    pub light: [f32; 4],
+    /// The smallest size a particle draws at, in viewport pixels (GI's inject pass: a few
+    /// texels, so glows don't ring), then unused.
+    pub extra: [f32; 4],
+}
+
+impl ParticleInstance {
+    /// The vertex-buffer bytes: every field in order, little-endian.
+    pub fn write(&self, out: &mut Vec<u8>) {
+        for v in self.linear.iter().chain(&self.offset) {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in &self.ids {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for group in [
+            &self.timing,
+            &self.velocity,
+            &self.gravity,
+            &self.wobble,
+            &self.color0,
+            &self.color1,
+            &self.spawn,
+            &self.uv,
+            &self.light,
+            &self.extra,
+        ] {
+            for v in group {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+}
+
+/// An emitter's instance at `node` (its space to viewport pixels), at scene time `time`, lit by
+/// `light`, drawn at least `min_size` pixels; its source, or none when its sprite art isn't
+/// loaded.
+pub fn particle_instance(
+    emitter: &crate::particles::Emitter,
+    node: Affine,
+    time: f64,
+    light: [f32; 4],
+    min_size: f32,
+    region: &impl Fn(TextureId) -> Option<Region>,
+) -> Option<(Source, ParticleInstance)> {
+    use crate::particles::{ParticleArt, Spawn};
+    let (page, art, uv) = match emitter.art {
+        ParticleArt::Dot => (PARTICLE_DOTS, 0, [0.0; 4]),
+        ParticleArt::Sprite { texture, source } => {
+            let r = region(texture)?;
+            let u = |x: f64| ((r.origin.0 + x) / r.page_size.0) as f32;
+            let v = |y: f64| ((r.origin.1 + y) / r.page_size.1) as f32;
+            let uv = [
+                u(source.x),
+                v(source.y),
+                u(source.x + source.width),
+                v(source.y + source.height),
+            ];
+            (r.page, 1, uv)
+        }
+    };
+    let (kind, a, b) = match emitter.spawn {
+        Spawn::Point => (0.0, 0.0, 0.0),
+        Spawn::Line { length } => (1.0, length, 0.0),
+        Spawn::Box { size } => (2.0, size.0, size.1),
+    };
+    let f = |v: f64| v as f32;
+    let c = |c: crate::color::Color| [c.r, c.g, c.b, c.a];
+    let m = node.m;
+    Some((
+        Source::Particles(page),
+        ParticleInstance {
+            linear: [f(m[0]), f(m[1]), f(m[2]), f(m[3])],
+            offset: [f(m[4]), f(m[5])],
+            ids: [emitter.seed, emitter.slots(), art, emitter.glow as u32],
+            timing: [
+                f(emitter.rate),
+                f(emitter.life),
+                f(emitter.life_spread),
+                f(time),
+            ],
+            velocity: [
+                f(emitter.velocity.0),
+                f(emitter.velocity.1),
+                f(emitter.spread),
+                f(emitter.speed_spread),
+            ],
+            gravity: [
+                f(emitter.gravity.0),
+                f(emitter.gravity.1),
+                f(emitter.drag),
+                f(emitter.streak),
+            ],
+            wobble: [
+                f(emitter.wobble.0),
+                f(emitter.wobble.1),
+                f(emitter.size.0),
+                f(emitter.size.1),
+            ],
+            color0: c(emitter.color.0),
+            color1: c(emitter.color.1),
+            spawn: [kind, f(a), f(b), f(emitter.gi)],
+            uv,
+            light: if emitter.glow { [0.0; 4] } else { light },
+            extra: [min_size, 0.0, 0.0, 0.0],
+        },
+    ))
 }
 
 /// One instanced draw: a run of instances with one source.
@@ -310,6 +458,9 @@ pub struct Batches {
     pub text_instances: Vec<TextInstance>,
     pub light_instances: Vec<LightInstance>,
     pub ray_instances: Vec<RayInstance>,
+    /// Particle emitters, and each one's slots (a draw draws its largest's).
+    pub particle_instances: Vec<ParticleInstance>,
+    pub particle_slots: Vec<u32>,
     /// What the scene draws.
     pub draws: Vec<Draw>,
     /// What the light buffers draw.
@@ -357,6 +508,7 @@ impl Batches {
             self.ray_instances.len() as u32,
             self.distortion_instances.len() as u32,
             self.halo_instances.len() as u32,
+            self.particle_instances.len() as u32,
         );
         let shift = |mut draw: Draw| {
             let base = match draw.source {
@@ -366,6 +518,7 @@ impl Batches {
                 Source::Rays => bases.3,
                 Source::Distort | Source::DistortPage(_) => bases.4,
                 Source::Halo => bases.5,
+                Source::Particles(_) => bases.6,
             };
             draw.instances = draw.instances.start + base..draw.instances.end + base;
             draw
@@ -391,6 +544,8 @@ impl Batches {
         self.text_instances.extend(other.text_instances);
         self.light_instances.extend(other.light_instances);
         self.ray_instances.extend(other.ray_instances);
+        self.particle_instances.extend(other.particle_instances);
+        self.particle_slots.extend(other.particle_slots);
         self.stats.draws += other.stats.draws;
         self.stats.mesh_draws += other.stats.mesh_draws;
         self.stats.instances += other.stats.instances;
@@ -664,6 +819,7 @@ pub fn batch_passes<'a>(
             &text,
             &shade,
             true,
+            0.0,
         );
         for (light, node, layer, _) in lights {
             let ambient =
@@ -690,6 +846,7 @@ fn batch_items<'a>(
     text: &impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
     shade: &impl Fn(&DrawItem, &Affine) -> Option<Shading>,
     moving: bool,
+    particle_min: f32,
 ) -> Vec<ItemLight> {
     let mut lights = Vec::new();
     {
@@ -729,6 +886,29 @@ fn batch_items<'a>(
                 }
                 Visual::Distortion(distortion) => {
                     push_distortion(out, &distortion, node, time, region);
+                    continue;
+                }
+                Visual::Particles(emitter) => {
+                    if emitter.check().is_err() {
+                        out.stats.skipped += 1;
+                        continue;
+                    }
+                    match particle_instance(
+                        &emitter,
+                        node,
+                        time,
+                        shading.light,
+                        particle_min,
+                        region,
+                    ) {
+                        Some((source, instance)) => {
+                            let n = out.particle_instances.len() as u32;
+                            out.particle_instances.push(instance);
+                            out.particle_slots.push(emitter.slots());
+                            push_draw(&mut out.draws, source, n);
+                        }
+                        None => out.stats.skipped += 1,
+                    }
                     continue;
                 }
                 Visual::Sprite(sprite) => match sprite_instance(&sprite, node, region, shading) {
@@ -961,8 +1141,9 @@ fn batch_gi_with<'a>(
     let discs = std::cell::RefCell::new(Vec::new());
     let unit = scale(&view.m) as f32;
     let shade = |item: &DrawItem, node: &Affine| {
-        // Lights come back from `batch_items`, to emit below.
-        if matches!(item.visual, Visual::Light(_)) {
+        // Lights come back from `batch_items`, to emit below; particles draw themselves, the
+        // glowing ones emitting (`docs/spec/particles.md`).
+        if matches!(item.visual, Visual::Light(_) | Visual::Particles(_)) {
             return Some(Shading::default());
         }
         let r = role(item, &pass.gi_layers);
@@ -1035,6 +1216,7 @@ fn batch_gi_with<'a>(
         &text,
         &shade,
         false,
+        PARTICLE_GI_MIN,
     );
     let unit = scale(&view.m) as f32;
     for (light, node, _, height) in &lights {
@@ -1250,6 +1432,7 @@ fn finish_stats(out: &mut Batches) {
         + out.text_instances.len()
         + out.light_instances.len()
         + out.ray_instances.len()
+        + out.particle_instances.len()
         + out.distortion_instances.len()) as u32;
 }
 
