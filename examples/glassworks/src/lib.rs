@@ -704,7 +704,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                 window.0 + 210.0,
                 3.0,
                 window.1,
-                Paint::Solid(Color::linear(0.1, 0.25, 1.0, 0.2)),
+                Paint::Solid(Color::linear(0.04, 0.12, 1.0, 0.3)),
             ),
         ),
         (
@@ -1508,7 +1508,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Some(GiNode::emitter(heat)),
     );
     b.scene.set_lit(port, 0.0);
-    let port_light = PointLight::new(Color::linear(2.6, 2.4, 2.1, 1.0), 750.0, 320.0);
+    let port_light = PointLight::new(Color::linear(2.5, 2.4, 2.6, 1.0), 750.0, 320.0);
     b.scene.add(
         Pass::World,
         None,
