@@ -22,10 +22,11 @@ use engine_render::color::Color;
 use engine_render::finish::{Finish, Vignette};
 use engine_render::fog::{Fog, FogRange};
 use engine_render::gi::{Gi, GiDomain, GiNode, GiPreset, GiSky, Occlusion};
+use engine_render::glint::Glint;
 use engine_render::gpu::Gpu;
 use engine_render::groups::LayerGroup;
 use engine_render::image::Image;
-use engine_render::light::{Light, LightRange, PointLight, Ray};
+use engine_render::light::{Gloss, Light, LightRange, PointLight, Ray};
 use engine_render::particles::{Emitter, Spawn};
 use engine_render::renderer::Renderer;
 use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
@@ -149,6 +150,37 @@ pub const POOL_WATER: Water = Water {
         speed: 22.0,
         seed: 11,
     },
+};
+/// Glints and gloss (`docs/spec/glints.md`), my judgment for this level: wet stone with a broad,
+/// soft sheen; small slow glints on the bottles' shoulders; and quicker, smaller ones along the
+/// water, dark between twinkles.
+pub const STONE_GLOSS: Gloss = Gloss {
+    strength: 0.6,
+    sharpness: 18.0,
+};
+pub const BOTTLE_GLINT: Glint = Glint {
+    size: 26.0,
+    color: Color {
+        r: 2.5,
+        g: 2.5,
+        b: 2.5,
+        a: 1.0,
+    },
+    rate: 0.6,
+    low: 0.2,
+    seed: 0,
+};
+pub const WATER_GLINT: Glint = Glint {
+    size: 20.0,
+    color: Color {
+        r: 2.7,
+        g: 2.85,
+        b: 3.0,
+        a: 1.0,
+    },
+    rate: 0.9,
+    low: 0.15,
+    seed: 0,
 };
 pub const CISTERN_WATER: Water = Water {
     size: (0.0, WATER_DEPTH),
@@ -1235,6 +1267,30 @@ impl Build<'_> {
         self.scene
             .set_gi(node, Some(GiNode::none()))
             .expect("a valid GI node");
+        // Wet stone catches the light (`docs/spec/glints.md`).
+        self.scene
+            .set_gloss(node, Some(STONE_GLOSS))
+            .expect("a valid gloss");
+    }
+
+    /// Glints along a water surface `(from, to, surface)`, every `step` units, just above its
+    /// mesh, so the water mirrors them too.
+    fn water_glints(&mut self, (from, to, surface): (f64, f64, f64), step: f64, seed: u32) {
+        let mut k = 0;
+        let mut x = from + step / 2.0;
+        while x < to {
+            let glint = Glint {
+                seed: seed + k,
+                ..WATER_GLINT
+            };
+            // Off the even spacing a little, from fixed noise.
+            let shift = (noise(x, surface, 1.0, seed) * 2.0 - 1.0) * step * 0.3;
+            let at = Transform::at(x + shift, surface - 1.0);
+            self.scene
+                .add(Pass::World, None, WATER_LAYER + 1, Visual::Glint(glint), at);
+            k += 1;
+            x += step;
+        }
     }
 
     /// Brick tiles of `side` on `layer`, tinted `tint`, across `xs` and `ys`, where `keep` says:
@@ -1566,6 +1622,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     );
     // And its surface: the hall mirrored in it, rippling in the daylight.
     b.water(POOL, POOL_WATER);
+    b.water_glints(POOL, 90.0, 300);
 
     // 2, the colour room: racks of coloured bottles, and the stained glass in the partition.
     let bottle_colors = [
@@ -1624,6 +1681,19 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
                 .expect("a valid GI node");
             // Glass in GI reads as rock inside; it shows its own colour, as backlit glass does.
             b.scene.set_lit(handle, 0.7);
+            // A glint on its right shoulder, as the furnace's light catches it.
+            let glint = Glint {
+                seed: 100 + n as u32,
+                ..BOTTLE_GLINT
+            };
+            let shoulder = Transform::at(x + 5.0 * scale.0, y - 4.0 - 22.0 * scale.1);
+            b.scene.add(
+                Pass::World,
+                None,
+                GLASS_LAYER,
+                Visual::Glint(glint),
+                shoulder,
+            );
         }
     }
     for pane in PANES {
@@ -1962,6 +2032,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     );
     // Its surface: darker and stiller than the hall's, the raft's lantern mirrored in it.
     b.water(CISTERN, CISTERN_WATER);
+    b.water_glints(CISTERN, 130.0, 400);
 
     // Near the camera: pillars and hanging chains, dark, between the screens.
     // Clear of each held view's subject: the furnace's held view has its pillar at the left edge.

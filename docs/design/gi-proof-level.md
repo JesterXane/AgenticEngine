@@ -62,3 +62,10 @@ of the raft's lantern (`POOL_WATER`, `CISTERN_WATER`; my judgment for this level
 - Done when the owner's side-by-side review passes: native renders and a recorded flythrough
   beside reference stills from both games that the owner picks, with `docs/demo-checklist.md`, an
   independent review, and the measured costs.
+
+Glints (`docs/spec/glints.md`; also from "Glassworks against the references"): every stone the
+level places has a wet sheen (`STONE_GLOSS`); each bottle in the colour room has a slow glint on
+its shoulder, coloured by the light on it (`BOTTLE_GLINT`); and both waters carry quicker glints
+along their surface, which their mirrors reflect (`WATER_GLINT`). Sizes, rates and the colour
+boost above 1 (so a twinkle can bloom in HDR) are my judgment for this level, tuned once by eye
+on the held views.

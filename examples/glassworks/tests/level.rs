@@ -319,3 +319,47 @@ fn the_hall_pool_and_the_cistern_mirror_from_their_surfaces() {
         assert!(play.layers.contains(&layer), "on the playfield's group");
     }
 }
+
+#[test]
+fn wet_stone_glosses_and_glints_catch_the_light_on_glass_and_water() {
+    // `docs/spec/glints.md`: every stone glossy, a glint on each bottle and along both waters.
+    let scene = level((0.0, 0.0), 1.0, 5.0);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let items = &frame.world.items;
+    let glossy = items.iter().filter(|i| i.gloss.is_some()).count();
+    assert!(glossy >= 2, "the cistern's two stones at least: {glossy}");
+    for item in items.iter().filter(|i| i.gloss.is_some()) {
+        assert_eq!(item.gloss.unwrap().check(), Ok(()));
+    }
+    let glints: Vec<_> = items
+        .iter()
+        .filter_map(|i| match i.visual {
+            Visual::Glint(g) => Some((g, i.transform.apply((0.0, 0.0)))),
+            _ => None,
+        })
+        .collect();
+    for (g, _) in &glints {
+        assert_eq!(g.check(), Ok(()));
+    }
+    let on_water = |(from, to, surface): (f64, f64, f64)| {
+        glints
+            .iter()
+            .filter(|(_, (x, y))| *x >= from && *x <= to && (y - surface).abs() < 2.0)
+            .count()
+    };
+    assert!(
+        on_water(POOL) >= 8,
+        "along the hall's pool: {}",
+        on_water(POOL)
+    );
+    assert!(
+        on_water(CISTERN) >= 5,
+        "along the cistern: {}",
+        on_water(CISTERN)
+    );
+    assert!(
+        glints.len() >= 32 + 13,
+        "a glint per bottle and the water's: {}",
+        glints.len()
+    );
+}
