@@ -63,7 +63,7 @@ pub const WALL_BRICK: f64 = 128.0;
 /// is dark inside, rather than flat black.
 pub const ROCK_LIT: f32 = 0.85;
 /// The hall's pale slabs take less, so they read as pale stone.
-pub const SLAB_LIT: f32 = 0.75;
+pub const SLAB_LIT: f32 = 0.95;
 /// The colour room's wall, pale plaster so the tinted pools read on it, just behind the hall's bricks.
 pub const PLASTER_LAYER: i32 = WALL_LAYER - 1;
 /// Where the colour room begins, going right: the hall's bricks stop here, its plaster starts.
@@ -940,7 +940,7 @@ pub fn gi(preset: GiPreset) -> Gi {
                 .skip_faint(1, BACK_WALL_SKIP),
         ],
         bounce: 1.0,
-        rim: 3.0,
+        rim: 1.0,
         disc_budget: engine_render::gi::GI_DISC_BUDGET,
         elevation: engine_render::gi::GI_ELEVATION,
         height_scale: engine_render::gi::GI_HEIGHT_SCALE,
@@ -1343,6 +1343,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
             b.scene
                 .set_gi(handle, Some(glass))
                 .expect("a valid GI node");
+            // Glass in GI reads as rock inside; it shows its own colour, as backlit glass does.
             b.scene.set_lit(handle, 0.7);
         }
     }
@@ -1475,8 +1476,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     for (x, size) in [
         (1060.0, 90.0),
         (1250.0, 70.0),
-        (1700.0, 110.0),
-        (1860.0, 80.0),
+        (1640.0, 80.0),
+        (1795.0, 75.0),
     ] {
         b.stone(x, size);
     }
@@ -1509,7 +1510,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     );
 
     // Near the camera: pillars and hanging chains, dark, between the screens.
-    for x in [-2000.0, -800.0, 260.0, 1300.0, 2400.0] {
+    // Clear of each held view's subject: the furnace's held view has its pillar at the left edge.
+    for x in [-2000.0, -800.0, 100.0, 1300.0, 2400.0] {
         b.mesh(NEAR_LAYER, PILLAR, (x * PARALLAX[3], 0.0), None);
     }
     for (x, y) in [
