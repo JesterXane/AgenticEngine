@@ -83,10 +83,10 @@ impl Game for SampleGame {
 
     fn step(&mut self, input: &InputFrame<Action>) {
         self.sim.step(input);
-        for sound in self.sim.state.sounds.drain() {
+        for sound in self.sim.drain_sounds() {
             self.say(format!("sound {sound:?}"));
         }
-        let scene = self.sim.state.scenes.top().copied();
+        let scene = self.sim.top_scene();
         if scene != self.last_scene {
             self.last_scene = scene;
             self.say(format!("scene {scene:?}"));
@@ -96,7 +96,7 @@ impl Game for SampleGame {
     fn draw(&mut self, _alpha: f64, _viewport: &Viewport) {}
 
     fn scene(&self) -> Option<&engine_render::scene::Scene> {
-        Some(&self.sim.state.render.scene)
+        Some(&self.sim.render().scene)
     }
 
     fn clear_color(&self) -> engine_render::color::Color {
@@ -110,8 +110,8 @@ impl Game for SampleGame {
     }
 
     fn focus_changed(&mut self, focused: bool) {
-        if !focused && self.sim.state.scenes.top() == Some(&Sc::Play) {
-            self.sim.state.scenes.push(Sc::Paused);
+        if !focused && self.sim.top_scene() == Some(Sc::Play) {
+            self.sim.push_scene(Sc::Paused);
             self.say("paused: focus lost".into());
         }
     }

@@ -2,16 +2,22 @@
 //! with a stone tile and an exit door, the player, enemies and sparks as shapes, and a HUD and
 //! banners in the baked Noto Sans.
 //!
-//! The [`Render`] state lives in the game's `State` but outside its hash. The `render_sync`
-//! system, last in every scene's schedule, keeps its scene in step with the simulation: tiles
+//! The [`Render`] state is a resource of the game's world, outside its hash. The `render_sync`
+//! system, last in every scene's phases, keeps its scene in step with the simulation: tiles
 //! once, entities moved each step (sparks removed when collected), the player blinking while
 //! safe, the view from the camera, and the HUD and banner texts picked by id. Every string the
 //! game can show is registered at [`load`], since the renderer only reaches the game there.
 
 use crate::{
-    ENEMY, ENEMY_SIZE, Input, PLAYER, PLAYER_SIZE, SPARK, SPARK_SIZE, Sc, State, TILE, VIEW,
+    ENEMY_SIZE, Enemy, Level, Lives, PLAYER_SIZE, Player, Pos, SPARK_SIZE, Safe, Sc, Score, Spark,
+    TILE, VIEW,
 };
-use engine_core::world::Handle;
+use engine_core::camera::Camera;
+use engine_core::scene::SceneStack;
+use engine_ecs::component::Component;
+use engine_ecs::entity::Entity;
+use engine_ecs::query::{QueryState, With};
+use engine_ecs::world::World;
 use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
@@ -63,7 +69,7 @@ const HERO: i32 = 3;
 #[derive(Clone, Debug, Default)]
 pub struct Render {
     pub scene: Scene,
-    nodes: Vec<(Handle, NodeId)>,
+    nodes: Vec<(Entity, NodeId)>,
     /// Score, lives and banner nodes, once made.
     hud: Option<[NodeId; 3]>,
     player_visible: bool,
@@ -106,9 +112,8 @@ fn tile(texture: TextureId) -> Visual {
 }
 
 /// Makes the tiles and HUD on the first step.
-fn build(s: &mut State) -> [NodeId; 3] {
-    let level = &s.level;
-    let scene = &mut s.render.scene;
+fn build(render: &mut Render, level: &Level, camera: &Camera) -> [NodeId; 3] {
+    let scene = &mut render.scene;
     for y in 0..level.height {
         for x in 0..level.width {
             let at = Transform::at(x as f64 * TILE, y as f64 * TILE);
@@ -141,26 +146,39 @@ fn build(s: &mut State) -> [NodeId; 3] {
         Transform::at(VIEW.0 / 2.0, VIEW.1 / 2.0),
     );
     scene.set_visible(banner, false);
-    s.render.scene.teleport_view(View::from_camera(&s.camera));
+    render.scene.teleport_view(View::from_camera(camera));
     [score, lives, banner]
 }
 
-/// Last in every scene's schedule: brings the scene up to date with this step.
-pub(crate) fn render_sync(s: &mut State, _: &Input) {
-    s.render.scene.begin_step();
-    let hud = match s.render.hud {
+/// Entities of one kind with their positions, in spawn order.
+fn of_kind<K: Component>(world: &mut World) -> Vec<(Entity, (f64, f64))> {
+    let mut query = QueryState::<(Entity, &Pos), With<K>>::new(world);
+    let mut out = Vec::new();
+    query.for_each(world, |(e, pos)| out.push((e, pos.0)));
+    out.sort_by_key(|(e, _)| e.index());
+    out
+}
+
+/// Last in every scene's phases: brings the scene up to date with this step. An exclusive system:
+/// it reads the world's entities and resources and writes the render nodes.
+pub(crate) fn render_sync(world: &mut World) {
+    let mut render = world
+        .remove_resource::<Render>()
+        .expect("the render nodes are a resource");
+    render.scene.begin_step();
+    let camera = world.resource::<Camera>().expect("the camera").clone();
+    let hud = match render.hud {
         Some(hud) => {
-            s.render.scene.set_view(View::from_camera(&s.camera));
+            render.scene.set_view(View::from_camera(&camera));
             hud
         }
         None => {
-            let hud = build(s);
-            s.render.hud = Some(hud);
+            let level = world.resource::<Level>().expect("the level");
+            let hud = build(&mut render, level, &camera);
+            render.hud = Some(hud);
             hud
         }
     };
-    let render = &mut s.render;
-    let world = &s.world;
     render.nodes.retain(|&(entity, node)| {
         let alive = world.contains(entity);
         if !alive {
@@ -168,44 +186,47 @@ pub(crate) fn render_sync(s: &mut State, _: &Input) {
         }
         alive
     });
-    for (kind, layer, shape) in [
-        (SPARK, SPARKS, SPARK_MESH),
-        (ENEMY, ENEMIES, ENEMY_MESH),
-        (PLAYER, HERO, PLAYER_MESH),
-    ] {
-        for (entity, e) in world.iter_matching(kind) {
-            let at = Transform::at(e.pos.0, e.pos.1);
+    let kinds = [
+        (of_kind::<Spark>(world), SPARKS, SPARK_MESH),
+        (of_kind::<Enemy>(world), ENEMIES, ENEMY_MESH),
+        (of_kind::<Player>(world), HERO, PLAYER_MESH),
+    ];
+    for (entities, layer, shape) in &kinds {
+        for &(entity, pos) in entities {
+            let at = Transform::at(pos.0, pos.1);
             match render.nodes.iter().find(|n| n.0 == entity) {
                 Some(&(_, node)) => {
                     render.scene.set_transform(node, at);
                 }
                 None => {
-                    let node = render.scene.add(Pass::World, None, layer, mesh(shape), at);
+                    let node = render.scene.add(Pass::World, None, *layer, mesh(*shape), at);
                     render.nodes.push((entity, node));
                 }
             }
         }
     }
     // Blink five times a second of scaled time while safe.
-    render.player_visible = s
-        .safe
-        .as_ref()
-        .is_none_or(|safe| (safe.total() * 10.0).floor() as i64 % 2 == 0);
+    let safe = world.resource::<Safe>().and_then(|s| s.0.as_ref());
+    render.player_visible = safe.is_none_or(|safe| (safe.total() * 10.0).floor() as i64 % 2 == 0);
+    let players = &kinds[2].0;
     if let Some(&(_, node)) = render
         .nodes
         .iter()
-        .find(|(entity, _)| world.iter_matching(PLAYER).any(|(p, _)| p == *entity))
+        .find(|(entity, _)| players.iter().any(|(p, _)| p == entity))
     {
         render.scene.set_visible(node, render.player_visible);
     }
-    let [score, lives, banner] = hud;
+    let score = world.resource::<Score>().map_or(0, |s| s.0);
+    let lives = world.resource::<Lives>().map_or(0, |l| l.0);
+    let top = world.resource::<SceneStack<Sc>>().and_then(|s| s.top().copied());
+    let [score_node, lives_node, banner] = hud;
     render
         .scene
-        .set_visual(score, text(SCORE_TEXT + s.score.min(MOST)));
+        .set_visual(score_node, text(SCORE_TEXT + score.min(MOST)));
     render
         .scene
-        .set_visual(lives, text(LIVES_TEXT + s.lives.min(MOST)));
-    let shown = match s.scenes.top() {
+        .set_visual(lives_node, text(LIVES_TEXT + lives.min(MOST)));
+    let shown = match top {
         Some(Sc::Paused) => Some(BANNER_PAUSED),
         Some(Sc::Win) => Some(BANNER_WIN),
         Some(Sc::Over) => Some(BANNER_OVER),
@@ -215,6 +236,7 @@ pub(crate) fn render_sync(s: &mut State, _: &Input) {
     if let Some(id) = shown {
         render.scene.set_visual(banner, text(id));
     }
+    world.insert_resource(render);
 }
 
 /// A 16x16 stone brick tile: two courses of bricks with mortar, lightly mottled.

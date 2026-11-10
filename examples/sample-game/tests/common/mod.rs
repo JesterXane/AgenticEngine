@@ -66,7 +66,7 @@ pub fn draw(gpu: &engine_render::gpu::Gpu, steps: usize, alpha: f64) -> engine_r
     renderer.set_hdr(gpu, false).unwrap();
     sample_game::draw::load(gpu, &mut renderer).unwrap();
     let target = Target::new(gpu, (VIEW.0 as u32, VIEW.1 as u32));
-    let frame = sim.state.render.scene.frame(alpha, VIEW);
+    let frame = sim.render().scene.frame(alpha, VIEW);
     renderer.render(gpu, &frame, VIEW, &target, sample_game::draw::CLEAR);
     target
 }
@@ -94,7 +94,7 @@ pub fn check_drawn(steps: usize, rgba: &[u8]) -> Result<(), String> {
         return Err(format!("step {steps}: no lives text"));
     }
     let player = |p: [u8; 4]| p[0] > 230 && (120..=180).contains(&p[1]) && p[2] < 90;
-    let blinking_off = steps == 180 && !sim_at(steps).state.render.player_visible();
+    let blinking_off = steps == 180 && !sim_at(steps).render().player_visible();
     if !blinking_off && count(0, 0, 320, 180, &player) < 20 {
         return Err(format!("step {steps}: no player"));
     }
