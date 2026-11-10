@@ -179,6 +179,9 @@ pub struct Plan<'a> {
     pub workflow_sha256: &'a str,
     /// The reference image the recipe names, if it names one: its SHA-256 and its bytes.
     pub reference: Option<(&'a str, &'a [u8])>,
+    /// The number of the first variant this run makes: 0 for a recipe's first run, and one past
+    /// the last existing variant for a rerun, so numbers and their seeds carry on.
+    pub first_variant: u32,
 }
 
 /// One variant a run made.
@@ -248,9 +251,10 @@ impl Plan<'_> {
 /// then makes variants until the recipe's GPU-time budget is spent.
 ///
 /// A plan with any problem ([`Plan::problems`]) fails with them, and the runner is never called.
-/// Otherwise variant 0 is always made, and another is started while the time spent is under the
-/// budget, so a run may go over by at most one job. A job that fails, or makes no file, ends the
-/// run with what was made before it. [`MAX_VARIANTS`] caps a run.
+/// Otherwise the run's first variant ([`Plan::first_variant`]) is always made, and another is
+/// started while the time this run has spent is under the budget, so a run may go over by at most
+/// one job. A job that fails, or makes no file, ends the run with what was made before it.
+/// [`MAX_VARIANTS`] caps a run.
 pub fn run_recipe<R: Runner>(runner: &mut R, plan: &Plan<'_>) -> Result<Run, Vec<String>> {
     let problems = plan.problems();
     if !problems.is_empty() {
@@ -285,8 +289,11 @@ pub fn run_recipe<R: Runner>(runner: &mut R, plan: &Plan<'_>) -> Result<Run, Vec
             }
         }
     }
-    for number in 0..MAX_VARIANTS {
-        if number > 0 && run.spent >= f64::from(budget) {
+    let first = plan.first_variant;
+    // Inclusive, so a run that starts near the last number still reaches it.
+    let last = first.saturating_add(MAX_VARIANTS - 1);
+    for number in first..=last {
+        if number > first && run.spent >= f64::from(budget) {
             break;
         }
         let seed = variant_seed(recipe, number);

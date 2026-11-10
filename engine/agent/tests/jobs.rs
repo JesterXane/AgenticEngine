@@ -82,6 +82,7 @@ impl Setup {
             workflow: &self.workflow,
             workflow_sha256: WORKFLOW_SHA,
             reference: None,
+            first_variant: 0,
         }
     }
 }
@@ -264,6 +265,58 @@ fn one_variant_is_always_made_and_a_run_stops_once_the_budget_is_met() {
         assert_eq!(run.variants.len(), jobs as usize, "{seconds} seconds a job");
         assert_eq!(run.spent, seconds * f64::from(jobs));
     }
+}
+
+#[test]
+fn a_rerun_carries_on_from_the_number_it_is_given() {
+    // Variants 0 to 6 already wait for a pick, so this run starts at 7 (`DECISIONS.md`,
+    // 2026-11-10, "Track G, M15 the model test's setup, picks and pushing": a rerun adds
+    // variants after the existing ones, with the numbering carrying on).
+    let setup = Setup::new(recipe(BOTTLE));
+    let mut runner = Recording::new();
+    runner.seconds_per_job = 25.0;
+    let plan = Plan {
+        first_variant: 7,
+        ..setup.plan()
+    };
+    let run = run_recipe(&mut runner, &plan).unwrap();
+
+    let numbers: Vec<u32> = run.variants.iter().map(|v| v.number).collect();
+    assert_eq!(numbers, [7, 8, 9], "the budget is this run's own");
+    assert_eq!(run.spent, 75.0);
+    for (variant, job) in run.variants.iter().zip(&runner.jobs) {
+        assert_eq!(job.variant, variant.number);
+        assert_eq!(variant.seed, variant_seed(&setup.recipe, variant.number));
+        assert_eq!(
+            job.seed, variant.seed,
+            "a variant's seed follows its number"
+        );
+        assert_eq!(
+            variant.outputs[0].name,
+            format!("test-bottle-{}.png", variant.number)
+        );
+    }
+
+    // The first variant of a run is always made, whatever its number.
+    let mut slow = Recording::new();
+    slow.seconds_per_job = 500.0;
+    let run = run_recipe(&mut slow, &plan).unwrap();
+    assert_eq!(run.variants.len(), 1);
+    assert_eq!(run.variants[0].number, 7);
+}
+
+#[test]
+fn a_run_near_the_last_number_stops_at_it() {
+    let setup = Setup::new(recipe(BOTTLE));
+    let mut runner = Recording::new();
+    runner.seconds_per_job = 0.0;
+    let plan = Plan {
+        first_variant: u32::MAX - 2,
+        ..setup.plan()
+    };
+    let run = run_recipe(&mut runner, &plan).unwrap();
+    let numbers: Vec<u32> = run.variants.iter().map(|v| v.number).collect();
+    assert_eq!(numbers, [u32::MAX - 2, u32::MAX - 1, u32::MAX]);
 }
 
 #[test]

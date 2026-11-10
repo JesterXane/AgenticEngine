@@ -8,7 +8,7 @@
 //! asset pipeline" (Q20: xtask does the files, the SHA-256 and the network; Q21: a master is
 //! kept byte for byte as received, and 16-bit PNGs are refused with a clear error).
 //!
-//! The run record this writes, `run.toml`, is the builder's stopgap: the provenance step
+//! The run record this writes, `run-v<first variant>.toml`, is the builder's stopgap: the provenance step
 //! replaces it with the decided `<id>.prov.toml`.
 
 use crate::comfy_runner::{ComfyRunner, Server};
@@ -294,6 +294,8 @@ fn recipe_problems(
                     reference: found
                         .as_ref()
                         .map(|(sha, bytes)| (sha.as_str(), &bytes[..])),
+                    // Which variant a run starts at changes nothing about what stops it.
+                    first_variant: 0,
                 };
                 // When the image couldn't be found, that message replaces the plan's own.
                 let found_none = missing.is_some();
@@ -426,7 +428,7 @@ pub fn variant_file(variant: u32, nth: usize) -> String {
     }
 }
 
-/// The run's record, `run.toml`, in the TOML subset: what ran, and each saved file with its
+/// A run's record, `run-v<first variant>.toml`, in the TOML subset: what ran, and each saved file with its
 /// variant's seed and time. A seed is written as text, since it may be above the subset's
 /// 64-bit signed integers.
 pub fn run_record(
@@ -491,12 +493,57 @@ pub struct RunOptions {
     pub log: PathBuf,
 }
 
+/// The number a variant's file name carries: `v012.png` and `v012-1.png` are both variant 12.
+/// None for any other file.
+fn variant_number(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix('v')?.strip_suffix(".png")?;
+    let (number, nth) = match rest.split_once('-') {
+        Some((number, nth)) => (number, Some(nth)),
+        None => (rest, None),
+    };
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    if !digits(number) || nth.is_some_and(|nth| !digits(nth)) {
+        return None;
+    }
+    number.parse().ok()
+}
+
+/// The number a run's first variant gets: 0 for an empty or missing folder, else one past the
+/// highest variant already there, so a rerun adds to what waits and never overwrites it.
+pub fn next_variant(folder: &Path) -> Result<u32, String> {
+    if !folder.is_dir() {
+        return Ok(0);
+    }
+    let mut highest = None;
+    for entry in std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))? {
+        let entry = entry.map_err(|e| format!("{}: {e}", folder.display()))?;
+        if let Some(number) = variant_number(&entry.file_name().to_string_lossy()) {
+            highest = highest.max(Some(number));
+        }
+    }
+    match highest {
+        None => Ok(0),
+        Some(number) => number.checked_add(1).ok_or_else(|| {
+            format!(
+                "{} already holds the last variant number there is",
+                folder.display()
+            )
+        }),
+    }
+}
+
+/// The name of a run's record: `run-v000.toml` for a run whose first variant is 0.
+pub fn run_record_file(first: u32) -> String {
+    format!("run-v{first:03}.toml")
+}
+
 /// `asset-run`: runs one model recipe and saves its variants in `variants/<id>/`, each file
-/// byte for byte as ComfyUI gave it, with `run.toml` beside them. Returns a line or two saying
-/// what was made.
+/// byte for byte as ComfyUI gave it, with the run's record beside them. Returns a line or two
+/// saying what was made.
 ///
-/// Everything that can stop the recipe is checked before ComfyUI is contacted or started. A
-/// folder that already holds variants is left alone: they wait for the owner's pick.
+/// Everything that can stop the recipe is checked before ComfyUI is contacted or started.
+/// Variants already in the folder are left as they are: the run's numbers carry on after them
+/// (`DECISIONS.md`, 2026-11-10, "Track G, M15 the model test's setup, picks and pushing").
 pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> {
     let loaded = load(art).map_err(|problems| problems.join("\n"))?;
     let Some((_, recipe)) = loaded.recipes.iter().find(|(_, recipe)| recipe.id == id) else {
@@ -506,17 +553,7 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
         ));
     };
     let folder = art.variants(id);
-    if folder.is_dir()
-        && std::fs::read_dir(&folder)
-            .map_err(|e| format!("{}: {e}", folder.display()))?
-            .next()
-            .is_some()
-    {
-        return Err(format!(
-            "{} already holds variants waiting for a pick; pick from them or clear the folder first",
-            folder.display()
-        ));
-    }
+    let first = next_variant(&folder)?;
     let problems = recipe_problems(art, &loaded, recipe, options.exemplars.as_deref());
     if !problems.is_empty() {
         return Err(problems.join("\n"));
@@ -534,6 +571,7 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
         reference: found
             .as_ref()
             .map(|(sha, bytes)| (sha.as_str(), &bytes[..])),
+        first_variant: first,
     };
 
     let client = Client::new(&options.comfy)?;
@@ -570,7 +608,7 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
             }
         }
     }
-    let record = folder.join("run.toml");
+    let record = folder.join(run_record_file(first));
     std::fs::write(
         &record,
         run_record(&loaded, recipe, &workflow_sha256, &run, &saved),
@@ -998,7 +1036,7 @@ mod tests {
             VIEW_PNG,
             "the file is kept byte for byte"
         );
-        let record = std::fs::read_to_string(folder.join("run.toml")).unwrap();
+        let record = std::fs::read_to_string(folder.join("run-v000.toml")).unwrap();
         let parsed = doc::parse(&record).unwrap();
         let text = |key: &str| match &parsed.get(key).unwrap().item {
             doc::Item::Str(text) => text.clone(),
@@ -1039,16 +1077,110 @@ mod tests {
     }
 
     #[test]
-    fn variants_already_waiting_are_left_alone() {
-        let art = art("waiting");
-        put(&art, "variants/test-bottle/v000.png", VIEW_PNG);
+    fn a_rerun_adds_variants_after_the_ones_already_waiting() {
+        let art = art("rerun");
+        let one_second = swap(BOTTLE, "seed = 7", "seed = 7\ngpu_seconds = 1");
+        put(
+            &art,
+            "recipes/prop/test-bottle.recipe.toml",
+            one_second.as_bytes(),
+        );
+        // Variants 0 and 4 wait from earlier runs, with a record; 4 made two files.
+        put(&art, "variants/test-bottle/v000.png", b"an earlier variant");
+        put(&art, "variants/test-bottle/v004.png", b"another");
+        put(&art, "variants/test-bottle/v004-1.png", b"its second file");
+        put(&art, "variants/test-bottle/run-v000.toml", b"format = 1\n");
         let (client, log) = two_second_jobs();
-        let error = run(&art, "test-bottle", &options(&client.base())).unwrap_err();
+
+        let summary = run(&art, "test-bottle", &options(&client.base())).unwrap();
         assert!(
-            error.ends_with("already holds variants waiting for a pick; pick from them or clear the folder first"),
+            summary.starts_with("1 file(s) from 1 variant(s)"),
+            "{summary}"
+        );
+
+        let folder = art.variants("test-bottle");
+        let read = |name: &str| std::fs::read(folder.join(name)).unwrap();
+        assert_eq!(
+            read("v005.png"),
+            VIEW_PNG,
+            "the new variant follows the highest"
+        );
+        assert_eq!(read("v000.png"), b"an earlier variant");
+        assert_eq!(read("v004.png"), b"another");
+        assert_eq!(read("v004-1.png"), b"its second file");
+        assert_eq!(
+            read("run-v000.toml"),
+            b"format = 1\n",
+            "the old record is left"
+        );
+        let record = std::fs::read_to_string(folder.join("run-v005.toml")).unwrap();
+        assert!(
+            record.contains("\n[[variant]]\nnumber = 5\nfile = \"v005.png\"\n"),
+            "{record}"
+        );
+        let mut names: Vec<String> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "run-v000.toml",
+                "run-v005.toml",
+                "v000.png",
+                "v004-1.png",
+                "v004.png",
+                "v005.png"
+            ]
+        );
+
+        // The job sent carried variant 5's seed, not variant 0's.
+        let recipe = Recipe::parse(&one_second).unwrap();
+        let seed = engine_agent::job::variant_seed(&recipe, 5);
+        let log = log.lock().unwrap();
+        let (_, body) = log.iter().find(|(line, _)| line == "POST /prompt").unwrap();
+        assert!(
+            String::from_utf8_lossy(body).contains(&format!("\"seed\":{seed},")),
+            "variant 5's seed is {seed}"
+        );
+    }
+
+    #[test]
+    fn the_next_variant_follows_the_highest_file_there() {
+        let art = art("next");
+        let folder = art.variants("test-bottle");
+        assert_eq!(next_variant(&folder), Ok(0), "no folder yet");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(next_variant(&folder), Ok(0), "an empty folder");
+        for name in [
+            "run-v009.toml",
+            "notes.txt",
+            "v.png",
+            "vx01.png",
+            "v01-.png",
+            "v1-a.png",
+        ] {
+            put(&art, &format!("variants/test-bottle/{name}"), b"x");
+        }
+        assert_eq!(
+            next_variant(&folder),
+            Ok(0),
+            "none of these is a variant's file"
+        );
+        put(&art, "variants/test-bottle/v002.png", b"x");
+        put(&art, "variants/test-bottle/v011-3.png", b"x");
+        put(&art, "variants/test-bottle/v7.png", b"x");
+        assert_eq!(next_variant(&folder), Ok(12));
+        put(&art, "variants/test-bottle/v4294967295.png", b"x");
+        let error = next_variant(&folder).unwrap_err();
+        assert!(
+            error.ends_with("already holds the last variant number there is"),
             "{error}"
         );
-        assert!(log.lock().unwrap().is_empty(), "ComfyUI wasn't contacted");
+        assert_eq!(run_record_file(0), "run-v000.toml");
+        assert_eq!(run_record_file(12), "run-v012.toml");
+        assert_eq!(run_record_file(1234), "run-v1234.toml");
     }
 
     #[test]
