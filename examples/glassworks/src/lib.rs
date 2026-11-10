@@ -322,8 +322,12 @@ fn stone_height(dx: f64, dy: f64) -> Option<f64> {
         return None;
     }
     let dome = (1.0 - (r / edge) * (r / edge)).sqrt();
-    let lumps = noise(dx * 64.0 + 64.0, dy * 64.0 + 64.0, 14.0, 7);
-    Some((0.55 * dome + 0.35 * lumps * dome).clamp(0.0, 1.0))
+    // Two octaves, the second turned against the first, so the value noise's grid doesn't show as
+    // stripes in the normals.
+    let (rx, ry) = (0.8 * dx - 0.6 * dy, 0.6 * dx + 0.8 * dy);
+    let lumps = 0.6 * noise(dx * 64.0 + 64.0, dy * 64.0 + 64.0, 18.0, 7)
+        + 0.4 * noise(rx * 64.0 + 91.0, ry * 64.0 + 37.0, 9.0, 8);
+    Some((0.6 * dome + 0.2 * lumps * dome).clamp(0.0, 1.0))
 }
 
 /// A cistern stone's art, normal map and height map, [`STONE_SIDE`] square (3b-GI M7: lit from GI's
@@ -348,7 +352,7 @@ pub fn stone_art() -> [Image; 3] {
             let here = at(fx, fy);
             let h = here.unwrap_or(0.0);
             let slope = |a: Option<f64>, b: Option<f64>| {
-                (a.unwrap_or(0.0) - b.unwrap_or(0.0)) * side as f64 / 4.0
+                (a.unwrap_or(0.0) - b.unwrap_or(0.0)) * side as f64 / 8.0
             };
             // A normal's y is up, and the art's rows go down.
             let (nx, ny) = (
@@ -1106,9 +1110,9 @@ impl Build<'_> {
 /// The back wall's ambient: dim, since nothing in its GI domain shades it from the sky, so it is
 /// lit mostly by the playfield's lights across depth.
 pub const BACK_AMBIENT: Color = Color {
-    r: 0.10,
-    g: 0.12,
-    b: 0.16,
+    r: 0.035,
+    g: 0.04,
+    b: 0.055,
     a: 1.0,
 };
 
