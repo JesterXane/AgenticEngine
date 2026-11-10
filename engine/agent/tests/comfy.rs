@@ -249,3 +249,138 @@ fn the_runner_is_described_from_its_system_stats() {
     );
     assert!(matches!(describe("nope"), Err(RunError::Transport(_))));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Uploading a reference image, and a sampler's seed
+// ---------------------------------------------------------------------------------------------
+
+const UPLOAD_OK: &str = include_str!("fixtures/comfy/upload.ok.json");
+const UPLOAD_AGAIN: &str = include_str!("fixtures/comfy/upload.again.json");
+const LOAD_JOB: &str = include_str!("fixtures/comfy/workflow.load.api.json");
+const HISTORY_LOAD: &str = include_str!("fixtures/comfy/history.load.json");
+const MISSING_IMAGE: &str = include_str!("fixtures/comfy/prompt.missing-image.json");
+const KSAMPLER: &str = include_str!("fixtures/comfy/object_info.KSampler.json");
+
+#[test]
+fn an_image_is_uploaded_as_one_form_field() {
+    let (content_type, body) =
+        engine_agent::comfy::upload_request("abc123.png", b"\x89PNG bytes").unwrap();
+    assert_eq!(
+        content_type,
+        "multipart/form-data; boundary=engine-agent-upload"
+    );
+    assert_eq!(
+        body,
+        b"--engine-agent-upload\r\nContent-Disposition: form-data; name=\"image\"; filename=\"abc123.png\"\r\nContent-Type: application/octet-stream\r\n\r\n\x89PNG bytes\r\n--engine-agent-upload--\r\n"
+    );
+}
+
+#[test]
+fn the_form_boundary_never_occurs_in_the_image() {
+    let image = b"..engine-agent-upload..engine-agent-uploadx..";
+    let (content_type, body) = engine_agent::comfy::upload_request("a.png", image).unwrap();
+    assert_eq!(
+        content_type,
+        "multipart/form-data; boundary=engine-agent-uploadxx"
+    );
+    assert!(body.starts_with(b"--engine-agent-uploadxx\r\n"));
+    assert!(body.ends_with(b"\r\n--engine-agent-uploadxx--\r\n"));
+}
+
+#[test]
+fn an_upload_name_must_be_a_plain_file_name() {
+    for name in [
+        "",
+        "a b.png",
+        "sets/a.png",
+        "a\".png",
+        "caf\u{e9}.png",
+        "a\r\n.png",
+    ] {
+        assert_eq!(
+            engine_agent::comfy::upload_request(name, b"x"),
+            Err(RunError::Transport(format!(
+                "`{name}` isn't a plain file name to upload an image under"
+            )))
+        );
+    }
+}
+
+#[test]
+fn an_accepted_upload_gives_the_name_to_load_it_by() {
+    use engine_agent::comfy::uploaded;
+    assert_eq!(
+        uploaded(200, UPLOAD_OK),
+        Ok("agentic_fixture_upload.png".to_owned())
+    );
+    assert_eq!(
+        uploaded(200, UPLOAD_AGAIN),
+        Ok("agentic_fixture_upload.png".to_owned()),
+        "the same name sent twice came back as the same name"
+    );
+    // The job recorded after the upload loaded the image by that name, and succeeded.
+    assert!(LOAD_JOB.contains("\"image\":\"agentic_fixture_upload.png\""));
+    let id = "11fc1595-8ded-46bb-8a3b-b1d9f74f6f92";
+    assert!(matches!(
+        progress(HISTORY_LOAD, id),
+        Ok(Progress::Done { files, gpu_seconds: Some(seconds) }) if files.len() == 1 && seconds == 0.032
+    ));
+    // Not recorded: an upload into a subfolder. The name is then read as folder and name.
+    assert_eq!(
+        uploaded(
+            200,
+            r#"{"name": "a.png", "subfolder": "refs", "type": "input"}"#
+        ),
+        Ok("refs/a.png".to_owned())
+    );
+}
+
+#[test]
+fn an_upload_that_is_not_accepted_is_a_transport_error() {
+    use engine_agent::comfy::uploaded;
+    assert_eq!(
+        uploaded(400, ""),
+        Err(RunError::Transport(
+            "the image upload wasn't accepted (HTTP 400: )".to_owned()
+        ))
+    );
+    assert_eq!(
+        uploaded(200, "{}"),
+        Err(RunError::Transport(
+            "the image upload wasn't accepted (HTTP 200: {})".to_owned()
+        ))
+    );
+    assert!(matches!(
+        uploaded(500, UPLOAD_OK),
+        Err(RunError::Transport(_))
+    ));
+}
+
+#[test]
+fn a_job_that_names_an_image_comfyui_lacks_is_refused() {
+    assert_eq!(
+        queued(400, MISSING_IMAGE),
+        refused(
+            "Prompt outputs failed validation; node \"1\" (LoadImage): Custom validation failed for node (image - Invalid image file: agentic-no-such-upload.png)"
+        )
+    );
+}
+
+#[test]
+fn the_built_in_sampler_takes_any_seed_a_variant_can_have() {
+    // `variant_seed` gives any u64. ComfyUI's own sampler node says its seed runs to u64's end.
+    let info = json::parse(KSAMPLER).unwrap();
+    let seed = info
+        .get("KSampler")
+        .and_then(|node| node.get("input"))
+        .and_then(|input| input.get("required"))
+        .and_then(|required| required.get("seed"))
+        .and_then(json::Json::as_array)
+        .unwrap();
+    assert_eq!(seed[0].as_str(), Some("INT"));
+    assert_eq!(seed[1].get("min").and_then(json::Json::as_u64), Some(0));
+    assert_eq!(
+        seed[1].get("max").and_then(json::Json::as_u64),
+        Some(u64::MAX)
+    );
+}

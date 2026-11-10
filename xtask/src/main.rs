@@ -5,12 +5,18 @@
 //! tests), then the Safari 26 WebAssembly gate on the test binaries and on the demo's web
 //! build.
 
-mod font;
-mod gi_reference;
-// The asset pipeline's ComfyUI runner, the next M15 step, is its only user.
+// The asset commands, the next M15 step, are its only user.
 #[allow(
     dead_code,
-    reason = "the HTTP client is built one step ahead of the ComfyUI runner that uses it"
+    reason = "the ComfyUI runner is built one step ahead of the asset commands that use it"
+)]
+mod comfy_runner;
+mod font;
+mod gi_reference;
+// Used by the ComfyUI runner, which nothing calls until the asset commands.
+#[allow(
+    dead_code,
+    reason = "its only user, the ComfyUI runner, is one step ahead of the asset commands"
 )]
 mod http;
 mod itch_page;

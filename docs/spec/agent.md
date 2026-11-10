@@ -69,7 +69,7 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **`run_recipe(runner, plan)`:** with any problem it fails with all of them and the runner is never called. Otherwise it asks the runner to describe itself, uploads the reference once as `<sha256>.png`, then makes variants from 0 up. Variant 0 is always made; another starts while the GPU time spent is under the budget, so a run may go over by at most one job. A job that fails or makes no file ends the run: `Run::error` says why, and the variants made before it are kept.
 - **`Recording`:** a runner that runs nothing and records what it was asked, for tests; replies can be queued.
 - **My details within the owner's answers:** the loop's rule (start another while under budget); `MAX_VARIANTS = 256`, a cap so a runner that reports no time can't run for ever; a job's files all belonging to one variant; the upload's name.
-- **Not confirmed:** the largest seed ComfyUI's sampler nodes take. A seed is any `u64` here; the runner step reads the node's limit from `/object_info`.
+- **Seeds fit:** a seed is any `u64` here, and ComfyUI's built-in sampler takes that whole range (see "ComfyUI's replies").
 
 ## ComfyUI's replies (`comfy`, wave 2)
 
@@ -84,8 +84,20 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
     - A PNG saved through the API is 8-bit RGB with a `prompt` text chunk and **no `workflow` chunk**, so provenance must not rely on `workflow` (`docs/design/g-asset-pipeline.md`, Q21, expected both). The session that installed ComfyUI saw the same.
     - The first history poll, sent straight after queuing, already held the finished entry; the job took 12 ms, so whether an entry can appear before a job ends is still not confirmed. `progress` reads `completed` either way.
     - `GET /view` for a missing file answered 404 with an empty body.
+- **`upload_request(name, bytes)` and `uploaded(status, body)`:** the `multipart/form-data` body of `POST /upload/image` (one field, `image`, under a plain file name; the boundary is lengthened until it doesn't occur in the image), and the name the reply says to load the image by.
+- **Seeds, confirmed:** ComfyUI's built-in sampler takes a seed from 0 to 18446744073709551615 (`object_info.KSampler.json`), so any seed `variant_seed` gives fits. Other sampler nodes aren't checked.
 - **Not confirmed:** how a failed run looks in the history, since none was recorded. Reading `exception_message` from a message whose name contains `error` is my guess at it.
-- **My details:** only `output`-type files count as a job's files (a preview is `temp`); the wording of a refusal.
+- **My details:** only `output`-type files count as a job's files (a preview is `temp`); the wording of a refusal; the upload's `application/octet-stream` part type.
+
+## The ComfyUI runner (`xtask/src/comfy_runner.rs`, wave 2)
+
+**Decided** (Nov 10, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q17 and Q19, and "Track G, M15 the runner on the dev box").
+- **`ComfyRunner`:** `engine_agent::job::Runner` over the HTTP client. `describe` reads `/system_stats`. `upload` posts the image to `/upload/image`. `run` posts the job to `/prompt`, looks at `/history/<id>` every half second until the job is done, then fetches each saved file from `/view`. A job's time is ComfyUI's own (start to success) when the history gives it, else the time from sending the job to reading its result.
+- **Errors:** a refused job isn't followed. A job with no result after 30 minutes is given up on, and the message says it may still be running in ComfyUI. A file that can't be fetched fails the job.
+- **`Server::ensure(client, root, log, wait)`:** if a ComfyUI already answers, it is used and left running. Otherwise the Windows portable build in `root` is started with `python_embeded\python.exe -s ComfyUI\main.py --windows-standalone-build --disable-auto-launch`, its output going to a log file, and `/system_stats` is awaited. Dropping the `Server` stops ComfyUI only if this process started it.
+- **My details:** the half-second poll, the 30-minute limit, and that only the Windows portable layout is started.
+- **Tests:** in the file, against a stand-in server from `std::net` that replays the recorded replies. They don't start ComfyUI. Written after the code and not yet run.
+- **Not used yet:** the asset commands, the next step, call it.
 
 ## The HTTP client (`xtask/src/http.rs`, wave 2)
 

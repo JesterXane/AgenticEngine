@@ -225,6 +225,57 @@ pub fn view_path(file: &FileRef) -> String {
     )
 }
 
+/// The content type and body of `POST /upload/image` for one image: `multipart/form-data` with
+/// a single field, `image`, carrying the bytes under `name`.
+///
+/// `name` must be a plain file name of ASCII letters, digits, `.`, `-` and `_`, so it needs no
+/// quoting in the form; the runner's names are a SHA-256 and an extension.
+pub fn upload_request(name: &str, bytes: &[u8]) -> Result<(String, Vec<u8>), RunError> {
+    let plain = !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+    if !plain {
+        return Err(RunError::Transport(format!(
+            "`{name}` isn't a plain file name to upload an image under"
+        )));
+    }
+    // The boundary mustn't occur in the image; lengthen it until it doesn't.
+    let mut boundary = String::from("engine-agent-upload");
+    while bytes
+        .windows(boundary.len())
+        .any(|window| window == boundary.as_bytes())
+    {
+        boundary.push('x');
+    }
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    Ok((format!("multipart/form-data; boundary={boundary}"), body))
+}
+
+/// Reads the reply to `POST /upload/image`: the name a workflow should load the image by, which
+/// is the reply's `name`, under its `subfolder` when it has one.
+pub fn uploaded(status: u16, body: &str) -> Result<String, RunError> {
+    let reply = json::parse(body).ok();
+    let name = reply.as_ref().map_or("", |reply| text(reply, "name"));
+    if status != 200 || name.is_empty() {
+        let first = body.lines().next().unwrap_or("").trim();
+        return Err(RunError::Transport(format!(
+            "the image upload wasn't accepted (HTTP {status}: {first})"
+        )));
+    }
+    let subfolder = reply.as_ref().map_or("", |reply| text(reply, "subfolder"));
+    Ok(if subfolder.is_empty() {
+        name.to_string()
+    } else {
+        format!("{subfolder}/{name}")
+    })
+}
+
 /// Reads the reply to `GET /system_stats` into one line for provenance: ComfyUI's version, its
 /// Python and PyTorch, and its first device.
 pub fn describe(body: &str) -> Result<String, RunError> {

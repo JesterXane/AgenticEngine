@@ -20,9 +20,21 @@ These files are real replies from ComfyUI, kept byte for byte, so the code that 
 | `prompt.bad-value.json` | `POST /prompt`, `width` as the text `wide` | 400 |
 | `prompt.no-prompt.json` | `POST /prompt` with `{}` | 400 |
 | `prompt.not-json.txt` | `POST /prompt` with a body that isn't JSON | 500, `text/plain` |
+| `object_info.KSampler.json` | `GET /object_info/KSampler` | 200 |
+| `upload.ok.json`, `upload.again.json` | `POST /upload/image`, `view.png` as the form field `image`, named `agentic_fixture_upload.png`, sent twice | 200 both times |
+| `workflow.load.api.json` | (the second job sent: load the uploaded image, save it) | |
+| `prompt.load.json`, `history.load.json` | `POST /prompt` with that job, then `GET /history/<prompt_id>` | 200 |
+| `view.loaded.png` | `GET /view` for that job's file | 200, `image/png` |
+| `prompt.missing-image.json` | `POST /prompt`, a load node naming an image that was never uploaded | 400 |
+
+The second group (from `object_info.KSampler.json` down) was recorded in a second run of the script the same day. The script's other files came out the same in both runs, except `system_stats.json`, whose free-memory numbers differ; the first run's is kept.
 
 What the recording showed, beyond the shapes:
 
 - The first `GET /history/<id>`, sent straight after the job was queued, already held the finished entry. The job took 12 ms, so this doesn't show whether an entry can appear before a job ends.
 - `GET /view` for a file that doesn't exist answered 404 with an empty body.
 - `view.png` is 8-bit RGB with one text chunk, `prompt`. It has no `workflow` chunk.
+- The built-in sampler's `seed` is an `INT` from 0 to 18446744073709551615, the largest 64-bit unsigned number.
+- An upload answers the name to load the image by, with `type` `input`. The same name sent twice came back as the same name both times.
+- An image saved after being loaded isn't the uploaded file byte for byte (390 bytes against 317): ComfyUI writes a new PNG.
+- A job naming an image that isn't there is refused at `POST /prompt`, not later.
