@@ -1,5 +1,7 @@
 //! The scene stack (`DECISIONS.md`, "Scene stack"): the game's own scene values (Title, Play,
-//! Pause and so on) on a stack, each scene kind with its own [`Schedule`].
+//! Pause and so on) on a stack. What a scene kind runs is the game's: [`Director::run`] calls back
+//! with each scene to run, and an ECS game runs that kind's `Phases` (`DECISIONS.md`, "ECS Phase 6,
+//! the engine port"), so this crate needs no ECS.
 //!
 //! - **Transitions** (`push`, `pop`, `replace`) apply immediately, so later systems in the
 //!   same step see the new stack.
@@ -9,12 +11,11 @@
 //! - **Lifecycle:** `Entered`, `Covered` and `Uncovered` go to the scene's own inbox and are
 //!   delivered ([`SceneStack::current_events`]) when its schedule next runs, then cleared.
 //!   A scene that leaves goes to the exited outbox, which the game or host drains.
-//! - **[`Director::run`]** runs the active scenes' schedules bottom to top, each at most once
-//!   per step, recomputing the active set after each, so a scene pushed or uncovered mid-step
-//!   runs in the same step.
+//! - **[`Director::run`]** runs the active scenes bottom to top, each at most once per step,
+//!   recomputing the active set after each, so a scene pushed or uncovered mid-step runs in the
+//!   same step.
 
 use crate::events::Outbox;
-use crate::schedule::Schedule;
 use crate::state_hash::{StateHash, StateHasher};
 use std::fmt;
 
@@ -217,17 +218,17 @@ impl<Sc: StateHash> StateHash for SceneStack<Sc> {
     }
 }
 
-/// A problem with a director's scene schedules.
+/// A problem with the scene kinds a game can run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DirectorError {
     DuplicateScene {
         name: String,
     },
-    /// A schedule for a name not in `Scene::NAMES`.
+    /// A runner for a name not in `Scene::NAMES`.
     UnknownScene {
         name: String,
     },
-    /// A name in `Scene::NAMES` without a schedule.
+    /// A name in `Scene::NAMES` without a runner.
     MissingScene {
         name: String,
     },
@@ -237,43 +238,39 @@ impl fmt::Display for DirectorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DirectorError::DuplicateScene { name } => {
-                write!(f, "scene {name:?} has more than one schedule")
+                write!(f, "scene {name:?} has more than one runner")
             }
             DirectorError::UnknownScene { name } => {
-                write!(
-                    f,
-                    "scene {name:?} has a schedule but is not in Scene::NAMES"
-                )
+                write!(f, "scene {name:?} has a runner but is not in Scene::NAMES")
             }
-            DirectorError::MissingScene { name } => write!(f, "scene {name:?} has no schedule"),
+            DirectorError::MissingScene { name } => write!(f, "scene {name:?} has no runner"),
         }
     }
 }
 
 impl std::error::Error for DirectorError {}
 
-/// The most scene schedules one step runs; past it, a chain of pushes is runaway.
+/// The most scene runs one step makes; past it, a chain of pushes is runaway.
 const MAX_RUNS_PER_STEP: usize = 64;
 
-/// Collects one schedule per scene kind; [`DirectorBuilder::build`] checks them.
-pub struct DirectorBuilder<S, I, Sc> {
+/// Runs the active scenes each step, through the game's own runner for each kind.
+pub struct Director<S, Sc> {
     access: fn(&mut S) -> &mut SceneStack<Sc>,
-    schedules: Vec<(&'static str, Schedule<S, I>)>,
 }
 
-impl<S, I, Sc: Scene> DirectorBuilder<S, I, Sc> {
-    pub fn scene(mut self, name: &'static str, schedule: Schedule<S, I>) -> Self {
-        self.schedules.push((name, schedule));
-        self
+impl<S, Sc: Scene> Director<S, Sc> {
+    /// `access` finds the scene stack in the game's state.
+    pub fn new(access: fn(&mut S) -> &mut SceneStack<Sc>) -> Self {
+        Director { access }
     }
 
-    /// Checks that each name in `Scene::NAMES` has exactly one schedule. Errors come in this
-    /// order: duplicates and unknown names (in the order given), then missing names (in
-    /// `NAMES` order).
-    pub fn build(self) -> Result<Director<S, I, Sc>, Vec<DirectorError>> {
+    /// Checks the names a game has runners for: each name in `Scene::NAMES` exactly once. Errors
+    /// come in this order: duplicates and unknown names (in the order given), then missing names
+    /// (in `NAMES` order).
+    pub fn check(names: &[&str]) -> Result<(), Vec<DirectorError>> {
         let mut errors = Vec::new();
-        for (j, (name, _)) in self.schedules.iter().enumerate() {
-            if self.schedules[..j].iter().any(|(n, _)| n == name) {
+        for (j, name) in names.iter().enumerate() {
+            if names[..j].contains(name) {
                 errors.push(DirectorError::DuplicateScene {
                     name: (*name).into(),
                 });
@@ -284,42 +281,19 @@ impl<S, I, Sc: Scene> DirectorBuilder<S, I, Sc> {
             }
         }
         for name in Sc::NAMES {
-            if !self.schedules.iter().any(|(n, _)| n == name) {
+            if !names.contains(name) {
                 errors.push(DirectorError::MissingScene {
                     name: (*name).into(),
                 });
             }
         }
-        if errors.is_empty() {
-            Ok(Director {
-                access: self.access,
-                schedules: self.schedules,
-            })
-        } else {
-            Err(errors)
-        }
-    }
-}
-
-/// Runs the active scenes' schedules each step.
-pub struct Director<S, I, Sc> {
-    access: fn(&mut S) -> &mut SceneStack<Sc>,
-    schedules: Vec<(&'static str, Schedule<S, I>)>,
-}
-
-impl<S, I, Sc: Scene> Director<S, I, Sc> {
-    /// `access` finds the scene stack in the game's state.
-    pub fn builder(access: fn(&mut S) -> &mut SceneStack<Sc>) -> DirectorBuilder<S, I, Sc> {
-        DirectorBuilder {
-            access,
-            schedules: Vec::new(),
-        }
+        if errors.is_empty() { Ok(()) } else { Err(errors) }
     }
 
-    /// One step: runs the lowest active scene not yet run, with its inbox delivered, then
-    /// looks again, until every active scene has run once. Panics after 64 scene runs in one
-    /// step, which only a runaway chain of pushes reaches.
-    pub fn run(&self, state: &mut S, input: &I) {
+    /// One step: runs the lowest active scene not yet run, with its inbox delivered, by calling
+    /// `run_scene` with its kind's name, then looks again, until every active scene has run once.
+    /// Panics after 64 scene runs in one step, which only a runaway chain of pushes reaches.
+    pub fn run(&self, state: &mut S, mut run_scene: impl FnMut(&mut S, &'static str)) {
         let mut ran = Vec::new();
         while let Some((id, scene, events)) = (self.access)(state).next_to_run(&ran) {
             assert!(
@@ -328,16 +302,10 @@ impl<S, I, Sc: Scene> Director<S, I, Sc> {
             );
             ran.push(id);
             let name = scene.name();
-            let schedule = self
-                .schedules
-                .iter()
-                .find(|(n, _)| *n == name)
-                .map(|(_, s)| s)
-                .unwrap_or_else(|| panic!("scene {name:?} is not in Scene::NAMES"));
             let stack = (self.access)(state);
             stack.current = Some(scene);
             stack.current_events = events;
-            schedule.run(state, input);
+            run_scene(state, name);
             let stack = (self.access)(state);
             stack.current = None;
             stack.current_events.clear();
@@ -345,25 +313,8 @@ impl<S, I, Sc: Scene> Director<S, I, Sc> {
     }
 }
 
-impl<S, I, Sc> Director<S, I, Sc> {
-    /// Each scene's name and its schedule's plan, in the order given, for agents and debugging.
-    pub fn plan(&self) -> String {
-        self.schedules
-            .iter()
-            .map(|(name, schedule)| {
-                format!(
-                    "{name}:
-{}",
-                    schedule.plan()
-                )
-            })
-            .collect()
-    }
-}
-
-impl<S, I, Sc> fmt::Debug for Director<S, I, Sc> {
+impl<S, Sc> fmt::Debug for Director<S, Sc> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: Vec<&str> = self.schedules.iter().map(|(n, _)| *n).collect();
-        write!(f, "Director {{ scenes: {names:?} }}")
+        write!(f, "Director")
     }
 }

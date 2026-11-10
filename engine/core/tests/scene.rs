@@ -1,7 +1,6 @@
-//! The scene stack and the director that runs each scene's schedule.
+//! The scene stack and the director that runs each active scene through the game's runner.
 
 use engine_core::scene::{Director, DirectorError, Scene, SceneEvent, SceneStack};
-use engine_core::schedule::{Schedule, System};
 use engine_core::state_hash::{StateHash, StateHasher, state_hash};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -173,23 +172,25 @@ fn title(s: &mut State, _: &()) {
     record(s, "title");
 }
 
-fn one(name: &'static str, f: fn(&mut State, &())) -> Schedule<State, ()> {
-    Schedule::build(vec![System::new(name, f)]).unwrap()
+fn director() -> Director<State, Sc> {
+    Director::check(Sc::NAMES).unwrap();
+    Director::new(|s: &mut State| &mut s.scenes)
 }
 
-fn director() -> Director<State, (), Sc> {
-    Director::builder(|s: &mut State| &mut s.scenes)
-        .scene("title", one("title", title))
-        .scene("play", one("play", play))
-        .scene("pause", one("pause", pause))
-        .scene("dialog", one("dialog", dialog))
-        .build()
-        .unwrap()
+/// The game's runner: each scene kind's one system.
+fn run_scene(s: &mut State, name: &'static str) {
+    match name {
+        "title" => title(s, &()),
+        "play" => play(s, &()),
+        "pause" => pause(s, &()),
+        "dialog" => dialog(s, &()),
+        other => panic!("no runner for {other}"),
+    }
 }
 
-fn step(d: &Director<State, (), Sc>, s: &mut State) -> Vec<String> {
+fn step(d: &Director<State, Sc>, s: &mut State) -> Vec<String> {
     s.log.clear();
-    d.run(s, &());
+    d.run(s, run_scene);
     s.log.clone()
 }
 
@@ -293,18 +294,13 @@ fn a_runaway_chain_of_pushes_is_stopped() {
         runaway: true,
         ..State::default()
     };
-    d.run(&mut s, &());
+    d.run(&mut s, run_scene);
 }
 
 #[test]
-fn the_director_checks_every_scene_has_one_schedule() {
-    let errors = Director::builder(|s: &mut State| &mut s.scenes)
-        .scene("title", one("title", title))
-        .scene("play", one("play", play))
-        .scene("play", one("play", play))
-        .scene("credits", one("title", title))
-        .build()
-        .unwrap_err();
+fn the_director_checks_every_scene_has_one_runner() {
+    let errors =
+        Director::<State, Sc>::check(&["title", "play", "play", "credits"]).unwrap_err();
     assert_eq!(
         errors,
         [
