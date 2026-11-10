@@ -85,6 +85,11 @@ impl EditRecord {
     pub fn despawned(&self) -> Vec<Entity> {
         self.despawned.iter().map(|d| d.entity).collect()
     }
+
+    /// How many components, resources and pairs it changed.
+    pub fn touched(&self) -> usize {
+        self.components.len() + self.resources.len() + self.pairs.len()
+    }
 }
 
 fn text<'a>(edit: &'a Json, key: &str, index: usize) -> Result<&'a str, EditError> {

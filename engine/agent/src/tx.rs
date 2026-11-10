@@ -145,6 +145,8 @@ pub fn register_tx(service: &mut Service) {
                 .undo_edits(&entry.record)
                 .map_err(|e| edit_failed(&e))?;
             entry.undone = true;
+            let removed = names(entry.record.spawned());
+            let reverted = entry.record.touched();
             let restored: Vec<String> = back
                 .iter()
                 .map(|(old, new)| {
@@ -152,7 +154,7 @@ pub fn register_tx(service: &mut Service) {
                 })
                 .collect();
             Ok(format!(
-                "{{\"undone\":{},\"restored\":[{}]}}",
+                "{{\"undone\":{},\"despawned\":{removed},\"reverted\":{reverted},\"restored\":[{}]}}",
                 entry.id,
                 restored.join(",")
             ))

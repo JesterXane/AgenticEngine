@@ -1168,7 +1168,7 @@ Tests: `engine/agent/tests/snapshots.rs`.
 - **The agent's ops:**
   - `tx.preview {edits}`;
   - `tx.commit {edits, who?}`, applied at this sync point, returning `{"tx", "spawned", "despawned"}`;
-  - `tx.undo`, which reverts the newest commit not yet undone and returns `{"undone", "restored"}`;
+  - `tx.undo`, which reverts the newest commit not yet undone and returns `{"undone", "despawned", "reverted", "restored"}`: the entities it spawned, now gone, the number of values put back, and despawned entities' new handles;
   - `tx.journal`, every entry newest first, or `tx.journal {tx}`, one entry with its diff.
   - The journal keeps 100 commits (`JOURNAL_KEPT`), each with who sent it, its edits, its diff and its record.
 

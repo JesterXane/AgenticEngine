@@ -4,7 +4,7 @@
 //! the agent's serving time each frame, against its 2 ms budget.
 
 use crate::sim::{AgentScene, STAGES};
-use ecs_rewind::draw::{FLOOR, GOODS, fit, floor_point, role_color, wrap};
+use ecs_rewind::draw::{FLOOR, fit, floor_point, role_color, wrap};
 use engine_core::world::Handle;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
@@ -38,8 +38,12 @@ pub const ANSWER_LINES: usize = 16;
 const WALKER: f64 = 6.0;
 const GOOD: f64 = 4.0;
 const SHADE: [f32; 3] = [0.03, 0.033, 0.045];
-/// The prompt's backing: a warm amber, so a waiting approval reads at a glance.
-pub const PROMPT_SHADE: [f32; 3] = [0.35, 0.22, 0.04];
+/// The prompt's backing: a deep amber, so a waiting approval reads at a glance and white text on it
+/// stays readable.
+pub const PROMPT_SHADE: [f32; 3] = [0.40, 0.20, 0.0];
+/// The goods' colours, brighter and further apart than Rewind's so the three kinds tell apart: tan
+/// crates, olive-green sacks, mauve stalls.
+pub const GOODS: [[f32; 3]; 3] = [[0.62, 0.42, 0.22], [0.42, 0.52, 0.22], [0.55, 0.30, 0.48]];
 /// A frame's serving within budget, and past it.
 pub const WITHIN: [f32; 3] = [0.2, 0.75, 0.95];
 pub const OVER: [f32; 3] = [1.0, 0.4, 0.1];
@@ -89,10 +93,11 @@ pub fn caption(scene: &AgentScene, mcp: Option<&str>) -> String {
         |url| format!("MCP: {url}"),
     );
     format!(
-        "{}: timeline tick {}; market step {}, {play}; {server}",
+        "{}: timeline tick {}; market step {}, {play}; {} walkers; {server}",
         stage_title(scene.tick()),
         scene.tick(),
-        scene.market().step_number()
+        scene.market().step_number(),
+        scene.market().walkers().len()
     )
 }
 
@@ -100,13 +105,16 @@ pub fn caption(scene: &AgentScene, mcp: Option<&str>) -> String {
 pub fn panel_text(scene: &AgentScene) -> String {
     let log = scene.log();
     let first = log.len().saturating_sub(LOG_LINES);
-    let mut out = String::from("requests, newest last:\n");
+    let mut out = String::from("requests, newest last (sent > answered, in timeline ticks):\n");
     for line in &log[first..] {
         let mark = if line.ok { "ok" } else { "refused" };
         out.push_str(&format!(
-            "t{} {} {mark}: {}\n",
-            line.tick, line.op, line.answer
+            "[t{} > t{}] {} {mark}\n    {}\n",
+            line.sent, line.tick, line.op, line.answer
         ));
+    }
+    for (sent, op) in scene.pending() {
+        out.push_str(&format!("[t{sent} > waiting] {op}\n"));
     }
     if let Some(newest) = log.last() {
         let full = scene.last(&newest.op).unwrap_or("");
@@ -114,7 +122,12 @@ pub fn panel_text(scene: &AgentScene) -> String {
             .into_iter()
             .take(ANSWER_LINES)
             .collect();
-        out.push_str(&format!("\nthe newest answer, {}:\n{}", newest.op, shown.join("\n")));
+        out.push_str(&format!(
+            "\nthe newest answer, {}, as given at t{}:\n{}",
+            newest.op,
+            newest.tick,
+            shown.join("\n")
+        ));
     }
     fit(&out, LOG_LINES + ANSWER_LINES + 4)
 }
@@ -129,10 +142,9 @@ pub fn prompt_text(scene: &AgentScene) -> Option<String> {
     } else {
         String::new()
     };
-    Some(format!(
-        "approval asked{more}:\n{}\n{keys}",
-        wrap(&first.summary, PANEL_WRAP - 2).join("\n")
-    ))
+    // The asker on one line and the counts on the next, so no number wraps away from its noun.
+    let summary = first.summary.replacen(": ", ":\n", 1);
+    Some(format!("approval asked{more}:\n{summary}\n{keys}"))
 }
 
 /// The strip's caption: the newest frame's serving and the most in view.
@@ -141,8 +153,9 @@ pub fn strip_text(scene: &AgentScene) -> String {
     let shown = &frames[frames.len().saturating_sub(STRIP_FRAMES)..];
     let most = shown.iter().map(|f| f.used_ns).max().unwrap_or(0);
     let over = shown.iter().filter(|f| f.over_budget_ns > 0).count();
+    let frames_word = if over == 1 { "frame" } else { "frames" };
     format!(
-        "agent serving per frame, last {} frames (line: the 2 ms budget; orange: past it): most {:.2} ms, {over} frames past budget",
+        "agent serving per frame, last {} frames; full height 4 ms, taller bars capped; line: the 2 ms budget; orange: past it. Most {:.2} ms; {over} {frames_word} past budget",
         shown.len(),
         most as f64 / 1e6
     )
@@ -437,7 +450,8 @@ pub fn budget_rects(frames: &[engine_agent::ServeReport]) -> Vec<(f64, f64, f64,
         .enumerate()
         .map(|(i, f)| {
             let h = (f.used_ns as f64 / STRIP_NS).min(1.0) * inner.3;
-            let h = h.max(1.0);
+            // At least 2 px, so a quiet frame still shows as a bar.
+            let h = h.max(2.0);
             (
                 inner.0 + i as f64 * width,
                 inner.1 + inner.3 - h,

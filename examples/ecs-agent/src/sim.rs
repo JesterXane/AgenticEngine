@@ -20,14 +20,37 @@ use engine_platform::timing::Clock;
 pub const STEP_HZ: u32 = ecs_rewind::sim::STEP_HZ;
 
 /// The edit the agent previews, commits and undoes: three villagers stride five times as fast, and 50
-/// guards come from their template. Stride's reflected value is only its speed, which no system
-/// writes, so the undo finds nothing changed since and goes through.
-pub const EDITS: &str = r#"[
-  {"op": "set_field", "entity": "0v0", "path": "Stride.speed", "value": 6},
-  {"op": "set_field", "entity": "1v0", "path": "Stride.speed", "value": 6},
-  {"op": "set_field", "entity": "2v0", "path": "Stride.speed", "value": 6},
-  {"op": "spawn_template", "template": "Guard", "count": 50}
-]"#;
+/// guards come from their template, each then given its own id and a place on a ring around the
+/// middle. Stride's reflected value is only its speed, which no system writes, so the undo finds
+/// nothing changed since and goes through.
+pub fn edits() -> String {
+    let mut list: Vec<String> = (0..3)
+        .map(|i| {
+            format!(
+                r#"{{"op": "set_field", "entity": "{i}v0", "path": "Stride.speed", "value": 6}}"#
+            )
+        })
+        .collect();
+    list.push(r#"{"op": "spawn_template", "template": "Guard", "count": 50}"#.to_owned());
+    for g in 0..50u32 {
+        let turn = f64::from(g) / 50.0 * std::f64::consts::TAU;
+        let (x, y) = (
+            (engine_core::math::cos(turn) * 300.0).round(),
+            (engine_core::math::sin(turn) * 220.0).round(),
+        );
+        list.push(format!(
+            r#"{{"op": "set", "entity": "${g}", "component": "WalkerId", "value": {}}}"#,
+            NEW_GUARD_ID + g
+        ));
+        list.push(format!(
+            r#"{{"op": "set", "entity": "${g}", "component": "Pos", "value": {{"x": {x}, "y": {y}}}}}"#
+        ));
+    }
+    format!("[{}]", list.join(", "))
+}
+
+/// The first id the new guards take, past every walker the market made.
+pub const NEW_GUARD_ID: u32 = 5_000;
 
 /// What happens at each tick: a request the scripted agent sends, or the scripted person's answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,11 +83,11 @@ pub const SCRIPT: [(u64, Cue); 15] = [
     (320, Cue::Ask("world.watch.poll", r#"{"watch": 0}"#)),
     (400, Cue::Ask("tx.undo", "{}")),
     (430, Cue::Approve),
+    (440, Cue::Ask("tx.journal", "{}")),
     (500, Cue::Ask("time.pause", "{}")),
     (510, Cue::Approve),
     (540, Cue::Ask("time.step", r#"{"count": 3}"#)),
     (600, Cue::Ask("time.pause", r#"{"paused": false}"#)),
-    (620, Cue::Ask("tx.journal", "{}")),
 ];
 
 /// The six stills: a name, and the tick each is taken at.
@@ -79,9 +102,11 @@ pub const STAGES: [(&str, u64); 6] = [
 /// Where the timeline ends; after it the market plays on, and a real agent may drive.
 pub const END_TICK: u64 = 660;
 
-/// One line of the request log: the tick, the operation and a short result.
+/// One line of the request log: when it was sent and answered, as the caption counts ticks (frames
+/// done), the operation and a short result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Logged {
+    pub sent: u64,
     pub tick: u64,
     pub op: String,
     /// The answer's start, or the error's message, on one line.
@@ -194,12 +219,13 @@ impl AgentScene {
     /// Sends a request as the scripted agent's session.
     pub fn ask(&mut self, op: &str, params: &str) {
         let params = if params == "EDITS" {
-            format!("{{\"edits\": {EDITS}}}")
+            format!("{{\"edits\": {}}}", edits())
         } else {
             params.to_owned()
         };
         let ticket = self.service.handle().send_as(self.session, op, &params);
-        self.waiting.push((self.tick, op.to_owned(), ticket));
+        // Sent during this frame, so by the caption's count, done by the next tick.
+        self.waiting.push((self.tick + 1, op.to_owned(), ticket));
     }
 
     /// Answers the oldest waiting approval, as the person would with Y (or A to allow the session).
@@ -236,7 +262,8 @@ impl AgentScene {
         let (world, phases) = self.market.world_and_phases();
         self.service.serve_phases(world, phases, &self.clock);
         self.market.refresh_view();
-        let tick = self.tick;
+        // Answered during this frame: done by the next tick, as the caption counts.
+        let tick = self.tick + 1;
         let mut still = Vec::new();
         for (sent, op, ticket) in self.waiting.drain(..) {
             match ticket.try_take() {
@@ -246,6 +273,7 @@ impl AgentScene {
                         Err(error) => (error.to_string(), false),
                     };
                     self.log.push(Logged {
+                        sent,
                         tick,
                         op: op.clone(),
                         answer: short(&text),
@@ -258,6 +286,14 @@ impl AgentScene {
         }
         self.waiting = still;
         self.tick += 1;
+    }
+
+    /// Requests sent and not yet answered: when each was sent, and its op.
+    pub fn pending(&self) -> Vec<(u64, String)> {
+        self.waiting
+            .iter()
+            .map(|(sent, op, _)| (*sent, op.clone()))
+            .collect()
     }
 
     /// Whether a request is waiting for the person.

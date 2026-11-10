@@ -54,12 +54,12 @@ fn preview_commit_journal_and_undo_newest_first() {
 
     assert_eq!(
         ask(&mut service, &mut world, "tx.undo", "").unwrap(),
-        r#"{"undone":1,"restored":[]}"#
+        r#"{"undone":1,"despawned":[],"reverted":1,"restored":[]}"#
     );
     assert_eq!(world.get::<Pos>(e), Some(&Pos { x: 5.0 }));
     assert_eq!(
         ask(&mut service, &mut world, "tx.undo", "").unwrap(),
-        r#"{"undone":0,"restored":[]}"#
+        r#"{"undone":0,"despawned":[],"reverted":1,"restored":[]}"#
     );
     assert_eq!(world.get::<Pos>(e), Some(&Pos { x: 1.0 }));
     assert!(matches!(

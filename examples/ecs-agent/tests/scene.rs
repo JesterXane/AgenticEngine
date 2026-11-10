@@ -47,7 +47,8 @@ fn each_stage_shows_its_feature_working() {
 
     run_to(&mut scene, STAGES[2].1);
     assert!(scene.is_asking());
-    assert!(prompt_text(&scene).unwrap().contains("3 component changes, 50 spawned"));
+    let prompt = prompt_text(&scene).unwrap();
+    assert!(prompt.contains("\n3 component changes, 50 spawned, 0 despawned"), "{prompt}");
     assert_eq!(scene.market().walkers().len(), 2_000);
     panel_fits(&scene);
     hashes.push(scene.hash());
@@ -55,11 +56,18 @@ fn each_stage_shows_its_feature_working() {
     run_to(&mut scene, STAGES[3].1);
     assert!(!scene.is_asking());
     assert_eq!(scene.market().walkers().len(), 2_050, "the commit spawned 50 guards");
+    // Each new guard has its own id, so none hide behind another.
+    let ids: std::collections::BTreeSet<u32> = scene.market().walkers().iter().map(|w| w.id).collect();
+    assert_eq!(ids.len(), 2_050);
     hashes.push(scene.hash());
 
     run_to(&mut scene, STAGES[4].1);
     assert_eq!(scene.market().walkers().len(), 2_000, "the undo despawned them");
-    assert!(scene.last("tx.undo").unwrap().starts_with(r#"{"undone":0"#));
+    let undo = scene.last("tx.undo").unwrap();
+    assert!(undo.starts_with(r#"{"undone":0,"despawned":["#), "{undo}");
+    assert!(undo.contains(r#""reverted":"#), "{undo}");
+    let journal = scene.last("tx.journal").unwrap();
+    assert!(journal.contains(r#""undone":true"#), "{journal}");
     hashes.push(scene.hash());
 
     run_to(&mut scene, STAGES[5].1);
