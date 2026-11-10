@@ -7,13 +7,16 @@
 //! rotates each round. Arguments:
 //! `--rounds <n>`, `--save` (make this run the device's baseline), `--check` (compare with it),
 //! `--device <name>`, `--chunks` (also compare chunk sizes), `--scheduling` (Phase 1's measurements
-//! in `scheduling.rs`, instead of the rest) and `--relations` (Phase 2's relation-heavy benchmark
-//! against `flecs_ecs`, in `relations.rs`, instead of the rest).
+//! in `scheduling.rs`, instead of the rest), `--relations` (Phase 2's relation-heavy benchmark
+//! against `flecs_ecs`, in `relations.rs`, instead of the rest) and `--snapshots` (Phase 3's
+//! snapshot, save, restore and template measurements, engine-only, in `snapshots.rs`, instead of the
+//! rest).
 
 #![allow(dead_code)] // The components hold data that only the timed loops touch.
 
 mod relations;
 mod scheduling;
+mod snapshots;
 
 use ecs_compare::{
     REGRESSION, Target, device_key, fails_check, format_baseline, median, meets, paired_ratio,
@@ -621,6 +624,19 @@ fn main() -> std::process::ExitCode {
             "
 rounds: {rounds}; device: {device}"
         );
+        return if met {
+            println!("All gated lines met.");
+            std::process::ExitCode::SUCCESS
+        } else {
+            println!("Gated lines missed.");
+            std::process::ExitCode::FAILURE
+        };
+    }
+
+    if args.iter().any(|a| a == "--snapshots") {
+        let met = snapshots::run(rounds);
+        println!("
+rounds: {rounds}; device: {device}");
         return if met {
             println!("All gated lines met.");
             std::process::ExitCode::SUCCESS

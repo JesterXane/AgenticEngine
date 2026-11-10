@@ -1050,3 +1050,19 @@ Tests: `tests/template_systems.rs`, native and Wasm.
 - **Left out:** the engine's own types and relation marks.
 
 Tests: `tests/lint.rs`, native and Wasm.
+
+## Snapshot benchmarks (`benches/ecs-compare`, `--snapshots`, Phase 3 step 12)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS snapshot benchmarks, step 12").
+
+- **Running it:** `cargo xtask bench-ecs --snapshots` runs `benches/ecs-compare/src/snapshots.rs`, engine-only, with at most 21 rounds; save, load and restore get 11.
+- **The world:** 100,000 entities over three archetypes with reflected `Position`, `Velocity` and `Health`.
+- **Gated:** a delta with 1% of entities changed costs under 5% of a base, and 0% under 1%.
+  - The changed entities are a run at the start of each archetype, so 1% of entities touches about 1% of chunks.
+  - Each delta follows a fresh, untimed base, so deltas don't pile up in memory.
+- **Reported:**
+  - deltas at 10, 50 and 100%, and the base;
+  - save and load, with bytes per entity;
+  - restoring 59 deltas after a base, each 1% changed;
+  - spawning 10,000 from a template against `spawn_batch`.
+- **Insert cost:** step 7's version counter is checked by rerunning the existing scenarios with `cargo xtask bench-ecs --check` against the saved baseline.
