@@ -1495,6 +1495,25 @@ pub fn check_gi_ao(off: &[u8], on: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// [`draw_gi_ao`]'s smoothness at a large radius, `off` without AO and `on` with it: along a row
+/// above the floor, moving away from the wall, the light lost to AO changes by at most 0.05 of the
+/// light between neighbouring pixels (it stepped where each sample crossed a rock edge).
+pub fn check_gi_ao_smooth(off: &[u8], on: &[u8]) -> Result<(), String> {
+    let (w, _) = GI_SIZE;
+    let red = |frame: &[u8], wx: i32, wy: i32| {
+        let (x, y) = ((wx + 48) as usize, (wy + 32) as usize);
+        Color::srgb8(frame[4 * (y * w as usize + x)], 0, 0, 255).r
+    };
+    let ratio = |wx| red(on, wx, -8) / red(off, wx, -8).max(1e-6);
+    for wx in 10..46 {
+        let (a, b) = (ratio(wx), ratio(wx + 1));
+        if (a - b).abs() > 0.05 {
+            return Err(format!("a step at x {wx}: {a} to {b}"));
+        }
+    }
+    Ok(())
+}
+
 /// Halos (M8) on a grey backdrop, all unlit: a blue square (x -30 to -20, y -10 to 0) drawn first;
 /// a white square (x -20 to 0, y -10 to 10) with a red outline 2 pixels wide; a green square (x -2
 /// to 6, y -4 to 4) drawn after, over its edge; a white square (x 20 to 30, y -10 to 0) with a

@@ -2364,6 +2364,34 @@ fn gi_ambient_occlusion_darkens_beside_rock_and_most_in_corners() {
 }
 
 #[test]
+fn gi_ambient_occlusion_stays_smooth_at_a_large_radius() {
+    // "3b-GI's cost": at four times the default radius each sample's cover fades over the gap
+    // between samples, so moving away from the wall shows no steps.
+    use common::gi::{GI_SIZE, check_gi_ao_smooth, draw_gi_ao};
+    use engine_render::groups::{AO_RADIUS, AmbientOcclusion};
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let target = Target::new(&gpu, GI_SIZE);
+        let mut frames = Vec::new();
+        for strength in [0.0, 1.0] {
+            let mut renderer = common::renderer(&gpu, 1);
+            let ao = AmbientOcclusion {
+                strength,
+                radius: AO_RADIUS * 4.0,
+            };
+            draw_gi_ao(&gpu, &mut renderer, &target, ao);
+            frames.push(block_on(read_rgba(&gpu, &target)).unwrap());
+        }
+        check_gi_ao_smooth(&frames[0], &frames[1]).unwrap_or_else(|e| {
+            panic!(
+                "{r:?}: {e}{}",
+                write_failure("gi-ao-smooth", r, GI_SIZE, &frames[1])
+            )
+        });
+    }
+}
+
+#[test]
 fn outlines_and_glows_draw_behind_their_nodes_and_over_what_is_behind() {
     // `DECISIONS.md`, "3b-GI M8, shared distance-field effects".
     use common::gi::{GI_SIZE, check_halos, draw_halos};

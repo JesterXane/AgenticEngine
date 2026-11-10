@@ -2019,12 +2019,16 @@ fn blocked(p: vec2<i32>) -> bool {
 }
 
 // Ambient occlusion (M8): the share of rock around `at` (in GI texels) at 8 directions on 2 rings
-// out to `radius` texels, each sample's cover smoothed over a texel of the field's distance. A
-// pixel in rock counts from half cover, so a flat face isn't darkened, only a crevice or corner.
+// out to `radius` texels, each sample's cover smoothed over half the gap between its ring's samples
+// (at least a texel), so a sample crossing a rock edge fades in rather than stepping, at any radius
+// ("3b-GI's cost", AO banding). A pixel in rock counts from half cover, so a flat face isn't
+// darkened, only a crevice or corner.
 fn occlusion(at: vec2<f32>, size: vec2<i32>, inside: bool, radius: f32) -> f32 {
     var covered = 0.0;
     for (var ring = 1; ring <= 2; ring++) {
         let r = radius * f32(ring) / 2.0;
+        // Half the arc between neighbouring samples, 2 pi r / 8 / 2.
+        let soft = max(1.0, 0.39269908 * r);
         for (var k = 0; k < 8; k++) {
             let angle = (f32(k) + 0.5 * f32(ring)) * 0.7853981633974483;
             let s = vec2<i32>(floor(at + r * vec2(cos(angle), sin(angle))));
@@ -2032,7 +2036,7 @@ fn occlusion(at: vec2<f32>, size: vec2<i32>, inside: bool, radius: f32) -> f32 {
             let d = textureLoad(field, at_sample, 0).r;
             // Rock covers; media and glass, also in the field (M9), only as much as they're opaque.
             let tr = textureLoad(transmittance, at_sample, 0).rgb;
-            covered += clamp(0.5 - d, 0.0, 1.0) * (1.0 - (tr.r + tr.g + tr.b) / 3.0);
+            covered += clamp(0.5 - d / soft, 0.0, 1.0) * (1.0 - (tr.r + tr.g + tr.b) / 3.0);
         }
     }
     covered /= 16.0;
