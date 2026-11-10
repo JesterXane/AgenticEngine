@@ -4,20 +4,18 @@
 //!
 //! The [`Render`] state is a resource of the game's world, outside its hash. The `render_sync`
 //! system, last in every scene's phases, keeps its scene in step with the simulation: tiles
-//! once, entities moved each step (sparks removed when collected), the player blinking while
-//! safe, the view from the camera, and the HUD and banner texts picked by id. Every string the
+//! once, then the entities through `engine-extract` (a node made, moved or removed only when
+//! something changed), the player blinking while safe, the view from the camera, and the HUD and
+//! banner texts picked by id. Every string the
 //! game can show is registered at [`load`], since the renderer only reaches the game there.
 
-use crate::{
-    ENEMY_SIZE, Enemy, Level, Lives, PLAYER_SIZE, Player, Pos, SPARK_SIZE, Safe, Sc, Score, Spark,
-    TILE, VIEW,
-};
+use crate::{ENEMY_SIZE, Level, Lives, PLAYER_SIZE, Player, SPARK_SIZE, Safe, Sc, Score, TILE, VIEW};
 use engine_core::camera::Camera;
 use engine_core::scene::SceneStack;
-use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
 use engine_ecs::query::{QueryState, With};
 use engine_ecs::world::World;
+use engine_extract::{Drawn, Extraction};
 use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
@@ -61,15 +59,15 @@ fn srgb(r: u8, g: u8, b: u8) -> Color {
 
 /// Layers: tiles, sparks, enemies, the player; the HUD and banner in the screen pass.
 const TILES: i32 = 0;
-const SPARKS: i32 = 1;
-const ENEMIES: i32 = 2;
-const HERO: i32 = 3;
+pub(crate) const SPARKS: i32 = 1;
+pub(crate) const ENEMIES: i32 = 2;
+pub(crate) const HERO: i32 = 3;
 
-/// The render nodes for the game: its scene, and which node shows which entity.
-#[derive(Clone, Debug, Default)]
+/// The render nodes for the game: its scene, and the extraction that keeps its entities' nodes.
+#[derive(Debug, Default)]
 pub struct Render {
     pub scene: Scene,
-    nodes: Vec<(Entity, NodeId)>,
+    extraction: Option<Extraction>,
     /// Score, lives and banner nodes, once made.
     hud: Option<[NodeId; 3]>,
     player_visible: bool,
@@ -82,7 +80,7 @@ impl Render {
     }
 }
 
-fn mesh(id: MeshId) -> Visual {
+pub(crate) fn mesh(id: MeshId) -> Visual {
     Visual::Mesh {
         mesh: id,
         tint: Color::WHITE,
@@ -150,17 +148,16 @@ fn build(render: &mut Render, level: &Level, camera: &Camera) -> [NodeId; 3] {
     [score, lives, banner]
 }
 
-/// Entities of one kind with their positions, in spawn order.
-fn of_kind<K: Component>(world: &mut World) -> Vec<(Entity, (f64, f64))> {
-    let mut query = QueryState::<(Entity, &Pos), With<K>>::new(world);
-    let mut out = Vec::new();
-    query.for_each(world, |(e, pos)| out.push((e, pos.0)));
-    out.sort_by_key(|(e, _)| e.index());
-    out
+/// The player's entity.
+fn player_of(world: &mut World) -> Option<Entity> {
+    let mut query = QueryState::<Entity, With<Player>>::new(world);
+    let mut found = None;
+    query.for_each(world, |e| found = Some(e));
+    found
 }
 
 /// Last in every scene's phases: brings the scene up to date with this step. An exclusive system:
-/// it reads the world's entities and resources and writes the render nodes.
+/// it reads the world and writes the render nodes, the entities' through extraction.
 pub(crate) fn render_sync(world: &mut World) {
     let mut render = world
         .remove_resource::<Render>()
@@ -179,43 +176,21 @@ pub(crate) fn render_sync(world: &mut World) {
             hud
         }
     };
-    render.nodes.retain(|&(entity, node)| {
-        let alive = world.contains(entity);
-        if !alive {
-            render.scene.remove(node);
-        }
-        alive
-    });
-    let kinds = [
-        (of_kind::<Spark>(world), SPARKS, SPARK_MESH),
-        (of_kind::<Enemy>(world), ENEMIES, ENEMY_MESH),
-        (of_kind::<Player>(world), HERO, PLAYER_MESH),
-    ];
-    for (entities, layer, shape) in &kinds {
-        for &(entity, pos) in entities {
-            let at = Transform::at(pos.0, pos.1);
-            match render.nodes.iter().find(|n| n.0 == entity) {
-                Some(&(_, node)) => {
-                    render.scene.set_transform(node, at);
-                }
-                None => {
-                    let node = render.scene.add(Pass::World, None, *layer, mesh(*shape), at);
-                    render.nodes.push((entity, node));
-                }
-            }
-        }
-    }
-    // Blink five times a second of scaled time while safe.
+    // Blink five times a second of scaled time while safe; Drawn changes only on a flip.
     let safe = world.resource::<Safe>().and_then(|s| s.0.as_ref());
     render.player_visible = safe.is_none_or(|safe| (safe.total() * 10.0).floor() as i64 % 2 == 0);
-    let players = &kinds[2].0;
-    if let Some(&(_, node)) = render
-        .nodes
-        .iter()
-        .find(|(entity, _)| players.iter().any(|(p, _)| p == entity))
+    if let Some(player) = player_of(world)
+        && world.get::<Drawn>(player).is_some_and(|d| d.visible != render.player_visible)
+        && let Some(drawn) = world.get_mut::<Drawn>(player)
     {
-        render.scene.set_visible(node, render.player_visible);
+        drawn.visible = render.player_visible;
     }
+    let mut extraction = render
+        .extraction
+        .take()
+        .unwrap_or_else(|| Extraction::new(world));
+    extraction.run(world, &mut render.scene);
+    render.extraction = Some(extraction);
     let score = world.resource::<Score>().map_or(0, |s| s.0);
     let lives = world.resource::<Lives>().map_or(0, |l| l.0);
     let top = world.resource::<SceneStack<Sc>>().and_then(|s| s.top().copied());

@@ -24,7 +24,11 @@ use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
 use engine_ecs::query::{Query, QueryState, With};
 use engine_ecs::schedule::{IntoSystem, Phase, Phases, Res, ResMut};
+use engine_ecs::query::Changed;
 use engine_ecs::world::World;
+use engine_extract::{Drawn, Placed};
+use engine_render::scene::Pass;
+use engine_render::transform::Transform;
 use engine_platform::input::{ActionMap, Button, InputFrame, Key, PadButton, PadSlot};
 use std::fmt;
 
@@ -516,6 +520,11 @@ fn goal(
     }
 }
 
+/// Copies each moved entity's position into what extraction reads; a still one isn't touched.
+fn place(mut moved: Query<(&Pos, &mut Placed), Changed<Pos>>) {
+    moved.for_each(|(pos, placed)| placed.0 = Transform::at(pos.0.0, pos.0.1));
+}
+
 fn safety(mut safe: ResMut<Safe>, dt: Res<Dt>) {
     if let Some(playhead) = &mut safe.0 {
         playhead.advance(dt.0);
@@ -572,6 +581,7 @@ fn play_phases() -> Phases {
     phases.add(Phase::Physics, goal.after("hurt"));
     phases.add(Phase::Physics, safety.after("goal"));
     phases.add(Phase::Physics, camera.after("safety"));
+    phases.add(Phase::Physics, place.after("camera"));
     phases.add_exclusive(Phase::PostPhysics, "render_sync", draw::render_sync);
     phases
 }
@@ -624,18 +634,27 @@ impl Sim {
         // Standing on the floor of the start tile, so a jump on the first step works.
         let hero = (start.0 + 2.0, start.1 + TILE - PLAYER_SIZE.1);
         let mut roster = Roster::default();
+        let drawn = |layer, mesh| Drawn::new(Pass::World, layer, draw::mesh(mesh));
+        let placed = |(x, y): (f64, f64)| Placed(Transform::at(x, y));
         roster.player.push(world.spawn((
             Pos(hero),
             Vel((0.0, 0.0)),
             Size(PLAYER_SIZE),
             OnGround(true),
             Player,
+            drawn(draw::HERO, draw::PLAYER_MESH),
+            placed(hero),
         )));
         for &spot in &level.sparks {
             let (x, y) = tile(spot);
-            roster
-                .sparks
-                .push(world.spawn((Pos((x + 4.0, y + 4.0)), Size(SPARK_SIZE), Spark)));
+            let at = (x + 4.0, y + 4.0);
+            roster.sparks.push(world.spawn((
+                Pos(at),
+                Size(SPARK_SIZE),
+                Spark,
+                drawn(draw::SPARKS, draw::SPARK_MESH),
+                placed(at),
+            )));
         }
         for &spot in &level.enemies {
             let (x, y) = tile(spot);
@@ -646,6 +665,8 @@ impl Sim {
                 Size(ENEMY_SIZE),
                 Patrol((pos.0 - PATROL, pos.0 + PATROL)),
                 Enemy,
+                drawn(draw::ENEMIES, draw::ENEMY_MESH),
+                placed(pos),
             )));
         }
         world.insert_resource(roster);

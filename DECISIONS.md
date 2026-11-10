@@ -282,6 +282,14 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - **The watch's rows:** its first rows and each poll's re-reads come from one pass with the fields picked once (`rows_each`): 5.5 ms for 2,000 rows against 10.1 to 11.4 ms.
 - **The preview:** 69.3 ms fell to 26.9 ms. What's left is the scratch copy: a base capture of 3.4 ms, then a restore of about 15 to 17 ms that writes a save and loads it.
 - **What still misses 16.7 ms**, measured on the agent's serving alone in the showcase's native run: two frames, both whole-world previews. They're tick 150's `tx.preview` at 34.7 ms, and tick 200's commit, at 36.6 ms, whose approval prompt runs its own preview for the summary. Every other frame's serving peaks at 10.3 ms. Whole-frame times weren't logged per frame. These two are the listed limit for sign-off. |
+| 2026-11-10 | **ECS Phase 6 step 5, extraction (the owner's answer):** engine-level, in a new small crate, `engine-extract`, depending on engine-ecs and engine-render.
+- **Components:** an entity with `Drawn { pass, layer, visual, visible }` and `Placed(Transform)` gets a Scene node, recorded in `DrawNode`.
+- **Each run:** a changed `Placed` moves the node, a changed `Drawn` sets its visual and visibility, and a despawned entity's node is removed. An `Extraction` holds the queries, which remember their last run, so a still entity costs one change-tick test.
+- **The sample game uses it** in place of its hand-written loop. A `place` system copies a changed `Pos` into `Placed`, and the player's blink changes `Drawn` only when it flips.
+
+**My judgment, not asked:**
+- **Removal** is found by checking each tracked entity is still alive, one lookup per drawn entity a run, rather than by despawn tracking.
+- **An entity that loses `Drawn` while alive** keeps its node. Nothing does that yet. |
 | 2026-11-10 | **ECS Phase 6, the engine port (the owner's answers):** the inventory is `docs/design/ecs-port-inventory.md`.
 - **Scene:** it stays the renderer's own retained draw tree, on a private slot map in engine-render. Game entities live in the ECS, and an extraction system copies changed render components into Scene nodes.
 - **Node id:** a new `engine_render::scene::NodeId`, renamed everywhere `Handle` named a draw node.
