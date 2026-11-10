@@ -240,7 +240,10 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - `templates_json` always writes `traits` and `overrides`, and writes `parent` only when there is one.
 - A per-entity edit runs before its row is begun, so a panic leaves no half-written row. Setting a component the template doesn't give panics, as a type mismatch does elsewhere.
 - Each row decodes the template's `Value`s as it's written, so components needn't be `Clone`. Its cost is measured with step 12's benchmarks.
-- A template's plan is kept by name until the next load. |
+- A template's plan is kept by name until the next load.
+- A trait listing an unknown system is reported as a `PhaseError` with `Phase::Input`, since it has no phase, rather than changing `PhaseError`'s public `phase` field.
+- A named system stays added when the traits listing it are replaced; schedules have no removal.
+- Two systems given the same name are both added when a trait lists the name, so the schedule's own `DuplicateName` check reports it. |
 | 2026-11-09 | **ECS rewind, step 9 (the owner's answers):**
 - **History:** one snapshot every fixed step, keeping the last 5 seconds (300 at 60 Hz). Both are configurable.
 - **Eviction:** when the oldest snapshot drops out, it's folded into the next one, which becomes the new base. Nothing is retaken from the world, and every snapshot still in the ring restores.

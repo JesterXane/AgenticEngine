@@ -148,6 +148,14 @@ pub(crate) struct Templates {
 }
 
 impl Templates {
+    /// Each loaded trait's systems, as (trait, system), traits in name order.
+    pub(crate) fn listed_systems(&self) -> Vec<(&str, &str)> {
+        self.traits
+            .iter()
+            .flat_map(|(name, t)| t.systems.iter().map(move |s| (name.as_str(), s.as_str())))
+            .collect()
+    }
+
     /// Every template compiled, in name order, or the first that won't.
     fn compile_all(
         &self,

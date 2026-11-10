@@ -1022,3 +1022,14 @@ Tests: `tests/template.rs`, native and Wasm.
 - **How rows are written:** `Reflection` gains `row: Option<RowWriting>`, which writes a checked `Value` or a boxed typed value through the safe `BundleWriter`. Special kinds have none.
 
 Tests: `tests/template_spawn.rs`, native and Wasm (the panic test natively only).
+
+## Trait systems (`schedule`, Phase 3 step 10, third part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS templates, step 10").
+
+- **Naming:** `phases.name_system("avoid", Phase::PrePhysics, avoid)` names a system and its phase for traits' JSON to list. It keeps that name, so orders can name it.
+- **Adding:** `Phases::build` first adds each named system that some loaded trait lists, to its phase, once, however many traits and templates list it. A named system no trait lists doesn't run. A trait loaded after a build adds its systems at the next build.
+- **Refusals:** a trait listing a name nothing named fails the build with `ScheduleError::UnknownTraitSystem { trait_name, system, known }`, reported with `Phase::Input` since it has no phase.
+- **Staying:** a system stays added even if the traits listing it are later replaced.
+
+Tests: `tests/template_systems.rs`, native and Wasm.

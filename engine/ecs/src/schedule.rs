@@ -54,6 +54,13 @@ pub enum ScheduleError {
     },
     /// Tick rates in a phase that runs per frame, whose length isn't fixed.
     RatesInFramePhase { system: String },
+    /// A loaded trait lists a system no `Phases::name_system` named: reported with the first phase,
+    /// since an unknown system has none (`DECISIONS.md`, "ECS templates, step 10").
+    UnknownTraitSystem {
+        trait_name: String,
+        system: String,
+        known: Vec<String>,
+    },
     /// Two systems fight over this data with no order between them, so the result would depend on
     /// which ran first.
     Ambiguity {
@@ -108,6 +115,15 @@ impl fmt::Display for ScheduleError {
                 f,
                 "system `{system}` asks for {hz} Hz, which isn't a whole number of steps at {step_hz} \
                  steps a second; use a rate that divides it evenly, no higher than it"
+            ),
+            ScheduleError::UnknownTraitSystem {
+                trait_name,
+                system,
+                known,
+            } => write!(
+                f,
+                "trait `{trait_name}` lists system `{system}`, which no `name_system` named; named: {}",
+                known.join(", ")
             ),
             ScheduleError::RatesInFramePhase { system } => write!(
                 f,
@@ -1962,6 +1978,26 @@ impl std::error::Error for PhaseError {}
 #[derive(Debug, Default)]
 pub struct Phases {
     schedules: [Schedule; 6],
+    /// Systems named for traits to list, each added to its phase the first build a loaded trait
+    /// lists it (`DECISIONS.md`, "ECS templates, step 10").
+    named: Vec<NamedSystem>,
+}
+
+/// A system named for traits: its name, its phase, and its configuration until it's added.
+struct NamedSystem {
+    name: String,
+    phase: Phase,
+    config: Option<SystemConfig>,
+}
+
+impl fmt::Debug for NamedSystem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NamedSystem")
+            .field("name", &self.name)
+            .field("phase", &self.phase)
+            .field("added", &self.config.is_none())
+            .finish()
+    }
 }
 
 impl Phases {
@@ -1984,9 +2020,54 @@ impl Phases {
         self.schedules[phase as usize].add_exclusive(name, system)
     }
 
-    /// Builds every phase, reporting every problem in all of them.
+    /// Names a system with its phase, for traits' JSON to list. It's added to the phase the first time
+    /// [`Phases::build`] finds a loaded trait listing it, once, however many list it; until then it
+    /// doesn't run. It keeps this name, so orders can name it.
+    pub fn name_system<Marker>(
+        &mut self,
+        name: &str,
+        phase: Phase,
+        system: impl IntoSystem<Marker>,
+    ) {
+        self.named.push(NamedSystem {
+            name: name.to_owned(),
+            phase,
+            config: Some(system.named(name)),
+        });
+    }
+
+    /// Adds every named system a loaded trait lists and that isn't added yet, and reports each
+    /// listed name nothing named.
+    fn add_trait_systems(&mut self, world: &World, errors: &mut Vec<PhaseError>) {
+        for (trait_name, system) in world.templates.listed_systems() {
+            let mut found = false;
+            for named in self.named.iter_mut().filter(|n| n.name == system) {
+                found = true;
+                if let Some(config) = named.config.take() {
+                    self.schedules[named.phase as usize].add(config);
+                }
+            }
+            if !found {
+                let mut known: Vec<String> = self.named.iter().map(|n| n.name.clone()).collect();
+                known.sort();
+                known.dedup();
+                errors.push(PhaseError {
+                    phase: Phase::Input,
+                    error: ScheduleError::UnknownTraitSystem {
+                        trait_name: trait_name.to_owned(),
+                        system: system.to_owned(),
+                        known,
+                    },
+                });
+            }
+        }
+    }
+
+    /// Builds every phase, reporting every problem in all of them. Named systems a loaded trait lists
+    /// are added first.
     pub fn build(&mut self, world: &mut World) -> Result<(), Vec<PhaseError>> {
         let mut errors = Vec::new();
+        self.add_trait_systems(world, &mut errors);
         for phase in Phase::ALL {
             if let Err(found) = self.schedules[phase as usize].build(world) {
                 errors.extend(found.into_iter().map(|error| PhaseError { phase, error }));
