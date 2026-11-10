@@ -688,6 +688,7 @@ name = "engine-behavior"
 version = "0.1.0"
 dependencies = [
  "engine-core",
+ "engine-ecs",
  "wasm-bindgen-test",
 ]
 
@@ -759,6 +760,7 @@ name = "engine-physics"
 version = "0.1.0"
 dependencies = [
  "engine-core",
+ "engine-ecs",
  "wasm-bindgen-test",
 ]
 

@@ -9,5 +9,9 @@ publish.workspace = true
 [dependencies]
 engine-core = { path = "../core" }
 
+[dev-dependencies]
+# Their replay tests keep their entities in ECS worlds (`DECISIONS.md`, "ECS Phase 6, the engine port").
+engine-ecs = { path = "../ecs" }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"
