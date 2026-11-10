@@ -264,3 +264,19 @@ fn coloured_bounce_is_staged_out_of_the_fires_direct_light() {
             && GLAZED_CEILING.0 + GLAZED_CEILING.1 > KILN_WALL_AT
     );
 }
+
+#[test]
+fn the_flythrough_follows_the_camera_path_once_at_60_a_second() {
+    use glassworks::{flythrough_at, flythrough_frames};
+    assert_eq!(flythrough_frames(), 2340);
+    assert_eq!(flythrough_at(0), (camera_at(0.0), 0.0));
+    // Each held view is in it.
+    for (k, x) in SCREENS.iter().enumerate() {
+        let frame = (hold_time(k) * 60.0).round() as usize;
+        assert_eq!(flythrough_at(frame).0, (*x, 0.0));
+    }
+    // Frames are 1/60 s apart.
+    let (_, a) = flythrough_at(100);
+    let (_, b) = flythrough_at(101);
+    assert!((b - a - 1.0 / 60.0).abs() < 1e-9);
+}

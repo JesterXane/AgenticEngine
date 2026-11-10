@@ -213,6 +213,18 @@ pub fn hold_time(k: usize) -> f64 {
     k as f64 * (HOLD + PAN) + HOLD / 2.0
 }
 
+/// How many frames the flythrough has: the camera path once, at 60 a second.
+pub fn flythrough_frames() -> usize {
+    (PATH_LENGTH / STEP).round() as usize
+}
+
+/// Frame `k` of the flythrough: where the camera is and the scene's time, `k` steps of 60 a
+/// second along the path from its start.
+pub fn flythrough_at(k: usize) -> ((f64, f64), f64) {
+    let time = k as f64 * STEP;
+    (camera_at(time), time)
+}
+
 /// Where the raft is at `time`: it drifts back and forth across the cistern.
 pub fn raft_at(time: f64) -> (f64, f64) {
     let x = 1440.0 + 230.0 * math::sin(time * 0.22);

@@ -19,6 +19,11 @@ path = "src/main.rs"
 name = "glassworks-shots"
 path = "src/shots.rs"
 
+# The flythrough as frames, for ffmpeg.
+[[bin]]
+name = "glassworks-frames"
+path = "src/frames.rs"
+
 [dependencies]
 engine-core = { path = "../../engine/core" }
 engine-host = { path = "../../engine/host" }
