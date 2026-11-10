@@ -1202,3 +1202,26 @@ Tests: `engine/agent/tests/access.rs`.
 - **The host's side:** the service holds the state and the host honours it. Each frame the host checks `Service::is_paused()`; while paused, it runs a fixed step only when `take_step()` returns true. `time()` gives the state for the agent panel.
 
 Tests: `engine/agent/tests/time.rs`.
+
+## The MCP server (`engine-agent`, Phase 4 step 9)
+
+**Decided** Nov 10 (`DECISIONS.md`, "ECS MCP transport, Phase 4 step 9").
+
+- **Starting it:** `McpServer::start(&service, McpConfig::default())` serves on `127.0.0.1:7447/mcp` (`DEFAULT_PORT`), native only. Each service operation is a tool, with its description and argument schema from `tools.rs`.
+  - `McpServer::write_token_file(&service)` writes `{"url", "token"}` to `<temp>/agenticengine-agent-<pid>.json`.
+  - An error from `start`, such as a port in use, leaves the game running without the server.
+- **Guards:** every request needs `Authorization: Bearer <token>` (401 otherwise). A non-local `Origin` gets 403, GET gets 405, and a POST without `Content-Length` gets 411. Each connection carries one request and one `application/json` answer.
+- **2026-07-28 clients:** the version comes from `_meta` or `MCP-Protocol-Version`, and the two must agree (400, `-32020`).
+  - `server/discover` gives the supported versions, the tools capability, instructions and serverInfo.
+  - `tools/list` and `tools/call` carry `resultType`.
+  - Each client name gets its own agent session.
+- **Legacy clients (2025-11-25, 2025-06-18):**
+  - `initialize` opens an agent session and mints an `MCP-Session-Id`. An unsupported version is answered with 2025-11-25.
+  - Later requests need the session id: 400 without it, 404 for an unknown one. `notifications/initialized` gets 202, `ping` gets `{}`, and DELETE ends the session.
+- **Tool results:** a result is text content, plus `structuredContent` when it's an object, with `isError` false. An operation's failure is `isError: true`, and an unknown tool is JSON-RPC `-32602`.
+- **Chat approvals:** a 2026-07-28 client declaring elicitation whose `tools/call` needs approval gets `resultType: "input_required"` with an `elicitation/create` form (approve, allow this session, or deny) and a signed `requestState`.
+  - The client's retry with `inputResponses` answers the approval, unless the game window answered first, and gets the result.
+  - A forged `requestState` is refused.
+  - Other clients' writes wait on the game window.
+
+Tests: `engine/agent/tests/mcp.rs`, over loopback HTTP.

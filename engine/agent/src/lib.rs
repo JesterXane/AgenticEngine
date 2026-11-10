@@ -9,13 +9,18 @@
 //! size limits are refused, never served or sent.
 
 mod access;
+#[cfg(not(target_arch = "wasm32"))]
+mod mcp;
 mod reads;
 mod snapshots;
 mod time;
+mod tools;
 mod tx;
 mod watch;
 
 pub use access::{Approval, Scope, SessionId};
+#[cfg(not(target_arch = "wasm32"))]
+pub use mcp::{CURRENT, DEFAULT_PORT, LEGACY, McpConfig, McpServer};
 pub use reads::register_reads;
 pub use snapshots::register_snapshots;
 pub use time::{TimeControl, register_time};
@@ -405,14 +410,19 @@ impl Service {
         lock(&self.inbox).access.token.clone()
     }
 
-    /// Writes this run's token to a file in the user's temp folder, readable only by them where the OS
-    /// allows, for an agent's MCP config to point at; returns its path.
-    pub fn write_token_file(&self) -> std::io::Result<std::path::PathBuf> {
+    /// Writes `{"url", "token"}` to a file in the user's temp folder, readable only by them where the
+    /// OS allows, for an agent's MCP config to point at; returns its path. The URL is the MCP server's,
+    /// or null if none runs.
+    pub fn write_token_file(&self, url: Option<&str>) -> std::io::Result<std::path::PathBuf> {
         let path = std::env::temp_dir().join(format!(
-            "agenticengine-agent-{}.token",
+            "agenticengine-agent-{}.json",
             std::process::id()
         ));
-        std::fs::write(&path, self.token())?;
+        let url = url.map_or_else(|| "null".to_owned(), json::quote);
+        std::fs::write(
+            &path,
+            format!("{{\"url\":{url},\"token\":{}}}", json::quote(&self.token())),
+        )?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

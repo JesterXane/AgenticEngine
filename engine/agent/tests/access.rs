@@ -51,8 +51,11 @@ fn only_this_runs_token_opens_a_session() {
         handle.open_session("wrong", "claude"),
         Err(AgentError::Failed { .. })
     ));
-    let path = service.write_token_file().unwrap();
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), token);
+    let path = service.write_token_file(Some("http://127.0.0.1:7447/mcp")).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!(r#"{{"url":"http://127.0.0.1:7447/mcp","token":"{token}"}}"#)
+    );
     std::fs::remove_file(path).unwrap();
 }
 
