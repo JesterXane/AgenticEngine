@@ -12,7 +12,15 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 /// Each stage's hash, in `STAGES`' order. Recorded at the first run, once the stills pass
 /// `docs/demo-checklist.md` and an independent review (CLAUDE.md rule 9); until then they're zero, and
 /// the golden check fails, saying so.
-const STAGE_GOLDENS: [u64; 7] = [0, 0, 0, 0, 0, 0, 0];
+const STAGE_GOLDENS: [u64; 7] = [
+    0xb9f5e758e83d0dfe,
+    0xd3124f2ade7c3040,
+    0x75fc8737bbda724c,
+    0xd3124f2ade7c3040,
+    0xd3124f2ade7c3040,
+    0x46882e9836801e44,
+    0x46882e9836801e44,
+];
 
 fn run_to(market: &mut Market, tick: u64) {
     while market.tick() < tick {

@@ -10,7 +10,14 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 
 /// Each stage's hash, in `STAGES`' order. Recorded at the first run, once the stills pass
 /// `docs/demo-checklist.md` and an independent review (CLAUDE.md rule 9); zero until then.
-const STAGE_GOLDENS: [u64; 6] = [0; 6];
+const STAGE_GOLDENS: [u64; 6] = [
+    0xda44eaffa4ed4597,
+    0x2d7aa1bfba0b0a1b,
+    0x293194565ebb9faa,
+    0xb9001c46b55fc7e1,
+    0xffc96911d88629e2,
+    0x4a9d3cabfc57198f,
+];
 
 fn run_to(scene: &mut AgentScene, tick: u64) {
     while scene.tick() < tick {

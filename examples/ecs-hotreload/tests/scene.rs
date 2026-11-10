@@ -8,7 +8,12 @@ use ecs_hotreload::sim::{FIELD_TICK, HotScene, RESTART_TICK, STAGES};
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 /// Each stage's hash without the libraries, in `STAGES`' order; zero until reviewed (CLAUDE.md rule 9).
-const STAGE_GOLDENS: [u64; 4] = [0; 4];
+const STAGE_GOLDENS: [u64; 4] = [
+    0xb9f5e758e83d0dfe,
+    0x872fa3cc74ff0cbb,
+    0x9081821322be256e,
+    0xfc0a6f2f66efb486,
+];
 
 fn run_to(scene: &mut HotScene, tick: u64) {
     while scene.tick() < tick {
