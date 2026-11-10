@@ -283,7 +283,7 @@ fn write_fields(out: &mut String, fields: &[(String, Value)], shape_of: &dyn Fn(
 
 /// Parsed JSON, before it's fitted to a shape. Numbers keep their text so integers stay exact.
 #[derive(Clone, Debug, PartialEq)]
-enum Json {
+pub(crate) enum Json {
     Null,
     Bool(bool),
     Number(String),
@@ -333,7 +333,7 @@ fn integer(json: &Json, expected: &'static str) -> Result<i128, ReflectError> {
     })
 }
 
-fn to_value(json: &Json, shape: &Shape) -> Result<Value, ReflectError> {
+pub(crate) fn to_value(json: &Json, shape: &Shape) -> Result<Value, ReflectError> {
     match shape {
         Shape::Bool => match json {
             Json::Bool(b) => Ok(Value::Bool(*b)),
@@ -583,7 +583,7 @@ fn named_fields(
 }
 
 /// Reads JSON text, refusing anything but one value surrounded by whitespace.
-fn parse(text: &str) -> Result<Json, JsonError> {
+pub(crate) fn parse(text: &str) -> Result<Json, JsonError> {
     let mut parser = Parser {
         bytes: text.as_bytes(),
         at: 0,

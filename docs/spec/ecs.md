@@ -996,3 +996,17 @@ Tests: `tests/diff.rs`, native and Wasm.
 - **Refusals:** a bad index or a busy world is refused as by `Snapshots::restore`, and the ring is left as it was.
 
 Tests: `tests/rewind.rs` (`required-features = ["rewind"]`), native and Wasm.
+
+## Traits and templates (`template`, Phase 3 step 10, first part)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS templates, step 10").
+
+- **Loading:** `world.load_traits_json(text)` and `world.load_templates_json(text)` each take a JSON list of named entries, `{"trait", "components", "systems"}` and `{"template", "parent", "traits", "overrides"}`. Keys other than those are refused, and so is a key given twice. Loading a name that exists replaces it, and every template recompiles. A load that leaves anything invalid changes nothing.
+- **Defaults:** a trait's component defaults are whole values, checked as `set_value` checks them. Components are named as entity JSON names them, short or full. A shared, const-shared or per-chunk component is refused (`TemplateError::Kind`).
+- **Compiling:**
+  - **Traits:** a template gets its parent's traits first, then its own. A trait reached twice is taken once.
+  - **Conflicts:** two traits giving the same component are refused (`Conflict`, naming both).
+  - **Overrides:** applied root first, so a child's win. Each names a field by path: `Health.max`, `Bag.items[2]`, or a whole component (`Radius`). An override of a component no trait gives is refused (`NotGiven`). So are an unknown parent or trait, and a cycle (`Cycle`, listing its templates).
+- **Reading:** `traits_json()` and `templates_json()` give every entry in name order, in the form they load from, so they round-trip. `template_json(name)` gives a compiled template: its traits and every component's value. `trait_names()` and `template_names()` list the names.
+
+Tests: `tests/template.rs`, native and Wasm.

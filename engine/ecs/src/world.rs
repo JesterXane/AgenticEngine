@@ -139,6 +139,8 @@ pub struct World {
     pub(crate) observers: Observers,
     /// Delayed signals, by the step they're due in.
     pub(crate) timers: Timers,
+    /// Loaded traits and templates (`DECISIONS.md`, "ECS templates, step 10").
+    pub(crate) templates: crate::template::Templates,
     /// The event being delivered, while its observers run.
     pub(crate) firing: Option<Firing>,
     /// What observers have recorded and not yet applied, in the order they ran.
@@ -264,6 +266,7 @@ impl World {
             hook_commands: CommandBuffer::default(),
             observers: Observers::default(),
             timers: Timers::default(),
+            templates: crate::template::Templates::default(),
             firing: None,
             observer_commands: Vec::new(),
             hook_depth: 0,

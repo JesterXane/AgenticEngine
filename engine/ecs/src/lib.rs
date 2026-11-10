@@ -43,4 +43,5 @@ pub mod snapshot;
 mod snapshot_diff;
 pub mod sparse;
 pub mod storage;
+pub mod template;
 pub mod world;
