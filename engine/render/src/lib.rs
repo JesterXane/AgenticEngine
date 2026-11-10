@@ -36,6 +36,7 @@ pub mod renderer;
 pub mod runtime_text;
 pub mod scale;
 pub mod scene;
+pub mod shafts;
 pub mod shapes;
 pub mod sort;
 pub mod sway;

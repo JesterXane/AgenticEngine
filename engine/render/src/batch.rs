@@ -904,6 +904,8 @@ fn batch_items<'a>(
                     push_distortion(out, &distortion, node, time, region);
                     continue;
                 }
+                // Shafts draw in their group's own passes, from its items (`docs/spec/shafts.md`).
+                Visual::Shaft(_) => continue,
                 Visual::Glint(glint) => {
                     if glint.check().is_err() {
                         out.stats.skipped += 1;

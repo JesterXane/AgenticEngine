@@ -211,6 +211,10 @@ pub enum Visual {
     /// A twinkling sparkle at the node, as bright as the light where it stands
     /// (`docs/spec/glints.md`).
     Glint(crate::glint::Glint),
+    /// A light shaft source at the node (`docs/spec/shafts.md`): drawn in screen space after its
+    /// layer group, cut by what's on layers in front; nothing in the scene itself. World pass
+    /// only.
+    Shaft(crate::shafts::Shaft),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -887,7 +891,7 @@ impl Scene {
             // Groups draw nothing, and the screen pass is never lit or bent.
             let world_only = matches!(
                 node.visual,
-                Visual::Light(_) | Visual::Distortion(_) | Visual::Water(_)
+                Visual::Light(_) | Visual::Distortion(_) | Visual::Water(_) | Visual::Shaft(_)
             );
             let light = world_only && pass == Pass::Screen;
             if node.visual != Visual::Group && !light {
