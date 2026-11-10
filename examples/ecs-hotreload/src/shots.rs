@@ -71,7 +71,9 @@ mod native {
         let mut renderer = Renderer::with_samples(&gpu, 1)?;
         renderer.set_clock(Box::new(HostClock::new()));
         load(&gpu, &mut renderer)?;
-        let mut market = HotScene::new(Some(ecs_hotreload::sim::Libraries::in_target(std::path::Path::new("."))));
+        let mut market = HotScene::new(Some(ecs_hotreload::sim::Libraries::in_target(
+            std::path::Path::new("."),
+        )));
         let mut view = HotView::new();
         for (name, stop) in STAGES {
             while market.tick() < stop {

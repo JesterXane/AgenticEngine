@@ -97,8 +97,10 @@ overlay: {}
                 caption(&market),
                 {
                     let (title, body) = panel(&market);
-                    format!("{title}
-{body}")
+                    format!(
+                        "{title}
+{body}"
+                    )
                 },
             );
         }

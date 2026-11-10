@@ -5,12 +5,12 @@
 
 use crate::sim::{AgentScene, STAGES};
 use ecs_rewind::draw::{FLOOR, fit, floor_point, role_color, wrap};
-use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
 use engine_render::image::Image;
 use engine_render::renderer::{Corner, Overlay, Renderer};
+use engine_render::scene::NodeId;
 use engine_render::scene::{Pass, Rect, Scene, Sprite, TextId, TextureId, Visual};
 use engine_render::text::{Font, FontId, TextSpec};
 use engine_render::transform::Transform;
@@ -266,10 +266,20 @@ impl AgentView {
         };
         text(&mut scene, TITLE_TEXT, (FLOOR.0, 16.0), 4);
         text(&mut scene, CAPTION_TEXT, (FLOOR.0 + 460.0, 24.0), 4);
-        text(&mut scene, PANEL_TITLE_TEXT, (PANEL.0 + 12.0, PANEL.1 + 10.0), 4);
+        text(
+            &mut scene,
+            PANEL_TITLE_TEXT,
+            (PANEL.0 + 12.0, PANEL.1 + 10.0),
+            4,
+        );
         text(&mut scene, PANEL_TEXT, (PANEL.0 + 12.0, PANEL.1 + 44.0), 4);
         text(&mut scene, STRIP_TEXT, (STRIP.0 + 10.0, STRIP.1 + 6.0), 4);
-        text(&mut scene, LEGEND_TEXT, (FLOOR.0 + 10.0, FLOOR.1 + FLOOR.3 + 8.0), 4);
+        text(
+            &mut scene,
+            LEGEND_TEXT,
+            (FLOOR.0 + 10.0, FLOOR.1 + FLOOR.3 + 8.0),
+            4,
+        );
         let shade = color(SHADE, 1.0);
         for (left, top, width, height) in [FLOOR, PANEL, STRIP] {
             scene.add(
@@ -295,10 +305,20 @@ impl AgentView {
                 Pass::Screen,
                 None,
                 5,
-                sprite(SOLID, (PROMPT.2, PROMPT.3), (0.0, 0.0), color(PROMPT_SHADE, 1.0)),
+                sprite(
+                    SOLID,
+                    (PROMPT.2, PROMPT.3),
+                    (0.0, 0.0),
+                    color(PROMPT_SHADE, 1.0),
+                ),
                 at(PROMPT.0, PROMPT.1),
             ),
-            text(&mut scene, PROMPT_TEXT, (PROMPT.0 + 10.0, PROMPT.1 + 10.0), 6),
+            text(
+                &mut scene,
+                PROMPT_TEXT,
+                (PROMPT.0 + 10.0, PROMPT.1 + 10.0),
+                6,
+            ),
         ];
         for handle in prompt {
             scene.set_visible(handle, false);
@@ -337,7 +357,12 @@ impl AgentView {
                     let (x, y) = floor_point(w.at);
                     scene.set_visual(
                         *handle,
-                        sprite(DOT, (WALKER, WALKER), (0.5, 0.5), color(role_color(w.role), 1.0)),
+                        sprite(
+                            DOT,
+                            (WALKER, WALKER),
+                            (0.5, 0.5),
+                            color(role_color(w.role), 1.0),
+                        ),
                     );
                     scene.teleport(*handle, at(x, y));
                     scene.set_visible(*handle, true);
@@ -396,8 +421,15 @@ impl AgentView {
         for (i, handle) in self.bars.iter().enumerate() {
             match (rects.get(i), shown.get(i)) {
                 (Some((x, y, w, h)), Some(frame)) => {
-                    let tint = if frame.over_budget_ns > 0 { OVER } else { WITHIN };
-                    scene.set_visual(*handle, sprite(SOLID, (*w, *h), (0.0, 0.0), color(tint, 1.0)));
+                    let tint = if frame.over_budget_ns > 0 {
+                        OVER
+                    } else {
+                        WITHIN
+                    };
+                    scene.set_visual(
+                        *handle,
+                        sprite(SOLID, (*w, *h), (0.0, 0.0), color(tint, 1.0)),
+                    );
                     scene.teleport(*handle, at(*x, *y));
                     scene.set_visible(*handle, true);
                 }
@@ -419,7 +451,10 @@ impl AgentView {
         agent: &AgentScene,
         mcp: Option<&str>,
     ) -> Result<(), String> {
-        renderer.set_text(CAPTION_TEXT, TextSpec::new(FONT, &caption(agent, mcp), 18.0))?;
+        renderer.set_text(
+            CAPTION_TEXT,
+            TextSpec::new(FONT, &caption(agent, mcp), 18.0),
+        )?;
         renderer.set_text(
             PANEL_TITLE_TEXT,
             TextSpec::new(FONT, "The agent, through the agent API", 22.0),
@@ -437,7 +472,12 @@ impl AgentView {
 
 /// The strip's room for bars: below its caption.
 fn strip_inner() -> (f64, f64, f64, f64) {
-    (STRIP.0 + 10.0, STRIP.1 + 30.0, STRIP.2 - 20.0, STRIP.3 - 40.0)
+    (
+        STRIP.0 + 10.0,
+        STRIP.1 + 30.0,
+        STRIP.2 - 20.0,
+        STRIP.3 - 40.0,
+    )
 }
 
 /// Each frame's bar: left, top, width and height, its height the serving time against 4 ms, capped
@@ -461,4 +501,3 @@ pub fn budget_rects(frames: &[engine_ecs_agent::ServeReport]) -> Vec<(f64, f64, 
         })
         .collect()
 }
-

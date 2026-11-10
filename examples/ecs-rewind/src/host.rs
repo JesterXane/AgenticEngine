@@ -107,7 +107,10 @@ impl Game for RewindGame {
             Action::Save,
             Action::Load,
         ];
-        if actions.iter().any(|a| input.presses(*a) > 0 || input.held(*a)) {
+        if actions
+            .iter()
+            .any(|a| input.presses(*a) > 0 || input.held(*a))
+        {
             self.market.take_control();
         }
         if input.held(Action::Back) {

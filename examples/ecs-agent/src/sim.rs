@@ -9,11 +9,11 @@
 //! as well (`host.rs`).
 
 use ecs_rewind::Market;
+use engine_ecs::json::{Json, parse};
 use engine_ecs_agent::{
     AgentConfig, Approval, Scope, ServeReport, Service, SessionId, Ticket, register_reads,
     register_snapshots, register_time, register_tx, register_watch,
 };
-use engine_ecs::json::{Json, parse};
 use engine_platform::timing::Clock;
 
 /// The fixed step's rate, the market's.
@@ -130,7 +130,9 @@ pub struct AgentScene {
 
 impl std::fmt::Debug for AgentScene {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AgentScene").field("tick", &self.tick).finish()
+        f.debug_struct("AgentScene")
+            .field("tick", &self.tick)
+            .finish()
     }
 }
 

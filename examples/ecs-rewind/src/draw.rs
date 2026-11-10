@@ -9,12 +9,12 @@ use crate::sim::{
     BACK_TICK, Bar, FORWARD_TICK, HALF, LIVE_END, Market, RESUME_TICK, Role, SAVE_TICK, SCRUB_BACK,
     STAGES,
 };
-use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
 use engine_render::image::Image;
 use engine_render::renderer::{Corner, Overlay, Renderer};
+use engine_render::scene::NodeId;
 use engine_render::scene::{Pass, Rect, Scene, Sprite, TextId, TextureId, Visual};
 use engine_render::text::{Font, FontId, TextSpec};
 use engine_render::transform::Transform;
@@ -108,7 +108,12 @@ pub fn role_color(role: Role) -> [f32; 3] {
 /// Each bar's place and size in the timeline: left, top, width and height. Bars fill the strip's
 /// width for a full ring, and their height is the rows held against the most any bar holds.
 pub fn bar_rects(bars: &[Bar], capacity: usize) -> Vec<(f64, f64, f64, f64)> {
-    let inner = (TIMELINE.0 + 10.0, TIMELINE.1 + 30.0, TIMELINE.2 - 20.0, TIMELINE.3 - 40.0);
+    let inner = (
+        TIMELINE.0 + 10.0,
+        TIMELINE.1 + 30.0,
+        TIMELINE.2 - 20.0,
+        TIMELINE.3 - 40.0,
+    );
     let width = inner.2 / capacity.max(1) as f64;
     let most = bars.iter().map(|b| b.rows).max().unwrap_or(1).max(1) as f64;
     bars.iter()
@@ -168,7 +173,10 @@ pub fn fit(text: &str, lines: usize) -> String {
         return wrapped.join("\n");
     }
     let mut kept: Vec<String> = wrapped[..lines - 1].to_vec();
-    kept.push(format!("... and {} more lines", wrapped.len() - (lines - 1)));
+    kept.push(format!(
+        "... and {} more lines",
+        wrapped.len() - (lines - 1)
+    ));
     kept.join("\n")
 }
 
@@ -189,9 +197,9 @@ pub fn diff_summary(diff: &str) -> String {
         .and_then(|(_, rest)| rest.split_once(",\"relations\""))
         .map_or(0, |(entities, _)| entities.matches("\"fields\":").count());
     let empty = |key: &str| diff.contains(&format!("\"{key}\":[]"));
-    let resources = diff
-        .split_once("\"resources\":")
-        .map_or("", |(_, rest)| rest.split_once(",\"signals\"").map_or(rest, |(r, _)| r));
+    let resources = diff.split_once("\"resources\":").map_or("", |(_, rest)| {
+        rest.split_once(",\"signals\"").map_or(rest, |(r, _)| r)
+    });
     format!(
         "{changed} components changed, field by field; spawned {}, despawned {}.\nresources: {resources}\n\nthe JSON, {} bytes:\n{}",
         if empty("spawned") { "none" } else { "some" },
@@ -496,9 +504,17 @@ impl RewindView {
         };
         text(&mut scene, TITLE_TEXT, (FLOOR.0, 16.0));
         text(&mut scene, CAPTION_TEXT, (FLOOR.0 + 330.0, 24.0));
-        text(&mut scene, PANEL_TITLE_TEXT, (PANEL.0 + 12.0, PANEL.1 + 10.0));
+        text(
+            &mut scene,
+            PANEL_TITLE_TEXT,
+            (PANEL.0 + 12.0, PANEL.1 + 10.0),
+        );
         text(&mut scene, PANEL_TEXT, (PANEL.0 + 12.0, PANEL.1 + 44.0));
-        text(&mut scene, TIMELINE_TEXT, (TIMELINE.0 + 10.0, TIMELINE.1 + 6.0));
+        text(
+            &mut scene,
+            TIMELINE_TEXT,
+            (TIMELINE.0 + 10.0, TIMELINE.1 + 6.0),
+        );
         let shade = color(SHADE, 1.0);
         for (left, top, width, height) in [FLOOR, PANEL, TIMELINE] {
             scene.add(
@@ -514,7 +530,12 @@ impl RewindView {
                 Pass::Screen,
                 None,
                 3,
-                sprite(SOLID, (3.0, TIMELINE.3 - 40.0), (0.5, 0.0), color(HEAD, 1.0)),
+                sprite(
+                    SOLID,
+                    (3.0, TIMELINE.3 - 40.0),
+                    (0.5, 0.0),
+                    color(HEAD, 1.0),
+                ),
                 Transform::IDENTITY,
             ),
             scene.add(
@@ -681,5 +702,8 @@ impl RewindView {
 
 /// The floor's extent, for tests: where the market's corners are drawn.
 pub fn floor_corners() -> [(f64, f64); 2] {
-    [floor_point((-HALF.0, -HALF.1)), floor_point((HALF.0, HALF.1))]
+    [
+        floor_point((-HALF.0, -HALF.1)),
+        floor_point((HALF.0, HALF.1)),
+    ]
 }

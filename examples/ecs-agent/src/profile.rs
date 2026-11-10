@@ -36,10 +36,13 @@ fn main() {
     });
     let mut base = Snapshots::new(SnapshotConfig::default());
     base.take(world);
-    time("restore into a fresh world (write save + load)", &mut || {
-        let mut fresh = ecs_rewind::sim::fresh_world();
-        base.restore(0, &mut fresh).unwrap();
-    });
+    time(
+        "restore into a fresh world (write save + load)",
+        &mut || {
+            let mut fresh = ecs_rewind::sim::fresh_world();
+            base.restore(0, &mut fresh).unwrap();
+        },
+    );
     time("save (bytes)", &mut || {
         let _ = world.save().unwrap();
     });
@@ -52,9 +55,13 @@ fn main() {
     time("tx.preview (whole)", &mut || {
         let _ = world.preview_edits(&edits).unwrap();
     });
-    let everyone: Vec<_> = (0..2000u64).map(engine_ecs::entity::Entity::from_bits).collect();
+    let everyone: Vec<_> = (0..2000u64)
+        .map(engine_ecs::entity::Entity::from_bits)
+        .collect();
     time("rows_json, 2000 walkers, one call", &mut || {
-        let _ = world.rows_json(&everyone, &["Purse.coins".to_owned()]).unwrap();
+        let _ = world
+            .rows_json(&everyone, &["Purse.coins".to_owned()])
+            .unwrap();
     });
     time("rows_json, 2000 walkers, one call each", &mut || {
         for e in &everyone {

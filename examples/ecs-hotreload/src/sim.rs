@@ -157,7 +157,9 @@ pub struct HotScene {
 
 impl std::fmt::Debug for HotScene {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HotScene").field("tick", &self.tick).finish()
+        f.debug_struct("HotScene")
+            .field("tick", &self.tick)
+            .finish()
     }
 }
 
@@ -219,7 +221,8 @@ impl HotScene {
         phases.remove(world, "trade");
         match library.load(world, phases) {
             Ok(systems) => {
-                self.log.push(format!("t0 v1 loaded: {}", systems.join(", ")));
+                self.log
+                    .push(format!("t0 v1 loaded: {}", systems.join(", ")));
                 self.variant = "v1";
                 self.library = Some((library, libraries));
             }
@@ -327,7 +330,8 @@ impl HotScene {
             }
             Err(error) => {
                 eprintln!("ecs-hotreload: t{} reload refused: {error}", self.tick);
-                self.log.push(format!("t{} reload refused: {error}", self.tick));
+                self.log
+                    .push(format!("t{} reload refused: {error}", self.tick));
             }
         }
     }
@@ -343,7 +347,8 @@ impl HotScene {
                     let (world, phases) = self.market.world_and_phases_mut();
                     let _ = library.load(world, phases);
                 }
-                self.log.push("restored the world the last run saved".to_owned());
+                self.log
+                    .push("restored the world the last run saved".to_owned());
             }
             Err(error) => self.log.push(format!("the restore failed: {error}")),
         }
@@ -414,7 +419,8 @@ impl HotScene {
             let file = match engine_reload::warm::prepare(self.market.world()) {
                 Ok(file) => file,
                 Err(error) => {
-                    self.log.push(format!("t{} the save failed: {error}", self.tick));
+                    self.log
+                        .push(format!("t{} the save failed: {error}", self.tick));
                     return;
                 }
             };

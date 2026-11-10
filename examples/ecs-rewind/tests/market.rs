@@ -1,9 +1,7 @@
 //! The Rewind showcase's timeline, headless (`DECISIONS.md`, "ECS Phase 3 showcase, Rewind, step 13"):
 //! each stage shows its feature working, the panels fit, and the same timeline gives the same hashes.
 
-use ecs_rewind::draw::{
-    PANEL_ROOM, PANEL_SIZE, PANEL_WRAP, caption, fit, panel, text_width, wrap,
-};
+use ecs_rewind::draw::{PANEL_ROOM, PANEL_SIZE, PANEL_WRAP, caption, fit, panel, text_width, wrap};
 use ecs_rewind::sim::{
     GOODS, Market, RESUMED_STEPS, Role, SCRUB_BACK, STAGES, WALKERS, migrate_v1,
 };
@@ -41,7 +39,10 @@ fn each_stage_shows_its_feature_working() {
     run_to(&mut market, STAGES[0].1);
     let walkers = market.walkers();
     assert_eq!(walkers.len(), 2_000);
-    for (role, (_, count)) in [Role::Villager, Role::Merchant, Role::Guard].iter().zip(WALKERS) {
+    for (role, (_, count)) in [Role::Villager, Role::Merchant, Role::Guard]
+        .iter()
+        .zip(WALKERS)
+    {
         assert_eq!(
             walkers.iter().filter(|w| w.role == *role).count(),
             count as usize
@@ -50,7 +51,10 @@ fn each_stage_shows_its_feature_working() {
     assert_eq!(market.goods().len(), GOODS);
     let merchant = market.world().template_json("Merchant").unwrap();
     assert!(merchant.contains(r#""Role":"Merchant""#), "{merchant}");
-    assert!(merchant.contains(r#""Purse":{"coins":40,"spent":0}"#), "{merchant}");
+    assert!(
+        merchant.contains(r#""Purse":{"coins":40,"spent":0}"#),
+        "{merchant}"
+    );
     panel_fits(&market);
     hashes.push(market.hash());
 
@@ -61,7 +65,10 @@ fn each_stage_shows_its_feature_working() {
     let base = bars.iter().find(|b| b.base).unwrap();
     assert_eq!(base.rows, 2_000 + GOODS);
     let delta = bars.iter().rev().find(|b| !b.base).unwrap();
-    assert_eq!(delta.rows, 2_000, "the goods don't move, so their chunks stay out");
+    assert_eq!(
+        delta.rows, 2_000,
+        "the goods don't move, so their chunks stay out"
+    );
     assert!(market.walker_json().unwrap().contains(r#""WalkerId":7"#));
     panel_fits(&market);
     let live = market.hash();
@@ -89,7 +96,11 @@ fn each_stage_shows_its_feature_working() {
     // 5: the diff of the two names each changed field.
     run_to(&mut market, STAGES[4].1);
     let diff = market.diff().unwrap();
-    assert!(diff.contains(r#""component":"Pos","fields":[{"path":"x""#), "{}", &diff[..400]);
+    assert!(
+        diff.contains(r#""component":"Pos","fields":[{"path":"x""#),
+        "{}",
+        &diff[..400]
+    );
     assert!(diff.contains(r#""resource":"Ledger""#) || diff.contains(r#""resources":[]"#));
     panel_fits(&market);
     hashes.push(market.hash());
@@ -111,10 +122,28 @@ fn each_stage_shows_its_feature_working() {
     let checked = market.checked().unwrap();
     assert_eq!(checked.hash_before, checked.hash_after);
     assert!(checked.bytes > 0);
-    assert!(checked.migrated.contains(r#""Purse":{"coins":7,"spent":0}"#), "{}", checked.migrated);
-    assert!(checked.lint.starts_with("reflection lint: 1 finding\n"), "{}", checked.lint);
-    assert!(checked.lint.contains("- skipped field `Stride.bumps`: "), "{}", checked.lint);
-    assert!(checked.lint.ends_with("opaque on purpose: DrawCache\n"), "{}", checked.lint);
+    assert!(
+        checked
+            .migrated
+            .contains(r#""Purse":{"coins":7,"spent":0}"#),
+        "{}",
+        checked.migrated
+    );
+    assert!(
+        checked.lint.starts_with("reflection lint: 1 finding\n"),
+        "{}",
+        checked.lint
+    );
+    assert!(
+        checked.lint.contains("- skipped field `Stride.bumps`: "),
+        "{}",
+        checked.lint
+    );
+    assert!(
+        checked.lint.ends_with("opaque on purpose: DrawCache\n"),
+        "{}",
+        checked.lint
+    );
     // The timeline holds the world still here, and the caption says so.
     assert!(
         caption(&market).contains(&format!("held at step {}", market.step_number())),
@@ -125,8 +154,7 @@ fn each_stage_shows_its_feature_working() {
     hashes.push(market.hash());
 
     assert_eq!(
-        hashes,
-        STAGE_GOLDENS,
+        hashes, STAGE_GOLDENS,
         "stage hashes, in order (record them once the stills pass review): {:016x?}",
         hashes
     );

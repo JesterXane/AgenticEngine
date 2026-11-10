@@ -105,7 +105,12 @@ overlay: {}
         let first_tick = market.tick() as usize - frames.len();
         for (i, f) in frames.iter().enumerate() {
             if f.used_ns > 16_700_000 {
-                println!("over 16.7 ms: tick {} served {} in {:.2} ms", first_tick + i, f.served, f.used_ns as f64 / 1e6);
+                println!(
+                    "over 16.7 ms: tick {} served {} in {:.2} ms",
+                    first_tick + i,
+                    f.served,
+                    f.used_ns as f64 / 1e6
+                );
             }
         }
         Ok(())

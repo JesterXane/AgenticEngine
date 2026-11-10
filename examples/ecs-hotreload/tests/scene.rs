@@ -28,7 +28,10 @@ fn the_warm_restart_keeps_the_scene_and_the_field_loads() {
     hashes.push(scene.hash());
     run_to(&mut scene, RESTART_TICK + 1);
     let restarted = scene.restarted().unwrap();
-    assert_eq!(restarted.hash_before, restarted.hash_after, "the scene survives the restart");
+    assert_eq!(
+        restarted.hash_before, restarted.hash_after,
+        "the scene survives the restart"
+    );
     assert!(restarted.save_same, "everything saved survives the restart");
     assert_eq!(scene.market().walkers().len(), 2_000);
     assert_eq!(scene.market().goods().len(), 10_000);
@@ -37,11 +40,18 @@ fn the_warm_restart_keeps_the_scene_and_the_field_loads() {
     run_to(&mut scene, FIELD_TICK + 1);
     let field = scene.field().unwrap();
     assert!(field.after.contains(r#""boost":1"#), "{}", field.after);
-    assert!(field.after.contains(r#""speed":2"#), "the guard's speed comes from the save: {}", field.after);
+    assert!(
+        field.after.contains(r#""speed":2"#),
+        "the guard's speed comes from the save: {}",
+        field.after
+    );
     assert!(!field.before.contains("boost"), "{}", field.before);
     run_to(&mut scene, STAGES[3].1);
     hashes.push(scene.hash());
-    assert_eq!(hashes, STAGE_GOLDENS, "stage hashes (record once reviewed): {hashes:016x?}");
+    assert_eq!(
+        hashes, STAGE_GOLDENS,
+        "stage hashes (record once reviewed): {hashes:016x?}"
+    );
 }
 
 #[test]

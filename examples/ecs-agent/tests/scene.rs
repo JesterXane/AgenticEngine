@@ -33,7 +33,9 @@ fn each_stage_shows_its_feature_working() {
     assert_eq!(scene.market().goods().len(), 10_000);
     assert!(scene.log().iter().all(|l| l.ok), "{:?}", scene.log());
     assert_eq!(
-        scene.answered("world.query", "total").and_then(|t| t.as_u64()),
+        scene
+            .answered("world.query", "total")
+            .and_then(|t| t.as_u64()),
         Some(2_000)
     );
     panel_fits(&scene);
@@ -42,27 +44,43 @@ fn each_stage_shows_its_feature_working() {
     run_to(&mut scene, STAGES[1].1);
     let preview = scene.last("tx.preview").unwrap();
     assert!(preview.contains(r#""path":"speed""#), "{}", &preview[..200]);
-    assert_eq!(scene.market().walkers().len(), 2_000, "a preview changes nothing");
+    assert_eq!(
+        scene.market().walkers().len(),
+        2_000,
+        "a preview changes nothing"
+    );
     hashes.push(scene.hash());
 
     run_to(&mut scene, STAGES[2].1);
     assert!(scene.is_asking());
     let prompt = prompt_text(&scene).unwrap();
-    assert!(prompt.contains("\n3 component changes, 50 spawned, 0 despawned"), "{prompt}");
+    assert!(
+        prompt.contains("\n3 component changes, 50 spawned, 0 despawned"),
+        "{prompt}"
+    );
     assert_eq!(scene.market().walkers().len(), 2_000);
     panel_fits(&scene);
     hashes.push(scene.hash());
 
     run_to(&mut scene, STAGES[3].1);
     assert!(!scene.is_asking());
-    assert_eq!(scene.market().walkers().len(), 2_050, "the commit spawned 50 guards");
+    assert_eq!(
+        scene.market().walkers().len(),
+        2_050,
+        "the commit spawned 50 guards"
+    );
     // Each new guard has its own id, so none hide behind another.
-    let ids: std::collections::BTreeSet<u32> = scene.market().walkers().iter().map(|w| w.id).collect();
+    let ids: std::collections::BTreeSet<u32> =
+        scene.market().walkers().iter().map(|w| w.id).collect();
     assert_eq!(ids.len(), 2_050);
     hashes.push(scene.hash());
 
     run_to(&mut scene, STAGES[4].1);
-    assert_eq!(scene.market().walkers().len(), 2_000, "the undo despawned them");
+    assert_eq!(
+        scene.market().walkers().len(),
+        2_000,
+        "the undo despawned them"
+    );
     let undo = scene.last("tx.undo").unwrap();
     assert!(undo.starts_with(r#"{"undone":0,"despawned":["#), "{undo}");
     assert!(undo.contains(r#""reverted":"#), "{undo}");
@@ -72,7 +90,11 @@ fn each_stage_shows_its_feature_working() {
 
     run_to(&mut scene, STAGES[5].1);
     assert!(scene.service().is_paused());
-    assert_eq!(scene.market().step_number(), 514, "paused at 511, then three steps");
+    assert_eq!(
+        scene.market().step_number(),
+        514,
+        "paused at 511, then three steps"
+    );
     panel_fits(&scene);
     hashes.push(scene.hash());
 

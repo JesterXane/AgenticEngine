@@ -3,12 +3,12 @@
 
 use crate::sim::{HotScene, STAGES};
 use ecs_rewind::draw::{FLOOR, fit, floor_point, role_color};
-use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
 use engine_render::image::Image;
 use engine_render::renderer::{Corner, Overlay, Renderer};
+use engine_render::scene::NodeId;
 use engine_render::scene::{Pass, Rect, Scene, Sprite, TextId, TextureId, Visual};
 use engine_render::text::{Font, FontId, TextSpec};
 use engine_render::transform::Transform;
@@ -240,9 +240,17 @@ impl HotView {
         };
         text(&mut scene, TITLE_TEXT, (FLOOR.0, 16.0));
         text(&mut scene, CAPTION_TEXT, (FLOOR.0, 60.0));
-        text(&mut scene, PANEL_TITLE_TEXT, (PANEL.0 + 12.0, PANEL.1 + 10.0));
+        text(
+            &mut scene,
+            PANEL_TITLE_TEXT,
+            (PANEL.0 + 12.0, PANEL.1 + 10.0),
+        );
         text(&mut scene, PANEL_TEXT, (PANEL.0 + 12.0, PANEL.1 + 44.0));
-        text(&mut scene, LEGEND_TEXT, (FLOOR.0 + 10.0, FLOOR.1 + FLOOR.3 + 8.0));
+        text(
+            &mut scene,
+            LEGEND_TEXT,
+            (FLOOR.0 + 10.0, FLOOR.1 + FLOOR.3 + 8.0),
+        );
         for (left, top, width, height) in [FLOOR, PANEL] {
             scene.add(
                 Pass::Screen,
@@ -283,7 +291,12 @@ impl HotView {
                     let (x, y) = floor_point(w.at);
                     scene.set_visual(
                         *handle,
-                        sprite(DOT, (WALKER, WALKER), (0.5, 0.5), color(role_color(w.role), 1.0)),
+                        sprite(
+                            DOT,
+                            (WALKER, WALKER),
+                            (0.5, 0.5),
+                            color(role_color(w.role), 1.0),
+                        ),
                     );
                     scene.teleport(*handle, at(x, y));
                     scene.set_visible(*handle, true);

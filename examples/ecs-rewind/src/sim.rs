@@ -239,8 +239,18 @@ pub fn trade(mut walkers: Traders<'_, '_>, mut ledger: ResMut<Ledger>) {
 }
 
 /// The walkers a trade touches: each one's entity, and its id, place, role, purse and stride.
-pub type Traders<'w, 's> =
-    Query<'w, 's, (Entity, &'static WalkerId, &'static Pos, &'static Role, &'static mut Purse, &'static mut Stride)>;
+pub type Traders<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static WalkerId,
+        &'static Pos,
+        &'static Role,
+        &'static mut Purse,
+        &'static mut Stride,
+    ),
+>;
 
 /// [`trade`]'s work, for a system built on it (`examples/ecs-hotreload`'s edit): returns each merchant
 /// paid, once per payment.
@@ -439,7 +449,9 @@ impl Market {
             next_id += count;
         }
         let mut phases = phases();
-        phases.build(&mut world).expect("the market's systems build");
+        phases
+            .build(&mut world)
+            .expect("the market's systems build");
         let mut market = Market {
             world,
             phases,
@@ -688,7 +700,10 @@ impl Market {
 
     /// Saves the live world, keeping the bytes for [`Market::load_saved`].
     pub fn save(&mut self) -> usize {
-        let bytes = self.world.save().expect("every pending signal is reflected");
+        let bytes = self
+            .world
+            .save()
+            .expect("every pending signal is reflected");
         let len = bytes.len();
         self.saved = Some(bytes);
         len
@@ -719,7 +734,10 @@ impl Market {
     fn check_saves(&mut self) {
         let hash_before = self.hash();
         let began = self.clock.now_ns();
-        let bytes = self.world.save().expect("every pending signal is reflected");
+        let bytes = self
+            .world
+            .save()
+            .expect("every pending signal is reflected");
         let saved = self.clock.now_ns();
         let mut loaded = fresh_world();
         loaded.load(&bytes).expect("the market's own save loads");
@@ -856,7 +874,12 @@ fn walker_json(world: &mut World) -> Option<String> {
 /// The walkers by id, and the goods in storage order, read out of a world.
 fn read(world: &mut World) -> (Vec<Shown>, Vec<Good>) {
     let mut walkers = Vec::new();
-    let mut state = QueryState::<(&'static WalkerId, &'static Pos, &'static Role, &'static Purse)>::new(world);
+    let mut state = QueryState::<(
+        &'static WalkerId,
+        &'static Pos,
+        &'static Role,
+        &'static Purse,
+    )>::new(world);
     state.for_each(world, |(id, pos, role, purse)| {
         walkers.push(Shown {
             id: id.0,

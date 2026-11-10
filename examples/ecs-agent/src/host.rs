@@ -159,7 +159,10 @@ impl Game for AgentGame {
     }
 
     fn render(&mut self, graphics: &mut Graphics, _target: &Target) -> bool {
-        if let Err(error) = self.view.set_text(graphics.renderer, &self.scene, self.url()) {
+        if let Err(error) = self
+            .view
+            .set_text(graphics.renderer, &self.scene, self.url())
+        {
             eprintln!("ecs-agent: {error}");
         }
         false
