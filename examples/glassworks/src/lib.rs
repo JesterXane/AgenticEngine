@@ -444,7 +444,8 @@ fn furnace_body() -> Shape {
         (top - floor_at(middle)) as f32,
         (bottom - floor_at(middle)) as f32,
     );
-    let brick = down(-260.0, 0.0, [0.30, 0.17, 0.12], [0.16, 0.09, 0.07]);
+    // Dark, sooty brick, lighter where the fire's glow reaches its lower flanks.
+    let brick = down(-260.0, 0.0, [0.10, 0.06, 0.05], [0.24, 0.12, 0.08]);
     let mouth = Path::polygon(&[
         (m0, bottom),
         (m1, bottom),
@@ -452,9 +453,21 @@ fn furnace_body() -> Shape {
         (0.5 * (m0 + m1), top),
         (m0, top + 14.0),
     ]);
+    // A lip of firebrick round the mouth, lit by the fire.
+    let lip = Path::polygon(&[
+        (m0 - 14.0, bottom),
+        (m1 + 14.0, bottom),
+        (m1 + 14.0, top + 8.0),
+        (0.5 * (m0 + m1), top - 16.0),
+        (m0 - 14.0, top + 8.0),
+    ]);
     Shape {
         parts: vec![
             Part::fill(Path::polygon(&points), brick),
+            Part::fill(
+                lip,
+                down(top - 16.0, bottom, [0.75, 0.38, 0.16], [0.45, 0.20, 0.09]),
+            ),
             Part::fill(mouth, Paint::Solid(Color::linear(0.02, 0.01, 0.01, 1.0))),
         ],
         pen: None,
@@ -748,13 +761,31 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         (
             GLAZE,
             // Hung under the ceiling, its top at 0.
-            rect(
-                -GLAZED_CEILING.1,
-                0.0,
-                GLAZED_CEILING.1,
-                16.0,
-                Paint::Solid(Color::linear(0.05, 0.55, 0.6, 1.0)),
-            ),
+            {
+                let half = GLAZED_CEILING.1 as f32;
+                let quad = |a: f32, b: f32, c: f32, d: f32| {
+                    Path::polygon(&[(a, b), (c, b), (c, d), (a, d)])
+                };
+                // Tiles 20 wide, glazed, with dark grout between.
+                let tiles = (0..(2.0 * half / 20.0) as i32).map(|k| {
+                    let x = -half + 20.0 * k as f32;
+                    let shade = if k % 2 == 0 {
+                        [0.05, 0.55, 0.6]
+                    } else {
+                        [0.04, 0.45, 0.52]
+                    };
+                    Part::fill(
+                        quad(x + 1.0, 0.0, x + 19.0, 16.0),
+                        down(0.0, 16.0, shade, [0.03, 0.32, 0.36]),
+                    )
+                });
+                let mut parts = vec![Part::fill(
+                    quad(-half, 0.0, half, 16.0),
+                    Paint::Solid(Color::linear(0.03, 0.04, 0.04, 1.0)),
+                )];
+                parts.extend(tiles);
+                Shape { parts, pen: None }
+            },
         ),
         (KILN_WALL, {
             let top = (ceiling_at(KILN_WALL_AT) + KILN_WALL_GAP - floor_at(KILN_WALL_AT)) as f32;
@@ -1474,8 +1505,17 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         (middle, base),
         Some(GiNode::none()),
     );
-    // Its brick stays dark beside the fire's light, so it reads as a solid mass.
-    b.scene.set_lit(body, 0.1);
+    // Its brick stays dark beside the fire's light, so it reads as a solid mass, outlined.
+    b.scene.set_lit(body, 0.0);
+    b.scene
+        .set_outline(
+            body,
+            Some(engine_render::halo::Outline::new(
+                Color::linear(0.02, 0.01, 0.01, 1.0),
+                3.0,
+            )),
+        )
+        .expect("a valid outline");
     let heat = Color::linear(2.4, 1.0, 0.3, 1.0);
     let mouth = b.mesh(
         PROP_LAYER,
@@ -1622,13 +1662,44 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     // A big stone out of the water at the cistern's right end, behind the water's surface: in
     // the air, its normal map shows the lantern's side lit and the far side dark (3b-GI M7).
     b.stone_on(1810.0, 170.0, CISTERN.2 + 60.0, STONE_LAYER);
+    // And one right of where the lantern is at the cistern's hold, its near side toward it.
+    b.stone_on(1580.0, 110.0, CISTERN.2 + 36.0, STONE_LAYER);
     let raft = raft_at(time);
     b.mesh(PROP_LAYER, RAFT, raft, Some(GiNode::none()));
     // On the raft: the lantern's shape reaches 22 below its middle, the raft's top is 6 above its.
     // A dim lamp on a bracket by the cistern's steps, so its left side isn't a void; the raft's
     // lantern stays the bright source.
     let lamp_at = (1080.0, 30.0);
-    let lamp = b.glow(PROP_LAYER, lamp_at, 22.0, [2.2, 1.5, 0.7]);
+    let holder = Visual::Mesh {
+        mesh: BRACKET,
+        tint: Color::WHITE,
+    };
+    let bracket_at = Transform {
+        translation: (lamp_at.0 - 18.0, lamp_at.1 - 20.0),
+        rotation: 0.0,
+        scale: (1.2, 1.2),
+    };
+    let bracket = b
+        .scene
+        .add(Pass::World, None, PROP_LAYER - 1, holder, bracket_at);
+    b.scene
+        .set_gi(bracket, Some(GiNode::none()))
+        .expect("a valid GI node");
+    let small = Visual::Mesh {
+        mesh: LANTERN,
+        tint: Color::linear(2.4, 1.7, 0.8, 1.0),
+    };
+    let small_at = Transform {
+        translation: lamp_at,
+        rotation: 0.0,
+        scale: (0.5, 0.5),
+    };
+    let small = b.scene.add(Pass::World, None, PROP_LAYER, small, small_at);
+    b.scene
+        .set_gi(small, Some(GiNode::none()))
+        .expect("a valid GI node");
+    b.scene.set_lit(small, 0.0);
+    let lamp = b.glow(PROP_LAYER, lamp_at, 16.0, [1.2, 0.8, 0.35]);
     b.scene
         .set_gi(lamp, Some(GiNode::none()))
         .expect("a valid GI node");
