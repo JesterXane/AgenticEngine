@@ -229,6 +229,20 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - **The watch's rows:** its first rows and each poll's re-reads come from one pass with the fields picked once (`rows_each`): 5.5 ms for 2,000 rows against 10.1 to 11.4 ms.
 - **The preview:** 69.3 ms fell to 26.9 ms. What's left is the scratch copy: a base capture of 3.4 ms, then a restore of about 15 to 17 ms that writes a save and loads it.
 - **What still misses 16.7 ms**, measured on the agent's serving alone in the showcase's native run: two frames, both whole-world previews. They're tick 150's `tx.preview` at 34.7 ms, and tick 200's commit, at 36.6 ms, whose approval prompt runs its own preview for the summary. Every other frame's serving peaks at 10.3 ms. Whole-frame times weren't logged per frame. These two are the listed limit for sign-off. |
+| 2026-11-10 | **ECS Phase 7 steps 6, 7 and 9, the realistic scenes (the owner's answers):**
+- **Village:** the Living Minds spec's shares at every size, all villagers: 5% Near at 10 Hz, 20% Mid at 1 Hz and 75% Far once a minute (spec, the tier table). There are nine stand-in systems named as the spec's (perceive, tier, think, weather, decide, act, socialize, speak, settle), a hot part of about 640 B in chunks and a sparse cold part, up to 32 `Trusts` pairs each, and Far minds asleep until a gossip or impulse signal wakes them.
+- **Mind work:** model-sized. `think` runs a shared two-layer network sized to the spec's 1.55 MFLOP a mind tick: the 160-float hot state, a 2,422-wide hidden layer, then back to 160, about 775K multiply-adds. The ECS's own share sits inside that cost.
+- **Particles:** both ways, reported as two lines:
+  - churn: about 5% despawned and 5% spawned each frame through command buffers;
+  - pooled: dead particles switched off with enable bits and reused.
+- **Drawing at 1M:** every entity is drawn as an instanced dot. If a target can't hold 1M instances, the limits report says so.
+
+**My judgment, not asked:**
+- **Far minds:** rates must be whole Hz, so once a minute can't be a band rate. Far minds sleep, and each gets an impulse `signal_after` 60 s that wakes it to think once and sleep again. Gossip from a Near or Mid villager wakes a trusted Far one early.
+- **Tiering:** `tier` is the scene's own system, not `update_bands`, because it has to see sleepers. Once a second it ranks villagers by distance to a moving camera, takes the nearest 5% as Near and the next 20% as Mid, and moves bands with commands.
+- **`speak`:** it queues a stand-in speech request with no dialogue model. The spec's dialogue model is the language model, which runs on the GPU and is out of the ECS's scope.
+- **Overhead:** the 0.5 ms ECS overhead is measured on a second run of the same scene with a `Work` switch off, so systems run with empty bodies, as Gate 1's overhead was measured.
+- **Particles:** 64 emitters, gravity and a floor bounce, with lifetimes of about 20 frames. |
 | 2026-11-10 | **ECS Phase 7 step 5, the Deck (my judgment within the approved plan):** `benches/ecs-compare/DECK.md` gives the steps. Build and run on the Deck itself in Desktop Mode, using the existing `cargo xtask bench-ecs --device steam-deck`. Its first `--save` makes `steam-deck--native.txt`. No cross-compiling: it would need a Linux linker and C toolchain here, and building on the Deck needs neither. Whether SteamOS has a C compiler for flecs_ecs is not confirmed, and the steps say to check. Until a Deck run is recorded, with its date, model and SteamOS version, the limits report marks the Deck column unverified. |
 | 2026-11-10 | **ECS Phase 7 step 4, the web compare (my judgments within the approved plan):** `cargo xtask bench-ecs-web <folder> [--device] [--rounds] [--save] [--check]`.
 - **The suite moved into `ecs-compare`'s library,** so the wasm build runs the same code. The binary is now only its command line.
