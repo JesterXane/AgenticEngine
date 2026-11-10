@@ -59,6 +59,11 @@ const BACK_PROP_LAYER: i32 = -95;
 pub const WALL_LAYER: i32 = -40;
 /// The side of the playfield wall's brick tiles.
 pub const WALL_BRICK: f64 = 128.0;
+/// How much rock takes GI's light: mostly, so a dim trace of its own paint shows where GI's rock
+/// is dark inside, rather than flat black.
+pub const ROCK_LIT: f32 = 0.85;
+/// The hall's pale slabs take less, so they read as pale stone.
+pub const SLAB_LIT: f32 = 0.75;
 /// The colour room's wall, pale plaster so the tinted pools read on it, just behind the hall's bricks.
 pub const PLASTER_LAYER: i32 = WALL_LAYER - 1;
 /// Where the colour room begins, going right: the hall's bricks stop here, its plaster starts.
@@ -102,9 +107,6 @@ pub const PIPE_STAND_AT: f64 = 40.0;
 
 /// The furnace's light: above its mouth, so it comes down through the stained glass.
 pub const FURNACE_LIGHT: (f64, f64) = (350.0, -60.0);
-/// Over the hall the playfield's wall is broken off above about this, so the back wall and the
-/// cliff show.
-pub const HALL_BREAK: f64 = -40.0;
 /// Where the water stands: the hall's pool and the cistern, x from and to, and its surface.
 pub const POOL: (f64, f64, f64) = (-1920.0, -980.0, 150.0);
 pub const CISTERN: (f64, f64, f64) = (1000.0, 1920.0, 205.0);
@@ -138,6 +140,7 @@ const PLASTER: MeshId = MeshId(31);
 const PIPE_STAND: MeshId = MeshId(32);
 const STAINED_GLASS: MeshId = MeshId(33);
 const FURNACE_PORT: MeshId = MeshId(34);
+const SLAB_LEG: MeshId = MeshId(35);
 
 const SOFT: TextureId = TextureId(1);
 const STONE: TextureId = TextureId(2);
@@ -463,7 +466,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             ),
         ),
         // The back wall, in its own group's world: brick tiles are sprites over it; this is the
-        // plaster behind, with its top broken open over the hall so the cliff shows.
+        // plaster behind, whole: the sky and the cliff show only through the skylights.
         // The furnace's side port, in the dome's left flank, relative to its base there.
         (FURNACE_PORT, {
             let quad =
@@ -565,11 +568,8 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                 1500.0,
                 700.0,
                 |x| {
-                    if x < -560.0 {
-                        -150.0 + 30.0 * rough(x * 2.0, 3.3)
-                    } else {
-                        -700.0
-                    }
+                    let _ = x;
+                    -700.0
                 },
                 down(-300.0, 300.0, [0.46, 0.42, 0.37], [0.20, 0.18, 0.17]),
             ),
@@ -823,6 +823,17 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                 90.0,
                 10.0,
                 down(-10.0, 10.0, [0.80, 0.78, 0.72], [0.55, 0.53, 0.50]),
+            ),
+        ),
+        // A pale slab's pedestal, one unit tall, stretched to the floor where it stands.
+        (
+            SLAB_LEG,
+            rect(
+                -55.0,
+                0.0,
+                55.0,
+                1.0,
+                down(0.0, 1.0, [0.46, 0.44, 0.41], [0.24, 0.23, 0.22]),
             ),
         ),
         (
@@ -1086,9 +1097,9 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     let mist = Fog {
         color: Color::linear(0.72, 0.76, 0.80, 1.0),
         heights: (60.0, 220.0),
-        amounts: (0.0, 0.3),
+        amounts: (0.0, 0.5),
         desaturate: 0.1,
-        densities: (0.0, 0.004),
+        densities: (0.0, 0.01),
         ..Fog::NONE
     };
     let mut fog = vec![FogRange::new(FAR_LAYER - 10..=FAR_LAYER + 10, haze)];
@@ -1115,11 +1126,11 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         .expect("a valid finish");
 
     let mut b = Build { scene: &mut scene };
-    // The far group: the sky and the cliff beyond the broken wall.
+    // The far group: the sky and the cliff beyond the skylights.
     b.mesh(FAR_LAYER - 5, SKY, (0.0, 0.0), None);
     b.mesh(FAR_LAYER, CLIFF, (0.0, 0.0), None);
     // The workshop's back wall (the back group): plaster and brick that take light and block none,
-    // seen behind the furnace and the cistern, and through the hall's broken playfield wall. The
+    // seen behind the furnace and the cistern. The
     // playfield's lights reach it across depth (3b-GI M11).
     b.mesh(BACK_LAYER, BACK_WALL, (0.0, 0.0), Some(GiNode::none()));
     let back_tint = Color::linear(0.85, 0.85, 0.85, 1.0);
@@ -1128,7 +1139,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         ((-1500.0, 1500.0), (-400.0, 380.0)),
         96.0,
         back_tint,
-        |x, y| x >= -560.0 || y >= -100.0,
+        |_, _| true,
     );
     b.mesh(
         BACK_PROP_LAYER + 1,
@@ -1138,7 +1149,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     );
     // The playfield's own wall over the hall and the colour room, up to the stained-glass screen:
     // it takes the playfield's GI, so the shafts and the tinted pools land on it. Brick over the
-    // hall, broken off so the back wall and the cliff show; pale plaster in the colour room.
+    // hall, whole (the sky shows only through the skylights); pale plaster in the colour room.
     b.mesh(PLASTER_LAYER, PLASTER, (0.0, 0.0), Some(GiNode::none()));
     let wall_tint = Color::linear(0.9, 0.9, 0.9, 1.0);
     b.bricks(
@@ -1147,29 +1158,47 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         WALL_BRICK,
         wall_tint,
         |x, y| {
+            let _ = y;
             x + WALL_BRICK / 2.0 <= COLOUR_ROOM_START
-                && y >= HALL_BREAK + 30.0 * rough(x * 3.0, 1.1)
         },
     );
 
     // The playfield's rock: floor, ceiling with its skylights, end walls, the partition.
-    b.mesh(ROCK_LAYER, FLOOR, (0.0, 0.0), None);
-    for id in CEILING {
-        b.mesh(ROCK_LAYER, id, (0.0, 0.0), None);
+    // Rock is dark inside under GI (light reaches only its rim), so it takes GI's light only in
+    // part and shows its own paint, dim, rather than black.
+    let rock: Vec<MeshId> = [FLOOR, PARTITION_TOP, PARTITION_BOTTOM, STEPS]
+        .into_iter()
+        .chain(CEILING)
+        .chain(END_WALLS)
+        .collect();
+    for id in rock {
+        let handle = b.mesh(ROCK_LAYER, id, (0.0, 0.0), None);
+        b.scene.set_lit(handle, ROCK_LIT);
     }
-    for id in END_WALLS {
-        b.mesh(ROCK_LAYER, id, (0.0, 0.0), None);
-    }
-    b.mesh(ROCK_LAYER, PARTITION_TOP, (0.0, 0.0), None);
-    b.mesh(ROCK_LAYER, PARTITION_BOTTOM, (0.0, 0.0), None);
-    b.mesh(ROCK_LAYER, STEPS, (0.0, 0.0), None);
 
     // 1, the skylight hall: pale slabs that bounce the daylight, and dusty shafts through the
     // skylights (3b-GI M9: dust lit by GI, a medium with density).
     let pale = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
         .albedo(Color::linear(0.85, 0.82, 0.76, 1.0));
     for (x, y) in [(-1780.0, 118.0), (-1460.0, 96.0), (-1120.0, 126.0)] {
-        b.mesh(ROCK_LAYER, PALE_SLAB, (x, y), Some(pale));
+        let slab = b.mesh(ROCK_LAYER, PALE_SLAB, (x, y), Some(pale));
+        // Pale stone, seen as such rather than as GI's dark rock inside.
+        b.scene.set_lit(slab, SLAB_LIT);
+        // Its pedestal down to the floor: stone in the slab's shade, lit by what bounces.
+        let leg = Visual::Mesh {
+            mesh: SLAB_LEG,
+            tint: Color::WHITE,
+        };
+        let at = Transform {
+            translation: (x, y + 10.0),
+            rotation: 0.0,
+            scale: (1.0, floor_at(x) - (y + 10.0)),
+        };
+        let leg = b.scene.add(Pass::World, None, ROCK_LAYER - 1, leg, at);
+        b.scene
+            .set_gi(leg, Some(GiNode::none()))
+            .expect("a valid GI node");
+        b.scene.set_lit(leg, SLAB_LIT);
     }
     for (k, (x0, x1)) in SKYLIGHTS.iter().enumerate() {
         let width = x1 - x0;
