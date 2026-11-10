@@ -1378,8 +1378,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     for (rack, y) in [
         (-580.0, 70.0),
         (-580.0, 128.0),
-        (-300.0, 52.0),
-        (-300.0, 112.0),
+        (-170.0, 52.0),
+        (-170.0, 112.0),
     ] {
         b.mesh(PROP_LAYER, SHELF, (rack, y), None);
         // Brackets under both ends, into the wall.
@@ -1410,7 +1410,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
                 .albedo(Color::linear(c[0], c[1], c[2], 1.0));
             let visual = Visual::Mesh {
                 mesh: BOTTLE,
-                tint: Color::linear(c[0], c[1], c[2], 0.55),
+                tint: Color::linear(c[0], c[1], c[2], 0.12),
             };
             let at = Transform {
                 translation: (x, y - 4.0),
