@@ -241,7 +241,12 @@ Every design decision the owner makes is recorded here with its date. Anything n
 
 **My judgment, not asked, in building step 1:**
 - The restart's save goes in `<temp>/agenticengine-restart-<pid>.save`, named by the old process's id. It's removed once loaded, and kept when it doesn't load.
-- Relaunching a process is exercised by the showcase rather than the unit tests, which would have to spawn the test binary itself. |
+- Relaunching a process is exercised by the showcase rather than the unit tests, which would have to spawn the test binary itself.
+
+**My judgment, not asked, in building step 2:**
+- **The type's declared default:** a type opts in with `#[reflect(default)]` and an `impl Default`, and a gained field takes its value from that. A per-field default would need every field type to be `Default`, which the derive can't require of only some fields.
+- **Where fitting runs:** for components, sparse components and resources. Relation data and signal payloads keep strict shapes.
+- **Nesting:** fitting descends into nested structs, taking a nested default from the outer default's field. Lists and enums are left to `from_value`. |
 | 2026-11-10 | **ECS Phase 5, hot reload (the owner's answers):**
 - **Tier 1, code patch:** game systems build into a dylib. The host process keeps the world and phases; on a rebuild it unloads the old library, loads the new one, and re-registers systems by name with their access sets, so they keep running in parallel. It uses its own loader on the OS's library API, with no new crate, and runs on desktop only. A changed signature rebuilds the schedule.
 - **Order:** tier 3 first, then tier 2, then tier 1, answering the design's open question.

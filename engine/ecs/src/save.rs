@@ -122,6 +122,8 @@ pub(crate) struct ResourceReflection {
     migrations: fn() -> Vec<Migration>,
     /// The tick it last changed at, if it's set.
     pub(crate) changed: fn(&World) -> Option<u64>,
+    /// Its declared `Default` as a value, for fields a save lacks.
+    pub(crate) default: fn() -> Option<Value>,
 }
 
 fn resource_changed<R: Send + Sync + 'static>(world: &World) -> Option<u64> {
@@ -232,6 +234,7 @@ impl World {
             set: set_resource::<R>,
             migrations: <R as Reflect>::migrations,
             changed: resource_changed::<R>,
+            default: <R as Reflect>::default_value,
         });
     }
 
@@ -429,8 +432,15 @@ impl World {
             })
         };
         // A value as its current version reads it, entities remapped.
-        let current = |value: Value, ty: &Resolved, schema: &Schema, migrations: &[Migration]| {
-            let mut value = run_migrations(schema, migrations, value, ty.version)?;
+        // Fitted to the current shape, so a field added or dropped without a version bump loads.
+        let current = |value: Value,
+                       ty: &Resolved,
+                       schema: &Schema,
+                       migrations: &[Migration],
+                       default: Option<Value>| {
+            let value = run_migrations(schema, migrations, value, ty.version)?;
+            let mut value = crate::reflect::fit_fields(value, &schema.shape, default.as_ref())
+                .map_err(|e| e.within(schema.name))?;
             remap(&mut value, &map);
             Ok::<Value, LoadError>(value)
         };
@@ -471,7 +481,7 @@ impl World {
                     }));
                 }
                 for (entity, value) in members.iter().zip(values) {
-                    let value = current(value, ty, &schema, &migrations)?;
+                    let value = current(value, ty, &schema, &migrations, (reflect.default)())?;
                     (reflect.set)(self, *entity, &value)?;
                 }
                 let id = self
@@ -511,7 +521,7 @@ impl World {
             for _ in 0..holders {
                 let i = input.u32()?;
                 let entity = entity_at(&input, i)?;
-                let value = current(input.value(&ty.shape)?, ty, &schema, &migrations)?;
+                let value = current(input.value(&ty.shape)?, ty, &schema, &migrations, (reflect.default)())?;
                 (reflect.set)(self, entity, &value)?;
                 let id = self
                     .components
@@ -538,7 +548,7 @@ impl World {
             for _ in 0..pairs {
                 let (s, t) = (input.u32()?, input.u32()?);
                 let (source, target) = (entity_at(&input, s)?, entity_at(&input, t)?);
-                let value = current(input.value(&ty.shape)?, ty, &schema, &migrations)?;
+                let value = current(input.value(&ty.shape)?, ty, &schema, &migrations, None)?;
                 (reflect.set_pair)(self, source, target, &value)?;
             }
         }
@@ -552,7 +562,7 @@ impl World {
             };
             let schema = (reflect.schema)();
             let migrations = (reflect.migrations)();
-            let value = current(input.value(&ty.shape)?, ty, &schema, &migrations)?;
+            let value = current(input.value(&ty.shape)?, ty, &schema, &migrations, (reflect.default)())?;
             (reflect.set)(self, &value)?;
         }
         let signals = input.u32()?;
@@ -566,7 +576,7 @@ impl World {
             let entity = map.get(&input.u64()?).copied().unwrap_or(Entity::DANGLING);
             let schema = (reflect.schema)();
             let migrations = (reflect.migrations)();
-            let value = current(input.value(&ty.shape)?, ty, &schema, &migrations)?;
+            let value = current(input.value(&ty.shape)?, ty, &schema, &migrations, None)?;
             (reflect.queue)(self, entity, &value, due)?;
         }
 

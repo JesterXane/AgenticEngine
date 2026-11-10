@@ -1269,3 +1269,17 @@ Tests: `engine/agent/tests/mcp.rs`, over loopback HTTP.
 - **Checks:** `check-ecs` formats, lints and tests `engine-reload` natively with the ECS crates.
 
 Tests: `engine/reload/tests/warm.rs`. Relaunching a process is exercised by the showcase, not the tests. The 2 s target at 100K entities is measured with the showcase.
+
+## Layout migration on load (`reflect`, `save`, Phase 5 step 2)
+
+**Decided** Nov 10 (`DECISIONS.md`, "ECS Phase 5 plan").
+
+- **Fitting:** after its migrations, a loaded value is fitted to its type's current shape by field name. This covers saves and warm restarts alike.
+  - Fields the type no longer has are dropped.
+  - Fields it gained take their value from the type's declared `Default`. A type declares it with `#[reflect(default)]`, which needs `impl Default`; the derive then writes `Reflect::default_value`.
+  - A gained field with no default is refused as `ReflectError::Missing`, naming it, such as `PosNoDefault.w`.
+  - A field whose type changed is refused by `from_value`, naming it.
+- **What it covers:** fitting runs for components, sparse components and resources. Relation data and signal payloads keep strict shapes.
+- **Version bumps:** a schema change with a version bump still needs its registered migration, as in Phase 3.
+
+Tests: `engine/ecs/tests/layout.rs`.

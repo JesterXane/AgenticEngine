@@ -558,6 +558,15 @@ pub trait Reflect: Any {
         Vec::new()
     }
 
+    /// Its `Default` as a value, if it declared one with `#[reflect(default)]`: where a field it
+    /// gained since a save takes its value from (`DECISIONS.md`, "ECS Phase 5 plan" step 2).
+    fn default_value() -> Option<Value>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
     /// The fields `#[reflect(skip)]` leaves out, for the lint: `field`, or `Variant.field` in an enum.
     /// None by default; the derive lists them.
     fn skipped_fields() -> Vec<&'static str>
@@ -903,6 +912,49 @@ pub struct Reflection {
     pub(crate) skipped: fn() -> Vec<&'static str>,
     /// Removes it from an entity, for an agent's edit; none for a special kind.
     pub(crate) remove: Option<fn(&mut World, Entity) -> bool>,
+    /// Its declared `Default` as a value, for fields a save lacks.
+    pub(crate) default: fn() -> Option<Value>,
+}
+
+/// A value read under its type's earlier shape at the same version, fitted to the current shape
+/// (`DECISIONS.md`, "ECS Phase 5 plan" step 2): fields the type no longer has are dropped, and fields it
+/// gained take their value from `default`, the type's declared `Default`. With none, a gained field is
+/// refused, naming it: give the type `#[reflect(default)]`, or bump its version with a migration. A
+/// field whose type changed is left for `from_value` to refuse, naming it.
+pub(crate) fn fit_fields(
+    value: Value,
+    shape: &Shape,
+    default: Option<&Value>,
+) -> Result<Value, ReflectError> {
+    let (Value::Struct(mut have), Shape::Struct { fields: wanted, .. }) = (value.clone(), shape) else {
+        return Ok(value);
+    };
+    if wanted.is_empty() {
+        return Ok(value);
+    }
+    let mut out = Vec::with_capacity(wanted.len());
+    for field in wanted {
+        let fallback = default.and_then(|d| match d {
+            Value::Struct(fields) => fields.iter().find(|(n, _)| n == field.name).map(|(_, v)| v),
+            _ => None,
+        });
+        match have.iter().position(|(n, _)| n == field.name) {
+            Some(at) => {
+                let (_, v) = have.swap_remove(at);
+                let fitted = fit_fields(v, &field.shape, fallback).map_err(|e| e.within(field.name))?;
+                out.push((field.name.to_owned(), fitted));
+            }
+            None => match fallback {
+                Some(v) => out.push((field.name.to_owned(), v.clone())),
+                None => {
+                    return Err(ReflectError::Missing {
+                        path: field.name.to_owned(),
+                    });
+                }
+            },
+        }
+    }
+    Ok(Value::Struct(out))
 }
 
 /// Removes a component, saying whether the entity had it.
@@ -960,6 +1012,7 @@ impl Reflection {
             stable_id: type_stable_id::<T>,
             skipped: <T as Reflect>::skipped_fields,
             remove: Some(remove_component::<T>),
+            default: <T as Reflect>::default_value,
             row: Some(RowWriting {
                 type_id: std::any::TypeId::of::<T>,
                 from_value: write_from_value::<T>,
@@ -1087,6 +1140,7 @@ impl SharedReflection {
                 stable_id: shared_id::<T>,
                 row: None,
                 remove: None,
+                default: <T as Reflect>::default_value,
                 skipped: <T as Reflect>::skipped_fields,
             },
             const_shared: Reflection {
@@ -1098,6 +1152,7 @@ impl SharedReflection {
                 stable_id: const_shared_id::<T>,
                 row: None,
                 remove: None,
+                default: <T as Reflect>::default_value,
                 skipped: <T as Reflect>::skipped_fields,
             },
         }
@@ -1123,6 +1178,7 @@ impl ChunkReflection {
                 stable_id: per_chunk_id::<T>,
                 row: None,
                 remove: None,
+                default: <T as Reflect>::default_value,
                 skipped: <T as Reflect>::skipped_fields,
             },
         }

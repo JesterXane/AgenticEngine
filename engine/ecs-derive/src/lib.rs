@@ -448,6 +448,29 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
             }
         }
     };
+    // `#[reflect(default)]` on the type: its `Default` fills fields a save lacks.
+    let mut declared_default = false;
+    for attr in input.attrs.iter().filter(|a| a.path().is_ident("reflect")) {
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("default") {
+                declared_default = true;
+                Ok(())
+            } else {
+                Err(meta.error("unknown `reflect` key on a type; the only one is `default`"))
+            }
+        })?;
+    }
+    let default_value = if declared_default {
+        quote! {
+            fn default_value() -> ::core::option::Option<::engine_ecs::reflect::Value> {
+                ::core::option::Option::Some(::engine_ecs::reflect::Reflect::to_value(
+                    &<Self as ::core::default::Default>::default(),
+                ))
+            }
+        }
+    } else {
+        Tokens::new()
+    };
     let migrations = if attrs.migrations.is_empty() {
         Tokens::new()
     } else {
@@ -480,6 +503,7 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
                 #from_value
             }
             #migrations
+            #default_value
             #skipped_fields
             #field_any
             #field_any_mut
