@@ -477,6 +477,16 @@ impl Relations {
         self.reflections.iter().filter_map(|r| *r)
     }
 
+    /// The relations a game registered with no reflection, by type name, in registration order.
+    pub(crate) fn unreflected_names(&self) -> Vec<&'static str> {
+        self.names
+            .iter()
+            .zip(&self.reflections)
+            .filter(|(name, r)| r.is_none() && !name.starts_with("engine_ecs::"))
+            .map(|(name, _)| *name)
+            .collect()
+    }
+
     /// The reflected relations with their structural marks, in registration order.
     pub(crate) fn reflections_with_versions(
         &self,

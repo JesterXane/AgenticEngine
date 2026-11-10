@@ -164,6 +164,7 @@ fn component(input: &DeriveInput) -> syn::Result<Tokens> {
         hook(&attrs.on_remove),
     );
     let enableable = attrs.enableable;
+    let opaque = attrs.opaque;
     let reflect = if attrs.opaque {
         quote!(::core::option::Option::None)
     } else {
@@ -193,6 +194,7 @@ fn component(input: &DeriveInput) -> syn::Result<Tokens> {
             };
             const INSTANCE: ::engine_ecs::component::Instance = #instance_tokens;
             const REFLECT: ::core::option::Option<::engine_ecs::reflect::Reflection> = #reflect;
+            const OPAQUE_ON_PURPOSE: bool = #opaque;
             #copy
         }
     })
@@ -416,6 +418,36 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
         field_any,
         field_any_mut,
     } = body;
+    // Each skipped field, as `field` or, in an enum, `Variant.field`, for the lint.
+    let mut skipped_names: Vec<String> = Vec::new();
+    match &input.data {
+        Data::Struct(data) => {
+            for f in field_infos(&data.fields)? {
+                if f.skip {
+                    skipped_names.push(f.name);
+                }
+            }
+        }
+        Data::Enum(data) => {
+            for variant in &data.variants {
+                for f in field_infos(&variant.fields)? {
+                    if f.skip {
+                        skipped_names.push(format!("{}.{}", variant.ident, f.name));
+                    }
+                }
+            }
+        }
+        Data::Union(_) => {}
+    }
+    let skipped_fields = if skipped_names.is_empty() {
+        Tokens::new()
+    } else {
+        quote! {
+            fn skipped_fields() -> ::std::vec::Vec<&'static str> {
+                ::std::vec![#(#skipped_names),*]
+            }
+        }
+    };
     let migrations = if attrs.migrations.is_empty() {
         Tokens::new()
     } else {
@@ -448,6 +480,7 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
                 #from_value
             }
             #migrations
+            #skipped_fields
             #field_any
             #field_any_mut
         }

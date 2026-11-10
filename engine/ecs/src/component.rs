@@ -38,6 +38,10 @@ pub trait Component: Send + Sync + 'static {
     /// `Some(Reflection::of::<Self>())` beside an `impl Reflect`.
     const REFLECT: Option<crate::reflect::Reflection> = None;
 
+    /// Whether it's opaque by choice, `#[component(opaque)]`, so the reflection lint lists it apart
+    /// rather than flagging it (`DECISIONS.md`, "ECS reflection lint, step 11").
+    const OPAQUE_ON_PURPOSE: bool = false;
+
     /// An instance's own copy, for [`Instance::Copy`] and for
     /// [`crate::world::World::override_component`]. A component that's copied implements it, usually as
     /// `self.clone()` or `*self`, since a constant can't require `Clone`.
@@ -265,6 +269,8 @@ pub struct ComponentInfo {
     pub(crate) copy: Option<CopyFn>,
     /// How to reach it without its type; none if it's opaque.
     pub reflect: Option<crate::reflect::Reflection>,
+    /// Opaque by choice, so the lint lists it apart.
+    pub opaque_on_purpose: bool,
 }
 
 impl ComponentInfo {
@@ -388,6 +394,7 @@ impl Components {
             instance: T::INSTANCE,
             copy: (T::INSTANCE == Instance::Copy).then_some(copy_onto::<T> as CopyFn),
             reflect: T::REFLECT,
+            opaque_on_purpose: T::OPAQUE_ON_PURPOSE,
         });
         Ok(id)
     }
@@ -435,6 +442,7 @@ impl Components {
             instance: Instance::Skip,
             copy: None,
             reflect: None,
+            opaque_on_purpose: false,
         });
         self.file_kind(id, T::REFLECT.map(|r| r.per_chunk))?;
         Ok(id)
@@ -476,6 +484,7 @@ impl Components {
             instance: Instance::Skip,
             copy: None,
             reflect: None,
+            opaque_on_purpose: false,
         });
         self.pair_marks.insert((relation, target), id);
         id
@@ -519,6 +528,7 @@ impl Components {
                 instance: Instance::Skip,
                 copy: None,
                 reflect: None,
+                opaque_on_purpose: false,
             },
         );
         if let Err(error) = self.file_kind(id, T::REFLECT.map(|r| r.shared)) {
@@ -546,6 +556,7 @@ impl Components {
                 instance: Instance::Skip,
                 copy: None,
                 reflect: None,
+                opaque_on_purpose: false,
             },
         );
         if let Err(error) = self.file_kind(id, T::REFLECT.map(|r| r.const_shared)) {

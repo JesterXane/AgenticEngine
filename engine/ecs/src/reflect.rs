@@ -558,6 +558,15 @@ pub trait Reflect: Any {
         Vec::new()
     }
 
+    /// The fields `#[reflect(skip)]` leaves out, for the lint: `field`, or `Variant.field` in an enum.
+    /// None by default; the derive lists them.
+    fn skipped_fields() -> Vec<&'static str>
+    where
+        Self: Sized,
+    {
+        Vec::new()
+    }
+
     /// A field by name, for a struct; none by default.
     fn field_any(&self, _name: &str) -> Option<&dyn Any> {
         None
@@ -890,6 +899,8 @@ pub struct Reflection {
     pub(crate) stable_id: fn() -> StableTypeId,
     /// How a template writes it into a new row; none for a special kind, which templates refuse.
     pub(crate) row: Option<RowWriting>,
+    /// The fields its value leaves out, for the lint.
+    pub(crate) skipped: fn() -> Vec<&'static str>,
 }
 
 /// How a template writes a plain component into a new row without its type (`DECISIONS.md`, "ECS
@@ -940,6 +951,7 @@ impl Reflection {
             check: check_value::<T>,
             migrations: <T as Reflect>::migrations,
             stable_id: type_stable_id::<T>,
+            skipped: <T as Reflect>::skipped_fields,
             row: Some(RowWriting {
                 type_id: std::any::TypeId::of::<T>,
                 from_value: write_from_value::<T>,
@@ -1066,6 +1078,7 @@ impl SharedReflection {
                 migrations: <T as Reflect>::migrations,
                 stable_id: shared_id::<T>,
                 row: None,
+                skipped: <T as Reflect>::skipped_fields,
             },
             const_shared: Reflection {
                 schema: <T as Reflect>::schema,
@@ -1075,6 +1088,7 @@ impl SharedReflection {
                 migrations: <T as Reflect>::migrations,
                 stable_id: const_shared_id::<T>,
                 row: None,
+                skipped: <T as Reflect>::skipped_fields,
             },
         }
     }
@@ -1098,6 +1112,7 @@ impl ChunkReflection {
                 migrations: <T as Reflect>::migrations,
                 stable_id: per_chunk_id::<T>,
                 row: None,
+                skipped: <T as Reflect>::skipped_fields,
             },
         }
     }

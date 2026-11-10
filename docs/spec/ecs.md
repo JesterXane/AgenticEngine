@@ -1033,3 +1033,20 @@ Tests: `tests/template_spawn.rs`, native and Wasm (the panic test natively only)
 - **Staying:** a system stays added even if the traits listing it are later replaced.
 
 Tests: `tests/template_systems.rs`, native and Wasm.
+
+## Reflection lint (`lint`, Phase 3 step 11)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS reflection lint, step 11").
+
+- **Running it:** `world.reflection_lint()` returns a `ReflectionLint` of `findings` plus `opaque_on_purpose`. `to_text()` gives a readable list for the console, and `to_json()` gives `{"findings": [{"kind", "name", "field"?, "bytes"?, "why"}], "opaque_on_purpose": [...]}` for agents. Nothing fails on its own.
+- **Findings**, by kind and each kind in registration order:
+  - opaque components;
+  - each `#[reflect(skip)]` field, as `field`, or `Variant.field` in an enum (`Reflect::skipped_fields`, which the derive writes);
+  - resources present but not registered with `register_reflected_resource`;
+  - registered relations with no `REFLECT`;
+  - pending signal payloads not registered with `register_reflected_signal`;
+  - row components over 1 KB (`LARGE_COMPONENT`).
+- **Deliberate opt-outs:** a component marked `#[component(opaque)]` sets `Component::OPAQUE_ON_PURPOSE`. It's listed under `opaque_on_purpose`, not flagged.
+- **Left out:** the engine's own types and relation marks.
+
+Tests: `tests/lint.rs`, native and Wasm.
