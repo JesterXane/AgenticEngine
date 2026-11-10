@@ -93,6 +93,10 @@ enum Task {
     HotreloadLibs,
     /// The ECS benchmark suite in both web builds, in Chrome (`DECISIONS.md`, "ECS Phase 7 step 4").
     BenchEcsWeb(web_threads::BenchWeb),
+    /// The sample game's two web builds, drawing the scripted playthrough's checkpoints.
+    WebSample {
+        folder: String,
+    },
     /// The Every target, every tier showcase's two web builds, drawing each scene at each size.
     WebScale {
         folder: String,
@@ -129,7 +133,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -155,6 +159,9 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
             folder: folder.clone(),
         }),
         [task] if task == "hotreload-libs" => Ok(Task::HotreloadLibs),
+        [task, folder] if task == "web-sample" => Ok(Task::WebSample {
+            folder: folder.clone(),
+        }),
         [task, folder, rest @ ..] if task == "web-scale" => {
             let mut only = None;
             let mut skip_1m = false;
@@ -655,6 +662,16 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("FAILED: web hotreload: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::WebSample { folder }) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_sample(&cargo, &root(), MIRI_TOOLCHAIN, std::path::Path::new(&folder)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: web-sample: {error}");
                     ExitCode::FAILURE
                 }
             }

@@ -822,6 +822,37 @@ pub fn run_scale(
     }
 }
 
+/// The sample game's drawn checkpoints, as its drawn tests' (`tests/common`).
+const SAMPLE_CHECKPOINTS: [u64; 6] = [1, 30, 57, 115, 180, 415];
+
+/// Builds the sample game's two web builds and draws the scripted playthrough at each checkpoint in
+/// both (`DECISIONS.md`, "ECS Phase 6, the engine port": the showcase).
+pub fn run_sample(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Result<(), String> {
+    let out = build(cargo, root, toolchain, "sample-game")?;
+    let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
+    let isolated = serve(out.clone(), true)?;
+    let plain = serve(out, false)?;
+    let driver = Driver::start(&chromedriver, &chrome)?;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    driver_request(
+        driver.port,
+        "POST",
+        &format!("/session/{}/url", driver.session),
+        &format!(r#"{{"url":"http://127.0.0.1:{plain}/?stop=1"}}"#),
+    )?;
+    std::thread::sleep(Duration::from_secs(2));
+    driver.fit_viewport(CROWD_VIEWPORT)?;
+    for (name, port) in [("threaded", isolated), ("single", plain)] {
+        for stop in SAMPLE_CHECKPOINTS {
+            let url = format!("http://127.0.0.1:{port}/?stop={stop}");
+            let path = folder.join(format!("{name}-step-{stop:03}.png"));
+            let (steps, text) = driver.screenshot_after_steps(&url, stop, &path)?;
+            eprintln!("{name}: drew step {steps}: {text}");
+        }
+    }
+    Ok(())
+}
+
 /// The benchmark's sizes, as `benches/ecs-compare/src/lib.rs`'s `SIZES` (a test checks they match).
 const BENCH_SIZES: [u64; 3] = [10_000, 100_000, 1_000_000];
 
@@ -1116,6 +1147,16 @@ mod tests {
                 "{name} at {step}"
             );
         }
+    }
+
+    #[test]
+    fn the_sample_stills_are_its_drawn_checkpoints() {
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/sample-game/tests/common/mod.rs"),
+        )
+        .unwrap();
+        assert!(source.contains("pub const CHECKPOINTS: [usize; 6] = [1, 30, 57, 115, 180, 415];"));
+        assert_eq!(SAMPLE_CHECKPOINTS, [1, 30, 57, 115, 180, 415]);
     }
 
     #[test]

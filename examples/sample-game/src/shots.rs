@@ -19,50 +19,17 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use engine_platform::input::{InputEvent, InputFrame, Key};
     use engine_render::gpu::{Gpu, Target, read_rgba};
     use engine_render::image::Image;
     use engine_render::renderer::Renderer;
     use engine_render::wgpu;
-    use sample_game::{Action, Sim, VIEW};
+    use sample_game::{Sim, VIEW};
     use std::future::Future;
 
     /// The drawn tests' checkpoints: the start, mid-jump, a spark pickup, paused, the hit-stop and
     /// the win banner.
     pub const CHECKPOINTS: [usize; 6] = [1, 30, 57, 115, 180, 415];
-    const STEPS: u32 = 480;
     const SCALE: u32 = 4;
-
-    /// The replay test's script: run right, jump on a beat, pause and resume.
-    fn frames() -> Vec<InputFrame<Action>> {
-        let down = |key| InputEvent::KeyDown { key, repeat: false };
-        let up = |key| InputEvent::KeyUp { key };
-        let mut map = Sim::bindings();
-        (0..STEPS)
-            .map(|step| {
-                let mut events = Vec::new();
-                if step == 10 {
-                    events.push(down(Key::ArrowRight));
-                }
-                if step % 45 == 20 {
-                    events.push(down(Key::Space));
-                }
-                if step % 45 == 30 {
-                    events.push(up(Key::Space));
-                }
-                if step == 100 || step == 130 {
-                    events.push(down(Key::Escape));
-                }
-                if step == 101 || step == 131 {
-                    events.push(up(Key::Escape));
-                }
-                for event in events {
-                    map.handle(event);
-                }
-                map.take_step()
-            })
-            .collect()
-    }
 
     fn block_on<F: Future>(future: F) -> F::Output {
         let mut future = std::pin::pin!(future);
@@ -117,7 +84,7 @@ mod native {
         let mut renderer = Renderer::with_samples(&gpu, 4)?;
         renderer.set_hdr(&gpu, false)?;
         sample_game::draw::load(&gpu, &mut renderer)?;
-        let frames = frames();
+        let frames = Sim::scripted_frames();
         let mut sim = Sim::new();
         let mut done = 0;
         for checkpoint in CHECKPOINTS {

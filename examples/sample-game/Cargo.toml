@@ -31,7 +31,8 @@ engine-render = { path = "../../engine/render", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.130"
-web-sys = { version = "=0.3.107", features = ["console"] }
+# Window and Location read `?stop=` for the scripted web stills (ECS Phase 6's showcase).
+web-sys = { version = "=0.3.107", features = ["console", "Window", "Location"] }
 
 [dev-dependencies]
 engine-testkit = { path = "../../engine/testkit" }

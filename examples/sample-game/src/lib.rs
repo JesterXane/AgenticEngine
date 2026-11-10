@@ -333,7 +333,7 @@ pub struct PlayerView {
     pub on_ground: bool,
 }
 
-pub(crate) type Input = InputFrame<Action>;
+pub type Input = InputFrame<Action>;
 
 type PlayerBody<'w, 's> = Query<
     'w,
@@ -731,6 +731,39 @@ impl Sim {
         self.scenes
             .iter()
             .map(|(name, phases)| format!("{name}:\n{}\n", phases.graph_json(&self.world)))
+            .collect()
+    }
+
+    /// The replay test's scripted playthrough, one frame a step: run right, jump on a beat, pause
+    /// and resume (the same script as `tests/common`). For the stills tool and the web page.
+    pub fn scripted_frames() -> Vec<Input> {
+        use engine_platform::input::InputEvent;
+        let down = |key| InputEvent::KeyDown { key, repeat: false };
+        let up = |key| InputEvent::KeyUp { key };
+        let mut map = Sim::bindings();
+        (0..480u32)
+            .map(|step| {
+                let mut events = Vec::new();
+                if step == 10 {
+                    events.push(down(Key::ArrowRight));
+                }
+                if step % 45 == 20 {
+                    events.push(down(Key::Space));
+                }
+                if step % 45 == 30 {
+                    events.push(up(Key::Space));
+                }
+                if step == 100 || step == 130 {
+                    events.push(down(Key::Escape));
+                }
+                if step == 101 || step == 131 {
+                    events.push(up(Key::Escape));
+                }
+                for event in events {
+                    map.handle(event);
+                }
+                map.take_step()
+            })
             .collect()
     }
 
