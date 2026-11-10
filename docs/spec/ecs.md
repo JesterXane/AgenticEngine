@@ -992,7 +992,7 @@ Tests: `tests/diff.rs`, native and Wasm.
 - **Base cadence:** it counts the snapshots since the last base, not places in the list, so folding and resuming keep it.
 - **Scrubbing:** `view(index, &mut fresh)` restores a snapshot and keeps them all.
 - **Resuming:** `resume(index, &mut fresh)` restores one, drops every snapshot after it, and records on from the restored world. The next snapshot is then a base, since a restored world lays its chunks out afresh.
-- **Reading it:** `len`, `get`, `step_at`.
+- **Reading it:** `len`, `get`, `step_at`, and `diff(from, to, &registry)`, the JSON diff of two snapshots in the ring.
 - **Refusals:** a bad index or a busy world is refused as by `Snapshots::restore`, and the ring is left as it was.
 
 Tests: `tests/rewind.rs` (`required-features = ["rewind"]`), native and Wasm.

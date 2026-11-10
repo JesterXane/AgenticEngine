@@ -171,6 +171,25 @@ fn resuming_drops_the_later_snapshots_and_carries_on_from_there() {
 }
 
 #[test]
+fn two_snapshots_in_the_ring_diff_as_json() {
+    let (mut world, hero, _) = start();
+    let mut rewind = Rewind::new(RewindConfig::default(), 60);
+    rewind.record(&world);
+    world.get_mut::<Pos>(hero).unwrap().0 = 5;
+    step(&mut world);
+    rewind.record(&world);
+    let diff = rewind.diff(0, 1, &world).unwrap();
+    assert!(
+        diff.contains(r#""component":"Pos","fields":[{"path":"0","from":0,"to":5}]"#),
+        "{diff}"
+    );
+    assert!(matches!(
+        rewind.diff(0, 9, &world),
+        Err(LoadError::NoSnapshot { index: 9 })
+    ));
+}
+
+#[test]
 fn a_bad_view_or_resume_leaves_the_ring_alone() {
     let (world, _, _) = start();
     let mut rewind = Rewind::new(RewindConfig::default(), 60);

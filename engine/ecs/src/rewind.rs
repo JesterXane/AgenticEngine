@@ -110,6 +110,11 @@ impl Rewind {
         self.snapshots.restore(index, world)
     }
 
+    /// What changed from the snapshot at `from` to the one at `to`, as [`Snapshots::diff`]'s JSON.
+    pub fn diff(&self, from: usize, to: usize, registry: &World) -> Result<String, LoadError> {
+        self.snapshots.diff(from, to, registry)
+    }
+
     /// Builds the world as it was at a snapshot, to play on from: every snapshot after it is dropped,
     /// and the ring goes on recording from `world`, which the caller plays on.
     pub fn resume(&mut self, index: usize, world: &mut World) -> Result<(), LoadError> {
