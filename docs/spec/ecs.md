@@ -1173,3 +1173,21 @@ Tests: `engine/agent/tests/snapshots.rs`.
   - The journal keeps 100 commits (`JOURNAL_KEPT`), each with who sent it, its edits, its diff and its record.
 
 Tests: `engine/ecs/tests/edit.rs`, `engine/agent/tests/tx.rs`.
+
+## Sessions, scopes and approvals (`engine-agent`, Phase 4 step 7)
+
+**Decided** Nov 10 (`DECISIONS.md`, "ECS agent access, Phase 4 step 7").
+
+- **The token:** `Service::token()` is this run's random 32-hex-digit token. `write_token_file()` writes it to `<temp>/agenticengine-agent-<pid>.token`, mode 0600 on Unix, for an agent's MCP config. Printing it is the host's job.
+- **Sessions:** `Handle::open_session(token, who)` returns a `SessionId`, or refuses a wrong token, and `send_as(session, op, params)` queues as that session. `Handle::send` stays the host's own trusted channel, which never waits for approval.
+- **Scopes:** an `Op` needs `Scope::Read` by default, set with `.scope(..)`. `tx.commit` and `tx.undo` need `Write`; `time.pause` and `time.step` (step 8) need `Control`.
+  - A session's read is served at once.
+  - A write waits for approval unless the session holds a standing allow.
+  - Control waits until it's first approved, then holds.
+- **The approvals list:** `Service::approvals()` and `Handle::approvals()` give it. Each `Approval` has an id, session, who, op, scope, a one-line summary and, for a commit, the dry run's diff. The game window draws it as a prompt, and the transport can put it to the chat.
+- **Answering:** `approve(id, allow_session)` sends the request back to be served at the next frame. `allow_session` grants a standing allow for writes, and a control approval always holds for the session. `deny(id)` refuses the request.
+- **Ending a session:** `revoke(session)` ends a standing allow. `close_session(session)` refuses the session's waiting requests, and its later ones.
+- **Timeouts:** an approval unanswered for `approval_timeout_ns` (120 s) is refused as timed out.
+- **Who sent it:** `OpContext::who` is the session's name, or "host", and `tx.commit` journals it.
+
+Tests: `engine/agent/tests/access.rs`.

@@ -4,7 +4,7 @@
 //! diff; `tx.undo` reverts the newest commit not yet undone, refusing if what it touched has changed
 //! since; `tx.journal` lists the journal, newest first.
 
-use crate::{AgentError, Op, Service};
+use crate::{AgentError, Op, Scope, Service};
 use engine_ecs::edit::{EditError, EditRecord};
 use engine_ecs::json::{Json, quote};
 use engine_ecs::snapshot::{SnapshotConfig, Snapshots};
@@ -116,9 +116,14 @@ pub fn register_tx(service: &mut Service) {
         "tx.commit",
         Op::new(|context, params| {
             let edits = edits(params)?;
-            let who = params.get("who").and_then(Json::as_str).unwrap_or("agent");
-            commit(context.world, &mut context.state.journal, who, edits)
-        }),
+            // A session's name, or for the host's own commits, the name it gives.
+            let who = match (context.who.as_str(), params.get("who").and_then(Json::as_str)) {
+                ("host", Some(named)) => named.to_owned(),
+                (who, _) => who.to_owned(),
+            };
+            commit(context.world, &mut context.state.journal, &who, edits)
+        })
+        .scope(Scope::Write),
     );
     service.register(
         "tx.undo",
@@ -151,7 +156,8 @@ pub fn register_tx(service: &mut Service) {
                 entry.id,
                 restored.join(",")
             ))
-        }),
+        })
+        .scope(Scope::Write),
     );
     service.register(
         "tx.journal",

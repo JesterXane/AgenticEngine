@@ -8,11 +8,13 @@
 //! served every frame, so a long request can't starve the rest. Requests and responses over their
 //! size limits are refused, never served or sent.
 
+mod access;
 mod reads;
 mod snapshots;
 mod tx;
 mod watch;
 
+pub use access::{Approval, Scope, SessionId};
 pub use reads::register_reads;
 pub use snapshots::register_snapshots;
 pub use tx::{JOURNAL_KEPT, register_tx};
@@ -62,11 +64,13 @@ pub struct AgentConfig {
     pub max_watches: usize,
     /// How many snapshots an agent may hold.
     pub max_snapshots: usize,
+    /// An approval unanswered for this long is refused as timed out, in nanoseconds.
+    pub approval_timeout_ns: u64,
 }
 
 impl Default for AgentConfig {
-    /// 2 ms a frame, [`Limits::default`], watches dropped after 60 s unpolled, 16 at once, and 64
-    /// snapshots.
+    /// 2 ms a frame, [`Limits::default`], watches dropped after 60 s unpolled, 16 at once, 64
+    /// snapshots, and approvals timed out after 120 s.
     fn default() -> AgentConfig {
         AgentConfig {
             budget_ns: 2_000_000,
@@ -74,6 +78,7 @@ impl Default for AgentConfig {
             watch_idle_ns: 60_000_000_000,
             max_watches: 16,
             max_snapshots: 64,
+            approval_timeout_ns: 120_000_000_000,
         }
     }
 }
@@ -156,16 +161,34 @@ pub struct OpContext<'a> {
     pub config: AgentConfig,
     pub state: &'a mut AgentState,
     pub now_ns: u64,
+    /// Who sent the request: its session's name, or "host" for the game's own.
+    pub who: String,
 }
 
-/// One operation: its params as parsed JSON in, its result as JSON text out.
-pub struct Op(Box<dyn FnMut(&mut OpContext<'_>, &Json) -> Result<String, AgentError>>);
+/// The body of an operation.
+type Run = Box<dyn FnMut(&mut OpContext<'_>, &Json) -> Result<String, AgentError>>;
+
+/// One operation: its params as parsed JSON in, its result as JSON text out, and the scope it needs.
+pub struct Op {
+    run: Run,
+    scope: Scope,
+}
 
 impl Op {
+    /// A read operation.
     pub fn new(
         run: impl FnMut(&mut OpContext<'_>, &Json) -> Result<String, AgentError> + 'static,
     ) -> Op {
-        Op(Box::new(run))
+        Op {
+            run: Box::new(run),
+            scope: Scope::Read,
+        }
+    }
+
+    /// The same operation, needing another scope.
+    pub fn scope(mut self, scope: Scope) -> Op {
+        self.scope = scope;
+        self
     }
 }
 
@@ -176,15 +199,31 @@ impl std::fmt::Debug for Op {
 }
 
 /// A request waiting in the inbox, with where its answer goes.
-struct Pending {
+#[derive(Debug)]
+pub(crate) struct Pending {
     op: String,
     params: String,
+    /// The session that sent it; none for the host's own, which needs no approval.
+    session: Option<SessionId>,
+    /// Approved by the person, so served without asking again.
+    approved: bool,
     reply: Sender<Result<String, AgentError>>,
 }
 
-type Inbox = Arc<Mutex<VecDeque<Pending>>>;
+/// The inbox and the access state, shared with the transport's thread.
+#[derive(Debug, Default)]
+struct Shared {
+    inbox: VecDeque<Pending>,
+    access: access::Access,
+}
 
-/// Sends requests to a service from any thread.
+type Inbox = Arc<Mutex<Shared>>;
+
+fn lock(inbox: &Inbox) -> std::sync::MutexGuard<'_, Shared> {
+    inbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Sends requests to a service from any thread, opens sessions, and answers approvals.
 #[derive(Clone)]
 pub struct Handle {
     inbox: Inbox,
@@ -197,18 +236,98 @@ impl std::fmt::Debug for Handle {
 }
 
 impl Handle {
-    /// Queues a request; its answer comes at the next frame that serves it.
+    /// Queues the host's own request, which needs no approval; its answer comes at the next frame that
+    /// serves it. Transports send as a session, with [`Handle::send_as`].
     pub fn send(&self, op: &str, params: &str) -> Ticket {
+        self.queue(op, params, None)
+    }
+
+    /// Queues a session's request: reads are served at once, writes and control wait for approval.
+    pub fn send_as(&self, session: SessionId, op: &str, params: &str) -> Ticket {
+        self.queue(op, params, Some(session))
+    }
+
+    fn queue(&self, op: &str, params: &str, session: Option<SessionId>) -> Ticket {
         let (reply, answer) = channel();
-        self.inbox
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push_back(Pending {
-                op: op.to_owned(),
-                params: params.to_owned(),
-                reply,
-            });
+        lock(&self.inbox).inbox.push_back(Pending {
+            op: op.to_owned(),
+            params: params.to_owned(),
+            session,
+            approved: false,
+            reply,
+        });
         Ticket { answer }
+    }
+
+    /// Opens a session, if the token is this run's.
+    pub fn open_session(&self, token: &str, who: &str) -> Result<SessionId, AgentError> {
+        lock(&self.inbox).access.open(token, who)
+    }
+
+    /// Ends a session: its standing allow goes with it, and its waiting approvals are refused.
+    pub fn close_session(&self, session: SessionId) {
+        let mut shared = lock(&self.inbox);
+        shared.access.sessions.remove(&session);
+        let (closed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut shared.access.approvals)
+            .into_iter()
+            .partition(|(a, _)| a.session == session);
+        shared.access.approvals = kept;
+        for (_, pending) in closed {
+            let _ = pending.reply.send(Err(AgentError::Failed {
+                message: "the session closed".to_owned(),
+            }));
+        }
+    }
+
+    /// Ends a session's standing allow for writes.
+    pub fn revoke(&self, session: SessionId) {
+        if let Some(s) = lock(&self.inbox).access.sessions.get_mut(&session) {
+            s.writes_allowed = false;
+        }
+    }
+
+    /// The requests waiting for the person's answer, oldest first.
+    pub fn approvals(&self) -> Vec<Approval> {
+        lock(&self.inbox)
+            .access
+            .approvals
+            .iter()
+            .map(|(a, _)| a.clone())
+            .collect()
+    }
+
+    /// Approves a waiting request; with `allow_session`, a write's session needs no approval for the
+    /// rest of it. A control approval holds for the session either way. The request is served at the
+    /// next frame. False if no request waits under that id.
+    pub fn approve(&self, id: u64, allow_session: bool) -> bool {
+        let mut shared = lock(&self.inbox);
+        let Some(at) = shared.access.approvals.iter().position(|(a, _)| a.id == id) else {
+            return false;
+        };
+        let (approval, mut pending) = shared.access.approvals.remove(at);
+        if let Some(session) = shared.access.sessions.get_mut(&approval.session) {
+            match approval.scope {
+                Scope::Control => session.control_allowed = true,
+                Scope::Write if allow_session => session.writes_allowed = true,
+                _ => {}
+            }
+        }
+        pending.approved = true;
+        shared.inbox.push_front(pending);
+        true
+    }
+
+    /// Denies a waiting request, which is answered as refused. False if none waits under that id.
+    pub fn deny(&self, id: u64) -> bool {
+        let mut shared = lock(&self.inbox);
+        let Some(at) = shared.access.approvals.iter().position(|(a, _)| a.id == id) else {
+            return false;
+        };
+        let (approval, pending) = shared.access.approvals.remove(at);
+        let _ = pending.reply.send(Err(AgentError::Failed {
+            message: format!("the person denied `{}`", approval.op),
+        }));
+        true
     }
 }
 
@@ -266,13 +385,36 @@ impl std::fmt::Debug for Service {
 
 impl Service {
     pub fn new(config: AgentConfig) -> Service {
+        let inbox: Inbox = Arc::default();
+        lock(&inbox).access.token = access::random_token();
         Service {
             config,
             state: AgentState::default(),
             ops: BTreeMap::new(),
-            inbox: Arc::default(),
+            inbox,
             frames: VecDeque::new(),
         }
+    }
+
+    /// This run's token, which a session opens with.
+    pub fn token(&self) -> String {
+        lock(&self.inbox).access.token.clone()
+    }
+
+    /// Writes this run's token to a file in the user's temp folder, readable only by them where the OS
+    /// allows, for an agent's MCP config to point at; returns its path.
+    pub fn write_token_file(&self) -> std::io::Result<std::path::PathBuf> {
+        let path = std::env::temp_dir().join(format!(
+            "agenticengine-agent-{}.token",
+            std::process::id()
+        ));
+        std::fs::write(&path, self.token())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(path)
     }
 
     pub fn config(&self) -> AgentConfig {
@@ -325,37 +467,127 @@ impl Service {
     ) -> ServeReport {
         let began = clock.now_ns();
         self.state.watches.expire(began, self.config.watch_idle_ns);
+        self.time_out_approvals(began);
         let mut report = ServeReport::default();
         loop {
             let used = clock.now_ns().saturating_sub(began);
             if report.served > 0 && used >= self.config.budget_ns {
                 break;
             }
-            let next = self
-                .inbox
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .pop_front();
+            let next = lock(&self.inbox).inbox.pop_front();
             let Some(pending) = next else {
                 break;
             };
-            let answer = self.answer(world, phases, &pending.op, &pending.params, began);
+            let who = match pending.session {
+                None => "host".to_owned(),
+                Some(id) => match lock(&self.inbox).access.sessions.get(&id) {
+                    Some(session) => session.who.clone(),
+                    None => {
+                        let _ = pending.reply.send(Err(AgentError::Failed {
+                            message: "the session closed".to_owned(),
+                        }));
+                        continue;
+                    }
+                },
+            };
+            if self.needs_approval(&pending) {
+                self.ask(world, pending, &who, began);
+                continue;
+            }
+            let answer = self.answer(world, phases, &pending.op, &pending.params, began, who);
             // An agent that stopped waiting isn't an error here.
             let _ = pending.reply.send(answer);
             report.served += 1;
         }
         report.used_ns = clock.now_ns().saturating_sub(began);
         report.over_budget_ns = report.used_ns.saturating_sub(self.config.budget_ns);
-        report.waiting = self
-            .inbox
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len();
+        report.waiting = lock(&self.inbox).inbox.len();
         self.frames.push_back(report);
         if self.frames.len() > FRAMES_KEPT {
             self.frames.pop_front();
         }
         report
+    }
+
+    /// Refuses approvals unanswered for the configured time.
+    fn time_out_approvals(&mut self, now_ns: u64) {
+        let timeout = self.config.approval_timeout_ns;
+        let mut shared = lock(&self.inbox);
+        let (late, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut shared.access.approvals)
+            .into_iter()
+            .partition(|(a, _)| now_ns.saturating_sub(a.asked_ns) > timeout);
+        shared.access.approvals = kept;
+        for (approval, pending) in late {
+            let _ = pending.reply.send(Err(AgentError::Failed {
+                message: format!(
+                    "no answer to the approval for `{}` in {} s",
+                    approval.op,
+                    timeout / 1_000_000_000
+                ),
+            }));
+        }
+    }
+
+    /// Whether a session's request waits for the person: a write without a standing allow, or control
+    /// not yet granted. The host's own requests and approved ones never wait.
+    fn needs_approval(&self, pending: &Pending) -> bool {
+        let Some(session) = pending.session else {
+            return false;
+        };
+        if pending.approved {
+            return false;
+        }
+        let Some(op) = self.ops.get(&pending.op) else {
+            return false;
+        };
+        let shared = lock(&self.inbox);
+        let Some(s) = shared.access.sessions.get(&session) else {
+            return false;
+        };
+        match op.scope {
+            Scope::Read => false,
+            Scope::Write => !s.writes_allowed,
+            Scope::Control => !s.control_allowed,
+        }
+    }
+
+    /// Files a request for the person's answer, with a summary from a dry run when it's a commit.
+    fn ask(&mut self, world: &mut World, pending: Pending, who: &str, now_ns: u64) {
+        let scope = self.ops.get(&pending.op).map_or(Scope::Read, |op| op.scope);
+        let diff = if pending.op == "tx.commit" {
+            json::parse(&pending.params)
+                .ok()
+                .and_then(|p| p.get("edits").cloned())
+                .and_then(|edits| world.preview_edits(&edits).ok())
+        } else {
+            None
+        };
+        let summary = match &diff {
+            Some(diff) => access::summarize(&pending.op, who, diff),
+            None => format!("{who} asks to {}", pending.op),
+        };
+        let mut shared = lock(&self.inbox);
+        let id = shared.access.next_approval;
+        shared.access.next_approval += 1;
+        let session = pending.session.expect("only sessions ask");
+        shared.access.approvals.push((
+            Approval {
+                id,
+                session,
+                who: who.to_owned(),
+                op: pending.op.clone(),
+                scope,
+                summary,
+                diff,
+                asked_ns: now_ns,
+            },
+            pending,
+        ));
+    }
+
+    /// The requests waiting for the person's answer, for the game window's prompt.
+    pub fn approvals(&self) -> Vec<Approval> {
+        self.handle().approvals()
     }
 
     /// One request's answer, within the limits.
@@ -366,6 +598,7 @@ impl Service {
         op: &str,
         params: &str,
         now_ns: u64,
+        who: String,
     ) -> Result<String, AgentError> {
         let limits = self.config.limits;
         if params.len() > limits.request_bytes {
@@ -393,8 +626,9 @@ impl Service {
             config: self.config,
             state: &mut self.state,
             now_ns,
+            who,
         };
-        let result = (run.0)(&mut context, &params)?;
+        let result = (run.run)(&mut context, &params)?;
         if result.len() > limits.response_bytes {
             return Err(AgentError::ResponseTooLarge {
                 limit: limits.response_bytes,
