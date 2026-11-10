@@ -1,0 +1,179 @@
+cargo:rerun-if-changed=src/flecs.h
+cargo:rerun-if-changed=src/flecs.c
+cargo:rerun-if-changed=src/flecs_rust.h
+cargo:rerun-if-changed=src/flecs_rust.c
+cargo:rerun-if-changed=build.rs
+cargo:rerun-if-env-changed=CC_FORCE_DISABLE
+CC_FORCE_DISABLE = None
+cargo:rerun-if-env-changed=CC_PREFER_CLANG_CL_OVER_MSVC
+CC_PREFER_CLANG_CL_OVER_MSVC = None
+cargo:rerun-if-env-changed=VCINSTALLDIR
+VCINSTALLDIR = None
+cargo:rerun-if-env-changed=VSTEL_MSBuildProjectFullPath
+VSTEL_MSBuildProjectFullPath = None
+cargo:rerun-if-env-changed=VCToolsVersion
+VCToolsVersion = None
+cargo:rerun-if-env-changed=VSCMD_ARG_VCVARS_SPECTRE
+VSCMD_ARG_VCVARS_SPECTRE = None
+cargo:rerun-if-env-changed=WindowsSdkDir
+WindowsSdkDir = None
+cargo:rerun-if-env-changed=WindowsSDKVersion
+WindowsSDKVersion = None
+cargo:rerun-if-env-changed=LIB
+LIB = None
+PATH = Some(C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release;C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps;C:\Users\jgodowns\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\lib\rustlib\x86_64-pc-windows-msvc\lib;C:\Users\jgodowns\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\local\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\bin;C:\Users\jgodowns\bin;C:\Program Files\PowerShell\7;C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin;C:\Python313\Scripts;C:\Python313;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Microsoft VS Code\bin;C:\Users\jgodowns\AppData\Local\Programs\cursor\resources\app\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files (x86)\HybridConnectionManager\CLI;C:\Program Files\Docker\Docker\resources\bin;C:\Program Files\PuTTY;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit;C:\Program Files\Git LFS;C:\Program Files\WireGuard;C:\Program Files\PowerShell\7;C:\Users\jgodowns\.cargo\bin;C:\Users\jgodowns\scoop\shims;C:\Program Files\PowerShell\7;C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin;C:\Python313\Scripts;C:\Python313;C:\WINDOWS\system32;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\Program Files\Microsoft VS Code\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files (x86)\HybridConnectionManager\CLI;C:\Program Files\Docker\Docker\resources\bin;C:\WINDOWS\system32;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files\PowerShell\7;C:\Program Files\Git LFS;C:\Users\jgodowns\scoop\shims;C:\Python313\Scripts;C:\Python313;C:\Program Files\Microsoft VS Code\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files\Docker\Docker\resources\bin;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files\PowerShell\7;C:\Program Files\Git LFS;C:\Users\jgodowns\.dotnet\tools;C:\Users\jgodowns\AppData\Local\pnpm;C:\ProgramData\chocolatey\lib\gcloudsdk\tools\google-cloud-sdk\bin;C:\Program Files\Git\usr\bin;C:\Users\jgodowns\AppData\Local\Programs\Antigravity\bin;C:\Users\jgodowns\.dotnet\tools;C:\Users\jgodowns\AppData\Local\pnpm;C:\Users\jgodowns\AppData\Local\Programs\Antigravity\bin;C:\Users\jgodowns\scoop\apps\godot\4.6.1;C:\Users\jgodowns\AppData\Roaming\npm\bin;C:\Users\jgodowns\AppData\Roaming\npm;C:\Users\jgodowns\.local\bin;C:\Users\jgodowns\AppData\Local\butler;C:\Users\jgodowns\AppData\Local\Programs\cursor\resources\app\bin;C:\Program Files\Git\usr\bin\vendor_perl;C:\Program Files\Git\usr\bin\core_perl;C:\Users\jgodowns\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\bin)
+cargo:rerun-if-env-changed=INCLUDE
+INCLUDE = None
+VCToolsVersion = None
+cargo:rerun-if-env-changed=CC_x86_64-pc-windows-msvc
+CC_x86_64-pc-windows-msvc = None
+cargo:rerun-if-env-changed=CC_x86_64_pc_windows_msvc
+CC_x86_64_pc_windows_msvc = None
+cargo:rerun-if-env-changed=HOST_CC
+HOST_CC = None
+cargo:rerun-if-env-changed=CC
+CC = None
+cargo:rerun-if-env-changed=EXTERNAL_INCLUDE
+cargo:rerun-if-env-changed=CL
+cargo:rerun-if-env-changed=_CL_
+cargo:rerun-if-env-changed=LIBPATH
+cargo:rerun-if-env-changed=CRATE_CC_NO_DEFAULTS
+CRATE_CC_NO_DEFAULTS = None
+cargo:rerun-if-env-changed=CFLAGS
+CFLAGS = None
+cargo:rerun-if-env-changed=HOST_CFLAGS
+HOST_CFLAGS = None
+cargo:rerun-if-env-changed=CFLAGS_x86_64_pc_windows_msvc
+CFLAGS_x86_64_pc_windows_msvc = None
+cargo:rerun-if-env-changed=CFLAGS_x86_64-pc-windows-msvc
+CFLAGS_x86_64-pc-windows-msvc = None
+cargo:rerun-if-env-changed=CC_ENABLE_DEBUG_OUTPUT
+flecs_rust.c
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(36381): warning C4310: cast truncates constant value
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(36382): warning C4310: cast truncates constant value
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(36509): warning C4310: cast truncates constant value
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(36520): warning C4310: cast truncates constant value
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(36541): warning C4310: cast truncates constant value
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(36670): warning C4310: cast truncates constant value
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(36673): warning C4310: cast truncates constant value
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(36718): warning C4310: cast truncates constant value
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(36721): warning C4310: cast truncates constant value
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(36756): warning C4310: cast truncates constant value
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(36757): warning C4310: cast truncates constant value
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(62926): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63028): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63067): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63121): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63433): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63484): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63537): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63651): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63686): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63744): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63786): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63797): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63810): warning C4127: conditional expression is constant
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(77451): warning C4310: cast truncates constant value
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(4038) : warning C4702: unreachable code
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(62877) : warning C4702: unreachable code
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(8999) : warning C4702: unreachable code
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(9004) : warning C4702: unreachable code
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63109) : warning C4702: unreachable code
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(62982) : warning C4702: unreachable code
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63055) : warning C4702: unreachable code
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(63818) : warning C4702: unreachable code
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(83894) : warning C4702: unreachable code
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\flecs_ecs_sys-0.2.1\src\flecs.c(87027) : warning C4702: unreachable code
+CC_FORCE_DISABLE = None
+cargo:rerun-if-env-changed=AR_x86_64-pc-windows-msvc
+AR_x86_64-pc-windows-msvc = None
+cargo:rerun-if-env-changed=AR_x86_64_pc_windows_msvc
+AR_x86_64_pc_windows_msvc = None
+cargo:rerun-if-env-changed=HOST_AR
+HOST_AR = None
+cargo:rerun-if-env-changed=AR
+AR = None
+CC_PREFER_CLANG_CL_OVER_MSVC = None
+VCINSTALLDIR = None
+VSTEL_MSBuildProjectFullPath = None
+VCToolsVersion = None
+VSCMD_ARG_VCVARS_SPECTRE = None
+WindowsSdkDir = None
+WindowsSDKVersion = None
+LIB = None
+PATH = Some(C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release;C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps;C:\Users\jgodowns\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\lib\rustlib\x86_64-pc-windows-msvc\lib;C:\Users\jgodowns\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\local\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\bin;C:\Users\jgodowns\bin;C:\Program Files\PowerShell\7;C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin;C:\Python313\Scripts;C:\Python313;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Microsoft VS Code\bin;C:\Users\jgodowns\AppData\Local\Programs\cursor\resources\app\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files (x86)\HybridConnectionManager\CLI;C:\Program Files\Docker\Docker\resources\bin;C:\Program Files\PuTTY;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit;C:\Program Files\Git LFS;C:\Program Files\WireGuard;C:\Program Files\PowerShell\7;C:\Users\jgodowns\.cargo\bin;C:\Users\jgodowns\scoop\shims;C:\Program Files\PowerShell\7;C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin;C:\Python313\Scripts;C:\Python313;C:\WINDOWS\system32;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\Program Files\Microsoft VS Code\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files (x86)\HybridConnectionManager\CLI;C:\Program Files\Docker\Docker\resources\bin;C:\WINDOWS\system32;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files\PowerShell\7;C:\Program Files\Git LFS;C:\Users\jgodowns\scoop\shims;C:\Python313\Scripts;C:\Python313;C:\Program Files\Microsoft VS Code\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files\Docker\Docker\resources\bin;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files\PowerShell\7;C:\Program Files\Git LFS;C:\Users\jgodowns\.dotnet\tools;C:\Users\jgodowns\AppData\Local\pnpm;C:\ProgramData\chocolatey\lib\gcloudsdk\tools\google-cloud-sdk\bin;C:\Program Files\Git\usr\bin;C:\Users\jgodowns\AppData\Local\Programs\Antigravity\bin;C:\Users\jgodowns\.dotnet\tools;C:\Users\jgodowns\AppData\Local\pnpm;C:\Users\jgodowns\AppData\Local\Programs\Antigravity\bin;C:\Users\jgodowns\scoop\apps\godot\4.6.1;C:\Users\jgodowns\AppData\Roaming\npm\bin;C:\Users\jgodowns\AppData\Roaming\npm;C:\Users\jgodowns\.local\bin;C:\Users\jgodowns\AppData\Local\butler;C:\Users\jgodowns\AppData\Local\Programs\cursor\resources\app\bin;C:\Program Files\Git\usr\bin\vendor_perl;C:\Program Files\Git\usr\bin\core_perl;C:\Users\jgodowns\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\bin)
+INCLUDE = None
+VCToolsVersion = None
+CC_x86_64-pc-windows-msvc = None
+CC_x86_64_pc_windows_msvc = None
+HOST_CC = None
+CC = None
+VCINSTALLDIR = None
+VSTEL_MSBuildProjectFullPath = None
+VCToolsVersion = None
+VSCMD_ARG_VCVARS_SPECTRE = None
+WindowsSdkDir = None
+WindowsSDKVersion = None
+LIB = None
+PATH = Some(C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release;C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps;C:\Users\jgodowns\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\lib\rustlib\x86_64-pc-windows-msvc\lib;C:\Users\jgodowns\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\local\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\bin;C:\Users\jgodowns\bin;C:\Program Files\PowerShell\7;C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin;C:\Python313\Scripts;C:\Python313;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Microsoft VS Code\bin;C:\Users\jgodowns\AppData\Local\Programs\cursor\resources\app\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files (x86)\HybridConnectionManager\CLI;C:\Program Files\Docker\Docker\resources\bin;C:\Program Files\PuTTY;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit;C:\Program Files\Git LFS;C:\Program Files\WireGuard;C:\Program Files\PowerShell\7;C:\Users\jgodowns\.cargo\bin;C:\Users\jgodowns\scoop\shims;C:\Program Files\PowerShell\7;C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin;C:\Python313\Scripts;C:\Python313;C:\WINDOWS\system32;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\Program Files\Microsoft VS Code\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files (x86)\HybridConnectionManager\CLI;C:\Program Files\Docker\Docker\resources\bin;C:\WINDOWS\system32;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files\PowerShell\7;C:\Program Files\Git LFS;C:\Users\jgodowns\scoop\shims;C:\Python313\Scripts;C:\Python313;C:\Program Files\Microsoft VS Code\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files\Docker\Docker\resources\bin;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files\PowerShell\7;C:\Program Files\Git LFS;C:\Users\jgodowns\.dotnet\tools;C:\Users\jgodowns\AppData\Local\pnpm;C:\ProgramData\chocolatey\lib\gcloudsdk\tools\google-cloud-sdk\bin;C:\Program Files\Git\usr\bin;C:\Users\jgodowns\AppData\Local\Programs\Antigravity\bin;C:\Users\jgodowns\.dotnet\tools;C:\Users\jgodowns\AppData\Local\pnpm;C:\Users\jgodowns\AppData\Local\Programs\Antigravity\bin;C:\Users\jgodowns\scoop\apps\godot\4.6.1;C:\Users\jgodowns\AppData\Roaming\npm\bin;C:\Users\jgodowns\AppData\Roaming\npm;C:\Users\jgodowns\.local\bin;C:\Users\jgodowns\AppData\Local\butler;C:\Users\jgodowns\AppData\Local\Programs\cursor\resources\app\bin;C:\Program Files\Git\usr\bin\vendor_perl;C:\Program Files\Git\usr\bin\core_perl;C:\Users\jgodowns\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\bin)
+INCLUDE = None
+VCToolsVersion = None
+cargo:rerun-if-env-changed=ARFLAGS
+ARFLAGS = None
+cargo:rerun-if-env-changed=HOST_ARFLAGS
+HOST_ARFLAGS = None
+cargo:rerun-if-env-changed=ARFLAGS_x86_64_pc_windows_msvc
+ARFLAGS_x86_64_pc_windows_msvc = None
+cargo:rerun-if-env-changed=ARFLAGS_x86_64-pc-windows-msvc
+ARFLAGS_x86_64-pc-windows-msvc = None
+AR_x86_64-pc-windows-msvc = None
+AR_x86_64_pc_windows_msvc = None
+HOST_AR = None
+AR = None
+CC_PREFER_CLANG_CL_OVER_MSVC = None
+VCINSTALLDIR = None
+VSTEL_MSBuildProjectFullPath = None
+VCToolsVersion = None
+VSCMD_ARG_VCVARS_SPECTRE = None
+WindowsSdkDir = None
+WindowsSDKVersion = None
+LIB = None
+PATH = Some(C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release;C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps;C:\Users\jgodowns\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\lib\rustlib\x86_64-pc-windows-msvc\lib;C:\Users\jgodowns\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\local\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\bin;C:\Users\jgodowns\bin;C:\Program Files\PowerShell\7;C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin;C:\Python313\Scripts;C:\Python313;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Microsoft VS Code\bin;C:\Users\jgodowns\AppData\Local\Programs\cursor\resources\app\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files (x86)\HybridConnectionManager\CLI;C:\Program Files\Docker\Docker\resources\bin;C:\Program Files\PuTTY;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit;C:\Program Files\Git LFS;C:\Program Files\WireGuard;C:\Program Files\PowerShell\7;C:\Users\jgodowns\.cargo\bin;C:\Users\jgodowns\scoop\shims;C:\Program Files\PowerShell\7;C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin;C:\Python313\Scripts;C:\Python313;C:\WINDOWS\system32;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\Program Files\Microsoft VS Code\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files (x86)\HybridConnectionManager\CLI;C:\Program Files\Docker\Docker\resources\bin;C:\WINDOWS\system32;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files\PowerShell\7;C:\Program Files\Git LFS;C:\Users\jgodowns\scoop\shims;C:\Python313\Scripts;C:\Python313;C:\Program Files\Microsoft VS Code\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files\Docker\Docker\resources\bin;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files\PowerShell\7;C:\Program Files\Git LFS;C:\Users\jgodowns\.dotnet\tools;C:\Users\jgodowns\AppData\Local\pnpm;C:\ProgramData\chocolatey\lib\gcloudsdk\tools\google-cloud-sdk\bin;C:\Program Files\Git\usr\bin;C:\Users\jgodowns\AppData\Local\Programs\Antigravity\bin;C:\Users\jgodowns\.dotnet\tools;C:\Users\jgodowns\AppData\Local\pnpm;C:\Users\jgodowns\AppData\Local\Programs\Antigravity\bin;C:\Users\jgodowns\scoop\apps\godot\4.6.1;C:\Users\jgodowns\AppData\Roaming\npm\bin;C:\Users\jgodowns\AppData\Roaming\npm;C:\Users\jgodowns\.local\bin;C:\Users\jgodowns\AppData\Local\butler;C:\Users\jgodowns\AppData\Local\Programs\cursor\resources\app\bin;C:\Program Files\Git\usr\bin\vendor_perl;C:\Program Files\Git\usr\bin\core_perl;C:\Users\jgodowns\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\bin)
+INCLUDE = None
+VCToolsVersion = None
+CC_x86_64-pc-windows-msvc = None
+CC_x86_64_pc_windows_msvc = None
+HOST_CC = None
+CC = None
+VCINSTALLDIR = None
+VSTEL_MSBuildProjectFullPath = None
+VCToolsVersion = None
+VSCMD_ARG_VCVARS_SPECTRE = None
+WindowsSdkDir = None
+WindowsSDKVersion = None
+LIB = None
+PATH = Some(C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release;C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps;C:\Users\jgodowns\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\lib\rustlib\x86_64-pc-windows-msvc\lib;C:\Users\jgodowns\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\local\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\bin;C:\Users\jgodowns\bin;C:\Program Files\PowerShell\7;C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin;C:\Python313\Scripts;C:\Python313;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Microsoft VS Code\bin;C:\Users\jgodowns\AppData\Local\Programs\cursor\resources\app\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files (x86)\HybridConnectionManager\CLI;C:\Program Files\Docker\Docker\resources\bin;C:\Program Files\PuTTY;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit;C:\Program Files\Git LFS;C:\Program Files\WireGuard;C:\Program Files\PowerShell\7;C:\Users\jgodowns\.cargo\bin;C:\Users\jgodowns\scoop\shims;C:\Program Files\PowerShell\7;C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin;C:\Python313\Scripts;C:\Python313;C:\WINDOWS\system32;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\Program Files\Microsoft VS Code\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files (x86)\HybridConnectionManager\CLI;C:\Program Files\Docker\Docker\resources\bin;C:\WINDOWS\system32;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files\PowerShell\7;C:\Program Files\Git LFS;C:\Users\jgodowns\scoop\shims;C:\Python313\Scripts;C:\Python313;C:\Program Files\Microsoft VS Code\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files\Docker\Docker\resources\bin;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files\PowerShell\7;C:\Program Files\Git LFS;C:\Users\jgodowns\.dotnet\tools;C:\Users\jgodowns\AppData\Local\pnpm;C:\ProgramData\chocolatey\lib\gcloudsdk\tools\google-cloud-sdk\bin;C:\Program Files\Git\usr\bin;C:\Users\jgodowns\AppData\Local\Programs\Antigravity\bin;C:\Users\jgodowns\.dotnet\tools;C:\Users\jgodowns\AppData\Local\pnpm;C:\Users\jgodowns\AppData\Local\Programs\Antigravity\bin;C:\Users\jgodowns\scoop\apps\godot\4.6.1;C:\Users\jgodowns\AppData\Roaming\npm\bin;C:\Users\jgodowns\AppData\Roaming\npm;C:\Users\jgodowns\.local\bin;C:\Users\jgodowns\AppData\Local\butler;C:\Users\jgodowns\AppData\Local\Programs\cursor\resources\app\bin;C:\Program Files\Git\usr\bin\vendor_perl;C:\Program Files\Git\usr\bin\core_perl;C:\Users\jgodowns\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\bin)
+INCLUDE = None
+VCToolsVersion = None
+ARFLAGS = None
+HOST_ARFLAGS = None
+ARFLAGS_x86_64_pc_windows_msvc = None
+ARFLAGS_x86_64-pc-windows-msvc = None
+CC_PREFER_CLANG_CL_OVER_MSVC = None
+VCINSTALLDIR = None
+VSTEL_MSBuildProjectFullPath = None
+VCToolsVersion = None
+VSCMD_ARG_VCVARS_SPECTRE = None
+WindowsSdkDir = None
+WindowsSDKVersion = None
+LIB = None
+PATH = Some(C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release;C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps;C:\Users\jgodowns\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\lib\rustlib\x86_64-pc-windows-msvc\lib;C:\Users\jgodowns\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\local\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\usr\bin;C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\bin;C:\Users\jgodowns\bin;C:\Program Files\PowerShell\7;C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin;C:\Python313\Scripts;C:\Python313;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Microsoft VS Code\bin;C:\Users\jgodowns\AppData\Local\Programs\cursor\resources\app\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files (x86)\HybridConnectionManager\CLI;C:\Program Files\Docker\Docker\resources\bin;C:\Program Files\PuTTY;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit;C:\Program Files\Git LFS;C:\Program Files\WireGuard;C:\Program Files\PowerShell\7;C:\Users\jgodowns\.cargo\bin;C:\Users\jgodowns\scoop\shims;C:\Program Files\PowerShell\7;C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin;C:\Python313\Scripts;C:\Python313;C:\WINDOWS\system32;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\Program Files\Microsoft VS Code\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files (x86)\HybridConnectionManager\CLI;C:\Program Files\Docker\Docker\resources\bin;C:\WINDOWS\system32;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files\PowerShell\7;C:\Program Files\Git LFS;C:\Users\jgodowns\scoop\shims;C:\Python313\Scripts;C:\Python313;C:\Program Files\Microsoft VS Code\bin;C:\Program Files\nodejs;C:\ProgramData\chocolatey\bin;C:\Program Files\Microsoft SQL Server\150\Tools\Binn;C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn;C:\Program Files\Docker\Docker\resources\bin;C:\WINDOWS\System32\OpenSSH;C:\Program Files\Go\bin;C:\Program Files\dotnet;C:\Program Files\PowerShell\7;C:\Program Files\Git LFS;C:\Users\jgodowns\.dotnet\tools;C:\Users\jgodowns\AppData\Local\pnpm;C:\ProgramData\chocolatey\lib\gcloudsdk\tools\google-cloud-sdk\bin;C:\Program Files\Git\usr\bin;C:\Users\jgodowns\AppData\Local\Programs\Antigravity\bin;C:\Users\jgodowns\.dotnet\tools;C:\Users\jgodowns\AppData\Local\pnpm;C:\Users\jgodowns\AppData\Local\Programs\Antigravity\bin;C:\Users\jgodowns\scoop\apps\godot\4.6.1;C:\Users\jgodowns\AppData\Roaming\npm\bin;C:\Users\jgodowns\AppData\Roaming\npm;C:\Users\jgodowns\.local\bin;C:\Users\jgodowns\AppData\Local\butler;C:\Users\jgodowns\AppData\Local\Programs\cursor\resources\app\bin;C:\Program Files\Git\usr\bin\vendor_perl;C:\Program Files\Git\usr\bin\core_perl;C:\Users\jgodowns\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\bin)
+INCLUDE = None
+VCToolsVersion = None
+CC_x86_64-pc-windows-msvc = None
+CC_x86_64_pc_windows_msvc = None
+HOST_CC = None
+CC = None
+cargo:rustc-link-search=native=C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\atlmfc\lib\x64
+cargo:rustc-link-lib=static=flecs
+cargo:rustc-link-search=native=C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\build\flecs_ecs_sys-fd968578efcf169d\out

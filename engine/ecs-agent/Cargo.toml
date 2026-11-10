@@ -1,0 +1,13 @@
+[package]
+name = "engine-ecs-agent"
+version = "0.1.0"
+description = "The live agent API: requests served at a frame's sync point within a budget, over MCP in dev builds"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The world agents read and edit, and its JSON reader (`DECISIONS.md`, "ECS Phase 4 plan").
+engine-ecs = { path = "../ecs" }
+# The clock the per-frame budget is measured with.
+engine-platform = { path = "../platform" }

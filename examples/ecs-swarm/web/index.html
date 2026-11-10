@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ECS Swarm</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <script type="module">
+    // Runs the swarm, or with `?check`, the threaded build's check, reporting on `window.__ecsCheck` for
+    // `cargo xtask web-ecs`. `?threaded=<url>` overrides where the threaded build is, to test falling back,
+    // and `&worker_panic` panics on a worker, to test that the page finds out.
+    import { loadEngine } from './ecs-loader.js';
+
+    const params = new URLSearchParams(location.search);
+    const report = (fields) => {
+      window.__ecsCheck = Object.entries(fields).map(([k, v]) => `${k}=${v}`).join(';');
+    };
+    const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+    try {
+      const { glue, build, reason } = await loadEngine('ecs_swarm', {
+        threadedUrl: params.get('threaded') ?? undefined,
+      });
+      if (params.has('check')) {
+        const threads = glue.prepare_check();
+        // Workers only start once this event loop runs, so give it the chance.
+        const begun = performance.now();
+        while (glue.check_threads_started() < threads && performance.now() - begun < 30000) {
+          await pause(5);
+        }
+        const started = glue.check_threads_started();
+        if (params.has('worker_panic')) {
+          glue.run_worker_panic();
+        }
+        const before = performance.now();
+        const result = glue.run_check();
+        const ms = (performance.now() - before).toFixed(1);
+        report({
+          build,
+          reason,
+          isolated: self.crossOriginIsolated,
+          threads,
+          started,
+          worker_error: globalThis.__ecsWorkerError ?? '',
+          ms,
+          result,
+        });
+      } else {
+        glue.start_swarm();
+      }
+    } catch (error) {
+      report({ error });
+    }
+  </script>
+</body>
+</html>

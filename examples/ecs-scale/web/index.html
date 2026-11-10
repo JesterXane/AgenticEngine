@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ECS Every target, every tier</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <script type="module">
+    // `?scene=village|churn|pooled&size=<n>&stop=<frames>`: one scene at one size, held at a frame, for
+    // `cargo xtask web-scale` to draw. The running scene is on `window.__showcase`, for it to wait on.
+    import { loadEngine } from './ecs-loader.js';
+
+    const params = new URLSearchParams(location.search);
+    try {
+      const { glue, build } = await loadEngine('ecs_scale');
+      window.__showcase = glue;
+      window.__showcaseBuild = build;
+      glue.start_scale(
+        params.get('scene') ?? 'village',
+        Number(params.get('size') ?? '10000'),
+        Number(params.get('stop') ?? '0'),
+      );
+    } catch (error) {
+      // winit's web event loop returns control by throwing, which isn't a failure.
+      if (!String(error).includes('Using exceptions for control flow')) {
+        window.__ecsCheck = `error=${error}`;
+      }
+    }
+  </script>
+</body>
+</html>

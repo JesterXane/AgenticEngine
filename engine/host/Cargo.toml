@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 engine-core = { path = "../core" }
+# Threaded web builds start the ECS's workers from script (`DECISIONS.md`, "ECS on the web, step 8").
+engine-ecs = { path = "../ecs" }
 engine-platform = { path = "../platform" }
 # Without runtime text: a game turns it on through its own engine-render dependency.
 engine-render = { path = "../render", default-features = false }

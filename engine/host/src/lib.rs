@@ -24,6 +24,7 @@ pub mod unsupported;
 mod web_storage;
 #[cfg(target_arch = "wasm32")]
 pub mod web_fetch;
+pub mod web_threads;
 
 pub use app::run;
 pub use audio::{AudioInfo, AudioSetup};

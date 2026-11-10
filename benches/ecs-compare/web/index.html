@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ECS Benchmarks</title>
+  <style>
+    html, body { margin: 0; background: #111; color: #ddd; font: 14px monospace; }
+    pre { padding: 16px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <pre id="out">running…</pre>
+  <script type="module">
+    // One mode at one size a load (`DECISIONS.md`, "ECS Phase 7 step 4"):
+    // `?mode=main|snapshots|budgets|scheduling&size=<n>[&rounds=<n>]`. The run starts after the page has
+    // loaded, so the driver's navigation returns first; it blocks the page until done, then the report
+    // lands on `window.__benchText` and the build on `window.__benchBuild` for `cargo xtask bench-ecs-web`.
+    import { loadEngine } from './ecs-loader.js';
+
+    const params = new URLSearchParams(location.search);
+    const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+    const show = (text) => { document.getElementById('out').textContent = text; };
+
+    addEventListener('load', async () => {
+      await pause(50);
+      let build = 'none';
+      try {
+        const loaded = await loadEngine('ecs_compare');
+        build = loaded.build;
+        loaded.glue.prepare();
+        // Give a threaded build's first workers the event loop once before the run takes it.
+        await pause(50);
+        const text = loaded.glue.run_suite(
+          params.get('mode') ?? 'main',
+          Number(params.get('size') ?? '10000'),
+          Number(params.get('rounds') ?? '0'),
+        );
+        show(text);
+        window.__benchBuild = build;
+        window.__benchText = text;
+      } catch (error) {
+        // A size past the browser's memory ends here, with what the engine said.
+        const text = `ERROR ${error}`;
+        show(text);
+        window.__benchBuild = build;
+        window.__benchText = text;
+      }
+    });
+  </script>
+</body>
+</html>

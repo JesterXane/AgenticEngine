@@ -1,0 +1,9 @@
+C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps\bevy_ecs_macro_logic-7f514a76fa56d182.d: C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\bevy_ecs_macro_logic-0.20.1\src\lib.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\bevy_ecs_macro_logic-0.20.1\src\component.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\bevy_ecs_macro_logic-0.20.1\src\map_entities.rs
+
+C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps\libbevy_ecs_macro_logic-7f514a76fa56d182.rlib: C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\bevy_ecs_macro_logic-0.20.1\src\lib.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\bevy_ecs_macro_logic-0.20.1\src\component.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\bevy_ecs_macro_logic-0.20.1\src\map_entities.rs
+
+C:\Users\jgodowns\Desktop\AgenticEngine\.claude\worktrees\ecs\benches\ecs-compare\target\release\deps\libbevy_ecs_macro_logic-7f514a76fa56d182.rmeta: C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\bevy_ecs_macro_logic-0.20.1\src\lib.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\bevy_ecs_macro_logic-0.20.1\src\component.rs C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\bevy_ecs_macro_logic-0.20.1\src\map_entities.rs
+
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\bevy_ecs_macro_logic-0.20.1\src\lib.rs:
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\bevy_ecs_macro_logic-0.20.1\src\component.rs:
+C:\Users\jgodowns\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\bevy_ecs_macro_logic-0.20.1\src\map_entities.rs:

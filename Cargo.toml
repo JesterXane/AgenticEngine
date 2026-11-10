@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["engine/agent", "engine/audio", "engine/audio-worklet", "engine/behavior", "engine/core", "engine/host", "engine/physics", "engine/platform", "engine/render", "engine/testkit", "engine/ui", "examples/host-demo", "examples/gi-level", "examples/glassworks", "examples/look-test", "examples/sample-game", "xtask"]
+members = ["engine/agent", "engine/audio", "engine/audio-worklet", "engine/behavior", "engine/core", "engine/ecs", "engine/ecs-agent", "engine/ecs-derive", "engine/host", "engine/physics", "engine/platform", "engine/reload", "engine/render", "engine/testkit", "engine/ui", "examples/ecs-agent", "examples/ecs-crowd", "examples/ecs-family", "examples/ecs-hotreload", "examples/ecs-hotreload/systems", "examples/ecs-rewind", "examples/ecs-scale", "examples/ecs-swarm", "examples/gi-level", "examples/glassworks", "examples/host-demo", "examples/look-test", "examples/sample-game", "xtask"]
+# Its own workspace, so the libraries it compares against never reach a game or the full suite.
+exclude = ["benches/ecs-compare"]
 
 [workspace.package]
 edition = "2024"

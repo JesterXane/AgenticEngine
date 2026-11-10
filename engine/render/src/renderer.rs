@@ -125,6 +125,9 @@ pub struct Overlay {
     pub corner: Corner,
 }
 
+/// The timing overlay's distance from the frame's edges, in logical pixels, unless a game sets another.
+pub const DEFAULT_OVERLAY_MARGIN: f64 = 4.0;
+
 /// MSAA samples unless the game picks 1.
 pub const DEFAULT_SAMPLES: u32 = 4;
 
@@ -5086,6 +5089,8 @@ pub struct Renderer {
     cpu_history: VecDeque<f64>,
     gpu_history: VecDeque<f64>,
     overlay: Option<Overlay>,
+    /// How far the overlay sits from the frame's edges, in logical pixels.
+    overlay_margin: f64,
     overlay_text: Option<String>,
     /// Each loaded texture's alpha mask, for the coverage report.
     masks: HashMap<TextureId, Mask>,
@@ -5581,6 +5586,7 @@ impl Renderer {
             cpu_history: VecDeque::new(),
             gpu_history: VecDeque::new(),
             overlay: None,
+            overlay_margin: DEFAULT_OVERLAY_MARGIN,
             overlay_text: None,
             masks: HashMap::new(),
             edges: HashMap::new(),
@@ -7610,6 +7616,12 @@ impl Renderer {
         }
     }
 
+    /// How far the timing overlay sits from the frame's edges, in logical pixels:
+    /// [`DEFAULT_OVERLAY_MARGIN`] until a game sets another (`DECISIONS.md`, "ECS Family tree fixes").
+    pub fn set_overlay_margin(&mut self, margin: f64) {
+        self.overlay_margin = margin;
+    }
+
     /// Shows or hides the timing overlay. Its font must be a baked MSDF font.
     pub fn set_overlay(&mut self, overlay: Option<Overlay>) -> Result<(), String> {
         if let Some(o) = &overlay
@@ -7679,9 +7691,9 @@ impl Renderer {
             color: Color::BLACK,
         });
         if let Ok(laid_out) = layout(font, &spec) {
-            const MARGIN: f64 = 4.0;
-            let x = if right { viewport.0 - MARGIN } else { MARGIN };
-            let y = if bottom { viewport.1 - MARGIN } else { MARGIN };
+            let margin = self.overlay_margin;
+            let x = if right { viewport.0 - margin } else { margin };
+            let y = if bottom { viewport.1 - margin } else { margin };
             let node = crate::transform::Affine {
                 m: [1.0, 0.0, 0.0, 1.0, x, y],
             };

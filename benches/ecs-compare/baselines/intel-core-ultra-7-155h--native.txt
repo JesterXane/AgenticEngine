@@ -1,0 +1,10 @@
+insert 10000 56.760
+insert 100000 56.506
+insert-batch 10000 14.970
+insert-batch 100000 23.326
+iterate 10000 0.384
+iterate 100000 1.389
+fragmented 520 0.539
+add-remove 10000 44.365
+toggle-vs-add-remove 10000 4.905
+commands-coalesced 10000 46.517

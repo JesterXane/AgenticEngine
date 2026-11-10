@@ -1,0 +1,42 @@
+[package]
+name = "ecs-rewind"
+version = "0.1.0"
+description = "ECS Phase 3's showcase, Rewind: a market from trait templates, scrubbed back and forward, diffed, resumed into another future, saved, migrated and linted"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib for the web builds (`cargo xtask web-rewind`), rlib for the native binaries and the tests.
+crate-type = ["cdylib", "rlib"]
+
+# Named apart from the library: on Windows both would otherwise write ecs_rewind.pdb.
+[[bin]]
+name = "ecs-rewind-window"
+path = "src/main.rs"
+
+# Real renders of each stage.
+[[bin]]
+name = "ecs-rewind-shots"
+path = "src/shots.rs"
+
+[features]
+# The web page's entry points; a crate building its own page on the market turns them off, since two
+# crates can't export the same names (`examples/ecs-agent`).
+default = ["page"]
+page = []
+
+[dependencies]
+engine-core = { path = "../../engine/core" }
+# The rewind ring is dev-only, behind a feature the showcase turns on (`DECISIONS.md`, "ECS rewind,
+# step 9").
+engine-ecs = { path = "../../engine/ecs", features = ["rewind"] }
+engine-host = { path = "../../engine/host" }
+engine-platform = { path = "../../engine/platform" }
+engine-render = { path = "../../engine/render", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"

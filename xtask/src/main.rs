@@ -17,6 +17,7 @@ mod sha256;
 mod test_runner;
 mod tools;
 mod web;
+mod web_threads;
 mod zip;
 
 use web::BrowserGpu;
@@ -36,6 +37,12 @@ enum Action {
     SafariGate,
     /// [`web::build_demo`] on a package, then its final `.wasm` through the Safari 26 gate.
     WebDemo(&'static str),
+    /// [`miri_args`]: the ECS crate's tests under Miri (`DECISIONS.md`, "ECS safety tools").
+    Miri,
+    /// The ECS executor's loom checks.
+    Loom,
+    /// The ECS's two web builds, run in the pinned Chrome.
+    WebEcs,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -47,6 +54,49 @@ struct Step {
 #[derive(Debug, PartialEq, Eq)]
 enum Task {
     Check,
+    /// [`ecs_steps`]: the checks for a commit on the ECS track (`DECISIONS.md`, "ECS track scope").
+    CheckEcs,
+    /// The ECS crate's tests under Miri, which run at the end of a phase (`DECISIONS.md`, "ECS safety
+    /// tools").
+    MiriEcs,
+    /// The ECS executor's loom checks (`DECISIONS.md`, "ECS executor").
+    LoomEcs,
+    /// The ECS's two web builds, run in the pinned Chrome (`DECISIONS.md`, "ECS on the web, step 8").
+    WebEcs,
+    /// The ECS crowd's two web builds, drawing in the pinned Chrome, saving what they drew in a folder.
+    WebCrowd {
+        folder: String,
+    },
+    /// The ECS Family tree's two web builds, drawing each stage in the pinned Chrome, saving what they
+    /// drew in a folder.
+    WebFamily {
+        folder: String,
+    },
+    /// The ECS Rewind showcase's two web builds, drawing each stage in the pinned Chrome, saving what they
+    /// drew in a folder.
+    WebRewind {
+        folder: String,
+    },
+    /// The ECS Agent at the wheel showcase's two web builds, drawing each stage in the pinned Chrome,
+    /// saving what they drew in a folder.
+    WebAgent {
+        folder: String,
+    },
+    /// The ECS Change the game while it runs showcase's two web builds, drawing each stage.
+    WebHotreload {
+        folder: String,
+    },
+    /// Builds the hot reload showcase's systems library twice, v1 and v2, into `target/ecs-hotreload`.
+    HotreloadLibs,
+    /// The ECS benchmark suite in both web builds, in Chrome (`DECISIONS.md`, "ECS Phase 7 step 4").
+    BenchEcsWeb(web_threads::BenchWeb),
+    /// The Every target, every tier showcase's two web builds, drawing each scene at each size.
+    WebScale {
+        folder: String,
+        only: Option<String>,
+        /// Skips every 1M still, for a rerun where the 1M results are already known.
+        skip_1m: bool,
+    },
     FetchTools,
     /// [`test_runner::run`] with these arguments.
     Test(Vec<String>),
@@ -65,6 +115,8 @@ enum Task {
     GenLookArt,
     /// The timing harness: `look-test-bench` in release with these arguments.
     Bench(Vec<String>),
+    /// `ecs-compare` in release with these arguments (`DECISIONS.md`, "ECS benchmarks").
+    BenchEcs(Vec<String>),
     /// [`web::package_itch`]: the look test's web build as an itch.io upload.
     PackageItch,
     /// [`gi_reference::run`]: the 3b-GI CPU references (all, or `only` the one named), in
@@ -74,12 +126,52 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask fetch-tools |                      cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
         [task] if task == "check" => Ok(Task::Check),
         [task, rest @ ..] if task == "test" => Ok(Task::Test(rest.to_vec())),
+        [task] if task == "check-ecs" => Ok(Task::CheckEcs),
+        [task] if task == "miri-ecs" => Ok(Task::MiriEcs),
+        [task] if task == "loom-ecs" => Ok(Task::LoomEcs),
+        [task] if task == "web-ecs" => Ok(Task::WebEcs),
+        [task, folder] if task == "web-crowd" => Ok(Task::WebCrowd {
+            folder: folder.clone(),
+        }),
+        [task, folder] if task == "web-family" => Ok(Task::WebFamily {
+            folder: folder.clone(),
+        }),
+        [task, folder] if task == "web-rewind" => Ok(Task::WebRewind {
+            folder: folder.clone(),
+        }),
+        [task, folder] if task == "web-agent" => Ok(Task::WebAgent {
+            folder: folder.clone(),
+        }),
+        [task, folder] if task == "web-hotreload" => Ok(Task::WebHotreload {
+            folder: folder.clone(),
+        }),
+        [task] if task == "hotreload-libs" => Ok(Task::HotreloadLibs),
+        [task, folder, rest @ ..] if task == "web-scale" => {
+            let mut only = None;
+            let mut skip_1m = false;
+            let mut flags = rest.iter();
+            while let Some(flag) = flags.next() {
+                match flag.as_str() {
+                    "--only" => only = Some(flags.next().ok_or("--only takes a build")?.clone()),
+                    "--no-1m" => skip_1m = true,
+                    other => return Err(format!("unexpected {other}")),
+                }
+            }
+            Ok(Task::WebScale {
+                folder: folder.clone(),
+                only,
+                skip_1m,
+            })
+        }
+        [task, rest @ ..] if task == "bench-ecs-web" => {
+            web_threads::BenchWeb::parse(rest).map(Task::BenchEcsWeb)
+        }
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         [task] if task == "bake-font" => Ok(Task::BakeFont {
             font: font::NOTO_SANS.into(),
@@ -95,6 +187,7 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         }
         [task] if task == "gen-look-art" => Ok(Task::GenLookArt),
         [task, rest @ ..] if task == "bench" => Ok(Task::Bench(rest.to_vec())),
+        [task, rest @ ..] if task == "bench-ecs" => Ok(Task::BenchEcs(rest.to_vec())),
         [task] if task == "package-itch" => Ok(Task::PackageItch),
         [task] if task == "gi-reference" => Ok(Task::GiReference { only: None }),
         [task, flag, name] if task == "gi-reference" && flag == "--only" => Ok(Task::GiReference {
@@ -165,6 +258,18 @@ fn check_steps() -> Vec<Step> {
             ),
         },
         Step {
+            name: "miri ecs",
+            action: Action::Miri,
+        },
+        Step {
+            name: "loom ecs",
+            action: Action::Loom,
+        },
+        Step {
+            name: "web ecs",
+            action: Action::WebEcs,
+        },
+        Step {
             name: "safari gate",
             action: Action::SafariGate,
         },
@@ -177,6 +282,120 @@ fn check_steps() -> Vec<Step> {
             action: Action::WebDemo("look-test"),
         },
     ]
+}
+
+/// The nightly used for Miri, since the pinned stable toolchain has no Miri component, and for the
+/// threaded web build, since `-Zbuild-std` is nightly only (`DECISIONS.md`, "ECS on the web, step 8").
+const MIRI_TOOLCHAIN: &str = "nightly-2026-11-01";
+
+/// `cargo`'s arguments for the ECS executor's loom checks, as loom's docs set them out
+/// (<https://docs.rs/loom/0.7.2/loom/>).
+fn loom_args() -> [&'static str; 6] {
+    [
+        "test",
+        "--package",
+        "engine-ecs",
+        "--test",
+        "loom_executor",
+        "--release",
+    ]
+}
+
+/// `rustup`'s arguments for the ECS crate's tests under Miri.
+fn miri_args() -> [&'static str; 7] {
+    [
+        "run",
+        MIRI_TOOLCHAIN,
+        "cargo",
+        "miri",
+        "test",
+        "--package",
+        "engine-ecs",
+    ]
+}
+
+/// The checks for a commit on the ECS track: the ECS crate alone. Miri runs at the end of a phase.
+fn ecs_steps() -> Vec<Step> {
+    const ECS: [&str; 2] = ["--package", "engine-ecs"];
+    // Formatted and linted with the ECS crate; its code runs in that crate's tests.
+    const DERIVE: [&str; 2] = ["--package", "engine-ecs-derive"];
+    const WASM: [&str; 2] = ["--target", "wasm32-unknown-unknown"];
+    const DENY_WARNINGS: [&str; 3] = ["--", "-D", "warnings"];
+    // The dev-only rewind ring (`DECISIONS.md`, "ECS rewind, step 9").
+    // Named by its crate, since other packages share the command.
+    const REWIND: [&str; 2] = ["--features", "engine-ecs/rewind"];
+    // The agent API, native only, since its server is (`DECISIONS.md`, "ECS Phase 4 plan").
+    const AGENT: [&str; 2] = ["--package", "engine-ecs-agent"];
+    // Hot reload, native only too (`DECISIONS.md`, "ECS Phase 5 plan").
+    const RELOAD: [&str; 2] = ["--package", "engine-reload"];
+    let cargo = |name, parts: &[&[&'static str]]| Step {
+        name,
+        action: Action::Cargo(parts.concat()),
+    };
+    vec![
+        cargo(
+            "format ecs",
+            &[&["fmt"], &ECS, &DERIVE, &AGENT, &RELOAD, &["--check"]],
+        ),
+        cargo(
+            "clippy ecs native",
+            &[
+                &["clippy"],
+                &ECS,
+                &DERIVE,
+                &AGENT,
+                &RELOAD,
+                &REWIND,
+                &["--all-targets"],
+                &DENY_WARNINGS,
+            ],
+        ),
+        cargo(
+            "clippy ecs wasm",
+            &[&["clippy"], &ECS, &["--all-targets"], &WASM, &DENY_WARNINGS],
+        ),
+        cargo(
+            "test ecs native",
+            &[&["test"], &ECS, &AGENT, &RELOAD, &REWIND],
+        ),
+        cargo("test ecs wasm", &[&["test"], &ECS, &REWIND, &WASM]),
+    ]
+}
+
+/// The hot reload showcase's systems library built twice, v1 and with the `v2` feature, each copied to
+/// `target/ecs-hotreload/v1` or `v2` with the platform's library extension (`DECISIONS.md`, "ECS Phase 5
+/// showcase, Change the game while it runs").
+fn hotreload_libs() -> Result<(), String> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let out = root().join("target/ecs-hotreload");
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let (prefix, extension) = if cfg!(windows) {
+        ("", "dll")
+    } else if cfg!(target_os = "macos") {
+        ("lib", "dylib")
+    } else {
+        ("lib", "so")
+    };
+    let built = root()
+        .join("target/release")
+        .join(format!("{prefix}ecs_hotreload_systems.{extension}"));
+    for (name, features) in [("v1", None), ("v2", Some("v2"))] {
+        let mut command = std::process::Command::new(&cargo);
+        command
+            .current_dir(root())
+            .args(["build", "--release", "--package", "ecs-hotreload-systems"]);
+        if let Some(features) = features {
+            command.args(["--features", features]);
+        }
+        let status = command.status().map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err(format!("building {name}: {status}"));
+        }
+        let to = out.join(format!("{name}.{extension}"));
+        std::fs::copy(&built, &to).map_err(|e| format!("{}: {e}", built.display()))?;
+        eprintln!("{name}: {}", to.display());
+    }
+    Ok(())
 }
 
 /// The repo root: this crate's parent folder.
@@ -243,6 +462,58 @@ fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
             );
             Ok(())
         }
+        Action::Loom => {
+            let args = loom_args();
+            eprintln!(
+                "==> {}: RUSTFLAGS=\"--cfg loom\" cargo {}",
+                step.name,
+                args.join(" ")
+            );
+            // In its own folder, since the flag rebuilds everything.
+            let status = Command::new(cargo)
+                .args(args)
+                .env("RUSTFLAGS", "--cfg loom")
+                .env("CARGO_TARGET_DIR", root().join("target").join("loom"))
+                .status()
+                .map_err(|e| format!("could not start cargo: {e}"))?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(status.to_string())
+            }
+        }
+        Action::WebEcs => {
+            eprintln!(
+                "==> {}: the ECS's web builds, in the pinned Chrome",
+                step.name
+            );
+            web_threads::run(cargo, &root(), MIRI_TOOLCHAIN)
+        }
+        Action::Miri => {
+            let args = miri_args();
+            eprintln!("==> {}: rustup {}", step.name, args.join(" "));
+            // Cargo sets these for the toolchain that started this task; Miri needs its own.
+            let status = Command::new("rustup")
+                .args(args)
+                .env_remove("RUSTUP_TOOLCHAIN")
+                .env_remove("CARGO")
+                .env_remove("RUSTC")
+                .status()
+                .map_err(|e| {
+                    format!(
+                        "could not start rustup: {e}; install Miri with `rustup toolchain install \
+                         {MIRI_TOOLCHAIN} --profile minimal --component miri,rust-src`"
+                    )
+                })?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{status}; if Miri is missing, run `rustup toolchain install {MIRI_TOOLCHAIN} \
+                     --profile minimal --component miri,rust-src`"
+                ))
+            }
+        }
     }
 }
 
@@ -269,6 +540,154 @@ fn main() -> ExitCode {
                 Ok(_) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("FAILED: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::CheckEcs) => run(&ecs_steps()),
+        Ok(Task::MiriEcs) => run(&[Step {
+            name: "miri ecs",
+            action: Action::Miri,
+        }]),
+        Ok(Task::LoomEcs) => run(&[Step {
+            name: "loom ecs",
+            action: Action::Loom,
+        }]),
+        Ok(Task::WebEcs) => run(&[Step {
+            name: "web ecs",
+            action: Action::WebEcs,
+        }]),
+        Ok(Task::WebCrowd { folder }) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_crowd(
+                &cargo,
+                &root(),
+                MIRI_TOOLCHAIN,
+                std::path::Path::new(&folder),
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: web crowd: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::WebHotreload { folder }) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_hotreload(
+                &cargo,
+                &root(),
+                MIRI_TOOLCHAIN,
+                std::path::Path::new(&folder),
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: web hotreload: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::WebScale {
+            folder,
+            only,
+            skip_1m,
+        }) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_scale(
+                &cargo,
+                &root(),
+                MIRI_TOOLCHAIN,
+                std::path::Path::new(&folder),
+                only.as_deref(),
+                skip_1m,
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: web-scale: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::BenchEcsWeb(asked)) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_bench(&cargo, &root(), MIRI_TOOLCHAIN, &asked) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: bench-ecs-web: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::HotreloadLibs) => match hotreload_libs() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("FAILED: hotreload libs: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(Task::WebAgent { folder }) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_agent(
+                &cargo,
+                &root(),
+                MIRI_TOOLCHAIN,
+                std::path::Path::new(&folder),
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: web agent: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::WebRewind { folder }) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_rewind(
+                &cargo,
+                &root(),
+                MIRI_TOOLCHAIN,
+                std::path::Path::new(&folder),
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: web rewind: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::WebFamily { folder }) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_family(
+                &cargo,
+                &root(),
+                MIRI_TOOLCHAIN,
+                std::path::Path::new(&folder),
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: web family: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::BenchEcs(args)) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            let manifest = root().join("benches/ecs-compare/Cargo.toml");
+            let status = Command::new(cargo)
+                .args(["run", "--release", "--manifest-path"])
+                .arg(manifest)
+                .env("CARGO_TARGET_DIR", root().join("target/ecs-compare"))
+                .arg("--")
+                .args(args)
+                .status();
+            match status {
+                Ok(status) if status.success() => ExitCode::SUCCESS,
+                Ok(status) => {
+                    eprintln!("FAILED: bench-ecs: {status}");
+                    ExitCode::FAILURE
+                }
+                Err(error) => {
+                    eprintln!("FAILED: could not start cargo: {error}");
                     ExitCode::FAILURE
                 }
             }
@@ -512,9 +931,172 @@ mod tests {
                 "test without runtime text",
                 "test wasm",
                 "test wasm WebGPU",
+                "miri ecs",
+                "loom ecs",
+                "web ecs",
                 "safari gate",
                 "web demo",
                 "look test web"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_hotreload_tasks_parse() {
+        assert_eq!(
+            parse_task(&["web-hotreload".into(), "out".into()]),
+            Ok(Task::WebHotreload {
+                folder: "out".into()
+            })
+        );
+        assert_eq!(parse_task(&["hotreload-libs".into()]), Ok(Task::HotreloadLibs));
+    }
+
+    #[test]
+    fn the_agent_web_run_takes_a_folder() {
+        assert_eq!(
+            parse_task(&["web-agent".into(), "out".into()]),
+            Ok(Task::WebAgent {
+                folder: "out".into()
+            })
+        );
+        assert!(parse_task(&["web-agent".into()]).is_err());
+    }
+
+    #[test]
+    fn the_rewind_web_run_takes_a_folder() {
+        assert_eq!(
+            parse_task(&["web-rewind".into(), "out".into()]),
+            Ok(Task::WebRewind {
+                folder: "out".into()
+            })
+        );
+        assert!(parse_task(&["web-rewind".into()]).is_err());
+    }
+
+    #[test]
+    fn the_familys_web_run_takes_a_folder() {
+        assert_eq!(
+            parse_task(&["web-family".into(), "out".into()]),
+            Ok(Task::WebFamily {
+                folder: "out".into()
+            })
+        );
+        assert!(parse_task(&["web-family".into()]).is_err());
+    }
+
+    #[test]
+    fn the_crowds_web_run_takes_a_folder() {
+        assert_eq!(
+            parse_task(&["web-crowd".into(), "out".into()]),
+            Ok(Task::WebCrowd {
+                folder: "out".into()
+            })
+        );
+        assert!(parse_task(&["web-crowd".into()]).is_err());
+    }
+
+    #[test]
+    fn the_web_check_runs_on_its_own_and_in_the_full_suite() {
+        assert_eq!(parse_task(&["web-ecs".into()]), Ok(Task::WebEcs));
+        assert!(check_steps().iter().any(|s| s.action == Action::WebEcs));
+        assert!(!ecs_steps().iter().any(|s| s.action == Action::WebEcs));
+    }
+
+    #[test]
+    fn loom_runs_on_its_own_at_a_phases_end_and_in_the_full_suite() {
+        assert_eq!(parse_task(&["loom-ecs".into()]), Ok(Task::LoomEcs));
+        assert!(check_steps().iter().any(|s| s.action == Action::Loom));
+        assert!(!ecs_steps().iter().any(|s| s.action == Action::Loom));
+        assert!(
+            loom_args().contains(&"--release"),
+            "loom's docs recommend it"
+        );
+    }
+
+    #[test]
+    fn miri_runs_on_its_own_at_a_phases_end_and_in_the_full_suite() {
+        assert_eq!(parse_task(&["miri-ecs".into()]), Ok(Task::MiriEcs));
+        assert!(check_steps().iter().any(|s| s.action == Action::Miri));
+        assert!(!ecs_steps().iter().any(|s| s.action == Action::Miri));
+    }
+
+    #[test]
+    fn check_ecs_runs_only_the_ecs_crates_checks() {
+        assert_eq!(parse_task(&["check-ecs".into()]), Ok(Task::CheckEcs));
+        let steps = ecs_steps();
+        let names: Vec<_> = steps.iter().map(|s| s.name).collect();
+        assert_eq!(
+            names,
+            [
+                "format ecs",
+                "clippy ecs native",
+                "clippy ecs wasm",
+                "test ecs native",
+                "test ecs wasm"
+            ]
+        );
+        for step in &steps {
+            match &step.action {
+                Action::Cargo(args) => {
+                    let at = args.iter().position(|a| *a == "--package").unwrap();
+                    assert_eq!(args[at + 1], "engine-ecs", "{}", step.name);
+                    assert!(!args.contains(&"--workspace"), "{}", step.name);
+                    // The derive crate is formatted and linted with it; its code runs in the ECS
+                    // crate's tests, native and Wasm (`DECISIONS.md`, "ECS derive, step 2").
+                    let derive = args.contains(&"engine-ecs-derive");
+                    let wants = matches!(step.name, "format ecs" | "clippy ecs native");
+                    assert_eq!(derive, wants, "{}", step.name);
+                    // The dev-only rewind ring is linted and tested; Wasm clippy runs without it, so
+                    // the build without the feature is linted too (`DECISIONS.md`, "ECS rewind, step 9").
+                    let rewind = args
+                        .windows(2)
+                        .any(|w| w == ["--features", "engine-ecs/rewind"]);
+                    let wants = matches!(
+                        step.name,
+                        "clippy ecs native" | "test ecs native" | "test ecs wasm"
+                    );
+                    assert_eq!(rewind, wants, "{}", step.name);
+                    // The agent crate is formatted, linted and tested natively with them.
+                    let agent = args.contains(&"engine-ecs-agent");
+                    let wants = matches!(
+                        step.name,
+                        "format ecs" | "clippy ecs native" | "test ecs native"
+                    );
+                    assert_eq!(agent, wants, "{}", step.name);
+                    // So is the hot reload crate.
+                    assert_eq!(args.contains(&"engine-reload"), wants, "{}", step.name);
+                }
+                other => panic!("{} runs {other:?}", step.name),
+            }
+        }
+    }
+
+    #[test]
+    fn bench_ecs_passes_its_arguments_along() {
+        assert_eq!(
+            parse_task(&["bench-ecs".into(), "--rounds".into(), "3".into()]),
+            Ok(Task::BenchEcs(vec!["--rounds".into(), "3".into()]))
+        );
+        assert_eq!(
+            parse_task(&["bench-ecs".into()]),
+            Ok(Task::BenchEcs(vec![]))
+        );
+    }
+
+    #[test]
+    fn miri_runs_on_the_pinned_nightly_on_the_ecs_crate_only() {
+        assert_eq!(MIRI_TOOLCHAIN, "nightly-2026-11-01");
+        assert_eq!(
+            miri_args(),
+            [
+                "run",
+                "nightly-2026-11-01",
+                "cargo",
+                "miri",
+                "test",
+                "--package",
+                "engine-ecs"
             ]
         );
     }
