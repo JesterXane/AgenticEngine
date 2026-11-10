@@ -101,8 +101,8 @@ fn the_level_has_what_each_screen_proves() {
         .filter(|i| matches!(i.visual, Visual::Light(Light::Point(_))))
         .count();
     assert_eq!(
-        points, 2,
-        "the furnace's light and the lantern; daylight is GI's sky"
+        points, 5,
+        "the furnace's light and port, the gather, the lantern and the cistern's lamp; daylight is GI's sky"
     );
     // The lantern drifts with the raft.
     let lantern_x = |t: f64| {

@@ -611,7 +611,8 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                     (-40.0, -95.0),
                     (-70.0, -40.0),
                 ],
-                down(-112.0, 200.0, [0.04, 0.04, 0.05], [0.015, 0.015, 0.02]),
+                // The passage beyond: dark above, a little cool light from further in below.
+                down(-112.0, 200.0, [0.02, 0.02, 0.03], [0.07, 0.09, 0.12]),
             ),
         ),
         (FLOOR, band(-2400.0, 2400.0, 900.0, floor_at, stone_floor)),
@@ -1537,7 +1538,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Some(GiNode::emitter(heat)),
     );
     b.scene.set_lit(port, 0.0);
-    let port_light = PointLight::new(Color::linear(2.5, 2.4, 2.6, 1.0), 750.0, 320.0);
+    // Tight, so it lights the glass beside it without washing the furnace room's left side.
+    let port_light = PointLight::new(Color::linear(2.3, 2.2, 2.4, 1.0), 650.0, 170.0);
     b.scene.add(
         Pass::World,
         None,
@@ -1555,7 +1557,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
             PROP_LAYER,
             (x, y),
             9.0 + 6.0 * (1.0 - rise),
-            [5.5 * bright, 2.2 * bright, 0.5 * bright],
+            [8.0 * bright, 3.2 * bright, 0.7 * bright],
         );
     }
     let pipe_at = PIPE_AT;
@@ -1610,6 +1612,24 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     let raft = raft_at(time);
     b.mesh(PROP_LAYER, RAFT, raft, Some(GiNode::none()));
     // On the raft: the lantern's shape reaches 22 below its middle, the raft's top is 6 above its.
+    // A dim lamp on a bracket by the cistern's steps, so its left side isn't a void; the raft's
+    // lantern stays the bright source.
+    let lamp_at = (1080.0, 30.0);
+    let lamp = b.glow(PROP_LAYER, lamp_at, 22.0, [2.2, 1.5, 0.7]);
+    b.scene
+        .set_gi(lamp, Some(GiNode::none()))
+        .expect("a valid GI node");
+    b.scene.add(
+        Pass::World,
+        None,
+        PROP_LAYER,
+        Visual::Light(Light::Point(PointLight::new(
+            Color::linear(0.9, 0.65, 0.35, 1.0),
+            380.0,
+            60.0,
+        ))),
+        Transform::at(lamp_at.0, lamp_at.1),
+    );
     let lantern_at = (raft.0, raft.1 - 6.0 - 22.0);
     let lantern = b.mesh_tinted(
         PROP_LAYER,
