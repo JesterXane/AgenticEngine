@@ -457,6 +457,21 @@ impl Service {
         &self.frames
     }
 
+    /// The budget log: the kept frames' reports as CSV, oldest first, with a header row:
+    /// `frame,served,waiting,used_ns,over_budget_ns`, frames counted from the oldest kept.
+    pub fn budget_log_csv(&self) -> String {
+        let mut out = String::from("frame,served,waiting,used_ns,over_budget_ns
+");
+        for (i, r) in self.frames.iter().enumerate() {
+            out.push_str(&format!(
+                "{i},{},{},{},{}
+",
+                r.served, r.waiting, r.used_ns, r.over_budget_ns
+            ));
+        }
+        out
+    }
+
     /// Serves waiting requests in order until the frame's budget is used. Called once a frame, after
     /// its fixed steps and before drawing.
     pub fn serve(&mut self, world: &mut World, clock: &dyn Clock) -> ServeReport {

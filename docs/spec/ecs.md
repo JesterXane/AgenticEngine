@@ -1225,3 +1225,14 @@ Tests: `engine/agent/tests/time.rs`.
   - Other clients' writes wait on the game window.
 
 Tests: `engine/agent/tests/mcp.rs`, over loopback HTTP.
+
+## The agent task suite and budget log (`engine-agent`, Phase 4 step 10)
+
+**Decided** Nov 10 (`DECISIONS.md`, "ECS Phase 4 gate, task suite and showcase, steps 10 and 11").
+
+- **The suite** (`engine/agent/tests/suite.rs`) runs real MCP clients over loopback against a scene that steps and serves each frame, as a game does. A scripted person approves from the game window when told to.
+  - **Find and inspect:** `schema.list`; `world.query` with fields, paging and a cursor; `entity.get`; `systems.graph`; `profile.capture`.
+  - **Preview, commit and undo:** `tx.preview` leaves the world as it was. A commit is approved once by chat elicitation and once by the game window, and `tx.undo` follows each. The journal names both clients.
+  - **Watch and time:** `world.watch` reports the moving scene. `time.pause` holds it, `time.step 3` moves it, and play resumes.
+  - **Refusals:** a bad token is refused, and an unanswered write times out. Denied writes, revoked allows and closed sessions are covered in-process by `tests/access.rs`.
+- **The budget log:** `Service::budget_log_csv()` gives the kept frames' reports as `frame,served,waiting,used_ns,over_budget_ns`. Frame times against the 16.7 ms gate are measured in the showcase.
