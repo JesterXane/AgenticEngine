@@ -319,7 +319,7 @@ fn ecs_steps() -> Vec<Step> {
     // Named by its crate, since other packages share the command.
     const REWIND: [&str; 2] = ["--features", "engine-ecs/rewind"];
     // The agent API, native only, since its server is (`DECISIONS.md`, "ECS Phase 4 plan").
-    const AGENT: [&str; 2] = ["--package", "engine-agent"];
+    const AGENT: [&str; 2] = ["--package", "engine-ecs-agent"];
     // Hot reload, native only too (`DECISIONS.md`, "ECS Phase 5 plan").
     const RELOAD: [&str; 2] = ["--package", "engine-reload"];
     let cargo = |name, parts: &[&[&'static str]]| Step {
@@ -1042,7 +1042,7 @@ mod tests {
                     );
                     assert_eq!(rewind, wants, "{}", step.name);
                     // The agent crate is formatted, linted and tested natively with them.
-                    let agent = args.contains(&"engine-agent");
+                    let agent = args.contains(&"engine-ecs-agent");
                     let wants = matches!(
                         step.name,
                         "format ecs" | "clippy ecs native" | "test ecs native"

@@ -9,7 +9,7 @@
 //! as well (`host.rs`).
 
 use ecs_rewind::Market;
-use engine_agent::{
+use engine_ecs_agent::{
     AgentConfig, Approval, Scope, ServeReport, Service, SessionId, Ticket, register_reads,
     register_snapshots, register_time, register_tx, register_watch,
 };

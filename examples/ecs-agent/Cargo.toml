@@ -28,7 +28,7 @@ path = "src/profile.rs"
 [dependencies]
 # Phase 3's market, the live scene (`DECISIONS.md`, "ECS Phase 4 gate, task suite and showcase").
 ecs-rewind = { path = "../ecs-rewind", default-features = false }
-engine-agent = { path = "../../engine/agent" }
+engine-ecs-agent = { path = "../../engine/ecs-agent" }
 engine-core = { path = "../../engine/core" }
 engine-ecs = { path = "../../engine/ecs" }
 engine-host = { path = "../../engine/host" }

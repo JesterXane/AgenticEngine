@@ -3,7 +3,7 @@
 //! approval put to the chat by elicitation, answered by the client's retry.
 #![cfg(not(target_arch = "wasm32"))]
 
-use engine_agent::{
+use engine_ecs_agent::{
     AgentConfig, McpConfig, McpServer, Service, register_reads, register_tx,
 };
 use engine_ecs::world::World;

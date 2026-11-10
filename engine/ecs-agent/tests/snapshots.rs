@@ -1,7 +1,7 @@
 //! The agent's snapshots (`DECISIONS.md`, "ECS agent snapshots and transactions, Phase 4 steps 5 and
 //! 6"): take, diff any two, a cap, and clearing.
 
-use engine_agent::{AgentConfig, AgentError, Service, register_snapshots};
+use engine_ecs_agent::{AgentConfig, AgentError, Service, register_snapshots};
 use engine_ecs::world::World;
 use engine_ecs::{Component, Reflect};
 use engine_platform::timing::Clock;

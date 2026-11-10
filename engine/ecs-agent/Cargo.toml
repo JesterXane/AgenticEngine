@@ -1,5 +1,5 @@
 [package]
-name = "engine-agent"
+name = "engine-ecs-agent"
 version = "0.1.0"
 description = "The live agent API: requests served at a frame's sync point within a budget, over MCP in dev builds"
 edition.workspace = true

@@ -2,7 +2,7 @@
 //! the frame's budget is used, first come first served; oversized requests and responses are refused
 //! (`DECISIONS.md`, "ECS Phase 4 plan" step 1 and "ECS agent service, Phase 4 steps 1 and 2").
 
-use engine_agent::{AgentConfig, AgentError, Limits, Op, Service};
+use engine_ecs_agent::{AgentConfig, AgentError, Limits, Op, Service};
 use engine_ecs::json::Json;
 use engine_ecs::world::World;
 use engine_platform::timing::Clock;

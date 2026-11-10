@@ -1,7 +1,7 @@
 //! `time.pause` and `time.step` (`DECISIONS.md`, "ECS Phase 4 plan" step 8): the service holds the pause
 //! and the owed steps, and the host takes them.
 
-use engine_agent::{AgentConfig, AgentError, Service, TimeControl, register_time};
+use engine_ecs_agent::{AgentConfig, AgentError, Service, TimeControl, register_time};
 use engine_ecs::world::World;
 use engine_platform::timing::Clock;
 

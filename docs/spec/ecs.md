@@ -1080,11 +1080,11 @@ Tests: `tests/lint.rs`, native and Wasm.
 - **Keys:** left and right scrub, space resumes, T spawns a burst, S saves and L loads.
 - **Tests:** `examples/ecs-rewind/tests/market.rs` (each stage's feature, panels fitting, determinism, stage goldens) and `tests/draw.rs` (layout).
 
-## Agent service (`engine-agent`, Phase 4 step 1)
+## Agent service (`engine-ecs-agent`, Phase 4 step 1)
 
 **Decided** Nov 9 (`DECISIONS.md`, "ECS Phase 4 plan" and "ECS agent service, Phase 4 steps 1 and 2").
 
-- **The crate:** `engine-agent`, which depends only on `engine-ecs` and `engine-platform`. Its operations are transport-free, and the MCP server (step 9) is native-only.
+- **The crate:** `engine-ecs-agent`, which depends only on `engine-ecs` and `engine-platform`. Its operations are transport-free, and the MCP server (step 9) is native-only.
 - **Sending:** a transport sends requests through a `Handle`, from any thread, and each `send` gives a `Ticket` (`try_take`, `wait`). Requests wait in the service's inbox.
 - **Serving:** the host calls `Service::serve(&mut world, &clock)` once a frame, after its fixed steps and before drawing. Requests are served in arrival order, each with the world to itself. Each starts only while the frame's budget (`AgentConfig::budget_ns`, default 2 ms) is left, and at least one is served every frame.
 - **Reports:** each frame's `ServeReport` (served, waiting, used and over-budget nanoseconds) is kept for the last 600 frames, for the budget logs.
@@ -1092,11 +1092,11 @@ Tests: `tests/lint.rs`, native and Wasm.
 - **Errors:** an unknown op and unparsable params are errors (`UnknownOp` with the known names, `BadParams`), never panics.
 - **Operations:** `Service::register(name, Op::new(|context, params| ...))`. An op gets an `OpContext` (the world and the limits) and the params as parsed `Json`, and returns JSON text.
 - **The ECS's JSON reader is public:** `engine_ecs::json::{Json, parse, quote}`, with `get`, `as_str`, `as_u64`, `as_bool`, `as_array`, `as_object`, `to_text` and `kind`.
-- **Checks:** `cargo xtask check-ecs` formats, lints and tests `engine-agent` natively with the ECS crates.
+- **Checks:** `cargo xtask check-ecs` formats, lints and tests `engine-ecs-agent` natively with the ECS crates.
 
-Tests: `engine/agent/tests/service.rs`; `engine/ecs/tests/json.rs` for the public reader.
+Tests: `engine/ecs-agent/tests/service.rs`; `engine/ecs/tests/json.rs` for the public reader.
 
-## Read operations (`inspect`, `engine-agent`, Phase 4 step 2)
+## Read operations (`inspect`, `engine-ecs-agent`, Phase 4 step 2)
 
 **Decided** Nov 9 (`DECISIONS.md`, "ECS agent service, Phase 4 steps 1 and 2").
 
@@ -1114,9 +1114,9 @@ Tests: `engine/agent/tests/service.rs`; `engine/ecs/tests/json.rs` for the publi
   - `world.query {query, fields?, page?, cursor?}`. Pages default to `Limits::page_default` and are clamped to `page_max`.
 - **Systems** join the schema list with `systems.graph` in step 4, since the schedule isn't in the world.
 
-Tests: `engine/ecs/tests/inspect.rs`, `engine/agent/tests/reads.rs`.
+Tests: `engine/ecs/tests/inspect.rs`, `engine/ecs-agent/tests/reads.rs`.
 
-## world.watch (`engine-agent`, Phase 4 step 3)
+## world.watch (`engine-ecs-agent`, Phase 4 step 3)
 
 **Decided** Nov 9 (`DECISIONS.md`, "ECS world.watch, Phase 4 step 3").
 
@@ -1127,9 +1127,9 @@ Tests: `engine/ecs/tests/inspect.rs`, `engine/agent/tests/reads.rs`.
 - **Shared state:** `OpContext` now carries the service's config, its `AgentState` (open watches, and later steps' state) and `now_ns`, when the frame's serving began.
 - **Rows:** the ECS gains `rows_json(entities, fields)`, which leaves out dead entities.
 
-Tests: `engine/agent/tests/watch.rs`; `engine/ecs/tests/inspect.rs` for `rows_json`.
+Tests: `engine/ecs-agent/tests/watch.rs`; `engine/ecs/tests/inspect.rs` for `rows_json`.
 
-## systems.graph and profile.capture (`engine-agent`, Phase 4 step 4)
+## systems.graph and profile.capture (`engine-ecs-agent`, Phase 4 step 4)
 
 **Decided** Nov 9 (`DECISIONS.md`, "ECS Phase 4 plan" step 4).
 
@@ -1139,9 +1139,9 @@ Tests: `engine/agent/tests/watch.rs`; `engine/ecs/tests/inspect.rs` for `rows_js
 - **The profile:** `Profile::to_json()` gives the window's steps, sync time, each system's numbers, chunk occupancy with its fill, each component's churn, and storage recommendations.
 - **The ops:** `systems.graph` and `profile.capture` read the host's phases. A host passes them with `Service::serve_phases(&mut world, &phases, &clock)`. Through `serve`, without phases, the two ops fail and say why.
 
-Tests: `engine/agent/tests/reads.rs`.
+Tests: `engine/ecs-agent/tests/reads.rs`.
 
-## Agent snapshots (`engine-agent`, Phase 4 step 5)
+## Agent snapshots (`engine-ecs-agent`, Phase 4 step 5)
 
 **Decided** Nov 10 (`DECISIONS.md`, "ECS agent snapshots and transactions, Phase 4 steps 5 and 6").
 
@@ -1151,9 +1151,9 @@ Tests: `engine/agent/tests/reads.rs`.
   - `snapshot.clear` drops them all and returns `{"dropped"}`.
 - **The cap:** an agent holds up to `AgentConfig::max_snapshots` (64); the next take is refused until cleared. Each is a delta on the one before, with a base every 60.
 
-Tests: `engine/agent/tests/snapshots.rs`.
+Tests: `engine/ecs-agent/tests/snapshots.rs`.
 
-## Transactions (`edit`, `engine-agent`, Phase 4 step 6)
+## Transactions (`edit`, `engine-ecs-agent`, Phase 4 step 6)
 
 **Decided** Nov 10 (`DECISIONS.md`, "ECS agent snapshots and transactions, Phase 4 steps 5 and 6").
 
@@ -1172,9 +1172,9 @@ Tests: `engine/agent/tests/snapshots.rs`.
   - `tx.journal`, every entry newest first, or `tx.journal {tx}`, one entry with its diff.
   - The journal keeps 100 commits (`JOURNAL_KEPT`), each with who sent it, its edits, its diff and its record.
 
-Tests: `engine/ecs/tests/edit.rs`, `engine/agent/tests/tx.rs`.
+Tests: `engine/ecs/tests/edit.rs`, `engine/ecs-agent/tests/tx.rs`.
 
-## Sessions, scopes and approvals (`engine-agent`, Phase 4 step 7)
+## Sessions, scopes and approvals (`engine-ecs-agent`, Phase 4 step 7)
 
 **Decided** Nov 10 (`DECISIONS.md`, "ECS agent access, Phase 4 step 7").
 
@@ -1190,9 +1190,9 @@ Tests: `engine/ecs/tests/edit.rs`, `engine/agent/tests/tx.rs`.
 - **Timeouts:** an approval unanswered for `approval_timeout_ns` (120 s) is refused as timed out.
 - **Who sent it:** `OpContext::who` is the session's name, or "host", and `tx.commit` journals it.
 
-Tests: `engine/agent/tests/access.rs`.
+Tests: `engine/ecs-agent/tests/access.rs`.
 
-## time.pause and time.step (`engine-agent`, Phase 4 step 8)
+## time.pause and time.step (`engine-ecs-agent`, Phase 4 step 8)
 
 **Decided** Nov 9 (`DECISIONS.md`, "ECS Phase 4 plan" step 8), with step 7's control scope.
 
@@ -1201,9 +1201,9 @@ Tests: `engine/agent/tests/access.rs`.
   - `time.step {count?}` owes the host `count` single steps, 1 by default, and is refused unless play is paused.
 - **The host's side:** the service holds the state and the host honours it. Each frame the host checks `Service::is_paused()`; while paused, it runs a fixed step only when `take_step()` returns true. `time()` gives the state for the agent panel.
 
-Tests: `engine/agent/tests/time.rs`.
+Tests: `engine/ecs-agent/tests/time.rs`.
 
-## The MCP server (`engine-agent`, Phase 4 step 9)
+## The MCP server (`engine-ecs-agent`, Phase 4 step 9)
 
 **Decided** Nov 10 (`DECISIONS.md`, "ECS MCP transport, Phase 4 step 9").
 
@@ -1224,13 +1224,13 @@ Tests: `engine/agent/tests/time.rs`.
   - A forged `requestState` is refused.
   - Other clients' writes wait on the game window.
 
-Tests: `engine/agent/tests/mcp.rs`, over loopback HTTP.
+Tests: `engine/ecs-agent/tests/mcp.rs`, over loopback HTTP.
 
-## The agent task suite and budget log (`engine-agent`, Phase 4 step 10)
+## The agent task suite and budget log (`engine-ecs-agent`, Phase 4 step 10)
 
 **Decided** Nov 10 (`DECISIONS.md`, "ECS Phase 4 gate, task suite and showcase, steps 10 and 11").
 
-- **The suite** (`engine/agent/tests/suite.rs`) runs real MCP clients over loopback against a scene that steps and serves each frame, as a game does. A scripted person approves from the game window when told to.
+- **The suite** (`engine/ecs-agent/tests/suite.rs`) runs real MCP clients over loopback against a scene that steps and serves each frame, as a game does. A scripted person approves from the game window when told to.
   - **Find and inspect:** `schema.list`; `world.query` with fields, paging and a cursor; `entity.get`; `systems.graph`; `profile.capture`.
   - **Preview, commit and undo:** `tx.preview` leaves the world as it was. A commit is approved once by chat elicitation and once by the game window, and `tx.undo` follows each. The journal names both clients.
   - **Watch and time:** `world.watch` reports the moving scene. `time.pause` holds it, `time.step 3` moves it, and play resumes.

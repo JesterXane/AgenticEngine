@@ -27,7 +27,7 @@ pub struct AgentGame {
     view: AgentView,
     stop: Option<u64>,
     #[cfg(not(target_arch = "wasm32"))]
-    server: Option<engine_agent::McpServer>,
+    server: Option<engine_ecs_agent::McpServer>,
 }
 
 impl AgentGame {
@@ -47,7 +47,7 @@ impl AgentGame {
     pub fn with_server() -> AgentGame {
         let mut game = AgentGame::new();
         let service = game.scene.service_mut();
-        match engine_agent::McpServer::start(service, engine_agent::McpConfig::default()) {
+        match engine_ecs_agent::McpServer::start(service, engine_ecs_agent::McpConfig::default()) {
             Ok(server) => {
                 println!("agent API: {}", server.url());
                 println!("token: {}", service.token());
@@ -83,7 +83,7 @@ impl AgentGame {
     fn url(&self) -> Option<&str> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.server.as_ref().map(engine_agent::McpServer::url)
+            self.server.as_ref().map(engine_ecs_agent::McpServer::url)
         }
         #[cfg(target_arch = "wasm32")]
         {

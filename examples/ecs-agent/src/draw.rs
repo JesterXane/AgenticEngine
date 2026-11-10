@@ -442,7 +442,7 @@ fn strip_inner() -> (f64, f64, f64, f64) {
 
 /// Each frame's bar: left, top, width and height, its height the serving time against 4 ms, capped
 /// at the strip's top.
-pub fn budget_rects(frames: &[engine_agent::ServeReport]) -> Vec<(f64, f64, f64, f64)> {
+pub fn budget_rects(frames: &[engine_ecs_agent::ServeReport]) -> Vec<(f64, f64, f64, f64)> {
     let inner = strip_inner();
     let width = inner.2 / STRIP_FRAMES as f64;
     frames

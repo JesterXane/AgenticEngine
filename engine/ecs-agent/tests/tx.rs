@@ -1,7 +1,7 @@
 //! Transactions through the service (`DECISIONS.md`, "ECS agent snapshots and transactions, Phase 4
 //! steps 5 and 6"): preview, commit, the journal and undo, newest first.
 
-use engine_agent::{AgentConfig, AgentError, Service, register_tx};
+use engine_ecs_agent::{AgentConfig, AgentError, Service, register_tx};
 use engine_ecs::world::World;
 use engine_ecs::{Component, Reflect};
 use engine_platform::timing::Clock;

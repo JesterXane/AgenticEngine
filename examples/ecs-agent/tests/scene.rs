@@ -95,11 +95,11 @@ fn the_same_timeline_gives_the_same_hashes() {
 #[test]
 fn a_frames_bar_is_its_serving_time_against_four_ms() {
     let frames = [
-        engine_agent::ServeReport {
+        engine_ecs_agent::ServeReport {
             used_ns: 1_000_000,
             ..Default::default()
         },
-        engine_agent::ServeReport {
+        engine_ecs_agent::ServeReport {
             used_ns: 9_000_000,
             over_budget_ns: 7_000_000,
             ..Default::default()

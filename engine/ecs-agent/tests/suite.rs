@@ -5,7 +5,7 @@
 //! would; a scripted person approves from the "game window" when asked.
 #![cfg(not(target_arch = "wasm32"))]
 
-use engine_agent::{
+use engine_ecs_agent::{
     AgentConfig, McpConfig, McpServer, Service, register_reads, register_snapshots, register_time,
     register_tx, register_watch,
 };

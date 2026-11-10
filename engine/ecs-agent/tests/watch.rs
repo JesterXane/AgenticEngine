@@ -1,7 +1,7 @@
 //! `world.watch` (`DECISIONS.md`, "ECS world.watch, Phase 4 step 3"): polls report changed, entered and
 //! left since the last poll; idle watches are dropped; only so many are open at once.
 
-use engine_agent::{AgentConfig, AgentError, Service, register_watch};
+use engine_ecs_agent::{AgentConfig, AgentError, Service, register_watch};
 use engine_ecs::entity::Entity;
 use engine_ecs::world::World;
 use engine_ecs::{Component, Reflect};

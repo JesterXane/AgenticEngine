@@ -1,7 +1,7 @@
 //! The read operations through the service (`DECISIONS.md`, "ECS Phase 4 plan" step 2 and "ECS agent
 //! service, Phase 4 steps 1 and 2"): pages clamped to the limits, cursors followed, errors named.
 
-use engine_agent::{AgentConfig, AgentError, Limits, Service, register_reads};
+use engine_ecs_agent::{AgentConfig, AgentError, Limits, Service, register_reads};
 use engine_ecs::world::World;
 use engine_ecs::{Component, Reflect};
 use engine_platform::timing::Clock;

@@ -490,9 +490,9 @@ name = "ecs-agent"
 version = "0.1.0"
 dependencies = [
  "ecs-rewind",
- "engine-agent",
  "engine-core",
  "engine-ecs",
+ "engine-ecs-agent",
  "engine-host",
  "engine-platform",
  "engine-render",
@@ -591,14 +591,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "engine-agent"
-version = "0.1.0"
-dependencies = [
- "engine-ecs",
- "engine-platform",
-]
-
-[[package]]
 name = "engine-core"
 version = "0.1.0"
 dependencies = [
@@ -614,6 +606,14 @@ dependencies = [
  "engine-ecs-derive",
  "loom",
  "wasm-bindgen-test",
+]
+
+[[package]]
+name = "engine-ecs-agent"
+version = "0.1.0"
+dependencies = [
+ "engine-ecs",
+ "engine-platform",
 ]
 
 [[package]]

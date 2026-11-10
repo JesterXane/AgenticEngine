@@ -2,7 +2,7 @@
 //! a session; reads are served at once; writes wait for an approval or a standing allow; control asks
 //! once; unanswered approvals time out; closing a session refuses its waiting requests.
 
-use engine_agent::{AgentConfig, AgentError, Op, Scope, Service, register_reads, register_tx};
+use engine_ecs_agent::{AgentConfig, AgentError, Op, Scope, Service, register_reads, register_tx};
 use engine_ecs::world::World;
 use engine_ecs::{Component, Reflect};
 use engine_platform::timing::Clock;
