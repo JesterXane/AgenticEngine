@@ -71,8 +71,20 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **My details within the owner's answers:** the loop's rule (start another while under budget); `MAX_VARIANTS = 256`, a cap so a runner that reports no time can't run for ever; a job's files all belonging to one variant; the upload's name.
 - **Not confirmed:** the largest seed ComfyUI's sampler nodes take. A seed is any `u64` here; the runner step reads the node's limit from `/object_info`.
 
-## Facts from the dev box's ComfyUI (Nov 10)
+## ComfyUI's replies (`comfy`, wave 2)
 
-Another session installed ComfyUI v0.44.0 (portable, commit `2c75dc1b`) beside the repos on Nov 10 and ran a model-free workflow through `/system_stats`, `POST /prompt`, `/history/{id}` and `/view` on `127.0.0.1:8188`; all answered. A PNG queued through the API carried a `prompt` text chunk but **no `workflow` chunk**, so provenance must not rely on `workflow` being there (`docs/design/g-asset-pipeline.md`, Q21, expected both). Source: that session's report to the owner; not rerun here.
+**Decided** (Nov 10, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q17 and Q19): ComfyUI's HTTP API, with completion found by polling the history route and outputs checked, not just an entry. This module reads and writes the API's text; xtask's runner will do the network.
+- **Source:** real replies from ComfyUI v0.44.0 on the dev box, recorded Nov 10 and kept byte for byte in `tests/fixtures/comfy/` with `record.ps1`, the script that made them, and a `README.md` listing each request. The job was a blank image into a save node; no model ran.
+- **`prompt_request(workflow)`:** the body of `POST /prompt`, `{"prompt": <workflow>}`.
+- **`queued(status, body)`:** the job's `prompt_id` from a 200 reply. A reply with an `error` or any `node_errors` is `RunError::Refused` with ComfyUI's own words in one line: the error's message and details, then each node's id, class and errors. A reply that isn't JSON (a non-JSON body got HTTP 500 and plain text) or has no id is `RunError::Transport`.
+- **`progress(body, prompt_id)`:** `Pending` when the history has no entry for the job (an unknown id answers `{}`) or the entry isn't `completed`. `Done` for `status_str` `success`, with the files of ComfyUI's `output` type as `FileRef`s and the seconds from the `execution_start` message to `execution_success` (timestamps in milliseconds). Any other status is `RunError::Failed`.
+- **`view_path(file)`:** `/view?filename=..&subfolder=..&type=..`, percent-encoded.
+- **`describe(system_stats)`:** one line for provenance: ComfyUI's version, its Python and PyTorch, and its first device.
+- **What the recording showed:**
+    - A PNG saved through the API is 8-bit RGB with a `prompt` text chunk and **no `workflow` chunk**, so provenance must not rely on `workflow` (`docs/design/g-asset-pipeline.md`, Q21, expected both). The session that installed ComfyUI saw the same.
+    - The first history poll, sent straight after queuing, already held the finished entry; the job took 12 ms, so whether an entry can appear before a job ends is still not confirmed. `progress` reads `completed` either way.
+    - `GET /view` for a missing file answered 404 with an empty body.
+- **Not confirmed:** how a failed run looks in the history, since none was recorded. Reading `exception_message` from a message whose name contains `error` is my guess at it.
+- **My details:** only `output`-type files count as a job's files (a preview is `temp`); the wording of a refusal.
 
-Tests: `tests/recipes.rs` and `tests/jobs.rs`, with fixtures in `tests/fixtures/recipes/` (two recipes for the minimal bible, a hand-written workflow template, pipeline settings). Not yet run (the owner's rule). `tests/jobs.rs` was written after `job.rs`, not before it.
+Tests: `tests/recipes.rs`, `tests/jobs.rs` and `tests/comfy.rs`, with fixtures in `tests/fixtures/recipes/` (two recipes for the minimal bible, a hand-written workflow template, pipeline settings) and `tests/fixtures/comfy/`. Not yet run (the owner's rule). `tests/jobs.rs` and `tests/comfy.rs` were written after their code, not before it.
