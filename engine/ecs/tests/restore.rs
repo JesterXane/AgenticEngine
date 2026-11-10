@@ -46,16 +46,18 @@ fn restored(snapshots: &Snapshots, index: usize) -> World {
     world
 }
 
-/// A world of 2,000 walkers in two archetypes, each with a stable id to find it after restoring.
+/// A world of 2,000 walkers in two archetypes (600 under Miri, where 2,000 run past its time
+/// limit), each with a stable id to find it after restoring.
 fn crowd() -> (World, Vec<Entity>) {
+    let per_archetype = if cfg!(miri) { 300 } else { 1000 };
     let mut world = World::new();
     types(&mut world);
     world.insert_resource(Score(0));
     let mut people = Vec::new();
-    for i in 0..1000 {
+    for i in 0..per_archetype {
         people.push(world.spawn((Pos(i),)));
     }
-    for i in 0..1000 {
+    for i in 0..per_archetype {
         people.push(world.spawn((Pos(i), Tag)));
     }
     for e in &people {
@@ -146,9 +148,11 @@ fn a_save_still_round_trips_after_being_built_from_a_capture() {
     let mut back = World::new();
     types(&mut back);
     back.load(&world.save().unwrap()).unwrap();
+    // Halfway through the tagged walkers: 1,500 of 2,000, at Pos(500).
+    let half = people.len() / 4;
     let e = back
-        .find_stable(world.stable_id(people[1500]).unwrap())
+        .find_stable(world.stable_id(people[3 * half]).unwrap())
         .unwrap();
-    assert_eq!(back.get::<Pos>(e), Some(&Pos(500)));
+    assert_eq!(back.get::<Pos>(e), Some(&Pos(i32::try_from(half).unwrap())));
     assert!(back.get::<Tag>(e).is_some());
 }
