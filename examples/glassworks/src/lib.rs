@@ -26,6 +26,7 @@ use engine_render::gpu::Gpu;
 use engine_render::groups::LayerGroup;
 use engine_render::image::Image;
 use engine_render::light::{Light, LightRange, PointLight, Ray};
+use engine_render::particles::{Emitter, Spawn};
 use engine_render::renderer::Renderer;
 use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
 use engine_render::shapes::{Paint, Part, Path, Shape, Spread, Stop};
@@ -1471,6 +1472,37 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         b.scene
             .add(Pass::World, None, PROP_LAYER, Visual::Ray(seen), at);
     }
+    // Dust motes drifting through the hall, lit by the shafts they cross.
+    let motes = Emitter {
+        spawn: Spawn::Box {
+            size: (900.0, 420.0),
+        },
+        velocity: (6.0, 4.0),
+        spread: 1.2,
+        speed_spread: 0.6,
+        wobble: (10.0, 0.25),
+        life_spread: 0.5,
+        size: (4.0, 4.0),
+        color: (
+            Color::linear(1.0, 0.97, 0.9, 0.0),
+            Color::linear(1.0, 0.97, 0.9, 0.0),
+        ),
+        ..Emitter::new(32, 70.0, 9.0)
+    };
+    let fade = Emitter {
+        color: (
+            Color::linear(1.6, 1.55, 1.45, 0.9),
+            Color::linear(1.6, 1.55, 1.45, 0.0),
+        ),
+        ..motes
+    };
+    b.scene.add(
+        Pass::World,
+        None,
+        PROP_LAYER,
+        Visual::Particles(fade),
+        Transform::at(SCREENS[0], ceiling_at(SCREENS[0]) + 260.0),
+    );
     // The pool: what the eye sees, and a faint medium that dims light crossing it.
     b.mesh_tinted(
         WATER_LAYER,
@@ -1674,19 +1706,32 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Visual::Light(Light::Point(port_light)),
         Transform::at(FURNACE.0 - 12.0, port_base - 87.0),
     );
-    for k in 0..9 {
-        let kf = k as f64;
-        let rise = (time * (0.35 + 0.05 * kf) + kf * 0.37).rem_euclid(1.0);
-        let x = middle - 60.0 + 15.0 * kf + 14.0 * math::sin(time * 1.7 + kf);
-        let y = FURNACE_MOUTH.1.0 - 10.0 - 140.0 * rise;
-        let bright = (1.0 - rise) as f32;
-        b.glow(
-            PROP_LAYER,
-            (x, y),
-            9.0 + 6.0 * (1.0 - rise),
-            [8.0 * bright, 3.2 * bright, 0.7 * bright],
-        );
-    }
+    // Embers rising from the mouth: glowing particles that light the room through GI.
+    let embers = Emitter {
+        spawn: Spawn::Line { length: 90.0 },
+        velocity: (0.0, -55.0),
+        spread: 0.45,
+        speed_spread: 0.4,
+        gravity: (0.0, -18.0),
+        drag: 0.35,
+        wobble: (7.0, 0.7),
+        life_spread: 0.4,
+        size: (6.0, 1.5),
+        color: (
+            Color::linear(6.0, 2.4, 0.5, 1.0),
+            Color::linear(1.2, 0.2, 0.05, 0.0),
+        ),
+        glow: true,
+        gi: 0.6,
+        ..Emitter::new(31, 14.0, 2.8)
+    };
+    b.scene.add(
+        Pass::World,
+        None,
+        PROP_LAYER,
+        Visual::Particles(embers),
+        Transform::at(middle, FURNACE_MOUTH.1.0 - 6.0),
+    );
     let pipe_at = PIPE_AT;
     b.mesh(PROP_LAYER, PIPE, pipe_at, Some(GiNode::none()));
     let stand_at = (pipe_at.0 + PIPE_STAND_AT, pipe_at.1);
@@ -1747,6 +1792,27 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     b.stone_on(1810.0, 170.0, CISTERN.2 + 60.0, STONE_LAYER);
     // And one right of where the lantern is at the cistern's hold, its near side toward it.
     b.stone_on(1580.0, 110.0, CISTERN.2 + 36.0, STONE_LAYER);
+    // Drips from the cistern's ceiling, streaking as they fall.
+    let drips = Emitter {
+        spawn: Spawn::Line { length: 800.0 },
+        velocity: (0.0, 40.0),
+        gravity: (0.0, 420.0),
+        life_spread: 0.15,
+        size: (2.2, 2.2),
+        color: (
+            Color::linear(1.1, 1.25, 1.5, 0.85),
+            Color::linear(1.1, 1.25, 1.5, 0.6),
+        ),
+        streak: 0.035,
+        ..Emitter::new(33, 7.0, 1.05)
+    };
+    b.scene.add(
+        Pass::World,
+        None,
+        PROP_LAYER,
+        Visual::Particles(drips),
+        Transform::at(SCREENS[3], ceiling_at(SCREENS[3]) + 4.0),
+    );
     let raft = raft_at(time);
     b.mesh(PROP_LAYER, RAFT, raft, Some(GiNode::none()));
     // On the raft: the lantern's shape reaches 22 below its middle, the raft's top is 6 above its.
