@@ -82,8 +82,18 @@ impl Access {
     }
 }
 
+/// The web build's token: it serves no MCP server, so it needs no secrecy, and the clock and process id
+/// the native token mixes in aren't there on `wasm32-unknown-unknown`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn random_token() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!("{:032x}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
 /// A random token for this run: two SipHash outputs under the process's random keys, with the time,
 /// as 32 hex digits.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn random_token() -> String {
     use std::hash::{BuildHasher, Hasher};
     let nanos = std::time::SystemTime::now()

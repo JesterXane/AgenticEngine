@@ -1236,3 +1236,23 @@ Tests: `engine/agent/tests/mcp.rs`, over loopback HTTP.
   - **Watch and time:** `world.watch` reports the moving scene. `time.pause` holds it, `time.step 3` moves it, and play resumes.
   - **Refusals:** a bad token is refused, and an unanswered write times out. Denied writes, revoked allows and closed sessions are covered in-process by `tests/access.rs`.
 - **The budget log:** `Service::budget_log_csv()` gives the kept frames' reports as `frame,served,waiting,used_ns,over_budget_ns`. Frame times against the 16.7 ms gate are measured in the showcase.
+
+## Agent at the wheel (`examples/ecs-agent`, Phase 4 step 11)
+
+**Decided** Nov 10 (`DECISIONS.md`, "ECS Phase 4 gate, task suite and showcase, steps 10 and 11").
+
+- **The scene:** Phase 3's market plays live while a scripted agent, a session of the agent service, works through it on a 660-tick timeline:
+  - it inspects with `schema.list`, `world.query`, `systems.graph` and `world.watch`;
+  - it previews an edit: three villagers stride faster, and 50 guards come from their template;
+  - it commits the edit once the scripted person approves, then polls the watch;
+  - it undoes the commit, again once approved;
+  - it pauses play (control, approved once), steps 3, resumes, and reads the journal.
+- **The stills:** six stages: inspect, preview, approval, committed, undone, and paused and stepped.
+- **Running it:**
+  - `cargo run -p ecs-agent --bin ecs-agent-window --release` runs the window, with the MCP server on 127.0.0.1:7447 for a real agent. The URL and token go to the console and the token file.
+  - `cargo run -p ecs-agent --bin ecs-agent-shots --release [<folder>]` renders the stills.
+  - `cargo xtask web-agent <folder>` runs both web builds, which have no server.
+- **Keys:** Y approves the waiting request, N denies it, and A approves it with a standing allow.
+- **The panel:** the request log and the newest answer, the approval prompt, and the agent's serving time each frame against its 2 ms budget.
+- **Changes to Rewind:** `ecs-rewind` gains `Market::world_and_phases`, `refresh_view` and a public `spawn_goods`. Its page entry points sit behind a default `page` feature, which `ecs-agent` turns off.
+- **Tests:** `examples/ecs-agent/tests/scene.rs`. The stage goldens stay zero until reviewed.

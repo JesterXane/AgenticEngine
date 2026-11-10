@@ -8,7 +8,7 @@
 pub mod draw;
 pub mod host;
 pub mod sim;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "page"))]
 mod web;
 
 pub use sim::{END_TICK, Market, STAGES};

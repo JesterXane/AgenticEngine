@@ -596,8 +596,9 @@ impl Market {
         }
     }
 
-    /// The goods, all at once from one template: a grid over the floor.
-    fn spawn_goods(&mut self) {
+    /// The goods, all at once from one template: a grid over the floor. Public for a host that takes
+    /// control before the timeline reaches them (`examples/ecs-agent`).
+    pub fn spawn_goods(&mut self) {
         let columns = 125;
         let rows = GOODS / columns;
         self.world
@@ -787,6 +788,18 @@ impl Market {
     /// Hands the market to the keys: scrubbing, resuming, spawning, saving and loading.
     pub fn take_control(&mut self) {
         self.manual = true;
+    }
+
+    /// The live world and its phases together, for a host that serves an agent between steps
+    /// (`examples/ecs-agent`; `DECISIONS.md`, "ECS Phase 4 gate, task suite and showcase").
+    pub fn world_and_phases(&mut self) -> (&mut World, &Phases) {
+        (&mut self.world, &self.phases)
+    }
+
+    /// Reads the shown walkers and goods out of the world again, after something outside the
+    /// timeline, such as an agent's edit, changed it.
+    pub fn refresh_view(&mut self) {
+        self.refresh();
     }
 
     /// The JSON of the walker the live panel shows, as `entity_json` writes it.

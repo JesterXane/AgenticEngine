@@ -20,6 +20,12 @@ path = "src/main.rs"
 name = "ecs-rewind-shots"
 path = "src/shots.rs"
 
+[features]
+# The web page's entry points; a crate building its own page on the market turns them off, since two
+# crates can't export the same names (`examples/ecs-agent`).
+default = ["page"]
+page = []
+
 [dependencies]
 engine-core = { path = "../../engine/core" }
 # The rewind ring is dev-only, behind a feature the showcase turns on (`DECISIONS.md`, "ECS rewind,

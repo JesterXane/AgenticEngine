@@ -430,7 +430,8 @@ impl World {
         let now = |e: Entity| back.iter().find(|(old, _)| *old == e).map_or(e, |(_, new)| *new);
         for gone in &record.despawned {
             for (path, source, target, data) in &gone.pairs {
-                if let Some(relation) = self.components.relations.reflections().find(|r| r.path == *path) {
+                let found = self.components.relations.reflections().find(|r| r.path == *path);
+                if let Some(relation) = found {
                     let _ = (relation.set_pair)(self, now(*source), now(*target), data);
                 }
             }

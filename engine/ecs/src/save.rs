@@ -118,7 +118,7 @@ pub(crate) struct ResourceReflection {
     pub(crate) type_id: TypeId,
     pub(crate) schema: fn() -> Schema,
     pub(crate) get: fn(&World) -> Option<Value>,
-    set: fn(&mut World, &Value) -> Result<(), ReflectError>,
+    pub(crate) set: fn(&mut World, &Value) -> Result<(), ReflectError>,
     migrations: fn() -> Vec<Migration>,
     /// The tick it last changed at, if it's set.
     pub(crate) changed: fn(&World) -> Option<u64>,

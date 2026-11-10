@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ECS Agent at the wheel</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <script type="module">
+    // Runs the scene, or with `?check`, runs it headless to each stage and reports the hashes on
+    // `window.__ecsCheck` for `cargo xtask web-agent`. The running market is on `window.__showcase`, for
+    // it to wait on, and `?stop=<tick>` holds it at that tick, so each build can draw a stage's frame.
+    import { loadEngine } from './ecs-loader.js';
+
+    const params = new URLSearchParams(location.search);
+    const report = (fields) => {
+      window.__ecsCheck = Object.entries(fields).map(([k, v]) => `${k}=${v}`).join(';');
+    };
+    const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+    try {
+      const { glue, build, reason } = await loadEngine('ecs_agent');
+      if (params.has('check')) {
+        const before = performance.now();
+        const hashes = glue.run_check();
+        report({ build, reason, ms: (performance.now() - before).toFixed(1), hashes });
+      } else {
+        window.__showcase = glue;
+        window.__showcaseBuild = build;
+        glue.start_agent(Number(params.get('stop') ?? 0));
+      }
+    } catch (error) {
+      // winit's web event loop returns control by throwing, which isn't a failure.
+      if (!String(error).includes('Using exceptions for control flow')) {
+        report({ error });
+      }
+    }
+  </script>
+</body>
+</html>

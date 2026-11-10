@@ -651,6 +651,60 @@ pub fn run_rewind(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> R
     Ok(())
 }
 
+/// The Agent at the wheel showcase's stills: a name, and the tick each is taken at, as `examples/ecs-agent`'s
+/// `STAGES` (a test checks they match).
+const AGENT_STAGES: [(&str, u64); 6] = [
+    ("1-inspect", 100),
+    ("2-preview", 180),
+    ("3-approval", 240),
+    ("4-committed", 300),
+    ("5-undone", 460),
+    ("6-paused-stepped", 580),
+];
+
+/// Builds the Agent at the wheel showcase's two web builds, checks they reach the same hash at every stage, and has
+/// each draw every stage in the pinned Chrome, saving what it drew in `folder` as `<build>-<stage>.png`
+/// (`DECISIONS.md`, "ECS Phase 4 gate, task suite and showcase, steps 10 and 11").
+pub fn run_agent(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Result<(), String> {
+    let out = build(cargo, root, toolchain, "ecs-agent")?;
+    let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
+    let isolated = serve(out.clone(), true)?;
+    let plain = serve(out, false)?;
+    let driver = Driver::start(&chromedriver, &chrome)?;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+
+    let threaded = driver.report_of(&format!("http://127.0.0.1:{isolated}/?check"))?;
+    eprintln!("isolated page: {threaded}");
+    let single = driver.report_of(&format!("http://127.0.0.1:{plain}/?check"))?;
+    eprintln!("plain page: {single}");
+    if report_field(&threaded, "build") != Some("threaded")
+        || report_field(&single, "build") != Some("single")
+    {
+        return Err("a page loaded the wrong build".to_owned());
+    }
+    if report_field(&threaded, "hashes").is_none()
+        || report_field(&threaded, "hashes") != report_field(&single, "hashes")
+    {
+        return Err(format!("the builds disagree: {threaded} and {single}"));
+    }
+    eprintln!(
+        "Both builds reached each stage's hash: {}",
+        report_field(&single, "hashes").unwrap_or("")
+    );
+    driver.fit_viewport(CROWD_VIEWPORT)?;
+    for (name, port) in [("threaded", isolated), ("single", plain)] {
+        for (stage, stop) in AGENT_STAGES {
+            let (steps, text) = driver.screenshot_after_steps(
+                &crowd_page(port, stop),
+                stop,
+                &folder.join(format!("{name}-{stage}.png")),
+            )?;
+            eprintln!("{name}: drew {stage} at step {steps}: {text}");
+        }
+    }
+    Ok(())
+}
+
 /// Compares what a page reported with what it should have, returning its hash.
 fn expect_report(label: &str, report: &str, build: &str) -> Result<u64, String> {
     eprintln!("{label}: {report}");
@@ -734,6 +788,22 @@ mod tests {
             assert!(
                 compact.contains(&format!("(\"{name}\",{step})")),
                 "{name} at {step}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_agent_showcases_stills_are_its_stages() {
+        // This crate doesn't depend on the showcase, so it checks its copy against the source.
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ecs-agent/src/sim.rs"),
+        )
+        .unwrap();
+        let compact: String = source.split_whitespace().collect();
+        for (name, tick) in AGENT_STAGES {
+            assert!(
+                compact.contains(&format!("(\"{name}\",{tick})")),
+                "{name} at {tick}"
             );
         }
     }
