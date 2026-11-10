@@ -282,6 +282,28 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - **The watch's rows:** its first rows and each poll's re-reads come from one pass with the fields picked once (`rows_each`): 5.5 ms for 2,000 rows against 10.1 to 11.4 ms.
 - **The preview:** 69.3 ms fell to 26.9 ms. What's left is the scratch copy: a base capture of 3.4 ms, then a restore of about 15 to 17 ms that writes a save and loads it.
 - **What still misses 16.7 ms**, measured on the agent's serving alone in the showcase's native run: two frames, both whole-world previews. They're tick 150's `tx.preview` at 34.7 ms, and tick 200's commit, at 36.6 ms, whose approval prompt runs its own preview for the summary. Every other frame's serving peaks at 10.3 ms. Whole-frame times weren't logged per frame. These two are the listed limit for sign-off. |
+| 2026-11-10 | **ECS Phase 6, the engine port (the owner's answers):** the inventory is `docs/design/ecs-port-inventory.md`.
+- **Scene:** it stays the renderer's own retained draw tree, on a private slot map in engine-render. Game entities live in the ECS, and an extraction system copies changed render components into Scene nodes.
+- **Node id:** a new `engine_render::scene::NodeId`, renamed everywhere `Handle` named a draw node.
+- **Scene stack:** it stays generic in engine-core, keeping its rules (push, pop, updates below, draws below, lifecycle events). `Director::run` takes a closure that runs one scene kind, and the game passes one that runs that kind's ECS `Phases`. engine-core keeps no dependency on the ECS.
+- **The old Schedule:** replaced by ECS `Phases`, one per scene kind.
+- **Sample game:** a full port. The fat `Entity` is split into components (Pos, Vel, Size, OnGround, Patrol, and Player, Spark and Enemy markers), and its 13 systems become ECS systems. A parity test runs the same scripted inputs on the old and new versions, with deterministic mode on, and requires the same results within tolerance before the old one is deleted. New replay goldens are recorded after.
+- **ActorGrid:** generic over a copyable key, `ActorGrid<K>`, so engine-physics doesn't depend on the ECS.
+- **The behavior and physics replay tests:** ported to small ECS worlds. Their goldens are recorded again, with the change explained in the commit.
+- **The old ECS:** `engine_core::world` and `engine_core::schedule` are deleted, and `cargo xtask check` fails on any source naming either.
+- **Showcase, Old scenes, new engine:**
+  - the sample game on the old world and on the ECS, from the same scripted inputs, with stills at the same steps side by side and the parity result;
+  - look-test and the GI level before and after, showing the NodeId change left every pixel the same.
+
+**Step plan (my ordering of the answers, following the design's port order):**
+1. NodeId and the private node store.
+2. `ActorGrid<K>`.
+3. The generic scene stack.
+4. The sample game's port, with the old version kept beside it for the parity test.
+5. The extraction system.
+6. The replay tests' ECS worlds.
+7. Deleting the old world and schedule, and the check lint.
+8. The showcase and its demo document. |
 | 2026-11-10 | **ECS merge into phase-1-rust, and Phase 6 now (the owner's answers):**
 - **Target:** `ecs` merges into `phase-1-rust`, the branch the main AgenticEngine folder works on. The `main` branch holds only the first commit and is left as it is.
 - **Phase 6** continues from the merged branch. This supersedes "ECS placement" (Nov 4), which had Phase 6 wait for 3b-GI's gate.
