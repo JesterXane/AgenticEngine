@@ -39,7 +39,7 @@ use crate::transform::Affine;
 use std::ops::Range;
 
 /// The size of one instance in the vertex buffer (WebGL2 allows strides up to 255).
-pub const INSTANCE_BYTES: u64 = 144;
+pub const INSTANCE_BYTES: u64 = 152;
 
 /// One sprite or mesh as the GPU draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -63,6 +63,8 @@ pub struct Instance {
     /// The step's motion in viewport pixels: the current step's affine less the previous
     /// step's ([`crate::motion`]); all 0 for still items, lights and the screen pass.
     pub motion: [f32; 6],
+    /// The node's gloss ([`crate::light::Gloss`]): strength and sharpness; all 0 without.
+    pub gloss: [f32; 2],
 }
 
 impl Instance {
@@ -83,6 +85,7 @@ impl Instance {
             &self.sway,
             &self.motion[..4],
             &self.motion[4..],
+            &self.gloss[..],
         ];
         write_floats(
             bytes,
@@ -704,6 +707,7 @@ fn sprite_instance(
         },
         sway: [0.0; 4],
         motion: [0.0; 6],
+        gloss: [0.0; 2],
     };
     Some((Source::Page(r.page), instance))
 }
@@ -726,6 +730,7 @@ fn mesh_instance(
         light: shading.light,
         sway: [0.0; 4],
         motion: [0.0; 6],
+        gloss: [0.0; 2],
     };
     Some((Source::Mesh { mesh, bucket }, instance))
 }
@@ -952,6 +957,9 @@ fn batch_items<'a>(
                 }
             };
             let mut instance = instance;
+            if let Some(gloss) = item.gloss {
+                instance.gloss = [gloss.strength, gloss.sharpness];
+            }
             if moving {
                 instance.motion = item_motion(pass, item);
             }

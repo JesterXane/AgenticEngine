@@ -4182,3 +4182,48 @@ fn water_mirrors_emission_into_gi_below_its_line() {
         assert_eq!(at(&plain, (0.0, 22.0))[..3], [0.0; 3], "{r:?}: no water");
     }
 }
+
+#[test]
+fn gloss_adds_a_highlight_where_the_sphere_faces_halfway_to_the_lamp() {
+    // `docs/spec/glints.md`: the lamp at the sphere's right, in its plane, so the half-vector leans
+    // 45° right of the viewer and the highlight peaks around x 35 on the sphere (centre 24,
+    // radius 16); the left side faces away and shows none. Six-way and normal art, 8-bit and HDR.
+    use engine_render::light::Gloss;
+    let gloss = Gloss {
+        strength: 1.5,
+        sharpness: 12.0,
+    };
+    let size = common::SIX_SIZE;
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        for normal in [false, true] {
+            for hdr in [false, true] {
+                let [dull, shiny] = [None, Some(gloss)].map(|g| {
+                    let mut renderer = common::renderer(&gpu, 1);
+                    renderer.set_hdr(&gpu, hdr).unwrap();
+                    let target = Target::new(&gpu, size);
+                    common::draw_sphere_with_gloss(&gpu, &mut renderer, &target, normal, g);
+                    block_on(read_rgba(&gpu, &target)).unwrap()
+                });
+                let at = |rgba: &[u8], x: usize, y: usize| rgba[4 * (y * size.0 as usize + x)];
+                let case = format!("{r:?} normal {normal} hdr {hdr}");
+                assert!(
+                    at(&shiny, 35, 24) as i32 >= at(&dull, 35, 24) as i32 + 20,
+                    "{case}: the highlight reads {} over {}",
+                    at(&shiny, 35, 24),
+                    at(&dull, 35, 24)
+                );
+                assert_eq!(
+                    at(&shiny, 12, 24),
+                    at(&dull, 12, 24),
+                    "{case}: the far side"
+                );
+                assert_eq!(
+                    at(&shiny, 100, 24),
+                    at(&dull, 100, 24),
+                    "{case}: off the sphere"
+                );
+            }
+        }
+    }
+}

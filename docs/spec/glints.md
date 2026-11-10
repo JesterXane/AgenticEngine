@@ -27,8 +27,28 @@ My details within the owner's choices: Blinn-Phong with the view straight on, th
 from the half-axes (several lights make one highlight between them), the highlight in the light's
 colour added over the lit colour, and no energy normalisation (strength is the brightness).
 
+## The specular term: drawing (step 2)
+
+- **Instance:** the sprite `Instance` carries the node's gloss after its motion (strength,
+  sharpness; 0, 0 without), as attribute 10; it is 152 bytes. Meshes keep their own attribute
+  offsets and ignore it.
+- **Point lights** (`lit_mapped`, every backend): a mapped texel adds `point_glint`, the
+  shader's `point_specular`, × the node's lit amount × its coverage, over its lit colour.
+- **GI's direction** (the GI-direction kinds' hook): `gi_directed` also returns each cascade 1
+  direction's highlight at the gloss's sharpness, weighted by its light (and its sector's height
+  shadow) over their total; the texel adds GI's light × that × strength, where mapped and not
+  emissive, plus the point lights' glint, × its lit amount and coverage.
+- In 8-bit, highlights clamp at white; in HDR they can bloom.
+
+My details within the owner's choices: GI's highlight as the light-weighted mean over cascade 1's
+16 directions (a sharp gloss shows its bins' steps more than a soft one), the height shadow
+applied to it, and the node's lit amount scaling it.
+
 ## Tests
 
 `tests/light.rs` (written, not run, by the owner's rule): the gloss's checks and its reaching the
 draw item, the highlight's peak, falloff and sharpness, the mean direction (one light, none, two
 cancelling), and point specular only on mapped, non-emissive texels in the light's colour.
+`tests/batch.rs`: the instance's 152 bytes in order and a node's gloss reaching its instance.
+`tests/gpu.rs`: `gloss_adds_a_highlight_where_the_sphere_faces_halfway_to_the_lamp` (six-way and
+normal art, 8-bit and HDR: brighter at the highlight, unchanged on the far side and off the sphere).

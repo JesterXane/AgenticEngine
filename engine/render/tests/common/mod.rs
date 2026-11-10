@@ -1541,6 +1541,17 @@ pub fn draw_normal_or_six_way_sphere(
     target: &Target,
     normal: bool,
 ) {
+    draw_sphere_with_gloss(gpu, renderer, target, normal, None);
+}
+
+/// [`draw_normal_or_six_way_sphere`] with the sphere's gloss (`docs/spec/glints.md`).
+pub fn draw_sphere_with_gloss(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    normal: bool,
+    gloss: Option<engine_render::light::Gloss>,
+) {
     use engine_render::light::{Light, LightRange};
     let mut atlas = AtlasBuilder::new(0);
     if normal {
@@ -1570,7 +1581,8 @@ pub fn draw_normal_or_six_way_sphere(
         .teleport_lighting(vec![LightRange::new(0..=0, ambient)])
         .unwrap();
     let art = sprite(SPHERE, 32.0, 32.0, 0.0, Color::WHITE);
-    scene.add(Pass::World, None, 0, art, Transform::at(8.0, 8.0));
+    let sphere = scene.add(Pass::World, None, 0, art, Transform::at(8.0, 8.0));
+    scene.set_gloss(sphere, gloss).unwrap();
     let lamp = Visual::Light(Light::Point(six_way_lamp()));
     scene.add(Pass::World, None, 0, lamp, Transform::at(50.0, 24.0));
     let frame = scene.frame(1.0, SIX_VIEWPORT);

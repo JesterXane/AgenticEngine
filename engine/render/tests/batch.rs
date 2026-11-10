@@ -74,9 +74,9 @@ fn screen_scene(textures: &[u32]) -> Scene {
 }
 
 #[test]
-fn instances_are_144_bytes() {
-    assert_eq!(INSTANCE_BYTES, 144);
-    assert_eq!(Instance::default().to_bytes().len(), 144);
+fn instances_are_152_bytes() {
+    assert_eq!(INSTANCE_BYTES, 152);
+    assert_eq!(Instance::default().to_bytes().len(), 152);
 }
 
 #[test]
@@ -317,9 +317,10 @@ fn instance_bytes_are_the_fields_in_order_little_endian() {
         light: [23.0, 24.0, 25.0, 26.0],
         sway: [27.0, 28.0, 29.0, 30.0],
         motion: [31.0, 32.0, 33.0, 34.0, 35.0, 36.0],
+        gloss: [37.0, 38.0],
     };
     let bytes = i.to_bytes();
-    assert_eq!(bytes.len(), 144);
+    assert_eq!(bytes.len(), 152);
     for (k, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
     }
@@ -636,4 +637,24 @@ fn world_text_carries_its_layers_fog_and_screen_text_none() {
         };
         assert_eq!((i.fog, i.fog_ramp), (fog, ramp), "glyph instance {k}");
     }
+}
+
+#[test]
+fn a_nodes_gloss_reaches_its_instance() {
+    // `DECISIONS.md`, "Specular glints": strength and sharpness after the motion; none is 0, 0.
+    use engine_render::light::Gloss;
+    let mut scene = Scene::new();
+    let glossy = scene.add(Pass::World, None, 0, sprite(1), Transform::IDENTITY);
+    scene.add(Pass::World, None, 1, sprite(1), Transform::at(10.0, 0.0));
+    let gloss = Gloss {
+        strength: 0.8,
+        sharpness: 24.0,
+    };
+    scene.set_gloss(glossy, Some(gloss)).unwrap();
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, no_text);
+    assert_eq!(b.instances.len(), 2);
+    assert_eq!(b.instances[0].gloss, [0.8, 24.0]);
+    assert_eq!(b.instances[1].gloss, [0.0, 0.0]);
+    let bytes = b.instances[0].to_bytes();
+    assert_eq!(f32::from_le_bytes(bytes[144..148].try_into().unwrap()), 0.8);
 }

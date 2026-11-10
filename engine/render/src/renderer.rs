@@ -207,6 +207,7 @@ struct Instance {
     @location(7) sway: vec4<f32>,
     @location(8) motion_linear: vec4<f32>,
     @location(9) motion_offset: vec2<f32>,
+    @location(10) gloss: vec2<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -217,6 +218,7 @@ struct Out {
     @location(4) fog_ramp: vec4<f32>,
     @location(5) light: vec4<f32>,
     @location(6) velocity: vec2<f32>,
+    @location(7) @interpolate(flat) gloss: vec2<f32>,
 };
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
@@ -247,6 +249,7 @@ struct Out {
     out.light = i.light;
     out.velocity = i.motion_linear.xy * corner.x + i.motion_linear.zw * corner.y
         + i.motion_offset;
+    out.gloss = i.gloss;
     return out;
 }
 
@@ -255,7 +258,7 @@ fn shade(in: Out) -> vec4<f32> {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
     let color = page_color(in.uv) * in.tint;
-    let lit = lit_mapped(color, in.light, in.position, in.uv, dx, dy);
+    let lit = lit_mapped(color, in.light, in.position, in.uv, dx, dy, in.gloss);
     return fogged(lit, in.fog, in.fog_ramp, in.y, in.light, in.position);
 }
 
@@ -265,6 +268,34 @@ fn shade(in: Out) -> vec4<f32> {
 
 @fragment fn fs_velocity(in: Out) -> WithVelocity {
     return with_velocity(shade(in), in.velocity);
+}
+
+// The highlight of light from `l` on a texel facing `n`, seen straight on
+// (crate::light::highlight).
+fn highlight(n: vec3<f32>, l: vec3<f32>, sharpness: f32) -> f32 {
+    let h = vec3(l.xy, l.z + 1.0);
+    let size = length(h);
+    if size < 1e-6 {
+        return 0.0;
+    }
+    let d = dot(n, h) / size;
+    if d <= 0.0 {
+        return 0.0;
+    }
+    return pow(d, sharpness);
+}
+
+// The point lights' highlight on a mapped texel (crate::light::point_specular): their colour ×
+// the gloss's strength × the highlight along their mean direction, where there are maps and
+// it isn't emissive.
+fn point_glint(l: Lights, n: vec3<f32>, gloss: vec2<f32>, a: vec4<f32>, b: vec4<f32>) -> vec3<f32> {
+    if gloss.x <= 0.0 || a.a <= 0.0 || l.c.a <= 0.0 {
+        return vec3(0.0);
+    }
+    let toward = l.plus.rgb - l.minus.rgb;
+    let size = length(toward);
+    let d = select(vec3(0.0, 0.0, 1.0), toward / size, size >= 1e-6);
+    return l.c.rgb * gloss.x * highlight(n, d, gloss.y) * a.a * (1.0 - b.a * a.a);
 }
 
 // Lighting with six-way maps (crate::light::six_way_light): mapped texels (A's alpha 1) are
@@ -278,6 +309,7 @@ fn lit_mapped(
     uv: vec2<f32>,
     dx: vec2<f32>,
     dy: vec2<f32>,
+    gloss: vec2<f32>,
 ) -> vec4<f32> {
     if light.w == 0.0 {
         return c;
@@ -307,7 +339,9 @@ fn lit_mapped(
     let mapped = undirected * b.b + directional;
     let sum = flat + (mapped - flat) * a.a;
     let amount = lit_amount * (1.0 - b.a * a.a);
-    return vec4(c.rgb * mix(vec3(1.0), sum, amount), c.a);
+    // Glints (`docs/spec/glints.md`): the highlight over the lit colour, by coverage.
+    let glint = point_glint(l, n, gloss, a, b) * lit_amount * c.a;
+    return vec4(c.rgb * mix(vec3(1.0), sum, amount) + glint, c.a);
 }
 
 // A shape light: its color added into the light buffer.
@@ -2296,10 +2330,16 @@ const HOOK_WGSL: &str = r#"
     if a.a <= 0.0 {
         return vec4(c.rgb * mix(vec3(1.0), flat, lit_amount), c.a);
     }
-    let directed = gi_directed(position, n, normal_art, HAS_HEIGHT, uv, dx, dy, a.b);
-    let seen = ambient_seen(light.rgb, l) * b.b + l.u.rgb * directed;
+    let gd = gi_directed(position, n, normal_art, HAS_HEIGHT, uv, dx, dy, a.b, gloss.y);
+    let seen = ambient_seen(light.rgb, l) * b.b + l.u.rgb * gd.ratio;
     let toward = flat + (seen - flat) * a.a;
-    return vec4(c.rgb * mix(vec3(1.0), toward, lit_amount * (1.0 - b.a * a.a)), c.a);
+    // Glints (`docs/spec/glints.md`): GI's light × its mean highlight, and the point lights'.
+    var gi_glint = point_glint(l, n, gloss, a, b);
+    if gloss.x > 0.0 {
+        gi_glint += l.u.rgb * gd.glint * gloss.x * a.a * (1.0 - b.a * a.a);
+    }
+    let lit_color = c.rgb * mix(vec3(1.0), toward, lit_amount * (1.0 - b.a * a.a));
+    return vec4(lit_color + gi_glint * lit_amount * c.a, c.a);
 "#;
 
 /// A halo's silhouette in its group's mask ([`crate::halo`]): where a sprite covers at least half,
@@ -2537,8 +2577,15 @@ fn dir_shadow(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, here: f32, toward: ve
     return 1.0 - smoothstep(0.0, 2.0 / tall, over);
 }
 
-// This pixel's light as a ratio to flat, per colour. With no direction known, 1. With a height map,
-// each of 4 sectors of direction has its own shadow, from its light's mean direction.
+// This pixel's light as a ratio to flat, per colour, and (`docs/spec/glints.md`) the mean of
+// each direction's highlight at `sharpness` weighted by its light (0 for no gloss). With no
+// direction known, 1 and no highlight. With a height map, each of 4 sectors of direction has its
+// own shadow, from its light's mean direction, over both.
+struct GiDirected {
+    ratio: vec3<f32>,
+    glint: vec3<f32>,
+};
+
 fn gi_directed(
     position: vec4<f32>,
     n: vec3<f32>,
@@ -2548,18 +2595,20 @@ fn gi_directed(
     dx: vec2<f32>,
     dy: vec2<f32>,
     here_height: f32,
-) -> vec3<f32> {
+    sharpness: f32,
+) -> GiDirected {
+    let none = GiDirected(vec3(1.0), vec3(0.0));
     let size = vec2<i32>(dir.size);
     let uv = dir.rect.xy + position.xy / vec2<f32>(textureDimensions(light_u)) * dir.rect.zw;
     var q = uv * dir.size;
     let here = vec2<i32>(floor(q));
     if here.x < 0 || here.y < 0 || here.x >= size.x || here.y >= size.y {
-        return vec3(1.0);
+        return none;
     }
     if dir_blocked(here) {
         q = dir_walk(here, size);
         if q.x < 0.0 {
-            return vec3(1.0);
+            return none;
         }
     }
     let g = (q + dir.offset) / dir.spacing - 0.5;
@@ -2583,7 +2632,7 @@ fn gi_directed(
         }
     }
     if kept <= 0.0001 {
-        return vec3(1.0);
+        return none;
     }
     // Sector by sector, with no arrays: indexing one by a loop's counter tripled this read's cost on
     // an Intel Arc, as arrays can sit in slow memory. A sector's light and direction are whole when
@@ -2592,8 +2641,10 @@ fn gi_directed(
     let per = max(count / 4, 1);
     var total = vec3(0.0);
     var shaded = vec3(0.0);
+    var glints = vec3(0.0);
     for (var s = 0; s < 4; s++) {
         var part = vec3(0.0);
+        var shine = vec3(0.0);
         var toward = vec2(0.0);
         for (var i = 0; i < per; i++) {
             let j = s * per + i;
@@ -2615,6 +2666,9 @@ fn gi_directed(
             }
             total += light;
             part += light * dir_response(n, d, normal_art);
+            if sharpness > 0.0 {
+                shine += light * highlight(n, d, sharpness);
+            }
             if has_height {
                 toward += (light.r + light.g + light.b) * vec2(cos(angle), sin(angle));
             }
@@ -2627,8 +2681,12 @@ fn gi_directed(
             }
         }
         shaded += part * shadow;
+        glints += shine * shadow;
     }
-    return select(vec3(1.0), shaded / max(total, vec3(1e-6)), total > vec3(1e-6));
+    let lit = total > vec3(1e-6);
+    let ratio = select(vec3(1.0), shaded / max(total, vec3(1e-6)), lit);
+    let glint = select(vec3(0.0), glints / max(total, vec3(1e-6)), lit);
+    return GiDirected(ratio, glint);
 }
 "#;
 
@@ -6195,7 +6253,8 @@ impl Renderer {
         }
         let sprite_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x2
+            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x2,
+            10 => Float32x2
         ];
         let distortion_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
