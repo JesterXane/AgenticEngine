@@ -24,8 +24,8 @@ layered parallax, lit by GI), without imitating either reference game's look.
 | Group | Parallax | What's in it |
 | --- | --- | --- |
 | Far | 0.3 | The cliff face and sky beyond the skylights; emissive only (a backdrop). |
-| Back wall | 0.6 | The workshop's back wall: brick and plaster that catch light, receiving light from the playfield across depth (M11). Seen behind the furnace and the cistern. |
-| Playfield | 1.0 | Floors, walls, racks, the furnace, water, props: GI's main domain. Over the hall and the colour room it has its own wall for the shafts and tinted pools to land on (owner's choice, Nov 9): brick over the hall, whole so the sky shows only through the skylights, and pale plaster in the colour room (my details). |
+| Back wall | 0.6 | The workshop's back wall: brick and plaster that catch light, receiving light from the playfield across depth (M11). Seen behind the cistern. |
+| Playfield | 1.0 | Floors, walls, racks, the furnace, water, props: GI's main domain. Over the hall and the colour room it has its own wall for the shafts and tinted pools to land on (owner's choice, Nov 9): brick over the hall, whole so the sky shows only through the skylights, and pale plaster in the colour room (my details); brick in the furnace room too (owner's choice, Nov 10). |
 | Near | 1.3 | Pillars and hanging chains passing in front of the camera, dark and soft. |
 
 GI domains: the back wall and the playfield each have their own; the playfield's point and spot

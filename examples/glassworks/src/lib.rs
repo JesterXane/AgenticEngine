@@ -968,7 +968,7 @@ pub fn groups() -> Vec<LayerGroup> {
     let mut play = LayerGroup::new(-50..=50);
     // Ambient occlusion from GI's field (3b-GI M8), a strength chosen by eye.
     play.ambient_occlusion.strength = 1.0;
-    play.ambient_occlusion.radius = 40.0;
+    play.ambient_occlusion.radius = 90.0;
     let mut near = LayerGroup::new(NEAR_LAYER - 5..=NEAR_LAYER + 5);
     near.parallax = (PARALLAX[3], PARALLAX[3]);
     // Close to the camera, so well out of focus.
@@ -1487,15 +1487,15 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         None,
     );
     b.scene.set_lit(kiln, ROCK_LIT);
-    // The corner behind it has the playfield's own brick wall, so it takes the playfield's
-    // shadow and bounce; elsewhere the furnace's wall is the back group's, lit across depth.
-    let corner = (KILN_WALL_AT + 28.0, GLAZED_CEILING.0 + GLAZED_CEILING.1);
+    // The furnace room has the playfield's own brick wall (owner's choice, Nov 10), so its
+    // shadows, occlusion, the smoke's dimming and bounce land on it; it ends at the cistern,
+    // whose wall is the back group's, lit across depth.
     b.bricks(
         WALL_LAYER,
-        ((corner.0, corner.1), (-300.0, 300.0)),
+        ((SCREEN_WALL.1, CISTERN.0), (-300.0, 300.0)),
         WALL_BRICK / 2.0,
         Color::linear(0.9, 0.9, 0.9, 1.0),
-        |x, _| x > corner.0 && x < corner.1,
+        |x, _| x > SCREEN_WALL.1 && x < CISTERN.0,
     );
     let glaze = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
         .albedo(Color::linear(0.05, 0.75, 0.8, 1.0));
@@ -1548,7 +1548,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     b.scene.set_lit(gather, 0.0);
     // The gather's heat: a glow round it and a little light on what's near.
     let gather_at = (pipe_at.0 - 6.0, pipe_at.1);
-    b.glow(PROP_LAYER, gather_at, 56.0, [3.0, 0.9, 0.12]);
+    b.glow(PROP_LAYER, gather_at, 44.0, [1.6, 0.5, 0.07]);
     b.scene.add(
         Pass::World,
         None,
