@@ -229,6 +229,16 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - **The watch's rows:** its first rows and each poll's re-reads come from one pass with the fields picked once (`rows_each`): 5.5 ms for 2,000 rows against 10.1 to 11.4 ms.
 - **The preview:** 69.3 ms fell to 26.9 ms. What's left is the scratch copy: a base capture of 3.4 ms, then a restore of about 15 to 17 ms that writes a save and loads it.
 - **What still misses 16.7 ms**, measured on the agent's serving alone in the showcase's native run: two frames, both whole-world previews. They're tick 150's `tx.preview` at 34.7 ms, and tick 200's commit, at 36.6 ms, whose approval prompt runs its own preview for the summary. Every other frame's serving peaks at 10.3 ms. Whole-frame times weren't logged per frame. These two are the listed limit for sign-off. |
+| 2026-11-10 | **ECS Phase 7 step 8, the limits report (my judgment within the approved plan):** `ecs-compare --limits <out.md> --date <date> --device <name> <platform>=<file>...` reads saved run output and writes the report, for `docs/reports/ecs-limits-<device>.md`.
+- **What's judged:** three kinds of output, by the owner's rules:
+  - the main comparison's table (engine-ecs's ns per operation);
+  - `--budgets`' lines (ms, divided by size);
+  - `ecs-scale-bench`'s lines (frame ms divided by size, plus the 16.7 ms frame and the 0.5 ms ECS share).
+- **Not judged:** scheduling, relations and snapshot tables keep their own gates and stay in their run files.
+- **`fragmented 520`** has no size below it, so it's left out of the growth rule.
+- **Failed pages:** a web page that ended in `ERROR` (out of memory, say) is listed as a run that didn't finish.
+- **Missing platforms:** each is listed as not run, and the Deck as unverified.
+- **Causes:** each starts as "cause not found" and is filled in by hand once measured, at the gate. |
 | 2026-11-10 | **ECS Phase 7 steps 6, 7 and 9, the realistic scenes (the owner's answers):**
 - **Village:** the Living Minds spec's shares at every size, all villagers: 5% Near at 10 Hz, 20% Mid at 1 Hz and 75% Far once a minute (spec, the tier table). There are nine stand-in systems named as the spec's (perceive, tier, think, weather, decide, act, socialize, speak, settle), a hot part of about 640 B in chunks and a sparse cold part, up to 32 `Trusts` pairs each, and Far minds asleep until a gossip or impulse signal wakes them.
 - **Mind work:** model-sized. `think` runs a shared two-layer network sized to the spec's 1.55 MFLOP a mind tick: the 160-float hot state, a 2,422-wide hidden layer, then back to 160, about 775K multiply-adds. The ECS's own share sits inside that cost.

@@ -13,6 +13,7 @@ macro_rules! say {
 pub mod budgets;
 pub mod clock;
 pub mod compare;
+pub mod limits;
 pub mod out;
 // flecs_ecs builds natively only (`DECISIONS.md`, "ECS relation benchmarks, step 11").
 #[cfg(not(target_arch = "wasm32"))]

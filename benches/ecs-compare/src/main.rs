@@ -17,7 +17,9 @@
 //! snapshot, save, restore and template measurements, engine-only, in `snapshots.rs`, instead of the
 //! rest) and `--budgets` (Phase 7's agent query and warm restart against their budgets, in
 //! `budgets.rs`), and `--from <file>` (judge a web run's lines, which `cargo xtask bench-ecs-web`
-//! wrote, against this device and build's baseline, with `--check` or `--save`).
+//! wrote, against this device and build's baseline, with `--check` or `--save`), and `--limits <out.md>
+//! --date <YYYY-MM-DD> <platform>=<file>...` (the limits report from saved runs' output, in
+//! `limits.rs`).
 
 use ecs_compare::{
     REGRESSION, SIZES, baseline_key, compare, fails_check, format_baseline, parse_baseline,
@@ -82,6 +84,43 @@ rounds: {rounds_said}; device: {device}; build: {build}");
             println!("Gated lines missed.");
             std::process::ExitCode::FAILURE
         };
+    }
+
+    // `--limits <out.md> --date <YYYY-MM-DD> <platform>=<file>...`: the limits report from saved runs.
+    if let Some(out) = arg_value(&args, "--limits") {
+        let date = arg_value(&args, "--date").expect("--limits needs --date YYYY-MM-DD");
+        let mut sections: Vec<ecs_compare::limits::Section> = Vec::new();
+        for arg in &args {
+            let Some((platform, file)) = arg.split_once('=') else {
+                continue;
+            };
+            let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{file}: {e}"));
+            // A web run marks a page that didn't finish with `=== <mode> at <size>` then `ERROR`.
+            let mut failed = Vec::new();
+            let mut heading = "";
+            for line in text.lines() {
+                if let Some(h) = line.strip_prefix("=== ") {
+                    heading = h;
+                } else if line.starts_with("ERROR") {
+                    failed.push(heading.to_owned());
+                }
+            }
+            match sections.iter_mut().find(|s| s.platform == platform) {
+                Some(section) => {
+                    section.points.extend(ecs_compare::limits::parse_report(&text));
+                    section.failed.extend(failed);
+                }
+                None => sections.push(ecs_compare::limits::Section {
+                    platform: platform.to_owned(),
+                    points: ecs_compare::limits::parse_report(&text),
+                    failed,
+                }),
+            }
+        }
+        std::fs::write(&out, ecs_compare::limits::render(&device, &date, &sections))
+            .unwrap_or_else(|e| panic!("{out}: {e}"));
+        println!("wrote {out}");
+        return std::process::ExitCode::SUCCESS;
     }
 
     if args.iter().any(|a| a == "--budgets") {
