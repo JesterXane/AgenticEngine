@@ -1,7 +1,8 @@
 //! Real renders of the glassworks' held views, on this machine's GPU: `cargo run -p glassworks
 //! --bin glassworks-shots --release [<folder>] [medium]` writes each screen's view with GI on
 //! (settled, so bounce has arrived; no off renders, by the owner's choice), at 1920×1080, into `target/glassworks` by default, and
-//! prints GI's median GPU milliseconds at each view (High, or Medium with `medium`). A third
+//! prints GI's median GPU milliseconds at each view (High, or Medium or Ultra with `medium` or
+//! `ultra`). A third
 //! argument, `occlusion`, `light`, `direction` or `field`, draws that GI debug view instead (`none` for the plain
 //! render); a fourth, a world x, centres every view there instead of on its screen. With
 //! `GLASSWORKS_PASSES` set, it also prints each GI pass's median milliseconds.
@@ -71,10 +72,10 @@ fn run() -> Result<(), String> {
     let folder = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "target/glassworks".into());
-    let preset = if std::env::args().nth(2).as_deref() == Some("medium") {
-        GiPreset::Medium
-    } else {
-        GiPreset::High
+    let preset = match std::env::args().nth(2).as_deref() {
+        Some("medium") => GiPreset::Medium,
+        Some("ultra") => GiPreset::Ultra,
+        _ => GiPreset::High,
     };
     let debug = match std::env::args().nth(3).as_deref() {
         Some("occlusion") => Some(engine_render::gi::GiDebug::Occlusion),

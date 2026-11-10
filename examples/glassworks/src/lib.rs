@@ -969,7 +969,7 @@ pub fn groups() -> Vec<LayerGroup> {
     let mut play = LayerGroup::new(-50..=50);
     // Ambient occlusion from GI's field (3b-GI M8), a strength chosen by eye.
     play.ambient_occlusion.strength = 1.0;
-    play.ambient_occlusion.radius = 90.0;
+    play.ambient_occlusion.radius = 24.0;
     let mut near = LayerGroup::new(NEAR_LAYER - 5..=NEAR_LAYER + 5);
     near.parallax = (PARALLAX[3], PARALLAX[3]);
     // Close to the camera, so well out of focus.
