@@ -1,0 +1,10 @@
+- [Quality over lineage](quality-over-lineage.md) — survey all languages/tech for max quality; don't default to JS
+- [Phase demo documents](phase-demo-documents.md) — every finished phase/sub-phase gets a Claude doc with real screenshots
+- [Continue without proceed](continue-without-proceed.md) — through 3b-GI, keep going between steps; stop only for design questions
+- [Only relevant tests](targeted-tests.md) — never run the entire suite; when the owner asks for tests, only those relevant to the current work
+- [Native first](native-first.md) — design features for native full quality, then say what fits on web; builds may differ
+- [Miri at phase end](miri-at-phase-end.md) — ECS track: run Miri once at each phase's gate, not before each commit
+- [Tests only when told](tests-only-when-told.md) — run no tests unless the owner says so; on ECS also no checks/builds for now (2026-11-09)
+- [No background shells](no-background-shells.md) — never use run_in_background; every command in the foreground (2026-11-09)
+- [Thanksgiving game brief](thanksgiving-game-brief.md) — 1621 hunt+cook game, answered Nov 9; brief link; cut order, module plan, research still open
+- [Track G and the ECS merge](track-g-waits-for-ecs.md) — track G resumed Nov 10 but builds nothing until ECS Phase 6 is on phase-1-rust; resume list
