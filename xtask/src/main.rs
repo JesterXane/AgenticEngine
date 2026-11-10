@@ -281,12 +281,17 @@ fn ecs_steps() -> Vec<Step> {
     const REWIND: [&str; 2] = ["--features", "engine-ecs/rewind"];
     // The agent API, native only, since its server is (`DECISIONS.md`, "ECS Phase 4 plan").
     const AGENT: [&str; 2] = ["--package", "engine-agent"];
+    // Hot reload, native only too (`DECISIONS.md`, "ECS Phase 5 plan").
+    const RELOAD: [&str; 2] = ["--package", "engine-reload"];
     let cargo = |name, parts: &[&[&'static str]]| Step {
         name,
         action: Action::Cargo(parts.concat()),
     };
     vec![
-        cargo("format ecs", &[&["fmt"], &ECS, &DERIVE, &AGENT, &["--check"]]),
+        cargo(
+            "format ecs",
+            &[&["fmt"], &ECS, &DERIVE, &AGENT, &RELOAD, &["--check"]],
+        ),
         cargo(
             "clippy ecs native",
             &[
@@ -294,6 +299,7 @@ fn ecs_steps() -> Vec<Step> {
                 &ECS,
                 &DERIVE,
                 &AGENT,
+                &RELOAD,
                 &REWIND,
                 &["--all-targets"],
                 &DENY_WARNINGS,
@@ -303,7 +309,10 @@ fn ecs_steps() -> Vec<Step> {
             "clippy ecs wasm",
             &[&["clippy"], &ECS, &["--all-targets"], &WASM, &DENY_WARNINGS],
         ),
-        cargo("test ecs native", &[&["test"], &ECS, &AGENT, &REWIND]),
+        cargo(
+            "test ecs native",
+            &[&["test"], &ECS, &AGENT, &RELOAD, &REWIND],
+        ),
         cargo("test ecs wasm", &[&["test"], &ECS, &REWIND, &WASM]),
     ]
 }
@@ -900,6 +909,8 @@ mod tests {
                         "format ecs" | "clippy ecs native" | "test ecs native"
                     );
                     assert_eq!(agent, wants, "{}", step.name);
+                    // So is the hot reload crate.
+                    assert_eq!(args.contains(&"engine-reload"), wants, "{}", step.name);
                 }
                 other => panic!("{} runs {other:?}", step.name),
             }

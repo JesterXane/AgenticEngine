@@ -1,0 +1,11 @@
+[package]
+name = "engine-reload"
+version = "0.1.0"
+description = "Hot reload: warm restart, layout migration on load, and reloading the game's systems from a dylib"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The world it saves and restores (`DECISIONS.md`, "ECS Phase 5 plan").
+engine-ecs = { path = "../ecs" }

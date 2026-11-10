@@ -229,6 +229,19 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - **The watch's rows:** its first rows and each poll's re-reads come from one pass with the fields picked once (`rows_each`): 5.5 ms for 2,000 rows against 10.1 to 11.4 ms.
 - **The preview:** 69.3 ms fell to 26.9 ms. What's left is the scratch copy: a base capture of 3.4 ms, then a restore of about 15 to 17 ms that writes a save and loads it.
 - **What still misses 16.7 ms**, measured on the agent's serving alone in the showcase's native run: two frames, both whole-world previews. They're tick 150's `tx.preview` at 34.7 ms, and tick 200's commit, at 36.6 ms, whose approval prompt runs its own preview for the summary. Every other frame's serving peaks at 10.3 ms. Whole-frame times weren't logged per frame. These two are the listed limit for sign-off. |
+| 2026-11-10 | **ECS Phase 5 plan (the owner's answers):**
+- **Steps:**
+  1. **Warm restart:** save the world, with registered camera and editor state, to a temp file. Relaunch the new binary with `--restore <file>`, and load the file before the first step. Measured at 100K entities against 2 s.
+  2. **Tier 2 on load:** fields are matched by name, with defaults, when a schema changed without a version bump. Migrations run when it changed with one, and a retype is refused, naming the field.
+  3. **Tier 1:** described below.
+  4. **Finishing:** the "Change the game while it runs" showcase, Gate 5 and the demo document.
+- **Tier 1's `unsafe`:** a new `engine-reload` crate holds it, its only `unsafe` being the library load, symbol lookup and unload, behind a safe API. That limit is recorded as a rule.
+- **Types across a reload:** component and resource types live in a crate the host links and never reloads. Only system bodies are in the dylib, called through a C-ABI registration table. Editing a component's fields isn't tier 1; it falls to tier 2 through a warm restart.
+- **Tier 2 is across a warm restart only:** the owner first asked for live tier 2 too, then chose it this way once it was seen to conflict with keeping components in the host. So "add a field" in the showcase is a warm restart that keeps the scene.
+
+**My judgment, not asked, in building step 1:**
+- The restart's save goes in `<temp>/agenticengine-restart-<pid>.save`, named by the old process's id. It's removed once loaded, and kept when it doesn't load.
+- Relaunching a process is exercised by the showcase rather than the unit tests, which would have to spawn the test binary itself. |
 | 2026-11-10 | **ECS Phase 5, hot reload (the owner's answers):**
 - **Tier 1, code patch:** game systems build into a dylib. The host process keeps the world and phases; on a rebuild it unloads the old library, loads the new one, and re-registers systems by name with their access sets, so they keep running in parallel. It uses its own loader on the OS's library API, with no new crate, and runs on desktop only. A changed signature rebuilds the schedule.
 - **Order:** tier 3 first, then tier 2, then tier 1, answering the design's open question.

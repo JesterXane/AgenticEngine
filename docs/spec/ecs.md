@@ -1256,3 +1256,16 @@ Tests: `engine/agent/tests/mcp.rs`, over loopback HTTP.
 - **The panel:** the request log and the newest answer, the approval prompt, and the agent's serving time each frame against its 2 ms budget.
 - **Changes to Rewind:** `ecs-rewind` gains `Market::world_and_phases`, `refresh_view` and a public `spawn_goods`. Its page entry points sit behind a default `page` feature, which `ecs-agent` turns off.
 - **Tests:** `examples/ecs-agent/tests/scene.rs`. The stage goldens stay zero until reviewed.
+
+## Warm restart (`engine-reload`, Phase 5 step 1)
+
+**Decided** Nov 10 (`DECISIONS.md`, "ECS Phase 5, hot reload" and "ECS Phase 5 plan").
+
+- **The crate:** `engine-reload` holds hot reload's three tiers, native only. Tier 3 is `engine_reload::warm`.
+- **Saving:** `prepare(&world)` saves the world to `<temp>/agenticengine-restart-<pid>.save`. A game keeps camera and editor state as reflected resources, so the save holds them.
+- **Relaunching:** `relaunch(exe, args, file)` starts the newly built binary with `--restore <file>` (`RESTORE_FLAG`), and the caller exits.
+- **Restoring:** the new process finds the file with `restore_arg(std::env::args())` and loads it with `restore(&mut world, file)` into a fresh world that registers its types, before its first step. The file is removed once loaded, and kept when it doesn't load.
+- **Errors:** `RestoreError` is `Save`, `Read`, `Load` or `Launch`.
+- **Checks:** `check-ecs` formats, lints and tests `engine-reload` natively with the ECS crates.
+
+Tests: `engine/reload/tests/warm.rs`. Relaunching a process is exercised by the showcase, not the tests. The 2 s target at 100K entities is measured with the showcase.
