@@ -1066,3 +1066,16 @@ Tests: `tests/lint.rs`, native and Wasm.
   - restoring 59 deltas after a base, each 1% changed;
   - spawning 10,000 from a template against `spawn_batch`.
 - **Insert cost:** step 7's version counter is checked by rerunning the existing scenarios with `cargo xtask bench-ecs --check` against the saved baseline.
+
+## The Rewind showcase (`examples/ecs-rewind`, Phase 3 step 13)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS Phase 3 showcase, Rewind, step 13").
+
+- **The scene:** a market of 2,000 walkers from the Villager, Merchant and Guard templates, which inherit from Villager and override fields, over 10,000 still goods from one `spawn_template` call.
+- **The timeline:** it scrubs the rewind ring back 3 seconds and forward again, diffs two of its snapshots, and resumes from 3 seconds back into a different future. Then it saves and loads, migrates a version-1 `Purse` save and runs the lint.
+- **Running it:**
+  - `cargo run -p ecs-rewind --bin ecs-rewind-window --release` for a window;
+  - `cargo run -p ecs-rewind --bin ecs-rewind-shots --release [<folder>]` for the stills;
+  - `cargo xtask web-rewind <folder>` for both web builds, checking their hashes agree and drawing each stage.
+- **Keys:** left and right scrub, space resumes, T spawns a burst, S saves and L loads.
+- **Tests:** `examples/ecs-rewind/tests/market.rs` (each stage's feature, panels fitting, determinism, stage goldens) and `tests/draw.rs` (layout).

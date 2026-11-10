@@ -231,7 +231,23 @@ Every design decision the owner makes is recorded here with its date. Anything n
   - **Diff and resume:** the JSON diff of two snapshots, then resuming from an earlier one, which drops the later ones and plays a different future.
   - **Save, migrate, lint:** a save and load round-trip with bytes and a matching restored hash; a version-1 save migrating on load; and the lint report, with an opaque-on-purpose component and a skipped field.
 - **Controls:** left and right scrub the ring, space resumes from the scrub head, T spawns a burst from a template, and S and L save and load. The stages still play on their own for the stills. Native and web use the same keys.
-- **The 10K** spawned at once from a trait template are still market goods: crates, sacks and stalls from a `Goods` template. They don't move, so their chunks stay out of every delta. The timeline panel shows each snapshot's rows held, so the doc can show snapshot cost tracking changed chunks rather than world size. |
+- **The 10K** spawned at once from a trait template are still market goods: crates, sacks and stalls from a `Goods` template. They don't move, so their chunks stay out of every delta. The timeline panel shows each snapshot's rows held, so the doc can show snapshot cost tracking changed chunks rather than world size.
+
+**My judgment, not asked, in building it:**
+- **The timeline,** in ticks at 60 a second:
+  - goods at tick 60, and live play to tick 600;
+  - scrubbing back 180 snapshots over 60 ticks, then forward again over 60;
+  - the diff at tick 720, and resuming at tick 740 from 3 seconds back;
+  - 120 resumed steps, then the save, migration and lint at tick 870;
+  - stills at ticks 120, 600, 660, 720, 740, 861 and 880.
+- **The different future** is a reflected `Festival` flag turned on as play resumes: everyone heads for the middle.
+- **The market's hash** reads every walker by its `WalkerId`, not its handle, since a restore remaps handles. A walker's heading comes from its id and the step, so nothing depends on the order rows are stored in.
+- **The keys:** pressing any of them hands the market from its timeline to the keys. Loading a save starts the ring again, since its snapshots belong to the world before.
+- **What isn't saved:** saves and snapshots don't hold traits and templates, so a resumed or loaded world reloads them, and its phases are built afresh.
+- **The version-1 save** is written by `PurseV1`, a component sharing `Purse`'s fixed id at version 1.
+- **Colours:** the timeline's bases are orange, apart from the merchants' gold.
+- **Timings:** they come from `engine_host::HostClock`, on native and web.
+- **Goldens:** the stage goldens stay zero until the stills pass `docs/demo-checklist.md` and an independent review (CLAUDE.md rule 9). |
 | 2026-11-09 | **ECS snapshot benchmarks, step 12 (the owner's answers):**
 - **Scale:** 100,000 entities over 3 archetypes with reflected `Position`, `Velocity` and `Health`. Deltas are timed with 0, 1, 10, 50 and 100% of entities changed, plus a base.
 - **Gate:** a delta with 1% changed costs under 5% of a base, and 0% under 1%. The 10, 50 and 100% points are reported.
