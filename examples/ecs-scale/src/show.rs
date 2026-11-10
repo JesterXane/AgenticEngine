@@ -44,6 +44,8 @@ pub enum Kind {
     FarAwake,
     FarAsleep,
     Particle,
+    /// The camera the village's tiers follow, drawn as a short white bar.
+    Camera,
 }
 
 /// One drawn entity, in the scene's units.
@@ -53,11 +55,17 @@ pub struct Dot {
     pub kind: Kind,
 }
 
+/// How many frames the share is timed over: for the village, enough to include its once-a-second tier
+/// pass, the heaviest ECS work it has.
+pub fn share_frames(scene: Scene) -> u32 {
+    if scene == Scene::Village { 62 } else { 30 }
+}
+
 /// The ECS's own share of a scene at a size: its frames with the work off, on a build of its own that's
-/// dropped before this returns.
+/// dropped before this returns. The tier pass runs on the first step, so no frame is left untimed.
 pub fn share_of(scene: Scene, size: u64, frames: u32) -> FrameStats {
     let (mut world, mut phases) = scene.build(size, false);
-    crate::measure::time_frames(&mut world, &mut phases, 2, frames)
+    crate::measure::time_frames(&mut world, &mut phases, 0, frames)
 }
 
 pub struct Show {
@@ -67,8 +75,10 @@ pub struct Show {
     phases: Phases,
     frames: u64,
     recent: Vec<f64>,
-    /// The ECS's own share, from a run with the work off, if measured.
-    pub share: Option<FrameStats>,
+    /// The ECS's own share, from a run with the work off, if measured, and over how many frames.
+    pub share: Option<(FrameStats, u32)>,
+    /// Which build draws it: native, web threaded or web single.
+    pub build: &'static str,
     clock: engine_host::HostClock,
 }
 
@@ -83,6 +93,7 @@ impl Show {
             frames: 0,
             recent: Vec::new(),
             share: None,
+            build: "native",
             clock: engine_host::HostClock::new(),
         }
     }
@@ -90,7 +101,7 @@ impl Show {
     /// Measures the ECS's own share on a second build with the work off, while this one is alive. A
     /// caller short of memory measures it first with [`share_of`] instead.
     pub fn measure_share(&mut self, frames: u32) {
-        self.share = Some(share_of(self.scene, self.size, frames));
+        self.share = Some((share_of(self.scene, self.size, frames), frames));
     }
 
     pub fn frames(&self) -> u64 {
@@ -142,6 +153,12 @@ impl Show {
                         },
                     });
                 });
+                if let Some(camera) = self.world.resource::<crate::village::Camera>() {
+                    dots.push(Dot {
+                        at: (camera.x, camera.y),
+                        kind: Kind::Camera,
+                    });
+                }
                 (dots, reach)
             }
             _ => {
@@ -161,26 +178,36 @@ impl Show {
     pub fn panel(&mut self) -> String {
         let f = self.frame_stats();
         let mut out = format!(
-            "{}, {} entities\nframe {}: median {:.2} ms, p99 {:.2} ms (last 30)\n",
+            "{}, {} entities, {} build\nsimulation step (no drawing), last 30 steps:\n  median {:.2} ms, p99 {:.2} ms\n",
             self.scene.name(),
             self.size,
-            self.frames,
+            self.build,
             f.median_ms,
             f.p99_ms
         );
         match self.share {
-            Some(s) => out.push_str(&format!(
-                "ECS share, work off: median {:.3} ms, p99 {:.3} ms (budget 0.5)\n",
-                s.median_ms, s.p99_ms
-            )),
-            None => out.push_str("ECS share: not measured in this build\n"),
+            Some((s, frames)) => {
+                let verdict = if s.median_ms <= 0.5 && s.p99_ms <= 0.5 {
+                    "within"
+                } else {
+                    "OVER"
+                };
+                out.push_str(&format!(
+                    "ECS's own share (same scene, its math switched off), {frames} steps:\n  median {:.3} ms, p99 {:.3} ms: {verdict} the 0.5 ms budget\n",
+                    s.median_ms, s.p99_ms
+                ));
+                if self.scene != Scene::Village {
+                    out.push_str("  (a particle's math is four float operations, so the share is nearly the whole step)\n");
+                }
+            }
+            None => out.push_str("ECS's own share: not measured in the web build\n"),
         }
         if self.scene == Scene::Village {
             let [near, mid, far] = crate::village::tier_counts(&mut self.world);
             let asleep = crate::village::asleep_count(&mut self.world);
             let stats = self.world.resource::<VillageStats>().copied().unwrap_or_default();
             out.push_str(&format!(
-                "Near {near}, Mid {mid}, Far {far}, asleep {asleep}\nmind ticks {}, Far ticks {}, gossip {}, speech {}\n",
+                "tiers: Near {near}, Mid {mid}, Far {far}; asleep {asleep}\nmind ticks (Near and Mid) {}, Far wakes {}\ngossip signals {}, speech requests {}\n",
                 stats.mind_ticks, stats.far_ticks, stats.gossip, stats.speech
             ));
         } else {

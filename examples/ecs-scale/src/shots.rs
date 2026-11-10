@@ -13,7 +13,7 @@ fn main() -> std::process::ExitCode {
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use ecs_scale::draw::{CLEAR, ScaleView, VIEWPORT, caption, load};
-    use ecs_scale::show::{Show, share_of, stage_name, stages};
+    use ecs_scale::show::{Show, share_frames, share_of, stage_name, stages};
     use engine_host::HostClock;
     use engine_render::gpu::{Gpu, Target, read_rgba};
     use engine_render::image::Image;
@@ -23,7 +23,7 @@ mod native {
 
     const SIZE: (u32, u32) = (1920, 1080);
     /// Frames drawn before each still, so the overlay has something to average.
-    const LEAD_IN: u64 = 3;
+    const LEAD_IN: u64 = 10;
 
     fn block_on<F: Future>(future: F) -> F::Output {
         let mut future = std::pin::pin!(future);
@@ -81,9 +81,10 @@ mod native {
             }
             eprintln!("{stem}: building");
             // The share first, so its world is gone before the drawn one is built: at 1M a village is GBs.
-            let share = share_of(scene, size, 10);
+            let frames_timed = share_frames(scene);
+            let share = share_of(scene, size, frames_timed);
             let mut show = Show::new(scene, size);
-            show.share = Some(share);
+            show.share = Some((share, frames_timed));
             let mut view = ScaleView::new();
             while show.frames() < frames {
                 show.advance();
@@ -91,7 +92,7 @@ mod native {
                     let (dots, reach) = show.dots();
                     view.sync(scene, &dots, reach);
                     let panel = show.panel();
-                    view.set_text(&mut renderer, &caption(&show), &panel)?;
+                    view.set_text(&mut renderer, scene, &caption(&show), &panel)?;
                     let frame = view.scene().frame(1.0, VIEWPORT);
                     renderer.render(&gpu, &frame, VIEWPORT, &target, CLEAR);
                     block_on(read_rgba(&gpu, &target))?;

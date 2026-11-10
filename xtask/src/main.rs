@@ -90,6 +90,8 @@ enum Task {
     WebScale {
         folder: String,
         only: Option<String>,
+        /// Skips every 1M still, for a rerun where the 1M results are already known.
+        skip_1m: bool,
     },
     FetchTools,
     /// [`font::run`] on a font, an output stem and an optional character file.
@@ -118,7 +120,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-scale <folder> [--only threaded|single] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -143,14 +145,23 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
             folder: folder.clone(),
         }),
         [task] if task == "hotreload-libs" => Ok(Task::HotreloadLibs),
-        [task, folder] if task == "web-scale" => Ok(Task::WebScale {
-            folder: folder.clone(),
-            only: None,
-        }),
-        [task, folder, flag, build] if task == "web-scale" && flag == "--only" => Ok(Task::WebScale {
-            folder: folder.clone(),
-            only: Some(build.clone()),
-        }),
+        [task, folder, rest @ ..] if task == "web-scale" => {
+            let mut only = None;
+            let mut skip_1m = false;
+            let mut flags = rest.iter();
+            while let Some(flag) = flags.next() {
+                match flag.as_str() {
+                    "--only" => only = Some(flags.next().ok_or("--only takes a build")?.clone()),
+                    "--no-1m" => skip_1m = true,
+                    other => return Err(format!("unexpected {other}")),
+                }
+            }
+            Ok(Task::WebScale {
+                folder: folder.clone(),
+                only,
+                skip_1m,
+            })
+        }
         [task, rest @ ..] if task == "bench-ecs-web" => {
             web_threads::BenchWeb::parse(rest).map(Task::BenchEcsWeb)
         }
@@ -555,7 +566,11 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Ok(Task::WebScale { folder, only }) => {
+        Ok(Task::WebScale {
+            folder,
+            only,
+            skip_1m,
+        }) => {
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
             match web_threads::run_scale(
                 &cargo,
@@ -563,6 +578,7 @@ fn main() -> ExitCode {
                 MIRI_TOOLCHAIN,
                 std::path::Path::new(&folder),
                 only.as_deref(),
+                skip_1m,
             ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {

@@ -45,6 +45,7 @@ pub fn color_of(kind: Kind) -> [f32; 3] {
         Kind::FarAwake => [0.45, 0.65, 0.95],
         Kind::FarAsleep => [0.22, 0.30, 0.48],
         Kind::Particle => [0.98, 0.55, 0.20],
+        Kind::Camera => [1.0, 1.0, 1.0],
     }
 }
 
@@ -53,11 +54,20 @@ pub fn color_of(kind: Kind) -> [f32; 3] {
 pub fn floor_point(scene: Scene, at: (f32, f32), reach: f32) -> (f64, f64) {
     let (left, top, width, height) = FLOOR;
     let (u, v) = match scene {
+        // One scale for both axes, so the round village and its distance tiers stay round.
         Scene::Village => {
             let r = f64::from(reach.max(1.0)) * 1.05;
-            (f64::from(at.0) / r * 0.5 + 0.5, 0.5 - f64::from(at.1) / r * 0.5)
+            let squeeze = height / width;
+            (
+                f64::from(at.0) / r * 0.5 * squeeze + 0.5,
+                0.5 - f64::from(at.1) / r * 0.5,
+            )
         }
-        _ => ((f64::from(at.0) + 600.0) / 1200.0, 1.0 - f64::from(at.1) / 700.0),
+        // The emitters' ring is at y 100 to 300; this centres it.
+        _ => (
+            (f64::from(at.0) + 600.0) / 1200.0,
+            1.0 - (f64::from(at.1) + 150.0) / 600.0,
+        ),
     };
     (
         left + u.clamp(0.0, 1.0) * width,
@@ -66,12 +76,28 @@ pub fn floor_point(scene: Scene, at: (f32, f32), reach: f32) -> (f64, f64) {
 }
 
 pub fn caption(show: &Show) -> String {
+    let note = match show.scene {
+        Scene::ParticlesPooled => "; the same particles as churn, only reused by enable bits",
+        Scene::ParticlesChurn => "; dead particles despawned and new ones spawned",
+        Scene::Village => "; white bar: the camera the tiers follow",
+    };
     format!(
-        "{} at {} entities, every one drawn; frame {}",
+        "{} build: {} at {} entities, every one drawn; step {}{note}",
+        show.build,
         show.scene.name(),
         show.size,
         show.frames()
     )
+}
+
+/// The legend for a scene, naming colours as they render.
+pub fn legend(scene: Scene) -> &'static str {
+    match scene {
+        Scene::Village => {
+            "villagers: pale yellow Near (10 Hz), light green Mid (1 Hz), grey-blue Far asleep, pale blue Far awake (a moment, rarely seen)"
+        }
+        _ => "particles: peach, one dot each",
+    }
 }
 
 fn solid(size: (f64, f64), tint: Color) -> Visual {
@@ -109,14 +135,6 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     renderer.set_text(
         TITLE_TEXT,
         TextSpec::new(FONT, "Every target, every tier: ECS Phase 7", 28.0),
-    )?;
-    renderer.set_text(
-        LEGEND_TEXT,
-        TextSpec::new(
-            FONT,
-            "villagers: gold Near (10 Hz), green Mid (1 Hz), grey-blue Far asleep, pale blue Far awake for a moment; particles orange",
-            15.0,
-        ),
     )?;
     renderer.set_overlay(Some(Overlay {
         font: FONT,
@@ -175,8 +193,10 @@ impl ScaleView {
         &self.drawn
     }
 
-    /// Places a dot for every entity.
+    /// Places a dot for every entity: 3 px up to 100K, 1 px beyond, where 3 px dots would cover each
+    /// other almost entirely. The camera is a larger cross.
     pub fn sync(&mut self, scene: Scene, dots: &[Dot], reach: f32) {
+        let dot = if dots.len() > 200_000 { 1.0 } else { DOT_SIZE };
         while self.dots.len() < dots.len() {
             self.dots.push(self.drawn.add(
                 Pass::Screen,
@@ -190,9 +210,9 @@ impl ScaleView {
             match dots.get(i) {
                 Some(d) => {
                     let (x, y) = floor_point(scene, d.at, reach);
-                    self.drawn
-                        .set_visual(*handle, solid((DOT_SIZE, DOT_SIZE), color(color_of(d.kind))));
-                    self.drawn.teleport(*handle, at(x - DOT_SIZE / 2.0, y - DOT_SIZE / 2.0));
+                    let size = if d.kind == Kind::Camera { (24.0, 4.0) } else { (dot, dot) };
+                    self.drawn.set_visual(*handle, solid(size, color(color_of(d.kind))));
+                    self.drawn.teleport(*handle, at(x - size.0 / 2.0, y - size.1 / 2.0));
                     self.drawn.set_visible(*handle, true);
                 }
                 None => {
@@ -202,7 +222,14 @@ impl ScaleView {
         }
     }
 
-    pub fn set_text(&self, renderer: &mut Renderer, caption: &str, panel: &str) -> Result<(), String> {
+    pub fn set_text(
+        &self,
+        renderer: &mut Renderer,
+        scene: Scene,
+        caption: &str,
+        panel: &str,
+    ) -> Result<(), String> {
+        renderer.set_text(LEGEND_TEXT, TextSpec::new(FONT, legend(scene), 16.0))?;
         renderer.set_text(CAPTION_TEXT, TextSpec::new(FONT, caption, 18.0))?;
         renderer.set_text(PANEL_TEXT, TextSpec::new(FONT, panel, 18.0))?;
         Ok(())

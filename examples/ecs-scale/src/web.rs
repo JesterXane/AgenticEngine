@@ -16,9 +16,10 @@ fn scene_of(name: &str) -> Scene {
 
 #[wasm_bindgen]
 pub fn start_scale(scene: &str, size: f64, stop: f64) {
-    engine_host::web_threads::install();
+    let threaded = engine_host::web_threads::install();
     let stop = (stop > 0.0).then_some(stop as u64);
-    let show = Show::new(scene_of(scene), size as u64);
+    let mut show = Show::new(scene_of(scene), size as u64);
+    show.build = if threaded { "web threaded" } else { "web single-thread" };
     if let Err(error) = engine_host::run(ScaleGame::new(show).stopping_at(stop)) {
         wasm_bindgen::throw_str(&error);
     }

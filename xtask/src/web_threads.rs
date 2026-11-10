@@ -774,6 +774,7 @@ pub fn run_scale(
     toolchain: &str,
     folder: &Path,
     only: Option<&str>,
+    skip_1m: bool,
 ) -> Result<(), String> {
     let out = build(cargo, root, toolchain, "ecs-scale")?;
     let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
@@ -799,7 +800,7 @@ pub fn run_scale(
             for size in BENCH_SIZES {
                 // The single-thread build's 1M stills are skipped (`DECISIONS.md`, "ECS Phase 7 showcase,
                 // the single-thread build's 1M stills").
-                if name == "single" && size == 1_000_000 {
+                if size == 1_000_000 && (name == "single" || skip_1m) {
                     continue;
                 }
                 let url = format!("http://127.0.0.1:{port}/?scene={scene}&size={size}&stop={stop}");
