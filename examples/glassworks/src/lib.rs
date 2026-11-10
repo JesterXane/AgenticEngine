@@ -161,6 +161,7 @@ const BRACKET: MeshId = MeshId(36);
 const SKY_PATCH: MeshId = MeshId(37);
 const GLAZE: MeshId = MeshId(38);
 const KILN_WALL: MeshId = MeshId(39);
+const BEAM: MeshId = MeshId(40);
 
 const SOFT: TextureId = TextureId(1);
 const STONE: TextureId = TextureId(2);
@@ -565,6 +566,17 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             }
             Shape { parts, pen: None }
         }),
+        // A rough timber, 1 long and 22 thick, stretched and turned in the near layer.
+        (
+            BEAM,
+            rect(
+                0.0,
+                -11.0,
+                1.0,
+                11.0,
+                Paint::Solid(Color::linear(0.010, 0.008, 0.008, 1.0)),
+            ),
+        ),
         // The blowpipe's stand: a post from the pipe down to the floor, and its foot.
         (PIPE_STAND, {
             let tall = (floor_at(PIPE_AT.0 + PIPE_STAND_AT) - PIPE_AT.1) as f32;
@@ -1245,14 +1257,26 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     };
     // Mist low over the water (3b-GI M9): a GI medium that dims what crosses it and glows where lit.
     let mist = Fog {
-        color: Color::linear(0.72, 0.76, 0.80, 1.0),
-        heights: (60.0, 220.0),
+        color: Color::linear(0.55, 0.62, 0.72, 1.0),
+        heights: (60.0, 230.0),
         amounts: (0.0, 0.5),
         desaturate: 0.1,
         densities: (0.0, 0.01),
         ..Fog::NONE
     };
-    let mut fog = vec![FogRange::new(FAR_LAYER - 10..=FAR_LAYER + 10, haze)];
+    // The back wall sits in cool air, further away than the playfield.
+    let back_haze = Fog {
+        color: Color::linear(0.10, 0.13, 0.20, 1.0),
+        heights: (-300.0, 300.0),
+        amounts: (0.06, 0.14),
+        desaturate: 0.2,
+        densities: (0.0, 0.0),
+        ..Fog::NONE
+    };
+    let mut fog = vec![
+        FogRange::new(FAR_LAYER - 10..=FAR_LAYER + 10, haze),
+        FogRange::new(BACK_LAYER - 10..=BACK_LAYER + 10, back_haze),
+    ];
     if NATIVE_MEDIA {
         fog.push(FogRange::new(-50..=-3, mist));
     }
@@ -1407,6 +1431,46 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         b.scene
             .add(Pass::World, None, PROP_LAYER, Visual::Ray(beam), at);
     }
+    // Thin shafts through cracks in the hall's roof, slanted as the daylight is, dusty in GI.
+    for (k, (x, width)) in [
+        (-1850.0, 10.0),
+        (-1530.0, 16.0),
+        (-1420.0, 8.0),
+        (-1110.0, 14.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let crack = Ray {
+            length: 520.0,
+            widths: (width, width * 3.0),
+            softness: 0.9,
+            color: Color::linear(1.2, 1.35, 1.6, 1.0),
+            dust: 0.45,
+            dust_scale: 30.0,
+            speed: 3.0 + k as f64,
+            density: if NATIVE_MEDIA { 0.002 } else { 0.0 },
+        };
+        let at = Transform {
+            translation: (x, ceiling_at(x) - 10.0),
+            rotation: std::f64::consts::FRAC_PI_2 - 0.12,
+            scale: (1.0, 1.0),
+        };
+        b.scene.add(
+            Pass::World,
+            None,
+            PROP_LAYER,
+            Visual::Light(Light::Ray(crack)),
+            at,
+        );
+        let seen = Ray {
+            color: Color::linear(0.22, 0.25, 0.32, 1.0),
+            density: 0.0,
+            ..crack
+        };
+        b.scene
+            .add(Pass::World, None, PROP_LAYER, Visual::Ray(seen), at);
+    }
     // The pool: what the eye sees, and a faint medium that dims light crossing it.
     b.mesh_tinted(
         WATER_LAYER,
@@ -1524,6 +1588,16 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Some(GiNode::emitter(heat)),
     );
     b.scene.set_lit(mouth, 0.0);
+    // Soft halos on what glows (the references' lamps and embers carry them).
+    b.scene
+        .set_glow(
+            mouth,
+            Some(engine_render::halo::Glow::new(
+                Color::glow(1.2, 0.5, 0.12),
+                30.0,
+            )),
+        )
+        .expect("a valid glow");
     // The flue, brick seen down to the dome, not in GI.
     let flue = b.mesh(ROCK_LAYER, CHIMNEY, (middle, 0.0), Some(GiNode::none()));
     b.scene.set_lit(flue, 0.5);
@@ -1625,6 +1699,15 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Some(GiNode::emitter(Color::linear(9.0, 3.6, 1.0, 1.0))),
     );
     b.scene.set_lit(gather, 0.0);
+    b.scene
+        .set_glow(
+            gather,
+            Some(engine_render::halo::Glow::new(
+                Color::glow(1.4, 0.45, 0.08),
+                22.0,
+            )),
+        )
+        .expect("a valid glow");
     // The gather's heat: a glow round it and a little light on what's near.
     let gather_at = (pipe_at.0 - 6.0, pipe_at.1);
     b.glow(PROP_LAYER, gather_at, 44.0, [1.6, 0.5, 0.07]);
@@ -1698,6 +1781,15 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     b.scene
         .set_gi(small, Some(GiNode::none()))
         .expect("a valid GI node");
+    b.scene
+        .set_glow(
+            small,
+            Some(engine_render::halo::Glow::new(
+                Color::glow(0.9, 0.6, 0.25),
+                18.0,
+            )),
+        )
+        .expect("a valid glow");
     b.scene.set_lit(small, 0.0);
     let lamp = b.glow(PROP_LAYER, lamp_at, 16.0, [1.2, 0.8, 0.35]);
     b.scene
@@ -1723,6 +1815,15 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Some(GiNode::none()),
     );
     b.scene.set_lit(lantern, 0.0);
+    b.scene
+        .set_glow(
+            lantern,
+            Some(engine_render::halo::Glow::new(
+                Color::glow(1.3, 0.85, 0.35),
+                32.0,
+            )),
+        )
+        .expect("a valid glow");
     let warm = Color::linear(5.0, 3.6, 1.9, 1.0);
     b.scene.add(
         Pass::World,
@@ -1751,6 +1852,26 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         (1750.0, 10.0),
     ] {
         b.mesh(NEAR_LAYER, CHAIN, (x * PARALLAX[3], y), None);
+    }
+    // Fallen and hanging timbers across the near layer, in silhouette, each its own length and
+    // angle.
+    for (x, y, length, angle) in [
+        (-1900.0, 330.0, 520.0, -0.35),
+        (-1080.0, -420.0, 420.0, 0.5),
+        (-120.0, 360.0, 380.0, 0.22),
+        (820.0, -400.0, 460.0, -0.6),
+        (1660.0, 380.0, 560.0, 0.3),
+    ] {
+        let visual = Visual::Mesh {
+            mesh: BEAM,
+            tint: Color::WHITE,
+        };
+        let at = Transform {
+            translation: (x * PARALLAX[3], y),
+            rotation: angle,
+            scale: (length, 1.0),
+        };
+        b.scene.add(Pass::World, None, NEAR_LAYER, visual, at);
     }
     scene
 }
