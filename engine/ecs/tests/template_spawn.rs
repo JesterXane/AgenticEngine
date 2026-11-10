@@ -147,7 +147,9 @@ fn a_reloaded_template_spawns_its_new_values_and_leaves_earlier_spawns_alone() {
     assert_eq!(world.get::<Burn>(before[0]), Some(&Burn(3)));
     assert_eq!(world.get::<Voice>(after[0]), Some(&Voice(4)));
     assert_eq!(world.get::<Burn>(after[0]), None);
-    assert_ne!(
+    // The reload drops only Burn, which is sparse and so outside the archetype's signature
+    // (`docs/spec/ecs.md`, "Sparse sets"): both spawns share an archetype.
+    assert_eq!(
         world.location(before[0]).unwrap().archetype(),
         world.location(after[0]).unwrap().archetype()
     );

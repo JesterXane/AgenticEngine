@@ -103,6 +103,15 @@ impl Client {
     }
 }
 
+/// A tool reply's result, without the JSON-RPC envelope: two replies always differ in their
+/// request ids, so comparing whole replies says nothing about what they hold.
+fn structured(reply: &str) -> &str {
+    let at = reply
+        .find(r#""structuredContent":"#)
+        .unwrap_or_else(|| panic!("no structured result: {reply}"));
+    &reply[at..]
+}
+
 /// The scene, its service and server; runs the client on its own thread while this one steps the scene,
 /// serves, and plays the person: approving whatever waits when `approve` is set.
 fn run(client: impl FnOnce(SocketAddr, String, Arc<AtomicBool>) + Send + 'static) -> Service {
@@ -272,8 +281,8 @@ fn watch_while_running_and_pause_and_step() {
         let before = agent.call("entity.get", r#"{"entity":"0v0"}"#, "");
         std::thread::sleep(std::time::Duration::from_millis(30));
         assert_eq!(
-            agent.call("entity.get", r#"{"entity":"0v0"}"#, ""),
-            before,
+            structured(&agent.call("entity.get", r#"{"entity":"0v0"}"#, "")),
+            structured(&before),
             "paused"
         );
         assert!(
@@ -283,7 +292,7 @@ fn watch_while_running_and_pause_and_step() {
         );
         std::thread::sleep(std::time::Duration::from_millis(30));
         let after = agent.call("entity.get", r#"{"entity":"0v0"}"#, "");
-        assert_ne!(after, before, "three steps ran");
+        assert_ne!(structured(&after), structured(&before), "three steps ran");
         assert!(
             agent
                 .call("time.pause", r#"{"paused":false}"#, "")
