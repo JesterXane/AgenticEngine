@@ -36,3 +36,31 @@ Layer 8 of the architecture in `SPEC.md`. Wave 1 is the style bible as data (tra
 - **The UI domain's contents:** these wait on M1's styling from data.
 
 Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tests/layers.rs`, `tests/text_check.rs`, `tests/content_hash.rs`, `tests/fixtures.rs`. Written first and not yet run (track G working rules, Nov 9).
+
+## Recipes (`recipe`, wave 2)
+
+**Decided** (Nov 10, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q14 to Q16, and "Track G, M15 recipes"). Design: `docs/design/g-asset-pipeline.md`.
+- **What it is:** the brief for one asset, as data: what to make, by which route, its seed, and its class and place in the bible. Bible rules are never copied in; `Recipe::target()` gives what `Bible::resolve` resolves them for.
+- **File:** one per asset, `<id>.recipe.toml` (`Recipe::file_name()`), in the game repo, in the TOML subset `doc` reads. It starts with `format = 1`. An unknown key is an error that names its line. `Recipe::content_hash()` is the document's xxh3-64, for provenance.
+- **Top level:** `id`, `kind`, `class`, `route` (`model` or `code`), `brief` and `seed` (0 or more) are needed. `place`, `citations` and `gpu_seconds` may be left out.
+- **Kind:** `image` or `audio`. An audio recipe is refused with "audio recipes aren't built yet" until the audio step.
+- **Model route:** `[model]` holds `workflow` (a `.json` path relative to the game's art folder, `/` separators, no `.` or `..` parts), `workflow_sha256`, `prompt`, and optionally `negative`, `width`, `height` and `reference` (one image by SHA-256). `[model.slots]` maps the fixed names `prompt`, `negative`, `seed`, `width`, `height` and `reference` to `{ node, input }`.
+- **Code route:** `[code]` holds `function` and an optional `params` table, kept as `Param` values in key order.
+- **Slots and values:** the `prompt` and `seed` slots are always needed; the engine fills the seed. Every other slot is needed exactly when the recipe gives its value, and two slots can't set the same input.
+- **Against the bible:** `Recipe::problems(bible, keepers)` lists what stops a recipe, in words: a class or place the bible lacks; a reference that is neither a bible exemplar nor one of `keepers` (the SHA-256s of earlier assets the owner selected); and every text finding of an approved rule. `Recipe::check_text(bible)` is the full report: the brief, the prompt and the negative prompt (both as prompts, so a forbidden term in a negative prompt counts), and the id as an asset name, all with the recipe's citations.
+- **Against the workflow:** `Recipe::workflow_problems(workflow)` takes the template as `engine_core::json::Json`. The template must be an object of nodes by id, each an object with `inputs`, with no id twice; a fault in that shape is reported alone. Each slot must then name a node the workflow has and an input that node has, holding a value and not a wire (`[node id, output index]`). The shape is ComfyUI's API format as `docs/design/g-asset-pipeline.md` cites it (sources CU4, CU7).
+- **My details within the owner's answers:** `place` and `citations` optional; which slots are needed; the wire check; the recipe's citations standing for its prompts too; `Param`; the error wording.
+- **Not here yet:** checking the template file's real SHA-256 and the recipe's file name (xtask does files); filling slots and running jobs (the runner step); seeds per variant.
+
+## Pipeline settings (`pipeline`, wave 2)
+
+**Decided** (Nov 10, `DECISIONS.md`, "Track G, M15 recipes"): how many variants a recipe gets is set by a GPU-time budget per asset class, which a recipe may override.
+- **File:** `pipeline.toml` in the game's art folder: `format = 1`, then `[gpu_seconds]` with one whole number of seconds (1 or more) per class id. The file's name and layout are my details.
+- **Budget:** `Pipeline::gpu_seconds(recipe)` is the recipe's own `gpu_seconds`, else its class's; with neither it is an error that says where to give one. `Pipeline::unknown_classes(bible)` lists budgets for classes the bible lacks.
+- **Open:** the budgets' values, set after the model test on the dev box.
+
+## Facts from the dev box's ComfyUI (Nov 10)
+
+Another session installed ComfyUI v0.44.0 (portable, commit `2c75dc1b`) beside the repos on Nov 10 and ran a model-free workflow through `/system_stats`, `POST /prompt`, `/history/{id}` and `/view` on `127.0.0.1:8188`; all answered. A PNG queued through the API carried a `prompt` text chunk but **no `workflow` chunk**, so provenance must not rely on `workflow` being there (`docs/design/g-asset-pipeline.md`, Q21, expected both). Source: that session's report to the owner; not rerun here.
+
+Tests: `tests/recipes.rs`, with fixtures in `tests/fixtures/recipes/` (two recipes for the minimal bible, a hand-written workflow template, pipeline settings). Written first and not yet run (the owner's rule).

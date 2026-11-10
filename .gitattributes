@@ -21,3 +21,6 @@ examples/look-test/assets/*.png binary
 # manifests keep LF line endings.
 engine/testkit/references/gi/*.bin binary
 engine/testkit/references/gi/*.txt text eol=lf
+# A recipe names its workflow template by SHA-256 (`DECISIONS.md`, "Track G, M15 recipes"), so the
+# test template keeps LF line endings on every checkout and its hash in the test recipe holds.
+engine/agent/tests/fixtures/recipes/templates/*.json text eol=lf

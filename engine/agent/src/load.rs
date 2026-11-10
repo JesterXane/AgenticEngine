@@ -11,16 +11,16 @@ use crate::doc::{Entry, Item, Table};
 use std::collections::BTreeMap;
 
 /// A table's keys as they are read, so the unread ones can be rejected.
-struct Fields<'t> {
+pub(crate) struct Fields<'t> {
     table: &'t Table,
     /// Where the table is, for messages: `the top level`, `[palette]`, `[[palette.color]]`.
     at: String,
-    line: usize,
+    pub(crate) line: usize,
     read: Vec<String>,
 }
 
 impl<'t> Fields<'t> {
-    fn new(table: &'t Table, at: String, line: usize) -> Fields<'t> {
+    pub(crate) fn new(table: &'t Table, at: String, line: usize) -> Fields<'t> {
         Fields {
             table,
             at,
@@ -29,19 +29,19 @@ impl<'t> Fields<'t> {
         }
     }
 
-    fn take(&mut self, key: &str) -> Option<&'t Entry> {
+    pub(crate) fn take(&mut self, key: &str) -> Option<&'t Entry> {
         let entry = self.table.get(key)?;
         self.read.push(key.to_string());
         Some(entry)
     }
 
-    fn require(&mut self, key: &str) -> Result<&'t Entry, Error> {
+    pub(crate) fn require(&mut self, key: &str) -> Result<&'t Entry, Error> {
         self.take(key)
             .ok_or_else(|| Error::at(self.line, format!("{} needs `{key}`", self.at)))
     }
 
     /// Fails on the first unread key, by line.
-    fn finish(self) -> Result<(), Error> {
+    pub(crate) fn finish(self) -> Result<(), Error> {
         let unread = self
             .table
             .iter()
@@ -57,7 +57,7 @@ impl<'t> Fields<'t> {
     }
 }
 
-fn string<'t>(e: &'t Entry, key: &str) -> Result<&'t str, Error> {
+pub(crate) fn string<'t>(e: &'t Entry, key: &str) -> Result<&'t str, Error> {
     match &e.item {
         Item::Str(s) => Ok(s),
         _ => Err(Error::at(e.line, format!("`{key}` must be a string"))),
@@ -65,7 +65,7 @@ fn string<'t>(e: &'t Entry, key: &str) -> Result<&'t str, Error> {
 }
 
 /// A string that isn't blank.
-fn text(e: &Entry, key: &str) -> Result<String, Error> {
+pub(crate) fn text(e: &Entry, key: &str) -> Result<String, Error> {
     let s = string(e, key)?;
     if s.trim().is_empty() {
         return Err(Error::at(e.line, format!("`{key}` must not be blank")));
@@ -73,7 +73,7 @@ fn text(e: &Entry, key: &str) -> Result<String, Error> {
     Ok(s.to_string())
 }
 
-fn integer(e: &Entry, key: &str) -> Result<i64, Error> {
+pub(crate) fn integer(e: &Entry, key: &str) -> Result<i64, Error> {
     match e.item {
         Item::Int(i) => Ok(i),
         _ => Err(Error::at(e.line, format!("`{key}` must be an integer"))),
@@ -95,7 +95,7 @@ fn array<'t>(e: &'t Entry, key: &str) -> Result<&'t [Entry], Error> {
     }
 }
 
-fn table<'t>(e: &'t Entry, key: &str) -> Result<&'t Table, Error> {
+pub(crate) fn table<'t>(e: &'t Entry, key: &str) -> Result<&'t Table, Error> {
     match &e.item {
         Item::Table(t) => Ok(t),
         _ => Err(Error::at(e.line, format!("`{key}` must be a table"))),
@@ -122,7 +122,7 @@ fn tables<'t>(e: &'t Entry, at: &str) -> Result<Vec<(&'t Table, usize)>, Error> 
         .collect()
 }
 
-fn strings<'t>(e: &'t Entry, key: &str) -> Result<Vec<(&'t str, usize)>, Error> {
+pub(crate) fn strings<'t>(e: &'t Entry, key: &str) -> Result<Vec<(&'t str, usize)>, Error> {
     array(e, key)?
         .iter()
         .map(|item| match &item.item {
@@ -149,7 +149,7 @@ fn by_line(table: &Table) -> Vec<(&str, &Entry)> {
     entries
 }
 
-fn check_id(id: &str, line: usize, what: &str) -> Result<(), Error> {
+pub(crate) fn check_id(id: &str, line: usize, what: &str) -> Result<(), Error> {
     let word = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     let ok = id.bytes().next().is_some_and(word)
         && id.bytes().all(|b| word(b) || b == b'-' || b == b'_');
@@ -718,14 +718,23 @@ fn overrides(bible: &mut Bible, e: &Entry) -> Result<(), Error> {
     Ok(())
 }
 
-/// A path relative to the exemplar store, with `/` separators and no `.` or `..` parts.
-fn exemplar_path(path: &str, line: usize) -> Result<(), Error> {
-    let ok = !path.is_empty()
+/// Whether text is a SHA-256 as the bible and recipes write one: 64 lowercase hex digits.
+pub(crate) fn is_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Whether a path is relative, with `/` separators and no empty, `.` or `..` parts.
+pub(crate) fn is_relative_path(path: &str) -> bool {
+    !path.is_empty()
         && !path.contains(['\\', ':'])
         && path
             .split('/')
-            .all(|part| !part.is_empty() && part != "." && part != "..");
-    if ok {
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// A path relative to the exemplar store, with `/` separators and no `.` or `..` parts.
+fn exemplar_path(path: &str, line: usize) -> Result<(), Error> {
+    if is_relative_path(path) {
         Ok(())
     } else {
         Err(Error::at(
@@ -751,7 +760,7 @@ fn exemplars(bible: &mut Bible, e: &Entry) -> Result<(), Error> {
         }
         let sha_entry = f.require("sha256")?;
         let sha256 = string(sha_entry, "sha256")?;
-        if sha256.len() != 64 || !sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        if !is_sha256(sha256) {
             return Err(Error::at(
                 sha_entry.line,
                 format!("`sha256` must be 64 lowercase hex digits, not `{sha256}`"),

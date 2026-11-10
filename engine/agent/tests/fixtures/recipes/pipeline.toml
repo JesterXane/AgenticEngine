@@ -1,0 +1,6 @@
+# The engine's test pipeline settings: GPU seconds per asset class of the minimal bible. The
+# number is a test value, not a measured budget.
+format = 1
+
+[gpu_seconds]
+prop = 60

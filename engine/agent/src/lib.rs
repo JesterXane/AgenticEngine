@@ -9,6 +9,9 @@
 //! - [`layers`]: global, then place, then asset class, then a per-asset override.
 //! - [`check`]: the bible's own validity report, and the text checker for subjects, the never-do
 //!   list and forbidden works.
+//! - [`recipe`]: the brief for one asset as data, by a model or by code (wave 2; `DECISIONS.md`,
+//!   2026-11-10, "Track G, M15 recipes").
+//! - [`pipeline`]: a game's pipeline settings, today each asset class's GPU-time budget.
 //!
 //! Read by tools and tests only, never at runtime.
 
@@ -17,6 +20,8 @@ pub mod check;
 pub mod doc;
 pub mod layers;
 mod load;
+pub mod pipeline;
+pub mod recipe;
 
 use std::fmt;
 
