@@ -31,7 +31,7 @@ pub const GOODS: usize = 10_000;
 /// How many walkers a burst from the `T` key spawns.
 pub const BURST: usize = 200;
 /// The market's half width and half height, in world units, its middle at the origin.
-pub const HALF: (f32, f32) = (560.0, 400.0);
+pub const HALF: (f32, f32) = (560.0, 385.0);
 /// How near two walkers must come to bump, and so to trade.
 pub const BUMP: f32 = 6.0;
 /// How often a walker picks a new heading, in steps.
@@ -209,7 +209,7 @@ fn wander(
 ) {
     let step = clock.step;
     let pull = festival.on;
-    walkers.for_each(|(id, mut pos, mut vel, stride)| {
+    walkers.for_each(|(id, pos, vel, stride)| {
         if (step + u64::from(id.0) * 7) % TURN_EVERY == 0 {
             let (x, y) = heading(id.0, step);
             (vel.x, vel.y) = (x * stride.speed, y * stride.speed);
@@ -265,7 +265,7 @@ fn trade(
     for (i, j) in pairs {
         let (a, b) = (all[i], all[j]);
         for e in [a.1, b.1] {
-            if let Some((_, _, _, _, _, mut stride)) = walkers.get_mut(e) {
+            if let Some((_, _, _, _, _, stride)) = walkers.get_mut(e) {
                 stride.bumps = stride.bumps.wrapping_add(1);
             }
         }
@@ -275,7 +275,7 @@ fn trade(
             _ => continue,
         };
         let paid = match walkers.get_mut(payer) {
-            Some((_, _, _, _, mut purse, _)) if purse.coins > 0 => {
+            Some((_, _, _, _, purse, _)) if purse.coins > 0 => {
                 purse.coins -= 1;
                 purse.spent += 1;
                 true
@@ -283,7 +283,7 @@ fn trade(
             _ => false,
         };
         if paid {
-            if let Some((_, _, _, _, mut purse, _)) = walkers.get_mut(payee) {
+            if let Some((_, _, _, _, purse, _)) = walkers.get_mut(payee) {
                 purse.coins += 1;
             }
             ledger.trades += 1;

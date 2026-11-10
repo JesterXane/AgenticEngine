@@ -30,10 +30,11 @@ pub const CLEAR: Color = Color {
 };
 
 /// The market floor: left, top, width and height, and its middle, where the world's origin is drawn.
-pub const FLOOR: (f64, f64, f64, f64) = (20.0, 70.0, 1180.0, 830.0);
+/// Both start below the frame-timing overlay in the top right.
+pub const FLOOR: (f64, f64, f64, f64) = (20.0, 100.0, 1180.0, 800.0);
 pub const FLOOR_CENTER: (f64, f64) = (FLOOR.0 + FLOOR.2 / 2.0, FLOOR.1 + FLOOR.3 / 2.0);
 /// The panel beside it.
-pub const PANEL: (f64, f64, f64, f64) = (1220.0, 70.0, 680.0, 830.0);
+pub const PANEL: (f64, f64, f64, f64) = (1220.0, 100.0, 680.0, 800.0);
 /// The timeline strip along the bottom.
 pub const TIMELINE: (f64, f64, f64, f64) = (20.0, 935.0, 1880.0, 125.0);
 /// The panel's text: its size, and its widest line in characters, so it stays in the panel.
@@ -42,7 +43,7 @@ pub const PANEL_WRAP: usize = 74;
 /// The room a panel line has: the panel's width less its margins.
 pub const PANEL_ROOM: f64 = PANEL.2 - 24.0;
 /// The most lines the panel has room for under its title.
-pub const PANEL_LINES: usize = 36;
+pub const PANEL_LINES: usize = 33;
 
 const WALKER: f64 = 6.0;
 const GOOD: f64 = 3.0;
@@ -202,9 +203,10 @@ pub fn panel(market: &Market) -> (String, String) {
     let ring = market.rewind();
     let bars = market.bars();
     let bases = bars.iter().filter(|b| b.base).count();
-    let latest = bars.last().map_or(0, |b| b.rows);
+    let base_rows = bars.iter().rev().find(|b| b.base).map_or(0, |b| b.rows);
+    let delta_rows = bars.iter().rev().find(|b| !b.base).map_or(0, |b| b.rows);
     let ring_line = format!(
-        "ring: {} of {} snapshots, {bases} bases; the newest holds {latest} of {} rows",
+        "ring: {} of {} snapshots, {bases} bases; a base holds {base_rows} rows and a delta {delta_rows}, of {} in the world",
         ring.len(),
         ring.capacity(),
         market.walkers().len() + market.goods().len()
@@ -512,7 +514,7 @@ impl RewindView {
                             color(role_color(w.role), 1.0),
                         ),
                     );
-                    scene.set_transform(*handle, at(x, y));
+                    scene.teleport(*handle, at(x, y));
                     scene.set_visible(*handle, true);
                 }
                 None => {
@@ -545,7 +547,7 @@ impl RewindView {
                                 color(GOODS[usize::from(g.kind) % 3], 1.0),
                             ),
                         );
-                        scene.set_transform(*handle, at(x, y));
+                        scene.teleport(*handle, at(x, y));
                         scene.set_visible(*handle, true);
                     }
                     None => {
@@ -575,7 +577,7 @@ impl RewindView {
                         *handle,
                         sprite(SOLID, (*w, *h), (0.0, 0.0), color(tint, 1.0)),
                     );
-                    scene.set_transform(*handle, at(*x, *y));
+                    scene.teleport(*handle, at(*x, *y));
                     scene.set_visible(*handle, true);
                 }
                 _ => {
@@ -585,7 +587,7 @@ impl RewindView {
         }
         match market.head().and_then(|i| rects.get(i)) {
             Some((x, _, w, _)) => {
-                scene.set_transform(self.head, at(x + w / 2.0, TIMELINE.1 + 28.0));
+                scene.teleport(self.head, at(x + w / 2.0, TIMELINE.1 + 28.0));
                 scene.set_visible(self.head, true);
             }
             None => {
