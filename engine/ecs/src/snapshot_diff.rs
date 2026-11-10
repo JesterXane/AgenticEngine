@@ -9,7 +9,9 @@
 use crate::json::{to_json, write_str};
 use crate::reflect::{Reflect, Shape, StableId, StableTypeId, Value};
 use crate::save::LoadError;
-use crate::snapshot::{SignalRecord, Snapshot, Snapshots};
+use crate::snapshot::{
+    ChunkRecord, RelationRecord, ResourceRecord, SignalRecord, Snapshots, SparseRecord,
+};
 use crate::world::World;
 use std::collections::BTreeMap;
 
@@ -24,8 +26,62 @@ struct State {
     signals: Vec<SignalRecord>,
 }
 
+/// A snapshot as the diff reads it: the base before it with every delta up to it laid over, by
+/// reference, so nothing is copied and a record both sides took from the same snapshot is the same
+/// record.
+struct Merged<'a> {
+    chunks: BTreeMap<(u32, u32), &'a ChunkRecord>,
+    sparse: BTreeMap<StableTypeId, &'a SparseRecord>,
+    relations: BTreeMap<&'static str, &'a RelationRecord>,
+    resources: BTreeMap<StableTypeId, &'a ResourceRecord>,
+    signals: &'a [SignalRecord],
+}
+
+impl Snapshots {
+    fn merged_view(&self, index: usize) -> Merged<'_> {
+        let base = (0..=index)
+            .rev()
+            .find(|i| self.get(*i).expect("in the list").is_base())
+            .expect("the first snapshot is a base");
+        let mut view = Merged {
+            chunks: BTreeMap::new(),
+            sparse: BTreeMap::new(),
+            relations: BTreeMap::new(),
+            resources: BTreeMap::new(),
+            signals: &self.get(index).expect("in the list").signals,
+        };
+        for i in base..=index {
+            let snapshot = self.get(i).expect("in the list");
+            for c in &snapshot.chunks {
+                view.chunks.insert((c.archetype, c.chunk), c);
+            }
+            for r in &snapshot.sparse {
+                view.sparse.insert(r.stable_id, r);
+            }
+            for r in &snapshot.relations {
+                view.relations.insert(r.path, r);
+            }
+            for r in &snapshot.resources {
+                view.resources.insert(r.stable_id, r);
+            }
+        }
+        view
+    }
+}
+
+/// Whether two chunk records differ: the same record taken by both sides can't.
+fn differs(a: &ChunkRecord, b: Option<&&ChunkRecord>) -> bool {
+    b.is_none_or(|b| !std::ptr::eq(a, *b) && a != *b)
+}
+
 impl State {
-    fn of(snapshot: &Snapshot, registry: &World) -> Result<State, LoadError> {
+    /// The state a snapshot holds, reading only the chunks `keep` passes: those the other snapshot
+    /// holds differently, since a chunk held the same in both can't differ.
+    fn of(
+        snapshot: &Merged<'_>,
+        registry: &World,
+        keep: &dyn Fn(&ChunkRecord) -> bool,
+    ) -> Result<State, LoadError> {
         let stable_id = <StableId as Reflect>::schema().stable_id();
         let order = |id: StableTypeId| {
             registry
@@ -41,9 +97,9 @@ impl State {
             stable: BTreeMap::new(),
             relations: BTreeMap::new(),
             resources: BTreeMap::new(),
-            signals: snapshot.signals.clone(),
+            signals: snapshot.signals.to_vec(),
         };
-        for chunk in &snapshot.chunks {
+        for chunk in snapshot.chunks.values().filter(|c| keep(c)) {
             for (row, entity) in chunk.entities.iter().enumerate() {
                 let components = state.entities.entry(*entity).or_default();
                 for column in &chunk.columns {
@@ -51,7 +107,7 @@ impl State {
                 }
             }
         }
-        for sparse in &snapshot.sparse {
+        for sparse in snapshot.sparse.values() {
             for (entity, value, _) in &sparse.holders {
                 if sparse.stable_id == stable_id {
                     if let Value::Str(hex) = value {
@@ -66,13 +122,13 @@ impl State {
                     .insert(order(sparse.stable_id)?, value.clone());
             }
         }
-        for relation in &snapshot.relations {
+        for relation in snapshot.relations.values() {
             let pairs = state.relations.entry(relation.path).or_default();
             for (source, target, data) in &relation.pairs {
                 pairs.insert((*source, *target), data.clone());
             }
         }
-        for resource in &snapshot.resources {
+        for resource in snapshot.resources.values() {
             state
                 .resources
                 .insert(resource.stable_id, resource.value.clone());
@@ -180,8 +236,13 @@ impl Snapshots {
                 return Err(LoadError::NoSnapshot { index });
             }
         }
-        let a = State::of(&self.merged(from), registry)?;
-        let b = State::of(&self.merged(to), registry)?;
+        let (before, after) = (self.merged_view(from), self.merged_view(to));
+        let a = State::of(&before, registry, &|c| {
+            differs(c, after.chunks.get(&(c.archetype, c.chunk)))
+        })?;
+        let b = State::of(&after, registry, &|c| {
+            differs(c, before.chunks.get(&(c.archetype, c.chunk)))
+        })?;
         let info = |index: u32| {
             let info = registry
                 .components

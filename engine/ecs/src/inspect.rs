@@ -262,6 +262,21 @@ impl World {
         Ok(format!("[{}]", rows.join(",")))
     }
 
+    /// The rows of these entities, one JSON object each, fields picked once for them all. A dead
+    /// entity is left out.
+    pub fn rows_each(
+        &self,
+        entities: &[Entity],
+        fields: &[String],
+    ) -> Result<Vec<(Entity, String)>, InspectError> {
+        let picked = self.pick(fields)?;
+        Ok(entities
+            .iter()
+            .filter(|e| self.contains(**e))
+            .map(|e| (*e, self.row_json(*e, &picked)))
+            .collect())
+    }
+
     /// One row of a query's page.
     fn row_json(&self, entity: Entity, picked: &[Picked]) -> String {
         let mut out = format!("{{\"entity\":{}", quote(&entity.to_string()));

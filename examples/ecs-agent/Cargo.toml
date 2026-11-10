@@ -20,6 +20,11 @@ path = "src/main.rs"
 name = "ecs-agent-shots"
 path = "src/shots.rs"
 
+# Where the agent's whole-world requests spend their time (`DECISIONS.md`, "ECS Phase 4 gate miss").
+[[bin]]
+name = "ecs-agent-profile"
+path = "src/profile.rs"
+
 [dependencies]
 # Phase 3's market, the live scene (`DECISIONS.md`, "ECS Phase 4 gate, task suite and showcase").
 ecs-rewind = { path = "../ecs-rewind", default-features = false }

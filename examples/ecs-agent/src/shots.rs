@@ -11,7 +11,7 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use ecs_agent::draw::{AgentView, CLEAR, VIEWPORT, caption, load, panel_text};
+    use ecs_agent::draw::{AgentView, CLEAR, VIEWPORT, caption, load, panel_text, strip_text};
     use ecs_agent::{AgentScene, STAGES};
     use engine_host::HostClock;
     use engine_render::gpu::{Gpu, Target, read_rgba};
@@ -92,11 +92,21 @@ mod native {
 === {path}
 overlay: {}
 {}
+{}
 {}",
                 renderer.overlay_text().unwrap_or("none"),
                 caption(&market, None),
                 panel_text(&market),
+                strip_text(&market),
             );
+        }
+        // The frames whose agent serving alone passed 16.7 ms, by timeline tick: the gate's misses.
+        let frames = market.frames();
+        let first_tick = market.tick() as usize - frames.len();
+        for (i, f) in frames.iter().enumerate() {
+            if f.used_ns > 16_700_000 {
+                println!("over 16.7 ms: tick {} served {} in {:.2} ms", first_tick + i, f.served, f.used_ns as f64 / 1e6);
+            }
         }
         Ok(())
     }

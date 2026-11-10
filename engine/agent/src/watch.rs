@@ -80,12 +80,6 @@ fn rows(
         .map_err(|e| failed(e.to_string()))
 }
 
-/// One entity's row, as a list item.
-fn row(context: &OpContext<'_>, entity: Entity, fields: &[String]) -> Result<String, AgentError> {
-    let list = rows(context, &[entity], fields)?;
-    Ok(list[1..list.len() - 1].to_owned())
-}
-
 /// The members whose watched components changed after `since`, by change ticks: every member when no
 /// component is named.
 fn candidates(
@@ -169,10 +163,13 @@ pub fn register_watch(service: &mut Service) {
                 .take(context.limits.page_default)
                 .collect();
             let first_rows = rows(context, &first, &fields)?;
-            let mut last = BTreeMap::new();
-            for e in &now {
-                last.insert(e.to_bits(), row(context, *e, &fields)?);
-            }
+            let last: BTreeMap<u64, String> = context
+                .world
+                .rows_each(&now, &fields)
+                .map_err(|e| failed(e.to_string()))?
+                .into_iter()
+                .map(|(e, row)| (e.to_bits(), row))
+                .collect();
             let since = context.world.change_tick();
             let polled_ns = context.now_ns;
             let watches = &mut context.state.watches;
@@ -211,26 +208,43 @@ pub fn register_watch(service: &mut Service) {
             let previous = watch.last.clone();
             let now = matches(context, &query)?;
             let narrowed = candidates(context, &query, &components, since)?;
+            // The rows to read now: newcomers, and members the ticks say may have changed, in one
+            // pass with the fields picked once.
+            let reread: Vec<Entity> = now
+                .iter()
+                .copied()
+                .filter(|e| {
+                    let bits = e.to_bits();
+                    !previous.contains_key(&bits)
+                        || narrowed.as_ref().is_none_or(|n| n.contains(&bits))
+                })
+                .collect();
+            let fresh: BTreeMap<u64, String> = context
+                .world
+                .rows_each(&reread, &fields)
+                .map_err(|e| failed(e.to_string()))?
+                .into_iter()
+                .map(|(e, row)| (e.to_bits(), row))
+                .collect();
             let mut last = BTreeMap::new();
             let (mut changed, mut entered) = (Vec::new(), Vec::new());
             for e in &now {
                 let bits = e.to_bits();
-                match previous.get(&bits) {
-                    None => {
-                        let fresh = row(context, *e, &fields)?;
-                        entered.push(fresh.clone());
-                        last.insert(bits, fresh);
+                match (previous.get(&bits), fresh.get(&bits)) {
+                    (None, Some(row)) => {
+                        entered.push(row.clone());
+                        last.insert(bits, row.clone());
                     }
-                    Some(kept) if narrowed.as_ref().is_none_or(|n| n.contains(&bits)) => {
-                        let fresh = row(context, *e, &fields)?;
-                        if fresh != *kept {
-                            changed.push(fresh.clone());
+                    (Some(kept), Some(row)) => {
+                        if row != kept {
+                            changed.push(row.clone());
                         }
-                        last.insert(bits, fresh);
+                        last.insert(bits, row.clone());
                     }
-                    Some(kept) => {
+                    (Some(kept), None) => {
                         last.insert(bits, kept.clone());
                     }
+                    (None, None) => {}
                 }
             }
             let left: Vec<String> = previous
