@@ -232,7 +232,16 @@ Every design decision the owner makes is recorded here with its date. Anything n
   - set a resource.
   Entities are named by handle or stable id. A spawned entity can be named later in the same transaction as `$0`, `$1` and so on.
 - **Dry run:** `tx.preview` snapshots the live world, restores it into a scratch world, applies the edits there and returns the diff of before and after. The live world is never touched. A preview costs a full save and load, so it takes its own frame.
-- **Undo:** each commit's journal entry keeps the reflected values of everything it touched, from before it ran: components, resources, pairs, and which entities it spawned or despawned. `tx.undo` reverts the most recent commit not yet undone, newest first, up to 100 back. An undo fails, naming the conflict, if a later change touched the same data since. |
+- **Undo:** each commit's journal entry keeps the reflected values of everything it touched, from before it ran: components, resources, pairs, and which entities it spawned or despawned. `tx.undo` reverts the most recent commit not yet undone, newest first, up to 100 back. An undo fails, naming the conflict, if a later change touched the same data since.
+
+**My judgment, not asked, in building steps 5 and 6:**
+- **The scratch copy:** `World::empty_copy` copies the registries: components, relations with empty stores, reflected resources and signals, traits and templates. Sparse sets and shared stores fill lazily by type, so they need no copy. Observers aren't copied, so a preview runs hooks but not observers.
+- **Handles in a preview:** a fresh restore spawns the live entities in storage order, so the nth live entity is the copy's index n. A preview maps live names in and out that way, and names entities its edits spawned `new <handle>`. This ordering is owed a test run.
+- **`set` against `insert`:** `set` needs the component there; `insert` adds or replaces it.
+- **Despawns:** a despawn's before-image covers the entity's own reflected components and its reflected pairs. Entities a relation's cleanup despawns with it aren't imaged, so undo doesn't bring them back.
+- **Undo:** it respawns despawned entities under new handles and reports them as (old, new). A resource the transaction first set is left in place, since resources can't be removed through reflection.
+- **The journal:** each commit's diff comes from two snapshots of the live world around it, so a commit costs a base capture. `tx.journal` lists entries without diffs, and gives one entry's diff by id.
+- **Who sent it:** `who` comes from the request until step 7's session token names the sender. |
 | 2026-11-09 | **ECS world.watch, Phase 4 step 3 (the owner's answers):**
 - **Polled:** `world.watch {query, fields?}` returns a watch id and the current rows. `world.watch.poll {watch}` returns what changed since that watch's last poll, from change ticks. The MCP transport can later push the same report as a notification on an open stream.
 - **Report:** `{"changed": [rows], "entered": [rows], "left": [entities]}`. `changed` holds rows whose watched components changed, `entered` entities that newly match, and `left` entities that no longer match or were despawned. Rows are projected by the watch's fields.

@@ -901,6 +901,13 @@ pub struct Reflection {
     pub(crate) row: Option<RowWriting>,
     /// The fields its value leaves out, for the lint.
     pub(crate) skipped: fn() -> Vec<&'static str>,
+    /// Removes it from an entity, for an agent's edit; none for a special kind.
+    pub(crate) remove: Option<fn(&mut World, Entity) -> bool>,
+}
+
+/// Removes a component, saying whether the entity had it.
+fn remove_component<T: Component>(world: &mut World, entity: Entity) -> bool {
+    world.remove::<T>(entity).is_some()
 }
 
 /// How a template writes a plain component into a new row without its type (`DECISIONS.md`, "ECS
@@ -952,6 +959,7 @@ impl Reflection {
             migrations: <T as Reflect>::migrations,
             stable_id: type_stable_id::<T>,
             skipped: <T as Reflect>::skipped_fields,
+            remove: Some(remove_component::<T>),
             row: Some(RowWriting {
                 type_id: std::any::TypeId::of::<T>,
                 from_value: write_from_value::<T>,
@@ -1078,6 +1086,7 @@ impl SharedReflection {
                 migrations: <T as Reflect>::migrations,
                 stable_id: shared_id::<T>,
                 row: None,
+                remove: None,
                 skipped: <T as Reflect>::skipped_fields,
             },
             const_shared: Reflection {
@@ -1088,6 +1097,7 @@ impl SharedReflection {
                 migrations: <T as Reflect>::migrations,
                 stable_id: const_shared_id::<T>,
                 row: None,
+                remove: None,
                 skipped: <T as Reflect>::skipped_fields,
             },
         }
@@ -1112,6 +1122,7 @@ impl ChunkReflection {
                 migrations: <T as Reflect>::migrations,
                 stable_id: per_chunk_id::<T>,
                 row: None,
+                remove: None,
                 skipped: <T as Reflect>::skipped_fields,
             },
         }
@@ -1470,6 +1481,16 @@ pub struct RelationReflection {
     pub(crate) pairs: fn(&World, &[Entity]) -> Pairs,
     /// Makes a pair, or sets an existing one's data, so each side of a symmetric pair keeps its own.
     pub(crate) set_pair: fn(&mut World, Entity, Entity, &Value) -> Result<(), ReflectError>,
+    /// Removes a pair, saying whether it was there.
+    pub(crate) unset_pair: fn(&mut World, Entity, Entity) -> bool,
+}
+
+fn relation_unset<R: crate::relation::Relation>(
+    world: &mut World,
+    source: Entity,
+    target: Entity,
+) -> bool {
+    world.unrelate::<R>(source, target).is_some()
 }
 
 impl std::fmt::Debug for RelationReflection {
@@ -1493,6 +1514,7 @@ impl RelationReflection {
             data_migrations: <R::Data as Reflect>::migrations,
             pairs: relation_pairs::<R>,
             set_pair: relation_set::<R>,
+            unset_pair: relation_unset::<R>,
         }
     }
 

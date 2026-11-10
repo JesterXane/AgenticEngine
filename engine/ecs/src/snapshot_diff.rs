@@ -81,13 +81,17 @@ impl State {
     }
 }
 
-/// An entity's name: its stable id if either state gives one, else its handle.
-fn name(entity: u64, a: &State, b: &State) -> String {
+/// An entity's name: its stable id if either state gives one, else what `rename` calls it, else its
+/// handle.
+fn name(entity: u64, a: &State, b: &State, rename: Option<&dyn Fn(u64) -> String>) -> String {
     b.stable
         .get(&entity)
         .or_else(|| a.stable.get(&entity))
         .cloned()
-        .unwrap_or_else(|| crate::entity::Entity::from_bits(entity).to_string())
+        .unwrap_or_else(|| match rename {
+            Some(rename) => rename(entity),
+            None => crate::entity::Entity::from_bits(entity).to_string(),
+        })
 }
 
 fn quoted(text: &str) -> String {
@@ -149,6 +153,28 @@ impl Snapshots {
     /// What changed from snapshot `from` to snapshot `to`, as JSON for agents. `registry` gives each
     /// type's name and schema: the world the snapshots came from, or one that registers its types.
     pub fn diff(&self, from: usize, to: usize, registry: &World) -> Result<String, LoadError> {
+        self.diff_with(from, to, registry, None)
+    }
+
+    /// As [`Snapshots::diff`], naming entities with no stable id by `rename`, for a dry run in a
+    /// scratch copy whose handles stand for another world's.
+    pub(crate) fn diff_renamed(
+        &self,
+        from: usize,
+        to: usize,
+        registry: &World,
+        rename: &dyn Fn(u64) -> String,
+    ) -> Result<String, LoadError> {
+        self.diff_with(from, to, registry, Some(rename))
+    }
+
+    fn diff_with(
+        &self,
+        from: usize,
+        to: usize,
+        registry: &World,
+        rename: Option<&dyn Fn(u64) -> String>,
+    ) -> Result<String, LoadError> {
         for index in [from, to] {
             if index >= self.len() {
                 return Err(LoadError::NoSnapshot { index });
@@ -168,7 +194,7 @@ impl Snapshots {
         let mut despawned: Vec<String> = Vec::new();
         let mut changed: Vec<(String, u32, String)> = Vec::new();
         for (entity, components) in &b.entities {
-            let named = name(*entity, &a, &b);
+            let named = name(*entity, &a, &b, rename);
             match a.entities.get(entity) {
                 None => {
                     let parts: Vec<String> = components
@@ -221,7 +247,7 @@ impl Snapshots {
         }
         for entity in a.entities.keys() {
             if !b.entities.contains_key(entity) {
-                despawned.push(name(*entity, &a, &b));
+                despawned.push(name(*entity, &a, &b, rename));
             }
         }
         spawned.sort();
@@ -255,8 +281,8 @@ impl Snapshots {
                 format!(
                     "{{\"relation\":{},\"source\":{},\"target\":{}",
                     quoted(path),
-                    quoted(&name(source, &a, &b)),
-                    quoted(&name(target, &a, &b))
+                    quoted(&name(source, &a, &b, rename)),
+                    quoted(&name(target, &a, &b, rename))
                 )
             };
             for (key, data) in after {
@@ -330,7 +356,7 @@ impl Snapshots {
                 .ok_or_else(|| LoadError::UnknownType {
                     path: format!("stable id {:016x}", s.stable_id.0),
                 })?;
-            let entity = name(s.entity, &a, &b);
+            let entity = name(s.entity, &a, &b, rename);
             Ok((
                 s.due,
                 entity.clone(),

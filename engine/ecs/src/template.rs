@@ -248,7 +248,7 @@ impl Templates {
 }
 
 /// Sets the value at `steps` below `value`; false if a list is too short to hold the index.
-fn set_at(value: &mut Value, steps: &[Step], new: Value) -> bool {
+pub(crate) fn set_at(value: &mut Value, steps: &[Step], new: Value) -> bool {
     let Some((first, rest)) = steps.split_first() else {
         *value = new;
         return true;

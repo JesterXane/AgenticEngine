@@ -1279,6 +1279,19 @@ impl World {
         entity
     }
 
+    /// A world with no entities that registers what this one does: its components, relations,
+    /// reflected resources and signals, and its traits and templates, with no observers. A snapshot of
+    /// this world restores into it, for a dry run (`DECISIONS.md`, "ECS agent snapshots and
+    /// transactions, Phase 4 steps 5 and 6").
+    pub(crate) fn empty_copy(&self) -> World {
+        let mut world = World::with_config(self.config).expect("this world's config is valid");
+        world.components = self.components.empty_copy();
+        world.reflected_resources = self.reflected_resources.clone();
+        world.reflected_signals = self.reflected_signals.clone();
+        world.templates = self.templates.clone();
+        world
+    }
+
     /// Drops every template's plan, since a load may change what a template gives.
     pub(crate) fn clear_template_plans(&mut self) {
         self.template_plans.clear();

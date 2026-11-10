@@ -342,6 +342,9 @@ impl<D> RelationStore<D> {
 
 /// A relation's pairs with the data type erased, for despawns and the query language.
 trait AnyRelation: Send + Sync {
+    /// An empty store of the same relation, for a world copying this one's registries.
+    fn empty(&self) -> Box<dyn AnyRelation>;
+
     /// Removes every pair the entity is in, either side.
     fn forget(&mut self, entity: Entity);
     fn has_targets(&self, source: Entity) -> bool;
@@ -356,6 +359,10 @@ trait AnyRelation: Send + Sync {
 }
 
 impl<D: Send + Sync + 'static> AnyRelation for RelationStore<D> {
+    fn empty(&self) -> Box<dyn AnyRelation> {
+        Box::new(RelationStore::<D>::new())
+    }
+
     fn version(&self) -> u64 {
         self.version
     }
@@ -451,6 +458,17 @@ impl Relations {
         self.names.push(std::any::type_name::<R>());
         self.by_type.insert(TypeId::of::<R>(), id);
         id
+    }
+
+    /// The same relations with no pairs, for a world copying this one's registries.
+    pub(crate) fn empty_copy(&self) -> Relations {
+        Relations {
+            stores: self.stores.iter().map(|s| s.empty()).collect(),
+            reflections: self.reflections.clone(),
+            traits: self.traits.clone(),
+            names: self.names.clone(),
+            by_type: self.by_type.clone(),
+        }
     }
 
     pub(crate) fn store<R: Relation>(&self) -> Option<&RelationStore<R::Data>> {

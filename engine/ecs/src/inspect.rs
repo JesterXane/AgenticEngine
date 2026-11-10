@@ -144,7 +144,7 @@ impl World {
     }
 
     /// Every live entity, in storage order.
-    fn every_entity(&self) -> Vec<Entity> {
+    pub(crate) fn every_entity(&self) -> Vec<Entity> {
         self.archetypes
             .iter()
             .flat_map(|a| {

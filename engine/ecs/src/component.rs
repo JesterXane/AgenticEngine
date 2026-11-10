@@ -319,6 +319,23 @@ pub struct Components {
 }
 
 impl Components {
+    /// The same registrations with no pairs and no fragmenting marks, for a world copying this one's
+    /// registries (`DECISIONS.md`, "ECS agent snapshots and transactions, Phase 4 steps 5 and 6").
+    pub(crate) fn empty_copy(&self) -> Components {
+        Components {
+            chunk_bytes: self.chunk_bytes,
+            by_type: self.by_type.clone(),
+            infos: self.infos.clone(),
+            lints: self.lints.clone(),
+            sparse_in_bundle: Vec::new(),
+            any_hooks: self.any_hooks,
+            hooked_sparse: self.hooked_sparse.clone(),
+            relations: self.relations.empty_copy(),
+            pair_marks: FastMap::default(),
+            stable_types: self.stable_types.clone(),
+        }
+    }
+
     pub fn new(chunk_bytes: u32) -> Components {
         Components {
             chunk_bytes,

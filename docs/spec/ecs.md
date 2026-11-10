@@ -1152,3 +1152,24 @@ Tests: `engine/agent/tests/reads.rs`.
 - **The cap:** an agent holds up to `AgentConfig::max_snapshots` (64); the next take is refused until cleared. Each is a delta on the one before, with a base every 60.
 
 Tests: `engine/agent/tests/snapshots.rs`.
+
+## Transactions (`edit`, `engine-agent`, Phase 4 step 6)
+
+**Decided** Nov 10 (`DECISIONS.md`, "ECS agent snapshots and transactions, Phase 4 steps 5 and 6").
+
+- **Edits** (`engine_ecs::edit`): `world.apply_edits(&edits, &resolve)` applies a JSON list of edits in order and returns an `EditRecord`. The edits are `set`, `insert`, `set_field`, `remove`, `spawn`, `spawn_template`, `despawn`, `relate`, `unrelate` and `set_resource`.
+  - **Naming entities:** by handle or stable id, through `resolve`, or as `$0`, `$1` for entities this transaction spawned.
+  - **Refusals:** `set` and `remove` need the component there. A refused edit rolls back the ones before it (`EditError::Refused`), and a malformed one is `EditError::Bad`, naming its index.
+  - **The record:** each component, resource and pair touched, with its value before and after; what was spawned; and what was despawned, with its reflected components and pairs either way.
+- **Undo:** `world.undo_edits(&record)` first checks that every touched value still equals its after-image and that every spawned entity lives. Otherwise it refuses with `EditError::Conflict`, naming the first difference. Then it restores values newest first, removes what was added, despawns what was spawned, and respawns despawned entities under new handles with their pairs, returning (old, new).
+- **The dry run:** `world.preview_edits(&edits)` restores a snapshot of the live world into `empty_copy()`, a world with the same registries and no entities, applies the edits there, and returns the diff.
+  - **Handles:** a fresh restore makes the nth live entity in storage order the copy's index n, so live names map in and out. Entities the edits spawned are named `new <handle>`.
+  - **What runs there:** hooks run in the copy; observers don't, since the copy has none.
+- **The agent's ops:**
+  - `tx.preview {edits}`;
+  - `tx.commit {edits, who?}`, applied at this sync point, returning `{"tx", "spawned", "despawned"}`;
+  - `tx.undo`, which reverts the newest commit not yet undone and returns `{"undone", "restored"}`;
+  - `tx.journal`, every entry newest first, or `tx.journal {tx}`, one entry with its diff.
+  - The journal keeps 100 commits (`JOURNAL_KEPT`), each with who sent it, its edits, its diff and its record.
+
+Tests: `engine/ecs/tests/edit.rs`, `engine/agent/tests/tx.rs`.

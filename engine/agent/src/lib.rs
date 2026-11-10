@@ -10,10 +10,12 @@
 
 mod reads;
 mod snapshots;
+mod tx;
 mod watch;
 
 pub use reads::register_reads;
 pub use snapshots::register_snapshots;
+pub use tx::{JOURNAL_KEPT, register_tx};
 pub use watch::register_watch;
 
 use engine_ecs::json::{self, Json, JsonError};
@@ -129,12 +131,14 @@ impl From<JsonError> for AgentError {
 pub struct AgentState {
     pub(crate) watches: watch::Watches,
     pub(crate) snapshots: engine_ecs::snapshot::Snapshots,
+    pub(crate) journal: tx::Journal,
 }
 
 impl Default for AgentState {
     fn default() -> AgentState {
         AgentState {
             watches: watch::Watches::default(),
+            journal: tx::Journal::default(),
             snapshots: engine_ecs::snapshot::Snapshots::new(
                 engine_ecs::snapshot::SnapshotConfig::default(),
             ),
