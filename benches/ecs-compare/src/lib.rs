@@ -32,6 +32,38 @@ pub fn passes_for(rows: u64) -> u64 {
 /// thousand clock ticks, so one tick is 0.1% of a sample.
 pub const SAMPLE_ROWS: u64 = 100_000;
 
+/// The sizes every scenario runs at (`DECISIONS.md`, "ECS Phase 7, scale and platform proof").
+pub const SIZES: [u64; 3] = [10_000, 100_000, 1_000_000];
+
+/// Rounds at a size: 101 up to 10K, 31 up to 100K, 11 beyond (`DECISIONS.md`, "ECS Phase 7, scale and
+/// platform proof"). `--rounds` overrides it for every size.
+pub fn rounds_for(size: u64) -> u32 {
+    match size {
+        0..=10_000 => 101,
+        10_001..=100_000 => 31,
+        _ => 11,
+    }
+}
+
+/// Entities per archetype in the scaled fragmented scenario, as in the original 520.
+pub const FRAGMENT_ROWS: u64 = 20;
+
+/// Marker components whose combinations make the scaled fragmented scenario's archetypes: 16 give
+/// 65,536, enough for 1M entities at 20 each.
+pub const MARKERS: u32 = 16;
+
+/// How many archetypes the fragmented scenario has at `size` entities (`DECISIONS.md`, "ECS Phase 7
+/// step 1, fragmented at scale").
+pub fn fragment_archetypes(size: u64) -> u64 {
+    (size / FRAGMENT_ROWS).max(1)
+}
+
+/// The markers an archetype carries: the bits of its number. Inserted lowest bit first, every
+/// archetype on the way is itself one of the numbers below it, so filling makes no extra archetypes.
+pub fn marker_bits(archetype: u64) -> impl Iterator<Item = u32> {
+    (0..MARKERS).filter(move |bit| archetype & (1 << bit) != 0)
+}
+
 /// The middle value, or the mean of the middle two.
 pub fn median(samples: &[f64]) -> f64 {
     assert!(!samples.is_empty(), "a median needs samples");
@@ -185,6 +217,35 @@ pub fn pick_targets(sources: usize, per_source: usize, pool: usize, seed: u64) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rounds_fall_with_size() {
+        assert_eq!(rounds_for(10_000), 101);
+        assert_eq!(rounds_for(100_000), 31);
+        assert_eq!(rounds_for(1_000_000), 11);
+        assert_eq!(rounds_for(520), 101);
+    }
+
+    #[test]
+    fn fragmented_keeps_twenty_a_archetype_and_fits_the_markers() {
+        assert_eq!(
+            SIZES.map(fragment_archetypes),
+            [500, 5_000, 50_000]
+        );
+        assert!(fragment_archetypes(*SIZES.last().unwrap()) <= 1 << MARKERS);
+    }
+
+    #[test]
+    fn filling_an_archetype_passes_only_through_lower_numbered_ones() {
+        for archetype in [0u64, 1, 6, 37, 49_999] {
+            let mut so_far = 0u64;
+            for bit in marker_bits(archetype) {
+                so_far |= 1 << bit;
+                assert!(so_far <= archetype, "{so_far} on the way to {archetype}");
+            }
+            assert_eq!(so_far, archetype);
+        }
+    }
+
     use super::*;
 
     #[test]

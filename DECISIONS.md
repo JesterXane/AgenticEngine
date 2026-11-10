@@ -229,6 +229,11 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - **The watch's rows:** its first rows and each poll's re-reads come from one pass with the fields picked once (`rows_each`): 5.5 ms for 2,000 rows against 10.1 to 11.4 ms.
 - **The preview:** 69.3 ms fell to 26.9 ms. What's left is the scratch copy: a base capture of 3.4 ms, then a restore of about 15 to 17 ms that writes a save and loads it.
 - **What still misses 16.7 ms**, measured on the agent's serving alone in the showcase's native run: two frames, both whole-world previews. They're tick 150's `tx.preview` at 34.7 ms, and tick 200's commit, at 36.6 ms, whose approval prompt runs its own preview for the summary. Every other frame's serving peaks at 10.3 ms. Whole-frame times weren't logged per frame. These two are the listed limit for sign-off. |
+| 2026-11-10 | **ECS Phase 7 step 1, fragmented at scale (the owner's answer):** the fragmented scenario keeps 20 entities per archetype and grows the archetype count with size: 500, 5,000 and 50,000 archetypes, made from combinations of 16 marker components. The original `fragmented 520` (26 archetypes of 20) stays, with the 10K size, for its existing baseline.
+
+**My judgment, not asked:**
+- **Fill order:** each archetype's markers are inserted lowest bit first. Every archetype passed on the way is then itself a lower-numbered one, so filling creates no extra empty archetypes.
+- **`--rounds`:** kept as an override that sets one count for every size, for quick runs. Without it, each size takes its own count. |
 | 2026-11-10 | **ECS Phase 7, scale and platform proof (the owner's answers):**
 - **Handheld:** the Deck run is built and ready (a Linux build, and a task that runs the suite and saves a device baseline), and its results are marked unverified until the owner runs it on a Deck. Nothing stands in for a Deck.
 - **Web:** the full comparison runs on the web. engine-ecs, bevy_ecs and hecs are built to wasm and timed in the same page in headless Chrome, single-thread and threaded, with the same 10% floor. flecs_ecs's relation benchmark stays native.
