@@ -182,7 +182,7 @@ pub fn draw_gi_inputs_scene_at(
 }
 
 /// Adds the scene's shapes to `scene` on layer 0, giving each one's node.
-fn add_gi_shapes(scene: &mut Scene, shapes: &[GiShape]) -> Vec<engine_core::world::Handle> {
+fn add_gi_shapes(scene: &mut Scene, shapes: &[GiShape]) -> Vec<engine_render::scene::NodeId> {
     shapes
         .iter()
         .map(|s| {

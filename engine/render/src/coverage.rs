@@ -15,7 +15,7 @@ use crate::image::Image;
 use crate::lint::Edges;
 use crate::scene::{DrawItem, Frame, MeshId, TextId, TextureId, Visual};
 use crate::transform::Affine;
-use engine_core::world::Handle;
+use crate::scene::NodeId;
 use std::ops::RangeInclusive;
 
 /// How finely to rasterize, and what counts as barely contributing.
@@ -108,7 +108,7 @@ pub trait CoverageLookup {
 /// One drawn item's share of the frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemImpact {
-    pub node: Handle,
+    pub node: NodeId,
     pub layer: i32,
     /// "sprite", "mesh", "text" or "ray".
     pub kind: &'static str,

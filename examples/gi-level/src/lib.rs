@@ -16,7 +16,7 @@
 pub mod host;
 
 use engine_core::math;
-use engine_core::world::Handle;
+use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::bloom::Bloom;
 use engine_render::color::Color;
@@ -572,7 +572,7 @@ struct Build<'a> {
 }
 
 impl Build<'_> {
-    fn mesh(&mut self, layer: i32, mesh: MeshId, at: (f64, f64), node: Option<GiNode>) -> Handle {
+    fn mesh(&mut self, layer: i32, mesh: MeshId, at: (f64, f64), node: Option<GiNode>) -> NodeId {
         let visual = Visual::Mesh {
             mesh,
             tint: Color::WHITE,

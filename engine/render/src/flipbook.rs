@@ -10,7 +10,7 @@
 use crate::color::Color;
 use crate::scene::{Rect, Scene, Sprite, TextureId, Visual};
 use engine_core::animation::{Clip, Player};
-use engine_core::world::Handle;
+use crate::scene::NodeId;
 
 /// A flipbook frame's image: all of the atlas image `texture`, `texels` big, drawn `size` units
 /// big with `anchor` (0 to 1 in each axis) at the node's origin.
@@ -44,7 +44,7 @@ impl FrameImage {
 /// False for a stale handle.
 pub fn show<E>(
     scene: &mut Scene,
-    node: Handle,
+    node: NodeId,
     player: &Player,
     clips: &[Clip<FrameImage, E>],
     tint: Color,

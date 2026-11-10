@@ -19,7 +19,7 @@ use crate::image::Image;
 use crate::scene::{DrawItem, Frame, MeshId, TextId, TextureId, Visual};
 use crate::transform::Affine;
 use engine_core::math;
-use engine_core::world::Handle;
+use crate::scene::NodeId;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -301,11 +301,11 @@ impl LintSettings {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Finding {
     pub check: Check,
-    pub node: Handle,
+    pub node: NodeId,
     pub art: Art,
     pub layer: i32,
     /// The item behind, for a crossing.
-    pub other: Option<(Handle, Art, i32)>,
+    pub other: Option<(NodeId, Art, i32)>,
     /// Floating and sunk: pixels at 1080p (infinite with no surface below); crossing: the share
     /// of the screen; buried: the share of the item hidden; seam: the share of the joint's rows
     /// over the margin; repetition: the copies in the row.
@@ -714,7 +714,7 @@ pub fn lint(
 
 /// Marks the findings `spec` accepts with its reason.
 fn accept(list: &mut [Finding], spec: &LintSpec, placed: &[Placed]) {
-    let by_node: BTreeMap<Handle, &DrawItem> =
+    let by_node: BTreeMap<NodeId, &DrawItem> =
         placed.iter().map(|p| (p.item.node, &p.item)).collect();
     for f in list {
         if let Some(item) = by_node.get(&f.node) {

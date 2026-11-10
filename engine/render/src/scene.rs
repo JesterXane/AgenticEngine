@@ -32,7 +32,121 @@ use crate::sort::{self, LayerSort};
 use crate::sway::{Sway, Wind};
 use crate::transform::{Affine, Transform};
 use engine_core::timeline::Lerp;
-use engine_core::world::{Handle, World};
+
+/// Names one draw node in a [`Scene`]; stale once the node is removed (`DECISIONS.md`, "ECS Phase 6,
+/// the engine port": the renderer's own id, not a game entity).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NodeId {
+    index: u32,
+    generation: u32,
+}
+
+impl NodeId {
+    pub fn index(self) -> u32 {
+        self.index
+    }
+
+    pub fn generation(self) -> u32 {
+        self.generation
+    }
+}
+
+impl engine_core::state_hash::StateHash for NodeId {
+    fn hash_state(&self, hasher: &mut engine_core::state_hash::StateHasher) {
+        self.index.hash_state(hasher);
+        self.generation.hash_state(hasher);
+    }
+}
+
+/// The scene's nodes: a generational slot map, as engine-core's old world was, without its flags.
+/// The most recently freed slot is reused first; a slot at the last generation is retired rather
+/// than wrapped, so an old id never names a new node.
+#[derive(Clone, Debug)]
+struct Nodes<T> {
+    slots: Vec<(u32, Option<T>)>,
+    free: Vec<u32>,
+    len: usize,
+}
+
+impl<T> Default for Nodes<T> {
+    fn default() -> Self {
+        Nodes {
+            slots: Vec::new(),
+            free: Vec::new(),
+            len: 0,
+        }
+    }
+}
+
+impl<T> Nodes<T> {
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn spawn(&mut self, value: T) -> NodeId {
+        self.len += 1;
+        if let Some(index) = self.free.pop() {
+            let slot = &mut self.slots[index as usize];
+            slot.1 = Some(value);
+            return NodeId {
+                index,
+                generation: slot.0,
+            };
+        }
+        let index = u32::try_from(self.slots.len()).expect("more than u32::MAX scene nodes");
+        self.slots.push((0, Some(value)));
+        NodeId {
+            index,
+            generation: 0,
+        }
+    }
+
+    fn despawn(&mut self, id: NodeId) -> Option<T> {
+        let slot = self
+            .slots
+            .get_mut(id.index as usize)
+            .filter(|s| s.0 == id.generation && s.1.is_some())?;
+        let value = slot.1.take();
+        if slot.0 != u32::MAX {
+            slot.0 += 1;
+            self.free.push(id.index);
+        }
+        self.len -= 1;
+        value
+    }
+
+    fn contains(&self, id: NodeId) -> bool {
+        self.get(id).is_some()
+    }
+
+    fn get(&self, id: NodeId) -> Option<&T> {
+        self.slots
+            .get(id.index as usize)
+            .filter(|s| s.0 == id.generation)
+            .and_then(|s| s.1.as_ref())
+    }
+
+    fn get_mut(&mut self, id: NodeId) -> Option<&mut T> {
+        self.slots
+            .get_mut(id.index as usize)
+            .filter(|s| s.0 == id.generation)
+            .and_then(|s| s.1.as_mut())
+    }
+
+    fn iter_mut(&mut self) -> impl Iterator<Item = (NodeId, &mut T)> {
+        self.slots.iter_mut().enumerate().filter_map(|(i, (generation, value))| {
+            let id = NodeId {
+                index: i as u32,
+                generation: *generation,
+            };
+            value.as_mut().map(|v| (id, v))
+        })
+    }
+}
 
 /// A texture registered with the backend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -157,7 +271,7 @@ impl View {
 /// previous and current steps, for motion blur), visual, lit amount, sway and GI override.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawItem {
-    pub node: Handle,
+    pub node: NodeId,
     pub layer: i32,
     pub transform: Affine,
     pub previous: Affine,
@@ -215,8 +329,8 @@ pub struct Frame {
 #[derive(Clone, Debug)]
 struct Node {
     pass: Pass,
-    parent: Option<Handle>,
-    children: Vec<Handle>,
+    parent: Option<NodeId>,
+    children: Vec<NodeId>,
     layer: i32,
     visual: Visual,
     visible: bool,
@@ -266,8 +380,8 @@ fn check_z(z: Option<f64>) -> Result<(), String> {
 
 #[derive(Clone, Debug)]
 pub struct Scene {
-    nodes: World<Node>,
-    roots: [Vec<Handle>; 2],
+    nodes: Nodes<Node>,
+    roots: [Vec<NodeId>; 2],
     view_previous: View,
     view_current: View,
     fog_previous: Vec<FogRange>,
@@ -292,7 +406,7 @@ impl Default for Scene {
     fn default() -> Self {
         let view = View::new((0.0, 0.0), 1.0);
         Scene {
-            nodes: World::new(),
+            nodes: Nodes::default(),
             roots: [Vec::new(), Vec::new()],
             view_previous: view,
             view_current: view,
@@ -327,11 +441,11 @@ impl Scene {
     pub fn add(
         &mut self,
         pass: Pass,
-        parent: Option<Handle>,
+        parent: Option<NodeId>,
         layer: i32,
         visual: Visual,
         transform: Transform,
-    ) -> Handle {
+    ) -> NodeId {
         if let Some(p) = parent {
             let parent_pass = self.nodes.get(p).expect("the parent node is gone").pass;
             assert_eq!(parent_pass, pass, "a child must be in its parent's pass");
@@ -354,7 +468,7 @@ impl Scene {
             z_current: None,
             sort_root: None,
         };
-        let handle = self.nodes.spawn(node, 0);
+        let handle = self.nodes.spawn(node);
         match parent {
             Some(p) => self.nodes.get_mut(p).unwrap().children.push(handle),
             None => self.roots[pass.index()].push(handle),
@@ -362,7 +476,7 @@ impl Scene {
         handle
     }
 
-    fn update(&mut self, handle: Handle, change: impl FnOnce(&mut Node)) -> bool {
+    fn update(&mut self, handle: NodeId, change: impl FnOnce(&mut Node)) -> bool {
         match self.nodes.get_mut(handle) {
             Some(node) => {
                 change(node);
@@ -373,29 +487,29 @@ impl Scene {
     }
 
     /// The node's new transform, blended from the previous step's.
-    pub fn set_transform(&mut self, handle: Handle, transform: Transform) -> bool {
+    pub fn set_transform(&mut self, handle: NodeId, transform: Transform) -> bool {
         self.update(handle, |n| n.current = transform)
     }
 
     /// The node's new transform, without blending.
-    pub fn teleport(&mut self, handle: Handle, transform: Transform) -> bool {
+    pub fn teleport(&mut self, handle: NodeId, transform: Transform) -> bool {
         self.update(handle, |n| {
             n.current = transform;
             n.previous = transform;
         })
     }
 
-    pub fn set_visual(&mut self, handle: Handle, visual: Visual) -> bool {
+    pub fn set_visual(&mut self, handle: NodeId, visual: Visual) -> bool {
         self.update(handle, |n| n.visual = visual)
     }
 
-    pub fn set_layer(&mut self, handle: Handle, layer: i32) -> bool {
+    pub fn set_layer(&mut self, handle: NodeId, layer: i32) -> bool {
         self.update(handle, |n| n.layer = layer)
     }
 
     /// How much light and ambient change the node where its layer is lit: 0 (emissive) to 1
     /// (the default). Clamped to 0 to 1; NaN counts as 1.
-    pub fn set_lit(&mut self, handle: Handle, lit: f32) -> bool {
+    pub fn set_lit(&mut self, handle: NodeId, lit: f32) -> bool {
         let lit = if lit.is_nan() {
             1.0
         } else {
@@ -408,7 +522,7 @@ impl Scene {
     /// follows its layer). Ok(false) for a stale handle.
     pub fn set_gi(
         &mut self,
-        handle: Handle,
+        handle: NodeId,
         gi: Option<crate::gi::GiNode>,
     ) -> Result<bool, String> {
         if let Some(gi) = gi {
@@ -421,7 +535,7 @@ impl Scene {
     /// meshes draw one, other visuals don't. Ok(false) for a stale handle.
     pub fn set_outline(
         &mut self,
-        handle: Handle,
+        handle: NodeId,
         outline: Option<crate::halo::Outline>,
     ) -> Result<bool, String> {
         if let Some(outline) = outline {
@@ -434,7 +548,7 @@ impl Scene {
     /// draw one, other visuals don't. Ok(false) for a stale handle.
     pub fn set_glow(
         &mut self,
-        handle: Handle,
+        handle: NodeId,
         glow: Option<crate::halo::Glow>,
     ) -> Result<bool, String> {
         if let Some(glow) = glow {
@@ -445,7 +559,7 @@ impl Scene {
 
     /// Sets or clears a sprite node's sway (checked by [`Sway::check`]); other visuals don't
     /// sway. Ok(false) for a stale handle.
-    pub fn set_sway(&mut self, handle: Handle, sway: Option<Sway>) -> Result<bool, String> {
+    pub fn set_sway(&mut self, handle: NodeId, sway: Option<Sway>) -> Result<bool, String> {
         if let Some(sway) = sway {
             sway.check()?;
         }
@@ -474,13 +588,13 @@ impl Scene {
     /// The node's new Z (none clears it), blended from the previous step's like a transform; it
     /// adds down the tree, and is a sorted layer's key where set ([`crate::sort`]). Z must be
     /// finite. Ok(false) for a stale handle.
-    pub fn set_z(&mut self, handle: Handle, z: Option<f64>) -> Result<bool, String> {
+    pub fn set_z(&mut self, handle: NodeId, z: Option<f64>) -> Result<bool, String> {
         check_z(z)?;
         Ok(self.update(handle, |n| n.z_current = z))
     }
 
     /// The node's new Z, without blending.
-    pub fn teleport_z(&mut self, handle: Handle, z: Option<f64>) -> Result<bool, String> {
+    pub fn teleport_z(&mut self, handle: NodeId, z: Option<f64>) -> Result<bool, String> {
         check_z(z)?;
         Ok(self.update(handle, |n| {
             n.z_current = z;
@@ -491,7 +605,7 @@ impl Scene {
     /// Marks or unmarks the node as a sort root ([`crate::sort`]): its whole subtree sorts at its
     /// key, in tree order inside. Root nodes are sort roots until unmarked; other nodes aren't
     /// until marked.
-    pub fn set_sort_root(&mut self, handle: Handle, sort_root: bool) -> bool {
+    pub fn set_sort_root(&mut self, handle: NodeId, sort_root: bool) -> bool {
         self.update(handle, |n| n.sort_root = Some(sort_root))
     }
 
@@ -508,12 +622,12 @@ impl Scene {
     }
 
     /// Hides or shows the node and its subtree.
-    pub fn set_visible(&mut self, handle: Handle, visible: bool) -> bool {
+    pub fn set_visible(&mut self, handle: NodeId, visible: bool) -> bool {
         self.update(handle, |n| n.visible = visible)
     }
 
     /// Removes the node and its subtree.
-    pub fn remove(&mut self, handle: Handle) -> bool {
+    pub fn remove(&mut self, handle: NodeId) -> bool {
         let Some(node) = self.nodes.get(handle) else {
             return false;
         };
@@ -531,7 +645,7 @@ impl Scene {
         true
     }
 
-    pub fn contains(&self, handle: Handle) -> bool {
+    pub fn contains(&self, handle: NodeId) -> bool {
         self.nodes.contains(handle)
     }
 
@@ -718,7 +832,7 @@ impl Scene {
         // its parent's Z down the tree, and the outermost sort root's point above it.
         let identity = (Affine::IDENTITY, Affine::IDENTITY, Affine::IDENTITY);
         type Zs = (Option<f64>, Option<f64>, Option<f64>);
-        type Entry = (Handle, (Affine, Affine, Affine), Zs, Option<SortPoint>);
+        type Entry = (NodeId, (Affine, Affine, Affine), Zs, Option<SortPoint>);
         let mut stack: Vec<Entry> = self.roots[pass.index()]
             .iter()
             .rev()
@@ -841,5 +955,37 @@ impl Scene {
             finish: Finish::lerp(&self.finish_previous, &self.finish_current, alpha),
             motion_blur: MotionBlur::lerp(&self.motion_previous, &self.motion_current, alpha),
         }
+    }
+}
+
+#[cfg(test)]
+mod node_store_tests {
+    use super::{NodeId, Nodes};
+
+    #[test]
+    fn a_removed_node_s_id_stays_stale_after_its_slot_is_reused() {
+        let mut nodes = Nodes::default();
+        let a = nodes.spawn('a');
+        assert_eq!(nodes.despawn(a), Some('a'));
+        let b = nodes.spawn('b');
+        assert_eq!(b.index(), a.index(), "the freed slot is reused");
+        assert!(!nodes.contains(a));
+        assert_eq!(nodes.get(b), Some(&'b'));
+        assert_eq!(nodes.len(), 1);
+    }
+
+    #[test]
+    fn a_slot_at_the_last_generation_is_retired_not_reused() {
+        let mut nodes = Nodes::default();
+        let a = nodes.spawn(1);
+        nodes.slots[0].0 = u32::MAX;
+        let a = NodeId {
+            generation: u32::MAX,
+            ..a
+        };
+        assert_eq!(nodes.despawn(a), Some(1));
+        let b = nodes.spawn(2);
+        assert_eq!(b.index(), 1, "slot 0 is retired");
+        assert!(nodes.is_empty() == false && nodes.get(a).is_none());
     }
 }

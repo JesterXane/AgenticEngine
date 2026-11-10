@@ -22,7 +22,7 @@ use crate::spec::{Direction, Kind, Neighbour, Spec, WidgetId};
 use crate::style::{Rect, SpriteStyle, Theme, UiSettings};
 use engine_core::ease;
 use engine_core::state_hash::{StateHash, StateHasher};
-use engine_core::world::Handle;
+use engine_render::scene::NodeId;
 use engine_platform::input::{InputFrame, MouseButton, Pointer, PointerKind, PointerPress};
 use engine_platform::viewport::{Insets, Viewport};
 use engine_render::scene::TextId;
@@ -127,7 +127,7 @@ pub(crate) struct Node {
     pub shown: bool,
     pub text: Option<TextId>,
     pub sent: Option<TextSpec>,
-    pub handles: Vec<Handle>,
+    pub handles: Vec<NodeId>,
 }
 
 #[derive(Clone, Debug)]
@@ -135,7 +135,7 @@ pub(crate) struct Screen {
     pub root: WidgetId,
     pub spec: ScreenSpec,
     pub remembered: Option<WidgetId>,
-    pub backdrop: Vec<Handle>,
+    pub backdrop: Vec<NodeId>,
     /// Its scene nodes must be made again (structure or layer changed).
     pub rebuild: bool,
     pub layer: Option<i32>,
@@ -172,10 +172,10 @@ pub struct Ui {
     pub(crate) mode: InputMode,
     pub(crate) pointers: Vec<Pointer>,
     pub(crate) ring: Ring,
-    pub(crate) ring_handles: Vec<Handle>,
+    pub(crate) ring_handles: Vec<NodeId>,
     pub(crate) free_texts: BTreeSet<u32>,
     pub(crate) removed_texts: Vec<TextId>,
-    pub(crate) doomed: Vec<Handle>,
+    pub(crate) doomed: Vec<NodeId>,
     /// Fixed steps each direction (up, down, left, right) has been held since its press.
     pub(crate) held: [u32; 4],
 }

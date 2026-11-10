@@ -9,7 +9,7 @@ use crate::sim::{
     BACK_TICK, Bar, FORWARD_TICK, HALF, LIVE_END, Market, RESUME_TICK, Role, SAVE_TICK, SCRUB_BACK,
     STAGES,
 };
-use engine_core::world::Handle;
+use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
@@ -464,13 +464,13 @@ pub fn set_overlay(renderer: &mut Renderer, on: bool) -> Result<(), String> {
 /// The retained scene, in pools that grow as they need to.
 pub struct RewindView {
     scene: Scene,
-    walkers: Vec<Handle>,
-    goods: Vec<Handle>,
+    walkers: Vec<NodeId>,
+    goods: Vec<NodeId>,
     /// How many goods were last placed, so they're placed again only when that changes.
     goods_placed: usize,
-    bars: Vec<Handle>,
+    bars: Vec<NodeId>,
     /// The scrub head: a line through the bars, and a dot under them.
-    head: [Handle; 2],
+    head: [NodeId; 2],
 }
 
 impl Default for RewindView {

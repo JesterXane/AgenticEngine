@@ -7,7 +7,7 @@
 use crate::spec::{Kind, WidgetId};
 use crate::style::{NineSlice, Rect, SpriteStyle};
 use crate::ui::{InputMode, ScreenId, Ui};
-use engine_core::world::Handle;
+use engine_render::scene::NodeId;
 use engine_render::color::Color;
 use engine_render::scene::{Pass, Rect as Source, Scene, Sprite, TextId, Visual};
 use engine_render::text::TextSpec;
@@ -279,17 +279,17 @@ impl Ui {
                     scene.set_visible(handle, piece.visible && open);
                     handle
                 };
-                let handles: Vec<Handle> = backdrop.iter().map(|p| add(scene, p)).collect();
+                let handles: Vec<NodeId> = backdrop.iter().map(|p| add(scene, p)).collect();
                 self.screen_mut(screen).backdrop = handles;
                 for (id, pieces, _) in &drawn {
-                    let handles: Vec<Handle> = pieces.iter().map(|p| add(scene, p)).collect();
+                    let handles: Vec<NodeId> = pieces.iter().map(|p| add(scene, p)).collect();
                     self.node_mut(*id).handles = handles;
                 }
                 let screen_data = self.screen_mut(screen);
                 screen_data.rebuild = false;
                 screen_data.layer = Some(layer);
             } else {
-                let update = |scene: &mut Scene, handle: Handle, piece: &Piece| {
+                let update = |scene: &mut Scene, handle: NodeId, piece: &Piece| {
                     scene.set_visual(handle, piece.visual);
                     scene.set_transform(handle, piece.transform);
                     scene.set_visible(handle, piece.visible && open);

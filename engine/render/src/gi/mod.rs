@@ -21,10 +21,10 @@
 //!     GI_ELEVATION, GI_HEIGHT_SCALE, GI_RIM,
 //! };
 //! use engine_render::renderer::Renderer;
-//! use engine_core::world::Handle;
+//! use engine_render::scene::NodeId;
 //! use engine_render::scene::Scene;
 //!
-//! fn set_up(renderer: &mut Renderer, scene: &mut Scene, nodes: [Handle; 6]) -> Result<(), String> {
+//! fn set_up(renderer: &mut Renderer, scene: &mut Scene, nodes: [NodeId; 6]) -> Result<(), String> {
 //!     // Which layer groups get GI, and how: here groups 0 to 2, each in its own domain, the
 //!     // playfield's (1) lights reaching the background (0) 59 world units behind it.
 //!     renderer.set_gi(Some(Gi {

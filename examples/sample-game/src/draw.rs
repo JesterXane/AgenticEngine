@@ -12,6 +12,7 @@ use crate::{
     ENEMY, ENEMY_SIZE, Input, PLAYER, PLAYER_SIZE, SPARK, SPARK_SIZE, Sc, State, TILE, VIEW,
 };
 use engine_core::world::Handle;
+use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
@@ -62,9 +63,9 @@ const HERO: i32 = 3;
 #[derive(Clone, Debug, Default)]
 pub struct Render {
     pub scene: Scene,
-    nodes: Vec<(Handle, Handle)>,
+    nodes: Vec<(Handle, NodeId)>,
     /// Score, lives and banner nodes, once made.
-    hud: Option<[Handle; 3]>,
+    hud: Option<[NodeId; 3]>,
     player_visible: bool,
 }
 
@@ -105,7 +106,7 @@ fn tile(texture: TextureId) -> Visual {
 }
 
 /// Makes the tiles and HUD on the first step.
-fn build(s: &mut State) -> [Handle; 3] {
+fn build(s: &mut State) -> [NodeId; 3] {
     let level = &s.level;
     let scene = &mut s.render.scene;
     for y in 0..level.height {
