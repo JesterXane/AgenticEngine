@@ -849,3 +849,125 @@ fn a_lights_height_must_be_finite_and_reaches_its_instance() {
         "times the zoom, in viewport pixels"
     );
 }
+
+// Specular glints (`DECISIONS.md`, "Specular glints").
+
+#[test]
+fn gloss_is_checked_and_reaches_the_draw_item() {
+    use engine_render::light::Gloss;
+    let good = Gloss {
+        strength: 0.8,
+        sharpness: 24.0,
+    };
+    assert_eq!(good.check(), Ok(()));
+    for bad in [
+        Gloss {
+            strength: -0.1,
+            ..good
+        },
+        Gloss {
+            strength: f32::NAN,
+            ..good
+        },
+        Gloss {
+            sharpness: 0.5,
+            ..good
+        },
+        Gloss {
+            sharpness: f32::INFINITY,
+            ..good
+        },
+    ] {
+        assert!(bad.check().is_err(), "{bad:?}");
+    }
+    let mut scene = Scene::new();
+    let node = scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    assert_eq!(scene.set_gloss(node, Some(good)), Ok(true));
+    let bad = Gloss {
+        sharpness: 0.0,
+        ..good
+    };
+    assert!(scene.set_gloss(node, Some(bad)).is_err());
+    let frame = scene.frame(1.0, VIEWPORT);
+    assert_eq!(frame.world.items[0].gloss, Some(good));
+    scene.set_gloss(node, None).unwrap();
+    assert_eq!(scene.frame(1.0, VIEWPORT).world.items[0].gloss, None);
+}
+
+#[test]
+fn a_highlight_peaks_where_the_surface_faces_halfway_to_the_light() {
+    use engine_render::light::highlight;
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    // Light from the right: the half-vector leans 45° right of the viewer.
+    let right = [1.0, 0.0, 0.0];
+    let facing_half = [s, 0.0, s];
+    assert!((highlight(facing_half, right, 16.0) - 1.0).abs() < 1e-5);
+    // Facing the viewer: cos 45° to the half-vector, raised to the sharpness.
+    let front = [0.0, 0.0, 1.0];
+    let want = engine_core::math::pow(s as f64, 16.0) as f32;
+    assert!((highlight(front, right, 16.0) - want).abs() < 1e-5);
+    // Sharper is smaller off the peak, the same on it.
+    assert!(highlight(front, right, 64.0) < highlight(front, right, 16.0));
+    assert!((highlight(facing_half, right, 64.0) - 1.0).abs() < 1e-5);
+    // Facing away from the half-vector, and light from straight behind: none.
+    assert_eq!(highlight([-s, 0.0, -s], right, 8.0), 0.0);
+    assert_eq!(highlight(front, [0.0, 0.0, -1.0], 8.0), 0.0);
+}
+
+#[test]
+fn the_point_lights_mean_direction_comes_from_their_half_axes() {
+    use engine_render::light::{LightSample, mean_direction, point_light_sample};
+    let light = PointLight {
+        height: 10.0,
+        ..PointLight::new(Color::WHITE, 100.0, 10.0)
+    };
+    let s = point_light_sample(&light, (20.0, 5.0), 0.0, (10.0, 5.0));
+    let d = mean_direction(&s);
+    let h = std::f32::consts::FRAC_1_SQRT_2;
+    assert!(near3(d, [h, 0.0, h]), "{d:?}");
+    // No light, and two that cancel: straight toward the viewer.
+    assert_eq!(mean_direction(&LightSample::default()), [0.0, 0.0, 1.0]);
+    let left = point_light_sample(
+        &PointLight::new(Color::WHITE, 100.0, 10.0),
+        (0.0, 5.0),
+        0.0,
+        (10.0, 5.0),
+    );
+    let right = point_light_sample(
+        &PointLight::new(Color::WHITE, 100.0, 10.0),
+        (20.0, 5.0),
+        0.0,
+        (10.0, 5.0),
+    );
+    assert_eq!(mean_direction(&left.add(&right)), [0.0, 0.0, 1.0]);
+}
+
+#[test]
+fn point_specular_shows_only_on_mapped_lit_texels_in_the_lights_colour() {
+    use engine_render::light::{Gloss, highlight, point_light_sample, point_specular};
+    let light = PointLight {
+        height: 10.0,
+        ..PointLight::new(Color::linear(1.0, 0.5, 0.25, 1.0), 100.0, 10.0)
+    };
+    let s = point_light_sample(&light, (20.0, 5.0), 0.0, (10.0, 5.0));
+    let gloss = Gloss {
+        strength: 2.0,
+        sharpness: 8.0,
+    };
+    // Maps facing the viewer (equal sides), not emissive.
+    let a = [0.5, 0.5, 0.5, 1.0];
+    let b = [0.5, 0.5, 0.5, 0.0];
+    let h = std::f32::consts::FRAC_1_SQRT_2;
+    let peak = 2.0 * highlight([0.0, 0.0, 1.0], [h, 0.0, h], 8.0);
+    let got = point_specular(&s, a, b, gloss);
+    assert!(near3(got, s.color.map(|c| c * peak)), "{got:?}");
+    // Without maps, and fully emissive: none.
+    assert_eq!(point_specular(&s, [0.5, 0.5, 0.5, 0.0], b, gloss), [0.0; 3]);
+    assert_eq!(point_specular(&s, a, [0.5, 0.5, 0.5, 1.0], gloss), [0.0; 3]);
+    // No strength: none.
+    let dull = Gloss {
+        strength: 0.0,
+        ..gloss
+    };
+    assert_eq!(point_specular(&s, a, b, dull), [0.0; 3]);
+}

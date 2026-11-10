@@ -377,3 +377,74 @@ pub fn normal_art_light(
 pub fn texel_lit(lit: f32, a: [f32; 4], b: [f32; 4]) -> f32 {
     lit * (1.0 - b[3] * a[3])
 }
+
+/// A node's gloss (`DECISIONS.md`, "Specular glints"): how strongly its normal-mapped texels
+/// show a highlight of the light on them, and how sharp the highlight is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gloss {
+    /// The highlight's brightness × the light's colour, at least 0.
+    pub strength: f32,
+    /// The Blinn-Phong exponent, at least 1: higher is a smaller, sharper highlight.
+    pub sharpness: f32,
+}
+
+impl Gloss {
+    /// Strength finite and at least 0; sharpness finite and at least 1.
+    pub fn check(&self) -> Result<(), String> {
+        if !(self.strength.is_finite() && self.strength >= 0.0) {
+            return Err(format!(
+                "a gloss strength must be at least 0, not {}",
+                self.strength
+            ));
+        }
+        if !(self.sharpness.is_finite() && self.sharpness >= 1.0) {
+            return Err(format!(
+                "a gloss sharpness must be at least 1, not {}",
+                self.sharpness
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The highlight a texel facing `n` shows of light from `l`, seen straight on (side view):
+/// max(n · h, 0)^sharpness, h the half-vector between `l` and the view (0, 0, 1). Both unit
+/// vectors, x right, y up, z toward the viewer. Light from straight behind gives none.
+pub fn highlight(n: [f32; 3], l: [f32; 3], sharpness: f32) -> f32 {
+    let h = [l[0], l[1], l[2] + 1.0];
+    let length = (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).sqrt();
+    if length < 1e-6 {
+        return 0.0;
+    }
+    let d = (n[0] * h[0] + n[1] * h[1] + n[2] * h[2]) / length;
+    if d <= 0.0 {
+        return 0.0;
+    }
+    engine_core::math::pow(d as f64, sharpness as f64) as f32
+}
+
+/// The point lights' mean direction at a texel, from their half-axis intensities:
+/// normalize(plus − minus), exact for one light; straight toward the viewer where there's no
+/// point light or they cancel.
+pub fn mean_direction(sample: &LightSample) -> [f32; 3] {
+    let d = [0, 1, 2].map(|i| sample.plus[i] - sample.minus[i]);
+    let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if length < 1e-6 {
+        [0.0, 0.0, 1.0]
+    } else {
+        d.map(|v| v / length)
+    }
+}
+
+/// The highlight a texel with maps `a` and `b` takes from the point lights in `sample`: their
+/// colour × the gloss's strength × [`highlight`] along their [`mean_direction`], where the texel
+/// has maps (A's alpha) and isn't emissive (B's alpha). Added over the lit colour, scaled by the
+/// texel's coverage, by the shaders.
+pub fn point_specular(sample: &LightSample, a: [f32; 4], b: [f32; 4], gloss: Gloss) -> [f32; 3] {
+    let n = pseudo_normal(a, b);
+    let amount = gloss.strength
+        * highlight(n, mean_direction(sample), gloss.sharpness)
+        * texel_lit(1.0, a, b)
+        * a[3];
+    sample.color.map(|c| c * amount)
+}

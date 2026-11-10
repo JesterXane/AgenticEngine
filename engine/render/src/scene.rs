@@ -288,6 +288,8 @@ pub struct DrawItem {
     pub gi: Option<crate::gi::GiNode>,
     pub outline: Option<crate::halo::Outline>,
     pub glow: Option<crate::halo::Glow>,
+    /// Its gloss, for highlights on its normal-mapped texels ([`crate::light::Gloss`]).
+    pub gloss: Option<crate::light::Gloss>,
     /// Its Z down the tree ([`Scene::set_z`]; none where nothing above it set one), interpolated,
     /// and at the previous and current steps.
     pub z: Option<f64>,
@@ -345,6 +347,7 @@ struct Node {
     gi: Option<crate::gi::GiNode>,
     outline: Option<crate::halo::Outline>,
     glow: Option<crate::halo::Glow>,
+    gloss: Option<crate::light::Gloss>,
     previous: Transform,
     current: Transform,
     /// Z toward the far side (none unless set), at the previous and current steps.
@@ -468,6 +471,7 @@ impl Scene {
             gi: None,
             outline: None,
             glow: None,
+            gloss: None,
             previous: transform,
             current: transform,
             z_previous: None,
@@ -535,6 +539,19 @@ impl Scene {
             gi.check()?;
         }
         Ok(self.update(handle, |n| n.gi = gi))
+    }
+
+    /// Sets or clears a node's gloss (checked by [`crate::light::Gloss::check`]; none shows no
+    /// highlight). Ok(false) for a stale handle.
+    pub fn set_gloss(
+        &mut self,
+        handle: NodeId,
+        gloss: Option<crate::light::Gloss>,
+    ) -> Result<bool, String> {
+        if let Some(gloss) = gloss {
+            gloss.check()?;
+        }
+        Ok(self.update(handle, |n| n.gloss = gloss))
     }
 
     /// Sets or clears a node's outline (checked by [`crate::halo::Outline::check`]); sprites and
@@ -883,6 +900,7 @@ impl Scene {
                     gi: node.gi,
                     outline: node.outline,
                     glow: node.glow,
+                    gloss: node.gloss,
                     z,
                     z_previous: zs.1,
                     z_current: zs.2,
