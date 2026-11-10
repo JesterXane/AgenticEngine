@@ -12,12 +12,14 @@
 //! - [`recipe`]: the brief for one asset as data, by a model or by code (wave 2; `DECISIONS.md`,
 //!   2026-11-10, "Track G, M15 recipes").
 //! - [`pipeline`]: a game's pipeline settings, today each asset class's GPU-time budget.
+//! - [`job`]: a model recipe's variants as jobs for a runner, and the runner interface.
 //!
 //! Read by tools and tests only, never at runtime.
 
 pub mod bible;
 pub mod check;
 pub mod doc;
+pub mod job;
 pub mod layers;
 mod load;
 pub mod pipeline;

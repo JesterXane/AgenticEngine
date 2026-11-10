@@ -59,8 +59,20 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **Budget:** `Pipeline::gpu_seconds(recipe)` is the recipe's own `gpu_seconds`, else its class's; with neither it is an error that says where to give one. `Pipeline::unknown_classes(bible)` lists budgets for classes the bible lacks.
 - **Open:** the budgets' values, set after the model test on the dev box.
 
+## Jobs and the runner (`job`, wave 2)
+
+**Decided** (Nov 10, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q17 and Q30, and "Track G, M15 recipes").
+- **Seeds:** `variant_seed(recipe, n)` is xxh3-64 of the recipe's id, seeded with the recipe's seed plus `n` (wrapping). A rerun asks for the same seeds; the saved bytes stay the asset.
+- **Filling:** `fill(recipe, workflow, seed, reference)` returns a copy of the template with each slot set: the prompt and negative prompt as strings, the seed, width and height as numbers, and the reference under the name the runner gave it. Nothing else changes, and members keep their order, so the text sent is the template's with those values.
+- **`Runner`:** `describe()` (its name and version, for provenance), `upload(name, bytes)` (an input image; it answers the name a workflow should use) and `run(job)` (one job to its end, answering its output files byte for byte and the seconds it ran). `RunError` is `Transport`, `Refused`, `Failed` or `NoOutputs`.
+- **`Plan`:** a recipe, the bible, the pipeline settings, the keepers' hashes, the parsed workflow and its file's SHA-256, and the reference image with its SHA-256. The caller reads files and hashes them; this crate doesn't. `Plan::problems()` lists everything that stops a run: the recipe's own problems, a workflow file whose hash isn't the one the recipe names, a slot that misses, a reference that is missing, different or unasked for, a missing budget, and a code recipe.
+- **`run_recipe(runner, plan)`:** with any problem it fails with all of them and the runner is never called. Otherwise it asks the runner to describe itself, uploads the reference once as `<sha256>.png`, then makes variants from 0 up. Variant 0 is always made; another starts while the GPU time spent is under the budget, so a run may go over by at most one job. A job that fails or makes no file ends the run: `Run::error` says why, and the variants made before it are kept.
+- **`Recording`:** a runner that runs nothing and records what it was asked, for tests; replies can be queued.
+- **My details within the owner's answers:** the loop's rule (start another while under budget); `MAX_VARIANTS = 256`, a cap so a runner that reports no time can't run for ever; a job's files all belonging to one variant; the upload's name.
+- **Not confirmed:** the largest seed ComfyUI's sampler nodes take. A seed is any `u64` here; the runner step reads the node's limit from `/object_info`.
+
 ## Facts from the dev box's ComfyUI (Nov 10)
 
 Another session installed ComfyUI v0.44.0 (portable, commit `2c75dc1b`) beside the repos on Nov 10 and ran a model-free workflow through `/system_stats`, `POST /prompt`, `/history/{id}` and `/view` on `127.0.0.1:8188`; all answered. A PNG queued through the API carried a `prompt` text chunk but **no `workflow` chunk**, so provenance must not rely on `workflow` being there (`docs/design/g-asset-pipeline.md`, Q21, expected both). Source: that session's report to the owner; not rerun here.
 
-Tests: `tests/recipes.rs`, with fixtures in `tests/fixtures/recipes/` (two recipes for the minimal bible, a hand-written workflow template, pipeline settings). Written first and not yet run (the owner's rule).
+Tests: `tests/recipes.rs` and `tests/jobs.rs`, with fixtures in `tests/fixtures/recipes/` (two recipes for the minimal bible, a hand-written workflow template, pipeline settings). Not yet run (the owner's rule). `tests/jobs.rs` was written after `job.rs`, not before it.
