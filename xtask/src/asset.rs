@@ -8,15 +8,17 @@
 //! asset pipeline" (Q20: xtask does the files, the SHA-256 and the network; Q21: a master is
 //! kept byte for byte as received, and 16-bit PNGs are refused with a clear error).
 //!
-//! The run record this writes, `run-v<first variant>.toml`, is the builder's stopgap: the provenance step
-//! replaces it with the decided `<id>.prov.toml`.
+//! Each file a run saves is written into the asset's provenance log, `<id>.prov.toml`, which
+//! starts in the variants folder and only ever grows (`DECISIONS.md`, 2026-11-10, "Track G, M15
+//! provenance layout, and the model test's look and size").
 
 use crate::comfy_runner::{ComfyRunner, Server};
 use crate::http::Client;
 use crate::sha256::hex_digest;
-use engine_agent::bible::Bible;
-use engine_agent::job::{Plan, Run, run_recipe};
+use engine_agent::bible::{Bible, Date};
+use engine_agent::job::{Plan, run_recipe};
 use engine_agent::pipeline::Pipeline;
+use engine_agent::provenance::{self, Generated, WeightsList};
 use engine_agent::recipe::{FILE_SUFFIX, Recipe};
 use engine_core::json::{self, Json};
 use std::path::{Path, PathBuf};
@@ -63,6 +65,16 @@ impl Art {
     pub fn variants(&self, id: &str) -> PathBuf {
         self.root.join("variants").join(id)
     }
+
+    /// The list of model files the templates load, with their hashes and licences.
+    pub fn weights(&self) -> PathBuf {
+        self.root.join("templates").join("weights.toml")
+    }
+
+    /// An asset's provenance log while its variants wait: in the variants folder.
+    pub fn log(&self, id: &str) -> PathBuf {
+        self.variants(id).join(provenance::file_name(id))
+    }
 }
 
 /// What an art folder holds, read and checked as files.
@@ -74,6 +86,8 @@ pub struct Loaded {
     pub recipes: Vec<(PathBuf, Recipe)>,
     /// The SHA-256 of every PNG under `masters/`: the assets the owner kept.
     pub keepers: Vec<String>,
+    /// The model files the templates load. Empty when the folder has no `templates/weights.toml`.
+    pub weights: WeightsList,
 }
 
 fn read_text(path: &Path) -> Result<String, String> {
@@ -126,6 +140,16 @@ pub fn load(art: &Art) -> Result<Loaded, Vec<String>> {
         .and_then(|text| Pipeline::parse(&text).map_err(|e| at(&art.pipeline(), &e)))
         .map_err(|problem| problems.push(problem))
         .ok();
+
+    // A folder with no model recipes needs no weights list, so a missing file is an empty list.
+    let weights = if art.weights().is_file() {
+        read_text(&art.weights())
+            .and_then(|text| WeightsList::parse(&text).map_err(|e| at(&art.weights(), &e)))
+            .map_err(|problem| problems.push(problem))
+            .ok()
+    } else {
+        Some(WeightsList::default())
+    };
 
     let mut recipes: Vec<(PathBuf, Recipe)> = Vec::new();
     match class_files(&art.recipes()) {
@@ -197,12 +221,13 @@ pub fn load(art: &Art) -> Result<Loaded, Vec<String>> {
         }
     }
 
-    match (bible, pipeline) {
-        (Some(bible), Some(pipeline)) if problems.is_empty() => Ok(Loaded {
+    match (bible, pipeline, weights) {
+        (Some(bible), Some(pipeline), Some(weights)) if problems.is_empty() => Ok(Loaded {
             bible,
             pipeline,
             recipes,
             keepers,
+            weights,
         }),
         _ => Err(problems),
     }
@@ -303,6 +328,14 @@ fn recipe_problems(
                 problems.extend(plan.problems().into_iter().filter(|problem| {
                     !(found_none && problem.starts_with("the recipe names the reference"))
                 }));
+                // Every model file the workflow loads needs its hash and licence on record.
+                if let Err(unlisted) = loaded.weights.for_workflow(&workflow) {
+                    problems.extend(
+                        unlisted
+                            .into_iter()
+                            .map(|problem| format!("{problem} ({})", art.weights().display())),
+                    );
+                }
             }
         }
     }
@@ -389,26 +422,6 @@ pub fn png_info(bytes: &[u8]) -> Result<PngInfo, String> {
     })
 }
 
-/// Text as a string of the TOML subset `engine_agent::doc` reads.
-fn toml_string(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                out.push_str(&format!("\\u{:04X}", c as u32));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 /// A variant's file as saved: its name in the variants folder, its bytes, and what they are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {
@@ -426,58 +439,6 @@ pub fn variant_file(variant: u32, nth: usize) -> String {
     } else {
         format!("v{variant:03}-{nth}.png")
     }
-}
-
-/// A run's record, `run-v<first variant>.toml`, in the TOML subset: what ran, and each saved file with its
-/// variant's seed and time. A seed is written as text, since it may be above the subset's
-/// 64-bit signed integers.
-pub fn run_record(
-    loaded: &Loaded,
-    recipe: &Recipe,
-    workflow_sha256: &str,
-    run: &Run,
-    saved: &[Saved],
-) -> String {
-    let mut out = String::new();
-    let mut line = |text: String| {
-        out.push_str(&text);
-        out.push('\n');
-    };
-    line("format = 1".into());
-    line(format!("recipe = {}", toml_string(&recipe.id)));
-    line(format!("recipe_hash = \"{:016x}\"", recipe.content_hash()));
-    line(format!("bible = {}", toml_string(loaded.bible.name())));
-    line(format!(
-        "bible_hash = \"{:016x}\"",
-        loaded.bible.content_hash()
-    ));
-    line(format!(
-        "workflow_sha256 = {}",
-        toml_string(workflow_sha256)
-    ));
-    line(format!("runner = {}", toml_string(&run.runner)));
-    line(format!("budget_seconds = {}", run.budget));
-    line(format!("spent_seconds = {:?}", run.spent));
-    if let Some(error) = &run.error {
-        line(format!("stopped = {}", toml_string(&error.to_string())));
-    }
-    for file in saved {
-        let variant = run.variants.iter().find(|v| v.number == file.variant);
-        line(String::new());
-        line("[[variant]]".into());
-        line(format!("number = {}", file.variant));
-        line(format!("file = {}", toml_string(&file.file)));
-        line(format!("sha256 = {}", toml_string(&file.sha256)));
-        if let Some(variant) = variant {
-            line(format!("seed = \"{}\"", variant.seed));
-            line(format!("gpu_seconds = {:?}", variant.gpu_seconds));
-        }
-        line(format!("width = {}", file.info.width));
-        line(format!("height = {}", file.info.height));
-        line(format!("bits = {}", file.info.bits));
-        line(format!("color = {}", toml_string(file.info.color)));
-    }
-    out
 }
 
 /// What `asset-run` needs beyond the art folder and the recipe's id.
@@ -532,14 +493,41 @@ pub fn next_variant(folder: &Path) -> Result<u32, String> {
     }
 }
 
-/// The name of a run's record: `run-v000.toml` for a run whose first variant is 0.
-pub fn run_record_file(first: u32) -> String {
-    format!("run-v{first:03}.toml")
+/// Days since 1970-01-01 as a calendar date (the proleptic Gregorian calendar). The arithmetic
+/// is the well-known days-to-civil conversion, checked here against dates worked by hand.
+pub fn civil_date(days: u64) -> Date {
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let day_of_era = z % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    Date {
+        year: u16::try_from(year).unwrap_or(u16::MAX),
+        month: u8::try_from(month).unwrap_or(1),
+        day: u8::try_from(day).unwrap_or(1),
+    }
+}
+
+/// Today's date in UTC, from the system clock.
+pub fn today() -> Date {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    civil_date(seconds / 86_400)
 }
 
 /// `asset-run`: runs one model recipe and saves its variants in `variants/<id>/`, each file
-/// byte for byte as ComfyUI gave it, with the run's record beside them. Returns a line or two
-/// saying what was made.
+/// byte for byte as ComfyUI gave it, and a `generated` event for each in the asset's provenance
+/// log there. Returns a line or two saying what was made.
 ///
 /// Everything that can stop the recipe is checked before ComfyUI is contacted or started.
 /// Variants already in the folder are left as they are: the run's numbers carry on after them
@@ -559,6 +547,10 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
         return Err(problems.join("\n"));
     }
     let (workflow, workflow_sha256) = workflow(art, recipe)?;
+    let used_weights = loaded
+        .weights
+        .for_workflow(&workflow)
+        .map_err(|problems| problems.join("\n"))?;
     let found = reference(art, &loaded, recipe, options.exemplars.as_deref())?;
     let keepers: Vec<&str> = loaded.keepers.iter().map(String::as_str).collect();
     let plan = Plan {
@@ -608,12 +600,43 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
             }
         }
     }
-    let record = folder.join(run_record_file(first));
-    std::fs::write(
-        &record,
-        run_record(&loaded, recipe, &workflow_sha256, &run, &saved),
-    )
-    .map_err(|e| format!("{}: {e}", record.display()))?;
+    // The log: started on the recipe's first run, and only ever added to after that.
+    let log_path = art.log(id);
+    let mut log = if log_path.is_file() {
+        read_text(&log_path)?
+    } else {
+        provenance::header(recipe, &loaded.bible)
+    };
+    let date = today();
+    let model = recipe.model();
+    for file in &saved {
+        let Some(variant) = run.variants.iter().find(|v| v.number == file.variant) else {
+            continue;
+        };
+        let event = Generated {
+            date,
+            variant: file.variant,
+            file: &file.file,
+            sha256: &file.sha256,
+            seed: variant.seed,
+            gpu_seconds: variant.gpu_seconds,
+            runner: &run.runner,
+            workflow_sha256: &workflow_sha256,
+            prompt: model.map_or("", |m| m.prompt.as_str()),
+            negative: model.and_then(|m| m.negative.as_deref()),
+            reference: model.and_then(|m| m.reference.as_deref()),
+            weights: &used_weights,
+            width: file.info.width,
+            height: file.info.height,
+            bits: file.info.bits,
+            color: file.info.color,
+        }
+        .event();
+        log = provenance::append(&log, &event);
+    }
+    if !saved.is_empty() {
+        std::fs::write(&log_path, &log).map_err(|e| format!("{}: {e}", log_path.display()))?;
+    }
 
     let mut summary = format!(
         "{} file(s) from {} variant(s) of `{id}` saved in {} ({:.1} of {} GPU seconds, on {}).",
@@ -754,7 +777,6 @@ impl Command {
 mod tests {
     use super::*;
     use crate::comfy_runner::tests::{ID, PROMPT_OK, SYSTEM_STATS, VIEW_PNG, stand_in};
-    use engine_agent::doc;
 
     const MINIMAL: &str = include_str!("../../engine/agent/tests/fixtures/minimal.toml");
     const BOTTLE: &str =
@@ -766,6 +788,8 @@ mod tests {
     const PIPELINE: &str = include_str!("../../engine/agent/tests/fixtures/recipes/pipeline.toml");
     const HISTORY_DONE: &str =
         include_str!("../../engine/agent/tests/fixtures/comfy/history.done.json");
+    /// The one model file the test workflow names, with a test hash and licence.
+    const WEIGHTS: &str = "format = 1\n\n[[weights]]\nfile = \"checkpoints/placeholder.safetensors\"\nsha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\nlicence = \"A Test Licence\"\nlicence_read = \"2026-11-10\"\nsource = \"https://example.com/placeholder\"\n";
 
     /// A fresh art folder in the temp folder, laid out as decided, holding the engine's test
     /// bible, settings, two recipes and their workflow template.
@@ -780,6 +804,7 @@ mod tests {
         put("bible.toml", MINIMAL.as_bytes());
         put("pipeline.toml", PIPELINE.as_bytes());
         put("templates/sprite.api.json", WORKFLOW);
+        put("templates/weights.toml", WEIGHTS.as_bytes());
         put("recipes/prop/test-bottle.recipe.toml", BOTTLE.as_bytes());
         put("recipes/prop/test-lamp.recipe.toml", LAMP.as_bytes());
         Art::new(root)
@@ -1036,34 +1061,57 @@ mod tests {
             VIEW_PNG,
             "the file is kept byte for byte"
         );
-        let record = std::fs::read_to_string(folder.join("run-v000.toml")).unwrap();
-        let parsed = doc::parse(&record).unwrap();
-        let text = |key: &str| match &parsed.get(key).unwrap().item {
-            doc::Item::Str(text) => text.clone(),
-            other => panic!("{key}: {other:?}"),
-        };
-        assert_eq!(text("recipe"), "test-bottle");
-        assert_eq!(text("bible"), "minimal");
+        // The asset's provenance log starts here, with one `generated` event for the file.
+        assert_eq!(art.log("test-bottle"), folder.join("test-bottle.prov.toml"));
+        let text = std::fs::read_to_string(art.log("test-bottle")).unwrap();
+        let recipe = Recipe::parse(&one_second).unwrap();
+        let bible = Bible::parse(MINIMAL).unwrap();
+        assert!(
+            text.starts_with(&provenance::header(&recipe, &bible)),
+            "{text}"
+        );
+        let written = provenance::Log::parse(&text).unwrap();
+        assert_eq!(written.asset, "test-bottle");
+        assert_eq!(written.bible_name, "minimal");
+        assert_eq!(written.events.len(), 1);
+        let event = &written.events[0];
+        assert_eq!(event.kind, "generated");
+        assert_eq!(event.actor, provenance::Actor::Tool);
+        assert_eq!(event.date, today(), "unless the day turned over mid-test");
+        assert_eq!(event.integer("variant"), Some(0));
+        assert_eq!(event.text("file"), Some("v000.png"));
+        assert_eq!(event.text("sha256"), Some(hex_digest(VIEW_PNG).as_str()));
         assert_eq!(
-            text("workflow_sha256"),
-            "bb6d572870cfd8f12342d04c069f70f286830c9b505306c7d10296c16a545441"
+            event.text("seed"),
+            Some(
+                engine_agent::job::variant_seed(&recipe, 0)
+                    .to_string()
+                    .as_str()
+            )
         );
-        assert!(text("runner").starts_with("ComfyUI 0.44.0 "));
-        assert!(parsed.get("stopped").is_none());
-        assert!(
-            record.contains("\n[[variant]]\nnumber = 0\nfile = \"v000.png\"\n"),
-            "{record}"
+        assert_eq!(
+            event.text("workflow_sha256"),
+            Some("bb6d572870cfd8f12342d04c069f70f286830c9b505306c7d10296c16a545441")
         );
-        assert!(
-            record.contains(&format!("sha256 = \"{}\"", hex_digest(VIEW_PNG))),
-            "{record}"
+        assert!(event.text("runner").unwrap().starts_with("ComfyUI 0.44.0 "));
+        assert_eq!(
+            event.text("prompt"),
+            Some("a squat glass bottle, side view, plain backdrop")
         );
+        assert_eq!(event.text("negative"), Some("lettering, watermark"));
+        assert_eq!(event.text("reference"), None);
+        assert_eq!(
+            (event.integer("width"), event.integer("height")),
+            (Some(64), Some(64))
+        );
+        assert_eq!(event.text("color"), Some("rgb"));
         assert!(
-            record.contains(
-                "gpu_seconds = 2.0\nwidth = 64\nheight = 64\nbits = 8\ncolor = \"rgb\"\n"
+            text.contains(
+                "\nweights = [\"placeholder.safetensors aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa A Test Licence (read 2026-11-10)\"]\n"
             ),
-            "{record}"
+            "{text}"
         );
+        assert!(text.contains("\ngpu_seconds = 2.0\n"), "{text}");
 
         // The job sent was the template with the recipe's values in its slots.
         let log = log.lock().unwrap();
@@ -1085,11 +1133,20 @@ mod tests {
             "recipes/prop/test-bottle.recipe.toml",
             one_second.as_bytes(),
         );
-        // Variants 0 and 4 wait from earlier runs, with a record; 4 made two files.
+        // Variants 0 and 4 wait from earlier runs, with the asset's log; 4 made two files.
         put(&art, "variants/test-bottle/v000.png", b"an earlier variant");
         put(&art, "variants/test-bottle/v004.png", b"another");
         put(&art, "variants/test-bottle/v004-1.png", b"its second file");
-        put(&art, "variants/test-bottle/run-v000.toml", b"format = 1\n");
+        let recipe = Recipe::parse(&one_second).unwrap();
+        let earlier = provenance::append(
+            &provenance::header(&recipe, &Bible::parse(MINIMAL).unwrap()),
+            "[[event]]\nkind = \"shown\"\nactor = \"tool\"\ndate = \"2026-11-09\"\nvariant = 0\nsheet = \"sheet-1.png\"\n",
+        );
+        put(
+            &art,
+            "variants/test-bottle/test-bottle.prov.toml",
+            earlier.as_bytes(),
+        );
         let (client, log) = two_second_jobs();
 
         let summary = run(&art, "test-bottle", &options(&client.base())).unwrap();
@@ -1108,16 +1165,17 @@ mod tests {
         assert_eq!(read("v000.png"), b"an earlier variant");
         assert_eq!(read("v004.png"), b"another");
         assert_eq!(read("v004-1.png"), b"its second file");
-        assert_eq!(
-            read("run-v000.toml"),
-            b"format = 1\n",
-            "the old record is left"
-        );
-        let record = std::fs::read_to_string(folder.join("run-v005.toml")).unwrap();
-        assert!(
-            record.contains("\n[[variant]]\nnumber = 5\nfile = \"v005.png\"\n"),
-            "{record}"
-        );
+        // The log is added to, never rewritten: what was there is still its start, byte for byte.
+        let text = std::fs::read_to_string(art.log("test-bottle")).unwrap();
+        assert!(text.starts_with(&earlier), "{text}");
+        let after = provenance::Log::parse(&text).unwrap();
+        let kinds: Vec<(&str, Option<i64>)> = after
+            .events
+            .iter()
+            .map(|e| (e.kind.as_str(), e.integer("variant")))
+            .collect();
+        assert_eq!(kinds, [("shown", Some(0)), ("generated", Some(5))]);
+        assert_eq!(after.events[1].text("file"), Some("v005.png"));
         let mut names: Vec<String> = std::fs::read_dir(&folder)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -1126,8 +1184,7 @@ mod tests {
         assert_eq!(
             names,
             [
-                "run-v000.toml",
-                "run-v005.toml",
+                "test-bottle.prov.toml",
                 "v000.png",
                 "v004-1.png",
                 "v004.png",
@@ -1178,9 +1235,59 @@ mod tests {
             error.ends_with("already holds the last variant number there is"),
             "{error}"
         );
-        assert_eq!(run_record_file(0), "run-v000.toml");
-        assert_eq!(run_record_file(12), "run-v012.toml");
-        assert_eq!(run_record_file(1234), "run-v1234.toml");
+    }
+
+    #[test]
+    fn days_since_1970_become_calendar_dates() {
+        let date = |days: u64| civil_date(days).to_string();
+        // Each worked by hand: years times 365, plus the leap days before, plus the days of
+        // the months before.
+        assert_eq!(date(0), "1970-01-01");
+        assert_eq!(date(58), "1970-02-28");
+        assert_eq!(date(59), "1970-03-01");
+        assert_eq!(date(364), "1970-12-31");
+        assert_eq!(date(11_016), "2000-02-29", "2000 is a leap year");
+        assert_eq!(date(11_017), "2000-03-01");
+        assert_eq!(date(19_782), "2024-02-29");
+        assert_eq!(date(20_767), "2026-11-10");
+        assert_eq!(date(47_540), "2100-02-28", "2100 is not a leap year");
+        assert_eq!(date(47_541), "2100-03-01");
+        // Today is some day from the day this was written on.
+        assert!(today() >= civil_date(20_767));
+    }
+
+    #[test]
+    fn a_model_file_the_weights_list_lacks_stops_the_recipe() {
+        let art = art("weights");
+        put(&art, "templates/weights.toml", b"format = 1\n");
+        let problems = check(&art, None);
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0].starts_with(
+                "test-bottle: the workflow loads `placeholder.safetensors`, which the weights list doesn't have"
+            ),
+            "{}",
+            problems[0]
+        );
+        assert!(problems[0].ends_with("weights.toml)"), "{}", problems[0]);
+
+        // The same with no list at all, and the run is stopped before ComfyUI is contacted.
+        std::fs::remove_file(art.weights()).unwrap();
+        assert_eq!(check(&art, None), problems);
+        let (client, log) = two_second_jobs();
+        let error = run(&art, "test-bottle", &options(&client.base())).unwrap_err();
+        assert_eq!(error, problems[0]);
+        assert!(log.lock().unwrap().is_empty());
+
+        // A list that doesn't parse is reported with its file and line.
+        put(&art, "templates/weights.toml", b"format = 1\nextra = 2\n");
+        let problems = check(&art, None);
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0].ends_with("weights.toml: line 2: unknown key `extra` in the top level"),
+            "{}",
+            problems[0]
+        );
     }
 
     #[test]
@@ -1230,22 +1337,6 @@ mod tests {
             format!(
                 "nothing answers at http://127.0.0.1:{port}, and no ComfyUI folder was given to start it from"
             )
-        );
-    }
-
-    #[test]
-    fn a_record_escapes_what_it_quotes() {
-        assert_eq!(toml_string("plain"), "\"plain\"");
-        assert_eq!(
-            toml_string("a \"b\" \\ c\nd\t\u{1}"),
-            "\"a \\\"b\\\" \\\\ c\\nd\\t\\u0001\""
-        );
-        // What it writes reads back through the engine's TOML subset.
-        let odd = "the job failed: \"out of memory\"\n\\";
-        let parsed = doc::parse(&format!("stopped = {}\n", toml_string(odd))).unwrap();
-        assert_eq!(
-            parsed.get("stopped").unwrap().item,
-            doc::Item::Str(odd.into())
         );
     }
 }

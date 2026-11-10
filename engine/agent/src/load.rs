@@ -103,7 +103,7 @@ pub(crate) fn table<'t>(e: &'t Entry, key: &str) -> Result<&'t Table, Error> {
 }
 
 /// A list of tables, `[[...]]`, each with its line.
-fn tables<'t>(e: &'t Entry, at: &str) -> Result<Vec<(&'t Table, usize)>, Error> {
+pub(crate) fn tables<'t>(e: &'t Entry, at: &str) -> Result<Vec<(&'t Table, usize)>, Error> {
     let not_list = || {
         Error::at(
             e.line,
