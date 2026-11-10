@@ -140,7 +140,9 @@ impl GameLibrary {
     }
 
     /// Loads the built library, or reloads it in place of the one loaded: its systems replace the old
-    /// ones in `phases`, which are rebuilt. On an error the old library and its systems stay.
+    /// ones in `phases`, which are rebuilt. On an error before the swap (`Copy`, `Open`, `NoSymbol`,
+    /// `BuildMismatch`) the old library and its systems stay. On a `Build` error the swap has happened:
+    /// the new systems are registered and the phases unbuilt, until a fixed library is loaded.
     pub fn load(&mut self, world: &mut World, phases: &mut Phases) -> Result<&[String], ReloadError> {
         let modified = std::fs::metadata(&self.source)
             .and_then(|m| m.modified())

@@ -35,7 +35,7 @@ pub const HALF: (f32, f32) = (560.0, 385.0);
 /// How near two walkers must come to bump, and so to trade.
 pub const BUMP: f32 = 6.0;
 /// How often a walker picks a new heading, in steps.
-const TURN_EVERY: u64 = 90;
+pub const TURN_EVERY: u64 = 90;
 
 /// The timeline, in ticks: one a fixed step, whether the market steps, scrubs or holds.
 pub const GOODS_TICK: u64 = 60;
@@ -178,7 +178,7 @@ pub fn mix(mut x: u64) -> u64 {
 }
 
 /// A heading for a walker at a step, as a unit vector.
-fn heading(id: u32, step: u64) -> (f32, f32) {
+pub fn heading(id: u32, step: u64) -> (f32, f32) {
     let turn = (mix(u64::from(id) << 32 ^ step) % 6_283) as f64 / 1_000.0;
     (
         engine_core::math::cos(turn) as f32,
@@ -202,7 +202,7 @@ fn tick_clock(mut clock: ResMut<Clock>) {
 }
 
 /// Each walker turns every so often, heads for the middle in the festival, and bounces off the walls.
-fn wander(
+pub fn wander(
     mut walkers: Query<(&WalkerId, &mut Pos, &mut Vel, &Stride)>,
     clock: Res<Clock>,
     festival: Res<Festival>,
@@ -234,10 +234,18 @@ fn wander(
 
 /// Walkers that bump trade: a villager with coins pays a merchant one. Pairs are taken in order of
 /// their ids, so the result doesn't depend on the order rows are stored in.
-fn trade(
-    mut walkers: Query<(Entity, &WalkerId, &Pos, &Role, &mut Purse, &mut Stride)>,
-    mut ledger: ResMut<Ledger>,
-) {
+pub fn trade(mut walkers: Traders<'_, '_>, mut ledger: ResMut<Ledger>) {
+    trade_with(&mut walkers, &mut ledger);
+}
+
+/// The walkers a trade touches: each one's entity, and its id, place, role, purse and stride.
+pub type Traders<'w, 's> =
+    Query<'w, 's, (Entity, &'static WalkerId, &'static Pos, &'static Role, &'static mut Purse, &'static mut Stride)>;
+
+/// [`trade`]'s work, for a system built on it (`examples/ecs-hotreload`'s edit): returns each merchant
+/// paid, once per payment.
+pub fn trade_with(walkers: &mut Traders<'_, '_>, ledger: &mut Ledger) -> Vec<Entity> {
+    let mut payees = Vec::new();
     let mut all: Vec<(u32, Entity, f32, f32, Role)> = Vec::new();
     walkers.for_each(|(entity, id, pos, role, _, _)| all.push((id.0, entity, pos.x, pos.y, *role)));
     all.sort_by_key(|w| w.0);
@@ -287,8 +295,10 @@ fn trade(
                 purse.coins += 1;
             }
             ledger.trades += 1;
+            payees.push(payee);
         }
     }
+    payees
 }
 
 /// A walker as the view draws it.
@@ -788,6 +798,29 @@ impl Market {
     /// Hands the market to the keys: scrubbing, resuming, spawning, saving and loading.
     pub fn take_control(&mut self) {
         self.manual = true;
+    }
+
+    /// The live world and its phases, both to change, for a host that swaps the market's systems for a
+    /// library's (`examples/ecs-hotreload`).
+    pub fn world_and_phases_mut(&mut self) -> (&mut World, &mut Phases) {
+        (&mut self.world, &mut self.phases)
+    }
+
+    /// Plays on from a restored world in place of the live one, as a warm restart does: the systems are
+    /// built afresh for it, and the rewind ring starts again, since its snapshots belong to the world
+    /// before.
+    pub fn restart_into(&mut self, mut world: World) {
+        load_templates(&mut world);
+        let mut phases = phases();
+        phases
+            .build(&mut world)
+            .expect("the market's systems build");
+        self.world = world;
+        self.phases = phases;
+        self.shown = None;
+        self.rewind = Rewind::new(RewindConfig::default(), STEP_HZ);
+        self.rewind.record(&self.world);
+        self.refresh();
     }
 
     /// The live world and its phases together, for a host that serves an agent between steps

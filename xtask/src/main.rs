@@ -78,6 +78,12 @@ enum Task {
     WebAgent {
         folder: String,
     },
+    /// The ECS Change the game while it runs showcase's two web builds, drawing each stage.
+    WebHotreload {
+        folder: String,
+    },
+    /// Builds the hot reload showcase's systems library twice, v1 and v2, into `target/ecs-hotreload`.
+    HotreloadLibs,
     FetchTools,
     /// [`font::run`] on a font, an output stem and an optional character file.
     BakeFont {
@@ -105,7 +111,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -126,6 +132,10 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         [task, folder] if task == "web-agent" => Ok(Task::WebAgent {
             folder: folder.clone(),
         }),
+        [task, folder] if task == "web-hotreload" => Ok(Task::WebHotreload {
+            folder: folder.clone(),
+        }),
+        [task] if task == "hotreload-libs" => Ok(Task::HotreloadLibs),
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         [task] if task == "bake-font" => Ok(Task::BakeFont {
             font: font::NOTO_SANS.into(),
@@ -317,6 +327,42 @@ fn ecs_steps() -> Vec<Step> {
     ]
 }
 
+/// The hot reload showcase's systems library built twice, v1 and with the `v2` feature, each copied to
+/// `target/ecs-hotreload/v1` or `v2` with the platform's library extension (`DECISIONS.md`, "ECS Phase 5
+/// showcase, Change the game while it runs").
+fn hotreload_libs() -> Result<(), String> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let out = root().join("target/ecs-hotreload");
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let (prefix, extension) = if cfg!(windows) {
+        ("", "dll")
+    } else if cfg!(target_os = "macos") {
+        ("lib", "dylib")
+    } else {
+        ("lib", "so")
+    };
+    let built = root()
+        .join("target/release")
+        .join(format!("{prefix}ecs_hotreload_systems.{extension}"));
+    for (name, features) in [("v1", None), ("v2", Some("v2"))] {
+        let mut command = std::process::Command::new(&cargo);
+        command
+            .current_dir(root())
+            .args(["build", "--release", "--package", "ecs-hotreload-systems"]);
+        if let Some(features) = features {
+            command.args(["--features", features]);
+        }
+        let status = command.status().map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err(format!("building {name}: {status}"));
+        }
+        let to = out.join(format!("{name}.{extension}"));
+        std::fs::copy(&built, &to).map_err(|e| format!("{}: {e}", built.display()))?;
+        eprintln!("{name}: {}", to.display());
+    }
+    Ok(())
+}
+
 /// The repo root: this crate's parent folder.
 fn root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -476,6 +522,28 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(Task::WebHotreload { folder }) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_hotreload(
+                &cargo,
+                &root(),
+                MIRI_TOOLCHAIN,
+                std::path::Path::new(&folder),
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: web hotreload: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::HotreloadLibs) => match hotreload_libs() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("FAILED: hotreload libs: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(Task::WebAgent { folder }) => {
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
             match web_threads::run_agent(
@@ -795,6 +863,17 @@ mod tests {
                 "look test web"
             ]
         );
+    }
+
+    #[test]
+    fn the_hotreload_tasks_parse() {
+        assert_eq!(
+            parse_task(&["web-hotreload".into(), "out".into()]),
+            Ok(Task::WebHotreload {
+                folder: "out".into()
+            })
+        );
+        assert_eq!(parse_task(&["hotreload-libs".into()]), Ok(Task::HotreloadLibs));
     }
 
     #[test]

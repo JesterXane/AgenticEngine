@@ -1295,9 +1295,29 @@ Tests: `engine/ecs/tests/layout.rs`.
   2. opens the copy, and refuses it unless its `build_id()` (a hash of the world type's `TypeId`) matches the host's;
   3. removes the old library's systems with `Phases::remove`, closes the old library, and registers the new systems;
   4. rebuilds the phases.
-- **On an error:** the old library and its systems stay. `ReloadError` is `Copy`, `Open`, `NoSymbol`, `BuildMismatch` (a warm restart picks such a build up) or `Build`.
+- **On an error:** before the swap (`Copy`, `Open`, `NoSymbol`, or `BuildMismatch`, which a warm restart picks up), the old library and its systems stay. On a `Build` error the swap has happened: the new systems are registered and the phases stay unbuilt until a fixed library loads.
 - **Unloading:** `unload` takes the systems out and closes the library. A `GameLibrary` dropped with systems still registered stays open until the process ends rather than leave them pointing at unloaded code.
 - **`unsafe`:** the crate denies it except in `os`, which holds the OS loader: `LoadLibraryW`, `GetProcAddress` and `FreeLibrary`, or `dlopen`, `dlsym` and `dlclose`.
 - **The ECS's side:** `Schedule::remove(world, name)` and `Phases::remove(world, name)` take a system out, releasing what it registered.
 
 Tests: `engine/reload/tests/dylib.rs`; `engine/ecs/tests/phases.rs` for removal. A reload with a built library is exercised by the showcase.
+
+## Change the game while it runs (`examples/ecs-hotreload`, Phase 5 step 4)
+
+**Decided** Nov 10 (`DECISIONS.md`, "ECS Phase 5 showcase, Change the game while it runs").
+
+- **The scene:** Phase 3's market, with its systems from a library: `examples/ecs-hotreload/systems`, a cdylib built twice by `cargo xtask hotreload-libs` into `target/ecs-hotreload/v1` and `v2`. v1 is the market's own `wander` and `trade`, now public in `ecs-rewind`. In v2, walkers turn twice as often and merchants are paid double, through `ecs_rewind::sim::trade_with`.
+- **The timeline:**
+  - **Start:** the scene takes the market's built-in systems out and loads v1.
+  - **Tick 180, tier 1:** v2 is copied over the watched file and reloaded.
+  - **Tick 300, tier 3:** the world is saved through `engine_reload::warm` to a file, dropped, and restored into a fresh world (`Market::restart_into`), and the library's systems go back in.
+  - **Tick 420, tier 2:** the save is loaded into a side world where `Stride` gained `boost` (`StrideNext`, same id), which takes its `Default`.
+  - **The stills:** 120, 240, 360 and 480.
+- **The window:** the systems crate's file is polled each second and reloaded when rebuilt, and R saves the world and relaunches the game with `--restore`.
+- **The web:** tier 1 is desktop-only, so the market's own systems run and the panel says so. The warm restart goes through bytes in the page.
+- **Running it:**
+  - `cargo xtask hotreload-libs` builds both libraries;
+  - `cargo run -p ecs-hotreload --bin ecs-hotreload-shots --release` renders the stills;
+  - `cargo run -p ecs-hotreload --bin ecs-hotreload-window --release` runs the window;
+  - `cargo xtask web-hotreload <folder>` runs the web builds.
+- **Tests:** `examples/ecs-hotreload/tests/scene.rs` runs without the libraries. The stage goldens stay zero until reviewed.

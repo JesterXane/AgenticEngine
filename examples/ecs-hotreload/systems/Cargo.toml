@@ -1,0 +1,21 @@
+[package]
+name = "ecs-hotreload-systems"
+version = "0.1.0"
+description = "The market's systems as a library the Change the game while it runs showcase reloads; v2 is the edit"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# Loaded by the host at run time (`DECISIONS.md`, "ECS tier 1, systems from a dylib, Phase 5 step 3").
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The edited systems: walkers turn twice as often, and merchants are paid double.
+v2 = []
+
+[dependencies]
+# The market's components and its own systems, which v1 is.
+ecs-rewind = { path = "../../ecs-rewind", default-features = false }
+engine-ecs = { path = "../../../engine/ecs" }
+engine-reload = { path = "../../../engine/reload" }

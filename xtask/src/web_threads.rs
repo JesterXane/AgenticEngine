@@ -705,6 +705,58 @@ pub fn run_agent(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Re
     Ok(())
 }
 
+/// The Change the game while it runs showcase's stills: a name, and the tick each is taken at, as `examples/ecs-hotreload`'s
+/// `STAGES` (a test checks they match).
+const HOT_STAGES: [(&str, u64); 4] = [
+    ("1-v1-running", 120),
+    ("2-v2-reloaded", 240),
+    ("3-warm-restart", 360),
+    ("4-field-added", 480),
+];
+
+/// Builds the Change the game while it runs showcase's two web builds, checks they reach the same hash at every stage, and has
+/// each draw every stage in the pinned Chrome, saving what it drew in `folder` as `<build>-<stage>.png`
+/// (`DECISIONS.md`, "ECS Phase 5 showcase, Change the game while it runs").
+pub fn run_hotreload(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Result<(), String> {
+    let out = build(cargo, root, toolchain, "ecs-hotreload")?;
+    let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
+    let isolated = serve(out.clone(), true)?;
+    let plain = serve(out, false)?;
+    let driver = Driver::start(&chromedriver, &chrome)?;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+
+    let threaded = driver.report_of(&format!("http://127.0.0.1:{isolated}/?check"))?;
+    eprintln!("isolated page: {threaded}");
+    let single = driver.report_of(&format!("http://127.0.0.1:{plain}/?check"))?;
+    eprintln!("plain page: {single}");
+    if report_field(&threaded, "build") != Some("threaded")
+        || report_field(&single, "build") != Some("single")
+    {
+        return Err("a page loaded the wrong build".to_owned());
+    }
+    if report_field(&threaded, "hashes").is_none()
+        || report_field(&threaded, "hashes") != report_field(&single, "hashes")
+    {
+        return Err(format!("the builds disagree: {threaded} and {single}"));
+    }
+    eprintln!(
+        "Both builds reached each stage's hash: {}",
+        report_field(&single, "hashes").unwrap_or("")
+    );
+    driver.fit_viewport(CROWD_VIEWPORT)?;
+    for (name, port) in [("threaded", isolated), ("single", plain)] {
+        for (stage, stop) in HOT_STAGES {
+            let (steps, text) = driver.screenshot_after_steps(
+                &crowd_page(port, stop),
+                stop,
+                &folder.join(format!("{name}-{stage}.png")),
+            )?;
+            eprintln!("{name}: drew {stage} at step {steps}: {text}");
+        }
+    }
+    Ok(())
+}
+
 /// Compares what a page reported with what it should have, returning its hash.
 fn expect_report(label: &str, report: &str, build: &str) -> Result<u64, String> {
     eprintln!("{label}: {report}");
@@ -788,6 +840,22 @@ mod tests {
             assert!(
                 compact.contains(&format!("(\"{name}\",{step})")),
                 "{name} at {step}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_hotreload_showcases_stills_are_its_stages() {
+        // This crate doesn't depend on the showcase, so it checks its copy against the source.
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ecs-hotreload/src/sim.rs"),
+        )
+        .unwrap();
+        let compact: String = source.split_whitespace().collect();
+        for (name, tick) in HOT_STAGES {
+            assert!(
+                compact.contains(&format!("(\"{name}\",{tick})")),
+                "{name} at {tick}"
             );
         }
     }

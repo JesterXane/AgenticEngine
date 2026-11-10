@@ -527,6 +527,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecs-hotreload"
+version = "0.1.0"
+dependencies = [
+ "ecs-rewind",
+ "engine-core",
+ "engine-ecs",
+ "engine-host",
+ "engine-platform",
+ "engine-reload",
+ "engine-render",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+]
+
+[[package]]
+name = "ecs-hotreload-systems"
+version = "0.1.0"
+dependencies = [
+ "ecs-rewind",
+ "engine-ecs",
+ "engine-reload",
+]
+
+[[package]]
 name = "ecs-rewind"
 version = "0.1.0"
 dependencies = [
@@ -613,6 +637,13 @@ dependencies = [
  "engine-core",
  "engine-testkit",
  "wasm-bindgen-test",
+]
+
+[[package]]
+name = "engine-reload"
+version = "0.1.0"
+dependencies = [
+ "engine-ecs",
 ]
 
 [[package]]
