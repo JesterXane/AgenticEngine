@@ -47,7 +47,7 @@ Tests: `engine/core/tests/pcg32.rs` reruns pcg-c's `check-pcg32` harness and com
 - **In the ECS:** `engine_ecs::json` re-exports `Json` and `quote`. Its own `parse` wraps this one and returns its `JsonError`, so the ECS's callers didn't change.
 - **My details within the owner's choice:** the split of the error type (`SyntaxError` here; `JsonError::Syntax` stays in the ECS because its other variant holds a reflection error), and `write_str` becoming public.
 - **Known gap, not fixed by the move:** `\u` takes any four characters Rust's `u32::from_str_radix` accepts, so `\u+041` reads as `A`. JSON's grammar gives four hex digits there (RFC 8259, section 7; not opened for this change, so not confirmed).
-- **Tests:** `tests/json.rs`, written for the move and not yet run (the owner's rule). The ECS's `tests/json.rs` still covers the re-exported reader.
+- **Tests:** `tests/json.rs`. Run natively on Nov 10, at the owner's word: 16 pass, after one fix to the test file itself, where two escaped character codes had been saved as the characters they stand for. The ECS's `tests/json.rs` still covers the re-exported reader; it and the agent API's tests are owed a rerun after the move.
 
 ## Easing (`ease`) and cubic-bezier (`bezier`)
 

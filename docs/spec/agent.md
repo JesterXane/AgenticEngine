@@ -96,7 +96,7 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **Errors:** a refused job isn't followed. A job with no result after 30 minutes is given up on, and the message says it may still be running in ComfyUI. A file that can't be fetched fails the job.
 - **`Server::ensure(client, root, log, wait)`:** if a ComfyUI already answers, it is used and left running. Otherwise the Windows portable build in `root` is started with `python_embeded\python.exe -s ComfyUI\main.py --windows-standalone-build --disable-auto-launch`, its output going to a log file, and `/system_stats` is awaited. Dropping the `Server` stops ComfyUI only if this process started it.
 - **My details:** the half-second poll, the 30-minute limit, and that only the Windows portable layout is started.
-- **Tests:** in the file, against a stand-in server from `std::net` that replays the recorded replies. They don't start ComfyUI. Written after the code and not yet run.
+- **Tests:** in the file, against a stand-in server from `std::net` that replays the recorded replies. They don't start ComfyUI. Written after the code. Run Nov 10, at the owner's word: all pass.
 - **Used by:** the asset commands, below.
 
 ## The asset commands (`xtask/src/asset.rs`, wave 2)
@@ -110,7 +110,7 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **`run.toml`:** what ran (the recipe's and bible's hashes, the workflow's SHA-256, the runner's description, the budget and the time spent) and each saved file with its variant's number, seed, time, SHA-256, size, bit depth and colour type. It is my stopgap: the provenance step replaces it with the decided `<id>.prov.toml`.
 - **Run for real on Nov 10:** on the dev box, against ComfyUI v0.44.0 with no model, on a throwaway art folder: a blank image into a save node, with the prompt in the save node's file name prefix and the seed in a noise node nothing reads. `asset-check` passed. `asset-run` started ComfyUI, ran 228 jobs to spend a 1-second budget (about 4 ms each by ComfyUI's clock), saved 228 files of 32 by 48 pixels as the recipe's `width` and `height` asked, wrote `run.toml`, and stopped ComfyUI. It took 130 seconds, most of it the half-second wait when a job isn't done at the first look. All 228 files differed, yet ComfyUI's own output folder held one file with that prefix afterwards; why is not confirmed.
 - **My details:** the commands' names and flags; file names `v<number>.png`; refusing to run over waiting variants; masters as the kept assets; `run.toml`.
-- **Tests:** in the file, on temp folders and against the stand-in server. Written after the code and not yet run.
+- **Tests:** in the file, on temp folders and against the stand-in server. Written after the code. Run Nov 10, at the owner's word: all pass.
 - **Not here yet:** critics, the contact sheet, the owner's pick, provenance and `rejects.manifest`.
 
 ## The HTTP client (`xtask/src/http.rs`, wave 2)
@@ -121,7 +121,7 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **Doesn't:** TLS, redirects, compression, keep-alive, proxies. ComfyUI is on this machine (`DECISIONS.md`, "Track G, M15 the runner on the dev box").
 - **Not confirmed:** the framing rules follow RFC 9112 as I know it; the RFC wasn't opened for this change. ComfyUI's recorded replies all had a `Content-Length`.
 - **My details:** the limits and the timeout.
-- **Tests:** in the file, against in-memory replies and a local server from `std::net`. Written after the code and not yet run.
+- **Tests:** in the file, against in-memory replies and a local server from `std::net`. Written after the code. Run Nov 10, at the owner's word: all pass.
 - **Not used yet:** the ComfyUI runner, the next step, is its first user.
 
-Tests: `tests/recipes.rs`, `tests/jobs.rs` and `tests/comfy.rs`, with fixtures in `tests/fixtures/recipes/` (two recipes for the minimal bible, a hand-written workflow template, pipeline settings) and `tests/fixtures/comfy/`. Not yet run (the owner's rule). `tests/jobs.rs` and `tests/comfy.rs` were written after their code, not before it.
+Tests: `tests/recipes.rs`, `tests/jobs.rs` and `tests/comfy.rs`, with fixtures in `tests/fixtures/recipes/` (two recipes for the minimal bible, a hand-written workflow template, pipeline settings) and `tests/fixtures/comfy/`. `tests/jobs.rs` and `tests/comfy.rs` were written after their code, not before it. Run natively on Nov 10, at the owner's word: 74 pass here, and 38 in xtask (the HTTP client, the runner, the asset commands and their parsing). The wave 1 tests above are still owed their first run, and none of these has run for WebAssembly.

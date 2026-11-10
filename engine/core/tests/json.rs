@@ -100,7 +100,11 @@ fn numbers_must_be_written_the_json_way() {
 
 #[test]
 fn strings_read_every_escape() {
-    let parsed = json::parse(r#""\" \\ \/ \b \f \n \r \t é é 😀""#).unwrap();
+    // Written with doubled backslashes, so the JSON text holds the escapes themselves: two
+    // spellings of e-acute's code, and a surrogate pair.
+    let parsed =
+        json::parse("\"\\\" \\\\ \\/ \\b \\f \\n \\r \\t \\u00e9 \\u00E9 \\ud83d\\ude00\"")
+            .unwrap();
     assert_eq!(
         parsed,
         string("\" \\ / \u{8} \u{c} \n \r \t \u{e9} \u{e9} \u{1f600}")
@@ -124,7 +128,13 @@ fn bad_strings_are_refused() {
         refusal(r#""\ud83d""#),
         "a high surrogate needs its low half"
     );
-    assert_eq!(refusal(r#""\ud83dA""#), "expected a low surrogate");
+    // A high surrogate followed by an escape that isn't a low one (the code for the letter A).
+    assert_eq!(refusal("\"\\ud83d\\u0041\""), "expected a low surrogate");
+    // A high surrogate followed by a plain character.
+    assert_eq!(
+        refusal("\"\\ud83dA\""),
+        "a high surrogate needs its low half"
+    );
     assert_eq!(refusal(r#""\ude00""#), "not a character");
 }
 
