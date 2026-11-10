@@ -280,3 +280,16 @@ fn the_flythrough_follows_the_camera_path_once_at_60_a_second() {
     let (_, b) = flythrough_at(101);
     assert!((b - a - 1.0 / 60.0).abs() < 1e-9);
 }
+
+#[test]
+fn the_lantern_crosses_the_cistern_during_its_hold() {
+    // Q8 needs the light moving while the camera holds: across the hold the raft drifts at least
+    // 300 units.
+    let start = hold_time(3) - HOLD / 2.0;
+    let xs: Vec<f64> = (0..=60)
+        .map(|k| raft_at(start + HOLD * k as f64 / 60.0).0)
+        .collect();
+    let spread =
+        xs.iter().cloned().fold(f64::MIN, f64::max) - xs.iter().cloned().fold(f64::MAX, f64::min);
+    assert!(spread > 300.0, "the raft drifts {spread} during the hold");
+}

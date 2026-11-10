@@ -225,9 +225,10 @@ pub fn flythrough_at(k: usize) -> ((f64, f64), f64) {
     (camera_at(time), time)
 }
 
-/// Where the raft is at `time`: it drifts back and forth across the cistern.
+/// Where the raft is at `time`: it drifts back and forth across the cistern, crossing the middle at
+/// the cistern's hold, so its lantern moves across the held view (Q8: a moving light settling).
 pub fn raft_at(time: f64) -> (f64, f64) {
-    let x = 1440.0 + 230.0 * math::sin(time * 0.22);
+    let x = 1440.0 + 230.0 * math::sin((time - hold_time(3)) * 0.45);
     (x, CISTERN.2 - 4.0 + 2.0 * math::sin(time * 1.3))
 }
 
