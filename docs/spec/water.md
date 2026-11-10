@@ -44,15 +44,27 @@ and the gloss growing with the mirrored distance.
   part, carrying ripples to pixels; strength, 1 / fade, gloss in pixels per unit of depth and the
   ripples' fade-in depth; the tint; the size) in `Batches::water_instances`, in draw order. Water
   that fails its check is skipped and counted.
+- **Ripples:** in HDR with float targets (as distortion), a group with water draws its water's
+  ripples (`RIPPLES_SHADER`, the waves of `ripple_offset` faded in under the line, carried to
+  pixels by the node's linear part) into its own half-size `Rg16Float` ripple buffer, added, after
+  its offsets pass. Not the distortion offsets.
+- **Refraction and mirror:** the scene composite stops after a water group, as after a distorting
+  one (a group with both resamples its distortion first). One pass into the other scene target:
+  the scene so far resampled through the ripple buffer (the distort pass's shader; without a
+  ripple buffer it reads a 1×1 black texture, a plain copy), then the water's quads
+  (`water_mirror_shader`): each pixel mirrored about its line (the quad's top edge straight above
+  it), bent by the ripple buffer, never sampled below the line, gloss-blurred by eight taps
+  around it plus its middle (at most `WATER_MAX_BLUR`, 24 pixels), faded by e^(−depth / fade) and
+  tinted, drawn "over" with the reflectance as alpha (`shade`). A source above the screen
+  reflects nothing. The rest of the groups composite over the result, so groups in front aren't
+  reflected and draw over the water.
+- **8-bit:** a frame with water always runs the final pass, so there is a scene target to mirror
+  from, and the scene target pair is in the scene's format (`Rgba8UnormSrgb` in 8-bit). Ripples and
+  refraction drop there; the mirror stays.
+- **Not yet:** the reflection isn't in bloom's source; GI's mirrored emission is step 3.
 
-The passes (planned):
-
-The mirror pass runs right after the water's layer group, where the distortion resample runs: it
-reflects that group and those behind; groups in front draw over it. Each water group has its own
-half-size `Rg16Float` ripple buffer (not the distortion offsets): refraction resamples the scene
-through it and the mirror bends by it; both drop without float targets. In 8-bit, a frame with
-water makes an `Rgba8` scene target pair and runs the final pass, so the mirror works on every
-backend.
+My details within the owner's choices: the eight-tap gloss and its cap, the line taken straight up
+the quad, the black texture for no ripples, and running the refraction and mirror as one pass.
 
 ## Tests
 
@@ -60,4 +72,7 @@ backend.
 bounds, time and seed, the fade-in under the line, each wave's speed and direction, reflectance
 and fade, gloss, the mirror and its bounds, ripples never pushing the source below the line,
 refraction, shading, wave shifts, the instance's fields and bytes, and water batching as instances
-(world pass only, bad water skipped).
+(world pass only, bad water skipped). `tests/gpu.rs` (written, not run):
+`water_mirrors_what_is_above_its_line_on_every_backend` (8-bit and HDR: the mirrored row half red
+over black, the bar above the line unchanged, black past the bar's top and beside it) and
+`ripples_bend_the_reflection_in_hdr_and_drop_in_8_bit`.

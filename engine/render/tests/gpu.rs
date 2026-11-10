@@ -3971,3 +3971,121 @@ fn gi_debug_views_show_light_cascades_direction_bounce_thin_art_and_heights() {
         );
     }
 }
+
+/// The water scene (`docs/spec/water.md`), 96 × 64, world units as pixels: a red bar from (40,
+/// 10) to (56, 30) over black, and water from y 32 down, half strength, unfaded and sharp,
+/// rippled or still.
+fn draw_water(r: Rasterizer, hdr: bool, rippled: bool) -> Vec<u8> {
+    use engine_render::atlas::AtlasBuilder;
+    use engine_render::image::Image;
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+    use engine_render::transform::Transform;
+    use engine_render::water::{Ripples, Water};
+    const WHITE: TextureId = TextureId(9);
+    let gpu = gpu(r).unwrap();
+    let size = (96, 64);
+    let target = Target::new(&gpu, size);
+    let mut renderer = common::renderer(&gpu, 1);
+    renderer.set_hdr(&gpu, hdr).unwrap();
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(&gpu, &atlas).unwrap();
+    let mut scene = Scene::default();
+    common::untoned(&mut scene);
+    scene.teleport_view(View::new((48.0, 32.0), 1.0));
+    scene.teleport_time(0.75);
+    let bar = Visual::Sprite(Sprite {
+        texture: WHITE,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 4.0,
+            height: 4.0,
+        },
+        size: (16.0, 20.0),
+        anchor: (0.0, 0.0),
+        tint: Color::linear(1.0, 0.0, 0.0, 1.0),
+    });
+    scene.add(Pass::World, None, 0, bar, Transform::at(40.0, 10.0));
+    let ripples = if rippled {
+        Ripples {
+            amplitude: 1.5,
+            wavelength: 12.0,
+            speed: 10.0,
+            seed: 3,
+        }
+    } else {
+        Ripples::NONE
+    };
+    let water = Water {
+        strength: 0.5,
+        ripples,
+        ..Water::new((96.0, 32.0))
+    };
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Water(water),
+        Transform::at(0.0, 32.0),
+    );
+    let viewport = (size.0 as f64, size.1 as f64);
+    renderer.render(
+        &gpu,
+        &scene.frame(1.0, viewport),
+        viewport,
+        &target,
+        Color::BLACK,
+    );
+    block_on(read_rgba(&gpu, &target)).unwrap()
+}
+
+#[test]
+fn water_mirrors_what_is_above_its_line_on_every_backend() {
+    let px = |rgba: &[u8], x: usize, y: usize| {
+        let i = 4 * (y * 96 + x);
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    };
+    for r in native() {
+        for hdr in [false, true] {
+            let rgba = draw_water(r, hdr, false);
+            let at = |x, y| px(&rgba, x, y);
+            // Above the line the bar is as drawn.
+            assert_eq!(at(48, 20), [255, 0, 0], "{r:?} hdr {hdr}: the bar");
+            // Row 36 (depth 4.5) mirrors row 27, in the bar: half red over black, in linear
+            // light, is about 188 in sRGB.
+            let half = at(48, 36);
+            assert!(
+                half[0].abs_diff(188) <= 3 && half[1] == 0 && half[2] == 0,
+                "{r:?} hdr {hdr}: the reflection reads {half:?}"
+            );
+            // Row 58 mirrors row 6, above the bar: black. Beside the bar, black too.
+            assert_eq!(at(48, 58), [0, 0, 0], "{r:?} hdr {hdr}: past the bar's top");
+            assert_eq!(at(20, 36), [0, 0, 0], "{r:?} hdr {hdr}: beside the bar");
+        }
+    }
+}
+
+#[test]
+fn ripples_bend_the_reflection_in_hdr_and_drop_in_8_bit() {
+    for r in native() {
+        let (still, rippled) = (draw_water(r, true, false), draw_water(r, true, true));
+        let row = |rgba: &[u8], y: usize| rgba[4 * 96 * y..4 * 96 * (y + 1)].to_vec();
+        for y in 0..32 {
+            assert_eq!(
+                row(&still, y),
+                row(&rippled, y),
+                "{r:?}: row {y} above the line"
+            );
+        }
+        assert!(
+            (33..64).any(|y| row(&still, y) != row(&rippled, y)),
+            "{r:?}: the ripples bent nothing"
+        );
+        // 8-bit has no float ripple buffer: the same as still water.
+        assert!(
+            draw_water(r, false, true) == draw_water(r, false, false),
+            "{r:?}: 8-bit rippled"
+        );
+    }
+}

@@ -53,6 +53,11 @@
 //!   composite stops after that group, and the scene so far is resampled through the offsets
 //!   into the other scene target before the rest composite there. Swaying sprites draw as
 //!   strips (`Source::SwayPage`), bent in the sprite shader.
+//! - **Water** (`docs/spec/water.md`): a group with water draws its ripples into a half-size
+//!   `Rg16Float` ripple buffer (in HDR with float targets); the scene composite stops after the
+//!   group, the scene so far is refracted through the ripples into the other scene target, and
+//!   the water's mirror is drawn over it from the scene before. Frames with water always have a
+//!   scene target, in 8-bit too.
 //! - **Motion blur** (`DECISIONS.md`, "Motion blur"; backends other than GL): a layer group
 //!   with moving sprites or meshes writes each pixel's step motion into an `Rg16Float` velocity
 //!   target beside its color (the item pipelines' velocity variants). Its 8×8 tiles' largest
@@ -94,6 +99,7 @@ use crate::shapes::{
 };
 use crate::text::{Font, FontId, TextLayout, TextSpec, layout};
 use crate::transform::Affine;
+use crate::water::WATER_INSTANCE_BYTES;
 #[cfg(feature = "runtime-text")]
 use crate::{
     glyphs::{ShelfPacker, size_bucket},
@@ -3317,6 +3323,166 @@ fn distort_params(viewport: (f64, f64), rect: [f32; 4]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
+/// Water (`docs/spec/water.md`): its instance's attributes, a strip over its quad, and the
+/// ripples in closed form as [`crate::water::ripple_offset`] computes them, carried to viewport
+/// pixels by the node's linear part. `fs_ripples` writes them into the group's ripple buffer.
+/// Positions are in the group's viewport (its guard band's margin included).
+fn water_shader() -> String {
+    format!(
+        r#"
+const RIPPLE_DEPTH: f32 = {depth:?};
+
+struct WaterInstance {{
+    @location(0) linear: vec4<f32>,
+    @location(1) offset: vec2<f32>,
+    @location(2) wave0: vec4<f32>,
+    @location(3) wave1: vec4<f32>,
+    @location(4) wave2: vec4<f32>,
+    @location(5) node: vec4<f32>,
+    @location(6) look: vec4<f32>,
+    @location(7) tint: vec4<f32>,
+    @location(8) size: vec4<f32>,
+}};
+struct WaterOut {{
+    @builtin(position) position: vec4<f32>,
+    // The water's space: across, and depth below the line.
+    @location(0) local: vec2<f32>,
+    // Where it is, and the mirror line's height above it, in the pass's logical pixels.
+    @location(1) screen: vec2<f32>,
+    @location(2) line: f32,
+    @location(3) @interpolate(flat) wave0: vec4<f32>,
+    @location(4) @interpolate(flat) wave1: vec4<f32>,
+    @location(5) @interpolate(flat) wave2: vec4<f32>,
+    @location(6) @interpolate(flat) node: vec4<f32>,
+    @location(7) @interpolate(flat) look: vec4<f32>,
+    @location(8) @interpolate(flat) tint: vec4<f32>,
+}};
+
+// The strip's corner `v` at `p`, the pass's logical pixel `p` maps to clip space by `viewport`.
+fn water_out(v: u32, i: WaterInstance, shift: vec2<f32>, viewport: vec2<f32>) -> WaterOut {{
+    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    let p = i.linear.xy * corner.x + i.linear.zw * corner.y + i.offset - shift;
+    var out: WaterOut;
+    out.position = vec4(p.x / viewport.x * 2.0 - 1.0, 1.0 - p.y / viewport.y * 2.0, 0.0, 1.0);
+    out.local = corner * i.size.xy;
+    out.screen = p;
+    // The top edge's point straight up the quad from this one.
+    out.line = p.y - i.linear.w * corner.y;
+    out.wave0 = i.wave0;
+    out.wave1 = i.wave1;
+    out.wave2 = i.wave2;
+    out.node = i.node;
+    out.look = i.look;
+    out.tint = i.tint;
+    return out;
+}}
+
+fn wave(w: vec4<f32>, local: vec2<f32>) -> vec2<f32> {{
+    let theta = w.x * local.x - w.y + RIPPLE_DEPTH * w.x * local.y;
+    return vec2(0.5 * w.z * cos(theta), w.z * sin(theta));
+}}
+
+// The ripples' offset in the pass's pixels: the waves, faded in below the line.
+fn ripples(in: WaterOut) -> vec2<f32> {{
+    if in.look.w <= 0.0 {{
+        return vec2(0.0);
+    }}
+    let edge = smoothstep(0.0, 1.0, in.local.y / in.look.w);
+    let d = (wave(in.wave0, in.local) + wave(in.wave1, in.local) + wave(in.wave2, in.local)) * edge;
+    return in.node.xy * d.x + in.node.zw * d.y;
+}}
+"#,
+        depth = crate::water::RIPPLE_DEPTH as f32,
+    )
+}
+
+/// A group's water into its ripple buffer, through the group's globals.
+const RIPPLES_SHADER: &str = r#"
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+@group(0) @binding(0) var<uniform> globals: Globals;
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: WaterInstance) -> WaterOut {
+    return water_out(v, i, vec2(0.0), globals.viewport);
+}
+
+@fragment fn fs(in: WaterOut) -> @location(0) vec4<f32> {
+    return vec4(ripples(in), 0.0, 0.0);
+}
+"#;
+
+/// The largest gloss blur, in viewport pixels. My choice: past it the eight taps spread too
+/// thin to read as blur.
+pub const WATER_MAX_BLUR: f32 = 24.0;
+
+/// A group's water mirrored over the scene ([`crate::water::shade`]): the scene so far before the
+/// water's refraction (`source`), mirrored about each pixel's line and bent by the ripple buffer,
+/// gloss-blurred by eight taps around it plus its middle, faded with depth and tinted, drawn
+/// "over" the refracted scene with the reflectance as its alpha. A source above the screen
+/// reflects nothing. `params.step` is the scene's UV per viewport pixel, `taps[0]` the group's
+/// inside of its guard band in its ripple buffer, `taps[1].xy` its margin, in logical pixels.
+fn water_mirror_shader() -> String {
+    format!(
+        r#"
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var source_sampler: sampler;
+
+struct Params {{
+    rect: vec4<f32>,
+    step: vec2<f32>,
+    count: f32,
+    amount: f32,
+    taps: array<vec4<f32>, 9>,
+}};
+@group(1) @binding(0) var<uniform> params: Params;
+@group(2) @binding(0) var ripple_buffer: texture_2d<f32>;
+@group(2) @binding(1) var ripple_sampler: sampler;
+
+const MAX_BLUR: f32 = {max_blur:?};
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: WaterInstance) -> WaterOut {{
+    return water_out(v, i, params.taps[1].xy, 1.0 / params.step);
+}}
+
+@fragment fn fs(in: WaterOut) -> @location(0) vec4<f32> {{
+    let uv = in.screen * params.step;
+    let r = params.taps[0];
+    let o = textureSampleLevel(ripple_buffer, ripple_sampler, r.xy + uv * r.zw, 0.0).rg;
+    let depth = in.screen.y - in.line;
+    let mirrored = vec2(in.screen.x + o.x, min(in.line - depth + o.y, in.line));
+    let at = mirrored * params.step;
+    if at.y < 0.0 {{
+        return vec4(0.0);
+    }}
+    var c = textureSampleLevel(source, source_sampler, at, 0.0);
+    let blur = min(in.look.z * in.local.y, MAX_BLUR);
+    if blur >= 0.5 {{
+        for (var k = 0; k < 8; k++) {{
+            let angle = f32(k) * 0.78539816;
+            var p = mirrored + vec2(cos(angle), sin(angle)) * blur;
+            p.y = min(p.y, in.line);
+            c += textureSampleLevel(source, source_sampler, max(p * params.step, vec2(0.0)), 0.0);
+        }}
+        c = c / 9.0;
+    }}
+    let w = in.look.x * exp(-in.local.y * in.look.y);
+    return vec4(c.rgb * in.tint.rgb * w, w);
+}}
+"#,
+        max_blur = WATER_MAX_BLUR,
+    )
+}
+
+/// The water mirror's parameters: the scene's UV per viewport pixel, the group's rectangle in
+/// its ripple buffer, and its guard band's margin in logical pixels.
+fn water_params(viewport: (f64, f64), rect: [f32; 4], margin: (f64, f64)) -> Vec<u8> {
+    let mut values: Vec<f32> = ALL.to_vec();
+    values.extend([1.0 / viewport.0 as f32, 1.0 / viewport.1 as f32, 0.0, 0.0]);
+    values.extend(rect);
+    values.extend([margin.0 as f32, margin.1 as f32, 0.0, 0.0]);
+    values.resize((PARAMS_BYTES / 4) as usize, 0.0);
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
 /// Distortion offset buffers: signed viewport-pixel offsets.
 pub const OFFSET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
@@ -4010,6 +4176,10 @@ enum Kind {
     DistortTexture,
     /// The scene so far resampled through a group's offsets.
     Distort,
+    /// A group's water (`docs/spec/water.md`): its ripples into its ripple buffer, and its
+    /// mirror over the scene.
+    Ripples,
+    Mirror,
     /// The item kinds writing a velocity target beside their color.
     VelSprites,
     VelMeshes,
@@ -5303,6 +5473,9 @@ pub struct Renderer {
     group_lights: Vec<Option<LightTarget>>,
     /// Each distorting group's offset buffer, at half its target's size.
     group_offsets: Vec<Option<Offscreen>>,
+    /// Each rippling water group's ripple buffer, at half its target's size
+    /// (`docs/spec/water.md`).
+    group_ripples: Vec<Option<Offscreen>>,
     /// Each moving group's velocity target, its tile maxima and their neighbourhood maxima.
     group_motion: Vec<Option<[Offscreen; 3]>>,
     /// Whether the device has motion blur: not the WebGL2 tier, with float targets and two
@@ -5316,6 +5489,7 @@ pub struct Renderer {
     /// float targets of [`crate::gpu::Capabilities`]).
     distortion: bool,
     distortion_instances: Option<wgpu::Buffer>,
+    water_instances: Option<wgpu::Buffer>,
     /// Outlines and glows, and the silhouettes they're measured from ([`crate::halo`]).
     halo_instances: Option<wgpu::Buffer>,
     mask_instances: Option<wgpu::Buffer>,
@@ -5821,6 +5995,7 @@ impl Renderer {
             group_scratch: Vec::new(),
             group_lights: Vec::new(),
             group_offsets: Vec::new(),
+            group_ripples: Vec::new(),
             group_motion: Vec::new(),
             // Motion blur skips the WebGL2 tier (`DECISIONS.md`, "Motion blur"); its velocity
             // target is an `Rg16Float` buffer written beside the color one.
@@ -5831,6 +6006,7 @@ impl Renderer {
             scene_target_b: None,
             distortion: caps.float_targets,
             distortion_instances: None,
+            water_instances: None,
             halo_instances: None,
             mask_instances: None,
             group_halos: Vec::new(),
@@ -5986,6 +6162,10 @@ impl Renderer {
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
         ];
         let gi_mark_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32];
+        let water_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4
+        ];
         let point_light_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4
         ];
@@ -6157,6 +6337,8 @@ impl Renderer {
                 format!("{DISTORTION_SHADER}{NOISE_SHADER}")
             }
             Kind::Distort => format!("{OFFSCREEN_SHADER}{DISTORT_FS}"),
+            Kind::Ripples => format!("{}{RIPPLES_SHADER}", water_shader()),
+            Kind::Mirror => format!("{}{}", water_shader(), water_mirror_shader()),
             Kind::HaloMaskSprites => format!(
                 "{SPRITE_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}{COUNT_FS}{HALO_MASK_SPRITE_FS}"
             ),
@@ -6630,6 +6812,33 @@ impl Renderer {
                 buffers: &[],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
+                samples,
+            },
+            Kind::Ripples | Kind::Mirror => PipelineDesc {
+                label: "water",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: if kind == Kind::Ripples {
+                    &[Some(&self.globals_layout)]
+                } else {
+                    &[
+                        Some(&self.composite_layout),
+                        Some(&self.params_layout),
+                        Some(&self.composite_layout),
+                    ]
+                },
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: WATER_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &water_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: Some(if kind == Kind::Ripples {
+                    ADD
+                } else {
+                    wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+                }),
                 samples,
             },
             Kind::OverBloom | Kind::BloomFirst | Kind::BloomDown | Kind::BloomUp | Kind::Final => {
@@ -7846,6 +8055,7 @@ impl Renderer {
                 + buffer(&self.light_instances)
                 + buffer(&self.ray_instances)
                 + buffer(&self.distortion_instances)
+                + buffer(&self.water_instances)
                 + self
                     .gi_inputs
                     .iter()
@@ -7910,6 +8120,7 @@ impl Renderer {
             .iter()
             .chain(&self.group_scratch)
             .chain(&self.group_offsets)
+            .chain(&self.group_ripples)
             .chain(&self.bloom_mips)
             .chain(singles)
             .flatten()
@@ -8216,8 +8427,14 @@ impl Renderer {
                 .iter()
                 .any(|i| matches!(i.visual, Visual::Light(_)));
         let finish = frame.finish;
-        // 8-bit runs the final pass only when the finish asks for more than tone mapping.
-        let finished = self.hdr || finish.needs_8_bit_pass();
+        // 8-bit runs the final pass only when the finish asks for more than tone mapping, or
+        // when there's water, whose mirror reads a scene target (`docs/spec/water.md`).
+        let watery = frame
+            .world
+            .items
+            .iter()
+            .any(|i| matches!(i.visual, Visual::Water(_)));
+        let finished = self.hdr || finish.needs_8_bit_pass() || watery;
         let output_format = self.output_format();
         let direct = !self.hdr && self.groups.is_empty() && !lit && !finished;
         let mut groups = if direct {
@@ -8355,6 +8572,7 @@ impl Renderer {
         let mut runs = Vec::with_capacity(groups.len() + 1);
         let mut light_runs = Vec::with_capacity(groups.len() + 1);
         let mut distortion_runs = Vec::with_capacity(groups.len() + 1);
+        let mut water_runs = Vec::with_capacity(groups.len() + 1);
         {
             let region = |id: TextureId| self.regions.get(&id).copied();
             let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
@@ -8369,9 +8587,11 @@ impl Renderer {
                 let added = batch_passes(passes, frame.time, region, mesh_known, text);
                 let lights = batches.light_draws.len();
                 let distortions = batches.distortion_draws.len();
+                let waters = batches.water_instances.len() as u32;
                 runs.push(batches.append(added));
                 light_runs.push(lights..batches.light_draws.len());
                 distortion_runs.push(distortions..batches.distortion_draws.len());
+                water_runs.push(waters..batches.water_instances.len() as u32);
             };
             if direct {
                 add(&[&frame.world, &frame.screen]);
@@ -8974,6 +9194,26 @@ impl Renderer {
                 params_slots.push(distort_params(viewport, layout.rect()));
             }
         }
+        // Water (`docs/spec/water.md`): which groups mirror, which of those ripple (as
+        // distortion, in HDR with float targets), and the slots of their refraction and mirror.
+        let waters: Vec<bool> = (0..groups.len())
+            .map(|i| !water_runs[i].is_empty())
+            .collect();
+        let ripples: Vec<bool> = (0..groups.len())
+            .map(|i| waters[i] && self.hdr && self.distortion)
+            .collect();
+        let mut water_slots = vec![(0, 0); groups.len()];
+        for (i, layout) in layouts.iter().enumerate() {
+            if waters[i] {
+                let margin = (
+                    (layout.viewport.0 - viewport.0) / 2.0,
+                    (layout.viewport.1 - viewport.1) / 2.0,
+                );
+                water_slots[i] = (params_slots.len(), params_slots.len() + 1);
+                params_slots.push(distort_params(viewport, layout.rect()));
+                params_slots.push(water_params(viewport, layout.rect(), margin));
+            }
+        }
         // Motion blur: the groups whose sprites or meshes moved over the step.
         let blur = frame.motion_blur;
         let moving: Vec<bool> = (0..groups.len())
@@ -9119,6 +9359,9 @@ impl Renderer {
         }
         if self.group_offsets.len() < groups.len() {
             self.group_offsets.resize_with(groups.len(), || None);
+        }
+        if self.group_ripples.len() < groups.len() {
+            self.group_ripples.resize_with(groups.len(), || None);
         }
         if self.group_motion.len() < groups.len() {
             self.group_motion.resize_with(groups.len(), || None);
@@ -9645,19 +9888,31 @@ impl Renderer {
                     self.pipeline(gpu, kind, OFFSET_FORMAT, 1);
                 }
             }
+            if ripples[i] {
+                let half = (size.0.div_ceil(2), size.1.div_ceil(2));
+                let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+                let slot = &mut self.group_ripples[i];
+                fit_offscreen(slot, gpu, layout, sampler, OFFSET_FORMAT, half);
+                self.pipeline(gpu, Kind::Ripples, OFFSET_FORMAT, 1);
+            }
             group_samples.push(samples);
-        }
-        if distorts.contains(&true) {
-            let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
-            let slot = &mut self.scene_target_b;
-            fit_offscreen(slot, gpu, layout, sampler, HDR_SCENE_FORMAT, target.size);
-            self.pipeline(gpu, Kind::Distort, HDR_SCENE_FORMAT, 1);
         }
         let scene_format = if self.hdr {
             HDR_SCENE_FORMAT
         } else {
             TARGET_FORMAT
         };
+        // Distortion and water resample the scene into the other scene target (in 8-bit only
+        // water does, so the pair is 8-bit there).
+        if distorts.contains(&true) || waters.contains(&true) {
+            let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+            let slot = &mut self.scene_target_b;
+            fit_offscreen(slot, gpu, layout, sampler, scene_format, target.size);
+            self.pipeline(gpu, Kind::Distort, scene_format, 1);
+        }
+        if waters.contains(&true) {
+            self.pipeline(gpu, Kind::Mirror, scene_format, 1);
+        }
         if finished {
             let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
             let size = target.size;
@@ -10484,6 +10739,28 @@ impl Renderer {
                 }
                 timer.end_in_encoder(&mut encoder, query);
             }
+            // The group's water's ripples, into its ripple buffer (`docs/spec/water.md`).
+            if let Some(buffer) = self.group_ripples[i].as_ref().filter(|_| ripples[i]) {
+                costs.push(PassCost::new("ripples", buffer.size));
+                let query = timer.begin_pass("ripples", &mut encoder);
+                {
+                    let mut pass = begin_pass(
+                        &mut encoder,
+                        "ripples",
+                        &buffer.view,
+                        None,
+                        transparent,
+                        &query,
+                    );
+                    pass.set_pipeline(&self.pipelines[&(Kind::Ripples, OFFSET_FORMAT, 1)]);
+                    let globals = self.globals.offset(1 + i);
+                    pass.set_bind_group(0, &self.globals.bind_group, &[globals]);
+                    let instances = self.water_instances.as_ref().expect("water instances");
+                    pass.set_vertex_buffer(0, instances.slice(..));
+                    pass.draw(0..4, water_runs[i].clone());
+                }
+                timer.end_in_encoder(&mut encoder, query);
+            }
             results.push(current);
         }
         // Draws groups `range`'s results (the inside of their guard bands) over the pass.
@@ -10505,7 +10782,7 @@ impl Renderer {
             let (mut start, mut first) = (0, true);
             loop {
                 let end = (start..groups.len())
-                    .find(|&i| distorts[i])
+                    .find(|&i| distorts[i] || waters[i])
                     .map_or(groups.len(), |i| i + 1);
                 let scene = scenes[scene_index].expect("the scene target");
                 costs.push(PassCost {
@@ -10553,12 +10830,49 @@ impl Renderer {
                             transparent,
                             &query,
                         );
-                        pass.set_pipeline(&self.pipelines[&(Kind::Distort, HDR_SCENE_FORMAT, 1)]);
+                        pass.set_pipeline(&self.pipelines[&(Kind::Distort, scene_format, 1)]);
                         pass.set_bind_group(0, &scene.bind_group, &[]);
                         let slot = slots.offset(distort_slots[group]);
                         pass.set_bind_group(1, &slots.bind_group, &[slot]);
                         pass.set_bind_group(2, &offsets.bind_group, &[]);
                         pass.draw(0..3, 0..1);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                    scene_index = 1 - scene_index;
+                }
+                // After a water group, the scene so far is refracted through its ripples into
+                // the other scene target (a copy where it has none), and its water's mirror is
+                // drawn over that from the scene before (`docs/spec/water.md`).
+                if end > start && waters[end - 1] {
+                    let group = end - 1;
+                    let from = scenes[scene_index].expect("the scene target");
+                    let into = scenes[1 - scene_index].expect("the second scene target");
+                    let rippled = self.group_ripples[group]
+                        .as_ref()
+                        .filter(|_| ripples[group]);
+                    let ripple_buffer = rippled.map_or(&self.no_bloom, |b| &b.bind_group);
+                    let (refraction, mirror) = water_slots[group];
+                    costs.push(PassCost::new("water", into.size));
+                    let query = timer.begin_pass("water", &mut encoder);
+                    {
+                        let mut pass = begin_pass(
+                            &mut encoder,
+                            "water",
+                            &into.view,
+                            None,
+                            transparent,
+                            &query,
+                        );
+                        pass.set_pipeline(&self.pipelines[&(Kind::Distort, scene_format, 1)]);
+                        pass.set_bind_group(0, &from.bind_group, &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(refraction)]);
+                        pass.set_bind_group(2, ripple_buffer, &[]);
+                        pass.draw(0..3, 0..1);
+                        pass.set_pipeline(&self.pipelines[&(Kind::Mirror, scene_format, 1)]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(mirror)]);
+                        let instances = self.water_instances.as_ref().expect("water instances");
+                        pass.set_vertex_buffer(0, instances.slice(..));
+                        pass.draw(0..4, water_runs[group].clone());
                     }
                     timer.end_in_encoder(&mut encoder, query);
                     scene_index = 1 - scene_index;
@@ -10775,6 +11089,11 @@ impl Renderer {
         }
         let stride = DISTORTION_INSTANCE_BYTES;
         upload_instances(gpu, &mut self.distortion_instances, &bytes, stride);
+        let mut bytes = Vec::new();
+        for instance in &batches.water_instances {
+            instance.write(&mut bytes);
+        }
+        upload_instances(gpu, &mut self.water_instances, &bytes, WATER_INSTANCE_BYTES);
         // A mesh's halo spans its bounds at the bucket it draws at.
         let mut bytes = Vec::new();
         for (halo, mesh) in batches.halo_instances.iter().zip(&batches.halo_meshes) {
