@@ -35,7 +35,7 @@ fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // A warm restart's child (`--budgets`): restore and exit.
     if args.iter().any(|a| a == engine_reload::warm::RESTORE_FLAG) {
-        return budgets::restore_child(&args);
+        return ecs_compare::budgets::restore_child(&args);
     }
     // `--rounds` overrides each size's own count; the chunk-size comparison takes it or 101.
     let rounds_given: Option<u32> =

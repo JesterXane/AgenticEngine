@@ -333,7 +333,9 @@ macro_rules! markers {
                         let e = world.spawn((super::frag_ours::Data(1.0),));
                         for bit in crate::marker_bits(archetype) {
                             match bit {
-                                $($bit => world.insert(e, $name),)*
+                                $($bit => {
+                                    world.insert(e, $name);
+                                })*
                                 _ => unreachable!(),
                             }
                         }
