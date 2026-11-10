@@ -113,6 +113,25 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **Tests:** in the file, on temp folders and against the stand-in server. Written after the code. Run Nov 10, at the owner's word: all pass.
 - **Not here yet:** critics, the contact sheet, the owner's pick, provenance and `rejects.manifest`.
 
+## Models on the dev box (Nov 10)
+
+**Decided** (Nov 10, `DECISIONS.md`, "Track G, M15 the model test's setup, picks and pushing"): FLUX.2 klein 4B and Stable Diffusion 3.5 for the model test, fetched by the session where no account is needed, with templates written from ComfyUI's bundled examples and proven by a run.
+- **Files**, in ComfyUI's `models` folder, each downloaded from Hugging Face without an account and matching the SHA-256 published there:
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `diffusion_models/flux-2-klein-base-4b.safetensors` | 7.75 GB | `9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92` |
+| `diffusion_models/flux-2-klein-4b.safetensors` (distilled) | 7.75 GB | `ec3d4e733a771f61c052fb4856c48b336c55eaf2c65487c2a1faeb9bbda7a343` |
+| `text_encoders/qwen_3_4b.safetensors` | 8.04 GB | `6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a` |
+| `vae/flux2-vae.safetensors` | 0.34 GB | `868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3` |
+| `checkpoints/sd3.5_large_fp8_scaled.safetensors` | 14.93 GB | `5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be` |
+| `checkpoints/sd3.5_medium_incl_clips_t5xxlfp8scaled.safetensors` | 11.64 GB | `1778e8857679042c176c21cd8a0da7b29bded68be018557477f84419df79bacf` |
+
+- **Sources and licences:** the first four are from `Comfy-Org/flux2-klein` (Apache 2.0; Black Forest Labs' own repositories carry the Apache 2.0 text); the last two are from `Comfy-Org/stable-diffusion-3.5-fp8` (Stability AI Community License, read in `stabilityai/stable-diffusion-3.5-large`, dated July 5, 2024). The licence notes, and why the VAE was not taken from the repository ComfyUI's example names, are in harvest-1621's `art/templates/README.md`.
+- **Templates:** four, in harvest-1621's `art/templates/`, one per model file. Each made a 1024 by 1024 image through `asset-run` on the RTX 5070 Ti: klein base in 20.8 s, klein distilled in 8.3 s, SD 3.5 Large in 18.6 s, SD 3.5 Medium in 11.8 s (ComfyUI's own times, each including the model's first load). So all four fit in 16 GB for plain text-to-image at that size. Training a style on any of them has not been tried.
+- **For the owner:** using Stable Diffusion 3.5 commercially requires registering with Stability AI, and its outputs must not be used to train another maker's model. Both are in the licence notes.
+- **Not done:** transparent backgrounds (every image so far is opaque RGB, and Q21 wants RGBA masters), a `reference` slot in any template, and anything for audio.
+
 ## The HTTP client (`xtask/src/http.rs`, wave 2)
 
 **Decided** (Nov 10, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q19): our own HTTP/1.1 client over Rust's standard networking, not `curl`. It lives in xtask, which does the pipeline's network and files (Q20).
