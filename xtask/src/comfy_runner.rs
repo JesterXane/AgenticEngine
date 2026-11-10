@@ -218,7 +218,7 @@ impl Drop for Server {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use engine_core::json;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -226,32 +226,35 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     // ComfyUI's own replies, recorded on the dev box (engine/agent/tests/fixtures/comfy/README.md).
-    const SYSTEM_STATS: &[u8] =
+    pub(crate) const SYSTEM_STATS: &[u8] =
         include_bytes!("../../engine/agent/tests/fixtures/comfy/system_stats.json");
     const BLANK_JOB: &str =
         include_str!("../../engine/agent/tests/fixtures/comfy/workflow.blank.api.json");
-    const PROMPT_OK: &[u8] =
+    pub(crate) const PROMPT_OK: &[u8] =
         include_bytes!("../../engine/agent/tests/fixtures/comfy/prompt.ok.json");
     const MISSING_INPUT: &[u8] =
         include_bytes!("../../engine/agent/tests/fixtures/comfy/prompt.missing-input.json");
-    const HISTORY_DONE: &[u8] =
+    pub(crate) const HISTORY_DONE: &[u8] =
         include_bytes!("../../engine/agent/tests/fixtures/comfy/history.done.json");
-    const VIEW_PNG: &[u8] = include_bytes!("../../engine/agent/tests/fixtures/comfy/view.png");
-    const UPLOAD_OK: &[u8] =
+    pub(crate) const VIEW_PNG: &[u8] =
+        include_bytes!("../../engine/agent/tests/fixtures/comfy/view.png");
+    pub(crate) const UPLOAD_OK: &[u8] =
         include_bytes!("../../engine/agent/tests/fixtures/comfy/upload.ok.json");
-    const ID: &str = "1f5e2453-050c-467a-8364-64eda74a9ba4";
+    pub(crate) const ID: &str = "1f5e2453-050c-467a-8364-64eda74a9ba4";
 
     /// What the stand-in server answers a request with: a status line's code and words, and a
     /// body.
-    type Answer = (&'static str, Vec<u8>);
+    pub(crate) type Answer = (&'static str, Vec<u8>);
 
     /// Every request the stand-in server got, in order: its line and its body.
-    type Log = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+    pub(crate) type Log = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 
     /// A stand-in ComfyUI on a free local port. `answer` gets each request's line (such as
     /// `GET /history/abc`) and how many requests came before it. Every request line and body is
     /// kept in the log.
-    fn stand_in(answer: impl Fn(&str, usize) -> Answer + Send + 'static) -> (Client, Log) {
+    pub(crate) fn stand_in(
+        answer: impl Fn(&str, usize) -> Answer + Send + 'static,
+    ) -> (Client, Log) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -313,7 +316,7 @@ mod tests {
     }
 
     /// The stand-in's answers for a job that is pending for two looks, then done.
-    fn a_good_run(line: &str, before: usize) -> Answer {
+    pub(crate) fn a_good_run(line: &str, before: usize) -> Answer {
         let view = "GET /view?filename=agentic_fixture_00001_.png&subfolder=&type=output";
         match line {
             "GET /system_stats" => ("200 OK", SYSTEM_STATS.to_vec()),

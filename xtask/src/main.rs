@@ -5,19 +5,10 @@
 //! tests), then the Safari 26 WebAssembly gate on the test binaries and on the demo's web
 //! build.
 
-// The asset commands, the next M15 step, are its only user.
-#[allow(
-    dead_code,
-    reason = "the ComfyUI runner is built one step ahead of the asset commands that use it"
-)]
+mod asset;
 mod comfy_runner;
 mod font;
 mod gi_reference;
-// Used by the ComfyUI runner, which nothing calls until the asset commands.
-#[allow(
-    dead_code,
-    reason = "its only user, the ComfyUI runner, is one step ahead of the asset commands"
-)]
 mod http;
 mod itch_page;
 #[cfg(test)]
@@ -138,6 +129,9 @@ enum Task {
     BenchEcs(Vec<String>),
     /// [`web::package_itch`]: the look test's web build as an itch.io upload.
     PackageItch,
+    /// [`asset::Command::execute`]: the asset pipeline's `asset-check` and `asset-run`
+    /// (track G, M15 wave 2).
+    Asset(asset::Command),
     /// [`gi_reference::run`]: the 3b-GI CPU references (all, or `only` the one named), in
     /// release.
     GiReference {
@@ -145,7 +139,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -211,6 +205,12 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         [task, rest @ ..] if task == "bench" => Ok(Task::Bench(rest.to_vec())),
         [task, rest @ ..] if task == "bench-ecs" => Ok(Task::BenchEcs(rest.to_vec())),
         [task] if task == "package-itch" => Ok(Task::PackageItch),
+        [task, rest @ ..] if task == "asset-check" => {
+            asset::Command::parse_check(rest).map(Task::Asset)
+        }
+        [task, rest @ ..] if task == "asset-run" => {
+            asset::Command::parse_run(rest).map(Task::Asset)
+        }
         [task] if task == "gi-reference" => Ok(Task::GiReference { only: None }),
         [task, flag, name] if task == "gi-reference" && flag == "--only" => Ok(Task::GiReference {
             only: Some(name.clone()),
@@ -815,6 +815,19 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(Task::Asset(command)) => {
+            let comfy_root = std::env::var(asset::COMFY_ROOT_VAR).ok();
+            match command.execute(&root(), comfy_root.as_deref()) {
+                Ok(text) => {
+                    eprintln!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("FAILED: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Task::PackageItch) => {
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
             match web::package_itch(&cargo, &root()) {
@@ -1055,6 +1068,75 @@ mod tests {
     #[test]
     fn check_runs_the_old_ecs_ban_first() {
         assert_eq!(check_steps()[0].action, Action::OldEcsBan);
+    }
+
+    #[test]
+    fn the_asset_tasks_parse() {
+        assert_eq!(
+            parse_task(&["asset-check".into(), "../game/art".into()]),
+            Ok(Task::Asset(asset::Command::Check {
+                art: "../game/art".into(),
+                exemplars: None,
+            }))
+        );
+        assert_eq!(
+            parse_task(&[
+                "asset-run".into(),
+                "../game/art".into(),
+                "test-bottle".into(),
+                "--comfy-root".into(),
+                "C:/tools/ComfyUI".into(),
+                "--comfy".into(),
+                "http://127.0.0.1:8000".into(),
+                "--exemplars".into(),
+                "D:/exemplars".into(),
+            ]),
+            Ok(Task::Asset(asset::Command::Run {
+                art: "../game/art".into(),
+                id: "test-bottle".into(),
+                comfy: Some("http://127.0.0.1:8000".into()),
+                comfy_root: Some("C:/tools/ComfyUI".into()),
+                exemplars: Some("D:/exemplars".into()),
+            }))
+        );
+        assert_eq!(
+            parse_task(&["asset-run".into(), "art".into()]),
+            Err("asset-run takes the art folder and a recipe's id".into())
+        );
+        assert_eq!(
+            parse_task(&["asset-check".into()]),
+            Err("asset-check takes the art folder".into())
+        );
+        assert_eq!(
+            parse_task(&[
+                "asset-check".into(),
+                "art".into(),
+                "--comfy".into(),
+                "x".into()
+            ]),
+            Err("unexpected --comfy".into())
+        );
+        assert_eq!(
+            parse_task(&[
+                "asset-run".into(),
+                "art".into(),
+                "id".into(),
+                "--comfy".into()
+            ]),
+            Err("--comfy takes a value".into())
+        );
+        assert_eq!(
+            parse_task(&[
+                "asset-run".into(),
+                "art".into(),
+                "id".into(),
+                "--comfy".into(),
+                "a".into(),
+                "--comfy".into(),
+                "b".into(),
+            ]),
+            Err("--comfy is given twice".into())
+        );
     }
 
     #[test]

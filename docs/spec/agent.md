@@ -97,7 +97,21 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **`Server::ensure(client, root, log, wait)`:** if a ComfyUI already answers, it is used and left running. Otherwise the Windows portable build in `root` is started with `python_embeded\python.exe -s ComfyUI\main.py --windows-standalone-build --disable-auto-launch`, its output going to a log file, and `/system_stats` is awaited. Dropping the `Server` stops ComfyUI only if this process started it.
 - **My details:** the half-second poll, the 30-minute limit, and that only the Windows portable layout is started.
 - **Tests:** in the file, against a stand-in server from `std::net` that replays the recorded replies. They don't start ComfyUI. Written after the code and not yet run.
-- **Not used yet:** the asset commands, the next step, call it.
+- **Used by:** the asset commands, below.
+
+## The asset commands (`xtask/src/asset.rs`, wave 2)
+
+**Decided** (Nov 10, `DECISIONS.md`, "Track G, M15 a game's art folder", "Track G, M15 the runner on the dev box", and "Track G wave 2, M15 the asset pipeline", Q20 and Q21).
+- **A game's art folder:** `bible.toml`, `pipeline.toml`, `rejects.manifest`, `templates/<name>.api.json`, `recipes/<class>/<id>.recipe.toml`, `masters/<class>/<id>.png` with `<id>.prov.toml` beside it, and `variants/<id>/`, which the game's `.gitignore` lists.
+- **`cargo xtask asset-check <art> [--exemplars <folder>]`:** checks the folder and sends nothing anywhere. It reads the bible, the settings and every recipe; reports a recipe that isn't named `<id>.recipe.toml`, sits outside its class's folder, or reuses an id; reports the bible's own failures and budgets for classes it lacks; and for each recipe reports everything that would stop its run, each line starting with the recipe's id.
+- **`cargo xtask asset-run <art> <recipe id> [--comfy <url>] [--comfy-root <folder>] [--exemplars <folder>]`:** runs one model recipe. Every check comes first, before ComfyUI is contacted or started. Then it uses the ComfyUI at `--comfy` (default `http://127.0.0.1:8188`) or starts the one in `--comfy-root` (or the `COMFYUI_ROOT` environment variable), runs the recipe's variants until its budget is spent, and saves each file in `variants/<id>/` byte for byte as ComfyUI gave it, named `v000.png` and up, with `run.toml` beside them. ComfyUI's own output goes to `target/comfyui.log`.
+- **Intake:** a file that isn't a PNG, or has 16 bits a channel, isn't saved, and the command says so. A folder that already holds variants is left alone; the command refuses to run until they are picked from or cleared.
+- **Kept assets:** every PNG under `masters/` counts as an asset the owner kept, so a recipe may name it as its reference. A reference that is a bible exemplar is read from the exemplar store given by `--exemplars`, since where that store lives is still **Open**.
+- **`run.toml`:** what ran (the recipe's and bible's hashes, the workflow's SHA-256, the runner's description, the budget and the time spent) and each saved file with its variant's number, seed, time, SHA-256, size, bit depth and colour type. It is my stopgap: the provenance step replaces it with the decided `<id>.prov.toml`.
+- **Run for real on Nov 10:** on the dev box, against ComfyUI v0.44.0 with no model, on a throwaway art folder: a blank image into a save node, with the prompt in the save node's file name prefix and the seed in a noise node nothing reads. `asset-check` passed. `asset-run` started ComfyUI, ran 228 jobs to spend a 1-second budget (about 4 ms each by ComfyUI's clock), saved 228 files of 32 by 48 pixels as the recipe's `width` and `height` asked, wrote `run.toml`, and stopped ComfyUI. It took 130 seconds, most of it the half-second wait when a job isn't done at the first look. All 228 files differed, yet ComfyUI's own output folder held one file with that prefix afterwards; why is not confirmed.
+- **My details:** the commands' names and flags; file names `v<number>.png`; refusing to run over waiting variants; masters as the kept assets; `run.toml`.
+- **Tests:** in the file, on temp folders and against the stand-in server. Written after the code and not yet run.
+- **Not here yet:** critics, the contact sheet, the owner's pick, provenance and `rejects.manifest`.
 
 ## The HTTP client (`xtask/src/http.rs`, wave 2)
 
