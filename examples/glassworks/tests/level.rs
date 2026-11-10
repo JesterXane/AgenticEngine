@@ -150,6 +150,24 @@ fn the_setup_is_valid() {
 }
 
 #[test]
+fn the_halls_brick_meets_the_colour_rooms_plaster_with_no_gap() {
+    // The version 5 review: the last tile was dropped, leaving the back wall showing through.
+    let scene = level((0.0, 0.0), 1.0, 5.0);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let right = frame
+        .world
+        .items
+        .iter()
+        .filter(|i| i.layer == WALL_LAYER && i.transform.m[4] < COLOUR_ROOM_START)
+        .map(|i| i.transform.m[4] + WALL_BRICK)
+        .fold(f64::MIN, f64::max);
+    assert!(
+        (right - COLOUR_ROOM_START).abs() < 1e-9,
+        "the hall's brick ends at {right}"
+    );
+}
+
+#[test]
 fn the_playfield_wall_stands_over_the_hall_and_the_colour_room_only() {
     // Owner's choice (Nov 9): shafts and tinted pools land on the playfield's own wall; behind the
     // furnace and the cistern the back group is the wall, so the lantern reaches it across depth.

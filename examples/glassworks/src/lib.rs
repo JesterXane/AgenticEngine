@@ -35,7 +35,7 @@ use engine_render::shapes::{Paint, Part, Path, Shape, Spread, Stop};
 use engine_render::transform::Transform;
 use engine_render::water::{Ripples, Water};
 
-/// The logical viewport, and the window's size at 2× (1920×1080).
+/// The logical viewport, and the window's size at 2Ã— (1920Ã—1080).
 pub const VIEWPORT: (f64, f64) = (960.0, 540.0);
 pub const SIZE: (u32, u32) = (1920, 1080);
 /// The step, 60 a second.
@@ -127,6 +127,11 @@ pub const PIPE_LENGTH: f64 = 215.0;
 /// The raft's drift: its middle and how far it swings either way. It swings more than 150 so the
 /// lantern crosses the held view, and stays left of the stone at [`RAFT_STONE`].
 pub const RAFT_REACH: (f64, f64) = (1360.0, 160.0);
+/// Water glints fade out over this many world units toward what stands in or floats on the water.
+pub const GLINT_CLEAR_FADE: f64 = 40.0;
+/// How far the hall's roof-crack beams lean from straight down, in radians, as its skylights'
+/// dusty rays do.
+pub const CRACK_LEAN: f64 = 0.12;
 /// The raft's half length.
 pub const RAFT_HALF: f64 = 60.0;
 /// The stone right of the lantern at the cistern's hold: its middle and size.
@@ -143,14 +148,15 @@ pub const SLAB_LEG_HALF: f64 = 55.0;
 pub const KILN_WALL_AT: f64 = 760.0;
 /// How far short of the ceiling the kiln wall stops.
 pub const KILN_WALL_GAP: f64 = 90.0;
-/// The glazed ceiling's middle and half width.
-pub const GLAZED_CEILING: (f64, f64) = (900.0, 200.0);
+/// The glazed ceiling's middle and half width, ending short of the cistern.
+pub const GLAZED_CEILING: (f64, f64) = (845.0, 145.0);
 
 /// The furnace's light: above its mouth, so it comes down through the stained glass.
 pub const FURNACE_LIGHT: (f64, f64) = (350.0, -60.0);
-/// Where the water stands: the hall's pool and the cistern, x from and to, and its surface.
-pub const POOL: (f64, f64, f64) = (-1920.0, -980.0, 150.0);
-pub const CISTERN: (f64, f64, f64) = (1000.0, 1920.0, 205.0);
+/// Where the water stands: the hall's pool and the cistern, x from and to, and its surface; each
+/// from or to an end wall's inner face, so no water lies over its rock.
+pub const POOL: (f64, f64, f64) = (-1890.0, -980.0, 150.0);
+pub const CISTERN: (f64, f64, f64) = (1000.0, 1890.0, 205.0);
 /// How deep each water's surface reaches, as its mesh does.
 pub const WATER_DEPTH: f64 = 800.0;
 /// The water surfaces' looks (`docs/spec/water.md`), my judgment for this level: the hall's pool
@@ -284,6 +290,7 @@ const SKY_PATCH: MeshId = MeshId(37);
 const GLAZE: MeshId = MeshId(38);
 const KILN_WALL: MeshId = MeshId(39);
 const BEAM: MeshId = MeshId(40);
+const POOL_LIP: MeshId = MeshId(41);
 
 const SOFT: TextureId = TextureId(1);
 const STONE: TextureId = TextureId(2);
@@ -689,6 +696,18 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             }
             Shape { parts, pen: None }
         }),
+        // The stone lip that holds the hall's pool at its right end: its surface stands above the
+        // next room's floor.
+        (
+            POOL_LIP,
+            rect(
+                POOL.1,
+                POOL.2 - 8.0,
+                POOL.1 + 24.0,
+                240.0,
+                down(140.0, 240.0, [0.34, 0.33, 0.31], [0.10, 0.10, 0.11]),
+            ),
+        ),
         // A rough timber, 1 long and 22 thick, stretched and turned in the near layer.
         (
             BEAM,
@@ -1381,7 +1400,8 @@ impl Build<'_> {
 
     /// Glints along a water surface `(from, to, surface)`, every `step` units, just above its
     /// mesh, so the water mirrors them too; none within `clear` (x from and to), where something
-    /// stands in or floats on the water.
+    /// stands in or floats on the water, and fading out over [`GLINT_CLEAR_FADE`] toward it, so one
+    /// the drifting raft nears dims rather than vanishing from one frame to the next.
     fn water_glints(
         &mut self,
         (from, to, surface): (f64, f64, f64),
@@ -1392,18 +1412,27 @@ impl Build<'_> {
         let mut k = 0;
         let mut x = from + step / 2.0;
         while x < to {
-            let glint = Glint {
-                seed: seed + k,
-                ..WATER_GLINT
-            };
             // Off the even spacing a little, from fixed noise.
             let shift = (noise(x, surface, 1.0, seed) * 2.0 - 1.0) * step * 0.3;
             let at_x = x + shift;
+            let glint_seed = seed + k;
             k += 1;
             x += step;
-            if clear.iter().any(|(a, b)| at_x > *a && at_x < *b) {
+            // How far outside the nearest clear range, 0 inside one.
+            let gap = clear
+                .iter()
+                .map(|(a, b)| (a - at_x).max(at_x - b).max(0.0))
+                .fold(f64::MAX, f64::min);
+            if gap <= 0.0 {
                 continue;
             }
+            let fade = (gap / GLINT_CLEAR_FADE).min(1.0) as f32;
+            let c = WATER_GLINT.color;
+            let glint = Glint {
+                seed: glint_seed,
+                color: Color::linear(c.r * fade, c.g * fade, c.b * fade, c.a),
+                ..WATER_GLINT
+            };
             let at = Transform::at(at_x, surface - 1.0);
             self.scene
                 .add(Pass::World, None, WATER_LAYER + 1, Visual::Glint(glint), at);
@@ -1559,7 +1588,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     let wall_tint = Color::linear(0.9, 0.9, 0.9, 1.0);
     b.bricks(
         WALL_LAYER,
-        ((-1920.0, SCREEN_WALL.0), (-260.0, 300.0)),
+        // From behind the end wall, so the last whole tile ends where the plaster starts.
+        ((-1984.0, SCREEN_WALL.0), (-260.0, 300.0)),
         WALL_BRICK,
         wall_tint,
         |x, y| {
@@ -1571,7 +1601,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     // The playfield's rock: floor, ceiling with its skylights, end walls, the partition.
     // Rock is dark inside under GI (light reaches only its rim), so it takes GI's light only in
     // part and shows its own paint, dim, rather than black.
-    let rock: Vec<MeshId> = [FLOOR, PARTITION_TOP, PARTITION_BOTTOM, STEPS]
+    let rock: Vec<MeshId> = [FLOOR, PARTITION_TOP, PARTITION_BOTTOM, STEPS, POOL_LIP]
         .into_iter()
         .chain(CEILING)
         .chain(END_WALLS)
@@ -1672,8 +1702,18 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     .into_iter()
     .enumerate()
     {
+        // Each ends at the first surface it meets: a slab's top or the pool.
+        let top = ceiling_at(x) - 10.0;
+        let (lean, down) = (math::sin(CRACK_LEAN), math::cos(CRACK_LEAN));
+        let reach = |surface: f64| (surface - top) / down;
+        let length = HALL_SLABS
+            .iter()
+            .map(|(sx, sy)| (sx, reach(sy - 10.0)))
+            .filter(|(sx, t)| (x + t * lean - **sx).abs() < 90.0)
+            .map(|(_, t)| t)
+            .fold(reach(POOL.2), f64::min);
         let crack = Ray {
-            length: 520.0,
+            length,
             widths: (width, width * 3.0),
             softness: 0.9,
             color: Color::linear(1.2, 1.35, 1.6, 1.0),
@@ -1683,8 +1723,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
             density: if NATIVE_MEDIA { 0.002 } else { 0.0 },
         };
         let at = Transform {
-            translation: (x, ceiling_at(x) - 10.0),
-            rotation: std::f64::consts::FRAC_PI_2 - 0.12,
+            translation: (x, top),
+            rotation: std::f64::consts::FRAC_PI_2 - CRACK_LEAN,
             scale: (1.0, 1.0),
         };
         b.scene.add(
@@ -1702,14 +1742,18 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         b.scene
             .add(Pass::World, None, PROP_LAYER, Visual::Ray(seen), at);
         // The crack itself: a slit of sky through the ceiling where the beam starts, leaning
-        // with it.
+        // with it, wholly inside the rock (its bottom above the ceiling's underside across it).
+        let bottom = (0..=4)
+            .map(|j| ceiling_at(x - width / 2.0 + width * j as f64 / 4.0))
+            .fold(f64::MAX, f64::min)
+            - 3.0;
         let slit = Visual::Mesh {
             mesh: SKY_PATCH,
             tint: Color::WHITE,
         };
         let slit_at = Transform {
-            translation: (x - width / 2.0, ceiling_at(x) + 4.0),
-            rotation: -0.12,
+            translation: (x - width / 2.0, bottom),
+            rotation: -CRACK_LEAN,
             scale: (width, 0.12),
         };
         let slit = b
@@ -1808,7 +1852,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
             n += 1;
             // Each bottle its own height, width and place, from fixed noise.
             let jitter = |seed: u32| noise(n as f64 * 7.3, rack, 1.0, seed) * 2.0 - 1.0;
-            let x = rack - 105.0 + 30.0 * k as f64 + 5.0 * jitter(11);
+            // Clear of the brackets' posts at the shelf's ends, which hang into the row below.
+            let x = rack - 91.0 + 26.0 * k as f64 + 5.0 * jitter(11);
             let scale = (1.0 + 0.15 * jitter(12), 1.05 + 0.25 * jitter(13));
             let glass = GiNode::occluder(Occlusion::Transmittance)
                 .albedo(Color::linear(c[0], c[1], c[2], 1.0));
@@ -2168,8 +2213,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     );
 
     // Near the camera: pillars and hanging chains, dark, between the screens.
-    // Clear of each held view's subject.
-    for x in [-2000.0, -800.0, 100.0, 1300.0, 2400.0] {
+    // Clear of each held view's subject. The cistern's stands left of the lantern's whole drift.
+    for x in [-2000.0, -800.0, 100.0, 1200.0, 2400.0] {
         b.mesh(NEAR_LAYER, PILLAR, (x * PARALLAX[3], 0.0), None);
     }
     for (x, y) in [
