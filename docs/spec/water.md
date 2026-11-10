@@ -1,0 +1,63 @@
+# Water
+
+`engine_render::water` (`DECISIONS.md`, "Water reflections and refraction" and "Water: placement,
+ripples and 8-bit"). Pulled forward from 3b-C step 6 for the glassworks proof level. A water
+node's rectangle is the water and its top edge the mirror line: what's already drawn above the
+line is mirrored down into it (screen space, vertical only; things above the screen don't
+reflect), faded with depth, tinted and gloss-blurred. Ripples, closed-form waves from the scene's
+time, bend the reflection and what's seen through the water (refraction).
+
+## The model (step 1)
+
+Everything is in the water node's space: x across, depth y down from the line at y = 0.
+
+- **`Water`** (`Water::new(size)`; `check()`): `size`, the rectangle from the node's origin;
+  `strength` 0 to 1, the reflection at the line; `fade`, the depth over which it falls to 1/e
+  (`f64::INFINITY` for none); `tint`, multiplying the reflection; `gloss`, the blur radius per
+  unit of distance from what's reflected (twice the depth), 0 for a sharp mirror; `ripples`.
+- **`Ripples`** (`Ripples::NONE` for still water): `amplitude` and `wavelength` of the largest
+  wave, its `speed`, and a `seed` picking each wave's direction (±x) and phase. Three waves
+  (`RIPPLE_WAVES`, wavelength and amplitude ×1, ×0.53 and ×0.5, ×0.29 and ×0.25); each travels at
+  `speed` × √(its relative wavelength), as deep-water waves do. Wave i's phase is
+  k·(x − direction·speed·t) + `RIPPLE_DEPTH` (0.35)·k·depth + a seeded phase, k = 2π / wavelength.
+- **`ripple_offset(ripples, x, depth, time)`**: Σ amplitude·sin(phase) down and half that ×
+  cos(phase) across, times a smoothstep fade-in over the first `RIPPLE_EDGE` (4) amplitudes
+  below the line, so the line doesn't tear.
+- **`reflectance(water, depth)`** = strength × e^(−depth / fade), 0 outside the water's depth;
+  **`gloss_radius(water, depth)`** = gloss × 2 × depth.
+- **`mirror_at(water, p, time)`** → `Mirror { source, weight, blur }`: the point mirrored about
+  the line (x + dx, −depth + dy), never below the line, with the reflectance and blur there;
+  `None` outside the water. **`refraction_at`** is the ripple offset there.
+- **`shade(behind, reflected, weight, tint)`**: what's behind, mixed toward reflected × tint by
+  the weight.
+
+My details within the owner's choices: the parameter names and ranges, the three waves and their
+ratios, the depth term, the √wavelength speeds, the fade-in under the line, the exponential fade
+and the gloss growing with the mirrored distance.
+
+## Drawing (step 2)
+
+- **`Visual::Water(Water)`**, a node's visual, world pass only, drawing nothing in the scene itself.
+  Batching gives one `WaterInstance` per checked water node (136 bytes: the quad through the
+  node's affine in viewport pixels; each wave's k, its phase shift at the frame's time, taken
+  modulo 2π on the CPU (`wave_shift`) so f32 keeps it exact, and its amplitude; the node's linear
+  part, carrying ripples to pixels; strength, 1 / fade, gloss in pixels per unit of depth and the
+  ripples' fade-in depth; the tint; the size) in `Batches::water_instances`, in draw order. Water
+  that fails its check is skipped and counted.
+
+The passes (planned):
+
+The mirror pass runs right after the water's layer group, where the distortion resample runs: it
+reflects that group and those behind; groups in front draw over it. Each water group has its own
+half-size `Rg16Float` ripple buffer (not the distortion offsets): refraction resamples the scene
+through it and the mirror bends by it; both drop without float targets. In 8-bit, a frame with
+water makes an `Rgba8` scene target pair and runs the final pass, so the mirror works on every
+backend.
+
+## Tests
+
+`tests/water.rs` (written, not yet run, by the owner's rule): the checks, still water, ripple
+bounds, time and seed, the fade-in under the line, each wave's speed and direction, reflectance
+and fade, gloss, the mirror and its bounds, ripples never pushing the source below the line,
+refraction, shading, wave shifts, the instance's fields and bytes, and water batching as instances
+(world pass only, bad water skipped).

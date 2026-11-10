@@ -204,6 +204,10 @@ pub enum Visual {
     Distortion(Distortion),
     /// Particles from an emitter at the node, in its space (`docs/spec/particles.md`).
     Particles(crate::particles::Emitter),
+    /// Water whose top edge mirrors what its layer group and those behind drew above it, and
+    /// whose ripples bend what's seen through it (`docs/spec/water.md`); nothing in the scene
+    /// itself. World pass only.
+    Water(crate::water::Water),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -861,7 +865,10 @@ impl Scene {
             let sort_root = node.sort_root.unwrap_or(node.parent.is_none());
             let unit = unit.or(if sort_root { Some(point) } else { None });
             // Groups draw nothing, and the screen pass is never lit or bent.
-            let world_only = matches!(node.visual, Visual::Light(_) | Visual::Distortion(_));
+            let world_only = matches!(
+                node.visual,
+                Visual::Light(_) | Visual::Distortion(_) | Visual::Water(_)
+            );
             let light = world_only && pass == Pass::Screen;
             if node.visual != Visual::Group && !light {
                 items.push(DrawItem {

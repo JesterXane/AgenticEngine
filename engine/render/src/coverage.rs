@@ -283,7 +283,11 @@ fn item_cells(
             Some(("ray", cells))
         }
         // Particles move every frame and aren't placed on the grid.
-        Visual::Group | Visual::Light(_) | Visual::Distortion(_) | Visual::Particles(_) => None,
+        Visual::Group
+        | Visual::Light(_)
+        | Visual::Distortion(_)
+        | Visual::Particles(_)
+        | Visual::Water(_) => None,
     }
 }
 

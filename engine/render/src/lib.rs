@@ -41,6 +41,7 @@ pub mod sway;
 pub mod text;
 pub mod timing;
 pub mod transform;
+pub mod water;
 
 /// The pinned wgpu (`=30.0.1`), for code that talks to the GPU directly.
 pub use wgpu;

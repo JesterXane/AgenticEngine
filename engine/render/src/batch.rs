@@ -468,6 +468,9 @@ pub struct Batches {
     pub distortion_instances: Vec<DistortionInstance>,
     /// What the offset buffers draw.
     pub distortion_draws: Vec<Draw>,
+    /// Water nodes ([`crate::water`]), in draw order: each group's ripple pass and mirror draw
+    /// the ones its [`Batches::append`] added.
+    pub water_instances: Vec<crate::water::WaterInstance>,
     /// Outlines and glows, in draw order ([`Source::Halo`] draws index them).
     pub halo_instances: Vec<HaloInstance>,
     /// For each halo, its mesh and zoom bucket, whose bounds the renderer fills in; none for a
@@ -540,6 +543,7 @@ impl Batches {
         self.distortion_draws
             .extend(other.distortion_draws.into_iter().map(shift));
         self.distortion_instances.extend(other.distortion_instances);
+        self.water_instances.extend(other.water_instances);
         self.instances.extend(other.instances);
         self.text_instances.extend(other.text_instances);
         self.light_instances.extend(other.light_instances);
@@ -886,6 +890,15 @@ fn batch_items<'a>(
                 }
                 Visual::Distortion(distortion) => {
                     push_distortion(out, &distortion, node, time, region);
+                    continue;
+                }
+                Visual::Water(water) => {
+                    if water.check().is_err() {
+                        out.stats.skipped += 1;
+                        continue;
+                    }
+                    let instance = crate::water::water_instance(&water, node, time);
+                    out.water_instances.push(instance);
                     continue;
                 }
                 Visual::Particles(emitter) => {
