@@ -476,6 +476,23 @@ impl Market {
         self.manual
     }
 
+    /// Whether the timeline holds the world still this tick: after the diff and after the resumed
+    /// steps, while nothing is scrubbed.
+    pub fn is_holding(&self) -> bool {
+        let t = self.tick;
+        !self.manual
+            && self.shown.is_none()
+            && ((t > FORWARD_TICK && t <= RESUME_TICK) || (RESUMED_END..END_TICK).contains(&t))
+    }
+
+    /// The step of what's shown: the scrubbed snapshot's, or the live world's.
+    pub fn shown_step(&self) -> u64 {
+        match &self.shown {
+            Some((world, _)) => world.step(),
+            None => self.world.step(),
+        }
+    }
+
     /// The walkers shown: the live world's, or the scrubbed snapshot's.
     pub fn walkers(&self) -> &[Shown] {
         &self.walkers

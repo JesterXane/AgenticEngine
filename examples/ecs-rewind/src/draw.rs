@@ -46,7 +46,7 @@ pub const PANEL_ROOM: f64 = PANEL.2 - 24.0;
 pub const PANEL_LINES: usize = 33;
 
 const WALKER: f64 = 6.0;
-const GOOD: f64 = 3.0;
+const GOOD: f64 = 4.0;
 /// The panels' shade.
 const SHADE: [f32; 3] = [0.03, 0.033, 0.045];
 /// Each role's colour, in linear light.
@@ -54,7 +54,7 @@ pub const VILLAGER: [f32; 3] = [0.35, 0.85, 0.4];
 pub const MERCHANT: [f32; 3] = [1.0, 0.78, 0.15];
 pub const GUARD: [f32; 3] = [0.25, 0.65, 1.0];
 /// Each kind of good's colour: crate, sack and stall.
-pub const GOODS: [[f32; 3]; 3] = [[0.30, 0.20, 0.12], [0.26, 0.24, 0.18], [0.22, 0.14, 0.16]];
+pub const GOODS: [[f32; 3]; 3] = [[0.45, 0.30, 0.17], [0.38, 0.36, 0.27], [0.36, 0.22, 0.26]];
 /// The timeline's bars: deltas in cyan, bases in orange, apart from the merchants' gold, the head in
 /// white.
 pub const DELTA_BAR: [f32; 3] = [0.2, 0.75, 0.95];
@@ -71,6 +71,7 @@ const CAPTION_TEXT: TextId = TextId(2);
 const PANEL_TITLE_TEXT: TextId = TextId(3);
 const PANEL_TEXT: TextId = TextId(4);
 const TIMELINE_TEXT: TextId = TextId(5);
+const LEGEND_TEXT: TextId = TextId(6);
 
 const METRICS: &str = include_str!("../../../assets/fonts/noto-sans.msdf.txt");
 const PAGE: &[u8] = include_bytes!("../../../assets/fonts/noto-sans-0.msdf.png");
@@ -125,7 +126,7 @@ pub fn bar_rects(bars: &[Bar], capacity: usize) -> Vec<(f64, f64, f64, f64)> {
 }
 
 /// Lines no wider than `width` characters: broken at spaces, and a word longer than a line, as JSON
-/// often is, broken wherever it reaches the edge.
+/// often is, broken after a comma.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut out = Vec::new();
@@ -142,14 +143,18 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
             if used > 0 {
                 out.push(std::mem::take(&mut current));
             }
-            let mut pieces = word.chunks(width).peekable();
-            while let Some(piece) = pieces.next() {
-                if pieces.peek().is_some() {
-                    out.push(piece.iter().collect());
-                } else {
-                    current = piece.iter().collect();
-                }
+            // A word longer than a line, as JSON is, breaks after its last comma that fits, so
+            // numbers and names stay whole, and only where there's none, at the edge.
+            let mut rest: &[char] = &word;
+            while rest.len() > width {
+                let cut = rest[..width]
+                    .iter()
+                    .rposition(|c| *c == ',')
+                    .map_or(width, |i| i + 1);
+                out.push(rest[..cut].iter().collect());
+                rest = &rest[cut..];
             }
+            current = rest.iter().collect();
         }
         out.push(current);
     }
@@ -192,7 +197,11 @@ pub fn diff_summary(diff: &str) -> String {
         if empty("spawned") { "none" } else { "some" },
         if empty("despawned") { "none" } else { "some" },
         diff.len(),
-        diff.chars().take(1_200).collect::<String>()
+        if diff.chars().count() > 1_200 {
+            format!("{}...", diff.chars().take(1_200).collect::<String>())
+        } else {
+            diff.to_owned()
+        }
     )
 }
 
@@ -222,7 +231,10 @@ pub fn panel(market: &Market) -> (String, String) {
     }
     if tick < 300 {
         let goods = if tick >= crate::sim::GOODS_TICK {
-            format!("{} Goods in one spawn_template call", crate::sim::GOODS)
+            format!(
+                "{} Goods in one spawn_template call. The tall delta after it holds the goods' new chunks; after that, deltas hold only the walkers' chunks",
+                crate::sim::GOODS
+            )
         } else {
             "the goods come at tick 60".to_owned()
         };
@@ -272,7 +284,11 @@ pub fn panel(market: &Market) -> (String, String) {
         );
         return (
             format!("Diff: step {from} to step {to}"),
-            diff_summary(market.diff().unwrap_or("")),
+            format!(
+                "the JSON's from and to are places in the ring: {} is step {from}, {newest} is step {to}\n\n{}",
+                newest.saturating_sub(SCRUB_BACK),
+                diff_summary(market.diff().unwrap_or(""))
+            ),
         );
     }
     if tick < SAVE_TICK {
@@ -282,7 +298,7 @@ pub fn panel(market: &Market) -> (String, String) {
         return (
             "Resume: a different future".to_owned(),
             format!(
-                "resumed from step {}, dropping the {} snapshots after it\nthe festival is on now: everyone heads for the middle\n\nstep {}, hash {:016x}\nthe first timeline at step {}: {}\n\n{ring_line}",
+                "resumed from step {}, dropping the {} snapshots after it\nthe festival is on now: everyone heads for the middle\n\nstep {}, hash {:016x}\nthe first timeline at step {}: {}\nthey {}\n\nthe base at step {} begins the resumed timeline: a restored world lays its chunks out afresh, so its first snapshot is a base\n\n{ring_line}",
                 resumed.from_step,
                 resumed.dropped,
                 market.step_number(),
@@ -290,7 +306,13 @@ pub fn panel(market: &Market) -> (String, String) {
                 resumed.from_step + crate::sim::RESUMED_STEPS,
                 resumed
                     .original_end
-                    .map_or("-".to_owned(), |h| format!("{h:016x}"))
+                    .map_or("-".to_owned(), |h| format!("{h:016x}")),
+                if resumed.original_end == Some(market.hash()) {
+                    "are the same"
+                } else {
+                    "differ"
+                },
+                resumed.from_step + 1
             ),
         );
     }
@@ -329,24 +351,45 @@ pub fn timeline_text(market: &Market) -> String {
         .and_then(|i| bars.get(i))
         .map_or("live".to_owned(), |b| format!("step {}", b.step));
     format!(
-        "rewind ring: steps {first} to {last}, a bar per snapshot, its height the rows held (orange: bases); head: {head}"
+        "rewind ring: steps {first} to {last}, a bar per snapshot, its height the rows held (cyan: deltas; orange: bases; white: the scrub head); head: {head}"
     )
 }
 
 /// What the caption under the title says: the stage, and what's shown.
 pub fn caption(market: &Market) -> String {
+    let step = market.shown_step();
     let shown = if market.head().is_some() {
-        "a scrubbed snapshot"
+        format!("showing step {step}, restored from the ring")
+    } else if market.is_holding() {
+        format!("the live market, held at step {step}")
     } else {
-        "the live market"
+        format!("the live market at step {step}")
     };
     format!(
-        "{}: tick {}, {shown}, {} walkers, {} goods",
-        stage_at(market.tick()),
+        "{}: timeline tick {}; {shown}; {} walkers, {} goods",
+        stage_title(market.tick()),
         market.tick(),
         market.walkers().len(),
         market.goods().len()
     )
+}
+
+/// A stage's name as the caption gives it.
+pub fn stage_title(tick: u64) -> &'static str {
+    match stage_at(tick) {
+        "1-market-fills" => "Stage 1, the market fills",
+        "2-live" => "Stage 2, live",
+        "3-scrubbed-back" => "Stage 3, scrubbed back",
+        "4-scrubbed-forward" => "Stage 4, scrubbed forward",
+        "5-diff" => "Stage 5, diff",
+        "6-resumed" => "Stage 6, resumed",
+        _ => "Stage 7, save, migrate, lint",
+    }
+}
+
+/// What the line under the floor says the colours are.
+pub fn legend_text() -> &'static str {
+    "walkers: green villagers, gold merchants, blue guards; goods (squares): tan crates, olive sacks, mauve stalls"
 }
 
 fn sprite(texture: TextureId, size: (f64, f64), anchor: (f64, f64), tint: Color) -> Visual {
@@ -426,7 +469,8 @@ pub struct RewindView {
     /// How many goods were last placed, so they're placed again only when that changes.
     goods_placed: usize,
     bars: Vec<Handle>,
-    head: Handle,
+    /// The scrub head: a line through the bars, and a dot under them.
+    head: [Handle; 2],
 }
 
 impl Default for RewindView {
@@ -465,14 +509,30 @@ impl RewindView {
                 at(left, top),
             );
         }
-        let head = scene.add(
-            Pass::Screen,
-            None,
-            3,
-            sprite(SOLID, (2.0, TIMELINE.3 - 34.0), (0.5, 0.0), color(HEAD, 1.0)),
-            Transform::IDENTITY,
+        let head = [
+            scene.add(
+                Pass::Screen,
+                None,
+                3,
+                sprite(SOLID, (3.0, TIMELINE.3 - 40.0), (0.5, 0.0), color(HEAD, 1.0)),
+                Transform::IDENTITY,
+            ),
+            scene.add(
+                Pass::Screen,
+                None,
+                3,
+                sprite(DOT, (9.0, 9.0), (0.5, 0.5), color(HEAD, 1.0)),
+                Transform::IDENTITY,
+            ),
+        ];
+        for handle in head {
+            scene.set_visible(handle, false);
+        }
+        text(
+            &mut scene,
+            LEGEND_TEXT,
+            (FLOOR.0 + 10.0, FLOOR.1 + FLOOR.3 + 8.0),
         );
-        scene.set_visible(head, false);
         RewindView {
             scene,
             walkers: Vec::new(),
@@ -587,11 +647,17 @@ impl RewindView {
         }
         match market.head().and_then(|i| rects.get(i)) {
             Some((x, _, w, _)) => {
-                scene.teleport(self.head, at(x + w / 2.0, TIMELINE.1 + 28.0));
-                scene.set_visible(self.head, true);
+                let middle = x + w / 2.0;
+                scene.teleport(self.head[0], at(middle, TIMELINE.1 + 30.0));
+                scene.teleport(self.head[1], at(middle, TIMELINE.1 + TIMELINE.3 - 5.0));
+                for handle in self.head {
+                    scene.set_visible(handle, true);
+                }
             }
             None => {
-                scene.set_visible(self.head, false);
+                for handle in self.head {
+                    scene.set_visible(handle, false);
+                }
             }
         }
     }
@@ -608,6 +674,7 @@ impl RewindView {
             TextSpec::new(FONT, &timeline_text(market), 16.0),
         )?;
         renderer.set_text(CAPTION_TEXT, TextSpec::new(FONT, &caption(market), 18.0))?;
+        renderer.set_text(LEGEND_TEXT, TextSpec::new(FONT, legend_text(), 15.0))?;
         Ok(())
     }
 }

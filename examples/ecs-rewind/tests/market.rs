@@ -1,7 +1,9 @@
 //! The Rewind showcase's timeline, headless (`DECISIONS.md`, "ECS Phase 3 showcase, Rewind, step 13"):
 //! each stage shows its feature working, the panels fit, and the same timeline gives the same hashes.
 
-use ecs_rewind::draw::{PANEL_ROOM, PANEL_SIZE, PANEL_WRAP, fit, panel, text_width, wrap};
+use ecs_rewind::draw::{
+    PANEL_ROOM, PANEL_SIZE, PANEL_WRAP, caption, fit, panel, text_width, wrap,
+};
 use ecs_rewind::sim::{
     GOODS, Market, RESUMED_STEPS, Role, SCRUB_BACK, STAGES, WALKERS, migrate_v1,
 };
@@ -73,6 +75,7 @@ fn each_stage_shows_its_feature_working() {
     let step = market.rewind().step_at(head).unwrap();
     assert_eq!(step, live_step - SCRUB_BACK as u64);
     assert_eq!(Some(market.hash()), market.recorded_hash(step));
+    assert!(caption(&market).contains(&format!("showing step {step}, restored")));
     panel_fits(&market);
     hashes.push(market.hash());
 
@@ -112,6 +115,12 @@ fn each_stage_shows_its_feature_working() {
     assert!(checked.lint.starts_with("reflection lint: 1 finding\n"), "{}", checked.lint);
     assert!(checked.lint.contains("- skipped field `Stride.bumps`: "), "{}", checked.lint);
     assert!(checked.lint.ends_with("opaque on purpose: DrawCache\n"), "{}", checked.lint);
+    // The timeline holds the world still here, and the caption says so.
+    assert!(
+        caption(&market).contains(&format!("held at step {}", market.step_number())),
+        "{}",
+        caption(&market)
+    );
     panel_fits(&market);
     hashes.push(market.hash());
 
@@ -148,6 +157,11 @@ fn long_lines_break_at_the_panels_width() {
         [PANEL_WRAP, PANEL_WRAP, 3]
     );
     assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+    // JSON breaks after a comma, so a number stays whole.
+    assert_eq!(
+        wrap(r#"{"a":1,"b":-211.639}"#, 14),
+        [r#"{"a":1,"#, r#""b":-211.639}"#]
+    );
     assert!(wrap("", 7).is_empty());
     assert_eq!(wrap("a\n\nb", 7), ["a", "", "b"]);
     let many = "a\n".repeat(50);
