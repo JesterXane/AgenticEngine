@@ -208,6 +208,9 @@ pub enum Visual {
     /// whose ripples bend what's seen through it (`docs/spec/water.md`); nothing in the scene
     /// itself. World pass only.
     Water(crate::water::Water),
+    /// A twinkling sparkle at the node, as bright as the light where it stands
+    /// (`docs/spec/glints.md`).
+    Glint(crate::glint::Glint),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

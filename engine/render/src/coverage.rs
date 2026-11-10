@@ -287,7 +287,8 @@ fn item_cells(
         | Visual::Light(_)
         | Visual::Distortion(_)
         | Visual::Particles(_)
-        | Visual::Water(_) => None,
+        | Visual::Water(_)
+        | Visual::Glint(_) => None,
     }
 }
 

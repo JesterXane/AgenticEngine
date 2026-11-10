@@ -13,6 +13,7 @@ pub mod finish;
 pub mod flipbook;
 pub mod fog;
 pub mod gi;
+pub mod glint;
 pub mod glyphs;
 pub mod gpu;
 pub mod groups;

@@ -44,6 +44,29 @@ My details within the owner's choices: GI's highlight as the light-weighted mean
 16 directions (a sharp gloss shows its bins' steps more than a soft one), the height shadow
 applied to it, and the node's lit amount scaling it.
 
+## Glint sprites (step 3)
+
+`DECISIONS.md`, "Glint sprites". `engine_render::glint`, the CPU reference, and `Visual::Glint`:
+- **`Glint { size, color, rate, low, seed }`** (`Glint::new(size, seed)`; `check()`: size and
+  rate above 0, low 0 to 1, colour finite and at least 0): its rays' reach tip to tip, its colour
+  at full twinkle, twinkles a second, its brightness between, and its rhythm's seed.
+- **`twinkle(glint, time)`**: low + (1 − low) × ((1 − cos 2πf) / 2)³, f the fraction of time ×
+  its rate (varied by up to `GLINT_RATE_SPREAD`, 30%, by the seed) plus a seeded phase. Closed
+  form: no state, replays exactly.
+- **`glint_shape(p)`**, p in its half-size from its middle: the larger of a soft core,
+  (1 − (r / `GLINT_CORE`)²)² with `GLINT_CORE` 0.2, and two cross rays fading as (1 − |along|)²,
+  each `GLINT_RAY` (0.12) × that wide either side, softened across by a smoothstep.
+- **Drawing:** batching gives one `GlintInstance` (56 bytes: its square in viewport pixels, its
+  colour × its twinkle at the frame's time, and its layer's ambient and lit amount) per checked
+  glint, in `Batches::glint_instances`, drawn in order with the other items as `Source::Glints`
+  (`Kind::Glints`, and velocity and count kinds writing no motion). The shader draws the shape ×
+  the colour through `lit`, so it shines as the light where it stands (ambient seen, lights and
+  GI's read; at its own colour on unlit layers and the screen pass), added (alpha 0).
+- **GI:** glints have no GI role; they add nothing.
+
+My details within the owner's choices: the twinkle's cubed raised cosine and the rate's spread,
+the shape's core and ray sizes, and the twinkle taken on the CPU at batching.
+
 ## Tests
 
 `tests/light.rs` (written, not run, by the owner's rule): the gloss's checks and its reaching the
@@ -52,3 +75,7 @@ cancelling), and point specular only on mapped, non-emissive texels in the light
 `tests/batch.rs`: the instance's 152 bytes in order and a node's gloss reaching its instance.
 `tests/gpu.rs`: `gloss_adds_a_highlight_where_the_sphere_faces_halfway_to_the_lamp` (six-way and
 normal art, 8-bit and HDR: brighter at the highlight, unchanged on the far side and off the sphere).
+`tests/glint.rs` (written, not run): the checks, the twinkle's range, period within the rate's
+spread and seed, the shape's core, rays and cross, the instance, and batching as glint draws.
+`tests/gpu.rs`: `a_glint_shines_as_the_light_where_it_stands` (8-bit and HDR: bright at the core
+and along both rays under full ambient, nothing off the cross, nothing in the dark).

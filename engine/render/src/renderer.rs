@@ -3037,6 +3037,75 @@ fn particle_color(in: Out) -> vec4<f32> {
     return with_velocity(lit(particle_color(in), in.light, in.position), vec2(0.0));
 }
 "#;
+/// Glint sprites ([`crate::glint`], `docs/spec/glints.md`): each a square over the glint, its
+/// shape ([`crate::glint::glint_shape`]) × its twinkled colour, lit by `lit` (the light where it
+/// stands), added (alpha 0). They write no motion.
+fn glint_shader() -> String {
+    format!(
+        r#"
+struct Globals {{ viewport: vec2<f32>, ramp_rows: f32, light: f32 }};
+@group(0) @binding(0) var<uniform> globals: Globals;
+
+const GLINT_CORE: f32 = {core:?};
+const GLINT_RAY: f32 = {ray:?};
+
+struct Instance {{
+    @location(0) linear: vec4<f32>,
+    @location(1) offset: vec2<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) light: vec4<f32>,
+}};
+struct Out {{
+    @builtin(position) position: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
+    @location(2) @interpolate(flat) light: vec4<f32>,
+}};
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {{
+    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    let p = i.linear.xy * corner.x + i.linear.zw * corner.y + i.offset;
+    var out: Out;
+    out.position = vec4(p.x / globals.viewport.x * 2.0 - 1.0, 1.0 - p.y / globals.viewport.y * 2.0, 0.0, 1.0);
+    out.local = corner * 2.0 - 1.0;
+    out.color = i.color;
+    out.light = i.light;
+    return out;
+}}
+
+fn glint_ray(along: f32, across: f32) -> f32 {{
+    let length = max(1.0 - abs(along), 0.0);
+    let width = GLINT_RAY * length;
+    if width <= 0.0 {{
+        return 0.0;
+    }}
+    return length * length * smoothstep(0.0, 1.0, 1.0 - abs(across) / width);
+}}
+
+fn glint_shape(p: vec2<f32>) -> f32 {{
+    let r2 = dot(p, p) / (GLINT_CORE * GLINT_CORE);
+    let core = select(0.0, (1.0 - r2) * (1.0 - r2), r2 < 1.0);
+    return max(core, max(glint_ray(p.x, p.y), glint_ray(p.y, p.x)));
+}}
+
+fn glint_color(in: Out) -> vec4<f32> {{
+    let c = lit(vec4(in.color.rgb * glint_shape(in.local), 1.0), in.light, in.position);
+    return vec4(c.rgb, 0.0);
+}}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {{
+    return glint_color(in);
+}}
+
+@fragment fn fs_velocity(in: Out) -> WithVelocity {{
+    return with_velocity(glint_color(in), vec2(0.0));
+}}
+"#,
+        core = crate::glint::GLINT_CORE as f32,
+        ray = crate::glint::GLINT_RAY as f32,
+    )
+}
+
 /// Glowing particles in GI's inject pass: what they add, scaled by their GI strength; they block
 /// nothing.
 const PARTICLE_GI_FS: &str = r#"
@@ -4300,6 +4369,11 @@ enum Kind {
     VelParticles,
     CountParticles,
     GiParticles(GiTarget),
+    /// Glint sprites and their velocity and count kinds (`docs/spec/glints.md`); they add
+    /// nothing to GI.
+    Glints,
+    VelGlints,
+    CountGlints,
     /// A GI debug view in place of a group's items: a target as it is, or the distance field.
     GiView,
     GiFieldView,
@@ -4370,26 +4444,29 @@ const GI_HEIGHTS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// GI's albedo and transmittance targets, and its emission where `Rgba16Float` doesn't render.
 const GI_8BIT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-const ITEM_KINDS: [Kind; 5] = [
+const ITEM_KINDS: [Kind; 6] = [
     Kind::Sprites,
     Kind::Meshes,
     Kind::Text,
     Kind::Rays,
     Kind::Particles,
+    Kind::Glints,
 ];
-const VELOCITY_KINDS: [Kind; 5] = [
+const VELOCITY_KINDS: [Kind; 6] = [
     Kind::VelSprites,
     Kind::VelMeshes,
     Kind::VelText,
     Kind::VelRays,
     Kind::VelParticles,
+    Kind::VelGlints,
 ];
-const COUNT_KINDS: [Kind; 5] = [
+const COUNT_KINDS: [Kind; 6] = [
     Kind::CountSprites,
     Kind::CountMeshes,
     Kind::CountText,
     Kind::CountRays,
     Kind::CountParticles,
+    Kind::CountGlints,
 ];
 const LIGHT_KINDS: [Kind; 4] = [
     Kind::LightSprites,
@@ -5140,6 +5217,8 @@ struct Resources<'a> {
     /// sampler) by page, or the white texel for dots.
     particle_instances: &'a wgpu::Buffer,
     particle_slots: &'a [u32],
+    /// Glint sprites (`docs/spec/glints.md`).
+    glint_instances: &'a wgpu::Buffer,
     particle_pages: &'a HashMap<u32, wgpu::BindGroup>,
     particle_dots: &'a wgpu::BindGroup,
 }
@@ -5206,6 +5285,9 @@ impl Resources<'_> {
                         | Kind::VelParticles
                         | Kind::CountParticles
                         | Kind::GiParticles(_)
+                        | Kind::Glints
+                        | Kind::VelGlints
+                        | Kind::CountGlints
                 );
                 if let (Some(light), true) = (setup.light, reads_light) {
                     pass.set_bind_group(2, light, &[]);
@@ -5233,11 +5315,13 @@ impl Resources<'_> {
             (true, _, Kind::Text) => Kind::CountText,
             (true, _, Kind::Rays) => Kind::CountRays,
             (true, _, Kind::Particles) => Kind::CountParticles,
+            (true, _, Kind::Glints) => Kind::CountGlints,
             (_, true, Kind::Sprites) => Kind::VelSprites,
             (_, true, Kind::Meshes) => Kind::VelMeshes,
             (_, true, Kind::Text) => Kind::VelText,
             (_, true, Kind::Rays) => Kind::VelRays,
             (_, true, Kind::Particles) => Kind::VelParticles,
+            (_, true, Kind::Glints) => Kind::VelGlints,
             (_, _, kind) => kind,
         };
         let gi = |kind: Kind| match (setup.gi, kind) {
@@ -5267,6 +5351,7 @@ impl Resources<'_> {
                 Source::Distort | Source::DistortPage(_) => "distortion",
                 Source::Halo => "halos",
                 Source::Particles(_) => "particles",
+                Source::Glints => "glints",
             };
             let query = timer.begin(label, pass, parent);
             match draw.source {
@@ -5390,6 +5475,18 @@ impl Resources<'_> {
                         );
                         let stride = LIGHT_INSTANCE_BYTES;
                         let slice = instance_slice(self.light_instances, &draw.instances, stride);
+                        pass.set_vertex_buffer(0, slice);
+                        pass.draw(0..4, 0..count);
+                    }
+                }
+                Source::Glints => {
+                    // Glints aren't lights; light passes skip them. They read no art: the
+                    // white texel stands in for the page.
+                    if items {
+                        bind(pass, gi(moving(Kind::Glints)));
+                        pass.set_bind_group(1, self.particle_dots, &[]);
+                        let stride = crate::glint::GLINT_INSTANCE_BYTES;
+                        let slice = instance_slice(self.glint_instances, &draw.instances, stride);
                         pass.set_vertex_buffer(0, slice);
                         pass.draw(0..4, 0..count);
                     }
@@ -5554,6 +5651,7 @@ pub struct Renderer {
     particle_instances: Option<wgpu::Buffer>,
     particle_slots: Vec<u32>,
     particle_pages: HashMap<u32, wgpu::BindGroup>,
+    glint_instances: Option<wgpu::Buffer>,
     particle_dots: Option<wgpu::BindGroup>,
     hdr: bool,
     /// HDR display output's levels, when on: the output target is then `HDR_OUTPUT_FORMAT`.
@@ -6082,6 +6180,7 @@ impl Renderer {
             ray_instances: None,
             particle_instances: None,
             particle_slots: Vec::new(),
+            glint_instances: None,
             particle_pages: HashMap::new(),
             particle_dots: None,
             hdr: hdr_support(gpu, samples).is_ok(),
@@ -6260,6 +6359,9 @@ impl Renderer {
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
         ];
         let gi_mark_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32];
+        let glint_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4
+        ];
         let water_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
             5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4
@@ -6365,6 +6467,7 @@ impl Renderer {
             Kind::CountText => (Kind::Text, true),
             Kind::CountRays => (Kind::Rays, true),
             Kind::CountParticles => (Kind::Particles, true),
+            Kind::CountGlints => (Kind::Glints, true),
             other => (other, false),
         };
         let (kind, velocity) = match kind {
@@ -6374,6 +6477,7 @@ impl Renderer {
             Kind::VelRays => (Kind::Rays, true),
             Kind::VelHalos => (Kind::Halos, true),
             Kind::VelParticles => (Kind::Particles, true),
+            Kind::VelGlints => (Kind::Glints, true),
             other => (other, false),
         };
         let requested = match (velocity, kind) {
@@ -6382,6 +6486,7 @@ impl Renderer {
             (true, Kind::Text) => Kind::VelText,
             (true, Kind::Halos) => Kind::VelHalos,
             (true, Kind::Particles) => Kind::VelParticles,
+            (true, Kind::Glints) => Kind::VelGlints,
             (true, _) => Kind::VelRays,
             (false, other) => other,
         };
@@ -6425,6 +6530,10 @@ impl Renderer {
             Kind::Particles => {
                 format!("{PARTICLE_SHADER}{LIGHT_SHADER}{VELOCITY_SHADER}{COUNT_FS}")
             }
+            Kind::Glints => format!(
+                "{}{LIGHT_SHADER}{VELOCITY_SHADER}{COUNT_FS}",
+                glint_shader()
+            ),
             Kind::Heat => format!("{OFFSCREEN_SHADER}{}", heat_fs()),
             Kind::MotionTiles => format!("{OFFSCREEN_SHADER}{}", motion_max_fs(MOTION_TILE, 0)),
             Kind::MotionNeighbors => format!("{OFFSCREEN_SHADER}{}", motion_max_fs(1, 1)),
@@ -6468,7 +6577,9 @@ impl Renderer {
             | Kind::GiRays(_)
             | Kind::VelParticles
             | Kind::CountParticles
-            | Kind::GiParticles(_) => {
+            | Kind::GiParticles(_)
+            | Kind::VelGlints
+            | Kind::CountGlints => {
                 unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
@@ -6800,6 +6911,21 @@ impl Renderer {
                 blend: Some(ADD),
                 samples,
             },
+            Kind::Glints => PipelineDesc {
+                label: "glints",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: &item_layouts(&self.page_layout),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: crate::glint::GLINT_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &glint_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: over,
+                samples,
+            },
             Kind::Particles => PipelineDesc {
                 label: "particles",
                 entry: "fs",
@@ -6853,7 +6979,9 @@ impl Renderer {
             | Kind::GiRays(_)
             | Kind::VelParticles
             | Kind::CountParticles
-            | Kind::GiParticles(_) => {
+            | Kind::GiParticles(_)
+            | Kind::VelGlints
+            | Kind::CountGlints => {
                 unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::DistortProcedural | Kind::DistortTexture => PipelineDesc {
@@ -10108,6 +10236,7 @@ impl Renderer {
             mask_instances: self.mask_instances.as_ref().unwrap(),
             particle_instances: self.particle_instances.as_ref().unwrap(),
             particle_slots: &self.particle_slots,
+            glint_instances: self.glint_instances.as_ref().unwrap(),
             particle_pages: &self.particle_pages,
             particle_dots: self.particle_dots.as_ref().unwrap(),
         };
@@ -11253,6 +11382,12 @@ impl Renderer {
         let stride = crate::batch::PARTICLE_INSTANCE_BYTES;
         upload_instances(gpu, &mut self.particle_instances, &bytes, stride);
         self.particle_slots.clone_from(&batches.particle_slots);
+        let mut bytes = Vec::new();
+        for instance in &batches.glint_instances {
+            instance.write(&mut bytes);
+        }
+        let stride = crate::glint::GLINT_INSTANCE_BYTES;
+        upload_instances(gpu, &mut self.glint_instances, &bytes, stride);
         self.particle_art(gpu, batches);
         let mut bytes = Vec::new();
         for instance in &batches.distortion_instances {
@@ -11369,6 +11504,7 @@ impl Renderer {
             mask_instances: self.mask_instances.as_ref().unwrap(),
             particle_instances: self.particle_instances.as_ref().unwrap(),
             particle_slots: &self.particle_slots,
+            glint_instances: self.glint_instances.as_ref().unwrap(),
             particle_pages: &self.particle_pages,
             particle_dots: self.particle_dots.as_ref().unwrap(),
         };

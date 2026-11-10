@@ -288,6 +288,8 @@ pub enum Source {
     /// Particle emitters ([`Batches::particle_instances`]), their art on this atlas page, or
     /// [`PARTICLE_DOTS`] for soft dots.
     Particles(u32),
+    /// Glint sprites ([`crate::glint`]), in [`Batches::glint_instances`].
+    Glints,
 }
 
 /// The smallest a particle draws in GI's inject pass, in GI texels, so a glowing one doesn't ring
@@ -474,6 +476,8 @@ pub struct Batches {
     /// Water nodes ([`crate::water`]), in draw order: each group's ripple pass and mirror draw
     /// the ones its [`Batches::append`] added.
     pub water_instances: Vec<crate::water::WaterInstance>,
+    /// Glint sprites ([`crate::glint`]), drawn by [`Source::Glints`] draws.
+    pub glint_instances: Vec<crate::glint::GlintInstance>,
     /// Outlines and glows, in draw order ([`Source::Halo`] draws index them).
     pub halo_instances: Vec<HaloInstance>,
     /// For each halo, its mesh and zoom bucket, whose bounds the renderer fills in; none for a
@@ -515,6 +519,7 @@ impl Batches {
             self.distortion_instances.len() as u32,
             self.halo_instances.len() as u32,
             self.particle_instances.len() as u32,
+            self.glint_instances.len() as u32,
         );
         let shift = |mut draw: Draw| {
             let base = match draw.source {
@@ -525,6 +530,7 @@ impl Batches {
                 Source::Distort | Source::DistortPage(_) => bases.4,
                 Source::Halo => bases.5,
                 Source::Particles(_) => bases.6,
+                Source::Glints => bases.7,
             };
             draw.instances = draw.instances.start + base..draw.instances.end + base;
             draw
@@ -553,6 +559,7 @@ impl Batches {
         self.ray_instances.extend(other.ray_instances);
         self.particle_instances.extend(other.particle_instances);
         self.particle_slots.extend(other.particle_slots);
+        self.glint_instances.extend(other.glint_instances);
         self.stats.draws += other.stats.draws;
         self.stats.mesh_draws += other.stats.mesh_draws;
         self.stats.instances += other.stats.instances;
@@ -895,6 +902,17 @@ fn batch_items<'a>(
                 }
                 Visual::Distortion(distortion) => {
                     push_distortion(out, &distortion, node, time, region);
+                    continue;
+                }
+                Visual::Glint(glint) => {
+                    if glint.check().is_err() {
+                        out.stats.skipped += 1;
+                        continue;
+                    }
+                    let n = out.glint_instances.len() as u32;
+                    let instance = crate::glint::glint_instance(&glint, node, time, shading.light);
+                    out.glint_instances.push(instance);
+                    push_draw(&mut out.draws, Source::Glints, n);
                     continue;
                 }
                 Visual::Water(water) => {

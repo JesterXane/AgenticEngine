@@ -4227,3 +4227,65 @@ fn gloss_adds_a_highlight_where_the_sphere_faces_halfway_to_the_lamp() {
         }
     }
 }
+
+/// A steady glint (no twinkle) 24 across at the middle of a 64 × 64 frame over black, on a lit
+/// layer under `ambient` (`docs/spec/glints.md`).
+fn draw_glint(r: Rasterizer, hdr: bool, ambient: f32) -> Vec<u8> {
+    use engine_render::glint::Glint;
+    use engine_render::light::LightRange;
+    use engine_render::scene::{Pass, Scene, View, Visual};
+    use engine_render::transform::Transform;
+    let gpu = gpu(r).unwrap();
+    let size = (64, 64);
+    let target = Target::new(&gpu, size);
+    let mut renderer = common::renderer(&gpu, 1);
+    renderer.set_hdr(&gpu, hdr).unwrap();
+    let mut scene = Scene::default();
+    common::untoned(&mut scene);
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
+    let light = Color::linear(ambient, ambient, ambient, 1.0);
+    scene
+        .teleport_lighting(vec![LightRange::new(0..=0, light)])
+        .unwrap();
+    let glint = Glint {
+        low: 1.0,
+        ..Glint::new(24.0, 4)
+    };
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Glint(glint),
+        Transform::IDENTITY,
+    );
+    let viewport = (size.0 as f64, size.1 as f64);
+    renderer.render(
+        &gpu,
+        &scene.frame(1.0, viewport),
+        viewport,
+        &target,
+        Color::BLACK,
+    );
+    block_on(read_rgba(&gpu, &target)).unwrap()
+}
+
+#[test]
+fn a_glint_shines_as_the_light_where_it_stands() {
+    for r in native() {
+        for hdr in [false, true] {
+            let at = |rgba: &[u8], x: usize, y: usize| rgba[4 * (y * 64 + x)];
+            let lit = draw_glint(r, hdr, 1.0);
+            let case = format!("{r:?} hdr {hdr}");
+            assert!(
+                at(&lit, 32, 32) > 200,
+                "{case}: the core reads {}",
+                at(&lit, 32, 32)
+            );
+            assert!(at(&lit, 38, 32) > 0, "{case}: along a ray");
+            assert!(at(&lit, 32, 38) > 0, "{case}: along the other ray");
+            assert_eq!(at(&lit, 40, 40), 0, "{case}: off the cross");
+            let dark = draw_glint(r, hdr, 0.0);
+            assert_eq!(at(&dark, 32, 32), 0, "{case}: in the dark, nothing");
+        }
+    }
+}

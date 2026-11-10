@@ -57,6 +57,7 @@ fn describe_pass(name: &str, pass: &PassFrame, lines: &mut Vec<String>) {
             Visual::Distortion(d) => (format!("distortion {}", distortion_kind(d)), Color::WHITE),
             Visual::Particles(e) => (format!("particles seed {} slots {}", e.seed, e.slots()), e.color.0),
             Visual::Water(w) => (format!("water {:.2} x {:.2}", w.size.0, w.size.1), w.tint),
+            Visual::Glint(g) => (format!("glint {:.2} seed {}", g.size, g.seed), g.color),
         };
         let tinted = tint(color);
         lines.push(format!(

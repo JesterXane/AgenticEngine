@@ -903,7 +903,8 @@ pub fn role(item: &DrawItem, ranges: &[GiLayers]) -> Role {
         | Visual::Ray(_)
         | Visual::Distortion(_)
         | Visual::Particles(_)
-        | Visual::Water(_) => {
+        | Visual::Water(_)
+        | Visual::Glint(_) => {
             return Role::NONE;
         }
     };
