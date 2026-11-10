@@ -21,7 +21,7 @@ struct Health {
 
 /// No reflection, and nobody said so.
 #[derive(Clone, Debug)]
-struct Mood(u8);
+struct Mood(#[allow(dead_code, reason = "only its being stored matters")] u8);
 impl Component for Mood {}
 
 /// Opaque on purpose.
@@ -32,13 +32,13 @@ struct GpuHandle(u64);
 /// Over 1 KB, so it cuts a chunk's rows.
 #[derive(Component, Clone, Debug)]
 #[component(opaque)]
-struct Big([u8; 2048]);
+struct Big(#[allow(dead_code, reason = "only its being stored matters")] [u8; 2048]);
 
 #[derive(Reflect, Clone, Debug, PartialEq)]
 struct Score(u32);
 
 /// A resource saves can't hold.
-struct Cache(Vec<u8>);
+struct Cache(#[allow(dead_code, reason = "only its being stored matters")] Vec<u8>);
 
 /// A relation saves can't hold.
 struct Likes;
@@ -54,7 +54,7 @@ impl Relation for Owes {
 
 /// A signal payload saves can't hold.
 #[derive(Clone, Debug)]
-struct Whisper(u8);
+struct Whisper(#[allow(dead_code, reason = "only its being stored matters")] u8);
 
 fn world() -> (World, Entity) {
     let mut world = World::new();

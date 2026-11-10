@@ -24,7 +24,7 @@ struct Bag {
 
 #[derive(Component, Clone, Debug)]
 #[component(opaque)]
-struct Cache(u8);
+struct Cache(#[allow(dead_code, reason = "only its being stored matters")] u8);
 
 #[derive(Reflect, Clone, Debug, PartialEq)]
 struct Score(u32);
