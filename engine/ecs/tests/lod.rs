@@ -603,7 +603,10 @@ fn the_shared_system_gives_one_result_on_any_thread_count() {
         });
         world.register_hashed::<Ticks>();
         world.register_hashed_const_shared::<Band>();
-        for i in 0..2000 {
+        // Under Miri, 400 rows (320 visible) still overflow both band caps; 2,000 run past its
+        // time limit there.
+        let rows = if cfg!(miri) { 400 } else { 2000 };
+        for i in 0..rows {
             world.spawn((
                 Ticks(0),
                 LodInput {
