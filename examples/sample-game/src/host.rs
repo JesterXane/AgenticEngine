@@ -19,6 +19,8 @@ pub struct SampleGame {
     /// The scripted playthrough and the step to hold at, for the web stills (ECS Phase 6's
     /// showcase); `None` plays from live input.
     script: Option<(Vec<InputFrame<Action>>, usize)>,
+    /// Steps this game has run; the script is indexed by it.
+    steps: usize,
 }
 
 impl SampleGame {
@@ -38,6 +40,7 @@ impl SampleGame {
             log: Vec::new(),
             last_scene: None,
             script: None,
+            steps: 0,
         }
     }
 
@@ -47,6 +50,11 @@ impl SampleGame {
             script: Some((Sim::scripted_frames(), stop)),
             ..Self::quiet()
         }
+    }
+
+    /// Steps this game has run.
+    pub fn steps(&self) -> usize {
+        self.steps
     }
 
     pub fn sim(&self) -> &Sim {
@@ -100,15 +108,20 @@ impl Game for SampleGame {
     fn step(&mut self, input: &InputFrame<Action>) {
         match &self.script {
             Some((frames, stop)) => {
-                let done = STEPS_RUN.load(Ordering::Relaxed) as usize;
-                if done >= *stop || done >= frames.len() {
+                let hold = (*stop).min(frames.len());
+                if self.steps >= hold {
                     return;
                 }
-                let frame = frames[done].clone();
-                self.sim.step(&frame);
+                self.sim.step(&frames[self.steps]);
+                if self.steps + 1 == hold {
+                    // Held from here, the page draws at whatever alpha its clock gives: settle
+                    // so each draws this step, as the native stills do (alpha 1).
+                    self.sim.settle_render();
+                }
             }
             None => self.sim.step(input),
         }
+        self.steps += 1;
         STEPS_RUN.fetch_add(1, Ordering::Relaxed);
         for sound in self.sim.drain_sounds() {
             self.say(format!("sound {sound:?}"));

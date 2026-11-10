@@ -884,6 +884,17 @@ impl Sim {
         self.world.resource::<draw::Render>().expect("the render nodes")
     }
 
+    /// Settles the render nodes on this step: each node's previous transform (and the view's)
+    /// becomes its current one, so every alpha draws this step, as alpha 1 does. For a game held
+    /// on one step, whose frames land at any alpha.
+    pub fn settle_render(&mut self) {
+        self.world
+            .resource_mut::<draw::Render>()
+            .expect("the render nodes")
+            .scene
+            .begin_step();
+    }
+
     /// Drops the render nodes, so the next sync builds them afresh.
     pub fn reset_render(&mut self) {
         self.world.insert_resource(draw::Render::default());
