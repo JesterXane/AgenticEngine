@@ -7,6 +7,12 @@
 
 mod font;
 mod gi_reference;
+// The asset pipeline's ComfyUI runner, the next M15 step, is its only user.
+#[allow(
+    dead_code,
+    reason = "the HTTP client is built one step ahead of the ComfyUI runner that uses it"
+)]
+mod http;
 mod itch_page;
 #[cfg(test)]
 mod lint_ban;

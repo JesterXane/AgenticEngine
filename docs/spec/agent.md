@@ -87,4 +87,15 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **Not confirmed:** how a failed run looks in the history, since none was recorded. Reading `exception_message` from a message whose name contains `error` is my guess at it.
 - **My details:** only `output`-type files count as a job's files (a preview is `temp`); the wording of a refusal.
 
+## The HTTP client (`xtask/src/http.rs`, wave 2)
+
+**Decided** (Nov 10, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q19): our own HTTP/1.1 client over Rust's standard networking, not `curl`. It lives in xtask, which does the pipeline's network and files (Q20).
+- **Does:** plain `http://host:port` (`Client::new`), `get(path)` and `post(path, content_type, body)`, one request per connection with `Connection: close`, and a `Reply` of status, content type and body. A body is read by its `Content-Length`, by chunks, or to the end of the connection. `is_up()` says whether anything accepts a connection.
+- **Limits:** a 30-second timeout for connecting and for each read and write (a field); 64 KiB of headers and 512 MiB of body.
+- **Doesn't:** TLS, redirects, compression, keep-alive, proxies. ComfyUI is on this machine (`DECISIONS.md`, "Track G, M15 the runner on the dev box").
+- **Not confirmed:** the framing rules follow RFC 9112 as I know it; the RFC wasn't opened for this change. ComfyUI's recorded replies all had a `Content-Length`.
+- **My details:** the limits and the timeout.
+- **Tests:** in the file, against in-memory replies and a local server from `std::net`. Written after the code and not yet run.
+- **Not used yet:** the ComfyUI runner, the next step, is its first user.
+
 Tests: `tests/recipes.rs`, `tests/jobs.rs` and `tests/comfy.rs`, with fixtures in `tests/fixtures/recipes/` (two recipes for the minimal bible, a hand-written workflow template, pipeline settings) and `tests/fixtures/comfy/`. Not yet run (the owner's rule). `tests/jobs.rs` and `tests/comfy.rs` were written after their code, not before it.
