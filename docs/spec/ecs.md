@@ -759,6 +759,7 @@ Tests: `tests/stable.rs`, native and Wasm, except the duplicate-id panic, which 
 **Decided** Nov 9 (`DECISIONS.md`, "ECS formats, step 4").
 
 - **Codec:** the crate's own writer and reader, driven by a value's `Shape`, so there's no serde. `json::write(&value)` and `json::read::<T>(text)` take a reflected type; `to_json(value, shape)` and `from_json(text, shape)` take a value.
+- **The general half lives in `engine-core`** (Nov 10; `DECISIONS.md`, "Track G resumes after the ECS merge"): the `Json` value, its parser and string quoting are `engine_core::json` (`docs/spec/core.md`, "JSON"). This module re-exports `Json` and `quote`, and its `parse` wraps the core parser to return `JsonError`.
 - **Forms:** serde_json's usual ones.
   - A struct is an object with its fields in declared order.
   - A tuple struct with one field is that field, one with more is an array, and a unit struct is `null`.
@@ -1091,7 +1092,7 @@ Tests: `tests/lint.rs`, native and Wasm.
 - **Limits:** `Limits::default()` is 1 MiB in, 4 MiB out, and pages of 100 rows, at most 1,000. Requests and responses over the limit are refused (`RequestTooLarge`, `ResponseTooLarge`).
 - **Errors:** an unknown op and unparsable params are errors (`UnknownOp` with the known names, `BadParams`), never panics.
 - **Operations:** `Service::register(name, Op::new(|context, params| ...))`. An op gets an `OpContext` (the world and the limits) and the params as parsed `Json`, and returns JSON text.
-- **The ECS's JSON reader is public:** `engine_ecs::json::{Json, parse, quote}`, with `get`, `as_str`, `as_u64`, `as_bool`, `as_array`, `as_object`, `to_text` and `kind`.
+- **The ECS's JSON reader is public:** `engine_ecs::json::{Json, parse, quote}`, with `get`, `as_str`, `as_u64`, `as_bool`, `as_array`, `as_object`, `to_text` and `kind`. Since Nov 10 `Json` and `quote` are re-exports of `engine_core::json`.
 - **Checks:** `cargo xtask check-ecs` formats, lints and tests `engine-ecs-agent` natively with the ECS crates.
 
 Tests: `engine/ecs-agent/tests/service.rs`; `engine/ecs/tests/json.rs` for the public reader.

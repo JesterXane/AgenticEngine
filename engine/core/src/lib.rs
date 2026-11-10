@@ -6,6 +6,7 @@ pub mod camera;
 pub mod ease;
 pub mod events;
 pub mod hash;
+pub mod json;
 pub mod math;
 pub mod rng;
 pub mod scaled_clock;
