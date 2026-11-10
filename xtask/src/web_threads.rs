@@ -768,7 +768,13 @@ const SCALE_SCENES: [(&str, &str, u64); 3] = [
 /// Builds the Every target, every tier showcase's two web builds and draws each scene at each size
 /// (`DECISIONS.md`, "ECS Phase 7 steps 6, 7 and 9"). A still that can't be drawn, such as a size past the
 /// browser's memory, is reported and the rest go on.
-pub fn run_scale(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Result<(), String> {
+pub fn run_scale(
+    cargo: &str,
+    root: &Path,
+    toolchain: &str,
+    folder: &Path,
+    only: Option<&str>,
+) -> Result<(), String> {
     let out = build(cargo, root, toolchain, "ecs-scale")?;
     let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
     let isolated = serve(out.clone(), true)?;
@@ -786,8 +792,16 @@ pub fn run_scale(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Re
     driver.fit_viewport(CROWD_VIEWPORT)?;
     let mut missed = Vec::new();
     for (name, port) in [("threaded", isolated), ("single", plain)] {
+        if only.is_some_and(|o| o != name) {
+            continue;
+        }
         for (scene, stem, stop) in SCALE_SCENES {
             for size in BENCH_SIZES {
+                // The single-thread build's 1M stills are skipped (`DECISIONS.md`, "ECS Phase 7 showcase,
+                // the single-thread build's 1M stills").
+                if name == "single" && size == 1_000_000 {
+                    continue;
+                }
                 let url = format!("http://127.0.0.1:{port}/?scene={scene}&size={size}&stop={stop}");
                 let path = folder.join(format!("{name}-{stem}-{size}.png"));
                 match driver.screenshot_after_steps(&url, stop, &path) {
