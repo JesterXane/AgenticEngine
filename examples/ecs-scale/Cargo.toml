@@ -14,10 +14,20 @@ crate-type = ["cdylib", "rlib"]
 name = "ecs-scale-bench"
 path = "src/bench.rs"
 
+[[bin]]
+name = "ecs-scale-window"
+path = "src/main.rs"
+
+[[bin]]
+name = "ecs-scale-shots"
+path = "src/shots.rs"
+
 [dependencies]
+engine-core = { path = "../../engine/core" }
 engine-ecs = { path = "../../engine/ecs" }
 engine-host = { path = "../../engine/host" }
 engine-platform = { path = "../../engine/platform" }
+engine-render = { path = "../../engine/render", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.130"

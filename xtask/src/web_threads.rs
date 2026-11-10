@@ -757,6 +757,48 @@ pub fn run_hotreload(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -
     Ok(())
 }
 
+/// The scale showcase's stills: the page's scene name, its file stem's, and frames before the still, as
+/// `examples/ecs-scale/src/show.rs`'s `stages` makes them.
+const SCALE_SCENES: [(&str, &str, u64); 3] = [
+    ("village", "village", 62),
+    ("churn", "particles-churn", 30),
+    ("pooled", "particles-pooled", 30),
+];
+
+/// Builds the Every target, every tier showcase's two web builds and draws each scene at each size
+/// (`DECISIONS.md`, "ECS Phase 7 steps 6, 7 and 9"). A still that can't be drawn, such as a size past the
+/// browser's memory, is reported and the rest go on.
+pub fn run_scale(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Result<(), String> {
+    let out = build(cargo, root, toolchain, "ecs-scale")?;
+    let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
+    let isolated = serve(out.clone(), true)?;
+    let plain = serve(out, false)?;
+    let driver = Driver::start(&chromedriver, &chrome)?;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    driver.fit_viewport(CROWD_VIEWPORT)?;
+    let mut missed = Vec::new();
+    for (name, port) in [("threaded", isolated), ("single", plain)] {
+        for (scene, stem, stop) in SCALE_SCENES {
+            for size in BENCH_SIZES {
+                let url = format!("http://127.0.0.1:{port}/?scene={scene}&size={size}&stop={stop}");
+                let path = folder.join(format!("{name}-{stem}-{size}.png"));
+                match driver.screenshot_after_steps(&url, stop, &path) {
+                    Ok((steps, text)) => eprintln!("{name}: drew {stem} at {size}, frame {steps}: {text}"),
+                    Err(error) => {
+                        eprintln!("{name}: {stem} at {size} not drawn: {error}");
+                        missed.push(format!("{name} {stem} {size}"));
+                    }
+                }
+            }
+        }
+    }
+    if missed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("not drawn: {}", missed.join(", ")))
+    }
+}
+
 /// The benchmark's sizes, as `benches/ecs-compare/src/lib.rs`'s `SIZES` (a test checks they match).
 const BENCH_SIZES: [u64; 3] = [10_000, 100_000, 1_000_000];
 
@@ -1051,6 +1093,16 @@ mod tests {
                 "{name} at {step}"
             );
         }
+    }
+
+    #[test]
+    fn the_scale_stills_are_the_showcases() {
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ecs-scale/src/show.rs"),
+        )
+        .unwrap();
+        assert!(source.contains("Scene::Village { 62 } else { 30 }"));
+        assert_eq!(SCALE_SCENES.map(|s| s.2), [62, 30, 30]);
     }
 
     #[test]

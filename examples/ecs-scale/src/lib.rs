@@ -3,9 +3,14 @@
 //! Minds village, and [`particles`], a particle-heavy action scene in two forms. [`measure`] times a
 //! scene's frames, and again with its work off for the ECS's own share.
 
+pub mod draw;
+pub mod host;
 pub mod measure;
 pub mod particles;
+pub mod show;
 pub mod village;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 /// The sizes each scene runs at, as the benchmark suite's.
 pub const SIZES: [u64; 3] = [10_000, 100_000, 1_000_000];

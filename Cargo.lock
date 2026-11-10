@@ -564,6 +564,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecs-scale"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+ "engine-ecs",
+ "engine-host",
+ "engine-platform",
+ "engine-render",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "ecs-swarm"
 version = "0.1.0"
 dependencies = [

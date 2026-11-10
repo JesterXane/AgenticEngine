@@ -38,7 +38,7 @@ pub const MID_SHARE: f64 = 0.20;
 /// The most `Trusts` pairs a villager has: the spec's 32 relationship slots.
 pub const MOST_TRUSTS: u64 = 32;
 /// A Far mind's think interval, s.
-pub const FAR_SECONDS: f32 = 60.0;
+pub const FAR_SECONDS: f64 = 60.0;
 /// One trusting Near or Mid tick in this many gossips to a trusted villager.
 pub const GOSSIP_EVERY: u64 = 200;
 /// One Near tick in this many queues a speech request.
@@ -297,7 +297,7 @@ fn act(mut rows: Query<(&Intent, &mut Plan, &mut Spot)>) {
 }
 
 fn socialize(
-    rows: Query<(Entity, &MindHot, Pairs<Trusts>)>,
+    mut rows: Query<(Entity, &MindHot, Pairs<Trusts>)>,
     mut stats: ResMut<VillageStats>,
     mut commands: Commands,
 ) {
@@ -314,7 +314,7 @@ fn socialize(
     stats.gossip += sent;
 }
 
-fn speak(rows: Query<(Entity, &Intent)>, mut stats: ResMut<VillageStats>) {
+fn speak(mut rows: Query<(Entity, &Intent)>, mut stats: ResMut<VillageStats>) {
     let mut queued = 0;
     rows.for_each(|(entity, intent)| {
         if (u64::from(entity.index()) + u64::from(intent.action) + stats.mind_ticks) % SPEAK_EVERY == 0 {
@@ -448,7 +448,7 @@ pub fn build(size: u64, work: bool) -> (World, Phases) {
     // pass then promotes the nearest quarter.
     for &v in &villagers {
         world.sleep(v);
-        let first = 1.0 + rng.unit() * (FAR_SECONDS - 1.0);
+        let first = 1.0 + f64::from(rng.unit()) * (FAR_SECONDS - 1.0);
         world.signal_after(v, Impulse(0), first);
     }
 
@@ -457,13 +457,22 @@ pub fn build(size: u64, work: bool) -> (World, Phases) {
     phases.add(Phase::PrePhysics, tier);
     phases.add(Phase::Physics, think.tick_rates(rates()));
     phases.add(Phase::Physics, weather.tick_rates(rates()));
+    // In the spec's order, which also settles who touches Intent, MindHot and the stats first.
     phases.add(Phase::PostPhysics, decide.tick_rates(rates()));
-    phases.add(Phase::PostPhysics, act.tick_rates(rates()));
-    phases.add(Phase::PostPhysics, socialize.tick_rates(rates()));
-    phases.add(Phase::PostPhysics, speak.tick_rates(Rates::hz(10, 0, 0)));
-    phases.add(Phase::PostPhysics, settle.tick_rates(rates()));
+    phases.add(Phase::PostPhysics, act.tick_rates(rates()).after("decide"));
+    phases.add(Phase::PostPhysics, socialize.tick_rates(rates()).after("act"));
+    phases.add(Phase::PostPhysics, speak.tick_rates(Rates::hz(10, 0, 0)).after("socialize"));
+    phases.add(Phase::PostPhysics, settle.tick_rates(rates()).after("speak"));
     phases.build(&mut world).expect("the village's systems build");
     (world, phases)
+}
+
+/// How many villagers are asleep now: `With<Asleep>` reaches only sleepers.
+pub fn asleep_count(world: &mut World) -> u64 {
+    let mut query = engine_ecs::query::QueryState::<&Tier, engine_ecs::query::With<Asleep>>::new(world);
+    let mut count = 0;
+    query.for_each(world, |_| count += 1);
+    count
 }
 
 /// Each tier's head count, Near, Mid and Far.
