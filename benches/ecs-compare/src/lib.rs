@@ -64,6 +64,21 @@ pub fn marker_bits(archetype: u64) -> impl Iterator<Item = u32> {
     (0..MARKERS).filter(move |bit| archetype & (1 << bit) != 0)
 }
 
+/// The agent's per-frame budget (`DECISIONS.md`, "ECS Phase 4 plan"), which one query must fit in, ms.
+pub const AGENT_BUDGET_MS: f64 = 2.0;
+
+/// The design's warm restart target on desktop: save, restart and restore, ms.
+pub const RESTART_BUDGET_MS: f64 = 2_000.0;
+
+/// The size the design states both budgets at; other sizes are reported against them, not gated.
+pub const BUDGET_SIZE: u64 = 100_000;
+
+/// Whether a time at a size passes a budget: `Some` where the size is gated, `None` where it's only
+/// reported.
+pub fn budget_check(size: u64, ms: f64, budget_ms: f64) -> Option<bool> {
+    (size == BUDGET_SIZE).then_some(ms <= budget_ms)
+}
+
 /// The middle value, or the mean of the middle two.
 pub fn median(samples: &[f64]) -> f64 {
     assert!(!samples.is_empty(), "a median needs samples");
@@ -215,6 +230,14 @@ pub fn pick_targets(sources: usize, per_source: usize, pool: usize, seed: u64) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn budgets_gate_only_at_their_stated_size() {
+        assert_eq!(budget_check(100_000, 1.9, AGENT_BUDGET_MS), Some(true));
+        assert_eq!(budget_check(100_000, 2.1, AGENT_BUDGET_MS), Some(false));
+        assert_eq!(budget_check(1_000_000, 50.0, AGENT_BUDGET_MS), None);
+        assert_eq!(budget_check(10_000, 0.1, RESTART_BUDGET_MS), None);
+    }
+
     #[test]
     fn rounds_fall_with_size() {
         assert_eq!(rounds_for(10_000), 101);

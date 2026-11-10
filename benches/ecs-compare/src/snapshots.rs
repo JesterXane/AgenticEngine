@@ -49,7 +49,7 @@ const FRACTIONS: [usize; 5] = [0, 1, 10, 50, 100];
 const GATES: [(usize, f64); 2] = [(0, 0.01), (1, 0.05)];
 
 
-fn types(world: &mut World) {
+pub(crate) fn types(world: &mut World) {
     world.register::<Position>().unwrap();
     world.register::<Velocity>().unwrap();
     world.register::<Health>().unwrap();
@@ -63,7 +63,7 @@ fn position(i: usize) -> Position {
 }
 
 /// The world, and each archetype's entities in spawn order, which is chunk order.
-fn crowd(entities: usize) -> (World, [Vec<Entity>; 3]) {
+pub(crate) fn crowd(entities: usize) -> (World, [Vec<Entity>; 3]) {
     let mut world = World::new();
     types(&mut world);
     let third = entities / 3;

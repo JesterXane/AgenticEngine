@@ -13,10 +13,12 @@
 //! in `scheduling.rs`, instead of the rest), `--relations` (Phase 2's relation-heavy benchmark
 //! against `flecs_ecs`, in `relations.rs`, instead of the rest) and `--snapshots` (Phase 3's
 //! snapshot, save, restore and template measurements, engine-only, in `snapshots.rs`, instead of the
-//! rest).
+//! rest) and `--budgets` (Phase 7's agent query and warm restart against their budgets, in
+//! `budgets.rs`).
 
 #![allow(dead_code)] // The components hold data that only the timed loops touch.
 
+mod budgets;
 mod relations;
 mod scheduling;
 mod snapshots;
@@ -709,6 +711,10 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
 
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // A warm restart's child (`--budgets`): restore and exit.
+    if args.iter().any(|a| a == engine_reload::warm::RESTORE_FLAG) {
+        return budgets::restore_child(&args);
+    }
     // `--rounds` overrides each size's own count; the chunk-size comparison takes it or 101.
     let rounds_given: Option<u32> =
         arg_value(&args, "--rounds").map(|r| r.parse().expect("a round count"));
@@ -752,6 +758,18 @@ rounds: {rounds_said}; device: {device}");
             std::process::ExitCode::SUCCESS
         } else {
             println!("Gated lines missed.");
+            std::process::ExitCode::FAILURE
+        };
+    }
+
+    if args.iter().any(|a| a == "--budgets") {
+        let met = budgets::run(rounds_given);
+        println!("\nrounds: {rounds_said}; device: {device}");
+        return if met {
+            println!("All gated budgets met.");
+            std::process::ExitCode::SUCCESS
+        } else {
+            println!("Gated budgets missed.");
             std::process::ExitCode::FAILURE
         };
     }
