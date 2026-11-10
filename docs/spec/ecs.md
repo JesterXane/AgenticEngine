@@ -1079,3 +1079,19 @@ Tests: `tests/lint.rs`, native and Wasm.
   - `cargo xtask web-rewind <folder>` for both web builds, checking their hashes agree and drawing each stage.
 - **Keys:** left and right scrub, space resumes, T spawns a burst, S saves and L loads.
 - **Tests:** `examples/ecs-rewind/tests/market.rs` (each stage's feature, panels fitting, determinism, stage goldens) and `tests/draw.rs` (layout).
+
+## Agent service (`engine-agent`, Phase 4 step 1)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS Phase 4 plan" and "ECS agent service, Phase 4 steps 1 and 2").
+
+- **The crate:** `engine-agent`, which depends only on `engine-ecs` and `engine-platform`. Its operations are transport-free, and the MCP server (step 9) is native-only.
+- **Sending:** a transport sends requests through a `Handle`, from any thread, and each `send` gives a `Ticket` (`try_take`, `wait`). Requests wait in the service's inbox.
+- **Serving:** the host calls `Service::serve(&mut world, &clock)` once a frame, after its fixed steps and before drawing. Requests are served in arrival order, each with the world to itself. Each starts only while the frame's budget (`AgentConfig::budget_ns`, default 2 ms) is left, and at least one is served every frame.
+- **Reports:** each frame's `ServeReport` (served, waiting, used and over-budget nanoseconds) is kept for the last 600 frames, for the budget logs.
+- **Limits:** `Limits::default()` is 1 MiB in, 4 MiB out, and pages of 100 rows, at most 1,000. Requests and responses over the limit are refused (`RequestTooLarge`, `ResponseTooLarge`).
+- **Errors:** an unknown op and unparsable params are errors (`UnknownOp` with the known names, `BadParams`), never panics.
+- **Operations:** `Service::register(name, Op::new(|context, params| ...))`. An op gets an `OpContext` (the world and the limits) and the params as parsed `Json`, and returns JSON text.
+- **The ECS's JSON reader is public:** `engine_ecs::json::{Json, parse, quote}`, with `get`, `as_str`, `as_u64`, `as_bool`, `as_array`, `as_object`, `to_text` and `kind`.
+- **Checks:** `cargo xtask check-ecs` formats, lints and tests `engine-agent` natively with the ECS crates.
+
+Tests: `engine/agent/tests/service.rs`; `engine/ecs/tests/json.rs` for the public reader.

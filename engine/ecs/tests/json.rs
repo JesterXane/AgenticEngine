@@ -264,3 +264,27 @@ fn an_entitys_json_sets_its_components_back() {
         "a bad entity changes nothing"
     );
 }
+
+#[test]
+fn parsed_json_reads_by_key_and_writes_back_as_text() {
+    let parsed = json::parse(r#"{"op": "world.query", "page": 100, "big": "18446744073709551615", "on": true, "fields": ["Pos.x", "Purse"], "note": "a \"quote\""}"#).unwrap();
+    assert_eq!(parsed.get("op").and_then(json::Json::as_str), Some("world.query"));
+    assert_eq!(parsed.get("page").and_then(json::Json::as_u64), Some(100));
+    assert_eq!(parsed.get("big").and_then(json::Json::as_u64), Some(u64::MAX));
+    assert_eq!(parsed.get("on").and_then(json::Json::as_bool), Some(true));
+    let fields: Vec<&str> = parsed
+        .get("fields")
+        .and_then(json::Json::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(json::Json::as_str)
+        .collect();
+    assert_eq!(fields, ["Pos.x", "Purse"]);
+    assert!(parsed.get("missing").is_none());
+    assert_eq!(parsed.kind(), "an object");
+    assert_eq!(
+        parsed.to_text(),
+        r#"{"op":"world.query","page":100,"big":"18446744073709551615","on":true,"fields":["Pos.x","Purse"],"note":"a \"quote\""}"#
+    );
+    assert_eq!(json::quote("a\nb"), r#""a\nb""#);
+}

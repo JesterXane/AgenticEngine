@@ -269,19 +269,23 @@ fn ecs_steps() -> Vec<Step> {
     const WASM: [&str; 2] = ["--target", "wasm32-unknown-unknown"];
     const DENY_WARNINGS: [&str; 3] = ["--", "-D", "warnings"];
     // The dev-only rewind ring (`DECISIONS.md`, "ECS rewind, step 9").
-    const REWIND: [&str; 2] = ["--features", "rewind"];
+    // Named by its crate, since other packages share the command.
+    const REWIND: [&str; 2] = ["--features", "engine-ecs/rewind"];
+    // The agent API, native only, since its server is (`DECISIONS.md`, "ECS Phase 4 plan").
+    const AGENT: [&str; 2] = ["--package", "engine-agent"];
     let cargo = |name, parts: &[&[&'static str]]| Step {
         name,
         action: Action::Cargo(parts.concat()),
     };
     vec![
-        cargo("format ecs", &[&["fmt"], &ECS, &DERIVE, &["--check"]]),
+        cargo("format ecs", &[&["fmt"], &ECS, &DERIVE, &AGENT, &["--check"]]),
         cargo(
             "clippy ecs native",
             &[
                 &["clippy"],
                 &ECS,
                 &DERIVE,
+                &AGENT,
                 &REWIND,
                 &["--all-targets"],
                 &DENY_WARNINGS,
@@ -291,7 +295,7 @@ fn ecs_steps() -> Vec<Step> {
             "clippy ecs wasm",
             &[&["clippy"], &ECS, &["--all-targets"], &WASM, &DENY_WARNINGS],
         ),
-        cargo("test ecs native", &[&["test"], &ECS, &REWIND]),
+        cargo("test ecs native", &[&["test"], &ECS, &AGENT, &REWIND]),
         cargo("test ecs wasm", &[&["test"], &ECS, &REWIND, &WASM]),
     ]
 }
@@ -847,12 +851,21 @@ mod tests {
                     assert_eq!(derive, wants, "{}", step.name);
                     // The dev-only rewind ring is linted and tested; Wasm clippy runs without it, so
                     // the build without the feature is linted too (`DECISIONS.md`, "ECS rewind, step 9").
-                    let rewind = args.windows(2).any(|w| w == ["--features", "rewind"]);
+                    let rewind = args
+                        .windows(2)
+                        .any(|w| w == ["--features", "engine-ecs/rewind"]);
                     let wants = matches!(
                         step.name,
                         "clippy ecs native" | "test ecs native" | "test ecs wasm"
                     );
                     assert_eq!(rewind, wants, "{}", step.name);
+                    // The agent crate is formatted, linted and tested natively with them.
+                    let agent = args.contains(&"engine-agent");
+                    let wants = matches!(
+                        step.name,
+                        "format ecs" | "clippy ecs native" | "test ecs native"
+                    );
+                    assert_eq!(agent, wants, "{}", step.name);
                 }
                 other => panic!("{} runs {other:?}", step.name),
             }

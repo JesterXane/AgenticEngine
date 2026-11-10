@@ -87,6 +87,13 @@ fn tuple_fields(names: impl Iterator<Item = &'static str>) -> bool {
     names.enumerate().all(|(i, n)| n == i.to_string())
 }
 
+/// Text as a JSON string, quoted and escaped.
+pub fn quote(text: &str) -> String {
+    let mut out = String::new();
+    write_str(&mut out, text);
+    out
+}
+
 pub(crate) fn write_str(out: &mut String, text: &str) {
     out.push('"');
     for c in text.chars() {
@@ -281,9 +288,11 @@ fn write_fields(out: &mut String, fields: &[(String, Value)], shape_of: &dyn Fn(
     out.push('}');
 }
 
-/// Parsed JSON, before it's fitted to a shape. Numbers keep their text so integers stay exact.
+/// Parsed JSON, before it's fitted to a shape. Numbers keep their text so integers stay exact. Public
+/// so the agent API can read requests with the same parser (`DECISIONS.md`, "ECS agent service, Phase
+/// 4 steps 1 and 2").
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Json {
+pub enum Json {
     Null,
     Bool(bool),
     Number(String),
@@ -293,7 +302,74 @@ pub(crate) enum Json {
 }
 
 impl Json {
-    fn kind(&self) -> &'static str {
+    /// A member of an object by key; none for a missing key or anything but an object.
+    pub fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Object(members) => members.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Json::Str(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// A whole number that fits `u64`, from a number or a decimal string.
+    pub fn as_u64(&self) -> Option<u64> {
+        match self {
+            Json::Number(text) | Json::Str(text) => text.parse().ok(),
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Json::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(&self) -> Option<&[Json]> {
+        match self {
+            Json::Array(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    pub fn as_object(&self) -> Option<&[(String, Json)]> {
+        match self {
+            Json::Object(members) => Some(members),
+            _ => None,
+        }
+    }
+
+    /// It as JSON text, compact, numbers as they were written.
+    pub fn to_text(&self) -> String {
+        match self {
+            Json::Null => "null".to_owned(),
+            Json::Bool(b) => b.to_string(),
+            Json::Number(text) => text.clone(),
+            Json::Str(text) => quote(text),
+            Json::Array(items) => format!(
+                "[{}]",
+                items.iter().map(Json::to_text).collect::<Vec<_>>().join(",")
+            ),
+            Json::Object(members) => format!(
+                "{{{}}}",
+                members
+                    .iter()
+                    .map(|(k, v)| format!("{}:{}", quote(k), v.to_text()))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        }
+    }
+
+    /// What kind of JSON it is, for an error: "an object", "a string" and so on.
+    pub fn kind(&self) -> &'static str {
         match self {
             Json::Null => "null",
             Json::Bool(_) => "a bool",
@@ -583,7 +659,8 @@ fn named_fields(
 }
 
 /// Reads JSON text, refusing anything but one value surrounded by whitespace.
-pub(crate) fn parse(text: &str) -> Result<Json, JsonError> {
+/// Text read as JSON, not yet fitted to any shape.
+pub fn parse(text: &str) -> Result<Json, JsonError> {
     let mut parser = Parser {
         bytes: text.as_bytes(),
         at: 0,
