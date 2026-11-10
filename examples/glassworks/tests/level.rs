@@ -363,3 +363,30 @@ fn wet_stone_glosses_and_glints_catch_the_light_on_glass_and_water() {
         glints.len()
     );
 }
+
+#[test]
+fn daylight_and_the_furnace_cast_shafts_from_the_air_in_front_of_the_walls() {
+    // `docs/spec/shafts.md`: a shaft under each skylight and one at the furnace's light, on a
+    // layer in front of the playfield's walls (which mustn't cut them) and behind the glass.
+    let scene = level((0.0, 0.0), 1.0, 5.0);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let shafts: Vec<_> = frame
+        .world
+        .items
+        .iter()
+        .filter_map(|i| match i.visual {
+            Visual::Shaft(s) => Some((s, i.layer, i.transform.apply((0.0, 0.0)))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shafts.len(), SKYLIGHTS.len() + 1);
+    for (s, layer, (x, _)) in &shafts {
+        assert_eq!(s.check(), Ok(()));
+        assert!(
+            *layer > WALL_LAYER,
+            "in front of the walls (the plaster is behind them)"
+        );
+        let under = SKYLIGHTS.iter().any(|(a, b)| x >= a && x <= b);
+        assert!(under || (*x - FURNACE_LIGHT.0).abs() < 1e-9, "at {x}");
+    }
+}

@@ -30,6 +30,7 @@ use engine_render::light::{Gloss, Light, LightRange, PointLight, Ray};
 use engine_render::particles::{Emitter, Spawn};
 use engine_render::renderer::Renderer;
 use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+use engine_render::shafts::Shaft;
 use engine_render::shapes::{Paint, Part, Path, Shape, Spread, Stop};
 use engine_render::transform::Transform;
 use engine_render::water::{Ripples, Water};
@@ -181,6 +182,32 @@ pub const WATER_GLINT: Glint = Glint {
     rate: 0.9,
     low: 0.15,
     seed: 0,
+};
+/// Light shafts (`docs/spec/shafts.md`), my judgment for this level: cool daylight from the
+/// skylights reaching most of the way down, and a warmer, shorter glow from the furnace.
+pub const DAYLIGHT_SHAFT: Shaft = Shaft {
+    color: Color {
+        r: 0.85,
+        g: 0.9,
+        b: 1.0,
+        a: 1.0,
+    },
+    strength: 0.6,
+    radius: 40.0,
+    length: 0.9,
+    decay: 0.985,
+};
+pub const FURNACE_SHAFT: Shaft = Shaft {
+    color: Color {
+        r: 1.0,
+        g: 0.55,
+        b: 0.2,
+        a: 1.0,
+    },
+    strength: 0.5,
+    radius: 50.0,
+    length: 0.7,
+    decay: 0.98,
 };
 pub const CISTERN_WATER: Water = Water {
     size: (0.0, WATER_DEPTH),
@@ -2033,6 +2060,29 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     // Its surface: darker and stiller than the hall's, the raft's lantern mirrored in it.
     b.water(CISTERN, CISTERN_WATER);
     b.water_glints(CISTERN, 130.0, 400);
+
+    // Light shafts (`docs/spec/shafts.md`): daylight under each skylight and the furnace's glow,
+    // in the air on the props' layer, so the chain, the glass and the near pillars cut them and
+    // the walls behind don't.
+    for (from, to) in SKYLIGHTS {
+        let x = (from + to) / 2.0;
+        let at = Transform::at(x, ceiling_at(x) + 30.0);
+        b.scene.add(
+            Pass::World,
+            None,
+            PROP_LAYER,
+            Visual::Shaft(DAYLIGHT_SHAFT),
+            at,
+        );
+    }
+    let at = Transform::at(FURNACE_LIGHT.0, FURNACE_LIGHT.1);
+    b.scene.add(
+        Pass::World,
+        None,
+        PROP_LAYER,
+        Visual::Shaft(FURNACE_SHAFT),
+        at,
+    );
 
     // Near the camera: pillars and hanging chains, dark, between the screens.
     // Clear of each held view's subject: the furnace's held view has its pillar at the left edge.

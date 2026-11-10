@@ -4289,3 +4289,90 @@ fn a_glint_shines_as_the_light_where_it_stands() {
         }
     }
 }
+
+/// The shaft scene (`docs/spec/shafts.md`), 96 × 64 with world units as pixels from the middle:
+/// a dim grey wall over everything on layer −1 (behind the shaft), a black bar from (−18, −12) to
+/// (−6, 0) on layer 1 (in front), and, if `shaft`, a shaft at (0, −20) on layer 0.
+fn draw_shaft(r: Rasterizer, hdr: bool, shaft: bool) -> Vec<u8> {
+    use engine_render::atlas::AtlasBuilder;
+    use engine_render::image::Image;
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+    use engine_render::shafts::Shaft;
+    use engine_render::transform::Transform;
+    const WHITE: TextureId = TextureId(9);
+    let gpu = gpu(r).unwrap();
+    let size = (96, 64);
+    let target = Target::new(&gpu, size);
+    let mut renderer = common::renderer(&gpu, 1);
+    renderer.set_hdr(&gpu, hdr).unwrap();
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(&gpu, &atlas).unwrap();
+    let mut scene = Scene::default();
+    common::untoned(&mut scene);
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
+    let block = |w: f64, h: f64, c: Color| {
+        Visual::Sprite(Sprite {
+            texture: WHITE,
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 4.0,
+                height: 4.0,
+            },
+            size: (w, h),
+            anchor: (0.0, 0.0),
+            tint: c,
+        })
+    };
+    let wall = block(96.0, 64.0, Color::linear(0.05, 0.05, 0.05, 1.0));
+    scene.add(Pass::World, None, -1, wall, Transform::at(-48.0, -32.0));
+    let bar = block(12.0, 12.0, Color::linear(0.0, 0.0, 0.0, 1.0));
+    scene.add(Pass::World, None, 1, bar, Transform::at(-18.0, -12.0));
+    if shaft {
+        let s = Shaft {
+            strength: 2.0,
+            decay: 0.99,
+            ..Shaft::new(6.0)
+        };
+        scene.add(
+            Pass::World,
+            None,
+            0,
+            Visual::Shaft(s),
+            Transform::at(0.0, -20.0),
+        );
+    }
+    let viewport = (size.0 as f64, size.1 as f64);
+    renderer.render(
+        &gpu,
+        &scene.frame(1.0, viewport),
+        viewport,
+        &target,
+        Color::BLACK,
+    );
+    block_on(read_rgba(&gpu, &target)).unwrap()
+}
+
+#[test]
+fn a_shaft_lights_the_open_side_and_what_stands_in_front_casts_a_gap() {
+    for r in native() {
+        for hdr in [false, true] {
+            let at = |rgba: &[u8], x: i32, y: i32| {
+                rgba[4 * ((y + 32) as usize * 96 + (x + 48) as usize)] as i32
+            };
+            let (lit, plain) = (draw_shaft(r, hdr, true), draw_shaft(r, hdr, false));
+            let case = format!("{r:?} hdr {hdr}");
+            // Down and right, nothing in the way (the wall behind doesn't count): lit.
+            assert!(
+                at(&lit, 24, 12) >= at(&plain, 24, 12) + 20,
+                "{case}: the open side"
+            );
+            // Down and left, through the bar in front: hardly any.
+            assert!(
+                at(&lit, -24, 12) <= at(&plain, -24, 12) + 5,
+                "{case}: behind the bar"
+            );
+        }
+    }
+}

@@ -3633,6 +3633,74 @@ struct Params {
 }
 "#;
 
+/// Light shafts (`docs/spec/shafts.md`), each pass over a half-size target in the scene's UV:
+/// `fs_disc` draws a shaft's source disc ([`crate::shafts::shaft_disc`]) × its colour, cut by
+/// the mask's coverage (`source`); `fs_blur` blurs the disc radially toward its centre
+/// ([`crate::shafts::radial_shaft`]), added into the group's result; `fs_add` adds the result to
+/// the scene. `taps[0]` is the centre and radius in UV, `taps[1]` the colour × strength,
+/// `taps[2]` the reach and decay; `count` the taps.
+const SHAFT_FS: &str = r#"
+@fragment fn fs_disc(in: Out) -> @location(0) vec4<f32> {
+    let d = (in.uv - params.taps[0].xy) / params.taps[0].zw;
+    let d2 = dot(d, d);
+    if d2 >= 1.0 {
+        return vec4(0.0);
+    }
+    let cover = textureSampleLevel(source, source_sampler, in.uv, 0.0).a;
+    return vec4(params.taps[1].rgb * (1.0 - d2) * (1.0 - d2) * (1.0 - cover), 0.0);
+}
+
+@fragment fn fs_blur(in: Out) -> @location(0) vec4<f32> {
+    let reach = params.taps[2].x;
+    let decay = params.taps[2].y;
+    let n = max(i32(params.count), 1);
+    let step = (in.uv - params.taps[0].xy) * reach / f32(n);
+    var p = in.uv;
+    var weight = 1.0;
+    var sum = vec3(0.0);
+    for (var k = 0; k < n; k++) {
+        p -= step;
+        sum += textureSampleLevel(source, source_sampler, p, 0.0).rgb * weight;
+        weight *= decay;
+    }
+    return vec4(sum / f32(n), 0.0);
+}
+
+@fragment fn fs_add(in: Out) -> @location(0) vec4<f32> {
+    return vec4(textureSampleLevel(source, source_sampler, in.uv, 0.0).rgb, 0.0);
+}
+"#;
+
+/// A shaft's parameters for its disc and blur passes, in the scene's UV: its centre and radius,
+/// its colour × strength, its reach and decay, and its taps.
+fn shaft_params(
+    center: (f64, f64),
+    radius: (f64, f64),
+    color: [f32; 3],
+    reach: f64,
+    decay: f64,
+    taps: u32,
+) -> Vec<u8> {
+    let mut values: Vec<f32> = ALL.to_vec();
+    values.extend([0.0, 0.0, taps as f32, 0.0]);
+    values.extend([
+        center.0 as f32,
+        center.1 as f32,
+        radius.0 as f32,
+        radius.1 as f32,
+    ]);
+    values.extend([color[0], color[1], color[2], 0.0]);
+    values.extend([reach as f32, decay as f32, 0.0, 0.0]);
+    values.resize((PARAMS_BYTES / 4) as usize, 0.0);
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// A shaft in a frame: its layer, its settings, and its centre and radius in the scene's UV.
+type ShaftAt = (i32, crate::shafts::Shaft, (f64, f64), (f64, f64));
+
+/// A shaft group's coverage mask, which cuts its shafts.
+const SHAFT_MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
 /// The water mirror's parameters: the scene's UV per viewport pixel, the group's rectangle in
 /// its ripple buffer, and its guard band's margin in logical pixels.
 fn water_params(viewport: (f64, f64), rect: [f32; 4], margin: (f64, f64)) -> Vec<u8> {
@@ -4343,6 +4411,11 @@ enum Kind {
     Mirror,
     /// Water's mirrored emission, added into a GI domain's emission.
     GiMirror,
+    /// Light shafts (`docs/spec/shafts.md`): a source disc cut by its mask, its radial blur
+    /// added into the group's result, and the result added to the scene.
+    ShaftDisc,
+    ShaftBlur,
+    ShaftAdd,
     /// The item kinds writing a velocity target beside their color.
     VelSprites,
     VelMeshes,
@@ -5670,6 +5743,9 @@ pub struct Renderer {
     group_ripples: Vec<Option<Offscreen>>,
     /// Each GI group with water: a copy of its domain's emission, which the water mirrors.
     gi_water: Vec<Option<Offscreen>>,
+    /// Each group with light shafts: its mask, a shaft's disc and the group's result, at half
+    /// the target's size (`docs/spec/shafts.md`).
+    shaft_targets: Vec<Option<[Offscreen; 3]>>,
     /// Each moving group's velocity target, its tile maxima and their neighbourhood maxima.
     group_motion: Vec<Option<[Offscreen; 3]>>,
     /// Whether the device has motion blur: not the WebGL2 tier, with float targets and two
@@ -6192,6 +6268,7 @@ impl Renderer {
             group_offsets: Vec::new(),
             group_ripples: Vec::new(),
             gi_water: Vec::new(),
+            shaft_targets: Vec::new(),
             group_motion: Vec::new(),
             // Motion blur skips the WebGL2 tier (`DECISIONS.md`, "Motion blur"); its velocity
             // target is an `Rg16Float` buffer written beside the color one.
@@ -6547,6 +6624,9 @@ impl Renderer {
             Kind::Ripples => format!("{}{RIPPLES_SHADER}", water_shader()),
             Kind::Mirror => format!("{}{}", water_shader(), water_mirror_shader()),
             Kind::GiMirror => format!("{}{GI_WATER_SHADER}", water_shader()),
+            Kind::ShaftDisc | Kind::ShaftBlur | Kind::ShaftAdd => {
+                format!("{OFFSCREEN_SHADER}{SHAFT_FS}")
+            }
             Kind::HaloMaskSprites => format!(
                 "{SPRITE_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}{COUNT_FS}{HALO_MASK_SPRITE_FS}"
             ),
@@ -7039,6 +7119,25 @@ impl Renderer {
                 buffers: &[],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
+                samples,
+            },
+            Kind::ShaftDisc | Kind::ShaftBlur | Kind::ShaftAdd => PipelineDesc {
+                label: "shafts",
+                entry: match kind {
+                    Kind::ShaftDisc => "fs_disc",
+                    Kind::ShaftBlur => "fs_blur",
+                    _ => "fs_add",
+                },
+                format,
+                source: &source,
+                layouts: &[Some(&self.composite_layout), Some(&self.params_layout)],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: if kind == Kind::ShaftDisc {
+                    None
+                } else {
+                    Some(ADD)
+                },
                 samples,
             },
             Kind::Ripples | Kind::Mirror | Kind::GiMirror => PipelineDesc {
@@ -8354,6 +8453,7 @@ impl Renderer {
             .chain(&self.bloom_mips)
             .chain(singles)
             .flatten()
+            .chain(self.shaft_targets.iter().flatten().flatten())
             .chain(self.group_motion.iter().flatten().flatten());
         let mut total: u64 = offscreens.map(|t| bytes(t.format, t.size, 1)).sum();
         for light in self.group_lights.iter().flatten() {
@@ -8664,7 +8764,13 @@ impl Renderer {
             .items
             .iter()
             .any(|i| matches!(i.visual, Visual::Water(_)));
-        let finished = self.hdr || finish.needs_8_bit_pass() || watery;
+        // Light shafts add to a scene target too (`docs/spec/shafts.md`).
+        let shafty = frame
+            .world
+            .items
+            .iter()
+            .any(|i| matches!(i.visual, Visual::Shaft(_)));
+        let finished = self.hdr || finish.needs_8_bit_pass() || watery || shafty;
         let output_format = self.output_format();
         let direct = !self.hdr && self.groups.is_empty() && !lit && !finished;
         let mut groups = if direct {
@@ -8847,6 +8953,72 @@ impl Renderer {
             }
             last.end = batches.draws.len();
         }
+        // Light shafts (`docs/spec/shafts.md`): each group's checked shafts (at most
+        // `MAX_SHAFTS`, by layer), each with its centre and radius in the scene's UV; and for each
+        // shaft layer, the group's items on layers in front of it, batched again in the scene's
+        // view (without the guard band's margin, outlines or glows) to draw its mask.
+        let mut shaft_lists: Vec<Vec<ShaftAt>> = vec![Vec::new(); groups.len()];
+        let mut shaft_masks: Vec<Vec<(i32, std::ops::Range<usize>)>> =
+            vec![Vec::new(); groups.len()];
+        if !direct {
+            let region = |id: TextureId| self.regions.get(&id).copied();
+            let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
+            let text = |id: TextId, drawn: f64| {
+                let baked = self.texts.get(&id).map(|(t, first)| (t, *first));
+                #[cfg(feature = "runtime-text")]
+                let baked = baked.or_else(|| self.runtime.layout(id, drawn));
+                let _ = drawn;
+                baked
+            };
+            for (i, group) in groups.iter().enumerate() {
+                let world = &group.frame.world;
+                let margin = (
+                    (layouts[i].viewport.0 - viewport.0) / 2.0,
+                    (layouts[i].viewport.1 - viewport.1) / 2.0,
+                );
+                let unshift = Affine {
+                    m: [1.0, 0.0, 0.0, 1.0, -margin.0, -margin.1],
+                };
+                let mut list: Vec<_> = world
+                    .items
+                    .iter()
+                    .filter_map(|item| match item.visual {
+                        Visual::Shaft(s) if s.check().is_ok() => {
+                            let node = unshift.then_local(world.view.then_local(item.transform));
+                            let (x, y) = node.apply((0.0, 0.0));
+                            let r = s.radius * crate::batch::scale(&node.m);
+                            let center = (x / viewport.0, y / viewport.1);
+                            Some((item.layer, s, center, (r / viewport.0, r / viewport.1)))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                if list.is_empty() {
+                    continue;
+                }
+                list.sort_by_key(|s| s.0);
+                list.truncate(crate::shafts::MAX_SHAFTS);
+                let mut layers: Vec<i32> = list.iter().map(|s| s.0).collect();
+                layers.dedup();
+                for layer in layers {
+                    let mut front = world.clone();
+                    front.view = unshift.then_local(world.view);
+                    front.views = (
+                        unshift.then_local(world.views.0),
+                        unshift.then_local(world.views.1),
+                    );
+                    front.items.retain(|item| item.layer > layer);
+                    for item in &mut front.items {
+                        item.outline = None;
+                        item.glow = None;
+                    }
+                    let added = batch_passes(&[&front], frame.time, region, mesh_known, text);
+                    shaft_masks[i].push((layer, batches.append(added)));
+                }
+                shaft_lists[i] = list;
+            }
+        }
+        let shafts: Vec<bool> = shaft_lists.iter().map(|l| !l.is_empty()).collect();
         // GI's inject draws, after every pass's own.
         let mut gi_runs: Vec<Option<std::ops::Range<usize>>> = vec![None; groups.len()];
         // Each GI group's own water, in its domain's texels (`docs/spec/water.md`).
@@ -9448,6 +9620,27 @@ impl Renderer {
                 params_slots.push(water_params(viewport, layout.rect(), margin));
             }
         }
+        // Light shafts: each shaft's slot, for its disc and its blur.
+        let taps = if cfg!(target_arch = "wasm32") {
+            crate::shafts::SHAFT_TAPS_WEB
+        } else {
+            crate::shafts::SHAFT_TAPS
+        };
+        let shaft_slots: Vec<Vec<usize>> = shaft_lists
+            .iter()
+            .map(|list| {
+                list.iter()
+                    .map(|(_, s, center, radius)| {
+                        let k = s.strength as f32;
+                        let color = [s.color.r * k, s.color.g * k, s.color.b * k];
+                        params_slots.push(shaft_params(
+                            *center, *radius, color, s.length, s.decay, taps,
+                        ));
+                        params_slots.len() - 1
+                    })
+                    .collect()
+            })
+            .collect();
         // GI's mirrored emission: the groups with a domain and water, and the slots of their
         // emission's copy and mirror, over the domain.
         let gi_waters: Vec<bool> = (0..groups.len())
@@ -10172,6 +10365,47 @@ impl Renderer {
         }
         if waters.contains(&true) {
             self.pipeline(gpu, Kind::Mirror, scene_format, 1);
+        }
+        // Light shafts: a group's mask, a disc and its result at half size; the item kinds and
+        // the composite into the mask, and the shaft passes.
+        if self.shaft_targets.len() < groups.len() {
+            self.shaft_targets.resize_with(groups.len(), || None);
+        }
+        let shaft_format = if self.hdr {
+            HDR_GROUP_FORMAT
+        } else {
+            TARGET_FORMAT
+        };
+        let half = (target.size.0.div_ceil(2), target.size.1.div_ceil(2));
+        for (i, &on) in shafts.iter().enumerate() {
+            if !on {
+                continue;
+            }
+            let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+            let fits = self.shaft_targets[i].as_ref().is_some_and(|t| {
+                t[0].size == half && t[1].size == half && t[1].format == shaft_format
+            });
+            if !fits {
+                let mut made = [None, None, None];
+                for (k, slot) in made.iter_mut().enumerate() {
+                    let format = if k == 0 {
+                        SHAFT_MASK_FORMAT
+                    } else {
+                        shaft_format
+                    };
+                    fit_offscreen(slot, gpu, layout, sampler, format, half);
+                }
+                self.shaft_targets[i] = Some(made.map(|t| t.expect("made")));
+            }
+        }
+        if shafts.contains(&true) {
+            for kind in ITEM_KINDS.into_iter().chain([Kind::Over]) {
+                self.pipeline(gpu, kind, SHAFT_MASK_FORMAT, 1);
+            }
+            for kind in [Kind::ShaftDisc, Kind::ShaftBlur] {
+                self.pipeline(gpu, kind, shaft_format, 1);
+            }
+            self.pipeline(gpu, Kind::ShaftAdd, scene_format, 1);
         }
         if finished {
             let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
@@ -11072,6 +11306,83 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
             }
         };
+        // Light shafts (`docs/spec/shafts.md`), each shaft group's result, from what every group
+        // drew: for each shaft layer, a mask of the group's items in front of it and the groups in
+        // front; then each shaft's disc cut by the mask, blurred radially into the result.
+        for (i, list) in shaft_lists.iter().enumerate() {
+            let Some([mask, disc, result]) = self.shaft_targets[i].as_ref().filter(|_| shafts[i])
+            else {
+                continue;
+            };
+            let mut cleared = false;
+            for (layer, draws) in &shaft_masks[i] {
+                costs.push(PassCost::new("shaft mask", mask.size));
+                let query = timer.begin_pass("shaft mask", &mut encoder);
+                {
+                    let mut pass = begin_pass(
+                        &mut encoder,
+                        "shaft mask",
+                        &mask.view,
+                        None,
+                        transparent,
+                        &query,
+                    );
+                    let setup = Setup {
+                        format: SHAFT_MASK_FORMAT,
+                        samples: 1,
+                        globals: self.globals.offset(0),
+                        light: Some(&self.no_light.bind_group),
+                        six: false,
+                        velocity: false,
+                        count: false,
+                        gi: None,
+                        flat_maps: false,
+                        direction: None,
+                        halo: None,
+                        mask: false,
+                    };
+                    resources.draw(
+                        &mut pass,
+                        &batches.draws[draws.clone()],
+                        &setup,
+                        timer,
+                        &query,
+                    );
+                    pass.set_pipeline(&self.pipelines[&(Kind::Over, SHAFT_MASK_FORMAT, 1)]);
+                    composite(&mut pass, i + 1..groups.len());
+                }
+                timer.end_in_encoder(&mut encoder, query);
+                let at_layer = list
+                    .iter()
+                    .zip(&shaft_slots[i])
+                    .filter(|(s, _)| s.0 == *layer);
+                for (_, &slot) in at_layer {
+                    for (kind, from, into) in [
+                        (Kind::ShaftDisc, mask, disc),
+                        (Kind::ShaftBlur, disc, result),
+                    ] {
+                        let load = if kind == Kind::ShaftDisc || !cleared {
+                            transparent
+                        } else {
+                            wgpu::LoadOp::Load
+                        };
+                        costs.push(PassCost::new("shafts", into.size));
+                        let query = timer.begin_pass("shafts", &mut encoder);
+                        {
+                            let mut pass =
+                                begin_pass(&mut encoder, "shafts", &into.view, None, load, &query);
+                            let format = into.format;
+                            pass.set_pipeline(&self.pipelines[&(kind, format, 1)]);
+                            pass.set_bind_group(0, &from.bind_group, &[]);
+                            pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
+                            pass.draw(0..3, 0..1);
+                        }
+                        timer.end_in_encoder(&mut encoder, query);
+                    }
+                    cleared = true;
+                }
+            }
+        }
         let bloom_source = self.bloom_source.as_ref().filter(|_| bloom_on);
         // The scene: groups composite back to front; after a distorting group, the scene so
         // far is resampled through its offsets into the other scene target, where the rest
@@ -11082,7 +11393,7 @@ impl Renderer {
             let (mut start, mut first) = (0, true);
             loop {
                 let end = (start..groups.len())
-                    .find(|&i| distorts[i] || waters[i])
+                    .find(|&i| distorts[i] || waters[i] || shafts[i])
                     .map_or(groups.len(), |i| i + 1);
                 let scene = scenes[scene_index].expect("the scene target");
                 costs.push(PassCost {
@@ -11176,6 +11487,25 @@ impl Renderer {
                     }
                     timer.end_in_encoder(&mut encoder, query);
                     scene_index = 1 - scene_index;
+                }
+                // After a shaft group, its shafts are added to the scene (`docs/spec/shafts.md`).
+                if let Some([_, _, result]) = (end > start && shafts[end - 1])
+                    .then(|| self.shaft_targets[end - 1].as_ref())
+                    .flatten()
+                {
+                    let scene = scenes[scene_index].expect("the scene target");
+                    costs.push(PassCost::new("shafts", scene.size));
+                    let query = timer.begin_pass("shafts", &mut encoder);
+                    {
+                        let load = wgpu::LoadOp::Load;
+                        let mut pass =
+                            begin_pass(&mut encoder, "shafts", &scene.view, None, load, &query);
+                        pass.set_pipeline(&self.pipelines[&(Kind::ShaftAdd, scene_format, 1)]);
+                        pass.set_bind_group(0, &result.bind_group, &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(0)]);
+                        pass.draw(0..3, 0..1);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
                 }
                 if end >= groups.len() {
                     break;
