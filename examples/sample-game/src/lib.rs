@@ -703,6 +703,8 @@ impl Sim {
         world.insert_resource(Lives(3));
         world.insert_resource(Safe(None));
         world.insert_resource(draw::Render::default());
+        // A frame with nothing pressed, so the systems that read input build; each step replaces it.
+        world.insert_resource(Frame(Sim::bindings().take_step()));
 
         let mut scenes = vec![
             ("play", play_phases()),
