@@ -82,7 +82,8 @@ impl World {
                 .reflected_resources
                 .iter()
                 .find(|r| r.type_id == *type_id);
-            let shown = reflected.map_or_else(|| short_name(name), |r| (r.schema)().name.to_owned());
+            let shown =
+                reflected.map_or_else(|| short_name(name), |r| (r.schema)().name.to_owned());
             resources.push(format!(
                 "{{\"name\":{},\"reflected\":{}}}",
                 quote(&shown),
@@ -100,7 +101,12 @@ impl World {
                 .relations
                 .unreflected_names()
                 .into_iter()
-                .map(|name| format!("{{\"name\":{},\"reflected\":false}}", quote(&short_name(name)))),
+                .map(|name| {
+                    format!(
+                        "{{\"name\":{},\"reflected\":false}}",
+                        quote(&short_name(name))
+                    )
+                }),
         );
         format!(
             "{{\"components\":[{}],\"resources\":[{}],\"relations\":[{}]}}",
@@ -138,7 +144,8 @@ impl World {
         }
         let (index, generation) = text.split_once('v')?;
         let entity = Entity::from_bits(
-            u64::from(index.parse::<u32>().ok()?) | (u64::from(generation.parse::<u32>().ok()?) << 32),
+            u64::from(index.parse::<u32>().ok()?)
+                | (u64::from(generation.parse::<u32>().ok()?) << 32),
         );
         self.contains(entity).then_some(entity)
     }
@@ -205,11 +212,9 @@ impl World {
         let parsed = DslQuery::parse(self, query).map_err(|e| InspectError::Query {
             message: e.to_string(),
         })?;
-        let entities = parsed
-            .try_entities(self)
-            .map_err(|e| InspectError::Query {
-                message: e.to_string(),
-            })?;
+        let entities = parsed.try_entities(self).map_err(|e| InspectError::Query {
+            message: e.to_string(),
+        })?;
         let picked = self.pick(fields)?;
         let total = entities.len();
         let start = offset.min(total);
@@ -252,7 +257,11 @@ impl World {
 
     /// The rows of these entities as a JSON list, each as a query's page gives it, fields picked by
     /// path as there. A dead entity is left out.
-    pub fn rows_json(&self, entities: &[Entity], fields: &[String]) -> Result<String, InspectError> {
+    pub fn rows_json(
+        &self,
+        entities: &[Entity],
+        fields: &[String],
+    ) -> Result<String, InspectError> {
         let picked = self.pick(fields)?;
         let rows: Vec<String> = entities
             .iter()
@@ -281,7 +290,10 @@ impl World {
     fn row_json(&self, entity: Entity, picked: &[Picked]) -> String {
         let mut out = format!("{{\"entity\":{}", quote(&entity.to_string()));
         if let Some(id) = self.stable_id(entity) {
-            out.push_str(&format!(",\"stable_id\":{}", quote(&format!("{:032x}", id.0))));
+            out.push_str(&format!(
+                ",\"stable_id\":{}",
+                quote(&format!("{:032x}", id.0))
+            ));
         }
         // Each component's whole value, or the fields picked below it.
         let mut components: Vec<(String, Option<String>, Vec<String>)> = Vec::new();
@@ -315,7 +327,9 @@ impl World {
                 if p.below.is_empty() {
                     components[slot].1 = Some(text);
                 } else {
-                    components[slot].2.push(format!("{}:{text}", quote(&p.below)));
+                    components[slot]
+                        .2
+                        .push(format!("{}:{text}", quote(&p.below)));
                 }
             }
         }

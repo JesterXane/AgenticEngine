@@ -377,7 +377,10 @@ fn handle_request(request: &Request, state: &State) -> Response {
     let Some(method) = message.get("method").and_then(Json::as_str) else {
         return rpc_error(400, "null", -32600, "a request names a method");
     };
-    let params = message.get("params").cloned().unwrap_or(Json::Object(Vec::new()));
+    let params = message
+        .get("params")
+        .cloned()
+        .unwrap_or(Json::Object(Vec::new()));
     let meta = params.get("_meta");
     let meta_version = meta
         .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
@@ -492,7 +495,9 @@ fn handle_request(request: &Request, state: &State) -> Response {
 const INSTRUCTIONS: &str = "The running AgenticEngine game. Read freely (schema.list, world.query, entity.get, systems.graph); preview edits with tx.preview; tx.commit applies them once the person approves, and tx.undo reverts them.";
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn tools_json(state: &State) -> String {
@@ -572,7 +577,12 @@ fn call(
             .and_then(|(n, _)| n.parse::<u64>().ok())
             .filter(|n| sign(&state.token, *n) == signed)
         else {
-            return rpc_error(400, id, -32602, "the requestState isn't one this server gave");
+            return rpc_error(
+                400,
+                id,
+                -32602,
+                "the requestState isn't one this server gave",
+            );
         };
         let answer = responses.get("approval");
         let action = answer

@@ -1,9 +1,9 @@
 //! The read operations through the service (`DECISIONS.md`, "ECS Phase 4 plan" step 2 and "ECS agent
 //! service, Phase 4 steps 1 and 2"): pages clamped to the limits, cursors followed, errors named.
 
-use engine_ecs_agent::{AgentConfig, AgentError, Limits, Service, register_reads};
 use engine_ecs::world::World;
 use engine_ecs::{Component, Reflect};
+use engine_ecs_agent::{AgentConfig, AgentError, Limits, Service, register_reads};
 use engine_platform::timing::Clock;
 
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
@@ -32,7 +32,12 @@ fn world(count: usize) -> World {
     world
 }
 
-fn ask(service: &mut Service, world: &mut World, op: &str, params: &str) -> Result<String, AgentError> {
+fn ask(
+    service: &mut Service,
+    world: &mut World,
+    op: &str,
+    params: &str,
+) -> Result<String, AgentError> {
     let ticket = service.handle().send(op, params);
     service.serve(world, &Still);
     ticket.try_take().expect("served this frame")
@@ -70,11 +75,31 @@ fn a_query_pages_by_the_limits_and_follows_its_cursor() {
         page_max: 120,
         ..Limits::default()
     });
-    let first = ask(&mut service, &mut world, "world.query", r#"{"query": "Pos"}"#).unwrap();
-    assert!(first.starts_with(r#"{"total":250,"next":"100","#), "{}", &first[..60]);
+    let first = ask(
+        &mut service,
+        &mut world,
+        "world.query",
+        r#"{"query": "Pos"}"#,
+    )
+    .unwrap();
+    assert!(
+        first.starts_with(r#"{"total":250,"next":"100","#),
+        "{}",
+        &first[..60]
+    );
     // A page larger than the most is clamped to it.
-    let big = ask(&mut service, &mut world, "world.query", r#"{"query": "Pos", "page": 5000}"#).unwrap();
-    assert!(big.starts_with(r#"{"total":250,"next":"120","#), "{}", &big[..60]);
+    let big = ask(
+        &mut service,
+        &mut world,
+        "world.query",
+        r#"{"query": "Pos", "page": 5000}"#,
+    )
+    .unwrap();
+    assert!(
+        big.starts_with(r#"{"total":250,"next":"120","#),
+        "{}",
+        &big[..60]
+    );
     let last = ask(
         &mut service,
         &mut world,
@@ -83,7 +108,9 @@ fn a_query_pages_by_the_limits_and_follows_its_cursor() {
     )
     .unwrap();
     assert!(
-        last.starts_with(r#"{"total":250,"next":null,"rows":[{"entity":"200v0","components":{"Pos":{"x":200}}}"#),
+        last.starts_with(
+            r#"{"total":250,"next":null,"rows":[{"entity":"200v0","components":{"Pos":{"x":200}}}"#
+        ),
         "{}",
         &last[..120]
     );
@@ -97,21 +124,42 @@ fn reads_name_what_they_couldnt_find() {
     assert!(list.contains(r#"{"name":"Pos","reflected":true"#), "{list}");
     assert!(ask(&mut service, &mut world, "schema.get", r#"{"name": "Pos"}"#).is_ok());
     assert!(matches!(
-        ask(&mut service, &mut world, "schema.get", r#"{"name": "Nope"}"#),
+        ask(
+            &mut service,
+            &mut world,
+            "schema.get",
+            r#"{"name": "Nope"}"#
+        ),
         Err(AgentError::Failed { .. })
     ));
     assert!(matches!(
         ask(&mut service, &mut world, "schema.get", "{}"),
         Err(AgentError::BadParams { .. })
     ));
-    let entity = ask(&mut service, &mut world, "entity.get", r#"{"entity": "0v0"}"#).unwrap();
+    let entity = ask(
+        &mut service,
+        &mut world,
+        "entity.get",
+        r#"{"entity": "0v0"}"#,
+    )
+    .unwrap();
     assert!(entity.contains(r#""Pos":{"x":0,"y":0}"#), "{entity}");
     assert!(matches!(
-        ask(&mut service, &mut world, "entity.get", r#"{"entity": "9v0"}"#),
+        ask(
+            &mut service,
+            &mut world,
+            "entity.get",
+            r#"{"entity": "9v0"}"#
+        ),
         Err(AgentError::Failed { .. })
     ));
     assert!(matches!(
-        ask(&mut service, &mut world, "world.query", r#"{"query": "Pos", "fields": ["Pos.z"]}"#),
+        ask(
+            &mut service,
+            &mut world,
+            "world.query",
+            r#"{"query": "Pos", "fields": ["Pos.z"]}"#
+        ),
         Err(AgentError::Failed { .. })
     ));
 }
@@ -142,7 +190,10 @@ fn systems_and_the_profile_need_the_hosts_phases() {
     let profile = service.handle().send("profile.capture", "");
     service.serve_phases(&mut world, &phases, &Still);
     let graph = graph.try_take().unwrap().unwrap();
-    assert!(graph.contains(r#""phase":"physics","built":true,"steps":[{"system":""#), "{graph}");
+    assert!(
+        graph.contains(r#""phase":"physics","built":true,"steps":[{"system":""#),
+        "{graph}"
+    );
     assert!(graph.contains(r#""writes":["Count"]"#), "{graph}");
     let profile = profile.try_take().unwrap().unwrap();
     assert!(profile.contains(r#""occupancy":{"chunks":1,"#), "{profile}");

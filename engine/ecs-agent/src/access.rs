@@ -118,8 +118,12 @@ pub(crate) fn summarize(op: &str, who: &str, diff: &str) -> String {
             .and_then(|(_, rest)| rest.split_once(end))
             .map_or("", |(inside, _)| inside)
     };
-    let changed = section("changed", ",\"relations\"").matches("\"component\":").count();
-    let spawned = section("spawned", "],\"despawned\"").matches("{\"entity\":").count();
+    let changed = section("changed", ",\"relations\"")
+        .matches("\"component\":")
+        .count();
+    let spawned = section("spawned", "],\"despawned\"")
+        .matches("{\"entity\":")
+        .count();
     let despawned = section("despawned", "],\"changed\"").matches('"').count() / 2;
     format!(
         "{who} asks to {op}: {changed} component changes, {spawned} spawned, {despawned} despawned"

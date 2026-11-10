@@ -66,9 +66,15 @@ macro_rules! export_systems {
 #[derive(Debug)]
 pub enum ReloadError {
     /// The built file couldn't be read or copied.
-    Copy { path: PathBuf, error: std::io::Error },
+    Copy {
+        path: PathBuf,
+        error: std::io::Error,
+    },
     /// The OS didn't open the library.
-    Open { path: PathBuf, error: std::io::Error },
+    Open {
+        path: PathBuf,
+        error: std::io::Error,
+    },
     /// The library lacks an entry point `export_systems!` makes.
     NoSymbol { name: &'static str },
     /// The library was built apart from the host; a warm restart picks it up instead.
@@ -85,7 +91,10 @@ impl std::fmt::Display for ReloadError {
                 write!(f, "{} didn't open: {error}", path.display())
             }
             ReloadError::NoSymbol { name } => {
-                write!(f, "the library doesn't export `{name}`; is `export_systems!` in it?")
+                write!(
+                    f,
+                    "the library doesn't export `{name}`; is `export_systems!` in it?"
+                )
             }
             ReloadError::BuildMismatch { host, library } => write!(
                 f,
@@ -135,7 +144,9 @@ impl GameLibrary {
 
     /// Whether the built file is newer than the one loaded, or nothing is loaded yet.
     pub fn changed(&self) -> bool {
-        let modified = std::fs::metadata(&self.source).and_then(|m| m.modified()).ok();
+        let modified = std::fs::metadata(&self.source)
+            .and_then(|m| m.modified())
+            .ok();
         modified.is_some() && modified != self.loaded_at
     }
 
@@ -143,7 +154,11 @@ impl GameLibrary {
     /// ones in `phases`, which are rebuilt. On an error before the swap (`Copy`, `Open`, `NoSymbol`,
     /// `BuildMismatch`) the old library and its systems stay. On a `Build` error the swap has happened:
     /// the new systems are registered and the phases unbuilt, until a fixed library is loaded.
-    pub fn load(&mut self, world: &mut World, phases: &mut Phases) -> Result<&[String], ReloadError> {
+    pub fn load(
+        &mut self,
+        world: &mut World,
+        phases: &mut Phases,
+    ) -> Result<&[String], ReloadError> {
         let modified = std::fs::metadata(&self.source)
             .and_then(|m| m.modified())
             .map_err(|error| ReloadError::Copy {

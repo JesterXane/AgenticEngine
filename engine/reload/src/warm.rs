@@ -16,7 +16,10 @@ pub enum RestoreError {
     /// The world couldn't be saved, such as with an unreflected signal pending.
     Save { message: String },
     /// The file couldn't be written or read.
-    Read { path: PathBuf, error: std::io::Error },
+    Read {
+        path: PathBuf,
+        error: std::io::Error,
+    },
     /// The save didn't load; the file is kept to look at.
     Load { path: PathBuf, error: LoadError },
     /// The new process couldn't be started.
@@ -43,10 +46,8 @@ pub fn prepare(world: &World) -> Result<PathBuf, RestoreError> {
     let bytes = world.save().map_err(|e| RestoreError::Save {
         message: e.to_string(),
     })?;
-    let path = std::env::temp_dir().join(format!(
-        "agenticengine-restart-{}.save",
-        std::process::id()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("agenticengine-restart-{}.save", std::process::id()));
     std::fs::write(&path, bytes).map_err(|error| RestoreError::Read {
         path: path.clone(),
         error,

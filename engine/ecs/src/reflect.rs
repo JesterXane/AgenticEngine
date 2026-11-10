@@ -926,7 +926,8 @@ pub(crate) fn fit_fields(
     shape: &Shape,
     default: Option<&Value>,
 ) -> Result<Value, ReflectError> {
-    let (Value::Struct(mut have), Shape::Struct { fields: wanted, .. }) = (value.clone(), shape) else {
+    let (Value::Struct(mut have), Shape::Struct { fields: wanted, .. }) = (value.clone(), shape)
+    else {
         return Ok(value);
     };
     if wanted.is_empty() {
@@ -941,7 +942,8 @@ pub(crate) fn fit_fields(
         match have.iter().position(|(n, _)| n == field.name) {
             Some(at) => {
                 let (_, v) = have.swap_remove(at);
-                let fitted = fit_fields(v, &field.shape, fallback).map_err(|e| e.within(field.name))?;
+                let fitted =
+                    fit_fields(v, &field.shape, fallback).map_err(|e| e.within(field.name))?;
                 out.push((field.name.to_owned(), fitted));
             }
             None => match fallback {

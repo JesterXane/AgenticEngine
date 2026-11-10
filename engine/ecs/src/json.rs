@@ -355,7 +355,11 @@ impl Json {
             Json::Str(text) => quote(text),
             Json::Array(items) => format!(
                 "[{}]",
-                items.iter().map(Json::to_text).collect::<Vec<_>>().join(",")
+                items
+                    .iter()
+                    .map(Json::to_text)
+                    .collect::<Vec<_>>()
+                    .join(",")
             ),
             Json::Object(members) => format!(
                 "{{{}}}",

@@ -102,10 +102,8 @@ const TABLE: &[(&str, &str, &str)] = &[
 
 /// An operation's description and argument schema.
 pub(crate) fn describe(name: &str) -> (&'static str, &'static str) {
-    TABLE
-        .iter()
-        .find(|(n, _, _)| *n == name)
-        .map_or(("An operation of the running game.", r#"{"type":"object"}"#), |(_, d, s)| {
-            (*d, *s)
-        })
+    TABLE.iter().find(|(n, _, _)| *n == name).map_or(
+        ("An operation of the running game.", r#"{"type":"object"}"#),
+        |(_, d, s)| (*d, *s),
+    )
 }

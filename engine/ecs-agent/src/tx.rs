@@ -73,13 +73,13 @@ pub(crate) fn commit(
 ) -> Result<String, AgentError> {
     let mut steps = Snapshots::new(SnapshotConfig::default());
     steps.take(world);
-    let record = world.apply_edits(edits, &live).map_err(|e| edit_failed(&e))?;
+    let record = world
+        .apply_edits(edits, &live)
+        .map_err(|e| edit_failed(&e))?;
     steps.take(world);
-    let diff = steps
-        .diff(0, 1, world)
-        .map_err(|e| AgentError::Failed {
-            message: e.to_string(),
-        })?;
+    let diff = steps.diff(0, 1, world).map_err(|e| AgentError::Failed {
+        message: e.to_string(),
+    })?;
     let id = journal.next;
     journal.next += 1;
     let answer = format!(
@@ -117,7 +117,10 @@ pub fn register_tx(service: &mut Service) {
         Op::new(|context, params| {
             let edits = edits(params)?;
             // A session's name, or for the host's own commits, the name it gives.
-            let who = match (context.who.as_str(), params.get("who").and_then(Json::as_str)) {
+            let who = match (
+                context.who.as_str(),
+                params.get("who").and_then(Json::as_str),
+            ) {
                 ("host", Some(named)) => named.to_owned(),
                 (who, _) => who.to_owned(),
             };

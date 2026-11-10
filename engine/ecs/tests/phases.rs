@@ -612,5 +612,8 @@ fn a_removed_system_stops_running_and_the_rest_rebuild() {
     assert_eq!(phases.remove(&mut world, "nobody"), 0);
     phases.build(&mut world).unwrap();
     phases.run_step(&mut world);
-    assert_eq!(world.resource::<Runs>().unwrap().0, ["first", "second", "second"]);
+    assert_eq!(
+        world.resource::<Runs>().unwrap().0,
+        ["first", "second", "second"]
+    );
 }

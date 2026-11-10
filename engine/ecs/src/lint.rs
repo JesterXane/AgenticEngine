@@ -193,7 +193,10 @@ impl World {
             if info.opaque_on_purpose {
                 opaque_on_purpose.push(info.short_name());
             } else {
-                findings.push(Finding::new(FindingKind::OpaqueComponent, info.short_name()));
+                findings.push(Finding::new(
+                    FindingKind::OpaqueComponent,
+                    info.short_name(),
+                ));
             }
         }
         for info in &infos {

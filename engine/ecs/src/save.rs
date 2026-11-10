@@ -521,7 +521,13 @@ impl World {
             for _ in 0..holders {
                 let i = input.u32()?;
                 let entity = entity_at(&input, i)?;
-                let value = current(input.value(&ty.shape)?, ty, &schema, &migrations, (reflect.default)())?;
+                let value = current(
+                    input.value(&ty.shape)?,
+                    ty,
+                    &schema,
+                    &migrations,
+                    (reflect.default)(),
+                )?;
                 (reflect.set)(self, entity, &value)?;
                 let id = self
                     .components
@@ -562,7 +568,13 @@ impl World {
             };
             let schema = (reflect.schema)();
             let migrations = (reflect.migrations)();
-            let value = current(input.value(&ty.shape)?, ty, &schema, &migrations, (reflect.default)())?;
+            let value = current(
+                input.value(&ty.shape)?,
+                ty,
+                &schema,
+                &migrations,
+                (reflect.default)(),
+            )?;
             (reflect.set)(self, &value)?;
         }
         let signals = input.u32()?;

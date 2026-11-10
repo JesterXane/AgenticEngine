@@ -133,11 +133,7 @@ pub fn register_watch(service: &mut Service) {
             let fields = field_list(params)?;
             let mut components: Vec<String> = Vec::new();
             for field in &fields {
-                let name = field
-                    .split(['.', '['])
-                    .next()
-                    .unwrap_or(field)
-                    .to_owned();
+                let name = field.split(['.', '[']).next().unwrap_or(field).to_owned();
                 if !components.contains(&name) {
                     components.push(name);
                 }

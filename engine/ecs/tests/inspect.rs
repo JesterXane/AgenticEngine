@@ -83,7 +83,11 @@ fn a_query_pages_its_rows_and_projects_fields_by_path() {
     let page = world.query_json("Pos, Bag", &[], 0, 100).unwrap();
     assert!(page.starts_with(r#"{"total":250,"next":"100","rows":[{"entity":"0v0","components":{"Pos":{"x":0,"y":0},"Bag":{"items":[1,2,0]}}}"#), "{}", &page[..200]);
     let last = world.query_json("Pos, Bag", &[], 200, 100).unwrap();
-    assert!(last.starts_with(r#"{"total":250,"next":null,"rows":[{"entity":"200v0""#), "{}", &last[..120]);
+    assert!(
+        last.starts_with(r#"{"total":250,"next":null,"rows":[{"entity":"200v0""#),
+        "{}",
+        &last[..120]
+    );
     let fields = ["Pos.x".to_owned(), "Bag.items[2]".to_owned()];
     let projected = world.query_json("Pos", &fields, 7, 1).unwrap();
     assert_eq!(

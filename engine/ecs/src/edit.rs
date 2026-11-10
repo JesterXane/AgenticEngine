@@ -16,7 +16,7 @@
 
 use crate::entity::Entity;
 use crate::json::{Json, to_value};
-use crate::reflect::{RelationReflection, Reflection, Value};
+use crate::reflect::{Reflection, RelationReflection, Value};
 use crate::snapshot::{SnapshotConfig, Snapshots};
 use crate::template::{set_at, shape_at, split_key};
 use crate::world::World;
@@ -132,7 +132,12 @@ impl World {
     }
 
     /// One pair's data, if the pair is there.
-    fn pair_value(&self, relation: &RelationReflection, source: Entity, target: Entity) -> Option<Value> {
+    fn pair_value(
+        &self,
+        relation: &RelationReflection,
+        source: Entity,
+        target: Entity,
+    ) -> Option<Value> {
         (relation.pairs)(self, &[source])
             .into_iter()
             .find(|(_, t, _)| *t == target)
@@ -359,14 +364,17 @@ impl World {
                     });
                 }
                 if op == "relate" {
-                    let data = to_value(field(edit, "data", index)?, &(relation.data_schema)().shape)
-                        .map_err(|e| refused(e.to_string()))?;
+                    let data =
+                        to_value(field(edit, "data", index)?, &(relation.data_schema)().shape)
+                            .map_err(|e| refused(e.to_string()))?;
                     (relation.set_pair)(self, source, target, &data)
                         .map_err(|e| refused(e.to_string()))
                 } else if (relation.unset_pair)(self, source, target) {
                     Ok(())
                 } else {
-                    Err(refused(format!("there's no ({path}, {target}) on {source}")))
+                    Err(refused(format!(
+                        "there's no ({path}, {target}) on {source}"
+                    )))
                 }
             }
             "set_resource" => {
@@ -432,17 +440,29 @@ impl World {
             }
             back.push((gone.entity, entity));
         }
-        let now = |e: Entity| back.iter().find(|(old, _)| *old == e).map_or(e, |(_, new)| *new);
+        let now = |e: Entity| {
+            back.iter()
+                .find(|(old, _)| *old == e)
+                .map_or(e, |(_, new)| *new)
+        };
         for gone in &record.despawned {
             for (path, source, target, data) in &gone.pairs {
-                let found = self.components.relations.reflections().find(|r| r.path == *path);
+                let found = self
+                    .components
+                    .relations
+                    .reflections()
+                    .find(|r| r.path == *path);
                 if let Some(relation) = found {
                     let _ = (relation.set_pair)(self, now(*source), now(*target), data);
                 }
             }
         }
         for t in record.pairs.iter().rev() {
-            let Some(relation) = self.components.relations.reflections().find(|r| r.path == t.key.0)
+            let Some(relation) = self
+                .components
+                .relations
+                .reflections()
+                .find(|r| r.path == t.key.0)
             else {
                 continue;
             };
@@ -539,10 +559,11 @@ impl World {
         let mut copy = Snapshots::new(SnapshotConfig::default());
         copy.take(self);
         let mut scratch = self.empty_copy();
-        copy.restore(0, &mut scratch).map_err(|e| EditError::Refused {
-            index: 0,
-            message: format!("the scratch copy failed: {e}"),
-        })?;
+        copy.restore(0, &mut scratch)
+            .map_err(|e| EditError::Refused {
+                index: 0,
+                message: format!("the scratch copy failed: {e}"),
+            })?;
         // A restore spawns the live entities in storage order, into a fresh world, so the nth live
         // entity is the scratch world's index n.
         let live = self.every_entity();

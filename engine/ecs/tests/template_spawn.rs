@@ -70,7 +70,10 @@ fn a_bulk_spawn_gives_every_entity_the_compiled_values_in_one_archetype() {
     let archetype = world.location(made[0]).unwrap().archetype();
     for e in &made {
         assert_eq!(world.location(*e).unwrap().archetype(), archetype);
-        assert_eq!(world.get::<Velocity>(*e), Some(&Velocity { x: 1.0, y: 0.0 }));
+        assert_eq!(
+            world.get::<Velocity>(*e),
+            Some(&Velocity { x: 1.0, y: 0.0 })
+        );
         assert_eq!(world.get::<Voice>(*e), Some(&Voice(2)));
         assert_eq!(world.get::<Name>(*e), Some(&Name("nobody".into())));
         assert_eq!(world.get::<Burn>(*e), Some(&Burn(3)));
@@ -78,7 +81,10 @@ fn a_bulk_spawn_gives_every_entity_the_compiled_values_in_one_archetype() {
     }
     // Rows fill chunks in order.
     for pair in made.windows(2) {
-        let (a, b) = (world.location(pair[0]).unwrap(), world.location(pair[1]).unwrap());
+        let (a, b) = (
+            world.location(pair[0]).unwrap(),
+            world.location(pair[1]).unwrap(),
+        );
         assert!((a.chunk(), a.row()) < (b.chunk(), b.row()));
     }
     assert_eq!(world.resource::<Added>().unwrap().0, 10_000);

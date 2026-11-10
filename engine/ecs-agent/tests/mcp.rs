@@ -3,11 +3,9 @@
 //! approval put to the chat by elicitation, answered by the client's retry.
 #![cfg(not(target_arch = "wasm32"))]
 
-use engine_ecs_agent::{
-    AgentConfig, McpConfig, McpServer, Service, register_reads, register_tx,
-};
 use engine_ecs::world::World;
 use engine_ecs::{Component, Reflect};
+use engine_ecs_agent::{AgentConfig, McpConfig, McpServer, Service, register_reads, register_tx};
 use engine_platform::timing::Clock;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -46,7 +44,14 @@ fn http(
     stream.read_to_string(&mut raw).unwrap();
     let (head, body) = raw.split_once("\r\n\r\n").unwrap();
     let mut lines = head.split("\r\n");
-    let status = lines.next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
+    let status = lines
+        .next()
+        .unwrap()
+        .split(' ')
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
     let headers = lines
         .filter_map(|l| l.split_once(':'))
         .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
@@ -126,47 +131,71 @@ fn a_current_client_discovers_lists_and_calls_tools() {
             addr,
             "POST",
             &headers,
-            &format!(r#"{{"jsonrpc":"2.0","id":"d","method":"server/discover","params":{{{CURRENT_META}}}}}"#),
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":"d","method":"server/discover","params":{{{CURRENT_META}}}}}"#
+            ),
         );
         assert_eq!(status, 200);
-        assert!(body.contains(r#""supportedVersions":["2026-07-28","2025-11-25","2025-06-18"]"#), "{body}");
-        let (_, _, body) = http(
-            addr,
-            "POST",
-            &headers,
-            &format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{{{CURRENT_META}}}}}"#),
+        assert!(
+            body.contains(r#""supportedVersions":["2026-07-28","2025-11-25","2025-06-18"]"#),
+            "{body}"
         );
-        assert!(body.contains(r#"{"name":"tx.commit","description":"#), "{body}");
         let (_, _, body) = http(
             addr,
             "POST",
             &headers,
-            &format!(r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"entity.get","arguments":{{"entity":"0v0"}},{CURRENT_META}}}}}"#),
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{{{CURRENT_META}}}}}"#
+            ),
+        );
+        assert!(
+            body.contains(r#"{"name":"tx.commit","description":"#),
+            "{body}"
+        );
+        let (_, _, body) = http(
+            addr,
+            "POST",
+            &headers,
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"entity.get","arguments":{{"entity":"0v0"}},{CURRENT_META}}}}}"#
+            ),
         );
         assert!(body.contains(r#""resultType":"complete""#), "{body}");
         assert!(body.contains(r#""isError":false"#), "{body}");
-        assert!(body.contains(r#""structuredContent":{"entity":"0v0""#), "{body}");
+        assert!(
+            body.contains(r#""structuredContent":{"entity":"0v0""#),
+            "{body}"
+        );
         // A tool's own failure is a result with isError, not a protocol error.
         let (_, _, body) = http(
             addr,
             "POST",
             &headers,
-            &format!(r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"entity.get","arguments":{{"entity":"9v9"}},{CURRENT_META}}}}}"#),
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"entity.get","arguments":{{"entity":"9v9"}},{CURRENT_META}}}}}"#
+            ),
         );
         assert!(body.contains(r#""isError":true"#), "{body}");
         let (_, _, body) = http(
             addr,
             "POST",
             &headers,
-            &format!(r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"nope","arguments":{{}},{CURRENT_META}}}}}"#),
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"nope","arguments":{{}},{CURRENT_META}}}}}"#
+            ),
         );
         assert!(body.contains(r#""code":-32602"#), "{body}");
         // A version header that disagrees with _meta is refused.
         let (status, _, body) = http(
             addr,
             "POST",
-            &[("Authorization", auth.as_str()), ("MCP-Protocol-Version", "2025-11-25")],
-            &format!(r#"{{"jsonrpc":"2.0","id":6,"method":"tools/list","params":{{{CURRENT_META}}}}}"#),
+            &[
+                ("Authorization", auth.as_str()),
+                ("MCP-Protocol-Version", "2025-11-25"),
+            ],
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":6,"method":"tools/list","params":{{{CURRENT_META}}}}}"#
+            ),
         );
         assert_eq!(status, 400);
         assert!(body.contains("-32020"), "{body}");
@@ -198,9 +227,18 @@ fn a_legacy_client_initializes_and_carries_its_session() {
             r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"1999-01-01","capabilities":{},"clientInfo":{"name":"older","version":"1"}}}"#,
         );
         assert!(body.contains(r#""protocolVersion":"2025-11-25""#), "{body}");
-        let with = [("Authorization", auth.as_str()), ("MCP-Session-Id", session.as_str())];
+        let with = [
+            ("Authorization", auth.as_str()),
+            ("MCP-Session-Id", session.as_str()),
+        ];
         assert_eq!(
-            http(addr, "POST", &with, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).0,
+            http(
+                addr,
+                "POST",
+                &with,
+                r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+            )
+            .0,
             202
         );
         let (_, _, body) = http(
@@ -212,14 +250,23 @@ fn a_legacy_client_initializes_and_carries_its_session() {
         assert!(body.contains(r#""content":[{"type":"text""#), "{body}");
         assert!(!body.contains("resultType"), "{body}");
         assert_eq!(
-            http(addr, "POST", &[("Authorization", &auth)], r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#).0,
+            http(
+                addr,
+                "POST",
+                &[("Authorization", &auth)],
+                r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#
+            )
+            .0,
             400
         );
         assert_eq!(
             http(
                 addr,
                 "POST",
-                &[("Authorization", auth.as_str()), ("MCP-Session-Id", "made-up")],
+                &[
+                    ("Authorization", auth.as_str()),
+                    ("MCP-Session-Id", "made-up")
+                ],
                 r#"{"jsonrpc":"2.0","id":5,"method":"tools/list"}"#
             )
             .0,
@@ -227,7 +274,13 @@ fn a_legacy_client_initializes_and_carries_its_session() {
         );
         assert_eq!(http(addr, "DELETE", &with, "").0, 200);
         assert_eq!(
-            http(addr, "POST", &with, r#"{"jsonrpc":"2.0","id":6,"method":"ping"}"#).0,
+            http(
+                addr,
+                "POST",
+                &with,
+                r#"{"jsonrpc":"2.0","id":6,"method":"ping"}"#
+            )
+            .0,
             404
         );
     });
@@ -246,11 +299,16 @@ fn a_write_is_put_to_the_chat_and_the_retry_gets_its_result() {
             addr,
             "POST",
             &headers,
-            &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{{commit},{CURRENT_META}}}}}"#),
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{{commit},{CURRENT_META}}}}}"#
+            ),
         );
         assert!(body.contains(r#""resultType":"input_required""#), "{body}");
         assert!(body.contains(r#""method":"elicitation/create""#), "{body}");
-        assert!(body.contains("tester asks to tx.commit: 1 component changes"), "{body}");
+        assert!(
+            body.contains("tester asks to tx.commit: 1 component changes"),
+            "{body}"
+        );
         let state = body
             .split_once(r#""requestState":""#)
             .and_then(|(_, rest)| rest.split_once('"'))
@@ -261,17 +319,24 @@ fn a_write_is_put_to_the_chat_and_the_retry_gets_its_result() {
             addr,
             "POST",
             &headers,
-            &format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{{commit},"inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"approve"}}}}}},"requestState":"0.0000",{CURRENT_META}}}}}"#),
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{{commit},"inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"approve"}}}}}},"requestState":"0.0000",{CURRENT_META}}}}}"#
+            ),
         );
         assert!(forged.contains("-32602"), "{forged}");
         let (_, _, body) = http(
             addr,
             "POST",
             &headers,
-            &format!(r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{{commit},"inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"approve"}}}}}},"requestState":"{state}",{CURRENT_META}}}}}"#),
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{{commit},"inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"approve"}}}}}},"requestState":"{state}",{CURRENT_META}}}}}"#
+            ),
         );
         assert!(body.contains(r#""resultType":"complete""#), "{body}");
-        assert!(body.contains(r#"\"tx\":0"#) || body.contains(r#""tx":0"#), "{body}");
+        assert!(
+            body.contains(r#"\"tx\":0"#) || body.contains(r#""tx":0"#),
+            "{body}"
+        );
         assert!(body.contains(r#""isError":false"#), "{body}");
     });
 }

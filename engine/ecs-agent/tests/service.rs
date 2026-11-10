@@ -2,9 +2,9 @@
 //! the frame's budget is used, first come first served; oversized requests and responses are refused
 //! (`DECISIONS.md`, "ECS Phase 4 plan" step 1 and "ECS agent service, Phase 4 steps 1 and 2").
 
-use engine_ecs_agent::{AgentConfig, AgentError, Limits, Op, Service};
 use engine_ecs::json::Json;
 use engine_ecs::world::World;
+use engine_ecs_agent::{AgentConfig, AgentError, Limits, Op, Service};
 use engine_platform::timing::Clock;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -56,7 +56,11 @@ fn requests_wait_for_the_frame_and_are_answered_in_order() {
     let handle = service.handle();
     let first = handle.send("test.slow", r#"{"n": 1}"#);
     let second = handle.send("test.slow", r#"{"n": 2}"#);
-    assert_eq!(first.try_take(), None, "nothing is served until the frame's sync point");
+    assert_eq!(
+        first.try_take(),
+        None,
+        "nothing is served until the frame's sync point"
+    );
     let mut world = World::new();
     let report = service.serve(&mut world, &clock);
     assert_eq!((report.served, report.waiting), (2, 0));
@@ -75,7 +79,10 @@ fn a_frame_serves_until_its_budget_is_used_and_the_rest_wait() {
         .collect();
     let mut world = World::new();
     let report = service.serve(&mut world, &clock);
-    assert_eq!((report.served, report.waiting, report.used_ns), (3, 2, 2_400_000));
+    assert_eq!(
+        (report.served, report.waiting, report.used_ns),
+        (3, 2, 2_400_000)
+    );
     assert!(tickets[2].try_take().is_some());
     assert!(tickets[3].try_take().is_none());
     let report = service.serve(&mut world, &clock);
@@ -150,7 +157,10 @@ fn unknown_ops_and_bad_json_are_errors_not_panics() {
         }
         other => panic!("{other:?}"),
     }
-    assert!(matches!(bad.try_take(), Some(Err(AgentError::BadParams { .. }))));
+    assert!(matches!(
+        bad.try_take(),
+        Some(Err(AgentError::BadParams { .. }))
+    ));
 }
 
 #[test]

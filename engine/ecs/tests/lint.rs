@@ -85,7 +85,11 @@ fn it_finds_everything_saves_snapshots_and_agents_cant_see() {
         found,
         [
             (FindingKind::OpaqueComponent, "Mood".to_owned(), None),
-            (FindingKind::SkippedField, "Health".to_owned(), Some("cache".to_owned())),
+            (
+                FindingKind::SkippedField,
+                "Health".to_owned(),
+                Some("cache".to_owned())
+            ),
             (FindingKind::UnreflectedResource, "Cache".to_owned(), None),
             (FindingKind::UnreflectedRelation, "Likes".to_owned(), None),
             (FindingKind::UnreflectedSignal, "Whisper".to_owned(), None),
@@ -105,13 +109,31 @@ fn the_report_reads_as_text_and_as_json() {
     assert!(text.starts_with("reflection lint: 6 findings\n"), "{text}");
     assert!(text.contains("- opaque component `Mood`: "), "{text}");
     assert!(text.contains("- skipped field `Health.cache`: "), "{text}");
-    assert!(text.contains("- large component `Big` (2048 bytes): "), "{text}");
-    assert!(text.ends_with("opaque on purpose: GpuHandle, Big\n"), "{text}");
+    assert!(
+        text.contains("- large component `Big` (2048 bytes): "),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("opaque on purpose: GpuHandle, Big\n"),
+        "{text}"
+    );
     let json = lint.to_json();
-    assert!(json.starts_with(r#"{"findings":[{"kind":"opaque_component","name":"Mood","why":"#), "{json}");
-    assert!(json.contains(r#"{"kind":"skipped_field","name":"Health","field":"cache","why":"#), "{json}");
-    assert!(json.contains(r#"{"kind":"large_component","name":"Big","bytes":2048,"why":"#), "{json}");
-    assert!(json.ends_with(r#"],"opaque_on_purpose":["GpuHandle","Big"]}"#), "{json}");
+    assert!(
+        json.starts_with(r#"{"findings":[{"kind":"opaque_component","name":"Mood","why":"#),
+        "{json}"
+    );
+    assert!(
+        json.contains(r#"{"kind":"skipped_field","name":"Health","field":"cache","why":"#),
+        "{json}"
+    );
+    assert!(
+        json.contains(r#"{"kind":"large_component","name":"Big","bytes":2048,"why":"#),
+        "{json}"
+    );
+    assert!(
+        json.ends_with(r#"],"opaque_on_purpose":["GpuHandle","Big"]}"#),
+        "{json}"
+    );
 }
 
 #[test]

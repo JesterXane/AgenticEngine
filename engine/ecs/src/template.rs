@@ -759,13 +759,13 @@ impl World {
         count: usize,
         edit: impl FnMut(usize, &mut TemplateRow<'_>),
     ) -> Result<Vec<crate::entity::Entity>, TemplateError> {
-        let compiled = self
-            .templates
-            .compiled
-            .get(name)
-            .ok_or_else(|| TemplateError::UnknownTemplate {
-                name: name.to_owned(),
-            })?;
+        let compiled =
+            self.templates
+                .compiled
+                .get(name)
+                .ok_or_else(|| TemplateError::UnknownTemplate {
+                    name: name.to_owned(),
+                })?;
         let ids: Vec<ComponentId> = compiled.components.iter().map(|(id, _)| *id).collect();
         let defaults: Vec<Value> = compiled.components.iter().map(|(_, v)| v.clone()).collect();
         let writing: Vec<crate::reflect::RowWriting> = ids

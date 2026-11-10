@@ -111,7 +111,10 @@ impl std::fmt::Display for AgentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             AgentError::RequestTooLarge { limit, size } => {
-                write!(f, "the request is {size} bytes, over the {limit}-byte limit")
+                write!(
+                    f,
+                    "the request is {size} bytes, over the {limit}-byte limit"
+                )
             }
             AgentError::ResponseTooLarge { limit, size } => write!(
                 f,
@@ -229,7 +232,9 @@ struct Shared {
 type Inbox = Arc<Mutex<Shared>>;
 
 fn lock(inbox: &Inbox) -> std::sync::MutexGuard<'_, Shared> {
-    inbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    inbox
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Sends requests to a service from any thread, opens sessions, and answers approvals.
@@ -414,10 +419,8 @@ impl Service {
     /// OS allows, for an agent's MCP config to point at; returns its path. The URL is the MCP server's,
     /// or null if none runs.
     pub fn write_token_file(&self, url: Option<&str>) -> std::io::Result<std::path::PathBuf> {
-        let path = std::env::temp_dir().join(format!(
-            "agenticengine-agent-{}.json",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("agenticengine-agent-{}.json", std::process::id()));
         let url = url.map_or_else(|| "null".to_owned(), json::quote);
         std::fs::write(
             &path,
@@ -460,8 +463,10 @@ impl Service {
     /// The budget log: the kept frames' reports as CSV, oldest first, with a header row:
     /// `frame,served,waiting,used_ns,over_budget_ns`, frames counted from the oldest kept.
     pub fn budget_log_csv(&self) -> String {
-        let mut out = String::from("frame,served,waiting,used_ns,over_budget_ns
-");
+        let mut out = String::from(
+            "frame,served,waiting,used_ns,over_budget_ns
+",
+        );
         for (i, r) in self.frames.iter().enumerate() {
             out.push_str(&format!(
                 "{i},{},{},{},{}

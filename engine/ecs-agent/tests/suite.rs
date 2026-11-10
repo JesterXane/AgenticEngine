@@ -5,14 +5,14 @@
 //! would; a scripted person approves from the "game window" when asked.
 #![cfg(not(target_arch = "wasm32"))]
 
-use engine_ecs_agent::{
-    AgentConfig, McpConfig, McpServer, Service, register_reads, register_snapshots, register_time,
-    register_tx, register_watch,
-};
 use engine_ecs::query::Query;
 use engine_ecs::schedule::{Phase, Phases};
 use engine_ecs::world::World;
 use engine_ecs::{Component, Reflect};
+use engine_ecs_agent::{
+    AgentConfig, McpConfig, McpServer, Service, register_reads, register_snapshots, register_time,
+    register_tx, register_watch,
+};
 use engine_platform::timing::Clock;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -68,7 +68,11 @@ struct Client {
 
 impl Client {
     fn new(addr: SocketAddr, token: &str, who: &str, elicits: bool) -> Client {
-        let capabilities = if elicits { r#"{"elicitation":{}}"# } else { "{}" };
+        let capabilities = if elicits {
+            r#"{"elicitation":{}}"#
+        } else {
+            "{}"
+        };
         Client {
             addr,
             auth: format!("Bearer {token}"),
@@ -161,14 +165,37 @@ fn run(client: impl FnOnce(SocketAddr, String, Arc<AtomicBool>) + Send + 'static
 fn find_and_inspect() {
     run(|addr, token, _| {
         let mut agent = Client::new(addr, &token, "inspector", false);
-        assert!(agent.call("schema.list", "{}", "").contains(r#"\"name\":\"Coins\""#));
-        let page = agent.call("world.query", r#"{"query":"Pos, Coins","fields":["Coins"],"page":50}"#, "");
-        assert!(page.contains(r#"\"total\":500"#) && page.contains(r#"\"next\":\"50\""#), "{page}");
-        let next = agent.call("world.query", r#"{"query":"Pos, Coins","fields":["Coins"],"page":50,"cursor":"50"}"#, "");
+        assert!(
+            agent
+                .call("schema.list", "{}", "")
+                .contains(r#"\"name\":\"Coins\""#)
+        );
+        let page = agent.call(
+            "world.query",
+            r#"{"query":"Pos, Coins","fields":["Coins"],"page":50}"#,
+            "",
+        );
+        assert!(
+            page.contains(r#"\"total\":500"#) && page.contains(r#"\"next\":\"50\""#),
+            "{page}"
+        );
+        let next = agent.call(
+            "world.query",
+            r#"{"query":"Pos, Coins","fields":["Coins"],"page":50,"cursor":"50"}"#,
+            "",
+        );
         assert!(next.contains(r#"\"next\":\"100\""#), "{next}");
-        assert!(agent.call("entity.get", r#"{"entity":"3v0"}"#, "").contains(r#"\"Coins\":3"#));
+        assert!(
+            agent
+                .call("entity.get", r#"{"entity":"3v0"}"#, "")
+                .contains(r#"\"Coins\":3"#)
+        );
         assert!(agent.call("systems.graph", "{}", "").contains("drift"));
-        assert!(agent.call("profile.capture", "{}", "").contains("occupancy"));
+        assert!(
+            agent
+                .call("profile.capture", "{}", "")
+                .contains("occupancy")
+        );
     });
 }
 
@@ -179,10 +206,17 @@ fn preview_commit_with_approval_both_ways_and_undo() {
         let edits = r#"{"edits":[{"op":"set_field","entity":"0v0","path":"Coins.0","value":99},{"op":"spawn","components":{"Coins":1}}]}"#;
         let preview = agent.call("tx.preview", edits, "");
         assert!(preview.contains("\\\"to\\\":99"), "{preview}");
-        assert!(agent.call("entity.get", r#"{"entity":"0v0"}"#, "").contains(r#"\"Coins\":0"#));
+        assert!(
+            agent
+                .call("entity.get", r#"{"entity":"0v0"}"#, "")
+                .contains(r#"\"Coins\":0"#)
+        );
         // By chat: the commit comes back input_required; the retry approves it.
         let asked = agent.call("tx.commit", edits, "");
-        assert!(asked.contains(r#""resultType":"input_required""#), "{asked}");
+        assert!(
+            asked.contains(r#""resultType":"input_required""#),
+            "{asked}"
+        );
         let state = asked
             .split_once(r#""requestState":""#)
             .and_then(|(_, r)| r.split_once('"'))
@@ -194,15 +228,26 @@ fn preview_commit_with_approval_both_ways_and_undo() {
             &format!(r#""inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"approve"}}}}}},"requestState":"{state}","#),
         );
         assert!(done.contains(r#"\"tx\":0"#), "{done}");
-        assert!(agent.call("entity.get", r#"{"entity":"0v0"}"#, "").contains(r#"\"Coins\":99"#));
-        assert!(agent.call("tx.undo", "{}", "").contains(r#"input_required"#));
+        assert!(
+            agent
+                .call("entity.get", r#"{"entity":"0v0"}"#, "")
+                .contains(r#"\"Coins\":99"#)
+        );
+        assert!(
+            agent
+                .call("tx.undo", "{}", "")
+                .contains(r#"input_required"#)
+        );
         // By the game window: a client without elicitation waits, and the person approves.
         person.store(true, Ordering::Relaxed);
         let mut plain = Client::new(addr, &token, "plain", false);
         assert!(plain.call("tx.commit", edits, "").contains(r#"\"tx\":1"#));
         assert!(plain.call("tx.undo", "{}", "").contains(r#"\"undone\":1"#));
         let journal = plain.call("tx.journal", "{}", "");
-        assert!(journal.contains(r#"\"who\":\"plain\""#) && journal.contains(r#"\"who\":\"editor\""#), "{journal}");
+        assert!(
+            journal.contains(r#"\"who\":\"plain\""#) && journal.contains(r#"\"who\":\"editor\""#),
+            "{journal}"
+        );
     });
 }
 
@@ -215,29 +260,55 @@ fn watch_while_running_and_pause_and_step() {
         assert!(opened.contains(r#"\"watch\":0"#), "{opened}");
         std::thread::sleep(std::time::Duration::from_millis(50));
         let poll = agent.call("world.watch.poll", r#"{"watch":0}"#, "");
-        assert!(poll.contains(r#"\"changed\":[{"#), "the scene moved: {poll}");
-        assert!(agent.call("time.pause", "{}", "").contains(r#"\"paused\":true"#));
+        assert!(
+            poll.contains(r#"\"changed\":[{"#),
+            "the scene moved: {poll}"
+        );
+        assert!(
+            agent
+                .call("time.pause", "{}", "")
+                .contains(r#"\"paused\":true"#)
+        );
         let before = agent.call("entity.get", r#"{"entity":"0v0"}"#, "");
         std::thread::sleep(std::time::Duration::from_millis(30));
-        assert_eq!(agent.call("entity.get", r#"{"entity":"0v0"}"#, ""), before, "paused");
-        assert!(agent.call("time.step", r#"{"count":3}"#, "").contains(r#"\"steps_owed\":3"#));
+        assert_eq!(
+            agent.call("entity.get", r#"{"entity":"0v0"}"#, ""),
+            before,
+            "paused"
+        );
+        assert!(
+            agent
+                .call("time.step", r#"{"count":3}"#, "")
+                .contains(r#"\"steps_owed\":3"#)
+        );
         std::thread::sleep(std::time::Duration::from_millis(30));
         let after = agent.call("entity.get", r#"{"entity":"0v0"}"#, "");
         assert_ne!(after, before, "three steps ran");
-        assert!(agent.call("time.pause", r#"{"paused":false}"#, "").contains(r#"\"paused\":false"#));
+        assert!(
+            agent
+                .call("time.pause", r#"{"paused":false}"#, "")
+                .contains(r#"\"paused\":false"#)
+        );
     });
 }
 
 #[test]
 fn refusals_where_they_should_be() {
     let service = run(|addr, token, person| {
-        let (status, _) = post(addr, &[("Authorization", "Bearer nope")], r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+        let (status, _) = post(
+            addr,
+            &[("Authorization", "Bearer nope")],
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        );
         assert_eq!(status, 401);
         let mut agent = Client::new(addr, &token, "refused", false);
         let edits = r#"{"edits":[{"op":"set_field","entity":"0v0","path":"Coins.0","value":5}]}"#;
         // Nobody answers: timed out after the test's 2 s.
         let late = agent.call("tx.commit", edits, "");
-        assert!(late.contains(r#""isError":true"#) && late.contains("in 2 s"), "{late}");
+        assert!(
+            late.contains(r#""isError":true"#) && late.contains("in 2 s"),
+            "{late}"
+        );
         person.store(true, Ordering::Relaxed);
         let fine = agent.call("tx.commit", edits, "");
         assert!(fine.contains(r#""isError":false"#), "{fine}");
