@@ -775,6 +775,14 @@ pub fn run_scale(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Re
     let plain = serve(out, false)?;
     let driver = Driver::start(&chromedriver, &chrome)?;
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    // Fitting the window measures a page, so one is opened first.
+    driver_request(
+        driver.port,
+        "POST",
+        &format!("/session/{}/url", driver.session),
+        &format!(r#"{{"url":"http://127.0.0.1:{plain}/?scene=churn&size=10000&stop=1"}}"#),
+    )?;
+    std::thread::sleep(Duration::from_secs(2));
     driver.fit_viewport(CROWD_VIEWPORT)?;
     let mut missed = Vec::new();
     for (name, port) in [("threaded", isolated), ("single", plain)] {
