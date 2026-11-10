@@ -141,6 +141,7 @@ const PIPE_STAND: MeshId = MeshId(32);
 const STAINED_GLASS: MeshId = MeshId(33);
 const FURNACE_PORT: MeshId = MeshId(34);
 const SLAB_LEG: MeshId = MeshId(35);
+const BRACKET: MeshId = MeshId(36);
 
 const SOFT: TextureId = TextureId(1);
 const STONE: TextureId = TextureId(2);
@@ -694,6 +695,29 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             ),
         ),
         (BOTTLE, bottle()),
+        // A shelf's bracket, under one end: an iron L with a brace.
+        (BRACKET, {
+            let iron = Paint::Solid(Color::linear(0.05, 0.05, 0.055, 1.0));
+            Shape {
+                parts: vec![
+                    Part::fill(
+                        Path::polygon(&[(-1.5, 4.0), (1.5, 4.0), (1.5, 26.0), (-1.5, 26.0)]),
+                        iron.clone(),
+                    ),
+                    Part::fill(
+                        Path::polygon(&[
+                            (1.5, 4.0),
+                            (16.0, 4.0),
+                            (16.0, 6.0),
+                            (3.0, 24.0),
+                            (1.5, 24.0),
+                        ]),
+                        iron,
+                    ),
+                ],
+                pen: None,
+            }
+        }),
         (FURNACE_BODY, furnace_body()),
         (
             FURNACE_GLOW,
@@ -780,16 +804,32 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                 down(-400.0, 400.0, [0.012, 0.010, 0.010], [0.004, 0.004, 0.005]),
             ),
         ),
-        (
-            CHAIN,
-            rect(
-                -2.0,
-                -600.0,
-                2.0,
-                0.0,
-                Paint::Solid(Color::linear(0.03, 0.03, 0.035, 1.0)),
-            ),
-        ),
+        (CHAIN, {
+            // Links 10 tall, alternating seen face-on and edge-on, up 600, and a hook.
+            let iron = Paint::Solid(Color::linear(0.03, 0.03, 0.035, 1.0));
+            let quad =
+                |a: f32, b: f32, c: f32, d: f32| Path::polygon(&[(a, b), (c, b), (c, d), (a, d)]);
+            let mut parts: Vec<Part> = (0..60)
+                .map(|k| {
+                    let top = -600.0 + 10.0 * k as f32;
+                    let half = if k % 2 == 0 { 3.5 } else { 1.5 };
+                    Part::fill(quad(-half, top, half, top + 9.0), iron.clone())
+                })
+                .collect();
+            parts.push(Part::fill(
+                Path::polygon(&[
+                    (-1.5, 0.0),
+                    (1.5, 0.0),
+                    (1.5, 10.0),
+                    (7.0, 6.0),
+                    (8.0, 9.0),
+                    (1.0, 14.0),
+                    (-1.5, 12.0),
+                ]),
+                iron,
+            ));
+            Shape { parts, pen: None }
+        }),
         (
             WATER_POOL,
             rect(
@@ -873,7 +913,8 @@ pub fn groups() -> Vec<LayerGroup> {
     play.ambient_occlusion.strength = 0.6;
     let mut near = LayerGroup::new(NEAR_LAYER - 5..=NEAR_LAYER + 5);
     near.parallax = (PARALLAX[3], PARALLAX[3]);
-    near.blur = 3.0;
+    // Close to the camera, so well out of focus.
+    near.blur = 8.0;
     near.bloom = 0.0;
     vec![far, back, play, near]
 }
@@ -1253,26 +1294,51 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     ];
     let mut n = 0;
     for (rack, y) in [
-        (-760.0, 70.0),
-        (-760.0, 128.0),
-        (-330.0, 52.0),
-        (-330.0, 112.0),
+        (-580.0, 70.0),
+        (-580.0, 128.0),
+        (-300.0, 52.0),
+        (-300.0, 112.0),
     ] {
         b.mesh(PROP_LAYER, SHELF, (rack, y), None);
+        // Brackets under both ends, into the wall.
+        for (end, flip) in [(-110.0, 1.0), (110.0, -1.0)] {
+            let visual = Visual::Mesh {
+                mesh: BRACKET,
+                tint: Color::WHITE,
+            };
+            let at = Transform {
+                translation: (rack + end, y),
+                rotation: 0.0,
+                scale: (flip, 1.0),
+            };
+            let bracket = b.scene.add(Pass::World, None, PROP_LAYER - 1, visual, at);
+            b.scene
+                .set_gi(bracket, Some(GiNode::none()))
+                .expect("a valid GI node");
+        }
         for k in 0..8 {
             // The colours in turn, stepping by 2 so neighbours differ.
             let c = bottle_colors[(2 * n) % bottle_colors.len()];
             n += 1;
-            let x = rack - 105.0 + 30.0 * k as f64;
+            // Each bottle its own height, width and place, from fixed noise.
+            let jitter = |seed: u32| noise(n as f64 * 7.3, rack, 1.0, seed) * 2.0 - 1.0;
+            let x = rack - 105.0 + 30.0 * k as f64 + 5.0 * jitter(11);
+            let scale = (1.0 + 0.15 * jitter(12), 1.05 + 0.25 * jitter(13));
             let glass = GiNode::occluder(Occlusion::Transmittance)
                 .albedo(Color::linear(c[0], c[1], c[2], 1.0));
-            let handle = b.mesh_tinted(
-                GLASS_LAYER,
-                BOTTLE,
-                (x, y - 4.0),
-                Color::linear(c[0], c[1], c[2], 0.3),
-                Some(glass),
-            );
+            let visual = Visual::Mesh {
+                mesh: BOTTLE,
+                tint: Color::linear(c[0], c[1], c[2], 0.3),
+            };
+            let at = Transform {
+                translation: (x, y - 4.0),
+                rotation: 0.0,
+                scale,
+            };
+            let handle = b.scene.add(Pass::World, None, GLASS_LAYER, visual, at);
+            b.scene
+                .set_gi(handle, Some(glass))
+                .expect("a valid GI node");
             b.scene.set_lit(handle, 0.7);
         }
     }
@@ -1444,9 +1510,9 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     }
     for (x, y) in [
         (-1600.0, -40.0),
-        (-420.0, -10.0),
-        (700.0, -60.0),
-        (1750.0, -20.0),
+        (-420.0, 70.0),
+        (700.0, -170.0),
+        (1750.0, 10.0),
     ] {
         b.mesh(NEAR_LAYER, CHAIN, (x * PARALLAX[3], y), None);
     }
