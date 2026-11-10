@@ -26,6 +26,7 @@ pub mod lint;
 pub mod lut;
 pub mod motion;
 pub mod packed;
+pub mod particles;
 pub mod pen;
 pub mod present;
 pub mod ramp;
