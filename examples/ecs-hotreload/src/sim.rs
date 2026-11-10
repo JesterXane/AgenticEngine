@@ -29,8 +29,9 @@ pub const RELOAD_TICK: u64 = 180;
 pub const RESTART_TICK: u64 = 300;
 pub const FIELD_TICK: u64 = 420;
 pub const END_TICK: u64 = 540;
-/// The walker whose stride the field panel shows.
-pub const SHOWN_WALKER: u32 = 7;
+/// Which walkers the field panel shows: the first guard, whose saved speed (2.0) differs from the
+/// edited type's default (1.2), so the panel shows the speed came from the save.
+pub const SHOWN_ROLE: Role = Role::Guard;
 
 /// `Stride` after an edit that added a field: same id, so a save of `Stride` loads as it, and
 /// `boost` comes from `Default`.
@@ -108,14 +109,33 @@ pub struct Restarted {
     pub restore_ms: f64,
     pub hash_before: u64,
     pub hash_after: u64,
+    /// Whether the restored world saves to the same bytes as the world before, apart from the header's
+    /// change counter, which a load only raises: everything a save holds survived. (`Stride.bumps` isn't
+    /// saved, on purpose, so it starts again at zero.)
+    pub save_same: bool,
+    /// The library's systems going back into the fresh phases, timed apart from the restore.
+    pub systems_ms: Option<f64>,
     pub through_file: bool,
 }
 
 /// What the side load with the added field showed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldAdded {
+    pub walker: u32,
     pub before: String,
     pub after: String,
+}
+
+/// Where a save's header keeps the world's change counter: after `AESV`, the format's version and the
+/// step (`engine/ecs/src/save.rs`, the format's item 1).
+const CHANGE_TICK_BYTES: std::ops::Range<usize> = 16..24;
+
+/// Whether two saves are the same apart from the change counter.
+pub fn same_but_change_tick(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len()
+        && a.len() >= CHANGE_TICK_BYTES.end
+        && a[..CHANGE_TICK_BYTES.start] == b[..CHANGE_TICK_BYTES.start]
+        && a[CHANGE_TICK_BYTES.end..] == b[CHANGE_TICK_BYTES.end..]
 }
 
 /// The market with its systems from a library.
@@ -172,14 +192,14 @@ impl HotScene {
         } else {
             scene
                 .log
-                .push("no built libraries: the market's own systems run (tier 1 needs `cargo xtask hotreload-libs`)".to_owned());
+                .push("t0 no built libraries: the market's own systems run (tier 1 needs `cargo xtask hotreload-libs`)".to_owned());
         }
         #[cfg(target_arch = "wasm32")]
         {
             let _ = libraries;
             scene
                 .log
-                .push("tier 1 is desktop-only: the market's own systems run on the web".to_owned());
+                .push("t0 the market's own systems run (tier 1 is desktop-only)".to_owned());
         }
         scene.money_at_start = scene.money();
         scene
@@ -381,12 +401,13 @@ impl HotScene {
         }
         #[cfg(target_arch = "wasm32")]
         self.log
-            .push(format!("t{} tier 1 is desktop-only: no reload here", self.tick));
+            .push(format!("t{} no swap: tier 1 is desktop-only", self.tick));
     }
 
     /// The timeline's tier 3 step: the world saved, dropped and restored into a fresh one.
     fn warm_restart(&mut self) {
         let hash_before = self.hash();
+        let save_before = self.market.world().save().ok();
         let began = self.clock.now_ns();
         #[cfg(not(target_arch = "wasm32"))]
         let (bytes, saved_at, restored) = {
@@ -422,16 +443,25 @@ impl HotScene {
             }
         };
         self.market.restart_into(fresh);
+        let restore_ms = ms(&self.clock, saved_at);
+        let save_same = match (&save_before, self.market.world().save().ok()) {
+            (Some(before), Some(after)) => same_but_change_tick(before, &after),
+            _ => false,
+        };
         // The restarted world's phases are fresh, so the library's systems go back in.
+        #[allow(unused_mut)]
+        let mut systems_ms = None;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some((library, _)) = &mut self.library {
+            let began = self.clock.now_ns();
             let (world, phases) = self.market.world_and_phases_mut();
-            if let Err(error) = library.load(world, phases) {
-                self.log
-                    .push(format!("t{} the library didn't reload: {error}", self.tick));
+            match library.load(world, phases) {
+                Ok(_) => systems_ms = Some(ms(&self.clock, began)),
+                Err(error) => self
+                    .log
+                    .push(format!("t{} the library didn't reload: {error}", self.tick)),
             }
         }
-        let restore_ms = ms(&self.clock, saved_at);
         let save_ms = (saved_at.saturating_sub(began)) as f64 / 1e6;
         self.restarted = Some(Restarted {
             bytes,
@@ -439,6 +469,8 @@ impl HotScene {
             restore_ms,
             hash_before,
             hash_after: self.hash(),
+            save_same,
+            systems_ms,
             through_file: cfg!(not(target_arch = "wasm32")),
         });
         self.log.push(format!(
@@ -467,9 +499,19 @@ impl HotScene {
                 .push(format!("t{} the field didn't load: {error}", self.tick));
             return;
         }
-        // Walkers are spawned first and loads keep storage order, so walker 7 is `7v0` in every world.
+        let Some(walker) = self
+            .market
+            .walkers()
+            .iter()
+            .filter(|w| w.role == SHOWN_ROLE)
+            .map(|w| w.id)
+            .min()
+        else {
+            return;
+        };
+        // Walkers are spawned first and loads keep storage order, so walker n is `nv0` in every world.
         let stride_of = |world: &World, component: &str| {
-            let entity = world.parse_entity(&format!("{SHOWN_WALKER}v0"))?;
+            let entity = world.parse_entity(&format!("{walker}v0"))?;
             world.rows_json(&[entity], &[component.to_owned()]).ok()
         };
         let before = stride_of(self.market.world(), "Stride").unwrap_or_default();
@@ -478,7 +520,11 @@ impl HotScene {
             "t{} Stride gained `boost`: the save loads, `boost` from Default",
             self.tick
         ));
-        self.field = Some(FieldAdded { before, after });
+        self.field = Some(FieldAdded {
+            walker,
+            before,
+            after,
+        });
     }
 
     /// One tick: the timeline's step if it's due, then a step of the market.

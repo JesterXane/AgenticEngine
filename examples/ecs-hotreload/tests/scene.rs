@@ -29,6 +29,7 @@ fn the_warm_restart_keeps_the_scene_and_the_field_loads() {
     run_to(&mut scene, RESTART_TICK + 1);
     let restarted = scene.restarted().unwrap();
     assert_eq!(restarted.hash_before, restarted.hash_after, "the scene survives the restart");
+    assert!(restarted.save_same, "everything saved survives the restart");
     assert_eq!(scene.market().walkers().len(), 2_000);
     assert_eq!(scene.market().goods().len(), 10_000);
     run_to(&mut scene, STAGES[2].1);
@@ -36,10 +37,23 @@ fn the_warm_restart_keeps_the_scene_and_the_field_loads() {
     run_to(&mut scene, FIELD_TICK + 1);
     let field = scene.field().unwrap();
     assert!(field.after.contains(r#""boost":1"#), "{}", field.after);
+    assert!(field.after.contains(r#""speed":2"#), "the guard's speed comes from the save: {}", field.after);
     assert!(!field.before.contains("boost"), "{}", field.before);
     run_to(&mut scene, STAGES[3].1);
     hashes.push(scene.hash());
     assert_eq!(hashes, STAGE_GOLDENS, "stage hashes (record once reviewed): {hashes:016x?}");
+}
+
+#[test]
+fn saves_compare_apart_from_the_change_counter() {
+    use ecs_hotreload::sim::same_but_change_tick;
+    let a: Vec<u8> = (0..40).collect();
+    let mut b = a.clone();
+    b[16] = 99;
+    assert!(same_but_change_tick(&a, &b));
+    b[30] = 99;
+    assert!(!same_but_change_tick(&a, &b));
+    assert!(!same_but_change_tick(&a, &a[..39]));
 }
 
 #[test]

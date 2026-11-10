@@ -16,8 +16,8 @@ use engine_render::transform::Transform;
 pub use ecs_rewind::draw::{CLEAR, VIEWPORT};
 
 pub const PANEL: (f64, f64, f64, f64) = (1220.0, 100.0, 680.0, 800.0);
-pub const PANEL_SIZE: f32 = 15.0;
-pub const PANEL_LINES: usize = 36;
+pub const PANEL_SIZE: f32 = 17.0;
+pub const PANEL_LINES: usize = 38;
 const WALKER: f64 = 6.0;
 const GOOD: f64 = 4.0;
 const SHADE: [f32; 3] = [0.03, 0.033, 0.045];
@@ -37,24 +37,26 @@ const METRICS: &str = include_str!("../../../assets/fonts/noto-sans.msdf.txt");
 const PAGE: &[u8] = include_bytes!("../../../assets/fonts/noto-sans-0.msdf.png");
 
 /// The stage a tick is in, as the caption names it.
-pub fn stage_title(tick: u64) -> &'static str {
+pub fn stage_title(tick: u64, library: bool) -> &'static str {
     let name = STAGES
         .iter()
         .rev()
         .find(|(_, at)| tick >= *at)
         .map_or(STAGES[0].0, |(n, _)| n);
-    match name {
-        "1-v1-running" => "Stage 1, the library's v1 systems running",
-        "2-v2-reloaded" => "Stage 2, v2 reloaded while it runs (tier 1)",
-        "3-warm-restart" => "Stage 3, after a warm restart (tier 3)",
-        _ => "Stage 4, a field added (tier 2)",
+    match (name, library) {
+        ("1-v1-running", true) => "Stage 1, the library's v1 systems running",
+        ("2-v2-reloaded", true) => "Stage 2, v2 reloaded while it runs (tier 1)",
+        ("1-v1-running", false) => "Stage 1, the market's own systems (tier 1 is desktop-only)",
+        ("2-v2-reloaded", false) => "Stage 2, no swap here (tier 1 is desktop-only)",
+        ("3-warm-restart", _) => "Stage 3, after a warm restart (tier 3)",
+        _ => "Stage 4, a save loaded where a component gained a field (tier 2)",
     }
 }
 
 pub fn caption(scene: &HotScene) -> String {
     format!(
         "{}: timeline tick {}; market step {}; systems: {}; {} walkers",
-        stage_title(scene.tick()),
+        stage_title(scene.tick(), scene.has_library()),
         scene.tick(),
         scene.market().step_number(),
         scene.variant(),
@@ -74,17 +76,16 @@ pub fn panel_text(scene: &HotScene) -> String {
             to.merchant_coins as i64 - from.merchant_coins as i64
         )
     };
+    out.push_str("tiers, in the order the timeline runs them: 1 swaps code, 3 restarts with the world, 2 loads a save into an edited type\n\n");
     match (scene.reloaded(), scene.has_library()) {
         (Some(r), _) => out.push_str(&format!(
-            "tier 1, code: {} reloaded in {:.1} ms; its systems {} replaced the old ones by name\n",
+            "tier 1, code: {} reloaded in {:.1} ms;\nits systems {} replaced the old ones by name.\nv2: walkers turn twice as often, merchants are paid double\n",
             r.variant,
             r.ms,
             r.systems.join(" and ")
         )),
         (None, true) => out.push_str("tier 1, code: v1 loaded, not yet swapped\n"),
-        (None, false) => out.push_str(
-            "tier 1, code: desktop only; the market's own systems run here, unchanged\n",
-        ),
+        (None, false) => out.push_str("tier 1, code: desktop only; the market's own systems run here\n"),
     }
     match swap {
         Some(swap) => out.push_str(&format!(
@@ -102,12 +103,21 @@ pub fn panel_text(scene: &HotScene) -> String {
                 "DIFFERENT"
             };
             let route = if r.through_file {
-                "through a file, as a relaunched process"
+                "in this process, through the file a relaunch reads"
             } else {
                 "in the page, through bytes"
             };
+            let saves = if r.save_same {
+                "the same bytes, but for the change counter a load raises"
+            } else {
+                "DIFFERENT bytes"
+            };
+            let systems = r
+                .systems_ms
+                .map(|ms| format!("; systems back in {ms:.1} ms"))
+                .unwrap_or_default();
             out.push_str(&format!(
-                "tier 3, warm restart {route}: {} bytes; saved in {:.1} ms, restored in {:.1} ms\nhash before {:016x}, after {:016x}: {verdict}\n\n",
+                "tier 3, warm restart {route}:\na {}-byte save written in {:.1} ms;\nthe world restored in {:.1} ms{systems}\nview hash before {:016x}, after {:016x}: {verdict}\nsaved again after: {saves}\n\n",
                 r.bytes, r.save_ms, r.restore_ms, r.hash_before, r.hash_after
             ));
         }
@@ -115,8 +125,8 @@ pub fn panel_text(scene: &HotScene) -> String {
     }
     match scene.field() {
         Some(f) => out.push_str(&format!(
-            "tier 2, a field added: walker 7's stride now\n{}\nloaded where Stride gained `boost`, from its Default\n{}\n\n",
-            f.before, f.after
+            "tier 2, a field added: guard {}'s Stride in the running game\n{}\nthe same save loaded beside it, where Stride was edited\nto gain `boost` (StrideNext, same id ecs_rewind::sim::Stride):\n{}\nspeed 2 came from the save; boost 1 from Default (its speed is 1.2)\n\n",
+            f.walker, f.before, f.after
         )),
         None => out.push_str("tier 2, a field added: not yet\n\n"),
     }
