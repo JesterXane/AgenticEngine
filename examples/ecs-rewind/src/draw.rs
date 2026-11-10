@@ -55,9 +55,9 @@ pub const MERCHANT: [f32; 3] = [1.0, 0.78, 0.15];
 pub const GUARD: [f32; 3] = [0.25, 0.65, 1.0];
 /// Each kind of good's colour: crate, sack and stall.
 pub const GOODS: [[f32; 3]; 3] = [[0.45, 0.30, 0.17], [0.38, 0.36, 0.27], [0.36, 0.22, 0.26]];
-/// The timeline's bars: deltas in cyan, bases in orange, apart from the merchants' gold, the head in
-/// white.
-pub const DELTA_BAR: [f32; 3] = [0.2, 0.75, 0.95];
+/// The timeline's bars: deltas in violet (apart from the guards' blue), bases in orange (apart from
+/// the merchants' gold), the head in white.
+pub const DELTA_BAR: [f32; 3] = [0.75, 0.4, 1.0];
 pub const BASE_BAR: [f32; 3] = [1.0, 0.4, 0.1];
 const HEAD: [f32; 3] = [1.0, 1.0, 1.0];
 /// The frame-timing overlay's distance from the frame's edges.
@@ -359,7 +359,7 @@ pub fn timeline_text(market: &Market) -> String {
         .and_then(|i| bars.get(i))
         .map_or("live".to_owned(), |b| format!("step {}", b.step));
     format!(
-        "rewind ring: steps {first} to {last}, a bar per snapshot, its height the rows held (cyan: deltas; orange: bases; white: the scrub head); head: {head}"
+        "rewind ring: steps {first} to {last}, a bar per snapshot, its height the rows held (violet: deltas; orange: bases; white: the scrub head); head: {head}"
     )
 }
 
