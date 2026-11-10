@@ -1095,3 +1095,23 @@ Tests: `tests/lint.rs`, native and Wasm.
 - **Checks:** `cargo xtask check-ecs` formats, lints and tests `engine-agent` natively with the ECS crates.
 
 Tests: `engine/agent/tests/service.rs`; `engine/ecs/tests/json.rs` for the public reader.
+
+## Read operations (`inspect`, `engine-agent`, Phase 4 step 2)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS agent service, Phase 4 steps 1 and 2").
+
+- **The world's views** (`engine_ecs::inspect`), each JSON text:
+  - `schema_list_json()`: every component, resource and relation a game registered, with whether it's reflected. Components also give their kind and whether they're sparse.
+  - `schema_json(name)`: one component's, reflected resource's or reflected relation's data JSON Schema.
+  - `entity_get_json(entity)`: `entity_json` plus `"relations": {"out", "in"}` for its reflected relationships.
+  - `query_json(dsl, fields, offset, limit)`: `{"total", "next", "rows"}`, where `next` is the next page's offset as text, or null. Fields are picked by the paths templates use, under their components (`{"Pos": {"x": 7}, "Bag": {"items[2]": 7}}`).
+  - `parse_entity(text)`: reads `12v0`, or a 32-digit stable id.
+  - Errors: `InspectError::Query` and `InspectError::Field`.
+- **The agent's ops** (`register_reads`):
+  - `schema.list`;
+  - `schema.get {name}`;
+  - `entity.get {entity}`;
+  - `world.query {query, fields?, page?, cursor?}`. Pages default to `Limits::page_default` and are clamped to `page_max`.
+- **Systems** join the schema list with `systems.graph` in step 4, since the schedule isn't in the world.
+
+Tests: `engine/ecs/tests/inspect.rs`, `engine/agent/tests/reads.rs`.

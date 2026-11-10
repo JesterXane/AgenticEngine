@@ -890,7 +890,7 @@ impl Parser<'_> {
 impl World {
     /// An entity's components it owns, in registration order, reflected or not, leaving out relation
     /// marks and `StableId`, which the JSON names on its own.
-    fn listed_components(&self, entity: Entity) -> Vec<crate::component::ComponentId> {
+    pub(crate) fn listed_components(&self, entity: Entity) -> Vec<crate::component::ComponentId> {
         let Some(at) = self.location(entity) else {
             return Vec::new();
         };

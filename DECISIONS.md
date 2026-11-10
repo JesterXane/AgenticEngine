@@ -232,7 +232,14 @@ Every design decision the owner makes is recorded here with its date. Anything n
 - A request starts only while budget is left, and at least one is served each frame, so a long request can't starve the rest. A request isn't stopped partway.
 - Each frame's report is kept for 600 frames, 10 s at 60 fps, for the budget logs.
 - The agent crate reads requests with the ECS's own JSON parser, now public, rather than a second parser.
-- `check-ecs` names the rewind feature as `engine-ecs/rewind`, since other packages share its commands. |
+- `check-ecs` names the rewind feature as `engine-ecs/rewind`, since other packages share its commands.
+
+**My judgment, not asked, in building step 2:**
+- The agent-facing views live in `engine_ecs::inspect`, beside `entity_json`, so the agent crate stays thin over the public API.
+- A query's cursor is the next page's offset, as text. A world that changes between pages can shift rows, which is accepted for paging live data.
+- A field asked for on an entity without that component is left out of its row.
+- `entity.get` lists reflected relationships only, since unreflected relations' data can't be written.
+- Systems join the schema list with `systems.graph` in step 4, since the schedule isn't in the world. |
 | 2026-11-09 | **ECS Phase 4 plan and gate order (the owner's answers):**
 - **Gate order:** write Phases 4 to 7 now, with tests written and nothing run, asking each phase's design questions as they come up. Still make each phase's showcase document along the way. When runs are allowed, failures are fixed phase by phase, each gate runs in order and goldens are recorded, for sign-off.
 - **Transport:** a new `engine-agent` crate serves MCP's HTTP transport from the game process on 127.0.0.1, with a per-session token. It's written on `std::net` with the ECS's own JSON module, so there's no new dependency. Native dev builds only; the web build has no server.

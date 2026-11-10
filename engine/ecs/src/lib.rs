@@ -40,6 +40,7 @@ pub mod schedule;
 pub mod shared;
 pub mod signal;
 pub mod lint;
+pub mod inspect;
 pub mod snapshot;
 mod snapshot_diff;
 pub mod sparse;

@@ -8,6 +8,10 @@
 //! served every frame, so a long request can't starve the rest. Requests and responses over their
 //! size limits are refused, never served or sent.
 
+mod reads;
+
+pub use reads::register_reads;
+
 use engine_ecs::json::{self, Json, JsonError};
 use engine_ecs::world::World;
 use engine_platform::timing::Clock;

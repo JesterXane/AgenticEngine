@@ -101,7 +101,7 @@ impl std::error::Error for TemplateError {}
 
 /// One step of an override's path below its component.
 #[derive(Clone, Debug, PartialEq)]
-enum Step {
+pub(crate) enum Step {
     Field(String),
     Index(usize),
 }
@@ -270,7 +270,7 @@ fn set_at(value: &mut Value, steps: &[Step], new: Value) -> bool {
 
 /// An override's key split into its component's name and the steps below it: `Health.max` is
 /// `Health` and `max`, `Bag.items[2]` is `Bag`, `items` and 2.
-fn split_key(key: &str) -> Result<(&str, Vec<Step>), ReflectError> {
+pub(crate) fn split_key(key: &str) -> Result<(&str, Vec<Step>), ReflectError> {
     let end = key.find(['.', '[']).unwrap_or(key.len());
     let (name, mut rest) = key.split_at(end);
     let bad = || ReflectError::Mismatch {
@@ -302,7 +302,7 @@ fn split_key(key: &str) -> Result<(&str, Vec<Step>), ReflectError> {
 }
 
 /// The shape at `steps` below `shape`, the path so far named in an error.
-fn shape_at(shape: &Shape, steps: &[Step], path: &str) -> Result<Shape, ReflectError> {
+pub(crate) fn shape_at(shape: &Shape, steps: &[Step], path: &str) -> Result<Shape, ReflectError> {
     let Some((first, rest)) = steps.split_first() else {
         return Ok(shape.clone());
     };
