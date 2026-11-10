@@ -316,7 +316,8 @@ fn chunk_buffers_apply_in_the_order_a_plain_visit_reaches_their_chunks() {
     }
     for threads in thread_counts() {
         let mut world = world_on(threads);
-        for i in 0..sized(20_000, 300) {
+        // Under Miri, enough rows for several 16 KB chunks (300 fit in one).
+        for i in 0..sized(20_000, 3_000) {
             world.spawn(Health(i));
         }
         let mut firsts = Vec::new();
