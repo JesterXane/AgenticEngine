@@ -709,10 +709,16 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
 
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // `--rounds` overrides each size's own count; the modes below that don't run by size yet take 101.
+    // `--rounds` overrides each size's own count; the chunk-size comparison takes it or 101.
     let rounds_given: Option<u32> =
         arg_value(&args, "--rounds").map(|r| r.parse().expect("a round count"));
     let rounds = rounds_given.unwrap_or(101);
+    let rounds_said = match rounds_given {
+        Some(rounds) => format!("{rounds} at every size"),
+        None => SIZES
+            .map(|n| format!("{} at {n}", rounds_for(n)))
+            .join(", "),
+    };
     let device = arg_value(&args, "--device")
         .or_else(|| std::env::var("PROCESSOR_IDENTIFIER").ok())
         .unwrap_or_else(|| "unknown-device".to_owned());
@@ -723,10 +729,10 @@ fn main() -> std::process::ExitCode {
     );
 
     if args.iter().any(|a| a == "--relations") {
-        let met = relations::run(rounds);
+        let met = relations::run(rounds_given);
         println!(
             "
-rounds: {rounds}; device: {device}"
+rounds: {rounds_said}; device: {device}"
         );
         return if met {
             println!("All gated lines met.");
@@ -738,9 +744,9 @@ rounds: {rounds}; device: {device}"
     }
 
     if args.iter().any(|a| a == "--snapshots") {
-        let met = snapshots::run(rounds);
+        let met = snapshots::run(rounds_given);
         println!("
-rounds: {rounds}; device: {device}");
+rounds: {rounds_said}; device: {device}");
         return if met {
             println!("All gated lines met.");
             std::process::ExitCode::SUCCESS
@@ -751,8 +757,8 @@ rounds: {rounds}; device: {device}");
     }
 
     if args.iter().any(|a| a == "--scheduling") {
-        let met = scheduling::run(rounds);
-        println!("\nrounds: {rounds}; device: {device}");
+        let met = scheduling::run(rounds_given);
+        println!("\nrounds: {rounds_said}; device: {device}");
         return if met {
             println!("All hard checks met.");
             std::process::ExitCode::SUCCESS
@@ -820,15 +826,7 @@ rounds: {rounds}; device: {device}");
         println!("saved {path}");
     }
 
-    match rounds_given {
-        Some(rounds) => println!("rounds: {rounds} at every size; device: {device}"),
-        None => println!(
-            "rounds: {}; device: {device}",
-            SIZES
-                .map(|n| format!("{} at {n}", rounds_for(n)))
-                .join(", ")
-        ),
-    }
+    println!("rounds: {rounds_said}; device: {device}");
     if passed {
         println!("All targets met.");
         std::process::ExitCode::SUCCESS

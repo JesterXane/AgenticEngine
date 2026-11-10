@@ -169,8 +169,6 @@ pub fn break_even(reads_per_second: f64, extra_read: f64, saved_change: f64) -> 
     reads_per_second * extra_read / saved_change
 }
 
-/// The relation-heavy benchmark's sources (`DECISIONS.md`, "ECS relation benchmarks, step 11").
-pub const RELATION_SOURCES: u64 = 100_000;
 
 /// Each source's `Likes` pairs.
 pub const PAIRS_PER_SOURCE: usize = 10;
@@ -371,7 +369,7 @@ mod tests {
 
     #[test]
     fn the_spread_shape_reaches_every_target_about_evenly() {
-        let (sources, pool) = (RELATION_SOURCES as usize, SHAPES[0].1 as usize);
+        let (sources, pool) = (SIZES[1] as usize, SHAPES[0].1 as usize);
         // Spread is gated on our default; shared with our side fragmenting (`DECISIONS.md`, "ECS
         // fragmenting visit for the shared gate, step 11").
         assert_eq!(SHAPES, [("spread", 1_000, false), ("shared", 10, true)]);

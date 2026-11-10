@@ -2,8 +2,15 @@
 //! and benchmark plan"; `DECISIONS.md`, "ECS Phase 1 plan", step 10). Scheduling against `bevy_ecs` on
 //! one thread and on all of them, speedup as threads are added, the 0.5 ms budget at 100,000 entities, and
 //! what a move and a sparse read each cost, for G1's thresholds.
+//!
+//! Phase 7 runs the crowd measurements (speedup, overhead, storage costs and bands) at 10K, 100K and
+//! 1M entities (`DECISIONS.md`, "ECS Phase 7, scale and platform proof"). The budget is a hard check at
+//! 100K only, as Gate 1 set it, and reported at the other sizes. The small-systems comparison is sized
+//! by its system count, not its entities, so it runs once.
 
-use ecs_compare::{FLOOR, OVERHEAD_BUDGET_NS, break_even, median, paired_ratio, percentile};
+use ecs_compare::{
+    FLOOR, OVERHEAD_BUDGET_NS, SIZES, break_even, median, paired_ratio, percentile, rounds_for,
+};
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
@@ -158,8 +165,8 @@ mod ours {
     /// The ECS's own cost at 100,000 rows, leaving out what a game's systems do with a row: 20 systems
     /// visiting every chunk across step and frame phases, and 1% of rows changing archetype each step (my
     /// judgment of a busy frame).
-    pub fn overhead_frame(threads: Threads) -> (World, Phases) {
-        let mut world = crowd(threads, 100_000);
+    pub fn overhead_frame(threads: Threads, rows: u64) -> (World, Phases) {
+        let mut world = crowd(threads, rows);
         world.insert_resource(0u32);
         let mut phases = Phases::new();
         for index in 0..18 {
@@ -178,10 +185,10 @@ mod ours {
         const STORAGE: Storage = Storage::Sparse;
     }
 
-    pub fn lod_world(threads: Threads) -> (World, Schedule) {
+    pub fn lod_world(threads: Threads, rows: u32) -> (World, Schedule) {
         let mut world = world_on(threads);
         world.insert_resource(LodSettings::default());
-        world.spawn_batch((0..100_000u32).map(|i| {
+        world.spawn_batch((0..rows).map(|i| {
             (
                 LodInput {
                     distance: (i % 1000) as f32,
@@ -327,21 +334,21 @@ fn scheduling_against_bevy(rounds: u32) -> bool {
     met
 }
 
-fn speedup(rounds: u32) {
+fn speedup(rounds: u32, rows: u64) {
     use engine_ecs::world::Threads;
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
     for (label, is_heavy) in [
         ("heavy rows (about 5 us each)", true),
         ("light rows (about 1 ns each)", false),
     ] {
-        println!("\nSpeedup with threads, par_for_each_chunk over 100,000 {label}");
+        println!("\nSpeedup with threads, par_for_each_chunk over {rows} {label}");
         println!("threads | ms per pass | speedup");
         let mut base = 0.0;
         for threads in [1, 2, 4, 8, 12, 16, cores] {
             if threads > cores {
                 continue;
             }
-            let mut world = ours::crowd(Threads::Exactly(threads), 100_000);
+            let mut world = ours::crowd(Threads::Exactly(threads), rows);
             let mut schedule = ours::work_schedule(&mut world, is_heavy);
             world.start_threads();
             while world.threads_started() < threads {
@@ -361,10 +368,13 @@ fn speedup(rounds: u32) {
     }
 }
 
-fn overhead(rounds: u32) -> bool {
+/// The budget is a hard check at 100K only (Gate 1); at other sizes it's reported.
+fn overhead(rounds: u32, rows: u64) -> bool {
     use engine_ecs::world::Threads;
+    let gated = rows == 100_000;
     println!(
-        "\nECS overhead at 100,000 entities: 20 systems visiting every chunk, 1% of rows changing archetype"
+        "\nECS overhead at {rows} entities: 20 systems visiting every chunk, 1% of rows changing archetype{}",
+        if gated { "" } else { " (reported, not gated)" }
     );
     println!("threads | step and frame, median ms | p99 ms | budget");
     let frames = (rounds * 2).clamp(60, 240);
@@ -373,7 +383,7 @@ fn overhead(rounds: u32) -> bool {
         ("one", Threads::Exactly(1)),
         ("all cores", Threads::PerCore),
     ] {
-        let (mut world, mut phases) = ours::overhead_frame(threads);
+        let (mut world, mut phases) = ours::overhead_frame(threads, rows);
         phases.run_step(&mut world);
         phases.run_frame(&mut world);
         let (took, p99) = paced(frames, || {
@@ -381,7 +391,9 @@ fn overhead(rounds: u32) -> bool {
             phases.run_frame(&mut world);
         });
         let ok = took <= OVERHEAD_BUDGET_NS;
-        met &= ok;
+        if gated {
+            met &= ok;
+        }
         println!(
             "{label} | {:.3} | {:.3} | {}",
             took / 1e6,
@@ -392,20 +404,20 @@ fn overhead(rounds: u32) -> bool {
     met
 }
 
-fn storage_costs(rounds: u32) {
+fn storage_costs(rounds: u32, rows: u64) {
     use engine_ecs::commands::CommandBuffer;
     use engine_ecs::entity::Entity;
     use engine_ecs::query::QueryState;
     use engine_ecs::world::Threads;
     use ours::{Position, Sparse, Tag, Velocity, world_on};
 
-    const ROWS: u64 = 100_000;
+    let rows_made = rows;
     #[derive(Clone, Copy)]
     struct Chunked(u64);
     impl engine_ecs::component::Component for Chunked {}
 
     let mut world = world_on(Threads::Exactly(1));
-    world.spawn_batch((0..ROWS).map(|i| {
+    world.spawn_batch((0..rows_made).map(|i| {
         (
             Position(i as f64, 1.0),
             Velocity(1.0, 0.5),
@@ -423,22 +435,22 @@ fn storage_costs(rounds: u32) {
                 chunked.for_each(&mut world, |row| {
                     black_box(row.0);
                 })
-            }) / ROWS as f64,
+            }) / rows_made as f64,
         );
         read_sparse.push(
             timed(|| {
                 sparse.for_each(&mut world, |row| {
                     black_box(row.0);
                 })
-            }) / ROWS as f64,
+            }) / rows_made as f64,
         );
     }
     let (read_chunked, read_sparse) = (median(&read_chunked), median(&read_sparse));
 
     // A change: one add or one remove, each measured as half of the pair.
-    const CHANGES: u64 = 10_000;
+    let changes = rows_made;
     let mut world = world_on(Threads::Exactly(1));
-    let entities: Vec<Entity> = (0..CHANGES)
+    let entities: Vec<Entity> = (0..changes)
         .map(|i| world.spawn((Position(i as f64, 1.0), Velocity(1.0, 0.5))))
         .collect();
     let (mut move_cost, mut sparse_cost) = (Vec::new(), Vec::new());
@@ -451,7 +463,7 @@ fn storage_costs(rounds: u32) {
                 for entity in &entities {
                     world.remove::<Tag>(*entity);
                 }
-            }) / (CHANGES * 2) as f64,
+            }) / (changes * 2) as f64,
         );
         sparse_cost.push(
             timed(|| {
@@ -461,12 +473,12 @@ fn storage_costs(rounds: u32) {
                 for entity in &entities {
                     world.remove::<Sparse>(*entity);
                 }
-            }) / (CHANGES * 2) as f64,
+            }) / (changes * 2) as f64,
         );
     }
     let (move_cost, sparse_cost) = (median(&move_cost), median(&sparse_cost));
     black_box(CommandBuffer::new());
-    println!("\nWhat G1's thresholds weigh, ns");
+    println!("\nWhat G1's thresholds weigh at {rows_made} rows, ns");
     println!("read a row, chunked | {read_chunked:.2}");
     println!("read a row, sparse | {read_sparse:.2}");
     println!("add or remove, moving a row | {move_cost:.1}");
@@ -483,27 +495,33 @@ fn storage_costs(rounds: u32) {
     );
 }
 
-fn lod_cost(rounds: u32) {
+fn lod_cost(rounds: u32, rows: u64) {
     use engine_ecs::world::Threads;
-    let (mut world, mut schedule) = ours::lod_world(Threads::Exactly(1));
+    let (mut world, mut schedule) = ours::lod_world(Threads::Exactly(1), rows as u32);
     schedule.run(&mut world);
     let mut samples = Vec::new();
     for _ in 0..rounds.min(21) {
         samples.push(timed(|| schedule.run(&mut world)));
     }
     println!(
-        "\nupdate_bands over 100,000 rows, with the default maximum counts: {:.2} ms a run",
+        "\nupdate_bands over {rows} rows, with the default maximum counts: {:.2} ms a run",
         median(&samples) / 1e6
     );
 }
 
 /// Runs every Phase 1 measurement, returning whether the hard checks hold: scheduling within 10% of
 /// `bevy_ecs`, and the budget.
-pub fn run(rounds: u32) -> bool {
-    let mut met = scheduling_against_bevy(rounds);
-    speedup(rounds);
-    met &= overhead(rounds);
-    storage_costs(rounds);
-    lod_cost(rounds);
+///
+/// Each size takes [`rounds_for`] rounds unless `rounds` overrides them; the small-systems comparison
+/// takes the 10K count.
+pub fn run(rounds: Option<u32>) -> bool {
+    let mut met = scheduling_against_bevy(rounds.unwrap_or_else(|| rounds_for(SIZES[0])));
+    for rows in SIZES {
+        let rounds = rounds.unwrap_or_else(|| rounds_for(rows));
+        speedup(rounds, rows);
+        met &= overhead(rounds, rows);
+        storage_costs(rounds, rows);
+        lod_cost(rounds, rows);
+    }
     met
 }

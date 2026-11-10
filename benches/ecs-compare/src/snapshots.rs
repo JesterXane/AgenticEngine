@@ -1,5 +1,6 @@
 //! `--snapshots`: Phase 3's measurements, engine-only (`DECISIONS.md`, "ECS snapshot benchmarks, step
-//! 12"). 100,000 entities over three archetypes with reflected `Position`, `Velocity` and `Health`.
+//! 12"). 10K, 100K and 1M entities (`DECISIONS.md`, "ECS Phase 7, scale and platform proof") over three
+//! archetypes with reflected `Position`, `Velocity` and `Health`.
 //!
 //! - **delta** (gated): a delta snapshot with 0, 1, 10, 50 and 100% of entities changed. The changed
 //!   entities are a run at the start of each archetype, in chunk order, so 1% of entities touches
@@ -9,12 +10,13 @@
 //! - **save** and **load** (reported): the whole world's save, and loading it into a fresh world, with
 //!   bytes per entity.
 //! - **restore** (reported): restoring a snapshot 59 deltas after its base, each delta 1% changed.
-//! - **template spawn** (reported): 10,000 entities from a template, against `spawn_batch` of the same
+//! - **template spawn** (reported): as many entities as the world holds, from a template, against `spawn_batch` of the same
 //!   typed bundle.
 //!
-//! Each point is a median over rounds, in milliseconds.
+//! Each point is a median over rounds, in milliseconds. Each size takes `rounds_for` rounds unless
+//! `--rounds` overrides them.
 
-use ecs_compare::median;
+use ecs_compare::{SIZES, median, rounds_for};
 use engine_ecs::entity::Entity;
 use engine_ecs::snapshot::{SnapshotConfig, Snapshots};
 use engine_ecs::world::World;
@@ -40,18 +42,12 @@ struct Health {
     max: u16,
 }
 
-const ENTITIES: usize = 100_000;
-
 /// The percentages of entities changed for each delta.
 const FRACTIONS: [usize; 5] = [0, 1, 10, 50, 100];
 
 /// The gates: a delta with this percentage changed must cost under this share of a base.
 const GATES: [(usize, f64); 2] = [(0, 0.01), (1, 0.05)];
 
-/// Snapshots of 100K entities are heavy, so they get fewer rounds than the other benchmarks.
-const MAX_ROUNDS: u32 = 21;
-
-const TEMPLATE_SPAWNS: usize = 10_000;
 
 fn types(world: &mut World) {
     world.register::<Position>().unwrap();
@@ -67,13 +63,13 @@ fn position(i: usize) -> Position {
 }
 
 /// The world, and each archetype's entities in spawn order, which is chunk order.
-fn crowd() -> (World, [Vec<Entity>; 3]) {
+fn crowd(entities: usize) -> (World, [Vec<Entity>; 3]) {
     let mut world = World::new();
     types(&mut world);
-    let third = ENTITIES / 3;
+    let third = entities / 3;
     let a = world.spawn_batch((0..third).map(|i| (position(i),)));
     let b = world.spawn_batch((0..third).map(|i| (position(i), Velocity { x: 1.0, y: 0.0 })));
-    let c = world.spawn_batch((0..ENTITIES - 2 * third).map(|i| {
+    let c = world.spawn_batch((0..entities - 2 * third).map(|i| {
         (
             position(i),
             Velocity { x: 1.0, y: 0.0 },
@@ -100,10 +96,21 @@ fn ms(begun: Instant) -> f64 {
     begun.elapsed().as_secs_f64() * 1e3
 }
 
-/// Prints every point and says whether the gates were met.
-pub fn run(rounds: u32) -> bool {
-    let rounds = rounds.clamp(1, MAX_ROUNDS);
-    let (mut world, groups) = crowd();
+/// Prints every point at every size and says whether the gates were met.
+pub fn run(rounds: Option<u32>) -> bool {
+    let mut met = true;
+    for entities in SIZES {
+        let rounds = rounds.unwrap_or_else(|| rounds_for(entities)).max(1);
+        println!("
+{entities} entities, {rounds} rounds");
+        met &= run_at(rounds, entities as usize);
+    }
+    met
+}
+
+/// Every point at one size; true if its gates were met.
+fn run_at(rounds: u32, entities: usize) -> bool {
+    let (mut world, groups) = crowd(entities);
     let never = SnapshotConfig {
         base_every: u32::MAX,
     };
@@ -130,7 +137,7 @@ pub fn run(rounds: u32) -> bool {
     }
     let base_ms = median(&base);
     println!("snapshot | ms | rows held | share of a base | gate | result");
-    println!("base | {base_ms:.3} | {ENTITIES} | 1.000 | - | -");
+    println!("base | {base_ms:.3} | {entities} | 1.000 | - | -");
     let mut met = true;
     for (k, percent) in FRACTIONS.iter().enumerate() {
         let delta = median(&deltas[k]);
@@ -170,7 +177,7 @@ pub fn run(rounds: u32) -> bool {
     println!(
         "save | {:.3} ms | {bytes} bytes, {:.1} per entity",
         median(&save),
-        bytes as f64 / ENTITIES as f64
+        bytes as f64 / entities as f64
     );
     println!("load | {:.3} ms", median(&load));
 
@@ -207,13 +214,13 @@ pub fn run(rounds: u32) -> bool {
             .load_templates_json(r#"[{"template": "Mover", "traits": ["Mover"]}]"#)
             .unwrap();
         let begun = Instant::now();
-        black_box(fresh.spawn_template("Mover", TEMPLATE_SPAWNS).unwrap());
+        black_box(fresh.spawn_template("Mover", entities).unwrap());
         template.push(ms(begun));
 
         let mut fresh = World::new();
         types(&mut fresh);
         let begun = Instant::now();
-        black_box(fresh.spawn_batch((0..TEMPLATE_SPAWNS).map(|_| {
+        black_box(fresh.spawn_batch((0..entities).map(|_| {
             (
                 Position { x: 0.0, y: 0.0 },
                 Velocity { x: 1.0, y: 0.0 },
@@ -227,7 +234,7 @@ pub fn run(rounds: u32) -> bool {
     }
     let (template, batch) = (median(&template), median(&batch));
     println!(
-        "template spawn {TEMPLATE_SPAWNS} | {template:.3} ms | spawn_batch {batch:.3} ms | {:.2}x",
+        "template spawn {entities} | {template:.3} ms | spawn_batch {batch:.3} ms | {:.2}x",
         template / batch
     );
     met

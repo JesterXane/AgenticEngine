@@ -1,20 +1,21 @@
 //! `--relations`: the relation-heavy benchmark against `flecs_ecs` (`DECISIONS.md`, "ECS relation
-//! benchmarks, step 11"). 100K sources with 10 `Likes` pairs each, in two shapes: targets spread over
+//! benchmarks, step 11"). 10K, 100K and 1M sources (`DECISIONS.md`, "ECS Phase 7, scale and platform
+//! proof"), with 10 `Likes` pairs each, in two shapes: targets spread over
 //! 1,000 entities, and the same 10 targets for all. Flecs keeps its default, fragmenting pairs. Our side
 //! keeps its default, the relation index, for spread, and sets `Likes` FRAGMENTING for shared
 //! (`DECISIONS.md`, "ECS fragmenting visit for the shared gate, step 11"). Both queries are cached.
 //!
 //! - **wildcard visit** (gated, within 10% of Flecs): a `(Likes, *)` visit reaching every pair.
 //! - **one target** (reported): the sources of the most-liked target.
-//! - **build** (reported): adding all 1M pairs to spawned sources, on a fresh world.
+//! - **build** (reported): adding every pair to spawned sources, on a fresh world.
 //! - **churn** (reported): 1% of sources swap one target for another and back.
 //!
 //! Each round times both engines, the first rotating, and a ratio is the median of each round's own
 //! ratio, as the other benchmarks do.
 
 use ecs_compare::{
-    PAIRS_PER_SOURCE, RELATION_SOURCES, SEED, SHAPES, Target, median, meets, paired_ratio,
-    passes_for, pick_targets,
+    PAIRS_PER_SOURCE, SEED, SHAPES, SIZES, Target, median, meets, paired_ratio, passes_for,
+    pick_targets, rounds_for,
 };
 use engine_ecs::entity::Entity;
 use engine_ecs::query::QueryState;
@@ -43,8 +44,10 @@ impl Relation for FragmentingLikes {
 /// Builds take a fresh world each, so they get fewer rounds.
 const BUILD_ROUNDS: u32 = 11;
 
-/// The share of sources that churn: 1%.
-const CHURN: usize = RELATION_SOURCES as usize / 100;
+/// How many sources churn: 1%.
+fn churn_for(sources: usize) -> usize {
+    sources / 100
+}
 
 fn time(operations: u64, run: impl FnOnce()) -> f64 {
     let begun = Instant::now();
@@ -227,7 +230,7 @@ fn churn_flecs(flecs: &Flecs, swaps: &[(u32, u32)]) {
 
 /// Each churning source's (first target, a target it doesn't like), or `None` if it likes them all.
 fn swaps_for(picks: &[Vec<u32>], pool: u32) -> Option<Vec<(u32, u32)>> {
-    picks[..CHURN]
+    picks[..churn_for(picks.len())]
         .iter()
         .map(|picked| {
             let spare = (0..pool).find(|t| !picked.contains(t))?;
@@ -275,24 +278,36 @@ fn both(round: u32, ours: &mut dyn FnMut(), flecs: &mut dyn FnMut()) {
 }
 
 /// Runs the relation-heavy benchmark and prints it; true if every gated line is within 10% of Flecs.
-pub fn run(rounds: u32) -> bool {
+/// Each size takes [`rounds_for`] rounds unless `rounds` overrides them.
+pub fn run(rounds: Option<u32>) -> bool {
     let mut lines = Vec::new();
-    for (shape, pool, fragmenting) in SHAPES {
-        if fragmenting {
-            run_shape::<FragmentingLikes>(shape, pool, rounds, &mut lines);
-        } else {
-            run_shape::<Likes>(shape, pool, rounds, &mut lines);
+    for sources in SIZES {
+        let rounds = rounds.unwrap_or_else(|| rounds_for(sources));
+        for (shape, pool, fragmenting) in SHAPES {
+            if fragmenting {
+                run_shape::<FragmentingLikes>(shape, pool, sources, rounds, &mut lines);
+            } else {
+                run_shape::<Likes>(shape, pool, sources, rounds, &mut lines);
+            }
         }
     }
     print_lines(&lines)
 }
 
 /// One shape's lines, with our side's relation `R`.
-fn run_shape<R: Relation<Data = ()>>(shape: &str, pool: u32, rounds: u32, lines: &mut Vec<Line>) {
-    let pairs = RELATION_SOURCES * PAIRS_PER_SOURCE as u64;
+fn run_shape<R: Relation<Data = ()>>(
+    shape: &str,
+    pool: u32,
+    sources_made: u64,
+    rounds: u32,
+    lines: &mut Vec<Line>,
+) {
+    let pairs = sources_made * PAIRS_PER_SOURCE as u64;
+    let churned = churn_for(sources_made as usize);
+    let shape = &format!("{shape} {sources_made}");
     eprintln!("shape {shape}: building");
     let picks = pick_targets(
-        RELATION_SOURCES as usize,
+        sources_made as usize,
         PAIRS_PER_SOURCE,
         pool as usize,
         SEED,
@@ -322,7 +337,7 @@ fn run_shape<R: Relation<Data = ()>>(shape: &str, pool: u32, rounds: u32, lines:
         true,
     );
     let mut lookup = line(format!("{shape}: one target"), false);
-    let mut churn = line(format!("{shape}: churn {CHURN} sources"), false);
+    let mut churn = line(format!("{shape}: churn {churned} sources"), false);
     let mut build = line(format!("{shape}: build {pairs} pairs"), false);
     let swaps = swaps_for(&picks, pool);
     let passes = passes_for(pairs);
@@ -379,16 +394,16 @@ fn run_shape<R: Relation<Data = ()>>(shape: &str, pool: u32, rounds: u32, lines:
                 &mut || {
                     churn
                         .ours
-                        .push(time(CHURN as u64 * 4, || churn_ours(&mut ours, swaps)))
+                        .push(time(churned as u64 * 4, || churn_ours(&mut ours, swaps)))
                 },
                 &mut || {
                     churn
                         .flecs
-                        .push(time(CHURN as u64 * 4, || churn_flecs(&flecs, swaps)))
+                        .push(time(churned as u64 * 4, || churn_flecs(&flecs, swaps)))
                 },
             );
         }
-        if round < BUILD_ROUNDS {
+        if round < BUILD_ROUNDS.min(rounds) {
             both(
                 round,
                 &mut || {

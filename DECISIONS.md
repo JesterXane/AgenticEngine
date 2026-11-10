@@ -233,7 +233,10 @@ Every design decision the owner makes is recorded here with its date. Anything n
 
 **My judgment, not asked:**
 - **Fill order:** each archetype's markers are inserted lowest bit first. Every archetype passed on the way is then itself a lower-numbered one, so filling creates no extra empty archetypes.
-- **`--rounds`:** kept as an override that sets one count for every size, for quick runs. Without it, each size takes its own count. |
+- **`--rounds`:** kept as an override that sets one count for every size, for quick runs. Without it, each size takes its own count.
+- **Scheduling:** the crowd measurements (speedup, overhead, storage costs and bands) run at the three sizes. The 0.5 ms budget stays a hard check at 100K only, as Gate 1 set it, and is reported at the other sizes. The small-systems comparison is sized by its 200 systems, not by entities, so it runs once. Storage costs' add-and-remove count now equals the size, where it was 10K.
+- **Snapshots:** the three sizes replace Phase 3's 100K, and their cap of 21 rounds gives way to the rounds-by-size rule. Template spawns equal the size, where they were 10K.
+- **Relations:** 1% churn at each size. Builds keep their 11-round cap. |
 | 2026-11-10 | **ECS Phase 7, scale and platform proof (the owner's answers):**
 - **Handheld:** the Deck run is built and ready (a Linux build, and a task that runs the suite and saves a device baseline), and its results are marked unverified until the owner runs it on a Deck. Nothing stands in for a Deck.
 - **Web:** the full comparison runs on the web. engine-ecs, bevy_ecs and hecs are built to wasm and timed in the same page in headless Chrome, single-thread and threaded, with the same 10% floor. flecs_ecs's relation benchmark stays native.
