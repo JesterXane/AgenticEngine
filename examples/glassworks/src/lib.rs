@@ -112,6 +112,15 @@ pub const PIPE_AT: (f64, f64) = (FURNACE_MOUTH.0.0 - 210.0, FURNACE_MOUTH.1.1 - 
 /// How far along the blowpipe its stand holds it.
 pub const PIPE_STAND_AT: f64 = 40.0;
 
+/// Coloured bounce, staged where direct light can't reach: a kiln wall right of the furnace,
+/// short of the ceiling, shades the corner behind it from the fire; a glazed ceiling above it,
+/// lit over the wall's top, is all that corner sees, so its light there is the glaze's colour.
+pub const KILN_WALL_AT: f64 = 760.0;
+/// How far short of the ceiling the kiln wall stops.
+pub const KILN_WALL_GAP: f64 = 90.0;
+/// The glazed ceiling's middle and half width.
+pub const GLAZED_CEILING: (f64, f64) = (900.0, 200.0);
+
 /// The furnace's light: above its mouth, so it comes down through the stained glass.
 pub const FURNACE_LIGHT: (f64, f64) = (350.0, -60.0);
 /// Where the water stands: the hall's pool and the cistern, x from and to, and its surface.
@@ -151,6 +160,7 @@ const SLAB_LEG: MeshId = MeshId(35);
 const BRACKET: MeshId = MeshId(36);
 const SKY_PATCH: MeshId = MeshId(37);
 const GLAZE: MeshId = MeshId(38);
+const KILN_WALL: MeshId = MeshId(39);
 
 const SOFT: TextureId = TextureId(1);
 const STONE: TextureId = TextureId(2);
@@ -722,14 +732,26 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         // A block of blue-green glazed tiles by the furnace, to show its colour bouncing.
         (
             GLAZE,
+            // Hung under the ceiling, its top at 0.
             rect(
-                -60.0,
-                -70.0,
-                60.0,
+                -GLAZED_CEILING.1,
                 0.0,
+                GLAZED_CEILING.1,
+                16.0,
                 Paint::Solid(Color::linear(0.05, 0.55, 0.6, 1.0)),
             ),
         ),
+        (KILN_WALL, {
+            let top = (ceiling_at(KILN_WALL_AT) + KILN_WALL_GAP - floor_at(KILN_WALL_AT)) as f32;
+            // Its base at 0, on the floor.
+            rect(
+                -28.0,
+                top as f64,
+                28.0,
+                0.0,
+                down(top, 0.0, [0.30, 0.17, 0.12], [0.18, 0.10, 0.08]),
+            )
+        }),
         // A shelf's bracket, under one end: an iron L with a brace.
         (BRACKET, {
             let iron = Paint::Solid(Color::linear(0.05, 0.05, 0.055, 1.0));
@@ -1451,10 +1473,29 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Transform::at(FURNACE_LIGHT.0, FURNACE_LIGHT.1),
     );
     // A block of glazed tiles beside the furnace: its blue-green bounces onto the wall above it.
-    let glaze_x = FURNACE.1 + 110.0;
+    // Coloured bounce: the kiln wall shades the corner behind it from the fire, and the glazed
+    // ceiling above, lit over the wall's top, bounces its blue-green into that corner.
+    let kiln = b.mesh(
+        ROCK_LAYER,
+        KILN_WALL,
+        (KILN_WALL_AT, floor_at(KILN_WALL_AT)),
+        None,
+    );
+    b.scene.set_lit(kiln, ROCK_LIT);
+    // The corner behind it has the playfield's own brick wall, so it takes the playfield's
+    // shadow and bounce; elsewhere the furnace's wall is the back group's, lit across depth.
+    let corner = (KILN_WALL_AT + 28.0, GLAZED_CEILING.0 + GLAZED_CEILING.1);
+    b.bricks(
+        WALL_LAYER,
+        ((corner.0, corner.1), (-300.0, 300.0)),
+        WALL_BRICK / 2.0,
+        Color::linear(0.9, 0.9, 0.9, 1.0),
+        |x, _| x > corner.0 && x < corner.1,
+    );
     let glaze = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
-        .albedo(Color::linear(0.05, 0.7, 0.75, 1.0));
-    let glazed = b.mesh(PROP_LAYER, GLAZE, (glaze_x, floor_at(glaze_x)), Some(glaze));
+        .albedo(Color::linear(0.05, 0.75, 0.8, 1.0));
+    let glazed_at = (GLAZED_CEILING.0, ceiling_at(GLAZED_CEILING.0) - 4.0);
+    let glazed = b.mesh(PROP_LAYER, GLAZE, glazed_at, Some(glaze));
     // Seen as its glaze, not GI's dark rock inside.
     b.scene.set_lit(glazed, 0.8);
     // The side port toward the stained glass, and its glow: the furnace's light that the screen

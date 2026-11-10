@@ -232,3 +232,35 @@ fn the_blowpipe_rests_on_a_stand_on_the_floor() {
     };
     assert!(stand > SCREENS[2] - 480.0 && stand < FURNACE.0);
 }
+
+#[test]
+fn coloured_bounce_is_staged_out_of_the_fires_direct_light() {
+    // The kiln wall stands right of the furnace and its light, short of the ceiling; the glazed
+    // ceiling spans it, inside the furnace's screen; a ray from the fire to the corner behind
+    // the wall hits the wall, and one to the glazed ceiling passes over it.
+    use glassworks::{FURNACE_LIGHT, GLAZED_CEILING, KILN_WALL_AT, KILN_WALL_GAP};
+    let top = ceiling_at(KILN_WALL_AT) + KILN_WALL_GAP;
+    assert!(KILN_WALL_AT > FURNACE.1 && KILN_WALL_AT < SCREENS[2] + 480.0);
+    let at_wall = |to: (f64, f64)| {
+        let t = (KILN_WALL_AT - FURNACE_LIGHT.0) / (to.0 - FURNACE_LIGHT.0);
+        FURNACE_LIGHT.1 + t * (to.1 - FURNACE_LIGHT.1)
+    };
+    for corner in [
+        (KILN_WALL_AT + 80.0, floor_at(KILN_WALL_AT) - 20.0),
+        (KILN_WALL_AT + 120.0, top + 30.0),
+    ] {
+        assert!(at_wall(corner) > top, "the wall shades {corner:?}");
+    }
+    let glaze = (
+        GLAZED_CEILING.0 + GLAZED_CEILING.1 / 2.0,
+        ceiling_at(GLAZED_CEILING.0),
+    );
+    assert!(
+        at_wall(glaze) < top,
+        "the fire reaches the glaze over the wall"
+    );
+    assert!(
+        GLAZED_CEILING.0 - GLAZED_CEILING.1 < KILN_WALL_AT
+            && GLAZED_CEILING.0 + GLAZED_CEILING.1 > KILN_WALL_AT
+    );
+}
