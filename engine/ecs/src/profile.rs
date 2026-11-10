@@ -215,6 +215,79 @@ pub struct Profile {
     pub recommendations: Vec<StorageRecommendation>,
 }
 
+impl Profile {
+    /// The profile as JSON, for agents (`DECISIONS.md`, "ECS Phase 4 plan" step 4): whether it's on, the
+    /// steps in the window, each system's numbers, the sync time, chunk occupancy, each component's churn
+    /// and any storage recommendations.
+    pub fn to_json(&self) -> String {
+        use crate::json::quote;
+        let systems: Vec<String> = self
+            .systems
+            .iter()
+            .map(|s| {
+                format!(
+                    "{{\"name\":{},\"phase\":{},\"runs\":{},\"skipped\":{},\"last_ns\":{},\"total_ns\":{},\"chunks\":{},\"rows\":{},\"commands\":{}}}",
+                    quote(&s.name),
+                    s.phase.map_or("null".to_owned(), |p| quote(&p.to_string())),
+                    s.runs,
+                    s.skipped,
+                    s.last_ns,
+                    s.total_ns,
+                    s.chunks,
+                    s.rows,
+                    s.commands
+                )
+            })
+            .collect();
+        let churn: Vec<String> = self
+            .churn
+            .iter()
+            .map(|c| {
+                format!(
+                    "{{\"component\":{},\"storage\":{},\"adds\":{},\"removes\":{},\"changes\":{},\"rows\":{},\"rows_visited\":{}}}",
+                    quote(&c.component),
+                    quote(&format!("{:?}", c.storage)),
+                    c.adds,
+                    c.removes,
+                    c.changes,
+                    c.rows,
+                    c.rows_visited
+                )
+            })
+            .collect();
+        let recommendations: Vec<String> = self
+            .recommendations
+            .iter()
+            .map(|r| {
+                format!(
+                    "{{\"component\":{},\"change\":{},\"seconds\":{},\"changes\":{},\"rows\":{},\"rows_visited\":{}}}",
+                    quote(&r.component),
+                    quote(&format!("{:?}", r.change)),
+                    r.seconds,
+                    r.changes,
+                    r.rows,
+                    r.rows_visited
+                )
+            })
+            .collect();
+        let o = &self.occupancy;
+        format!(
+            "{{\"enabled\":{},\"steps\":{},\"sync_ns\":{},\"occupancy\":{{\"chunks\":{},\"empty_chunks\":{},\"rows\":{},\"capacity\":{},\"fill\":{:.4}}},\"systems\":[{}],\"churn\":[{}],\"recommendations\":[{}]}}",
+            self.enabled,
+            self.steps,
+            self.sync_ns,
+            o.chunks,
+            o.empty_chunks,
+            o.rows,
+            o.capacity,
+            o.fill(),
+            systems.join(","),
+            churn.join(","),
+            recommendations.join(",")
+        )
+    }
+}
+
 /// Where a world's profile window began.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ProfileBase {

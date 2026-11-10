@@ -1128,3 +1128,15 @@ Tests: `engine/ecs/tests/inspect.rs`, `engine/agent/tests/reads.rs`.
 - **Rows:** the ECS gains `rows_json(entities, fields)`, which leaves out dead entities.
 
 Tests: `engine/agent/tests/watch.rs`; `engine/ecs/tests/inspect.rs` for `rows_json`.
+
+## systems.graph and profile.capture (`engine-agent`, Phase 4 step 4)
+
+**Decided** Nov 9 (`DECISIONS.md`, "ECS Phase 4 plan" step 4).
+
+- **The graph:** `Phases::graph_json(&world)`, and `Schedule::graph_json` for one schedule, give each phase's built steps in order: `{"phases": [{"phase", "built", "steps", "either_order"}]}`.
+  - Each system step gives its name and kind (system or exclusive), its reads and writes by name (components, then resources), whether it records commands, and its runs and last and total nanoseconds.
+  - A sync point is `{"sync": true}`. `either_order` lists, in words, pairs that touch the same data and opted out of an order.
+- **The profile:** `Profile::to_json()` gives the window's steps, sync time, each system's numbers, chunk occupancy with its fill, each component's churn, and storage recommendations.
+- **The ops:** `systems.graph` and `profile.capture` read the host's phases. A host passes them with `Service::serve_phases(&mut world, &phases, &clock)`. Through `serve`, without phases, the two ops fail and say why.
+
+Tests: `engine/agent/tests/reads.rs`.

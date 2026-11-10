@@ -230,7 +230,11 @@ Every design decision the owner makes is recorded here with its date. Anything n
 **My judgment, not asked, in building it:**
 - A DSL query's `entities_since` filters by ticks only for a query with a `changed` term. So a poll asks the watch's query with `changed <C>` for each component its fields name, which gives the candidates.
 - Ticks are per chunk unless a component tracks rows, so a candidate is reported only if its row differs from the one the watch kept. Without fields, every member's row is compared.
-- A watch's first answer holds the first page of rows (`page_default`) and the total. `world.query` pages the rest. |
+- A watch's first answer holds the first page of rows (`page_default`) and the total. `world.query` pages the rest.
+
+**My judgment, not asked, in building step 4:**
+- The schedule isn't in the world, so a host that wants `systems.graph` and `profile.capture` serves with `Service::serve_phases`. The two ops fail and say why when served without phases.
+- The graph and profile JSON live beside `describe` and `Profile`, in the ECS crate, as the other agent views do. |
 | 2026-11-09 | **ECS agent service, Phase 4 steps 1 and 2 (the owner's answers):**
 - **Budget:** agent requests are served until 2 ms of the frame is used, configurable. The rest wait for the next frame, first come first served.
 - **Sync point:** the host calls the service once a frame, after that frame's fixed steps and before drawing. Reads see a finished step, and committed writes land between steps.

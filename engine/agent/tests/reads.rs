@@ -52,7 +52,14 @@ fn every_read_op_is_registered() {
     let service = service(Limits::default());
     assert_eq!(
         service.ops(),
-        ["entity.get", "schema.get", "schema.list", "world.query"]
+        [
+            "entity.get",
+            "profile.capture",
+            "schema.get",
+            "schema.list",
+            "systems.graph",
+            "world.query"
+        ]
     );
 }
 
@@ -107,4 +114,36 @@ fn reads_name_what_they_couldnt_find() {
         ask(&mut service, &mut world, "world.query", r#"{"query": "Pos", "fields": ["Pos.z"]}"#),
         Err(AgentError::Failed { .. })
     ));
+}
+
+#[test]
+fn systems_and_the_profile_need_the_hosts_phases() {
+    use engine_ecs::schedule::{Phase, Phases, ResMut};
+
+    #[derive(Default)]
+    struct Count(u32);
+    fn count(mut c: ResMut<Count>) {
+        c.0 += 1;
+    }
+
+    let mut world = world(2);
+    world.insert_resource(Count::default());
+    let mut phases = Phases::new();
+    phases.add(Phase::Physics, count);
+    phases.build(&mut world).unwrap();
+    phases.run_step(&mut world);
+    let mut service = service(Limits::default());
+    // Without the phases, the ops say why.
+    assert!(matches!(
+        ask(&mut service, &mut world, "systems.graph", ""),
+        Err(AgentError::Failed { .. })
+    ));
+    let graph = service.handle().send("systems.graph", "");
+    let profile = service.handle().send("profile.capture", "");
+    service.serve_phases(&mut world, &phases, &Still);
+    let graph = graph.try_take().unwrap().unwrap();
+    assert!(graph.contains(r#""phase":"physics","built":true,"steps":[{"system":""#), "{graph}");
+    assert!(graph.contains(r#""writes":["Count"]"#), "{graph}");
+    let profile = profile.try_take().unwrap().unwrap();
+    assert!(profile.contains(r#""occupancy":{"chunks":1,"#), "{profile}");
 }

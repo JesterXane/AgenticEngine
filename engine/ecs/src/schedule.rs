@@ -328,7 +328,8 @@ impl SystemAccess {
     }
 
     /// The access in words, each thing named once.
-    fn describe(&self, components: &Components) -> String {
+    /// What it reads and writes, by name, components then resources, each once.
+    fn names(&self, components: &Components) -> (Vec<String>, Vec<String>) {
         let mut reads: Vec<String> = Vec::new();
         let mut writes: Vec<String> = Vec::new();
         let note = |list: &mut Vec<String>, name: String| {
@@ -350,6 +351,11 @@ impl SystemAccess {
         for resource in &self.resource_writes {
             note(&mut writes, resource.name.clone());
         }
+        (reads, writes)
+    }
+
+    fn describe(&self, components: &Components) -> String {
+        let (reads, writes) = self.names(components);
         let mut words: Vec<String> = reads.iter().map(|name| format!("reads {name}")).collect();
         words.extend(writes.iter().map(|name| format!("writes {name}")));
         if self.commands {
@@ -1546,6 +1552,54 @@ impl Schedule {
         self.built.as_ref().map_or(0, |built| built.sync_points)
     }
 
+    /// The built order as JSON, for agents (`DECISIONS.md`, "ECS Phase 4 plan" step 4): `{"built", "steps":
+    /// [{"system", "kind", "reads", "writes", "commands", "runs", "last_ns", "total_ns"} | {"sync": true}],
+    /// "either_order": [...]}`. `kind` is "system" or "exclusive"; `either_order` lists, in words, pairs
+    /// that touch the same data and opted out of an order.
+    pub fn graph_json(&self, world: &World) -> String {
+        use crate::json::quote;
+        let Some(built) = &self.built else {
+            return "{\"built\":false,\"steps\":[],\"either_order\":[]}".to_owned();
+        };
+        let list = |names: &[String]| {
+            format!(
+                "[{}]",
+                names.iter().map(|n| quote(n)).collect::<Vec<_>>().join(",")
+            )
+        };
+        let steps: Vec<String> = built
+            .steps
+            .iter()
+            .map(|step| match step {
+                Step::Sync => "{\"sync\":true}".to_owned(),
+                Step::Run(index) => {
+                    let entry = &self.entries[*index as usize];
+                    let (reads, writes) = entry.access.names(&world.components);
+                    let kind = match entry.body {
+                        Body::System(_) => "system",
+                        Body::Exclusive(_) => "exclusive",
+                    };
+                    let numbers = entry.profile(None);
+                    format!(
+                        "{{\"system\":{},\"kind\":\"{kind}\",\"reads\":{},\"writes\":{},\"commands\":{},\"runs\":{},\"last_ns\":{},\"total_ns\":{}}}",
+                        quote(&entry.name),
+                        list(&reads),
+                        list(&writes),
+                        entry.access.commands,
+                        numbers.runs,
+                        numbers.last_ns,
+                        numbers.total_ns
+                    )
+                }
+            })
+            .collect();
+        format!(
+            "{{\"built\":true,\"steps\":[{}],\"either_order\":{}}}",
+            steps.join(","),
+            list(&built.either_order)
+        )
+    }
+
     /// The built order in words, with each system's access, for an agent to read back.
     pub fn describe(&self, world: &World) -> String {
         let Some(built) = &self.built else {
@@ -2146,6 +2200,18 @@ impl Phases {
         for schedule in &mut self.schedules {
             schedule.release(world);
         }
+    }
+
+    /// Every phase's built order as JSON, for agents: `{"phases": [{"phase", ...Schedule::graph_json}]}`.
+    pub fn graph_json(&self, world: &World) -> String {
+        let phases: Vec<String> = Phase::ALL
+            .iter()
+            .map(|phase| {
+                let graph = self.schedules[*phase as usize].graph_json(world);
+                format!("{{\"phase\":\"{phase}\",{}", &graph[1..])
+            })
+            .collect();
+        format!("{{\"phases\":[{}]}}", phases.join(","))
     }
 
     /// Every phase's built order in words, for an agent to read back.

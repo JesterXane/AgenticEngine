@@ -127,6 +127,8 @@ pub struct AgentState {
 /// serving began, by the service's clock.
 pub struct OpContext<'a> {
     pub world: &'a mut World,
+    /// The host's phases, when it serves with them ([`Service::serve_phases`]).
+    pub phases: Option<&'a engine_ecs::schedule::Phases>,
     pub limits: Limits,
     pub config: AgentConfig,
     pub state: &'a mut AgentState,
@@ -279,6 +281,25 @@ impl Service {
     /// Serves waiting requests in order until the frame's budget is used. Called once a frame, after
     /// its fixed steps and before drawing.
     pub fn serve(&mut self, world: &mut World, clock: &dyn Clock) -> ServeReport {
+        self.serve_inner(world, None, clock)
+    }
+
+    /// As [`Service::serve`], with the host's phases, which `systems.graph` and `profile.capture` read.
+    pub fn serve_phases(
+        &mut self,
+        world: &mut World,
+        phases: &engine_ecs::schedule::Phases,
+        clock: &dyn Clock,
+    ) -> ServeReport {
+        self.serve_inner(world, Some(phases), clock)
+    }
+
+    fn serve_inner(
+        &mut self,
+        world: &mut World,
+        phases: Option<&engine_ecs::schedule::Phases>,
+        clock: &dyn Clock,
+    ) -> ServeReport {
         let began = clock.now_ns();
         self.state.watches.expire(began, self.config.watch_idle_ns);
         let mut report = ServeReport::default();
@@ -295,7 +316,7 @@ impl Service {
             let Some(pending) = next else {
                 break;
             };
-            let answer = self.answer(world, &pending.op, &pending.params, began);
+            let answer = self.answer(world, phases, &pending.op, &pending.params, began);
             // An agent that stopped waiting isn't an error here.
             let _ = pending.reply.send(answer);
             report.served += 1;
@@ -318,6 +339,7 @@ impl Service {
     fn answer(
         &mut self,
         world: &mut World,
+        phases: Option<&engine_ecs::schedule::Phases>,
         op: &str,
         params: &str,
         now_ns: u64,
@@ -343,6 +365,7 @@ impl Service {
         };
         let mut context = OpContext {
             world,
+            phases,
             limits,
             config: self.config,
             state: &mut self.state,

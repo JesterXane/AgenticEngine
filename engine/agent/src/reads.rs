@@ -18,8 +18,25 @@ fn text<'a>(params: &'a Json, key: &str) -> Result<&'a str, AgentError> {
         .ok_or_else(|| bad(format!("`{key}` is a required string")))
 }
 
+/// The host's phases, or why they're missing.
+fn phases<'a>(
+    context: &'a crate::OpContext<'_>,
+) -> Result<&'a engine_ecs::schedule::Phases, AgentError> {
+    context.phases.ok_or_else(|| AgentError::Failed {
+        message: "the host serves requests without its phases, so systems can't be read".to_owned(),
+    })
+}
+
 /// Adds the read operations to a service.
 pub fn register_reads(service: &mut Service) {
+    service.register(
+        "systems.graph",
+        Op::new(|context, _| Ok(phases(context)?.graph_json(context.world))),
+    );
+    service.register(
+        "profile.capture",
+        Op::new(|context, _| Ok(phases(context)?.profile(context.world).to_json())),
+    );
     service.register(
         "schema.list",
         Op::new(|context, _| Ok(context.world.schema_list_json())),
