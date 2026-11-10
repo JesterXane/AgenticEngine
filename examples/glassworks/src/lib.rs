@@ -137,6 +137,7 @@ const STEPS: MeshId = MeshId(30);
 const PLASTER: MeshId = MeshId(31);
 const PIPE_STAND: MeshId = MeshId(32);
 const STAINED_GLASS: MeshId = MeshId(33);
+const FURNACE_PORT: MeshId = MeshId(34);
 
 const SOFT: TextureId = TextureId(1);
 const STONE: TextureId = TextureId(2);
@@ -463,6 +464,18 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         ),
         // The back wall, in its own group's world: brick tiles are sprites over it; this is the
         // plaster behind, with its top broken open over the hall so the cliff shows.
+        // The furnace's side port, in the dome's left flank, relative to its base there.
+        (FURNACE_PORT, {
+            let quad =
+                Path::polygon(&[(-2.0, -112.0), (16.0, -112.0), (16.0, -62.0), (-2.0, -62.0)]);
+            Shape {
+                parts: vec![Part::fill(
+                    quad,
+                    Paint::Solid(Color::linear(1.0, 0.75, 0.4, 1.0)),
+                )],
+                pen: None,
+            }
+        }),
         // The stained-glass screen as the eye sees it, filling the window: three panes, lit from
         // behind, in their leading (GI's panes, thin, are what the light passes).
         (STAINED_GLASS, {
@@ -703,16 +716,17 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                 },
             ),
         ),
-        (
-            CHIMNEY,
+        (CHIMNEY, {
+            // Down to the dome's crown, 260 above the furnace's base.
+            let crown = floor_at((FURNACE.0 + FURNACE.1) / 2.0) - 255.0;
             rect(
                 -26.0,
                 -800.0,
                 26.0,
-                -230.0,
-                down(-500.0, -230.0, [0.06, 0.05, 0.05], [0.20, 0.13, 0.10]),
-            ),
-        ),
+                crown,
+                down(-500.0, crown as f32, [0.06, 0.05, 0.05], [0.24, 0.14, 0.10]),
+            )
+        }),
         (
             PIPE,
             rect(
@@ -971,6 +985,8 @@ impl Build<'_> {
         self.scene
             .set_gi(visible, Some(GiNode::none()))
             .expect("a valid GI node");
+        // Smoke takes little light, so it reads as haze rather than glow.
+        self.scene.set_lit(visible, 0.3);
     }
 
     fn stone(&mut self, x: f64, size: f64) {
@@ -1255,12 +1271,14 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     let base = floor_at(middle);
     // The body is seen, not in GI: from the side its mouth faces the room, so the fire's light
     // spreads out rather than staying shut in the brick.
-    b.mesh(
+    let body = b.mesh(
         ROCK_LAYER,
         FURNACE_BODY,
         (middle, base),
         Some(GiNode::none()),
     );
+    // Its brick stays dark beside the fire's light, so it reads as a solid mass.
+    b.scene.set_lit(body, 0.1);
     let heat = Color::linear(2.4, 1.0, 0.3, 1.0);
     let mouth = b.mesh(
         PROP_LAYER,
@@ -1269,14 +1287,35 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Some(GiNode::emitter(heat)),
     );
     b.scene.set_lit(mouth, 0.0);
-    b.mesh(ROCK_LAYER, CHIMNEY, (middle, 0.0), None);
-    let furnace_light = PointLight::new(Color::linear(3.2, 2.4, 1.5, 1.0), 800.0, 500.0);
+    // The flue, brick seen down to the dome, not in GI.
+    let flue = b.mesh(ROCK_LAYER, CHIMNEY, (middle, 0.0), Some(GiNode::none()));
+    b.scene.set_lit(flue, 0.5);
+    // The fire's light, falling off across the room.
+    let furnace_light = PointLight::new(Color::linear(3.2, 2.4, 1.5, 1.0), 650.0, 170.0);
     b.scene.add(
         Pass::World,
         None,
         PROP_LAYER,
         Visual::Light(Light::Point(furnace_light)),
         Transform::at(FURNACE_LIGHT.0, FURNACE_LIGHT.1),
+    );
+    // The side port toward the stained glass, and its glow: the furnace's light that the screen
+    // colours.
+    let port_base = floor_at(FURNACE.0);
+    let port = b.mesh(
+        PROP_LAYER,
+        FURNACE_PORT,
+        (FURNACE.0, port_base),
+        Some(GiNode::emitter(heat)),
+    );
+    b.scene.set_lit(port, 0.0);
+    let port_light = PointLight::new(Color::linear(2.8, 2.1, 1.3, 1.0), 750.0, 320.0);
+    b.scene.add(
+        Pass::World,
+        None,
+        PROP_LAYER,
+        Visual::Light(Light::Point(port_light)),
+        Transform::at(FURNACE.0 - 12.0, port_base - 87.0),
     );
     for k in 0..9 {
         let kf = k as f64;
@@ -1287,8 +1326,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         b.glow(
             PROP_LAYER,
             (x, y),
-            5.0 + 3.0 * (1.0 - rise),
-            [3.0 * bright, 1.2 * bright, 0.3 * bright],
+            9.0 + 6.0 * (1.0 - rise),
+            [5.5 * bright, 2.2 * bright, 0.5 * bright],
         );
     }
     let pipe_at = PIPE_AT;
@@ -1303,19 +1342,33 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Some(GiNode::emitter(Color::linear(2.6, 1.0, 0.3, 1.0))),
     );
     b.scene.set_lit(gather, 0.0);
+    // The gather's heat: a glow round it and a little light on what's near.
+    let gather_at = (pipe_at.0 - 6.0, pipe_at.1);
+    b.glow(PROP_LAYER, gather_at, 30.0, [1.6, 0.6, 0.15]);
+    b.scene.add(
+        Pass::World,
+        None,
+        PROP_LAYER,
+        Visual::Light(Light::Point(PointLight::new(
+            Color::linear(1.8, 0.8, 0.25, 1.0),
+            160.0,
+            25.0,
+        ))),
+        Transform::at(gather_at.0, gather_at.1),
+    );
     b.wisp(
         (middle - 30.0, ceiling_at(middle) + 70.0),
-        (120.0, 70.0),
+        (150.0, 80.0),
         -0.2,
-        [0.55, 0.52, 0.5],
-        0.35,
+        [0.12, 0.11, 0.10],
+        0.75,
     );
     b.wisp(
         (middle + 70.0, ceiling_at(middle) + 40.0),
-        (150.0, 60.0),
+        (180.0, 70.0),
         0.15,
-        [0.5, 0.48, 0.47],
-        0.3,
+        [0.11, 0.10, 0.10],
+        0.7,
     );
 
     // 4, the cistern: stones lit from GI's direction (3b-GI M7), the water, and a lantern on a
