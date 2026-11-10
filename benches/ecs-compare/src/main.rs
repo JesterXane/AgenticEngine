@@ -9,7 +9,7 @@
 //! an untimed warm pass first, so a first touch of cold memory doesn't count. Which ECS goes first
 //! rotates each round. Arguments:
 //! `--rounds <n>`, `--save` (make this run the device's baseline), `--check` (compare with it),
-//! `--device <name>`, `--chunks` (also compare chunk sizes), `--scheduling` (Phase 1's measurements
+//! `--device <name>`, `--build <native|web-single|web-threaded>` (whose baseline; default native), `--chunks` (also compare chunk sizes), `--scheduling` (Phase 1's measurements
 //! in `scheduling.rs`, instead of the rest), `--relations` (Phase 2's relation-heavy benchmark
 //! against `flecs_ecs`, in `relations.rs`, instead of the rest) and `--snapshots` (Phase 3's
 //! snapshot, save, restore and template measurements, engine-only, in `snapshots.rs`, instead of the
@@ -24,7 +24,7 @@ mod scheduling;
 mod snapshots;
 
 use ecs_compare::{
-    REGRESSION, SIZES, Target, device_key, fails_check, format_baseline, median, meets,
+    REGRESSION, SIZES, Target, baseline_key, fails_check, format_baseline, median, meets,
     paired_ratio, parse_baseline, passes_for, regressions, rounds_for,
 };
 use std::hint::black_box;
@@ -728,17 +728,19 @@ fn main() -> std::process::ExitCode {
     let device = arg_value(&args, "--device")
         .or_else(|| std::env::var("PROCESSOR_IDENTIFIER").ok())
         .unwrap_or_else(|| "unknown-device".to_owned());
+    // Which build this is: `native` here; the web page passes its own (`DECISIONS.md`, "ECS Phase 7").
+    let build = arg_value(&args, "--build").unwrap_or_else(|| "native".to_owned());
     let path = format!(
         "{}/baselines/{}.txt",
         env!("CARGO_MANIFEST_DIR"),
-        device_key(&device)
+        baseline_key(&device, &build)
     );
 
     if args.iter().any(|a| a == "--relations") {
         let met = relations::run(rounds_given);
         println!(
             "
-rounds: {rounds_said}; device: {device}"
+rounds: {rounds_said}; device: {device}; build: {build}"
         );
         return if met {
             println!("All gated lines met.");
@@ -752,7 +754,7 @@ rounds: {rounds_said}; device: {device}"
     if args.iter().any(|a| a == "--snapshots") {
         let met = snapshots::run(rounds_given);
         println!("
-rounds: {rounds_said}; device: {device}");
+rounds: {rounds_said}; device: {device}; build: {build}");
         return if met {
             println!("All gated lines met.");
             std::process::ExitCode::SUCCESS
@@ -764,7 +766,7 @@ rounds: {rounds_said}; device: {device}");
 
     if args.iter().any(|a| a == "--budgets") {
         let met = budgets::run(rounds_given);
-        println!("\nrounds: {rounds_said}; device: {device}");
+        println!("\nrounds: {rounds_said}; device: {device}; build: {build}");
         return if met {
             println!("All gated budgets met.");
             std::process::ExitCode::SUCCESS
@@ -776,7 +778,7 @@ rounds: {rounds_said}; device: {device}");
 
     if args.iter().any(|a| a == "--scheduling") {
         let met = scheduling::run(rounds_given);
-        println!("\nrounds: {rounds_said}; device: {device}");
+        println!("\nrounds: {rounds_said}; device: {device}; build: {build}");
         return if met {
             println!("All hard checks met.");
             std::process::ExitCode::SUCCESS
@@ -844,7 +846,7 @@ rounds: {rounds_said}; device: {device}");
         println!("saved {path}");
     }
 
-    println!("rounds: {rounds_said}; device: {device}");
+    println!("rounds: {rounds_said}; device: {device}; build: {build}");
     if passed {
         println!("All targets met.");
         std::process::ExitCode::SUCCESS

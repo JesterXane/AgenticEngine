@@ -169,6 +169,15 @@ pub fn device_key(name: &str) -> String {
     key.trim_end_matches('-').to_owned()
 }
 
+/// The builds a device is measured on, each with its own baseline (`DECISIONS.md`, "ECS Phase 7, scale
+/// and platform proof"): native, and the web's single-thread and threaded builds.
+pub const BUILDS: [&str; 3] = ["native", "web-single", "web-threaded"];
+
+/// A baseline's file stem: the device's key and the build's, so each platform has its own.
+pub fn baseline_key(device: &str, build: &str) -> String {
+    format!("{}--{}", device_key(device), device_key(build))
+}
+
 /// A sample's value at a fraction of the way up it, from 0 to 1.
 pub fn percentile(samples: &[f64], fraction: f64) -> f64 {
     let mut sorted = samples.to_vec();
@@ -409,6 +418,15 @@ mod tests {
             uses.iter().min(),
             uses.iter().max()
         );
+    }
+
+    #[test]
+    fn each_build_of_a_device_has_its_own_baseline() {
+        let keys = BUILDS.map(|b| baseline_key("Intel(R) Core(TM) Ultra 7 155H", b));
+        assert_eq!(keys[0], "intel-r-core-tm-ultra-7-155h--native");
+        assert_eq!(keys[2], "intel-r-core-tm-ultra-7-155h--web-threaded");
+        assert!(keys[0] != keys[1] && keys[1] != keys[2]);
+        assert_eq!(baseline_key("steam-deck", "native"), "steam-deck--native");
     }
 
     #[test]
