@@ -64,6 +64,13 @@ pub const WALL_BRICK: f64 = 128.0;
 pub const ROCK_LIT: f32 = 0.85;
 /// The hall's pale slabs take less, so they read as pale stone.
 pub const SLAB_LIT: f32 = 0.95;
+/// The daylight the sky up each skylight emits into GI.
+pub const DAYLIGHT: Color = Color {
+    r: 1.0,
+    g: 1.13,
+    b: 1.33,
+    a: 1.0,
+};
 /// The colour room's wall, pale plaster so the tinted pools read on it, just behind the hall's bricks.
 pub const PLASTER_LAYER: i32 = WALL_LAYER - 1;
 /// Where the colour room begins, going right: the hall's bricks stop here, its plaster starts.
@@ -142,6 +149,8 @@ const STAINED_GLASS: MeshId = MeshId(33);
 const FURNACE_PORT: MeshId = MeshId(34);
 const SLAB_LEG: MeshId = MeshId(35);
 const BRACKET: MeshId = MeshId(36);
+const SKY_PATCH: MeshId = MeshId(37);
+const GLAZE: MeshId = MeshId(38);
 
 const SOFT: TextureId = TextureId(1);
 const STONE: TextureId = TextureId(2);
@@ -699,6 +708,28 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             ),
         ),
         (BOTTLE, bottle()),
+        // The sky up a skylight's shaft, one unit wide, stretched across each opening.
+        (
+            SKY_PATCH,
+            rect(
+                0.0,
+                -520.0,
+                1.0,
+                -200.0,
+                down(-520.0, -200.0, [0.42, 0.55, 0.80], [0.85, 0.90, 1.0]),
+            ),
+        ),
+        // A block of blue-green glazed tiles by the furnace, to show its colour bouncing.
+        (
+            GLAZE,
+            rect(
+                -60.0,
+                -70.0,
+                60.0,
+                0.0,
+                Paint::Solid(Color::linear(0.05, 0.55, 0.6, 1.0)),
+            ),
+        ),
         // A shelf's bracket, under one end: an iron L with a brace.
         (BRACKET, {
             let iron = Paint::Solid(Color::linear(0.05, 0.05, 0.055, 1.0));
@@ -769,7 +800,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             GATHER,
             Shape {
                 parts: vec![Part::fill(
-                    Path::circle(0.0, 0.0, 9.0),
+                    Path::circle(0.0, 0.0, 14.0),
                     Paint::Solid(Color::WHITE),
                 )],
                 pen: None,
@@ -914,7 +945,8 @@ pub fn groups() -> Vec<LayerGroup> {
     back.ambient_occlusion.strength = 0.4;
     let mut play = LayerGroup::new(-50..=50);
     // Ambient occlusion from GI's field (3b-GI M8), a strength chosen by eye.
-    play.ambient_occlusion.strength = 0.6;
+    play.ambient_occlusion.strength = 1.0;
+    play.ambient_occlusion.radius = 40.0;
     let mut near = LayerGroup::new(NEAR_LAYER - 5..=NEAR_LAYER + 5);
     near.parallax = (PARALLAX[3], PARALLAX[3]);
     // Close to the camera, so well out of focus.
@@ -1029,7 +1061,7 @@ impl Build<'_> {
         if NATIVE_MEDIA {
             let medium = self
                 .scene
-                .add(Pass::World, None, PROP_LAYER, art(0.02), place);
+                .add(Pass::World, None, PROP_LAYER, art(0.06), place);
             let grey = Color::linear(color[0] * 0.8, color[1] * 0.8, color[2] * 0.8, 1.0);
             self.scene
                 .set_gi(medium, Some(GiNode::medium(grey)))
@@ -1224,7 +1256,26 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     // 1, the skylight hall: pale slabs that bounce the daylight, and dusty shafts through the
     // skylights (3b-GI M9: dust lit by GI, a medium with density).
     let pale = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
-        .albedo(Color::linear(0.85, 0.82, 0.76, 1.0));
+        .albedo(Color::linear(0.97, 0.95, 0.9, 1.0));
+    // The sky seen up each skylight's shaft, behind the ceiling's opening.
+    for (x0, x1) in SKYLIGHTS {
+        let visual = Visual::Mesh {
+            mesh: SKY_PATCH,
+            tint: Color::WHITE,
+        };
+        let at = Transform {
+            translation: (x0, 0.0),
+            rotation: 0.0,
+            scale: (x1 - x0, 1.0),
+        };
+        let sky = b.scene.add(Pass::World, None, WALL_LAYER + 1, visual, at);
+        // It emits daylight into GI as well: GI's sky lights what sees it as ambient, outside
+        // GI's own light, so it can't bounce; this daylight does, off the pale stone.
+        b.scene
+            .set_gi(sky, Some(GiNode::emitter(DAYLIGHT)))
+            .expect("a valid GI node");
+        b.scene.set_lit(sky, 0.0);
+    }
     for (x, y) in [(-1780.0, 118.0), (-1460.0, 96.0), (-1120.0, 126.0)] {
         let slab = b.mesh(ROCK_LAYER, PALE_SLAB, (x, y), Some(pale));
         // Pale stone, seen as such rather than as GI's dark rock inside.
@@ -1332,7 +1383,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
                 .albedo(Color::linear(c[0], c[1], c[2], 1.0));
             let visual = Visual::Mesh {
                 mesh: BOTTLE,
-                tint: Color::linear(c[0], c[1], c[2], 0.3),
+                tint: Color::linear(c[0], c[1], c[2], 0.55),
             };
             let at = Transform {
                 translation: (x, y - 4.0),
@@ -1399,6 +1450,13 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Visual::Light(Light::Point(furnace_light)),
         Transform::at(FURNACE_LIGHT.0, FURNACE_LIGHT.1),
     );
+    // A block of glazed tiles beside the furnace: its blue-green bounces onto the wall above it.
+    let glaze_x = FURNACE.1 + 110.0;
+    let glaze = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
+        .albedo(Color::linear(0.05, 0.7, 0.75, 1.0));
+    let glazed = b.mesh(PROP_LAYER, GLAZE, (glaze_x, floor_at(glaze_x)), Some(glaze));
+    // Seen as its glaze, not GI's dark rock inside.
+    b.scene.set_lit(glazed, 0.8);
     // The side port toward the stained glass, and its glow: the furnace's light that the screen
     // colours.
     let port_base = floor_at(FURNACE.0);
@@ -1409,7 +1467,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Some(GiNode::emitter(heat)),
     );
     b.scene.set_lit(port, 0.0);
-    let port_light = PointLight::new(Color::linear(2.8, 2.1, 1.3, 1.0), 750.0, 320.0);
+    let port_light = PointLight::new(Color::linear(2.6, 2.4, 2.1, 1.0), 750.0, 320.0);
     b.scene.add(
         Pass::World,
         None,
@@ -1438,13 +1496,13 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         PROP_LAYER,
         GATHER,
         (pipe_at.0 - 6.0, pipe_at.1),
-        Color::linear(2.4, 1.1, 0.35, 1.0),
-        Some(GiNode::emitter(Color::linear(2.6, 1.0, 0.3, 1.0))),
+        Color::linear(3.0, 0.9, 0.15, 1.0),
+        Some(GiNode::emitter(Color::linear(9.0, 3.6, 1.0, 1.0))),
     );
     b.scene.set_lit(gather, 0.0);
     // The gather's heat: a glow round it and a little light on what's near.
     let gather_at = (pipe_at.0 - 6.0, pipe_at.1);
-    b.glow(PROP_LAYER, gather_at, 30.0, [1.6, 0.6, 0.15]);
+    b.glow(PROP_LAYER, gather_at, 56.0, [3.0, 0.9, 0.12]);
     b.scene.add(
         Pass::World,
         None,
@@ -1477,7 +1535,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         (1060.0, 90.0),
         (1250.0, 70.0),
         (1640.0, 80.0),
-        (1795.0, 75.0),
+        // Breaking the water, clear of the raft's path, lit on the side facing the lantern.
+        (1810.0, 140.0),
     ] {
         b.stone(x, size);
     }
