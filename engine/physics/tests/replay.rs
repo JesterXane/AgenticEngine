@@ -51,7 +51,7 @@ impl StateHash for Person {
 struct Kitchen {
     world: World<Person>,
     solids: Solids,
-    grid: ActorGrid,
+    grid: ActorGrid<engine_core::world::Handle>,
     counters: Vec<IVec2>,
     target: u32,
     bumps: u32,
