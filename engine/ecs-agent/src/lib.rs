@@ -188,10 +188,15 @@ pub trait Job {
     ) -> Option<Result<String, AgentError>>;
 }
 
+/// An operation that answers now.
+type Answer = Box<dyn FnMut(&mut OpContext<'_>, &Json) -> Result<String, AgentError>>;
+/// An operation that starts a job to answer later.
+type Start = Box<dyn FnMut(&mut OpContext<'_>, &Json) -> Result<Box<dyn Job>, AgentError>>;
+
 /// The body of an operation: an answer now, or a job that answers later.
 enum Run {
-    Now(Box<dyn FnMut(&mut OpContext<'_>, &Json) -> Result<String, AgentError>>),
-    Later(Box<dyn FnMut(&mut OpContext<'_>, &Json) -> Result<Box<dyn Job>, AgentError>>),
+    Now(Answer),
+    Later(Start),
 }
 
 /// What running an operation gave: its answer, or a job to finish it.
