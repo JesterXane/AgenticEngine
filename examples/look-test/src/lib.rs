@@ -44,6 +44,7 @@ use engine_render::shapes::{Cap, Join, Paint, Part, Path, Shape, Spread, Stop, S
 use engine_render::sway::Sway;
 use engine_render::text::{Font, FontId, Outline, TextSpec};
 use engine_render::transform::Transform;
+use engine_render::water::{Ripples, Water};
 
 /// The logical view and the size the gate renders at (`DECISIONS.md`: 1920×1080 goldens).
 pub const VIEWPORT: (f64, f64) = (960.0, 540.0);
@@ -509,6 +510,77 @@ pub fn haze() -> Distortion {
 /// Grass swaying in the scene's wind.
 pub fn grass_sway() -> Sway {
     Sway::new(6.0, 0.7, 260.0)
+}
+
+/// 3b-C's gate shots (`DECISIONS.md`, "3b-C gate"): the camera's distance for the perspective
+/// shots, in world units; the far hills and the near rocks get depths ([`perspective_groups`]).
+pub const PERSPECTIVE_DISTANCE: f64 = 1000.0;
+
+/// The diorama's groups with depths, for a view with a distance (3b-C step 4): the far hills
+/// 300 units behind the playfield and the near rocks 150 in front, their art-directed parallax
+/// kept. The sky stays flat and still. The depths are my choice: under
+/// [`PERSPECTIVE_DISTANCE`] they draw the hills at 0.77 and the rocks at 1.18 of the playfield's
+/// scale.
+pub fn perspective_groups() -> Vec<LayerGroup> {
+    let mut groups = diorama_groups();
+    groups[1].depth = Some(300.0);
+    groups[2].depth = Some(-150.0);
+    groups
+}
+
+/// The zoom of the gate's turned shots: the diorama's sky and ground are sized for a level view,
+/// and at 1.35 the view turned by [`TURN`] stays inside them (its bounding box, 1048 by 720
+/// logical pixels at zoom 1, fits 960 by 540).
+pub const TURNED_ZOOM: f64 = 1.35;
+/// The turned shots' camera roll, in radians (about 11.5 degrees).
+pub const TURN: f64 = 0.2;
+
+/// Adds the far hills mirrored on either side of the one wide sprite, for the perspective shots:
+/// a group behind the playfield draws smaller, so its view reaches past the sprite's ends.
+/// Mirrored, each copy meets the original edge to edge without a seam.
+pub fn add_hills_cover(scene: &mut Scene) {
+    let width = HILLS_TEXELS.0 * 2.5;
+    for side in [-1.0, 1.0] {
+        let hills = sprite(HILLS, HILLS_TEXELS, 2.5, (0.5, 0.0), Color::WHITE);
+        let at = Transform {
+            translation: (side * width, -215.0),
+            rotation: 0.0,
+            scale: (-1.0, 1.0),
+        };
+        scene.add(Pass::World, None, FAR_LAYER, hills, at);
+    }
+}
+
+/// Where the gate's water line lies: at the foot of the ground's grassy lip (12 to 28 units
+/// below its top), so the grass, the cart's wheels and the torch stand at the water's edge and
+/// reflect in it.
+pub const WATER_LINE: f64 = 176.0;
+/// The water's layer: over the ground, under the cart and the lights' layers.
+pub const WATER_LAYER: i32 = 1;
+
+/// Adds still water with a little gloss and slow ripples across the diorama's foreground, its
+/// mirror line at [`WATER_LINE`] (3b-C step 6's mirror node). The look is my choice.
+pub fn add_water_line(scene: &mut Scene) {
+    let water = Water {
+        strength: 0.75,
+        fade: 120.0,
+        tint: Color::linear(0.75, 0.85, 1.0, 1.0),
+        gloss: 0.02,
+        ripples: Ripples {
+            amplitude: 1.5,
+            wavelength: 60.0,
+            speed: 20.0,
+            seed: 7,
+        },
+        ..Water::new((3200.0, 200.0))
+    };
+    scene.add(
+        Pass::World,
+        None,
+        WATER_LAYER,
+        Visual::Water(water),
+        Transform::at(-1600.0, WATER_LINE),
+    );
 }
 
 /// The diorama's whole-frame settings: bloom, the final pass and motion blur.

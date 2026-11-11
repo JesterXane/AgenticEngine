@@ -26,7 +26,10 @@ mod native {
     use engine_render::renderer::Renderer;
     use engine_render::scene::View;
     use engine_render::wgpu;
-    use look_test::{GOLDEN_TIME, SIZE, VIEWPORT, camera_x, diorama, diorama_groups};
+    use look_test::{
+        GOLDEN_TIME, PERSPECTIVE_DISTANCE, SIZE, TURN, TURNED_ZOOM, VIEWPORT, add_hills_cover,
+        add_water_line, camera_x, diorama, diorama_groups, perspective_groups,
+    };
     use std::future::Future;
 
     fn block_on<F: Future>(future: F) -> F::Output {
@@ -84,6 +87,75 @@ mod native {
         look_test::grid::render(&gpu, &mut renderer, &target, GOLDEN_TIME)?;
         write(&format!("{folder}/grid.png"), block_on(read_rgba(&gpu, &target))?)?;
         println!("{folder}/diorama.png, {folder}/grid.png");
+
+        // 3b-C's gate (`DECISIONS.md`, "3b-C gate"): the diorama in perspective (and dollied in),
+        // turned, and with a water line, flat and turned. Each is held still at the golden time.
+        let center = (camera_x(GOLDEN_TIME), 0.0);
+        let flat = View::new(center, 1.0);
+        let deep = |distance: f64| View {
+            distance: Some(distance),
+            ..flat
+        };
+        let turned = View {
+            zoom: TURNED_ZOOM,
+            rotation: TURN,
+            ..flat
+        };
+        let shots: [(&str, View, bool, bool); 6] = [
+            ("perspective", deep(PERSPECTIVE_DISTANCE), true, false),
+            (
+                "perspective-dolly",
+                deep(PERSPECTIVE_DISTANCE * 0.65),
+                true,
+                false,
+            ),
+            ("turned", turned, false, false),
+            (
+                "turned-perspective",
+                View {
+                    distance: Some(PERSPECTIVE_DISTANCE),
+                    ..turned
+                },
+                true,
+                false,
+            ),
+            ("water-line", flat, false, true),
+            // Looking lower, so the water line (below a zoomed view's bottom) is in view.
+            (
+                "water-line-turned",
+                View {
+                    center: (center.0, 60.0),
+                    ..turned
+                },
+                false,
+                true,
+            ),
+        ];
+        for (name, view, deep, water) in shots {
+            renderer.set_groups(if deep {
+                perspective_groups()
+            } else {
+                diorama_groups()
+            })?;
+            let mut scene = diorama(GOLDEN_TIME);
+            if water {
+                add_water_line(&mut scene);
+            }
+            if deep {
+                add_hills_cover(&mut scene);
+            }
+            scene.teleport_view(view);
+            renderer.render(
+                &gpu,
+                &scene.frame(1.0, VIEWPORT),
+                VIEWPORT,
+                &target,
+                Color::BLACK,
+            );
+            let path = format!("{folder}/{name}.png");
+            write(&path, block_on(read_rgba(&gpu, &target))?)?;
+            println!("{path}");
+        }
         Ok(())
     }
 }
