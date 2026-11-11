@@ -10,12 +10,14 @@
 //!
 //! Decided Nov 9 (`DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13"):
 //! - **M13 perception:** the [`sense`] module.
+//! - **M13 steering:** the [`steer`] module.
 //!
 //! Details: `docs/spec/behavior.md`.
 
 mod node;
 pub mod path;
 pub mod sense;
+pub mod steer;
 mod tree;
 
 pub use node::{

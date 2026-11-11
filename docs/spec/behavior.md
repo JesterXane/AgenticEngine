@@ -144,6 +144,35 @@ Tests: `tests/hearing.rs`.
 
 Tests: `tests/awareness.rs`.
 
+### Vehicle, steering and the priority budget (`steer`, step 10, M13-Q7 C and Q9 A)
+
+Source: Craig Reynolds, "Steering Behaviors For Autonomous Characters", GDC 1999, https://www.red3d.com/cwr/steer/gdc99/ ([P2]). The page was opened again on Nov 11 while building; the quoted lines below are from it.
+
+- **`Vehicle { velocity, heading, max_force, max_speed }`** is [P2]'s simple vehicle model, kept in the game's entity. It holds no position: `steer(steering, dt)` returns the new velocity, and the game moves the animal by it through M8's `move_x` and `move_y`.
+    - [P2]'s step is `steering_force = truncate(steering_direction, max_force)`, `acceleration = steering_force / mass`, `velocity = truncate(velocity + acceleration, max_speed)`.
+    - `side()` is the heading turned a quarter turn from x toward y. `budget(dt)` is an empty `Budget` of `max_force × dt`. It has `StateHash`.
+- **Steering behaviours** each return a steering vector, [P2]'s `steering = desired_velocity - velocity`:
+    - `seek(pos, &vehicle, target)` and `flee(pos, &vehicle, threat)`;
+    - `pursue(pos, &vehicle, quarry, quarry_velocity, c)` and `evade(..)`, which seek or flee the predicted position `predict(from, pos, velocity, c)`, after [P2]'s estimator `T = D·c`;
+    - `arrive(pos, &vehicle, target, slowing_distance)`, with [P2]'s `ramped_speed = max_speed * (distance / slowing_distance)`, clipped to `max_speed`;
+    - `wander(&mut Wander, &vehicle, &WanderSettings { distance, radius, jitter }, dice)`: a point kept on a circle ahead of the vehicle and displaced a little each step;
+    - `avoid_obstacles(pos, &vehicle, radius, seconds, &[Obstacle { center, radius }])`: a corridor ahead as wide as the vehicle and `speed × seconds` long, steering sideways away from the obstacle met first;
+    - `match_velocity(&vehicle, desired)`, for the path follower's `Steer::Move(velocity)`.
+- **`Budget`** combines them by priority (M13-Q7 C, which the design marked as its own judgment and not from a source): `add(steering)` takes what it asks for from the budget until none is left, so a lower behaviour never cancels a higher one. The decided order of the `add` calls is avoid, separate, flee, flock, follow the path. `total()` goes to `Vehicle::steer`.
+- **`truncate(v, max)`** shortens a vector that is longer than `max`.
+
+**Mine, not asked:**
+- **Units:** [P2] counts in frames. Here a steering vector is a change of velocity, `max_force` is the most the velocity may change per second, and the mass is 1, so one step may change the velocity by at most `max_force × dt`. The same steering gives the same motion at any step size.
+- **The vehicle keeps a `heading`,** the unit direction it last moved in, held while it is stopped. The design listed velocity, `max_force` and `max_speed`. Sight needs a facing when an animal stands still.
+- **Flee on top of the threat** runs along the heading.
+- **Wander's randomness** is `hash3(entity, step, axis, seed)` from M11's `Dice`, with a salt so it never repeats a tree's draws. Its circle is in world axes, and it uses no trigonometry.
+- **Obstacles are circles the game passes in,** as [P2]'s are spheres. M8's solid boxes are not turned into obstacles: M12's paths and M8's moves handle scenery. An obstacle exactly on the heading is passed on the `side()` side. The sideways steering asks for top speed, which the budget cuts to what the vehicle can do.
+- **`Budget::add`** keeps a steering's direction when it can only give part of its length.
+
+**Not built:** [P2]'s other behaviours (offset pursuit, path and wall following, containment, flow fields and the rest). The design named eleven; separation, cohesion and alignment are step 11's and unaligned collision avoidance is step 13's.
+
+Tests: `tests/steer.rs`.
+
 ## Open
 
 - **Flow fields:** decided for later (Dijkstra maps, "away" fields). Not built.
