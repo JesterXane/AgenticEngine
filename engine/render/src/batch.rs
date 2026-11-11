@@ -39,7 +39,7 @@ use crate::transform::Affine;
 use std::ops::Range;
 
 /// The size of one instance in the vertex buffer (WebGL2 allows strides up to 255).
-pub const INSTANCE_BYTES: u64 = 144;
+pub const INSTANCE_BYTES: u64 = 152;
 
 /// One sprite or mesh as the GPU draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -63,6 +63,8 @@ pub struct Instance {
     /// The step's motion in viewport pixels: the current step's affine less the previous
     /// step's ([`crate::motion`]); all 0 for still items, lights and the screen pass.
     pub motion: [f32; 6],
+    /// The node's gloss ([`crate::light::Gloss`]): strength and sharpness; all 0 without.
+    pub gloss: [f32; 2],
 }
 
 impl Instance {
@@ -83,6 +85,7 @@ impl Instance {
             &self.sway,
             &self.motion[..4],
             &self.motion[4..],
+            &self.gloss[..],
         ];
         write_floats(
             bytes,
@@ -259,6 +262,44 @@ pub struct Region {
     /// which is how the shader knows: −lit, or −(lit + 2) with a height map.
     pub normal: bool,
     pub height: bool,
+    /// Whether its atlas samples nearest: pixel art, whose sprites snap to whole art pixels
+    /// (`DECISIONS.md`, "3b-C step 2").
+    pub nearest: bool,
+}
+
+/// Snapping for pixel art in one pass (`DECISIONS.md`, "3b-C step 2"): the pass's view, whose
+/// world origin anchors the art-pixel grid, and the device pixels per logical viewport pixel
+/// (0 where unknown: the grid is then not rounded to device pixels).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Snap {
+    pub view: Affine,
+    pub device_scale: f64,
+}
+
+/// `m` (a sprite's affine to logical viewport pixels, `texels` across and down its source)
+/// with its corner moved to the nearest whole art pixel of `snap`'s grid: one fixed in the world,
+/// so all pixel art shares it while the camera moves smoothly, with the grid's origin on a whole
+/// device pixel. A rotated or sheared sprite, or one with no texels, is left as it is.
+pub fn snap_to_art_pixels(m: [f64; 6], texels: (f64, f64), snap: Snap) -> [f64; 6] {
+    if m[1] != 0.0 || m[2] != 0.0 || texels.0 <= 0.0 || texels.1 <= 0.0 {
+        return m;
+    }
+    let art = (m[0] / texels.0, m[3] / texels.1);
+    if art.0 == 0.0 || art.1 == 0.0 || !(art.0.is_finite() && art.1.is_finite()) {
+        return m;
+    }
+    let origin = (snap.view.m[4], snap.view.m[5]);
+    let device = |v: f64| {
+        if snap.device_scale > 0.0 {
+            (v * snap.device_scale).round() / snap.device_scale
+        } else {
+            v
+        }
+    };
+    let mut out = m;
+    out[4] = device(origin.0) + ((m[4] - origin.0) / art.0).round() * art.0;
+    out[5] = device(origin.1) + ((m[5] - origin.1) / art.1).round() * art.1;
+    out
 }
 
 /// What a draw binds.
@@ -285,6 +326,8 @@ pub enum Source {
     /// Particle emitters ([`Batches::particle_instances`]), their art on this atlas page, or
     /// [`PARTICLE_DOTS`] for soft dots.
     Particles(u32),
+    /// Glint sprites ([`crate::glint`]), in [`Batches::glint_instances`].
+    Glints,
 }
 
 /// The smallest a particle draws in GI's inject pass, in GI texels, so a glowing one doesn't ring
@@ -468,6 +511,11 @@ pub struct Batches {
     pub distortion_instances: Vec<DistortionInstance>,
     /// What the offset buffers draw.
     pub distortion_draws: Vec<Draw>,
+    /// Water nodes ([`crate::water`]), in draw order: each group's ripple pass and mirror draw
+    /// the ones its [`Batches::append`] added.
+    pub water_instances: Vec<crate::water::WaterInstance>,
+    /// Glint sprites ([`crate::glint`]), drawn by [`Source::Glints`] draws.
+    pub glint_instances: Vec<crate::glint::GlintInstance>,
     /// Outlines and glows, in draw order ([`Source::Halo`] draws index them).
     pub halo_instances: Vec<HaloInstance>,
     /// For each halo, its mesh and zoom bucket, whose bounds the renderer fills in; none for a
@@ -509,6 +557,7 @@ impl Batches {
             self.distortion_instances.len() as u32,
             self.halo_instances.len() as u32,
             self.particle_instances.len() as u32,
+            self.glint_instances.len() as u32,
         );
         let shift = |mut draw: Draw| {
             let base = match draw.source {
@@ -519,6 +568,7 @@ impl Batches {
                 Source::Distort | Source::DistortPage(_) => bases.4,
                 Source::Halo => bases.5,
                 Source::Particles(_) => bases.6,
+                Source::Glints => bases.7,
             };
             draw.instances = draw.instances.start + base..draw.instances.end + base;
             draw
@@ -540,12 +590,14 @@ impl Batches {
         self.distortion_draws
             .extend(other.distortion_draws.into_iter().map(shift));
         self.distortion_instances.extend(other.distortion_instances);
+        self.water_instances.extend(other.water_instances);
         self.instances.extend(other.instances);
         self.text_instances.extend(other.text_instances);
         self.light_instances.extend(other.light_instances);
         self.ray_instances.extend(other.ray_instances);
         self.particle_instances.extend(other.particle_instances);
         self.particle_slots.extend(other.particle_slots);
+        self.glint_instances.extend(other.glint_instances);
         self.stats.draws += other.stats.draws;
         self.stats.mesh_draws += other.stats.mesh_draws;
         self.stats.instances += other.stats.instances;
@@ -586,14 +638,32 @@ fn shading(pass: &PassFrame, item: &DrawItem) -> Shading {
     }
 }
 
+/// The world's +y on screen through `view`, as a unit vector: (0, 1) for a level view
+/// (3b-C step 5). A degenerate view gives (0, 1).
+pub fn up_on_screen(view: &Affine) -> (f64, f64) {
+    let (x, y) = (view.m[2], view.m[3]);
+    let length = (x * x + y * y).sqrt();
+    if length > 0.0 && length.is_finite() {
+        (x / length, y / length)
+    } else {
+        (0.0, 1.0)
+    }
+}
+
 /// An instance's fog fields for `fog` seen through `view` (all 0 without fog).
 fn fog_fields(fog: Option<Fog>, view: &Affine) -> ([f32; 4], [f32; 4]) {
     let Some(fog) = fog else {
         return ([0.0; 4], [0.0; 4]);
     };
-    // A view has no rotation: world y lands on d y + f.
-    let [_, _, _, d, _, f] = view.m;
-    let (y0, y1) = (d * fog.heights.0 + f, d * fog.heights.1 + f);
+    // Each height as a distance along the world's up on screen, which the shaders measure the
+    // same way (`globals.up`), so a band stays level in the world as the view turns (3b-C step
+    // 5). Level, this is the height's viewport y.
+    let up = up_on_screen(view);
+    let along = |h: f64| {
+        let (x, y) = view.apply((0.0, h));
+        x * up.0 + y * up.1
+    };
+    let (y0, y1) = (along(fog.heights.0), along(fog.heights.1));
     let c = fog.color;
     (
         [c.r, c.g, c.b, fog.desaturate as f32],
@@ -669,14 +739,18 @@ fn sprite_instance(
     node: Affine,
     region: &impl Fn(TextureId) -> Option<Region>,
     shading: Shading,
+    snap: Option<Snap>,
 ) -> Option<(Source, Instance)> {
     let r = region(sprite.texture)?;
     let (w, h) = sprite.size;
     let quad = Affine {
         m: [w, 0.0, 0.0, h, -sprite.anchor.0 * w, -sprite.anchor.1 * h],
     };
-    let m = node.then_local(quad).m;
     let src = sprite.source;
+    let mut m = node.then_local(quad).m;
+    if let (Some(snap), true) = (snap, r.nearest) {
+        m = snap_to_art_pixels(m, (src.width, src.height), snap);
+    }
     let u = |x: f64| ((r.origin.0 + x) / r.page_size.0) as f32;
     let v = |y: f64| ((r.origin.1 + y) / r.page_size.1) as f32;
     let tint = sprite.tint;
@@ -700,6 +774,7 @@ fn sprite_instance(
         },
         sway: [0.0; 4],
         motion: [0.0; 6],
+        gloss: [0.0; 2],
     };
     Some((Source::Page(r.page), instance))
 }
@@ -722,6 +797,7 @@ fn mesh_instance(
         light: shading.light,
         sway: [0.0; 4],
         motion: [0.0; 6],
+        gloss: [0.0; 2],
     };
     Some((Source::Mesh { mesh, bucket }, instance))
 }
@@ -798,10 +874,24 @@ pub fn batch<'a>(
     )
 }
 
-/// Batches `passes` in order at scene `time`, as [`batch`] does a frame's two passes.
+/// Batches `passes` in order at scene `time`, as [`batch`] does a frame's two passes. Pixel
+/// art snaps to whole art pixels, not rounded to device pixels ([`batch_passes_at`]).
 pub fn batch_passes<'a>(
     passes: &[&PassFrame],
     time: f64,
+    region: impl Fn(TextureId) -> Option<Region>,
+    mesh_known: impl Fn(MeshId) -> bool,
+    text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
+) -> Batches {
+    batch_passes_at(passes, time, 0.0, region, mesh_known, text)
+}
+
+/// [`batch_passes`] for a target `device_scale` device pixels per logical viewport pixel: each
+/// pass's art-pixel grid starts on a whole device pixel (`DECISIONS.md`, "3b-C step 2").
+pub fn batch_passes_at<'a>(
+    passes: &[&PassFrame],
+    time: f64,
+    device_scale: f64,
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
@@ -820,6 +910,7 @@ pub fn batch_passes<'a>(
             &shade,
             true,
             0.0,
+            Some(device_scale),
         );
         for (light, node, layer, _) in lights {
             let ambient =
@@ -834,7 +925,8 @@ pub fn batch_passes<'a>(
 /// Batches one pass's items seen through `view` into `out`, with each item's fog and lighting
 /// fields from `shade` (an item it gives none for is left out), and their motion when `moving`.
 /// Gives the pass's lights back, for the caller to batch after the items so shape lights
-/// (sharing the sprite and mesh instances) never break the items' draws.
+/// (sharing the sprite and mesh instances) never break the items' draws. With a
+/// `device_scale`, pixel art snaps to whole art pixels ([`snap_to_art_pixels`]).
 #[allow(clippy::too_many_arguments)]
 fn batch_items<'a>(
     out: &mut Batches,
@@ -847,7 +939,9 @@ fn batch_items<'a>(
     shade: &impl Fn(&DrawItem, &Affine) -> Option<Shading>,
     moving: bool,
     particle_min: f32,
+    device_scale: Option<f64>,
 ) -> Vec<ItemLight> {
+    let snap = device_scale.map(|device_scale| Snap { view, device_scale });
     let mut lights = Vec::new();
     {
         for item in &pass.items {
@@ -888,6 +982,28 @@ fn batch_items<'a>(
                     push_distortion(out, &distortion, node, time, region);
                     continue;
                 }
+                // Shafts draw in their group's own passes, from its items (`docs/spec/shafts.md`).
+                Visual::Shaft(_) => continue,
+                Visual::Glint(glint) => {
+                    if glint.check().is_err() {
+                        out.stats.skipped += 1;
+                        continue;
+                    }
+                    let n = out.glint_instances.len() as u32;
+                    let instance = crate::glint::glint_instance(&glint, node, time, shading.light);
+                    out.glint_instances.push(instance);
+                    push_draw(&mut out.draws, Source::Glints, n);
+                    continue;
+                }
+                Visual::Water(water) => {
+                    if water.check().is_err() {
+                        out.stats.skipped += 1;
+                        continue;
+                    }
+                    let instance = crate::water::water_instance(&water, node, time);
+                    out.water_instances.push(instance);
+                    continue;
+                }
                 Visual::Particles(emitter) => {
                     if emitter.check().is_err() {
                         out.stats.skipped += 1;
@@ -911,22 +1027,25 @@ fn batch_items<'a>(
                     }
                     continue;
                 }
-                Visual::Sprite(sprite) => match sprite_instance(&sprite, node, region, shading) {
-                    Some((Source::Page(page), mut instance)) if item.sway.is_some() => {
-                        let sway = item.sway.unwrap();
-                        let x = item.transform.apply((0.0, 0.0)).0;
-                        let along = shift(&sway, &pass.wind, time, x) / sprite.size.0;
-                        let top = if sway.free == FreeEnd::Top { 1.0 } else { 0.0 };
-                        let (stiffness, segments) = (sway.stiffness as f32, sway.segments as f32);
-                        instance.sway = [along as f32, stiffness, segments, top];
-                        (Source::SwayPage(page), instance)
+                Visual::Sprite(sprite) => {
+                    match sprite_instance(&sprite, node, region, shading, snap) {
+                        Some((Source::Page(page), mut instance)) if item.sway.is_some() => {
+                            let sway = item.sway.unwrap();
+                            let x = item.transform.apply((0.0, 0.0)).0;
+                            let along = shift(&sway, &pass.wind, time, x) / sprite.size.0;
+                            let top = if sway.free == FreeEnd::Top { 1.0 } else { 0.0 };
+                            let (stiffness, segments) =
+                                (sway.stiffness as f32, sway.segments as f32);
+                            instance.sway = [along as f32, stiffness, segments, top];
+                            (Source::SwayPage(page), instance)
+                        }
+                        Some(drawn) => drawn,
+                        None => {
+                            out.stats.skipped += 1;
+                            continue;
+                        }
                     }
-                    Some(drawn) => drawn,
-                    None => {
-                        out.stats.skipped += 1;
-                        continue;
-                    }
-                },
+                }
                 Visual::Mesh { mesh, tint } => {
                     if !mesh_known(mesh) {
                         out.stats.skipped += 1;
@@ -939,6 +1058,9 @@ fn batch_items<'a>(
                 }
             };
             let mut instance = instance;
+            if let Some(gloss) = item.gloss {
+                instance.gloss = [gloss.strength, gloss.sharpness];
+            }
             if moving {
                 instance.motion = item_motion(pass, item);
             }
@@ -1146,6 +1268,11 @@ fn batch_gi_with<'a>(
         if matches!(item.visual, Visual::Light(_) | Visual::Particles(_)) {
             return Some(Shading::default());
         }
+        // Water comes back as its instances, for its mirrored emission's own pass
+        // (`docs/spec/water.md`); another group's water isn't injected.
+        if matches!(item.visual, Visual::Water(_)) {
+            return inject.is_none().then(Shading::default);
+        }
         let r = role(item, &pass.gi_layers);
         // Injected (M11's option D): only what emits, scaled, occluding nothing.
         if let Some(Injected { art: strength, .. }) = inject {
@@ -1217,6 +1344,7 @@ fn batch_gi_with<'a>(
         &shade,
         false,
         PARTICLE_GI_MIN,
+        None,
     );
     let unit = scale(&view.m) as f32;
     for (light, node, _, height) in &lights {
@@ -1281,7 +1409,7 @@ fn push_gi_light(
         }
         Light::Sprite(sprite) => {
             let shading = emits(gi_mip_level(sprite, &node));
-            match sprite_instance(sprite, node, region, shading) {
+            match sprite_instance(sprite, node, region, shading, None) {
                 Some(drawn) => drawn,
                 None => {
                     out.stats.skipped += 1;
@@ -1334,7 +1462,13 @@ fn push_injected_light(
         }
         Light::Ray(_) => return,
         Light::Sprite(sprite) => {
-            match sprite_instance(sprite, node, region, emits(gi_mip_level(sprite, &node))) {
+            match sprite_instance(
+                sprite,
+                node,
+                region,
+                emits(gi_mip_level(sprite, &node)),
+                None,
+            ) {
                 Some(drawn) => drawn,
                 None => return,
             }
@@ -1471,7 +1605,7 @@ fn push_light(
             push_draw(&mut out.light_draws, Source::Rays, n);
             return;
         }
-        Light::Sprite(sprite) => match sprite_instance(sprite, node, region, clear) {
+        Light::Sprite(sprite) => match sprite_instance(sprite, node, region, clear, None) {
             Some(drawn) => drawn,
             None => {
                 out.stats.skipped += 1;
@@ -1529,7 +1663,7 @@ fn push_distortion(
     let (source, instance) = match *distortion {
         Distortion::Texture { sprite, strength } => {
             let Some((Source::Page(page), sprite)) =
-                sprite_instance(&sprite, node, region, Shading::default())
+                sprite_instance(&sprite, node, region, Shading::default(), None)
             else {
                 out.stats.skipped += 1;
                 return;

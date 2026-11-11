@@ -1,0 +1,22 @@
+# The pixel-camera example's style bible (AgenticEngine DECISIONS.md, 2026-11-10, "3b-C gate"):
+# pixel art for the 3b-C gate scene. Every look rule is pending: the owner picks the variants, and
+# the pixel reduction in code (examples/pixel-camera) fixes the palette and the texel grid.
+format = 1
+name = "pixel-camera"
+styles = ["pixel"]
+
+[palette]
+near = { status = "pending", check = "pixel" }
+share_within = { status = "pending", check = "pixel" }
+
+[classes.character]
+style = "pixel"
+
+[classes.prop]
+style = "pixel"
+
+[classes.tile]
+style = "pixel"
+
+[classes.backdrop]
+style = "pixel"

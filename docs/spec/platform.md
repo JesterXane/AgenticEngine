@@ -107,6 +107,10 @@ Tests: `tests/save_slots.rs`. The itch.io embed device test (`docs/device-tests/
 - **`fit(Fit, surface_width, surface_height)`** takes the surface (the whole window or canvas) in device pixels and returns a `Viewport`. Each game picks a `Fit`:
     - `Fixed { width, height, max_scale }`: a fixed logical size, with the aspect kept by bars (Meat Grinder's `src/display.js`).
     - `FixedHeight { height, min_aspect, max_aspect, max_scale }`: the width follows the surface's aspect, between the limits; past them, bars appear.
+    - `Integer { width, height, fill }` (3b-C step 1, `DECISIONS.md`, "3b-C step 1"): pixel art. The largest whole scale `k` at which the logical size fits; display and render scale are both `k`, with no cap, so each logical pixel is a whole `k`×`k` block.
+        - `IntegerFill::Bars` keeps the logical size and letterboxes the rest. For example, 320×180 in 1920×1200 is 6×, drawn 1920×1080 with 60 px bars.
+        - `IntegerFill::Expand` grows the view by whole logical pixels to cover the surface, so 320×180 in 1920×1200 becomes a 320×200 view. Less than one scale step of bars remains on each axis.
+        - A surface smaller than the logical size has no whole scale. It is fitted as `Fixed` with `max_scale` 1.
 - **`Viewport`:** the logical `width` and `height`; `rect`, where the view is drawn (centered, with an odd leftover pixel after the image); `display_scale`, device pixels per logical pixel on screen.
 - **Render size:** `render_scale` is the display scale capped at `max_scale`, so the render is crisp at the device pixels it covers but never larger. `render_size()` is at least 1x1. Past the cap, the render is stretched to fill `rect`, as in Meat Grinder.
 - **Coordinates:** `to_logical(x, y)` maps device pixels to logical coordinates (top-left origin, y down). Points on a bar fall outside the view and are not clamped. `length_to_logical` scales lengths, such as wheel deltas. An empty surface maps everything to 0 instead of NaN.

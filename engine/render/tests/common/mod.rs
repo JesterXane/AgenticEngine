@@ -1541,6 +1541,30 @@ pub fn draw_normal_or_six_way_sphere(
     target: &Target,
     normal: bool,
 ) {
+    draw_sphere_with_gloss(gpu, renderer, target, normal, None);
+}
+
+/// [`draw_normal_or_six_way_sphere`] with the sphere's gloss (`docs/spec/glints.md`).
+pub fn draw_sphere_with_gloss(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    normal: bool,
+    gloss: Option<engine_render::light::Gloss>,
+) {
+    draw_sphere_turned(gpu, renderer, target, normal, gloss, None);
+}
+
+/// [`draw_sphere_with_gloss`], seen from `turned`: a view centred on the sphere turned by its angle
+/// (3b-C step 5); the lamp to the sphere's right in the world then shows wherever the turn puts it.
+pub fn draw_sphere_turned(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    normal: bool,
+    gloss: Option<engine_render::light::Gloss>,
+    turned: Option<f64>,
+) {
     use engine_render::light::{Light, LightRange};
     let mut atlas = AtlasBuilder::new(0);
     if normal {
@@ -1564,13 +1588,20 @@ pub fn draw_normal_or_six_way_sphere(
         .unwrap();
     let mut scene = Scene::default();
     untoned(&mut scene);
-    scene.teleport_view(View::new((128.0, 24.0), 1.0));
+    scene.teleport_view(match turned {
+        None => View::new((128.0, 24.0), 1.0),
+        Some(rotation) => View {
+            rotation,
+            ..View::new((24.0, 24.0), 1.0)
+        },
+    });
     let ambient = Color::linear(SIX_AMBIENT, SIX_AMBIENT, SIX_AMBIENT, 1.0);
     scene
         .teleport_lighting(vec![LightRange::new(0..=0, ambient)])
         .unwrap();
     let art = sprite(SPHERE, 32.0, 32.0, 0.0, Color::WHITE);
-    scene.add(Pass::World, None, 0, art, Transform::at(8.0, 8.0));
+    let sphere = scene.add(Pass::World, None, 0, art, Transform::at(8.0, 8.0));
+    scene.set_gloss(sphere, gloss).unwrap();
     let lamp = Visual::Light(Light::Point(six_way_lamp()));
     scene.add(Pass::World, None, 0, lamp, Transform::at(50.0, 24.0));
     let frame = scene.frame(1.0, SIX_VIEWPORT);

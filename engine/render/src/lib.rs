@@ -13,6 +13,7 @@ pub mod finish;
 pub mod flipbook;
 pub mod fog;
 pub mod gi;
+pub mod glint;
 pub mod glyphs;
 pub mod gpu;
 pub mod groups;
@@ -35,12 +36,14 @@ pub mod renderer;
 pub mod runtime_text;
 pub mod scale;
 pub mod scene;
+pub mod shafts;
 pub mod shapes;
 pub mod sort;
 pub mod sway;
 pub mod text;
 pub mod timing;
 pub mod transform;
+pub mod water;
 
 /// The pinned wgpu (`=30.0.1`), for code that talks to the GPU directly.
 pub use wgpu;

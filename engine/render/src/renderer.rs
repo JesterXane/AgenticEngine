@@ -53,6 +53,11 @@
 //!   composite stops after that group, and the scene so far is resampled through the offsets
 //!   into the other scene target before the rest composite there. Swaying sprites draw as
 //!   strips (`Source::SwayPage`), bent in the sprite shader.
+//! - **Water** (`docs/spec/water.md`): a group with water draws its ripples into a half-size
+//!   `Rg16Float` ripple buffer (in HDR with float targets); the scene composite stops after the
+//!   group, the scene so far is refracted through the ripples into the other scene target, and
+//!   the water's mirror is drawn over it from the scene before. Frames with water always have a
+//!   scene target, in 8-bit too.
 //! - **Motion blur** (`DECISIONS.md`, "Motion blur"; backends other than GL): a layer group
 //!   with moving sprites or meshes writes each pixel's step motion into an `Rg16Float` velocity
 //!   target beside its color (the item pipelines' velocity variants). Its 8×8 tiles' largest
@@ -66,10 +71,10 @@
 //!   part of the target it reads, and blur taps) are slots of one buffer each, bound with
 //!   dynamic offsets.
 
-use crate::atlas::{AtlasBuilder, MAX_PAGE};
+use crate::atlas::{AtlasBuilder, MAX_PAGE, Sampling};
 use crate::batch::{
     Batches, Draw, INSTANCE_BYTES, LIGHT_INSTANCE_BYTES, RAY_INSTANCE_BYTES, Region, Source, Stats,
-    TEXT_INSTANCE_BYTES, batch_passes,
+    TEXT_INSTANCE_BYTES, batch_passes_at,
 };
 use crate::bloom::{DOWNSAMPLE_WEIGHTS, TENT_WEIGHTS, mip_sizes};
 use crate::color::Color;
@@ -94,6 +99,7 @@ use crate::shapes::{
 };
 use crate::text::{Font, FontId, TextLayout, TextSpec, layout};
 use crate::transform::Affine;
+use crate::water::WATER_INSTANCE_BYTES;
 #[cfg(feature = "runtime-text")]
 use crate::{
     glyphs::{ShelfPacker, size_bucket},
@@ -175,18 +181,33 @@ pub fn hdr_support(gpu: &Gpu, samples: u32) -> Result<(), String> {
 }
 
 const SPRITE_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var page: texture_2d<f32>;
 @group(1) @binding(1) var page_sampler: sampler;
 @group(1) @binding(2) var map_a: texture_2d<f32>;
 @group(1) @binding(3) var map_b: texture_2d<f32>;
-// Whether the page's color is straight (compressed pages: `crate::packed`) rather than
-// premultiplied; its color is premultiplied after sampling then.
+// x: whether the page's color is straight (compressed pages: `crate::packed`) rather than
+// premultiplied; its color is premultiplied after sampling then. y: whether it is pixel art,
+// sampled sharp-bilinear (`DECISIONS.md`, "3b-C step 3").
 @group(1) @binding(4) var<uniform> page_alpha: vec4<f32>;
 
+// Sharp-bilinear: each texel solid, blended over one device pixel at its edges, through the
+// linear sampler. At a whole number of device pixels per texel on the texel grid it lands on
+// texel centers, the nearest result. Taken in uniform control flow (it uses derivatives).
+fn sharp_uv(uv: vec2<f32>) -> vec2<f32> {
+    let size = vec2<f32>(textureDimensions(page, 0));
+    let t = uv * size;
+    let pixels_per_texel = 1.0 / max(fwidth(t), vec2(1e-6));
+    let f = fract(t - 0.5);
+    let inside = clamp((f - 0.5) * pixels_per_texel + 0.5, vec2(0.0), vec2(1.0));
+    return (floor(t - 0.5) + 0.5 + inside) / size;
+}
+
 fn page_color(uv: vec2<f32>) -> vec4<f32> {
-    let c = textureSample(page, page_sampler, uv);
+    let plain = textureSample(page, page_sampler, uv);
+    let crisp = textureSampleGrad(page, page_sampler, sharp_uv(uv), dpdx(uv), dpdy(uv));
+    let c = select(plain, crisp, page_alpha.y > 0.5);
     return select(c, vec4(c.rgb * c.a, c.a), page_alpha.x > 0.5);
 }
 
@@ -201,6 +222,7 @@ struct Instance {
     @location(7) sway: vec4<f32>,
     @location(8) motion_linear: vec4<f32>,
     @location(9) motion_offset: vec2<f32>,
+    @location(10) gloss: vec2<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -211,6 +233,7 @@ struct Out {
     @location(4) fog_ramp: vec4<f32>,
     @location(5) light: vec4<f32>,
     @location(6) velocity: vec2<f32>,
+    @location(7) @interpolate(flat) gloss: vec2<f32>,
 };
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
@@ -235,12 +258,14 @@ struct Out {
     );
     out.uv = mix(i.uv.xy, i.uv.zw, corner);
     out.tint = i.tint;
-    out.y = p.y;
+    // Along the world's up on screen, so fog bands stay level in the world as the view turns.
+    out.y = dot(p, globals.up);
     out.fog = i.fog;
     out.fog_ramp = i.fog_ramp;
     out.light = i.light;
     out.velocity = i.motion_linear.xy * corner.x + i.motion_linear.zw * corner.y
         + i.motion_offset;
+    out.gloss = i.gloss;
     return out;
 }
 
@@ -249,7 +274,7 @@ fn shade(in: Out) -> vec4<f32> {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
     let color = page_color(in.uv) * in.tint;
-    let lit = lit_mapped(color, in.light, in.position, in.uv, dx, dy);
+    let lit = lit_mapped(color, in.light, in.position, in.uv, dx, dy, in.gloss);
     return fogged(lit, in.fog, in.fog_ramp, in.y, in.light, in.position);
 }
 
@@ -261,10 +286,51 @@ fn shade(in: Out) -> vec4<f32> {
     return with_velocity(shade(in), in.velocity);
 }
 
+// The highlight of light from `l` on a texel facing `n`, seen straight on
+// (crate::light::highlight).
+fn highlight(n: vec3<f32>, l: vec3<f32>, sharpness: f32) -> f32 {
+    let h = vec3(l.xy, l.z + 1.0);
+    let size = length(h);
+    if size < 1e-6 {
+        return 0.0;
+    }
+    let d = dot(n, h) / size;
+    if d <= 0.0 {
+        return 0.0;
+    }
+    return pow(d, sharpness);
+}
+
+// The point lights' highlight on a mapped texel (crate::light::point_specular): their colour ×
+// the gloss's strength × the highlight along their mean direction, where there are maps and
+// it isn't emissive.
+fn point_glint(l: Lights, n: vec3<f32>, gloss: vec2<f32>, a: vec4<f32>, b: vec4<f32>) -> vec3<f32> {
+    if gloss.x <= 0.0 || a.a <= 0.0 || l.c.a <= 0.0 {
+        return vec3(0.0);
+    }
+    let toward = l.plus.rgb - l.minus.rgb;
+    let size = length(toward);
+    let d = select(vec3(0.0, 0.0, 1.0), toward / size, size >= 1e-6);
+    return l.c.rgb * gloss.x * highlight(n, d, gloss.y) * a.a * (1.0 - b.a * a.a);
+}
+
 // Lighting with six-way maps (crate::light::six_way_light): mapped texels (A's alpha 1) are
 // shaded by their pseudo-normal against the point lights' half-axis weights, and take
 // undirected light through their front map; other texels light as `lit` does. B's alpha masks
 // the lit amount (emissive).
+// The view turns the art with the world (3b-C step 5): a vector in the world's axes (y down) in the
+// screen's (y down), through `globals.up`, the world's +y on screen. Level, as it is.
+fn world_to_screen(v: vec2<f32>) -> vec2<f32> {
+    let up = globals.up;
+    return v.x * vec2(up.y, -up.x) + v.y * up;
+}
+
+// An art normal (x right, y up in the art) in the light buffers' axes (x right, y up on screen).
+fn normal_on_screen(n: vec3<f32>) -> vec3<f32> {
+    let up = globals.up;
+    return vec3(n.x * up.y - n.y * up.x, n.x * up.x + n.y * up.y, n.z);
+}
+
 fn lit_mapped(
     c: vec4<f32>,
     light: vec4<f32>,
@@ -272,6 +338,7 @@ fn lit_mapped(
     uv: vec2<f32>,
     dx: vec2<f32>,
     dy: vec2<f32>,
+    gloss: vec2<f32>,
 ) -> vec4<f32> {
     if light.w == 0.0 {
         return c;
@@ -292,8 +359,11 @@ fn lit_mapped(
     } else {
         n = n / size;
     }
+    // The point lights' buffers are in the screen's axes; GI's direction is in the world's, as the
+    // art is.
+    let ns = normal_on_screen(n);
     // GI_DIRECTION_HOOK
-    let shade = dot(max(n, vec3(0.0)), l.plus.rgb) + dot(max(-n, vec3(0.0)), l.minus.rgb);
+    let shade = dot(max(ns, vec3(0.0)), l.plus.rgb) + dot(max(-ns, vec3(0.0)), l.minus.rgb);
     var directional = vec3(0.0);
     if l.c.a > 0.0 {
         directional = l.c.rgb * shade / l.c.a;
@@ -301,7 +371,9 @@ fn lit_mapped(
     let mapped = undirected * b.b + directional;
     let sum = flat + (mapped - flat) * a.a;
     let amount = lit_amount * (1.0 - b.a * a.a);
-    return vec4(c.rgb * mix(vec3(1.0), sum, amount), c.a);
+    // Glints (`docs/spec/glints.md`): the highlight over the lit colour, by coverage.
+    let glint = point_glint(l, ns, gloss, a, b) * lit_amount * c.a;
+    return vec4(c.rgb * mix(vec3(1.0), sum, amount) + glint, c.a);
 }
 
 // A shape light: its color added into the light buffer.
@@ -320,7 +392,7 @@ fn lit_mapped(
 /// gradient (linear: interpolated from the vertices; radial: the distance from the center),
 /// after the spread mode folds it into 0 to 1.
 const MESH_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var ramp: texture_2d<f32>;
 @group(1) @binding(1) var ramp_sampler: sampler;
@@ -364,7 +436,8 @@ struct Out {
     out.paint = v.paint;
     out.mode = v.mode;
     out.tint = i.tint;
-    out.y = p.y;
+    // Along the world's up on screen, so fog bands stay level in the world as the view turns.
+    out.y = dot(p, globals.up);
     out.fog = i.fog;
     out.fog_ramp = i.fog_ramp;
     out.light = i.light;
@@ -432,7 +505,7 @@ fn shade(in: Out) -> vec4<f32> {
 /// turned into coverage over one screen pixel, or over the blur for a shadow. The outline is
 /// the same edge moved out by its width, under the fill.
 const TEXT_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var page: texture_2d<f32>;
 @group(1) @binding(1) var page_sampler: sampler;
@@ -474,7 +547,8 @@ struct Out {
     out.color = i.color;
     out.outline = i.outline;
     out.params = i.params;
-    out.y = p.y;
+    // Along the world's up on screen, so fog bands stay level in the world as the view turns.
+    out.y = dot(p, globals.up);
     out.fog = i.fog;
     out.fog_ramp = i.fog_ramp;
     out.light = i.light;
@@ -1814,7 +1888,7 @@ fn probe_mean(p: vec2<i32>, b: i32) -> vec4<f32> {
 /// K2's marks: a square per point or spot light, its cluster's first table row + 1 in emission's
 /// alpha, blended by max (`DECISIONS.md`, "3b-GI M3, part (c), K2").
 const GI_MARK_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 
 struct Instance {
@@ -2290,10 +2364,16 @@ const HOOK_WGSL: &str = r#"
     if a.a <= 0.0 {
         return vec4(c.rgb * mix(vec3(1.0), flat, lit_amount), c.a);
     }
-    let directed = gi_directed(position, n, normal_art, HAS_HEIGHT, uv, dx, dy, a.b);
-    let seen = ambient_seen(light.rgb, l) * b.b + l.u.rgb * directed;
+    let gd = gi_directed(position, n, normal_art, HAS_HEIGHT, uv, dx, dy, a.b, gloss.y);
+    let seen = ambient_seen(light.rgb, l) * b.b + l.u.rgb * gd.ratio;
     let toward = flat + (seen - flat) * a.a;
-    return vec4(c.rgb * mix(vec3(1.0), toward, lit_amount * (1.0 - b.a * a.a)), c.a);
+    // Glints (`docs/spec/glints.md`): GI's light × its mean highlight, and the point lights'.
+    var gi_glint = point_glint(l, ns, gloss, a, b);
+    if gloss.x > 0.0 {
+        gi_glint += l.u.rgb * gd.glint * gloss.x * a.a * (1.0 - b.a * a.a);
+    }
+    let lit_color = c.rgb * mix(vec3(1.0), toward, lit_amount * (1.0 - b.a * a.a));
+    return vec4(lit_color + gi_glint * lit_amount * c.a, c.a);
 "#;
 
 /// A halo's silhouette in its group's mask ([`crate::halo`]): where a sprite covers at least half,
@@ -2359,7 +2439,7 @@ const HALO_JFA_FS: &str = r#"
 /// drawn just before the node. Each pixel whose nearest silhouette is its own node's takes the
 /// outline (`width` logical pixels from the edge) over the glow (fading to 0 at `radius`, added).
 const HALO_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var nearest: texture_2d<f32>;
 @group(1) @binding(1) var nearest_sampler: sampler;
@@ -2454,6 +2534,9 @@ struct GiDirection {
     offset: vec2<f32>,
     elevation: vec2<f32>,
     unused: vec2<f32>,
+    // The screen-to-domain UV map's linear part, two columns (3b-C step 5): `rect.zw` on the
+    // diagonal when level.
+    linear: vec4<f32>,
 };
 @group(3) @binding(0) var dir_cascade: texture_2d<f32>;
 @group(3) @binding(1) var dir_field: texture_2d<f32>;
@@ -2512,7 +2595,7 @@ fn dir_shadow(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, here: f32, toward: ve
     if dir.elevation.x <= 0.0 {
         return 1.0;
     }
-    let tall = dir.unused.x * f32(textureDimensions(light_u).x) / (dir.rect.z * dir.size.x);
+    let tall = dir.unused.x * f32(textureDimensions(light_u).x) / (length(dir.linear.xy) * dir.size.x);
     let rise = dir.elevation.y / dir.elevation.x / tall;
     if rise <= 0.0 {
         return 0.0;
@@ -2531,8 +2614,15 @@ fn dir_shadow(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, here: f32, toward: ve
     return 1.0 - smoothstep(0.0, 2.0 / tall, over);
 }
 
-// This pixel's light as a ratio to flat, per colour. With no direction known, 1. With a height map,
-// each of 4 sectors of direction has its own shadow, from its light's mean direction.
+// This pixel's light as a ratio to flat, per colour, and (`docs/spec/glints.md`) the mean of
+// each direction's highlight at `sharpness` weighted by its light (0 for no gloss). With no
+// direction known, 1 and no highlight. With a height map, each of 4 sectors of direction has its
+// own shadow, from its light's mean direction, over both.
+struct GiDirected {
+    ratio: vec3<f32>,
+    glint: vec3<f32>,
+};
+
 fn gi_directed(
     position: vec4<f32>,
     n: vec3<f32>,
@@ -2542,18 +2632,21 @@ fn gi_directed(
     dx: vec2<f32>,
     dy: vec2<f32>,
     here_height: f32,
-) -> vec3<f32> {
+    sharpness: f32,
+) -> GiDirected {
+    let none = GiDirected(vec3(1.0), vec3(0.0));
     let size = vec2<i32>(dir.size);
-    let uv = dir.rect.xy + position.xy / vec2<f32>(textureDimensions(light_u)) * dir.rect.zw;
+    let screen_uv = position.xy / vec2<f32>(textureDimensions(light_u));
+    let uv = dir.rect.xy + mat2x2<f32>(dir.linear.xy, dir.linear.zw) * screen_uv;
     var q = uv * dir.size;
     let here = vec2<i32>(floor(q));
     if here.x < 0 || here.y < 0 || here.x >= size.x || here.y >= size.y {
-        return vec3(1.0);
+        return none;
     }
     if dir_blocked(here) {
         q = dir_walk(here, size);
         if q.x < 0.0 {
-            return vec3(1.0);
+            return none;
         }
     }
     let g = (q + dir.offset) / dir.spacing - 0.5;
@@ -2577,7 +2670,7 @@ fn gi_directed(
         }
     }
     if kept <= 0.0001 {
-        return vec3(1.0);
+        return none;
     }
     // Sector by sector, with no arrays: indexing one by a loop's counter tripled this read's cost on
     // an Intel Arc, as arrays can sit in slow memory. A sector's light and direction are whole when
@@ -2586,8 +2679,10 @@ fn gi_directed(
     let per = max(count / 4, 1);
     var total = vec3(0.0);
     var shaded = vec3(0.0);
+    var glints = vec3(0.0);
     for (var s = 0; s < 4; s++) {
         var part = vec3(0.0);
+        var shine = vec3(0.0);
         var toward = vec2(0.0);
         for (var i = 0; i < per; i++) {
             let j = s * per + i;
@@ -2609,6 +2704,9 @@ fn gi_directed(
             }
             total += light;
             part += light * dir_response(n, d, normal_art);
+            if sharpness > 0.0 {
+                shine += light * highlight(n, d, sharpness);
+            }
             if has_height {
                 toward += (light.r + light.g + light.b) * vec2(cos(angle), sin(angle));
             }
@@ -2617,12 +2715,16 @@ fn gi_directed(
         if has_height {
             let size = length(toward);
             if size > 1e-6 {
-                shadow = dir_shadow(art_uv, dx, dy, here_height, toward / size);
+                shadow = dir_shadow(art_uv, dx, dy, here_height, world_to_screen(toward / size));
             }
         }
         shaded += part * shadow;
+        glints += shine * shadow;
     }
-    return select(vec3(1.0), shaded / max(total, vec3(1e-6)), total > vec3(1e-6));
+    let lit = total > vec3(1e-6);
+    let ratio = select(vec3(1.0), shaded / max(total, vec3(1e-6)), lit);
+    let glint = select(vec3(0.0), glints / max(total, vec3(1e-6)), lit);
+    return GiDirected(ratio, glint);
 }
 "#;
 
@@ -2698,7 +2800,7 @@ fn undirected(rgb: vec3<f32>) -> SixOut {
 /// Karis's windowed inverse-square falloff over its core ([`crate::light::falloff`]) and a
 /// spot's smooth edge between its cone's cosines ([`crate::light::cone_factor`]).
 const POINT_LIGHT_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 
 struct Instance {
@@ -2796,7 +2898,7 @@ fn strength(in: Out) -> f32 {
 /// vertex shader evaluates each slot's particle in closed form, as `particles::particle_at` does;
 /// a slot between lives, or past the emitter's own, draws nothing.
 const PARTICLE_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var art: texture_2d<f32>;
 @group(1) @binding(1) var art_sampler: sampler;
@@ -2973,6 +3075,75 @@ fn particle_color(in: Out) -> vec4<f32> {
     return with_velocity(lit(particle_color(in), in.light, in.position), vec2(0.0));
 }
 "#;
+/// Glint sprites ([`crate::glint`], `docs/spec/glints.md`): each a square over the glint, its
+/// shape ([`crate::glint::glint_shape`]) × its twinkled colour, lit by `lit` (the light where it
+/// stands), added (alpha 0). They write no motion.
+fn glint_shader() -> String {
+    format!(
+        r#"
+struct Globals {{ viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> }};
+@group(0) @binding(0) var<uniform> globals: Globals;
+
+const GLINT_CORE: f32 = {core:?};
+const GLINT_RAY: f32 = {ray:?};
+
+struct Instance {{
+    @location(0) linear: vec4<f32>,
+    @location(1) offset: vec2<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) light: vec4<f32>,
+}};
+struct Out {{
+    @builtin(position) position: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
+    @location(2) @interpolate(flat) light: vec4<f32>,
+}};
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {{
+    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    let p = i.linear.xy * corner.x + i.linear.zw * corner.y + i.offset;
+    var out: Out;
+    out.position = vec4(p.x / globals.viewport.x * 2.0 - 1.0, 1.0 - p.y / globals.viewport.y * 2.0, 0.0, 1.0);
+    out.local = corner * 2.0 - 1.0;
+    out.color = i.color;
+    out.light = i.light;
+    return out;
+}}
+
+fn glint_ray(along: f32, across: f32) -> f32 {{
+    let length = max(1.0 - abs(along), 0.0);
+    let width = GLINT_RAY * length;
+    if width <= 0.0 {{
+        return 0.0;
+    }}
+    return length * length * smoothstep(0.0, 1.0, 1.0 - abs(across) / width);
+}}
+
+fn glint_shape(p: vec2<f32>) -> f32 {{
+    let r2 = dot(p, p) / (GLINT_CORE * GLINT_CORE);
+    let core = select(0.0, (1.0 - r2) * (1.0 - r2), r2 < 1.0);
+    return max(core, max(glint_ray(p.x, p.y), glint_ray(p.y, p.x)));
+}}
+
+fn glint_color(in: Out) -> vec4<f32> {{
+    let c = lit(vec4(in.color.rgb * glint_shape(in.local), 1.0), in.light, in.position);
+    return vec4(c.rgb, 0.0);
+}}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {{
+    return glint_color(in);
+}}
+
+@fragment fn fs_velocity(in: Out) -> WithVelocity {{
+    return with_velocity(glint_color(in), vec2(0.0));
+}}
+"#,
+        core = crate::glint::GLINT_CORE as f32,
+        ray = crate::glint::GLINT_RAY as f32,
+    )
+}
+
 /// Glowing particles in GI's inject pass: what they add, scaled by their GI strength; they block
 /// nothing.
 const PARTICLE_GI_FS: &str = r#"
@@ -3015,7 +3186,7 @@ fn particle_gi(in: Out) -> GiOut {
 }
 "#;
 const RAY_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 
 struct Instance {
@@ -3202,7 +3373,7 @@ fn value_noise(p: vec2<f32>) -> f32 {
 /// `fs_texture`: a texture's red and green as painted (encoded back to sRGB, unpremultiplied),
 /// 128 neutral, times its alpha.
 const DISTORTION_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var page: texture_2d<f32>;
 @group(1) @binding(1) var page_sampler: sampler;
@@ -3285,7 +3456,11 @@ fn encode(c: vec3<f32>) -> vec3<f32> {
     let c = page_color(in.uv);
     let painted = encode(clamp(c.rgb / max(c.a, 0.00001), vec3(0.0), vec3(1.0)));
     let offset = (painted.rg * 255.0 - 128.0) / 127.0 * in.params.y * c.a;
-    return vec4(offset, 0.0, 0.0);
+    // Red along the world's x on screen, green along its up, so it turns with the world (3b-C
+    // step 5; `distortion::texture_offset_on_screen`). Level, as painted.
+    let up = globals.up;
+    let turned = offset.x * vec2(up.y, -up.x) + offset.y * up;
+    return vec4(turned, 0.0, 0.0);
 }
 "#;
 
@@ -3313,6 +3488,283 @@ fn distort_params(viewport: (f64, f64), rect: [f32; 4]) -> Vec<u8> {
     let mut values: Vec<f32> = ALL.to_vec();
     values.extend([1.0 / viewport.0 as f32, 1.0 / viewport.1 as f32, 0.0, 0.0]);
     values.extend(rect);
+    values.resize((PARAMS_BYTES / 4) as usize, 0.0);
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// Water (`docs/spec/water.md`): its instance's attributes, a strip over its quad, and the
+/// ripples in closed form as [`crate::water::ripple_offset`] computes them, carried to viewport
+/// pixels by the node's linear part. `fs_ripples` writes them into the group's ripple buffer.
+/// Positions are in the group's viewport (its guard band's margin included).
+fn water_shader() -> String {
+    format!(
+        r#"
+const RIPPLE_DEPTH: f32 = {depth:?};
+
+struct WaterInstance {{
+    @location(0) linear: vec4<f32>,
+    @location(1) offset: vec2<f32>,
+    @location(2) wave0: vec4<f32>,
+    @location(3) wave1: vec4<f32>,
+    @location(4) wave2: vec4<f32>,
+    @location(5) node: vec4<f32>,
+    @location(6) look: vec4<f32>,
+    @location(7) tint: vec4<f32>,
+    @location(8) size: vec4<f32>,
+}};
+struct WaterOut {{
+    @builtin(position) position: vec4<f32>,
+    // The water's space: across, and depth below the line.
+    @location(0) local: vec2<f32>,
+    // Where it is, and the point on the mirror line straight up the water from it, in the pass's
+    // logical pixels.
+    @location(1) screen: vec2<f32>,
+    @location(2) edge: vec2<f32>,
+    @location(3) @interpolate(flat) wave0: vec4<f32>,
+    @location(4) @interpolate(flat) wave1: vec4<f32>,
+    @location(5) @interpolate(flat) wave2: vec4<f32>,
+    @location(6) @interpolate(flat) node: vec4<f32>,
+    @location(7) @interpolate(flat) look: vec4<f32>,
+    @location(8) @interpolate(flat) tint: vec4<f32>,
+    // Down the water on screen, a unit vector: (0, 1) level, turned with the view (3b-C step 5).
+    @location(9) @interpolate(flat) down: vec2<f32>,
+}};
+
+// `q` moved back onto the mirror line through `edge` wherever it falls below it (down `down`).
+fn above_line(q: vec2<f32>, edge: vec2<f32>, down: vec2<f32>) -> vec2<f32> {{
+    return q - down * max(dot(q - edge, down), 0.0);
+}}
+
+// Whether a mirrored point's scene UV `at` has nothing to read: above the scene when level, off
+// any side when turned.
+fn off_scene(at: vec2<f32>, down: vec2<f32>) -> bool {{
+    let off = any(at < vec2(0.0)) || any(at > vec2(1.0));
+    return at.y < 0.0 || (down.x != 0.0 && off);
+}}
+
+// The strip's corner `v` at `p`, the pass's logical pixel `p` maps to clip space by `viewport`.
+fn water_out(v: u32, i: WaterInstance, shift: vec2<f32>, viewport: vec2<f32>) -> WaterOut {{
+    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    let p = i.linear.xy * corner.x + i.linear.zw * corner.y + i.offset - shift;
+    var out: WaterOut;
+    out.position = vec4(p.x / viewport.x * 2.0 - 1.0, 1.0 - p.y / viewport.y * 2.0, 0.0, 1.0);
+    out.local = corner * i.size.xy;
+    out.screen = p;
+    // The top edge's point straight up the quad from this one; the mirror is across it.
+    out.edge = p - i.linear.zw * corner.y;
+    let along = length(i.linear.zw);
+    out.down = select(vec2(0.0, 1.0), i.linear.zw / along, along > 0.0);
+    out.wave0 = i.wave0;
+    out.wave1 = i.wave1;
+    out.wave2 = i.wave2;
+    out.node = i.node;
+    out.look = i.look;
+    out.tint = i.tint;
+    return out;
+}}
+
+fn wave(w: vec4<f32>, local: vec2<f32>) -> vec2<f32> {{
+    let theta = w.x * local.x - w.y + RIPPLE_DEPTH * w.x * local.y;
+    return vec2(0.5 * w.z * cos(theta), w.z * sin(theta));
+}}
+
+// The ripples' offset in the pass's pixels: the waves, faded in below the line.
+fn ripples(in: WaterOut) -> vec2<f32> {{
+    if in.look.w <= 0.0 {{
+        return vec2(0.0);
+    }}
+    let edge = smoothstep(0.0, 1.0, in.local.y / in.look.w);
+    let d = (wave(in.wave0, in.local) + wave(in.wave1, in.local) + wave(in.wave2, in.local)) * edge;
+    return in.node.xy * d.x + in.node.zw * d.y;
+}}
+"#,
+        depth = crate::water::RIPPLE_DEPTH as f32,
+    )
+}
+
+/// A group's water into its ripple buffer, through the group's globals.
+const RIPPLES_SHADER: &str = r#"
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
+@group(0) @binding(0) var<uniform> globals: Globals;
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: WaterInstance) -> WaterOut {
+    return water_out(v, i, vec2(0.0), globals.viewport);
+}
+
+@fragment fn fs(in: WaterOut) -> @location(0) vec4<f32> {
+    return vec4(ripples(in), 0.0, 0.0);
+}
+"#;
+
+/// The largest gloss blur, in viewport pixels. My choice: past it the eight taps spread too
+/// thin to read as blur.
+pub const WATER_MAX_BLUR: f32 = 24.0;
+
+/// A group's water mirrored over the scene ([`crate::water::shade`]): the scene so far before the
+/// water's refraction (`source`), mirrored about each pixel's line and bent by the ripple buffer,
+/// gloss-blurred by eight taps around it plus its middle, faded with depth and tinted, drawn
+/// "over" the refracted scene with the reflectance as its alpha. A source above the screen
+/// reflects nothing. `params.step` is the scene's UV per viewport pixel, `taps[0]` the group's
+/// inside of its guard band in its ripple buffer, `taps[1].xy` its margin, in logical pixels.
+fn water_mirror_shader() -> String {
+    format!(
+        r#"
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var source_sampler: sampler;
+
+struct Params {{
+    rect: vec4<f32>,
+    step: vec2<f32>,
+    count: f32,
+    amount: f32,
+    taps: array<vec4<f32>, 9>,
+}};
+@group(1) @binding(0) var<uniform> params: Params;
+@group(2) @binding(0) var ripple_buffer: texture_2d<f32>;
+@group(2) @binding(1) var ripple_sampler: sampler;
+
+const MAX_BLUR: f32 = {max_blur:?};
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: WaterInstance) -> WaterOut {{
+    return water_out(v, i, params.taps[1].xy, 1.0 / params.step);
+}}
+
+@fragment fn fs(in: WaterOut) -> @location(0) vec4<f32> {{
+    let uv = in.screen * params.step;
+    let r = params.taps[0];
+    let o = textureSampleLevel(ripple_buffer, ripple_sampler, r.xy + uv * r.zw, 0.0).rg;
+    // Across the line through `edge`, bent by the ripples, never below the line.
+    let mirrored = above_line(2.0 * in.edge - in.screen + o, in.edge, in.down);
+    let at = mirrored * params.step;
+    if off_scene(at, in.down) {{
+        return vec4(0.0);
+    }}
+    var c = textureSampleLevel(source, source_sampler, at, 0.0);
+    let blur = min(in.look.z * in.local.y, MAX_BLUR);
+    if blur >= 0.5 {{
+        for (var k = 0; k < 8; k++) {{
+            let angle = f32(k) * 0.78539816;
+            let p = above_line(mirrored + vec2(cos(angle), sin(angle)) * blur, in.edge, in.down);
+            c += textureSampleLevel(source, source_sampler, max(p * params.step, vec2(0.0)), 0.0);
+        }}
+        c = c / 9.0;
+    }}
+    let w = in.look.x * exp(-in.local.y * in.look.y);
+    return vec4(c.rgb * in.tint.rgb * w, w);
+}}
+"#,
+        max_blur = WATER_MAX_BLUR,
+    )
+}
+
+/// Water's mirrored emission in GI (`DECISIONS.md`, "Water reflections and refraction"; step 3 of
+/// `docs/spec/water.md`): over each water quad in the domain's texels, the emission (`source`, a
+/// copy taken after the inject pass) mirrored about its line, times the reflectance (strength
+/// faded with depth) and the tint, added to emission's colour; alpha, K2's marks, is left as it
+/// is. No ripples or gloss in GI. `params.step` is a texel's UV.
+const GI_WATER_SHADER: &str = r#"
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var source_sampler: sampler;
+
+struct Params {
+    rect: vec4<f32>,
+    step: vec2<f32>,
+    count: f32,
+    amount: f32,
+    taps: array<vec4<f32>, 9>,
+};
+@group(1) @binding(0) var<uniform> params: Params;
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: WaterInstance) -> WaterOut {
+    return water_out(v, i, vec2(0.0), 1.0 / params.step);
+}
+
+@fragment fn fs(in: WaterOut) -> @location(0) vec4<f32> {
+    let mirrored = 2.0 * in.edge - in.screen;
+    if off_scene(mirrored * params.step, in.down) {
+        return vec4(0.0);
+    }
+    let e = textureSampleLevel(source, source_sampler, mirrored * params.step, 0.0).rgb;
+    let w = in.look.x * exp(-in.local.y * in.look.y);
+    return vec4(e * in.tint.rgb * w, 0.0);
+}
+"#;
+
+/// Light shafts (`docs/spec/shafts.md`), each pass over a half-size target in the scene's UV:
+/// `fs_disc` draws a shaft's source disc ([`crate::shafts::shaft_disc`]) × its colour, cut by
+/// the mask's coverage (`source`); `fs_blur` blurs the disc radially toward its centre
+/// ([`crate::shafts::radial_shaft`]), added into the group's result; `fs_add` adds the result to
+/// the scene. `taps[0]` is the centre and radius in UV, `taps[1]` the colour × strength,
+/// `taps[2]` the reach and decay; `count` the taps.
+const SHAFT_FS: &str = r#"
+@fragment fn fs_disc(in: Out) -> @location(0) vec4<f32> {
+    let d = (in.uv - params.taps[0].xy) / params.taps[0].zw;
+    let d2 = dot(d, d);
+    if d2 >= 1.0 {
+        return vec4(0.0);
+    }
+    let cover = textureSampleLevel(source, source_sampler, in.uv, 0.0).a;
+    return vec4(params.taps[1].rgb * (1.0 - d2) * (1.0 - d2) * (1.0 - cover), 0.0);
+}
+
+@fragment fn fs_blur(in: Out) -> @location(0) vec4<f32> {
+    let reach = params.taps[2].x;
+    let decay = params.taps[2].y;
+    let n = max(i32(params.count), 1);
+    let step = (in.uv - params.taps[0].xy) * reach / f32(n);
+    var p = in.uv;
+    var weight = 1.0;
+    var sum = vec3(0.0);
+    for (var k = 0; k < n; k++) {
+        p -= step;
+        sum += textureSampleLevel(source, source_sampler, p, 0.0).rgb * weight;
+        weight *= decay;
+    }
+    return vec4(sum / f32(n), 0.0);
+}
+
+@fragment fn fs_add(in: Out) -> @location(0) vec4<f32> {
+    return vec4(textureSampleLevel(source, source_sampler, in.uv, 0.0).rgb, 0.0);
+}
+"#;
+
+/// A shaft's parameters for its disc and blur passes, in the scene's UV: its centre and radius,
+/// its colour × strength, its reach and decay, and its taps.
+fn shaft_params(
+    center: (f64, f64),
+    radius: (f64, f64),
+    color: [f32; 3],
+    reach: f64,
+    decay: f64,
+    taps: u32,
+) -> Vec<u8> {
+    let mut values: Vec<f32> = ALL.to_vec();
+    values.extend([0.0, 0.0, taps as f32, 0.0]);
+    values.extend([
+        center.0 as f32,
+        center.1 as f32,
+        radius.0 as f32,
+        radius.1 as f32,
+    ]);
+    values.extend([color[0], color[1], color[2], 0.0]);
+    values.extend([reach as f32, decay as f32, 0.0, 0.0]);
+    values.resize((PARAMS_BYTES / 4) as usize, 0.0);
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// A shaft in a frame: its layer, its settings, and its centre and radius in the scene's UV.
+type ShaftAt = (i32, crate::shafts::Shaft, (f64, f64), (f64, f64));
+
+/// A shaft group's coverage mask, which cuts its shafts.
+const SHAFT_MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// The water mirror's parameters: the scene's UV per viewport pixel, the group's rectangle in
+/// its ripple buffer, and its guard band's margin in logical pixels.
+fn water_params(viewport: (f64, f64), rect: [f32; 4], margin: (f64, f64)) -> Vec<u8> {
+    let mut values: Vec<f32> = ALL.to_vec();
+    values.extend([1.0 / viewport.0 as f32, 1.0 / viewport.1 as f32, 0.0, 0.0]);
+    values.extend(rect);
+    values.extend([margin.0 as f32, margin.1 as f32, 0.0, 0.0]);
     values.resize((PARAMS_BYTES / 4) as usize, 0.0);
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
@@ -3411,6 +3863,20 @@ struct Out {
     return out;
 }
 "#;
+
+/// The offscreen vertex mapping, with the UV map's linear part taken whole from `taps[8]` (its two
+/// columns) rather than as `rect.zw`'s scale: for passes that read GI's world-aligned domain
+/// through a turned view (3b-C step 5). Level, `taps[8]` is the scale on the diagonal.
+fn turned_offscreen() -> String {
+    let level = "out.uv = params.rect.xy + vec2(p.x, 1.0 - p.y) * params.rect.zw;";
+    let turned = "out.uv = params.rect.xy
+        + mat2x2<f32>(params.taps[8].xy, params.taps[8].zw) * vec2(p.x, 1.0 - p.y);";
+    assert!(
+        OFFSCREEN_SHADER.contains(level),
+        "the offscreen mapping moved"
+    );
+    OFFSCREEN_SHADER.replace(level, turned)
+}
 
 /// The overdraw view's count target: each drawn fragment adds 1/32 ([`COUNT_FS`]), so 8 bits
 /// count to 32.
@@ -3740,8 +4206,9 @@ fn final_params(finish: &Finish, bloom: f32, grade: bool, hdr: Option<&Levels>) 
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-/// The bytes of one pass's globals: its viewport in logical pixels and the ramp rows.
-const GLOBALS_BYTES: u64 = 16;
+/// The bytes of one pass's globals: its viewport in logical pixels, the ramp rows, the light
+/// scale, and the world's up on screen (unit; (0, 1) level, 3b-C step 5).
+const GLOBALS_BYTES: u64 = 32;
 /// The bytes of one offscreen pass's parameters: `rect`, `step`, `count`, and 9 taps.
 const PARAMS_BYTES: u64 = 176;
 /// The most blur taps: the center and [`crate::groups::MAX_BLUR_TEXELS`] texels in pairs.
@@ -3963,6 +4430,10 @@ struct Page {
     flat: Option<wgpu::BindGroup>,
     /// Its textures (color, then any maps), for [`Renderer::gpu_memory`].
     textures: Vec<wgpu::Texture>,
+    /// Whether its color is straight rather than premultiplied, and how it is sampled: kept so
+    /// [`Renderer::set_atlas_sampling`] can bind it again.
+    straight: bool,
+    sampling: Sampling,
 }
 
 struct LoadedAtlas {
@@ -4010,6 +4481,17 @@ enum Kind {
     DistortTexture,
     /// The scene so far resampled through a group's offsets.
     Distort,
+    /// A group's water (`docs/spec/water.md`): its ripples into its ripple buffer, and its
+    /// mirror over the scene.
+    Ripples,
+    Mirror,
+    /// Water's mirrored emission, added into a GI domain's emission.
+    GiMirror,
+    /// Light shafts (`docs/spec/shafts.md`): a source disc cut by its mask, its radial blur
+    /// added into the group's result, and the result added to the scene.
+    ShaftDisc,
+    ShaftBlur,
+    ShaftAdd,
     /// The item kinds writing a velocity target beside their color.
     VelSprites,
     VelMeshes,
@@ -4036,6 +4518,11 @@ enum Kind {
     VelParticles,
     CountParticles,
     GiParticles(GiTarget),
+    /// Glint sprites and their velocity and count kinds (`docs/spec/glints.md`); they add
+    /// nothing to GI.
+    Glints,
+    VelGlints,
+    CountGlints,
     /// A GI debug view in place of a group's items: a target as it is, or the distance field.
     GiView,
     GiFieldView,
@@ -4106,26 +4593,29 @@ const GI_HEIGHTS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// GI's albedo and transmittance targets, and its emission where `Rgba16Float` doesn't render.
 const GI_8BIT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-const ITEM_KINDS: [Kind; 5] = [
+const ITEM_KINDS: [Kind; 6] = [
     Kind::Sprites,
     Kind::Meshes,
     Kind::Text,
     Kind::Rays,
     Kind::Particles,
+    Kind::Glints,
 ];
-const VELOCITY_KINDS: [Kind; 5] = [
+const VELOCITY_KINDS: [Kind; 6] = [
     Kind::VelSprites,
     Kind::VelMeshes,
     Kind::VelText,
     Kind::VelRays,
     Kind::VelParticles,
+    Kind::VelGlints,
 ];
-const COUNT_KINDS: [Kind; 5] = [
+const COUNT_KINDS: [Kind; 6] = [
     Kind::CountSprites,
     Kind::CountMeshes,
     Kind::CountText,
     Kind::CountRays,
     Kind::CountParticles,
+    Kind::CountGlints,
 ];
 const LIGHT_KINDS: [Kind; 4] = [
     Kind::LightSprites,
@@ -4379,6 +4869,12 @@ fn black_texture(gpu: &Gpu) -> wgpu::TextureView {
         view_formats: &[],
     });
     texture.create_view(&Default::default())
+}
+
+/// Which of [`Renderer`]'s page alpha buffers a page binds: x 1 for straight color, y 1 for
+/// pixel art read sharp-bilinear (`DECISIONS.md`, "3b-C step 3").
+fn page_alpha_index(straight: bool, sampling: Sampling) -> usize {
+    straight as usize + 2 * (sampling == Sampling::Nearest) as usize
 }
 
 /// A target's size at a group's scale, at least one pixel.
@@ -4712,7 +5208,7 @@ impl GiInputs {
         let through = None;
         let direction_params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gi direction"),
-            size: 64,
+            size: 80,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -4876,6 +5372,8 @@ struct Resources<'a> {
     /// sampler) by page, or the white texel for dots.
     particle_instances: &'a wgpu::Buffer,
     particle_slots: &'a [u32],
+    /// Glint sprites (`docs/spec/glints.md`).
+    glint_instances: &'a wgpu::Buffer,
     particle_pages: &'a HashMap<u32, wgpu::BindGroup>,
     particle_dots: &'a wgpu::BindGroup,
 }
@@ -4942,6 +5440,9 @@ impl Resources<'_> {
                         | Kind::VelParticles
                         | Kind::CountParticles
                         | Kind::GiParticles(_)
+                        | Kind::Glints
+                        | Kind::VelGlints
+                        | Kind::CountGlints
                 );
                 if let (Some(light), true) = (setup.light, reads_light) {
                     pass.set_bind_group(2, light, &[]);
@@ -4969,11 +5470,13 @@ impl Resources<'_> {
             (true, _, Kind::Text) => Kind::CountText,
             (true, _, Kind::Rays) => Kind::CountRays,
             (true, _, Kind::Particles) => Kind::CountParticles,
+            (true, _, Kind::Glints) => Kind::CountGlints,
             (_, true, Kind::Sprites) => Kind::VelSprites,
             (_, true, Kind::Meshes) => Kind::VelMeshes,
             (_, true, Kind::Text) => Kind::VelText,
             (_, true, Kind::Rays) => Kind::VelRays,
             (_, true, Kind::Particles) => Kind::VelParticles,
+            (_, true, Kind::Glints) => Kind::VelGlints,
             (_, _, kind) => kind,
         };
         let gi = |kind: Kind| match (setup.gi, kind) {
@@ -5003,6 +5506,7 @@ impl Resources<'_> {
                 Source::Distort | Source::DistortPage(_) => "distortion",
                 Source::Halo => "halos",
                 Source::Particles(_) => "particles",
+                Source::Glints => "glints",
             };
             let query = timer.begin(label, pass, parent);
             match draw.source {
@@ -5126,6 +5630,18 @@ impl Resources<'_> {
                         );
                         let stride = LIGHT_INSTANCE_BYTES;
                         let slice = instance_slice(self.light_instances, &draw.instances, stride);
+                        pass.set_vertex_buffer(0, slice);
+                        pass.draw(0..4, 0..count);
+                    }
+                }
+                Source::Glints => {
+                    // Glints aren't lights; light passes skip them. They read no art: the
+                    // white texel stands in for the page.
+                    if items {
+                        bind(pass, gi(moving(Kind::Glints)));
+                        pass.set_bind_group(1, self.particle_dots, &[]);
+                        let stride = crate::glint::GLINT_INSTANCE_BYTES;
+                        let slice = instance_slice(self.glint_instances, &draw.instances, stride);
                         pass.set_vertex_buffer(0, slice);
                         pass.draw(0..4, 0..count);
                     }
@@ -5271,9 +5787,9 @@ pub struct Renderer {
     no_light: LightTarget,
     /// A 1×1 black texture: missing light buffers and map pages.
     black: wgpu::TextureView,
-    /// Each atlas page reads one: its color premultiplied (0), or straight (1, compressed
-    /// pages), premultiplied after sampling.
-    page_alpha: [wgpu::Buffer; 2],
+    /// Each atlas page reads one ([`page_alpha_index`]): whether its color is straight (compressed
+    /// pages), premultiplied after sampling, and whether it is pixel art, sampled sharp-bilinear.
+    page_alpha: [wgpu::Buffer; 4],
     /// Atlas pages: color, sampler, and six-way maps A and B.
     sprite_page_layout: wgpu::BindGroupLayout,
     /// Renders map pages' mip levels (linear `Rgba8Unorm`).
@@ -5290,6 +5806,7 @@ pub struct Renderer {
     particle_instances: Option<wgpu::Buffer>,
     particle_slots: Vec<u32>,
     particle_pages: HashMap<u32, wgpu::BindGroup>,
+    glint_instances: Option<wgpu::Buffer>,
     particle_dots: Option<wgpu::BindGroup>,
     hdr: bool,
     /// HDR display output's levels, when on: the output target is then `HDR_OUTPUT_FORMAT`.
@@ -5303,6 +5820,14 @@ pub struct Renderer {
     group_lights: Vec<Option<LightTarget>>,
     /// Each distorting group's offset buffer, at half its target's size.
     group_offsets: Vec<Option<Offscreen>>,
+    /// Each rippling water group's ripple buffer, at half its target's size
+    /// (`docs/spec/water.md`).
+    group_ripples: Vec<Option<Offscreen>>,
+    /// Each GI group with water: a copy of its domain's emission, which the water mirrors.
+    gi_water: Vec<Option<Offscreen>>,
+    /// Each group with light shafts: its mask, a shaft's disc and the group's result, at half
+    /// the target's size (`docs/spec/shafts.md`).
+    shaft_targets: Vec<Option<[Offscreen; 3]>>,
     /// Each moving group's velocity target, its tile maxima and their neighbourhood maxima.
     group_motion: Vec<Option<[Offscreen; 3]>>,
     /// Whether the device has motion blur: not the WebGL2 tier, with float targets and two
@@ -5316,6 +5841,7 @@ pub struct Renderer {
     /// float targets of [`crate::gpu::Capabilities`]).
     distortion: bool,
     distortion_instances: Option<wgpu::Buffer>,
+    water_instances: Option<wgpu::Buffer>,
     /// Outlines and glows, and the silhouettes they're measured from ([`crate::halo`]).
     halo_instances: Option<wgpu::Buffer>,
     mask_instances: Option<wgpu::Buffer>,
@@ -5561,20 +6087,21 @@ impl Renderer {
             ],
         });
         let black = black_texture(gpu);
-        let page_alpha = [0.0f32, 1.0].map(|straight| {
-            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("page alpha"),
-                size: 16,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
+        let page_alpha =
+            [(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(straight, sharp)| {
+                let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("page alpha"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let bytes: Vec<u8> = [straight, sharp, 0.0, 0.0]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+                gpu.queue.write_buffer(&buffer, 0, &bytes);
+                buffer
             });
-            let bytes: Vec<u8> = [straight, 0.0, 0.0, 0.0]
-                .iter()
-                .flat_map(|v| v.to_le_bytes())
-                .collect();
-            gpu.queue.write_buffer(&buffer, 0, &bytes);
-            buffer
-        });
         let lut_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -5812,6 +6339,7 @@ impl Renderer {
             ray_instances: None,
             particle_instances: None,
             particle_slots: Vec::new(),
+            glint_instances: None,
             particle_pages: HashMap::new(),
             particle_dots: None,
             hdr: hdr_support(gpu, samples).is_ok(),
@@ -5821,6 +6349,9 @@ impl Renderer {
             group_scratch: Vec::new(),
             group_lights: Vec::new(),
             group_offsets: Vec::new(),
+            group_ripples: Vec::new(),
+            gi_water: Vec::new(),
+            shaft_targets: Vec::new(),
             group_motion: Vec::new(),
             // Motion blur skips the WebGL2 tier (`DECISIONS.md`, "Motion blur"); its velocity
             // target is an `Rg16Float` buffer written beside the color one.
@@ -5831,6 +6362,7 @@ impl Renderer {
             scene_target_b: None,
             distortion: caps.float_targets,
             distortion_instances: None,
+            water_instances: None,
             halo_instances: None,
             mask_instances: None,
             group_halos: Vec::new(),
@@ -5980,12 +6512,20 @@ impl Renderer {
         }
         let sprite_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x2
+            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x2,
+            10 => Float32x2
         ];
         let distortion_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
         ];
         let gi_mark_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32];
+        let glint_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4
+        ];
+        let water_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4
+        ];
         let point_light_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4
         ];
@@ -6087,6 +6627,7 @@ impl Renderer {
             Kind::CountText => (Kind::Text, true),
             Kind::CountRays => (Kind::Rays, true),
             Kind::CountParticles => (Kind::Particles, true),
+            Kind::CountGlints => (Kind::Glints, true),
             other => (other, false),
         };
         let (kind, velocity) = match kind {
@@ -6096,6 +6637,7 @@ impl Renderer {
             Kind::VelRays => (Kind::Rays, true),
             Kind::VelHalos => (Kind::Halos, true),
             Kind::VelParticles => (Kind::Particles, true),
+            Kind::VelGlints => (Kind::Glints, true),
             other => (other, false),
         };
         let requested = match (velocity, kind) {
@@ -6104,6 +6646,7 @@ impl Renderer {
             (true, Kind::Text) => Kind::VelText,
             (true, Kind::Halos) => Kind::VelHalos,
             (true, Kind::Particles) => Kind::VelParticles,
+            (true, Kind::Glints) => Kind::VelGlints,
             (true, _) => Kind::VelRays,
             (false, other) => other,
         };
@@ -6147,6 +6690,10 @@ impl Renderer {
             Kind::Particles => {
                 format!("{PARTICLE_SHADER}{LIGHT_SHADER}{VELOCITY_SHADER}{COUNT_FS}")
             }
+            Kind::Glints => format!(
+                "{}{LIGHT_SHADER}{VELOCITY_SHADER}{COUNT_FS}",
+                glint_shader()
+            ),
             Kind::Heat => format!("{OFFSCREEN_SHADER}{}", heat_fs()),
             Kind::MotionTiles => format!("{OFFSCREEN_SHADER}{}", motion_max_fs(MOTION_TILE, 0)),
             Kind::MotionNeighbors => format!("{OFFSCREEN_SHADER}{}", motion_max_fs(1, 1)),
@@ -6157,6 +6704,12 @@ impl Renderer {
                 format!("{DISTORTION_SHADER}{NOISE_SHADER}")
             }
             Kind::Distort => format!("{OFFSCREEN_SHADER}{DISTORT_FS}"),
+            Kind::Ripples => format!("{}{RIPPLES_SHADER}", water_shader()),
+            Kind::Mirror => format!("{}{}", water_shader(), water_mirror_shader()),
+            Kind::GiMirror => format!("{}{GI_WATER_SHADER}", water_shader()),
+            Kind::ShaftDisc | Kind::ShaftBlur | Kind::ShaftAdd => {
+                format!("{OFFSCREEN_SHADER}{SHAFT_FS}")
+            }
             Kind::HaloMaskSprites => format!(
                 "{SPRITE_SHADER}{LIGHT_SHADER}{SIX_OUT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}{COUNT_FS}{HALO_MASK_SPRITE_FS}"
             ),
@@ -6187,11 +6740,13 @@ impl Renderer {
             | Kind::GiRays(_)
             | Kind::VelParticles
             | Kind::CountParticles
-            | Kind::GiParticles(_) => {
+            | Kind::GiParticles(_)
+            | Kind::VelGlints
+            | Kind::CountGlints => {
                 unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
-            Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
+            Kind::GiView => format!("{}{GI_VIEW_FS}", turned_offscreen()),
             Kind::GiCascade
             | Kind::GiCascadeLights
             | Kind::GiCascadeTinted
@@ -6213,17 +6768,19 @@ impl Renderer {
             ),
             Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_INTEGRATE_FS}"),
             Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_SURFACE_FS}"),
-            Kind::GiRead => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_READ_FS}"),
+            Kind::GiRead => format!("{}{GI_HEIGHTS_WGSL}{GI_READ_FS}", turned_offscreen()),
             Kind::GiLitRays => format!(
                 "{RAY_SHADER}{NOISE_SHADER}{SIX_OUT_SHADER}{VELOCITY_SHADER}{COUNT_FS}{RAY_GI_LIT_FS}"
             ),
             Kind::GiMarks => GI_MARK_SHADER.to_string(),
-            Kind::GiFieldView => format!("{OFFSCREEN_SHADER}{GI_FIELD_VIEW_FS}"),
+            Kind::GiFieldView => format!("{}{GI_FIELD_VIEW_FS}", turned_offscreen()),
             Kind::GiBounceView
             | Kind::GiCascadeView
             | Kind::GiDirectionView
             | Kind::GiThinView
-            | Kind::GiHeightsView => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_DEBUG_FS}"),
+            | Kind::GiHeightsView => {
+                format!("{}{GI_HEIGHTS_WGSL}{GI_DEBUG_FS}", turned_offscreen())
+            }
             Kind::GiCopy => format!("{OFFSCREEN_SHADER}{GI_COPY_FS}"),
             Kind::GiSeed | Kind::GiJump | Kind::GiDistance => {
                 let s = if self.gi_seed_format == wgpu::TextureFormat::Rg16Uint {
@@ -6519,6 +7076,21 @@ impl Renderer {
                 blend: Some(ADD),
                 samples,
             },
+            Kind::Glints => PipelineDesc {
+                label: "glints",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: &item_layouts(&self.page_layout),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: crate::glint::GLINT_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &glint_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: over,
+                samples,
+            },
             Kind::Particles => PipelineDesc {
                 label: "particles",
                 entry: "fs",
@@ -6572,7 +7144,9 @@ impl Renderer {
             | Kind::GiRays(_)
             | Kind::VelParticles
             | Kind::CountParticles
-            | Kind::GiParticles(_) => {
+            | Kind::GiParticles(_)
+            | Kind::VelGlints
+            | Kind::CountGlints => {
                 unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::DistortProcedural | Kind::DistortTexture => PipelineDesc {
@@ -6630,6 +7204,52 @@ impl Renderer {
                 buffers: &[],
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
+                samples,
+            },
+            Kind::ShaftDisc | Kind::ShaftBlur | Kind::ShaftAdd => PipelineDesc {
+                label: "shafts",
+                entry: match kind {
+                    Kind::ShaftDisc => "fs_disc",
+                    Kind::ShaftBlur => "fs_blur",
+                    _ => "fs_add",
+                },
+                format,
+                source: &source,
+                layouts: &[Some(&self.composite_layout), Some(&self.params_layout)],
+                buffers: &[],
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                blend: if kind == Kind::ShaftDisc {
+                    None
+                } else {
+                    Some(ADD)
+                },
+                samples,
+            },
+            Kind::Ripples | Kind::Mirror | Kind::GiMirror => PipelineDesc {
+                label: "water",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: match kind {
+                    Kind::Ripples => &[Some(&self.globals_layout)],
+                    Kind::GiMirror => &[Some(&self.composite_layout), Some(&self.params_layout)],
+                    _ => &[
+                        Some(&self.composite_layout),
+                        Some(&self.params_layout),
+                        Some(&self.composite_layout),
+                    ],
+                },
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: WATER_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &water_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: Some(if kind == Kind::Mirror {
+                    wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+                } else {
+                    ADD
+                }),
                 samples,
             },
             Kind::OverBloom | Kind::BloomFirst | Kind::BloomDown | Kind::BloomUp | Kind::Final => {
@@ -6961,7 +7581,8 @@ impl Renderer {
                 maps.each_ref()
                     .map(|m| self.upload_texture(gpu, m, page.size, levels, LIGHT_FORMAT_8BIT))
             });
-            let mut uploaded = self.atlas_page(gpu, &color, maps.as_ref(), false);
+            let mut uploaded =
+                self.atlas_page(gpu, &color, maps.as_ref(), false, builder.sampling());
             uploaded.heights = layout.places.iter().any(|p| p.page == index && p.height);
             self.pages.push(Some(uploaded));
         }
@@ -6975,6 +7596,7 @@ impl Renderer {
                     page_size: (size.0 as f64, size.1 as f64),
                     normal: place.normal,
                     height: place.height,
+                    nearest: builder.sampling() == Sampling::Nearest,
                 },
             );
         }
@@ -7078,7 +7700,7 @@ impl Renderer {
             // Compressed pages store straight color (`DECISIONS.md`, "Texture compression,
             // two follow-ups"); PNG pages are premultiplied, like runtime ones.
             let straight = format != PageFormat::Png;
-            let uploaded = self.atlas_page(gpu, color, maps.as_ref(), straight);
+            let uploaded = self.atlas_page(gpu, color, maps.as_ref(), straight, Sampling::Linear);
             self.pages.push(Some(uploaded));
         }
         for place in &layout.places {
@@ -7091,6 +7713,7 @@ impl Renderer {
                     page_size: (size.0 as f64, size.1 as f64),
                     normal: place.normal,
                     height: place.height,
+                    nearest: false,
                 },
             );
         }
@@ -7109,6 +7732,46 @@ impl Renderer {
 
     /// Frees an atlas's pages; its ids draw nothing until loaded again. False if it was
     /// already unloaded.
+    /// Samples a loaded atlas's pages `sampling` from now on (`DECISIONS.md`, "3b-C step 1"): for
+    /// atlases loaded packed, or to change one built with [`AtlasBuilder::set_sampling`]. False
+    /// if the atlas isn't loaded.
+    pub fn set_atlas_sampling(
+        &mut self,
+        gpu: &Gpu,
+        atlas: AtlasHandle,
+        sampling: Sampling,
+    ) -> bool {
+        let Some(Some(loaded)) = self.atlases.get(atlas.0) else {
+            return false;
+        };
+        for id in loaded.pages.clone() {
+            let Some(Some(page)) = self.pages.get(id as usize) else {
+                continue;
+            };
+            if page.sampling == sampling {
+                continue;
+            }
+            let color = page.textures[0].clone();
+            let maps = page
+                .maps
+                .then(|| [page.textures[1].clone(), page.textures[2].clone()]);
+            let (straight, heights) = (page.straight, page.heights);
+            let mut rebound = self.atlas_page(gpu, &color, maps.as_ref(), straight, sampling);
+            rebound.heights = heights;
+            self.pages[id as usize] = Some(rebound);
+        }
+        // Its sprites snap as pixel art while it samples nearest (3b-C step 2).
+        let ids = self.atlases[atlas.0]
+            .as_ref()
+            .map_or_else(Vec::new, |loaded| loaded.ids.clone());
+        for id in ids {
+            if let Some(region) = self.regions.get_mut(&id) {
+                region.nearest = sampling == Sampling::Nearest;
+            }
+        }
+        true
+    }
+
     pub fn unload_atlas(&mut self, atlas: AtlasHandle) -> bool {
         let Some(loaded) = self.atlases.get_mut(atlas.0).and_then(Option::take) else {
             return false;
@@ -7476,6 +8139,8 @@ impl Renderer {
             heights: false,
             flat: None,
             textures: vec![texture.clone()],
+            straight: false,
+            sampling: Sampling::Linear,
         }
     }
 
@@ -7846,6 +8511,7 @@ impl Renderer {
                 + buffer(&self.light_instances)
                 + buffer(&self.ray_instances)
                 + buffer(&self.distortion_instances)
+                + buffer(&self.water_instances)
                 + self
                     .gi_inputs
                     .iter()
@@ -7865,6 +8531,9 @@ impl Renderer {
             w as u64 * h as u64 * layers as u64 * texel
         };
         let mut total = 0;
+        for copy in self.gi_water.iter().flatten() {
+            total += bytes(copy.format, copy.size, 1);
+        }
         for inputs in self.gi_inputs.iter().flatten() {
             let field = [
                 &inputs.seeds[0],
@@ -7910,9 +8579,11 @@ impl Renderer {
             .iter()
             .chain(&self.group_scratch)
             .chain(&self.group_offsets)
+            .chain(&self.group_ripples)
             .chain(&self.bloom_mips)
             .chain(singles)
             .flatten()
+            .chain(self.shaft_targets.iter().flatten().flatten())
             .chain(self.group_motion.iter().flatten().flatten());
         let mut total: u64 = offscreens.map(|t| bytes(t.format, t.size, 1)).sum();
         for light in self.group_lights.iter().flatten() {
@@ -8120,14 +8791,17 @@ impl Renderer {
 
     /// An atlas page's bind group: its color, the sampler, and its maps (black without).
     /// An atlas page's bind group: its color (`straight` when unpremultiplied, as compressed
-    /// pages are), sampler and maps.
+    /// pages are), sampler and maps. A page sampled [`Sampling::Nearest`] is pixel art: the
+    /// sprite shader reads it sharp-bilinear through the same linear sampler (3b-C step 3).
     fn atlas_page(
         &self,
         gpu: &Gpu,
         color: &wgpu::Texture,
         maps: Option<&[wgpu::Texture; 2]>,
         straight: bool,
+        sampling: Sampling,
     ) -> Page {
+        let sampler = &self.sampler;
         let mut textures = vec![color.clone()];
         textures.extend(maps.into_iter().flatten().cloned());
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
@@ -8148,7 +8822,7 @@ impl Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        resource: wgpu::BindingResource::Sampler(sampler),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
@@ -8160,7 +8834,8 @@ impl Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
-                        resource: self.page_alpha[straight as usize].as_entire_binding(),
+                        resource: self.page_alpha[page_alpha_index(straight, sampling)]
+                            .as_entire_binding(),
                     },
                 ],
             })
@@ -8171,6 +8846,8 @@ impl Renderer {
             heights: false,
             flat: maps.is_some().then(|| bind(&self.black, &self.black)),
             textures,
+            straight,
+            sampling,
         }
     }
 
@@ -8216,8 +8893,20 @@ impl Renderer {
                 .iter()
                 .any(|i| matches!(i.visual, Visual::Light(_)));
         let finish = frame.finish;
-        // 8-bit runs the final pass only when the finish asks for more than tone mapping.
-        let finished = self.hdr || finish.needs_8_bit_pass();
+        // 8-bit runs the final pass only when the finish asks for more than tone mapping, or
+        // when there's water, whose mirror reads a scene target (`docs/spec/water.md`).
+        let watery = frame
+            .world
+            .items
+            .iter()
+            .any(|i| matches!(i.visual, Visual::Water(_)));
+        // Light shafts add to a scene target too (`docs/spec/shafts.md`).
+        let shafty = frame
+            .world
+            .items
+            .iter()
+            .any(|i| matches!(i.visual, Visual::Shaft(_)));
+        let finished = self.hdr || finish.needs_8_bit_pass() || watery || shafty;
         let output_format = self.output_format();
         let direct = !self.hdr && self.groups.is_empty() && !lit && !finished;
         let mut groups = if direct {
@@ -8351,10 +9040,13 @@ impl Renderer {
         }
         let after_text = now(&self.clock);
         // One run of draws per group, then the screen pass's (the whole frame's when direct).
+        // Pixel art's grid starts on a whole device pixel of the target (3b-C step 2).
+        let device_scale = target.size.0 as f64 / viewport.0;
         let mut batches = Batches::default();
         let mut runs = Vec::with_capacity(groups.len() + 1);
         let mut light_runs = Vec::with_capacity(groups.len() + 1);
         let mut distortion_runs = Vec::with_capacity(groups.len() + 1);
+        let mut water_runs = Vec::with_capacity(groups.len() + 1);
         {
             let region = |id: TextureId| self.regions.get(&id).copied();
             let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
@@ -8366,12 +9058,15 @@ impl Renderer {
                 baked
             };
             let mut add = |passes: &[&PassFrame]| {
-                let added = batch_passes(passes, frame.time, region, mesh_known, text);
+                let added =
+                    batch_passes_at(passes, frame.time, device_scale, region, mesh_known, text);
                 let lights = batches.light_draws.len();
                 let distortions = batches.distortion_draws.len();
+                let waters = batches.water_instances.len() as u32;
                 runs.push(batches.append(added));
                 light_runs.push(lights..batches.light_draws.len());
                 distortion_runs.push(distortions..batches.distortion_draws.len());
+                water_runs.push(waters..batches.water_instances.len() as u32);
             };
             if direct {
                 add(&[&frame.world, &frame.screen]);
@@ -8397,8 +9092,83 @@ impl Renderer {
             }
             last.end = batches.draws.len();
         }
+        // Light shafts (`docs/spec/shafts.md`): each group's checked shafts (at most
+        // `MAX_SHAFTS`, by layer), each with its centre and radius in the scene's UV; and for each
+        // shaft layer, the group's items on layers in front of it, batched again in the scene's
+        // view (without the guard band's margin, outlines or glows) to draw its mask.
+        let mut shaft_lists: Vec<Vec<ShaftAt>> = vec![Vec::new(); groups.len()];
+        let mut shaft_masks: Vec<Vec<(i32, std::ops::Range<usize>)>> =
+            vec![Vec::new(); groups.len()];
+        if !direct {
+            let region = |id: TextureId| self.regions.get(&id).copied();
+            let mesh_known = |id: MeshId| self.shapes.contains_key(&id);
+            let text = |id: TextId, drawn: f64| {
+                let baked = self.texts.get(&id).map(|(t, first)| (t, *first));
+                #[cfg(feature = "runtime-text")]
+                let baked = baked.or_else(|| self.runtime.layout(id, drawn));
+                let _ = drawn;
+                baked
+            };
+            for (i, group) in groups.iter().enumerate() {
+                let world = &group.frame.world;
+                let margin = (
+                    (layouts[i].viewport.0 - viewport.0) / 2.0,
+                    (layouts[i].viewport.1 - viewport.1) / 2.0,
+                );
+                let unshift = Affine {
+                    m: [1.0, 0.0, 0.0, 1.0, -margin.0, -margin.1],
+                };
+                let mut list: Vec<_> = world
+                    .items
+                    .iter()
+                    .filter_map(|item| match item.visual {
+                        Visual::Shaft(s) if s.check().is_ok() => {
+                            let node = unshift.then_local(world.view.then_local(item.transform));
+                            let (x, y) = node.apply((0.0, 0.0));
+                            let r = s.radius * crate::batch::scale(&node.m);
+                            let center = (x / viewport.0, y / viewport.1);
+                            Some((item.layer, s, center, (r / viewport.0, r / viewport.1)))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                if list.is_empty() {
+                    continue;
+                }
+                list.sort_by_key(|s| s.0);
+                list.truncate(crate::shafts::MAX_SHAFTS);
+                let mut layers: Vec<i32> = list.iter().map(|s| s.0).collect();
+                layers.dedup();
+                for layer in layers {
+                    let mut front = world.clone();
+                    front.view = unshift.then_local(world.view);
+                    front.views = (
+                        unshift.then_local(world.views.0),
+                        unshift.then_local(world.views.1),
+                    );
+                    front.items.retain(|item| item.layer > layer);
+                    for item in &mut front.items {
+                        item.outline = None;
+                        item.glow = None;
+                    }
+                    let added = batch_passes_at(
+                        &[&front],
+                        frame.time,
+                        device_scale,
+                        region,
+                        mesh_known,
+                        text,
+                    );
+                    shaft_masks[i].push((layer, batches.append(added)));
+                }
+                shaft_lists[i] = list;
+            }
+        }
+        let shafts: Vec<bool> = shaft_lists.iter().map(|l| !l.is_empty()).collect();
         // GI's inject draws, after every pass's own.
         let mut gi_runs: Vec<Option<std::ops::Range<usize>>> = vec![None; groups.len()];
+        // Each GI group's own water, in its domain's texels (`docs/spec/water.md`).
+        let mut gi_water_runs: Vec<std::ops::Range<u32>> = vec![0..0; groups.len()];
         let mut gi_tables: Vec<crate::gi::internal::GiLightTable> =
             vec![Default::default(); groups.len()];
         // Lights injected across a depth gap, per group (M11, D with depth).
@@ -8524,7 +9294,9 @@ impl Renderer {
                             .iter()
                             .map(|m| crate::gi::internal::gi_light_power(m, area, &[]))
                             .sum::<f32>();
+                    let waters = batches.water_instances.len() as u32;
                     let run = batches.append(added);
+                    gi_water_runs[i] = waters..batches.water_instances.len() as u32;
                     let end = more
                         .into_iter()
                         .fold(run.end, |_, extra| batches.append(extra).end);
@@ -8602,18 +9374,24 @@ impl Renderer {
         // buffers store light / 2).
         let rows = self.ramps.capacity as f32;
         let (read, write) = if self.hdr { (1.0, 1.0) } else { (2.0, 0.5) };
-        let slot = |(w, h): (f64, f64), light: f32| -> Vec<u8> {
-            [w as f32, h as f32, rows, light]
-                .iter()
-                .flat_map(|v| v.to_le_bytes())
-                .collect()
+        // Every world pass turns by the camera's rotation alike, so they share its up on screen
+        // (3b-C step 5); the screen pass has no fog, and GI's passes are level in their domains.
+        let world_up = crate::batch::up_on_screen(&frame.view.matrix(viewport));
+        let slot_up = |(w, h): (f64, f64), light: f32, (ux, uy): (f64, f64)| -> Vec<u8> {
+            [
+                w as f32, h as f32, rows, light, ux as f32, uy as f32, 0.0, 0.0,
+            ]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect()
         };
+        let slot = |size: (f64, f64), light: f32| slot_up(size, light, world_up);
         // Then each group's GI inject pass, over its domain's texels, scaling emission into an
         // 8-bit target.
         let gi_scale = if caps.half_float_targets { 1.0 } else { 0.125 };
         let gi_slot = |d: &Option<(usize, crate::gi::internal::Domain)>| match d {
-            Some((_, d)) => slot((d.size.0 as f64, d.size.1 as f64), gi_scale),
-            None => slot((1.0, 1.0), gi_scale),
+            Some((_, d)) => slot_up((d.size.0 as f64, d.size.1 as f64), gi_scale, (0.0, 1.0)),
+            None => slot_up((1.0, 1.0), gi_scale, (0.0, 1.0)),
         };
         let globals: Vec<Vec<u8>> = std::iter::once(slot(viewport, read))
             .chain(layouts.iter().map(|l| slot(l.viewport, read)))
@@ -8838,21 +9616,39 @@ impl Renderer {
         // the group's view (a scale and a shift), and the view's scale.
         // A group sharing another's domain (M11's option B) maps through that group's view, so it
         // reads its light where it appears on screen.
-        let gi_maps: Vec<Option<[f32; 4]>> = layouts
+        // Each is the shift (`rect.xy`, with the scale's diagonal in `rect.zw`) and the whole
+        // linear part (`taps[8]`, two columns), so a turned view maps too (3b-C step 5; see
+        // [`turned_offscreen`]). Level, the linear part is the diagonal scale.
+        let gi_maps: Vec<Option<([f32; 4], [f32; 4])>> = layouts
             .iter()
             .zip(&gi_source)
             .map(|(layout, source)| {
                 let source = (*source)?;
                 let (_, domain) = gi_domains[source].as_ref()?;
-                let [s, _, _, sy, tx, ty] = groups[source].frame.world.view.m;
                 let extent = |n: u32| domain.texel * n as f64;
                 let (w, h) = (extent(domain.size.0), extent(domain.size.1));
-                let scale = [layout.viewport.0 / (s * w), layout.viewport.1 / (sy * h)];
-                let shift = [
-                    (-tx / s - domain.origin.0) / w,
-                    (-ty / sy - domain.origin.1) / h,
-                ];
-                Some([shift[0], shift[1], scale[0], scale[1]].map(|v| v as f32))
+                // Group UV to its viewport's pixels, back through its view to the world, then
+                // into the domain's UV.
+                let to_pixels = Affine {
+                    m: [layout.viewport.0, 0.0, 0.0, layout.viewport.1, 0.0, 0.0],
+                };
+                let to_world =
+                    crate::gi::internal::gi_across(to_pixels, groups[source].frame.world.view);
+                let to_domain = Affine {
+                    m: [
+                        1.0 / w,
+                        0.0,
+                        0.0,
+                        1.0 / h,
+                        -domain.origin.0 / w,
+                        -domain.origin.1 / h,
+                    ],
+                };
+                let [a, b, c, d, e, f] = to_domain.then_local(to_world).m;
+                Some((
+                    [e, f, a, d].map(|v| v as f32),
+                    [a, b, c, d].map(|v| v as f32),
+                ))
             })
             .collect();
         let gi_view_slots: Vec<Option<usize>> = gi_maps
@@ -8860,7 +9656,7 @@ impl Renderer {
             .enumerate()
             .map(|(i, rect)| {
                 use crate::gi::GiDebug;
-                let (view, rect) = (self.gi_debug?, (*rect)?);
+                let (view, (rect, linear)) = (self.gi_debug?, (*rect)?);
                 let amount = match view {
                     GiDebug::Emission if !caps.half_float_targets => 8.0,
                     GiDebug::Bounce => self.gi.as_ref().map_or(0.0, |g| g.bounce),
@@ -8904,7 +9700,7 @@ impl Renderer {
                         [0.0; 4],
                         [0.0; 4],
                     ],
-                    &[],
+                    &[[0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], linear],
                 ));
                 Some(params_slots.len() - 1)
             })
@@ -8918,7 +9714,7 @@ impl Renderer {
             .enumerate()
             .map(|(i, (rect, g))| {
                 let source = gi_source[i]?;
-                let (rect, (_, domain)) = ((*rect)?, gi_domains[source].as_ref()?);
+                let ((rect, linear), (_, domain)) = ((*rect)?, gi_domains[source].as_ref()?);
                 let size = [domain.size.0 as f32, domain.size.1 as f32];
                 let ao = g.group.ambient_occlusion;
                 let strength = if cfg!(target_arch = "wasm32") {
@@ -8929,7 +9725,8 @@ impl Renderer {
                 let mut taps = [[0.0; 4]; 4];
                 taps[0] = [strength, (ao.radius / domain.texel) as f32, 0.0, 0.0];
                 taps[1] = height_taps(source);
-                params_slots.push(gi_params(rect, size, 0.0, write, taps));
+                let more = [[0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], linear];
+                params_slots.push(gi_params_more(rect, size, 0.0, write, taps, &more));
                 Some(params_slots.len() - 1)
             })
             .collect();
@@ -8972,6 +9769,61 @@ impl Renderer {
             if distorts[i] {
                 distort_slots[i] = params_slots.len();
                 params_slots.push(distort_params(viewport, layout.rect()));
+            }
+        }
+        // Water (`docs/spec/water.md`): which groups mirror, which of those ripple (as
+        // distortion, in HDR with float targets), and the slots of their refraction and mirror.
+        let waters: Vec<bool> = (0..groups.len())
+            .map(|i| !water_runs[i].is_empty())
+            .collect();
+        let ripples: Vec<bool> = (0..groups.len())
+            .map(|i| waters[i] && self.hdr && self.distortion)
+            .collect();
+        let mut water_slots = vec![(0, 0); groups.len()];
+        for (i, layout) in layouts.iter().enumerate() {
+            if waters[i] {
+                let margin = (
+                    (layout.viewport.0 - viewport.0) / 2.0,
+                    (layout.viewport.1 - viewport.1) / 2.0,
+                );
+                water_slots[i] = (params_slots.len(), params_slots.len() + 1);
+                params_slots.push(distort_params(viewport, layout.rect()));
+                params_slots.push(water_params(viewport, layout.rect(), margin));
+            }
+        }
+        // Light shafts: each shaft's slot, for its disc and its blur.
+        let taps = if cfg!(target_arch = "wasm32") {
+            crate::shafts::SHAFT_TAPS_WEB
+        } else {
+            crate::shafts::SHAFT_TAPS
+        };
+        let shaft_slots: Vec<Vec<usize>> = shaft_lists
+            .iter()
+            .map(|list| {
+                list.iter()
+                    .map(|(_, s, center, radius)| {
+                        let k = s.strength as f32;
+                        let color = [s.color.r * k, s.color.g * k, s.color.b * k];
+                        params_slots.push(shaft_params(
+                            *center, *radius, color, s.length, s.decay, taps,
+                        ));
+                        params_slots.len() - 1
+                    })
+                    .collect()
+            })
+            .collect();
+        // GI's mirrored emission: the groups with a domain and water, and the slots of their
+        // emission's copy and mirror, over the domain.
+        let gi_waters: Vec<bool> = (0..groups.len())
+            .map(|i| gi_domains[i].is_some() && !gi_water_runs[i].is_empty())
+            .collect();
+        let mut gi_water_slots = vec![(0, 0); groups.len()];
+        for (i, d) in gi_domains.iter().enumerate() {
+            if let (true, Some((_, domain))) = (gi_waters[i], d) {
+                let size = (domain.size.0 as f64, domain.size.1 as f64);
+                gi_water_slots[i] = (params_slots.len(), params_slots.len() + 1);
+                params_slots.push(distort_params(size, ALL));
+                params_slots.push(water_params(size, ALL, (0.0, 0.0)));
             }
         }
         // Motion blur: the groups whose sprites or meshes moved over the step.
@@ -9120,6 +9972,9 @@ impl Renderer {
         if self.group_offsets.len() < groups.len() {
             self.group_offsets.resize_with(groups.len(), || None);
         }
+        if self.group_ripples.len() < groups.len() {
+            self.group_ripples.resize_with(groups.len(), || None);
+        }
         if self.group_motion.len() < groups.len() {
             self.group_motion.resize_with(groups.len(), || None);
         }
@@ -9155,6 +10010,18 @@ impl Renderer {
             GiTarget::Albedo | GiTarget::Transmittance => GI_8BIT_FORMAT,
             GiTarget::Heights => GI_HEIGHTS_FORMAT,
         };
+        if self.gi_water.len() < groups.len() {
+            self.gi_water.resize_with(groups.len(), || None);
+        }
+        for (i, d) in gi_domains.iter().enumerate() {
+            if let (true, Some((_, domain))) = (gi_waters[i], d) {
+                let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+                let slot = &mut self.gi_water[i];
+                fit_offscreen(slot, gpu, layout, sampler, gi_emission, domain.size);
+                self.pipeline(gpu, Kind::Distort, gi_emission, 1);
+                self.pipeline(gpu, Kind::GiMirror, gi_emission, 1);
+            }
+        }
         for (i, d) in gi_domains.iter().enumerate() {
             let Some((index, domain)) = d else {
                 self.gi_inputs[i] = None;
@@ -9302,8 +10169,10 @@ impl Renderer {
                     .as_ref()
                     .map_or(crate::gi::GI_ELEVATION, |g| g.elevation)
                     .to_radians() as f64;
-                let rect = gi_maps[i].unwrap_or([0.0; 4]);
-                let direction: [f32; 16] = [
+                // The map's shift and diagonal scale, then (at the end) its whole linear part, for a
+                // turned view (3b-C step 5).
+                let (rect, linear) = gi_maps[i].unwrap_or(([0.0; 4], [0.0; 4]));
+                let direction: [f32; 20] = [
                     rect[0],
                     rect[1],
                     rect[2],
@@ -9323,6 +10192,10 @@ impl Renderer {
                         .map_or(crate::gi::GI_HEIGHT_SCALE, |g| g.height_scale)
                         / domain.texel as f32,
                     0.0,
+                    linear[0],
+                    linear[1],
+                    linear[2],
+                    linear[3],
                 ];
                 let bytes: Vec<u8> = direction.iter().flat_map(|v| v.to_le_bytes()).collect();
                 gpu.queue.write_buffer(&inputs.direction_params, 0, &bytes);
@@ -9645,19 +10518,72 @@ impl Renderer {
                     self.pipeline(gpu, kind, OFFSET_FORMAT, 1);
                 }
             }
+            if ripples[i] {
+                let half = (size.0.div_ceil(2), size.1.div_ceil(2));
+                let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+                let slot = &mut self.group_ripples[i];
+                fit_offscreen(slot, gpu, layout, sampler, OFFSET_FORMAT, half);
+                self.pipeline(gpu, Kind::Ripples, OFFSET_FORMAT, 1);
+            }
             group_samples.push(samples);
-        }
-        if distorts.contains(&true) {
-            let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
-            let slot = &mut self.scene_target_b;
-            fit_offscreen(slot, gpu, layout, sampler, HDR_SCENE_FORMAT, target.size);
-            self.pipeline(gpu, Kind::Distort, HDR_SCENE_FORMAT, 1);
         }
         let scene_format = if self.hdr {
             HDR_SCENE_FORMAT
         } else {
             TARGET_FORMAT
         };
+        // Distortion and water resample the scene into the other scene target (in 8-bit only
+        // water does, so the pair is 8-bit there).
+        if distorts.contains(&true) || waters.contains(&true) {
+            let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+            let slot = &mut self.scene_target_b;
+            fit_offscreen(slot, gpu, layout, sampler, scene_format, target.size);
+            self.pipeline(gpu, Kind::Distort, scene_format, 1);
+        }
+        if waters.contains(&true) {
+            self.pipeline(gpu, Kind::Mirror, scene_format, 1);
+        }
+        // Light shafts: a group's mask, a disc and its result at half size; the item kinds and
+        // the composite into the mask, and the shaft passes.
+        if self.shaft_targets.len() < groups.len() {
+            self.shaft_targets.resize_with(groups.len(), || None);
+        }
+        let shaft_format = if self.hdr {
+            HDR_GROUP_FORMAT
+        } else {
+            TARGET_FORMAT
+        };
+        let half = (target.size.0.div_ceil(2), target.size.1.div_ceil(2));
+        for (i, &on) in shafts.iter().enumerate() {
+            if !on {
+                continue;
+            }
+            let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
+            let fits = self.shaft_targets[i].as_ref().is_some_and(|t| {
+                t[0].size == half && t[1].size == half && t[1].format == shaft_format
+            });
+            if !fits {
+                let mut made = [None, None, None];
+                for (k, slot) in made.iter_mut().enumerate() {
+                    let format = if k == 0 {
+                        SHAFT_MASK_FORMAT
+                    } else {
+                        shaft_format
+                    };
+                    fit_offscreen(slot, gpu, layout, sampler, format, half);
+                }
+                self.shaft_targets[i] = Some(made.map(|t| t.expect("made")));
+            }
+        }
+        if shafts.contains(&true) {
+            for kind in ITEM_KINDS.into_iter().chain([Kind::Over]) {
+                self.pipeline(gpu, kind, SHAFT_MASK_FORMAT, 1);
+            }
+            for kind in [Kind::ShaftDisc, Kind::ShaftBlur] {
+                self.pipeline(gpu, kind, shaft_format, 1);
+            }
+            self.pipeline(gpu, Kind::ShaftAdd, scene_format, 1);
+        }
         if finished {
             let (layout, sampler) = (&self.composite_layout, &self.composite_sampler);
             let size = target.size;
@@ -9721,6 +10647,7 @@ impl Renderer {
             mask_instances: self.mask_instances.as_ref().unwrap(),
             particle_instances: self.particle_instances.as_ref().unwrap(),
             particle_slots: &self.particle_slots,
+            glint_instances: self.glint_instances.as_ref().unwrap(),
             particle_pages: &self.particle_pages,
             particle_dots: self.particle_dots.as_ref().unwrap(),
         };
@@ -9773,6 +10700,45 @@ impl Renderer {
                             mask: false,
                         };
                         resources.draw(&mut pass, draws, &setup, timer, &query);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                }
+                // Water's mirrored emission (`docs/spec/water.md`): emission copied, then each
+                // water quad adds what's above its line, mirrored, before the field and cascades.
+                if let Some(copy) = self.gi_water[i].as_ref().filter(|_| gi_waters[i]) {
+                    let format = inputs.emission.texture.format();
+                    let (copied, mirror) = gi_water_slots[i];
+                    costs.push(PassCost::new("gi water", inputs.emission.size));
+                    let query = timer.begin_pass("gi water", &mut encoder);
+                    {
+                        let mut pass = begin_pass(
+                            &mut encoder,
+                            "gi water",
+                            &copy.view,
+                            None,
+                            transparent,
+                            &query,
+                        );
+                        pass.set_pipeline(&self.pipelines[&(Kind::Distort, format, 1)]);
+                        pass.set_bind_group(0, &inputs.emission_bind, &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(copied)]);
+                        pass.set_bind_group(2, &self.no_bloom, &[]);
+                        pass.draw(0..3, 0..1);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                    costs.push(PassCost::new("gi water", inputs.emission.size));
+                    let query = timer.begin_pass("gi water", &mut encoder);
+                    {
+                        let load = wgpu::LoadOp::Load;
+                        let view = &inputs.emission.view;
+                        let mut pass =
+                            begin_pass(&mut encoder, "gi water", view, None, load, &query);
+                        pass.set_pipeline(&self.pipelines[&(Kind::GiMirror, format, 1)]);
+                        pass.set_bind_group(0, &copy.bind_group, &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(mirror)]);
+                        let instances = self.water_instances.as_ref().expect("water instances");
+                        pass.set_vertex_buffer(0, instances.slice(..));
+                        pass.draw(0..4, gi_water_runs[i].clone());
                     }
                     timer.end_in_encoder(&mut encoder, query);
                 }
@@ -10484,6 +11450,28 @@ impl Renderer {
                 }
                 timer.end_in_encoder(&mut encoder, query);
             }
+            // The group's water's ripples, into its ripple buffer (`docs/spec/water.md`).
+            if let Some(buffer) = self.group_ripples[i].as_ref().filter(|_| ripples[i]) {
+                costs.push(PassCost::new("ripples", buffer.size));
+                let query = timer.begin_pass("ripples", &mut encoder);
+                {
+                    let mut pass = begin_pass(
+                        &mut encoder,
+                        "ripples",
+                        &buffer.view,
+                        None,
+                        transparent,
+                        &query,
+                    );
+                    pass.set_pipeline(&self.pipelines[&(Kind::Ripples, OFFSET_FORMAT, 1)]);
+                    let globals = self.globals.offset(1 + i);
+                    pass.set_bind_group(0, &self.globals.bind_group, &[globals]);
+                    let instances = self.water_instances.as_ref().expect("water instances");
+                    pass.set_vertex_buffer(0, instances.slice(..));
+                    pass.draw(0..4, water_runs[i].clone());
+                }
+                timer.end_in_encoder(&mut encoder, query);
+            }
             results.push(current);
         }
         // Draws groups `range`'s results (the inside of their guard bands) over the pass.
@@ -10495,6 +11483,83 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
             }
         };
+        // Light shafts (`docs/spec/shafts.md`), each shaft group's result, from what every group
+        // drew: for each shaft layer, a mask of the group's items in front of it and the groups in
+        // front; then each shaft's disc cut by the mask, blurred radially into the result.
+        for (i, list) in shaft_lists.iter().enumerate() {
+            let Some([mask, disc, result]) = self.shaft_targets[i].as_ref().filter(|_| shafts[i])
+            else {
+                continue;
+            };
+            let mut cleared = false;
+            for (layer, draws) in &shaft_masks[i] {
+                costs.push(PassCost::new("shaft mask", mask.size));
+                let query = timer.begin_pass("shaft mask", &mut encoder);
+                {
+                    let mut pass = begin_pass(
+                        &mut encoder,
+                        "shaft mask",
+                        &mask.view,
+                        None,
+                        transparent,
+                        &query,
+                    );
+                    let setup = Setup {
+                        format: SHAFT_MASK_FORMAT,
+                        samples: 1,
+                        globals: self.globals.offset(0),
+                        light: Some(&self.no_light.bind_group),
+                        six: false,
+                        velocity: false,
+                        count: false,
+                        gi: None,
+                        flat_maps: false,
+                        direction: None,
+                        halo: None,
+                        mask: false,
+                    };
+                    resources.draw(
+                        &mut pass,
+                        &batches.draws[draws.clone()],
+                        &setup,
+                        timer,
+                        &query,
+                    );
+                    pass.set_pipeline(&self.pipelines[&(Kind::Over, SHAFT_MASK_FORMAT, 1)]);
+                    composite(&mut pass, i + 1..groups.len());
+                }
+                timer.end_in_encoder(&mut encoder, query);
+                let at_layer = list
+                    .iter()
+                    .zip(&shaft_slots[i])
+                    .filter(|(s, _)| s.0 == *layer);
+                for (_, &slot) in at_layer {
+                    for (kind, from, into) in [
+                        (Kind::ShaftDisc, mask, disc),
+                        (Kind::ShaftBlur, disc, result),
+                    ] {
+                        let load = if kind == Kind::ShaftDisc || !cleared {
+                            transparent
+                        } else {
+                            wgpu::LoadOp::Load
+                        };
+                        costs.push(PassCost::new("shafts", into.size));
+                        let query = timer.begin_pass("shafts", &mut encoder);
+                        {
+                            let mut pass =
+                                begin_pass(&mut encoder, "shafts", &into.view, None, load, &query);
+                            let format = into.format;
+                            pass.set_pipeline(&self.pipelines[&(kind, format, 1)]);
+                            pass.set_bind_group(0, &from.bind_group, &[]);
+                            pass.set_bind_group(1, &slots.bind_group, &[slots.offset(slot)]);
+                            pass.draw(0..3, 0..1);
+                        }
+                        timer.end_in_encoder(&mut encoder, query);
+                    }
+                    cleared = true;
+                }
+            }
+        }
         let bloom_source = self.bloom_source.as_ref().filter(|_| bloom_on);
         // The scene: groups composite back to front; after a distorting group, the scene so
         // far is resampled through its offsets into the other scene target, where the rest
@@ -10505,7 +11570,7 @@ impl Renderer {
             let (mut start, mut first) = (0, true);
             loop {
                 let end = (start..groups.len())
-                    .find(|&i| distorts[i])
+                    .find(|&i| distorts[i] || waters[i] || shafts[i])
                     .map_or(groups.len(), |i| i + 1);
                 let scene = scenes[scene_index].expect("the scene target");
                 costs.push(PassCost {
@@ -10553,7 +11618,7 @@ impl Renderer {
                             transparent,
                             &query,
                         );
-                        pass.set_pipeline(&self.pipelines[&(Kind::Distort, HDR_SCENE_FORMAT, 1)]);
+                        pass.set_pipeline(&self.pipelines[&(Kind::Distort, scene_format, 1)]);
                         pass.set_bind_group(0, &scene.bind_group, &[]);
                         let slot = slots.offset(distort_slots[group]);
                         pass.set_bind_group(1, &slots.bind_group, &[slot]);
@@ -10562,6 +11627,62 @@ impl Renderer {
                     }
                     timer.end_in_encoder(&mut encoder, query);
                     scene_index = 1 - scene_index;
+                }
+                // After a water group, the scene so far is refracted through its ripples into
+                // the other scene target (a copy where it has none), and its water's mirror is
+                // drawn over that from the scene before (`docs/spec/water.md`).
+                if end > start && waters[end - 1] {
+                    let group = end - 1;
+                    let from = scenes[scene_index].expect("the scene target");
+                    let into = scenes[1 - scene_index].expect("the second scene target");
+                    let rippled = self.group_ripples[group]
+                        .as_ref()
+                        .filter(|_| ripples[group]);
+                    let ripple_buffer = rippled.map_or(&self.no_bloom, |b| &b.bind_group);
+                    let (refraction, mirror) = water_slots[group];
+                    costs.push(PassCost::new("water", into.size));
+                    let query = timer.begin_pass("water", &mut encoder);
+                    {
+                        let mut pass = begin_pass(
+                            &mut encoder,
+                            "water",
+                            &into.view,
+                            None,
+                            transparent,
+                            &query,
+                        );
+                        pass.set_pipeline(&self.pipelines[&(Kind::Distort, scene_format, 1)]);
+                        pass.set_bind_group(0, &from.bind_group, &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(refraction)]);
+                        pass.set_bind_group(2, ripple_buffer, &[]);
+                        pass.draw(0..3, 0..1);
+                        pass.set_pipeline(&self.pipelines[&(Kind::Mirror, scene_format, 1)]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(mirror)]);
+                        let instances = self.water_instances.as_ref().expect("water instances");
+                        pass.set_vertex_buffer(0, instances.slice(..));
+                        pass.draw(0..4, water_runs[group].clone());
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
+                    scene_index = 1 - scene_index;
+                }
+                // After a shaft group, its shafts are added to the scene (`docs/spec/shafts.md`).
+                if let Some([_, _, result]) = (end > start && shafts[end - 1])
+                    .then(|| self.shaft_targets[end - 1].as_ref())
+                    .flatten()
+                {
+                    let scene = scenes[scene_index].expect("the scene target");
+                    costs.push(PassCost::new("shafts", scene.size));
+                    let query = timer.begin_pass("shafts", &mut encoder);
+                    {
+                        let load = wgpu::LoadOp::Load;
+                        let mut pass =
+                            begin_pass(&mut encoder, "shafts", &scene.view, None, load, &query);
+                        pass.set_pipeline(&self.pipelines[&(Kind::ShaftAdd, scene_format, 1)]);
+                        pass.set_bind_group(0, &result.bind_group, &[]);
+                        pass.set_bind_group(1, &slots.bind_group, &[slots.offset(0)]);
+                        pass.draw(0..3, 0..1);
+                    }
+                    timer.end_in_encoder(&mut encoder, query);
                 }
                 if end >= groups.len() {
                     break;
@@ -10768,6 +11889,12 @@ impl Renderer {
         let stride = crate::batch::PARTICLE_INSTANCE_BYTES;
         upload_instances(gpu, &mut self.particle_instances, &bytes, stride);
         self.particle_slots.clone_from(&batches.particle_slots);
+        let mut bytes = Vec::new();
+        for instance in &batches.glint_instances {
+            instance.write(&mut bytes);
+        }
+        let stride = crate::glint::GLINT_INSTANCE_BYTES;
+        upload_instances(gpu, &mut self.glint_instances, &bytes, stride);
         self.particle_art(gpu, batches);
         let mut bytes = Vec::new();
         for instance in &batches.distortion_instances {
@@ -10775,6 +11902,11 @@ impl Renderer {
         }
         let stride = DISTORTION_INSTANCE_BYTES;
         upload_instances(gpu, &mut self.distortion_instances, &bytes, stride);
+        let mut bytes = Vec::new();
+        for instance in &batches.water_instances {
+            instance.write(&mut bytes);
+        }
+        upload_instances(gpu, &mut self.water_instances, &bytes, WATER_INSTANCE_BYTES);
         // A mesh's halo spans its bounds at the bucket it draws at.
         let mut bytes = Vec::new();
         for (halo, mesh) in batches.halo_instances.iter().zip(&batches.halo_meshes) {
@@ -10830,6 +11962,7 @@ impl Renderer {
         passes.push(&frame.screen);
         #[cfg(feature = "runtime-text")]
         self.prepare_runtime_text(gpu, &passes);
+        let device_scale = target.size.0 as f64 / viewport.0;
         let mut batches = Batches::default();
         {
             let region = |id: TextureId| self.regions.get(&id).copied();
@@ -10841,16 +11974,27 @@ impl Renderer {
                 let _ = drawn;
                 baked
             };
-            let added = batch_passes(&passes, frame.time, region, mesh_known, text);
+            let added =
+                batch_passes_at(&passes, frame.time, device_scale, region, mesh_known, text);
             batches.append(added);
         }
         self.push_overlay(&mut batches, viewport, target.size);
         self.upload_meshes(gpu, &batches, frame.time);
         let rows = self.ramps.capacity as f32;
-        let globals: Vec<u8> = [viewport.0 as f32, viewport.1 as f32, rows, 1.0]
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
+        let world_up = crate::batch::up_on_screen(&frame.view.matrix(viewport));
+        let globals: Vec<u8> = [
+            viewport.0 as f32,
+            viewport.1 as f32,
+            rows,
+            1.0,
+            world_up.0 as f32,
+            world_up.1 as f32,
+            0.0,
+            0.0,
+        ]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
         self.globals.write(gpu, &self.globals_layout, &[globals]);
         let whole = params(ALL, [0.0; 2], 0.0, &[]);
         self.params.write(gpu, &self.params_layout, &[whole]);
@@ -10879,6 +12023,7 @@ impl Renderer {
             mask_instances: self.mask_instances.as_ref().unwrap(),
             particle_instances: self.particle_instances.as_ref().unwrap(),
             particle_slots: &self.particle_slots,
+            glint_instances: self.glint_instances.as_ref().unwrap(),
             particle_pages: &self.particle_pages,
             particle_dots: self.particle_dots.as_ref().unwrap(),
         };

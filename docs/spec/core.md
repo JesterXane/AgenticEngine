@@ -36,6 +36,19 @@ Tests: `engine/core/tests/pcg32.rs` reruns pcg-c's `check-pcg32` harness and com
 - **Zero:** all-zero inputs with seed 0 hash to 0. `mix` is a bijection, so this is one output like any other.
 - **Tests:** `tests/hash.rs`.
 
+## JSON (`json`)
+
+**Decided** (Nov 10): `DECISIONS.md`, "Track G resumes after the ECS merge" (Shared JSON). The general half of the ECS's JSON module moved here unchanged, so the asset pipeline and the ECS read JSON with one parser and no serde.
+- **`Json`:** `Null`, `Bool`, `Number`, `Str`, `Array` and `Object`. A number keeps its text, so integers stay exact and a value writes back as it was read. An object keeps its members in written order, repeated keys included.
+- **Reading:** `parse(text)` takes exactly one value surrounded by whitespace. Arrays and objects may nest 128 deep (129 levels counting the outermost).
+- **Errors:** `SyntaxError { line, column, message }`, both counted from 1, the column in characters.
+- **Access:** `get(key)` (the first member with that key), `as_str`, `as_u64` (a number or a decimal string), `as_bool`, `as_array`, `as_object`, and `kind()` for error text.
+- **Writing:** `to_text()` is compact. `quote(text)` and `write_str(out, text)` write a JSON string, escaping `"`, `\`, newline, return, tab and the other characters below U+0020.
+- **In the ECS:** `engine_ecs::json` re-exports `Json` and `quote`. Its own `parse` wraps this one and returns its `JsonError`, so the ECS's callers didn't change.
+- **My details within the owner's choice:** the split of the error type (`SyntaxError` here; `JsonError::Syntax` stays in the ECS because its other variant holds a reflection error), and `write_str` becoming public.
+- **Known gap, not fixed by the move:** `\u` takes any four characters Rust's `u32::from_str_radix` accepts, so `\u+041` reads as `A`. JSON's grammar gives four hex digits there (RFC 8259, section 7; not opened for this change, so not confirmed).
+- **Tests:** `tests/json.rs`. Run natively on Nov 10, at the owner's word: 16 pass, after one fix to the test file itself, where two escaped character codes had been saved as the characters they stand for. The ECS's `tests/json.rs` still covers the re-exported reader; it and the agent API's tests are owed a rerun after the move.
+
 ## Easing (`ease`) and cubic-bezier (`bezier`)
 
 **Decided** (Oct 30):

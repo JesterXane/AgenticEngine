@@ -204,6 +204,17 @@ pub enum Visual {
     Distortion(Distortion),
     /// Particles from an emitter at the node, in its space (`docs/spec/particles.md`).
     Particles(crate::particles::Emitter),
+    /// Water whose top edge mirrors what its layer group and those behind drew above it, and
+    /// whose ripples bend what's seen through it (`docs/spec/water.md`); nothing in the scene
+    /// itself. World pass only.
+    Water(crate::water::Water),
+    /// A twinkling sparkle at the node, as bright as the light where it stands
+    /// (`docs/spec/glints.md`).
+    Glint(crate::glint::Glint),
+    /// A light shaft source at the node (`docs/spec/shafts.md`): drawn in screen space after its
+    /// layer group, cut by what's on layers in front; nothing in the scene itself. World pass
+    /// only.
+    Shaft(crate::shafts::Shaft),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,22 +236,28 @@ impl Pass {
 
 /// What the world pass looks at: `center` is shown at the viewport's middle, `zoom` times
 /// bigger (usually from the engine's camera), with the camera `distance` in front of the
-/// playfield plane (depth 0) for perspective layer groups ([`crate::groups::LayerGroup::depth`]).
+/// playfield plane (depth 0) for perspective layer groups ([`crate::groups::LayerGroup::depth`]),
+/// turned by `rotation` (3b-C step 5).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub center: (f64, f64),
     pub zoom: f64,
     /// In world units; perspective needs it above 0 and finite. None, the default, is flat.
     pub distance: Option<f64>,
+    /// The camera's roll in radians about `center` (`DECISIONS.md`, "3b-C step 5"): positive
+    /// turns the camera clockwise, so the world turns counterclockwise on screen. The world pass
+    /// and every layer group turn by it; the screen pass stays upright. 0 is level.
+    pub rotation: f64,
 }
 
 impl View {
-    /// Looking at `center`, `zoom` times bigger, with no distance (the flat view).
+    /// Looking at `center`, `zoom` times bigger, with no distance (the flat view), level.
     pub const fn new(center: (f64, f64), zoom: f64) -> View {
         View {
             center,
             zoom,
             distance: None,
+            rotation: 0.0,
         }
     }
 
@@ -253,19 +270,48 @@ impl View {
         }
     }
 
-    /// The map from world units to logical viewport pixels.
+    /// The map from world units to logical viewport pixels: the world turned by −`rotation`
+    /// about `center` and scaled by `zoom`, `center` at the viewport's middle.
     pub fn matrix(&self, viewport: (f64, f64)) -> Affine {
         let z = self.zoom;
+        let (s, c) = if self.rotation == 0.0 {
+            (0.0, 1.0)
+        } else {
+            (
+                engine_core::math::sin(self.rotation),
+                engine_core::math::cos(self.rotation),
+            )
+        };
+        let (cx, cy) = self.center;
         Affine {
             m: [
-                z,
-                0.0,
-                0.0,
-                z,
-                viewport.0 / 2.0 - self.center.0 * z,
-                viewport.1 / 2.0 - self.center.1 * z,
+                z * c,
+                -z * s,
+                z * s,
+                z * c,
+                viewport.0 / 2.0 - z * (c * cx + s * cy),
+                viewport.1 / 2.0 - z * (-s * cx + c * cy),
             ],
         }
+    }
+
+    /// The axis-aligned world rectangle the view shows of a `viewport`: (left, top, right,
+    /// bottom). Turned, it is the box around the turned viewport, so it covers every corner.
+    pub fn world_bounds(&self, viewport: (f64, f64)) -> (f64, f64, f64, f64) {
+        let (s, c) = (
+            engine_core::math::sin(self.rotation).abs(),
+            engine_core::math::cos(self.rotation).abs(),
+        );
+        let half = (
+            (c * viewport.0 + s * viewport.1) / (2.0 * self.zoom),
+            (s * viewport.0 + c * viewport.1) / (2.0 * self.zoom),
+        );
+        (
+            self.center.0 - half.0,
+            self.center.1 - half.1,
+            self.center.0 + half.0,
+            self.center.1 + half.1,
+        )
     }
 }
 
@@ -284,6 +330,8 @@ pub struct DrawItem {
     pub gi: Option<crate::gi::GiNode>,
     pub outline: Option<crate::halo::Outline>,
     pub glow: Option<crate::halo::Glow>,
+    /// Its gloss, for highlights on its normal-mapped texels ([`crate::light::Gloss`]).
+    pub gloss: Option<crate::light::Gloss>,
     /// Its Z down the tree ([`Scene::set_z`]; none where nothing above it set one), interpolated,
     /// and at the previous and current steps.
     pub z: Option<f64>,
@@ -341,6 +389,7 @@ struct Node {
     gi: Option<crate::gi::GiNode>,
     outline: Option<crate::halo::Outline>,
     glow: Option<crate::halo::Glow>,
+    gloss: Option<crate::light::Gloss>,
     previous: Transform,
     current: Transform,
     /// Z toward the far side (none unless set), at the previous and current steps.
@@ -464,6 +513,7 @@ impl Scene {
             gi: None,
             outline: None,
             glow: None,
+            gloss: None,
             previous: transform,
             current: transform,
             z_previous: None,
@@ -531,6 +581,19 @@ impl Scene {
             gi.check()?;
         }
         Ok(self.update(handle, |n| n.gi = gi))
+    }
+
+    /// Sets or clears a node's gloss (checked by [`crate::light::Gloss::check`]; none shows no
+    /// highlight). Ok(false) for a stale handle.
+    pub fn set_gloss(
+        &mut self,
+        handle: NodeId,
+        gloss: Option<crate::light::Gloss>,
+    ) -> Result<bool, String> {
+        if let Some(gloss) = gloss {
+            gloss.check()?;
+        }
+        Ok(self.update(handle, |n| n.gloss = gloss))
     }
 
     /// Sets or clears a node's outline (checked by [`crate::halo::Outline::check`]); sprites and
@@ -861,7 +924,10 @@ impl Scene {
             let sort_root = node.sort_root.unwrap_or(node.parent.is_none());
             let unit = unit.or(if sort_root { Some(point) } else { None });
             // Groups draw nothing, and the screen pass is never lit or bent.
-            let world_only = matches!(node.visual, Visual::Light(_) | Visual::Distortion(_));
+            let world_only = matches!(
+                node.visual,
+                Visual::Light(_) | Visual::Distortion(_) | Visual::Water(_) | Visual::Shaft(_)
+            );
             let light = world_only && pass == Pass::Screen;
             if node.visual != Visual::Group && !light {
                 items.push(DrawItem {
@@ -876,6 +942,7 @@ impl Scene {
                     gi: node.gi,
                     outline: node.outline,
                     glow: node.glow,
+                    gloss: node.gloss,
                     z,
                     z_previous: zs.1,
                     z_current: zs.2,
@@ -933,6 +1000,13 @@ impl Scene {
             ),
             zoom: f64::lerp(&self.view_previous.zoom, &self.view_current.zoom, alpha),
             distance,
+            // The angles as set, blended straight: a game turning past a full turn sets the
+            // next angle on from the last, or teleports the view.
+            rotation: f64::lerp(
+                &self.view_previous.rotation,
+                &self.view_current.rotation,
+                alpha,
+            ),
         };
         Frame {
             world: self.pass_frame(

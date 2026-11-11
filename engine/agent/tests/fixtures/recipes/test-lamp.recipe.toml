@@ -1,0 +1,13 @@
+# A test recipe for the minimal bible, drawn in code: placeholder words, not game content.
+format = 1
+id = "test-lamp"
+kind = "image"
+class = "prop"
+route = "code"
+brief = "A hanging lamp with three arms."
+seed = 3
+gpu_seconds = 5
+
+[code]
+function = "test_art::lamp"
+params = { arms = 3, glow = 0.5, label = "east", lit = true, rings = [1, 2] }

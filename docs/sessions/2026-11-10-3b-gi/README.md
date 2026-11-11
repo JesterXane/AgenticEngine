@@ -4,6 +4,38 @@ Saved at the owner's request before moving the 3b-GI session to the GPU dev box.
 
 Read `CLAUDE.md`, `SPEC.md` and `DECISIONS.md` first, as always. This note only says where 3b-GI stands, what's next, and what didn't travel with the repo.
 
+## Update, Nov 10 evening, on the GPU box (RTX 5070 Ti)
+
+This section supersedes the state described below where they differ.
+
+- **All four techniques are built, each untested:**
+  - particles;
+  - water (3a96f25 to ebe0f67);
+  - gloss and glint sprites (e801cc2 to f80ea1d);
+  - occluded light shafts (0808eb7 to f0572c1).
+
+  Each has its owner's choices in `DECISIONS.md` and a spec in `docs/spec/`.
+- **The demo document** (same link) is at **version 5**. It covers:
+  - the techniques and their close-ups;
+  - re-rendered stills and light views, and a re-rendered 39 s video;
+  - GI costs measured on the RTX 5070 Ti.
+- **Reviews:** three independent reviews against `docs/demo-checklist.md` ran.
+  - The owner chose to fix every placement and layering problem and record the rest (`DECISIONS.md`, "Glassworks version 5 review fixes").
+  - The fixes are in c2cd94d, dad5eb1 and 6d6a2d5. The art-only findings are under the document's Known limits.
+  - A third review followed; its placement fixes are in 6d6a2d5, and its art-only findings are under Known limits.
+  - No fourth review has run.
+- **ffmpeg 9.0.2** is installed with winget. It isn't on PATH for the shells. Its binary is at `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.2-full_build\bin\ffmpeg.exe`.
+- **Encoding:** use `-crf 19 -preset slow`. It keeps the video near 10 MB, under the artifact's 15 MB file limit; crf 16 made 16.8 MB.
+- **Frames tool:** it renders about 0.56 s a frame, so run it in pieces of at most 800 frames.
+- **GPU timings:** ComfyUI may share the GPU, so check `nvidia-smi` before quoting GI timings.
+- **Tests owed, added since the list below:**
+  - `engine/render/tests/water.rs`, `glint.rs` and `shafts.rs`;
+  - the gloss tests in `light.rs`, and the 152-byte instance in `batch.rs`;
+  - six more `gpu.rs` tests;
+  - the glassworks level tests for water, glints, shafts, the raft and stone, and the hall's brick.
+- **A likely failure:** `the_playfield_wall_stands_over_the_hall_and_the_colour_room_only` predates the furnace room's own brick wall (WALL_LAYER) and will probably fail.
+- **Not done:** the web build's renders. The web shots tool hasn't been retried here.
+
 ## Branch and state
 
 - **Branch:** `phase-1-rust`. The last commit when this was written was `752720d` ("Record the owner's water reflection decisions").

@@ -71,7 +71,7 @@ Eight layers. Full tables with source files are in the research doc's "Engine bl
 4. **Juice and FX:** particle emitters, splats, puddles, liquid, screen effects, spectacle kit.
 5. **Physics:** pixel-precise platformer movement (solids and actors), hitboxes and hurtboxes, broadphase grid, light rigid bodies, the XPBD soft-body engine (`engine/gore` from Meat Grinder) for ragdolls, tearing and liquid.
 6. **Audio:** buses and mixer, synth primitives, formant voices, positional sound, held loops, look-ahead sequencer, adaptive music, file playback.
-7. **Behavior:** decision systems (behavior trees, utility AI, planning), pathfinding, a neural-net brain system trained offline.
+7. **Behavior:** decision systems (behavior trees, utility AI, planning), pathfinding, a neural-net brain system trained offline. **Decided** (Nov 10): the neural-net brain is Living Minds, whose parts a game can use separately (`DECISIONS.md`, "Living Minds joins track G").
 8. **Agent layer:** style bible as data, asset recipes and model-asset pipeline, critics, contact sheets and screenshots, solvability checks, and a tool server agents can call.
 
 Genre packs on top: runner (from Meat Grinder), platformer, RPG, simulation.

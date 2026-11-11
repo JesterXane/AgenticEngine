@@ -1,0 +1,35 @@
+[package]
+name = "engine-minds"
+version = "0.1.0"
+description = "Living Minds: NPC minds a game can use in parts (track G); state, systems and the reference mind, with no neural network"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# `Pcg32` for the fixed test stream, and xxh3 to fold timing into a key.
+engine-core = { path = "../core" }
+# Its parts are ECS components and system sets, an exception to track G's ECS-free module crates
+# (`DECISIONS.md`, "Living Minds joins track G").
+engine-ecs = { path = "../ecs" }
+# Approved Nov 10, pinned exactly (`DECISIONS.md`, "Living Minds joins track G"): OS entropy, and
+# the ChaCha generator every NPC's stream is drawn from.
+getrandom = "=0.4.3"
+rand_chacha = { version = "=0.10.0", default-features = false }
+
+# getrandom won't build for wasm32-unknown-unknown until a crate turns on `wasm_js` (its README,
+# "WebAssembly support"); the engine's web builds already use wasm-bindgen.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "=0.4.3", features = ["wasm_js"] }
+
+[features]
+# Developer-only: records the entropy each reseed used, and plays a recording back. Off by
+# default, and never turned on for a shipped build (the spec's R2).
+capture = []
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
+
+[[test]]
+name = "capture"
+required-features = ["capture"]

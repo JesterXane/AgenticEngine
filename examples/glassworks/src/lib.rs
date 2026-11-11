@@ -22,17 +22,20 @@ use engine_render::color::Color;
 use engine_render::finish::{Finish, Vignette};
 use engine_render::fog::{Fog, FogRange};
 use engine_render::gi::{Gi, GiDomain, GiNode, GiPreset, GiSky, Occlusion};
+use engine_render::glint::Glint;
 use engine_render::gpu::Gpu;
 use engine_render::groups::LayerGroup;
 use engine_render::image::Image;
-use engine_render::light::{Light, LightRange, PointLight, Ray};
+use engine_render::light::{Gloss, Light, LightRange, PointLight, Ray};
 use engine_render::particles::{Emitter, Spawn};
 use engine_render::renderer::Renderer;
 use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+use engine_render::shafts::Shaft;
 use engine_render::shapes::{Paint, Part, Path, Shape, Spread, Stop};
 use engine_render::transform::Transform;
+use engine_render::water::{Ripples, Water};
 
-/// The logical viewport, and the window's size at 2× (1920×1080).
+/// The logical viewport, and the window's size at 2Ã— (1920Ã—1080).
 pub const VIEWPORT: (f64, f64) = (960.0, 540.0);
 pub const SIZE: (u32, u32) = (1920, 1080);
 /// The step, 60 a second.
@@ -42,7 +45,10 @@ pub const STEP: f64 = 1.0 / 60.0;
 /// furnace and the cistern. The colour room's hold sits right of its room's middle, so the
 /// stained-glass screen is in view and the furnace's light inside GI's margin, where it reaches the
 /// room (lights beyond the margin add nothing).
-pub const SCREENS: [f64; 4] = [-1440.0, -240.0, 480.0, 1440.0];
+/// The furnace's hold sits right enough that no sliver of the stained-glass screen shows at its
+/// left edge. The pale blocks at the hall's right edge and the cistern's left are the floor
+/// stepping up between rooms ([`floor_at`]), meant to run out of frame.
+pub const SCREENS: [f64; 4] = [-1440.0, -240.0, 510.0, 1440.0];
 pub const SCREEN_NAMES: [&str; 4] = ["skylight hall", "colour room", "furnace", "cistern"];
 
 /// How long the camera holds each screen, and pans between neighbours, in seconds.
@@ -65,6 +71,10 @@ pub const WALL_BRICK: f64 = 128.0;
 pub const ROCK_LIT: f32 = 0.85;
 /// The hall's pale slabs take less, so they read as pale stone.
 pub const SLAB_LIT: f32 = 0.95;
+/// How much the playfield's own wall (brick and plaster) takes GI's light: nearly all, so a
+/// pocket GI leaves dark (under the hall's slabs, below the colour room's racks) keeps a dim trace
+/// of its own paint rather than going black.
+pub const WALL_LIT: f32 = 0.95;
 /// The daylight the sky up each skylight emits into GI.
 pub const DAYLIGHT: Color = Color {
     r: 1.0,
@@ -112,6 +122,25 @@ pub const FURNACE_MOUTH: ((f64, f64), (f64, f64)) = ((290.0, 410.0), (60.0, 150.
 pub const PIPE_AT: (f64, f64) = (FURNACE_MOUTH.0.0 - 210.0, FURNACE_MOUTH.1.1 - 30.0);
 /// How far along the blowpipe its stand holds it.
 pub const PIPE_STAND_AT: f64 = 40.0;
+/// The blowpipe's length: from the gather into the furnace's mouth, past its lip.
+pub const PIPE_LENGTH: f64 = 215.0;
+/// The raft's drift: its middle and how far it swings either way. It swings more than 150 so the
+/// lantern crosses the held view, and stays left of the stone at [`RAFT_STONE`].
+pub const RAFT_REACH: (f64, f64) = (1360.0, 160.0);
+/// Water glints fade out over this many world units toward what stands in or floats on the water.
+pub const GLINT_CLEAR_FADE: f64 = 40.0;
+/// How far the hall's roof-crack beams lean from straight down, in radians, as its skylights'
+/// dusty rays do.
+pub const CRACK_LEAN: f64 = 0.12;
+/// The raft's half length.
+pub const RAFT_HALF: f64 = 60.0;
+/// The stone right of the lantern at the cistern's hold: its middle and size.
+pub const RAFT_STONE: (f64, f64) = (1640.0, 110.0);
+/// The big stone out of the water at the cistern's right end: its middle and size.
+pub const BIG_STONE: (f64, f64) = (1810.0, 170.0);
+/// The hall's pale slabs, each its middle and top, on pedestals half [`SLAB_LEG_HALF`] wide.
+pub const HALL_SLABS: [(f64, f64); 3] = [(-1780.0, 118.0), (-1460.0, 96.0), (-1120.0, 126.0)];
+pub const SLAB_LEG_HALF: f64 = 55.0;
 
 /// Coloured bounce, staged where direct light can't reach: a kiln wall right of the furnace,
 /// short of the ceiling, shades the corner behind it from the fire; a glazed ceiling above it,
@@ -119,14 +148,116 @@ pub const PIPE_STAND_AT: f64 = 40.0;
 pub const KILN_WALL_AT: f64 = 760.0;
 /// How far short of the ceiling the kiln wall stops.
 pub const KILN_WALL_GAP: f64 = 90.0;
-/// The glazed ceiling's middle and half width.
-pub const GLAZED_CEILING: (f64, f64) = (900.0, 200.0);
+/// The glazed ceiling's middle and half width, ending short of the cistern.
+pub const GLAZED_CEILING: (f64, f64) = (845.0, 145.0);
 
 /// The furnace's light: above its mouth, so it comes down through the stained glass.
 pub const FURNACE_LIGHT: (f64, f64) = (350.0, -60.0);
-/// Where the water stands: the hall's pool and the cistern, x from and to, and its surface.
-pub const POOL: (f64, f64, f64) = (-1920.0, -980.0, 150.0);
-pub const CISTERN: (f64, f64, f64) = (1000.0, 1920.0, 205.0);
+/// Where the water stands: the hall's pool and the cistern, x from and to, and its surface; each
+/// from or to an end wall's inner face, so no water lies over its rock.
+pub const POOL: (f64, f64, f64) = (-1890.0, -980.0, 150.0);
+pub const CISTERN: (f64, f64, f64) = (CISTERN_PIER_AT.1, 1890.0, 205.0);
+/// The rock pier between the furnace room and the cistern, x from and to: it ends the furnace
+/// room's brick and the glaze, and the cistern's wall lamp hangs on its face, so the lamp moves
+/// with the playfield rather than sliding across the back wall in a pan.
+pub const CISTERN_PIER_AT: (f64, f64) = (990.0, 1110.0);
+/// How deep each water's surface reaches, as its mesh does.
+pub const WATER_DEPTH: f64 = 800.0;
+/// The water surfaces' looks (`docs/spec/water.md`), my judgment for this level: the hall's pool
+/// pale and lively under the daylight, the cistern darker, stiller and a clearer mirror.
+pub const POOL_WATER: Water = Water {
+    size: (0.0, WATER_DEPTH),
+    strength: 0.5,
+    fade: 140.0,
+    tint: Color {
+        r: 0.82,
+        g: 0.92,
+        b: 1.0,
+        a: 1.0,
+    },
+    gloss: 0.03,
+    ripples: Ripples {
+        amplitude: 2.5,
+        wavelength: 70.0,
+        speed: 30.0,
+        seed: 11,
+    },
+};
+/// Glints and gloss (`docs/spec/glints.md`), my judgment for this level: wet stone with a broad,
+/// soft sheen; small slow glints on the bottles' shoulders; and quicker, smaller ones along the
+/// water, dark between twinkles.
+pub const STONE_GLOSS: Gloss = Gloss {
+    strength: 0.6,
+    sharpness: 18.0,
+};
+pub const BOTTLE_GLINT: Glint = Glint {
+    size: 26.0,
+    color: Color {
+        r: 2.5,
+        g: 2.5,
+        b: 2.5,
+        a: 1.0,
+    },
+    rate: 0.6,
+    low: 0.2,
+    seed: 0,
+};
+pub const WATER_GLINT: Glint = Glint {
+    size: 20.0,
+    color: Color {
+        r: 2.7,
+        g: 2.85,
+        b: 3.0,
+        a: 1.0,
+    },
+    rate: 0.9,
+    low: 0.15,
+    seed: 0,
+};
+/// Light shafts (`docs/spec/shafts.md`), my judgment for this level: cool daylight from the
+/// skylights reaching most of the way down, and a warmer, shorter glow from the furnace.
+pub const DAYLIGHT_SHAFT: Shaft = Shaft {
+    color: Color {
+        r: 0.85,
+        g: 0.9,
+        b: 1.0,
+        a: 1.0,
+    },
+    strength: 0.6,
+    radius: 40.0,
+    length: 0.9,
+    decay: 0.985,
+};
+pub const FURNACE_SHAFT: Shaft = Shaft {
+    color: Color {
+        r: 1.0,
+        g: 0.55,
+        b: 0.2,
+        a: 1.0,
+    },
+    strength: 0.5,
+    radius: 50.0,
+    length: 0.7,
+    decay: 0.98,
+};
+pub const CISTERN_WATER: Water = Water {
+    size: (0.0, WATER_DEPTH),
+    strength: 0.6,
+    fade: 200.0,
+    tint: Color {
+        r: 0.75,
+        g: 0.88,
+        b: 0.95,
+        a: 1.0,
+    },
+    gloss: 0.008,
+    ripples: Ripples {
+        amplitude: 1.0,
+        wavelength: 120.0,
+        speed: 12.0,
+        seed: 12,
+    },
+};
 
 const SKY: MeshId = MeshId(1);
 const CLIFF: MeshId = MeshId(2);
@@ -163,6 +294,7 @@ const SKY_PATCH: MeshId = MeshId(37);
 const GLAZE: MeshId = MeshId(38);
 const KILN_WALL: MeshId = MeshId(39);
 const BEAM: MeshId = MeshId(40);
+const CISTERN_PIER: MeshId = MeshId(41);
 
 const SOFT: TextureId = TextureId(1);
 const STONE: TextureId = TextureId(2);
@@ -229,8 +361,9 @@ pub fn flythrough_at(k: usize) -> ((f64, f64), f64) {
 
 /// Where the raft is at `time`: it drifts back and forth across the cistern, crossing the middle at
 /// the cistern's hold, so its lantern moves across the held view (Q8: a moving light settling).
+/// It stays left of the stone beside it ([`RAFT_REACH`]): its right end stops short of the stone.
 pub fn raft_at(time: f64) -> (f64, f64) {
-    let x = 1440.0 + 230.0 * math::sin((time - hold_time(3)) * 0.45);
+    let x = RAFT_REACH.0 + RAFT_REACH.1 * math::sin((time - hold_time(3)) * 0.45);
     (x, CISTERN.2 - 4.0 + 2.0 * math::sin(time * 1.3))
 }
 
@@ -519,10 +652,10 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         ),
         // The back wall, in its own group's world: brick tiles are sprites over it; this is the
         // plaster behind, whole: the sky and the cliff show only through the skylights.
-        // The furnace's side port, in the dome's left flank, relative to its base there.
+        // The furnace's side port, in the dome's left flank, relative to its base there: wholly
+        // inside the flank, so the dome's outline runs unbroken past it.
         (FURNACE_PORT, {
-            let quad =
-                Path::polygon(&[(-2.0, -112.0), (16.0, -112.0), (16.0, -62.0), (-2.0, -62.0)]);
+            let quad = Path::polygon(&[(5.0, -112.0), (19.0, -112.0), (19.0, -62.0), (5.0, -62.0)]);
             Shape {
                 parts: vec![Part::fill(
                     quad,
@@ -567,6 +700,17 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             }
             Shape { parts, pen: None }
         }),
+        // The pier between the furnace room and the cistern, floor to ceiling.
+        (
+            CISTERN_PIER,
+            rect(
+                CISTERN_PIER_AT.0,
+                -800.0,
+                CISTERN_PIER_AT.1,
+                800.0,
+                down(-300.0, 300.0, [0.16, 0.15, 0.15], [0.05, 0.05, 0.06]),
+            ),
+        ),
         // A rough timber, 1 long and 22 thick, stretched and turned in the near layer.
         (
             BEAM,
@@ -872,7 +1016,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             rect(
                 0.0,
                 -1.5,
-                190.0,
+                PIPE_LENGTH,
                 1.5,
                 Paint::Solid(Color::linear(0.12, 0.12, 0.13, 1.0)),
             ),
@@ -890,9 +1034,9 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         (
             RAFT,
             rect(
-                -60.0,
+                -RAFT_HALF,
                 -6.0,
-                60.0,
+                RAFT_HALF,
                 6.0,
                 down(-6.0, 6.0, [0.30, 0.20, 0.12], [0.12, 0.08, 0.05]),
             ),
@@ -953,7 +1097,8 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
                 POOL.2,
                 POOL.1,
                 800.0,
-                down(POOL.2 as f32, 300.0, [0.20, 0.32, 0.38], [0.04, 0.08, 0.12]),
+                // Pale and lively under the daylight, darkening with depth.
+                down(POOL.2 as f32, 300.0, [0.50, 0.62, 0.68], [0.12, 0.18, 0.24]),
             ),
         ),
         (
@@ -985,26 +1130,32 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         (
             SLAB_LEG,
             rect(
-                -55.0,
+                -SLAB_LEG_HALF,
                 0.0,
-                55.0,
+                SLAB_LEG_HALF,
                 1.0,
                 down(0.0, 1.0, [0.46, 0.44, 0.41], [0.24, 0.23, 0.22]),
             ),
         ),
         (
+            // The stone lip that holds the hall's pool at its right end (its surface stands above
+            // the next room's floor), stepping down to that floor; from the water's edge, so none
+            // lies over it.
             STEPS,
-            shape(
-                &[
-                    (-990.0, 176.0),
-                    (-960.0, 176.0),
-                    (-960.0, 196.0),
-                    (-940.0, 196.0),
-                    (-940.0, 230.0),
-                    (-990.0, 230.0),
-                ],
-                down(170.0, 230.0, [0.32, 0.31, 0.29], [0.14, 0.14, 0.15]),
-            ),
+            {
+                let (edge, top) = (POOL.1 as f32, POOL.2 as f32 - 8.0);
+                shape(
+                    &[
+                        (edge, top),
+                        (edge + 24.0, top),
+                        (edge + 24.0, 196.0),
+                        (-940.0, 196.0),
+                        (-940.0, 240.0),
+                        (edge, 240.0),
+                    ],
+                    down(170.0, 230.0, [0.32, 0.31, 0.29], [0.14, 0.14, 0.15]),
+                )
+            },
         ),
     ];
     for (id, s) in shapes {
@@ -1025,9 +1176,10 @@ pub fn groups() -> Vec<LayerGroup> {
     back.parallax = (PARALLAX[1], PARALLAX[1]);
     back.ambient_occlusion.strength = 0.4;
     let mut play = LayerGroup::new(-50..=50);
-    // Ambient occlusion from GI's field (3b-GI M8), a strength chosen by eye.
-    play.ambient_occlusion.strength = 1.0;
-    play.ambient_occlusion.radius = 90.0;
+    // Ambient occlusion from GI's field (3b-GI M8), a strength chosen by eye: short of full, so
+    // pockets under the hall's slabs keep some light.
+    play.ambient_occlusion.strength = 0.6;
+    play.ambient_occlusion.radius = 70.0;
     let mut near = LayerGroup::new(NEAR_LAYER - 5..=NEAR_LAYER + 5);
     near.parallax = (PARALLAX[3], PARALLAX[3]);
     // Close to the camera, so well out of focus.
@@ -1073,6 +1225,18 @@ impl Build<'_> {
         self.mesh_tinted(layer, mesh, at, Color::WHITE, node)
     }
 
+    /// A water surface over `(from, to, surface)`, its top edge on the surface, on the water's
+    /// layer; `look` gives everything but its width.
+    fn water(&mut self, (from, to, surface): (f64, f64, f64), look: Water) {
+        let water = Water {
+            size: (to - from, look.size.1),
+            ..look
+        };
+        let at = Transform::at(from, surface);
+        self.scene
+            .add(Pass::World, None, WATER_LAYER, Visual::Water(water), at);
+    }
+
     fn mesh_tinted(
         &mut self,
         layer: i32,
@@ -1108,6 +1272,61 @@ impl Build<'_> {
             .add(Pass::World, None, layer, visual, Transform::at(at.0, at.1));
         self.scene.set_lit(node, 0.0);
         node
+    }
+
+    /// A small lamp on a wall bracket at `at`, glowing, its light `light` (a point light 380 across).
+    fn wall_lamp(&mut self, at: (f64, f64), light: Color) {
+        let holder = Visual::Mesh {
+            mesh: BRACKET,
+            tint: Color::WHITE,
+        };
+        let bracket_at = Transform {
+            translation: (at.0 - 18.0, at.1 - 20.0),
+            rotation: 0.0,
+            scale: (1.2, 1.2),
+        };
+        let bracket = self
+            .scene
+            .add(Pass::World, None, PROP_LAYER - 1, holder, bracket_at);
+        self.scene
+            .set_gi(bracket, Some(GiNode::none()))
+            .expect("a valid GI node");
+        let small = Visual::Mesh {
+            mesh: LANTERN,
+            tint: Color::linear(2.4, 1.7, 0.8, 1.0),
+        };
+        let small_at = Transform {
+            translation: at,
+            rotation: 0.0,
+            scale: (0.5, 0.5),
+        };
+        let small = self
+            .scene
+            .add(Pass::World, None, PROP_LAYER, small, small_at);
+        self.scene
+            .set_gi(small, Some(GiNode::none()))
+            .expect("a valid GI node");
+        self.scene
+            .set_glow(
+                small,
+                Some(engine_render::halo::Glow::new(
+                    Color::glow(0.9, 0.6, 0.25),
+                    18.0,
+                )),
+            )
+            .expect("a valid glow");
+        self.scene.set_lit(small, 0.0);
+        let lamp = self.glow(PROP_LAYER, at, 16.0, [1.2, 0.8, 0.35]);
+        self.scene
+            .set_gi(lamp, Some(GiNode::none()))
+            .expect("a valid GI node");
+        self.scene.add(
+            Pass::World,
+            None,
+            PROP_LAYER,
+            Visual::Light(Light::Point(PointLight::new(light, 380.0, 60.0))),
+            Transform::at(at.0, at.1),
+        );
     }
 
     /// A wisp of soft art at `at`, `size`, turned `rotation`: as GI's medium (its coverage a
@@ -1182,6 +1401,51 @@ impl Build<'_> {
         self.scene
             .set_gi(node, Some(GiNode::none()))
             .expect("a valid GI node");
+        // Wet stone catches the light (`docs/spec/glints.md`).
+        self.scene
+            .set_gloss(node, Some(STONE_GLOSS))
+            .expect("a valid gloss");
+    }
+
+    /// Glints along a water surface `(from, to, surface)`, every `step` units, just above its
+    /// mesh, so the water mirrors them too; none within `clear` (x from and to), where something
+    /// stands in or floats on the water, and fading out over [`GLINT_CLEAR_FADE`] toward it, so one
+    /// the drifting raft nears dims rather than vanishing from one frame to the next.
+    fn water_glints(
+        &mut self,
+        (from, to, surface): (f64, f64, f64),
+        step: f64,
+        seed: u32,
+        clear: &[(f64, f64)],
+    ) {
+        let mut k = 0;
+        let mut x = from + step / 2.0;
+        while x < to {
+            // Off the even spacing a little, from fixed noise.
+            let shift = (noise(x, surface, 1.0, seed) * 2.0 - 1.0) * step * 0.3;
+            let at_x = x + shift;
+            let glint_seed = seed + k;
+            k += 1;
+            x += step;
+            // How far outside the nearest clear range, 0 inside one.
+            let gap = clear
+                .iter()
+                .map(|(a, b)| (a - at_x).max(at_x - b).max(0.0))
+                .fold(f64::MAX, f64::min);
+            if gap <= 0.0 {
+                continue;
+            }
+            let fade = (gap / GLINT_CLEAR_FADE).min(1.0) as f32;
+            let c = WATER_GLINT.color;
+            let glint = Glint {
+                seed: glint_seed,
+                color: Color::linear(c.r * fade, c.g * fade, c.b * fade, c.a),
+                ..WATER_GLINT
+            };
+            let at = Transform::at(at_x, surface - 1.0);
+            self.scene
+                .add(Pass::World, None, WATER_LAYER + 1, Visual::Glint(glint), at);
+        }
     }
 
     /// Brick tiles of `side` on `layer`, tinted `tint`, across `xs` and `ys`, where `keep` says:
@@ -1217,6 +1481,9 @@ impl Build<'_> {
                     self.scene
                         .set_gi(node, Some(GiNode::none()))
                         .expect("a valid GI node");
+                    if layer == WALL_LAYER {
+                        self.scene.set_lit(node, WALL_LIT);
+                    }
                 }
                 x += side;
             }
@@ -1325,11 +1592,13 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     // The playfield's own wall over the hall and the colour room, up to the stained-glass screen:
     // it takes the playfield's GI, so the shafts and the tinted pools land on it. Brick over the
     // hall, whole (the sky shows only through the skylights); pale plaster in the colour room.
-    b.mesh(PLASTER_LAYER, PLASTER, (0.0, 0.0), Some(GiNode::none()));
+    let plaster = b.mesh(PLASTER_LAYER, PLASTER, (0.0, 0.0), Some(GiNode::none()));
+    b.scene.set_lit(plaster, WALL_LIT);
     let wall_tint = Color::linear(0.9, 0.9, 0.9, 1.0);
     b.bricks(
         WALL_LAYER,
-        ((-1920.0, SCREEN_WALL.0), (-260.0, 300.0)),
+        // From behind the end wall, so the last whole tile ends where the plaster starts.
+        ((-1984.0, SCREEN_WALL.0), (-260.0, 300.0)),
         WALL_BRICK,
         wall_tint,
         |x, y| {
@@ -1378,7 +1647,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
             .expect("a valid GI node");
         b.scene.set_lit(sky, 0.0);
     }
-    for (x, y) in [(-1780.0, 118.0), (-1460.0, 96.0), (-1120.0, 126.0)] {
+    for (x, y) in HALL_SLABS {
         let slab = b.mesh(ROCK_LAYER, PALE_SLAB, (x, y), Some(pale));
         // Pale stone, seen as such rather than as GI's dark rock inside.
         b.scene.set_lit(slab, SLAB_LIT);
@@ -1442,8 +1711,18 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     .into_iter()
     .enumerate()
     {
+        // Each ends at the first surface it meets: a slab's top or the pool.
+        let top = ceiling_at(x) - 10.0;
+        let (lean, down) = (math::sin(CRACK_LEAN), math::cos(CRACK_LEAN));
+        let reach = |surface: f64| (surface - top) / down;
+        let length = HALL_SLABS
+            .iter()
+            .map(|(sx, sy)| (sx, reach(sy - 10.0)))
+            .filter(|(sx, t)| (x + t * lean - **sx).abs() < 90.0)
+            .map(|(_, t)| t)
+            .fold(reach(POOL.2), f64::min);
         let crack = Ray {
-            length: 520.0,
+            length,
             widths: (width, width * 3.0),
             softness: 0.9,
             color: Color::linear(1.2, 1.35, 1.6, 1.0),
@@ -1453,8 +1732,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
             density: if NATIVE_MEDIA { 0.002 } else { 0.0 },
         };
         let at = Transform {
-            translation: (x, ceiling_at(x) - 10.0),
-            rotation: std::f64::consts::FRAC_PI_2 - 0.12,
+            translation: (x, top),
+            rotation: std::f64::consts::FRAC_PI_2 - CRACK_LEAN,
             scale: (1.0, 1.0),
         };
         b.scene.add(
@@ -1471,6 +1750,28 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         };
         b.scene
             .add(Pass::World, None, PROP_LAYER, Visual::Ray(seen), at);
+        // The crack itself: a slit of sky through the ceiling where the beam starts, leaning
+        // with it, wholly inside the rock (its bottom above the ceiling's underside across it).
+        let bottom = (0..=4)
+            .map(|j| ceiling_at(x - width / 2.0 + width * j as f64 / 4.0))
+            .fold(f64::MAX, f64::min)
+            - 0.5;
+        let slit = Visual::Mesh {
+            mesh: SKY_PATCH,
+            tint: Color::WHITE,
+        };
+        let slit_at = Transform {
+            translation: (x - width / 2.0, bottom),
+            rotation: -CRACK_LEAN,
+            scale: (width, 0.12),
+        };
+        let slit = b
+            .scene
+            .add(Pass::World, None, ROCK_LAYER + 1, slit, slit_at);
+        b.scene
+            .set_gi(slit, Some(GiNode::none()))
+            .expect("a valid GI node");
+        b.scene.set_lit(slit, 0.0);
     }
     // Dust motes drifting through the hall, lit by the shafts they cross.
     let motes = Emitter {
@@ -1504,13 +1805,23 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Transform::at(SCREENS[0], ceiling_at(SCREENS[0]) + 260.0),
     );
     // The pool: what the eye sees, and a faint medium that dims light crossing it.
-    b.mesh_tinted(
+    let pool = b.mesh_tinted(
         WATER_LAYER,
         WATER_POOL,
         (0.0, 0.0),
         Color::linear(1.0, 1.0, 1.0, 0.55),
         Some(GiNode::none()),
     );
+    // Pale under the daylight: part of its own paint shows wherever GI's light is dim.
+    b.scene.set_lit(pool, 0.85);
+    // And its surface: the hall mirrored in it, rippling in the daylight.
+    b.water(POOL, POOL_WATER);
+    // None on the slabs' pedestals, which stand in it.
+    let pedestals: Vec<(f64, f64)> = HALL_SLABS
+        .iter()
+        .map(|(x, _)| (x - SLAB_LEG_HALF - 10.0, x + SLAB_LEG_HALF + 10.0))
+        .collect();
+    b.water_glints(POOL, 90.0, 300, &pedestals);
 
     // 2, the colour room: racks of coloured bottles, and the stained glass in the partition.
     let bottle_colors = [
@@ -1550,7 +1861,8 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
             n += 1;
             // Each bottle its own height, width and place, from fixed noise.
             let jitter = |seed: u32| noise(n as f64 * 7.3, rack, 1.0, seed) * 2.0 - 1.0;
-            let x = rack - 105.0 + 30.0 * k as f64 + 5.0 * jitter(11);
+            // Clear of the brackets' posts at the shelf's ends, which hang into the row below.
+            let x = rack - 91.0 + 26.0 * k as f64 + 5.0 * jitter(11);
             let scale = (1.0 + 0.15 * jitter(12), 1.05 + 0.25 * jitter(13));
             let glass = GiNode::occluder(Occlusion::Transmittance)
                 .albedo(Color::linear(c[0], c[1], c[2], 1.0));
@@ -1569,6 +1881,19 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
                 .expect("a valid GI node");
             // Glass in GI reads as rock inside; it shows its own colour, as backlit glass does.
             b.scene.set_lit(handle, 0.7);
+            // A glint on its right shoulder, as the furnace's light catches it.
+            let glint = Glint {
+                seed: 100 + n as u32,
+                ..BOTTLE_GLINT
+            };
+            let shoulder = Transform::at(x + 5.0 * scale.0, y - 4.0 - 22.0 * scale.1);
+            b.scene.add(
+                Pass::World,
+                None,
+                GLASS_LAYER,
+                Visual::Glint(glint),
+                shoulder,
+            );
         }
     }
     for pane in PANES {
@@ -1588,6 +1913,10 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Some(GiNode::none()),
     );
     b.scene.set_lit(screen, 0.0);
+
+    // A dim lamp over the left rack, so the room's lower left, which the screen's light doesn't
+    // reach, isn't crushed to black.
+    b.wall_lamp((-575.0, -20.0), Color::linear(0.8, 0.6, 0.35, 1.0));
 
     // 3, the furnace: its body, its glowing mouth (an emitter), its chimney, embers, a gather of hot
     // glass on a blowpipe, and smoke.
@@ -1657,10 +1986,10 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     // whose wall is the back group's, lit across depth.
     b.bricks(
         WALL_LAYER,
-        ((SCREEN_WALL.1, CISTERN.0), (-300.0, 300.0)),
+        ((SCREEN_WALL.1, CISTERN_PIER_AT.0), (-300.0, 300.0)),
         WALL_BRICK / 2.0,
         Color::linear(0.9, 0.9, 0.9, 1.0),
-        |x, _| x > SCREEN_WALL.1 && x < CISTERN.0,
+        |x, _| x > SCREEN_WALL.1 && x < CISTERN_PIER_AT.0,
     );
     let glaze = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
         .albedo(Color::linear(0.05, 0.75, 0.8, 1.0));
@@ -1784,14 +2113,14 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
 
     // 4, the cistern: stones lit from GI's direction (3b-GI M7), the water, and a lantern on a
     // drifting raft, its light reaching the back wall across depth (3b-GI M11).
-    for (x, size) in [(1060.0, 90.0), (1250.0, 70.0), (1640.0, 80.0)] {
+    for (x, size) in [(1170.0, 80.0), (1300.0, 70.0), (1480.0, 80.0)] {
         b.stone(x, size);
     }
     // A big stone out of the water at the cistern's right end, behind the water's surface: in
     // the air, its normal map shows the lantern's side lit and the far side dark (3b-GI M7).
-    b.stone_on(1810.0, 170.0, CISTERN.2 + 60.0, STONE_LAYER);
+    b.stone_on(BIG_STONE.0, BIG_STONE.1, CISTERN.2 + 60.0, STONE_LAYER);
     // And one right of where the lantern is at the cistern's hold, its near side toward it.
-    b.stone_on(1580.0, 110.0, CISTERN.2 + 36.0, STONE_LAYER);
+    b.stone_on(RAFT_STONE.0, RAFT_STONE.1, CISTERN.2 + 36.0, STONE_LAYER);
     // Drips from the cistern's ceiling, streaking as they fall.
     let drips = Emitter {
         spawn: Spawn::Line { length: 800.0 },
@@ -1816,62 +2145,14 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     let raft = raft_at(time);
     b.mesh(PROP_LAYER, RAFT, raft, Some(GiNode::none()));
     // On the raft: the lantern's shape reaches 22 below its middle, the raft's top is 6 above its.
-    // A dim lamp on a bracket by the cistern's steps, so its left side isn't a void; the raft's
-    // lantern stays the bright source.
-    let lamp_at = (1080.0, 30.0);
-    let holder = Visual::Mesh {
-        mesh: BRACKET,
-        tint: Color::WHITE,
-    };
-    let bracket_at = Transform {
-        translation: (lamp_at.0 - 18.0, lamp_at.1 - 20.0),
-        rotation: 0.0,
-        scale: (1.2, 1.2),
-    };
-    let bracket = b
-        .scene
-        .add(Pass::World, None, PROP_LAYER - 1, holder, bracket_at);
-    b.scene
-        .set_gi(bracket, Some(GiNode::none()))
-        .expect("a valid GI node");
-    let small = Visual::Mesh {
-        mesh: LANTERN,
-        tint: Color::linear(2.4, 1.7, 0.8, 1.0),
-    };
-    let small_at = Transform {
-        translation: lamp_at,
-        rotation: 0.0,
-        scale: (0.5, 0.5),
-    };
-    let small = b.scene.add(Pass::World, None, PROP_LAYER, small, small_at);
-    b.scene
-        .set_gi(small, Some(GiNode::none()))
-        .expect("a valid GI node");
-    b.scene
-        .set_glow(
-            small,
-            Some(engine_render::halo::Glow::new(
-                Color::glow(0.9, 0.6, 0.25),
-                18.0,
-            )),
-        )
-        .expect("a valid glow");
-    b.scene.set_lit(small, 0.0);
-    let lamp = b.glow(PROP_LAYER, lamp_at, 16.0, [1.2, 0.8, 0.35]);
-    b.scene
-        .set_gi(lamp, Some(GiNode::none()))
-        .expect("a valid GI node");
-    b.scene.add(
-        Pass::World,
-        None,
-        PROP_LAYER,
-        Visual::Light(Light::Point(PointLight::new(
-            Color::linear(0.9, 0.65, 0.35, 1.0),
-            380.0,
-            60.0,
-        ))),
-        Transform::at(lamp_at.0, lamp_at.1),
-    );
+    // The pier the lamp hangs on: seen, not in GI, so the lamp's light still reaches the back wall.
+    let pier = b.mesh(ROCK_LAYER, CISTERN_PIER, (0.0, 0.0), Some(GiNode::none()));
+    // Dark stone: it takes some of the lamp's light, not so much it outshines the lantern.
+    b.scene.set_lit(pier, 0.5);
+    // A lamp on a bracket on the pier, so the cistern's left side isn't a void: bright enough
+    // that its pool shows on the brick through the back wall's haze; the raft's lantern stays the
+    // bright source.
+    b.wall_lamp((1080.0, 30.0), Color::linear(2.2, 1.6, 0.85, 1.0));
     let lantern_at = (raft.0, raft.1 - 6.0 - 22.0);
     let lantern = b.mesh_tinted(
         PROP_LAYER,
@@ -1905,24 +2186,63 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         Color::linear(1.0, 1.0, 1.0, 0.6),
         Some(GiNode::none()),
     );
+    // Its surface: darker and stiller than the hall's, the raft's lantern mirrored in it.
+    b.water(CISTERN, CISTERN_WATER);
+    // None on the raft where it is now, or on the two stones out of the water.
+    let clear = [
+        (raft.0 - RAFT_HALF - 10.0, raft.0 + RAFT_HALF + 10.0),
+        (
+            RAFT_STONE.0 - RAFT_STONE.1 / 2.0 - 10.0,
+            RAFT_STONE.0 + RAFT_STONE.1 / 2.0 + 10.0,
+        ),
+        (
+            BIG_STONE.0 - BIG_STONE.1 / 2.0 - 10.0,
+            BIG_STONE.0 + BIG_STONE.1 / 2.0 + 10.0,
+        ),
+    ];
+    b.water_glints(CISTERN, 130.0, 400, &clear);
+
+    // Light shafts (`docs/spec/shafts.md`): daylight under each skylight and the furnace's glow,
+    // in the air on the props' layer, so the chain, the glass and the near pillars cut them and
+    // the walls behind don't.
+    for (from, to) in SKYLIGHTS {
+        let x = (from + to) / 2.0;
+        let at = Transform::at(x, ceiling_at(x) + 30.0);
+        b.scene.add(
+            Pass::World,
+            None,
+            PROP_LAYER,
+            Visual::Shaft(DAYLIGHT_SHAFT),
+            at,
+        );
+    }
+    let at = Transform::at(FURNACE_LIGHT.0, FURNACE_LIGHT.1);
+    b.scene.add(
+        Pass::World,
+        None,
+        PROP_LAYER,
+        Visual::Shaft(FURNACE_SHAFT),
+        at,
+    );
 
     // Near the camera: pillars and hanging chains, dark, between the screens.
-    // Clear of each held view's subject: the furnace's held view has its pillar at the left edge.
-    for x in [-2000.0, -800.0, 100.0, 1300.0, 2400.0] {
+    // Clear of each held view's subject. The cistern's stands left of the lantern's whole drift.
+    for x in [-2000.0, -800.0, 100.0, 1200.0, 2400.0] {
         b.mesh(NEAR_LAYER, PILLAR, (x * PARALLAX[3], 0.0), None);
     }
     for (x, y) in [
         (-1600.0, -40.0),
-        (-420.0, 70.0),
+        // Between the colour room's two racks, clear of the bottles.
+        (-345.0, 70.0),
         (700.0, -170.0),
         (1750.0, 10.0),
     ] {
         b.mesh(NEAR_LAYER, CHAIN, (x * PARALLAX[3], y), None);
     }
     // Fallen and hanging timbers across the near layer, in silhouette, each its own length and
-    // angle.
+    // angle. The hall's runs out of frame at both ends, across its lower left corner.
     for (x, y, length, angle) in [
-        (-1900.0, 330.0, 520.0, -0.35),
+        (-1900.0, 40.0, 520.0, 0.6),
         (-1080.0, -420.0, 420.0, 0.5),
         (-120.0, 360.0, 380.0, 0.22),
         (820.0, -400.0, 460.0, -0.6),

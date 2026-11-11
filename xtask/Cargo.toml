@@ -20,6 +20,8 @@ engine-render = { path = "../engine/render", default-features = false }
 engine-core = { path = "../engine/core" }
 # The 3b-GI CPU references (`gi-reference`; DECISIONS.md, "3b-GI M1 step 3b plan").
 engine-testkit = { path = "../engine/testkit" }
+# Recipes, jobs and ComfyUI's replies, for the asset pipeline (track G, M15 wave 2).
+engine-agent = { path = "../engine/agent" }
 png = "=0.18.1"
 # Texture compression for packed atlases, xtask only: BC7 (bc7enc-rdo) and ASTC (astcenc),
 # built with a C++ compiler (DECISIONS.md, "Texture compression").

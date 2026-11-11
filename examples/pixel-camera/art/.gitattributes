@@ -1,0 +1,6 @@
+# A recipe names its workflow template by SHA-256, so templates keep LF line endings.
+templates/*.json text eol=lf
+# A provenance log only grows; logs and the rejects list keep LF line endings.
+**/*.prov.toml text eol=lf
+rejects.manifest text eol=lf
+masters/**/*.png binary

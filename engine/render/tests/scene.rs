@@ -42,9 +42,13 @@ fn order(items: &[DrawItem]) -> Vec<u32> {
             Visual::Mesh { mesh, .. } => 100 + mesh.0,
             Visual::Text { text, .. } => 200 + text.0,
             Visual::Group => unreachable!("groups aren't drawn"),
-            Visual::Light(_) | Visual::Ray(_) | Visual::Distortion(_) => {
-                unreachable!("no lights or distortions here")
-            }
+            Visual::Light(_)
+            | Visual::Ray(_)
+            | Visual::Distortion(_)
+            | Visual::Particles(_)
+            | Visual::Water(_)
+            | Visual::Glint(_)
+            | Visual::Shaft(_) => unreachable!("none of these here"),
         })
         .collect()
 }
@@ -244,4 +248,92 @@ fn the_view_follows_a_camera_with_its_offset_and_zoom() {
     camera.offset = (1.0, -2.0);
     camera.zoom = 2.0;
     assert_eq!(View::from_camera(&camera), View::new((11.0, 18.0), 2.0));
+}
+
+// The rotating camera (`DECISIONS.md`, "3b-C step 5").
+
+fn near(a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9
+}
+
+#[test]
+fn a_level_view_maps_as_before_and_a_turned_one_turns_the_world_the_other_way() {
+    let level = View::new((100.0, 50.0), 2.0);
+    assert_eq!(
+        level.matrix(VIEWPORT).m,
+        [2.0, 0.0, 0.0, 2.0, 160.0 - 200.0, 90.0 - 100.0]
+    );
+    // A quarter turn clockwise of the camera: a point right of the center shows above it.
+    let turned = View {
+        rotation: std::f64::consts::FRAC_PI_2,
+        ..level
+    };
+    let m = turned.matrix(VIEWPORT);
+    assert!(
+        near(m.apply((100.0, 50.0)), (160.0, 90.0)),
+        "the center stays put"
+    );
+    assert!(near(m.apply((110.0, 50.0)), (160.0, 70.0)));
+    assert!(near(m.apply((100.0, 60.0)), (180.0, 90.0)));
+}
+
+#[test]
+fn a_turned_views_world_bounds_cover_every_corner_of_the_viewport() {
+    let view = View {
+        rotation: 0.6,
+        ..View::new((30.0, -20.0), 1.5)
+    };
+    let (left, top, right, bottom) = view.world_bounds(VIEWPORT);
+    let m = view.matrix(VIEWPORT);
+    // The inverse of the view's map, for the viewport's corners.
+    let [a, b, c, d, e, f] = m.m;
+    let det = a * d - b * c;
+    let to_world = |(x, y): (f64, f64)| {
+        let (x, y) = (x - e, y - f);
+        ((d * x - c * y) / det, (a * y - b * x) / det)
+    };
+    for corner in [(0.0, 0.0), (VIEWPORT.0, 0.0), (0.0, VIEWPORT.1), VIEWPORT] {
+        let (x, y) = to_world(corner);
+        assert!(
+            x >= left - 1e-9 && x <= right + 1e-9 && y >= top - 1e-9 && y <= bottom + 1e-9,
+            "{corner:?} lands at ({x}, {y}), outside {:?}",
+            (left, top, right, bottom)
+        );
+    }
+    // Level, the bounds are the viewport exactly.
+    let level = View::new((30.0, -20.0), 1.5);
+    let (l, t, r, b) = level.world_bounds(VIEWPORT);
+    assert!(near((l, t), (30.0 - 160.0 / 1.5, -20.0 - 90.0 / 1.5)));
+    assert!(near((r, b), (30.0 + 160.0 / 1.5, -20.0 + 90.0 / 1.5)));
+}
+
+#[test]
+fn the_frames_view_blends_its_rotation_and_the_screen_pass_stays_upright() {
+    let mut scene = Scene::new();
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
+    scene.set_view(View {
+        rotation: 0.4,
+        ..View::new((0.0, 0.0), 1.0)
+    });
+    let frame = scene.frame(0.5, VIEWPORT);
+    assert!((frame.view.rotation - 0.2).abs() < 1e-12);
+    assert_eq!(frame.world.view, frame.view.matrix(VIEWPORT));
+    assert_eq!(
+        frame.screen.view,
+        engine_render::transform::Affine::IDENTITY
+    );
+}
+
+#[test]
+fn layer_groups_turn_with_the_camera_whatever_their_parallax() {
+    use engine_render::groups::LayerGroup;
+    let mut group = LayerGroup::new(-10..=10);
+    group.parallax = (0.5, 0.25);
+    let view = View {
+        rotation: -1.1,
+        ..View::new((40.0, 20.0), 1.0)
+    };
+    let seen = group.view(view);
+    assert_eq!(seen.rotation, -1.1);
+    assert_eq!(seen.center, (20.0, 5.0));
 }

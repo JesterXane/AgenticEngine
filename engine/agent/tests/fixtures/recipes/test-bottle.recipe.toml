@@ -1,0 +1,26 @@
+# A test recipe for the minimal bible, made by a model: placeholder words, not game content.
+# `workflow_sha256` is the SHA-256 of templates/sprite.api.json as committed (LF line endings).
+format = 1
+id = "test-bottle"
+kind = "image"
+class = "prop"
+place = "test-room"
+route = "model"
+brief = "A squat glass bottle, seen from the side."
+citations = ["A test source, not a real one."]
+seed = 7
+
+[model]
+workflow = "templates/sprite.api.json"
+workflow_sha256 = "bb6d572870cfd8f12342d04c069f70f286830c9b505306c7d10296c16a545441"
+prompt = "a squat glass bottle, side view, plain backdrop"
+negative = "lettering, watermark"
+width = 512
+height = 768
+
+[model.slots]
+prompt = { node = "6", input = "text" }
+negative = { node = "7", input = "text" }
+seed = { node = "3", input = "seed" }
+width = { node = "5", input = "width" }
+height = { node = "5", input = "height" }

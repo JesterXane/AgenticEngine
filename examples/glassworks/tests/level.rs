@@ -4,10 +4,11 @@
 use engine_render::gi::{GiNodeKind, Occlusion};
 use engine_render::light::Light;
 use engine_render::scene::Visual;
+use glassworks::{BIG_STONE, HALL_SLABS, RAFT_HALF, RAFT_STONE, SLAB_LEG_HALF};
 use glassworks::{
     CISTERN, COLOUR_ROOM_START, FURNACE, FURNACE_LIGHT, HOLD, PAN, PATH_LENGTH, PLASTER_LAYER,
-    SCREEN_WALL, SCREENS, SKYLIGHTS, VIEWPORT, WALL_BRICK, WALL_LAYER, camera_at, ceiling_at,
-    floor_at, gi, groups, hold_time, level, raft_at,
+    POOL, SCREEN_WALL, SCREENS, SKYLIGHTS, VIEWPORT, WALL_BRICK, WALL_LAYER, WATER_DEPTH,
+    camera_at, ceiling_at, floor_at, gi, groups, hold_time, level, raft_at,
 };
 
 #[test]
@@ -146,6 +147,24 @@ fn the_setup_is_valid() {
         Some(glassworks::BACK_WALL_SKIP)
     );
     assert!(reach.art < glassworks::BACK_WALL_SKIP);
+}
+
+#[test]
+fn the_halls_brick_meets_the_colour_rooms_plaster_with_no_gap() {
+    // The version 5 review: the last tile was dropped, leaving the back wall showing through.
+    let scene = level((0.0, 0.0), 1.0, 5.0);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let right = frame
+        .world
+        .items
+        .iter()
+        .filter(|i| i.layer == WALL_LAYER && i.transform.m[4] < COLOUR_ROOM_START)
+        .map(|i| i.transform.m[4] + WALL_BRICK)
+        .fold(f64::MIN, f64::max);
+    assert!(
+        (right - COLOUR_ROOM_START).abs() < 1e-9,
+        "the hall's brick ends at {right}"
+    );
 }
 
 #[test]
@@ -292,4 +311,143 @@ fn the_lantern_crosses_the_cistern_during_its_hold() {
     let spread =
         xs.iter().cloned().fold(f64::MIN, f64::max) - xs.iter().cloned().fold(f64::MAX, f64::min);
     assert!(spread > 300.0, "the raft drifts {spread} during the hold");
+}
+
+#[test]
+fn the_hall_pool_and_the_cistern_mirror_from_their_surfaces() {
+    // `docs/spec/water.md`: a water node over each, its top edge on the surface, spanning the
+    // water, on the playfield's group so the hall and the raft's lantern reflect.
+    let scene = level((0.0, 0.0), 1.0, 5.0);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let mut waters: Vec<_> = frame
+        .world
+        .items
+        .iter()
+        .filter_map(|i| match i.visual {
+            Visual::Water(w) => Some((w, i.transform.apply((0.0, 0.0)), i.layer)),
+            _ => None,
+        })
+        .collect();
+    waters.sort_by(|a, b| a.1.0.total_cmp(&b.1.0));
+    assert_eq!(waters.len(), 2, "the hall's pool and the cistern");
+    let play = &groups()[2];
+    for ((water, corner, layer), (from, to, surface)) in waters.into_iter().zip([POOL, CISTERN]) {
+        assert_eq!(water.check(), Ok(()));
+        assert_eq!(corner, (from, surface), "its top edge on the surface");
+        assert_eq!(water.size, (to - from, WATER_DEPTH));
+        assert!(play.layers.contains(&layer), "on the playfield's group");
+    }
+}
+
+#[test]
+fn wet_stone_glosses_and_glints_catch_the_light_on_glass_and_water() {
+    // `docs/spec/glints.md`: every stone glossy, a glint on each bottle and along both waters.
+    let scene = level((0.0, 0.0), 1.0, 5.0);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let items = &frame.world.items;
+    let glossy = items.iter().filter(|i| i.gloss.is_some()).count();
+    assert!(glossy >= 2, "the cistern's two stones at least: {glossy}");
+    for item in items.iter().filter(|i| i.gloss.is_some()) {
+        assert_eq!(item.gloss.unwrap().check(), Ok(()));
+    }
+    let glints: Vec<_> = items
+        .iter()
+        .filter_map(|i| match i.visual {
+            Visual::Glint(g) => Some((g, i.transform.apply((0.0, 0.0)))),
+            _ => None,
+        })
+        .collect();
+    for (g, _) in &glints {
+        assert_eq!(g.check(), Ok(()));
+    }
+    let on_water = |(from, to, surface): (f64, f64, f64)| {
+        glints
+            .iter()
+            .filter(|(_, (x, y))| *x >= from && *x <= to && (y - surface).abs() < 2.0)
+            .count()
+    };
+    assert!(
+        on_water(POOL) >= 5,
+        "along the hall's pool: {}",
+        on_water(POOL)
+    );
+    assert!(
+        on_water(CISTERN) >= 3,
+        "along the cistern: {}",
+        on_water(CISTERN)
+    );
+    assert!(
+        glints.len() >= 32 + 8,
+        "a glint per bottle and the water's: {}",
+        glints.len()
+    );
+    // None on what stands in the water or floats on it (the version 5 review): the slabs'
+    // pedestals, the two stones out of the cistern, and the raft where it is.
+    let raft = raft_at(5.0).0;
+    let mut props: Vec<(f64, f64)> = HALL_SLABS
+        .iter()
+        .map(|(x, _)| (x - SLAB_LEG_HALF, x + SLAB_LEG_HALF))
+        .collect();
+    props.extend([
+        (raft - RAFT_HALF, raft + RAFT_HALF),
+        (
+            RAFT_STONE.0 - RAFT_STONE.1 / 2.0,
+            RAFT_STONE.0 + RAFT_STONE.1 / 2.0,
+        ),
+        (
+            BIG_STONE.0 - BIG_STONE.1 / 2.0,
+            BIG_STONE.0 + BIG_STONE.1 / 2.0,
+        ),
+    ]);
+    for (_, (x, y)) in &glints {
+        let on_a_surface = [POOL, CISTERN]
+            .iter()
+            .any(|(from, to, s)| *x >= *from && *x <= *to && (y - s).abs() < 2.0);
+        if on_a_surface {
+            assert!(
+                !props.iter().any(|(a, b)| x > a && x < b),
+                "a water glint at {x} sits on a prop"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_raft_never_drifts_into_the_stone_beside_it() {
+    // The version 5 review: the raft and its lantern passed through the pale stone.
+    for k in 0..=2000 {
+        let x = raft_at(k as f64 * PATH_LENGTH / 2000.0).0;
+        assert!(
+            x + RAFT_HALF < RAFT_STONE.0 - RAFT_STONE.1 / 2.0,
+            "the raft reaches {} at {x}",
+            x + RAFT_HALF
+        );
+    }
+}
+
+#[test]
+fn daylight_and_the_furnace_cast_shafts_from_the_air_in_front_of_the_walls() {
+    // `docs/spec/shafts.md`: a shaft under each skylight and one at the furnace's light, on a
+    // layer in front of the playfield's walls (which mustn't cut them) and behind the glass.
+    let scene = level((0.0, 0.0), 1.0, 5.0);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let shafts: Vec<_> = frame
+        .world
+        .items
+        .iter()
+        .filter_map(|i| match i.visual {
+            Visual::Shaft(s) => Some((s, i.layer, i.transform.apply((0.0, 0.0)))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shafts.len(), SKYLIGHTS.len() + 1);
+    for (s, layer, (x, _)) in &shafts {
+        assert_eq!(s.check(), Ok(()));
+        assert!(
+            *layer > WALL_LAYER,
+            "in front of the walls (the plaster is behind them)"
+        );
+        let under = SKYLIGHTS.iter().any(|(a, b)| x >= a && x <= b);
+        assert!(under || (*x - FURNACE_LIGHT.0).abs() < 1e-9, "at {x}");
+    }
 }

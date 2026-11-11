@@ -75,7 +75,66 @@ impl Distortion {
         }
         Ok(())
     }
+
+    // Refraction presets (`DECISIONS.md`, "3b-C step 6"): ordinary distortions with tuned values,
+    // which a game can still change. The values are my choices. `size` and `strength` are as for
+    // the kind each returns: world units across and down, and viewport pixels of offset.
+
+    /// Heat shimmer: fine haze cells (6 units) drifting fast (40 a second) along the node's x. Turn
+    /// its node by [`RISING`] and it rises, its rectangle reaching up from the node's origin.
+    pub fn heat_shimmer(size: (f64, f64), strength: f64) -> Distortion {
+        Distortion::Haze {
+            size,
+            strength,
+            scale: 6.0,
+            speed: 40.0,
+        }
+    }
+
+    /// Glass and ice: a still refraction of broad cells (48 units) that doesn't drift.
+    pub fn glass(size: (f64, f64), strength: f64) -> Distortion {
+        Distortion::Haze {
+            size,
+            strength,
+            scale: 48.0,
+            speed: 0.0,
+        }
+    }
+
+    /// Underwater wobble: large cells (96 units) rolling slowly (12 a second) over a region.
+    pub fn underwater(size: (f64, f64), strength: f64) -> Distortion {
+        Distortion::Haze {
+            size,
+            strength,
+            scale: 96.0,
+            speed: 12.0,
+        }
+    }
+
+    /// A shockwave `age` seconds into its `duration`: a ring growing to `reach` units, fast at
+    /// first and easing out (1 − (1 − t)²), its band narrowing from 15% of the reach to half that
+    /// and its strength fading as (1 − t)². None before it starts or once it's over, or for a
+    /// duration or reach that isn't above 0.
+    pub fn shockwave(reach: f64, strength: f64, age: f64, duration: f64) -> Option<Distortion> {
+        if !(duration > 0.0 && reach > 0.0 && duration.is_finite() && reach.is_finite()) {
+            return None;
+        }
+        let t = age / duration;
+        if !(0.0..1.0).contains(&t) {
+            return None;
+        }
+        let left = 1.0 - t;
+        Some(Distortion::Ring {
+            radius: reach * (1.0 - left * left),
+            width: reach * 0.15 * (1.0 - 0.5 * t),
+            strength: strength * left * left,
+        })
+    }
 }
+
+/// The node rotation that turns a haze's drift from along its x to straight up the screen (a
+/// quarter turn back), for [`Distortion::heat_shimmer`].
+pub const RISING: f64 = -std::f64::consts::FRAC_PI_2;
 
 fn smoothstep(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -102,6 +161,15 @@ pub fn texture_offset(texel: [u8; 4], strength: f32) -> (f32, f32) {
     let alpha = texel[3] as f32 / 255.0;
     let axis = |v: u8| (v as f32 - 128.0) / 127.0 * strength * alpha;
     (axis(texel[0]), axis(texel[1]))
+}
+
+/// [`texture_offset`] on screen through a view whose world up on screen is `up` (unit; (0, 1)
+/// level, `crate::batch::up_on_screen`): red along the world's x, green along its y, so a painted
+/// offset turns with the world (`DECISIONS.md`, "3b-C step 5"). Level, the offset as painted.
+pub fn texture_offset_on_screen(texel: [u8; 4], strength: f32, up: (f32, f32)) -> (f32, f32) {
+    let (x, y) = texture_offset(texel, strength);
+    let right = (up.1, -up.0);
+    (x * right.0 + y * up.0, x * right.1 + y * up.1)
 }
 
 /// How much of a haze's offset reaches `uv` across it (0 to 1 each way): a smoothstep over the

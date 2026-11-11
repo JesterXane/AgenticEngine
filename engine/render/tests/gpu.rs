@@ -3971,3 +3971,742 @@ fn gi_debug_views_show_light_cascades_direction_bounce_thin_art_and_heights() {
         );
     }
 }
+
+/// The water scene (`docs/spec/water.md`), 96 × 64, world units as pixels: a red bar from (40,
+/// 10) to (56, 30) over black, and water from y 32 down, half strength, unfaded and sharp,
+/// rippled or still.
+fn draw_water(r: Rasterizer, hdr: bool, rippled: bool) -> Vec<u8> {
+    draw_turned_water(r, hdr, rippled, 0.0)
+}
+
+/// [`draw_water`] with the view turned by `rotation` about the scene's middle (3b-C step 5).
+fn draw_turned_water(r: Rasterizer, hdr: bool, rippled: bool, rotation: f64) -> Vec<u8> {
+    use engine_render::atlas::AtlasBuilder;
+    use engine_render::image::Image;
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+    use engine_render::transform::Transform;
+    use engine_render::water::{Ripples, Water};
+    const WHITE: TextureId = TextureId(9);
+    let gpu = gpu(r).unwrap();
+    let size = (96, 64);
+    let target = Target::new(&gpu, size);
+    let mut renderer = common::renderer(&gpu, 1);
+    renderer.set_hdr(&gpu, hdr).unwrap();
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(&gpu, &atlas).unwrap();
+    let mut scene = Scene::default();
+    common::untoned(&mut scene);
+    scene.teleport_view(View {
+        rotation,
+        ..View::new((48.0, 32.0), 1.0)
+    });
+    scene.teleport_time(0.75);
+    let bar = Visual::Sprite(Sprite {
+        texture: WHITE,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 4.0,
+            height: 4.0,
+        },
+        size: (16.0, 20.0),
+        anchor: (0.0, 0.0),
+        tint: Color::linear(1.0, 0.0, 0.0, 1.0),
+    });
+    scene.add(Pass::World, None, 0, bar, Transform::at(40.0, 10.0));
+    let ripples = if rippled {
+        Ripples {
+            amplitude: 1.5,
+            wavelength: 12.0,
+            speed: 10.0,
+            seed: 3,
+        }
+    } else {
+        Ripples::NONE
+    };
+    let water = Water {
+        strength: 0.5,
+        ripples,
+        ..Water::new((96.0, 32.0))
+    };
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Water(water),
+        Transform::at(0.0, 32.0),
+    );
+    let viewport = (size.0 as f64, size.1 as f64);
+    renderer.render(
+        &gpu,
+        &scene.frame(1.0, viewport),
+        viewport,
+        &target,
+        Color::BLACK,
+    );
+    block_on(read_rgba(&gpu, &target)).unwrap()
+}
+
+#[test]
+fn water_mirrors_what_is_above_its_line_on_every_backend() {
+    let px = |rgba: &[u8], x: usize, y: usize| {
+        let i = 4 * (y * 96 + x);
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    };
+    for r in native() {
+        for hdr in [false, true] {
+            let rgba = draw_water(r, hdr, false);
+            let at = |x, y| px(&rgba, x, y);
+            // Above the line the bar is as drawn.
+            assert_eq!(at(48, 20), [255, 0, 0], "{r:?} hdr {hdr}: the bar");
+            // Row 36 (depth 4.5) mirrors row 27, in the bar: half red over black, in linear
+            // light, is about 188 in sRGB.
+            let half = at(48, 36);
+            assert!(
+                half[0].abs_diff(188) <= 3 && half[1] == 0 && half[2] == 0,
+                "{r:?} hdr {hdr}: the reflection reads {half:?}"
+            );
+            // Row 58 mirrors row 6, above the bar: black. Beside the bar, black too.
+            assert_eq!(at(48, 58), [0, 0, 0], "{r:?} hdr {hdr}: past the bar's top");
+            assert_eq!(at(20, 36), [0, 0, 0], "{r:?} hdr {hdr}: beside the bar");
+        }
+    }
+}
+
+#[test]
+fn ripples_bend_the_reflection_in_hdr_and_drop_in_8_bit() {
+    for r in native() {
+        let (still, rippled) = (draw_water(r, true, false), draw_water(r, true, true));
+        let row = |rgba: &[u8], y: usize| rgba[4 * 96 * y..4 * 96 * (y + 1)].to_vec();
+        for y in 0..32 {
+            assert_eq!(
+                row(&still, y),
+                row(&rippled, y),
+                "{r:?}: row {y} above the line"
+            );
+        }
+        assert!(
+            (33..64).any(|y| row(&still, y) != row(&rippled, y)),
+            "{r:?}: the ripples bent nothing"
+        );
+        // 8-bit has no float ripple buffer: the same as still water.
+        assert!(
+            draw_water(r, false, true) == draw_water(r, false, false),
+            "{r:?}: 8-bit rippled"
+        );
+    }
+}
+
+/// GI's emission with a glowing square from (−6, −28) to (6, −16) above water from y 0 down,
+/// half strength (`docs/spec/water.md`, step 3), or without the water.
+fn gi_water_emission(r: Rasterizer, water: bool) -> engine_render::renderer::GiInputData {
+    use common::gi::{GI_FULL, GI_SIZE};
+    use engine_render::atlas::AtlasBuilder;
+    use engine_render::gi::{GI_ELEVATION, GI_HEIGHT_SCALE, GI_RIM, Gi, GiDomain, GiSky};
+    use engine_render::groups::LayerGroup;
+    use engine_render::image::Image;
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+    use engine_render::transform::Transform;
+    use engine_render::water::Water;
+    const WHITE: TextureId = TextureId(9);
+    let gpu = gpu(r).unwrap();
+    let target = Target::new(&gpu, GI_SIZE);
+    let mut renderer = common::renderer(&gpu, 1);
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(&gpu, &atlas).unwrap();
+    renderer
+        .set_groups(vec![LayerGroup::new(-10..=10)])
+        .unwrap();
+    renderer
+        .set_gi(Some(Gi {
+            preset: GI_FULL,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            rim: GI_RIM,
+            disc_budget: 0,
+            elevation: GI_ELEVATION,
+            height_scale: GI_HEIGHT_SCALE,
+            sky: GiSky::Ambient,
+        }))
+        .unwrap();
+    let mut scene = Scene::default();
+    common::untoned(&mut scene);
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
+    let glow = Visual::Sprite(Sprite {
+        texture: WHITE,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 4.0,
+            height: 4.0,
+        },
+        size: (12.0, 12.0),
+        anchor: (0.0, 0.0),
+        tint: Color::glow(1.0, 0.5, 0.25),
+    });
+    scene.add(Pass::World, None, 0, glow, Transform::at(-6.0, -28.0));
+    if water {
+        let water = Water {
+            strength: 0.5,
+            ..Water::new((96.0, 32.0))
+        };
+        let at = Transform::at(-48.0, 0.0);
+        scene.add(Pass::World, None, 0, Visual::Water(water), at);
+    }
+    let viewport = (GI_SIZE.0 as f64, GI_SIZE.1 as f64);
+    let frame = scene.frame(1.0, viewport);
+    renderer.render(&gpu, &frame, viewport, &target, Color::BLACK);
+    block_on(renderer.read_gi_inputs(&gpu, 0)).unwrap()
+}
+
+#[test]
+fn water_mirrors_emission_into_gi_below_its_line() {
+    for r in native() {
+        let (plain, mirrored) = (gi_water_emission(r, false), gi_water_emission(r, true));
+        let at = |d: &engine_render::renderer::GiInputData, (x, y): (f64, f64)| {
+            let domain = d.domain;
+            let tx = ((x - domain.origin.0) / domain.texel).floor() as usize;
+            let ty = ((y - domain.origin.1) / domain.texel).floor() as usize;
+            d.emission[ty * domain.size.0 as usize + tx]
+        };
+        let glow = at(&plain, (0.0, -22.0));
+        assert!(glow[0] > 0.1, "{r:?}: the glow emits {glow:?}");
+        // Above the line, unchanged.
+        assert_eq!(at(&mirrored, (0.0, -22.0)), glow, "{r:?}: the glow itself");
+        // Its mirror, half as strong, in each channel.
+        let image = at(&mirrored, (0.0, 22.0));
+        for c in 0..3 {
+            assert!(
+                (image[c] - 0.5 * glow[c]).abs() <= 0.02 * glow[c].max(0.05),
+                "{r:?}: channel {c} of the mirror reads {image:?} for a glow of {glow:?}"
+            );
+        }
+        // Where nothing is mirrored, and without water, nothing.
+        for p in [(0.0, 6.0), (30.0, 22.0)] {
+            assert_eq!(at(&mirrored, p)[..3], [0.0; 3], "{r:?}: at {p:?}");
+        }
+        assert_eq!(at(&plain, (0.0, 22.0))[..3], [0.0; 3], "{r:?}: no water");
+    }
+}
+
+#[test]
+fn gloss_adds_a_highlight_where_the_sphere_faces_halfway_to_the_lamp() {
+    // `docs/spec/glints.md`: the lamp at the sphere's right, in its plane, so the half-vector leans
+    // 45° right of the viewer and the highlight peaks around x 35 on the sphere (centre 24,
+    // radius 16); the left side faces away and shows none. Six-way and normal art, 8-bit and HDR.
+    use engine_render::light::Gloss;
+    let gloss = Gloss {
+        strength: 1.5,
+        sharpness: 12.0,
+    };
+    let size = common::SIX_SIZE;
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        for normal in [false, true] {
+            for hdr in [false, true] {
+                let [dull, shiny] = [None, Some(gloss)].map(|g| {
+                    let mut renderer = common::renderer(&gpu, 1);
+                    renderer.set_hdr(&gpu, hdr).unwrap();
+                    let target = Target::new(&gpu, size);
+                    common::draw_sphere_with_gloss(&gpu, &mut renderer, &target, normal, g);
+                    block_on(read_rgba(&gpu, &target)).unwrap()
+                });
+                let at = |rgba: &[u8], x: usize, y: usize| rgba[4 * (y * size.0 as usize + x)];
+                let case = format!("{r:?} normal {normal} hdr {hdr}");
+                assert!(
+                    at(&shiny, 35, 24) as i32 >= at(&dull, 35, 24) as i32 + 20,
+                    "{case}: the highlight reads {} over {}",
+                    at(&shiny, 35, 24),
+                    at(&dull, 35, 24)
+                );
+                assert_eq!(
+                    at(&shiny, 12, 24),
+                    at(&dull, 12, 24),
+                    "{case}: the far side"
+                );
+                assert_eq!(
+                    at(&shiny, 100, 24),
+                    at(&dull, 100, 24),
+                    "{case}: off the sphere"
+                );
+            }
+        }
+    }
+}
+
+/// A steady glint (no twinkle) 24 across at the middle of a 64 × 64 frame over black, on a lit
+/// layer under `ambient` (`docs/spec/glints.md`).
+fn draw_glint(r: Rasterizer, hdr: bool, ambient: f32) -> Vec<u8> {
+    use engine_render::glint::Glint;
+    use engine_render::light::LightRange;
+    use engine_render::scene::{Pass, Scene, View, Visual};
+    use engine_render::transform::Transform;
+    let gpu = gpu(r).unwrap();
+    let size = (64, 64);
+    let target = Target::new(&gpu, size);
+    let mut renderer = common::renderer(&gpu, 1);
+    renderer.set_hdr(&gpu, hdr).unwrap();
+    let mut scene = Scene::default();
+    common::untoned(&mut scene);
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
+    let light = Color::linear(ambient, ambient, ambient, 1.0);
+    scene
+        .teleport_lighting(vec![LightRange::new(0..=0, light)])
+        .unwrap();
+    let glint = Glint {
+        low: 1.0,
+        ..Glint::new(24.0, 4)
+    };
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Glint(glint),
+        Transform::IDENTITY,
+    );
+    let viewport = (size.0 as f64, size.1 as f64);
+    renderer.render(
+        &gpu,
+        &scene.frame(1.0, viewport),
+        viewport,
+        &target,
+        Color::BLACK,
+    );
+    block_on(read_rgba(&gpu, &target)).unwrap()
+}
+
+#[test]
+fn a_glint_shines_as_the_light_where_it_stands() {
+    for r in native() {
+        for hdr in [false, true] {
+            let at = |rgba: &[u8], x: usize, y: usize| rgba[4 * (y * 64 + x)];
+            let lit = draw_glint(r, hdr, 1.0);
+            let case = format!("{r:?} hdr {hdr}");
+            assert!(
+                at(&lit, 32, 32) > 200,
+                "{case}: the core reads {}",
+                at(&lit, 32, 32)
+            );
+            assert!(at(&lit, 38, 32) > 0, "{case}: along a ray");
+            assert!(at(&lit, 32, 38) > 0, "{case}: along the other ray");
+            assert_eq!(at(&lit, 40, 40), 0, "{case}: off the cross");
+            let dark = draw_glint(r, hdr, 0.0);
+            assert_eq!(at(&dark, 32, 32), 0, "{case}: in the dark, nothing");
+        }
+    }
+}
+
+/// The shaft scene (`docs/spec/shafts.md`), 96 × 64 with world units as pixels from the middle:
+/// a dim grey wall over everything on layer −1 (behind the shaft), a black bar from (−18, −12) to
+/// (−6, 0) on layer 1 (in front), and, if `shaft`, a shaft at (0, −20) on layer 0.
+fn draw_shaft(r: Rasterizer, hdr: bool, shaft: bool) -> Vec<u8> {
+    use engine_render::atlas::AtlasBuilder;
+    use engine_render::image::Image;
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+    use engine_render::shafts::Shaft;
+    use engine_render::transform::Transform;
+    const WHITE: TextureId = TextureId(9);
+    let gpu = gpu(r).unwrap();
+    let size = (96, 64);
+    let target = Target::new(&gpu, size);
+    let mut renderer = common::renderer(&gpu, 1);
+    renderer.set_hdr(&gpu, hdr).unwrap();
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+    renderer.load_atlas(&gpu, &atlas).unwrap();
+    let mut scene = Scene::default();
+    common::untoned(&mut scene);
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
+    let block = |w: f64, h: f64, c: Color| {
+        Visual::Sprite(Sprite {
+            texture: WHITE,
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 4.0,
+                height: 4.0,
+            },
+            size: (w, h),
+            anchor: (0.0, 0.0),
+            tint: c,
+        })
+    };
+    let wall = block(96.0, 64.0, Color::linear(0.05, 0.05, 0.05, 1.0));
+    scene.add(Pass::World, None, -1, wall, Transform::at(-48.0, -32.0));
+    let bar = block(12.0, 12.0, Color::linear(0.0, 0.0, 0.0, 1.0));
+    scene.add(Pass::World, None, 1, bar, Transform::at(-18.0, -12.0));
+    if shaft {
+        let s = Shaft {
+            strength: 2.0,
+            decay: 0.99,
+            ..Shaft::new(6.0)
+        };
+        scene.add(
+            Pass::World,
+            None,
+            0,
+            Visual::Shaft(s),
+            Transform::at(0.0, -20.0),
+        );
+    }
+    let viewport = (size.0 as f64, size.1 as f64);
+    renderer.render(
+        &gpu,
+        &scene.frame(1.0, viewport),
+        viewport,
+        &target,
+        Color::BLACK,
+    );
+    block_on(read_rgba(&gpu, &target)).unwrap()
+}
+
+#[test]
+fn a_shaft_lights_the_open_side_and_what_stands_in_front_casts_a_gap() {
+    for r in native() {
+        for hdr in [false, true] {
+            let at = |rgba: &[u8], x: i32, y: i32| {
+                rgba[4 * ((y + 32) as usize * 96 + (x + 48) as usize)] as i32
+            };
+            let (lit, plain) = (draw_shaft(r, hdr, true), draw_shaft(r, hdr, false));
+            let case = format!("{r:?} hdr {hdr}");
+            // Down and right, nothing in the way (the wall behind doesn't count): lit.
+            assert!(
+                at(&lit, 24, 12) >= at(&plain, 24, 12) + 20,
+                "{case}: the open side"
+            );
+            // Down and left, through the bar in front: hardly any.
+            assert!(
+                at(&lit, -24, 12) <= at(&plain, -24, 12) + 5,
+                "{case}: behind the bar"
+            );
+        }
+    }
+}
+
+/// A 4x4 checker of four opaque primaries, drawn 4x at a whole-pixel place on a 32x32 target
+/// through an atlas sampled `sampling`, read back.
+fn draw_pixel_checker(r: Rasterizer, sampling: engine_render::atlas::Sampling) -> Vec<u8> {
+    use engine_render::atlas::AtlasBuilder;
+    use engine_render::image::Image;
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, Visual};
+    use engine_render::transform::Transform;
+    let gpu = gpu(r).unwrap();
+    let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.set_sampling(sampling);
+    let mut rgba = Vec::new();
+    for y in 0..4 {
+        for x in 0..4 {
+            rgba.extend(PIXEL_CHECKER[(x % 2) + 2 * (y % 2)]);
+        }
+    }
+    atlas.add(TextureId(1), Image::new((4, 4), rgba).unwrap());
+    renderer.load_atlas(&gpu, &atlas).unwrap();
+    let target = Target::new(&gpu, (32, 32));
+    let mut scene = Scene::default();
+    let sprite = Visual::Sprite(Sprite {
+        texture: TextureId(1),
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 4.0,
+            height: 4.0,
+        },
+        size: (4.0, 4.0),
+        anchor: (0.0, 0.0),
+        tint: Color::WHITE,
+    });
+    let at = Transform {
+        translation: (8.0, 8.0),
+        rotation: 0.0,
+        scale: (4.0, 4.0),
+    };
+    scene.add(Pass::Screen, None, 0, sprite, at);
+    let viewport = (32.0, 32.0);
+    renderer.render(
+        &gpu,
+        &scene.frame(1.0, viewport),
+        viewport,
+        &target,
+        Color::BLACK,
+    );
+    block_on(read_rgba(&gpu, &target)).unwrap()
+}
+
+const PIXEL_CHECKER: [[u8; 4]; 4] = [
+    [255, 0, 0, 255],
+    [0, 255, 0, 255],
+    [0, 0, 255, 255],
+    [255, 255, 0, 255],
+];
+
+#[test]
+fn a_nearest_atlas_draws_pixel_art_as_whole_source_texels_at_an_integer_scale() {
+    // `DECISIONS.md`, "3b-C step 1": per-atlas nearest sampling.
+    use engine_render::atlas::Sampling;
+    for r in native() {
+        let rgba = draw_pixel_checker(r, Sampling::Nearest);
+        let at = |x: usize, y: usize| -> [u8; 4] {
+            let i = (y * 32 + x) * 4;
+            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+        };
+        // Each source texel is one whole 4x4 block of its own color.
+        for ty in 0..4 {
+            for tx in 0..4 {
+                let want = PIXEL_CHECKER[(tx % 2) + 2 * (ty % 2)];
+                for y in 0..4 {
+                    for x in 0..4 {
+                        assert_eq!(
+                            at(8 + tx * 4 + x, 8 + ty * 4 + y),
+                            want,
+                            "{r:?}: texel ({tx}, {ty}), pixel ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
+        // Linear sampling blends neighbours across the same blocks.
+        let linear = draw_pixel_checker(r, Sampling::Linear);
+        let blended = (8..24)
+            .flat_map(|y| (8..24).map(move |x| (x, y)))
+            .any(|(x, y)| {
+                let i = (y * 32 + x) * 4;
+                !PIXEL_CHECKER.contains(&[linear[i], linear[i + 1], linear[i + 2], linear[i + 3]])
+            });
+        assert!(blended, "{r:?}: linear sampling should blend texels");
+    }
+}
+
+#[test]
+fn an_atlas_sampling_changes_only_while_it_is_loaded() {
+    use engine_render::atlas::{AtlasBuilder, Sampling};
+    use engine_render::image::Image;
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::TextureId;
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = Renderer::new(&gpu);
+    let mut atlas = AtlasBuilder::new(0);
+    assert_eq!(atlas.sampling(), Sampling::Linear);
+    atlas.add(TextureId(3), Image::new((1, 1), vec![255; 4]).unwrap());
+    let handle = renderer.load_atlas(&gpu, &atlas).unwrap();
+    assert!(renderer.set_atlas_sampling(&gpu, handle, Sampling::Nearest));
+    assert!(
+        renderer.set_atlas_sampling(&gpu, handle, Sampling::Nearest),
+        "again is fine"
+    );
+    assert!(renderer.unload_atlas(handle));
+    assert!(!renderer.set_atlas_sampling(&gpu, handle, Sampling::Linear));
+}
+
+#[test]
+fn snapped_pixel_art_holds_only_source_texels_under_fractional_scroll() {
+    // The roadmap's 3b-C test (`DECISIONS.md`, "3b-C step 2"): with 4x MSAA, a nearest atlas's
+    // sprite under a camera at fractional positions draws only its texels and the background.
+    use engine_render::atlas::{AtlasBuilder, Sampling};
+    use engine_render::image::Image;
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+    use engine_render::transform::Transform;
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = Renderer::with_samples(&gpu, 4).unwrap();
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.set_sampling(Sampling::Nearest);
+        let mut rgba = Vec::new();
+        for y in 0..4 {
+            for x in 0..4 {
+                rgba.extend(PIXEL_CHECKER[(x % 2) + 2 * (y % 2)]);
+            }
+        }
+        atlas.add(TextureId(1), Image::new((4, 4), rgba).unwrap());
+        renderer.load_atlas(&gpu, &atlas).unwrap();
+        let target = Target::new(&gpu, (64, 64));
+        let viewport = (64.0, 64.0);
+        for camera in [0.0, 0.25, 0.5, 0.75, 1.3, 2.6] {
+            let mut scene = Scene::default();
+            scene.teleport_view(View::new((camera, camera * 0.5), 1.0));
+            let sprite = Visual::Sprite(Sprite {
+                texture: TextureId(1),
+                source: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 4.0,
+                    height: 4.0,
+                },
+                size: (4.0, 4.0),
+                anchor: (0.0, 0.0),
+                tint: Color::WHITE,
+            });
+            let at = Transform {
+                translation: (-7.6, -9.1),
+                rotation: 0.0,
+                scale: (4.0, 4.0),
+            };
+            scene.add(Pass::World, None, 0, sprite, at);
+            renderer.render(
+                &gpu,
+                &scene.frame(1.0, viewport),
+                viewport,
+                &target,
+                Color::BLACK,
+            );
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            for (i, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
+                let px = *px;
+                assert!(
+                    px == [0, 0, 0, 255] || PIXEL_CHECKER.contains(&px),
+                    "{r:?}: camera {camera}, pixel ({}, {}) is {px:?}",
+                    i % 64,
+                    i / 64
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sharp_bilinear_keeps_texels_solid_at_a_non_integer_scale() {
+    // `DECISIONS.md`, "3b-C step 3": at 4.5x a nearest atlas's texels are solid, blended only
+    // within a device pixel of their edges.
+    use engine_render::atlas::{AtlasBuilder, Sampling};
+    use engine_render::image::Image;
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, Visual};
+    use engine_render::transform::Transform;
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.set_sampling(Sampling::Nearest);
+        let mut rgba = Vec::new();
+        for y in 0..4 {
+            for x in 0..4 {
+                rgba.extend(PIXEL_CHECKER[(x % 2) + 2 * (y % 2)]);
+            }
+        }
+        atlas.add(TextureId(1), Image::new((4, 4), rgba).unwrap());
+        renderer.load_atlas(&gpu, &atlas).unwrap();
+        let target = Target::new(&gpu, (32, 32));
+        let mut scene = Scene::default();
+        let sprite = Visual::Sprite(Sprite {
+            texture: TextureId(1),
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 4.0,
+                height: 4.0,
+            },
+            size: (4.0, 4.0),
+            anchor: (0.0, 0.0),
+            tint: Color::WHITE,
+        });
+        let at = Transform {
+            translation: (8.0, 8.0),
+            rotation: 0.0,
+            scale: (4.5, 4.5),
+        };
+        scene.add(Pass::Screen, None, 0, sprite, at);
+        let viewport = (32.0, 32.0);
+        renderer.render(
+            &gpu,
+            &scene.frame(1.0, viewport),
+            viewport,
+            &target,
+            Color::BLACK,
+        );
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        // Texel edges inside the sprite at 8 + 4.5 i; a pixel's center is at its index + 0.5.
+        let near_edge = |c: f64| (1..4).any(|i| (c - (8.0 + 4.5 * i as f64)).abs() < 1.0);
+        let mut solid = 0;
+        for y in 8..26 {
+            for x in 8..26 {
+                let i = (y * 32 + x) * 4;
+                let px = [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
+                let (cx, cy) = (x as f64 + 0.5, y as f64 + 0.5);
+                if PIXEL_CHECKER.contains(&px) {
+                    solid += 1;
+                } else {
+                    assert!(
+                        near_edge(cx) || near_edge(cy),
+                        "{r:?}: ({x}, {y}) is blended ({px:?}) away from any texel edge"
+                    );
+                }
+            }
+        }
+        // Most of the sprite is solid texels: at least 3 of each 4.5 pixels across and down.
+        assert!(solid >= 12 * 12, "{r:?}: {solid} solid pixels");
+    }
+}
+
+#[test]
+fn turned_water_mirrors_across_its_line_as_it_turns_with_the_world() {
+    // `DECISIONS.md`, "3b-C step 5": the water line stays fixed in the world. Turned a half turn,
+    // the water shows above its line on screen and the bar below it, so the bar's reflection is
+    // above the line: world (40..56, 34..54) mirrored lands on screen (40..56, 10..30).
+    for r in native() {
+        for hdr in [true, false] {
+            let rgba = draw_turned_water(r, hdr, false, std::f64::consts::PI);
+            let px = |x: usize, y: usize| {
+                let i = 4 * (y * 96 + x);
+                [rgba[i], rgba[i + 1], rgba[i + 2]]
+            };
+            // The bar itself, below the line.
+            let bar = px(48, 44);
+            assert!(
+                bar[0] > 200 && bar[1] < 40,
+                "{r:?} hdr {hdr}: the bar {bar:?}"
+            );
+            // Its reflection, in the water above the line.
+            let reflected = px(48, 20);
+            assert!(
+                reflected[0] > reflected[1] + 40,
+                "{r:?} hdr {hdr}: the reflection {reflected:?}"
+            );
+            // Water beside the reflection doesn't redden.
+            let beside = px(10, 20);
+            assert!(
+                beside[0] <= beside[1] + 10,
+                "{r:?} hdr {hdr}: beside {beside:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn turned_normal_art_is_lit_on_the_side_facing_its_lamp() {
+    // `DECISIONS.md`, "3b-C step 5": the art turns with the world, so its normals are turned into
+    // the light buffers' screen axes. With the lamp to the sphere's right in the world, the lit
+    // half shows right when level and left when turned half a turn.
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let draw = |rotation: f64| {
+            let mut renderer = common::renderer(&gpu, 1);
+            let target = Target::new(&gpu, common::SIX_SIZE);
+            common::draw_sphere_turned(&gpu, &mut renderer, &target, true, None, Some(rotation));
+            block_on(read_rgba(&gpu, &target)).unwrap()
+        };
+        // The sphere spans x 112 to 144 and y 8 to 40 either way, its middle at (128, 24).
+        let half = |rgba: &[u8], xs: std::ops::Range<usize>| -> u32 {
+            let mut sum = 0;
+            for y in 16..32 {
+                for x in xs.clone() {
+                    sum += rgba[4 * (y * common::SIX_SIZE.0 as usize + x)] as u32;
+                }
+            }
+            sum
+        };
+        let level = draw(0.0);
+        assert!(
+            half(&level, 130..142) > half(&level, 114..126),
+            "{r:?}: level, the right half faces the lamp"
+        );
+        let turned = draw(std::f64::consts::PI);
+        assert!(
+            half(&turned, 114..126) > half(&turned, 130..142),
+            "{r:?}: turned, the left half faces the lamp"
+        );
+    }
+}

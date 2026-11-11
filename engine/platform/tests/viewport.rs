@@ -1,6 +1,6 @@
 //! Fitting the game's logical view into a window or canvas surface.
 
-use engine_platform::viewport::{Fit, Rect, Viewport, fit};
+use engine_platform::viewport::{Fit, IntegerFill, Rect, Viewport, fit};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -299,4 +299,107 @@ fn an_empty_surface_has_no_insets() {
         },
     );
     assert_eq!(v.safe, Insets::ZERO);
+}
+
+// The integer fit for pixel art (`DECISIONS.md`, "3b-C step 1").
+
+const CELESTE: (f64, f64) = (320.0, 180.0);
+
+fn integer(fill: IntegerFill) -> Fit {
+    Fit::Integer {
+        width: CELESTE.0,
+        height: CELESTE.1,
+        fill,
+    }
+}
+
+#[test]
+fn an_integer_fit_uses_the_largest_whole_scale_with_bars() {
+    // 1920x1200: 6x fits (1920x1080), 7x doesn't; 60 px bars top and bottom.
+    let v = fit(integer(IntegerFill::Bars), 1920, 1200);
+    assert_eq!(v.display_scale, 6.0);
+    assert_eq!(v.render_scale, 6.0);
+    assert_eq!((v.width, v.height), CELESTE);
+    assert_eq!(
+        v.rect,
+        Rect {
+            x: 0,
+            y: 60,
+            width: 1920,
+            height: 1080,
+        }
+    );
+    assert_eq!(v.render_size(), (1920, 1080));
+    // Just short of the next step stays at the lower one.
+    let v = fit(integer(IntegerFill::Bars), 2239, 1259);
+    assert_eq!(v.display_scale, 6.0);
+    // Exactly 7x.
+    assert_eq!(
+        fit(integer(IntegerFill::Bars), 2240, 1260).display_scale,
+        7.0
+    );
+}
+
+#[test]
+fn an_integer_fit_never_scales_by_a_fraction_however_the_surface_is_shaped() {
+    for (w, h) in [
+        (1366, 768),
+        (2560, 1440),
+        (1280, 1024),
+        (3440, 1440),
+        (800, 1280),
+    ] {
+        for fill in [IntegerFill::Bars, IntegerFill::Expand] {
+            let v = fit(integer(fill), w, h);
+            assert_eq!(v.display_scale.fract(), 0.0, "{w}x{h} {fill:?}");
+            assert_eq!(v.render_scale, v.display_scale);
+            // The drawn area is whole logical pixels, each a whole block, inside the surface.
+            assert_eq!(v.rect.width as f64, v.width * v.display_scale);
+            assert_eq!(v.rect.height as f64, v.height * v.display_scale);
+            assert!(v.rect.x + v.rect.width <= w && v.rect.y + v.rect.height <= h);
+        }
+    }
+}
+
+#[test]
+fn expand_grows_the_view_by_whole_logical_pixels_instead_of_bars() {
+    // 1920x1200 at 6x: 320x200 logical pixels, filling it exactly.
+    let v = fit(integer(IntegerFill::Expand), 1920, 1200);
+    assert_eq!(v.display_scale, 6.0);
+    assert_eq!((v.width, v.height), (320.0, 200.0));
+    assert_eq!(
+        v.rect,
+        Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1200,
+        }
+    );
+    // 1366x768 at 4x: 341x192, with 1 px of bar left over across (1366 - 1364) and none down.
+    let v = fit(integer(IntegerFill::Expand), 1366, 768);
+    assert_eq!(v.display_scale, 4.0);
+    assert_eq!((v.width, v.height), (341.0, 192.0));
+    assert_eq!(
+        (v.rect.x, v.rect.y, v.rect.width, v.rect.height),
+        (1, 0, 1364, 768)
+    );
+    // Never smaller than the logical size.
+    for (w, h) in [(1366, 768), (3440, 1440), (800, 1280)] {
+        let v = fit(integer(IntegerFill::Expand), w, h);
+        assert!(v.width >= CELESTE.0 && v.height >= CELESTE.1, "{w}x{h}");
+    }
+}
+
+#[test]
+fn a_surface_smaller_than_the_logical_size_falls_back_to_a_plain_fit() {
+    let v = fit(integer(IntegerFill::Bars), 300, 150);
+    assert!(v.display_scale < 1.0);
+    assert_eq!((v.width, v.height), CELESTE);
+    assert_eq!(v.render_scale, v.display_scale);
+    assert!(v.rect.width <= 300 && v.rect.height <= 150);
+    // An empty surface too.
+    let v = fit(integer(IntegerFill::Expand), 0, 0);
+    assert_eq!(v.display_scale, 0.0);
+    assert_eq!(v.render_size(), (320, 180));
 }

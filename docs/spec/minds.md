@@ -1,0 +1,242 @@
+# Living Minds (`engine/minds`, `engine/minds-nn`)
+
+Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The design is the Claude Doc [Living Minds: Neural NPC System — Design Spec](https://claude.ai/artifact/W8QSgYd3GyWzWKi18WDSZr); this file says what is built so far. Anything labeled "my judgment" is an implementation choice the spec and the owner's answers leave open.
+
+**Decided** (Nov 10): `DECISIONS.md`, "Living Minds joins track G", "Living Minds Phase 0 plan" and "Living Minds, Burn's home and commits". The modules are written test-first, and tests run when the owner says.
+
+**Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
+
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Not run: the WebAssembly builds of any of these tests.
+
+## Crates (Phase 0 step 1)
+
+**Decided:**
+- **`engine-minds`** holds the data contract, components, systems and the hand-written reference mind. It has no neural network and never compiles Burn. It depends on engine-ecs directly, an exception to track G's ECS-free module crates.
+- **`engine-minds-nn`** holds the networks, their training and dialogue. It is the only crate that names Burn, pinned at `=0.22.1`.
+- Both are members of the main workspace.
+
+## Parts (`engine-minds`, `part`, Phase 0 step 1)
+
+**Decided:** Living Minds is not all or nothing. Each part is its own component (or few) and its own named system set. A game adds the sets it wants and spawns NPCs with only those components.
+
+`Part` lists the ten, in the order decided, and `Part::ALL` holds them:
+
+| Part | Holds | Set name |
+| --- | --- | --- |
+| `Feelings` | drives, moods and traits, with decay | `minds.feelings` |
+| `PlaceFeelings` | one feeling per region | `minds.place_feelings` |
+| `Relationships` | trust, affection and fear toward other NPCs | `minds.relationships` |
+| `KnownEntities` | what an NPC has heard of | `minds.known_entities` |
+| `Episodes` | salient memories and the salience net | `minds.episodes` |
+| `Gossip` | feelings and knowledge passing between NPCs | `minds.gossip` |
+| `Decisions` | the reference mind, later the neural policy | `minds.decisions` |
+| `InnerWeather` | inner weather and impulses | `minds.inner_weather` |
+| `Planner` | turning a goal into steps | `minds.planner` |
+| `Dialogue` | speech generated from state | `minds.dialogue` |
+
+- **`Part::set_name()`** is the name a schedule uses with `in_set`, `after` and `before`. The `minds.` prefix and the wording are my judgment.
+- **Not built yet:** every part's components and systems, each in its own step, and the report of a missing part when a schedule is built.
+
+Tests: `engine/minds/tests/parts.rs`.
+
+## Entropy (`engine-minds`, `entropy`, Phase 0 step 2)
+
+**Decided** Nov 10 (`DECISIONS.md`, "Living Minds entropy, step 2"). Dependencies: `getrandom =0.4.3` and `rand_chacha =0.10.0`.
+
+- **Passed in:** `Entropy::new(source, settings)` takes an `EntropySource`, a trait with one method, `fill`. `OsEntropy` is the operating system's entropy through `getrandom` (in a browser, the page's crypto API); a shipped build passes it, so no run has a seed. `FixedEntropy::new(seed)` gives the same bytes on every platform, for tests and the harness.
+- **One key, a stream per NPC:** `Entropy` is a world resource holding one ChaCha20 key. `entropy.new_stream()` gives a newly spawned NPC its `NpcStream`, a 16-byte component: a stream number no other has, and the NPC's position in that stream in 32-bit words.
+- **Drawing:** `entropy.rng(&mut stream)` gives an `NpcRng` that carries on from the stream's position and writes the new position back when dropped. It has `next_u32`, `next_u64` (two words, low half first), `unit_f32`, `unit_f64` and `below(bound)`.
+    - A system takes `Res<Entropy>`, so systems that draw can run side by side.
+    - What an NPC draws doesn't depend on which NPCs were visited before it.
+- **Reseeding:** `EntropySettings { reseed_seconds, step_hz }`, 60 seconds at 60 steps a second by default. `entropy.step()` counts a world step and draws a new key when the interval has passed; `advance_entropy` is the ready-made system that calls it. `entropy.reseed()` draws one now. Zero seconds means the startup key is the only one. A reseed leaves every stream's number and position alone.
+- **Timing:** `entropy.note_timing(nanos)` notes an input or frame time. It changes no draw until the next new key, which every timing noted so far is mixed into.
+- **Capture:** the `capture` cargo feature, off by default and for developers only. `entropy.recording()` lists the entropy behind every key (the source's block and the timing mixed in), and `Entropy::replay(recording, settings)` plays one back, whatever timing is noted meanwhile. When a recording ends, a reseed fails and the last key stays.
+
+**My judgment, not asked:**
+- **Stream numbers** count up from 0 in the order `new_stream` is called.
+- **Positions** are kept as 64 bits of rand_chacha's 68.
+- **The interval** rounds up to whole steps, taking a value within a billionth of a whole step as that step, as the ECS's `signal_after` does. A negative, infinite or NaN interval, or a step rate of 0, is `EntropyError::BadSettings`.
+- **Failure:** a source that fails at startup makes `Entropy::new` return `EntropyError::Source`. A failed reseed keeps the key in use, is counted in `failed_reseeds()`, and the next try is an interval later (`SPEC.md`, principle 6).
+- **Calling `reseed()` by hand** doesn't restart the count toward the next scheduled one.
+- **How timing is mixed:** timings fold into a 64-bit pool with xxh3, each seeded by the pool before it, so their order matters. A new key is the source's block XORed with four hashes of the pool, which can't take entropy away from the block. With no timing noted, the key is the block as it came. The pool carries over from key to key.
+- **Capture records per key, not per draw:** draws follow from the key, the stream and the position, so the entropy behind each key is enough to replay them.
+
+**Not built:** the check that a release build holds no capture code, which the spec proposes; recording inputs and frame times, which wait for the showcase; saving an `NpcStream` with a world.
+
+Tests: `engine/minds/tests/entropy.rs`, and `tests/capture.rs` with `--features capture`. The generator is checked against ChaCha20's published keystream for an all-zero key, the values in rand_chacha 0.10.0's own `test_chacha_true_values_a`.
+
+## Data contract, first documents (`engine-minds`, `data`, Phase 0 step 3)
+
+**Decided** Nov 10 (`DECISIONS.md`, "Living Minds data, step 3").
+
+- **One JSON document per asset,** read with `engine_core::json`. The module parses text it is handed; the game's loader decides where files sit.
+- **Every problem at once:** a parse returns all of a document's `DataError`s. Each has the document's name, the path of the value at fault (such as `kinds[2].max`) and a message, and prints as `world: kinds[2].max: ...`.
+
+**`WorldSchema::parse(text)`,** the `world` document:
+
+```json
+{ "kinds": [ { "name": "npc", "max": 1000 }, { "name": "region", "max": 256 } ] }
+```
+
+- A kind has a name and the most entities of that kind the world can hold.
+- `entity_count()` is the total, and `known_entity_bytes()` the size of one NPC's known-entity set, a bit per entity rounded up to whole bytes. The spec's 1,000 NPCs and 256 regions come to 157 bytes.
+- **Open:** a kind's properties, asked at the first step that needs one.
+
+**`FeelingsSchema::parse(text)`,** the `feelings` document. The game names its drives, moods and traits, up to 8, 8 and 16 (`MAX_DRIVES`, `MAX_MOODS`, `MAX_TRAITS`):
+
+```json
+{
+  "drives": [ { "name": "fed", "half_life_seconds": 21600 } ],
+  "moods":  [ { "name": "irritated", "rate_per_second": 0.001 } ],
+  "traits": [ "patient", "fussy" ]
+}
+```
+
+- **A drive** is how satisfied it is, from 0 to 1, fading toward 0.
+- **A mood** is how strongly it is felt, from 0 to 1, fading toward 0.
+- **A trait** is how much of it an NPC has, from 0 to 1. It doesn't fade.
+- **A rate** is given as `half_life_seconds` (above 0) or as `rate_per_second`, the λ in the spec's `v × e^(−λΔt)` (0 or more, where 0 never fades). Giving both, or neither, is an error. A half-life becomes λ = ln 2 ÷ half-life.
+- `drive(name)`, `mood(name)` and `trait_index(name)` give a name's place in the mind block, which is its place in the document.
+
+**`Personalities::parse(text, &feelings)`,** the `personalities` document:
+
+```json
+{ "classes": [ {
+    "name": "diner",
+    "traits": { "patient": [0.2, 0.9], "fussy": [0, 0.5] },
+    "drives": { "fed": [0.1, 0.4] }
+} ] }
+```
+
+- A class gives every trait its lowest and highest value, and every drive its lowest and highest starting level (step 4). A spawned NPC draws uniformly between them.
+- A class that leaves a trait or a drive out is an error naming the class and what is missing.
+- **No NPC is authored one by one.** An NPC that has to be reliably one way gets a class of its own with narrow ranges, down to a single value.
+- A class's `traits` and `drives` are in the feelings document's order, whatever order the class wrote them in.
+
+**My judgment, not asked:**
+- **Field names** and each document's exact shape.
+- **Names:** one name can't be used twice across drives, moods and traits together, since later documents will name one by its name alone. A name can't be empty.
+- **Strictness:** an unknown key and a key written twice are errors, so a typo says so. `drives`, `moods`, `traits`, `kinds` and `classes` have to be present; the first three may be empty lists.
+- **Limits:** a kind's `max` is a whole number from 1 to 4,294,967,295.
+- **Which affordances satisfy a drive** isn't in the feelings document. It comes with the affordance data, step 9.
+
+Tests: `engine/minds/tests/data.rs`.
+
+## The feelings part (`engine-minds`, `feelings`, Phase 0 step 4)
+
+**Decided** Nov 10 (`DECISIONS.md`, "Living Minds feelings, step 4"). harvest-1621's diner feelings are this part.
+
+- **Three components:** `Drives` (8 values, 32 bytes), `Moods` (8, 32 bytes) and `Traits` (16, 64 bytes), the spec's 128 bytes. A game can give an NPC any of them. Each has `get(index)`, `set(index, value)` and `values()`; `Drives` and `Moods` also have `add(index, amount)`. Every value is kept from 0 to 1.
+- **Fading:** `fade(value, rate_per_second, seconds)` is the spec's `v × e^(−λΔt)`, with `engine_core::math::exp`. Traits don't fade.
+- **Fading on a grid:** the system fades with `fade_between(value, rate, from, to)`. Each value has a period, the time its rate takes to change it by a hundred-thousandth, and fades by the number of whole periods of game time crossed between `from` and `to`.
+    - **Why (a bug found Nov 10, after step 4):** an `f32` near 1 can't hold a change much under a ten-millionth. Fading a thirty-day drive by one 60 Hz step asked for less than that, so settling every step left it at exactly 1 forever. `a_slow_drive_does_not_stall_when_settled_every_step` failed that way before the fix.
+    - Settling often now costs no accuracy, settling in pieces crosses the same grid lines as settling once, and no state was added.
+    - **Accuracy:** a settled value is at most one period behind the closed form, so within a hundred-thousandth of itself. The system's tests allow 2 in 100,000.
+- **Game time:** `GameTime { seconds }` is a resource the game writes each step. It may pause, run fast or skip ahead. Each NPC has `SettledAt`, 8 bytes: the game time its drives and moods were last brought up to date.
+- **`settle_feelings`** is the part's system. For every awake NPC with `SettledAt`, it fades whichever of `Drives` and `Moods` the NPC has across the time since it was last settled, each value at its own rate from the `FeelingsSchema` resource, in one step.
+    - A game adds it as `settle_feelings.in_set(Part::Feelings.set_name())`.
+    - A sleeping NPC is skipped, and catches up exactly when it wakes.
+    - Building a schedule without `GameTime` or `FeelingsSchema` reports each by name (the ECS's `MissingResource`).
+- **Spawning:** `newborn(class, &mut entropy, now)` gives the bundle a new NPC of a class starts with: its own stream, traits and starting drives drawn from the class's ranges, no mood felt, and settled at `now`. `class.draw_traits(rng)` and `class.draw_drives(rng)` draw one or the other.
+
+**My judgment, not asked:**
+- **Every class lists every drive,** as it does every trait.
+- **A value that isn't a number** becomes 0 when set or added.
+- **One word is drawn per range,** a single-value range included, traits before drives, so a stream's position doesn't depend on the data.
+- **A clock that has gone back** fades nothing, and fading restarts from the new time. A clock that isn't a number changes nothing.
+- **Closed form against steps:** the Gate 0 check compares one step across an hour with 3,600 and 216,000 small steps, to within a thousandth.
+
+**Not built:** an affordance raising a drive (step 9), events moving a mood, impulses changing traits (Phase 3), and saving these components with a world.
+
+Tests: `engine/minds/tests/feelings.rs`, and the personalities tests in `tests/data.rs`.
+
+## The relationships part (`engine-minds`, `relationships`, Phase 0 step 5)
+
+**Decided** Nov 10 (`DECISIONS.md`, "Living Minds joins track G" and "Living Minds relationships, step 5"). harvest-1621's returning diners are this part.
+
+- **`Relationships`** is a component holding up to 32 others (`SLOTS`), in a sparse set, as the cold part of a mind.
+- **A slot** is the other's full entity handle, 8 bytes, with trust, affection and fear, each from 0 to 1 and kept as 16 bits. A stranger is all zeros. The component is 448 bytes, 128 more than the spec's 320, which sized the id at 4 bytes.
+- **Why the full handle:** the ECS gives a dead entity's slot number to the next spawn. With the generation in the slot, that newcomer is a stranger.
+- **Reading:** `toward(other)` gives a `Regard { trust, affection, fear }` or nothing for a stranger; `iter()` lists every relationship in the order they were made; `len()`, `is_empty()` and `weakest()`.
+- **Changing:** `set(other, regard)` sets one; `adjust(other, change)` adds to one, starting from zeros for someone new; `forget(other)` drops one; `retain(keep)` keeps some.
+- **Eviction:** when someone new arrives and all 32 slots are taken, the weakest relationship goes, whoever the newcomer is, and `set` and `adjust` return who it was.
+- **No fading.** Only interactions, gossip and, later, consolidated episodes change a slot.
+- **`forget_the_despawned`** is the part's system: `forget_the_despawned.in_set(Part::Relationships.set_name())`. It makes every NPC, asleep or awake, forget the entities despawned since it last ran, waking nobody. On a step with no despawns it visits nothing.
+
+**My judgment, not asked:**
+- **Weakest** means the least trust, affection and fear added together, so a feared NPC isn't forgotten for being disliked. Among equals, the one held longest goes.
+- **An empty slot** is marked with all bits set, which no live handle has (`docs/spec/ecs.md`, "Entities": a slot number is retired before its generation reaches `u32::MAX`). That keeps the component at 448 bytes with no separate count.
+- **Order:** used slots stay first and in the order made; forgetting one closes the gap.
+- **A value that isn't a number** becomes 0.
+
+**Not built:** gossip changing a relationship (step 8), an evicted or consolidated episode feeding one (step 12), and saving the component with a world.
+
+Tests: `engine/minds/tests/relationships.rs`.
+
+## Geography and the place feelings part (`engine-minds`, `geography`, `places`, Phase 0 step 6)
+
+**Decided** Nov 10 (`DECISIONS.md`, "Living Minds joins track G" and "Living Minds place feelings, step 6").
+
+**`Geography::parse(text)`,** the `geography` document:
+
+```json
+{
+  "regions": [ { "name": "mill", "tags": ["work"] }, { "name": "market" }, { "name": "ford" } ],
+  "links": [
+    { "between": ["mill", "market"], "cost": 3 },
+    { "between": ["mill", "ford"], "cost": 2, "one_way": true }
+  ],
+  "place_feelings": { "half_life_seconds": 259200 }
+}
+```
+
+- **Regions:** up to 256 (`MAX_REGIONS`), each with a name and optional tags. A region's `RegionId` is its place in the document.
+- **Links:** each is written once, naming two regions and a travel cost above 0 that holds both ways. `"one_way": true` makes it hold only from the first region to the second, and two one-way links may run opposite ways at different costs.
+- **`place_feelings`:** the one rate every region's feeling fades at, as a half-life or as the formula's rate.
+- `region(name)`, `get(id)`, `has_tag(id, tag)`, `links(from)` in the order written, and `feeling_rate_per_second()`.
+
+**`PlaceFeelings`** is the part's component: one signed 16-bit feeling per region, from −1, fear, to 1, comfort. It lives in a sparse set.
+
+- **16,383 stands for 1,** which leaves the top half of the 16 bits as headroom. This replaces the first mapping, −32767 to 32767.
+- **Fading is applied when a feeling is read.** Feelings are stored as of a shared moment, the component's epoch, and `feeling(region, at)` multiplies by the fade since then. A 16-bit value faded a little at a time would round back to itself and never fade.
+- **A new feeling is stored against the old epoch,** scaled up by the fade so far, so the other 255 aren't touched. Once the fade so far passes a half, the next write re-bases every feeling to now, about once per half-life however often an NPC is touched. A faint feeling rounds to exactly 0 after a few re-bases.
+- **`feeling(region, at)`**, **`feel(region, amount, at)`** and **`set(region, feeling, at)`** each take a `PlaceTime`, the game time with the fade rate, from `geography.at(now)`.
+- **No system:** nothing has to run for place feelings to fade, asleep or awake.
+- **Accuracy:** about 6 in 100,000 of the full range. The tests allow 1 in 10,000.
+- **Size:** 528 bytes: the spec's 512, the 8-byte epoch, and the 8-byte game time of the last write.
+
+**My judgment, not asked:**
+- **Field names** and the document's exact shape: `between`, `cost`, `one_way`, `place_feelings`.
+- **A link's cost** is kept as an `f32`. A link from a region to itself, and the same way linked twice, are errors. A region with no links is allowed.
+- **Tags** are optional; an empty tag and a tag listed twice are errors.
+- **The time of the last write** (8 bytes more than I told the owner): a clock that reads earlier than it has gone back, and feelings then read as they were at that write, so nothing grows. A write under such a clock restarts fading from the new time, as the feelings part does. A clock that isn't a number reads and writes as of the last write.
+- **A value that isn't a number** becomes 0.
+
+**Not built:** witnessing and gossip changing a feeling (steps 8 and 9), paths weighing a feeling (step 10), an evicted episode folding into one (step 12), and saving the component with a world.
+
+Tests: `engine/minds/tests/geography.rs` and `tests/places.rs`.
+
+## Burn (`engine-minds-nn`, Phase 0 step 1)
+
+**Decided:** Burn `=0.22.1`, with default features off.
+
+- **Features on** (my judgment, the fewest that run a network): `std` and `flex`, the pure-Rust CPU backend. The training features (`autodiff`, `train`, `rl` and the rest) wait for the step that trains.
+- **The `gpu` feature** of `engine-minds-nn`, off by default, turns on Burn's `wgpu` backend (`DECISIONS.md`, "Living Minds, Burn's GPU behind a feature"). The GPU steps build and test with `--features gpu`. Nothing uses it yet.
+- **`cpu()`** returns the device that runs a network on the CPU on every target, Burn's Flex backend. It names Flex because Burn's default device is the first backend compiled in, GPU ones first, so it would change with a build's cargo features (`burn-tensor` 0.22.1, the docs on `Device` in `src/device.rs`).
+- **Burn 0.22's shape** (read from the downloaded source, `burn-tensor` 0.22.1): a tensor is `Tensor<const D, K = Float>` with no backend type parameter. The device it was made on says where it runs: `Device::flex()`, `Device::wgpu(kind)`.
+
+**The web.** Burn's `rand` uses `getrandom` 0.4.3, which refuses to build for `wasm32-unknown-unknown` until a crate turns on its `wasm_js` feature (getrandom 0.4.3's README, "WebAssembly support"). `engine-minds-nn` turns it on for wasm32 (my judgment: the README allows a library to do so when it already relies on wasm-bindgen there, as the engine's web builds do).
+
+**What Burn changed in the build** (`cargo tree`, Nov 10):
+- **`Cargo.lock`** grew from 413 packages to 871. It lists every optional backend's packages; without `gpu`, `engine-minds-nn` itself builds 137 natively and 156 for wasm32, and with it 259 and 238. One package that was already locked moved: `toml_datetime` from 1.1.2 to 1.1.3.
+- **With `gpu` off,** wgpu's features in a workspace-wide build are the same as before Burn, natively and for wasm32. The renderer's are `dx12, metal, parking_lot, std, vulkan, wgsl` natively.
+- **With `gpu` on,** a workspace-wide build (`--workspace`, as `cargo xtask check` uses) unifies features, so wgpu also gets what Burn's `cubecl-wgpu` asks for. Native gains `default, fragile-send-sync-non-atomic-wasm, gles, web, webgpu`; wasm32 gains `default, dx12, fragile-send-sync-non-atomic-wasm, gles, metal, parking_lot, vulkan`. A package built on its own (`-p engine-render`, `-p sample-game`) keeps the renderer's features either way.
+- **Not confirmed:** whether those extra features change any render test's result. The tests and the host name their backends (`engine/testkit/src/pixels.rs`, `engine/host/src/gpu_choice.rs`, `hdr_output.rs`), which suggests not, but no test has run. This is why `gpu` is off by default.
+- **Compile checks passed** (compile only, no tests): `cargo check --tests` on `engine-minds-nn` with and without `gpu`, and `cargo clippy --all-targets -D warnings` on both crates, each natively and for wasm32. A first native check with Burn's wgpu took 45 s.
+
+Tests: `engine/minds-nn/tests/cpu.rs`.
+
+## Open
+
+- **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
+- Everything listed as still open in `DECISIONS.md`, "Living Minds joins track G".

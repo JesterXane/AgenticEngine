@@ -1,0 +1,684 @@
+//! The data contract: what a game supplies as data, read from JSON.
+//!
+//! Decided Nov 10 (`DECISIONS.md`, "Living Minds joins track G" and "Living Minds data, step 3"):
+//! - **One JSON document per asset,** read with `engine_core::json`. This module parses text it is
+//!   handed; the game's loader decides where files sit.
+//! - **[`WorldSchema`]:** entity kinds by name, each with the most entities of that kind the world
+//!   can hold. The total sizes every NPC's known-entity set.
+//! - **[`FeelingsSchema`]:** the game names its drives, moods and traits, up to 8, 8 and 16, and
+//!   gives each drive and mood a rate to fade at.
+//! - **[`Personalities`]:** for each NPC class, a uniform range per trait and per drive's starting
+//!   level. Every class lists every trait and every drive.
+//! - **Every problem at once:** a parse returns all of a document's [`DataError`]s, each with the
+//!   path of the value at fault.
+//!
+//! Details: `docs/spec/minds.md`.
+
+use std::fmt;
+
+use engine_core::json::{self, Json};
+
+/// The most drives the mind block has room for.
+pub const MAX_DRIVES: usize = 8;
+/// The most moods the mind block has room for.
+pub const MAX_MOODS: usize = 8;
+/// The most traits the mind block has room for.
+pub const MAX_TRAITS: usize = 16;
+
+/// One problem in a data document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataError {
+    /// The document: `world`, `feelings`, `personalities` or `geography`.
+    pub document: &'static str,
+    /// The value at fault, such as `kinds[2].max`. Empty for the document as a whole.
+    pub path: String,
+    /// What is wrong with it.
+    pub message: String,
+}
+
+impl fmt::Display for DataError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.path.is_empty() {
+            write!(f, "{}: {}", self.document, self.message)
+        } else {
+            write!(f, "{}: {}: {}", self.document, self.path, self.message)
+        }
+    }
+}
+
+impl std::error::Error for DataError {}
+
+/// Collects a document's problems as it is read.
+pub(crate) struct Report {
+    document: &'static str,
+    errors: Vec<DataError>,
+}
+
+impl Report {
+    pub(crate) fn new(document: &'static str) -> Self {
+        Report {
+            document,
+            errors: Vec::new(),
+        }
+    }
+
+    pub(crate) fn error(&mut self, path: impl Into<String>, message: impl Into<String>) {
+        self.errors.push(DataError {
+            document: self.document,
+            path: path.into(),
+            message: message.into(),
+        });
+    }
+
+    /// The document's top-level members, or nothing if the text isn't a JSON object.
+    pub(crate) fn document(&mut self, text: &str) -> Option<Json> {
+        match json::parse(text) {
+            Err(error) => {
+                self.error("", format!("isn't JSON: {error}"));
+                None
+            }
+            Ok(value @ Json::Object(_)) => Some(value),
+            Ok(other) => {
+                self.error(
+                    "",
+                    format!("has to be a JSON object, and is {}", other.kind()),
+                );
+                None
+            }
+        }
+    }
+
+    /// Checks an object's keys against the ones it may have: an unknown key and a key written
+    /// twice are each a problem.
+    pub(crate) fn keys(&mut self, path: &str, members: &[(String, Json)], known: &[&str]) {
+        for (index, (key, _)) in members.iter().enumerate() {
+            if !known.contains(&key.as_str()) {
+                self.error(
+                    join(path, key),
+                    format!("is an unknown key; the keys here are {}", known.join(", ")),
+                );
+            } else if members[..index].iter().any(|(earlier, _)| earlier == key) {
+                self.error(join(path, key), "is written twice");
+            }
+        }
+    }
+
+    /// A key's value, reporting it missing.
+    pub(crate) fn required<'a>(
+        &mut self,
+        path: &str,
+        members: &'a [(String, Json)],
+        key: &str,
+    ) -> Option<&'a Json> {
+        let found = member(members, key);
+        if found.is_none() {
+            self.error(join(path, key), "is missing");
+        }
+        found
+    }
+
+    /// A key's value as an array, reporting it missing or not an array.
+    pub(crate) fn array<'a>(
+        &mut self,
+        path: &str,
+        members: &'a [(String, Json)],
+        key: &str,
+    ) -> Option<&'a [Json]> {
+        let value = self.required(path, members, key)?;
+        let items = value.as_array();
+        if items.is_none() {
+            self.error(
+                join(path, key),
+                format!("has to be an array, and is {}", value.kind()),
+            );
+        }
+        items
+    }
+
+    /// A value as an object's members, reporting anything else.
+    pub(crate) fn object<'a>(
+        &mut self,
+        path: &str,
+        value: &'a Json,
+    ) -> Option<&'a [(String, Json)]> {
+        let members = value.as_object();
+        if members.is_none() {
+            self.error(
+                path,
+                format!("has to be an object, and is {}", value.kind()),
+            );
+        }
+        members
+    }
+
+    /// A name: a string that isn't empty and that `taken` doesn't hold yet. A good name is added
+    /// to `taken` with its path, so a later use can say where it was first used.
+    pub(crate) fn name(
+        &mut self,
+        path: String,
+        value: &Json,
+        taken: &mut Vec<(String, String)>,
+    ) -> Option<String> {
+        let Some(name) = value.as_str() else {
+            self.error(path, format!("has to be a string, and is {}", value.kind()));
+            return None;
+        };
+        if name.is_empty() {
+            self.error(path, "is empty");
+            return None;
+        }
+        if let Some((_, first)) = taken.iter().find(|(used, _)| used == name) {
+            self.error(path, format!("\"{name}\" is already used by {first}"));
+            return None;
+        }
+        taken.push((name.to_string(), path));
+        Some(name.to_string())
+    }
+
+    pub(crate) fn finish<T>(self, value: T) -> Result<T, Vec<DataError>> {
+        if self.errors.is_empty() {
+            Ok(value)
+        } else {
+            Err(self.errors)
+        }
+    }
+}
+
+pub(crate) fn member<'a>(members: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
+    members
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value)
+}
+
+pub(crate) fn join(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        key.to_string()
+    } else {
+        format!("{path}.{key}")
+    }
+}
+
+/// A JSON number as `f64`, if it is one and is finite.
+pub(crate) fn number(value: &Json) -> Option<f64> {
+    match value {
+        Json::Number(text) => text.parse::<f64>().ok().filter(|n| n.is_finite()),
+        _ => None,
+    }
+}
+
+// --- world schema ---
+
+/// One kind of entity in a game's world.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kind {
+    /// The kind's name, such as `npc` or `region`.
+    pub name: String,
+    /// The most entities of this kind the world can hold.
+    pub max: u32,
+}
+
+/// The world schema: a game's entity kinds, and how many of each its world can hold.
+///
+/// ```json
+/// { "kinds": [ { "name": "npc", "max": 1000 }, { "name": "region", "max": 256 } ] }
+/// ```
+///
+/// A kind's properties aren't part of it yet: they are added at the first step that needs one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldSchema {
+    kinds: Vec<Kind>,
+}
+
+impl WorldSchema {
+    /// Reads the `world` document, or returns every problem in it.
+    pub fn parse(text: &str) -> Result<WorldSchema, Vec<DataError>> {
+        let mut report = Report::new("world");
+        let mut kinds = Vec::new();
+        if let Some(Json::Object(members)) = report.document(text) {
+            report.keys("", &members, &["kinds"]);
+            if let Some(items) = report.array("", &members, "kinds") {
+                if items.is_empty() {
+                    report.error("kinds", "needs at least one kind");
+                }
+                let mut taken = Vec::new();
+                for (index, item) in items.iter().enumerate() {
+                    let path = format!("kinds[{index}]");
+                    if let Some(kind) = read_kind(&mut report, &path, item, &mut taken) {
+                        kinds.push(kind);
+                    }
+                }
+            }
+        }
+        report.finish(WorldSchema { kinds })
+    }
+
+    /// The kinds, in the document's order.
+    pub fn kinds(&self) -> &[Kind] {
+        &self.kinds
+    }
+
+    /// A kind by name.
+    pub fn kind(&self, name: &str) -> Option<&Kind> {
+        self.kinds.iter().find(|kind| kind.name == name)
+    }
+
+    /// The most entities the world can hold, across every kind.
+    pub fn entity_count(&self) -> u64 {
+        self.kinds.iter().map(|kind| u64::from(kind.max)).sum()
+    }
+
+    /// The size of one NPC's known-entity set: a bit per entity, rounded up to whole bytes.
+    pub fn known_entity_bytes(&self) -> u64 {
+        self.entity_count().div_ceil(8)
+    }
+}
+
+fn read_kind(
+    report: &mut Report,
+    path: &str,
+    item: &Json,
+    taken: &mut Vec<(String, String)>,
+) -> Option<Kind> {
+    let members = report.object(path, item)?;
+    report.keys(path, members, &["name", "max"]);
+    let name = report
+        .required(path, members, "name")
+        .and_then(|value| report.name(join(path, "name"), value, taken));
+    let max = report.required(path, members, "max").and_then(|value| {
+        let whole = match value {
+            Json::Number(text) => text.parse::<u32>().ok().filter(|&max| max >= 1),
+            _ => None,
+        };
+        if whole.is_none() {
+            report.error(
+                join(path, "max"),
+                format!(
+                    "has to be a whole number, at least 1 and at most {}; it is {}",
+                    u32::MAX,
+                    item_text(value)
+                ),
+            );
+        }
+        whole
+    });
+    Some(Kind {
+        name: name?,
+        max: max?,
+    })
+}
+
+/// A value as it was written, for an error.
+fn item_text(value: &Json) -> String {
+    value.to_text()
+}
+
+// --- feelings ---
+
+/// A drive or a mood: its name, and how fast it fades toward zero.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fading {
+    /// The name the game gave it.
+    pub name: String,
+    /// The rate in the spec's `v × e^(−λΔt)`, per second of game time. Zero never fades.
+    pub rate_per_second: f64,
+}
+
+/// The feelings document: the drives, moods and traits a game names.
+///
+/// ```json
+/// {
+///   "drives": [ { "name": "fed", "half_life_seconds": 21600 } ],
+///   "moods":  [ { "name": "irritated", "rate_per_second": 0.001 } ],
+///   "traits": [ "patient", "fussy" ]
+/// }
+/// ```
+///
+/// - A **drive** is how satisfied it is, from 0 to 1, fading toward 0.
+/// - A **mood** is how strongly it is felt, from 0 to 1, fading toward 0.
+/// - A **trait** is how much of it an NPC has, from 0 to 1. It doesn't fade.
+///
+/// A rate is given as `half_life_seconds` or as `rate_per_second`, never both. No two of the
+/// names may match, across all three lists, since later documents use a name alone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FeelingsSchema {
+    drives: Vec<Fading>,
+    moods: Vec<Fading>,
+    traits: Vec<String>,
+}
+
+impl FeelingsSchema {
+    /// Reads the `feelings` document, or returns every problem in it.
+    pub fn parse(text: &str) -> Result<FeelingsSchema, Vec<DataError>> {
+        let mut report = Report::new("feelings");
+        let mut schema = FeelingsSchema {
+            drives: Vec::new(),
+            moods: Vec::new(),
+            traits: Vec::new(),
+        };
+        if let Some(Json::Object(members)) = report.document(text) {
+            report.keys("", &members, &["drives", "moods", "traits"]);
+            let mut taken = Vec::new();
+            schema.drives = read_fading(&mut report, &members, "drives", MAX_DRIVES, &mut taken);
+            schema.moods = read_fading(&mut report, &members, "moods", MAX_MOODS, &mut taken);
+            if let Some(items) = report.array("", &members, "traits") {
+                too_many(&mut report, "traits", items.len(), MAX_TRAITS);
+                for (index, item) in items.iter().enumerate() {
+                    let path = format!("traits[{index}]");
+                    if let Some(name) = report.name(path, item, &mut taken) {
+                        schema.traits.push(name);
+                    }
+                }
+            }
+        }
+        report.finish(schema)
+    }
+
+    /// The drives, in the document's order, which is their order in the mind block.
+    pub fn drives(&self) -> &[Fading] {
+        &self.drives
+    }
+
+    /// The moods, in the document's order.
+    pub fn moods(&self) -> &[Fading] {
+        &self.moods
+    }
+
+    /// The traits' names, in the document's order.
+    pub fn traits(&self) -> &[String] {
+        &self.traits
+    }
+
+    /// A drive's place in the mind block, by name.
+    pub fn drive(&self, name: &str) -> Option<usize> {
+        self.drives.iter().position(|drive| drive.name == name)
+    }
+
+    /// A mood's place in the mind block, by name.
+    pub fn mood(&self, name: &str) -> Option<usize> {
+        self.moods.iter().position(|mood| mood.name == name)
+    }
+
+    /// A trait's place in the mind block, by name.
+    pub fn trait_index(&self, name: &str) -> Option<usize> {
+        self.traits.iter().position(|known| known == name)
+    }
+}
+
+fn too_many(report: &mut Report, path: &str, count: usize, most: usize) {
+    if count > most {
+        report.error(
+            path,
+            format!("has {count} entries, and the mind block holds at most {most}"),
+        );
+    }
+}
+
+fn read_fading(
+    report: &mut Report,
+    members: &[(String, Json)],
+    key: &str,
+    most: usize,
+    taken: &mut Vec<(String, String)>,
+) -> Vec<Fading> {
+    let mut list = Vec::new();
+    let Some(items) = report.array("", members, key) else {
+        return list;
+    };
+    too_many(report, key, items.len(), most);
+    for (index, item) in items.iter().enumerate() {
+        let path = format!("{key}[{index}]");
+        let Some(entry) = report.object(&path, item) else {
+            continue;
+        };
+        report.keys(
+            &path,
+            entry,
+            &["name", "half_life_seconds", "rate_per_second"],
+        );
+        let name = report
+            .required(&path, entry, "name")
+            .and_then(|value| report.name(join(&path, "name"), value, taken));
+        let rate = read_rate(report, &path, entry);
+        if let (Some(name), Some(rate_per_second)) = (name, rate) {
+            list.push(Fading {
+                name,
+                rate_per_second,
+            });
+        }
+    }
+    list
+}
+
+/// A rate, from a half-life or as the formula's own rate. Exactly one has to be given.
+pub(crate) fn read_rate(report: &mut Report, path: &str, entry: &[(String, Json)]) -> Option<f64> {
+    let half_life = member(entry, "half_life_seconds").map(|value| {
+        let seconds = number(value).filter(|&seconds| seconds > 0.0);
+        if seconds.is_none() {
+            report.error(
+                join(path, "half_life_seconds"),
+                format!("has to be a number above 0, and is {}", value.to_text()),
+            );
+        }
+        seconds.map(|seconds| std::f64::consts::LN_2 / seconds)
+    });
+    let rate = member(entry, "rate_per_second").map(|value| {
+        let rate = number(value).filter(|&rate| rate >= 0.0);
+        if rate.is_none() {
+            report.error(
+                join(path, "rate_per_second"),
+                format!("has to be a number, 0 or more, and is {}", value.to_text()),
+            );
+        }
+        rate
+    });
+    match (half_life, rate) {
+        (Some(_), Some(_)) => {
+            report.error(
+                path,
+                "gives both half_life_seconds and rate_per_second; give one",
+            );
+            None
+        }
+        (None, None) => {
+            report.error(path, "needs half_life_seconds or rate_per_second");
+            None
+        }
+        (Some(rate), None) | (None, Some(rate)) => rate,
+    }
+}
+
+// --- personalities ---
+
+/// One class of NPC: the ranges an NPC of the class draws from when it is spawned.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PersonalityClass {
+    /// The class's name, such as `villager`.
+    pub name: String,
+    /// The lowest and highest value of each trait, in the feelings document's trait order.
+    pub traits: Vec<(f32, f32)>,
+    /// The lowest and highest starting level of each drive, in the feelings document's drive
+    /// order.
+    pub drives: Vec<(f32, f32)>,
+}
+
+/// The personalities document: for each class of NPC, a uniform range per trait and per drive's
+/// starting level.
+///
+/// ```json
+/// { "classes": [ {
+///     "name": "diner",
+///     "traits": { "patient": [0.2, 0.9], "fussy": [0, 0.5] },
+///     "drives": { "fed": [0.1, 0.4] }
+/// } ] }
+/// ```
+///
+/// Every class lists every trait and every drive. No NPC is authored one by one: an NPC that has
+/// to be reliably one way gets a class of its own with narrow ranges, down to a single value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Personalities {
+    classes: Vec<PersonalityClass>,
+}
+
+impl Personalities {
+    /// Reads the `personalities` document against the game's traits and drives, or returns every
+    /// problem in it.
+    pub fn parse(text: &str, feelings: &FeelingsSchema) -> Result<Personalities, Vec<DataError>> {
+        let mut report = Report::new("personalities");
+        let mut classes = Vec::new();
+        if let Some(Json::Object(members)) = report.document(text) {
+            report.keys("", &members, &["classes"]);
+            if let Some(items) = report.array("", &members, "classes") {
+                if items.is_empty() {
+                    report.error("classes", "needs at least one class");
+                }
+                let mut taken = Vec::new();
+                for (index, item) in items.iter().enumerate() {
+                    let path = format!("classes[{index}]");
+                    if let Some(class) = read_class(&mut report, &path, item, feelings, &mut taken)
+                    {
+                        classes.push(class);
+                    }
+                }
+            }
+        }
+        report.finish(Personalities { classes })
+    }
+
+    /// The classes, in the document's order.
+    pub fn classes(&self) -> &[PersonalityClass] {
+        &self.classes
+    }
+
+    /// A class by name.
+    pub fn class(&self, name: &str) -> Option<&PersonalityClass> {
+        self.classes.iter().find(|class| class.name == name)
+    }
+}
+
+fn read_class(
+    report: &mut Report,
+    path: &str,
+    item: &Json,
+    feelings: &FeelingsSchema,
+    taken: &mut Vec<(String, String)>,
+) -> Option<PersonalityClass> {
+    let members = report.object(path, item)?;
+    report.keys(path, members, &["name", "traits", "drives"]);
+    let written_name = member(members, "name").and_then(Json::as_str).unwrap_or("");
+    let name = report
+        .required(path, members, "name")
+        .and_then(|value| report.name(join(path, "name"), value, taken));
+
+    let trait_names: Vec<&str> = feelings.traits().iter().map(String::as_str).collect();
+    let drive_names: Vec<&str> = feelings
+        .drives()
+        .iter()
+        .map(|drive| drive.name.as_str())
+        .collect();
+    let section = Section {
+        class_path: path,
+        class_name: written_name,
+        members,
+    };
+    let traits = read_ranges(report, &section, "traits", "trait", &trait_names);
+    let drives = read_ranges(report, &section, "drives", "drive", &drive_names);
+    Some(PersonalityClass {
+        name: name?,
+        traits: traits?,
+        drives: drives?,
+    })
+}
+
+/// The class a section of ranges is read from.
+struct Section<'a> {
+    class_path: &'a str,
+    class_name: &'a str,
+    members: &'a [(String, Json)],
+}
+
+/// One section of a class: a range for each of `names`, written under `key`. A name that is left
+/// out, one that isn't in `names`, and one written twice are each a problem.
+fn read_ranges(
+    report: &mut Report,
+    section: &Section<'_>,
+    key: &str,
+    what: &str,
+    names: &[&str],
+) -> Option<Vec<(f32, f32)>> {
+    let path = join(section.class_path, key);
+    let written = report
+        .required(section.class_path, section.members, key)
+        .and_then(|value| report.object(&path, value))?;
+
+    let mut ranges: Vec<Option<(f32, f32)>> = vec![None; names.len()];
+    let mut given = vec![false; names.len()];
+    for (index, (name, value)) in written.iter().enumerate() {
+        let range_path = join(&path, name);
+        if written[..index].iter().any(|(earlier, _)| earlier == name) {
+            report.error(range_path, "is written twice");
+            continue;
+        }
+        let Some(place) = names.iter().position(|known| known == name) else {
+            report.error(
+                range_path,
+                format!("isn't a {what} in the feelings document"),
+            );
+            continue;
+        };
+        given[place] = true;
+        ranges[place] = read_range(report, range_path, value);
+    }
+    for (place, given) in given.iter().enumerate() {
+        if !given {
+            report.error(
+                path.clone(),
+                format!(
+                    "class \"{}\" gives no range for the {what} \"{}\"",
+                    section.class_name, names[place]
+                ),
+            );
+        }
+    }
+    ranges.into_iter().collect()
+}
+
+/// One range: two numbers from 0 to 1, the lowest then the highest.
+fn read_range(report: &mut Report, path: String, value: &Json) -> Option<(f32, f32)> {
+    let pair = match value.as_array() {
+        Some([Json::Number(low), Json::Number(high)]) => low
+            .parse::<f32>()
+            .ok()
+            .zip(high.parse::<f32>().ok())
+            .filter(|(low, high)| low.is_finite() && high.is_finite()),
+        _ => None,
+    };
+    let Some((low, high)) = pair else {
+        report.error(
+            path,
+            format!(
+                "has to be two numbers, the lowest then the highest, and is {}",
+                value.to_text()
+            ),
+        );
+        return None;
+    };
+    if !(0.0..=1.0).contains(&low) || !(0.0..=1.0).contains(&high) {
+        report.error(
+            path,
+            format!("has to stay within 0 to 1, and is {}", value.to_text()),
+        );
+        return None;
+    }
+    if low > high {
+        report.error(
+            path,
+            format!(
+                "has its lowest value above its highest: {}",
+                value.to_text()
+            ),
+        );
+        return None;
+    }
+    Some((low, high))
+}

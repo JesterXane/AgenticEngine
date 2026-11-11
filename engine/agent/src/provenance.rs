@@ -1,0 +1,580 @@
+//! Provenance (M15 wave 2): one log per asset, `<id>.prov.toml`, that only ever grows. It says
+//! what made each variant, what was shown, and what the owner did, with the owner's actions kept
+//! apart from a tool's and an agent's.
+//!
+//! Decided in `DECISIONS.md`: 2026-11-04, "Image and audio models, after the research" (a log
+//! beside each asset, the owner's actions apart from agents'); 2026-11-10, "Track G wave 2, M15
+//! the asset pipeline" (Q34: a TOML-subset file with append-only events and IPTC's
+//! digital-source-type names; Q35: what it records) and "Track G, M15 provenance layout, and the
+//! model test's look and size" (the layout, accepted as drawn).
+//!
+//! A log is written a piece at a time ([`header`], then [`append`] of each event's text), never
+//! rebuilt, so nothing already in it can change. [`Log::parse`] reads one back and holds every
+//! event to its actor: only the owner selects, rejects, notes, overrides or changes.
+//!
+//! IPTC's names are the ones `docs/design/g-asset-pipeline.md` cites (source IP1):
+//! `trainedAlgorithmicMedia` for an image a generative model made, `algorithmicMedia` for one
+//! drawn by code with no trained model.
+
+use crate::Error;
+use crate::bible::{Bible, Date};
+use crate::doc::{self, Item, Table};
+use crate::load::{Fields, integer, is_relative_path, is_sha256, string, table, tables, text};
+use crate::recipe::{Recipe, Route};
+use engine_core::json::Json;
+
+/// The log format this engine reads and writes.
+pub const FORMAT_VERSION: u32 = 1;
+
+/// How a log's file name ends, after the asset's id.
+pub const FILE_SUFFIX: &str = ".prov.toml";
+
+/// The name an asset's log has: `<id>.prov.toml`.
+pub fn file_name(asset: &str) -> String {
+    format!("{asset}{FILE_SUFFIX}")
+}
+
+/// Who did what an event records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Actor {
+    /// A program doing what it always does: running a job, showing a sheet.
+    Tool,
+    /// An AI agent's judgment, such as a critic's finding.
+    Agent,
+    /// The owner. Only the contact sheet's server writes these.
+    Owner,
+}
+
+impl Actor {
+    pub const ALL: [Actor; 3] = [Actor::Tool, Actor::Agent, Actor::Owner];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Actor::Tool => "tool",
+            Actor::Agent => "agent",
+            Actor::Owner => "owner",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Actor> {
+        Actor::ALL.into_iter().find(|actor| actor.name() == name)
+    }
+}
+
+/// Every kind of event, with the one actor it belongs to.
+const KINDS: [(&str, Actor); 8] = [
+    ("generated", Actor::Tool),
+    ("shown", Actor::Tool),
+    ("critic", Actor::Agent),
+    ("selected", Actor::Owner),
+    ("rejected", Actor::Owner),
+    ("note", Actor::Owner),
+    ("override", Actor::Owner),
+    ("changed", Actor::Owner),
+];
+
+/// A model file a workflow loads, as the game's weights list declares it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Weights {
+    /// Its path under ComfyUI's `models` folder, with `/` separators.
+    pub file: String,
+    /// 64 lowercase hex digits, as published where it was downloaded.
+    pub sha256: String,
+    /// The licence it was read under.
+    pub licence: String,
+    /// The day the licence was read.
+    pub licence_read: Date,
+    /// Where it was downloaded from.
+    pub source: String,
+}
+
+impl Weights {
+    /// The file's name without its folder, which is how a workflow names it.
+    pub fn name(&self) -> &str {
+        self.file.rsplit('/').next().unwrap_or(&self.file)
+    }
+
+    /// The line a log keeps for it: name, hash, licence, and when the licence was read.
+    pub fn line(&self) -> String {
+        format!(
+            "{} {} {} (read {})",
+            self.name(),
+            self.sha256,
+            self.licence,
+            self.licence_read
+        )
+    }
+}
+
+/// A game's weights list, `weights.toml`: every model file its workflow templates load.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WeightsList {
+    list: Vec<Weights>,
+}
+
+/// The endings that mark a workflow input as a model file.
+const MODEL_ENDINGS: [&str; 7] = [
+    ".safetensors",
+    ".gguf",
+    ".ckpt",
+    ".pt",
+    ".pth",
+    ".sft",
+    ".bin",
+];
+
+/// The model files a workflow names: every input that is text ending like a weights file, each
+/// once, in the workflow's order. A workflow names a file without its folder.
+pub fn model_files(workflow: &Json) -> Vec<String> {
+    let mut files: Vec<String> = Vec::new();
+    for (_, node) in workflow.as_object().unwrap_or(&[]) {
+        let inputs = node.get("inputs").and_then(Json::as_object).unwrap_or(&[]);
+        for (_, value) in inputs {
+            let Some(name) = value.as_str() else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            let is_model = MODEL_ENDINGS
+                .iter()
+                .any(|ending| lower.ends_with(ending) && lower.len() > ending.len());
+            if is_model && !files.iter().any(|f| f == name) {
+                files.push(name.to_string());
+            }
+        }
+    }
+    files
+}
+
+impl WeightsList {
+    /// Reads a weights list. Errors name their line.
+    pub fn parse(source: &str) -> Result<WeightsList, Error> {
+        let doc = doc::parse(source)?;
+        let mut f = Fields::new(&doc, "the top level".into(), 1);
+        let Some(format) = f.take("format") else {
+            return Err(Error::at(
+                1,
+                format!("a weights list starts with `format = {FORMAT_VERSION}`"),
+            ));
+        };
+        let n = integer(format, "format")?;
+        if n != i64::from(FORMAT_VERSION) {
+            return Err(Error::at(
+                format.line,
+                format!("format {n} isn't one this engine reads; it reads format {FORMAT_VERSION}"),
+            ));
+        }
+        let mut list: Vec<Weights> = Vec::new();
+        if let Some(e) = f.take("weights") {
+            for (t, line) in tables(e, "weights")? {
+                let mut w = Fields::new(t, "[[weights]]".into(), line);
+                let file_entry = w.require("file")?;
+                let file = string(file_entry, "file")?;
+                if !is_relative_path(file) {
+                    return Err(Error::at(
+                        file_entry.line,
+                        format!(
+                            "the weights file `{file}` must be a path under ComfyUI's models folder, with `/` separators and no `.` or `..` parts"
+                        ),
+                    ));
+                }
+                let sha_entry = w.require("sha256")?;
+                let sha256 = string(sha_entry, "sha256")?;
+                if !is_sha256(sha256) {
+                    return Err(Error::at(
+                        sha_entry.line,
+                        format!("`sha256` must be 64 lowercase hex digits, not `{sha256}`"),
+                    ));
+                }
+                let licence = text(w.require("licence")?, "licence")?;
+                let read_entry = w.require("licence_read")?;
+                let licence_read = Date::parse(string(read_entry, "licence_read")?)
+                    .map_err(|m| Error::at(read_entry.line, m))?;
+                let source = text(w.require("source")?, "source")?;
+                w.finish()?;
+                let entry = Weights {
+                    file: file.to_string(),
+                    sha256: sha256.to_string(),
+                    licence,
+                    licence_read,
+                    source,
+                };
+                if list.iter().any(|other| other.name() == entry.name()) {
+                    return Err(Error::at(
+                        file_entry.line,
+                        format!(
+                            "two weights files are named `{}`; a workflow names a file without its folder, so names must differ",
+                            entry.name()
+                        ),
+                    ));
+                }
+                list.push(entry);
+            }
+        }
+        f.finish()?;
+        Ok(WeightsList { list })
+    }
+
+    /// Every entry, in file order.
+    pub fn all(&self) -> &[Weights] {
+        &self.list
+    }
+
+    /// The entries for the model files a workflow names, in the workflow's order. A file the
+    /// list doesn't have is a problem, in words: its licence and hash aren't on record.
+    pub fn for_workflow(&self, workflow: &Json) -> Result<Vec<&Weights>, Vec<String>> {
+        let mut found = Vec::new();
+        let mut problems = Vec::new();
+        for name in model_files(workflow) {
+            match self.list.iter().find(|w| w.name() == name) {
+                Some(entry) => found.push(entry),
+                None => problems.push(format!(
+                    "the workflow loads `{name}`, which the weights list doesn't have: add it with its SHA-256 and the licence it was read under"
+                )),
+            }
+        }
+        if problems.is_empty() {
+            Ok(found)
+        } else {
+            Err(problems)
+        }
+    }
+}
+
+/// The start of an asset's log: what the asset is and which bible it was made under.
+pub fn header(recipe: &Recipe, bible: &Bible) -> String {
+    let (route, source_type, disclosure) = match recipe.route {
+        Route::Model(_) => ("model", "trainedAlgorithmicMedia", "graphics"),
+        Route::Code(_) => ("code", "algorithmicMedia", "code"),
+    };
+    format!(
+        "format = {FORMAT_VERSION}\nasset = {}\nrecipe_hash = \"{:016x}\"\nroute = \"{route}\"\nsource_type = \"{source_type}\"\ndisclosure = \"{disclosure}\"\n\n[bible]\nname = {}\nformat = {}\nhash = \"{:016x}\"\n",
+        doc::quote(&recipe.id),
+        recipe.content_hash(),
+        doc::quote(bible.name()),
+        bible.format(),
+        bible.content_hash()
+    )
+}
+
+/// A log with one more event at its end. What was there is kept byte for byte; the event's text
+/// is one of this module's writers' (it starts `[[event]]`).
+pub fn append(log: &str, event: &str) -> String {
+    let mut out = String::with_capacity(log.len() + event.len() + 2);
+    out.push_str(log);
+    if !log.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push('\n');
+    out.push_str(event);
+    out
+}
+
+/// What a `generated` event records: one file a model job made.
+#[derive(Clone, Copy, Debug)]
+pub struct Generated<'a> {
+    pub date: Date,
+    /// The variant's number.
+    pub variant: u32,
+    /// The file's name in the variants folder.
+    pub file: &'a str,
+    pub sha256: &'a str,
+    /// Written as text: a seed may be above the subset's 64-bit signed integers.
+    pub seed: u64,
+    pub gpu_seconds: f64,
+    /// The runner's own description.
+    pub runner: &'a str,
+    pub workflow_sha256: &'a str,
+    pub prompt: &'a str,
+    pub negative: Option<&'a str>,
+    /// The reference image's SHA-256.
+    pub reference: Option<&'a str>,
+    /// The model files the workflow loaded.
+    pub weights: &'a [&'a Weights],
+    pub width: u32,
+    pub height: u32,
+    /// Bits a channel.
+    pub bits: u8,
+    /// The PNG's colour type, such as `rgba`.
+    pub color: &'a str,
+}
+
+impl Generated<'_> {
+    /// The event's text, ready for [`append`].
+    pub fn event(&self) -> String {
+        let mut out = format!(
+            "[[event]]\nkind = \"generated\"\nactor = \"{}\"\ndate = \"{}\"\nvariant = {}\nfile = {}\nsha256 = {}\nseed = \"{}\"\ngpu_seconds = {:?}\nrunner = {}\nworkflow_sha256 = {}\nprompt = {}\n",
+            Actor::Tool.name(),
+            self.date,
+            self.variant,
+            doc::quote(self.file),
+            doc::quote(self.sha256),
+            self.seed,
+            self.gpu_seconds,
+            doc::quote(self.runner),
+            doc::quote(self.workflow_sha256),
+            doc::quote(self.prompt),
+        );
+        if let Some(negative) = self.negative {
+            out.push_str(&format!("negative = {}\n", doc::quote(negative)));
+        }
+        if let Some(reference) = self.reference {
+            out.push_str(&format!("reference = {}\n", doc::quote(reference)));
+        }
+        let weights: Vec<String> = self.weights.iter().map(|w| doc::quote(&w.line())).collect();
+        out.push_str(&format!(
+            "weights = [{}]\nwidth = {}\nheight = {}\nbits = {}\ncolor = {}\n",
+            weights.join(", "),
+            self.width,
+            self.height,
+            self.bits,
+            doc::quote(self.color)
+        ));
+        out
+    }
+}
+
+/// One event of a log, as read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    pub kind: String,
+    pub actor: Actor,
+    pub date: Date,
+    /// The line its `[[event]]` header is on.
+    pub line: usize,
+    fields: Table,
+}
+
+impl Event {
+    /// A text value of the event, if it has that key as text.
+    pub fn text(&self, key: &str) -> Option<&str> {
+        match &self.fields.get(key)?.item {
+            Item::Str(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// A whole-number value of the event, if it has that key as one.
+    pub fn integer(&self, key: &str) -> Option<i64> {
+        match self.fields.get(key)?.item {
+            Item::Int(n) => Some(n),
+            _ => None,
+        }
+    }
+}
+
+/// A log, read with [`Log::parse`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Log {
+    pub asset: String,
+    /// The recipe's content hash when the log began, 16 hex digits.
+    pub recipe_hash: String,
+    /// `model` or `code`.
+    pub route: String,
+    /// IPTC's digital source type.
+    pub source_type: String,
+    /// The store disclosure kind.
+    pub disclosure: String,
+    pub bible_name: String,
+    pub bible_format: u32,
+    /// The bible's content hash when the log began, 16 hex digits.
+    pub bible_hash: String,
+    /// Every event, in the order written.
+    pub events: Vec<Event>,
+}
+
+impl Log {
+    /// Reads a log. Errors name their line: a wrong format, an unknown key at the top, an event
+    /// of an unknown kind, or an event written by an actor its kind doesn't belong to.
+    pub fn parse(source: &str) -> Result<Log, Error> {
+        let doc = doc::parse(source)?;
+        let mut f = Fields::new(&doc, "the top level".into(), 1);
+        let Some(format) = f.take("format") else {
+            return Err(Error::at(
+                1,
+                format!("a provenance log starts with `format = {FORMAT_VERSION}`"),
+            ));
+        };
+        let n = integer(format, "format")?;
+        if n != i64::from(FORMAT_VERSION) {
+            return Err(Error::at(
+                format.line,
+                format!("format {n} isn't one this engine reads; it reads format {FORMAT_VERSION}"),
+            ));
+        }
+        let asset = text(f.require("asset")?, "asset")?;
+        let recipe_hash = text(f.require("recipe_hash")?, "recipe_hash")?;
+        let route_entry = f.require("route")?;
+        let route = string(route_entry, "route")?;
+        if route != "model" && route != "code" {
+            return Err(Error::at(
+                route_entry.line,
+                format!("unknown route `{route}` (one of model, code)"),
+            ));
+        }
+        let source_type = text(f.require("source_type")?, "source_type")?;
+        let disclosure = text(f.require("disclosure")?, "disclosure")?;
+
+        let bible_entry = f.require("bible")?;
+        let mut b = Fields::new(
+            table(bible_entry, "bible")?,
+            "[bible]".into(),
+            bible_entry.line,
+        );
+        let bible_name = text(b.require("name")?, "name")?;
+        let format_entry = b.require("format")?;
+        let bible_format = u32::try_from(integer(format_entry, "format")?)
+            .map_err(|_| Error::at(format_entry.line, "`format` must be 0 or more"))?;
+        let bible_hash = text(b.require("hash")?, "hash")?;
+        b.finish()?;
+
+        let mut events = Vec::new();
+        if let Some(e) = f.take("event") {
+            for (t, line) in tables(e, "event")? {
+                let mut ev = Fields::new(t, "an event".into(), line);
+                let kind_entry = ev.require("kind")?;
+                let kind = string(kind_entry, "kind")?;
+                let Some((_, owner_of_kind)) = KINDS.iter().find(|(name, _)| *name == kind) else {
+                    let names: Vec<&str> = KINDS.iter().map(|(name, _)| *name).collect();
+                    return Err(Error::at(
+                        kind_entry.line,
+                        format!("unknown event kind `{kind}` (one of {})", names.join(", ")),
+                    ));
+                };
+                let actor_entry = ev.require("actor")?;
+                let actor_name = string(actor_entry, "actor")?;
+                let actor = Actor::from_name(actor_name).ok_or_else(|| {
+                    Error::at(
+                        actor_entry.line,
+                        format!("unknown actor `{actor_name}` (one of tool, agent, owner)"),
+                    )
+                })?;
+                if actor != *owner_of_kind {
+                    return Err(Error::at(
+                        actor_entry.line,
+                        format!(
+                            "a `{kind}` event is the {}'s, not the {}'s",
+                            owner_of_kind.name(),
+                            actor.name()
+                        ),
+                    ));
+                }
+                let date_entry = ev.require("date")?;
+                let date = Date::parse(string(date_entry, "date")?)
+                    .map_err(|m| Error::at(date_entry.line, m))?;
+                // An event's other keys depend on its kind and are read by whoever needs them.
+                events.push(Event {
+                    kind: kind.to_string(),
+                    actor,
+                    date,
+                    line,
+                    fields: t.clone(),
+                });
+            }
+        }
+        f.finish()?;
+        Ok(Log {
+            asset,
+            recipe_hash,
+            route: route.to_string(),
+            source_type,
+            disclosure,
+            bible_name,
+            bible_format,
+            bible_hash,
+            events,
+        })
+    }
+}
+
+/// A `shown` event: a variant was put on a contact sheet.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown<'a> {
+    pub date: Date,
+    /// The variant's number.
+    pub variant: u32,
+    /// Its place on the sheet, counted from 0 along the rows.
+    pub tile: usize,
+    /// The sheet's id.
+    pub sheet: &'a str,
+    /// Which round of the sheet it was shown in, from 1. A sheet has a new round each time its
+    /// recipes gain variants after it was finished. Round 1 is left out of the event's text.
+    pub round: u32,
+}
+
+impl Shown<'_> {
+    /// The event's text, ready for [`append`].
+    pub fn event(&self) -> String {
+        format!(
+            "[[event]]\nkind = \"shown\"\nactor = \"{}\"\ndate = \"{}\"\nvariant = {}\ntile = {}\nsheet = {}\n",
+            Actor::Tool.name(),
+            self.date,
+            self.variant,
+            self.tile,
+            doc::quote(self.sheet)
+        ) + &if self.round > 1 {
+            format!("round = {}\n", self.round)
+        } else {
+            String::new()
+        }
+    }
+}
+
+/// What the owner did with a variant on a contact sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerKind {
+    Selected,
+    Rejected,
+    /// A note on a variant that was neither kept nor rejected.
+    Note,
+}
+
+impl OwnerKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            OwnerKind::Selected => "selected",
+            OwnerKind::Rejected => "rejected",
+            OwnerKind::Note => "note",
+        }
+    }
+}
+
+/// One of the owner's own events: a keep, a reject or a note made on a contact sheet.
+///
+/// Only the contact sheet's server may build one (`xtask/src/sheet.rs`), from what the owner
+/// clicked on the page it served; a test there checks no other source names this type
+/// (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q32). That is a guard
+/// on the code, not proof of who clicked.
+#[derive(Clone, Copy, Debug)]
+pub struct OwnerMark<'a> {
+    pub date: Date,
+    pub kind: OwnerKind,
+    /// The variant's number.
+    pub variant: u32,
+    /// The sheet it was marked on.
+    pub sheet: &'a str,
+    /// The master the keep was copied to; none for a score-only sheet, where nothing is copied.
+    pub master: Option<&'a str>,
+    /// What the owner wrote on the tile.
+    pub note: Option<&'a str>,
+}
+
+impl OwnerMark<'_> {
+    /// The event's text, ready for [`append`].
+    pub fn event(&self) -> String {
+        let mut out = format!(
+            "[[event]]\nkind = \"{}\"\nactor = \"{}\"\ndate = \"{}\"\nvariant = {}\nsheet = {}\n",
+            self.kind.name(),
+            Actor::Owner.name(),
+            self.date,
+            self.variant,
+            doc::quote(self.sheet)
+        );
+        if let Some(master) = self.master {
+            out.push_str(&format!("master = {}\n", doc::quote(master)));
+        }
+        if let Some(note) = self.note {
+            out.push_str(&format!("note = {}\n", doc::quote(note)));
+        }
+        out
+    }
+}

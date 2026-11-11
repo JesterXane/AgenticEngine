@@ -795,6 +795,14 @@ fn write_inline(out: &mut String, item: &Item) {
     }
 }
 
+/// Text as a basic string of the subset, quoted and escaped, for code that writes a file a line
+/// at a time (the provenance log) rather than from a [`Table`].
+pub fn quote(s: &str) -> String {
+    let mut out = String::new();
+    write_string(&mut out, s);
+    out
+}
+
 fn write_string(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {

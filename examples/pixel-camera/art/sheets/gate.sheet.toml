@@ -1,0 +1,6 @@
+# The owner's pick of the 3b-C gate scene's art (AgenticEngine DECISIONS.md, 2026-11-10, "3b-C
+# gate"): keep one variant of each, which is then reduced to pixel art in code.
+format = 1
+id = "gate"
+title = "3b-C pixel-art scene: keep one of each"
+recipes = ["lamplighter", "street-lantern", "stone-wall", "night-town"]

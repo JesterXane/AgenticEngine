@@ -127,9 +127,19 @@ fn decode_normal(texel: &[u8]) -> [f32; 3] {
     }
 }
 
+/// How an atlas's pages are sampled (`DECISIONS.md`, "3b-C step 1"): `Linear` for painted art,
+/// `Nearest` for pixel art, whose texels then stay whole blocks at an integer scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sampling {
+    #[default]
+    Linear,
+    Nearest,
+}
+
 #[derive(Clone, Debug)]
 pub struct AtlasBuilder {
     mip_levels: u32,
+    sampling: Sampling,
     page_limit: u32,
     /// Whether the game chose the limit, which then holds even against a bigger image.
     page_limit_set: bool,
@@ -150,6 +160,7 @@ impl AtlasBuilder {
         let mut builder = AtlasBuilder {
             mip_levels,
             page_limit: MAX_PAGE,
+            sampling: Sampling::Linear,
             page_limit_set: false,
             images: Vec::new(),
             normals: Vec::new(),
@@ -190,6 +201,15 @@ impl AtlasBuilder {
     /// Each added image by its id.
     pub(crate) fn images(&self) -> impl Iterator<Item = (TextureId, &Image)> {
         self.images.iter().map(|(id, image, _)| (*id, image))
+    }
+
+    /// How the atlas's pages will be sampled: [`Sampling::Linear`] unless set.
+    pub fn set_sampling(&mut self, sampling: Sampling) {
+        self.sampling = sampling;
+    }
+
+    pub fn sampling(&self) -> Sampling {
+        self.sampling
     }
 
     /// Mip levels below the full size.

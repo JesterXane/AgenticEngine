@@ -9,14 +9,27 @@
 //! - [`layers`]: global, then place, then asset class, then a per-asset override.
 //! - [`check`]: the bible's own validity report, and the text checker for subjects, the never-do
 //!   list and forbidden works.
+//! - [`recipe`]: the brief for one asset as data, by a model or by code (wave 2; `DECISIONS.md`,
+//!   2026-11-10, "Track G, M15 recipes").
+//! - [`pipeline`]: a game's pipeline settings, today each asset class's GPU-time budget.
+//! - [`job`]: a model recipe's variants as jobs for a runner, and the runner interface.
+//! - [`comfy`]: what ComfyUI's HTTP API takes and answers, as text. No network here.
+//! - [`provenance`]: an asset's append-only log, and the list of model files with their licences.
+//! - [`sheet`]: a contact sheet's tiles, marks, tally and page. The server is xtask's.
 //!
 //! Read by tools and tests only, never at runtime.
 
 pub mod bible;
 pub mod check;
+pub mod comfy;
 pub mod doc;
+pub mod job;
 pub mod layers;
 mod load;
+pub mod pipeline;
+pub mod provenance;
+pub mod recipe;
+pub mod sheet;
 
 use std::fmt;
 

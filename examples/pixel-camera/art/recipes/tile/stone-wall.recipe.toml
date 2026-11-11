@@ -1,0 +1,24 @@
+# The 3b-C gate's pixel-art scene (AgenticEngine DECISIONS.md, 2026-11-10, "3b-C gate"): an
+# original asset, reduced to true pixel art in code after the owner picks a variant.
+format = 1
+id = "stone-wall"
+kind = "image"
+class = "tile"
+route = "model"
+brief = "A tileable stone-brick wall texture for the scene's ground and walls."
+seed = 3103
+
+[model]
+workflow = "templates/sd3.5-large-fp8.api.json"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of mossy blue grey stone bricks, flat front view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+width = 1024
+height = 1024
+
+[model.slots]
+prompt = { node = "16", input = "text" }
+negative = { node = "40", input = "text" }
+seed = { node = "3", input = "seed" }
+width = { node = "53", input = "width" }
+height = { node = "53", input = "height" }
