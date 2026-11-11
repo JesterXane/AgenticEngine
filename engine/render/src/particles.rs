@@ -197,6 +197,9 @@ pub struct Emitter {
     /// trails and smears"). None for dots. Another emitter with the same seed and settings
     /// draws the same particles, so it can add the heads.
     pub ribbon: Option<Ribbon>,
+    /// A few point lights that follow its particles (`DECISIONS.md`, "3c step 6, fire lights"):
+    /// [`fire_lights`]. None for none.
+    pub lights: Option<FireLights>,
 }
 
 /// The most points a particle's trail samples ([`RibbonKind::Trail`]): the shader's loop bound.
@@ -301,6 +304,7 @@ impl Emitter {
             burst: None,
             collide: None,
             ribbon: None,
+            lights: None,
         }
     }
 
@@ -370,6 +374,9 @@ impl Emitter {
         }
         if let Some(c) = self.collide {
             c.check()?;
+        }
+        if let Some(l) = self.lights {
+            l.check()?;
         }
         if let Some(r) = self.ribbon {
             r.check()?;
@@ -1022,4 +1029,117 @@ pub fn particle_at(emitter: &Emitter, slot: u32, time: f64) -> Option<Particle> 
     let chain = [*emitter];
     let levels = plan(&chain).ok()?;
     particle_in(&chain, &levels, slot, time)
+}
+
+/// The most lights an emitter's fire gives ([`FireLights::count`]).
+pub const MAX_FIRE_LIGHTS: u32 = 4;
+
+/// An emitter's fire lights (`DECISIONS.md`, "3c step 6, fire lights"): `count` (1 to
+/// [`MAX_FIRE_LIGHTS`]) point lights following its particles, each `strength` (at least 0) × the
+/// glow it stands for, reaching `radius` world units (above 0). They light directly (crisp,
+/// normal-mapped); GI takes the fire's glow from its particles, not from these.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FireLights {
+    pub count: u32,
+    pub strength: f64,
+    pub radius: f64,
+}
+
+impl FireLights {
+    pub fn check(&self) -> Result<(), String> {
+        if !(1..=MAX_FIRE_LIGHTS).contains(&self.count) {
+            return Err(format!(
+                "a fire gives 1 to {MAX_FIRE_LIGHTS} lights, not {}",
+                self.count
+            ));
+        }
+        if !(self.strength.is_finite() && self.strength >= 0.0) {
+            return Err("a fire light's strength must be at least 0".into());
+        }
+        if !(self.radius.is_finite() && self.radius > 0.0) {
+            return Err("a fire light's radius must be above 0".into());
+        }
+        Ok(())
+    }
+}
+
+/// One fire light, in its emitter's space: where it is and its colour (linear; its brightness).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FireLight {
+    pub position: (f64, f64),
+    pub color: Color,
+}
+
+/// `chain[0]`'s fire lights at `time` (`chain` and `levels` as [`particle_in`] takes them), none
+/// without [`Emitter::lights`] or live particles. Its live particles, ordered along the axis they
+/// spread most on (ties by slot), are split into `count` runs of as near equal size as can be
+/// (fewer when there are fewer particles); each run's light sits at its particles' centre
+/// weighted by their glow (their colour's luminance), with their colours summed × the
+/// strength. Their flicker is the fire's own: births, deaths and motion.
+pub fn fire_lights(chain: &[Emitter], levels: &[Level], time: f64) -> Vec<FireLight> {
+    let Some(settings) = chain[0].lights else {
+        return Vec::new();
+    };
+    let mut live: Vec<Particle> = (0..levels[0].slots)
+        .filter_map(|slot| particle_in(chain, levels, slot, time))
+        .collect();
+    if live.is_empty() {
+        return Vec::new();
+    }
+    let weight = |p: &Particle| {
+        let c = p.color;
+        (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b).max(0.0) as f64
+    };
+    // The axis they spread most on.
+    let n = live.len() as f64;
+    let mean = live.iter().fold((0.0, 0.0), |(x, y), p| {
+        (x + p.position.0 / n, y + p.position.1 / n)
+    });
+    let spread = live.iter().fold((0.0, 0.0), |(x, y), p| {
+        let (dx, dy) = (p.position.0 - mean.0, p.position.1 - mean.1);
+        (x + dx * dx, y + dy * dy)
+    });
+    let along = |p: &Particle| {
+        if spread.0 >= spread.1 {
+            p.position.0
+        } else {
+            p.position.1
+        }
+    };
+    live.sort_by(|a, b| along(a).total_cmp(&along(b)));
+    let runs = (settings.count as usize).min(live.len());
+    let mut lights = Vec::with_capacity(runs);
+    let mut start = 0;
+    for k in 0..runs {
+        // As near equal as can be: the first `live % runs` runs take one more.
+        let size = live.len() / runs + usize::from(k < live.len() % runs);
+        let run = &live[start..start + size];
+        start += size;
+        let total: f64 = run.iter().map(weight).sum();
+        let position = if total > 0.0 {
+            run.iter().fold((0.0, 0.0), |(x, y), p| {
+                let w = weight(p) / total;
+                (x + p.position.0 * w, y + p.position.1 * w)
+            })
+        } else {
+            let m = run.len() as f64;
+            run.iter().fold((0.0, 0.0), |(x, y), p| {
+                (x + p.position.0 / m, y + p.position.1 / m)
+            })
+        };
+        let s = settings.strength as f32;
+        let sum = run.iter().fold([0.0f32; 3], |c, p| {
+            [c[0] + p.color.r, c[1] + p.color.g, c[2] + p.color.b]
+        });
+        lights.push(FireLight {
+            position,
+            color: Color {
+                r: sum[0] * s,
+                g: sum[1] * s,
+                b: sum[2] * s,
+                a: 1.0,
+            },
+        });
+    }
+    lights
 }

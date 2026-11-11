@@ -844,3 +844,78 @@ fn a_burst_rope_is_a_ring_of_its_children() {
         );
     }
 }
+
+// Fire lights (`DECISIONS.md`, "3c step 6, fire lights").
+
+use engine_render::particles::{FireLights, MAX_FIRE_LIGHTS, fire_lights};
+
+/// Four white dots a second moving right at 10 for 1 s: at 1.5 s they sit at x 0, 2.5, 5 and
+/// 7.5 (ages 0, 0.25, 0.5 and 0.75).
+fn row_of_four(count: u32) -> Emitter {
+    Emitter {
+        velocity: (10.0, 0.0),
+        lights: Some(FireLights {
+            count,
+            strength: 0.5,
+            radius: 40.0,
+        }),
+        ..Emitter::new(51, 4.0, 1.0)
+    }
+}
+
+#[test]
+fn fire_lights_are_checked() {
+    assert_eq!(row_of_four(1).check(), Ok(()));
+    assert!(row_of_four(0).check().is_err());
+    assert!(row_of_four(MAX_FIRE_LIGHTS + 1).check().is_err());
+    let bad = |strength, radius| Emitter {
+        lights: Some(FireLights {
+            count: 2,
+            strength,
+            radius,
+        }),
+        ..row_of_four(1)
+    };
+    assert!(bad(-1.0, 40.0).check().is_err());
+    assert!(bad(1.0, 0.0).check().is_err());
+}
+
+#[test]
+fn fire_lights_sit_at_their_groups_glow_and_sum_it() {
+    let one = [row_of_four(1)];
+    let levels = plan(&one).unwrap();
+    let lights = fire_lights(&one, &levels, 1.5);
+    assert_eq!(lights.len(), 1);
+    assert!(close(lights[0].position.0, 3.75) && close(lights[0].position.1, 0.0));
+    assert!((lights[0].color.r - 2.0).abs() < 1e-6, "4 white × 0.5");
+    // Two: split along the wider axis (x) into the two left and the two right.
+    let two = [row_of_four(2)];
+    let lights = fire_lights(&two, &plan(&two).unwrap(), 1.5);
+    let xs: Vec<f64> = lights.iter().map(|l| l.position.0).collect();
+    assert!(close(xs[0], 1.25) && close(xs[1], 6.25), "{xs:?}");
+    assert!((lights[1].color.g - 1.0).abs() < 1e-6, "2 white × 0.5");
+    // More lights than particles: one each.
+    let many = [Emitter {
+        lights: Some(FireLights {
+            count: 4,
+            strength: 1.0,
+            radius: 10.0,
+        }),
+        ..Emitter::new(52, 2.0, 0.5)
+    }];
+    assert_eq!(fire_lights(&many, &plan(&many).unwrap(), 3.1).len(), 1);
+    // None without lights asked for.
+    let plain = [Emitter::new(53, 4.0, 1.0)];
+    assert!(fire_lights(&plain, &plan(&plain).unwrap(), 1.5).is_empty());
+}
+
+#[test]
+fn a_dimmer_particle_pulls_its_light_less() {
+    // A fading row: brighter young dots on the left pull the single light left of the middle.
+    let fading = [Emitter {
+        color: (Color::WHITE, Color::linear(0.0, 0.0, 0.0, 0.0)),
+        ..row_of_four(1)
+    }];
+    let lights = fire_lights(&fading, &plan(&fading).unwrap(), 1.5);
+    assert!(lights[0].position.0 < 3.75, "{:?}", lights[0]);
+}

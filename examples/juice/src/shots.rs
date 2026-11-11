@@ -12,7 +12,7 @@
 use engine_render::color::Color;
 use engine_render::gpu::{Gpu, Target, read_rgba};
 use engine_render::image::Image;
-use engine_render::particles::{particle_in, plan, ribbon_in};
+use engine_render::particles::{fire_lights, particle_in, plan, ribbon_in};
 use engine_render::renderer::Renderer;
 use engine_render::wgpu;
 use juice::{NAMES, ORIGINS, VIEW, chains, scene};
@@ -246,6 +246,74 @@ fn run() -> Result<(), String> {
         let path = format!("{folder}/juice-{time}s.png");
         std::fs::write(&path, Image::new(size, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
         println!("{path}: {}", report.join(", "));
+    }
+    // Fire lights (`DECISIONS.md`, "3c step 6, fire lights"): the campfire over the lit wall with
+    // its lights and without. The particles are the same in both, so the difference is the
+    // lights' alone: it should centre where the CPU puts them (weighted by their brightness),
+    // leave a far corner untouched, and brighten the wall.
+    renderer.add_shape(&gpu, juice::WALL, juice::wall())?;
+    let fire = [juice::campfire(true)];
+    let fire_levels = plan(&fire)?;
+    for time in TIMES {
+        let mut drawn = Vec::new();
+        for lights in [false, true] {
+            let (scene, _) = juice::fire_scene(time, lights);
+            renderer.render(&gpu, &scene.frame(1.0, VIEW), VIEW, &target, Color::BLACK);
+            drawn.push(block_on(read_rgba(&gpu, &target))?);
+        }
+        let (w, h) = (size.0 as usize, size.1 as usize);
+        let lights = fire_lights(&fire, &fire_levels, time);
+        let weight = |c: Color| (c.r + c.g + c.b) as f64;
+        let sum: f64 = lights.iter().map(|l| weight(l.color)).sum();
+        let cpu = lights.iter().fold((0.0, 0.0), |(x, y), l| {
+            let k = weight(l.color) / sum;
+            (
+                x + (juice::CAMPFIRE.0 + l.position.0) * SCALE * k,
+                y + (juice::CAMPFIRE.1 + l.position.1) * SCALE * k,
+            )
+        });
+        // Measured in a square about the CPU's centre that fits in the image, so the image's
+        // edges cut the light evenly.
+        let reach = cpu
+            .0
+            .min(cpu.1)
+            .min(w as f64 - cpu.0)
+            .min(h as f64 - cpu.1)
+            .floor();
+        let mut total = 0.0;
+        let mut centre = (0.0, 0.0);
+        for y in (cpu.1 - reach) as usize..(cpu.1 + reach) as usize {
+            for x in (cpu.0 - reach) as usize..(cpu.0 + reach) as usize {
+                let i = 4 * (y * w + x);
+                let d: f64 = (0..3)
+                    .map(|c| drawn[1][i + c] as f64 - drawn[0][i + c] as f64)
+                    .sum::<f64>()
+                    .max(0.0);
+                total += d;
+                let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                centre = (centre.0 + d * px, centre.1 + d * py);
+            }
+        }
+        let off = (centre.0 / total - cpu.0, centre.1 / total - cpu.1);
+        let corner = |rgba: &[u8]| rgba[4 * (4 * w + 4)..4 * (4 * w + 4) + 3].to_vec();
+        println!(
+            "fire lights at {time}s: {} lights, the light's centre off the CPU's by ({:.1}, {:.1}) \
+             px within {reach} px of it, the corner {}, the wall brightened by {total:.0} there",
+            lights.len(),
+            off.0,
+            off.1,
+            if corner(&drawn[0]) == corner(&drawn[1]) {
+                "untouched"
+            } else {
+                "CHANGED"
+            },
+        );
+        if time == TIMES[1] {
+            let path = format!("{folder}/fire-{time}s.png");
+            std::fs::write(&path, Image::new(size, drawn[1].clone())?.encode_png()?)
+                .map_err(|e| e.to_string())?;
+            println!("{path}");
+        }
     }
     Ok(())
 }

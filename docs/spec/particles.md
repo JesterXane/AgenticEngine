@@ -182,6 +182,23 @@ only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no
   0.728%, worst 2.980%, against the bars of 1% and 3%: **pass**, so the injection stays as it is
   (no smoothing over time, no larger splats). The median is 0 because most frame-to-frame
   changes are under a 16-bit float's step (about 0.1%). Not measured on other GPUs or WebGL2.
+- **Fire lights** (`Emitter::lights: Option<FireLights { count, strength, radius }>`, checked:
+  1 to `MAX_FIRE_LIGHTS` (4), strength at least 0, radius above 0): `fire_lights(chain,
+  levels, time)` takes the emitter's live particles, orders them along the axis they spread
+  most on (ties by slot), and splits them into `count` runs as near equal in size as can be
+  (fewer with fewer particles). Each run gives a `FireLight` at its particles' centre weighted
+  by their glow (their colour's luminance), its colour their colours summed × the strength. The
+  flicker is the fire's own. Batching turns each into a `PointLight` (core `FIRE_LIGHT_CORE`,
+  0.25, of the radius) at its place in the emitter's space, on the emitter's layer, marked
+  direct only: the light tuple (`ItemLight`) gains that flag and GI skips such lights, taking
+  the fire's glow from its particles. My details: the runs along the wider axis, the luminance
+  weighting, and the core.
+- **Checked on the RTX 5070 Ti:** `juice-shots` renders `juice::fire_scene` (a campfire of 160
+  flames a second with 3 lights over a grey wall in a dark room) with and without its lights;
+  the particles are the same in both, so the difference is the lights' alone. In a square
+  about the CPU's brightness-weighted centre of its lights, fitted in the image, the wall's
+  brightening centres within 0.5 px of it at four times; a far corner is untouched. The
+  glassworks renders are byte-identical to step 5d's.
 
 ## Drawing (step 2)
 

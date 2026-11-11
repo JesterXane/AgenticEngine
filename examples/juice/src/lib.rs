@@ -9,10 +9,13 @@
 
 use engine_render::color::Color;
 use engine_render::finish::Finish;
+use engine_render::light::LightRange;
 use engine_render::particles::{
-    Burst, Collide, Emitter, Response, Ribbon, RibbonKind, RibbonTexture, Spawn, Trigger,
+    Burst, Collide, Emitter, FireLights, Response, Ribbon, RibbonKind, RibbonTexture, Spawn,
+    Trigger,
 };
-use engine_render::scene::{NodeId, Pass, Scene, View, Visual};
+use engine_render::scene::{MeshId, NodeId, Pass, Scene, View, Visual};
+use engine_render::shapes::{Paint, Part, Path, Shape};
 use engine_render::trail::Trail;
 use engine_render::transform::Transform;
 
@@ -271,4 +274,82 @@ pub fn scene(time: f64) -> (Scene, [NodeId; 7], NodeId) {
         scene.set_transform(b, blade_at(at));
     }
     (scene, [s, k, e, d, p, t, m], b)
+}
+
+/// The lit wall's mesh ([`wall`]): the renderer must have it to draw [`fire_scene`].
+pub const WALL: MeshId = MeshId(1);
+
+/// A plain grey wall wider than the view, for lights to show on.
+pub fn wall() -> Shape {
+    Shape {
+        parts: vec![Part::fill(
+            Path::rect(-50.0, -50.0, 600.0, 400.0),
+            Paint::Solid(Color::linear(0.5, 0.5, 0.5, 1.0)),
+        )],
+        pen: None,
+    }
+}
+
+/// Where the campfire burns (`DECISIONS.md`, "3c step 6, fire lights").
+pub const CAMPFIRE: (f64, f64) = (240.0, 200.0);
+
+/// A campfire: 160 flames a second rising and fading, glowing, giving 3 fire lights with
+/// `lights` (none without).
+pub fn campfire(lights: bool) -> Emitter {
+    Emitter {
+        spawn: Spawn::Box { size: (40.0, 4.0) },
+        velocity: (0.0, -50.0),
+        spread: 0.3,
+        speed_spread: 0.4,
+        gravity: (0.0, -20.0),
+        drag: 0.5,
+        wobble: (4.0, 1.5),
+        size: (6.0, 1.5),
+        color: (
+            Color::linear(1.0, 0.55, 0.15, 1.0),
+            Color::linear(0.4, 0.05, 0.0, 1.0),
+        ),
+        glow: true,
+        lights: lights.then_some(FireLights {
+            count: 3,
+            strength: 0.015,
+            radius: 160.0,
+        }),
+        ..Emitter::new(0x5eed_0007, 160.0, 1.0)
+    }
+}
+
+/// The campfire in front of the lit wall at `time`, with or without its lights, in a dark room
+/// (a dim ambient), untoned and undithered: the wall node, then the fire node.
+pub fn fire_scene(time: f64, lights: bool) -> (Scene, [NodeId; 2]) {
+    let mut scene = Scene::new();
+    scene
+        .teleport_finish(Finish {
+            tone_map: false,
+            dither: false,
+            ..Finish::DEFAULT
+        })
+        .expect("a valid finish");
+    scene
+        .teleport_lighting(vec![LightRange::new(
+            -50..=50,
+            Color::linear(0.05, 0.05, 0.06, 1.0),
+        )])
+        .expect("a valid range");
+    scene.teleport_view(View::new((VIEW.0 / 2.0, VIEW.1 / 2.0), 1.0));
+    scene.teleport_time(time);
+    let mesh = Visual::Mesh {
+        mesh: WALL,
+        tint: Color::WHITE,
+    };
+    let w = scene.add(Pass::World, None, -1, mesh, Transform::IDENTITY);
+    let at = Transform::at(CAMPFIRE.0, CAMPFIRE.1);
+    let f = scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Particles(campfire(lights)),
+        at,
+    );
+    (scene, [w, f])
 }

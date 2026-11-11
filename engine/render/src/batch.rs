@@ -509,6 +509,10 @@ pub fn emitter_texels(
     ]
 }
 
+/// A fire light's core (where it's half as bright) as a share of its radius (`DECISIONS.md`, "3c
+/// step 6, fire lights"; my choice: soft, like firelight).
+pub const FIRE_LIGHT_CORE: f64 = 0.25;
+
 /// Where a node trail's points start in its row: after its look, in the first emitter's
 /// texels.
 pub const TRAIL_POINT_TEXEL: usize = EMITTER_TEXELS;
@@ -1059,7 +1063,7 @@ pub fn batch_passes_at<'a>(
             0.0,
             Some(device_scale),
         );
-        for (light, node, layer, _, time) in lights {
+        for (light, node, layer, _, time, _) in lights {
             let ambient =
                 ambient_at(&pass.lighting, layer).map_or([0.0; 4], |a| [a.r, a.g, a.b, 0.0]);
             push_light(&mut out, &light, node, ambient, time, &region, &mesh_known);
@@ -1140,7 +1144,7 @@ fn batch_items<'a>(
                 }
                 Visual::Light(light) => {
                     let height = item.gi.and_then(|g| g.height);
-                    lights.push((light, node, item.layer, height, time));
+                    lights.push((light, node, item.layer, height, time, false));
                     continue;
                 }
                 Visual::Distortion(distortion) => {
@@ -1203,6 +1207,22 @@ fn batch_items<'a>(
                             push_draw(&mut out.draws, source, n);
                         }
                         None => out.stats.skipped += 1,
+                    }
+                    // Its fire lights, as point lights at their places in its space, lighting
+                    // directly only (`DECISIONS.md`, "3c step 6, fire lights").
+                    if let Some(settings) = emitter.lights {
+                        for l in crate::particles::fire_lights(&chain, &levels, time) {
+                            let at = Affine {
+                                m: [1.0, 0.0, 0.0, 1.0, l.position.0, l.position.1],
+                            };
+                            let point = crate::light::PointLight::new(
+                                l.color,
+                                settings.radius,
+                                settings.radius * FIRE_LIGHT_CORE,
+                            );
+                            let light = Light::Point(point);
+                            lights.push((light, node.then_local(at), item.layer, None, time, true));
+                        }
                     }
                     continue;
                 }
@@ -1520,7 +1540,11 @@ fn batch_gi_with<'a>(
         None,
     );
     let unit = scale(&view.m) as f32;
-    for &(ref light, node, _, height, time) in &lights {
+    for &(ref light, node, _, height, time, direct_only) in &lights {
+        // A fire's lights are direct only: GI takes its glow from its particles.
+        if direct_only {
+            continue;
+        }
         let height = gi_height(height, unit);
         match inject {
             None => push_gi_light(&mut out, light, node, height, time, &region, &mesh_known),
@@ -1687,8 +1711,9 @@ fn gi_mip_level(sprite: &Sprite, node: &Affine) -> f32 {
 }
 
 /// A light `batch_items` hands back: the light, its node's transform, its layer, and its node's
-/// [`crate::gi::GiNode::height`], and its time ([`DrawItem::time`]).
-pub type ItemLight = (Light, Affine, i32, Option<f32>, f64);
+/// [`crate::gi::GiNode::height`], its time ([`DrawItem::time`]), and whether it lights directly
+/// only (a fire's, `DECISIONS.md`, "3c step 6, fire lights": GI skips it).
+pub type ItemLight = (Light, Affine, i32, Option<f32>, f64, bool);
 
 /// Counts a batch's draws and instances into its stats.
 /// A sprite's or mesh's halo, drawn just before it, and its silhouette in the mask.
