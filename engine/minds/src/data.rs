@@ -212,6 +212,10 @@ pub(crate) fn number(value: &Json) -> Option<f64> {
 
 // --- world schema ---
 
+/// A kind's id: its place in the world document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KindId(pub u16);
+
 /// One kind of entity in a game's world.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kind {
@@ -245,6 +249,16 @@ impl WorldSchema {
                 if items.is_empty() {
                     report.error("kinds", "needs at least one kind");
                 }
+                if items.len() > usize::from(u16::MAX) {
+                    report.error(
+                        "kinds",
+                        format!(
+                            "has {} kinds, and a kind's id counts to {}",
+                            items.len(),
+                            u16::MAX
+                        ),
+                    );
+                }
                 let mut taken = Vec::new();
                 for (index, item) in items.iter().enumerate() {
                     let path = format!("kinds[{index}]");
@@ -275,6 +289,14 @@ impl WorldSchema {
     /// A kind by name.
     pub fn kind(&self, name: &str) -> Option<&Kind> {
         self.kinds.iter().find(|kind| kind.name == name)
+    }
+
+    /// A kind's id by name: its place in the document.
+    pub fn kind_id(&self, name: &str) -> Option<KindId> {
+        self.kinds
+            .iter()
+            .position(|kind| kind.name == name)
+            .map(|place| KindId(place as u16))
     }
 
     /// The most entities the world can hold, across every kind.
@@ -690,4 +712,70 @@ fn read_range(report: &mut Report, path: String, value: &Json) -> Option<(f32, f
         return None;
     }
     Some((low, high))
+}
+
+/// Changes to named values, such as `"drives": { "fed": 0.6 }`: one change from −1 to 1 for each
+/// name written, placed by the name's position in `names`. Leaving the section out means no
+/// change. A name that isn't in `names` and a name written twice are each a problem.
+pub(crate) fn read_changes<const N: usize>(
+    report: &mut Report,
+    path: &str,
+    entry: &[(String, Json)],
+    key: &str,
+    what: &str,
+    names: &[&str],
+) -> Option<[f32; N]> {
+    let mut changes = [0.0; N];
+    let Some(value) = member(entry, key) else {
+        return Some(changes);
+    };
+    let section_path = join(path, key);
+    let written = report.object(&section_path, value)?;
+    let mut good = true;
+    for (index, (name, value)) in written.iter().enumerate() {
+        let change_path = join(&section_path, name);
+        if written[..index].iter().any(|(earlier, _)| earlier == name) {
+            report.error(change_path, "is written twice");
+            good = false;
+            continue;
+        }
+        let Some(place) = names.iter().position(|known| known == name) else {
+            report.error(
+                change_path,
+                format!("isn't a {what} in the feelings document"),
+            );
+            good = false;
+            continue;
+        };
+        match number(value).filter(|change| (-1.0..=1.0).contains(change)) {
+            Some(change) if place < N => changes[place] = change as f32,
+            Some(_) => {}
+            None => {
+                report.error(
+                    change_path,
+                    format!(
+                        "has to be a number from -1 to 1, and is {}",
+                        value.to_text()
+                    ),
+                );
+                good = false;
+            }
+        }
+    }
+    good.then_some(changes)
+}
+
+impl FeelingsSchema {
+    /// The drives' names, in order.
+    pub(crate) fn drive_names(&self) -> Vec<&str> {
+        self.drives
+            .iter()
+            .map(|drive| drive.name.as_str())
+            .collect()
+    }
+
+    /// The moods' names, in order.
+    pub(crate) fn mood_names(&self) -> Vec<&str> {
+        self.moods.iter().map(|mood| mood.name.as_str()).collect()
+    }
 }

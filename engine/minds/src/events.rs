@@ -1,0 +1,315 @@
+//! Events: how a game tells Living Minds that something happened.
+//!
+//! Decided Nov 11 (`DECISIONS.md`, "Living Minds host contract, step 9"):
+//! - **Event kinds come from data.** The events document names each kind and what witnessing it
+//!   does: a change to the witness's feeling about the place, changes to named moods, and whether
+//!   the place and whoever it is about become known.
+//! - **The game sends a message,** [`Happened`]: the kind, the region, and who or what it is
+//!   about. A message may add effects of its own, or carry all of them for a one-off.
+//! - **Witnesses** are every awake NPC in the event's region.
+//!
+//! Details: `docs/spec/minds.md`.
+
+use engine_core::json::Json;
+use engine_ecs::message::MessageReader;
+use engine_ecs::query::Query;
+use engine_ecs::schedule::Res;
+
+use crate::data::{
+    DataError, FeelingsSchema, MAX_MOODS, Report, join, member, number, read_changes,
+};
+use crate::feelings::{Drives, GameTime, Moods, SettledAt, settle_to};
+use crate::geography::{Geography, RegionId};
+use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
+use crate::places::{PlaceFeelings, Whereabouts};
+
+pub use crate::senses::SENSES_SET;
+
+/// An event kind's id: its place in the events document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EventKindId(pub u16);
+
+/// What witnessing an event does to an NPC. The default does nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Witnessing {
+    /// The change to the witness's feeling about the event's region: negative is fear.
+    pub place_feeling: f32,
+    /// The change to each of the witness's moods, in the feelings document's order.
+    pub moods: [f32; MAX_MOODS],
+    /// Whether the event's region, and whoever it is about, become known to the witness.
+    pub makes_known: bool,
+}
+
+impl Witnessing {
+    /// Both sets of effects together.
+    fn and(mut self, other: &Witnessing) -> Witnessing {
+        self.place_feeling += other.place_feeling;
+        for (mood, more) in self.moods.iter_mut().zip(other.moods) {
+            *mood += more;
+        }
+        self.makes_known |= other.makes_known;
+        self
+    }
+}
+
+/// One kind of event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventKind {
+    /// The kind's name, such as `wolf_attack`.
+    pub name: String,
+    /// What witnessing it does.
+    pub effects: Witnessing,
+}
+
+/// The events document. A resource.
+///
+/// ```json
+/// { "events": [
+///     { "name": "wolf_attack", "place_feeling": -0.8, "moods": { "afraid": 0.9 }, "makes_known": true }
+/// ] }
+/// ```
+///
+/// Only `name` is required: what a kind leaves out has no effect. `place_feeling` and each mood
+/// change are from −1 to 1.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventKinds {
+    kinds: Vec<EventKind>,
+}
+
+impl EventKinds {
+    /// Reads the `events` document against the game's moods, or returns every problem in it.
+    pub fn parse(text: &str, feelings: &FeelingsSchema) -> Result<EventKinds, Vec<DataError>> {
+        let mut report = Report::new("events");
+        let mut kinds = Vec::new();
+        if let Some(Json::Object(members)) = report.document(text) {
+            report.keys("", &members, &["events"]);
+            if let Some(items) = report.array("", &members, "events") {
+                if items.len() > usize::from(u16::MAX) {
+                    report.error(
+                        "events",
+                        format!(
+                            "has {} kinds, and an event kind's id counts to {}",
+                            items.len(),
+                            u16::MAX
+                        ),
+                    );
+                }
+                let mut taken = Vec::new();
+                let moods = feelings.mood_names();
+                for (index, item) in items.iter().enumerate() {
+                    let path = format!("events[{index}]");
+                    if let Some(kind) = read_kind(&mut report, &path, item, &moods, &mut taken) {
+                        kinds.push(kind);
+                    }
+                }
+            }
+        }
+        report.finish(EventKinds { kinds })
+    }
+
+    /// Every kind, in the document's order.
+    pub fn kinds(&self) -> &[EventKind] {
+        &self.kinds
+    }
+
+    /// A kind's id, by name.
+    pub fn kind(&self, name: &str) -> Option<EventKindId> {
+        self.kinds
+            .iter()
+            .position(|kind| kind.name == name)
+            .map(|place| EventKindId(place as u16))
+    }
+
+    /// A kind, by id.
+    pub fn get(&self, id: EventKindId) -> Option<&EventKind> {
+        self.kinds.get(usize::from(id.0))
+    }
+}
+
+fn read_kind(
+    report: &mut Report,
+    path: &str,
+    item: &Json,
+    moods: &[&str],
+    taken: &mut Vec<(String, String)>,
+) -> Option<EventKind> {
+    let entry = report.object(path, item)?;
+    report.keys(
+        path,
+        entry,
+        &["name", "place_feeling", "moods", "makes_known"],
+    );
+    let name = report
+        .required(path, entry, "name")
+        .and_then(|value| report.name(join(path, "name"), value, taken));
+    let place_feeling = match member(entry, "place_feeling") {
+        None => Some(0.0),
+        Some(value) => {
+            let change = number(value).filter(|change| (-1.0..=1.0).contains(change));
+            if change.is_none() {
+                report.error(
+                    join(path, "place_feeling"),
+                    format!(
+                        "has to be a number from -1 to 1, and is {}",
+                        value.to_text()
+                    ),
+                );
+            }
+            change.map(|change| change as f32)
+        }
+    };
+    let moods = read_changes(report, path, entry, "moods", "mood", moods);
+    let makes_known = match member(entry, "makes_known") {
+        None => Some(false),
+        Some(value) => {
+            let flag = value.as_bool();
+            if flag.is_none() {
+                report.error(
+                    join(path, "makes_known"),
+                    format!("has to be true or false, and is {}", value.to_text()),
+                );
+            }
+            flag
+        }
+    };
+    Some(EventKind {
+        name: name?,
+        effects: Witnessing {
+            place_feeling: place_feeling?,
+            moods: moods?,
+            makes_known: makes_known?,
+        },
+    })
+}
+
+/// Something happened. A message the game sends, with `world.send_message` or a `MessageWriter`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Happened {
+    /// Where it happened.
+    pub region: RegionId,
+    /// Who or what it was about, if the game's data names it.
+    pub about: Option<EntityNumber>,
+    /// The kind of event, from the events document. `None` for a one-off.
+    pub kind: Option<EventKindId>,
+    /// Effects of this message's own, added to the kind's.
+    pub extra: Witnessing,
+}
+
+impl Happened {
+    /// An event of a kind from the events document.
+    pub fn of_kind(kind: EventKindId, region: RegionId) -> Happened {
+        Happened {
+            region,
+            about: None,
+            kind: Some(kind),
+            extra: Witnessing::default(),
+        }
+    }
+
+    /// A one-off event, with all its effects in the message.
+    pub fn one_off(region: RegionId, effects: Witnessing) -> Happened {
+        Happened {
+            region,
+            about: None,
+            kind: None,
+            extra: effects,
+        }
+    }
+
+    /// Says who or what the event was about.
+    pub fn about(mut self, number: EntityNumber) -> Happened {
+        self.about = Some(number);
+        self
+    }
+
+    /// Adds effects of the message's own to its kind's.
+    pub fn with_extra(mut self, extra: Witnessing) -> Happened {
+        self.extra = extra;
+        self
+    }
+}
+
+/// An NPC as an event can change it. Every part is optional.
+type Witness<'a> = (
+    &'a Whereabouts,
+    Option<&'a mut PlaceFeelings>,
+    Option<&'a mut KnownEntities>,
+    Option<&'a mut SettledAt>,
+    Option<&'a mut Drives>,
+    Option<&'a mut Moods>,
+);
+
+/// Applies every [`Happened`] message to every awake NPC in its region.
+///
+/// A game adds it to a step phase as `witness.in_set(SENSES_SET)`. It needs the [`GameTime`],
+/// [`EventKinds`], [`Geography`], [`EntityNumbers`] and [`FeelingsSchema`] resources. An NPC takes
+/// what it has the parts for. Its drives and moods are brought up to the present before a mood
+/// changes, so `witness` and `settle_feelings` need an order between them in a schedule.
+pub fn witness(
+    time: Res<GameTime>,
+    kinds: Res<EventKinds>,
+    geography: Res<Geography>,
+    numbers: Res<EntityNumbers>,
+    schema: Res<FeelingsSchema>,
+    mut happened: MessageReader<Happened>,
+    mut npcs: Query<Witness<'_>>,
+) {
+    // Each event with its kind's effects and its own together.
+    let events: Vec<(Happened, Witnessing)> = happened
+        .read()
+        .map(|event| {
+            let of_kind = event
+                .kind
+                .and_then(|kind| kinds.get(kind))
+                .map_or(Witnessing::default(), |kind| kind.effects);
+            (*event, of_kind.and(&event.extra))
+        })
+        .collect();
+    if events.is_empty() {
+        return;
+    }
+    let now = time.seconds;
+    let at = geography.at(now);
+    npcs.for_each(
+        |(whereabouts, mut places, mut known, mut settled, mut drives, mut moods)| {
+            for (event, effects) in &events {
+                if event.region != whereabouts.0 {
+                    continue;
+                }
+                if effects.place_feeling != 0.0
+                    && let Some(places) = places.as_deref_mut()
+                {
+                    places.feel(event.region, effects.place_feeling, at);
+                }
+                if effects.moods.iter().any(|&change| change != 0.0)
+                    && let Some(moods) = moods.as_deref_mut()
+                {
+                    if let Some(settled) = settled.as_deref_mut() {
+                        settle_to(
+                            now,
+                            &schema,
+                            settled,
+                            drives.as_deref_mut(),
+                            Some(&mut *moods),
+                        );
+                    }
+                    for (index, &change) in effects.moods.iter().enumerate() {
+                        if change != 0.0 {
+                            moods.add(index, change);
+                        }
+                    }
+                }
+                if effects.makes_known
+                    && let Some(known) = known.as_deref_mut()
+                {
+                    if let Some(region) = numbers.of_region(event.region) {
+                        known.learn(region);
+                    }
+                    if let Some(about) = event.about {
+                        known.learn(about);
+                    }
+                }
+            }
+        },
+    );
+}

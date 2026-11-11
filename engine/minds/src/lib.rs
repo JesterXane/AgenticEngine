@@ -14,8 +14,10 @@
 //! The design is the Living Minds spec, <https://claude.ai/artifact/W8QSgYd3GyWzWKi18WDSZr>.
 //! Details: `docs/spec/minds.md`.
 
+pub mod affordances;
 pub mod data;
 pub mod entropy;
+pub mod events;
 pub mod feelings;
 pub mod geography;
 pub mod gossip;
@@ -23,6 +25,7 @@ pub mod known;
 mod part;
 pub mod places;
 pub mod relationships;
+pub mod senses;
 pub mod start;
 
 pub use part::Part;

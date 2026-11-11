@@ -207,19 +207,34 @@ pub fn settle_feelings(
     mut npcs: Query<(&mut SettledAt, Option<&mut Drives>, Option<&mut Moods>)>,
 ) {
     let now = time.seconds;
+    npcs.for_each(|(settled, drives, moods)| {
+        settle_to(now, &schema, settled, drives, moods);
+    });
+}
+
+/// Brings one NPC's drives and moods up to game time `now`. Anything that changes a drive or a
+/// mood calls this first, so the change isn't faded for time before it happened.
+///
+/// If the clock has gone back, nothing fades and fading restarts from `now`. A clock that isn't a
+/// number changes nothing.
+pub fn settle_to(
+    now: f64,
+    schema: &FeelingsSchema,
+    settled: &mut SettledAt,
+    drives: Option<&mut Drives>,
+    moods: Option<&mut Moods>,
+) {
     if now.is_nan() {
         return;
     }
-    npcs.for_each(|(settled, drives, moods)| {
-        let from = settled.0;
-        if now > from {
-            if let Some(drives) = drives {
-                drives.settle(schema.drives(), from, now);
-            }
-            if let Some(moods) = moods {
-                moods.settle(schema.moods(), from, now);
-            }
+    let from = settled.0;
+    if now > from {
+        if let Some(drives) = drives {
+            drives.settle(schema.drives(), from, now);
         }
-        settled.0 = now;
-    });
+        if let Some(moods) = moods {
+            moods.settle(schema.moods(), from, now);
+        }
+    }
+    settled.0 = now;
 }

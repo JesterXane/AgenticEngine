@@ -1,0 +1,224 @@
+//! Perception: what an NPC senses now.
+//!
+//! Decided Nov 11 (`DECISIONS.md`, "Living Minds host contract, step 9"):
+//! - **No `WorldHost` trait.** The contract between a game and Living Minds is components,
+//!   resources and messages: the game writes [`Whereabouts`], [`Kind`], [`WorldNumber`] and
+//!   [`Player`] on what can be perceived, and Living Minds fills each NPC's [`Percepts`].
+//! - **By region, for now.** An NPC perceives what shares its region. Sight and hearing proper
+//!   come once, from track G's perception module (M13), when it is built.
+//! - **Sixteen at most:** the player first, then those the NPC regards most strongly, then the
+//!   rest in a fixed order.
+//! - **Perceiving teaches:** what an NPC perceives, and the region it is in, become known to it.
+//!
+//! Perception isn't one of the parts a game picks: it feeds them. Its systems go in
+//! [`SENSES_SET`]. Details: `docs/spec/minds.md`.
+
+use engine_ecs::component::Component;
+use engine_ecs::entity::Entity;
+use engine_ecs::query::{Has, Query};
+use engine_ecs::schedule::Res;
+use engine_ecs::signal::Asleep;
+
+use crate::data::KindId;
+use crate::geography::RegionId;
+use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
+use crate::places::Whereabouts;
+use crate::relationships::Relationships;
+
+/// The set the perception and event systems go in, for `in_set`, `after` and `before`.
+pub const SENSES_SET: &str = "minds.senses";
+
+/// The most percepts an NPC keeps: the spec's encoder attends over this many.
+pub const MAX_PERCEPTS: usize = 16;
+
+/// The kind of thing an entity is: a kind from the world document. A component the game sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kind(pub KindId);
+
+impl Component for Kind {}
+
+/// Marks an entity as a player. A tag the game sets; NPCs notice a player before anyone else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Player;
+
+impl Component for Player {}
+
+/// One thing an NPC perceives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Percept {
+    /// The entity perceived.
+    pub entity: Entity,
+    /// Its number, if the game's data names it.
+    pub number: Option<EntityNumber>,
+    /// Its kind, if it has one.
+    pub kind: Option<KindId>,
+    /// Whether it is a player.
+    pub player: bool,
+}
+
+/// No number, in the stored form.
+const NO_NUMBER: u32 = u32::MAX;
+/// No kind, in the stored form.
+const NO_KIND: u16 = u16::MAX;
+
+/// What an NPC perceives now: up to [`MAX_PERCEPTS`] things, the ones that matter most first.
+/// 232 bytes.
+///
+/// A component. [`perceive`] refills it each time it runs for the NPC.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Percepts {
+    entities: [u64; MAX_PERCEPTS],
+    numbers: [u32; MAX_PERCEPTS],
+    kinds: [u16; MAX_PERCEPTS],
+    /// Bit `i` is set if percept `i` is a player.
+    players: u16,
+    len: u8,
+}
+
+impl Component for Percepts {}
+
+impl Default for Percepts {
+    /// Perceiving nothing.
+    fn default() -> Self {
+        Percepts {
+            entities: [0; MAX_PERCEPTS],
+            numbers: [NO_NUMBER; MAX_PERCEPTS],
+            kinds: [NO_KIND; MAX_PERCEPTS],
+            players: 0,
+            len: 0,
+        }
+    }
+}
+
+impl Percepts {
+    /// How many things are perceived.
+    pub fn len(&self) -> usize {
+        usize::from(self.len)
+    }
+
+    /// Whether nothing is perceived.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// One percept, by its rank.
+    pub fn get(&self, rank: usize) -> Option<Percept> {
+        (rank < self.len()).then(|| Percept {
+            entity: Entity::from_bits(self.entities[rank]),
+            number: (self.numbers[rank] != NO_NUMBER).then_some(EntityNumber(self.numbers[rank])),
+            kind: (self.kinds[rank] != NO_KIND).then_some(KindId(self.kinds[rank])),
+            player: self.players & (1 << rank) != 0,
+        })
+    }
+
+    /// Every percept, the ones that matter most first.
+    pub fn iter(&self) -> impl Iterator<Item = Percept> + '_ {
+        (0..self.len()).filter_map(|rank| self.get(rank))
+    }
+
+    /// Whether an entity is among the percepts.
+    pub fn contains(&self, entity: Entity) -> bool {
+        self.entities[..self.len()].contains(&entity.to_bits())
+    }
+
+    fn clear(&mut self) {
+        *self = Percepts::default();
+    }
+
+    fn push(&mut self, percept: Percept) {
+        let rank = self.len();
+        if rank == MAX_PERCEPTS {
+            return;
+        }
+        self.entities[rank] = percept.entity.to_bits();
+        self.numbers[rank] = percept.number.map_or(NO_NUMBER, |number| number.0);
+        self.kinds[rank] = percept.kind.map_or(NO_KIND, |kind| kind.0);
+        if percept.player {
+            self.players |= 1 << rank;
+        }
+        self.len += 1;
+    }
+}
+
+/// Everything in the world that can be perceived: it has a region and something to say what it
+/// is. Sleepers are included, since a sleeping NPC is still there to be seen.
+type Perceivable<'a> = (
+    Entity,
+    &'a Whereabouts,
+    Option<&'a WorldNumber>,
+    Option<&'a Kind>,
+    Has<Player>,
+    Has<Asleep>,
+);
+
+/// An NPC that perceives.
+type Perceiver<'a> = (
+    Entity,
+    &'a Whereabouts,
+    &'a mut Percepts,
+    Option<&'a Relationships>,
+    Option<&'a mut KnownEntities>,
+);
+
+/// Fills every awake NPC's [`Percepts`] with what shares its region, and makes what it perceives,
+/// and the region itself, known to it.
+///
+/// A game adds it to a step phase as `perceive.in_set(SENSES_SET)`. It needs the
+/// [`EntityNumbers`] resource. To be perceived, an entity needs [`Whereabouts`] and at least one of
+/// [`WorldNumber`], [`Kind`] and [`Player`]. To perceive, an NPC needs [`Whereabouts`] and
+/// [`Percepts`]; [`Relationships`] and [`KnownEntities`] are used if it has them.
+pub fn perceive(
+    mut things: Query<Perceivable<'_>>,
+    numbers: Res<EntityNumbers>,
+    mut npcs: Query<Perceiver<'_>>,
+) {
+    // What is in each region, in the order the query visits it, which is the fixed order.
+    let mut present: Vec<(RegionId, Percept)> = Vec::new();
+    things.for_each(|(entity, whereabouts, number, kind, player, _asleep)| {
+        if number.is_some() || kind.is_some() || player {
+            present.push((
+                whereabouts.0,
+                Percept {
+                    entity,
+                    number: number.map(|number| number.0),
+                    kind: kind.map(|kind| kind.0),
+                    player,
+                },
+            ));
+        }
+    });
+
+    let mut ranked: Vec<(bool, f32, Percept)> = Vec::new();
+    npcs.for_each(|(npc, whereabouts, percepts, relationships, known)| {
+        let region = whereabouts.0;
+        ranked.clear();
+        ranked.extend(
+            present
+                .iter()
+                .filter(|(there, percept)| *there == region && percept.entity != npc)
+                .map(|&(_, percept)| {
+                    let regard = relationships
+                        .and_then(|relationships| relationships.toward(percept.entity))
+                        .map_or(0.0, |regard| regard.trust + regard.affection + regard.fear);
+                    (percept.player, regard, percept)
+                }),
+        );
+        // The player first, then by regard. A stable sort keeps the fixed order among equals.
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
+
+        percepts.clear();
+        for &(_, _, percept) in ranked.iter().take(MAX_PERCEPTS) {
+            percepts.push(percept);
+        }
+        if let Some(known) = known {
+            if let Some(number) = numbers.of_region(region) {
+                known.learn(number);
+            }
+            for percept in percepts.iter() {
+                if let Some(number) = percept.number {
+                    known.learn(number);
+                }
+            }
+        }
+    });
+}

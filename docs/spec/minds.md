@@ -6,7 +6,7 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
 
-From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Not run: the WebAssembly builds of any of these tests.
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -118,7 +118,7 @@ Tests: `engine/minds/tests/entropy.rs`, and `tests/capture.rs` with `--features 
 - **Names:** one name can't be used twice across drives, moods and traits together, since later documents will name one by its name alone. A name can't be empty.
 - **Strictness:** an unknown key and a key written twice are errors, so a typo says so. `drives`, `moods`, `traits`, `kinds` and `classes` have to be present; the first three may be empty lists.
 - **Limits:** a kind's `max` is a whole number from 1 to 4,294,967,295.
-- **Which affordances satisfy a drive** isn't in the feelings document. It comes with the affordance data, step 9.
+- **Which affordances satisfy a drive** isn't in the feelings document. It follows from the affordances document: `Affordances::satisfying(drive)` (step 9).
 
 Tests: `engine/minds/tests/data.rs`.
 
@@ -315,6 +315,71 @@ Tests: `engine/minds/tests/known.rs`, and the world schema tests in `tests/data.
 **Not built:** witnessing an event changing a feeling (step 9), gossip waking a sleeper (step 11), and the missing-part report for an NPC that lacks a component the part needs.
 
 Tests: `engine/minds/tests/gossip.rs`.
+
+## The host contract, perception, events and affordances (`engine-minds`, `senses`, `events`, `affordances`, Phase 0 step 9)
+
+**Decided** Nov 11 (`DECISIONS.md`, "Living Minds host contract, step 9").
+
+**No `WorldHost` trait.** The contract between a game and Living Minds is components, resources and messages. Each of the spec's trait methods maps to one:
+
+| The spec's method | What stands for it |
+| --- | --- |
+| `percepts(npc, out)` | the `Percepts` component, filled by `perceive` |
+| `affordances_near(npc, out)` | the `Affordances` resource and the kinds of what an NPC perceives; candidates are gathered at step 10 |
+| `region_of(e)` | the `Whereabouts` component, which the game writes |
+| `apply(npc, step)` | an intent component the game reads and reports on, step 10 |
+| `game_time()` (proposed) | the `GameTime` resource, which the game writes |
+| `occluded(from, to)` (proposed) | not needed while perception is by region; it comes with M13 |
+| `player_state(out)` (proposed) | the `Player` tag on a player's entity, which is perceived like anything else. What more of a player's state NPCs read is **Open** |
+| `drain_events(out)` (proposed) | the `Happened` message, which the game sends |
+
+**Perception is by region for now.** Sight and hearing proper come once, from track G's perception module (M13: sight zones, occlusion rays, an awareness meter, 1/r² hearing), when it is built.
+
+- **What can be perceived:** an entity with `Whereabouts` and at least one of `WorldNumber`, `Kind(KindId)` and the `Player` tag. A sleeping NPC is still there to be seen.
+- **`Percepts`** is an NPC's component, 232 bytes: up to 16 things (`MAX_PERCEPTS`), each a `Percept { entity, number, kind, player }`. `len()`, `get(rank)`, `iter()` and `contains(entity)`.
+- **`perceive`** refills it for every awake NPC with what shares its region, never the NPC itself: `perceive.in_set(SENSES_SET)`. It needs the `EntityNumbers` resource.
+- **Which 16:** a player first, then those the NPC regards most strongly (trust, affection and fear together), then the rest in a fixed order, the order the ECS visits them.
+- **Perceiving teaches:** the region an NPC is in, and each numbered thing among its percepts, become known to it. What was crowded out of the 16 doesn't.
+- **`WorldSchema::kind_id(name)`** gives a kind's `KindId`, its place in the world document.
+
+**Events.** `EventKinds::parse(text, &feelings)` reads the `events` document:
+
+```json
+{ "events": [
+    { "name": "wolf_attack", "place_feeling": -0.8, "moods": { "afraid": 0.9 }, "makes_known": true }
+] }
+```
+
+- **A kind** says what witnessing it does: a change to the witness's feeling about the place, changes to named moods, and whether the place and whoever the event is about become known. Only `name` is required, and what is left out has no effect. Each change is from −1 to 1.
+- **`Happened`** is the message a game sends, with `world.send_message` or a `MessageWriter`: `Happened::of_kind(kind, region)`, `.about(number)` for who or what it concerns, `.with_extra(effects)` to add effects of the message's own, and `Happened::one_off(region, effects)` for an event with no kind.
+- **`witness`** applies every message to every awake NPC in its region: `witness.in_set(SENSES_SET)`. An NPC takes what it has the parts for: `PlaceFeelings`, `Moods`, `KnownEntities`.
+- **Feelings are brought up to the present first.** Before a mood changes, the NPC's drives and moods are settled to now (`settle_to`), so a new fear isn't faded for time before it was felt. Because `witness` and `settle_feelings` both write them, a schedule holding both needs an order between the two.
+
+**Affordances.** `Affordances::parse(text, &world, &feelings)` reads the `affordances` document:
+
+```json
+{ "affordances": [
+    { "action": "eat", "offered_by": "stall", "seconds": 300,
+      "drives": { "fed": 0.6 }, "moods": { "cheerful": 0.1 } }
+] }
+```
+
+- **An affordance** names the kind of entity that offers it, an action, how long it takes in game seconds, and the change to each of the doer's drives and moods, each from −1 to 1. `drives` and `moods` are optional.
+- One kind can't offer the same action twice; two kinds may each offer an action of the same name.
+- `get(id)`, `offered_by(kind)`, `find(kind, action)`, and `satisfying(drive)`: the affordances that raise a drive, which is the spec's "which affordances satisfy them".
+- **`affordance.apply(drives, moods)`** applies its effects to a doer. Step 10's `act` calls it when the game reports the action done.
+
+**My judgment, not asked:**
+- **`SENSES_SET`,** `minds.senses`, is the set for `perceive` and `witness`. Perception isn't one of the ten parts; it feeds them.
+- **The documents' field names and shapes.** An event kind's effects all default to nothing.
+- **Percepts are ranked even when all fit,** so the order is the same rule in a crowd and out of one.
+- **A thing with no kind, number or player mark** isn't perceived, since there is nothing to perceive it as.
+- **An event of a kind the document lacks** does only the message's own effects.
+- **A sleeping NPC** witnesses nothing. Whether a salient event wakes one is asked with tiers, step 11.
+
+**Not built:** preconditions, kind properties and effects on a target's state (the planner, Phase 3); affordances offered by a region; episodes from events (step 12); the 32 features per percept the encoder reads (Phase 2); sight and hearing (M13).
+
+Tests: `engine/minds/tests/senses.rs`, `tests/events.rs` and `tests/affordances.rs`.
 
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 
