@@ -57,6 +57,11 @@ pub fn exp2(x: f64) -> f64 {
     libm::exp2(x)
 }
 
+/// e raised to `x`, minus 1, which keeps its digits near zero where `exp(x) - 1.0` loses them.
+pub fn expm1(x: f64) -> f64 {
+    libm::expm1(x)
+}
+
 /// Natural logarithm.
 pub fn ln(x: f64) -> f64 {
     libm::log(x)
