@@ -714,16 +714,18 @@ fn read_range(report: &mut Report, path: String, value: &Json) -> Option<(f32, f
     Some((low, high))
 }
 
-/// Changes to named values, such as `"drives": { "fed": 0.6 }`: one change from −1 to 1 for each
-/// name written, placed by the name's position in `names`. Leaving the section out means no
-/// change. A name that isn't in `names` and a name written twice are each a problem.
-pub(crate) fn read_changes<const N: usize>(
+/// Numbers given to named values, such as `"drives": { "fed": 0.6 }`: one for each name written,
+/// placed by the name's position in `names`. Leaving the section out means all zeros. A name that
+/// isn't in `names` and a name written twice are each a problem. With `within`, each number has to
+/// lie in that range.
+pub(crate) fn read_named<const N: usize>(
     report: &mut Report,
     path: &str,
     entry: &[(String, Json)],
     key: &str,
     what: &str,
     names: &[&str],
+    within: Option<(f64, f64)>,
 ) -> Option<[f32; N]> {
     let mut changes = [0.0; N];
     let Some(value) = member(entry, key) else {
@@ -747,16 +749,19 @@ pub(crate) fn read_changes<const N: usize>(
             good = false;
             continue;
         };
-        match number(value).filter(|change| (-1.0..=1.0).contains(change)) {
-            Some(change) if place < N => changes[place] = change as f32,
+        let given = number(value)
+            .filter(|given| within.is_none_or(|(low, high)| (low..=high).contains(given)));
+        match given {
+            Some(given) if place < N => changes[place] = given as f32,
             Some(_) => {}
             None => {
+                let wanted = match within {
+                    Some((low, high)) => format!("a number from {low} to {high}"),
+                    None => "a number".to_string(),
+                };
                 report.error(
                     change_path,
-                    format!(
-                        "has to be a number from -1 to 1, and is {}",
-                        value.to_text()
-                    ),
+                    format!("has to be {wanted}, and is {}", value.to_text()),
                 );
                 good = false;
             }
@@ -778,4 +783,28 @@ impl FeelingsSchema {
     pub(crate) fn mood_names(&self) -> Vec<&str> {
         self.moods.iter().map(|mood| mood.name.as_str()).collect()
     }
+}
+
+impl FeelingsSchema {
+    /// The traits' names, in order.
+    pub(crate) fn trait_names(&self) -> Vec<&str> {
+        self.traits.iter().map(String::as_str).collect()
+    }
+}
+
+/// A key's value as a finite number, reporting it missing or not a number. With `within`, it has
+/// to lie in that range; `what` says so in words, such as "0 or more".
+pub(crate) fn read_number(
+    report: &mut Report,
+    members: &[(String, Json)],
+    key: &str,
+    within: impl Fn(f64) -> bool,
+    what: &str,
+) -> Option<f64> {
+    let value = report.required("", members, key)?;
+    let given = number(value).filter(|&given| within(given));
+    if given.is_none() {
+        report.error(key, format!("has to be {what}, and is {}", value.to_text()));
+    }
+    given
 }

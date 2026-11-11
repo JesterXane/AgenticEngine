@@ -10,8 +10,8 @@
 use engine_core::json::Json;
 
 use crate::data::{
-    DataError, FeelingsSchema, KindId, MAX_DRIVES, MAX_MOODS, Report, WorldSchema, join, number,
-    read_changes,
+    DataError, FeelingsSchema, KindId, MAX_DRIVES, MAX_MOODS, MAX_TRAITS, Report, WorldSchema,
+    join, member, number, read_named,
 };
 use crate::feelings::{Drives, Moods};
 
@@ -32,6 +32,27 @@ pub struct Affordance {
     pub drives: [f32; MAX_DRIVES],
     /// The change to each of the doer's moods when it is done.
     pub moods: [f32; MAX_MOODS],
+    /// What pulls an NPC toward doing it, beyond what it does for unmet drives.
+    pub appeal: Appeal,
+}
+
+/// What pulls an NPC toward an affordance, or away from it: the reference mind's weights. Each is
+/// multiplied by the thing it names and added to the affordance's score. The default pulls
+/// neither way.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Appeal {
+    /// A constant pull, whatever the NPC's state.
+    pub base: f32,
+    /// The pull of each of the doer's moods, in the feelings document's order.
+    pub moods: [f32; MAX_MOODS],
+    /// The pull of each of the doer's traits.
+    pub traits: [f32; MAX_TRAITS],
+    /// The pull of the doer's trust in the target.
+    pub trust: f32,
+    /// The pull of the doer's affection for the target.
+    pub affection: f32,
+    /// The pull of the doer's fear of the target.
+    pub fear: f32,
 }
 
 impl Affordance {
@@ -178,7 +199,14 @@ fn read_affordance(
     report.keys(
         path,
         entry,
-        &["action", "offered_by", "seconds", "drives", "moods"],
+        &[
+            "action",
+            "offered_by",
+            "seconds",
+            "drives",
+            "moods",
+            "appeal",
+        ],
     );
     let action = report.required(path, entry, "action").and_then(|value| {
         let action = value.as_str();
@@ -214,20 +242,96 @@ fn read_affordance(
         }
         seconds
     });
-    let drives = read_changes(
+    let unit = Some((-1.0, 1.0));
+    let drives = read_named(
         report,
         path,
         entry,
         "drives",
         "drive",
         &feelings.drive_names(),
+        unit,
     );
-    let moods = read_changes(report, path, entry, "moods", "mood", &feelings.mood_names());
+    let moods = read_named(
+        report,
+        path,
+        entry,
+        "moods",
+        "mood",
+        &feelings.mood_names(),
+        unit,
+    );
+    let appeal = read_appeal(report, path, entry, feelings);
     Some(Affordance {
         action: action?.to_string(),
         offered_by: offered_by?,
         seconds: seconds?,
         drives: drives?,
         moods: moods?,
+        appeal: appeal?,
+    })
+}
+
+/// An affordance's `appeal` section. Leaving it out, or anything in it, means no pull.
+fn read_appeal(
+    report: &mut Report,
+    path: &str,
+    entry: &[(String, Json)],
+    feelings: &FeelingsSchema,
+) -> Option<Appeal> {
+    let Some(value) = member(entry, "appeal") else {
+        return Some(Appeal::default());
+    };
+    let appeal_path = join(path, "appeal");
+    let written = report.object(&appeal_path, value)?;
+    report.keys(
+        &appeal_path,
+        written,
+        &["base", "moods", "traits", "trust", "affection", "fear"],
+    );
+    let mut weight = |key: &str| match member(written, key) {
+        None => Some(0.0),
+        Some(value) => {
+            let weight = number(value);
+            if weight.is_none() {
+                report.error(
+                    join(&appeal_path, key),
+                    format!("has to be a number, and is {}", value.to_text()),
+                );
+            }
+            weight.map(|weight| weight as f32)
+        }
+    };
+    let (base, trust, affection, fear) = (
+        weight("base"),
+        weight("trust"),
+        weight("affection"),
+        weight("fear"),
+    );
+    let moods = read_named(
+        report,
+        &appeal_path,
+        written,
+        "moods",
+        "mood",
+        &feelings.mood_names(),
+        None,
+    );
+    let traits = read_named(
+        report,
+        &appeal_path,
+        written,
+        "traits",
+        "trait",
+        &feelings.trait_names(),
+        None,
+    );
+    Some(Appeal {
+        base: base?,
+        moods: moods?,
+        traits: traits?,
+        trust: trust?,
+        affection: affection?,
+        fear: fear?,
     })
 }

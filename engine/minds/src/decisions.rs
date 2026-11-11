@@ -1,0 +1,118 @@
+//! The decision layer: the hand-written reference mind.
+//!
+//! Decided Nov 11 (`DECISIONS.md`, "Living Minds decisions, step 10"). The rule, as the owner
+//! approved it, is in `docs/spec/minds.md`, "The decision layer".
+//!
+//! The part's set is [`Part::Decisions`](crate::Part::Decisions).
+
+use engine_core::json::Json;
+
+use crate::data::{DataError, Report, read_number};
+
+/// The decisions document: a game's own values for how its NPCs choose. A resource.
+///
+/// ```json
+/// {
+///   "need": 1,
+///   "idle_score": 0.2,
+///   "idle_seconds": 60,
+///   "intent_temperature": 0.5,
+///   "target_temperature": 0.8,
+///   "place": 1,
+///   "travel": 0.1,
+///   "fear_detour": 3,
+///   "seconds_per_cost": 120
+/// }
+/// ```
+///
+/// Every value is required: there are no engine defaults. The spec's starting temperatures are
+/// 0.5 for the intent and 0.8 for the target, as values to tune.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DecisionSettings {
+    /// The weight of what an affordance does for the doer's drives.
+    pub need: f32,
+    /// The score of doing nothing.
+    pub idle_score: f32,
+    /// How long doing nothing lasts, in game seconds. Above 0.
+    pub idle_seconds: f64,
+    /// The temperature the intent is drawn at. Above 0; lower holds character more firmly.
+    pub intent_temperature: f32,
+    /// The temperature the target is drawn at. Above 0.
+    pub target_temperature: f32,
+    /// The weight of the NPC's feeling about a destination.
+    pub place: f32,
+    /// The weight of a route's cost. 0 or more.
+    pub travel: f32,
+    /// How much fear of a region adds to the cost of passing through it. 0 or more.
+    pub fear_detour: f32,
+    /// How long one unit of travel cost takes, in game seconds. 0 or more.
+    pub seconds_per_cost: f64,
+}
+
+impl DecisionSettings {
+    /// Reads the `decisions` document, or returns every problem in it.
+    pub fn parse(text: &str) -> Result<DecisionSettings, Vec<DataError>> {
+        const KEYS: [&str; 9] = [
+            "need",
+            "idle_score",
+            "idle_seconds",
+            "intent_temperature",
+            "target_temperature",
+            "place",
+            "travel",
+            "fear_detour",
+            "seconds_per_cost",
+        ];
+        let mut report = Report::new("decisions");
+        let mut values = [0.0_f64; 9];
+        if let Some(Json::Object(members)) = report.document(text) {
+            report.keys("", &members, &KEYS);
+            for (value, key) in values.iter_mut().zip(KEYS) {
+                let read = match key {
+                    "need" | "idle_score" | "place" => {
+                        read_number(&mut report, &members, key, |_| true, "a number")
+                    }
+                    "idle_seconds" | "intent_temperature" | "target_temperature" => read_number(
+                        &mut report,
+                        &members,
+                        key,
+                        |given| given > 0.0,
+                        "a number above 0",
+                    ),
+                    _ => read_number(
+                        &mut report,
+                        &members,
+                        key,
+                        |given| given >= 0.0,
+                        "a number, 0 or more",
+                    ),
+                };
+                if let Some(read) = read {
+                    *value = read;
+                }
+            }
+        }
+        let [
+            need,
+            idle_score,
+            idle_seconds,
+            intent_temperature,
+            target_temperature,
+            place,
+            travel,
+            fear_detour,
+            seconds_per_cost,
+        ] = values;
+        report.finish(DecisionSettings {
+            need: need as f32,
+            idle_score: idle_score as f32,
+            idle_seconds,
+            intent_temperature: intent_temperature as f32,
+            target_temperature: target_temperature as f32,
+            place: place as f32,
+            travel: travel as f32,
+            fear_detour: fear_detour as f32,
+            seconds_per_cost,
+        })
+    }
+}

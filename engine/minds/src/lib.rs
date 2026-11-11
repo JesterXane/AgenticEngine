@@ -16,6 +16,7 @@
 
 pub mod affordances;
 pub mod data;
+pub mod decisions;
 pub mod entropy;
 pub mod events;
 pub mod feelings;

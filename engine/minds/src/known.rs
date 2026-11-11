@@ -14,7 +14,7 @@
 
 use engine_ecs::component::{Component, Storage};
 
-use crate::data::WorldSchema;
+use crate::data::{KindId, WorldSchema};
 use crate::geography::{Geography, RegionId};
 use crate::start::StartState;
 
@@ -39,6 +39,10 @@ struct Block {
     len: u32,
     /// The named entities, by their place in the block.
     names: Vec<String>,
+    /// Where each named entity is usually found, if the start document says.
+    homes: Vec<Option<RegionId>>,
+    /// The kind's id in the world document. Regions have none.
+    kind_id: Option<KindId>,
 }
 
 /// Every knowable entity's number, built from a game's geography, world and start documents.
@@ -63,15 +67,20 @@ impl EntityNumbers {
             kind: REGION_KIND.to_string(),
             start: 0,
             len: regions.len() as u32,
+            homes: vec![None; regions.len()],
             names: regions,
+            kind_id: None,
         }];
         let mut next = blocks[0].len;
-        for kind in world.kinds() {
+        for (place, kind) in world.kinds().iter().enumerate() {
+            let names = start.entities(&kind.name).to_vec();
             blocks.push(Block {
                 kind: kind.name.clone(),
                 start: next,
                 len: kind.max,
-                names: start.entities(&kind.name).to_vec(),
+                homes: names.iter().map(|name| start.home(name)).collect(),
+                names,
+                kind_id: Some(KindId(place as u16)),
             });
             next += kind.max;
         }
@@ -126,6 +135,21 @@ impl EntityNumbers {
     /// The kind a number belongs to: `region`, or a kind from the world document.
     pub fn kind_of(&self, number: EntityNumber) -> Option<&str> {
         self.block_of(number).map(|block| block.kind.as_str())
+    }
+
+    /// The id of the kind a number belongs to. Nothing for a region, or a number past the end.
+    pub fn kind_id(&self, number: EntityNumber) -> Option<KindId> {
+        self.block_of(number).and_then(|block| block.kind_id)
+    }
+
+    /// The region a named entity is usually found in, if the start document gives it a home.
+    pub fn home(&self, number: EntityNumber) -> Option<RegionId> {
+        let block = self.block_of(number)?;
+        block
+            .homes
+            .get((number.0 - block.start) as usize)
+            .copied()
+            .flatten()
     }
 }
 

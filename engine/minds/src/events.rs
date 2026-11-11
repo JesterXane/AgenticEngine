@@ -15,9 +15,7 @@ use engine_ecs::message::MessageReader;
 use engine_ecs::query::Query;
 use engine_ecs::schedule::Res;
 
-use crate::data::{
-    DataError, FeelingsSchema, MAX_MOODS, Report, join, member, number, read_changes,
-};
+use crate::data::{DataError, FeelingsSchema, MAX_MOODS, Report, join, member, number, read_named};
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, settle_to};
 use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
@@ -158,7 +156,15 @@ fn read_kind(
             change.map(|change| change as f32)
         }
     };
-    let moods = read_changes(report, path, entry, "moods", "mood", moods);
+    let moods = read_named(
+        report,
+        path,
+        entry,
+        "moods",
+        "mood",
+        moods,
+        Some((-1.0, 1.0)),
+    );
     let makes_known = match member(entry, "makes_known") {
         None => Some(false),
         Some(value) => {
