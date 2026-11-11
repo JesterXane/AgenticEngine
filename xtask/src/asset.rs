@@ -18,7 +18,7 @@ use crate::comfy_runner::{ComfyRunner, Server};
 use crate::http::Client;
 use crate::sha256::hex_digest;
 use engine_agent::bible::{Bible, Date};
-use engine_agent::critic::{PIXEL, PIXEL_VERSION, pixel_report};
+use engine_agent::critic::{HALO, HALO_VERSION, PIXEL, PIXEL_VERSION, halo_stats, pixel_report};
 use engine_agent::job::{Plan, run_recipe};
 use engine_agent::layers::Target;
 use engine_agent::pipeline::Pipeline;
@@ -566,7 +566,7 @@ pub fn png_info(bytes: &[u8]) -> Result<PngInfo, String> {
     })
 }
 
-/// How many files the pixel critics measured, by what they made of each.
+/// How many files the critics measured, by the worst any of them made of each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Outcomes {
     pass: usize,
@@ -595,7 +595,7 @@ impl Outcomes {
     }
 }
 
-/// One of a variant's files as the pixel critics see it.
+/// One of a variant's files as the critics see it.
 struct Measure<'a> {
     variant: u32,
     file: &'a str,
@@ -603,40 +603,78 @@ struct Measure<'a> {
     bytes: &'a [u8],
 }
 
-/// Measures one file against the rules that apply to its recipe (its place, its class and its
-/// own overrides): the `critic` event for its log, and what the critics made of it.
+/// The critics that measure a file, each with its version, by the colour type its `generated`
+/// event recorded: the pixel critics for every image, and the halo critic for one with an alpha
+/// channel, since only that can be a cut-out.
+fn critics_for(color: Option<&str>) -> Vec<(&'static str, u32)> {
+    let mut critics = vec![(PIXEL, PIXEL_VERSION)];
+    if matches!(color, Some("rgba" | "grey-alpha")) {
+        critics.push((HALO, HALO_VERSION));
+    }
+    critics
+}
+
+/// Measures one file with each of `critics`: a `critic` event apiece for its log, and the
+/// worst of what they made of it. The pixel critics check it against the rules that apply to
+/// its recipe (its place, its class and its own overrides). The halo critic has no rule yet: it
+/// records its measures and passes, and where nothing was cut out it records only that it
+/// looked.
 fn measure(
     bible: &Bible,
     recipe: &Recipe,
     file: &Measure<'_>,
+    critics: &[(&'static str, u32)],
     date: Date,
-) -> Result<(String, CriticOutcome), String> {
+) -> Result<(Vec<String>, CriticOutcome), String> {
     let image = Image::decode_png(file.bytes)?;
-    let target = Target {
-        place: recipe.place.as_deref(),
-        class: Some(&recipe.class),
-        asset: Some(&recipe.id),
-    };
-    let reading = pixel_report(bible, &target, image.rgba())?;
-    let event = CriticEvent {
-        date,
-        variant: file.variant,
-        file: file.file,
-        sha256: file.sha256,
-        critic: PIXEL,
-        version: PIXEL_VERSION,
-        bible_hash: &format!("{:016x}", bible.content_hash()),
-        outcome: reading.outcome(),
-        measures: &reading.measures(),
-        findings: &reading.finding_lines(),
+    let bible_hash = format!("{:016x}", bible.content_hash());
+    let mut events = Vec::new();
+    let mut worst = CriticOutcome::Pass;
+    for &(critic, version) in critics {
+        let (outcome, measures, findings) = if critic == HALO {
+            let measures = halo_stats(image.rgba(), image.size())?
+                .map(|halo| halo.measures())
+                .unwrap_or_default();
+            (CriticOutcome::Pass, measures, Vec::new())
+        } else {
+            let target = Target {
+                place: recipe.place.as_deref(),
+                class: Some(&recipe.class),
+                asset: Some(&recipe.id),
+            };
+            let reading = pixel_report(bible, &target, image.rgba())?;
+            (
+                reading.outcome(),
+                reading.measures(),
+                reading.finding_lines(),
+            )
+        };
+        events.push(
+            CriticEvent {
+                date,
+                variant: file.variant,
+                file: file.file,
+                sha256: file.sha256,
+                critic,
+                version,
+                bible_hash: &bible_hash,
+                outcome,
+                measures: &measures,
+                findings: &findings,
+            }
+            .event(),
+        );
+        worst = match (worst, outcome) {
+            (CriticOutcome::Fail, _) | (_, CriticOutcome::Fail) => CriticOutcome::Fail,
+            (CriticOutcome::Report, _) | (_, CriticOutcome::Report) => CriticOutcome::Report,
+            _ => CriticOutcome::Pass,
+        };
     }
-    .event();
-    Ok((event, reading.outcome()))
+    Ok((events, worst))
 }
 
-/// `asset-critic`: measures every variant file that a run recorded and that the pixel critics
-/// haven't yet measured under the bible as it is now, and adds a `critic` event for each to its
-/// recipe's log. `only` keeps it to one recipe. Nothing already in a log is changed, so a file
+/// `asset-critic`: measures every variant file that a run recorded and that a critic hasn't
+/// yet measured under the bible as it is now, and adds that critic's event to its recipe's log. `only` keeps it to one recipe. Nothing already in a log is changed, so a file
 /// measured again after the rules change has both results, each with its bible's hash.
 ///
 /// A file is measured only if the log has its `generated` event and it still hashes to what
@@ -730,15 +768,21 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
                 ));
                 continue;
             }
-            let measured = log.events.iter().any(|e| {
-                e.kind == "critic"
-                    && e.text("file") == Some(name)
-                    && e.text("sha256") == Some(&hash)
-                    && e.text("critic") == Some(PIXEL)
-                    && e.integer("version") == Some(i64::from(PIXEL_VERSION))
-                    && e.text("bible_hash") == Some(&bible_hash)
-            });
-            if measured {
+            let measured = |critic: &str, version: u32| {
+                log.events.iter().any(|e| {
+                    e.kind == "critic"
+                        && e.text("file") == Some(name)
+                        && e.text("sha256") == Some(&hash)
+                        && e.text("critic") == Some(critic)
+                        && e.integer("version") == Some(i64::from(version))
+                        && e.text("bible_hash") == Some(&bible_hash)
+                })
+            };
+            let needed: Vec<(&'static str, u32)> = critics_for(generated.text("color"))
+                .into_iter()
+                .filter(|(critic, version)| !measured(critic, *version))
+                .collect();
+            if needed.is_empty() {
                 already += 1;
                 continue;
             }
@@ -748,9 +792,11 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
                 sha256: &hash,
                 bytes: &bytes,
             };
-            match measure(&loaded.bible, recipe, &file, date) {
-                Ok((event, outcome)) => {
-                    text = provenance::append(&text, &event);
+            match measure(&loaded.bible, recipe, &file, &needed, date) {
+                Ok((events, outcome)) => {
+                    for event in &events {
+                        text = provenance::append(&text, event);
+                    }
                     outcomes.add(outcome);
                 }
                 Err(problem) => fault(problem),
@@ -1005,7 +1051,7 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
         .event();
         log = provenance::append(&log, &event);
     }
-    // Each saved file is measured by the pixel critics, after the run's own events. A file that
+    // Each saved file is measured by the critics, after the run's own events. A file that
     // can't be measured is still saved and recorded; the summary says so.
     let mut outcomes = Outcomes::default();
     let mut unmeasured = Vec::new();
@@ -1026,9 +1072,12 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
             sha256: &file.sha256,
             bytes,
         };
-        match measure(&loaded.bible, recipe, &measured, date) {
-            Ok((event, outcome)) => {
-                log = provenance::append(&log, &event);
+        let critics = critics_for(Some(file.info.color));
+        match measure(&loaded.bible, recipe, &measured, &critics, date) {
+            Ok((events, outcome)) => {
+                for event in &events {
+                    log = provenance::append(&log, event);
+                }
                 outcomes.add(outcome);
             }
             Err(problem) => unmeasured.push(format!("{}: {problem}", file.file)),
@@ -1055,7 +1104,7 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
     }
     if outcomes.total() > 0 {
         summary.push_str(&format!(
-            "\nPixel critics: {} file(s) measured ({}).",
+            "\nCritics: {} file(s) measured ({}).",
             outcomes.total(),
             outcomes.text()
         ));
@@ -1334,7 +1383,7 @@ mod tests {
             width: 1,
             height: 1,
             bits: 8,
-            color: "rgba",
+            color: png_info(bytes).map_or("rgb", |info| info.color),
         }
         .event()
     }
@@ -2034,15 +2083,84 @@ mod tests {
         std::fs::write(art.log("test-bottle"), log).unwrap();
     }
 
-    /// The bottle's `critic` events, in the order written.
-    fn critic_events(art: &Art) -> Vec<provenance::Event> {
+    /// The bottle's `critic` events from one critic, in the order written.
+    fn events_of(art: &Art, critic: &str) -> Vec<provenance::Event> {
         let text = std::fs::read_to_string(art.log("test-bottle")).unwrap();
         provenance::Log::parse(&text)
             .unwrap()
             .events
             .into_iter()
-            .filter(|event| event.kind == "critic")
+            .filter(|event| event.kind == "critic" && event.text("critic") == Some(critic))
             .collect()
+    }
+
+    /// The pixel critics' events for the bottle.
+    fn critic_events(art: &Art) -> Vec<provenance::Event> {
+        events_of(art, "pixel")
+    }
+
+    #[test]
+    fn a_cut_out_is_also_measured_for_a_halo() {
+        let art = art("halo");
+        // Variant 0: a dark square with a pale half-clear fringe, on a clear ground. Variant 1:
+        // an image with no alpha channel. Variant 2: an alpha channel, but nothing cut out.
+        let mut pixels = Vec::new();
+        for y in 0..16usize {
+            for x in 0..16usize {
+                let within =
+                    |low: usize, high: usize| (low..high).contains(&x) && (low..high).contains(&y);
+                pixels.extend(if within(5, 11) {
+                    [64, 64, 64, 255]
+                } else if within(4, 12) {
+                    [255, 255, 255, 128]
+                } else {
+                    [0, 0, 0, 0]
+                });
+            }
+        }
+        let cut_out = engine_render::image::Image::new((16, 16), pixels)
+            .unwrap()
+            .encode_png()
+            .unwrap();
+        add_variant(&art, 0, &cut_out);
+        add_variant(&art, 1, VIEW_PNG);
+        add_variant(&art, 2, &flat(GREY));
+
+        let summary = critic(&art, None).unwrap();
+        assert!(
+            summary.contains(
+                "`test-bottle`: 3 measured (0 pass, 3 report, 0 fail), 0 already measured"
+            ),
+            "{summary}"
+        );
+        assert_eq!(events_of(&art, "pixel").len(), 3);
+        let halos = events_of(&art, "halo");
+        let files: Vec<Option<&str>> = halos.iter().map(|event| event.text("file")).collect();
+        assert_eq!(
+            files,
+            [Some("v000.png"), Some("v002.png")],
+            "not the one with no alpha"
+        );
+        let halo = &halos[0];
+        assert_eq!(halo.integer("version"), Some(1));
+        assert_eq!(halo.text("sha256"), Some(hex_digest(&cut_out).as_str()));
+        // It reports only: there is no rule for it, so it passes and finds nothing.
+        assert_eq!(halo.text("outcome"), Some("pass"));
+        assert_eq!(halo.texts("findings"), None);
+        assert!(halo.number("lightness").unwrap() > 0.6, "a pale fringe");
+        assert!(halo.number("distance").unwrap() > 0.6);
+        assert_eq!(halo.number("compared"), Some(1.0));
+        // Nothing was cut out of variant 2: the event says it was looked at, with no measures.
+        assert_eq!(halos[1].number("lightness"), None);
+        assert_eq!(halos[1].text("outcome"), Some("pass"));
+
+        // Once is enough.
+        let summary = critic(&art, None).unwrap();
+        assert!(
+            summary.contains("`test-bottle`: 0 measured, 3 already measured"),
+            "{summary}"
+        );
+        assert_eq!(events_of(&art, "halo").len(), 2);
     }
 
     const GREY: [u8; 4] = [128, 128, 128, 255];
@@ -2060,7 +2178,7 @@ mod tests {
         let (client, _) = two_second_jobs();
         let summary = run(&art, "test-bottle", &options(&client.base())).unwrap();
         assert!(
-            summary.contains("Pixel critics: 1 file(s) measured (0 pass, 1 report, 0 fail)."),
+            summary.contains("Critics: 1 file(s) measured (0 pass, 1 report, 0 fail)."),
             "{summary}"
         );
         let events = critic_events(&art);

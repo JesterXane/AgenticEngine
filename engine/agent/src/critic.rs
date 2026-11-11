@@ -1,5 +1,6 @@
 //! The pixel critics (track G, M15 wave 2): what an image measures against the bible's palette
-//! rules, and which of those rules it breaks.
+//! rules, and which of those rules it breaks. And the halo critic, which measures a cut-out's
+//! edge against what is just inside it and reports only.
 //!
 //! Decided in `DECISIONS.md`: 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q23 (which
 //! critics), Q24 (ΔEOK) and Q28 (each pixel counts by its alpha); 2026-11-11, "Track G, M15 the
@@ -7,8 +8,8 @@
 //! alpha-halo critic is its own step). Only an approved rule can fail an image; a proposed or
 //! pending one reports (2026-11-09, "Track G, M15 style bible, wave 1").
 //!
-//! An image here is RGBA8 bytes with straight alpha, as a PNG holds them. Nothing in this module
-//! needs the image's width or height.
+//! An image here is RGBA8 bytes with straight alpha, as a PNG holds them. Only the halo critic
+//! needs the image's width and height.
 
 use crate::bible::{Bible, Field, Metric, Rule, Srgb8, Value};
 use crate::check::{Finding, Outcome, Report, outcome};
@@ -414,4 +415,138 @@ pub fn pixel_report(
         share,
         report: Report { findings },
     })
+}
+
+/// The halo critic's name in a provenance log.
+pub const HALO: &str = "halo";
+
+/// The halo critic's version in a provenance log. It goes up when what it measures changes.
+pub const HALO_VERSION: u32 = 1;
+
+/// How far from an edge pixel its inside is looked for, in pixels each way (the builder's
+/// number: wide enough to step over a soft edge a few pixels deep).
+pub const HALO_REACH: usize = 3;
+
+/// The alpha from which a pixel counts as solid. The builder's number, from the dev box's real
+/// cut-outs (BiRefNet, 2026-11-11): a subject's body sat at alpha 250 to 254, not 255, and under
+/// 0.25% of a picture was from 240 to 249.
+pub const HALO_SOLID: u8 = 240;
+
+/// What the halo critic measures in a cut-out: how the edge of what is visible differs from
+/// what is just inside it. It reports only: the bible has no rule for it yet (`DECISIONS.md`,
+/// 2026-11-11, "Track G, M15 the pixel critics").
+///
+/// - **The edge** is every soft pixel (alpha from 1 to just under [`HALO_SOLID`]), and every
+///   solid pixel with a fully clear pixel directly above, below, left or right of it. The
+///   picture's own border is not an edge.
+/// - **The inside** of an edge pixel is the solid pixels that aren't edge within
+///   [`HALO_REACH`] of it, averaged in OKLab.
+///
+/// The definitions are the builder's: no published measure was found for this.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HaloStats {
+    /// The share of what is visible that is edge, by alpha.
+    pub edge_share: f64,
+    /// The share of the edge, by alpha, that had an inside to compare with.
+    pub compared: f64,
+    /// The edge's OKLab lightness less its inside's, averaged by alpha: above 0 is a light
+    /// fringe, below 0 a dark one.
+    pub lightness: f64,
+    /// ΔEOK between the edge and its inside, averaged by alpha.
+    pub distance: f64,
+}
+
+impl HaloStats {
+    /// The measures by the keys a `critic` event writes them under.
+    pub fn measures(&self) -> Vec<(&'static str, f64)> {
+        vec![
+            ("edge_share", self.edge_share),
+            ("compared", self.compared),
+            ("lightness", self.lightness),
+            ("distance", self.distance),
+        ]
+    }
+}
+
+/// Measures a cut-out's edge. `None` if no pixel is fully clear (nothing was cut out), or if no
+/// edge pixel has an inside within reach.
+pub fn halo_stats(rgba: &[u8], size: (u32, u32)) -> Result<Option<HaloStats>, String> {
+    let (width, height) = (size.0 as usize, size.1 as usize);
+    let (pixels, rest) = rgba.as_chunks::<4>();
+    if !rest.is_empty() || pixels.len() != width * height {
+        return Err(format!(
+            "a {width}x{height} RGBA image is {} bytes, not {}",
+            width * height * 4,
+            rgba.len()
+        ));
+    }
+    if !pixels.iter().any(|pixel| pixel[3] == 0) {
+        return Ok(None);
+    }
+    let alpha = |x: usize, y: usize| pixels[y * width + x][3];
+    let edge = |x: usize, y: usize| match alpha(x, y) {
+        0 => false,
+        solid if solid >= HALO_SOLID => {
+            (x > 0 && alpha(x - 1, y) == 0)
+                || (x + 1 < width && alpha(x + 1, y) == 0)
+                || (y > 0 && alpha(x, y - 1) == 0)
+                || (y + 1 < height && alpha(x, y + 1) == 0)
+        }
+        _ => true,
+    };
+    // Each colour is converted once.
+    let mut labs: HashMap<Srgb8, Oklab> = HashMap::new();
+    let mut lab = |x: usize, y: usize| {
+        let [r, g, b, _] = pixels[y * width + x];
+        let colour = Srgb8 { r, g, b };
+        *labs
+            .entry(colour)
+            .or_insert_with(|| Oklab::from_srgb8(colour))
+    };
+    let (mut visible, mut edge_weight, mut compared) = (0u64, 0u64, 0u64);
+    let (mut lightness, mut distance) = (0.0, 0.0);
+    for y in 0..height {
+        for x in 0..width {
+            let weight = u64::from(alpha(x, y));
+            visible += weight;
+            if !edge(x, y) {
+                continue;
+            }
+            edge_weight += weight;
+            let (mut l, mut a, mut b, mut count) = (0.0, 0.0, 0.0, 0u32);
+            for ny in y.saturating_sub(HALO_REACH)..(y + HALO_REACH + 1).min(height) {
+                for nx in x.saturating_sub(HALO_REACH)..(x + HALO_REACH + 1).min(width) {
+                    if alpha(nx, ny) >= HALO_SOLID && !edge(nx, ny) {
+                        let inside = lab(nx, ny);
+                        l += inside.l;
+                        a += inside.a;
+                        b += inside.b;
+                        count += 1;
+                    }
+                }
+            }
+            if count == 0 {
+                continue;
+            }
+            let n = f64::from(count);
+            let inside = Oklab {
+                l: l / n,
+                a: a / n,
+                b: b / n,
+            };
+            let here = lab(x, y);
+            compared += weight;
+            lightness += weight as f64 * (here.l - inside.l);
+            distance += weight as f64 * crate::color::delta_e_ok(here, inside);
+        }
+    }
+    if compared == 0 {
+        return Ok(None);
+    }
+    Ok(Some(HaloStats {
+        edge_share: edge_weight as f64 / visible as f64,
+        compared: compared as f64 / edge_weight as f64,
+        lightness: lightness / compared as f64,
+        distance: distance / compared as f64,
+    }))
 }
