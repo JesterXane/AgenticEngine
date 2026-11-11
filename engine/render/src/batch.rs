@@ -262,6 +262,44 @@ pub struct Region {
     /// which is how the shader knows: −lit, or −(lit + 2) with a height map.
     pub normal: bool,
     pub height: bool,
+    /// Whether its atlas samples nearest: pixel art, whose sprites snap to whole art pixels
+    /// (`DECISIONS.md`, "3b-C step 2").
+    pub nearest: bool,
+}
+
+/// Snapping for pixel art in one pass (`DECISIONS.md`, "3b-C step 2"): the pass's view, whose
+/// world origin anchors the art-pixel grid, and the device pixels per logical viewport pixel
+/// (0 where unknown: the grid is then not rounded to device pixels).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Snap {
+    pub view: Affine,
+    pub device_scale: f64,
+}
+
+/// `m` (a sprite's affine to logical viewport pixels, `texels` across and down its source)
+/// with its corner moved to the nearest whole art pixel of `snap`'s grid: one fixed in the world,
+/// so all pixel art shares it while the camera moves smoothly, with the grid's origin on a whole
+/// device pixel. A rotated or sheared sprite, or one with no texels, is left as it is.
+pub fn snap_to_art_pixels(m: [f64; 6], texels: (f64, f64), snap: Snap) -> [f64; 6] {
+    if m[1] != 0.0 || m[2] != 0.0 || texels.0 <= 0.0 || texels.1 <= 0.0 {
+        return m;
+    }
+    let art = (m[0] / texels.0, m[3] / texels.1);
+    if art.0 == 0.0 || art.1 == 0.0 || !(art.0.is_finite() && art.1.is_finite()) {
+        return m;
+    }
+    let origin = (snap.view.m[4], snap.view.m[5]);
+    let device = |v: f64| {
+        if snap.device_scale > 0.0 {
+            (v * snap.device_scale).round() / snap.device_scale
+        } else {
+            v
+        }
+    };
+    let mut out = m;
+    out[4] = device(origin.0) + ((m[4] - origin.0) / art.0).round() * art.0;
+    out[5] = device(origin.1) + ((m[5] - origin.1) / art.1).round() * art.1;
+    out
 }
 
 /// What a draw binds.
@@ -683,14 +721,18 @@ fn sprite_instance(
     node: Affine,
     region: &impl Fn(TextureId) -> Option<Region>,
     shading: Shading,
+    snap: Option<Snap>,
 ) -> Option<(Source, Instance)> {
     let r = region(sprite.texture)?;
     let (w, h) = sprite.size;
     let quad = Affine {
         m: [w, 0.0, 0.0, h, -sprite.anchor.0 * w, -sprite.anchor.1 * h],
     };
-    let m = node.then_local(quad).m;
     let src = sprite.source;
+    let mut m = node.then_local(quad).m;
+    if let (Some(snap), true) = (snap, r.nearest) {
+        m = snap_to_art_pixels(m, (src.width, src.height), snap);
+    }
     let u = |x: f64| ((r.origin.0 + x) / r.page_size.0) as f32;
     let v = |y: f64| ((r.origin.1 + y) / r.page_size.1) as f32;
     let tint = sprite.tint;
@@ -814,10 +856,24 @@ pub fn batch<'a>(
     )
 }
 
-/// Batches `passes` in order at scene `time`, as [`batch`] does a frame's two passes.
+/// Batches `passes` in order at scene `time`, as [`batch`] does a frame's two passes. Pixel
+/// art snaps to whole art pixels, not rounded to device pixels ([`batch_passes_at`]).
 pub fn batch_passes<'a>(
     passes: &[&PassFrame],
     time: f64,
+    region: impl Fn(TextureId) -> Option<Region>,
+    mesh_known: impl Fn(MeshId) -> bool,
+    text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
+) -> Batches {
+    batch_passes_at(passes, time, 0.0, region, mesh_known, text)
+}
+
+/// [`batch_passes`] for a target `device_scale` device pixels per logical viewport pixel: each
+/// pass's art-pixel grid starts on a whole device pixel (`DECISIONS.md`, "3b-C step 2").
+pub fn batch_passes_at<'a>(
+    passes: &[&PassFrame],
+    time: f64,
+    device_scale: f64,
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
@@ -836,6 +892,7 @@ pub fn batch_passes<'a>(
             &shade,
             true,
             0.0,
+            Some(device_scale),
         );
         for (light, node, layer, _) in lights {
             let ambient =
@@ -850,7 +907,8 @@ pub fn batch_passes<'a>(
 /// Batches one pass's items seen through `view` into `out`, with each item's fog and lighting
 /// fields from `shade` (an item it gives none for is left out), and their motion when `moving`.
 /// Gives the pass's lights back, for the caller to batch after the items so shape lights
-/// (sharing the sprite and mesh instances) never break the items' draws.
+/// (sharing the sprite and mesh instances) never break the items' draws. With a
+/// `device_scale`, pixel art snaps to whole art pixels ([`snap_to_art_pixels`]).
 #[allow(clippy::too_many_arguments)]
 fn batch_items<'a>(
     out: &mut Batches,
@@ -863,7 +921,9 @@ fn batch_items<'a>(
     shade: &impl Fn(&DrawItem, &Affine) -> Option<Shading>,
     moving: bool,
     particle_min: f32,
+    device_scale: Option<f64>,
 ) -> Vec<ItemLight> {
+    let snap = device_scale.map(|device_scale| Snap { view, device_scale });
     let mut lights = Vec::new();
     {
         for item in &pass.items {
@@ -949,22 +1009,25 @@ fn batch_items<'a>(
                     }
                     continue;
                 }
-                Visual::Sprite(sprite) => match sprite_instance(&sprite, node, region, shading) {
-                    Some((Source::Page(page), mut instance)) if item.sway.is_some() => {
-                        let sway = item.sway.unwrap();
-                        let x = item.transform.apply((0.0, 0.0)).0;
-                        let along = shift(&sway, &pass.wind, time, x) / sprite.size.0;
-                        let top = if sway.free == FreeEnd::Top { 1.0 } else { 0.0 };
-                        let (stiffness, segments) = (sway.stiffness as f32, sway.segments as f32);
-                        instance.sway = [along as f32, stiffness, segments, top];
-                        (Source::SwayPage(page), instance)
+                Visual::Sprite(sprite) => {
+                    match sprite_instance(&sprite, node, region, shading, snap) {
+                        Some((Source::Page(page), mut instance)) if item.sway.is_some() => {
+                            let sway = item.sway.unwrap();
+                            let x = item.transform.apply((0.0, 0.0)).0;
+                            let along = shift(&sway, &pass.wind, time, x) / sprite.size.0;
+                            let top = if sway.free == FreeEnd::Top { 1.0 } else { 0.0 };
+                            let (stiffness, segments) =
+                                (sway.stiffness as f32, sway.segments as f32);
+                            instance.sway = [along as f32, stiffness, segments, top];
+                            (Source::SwayPage(page), instance)
+                        }
+                        Some(drawn) => drawn,
+                        None => {
+                            out.stats.skipped += 1;
+                            continue;
+                        }
                     }
-                    Some(drawn) => drawn,
-                    None => {
-                        out.stats.skipped += 1;
-                        continue;
-                    }
-                },
+                }
                 Visual::Mesh { mesh, tint } => {
                     if !mesh_known(mesh) {
                         out.stats.skipped += 1;
@@ -1263,6 +1326,7 @@ fn batch_gi_with<'a>(
         &shade,
         false,
         PARTICLE_GI_MIN,
+        None,
     );
     let unit = scale(&view.m) as f32;
     for (light, node, _, height) in &lights {
@@ -1327,7 +1391,7 @@ fn push_gi_light(
         }
         Light::Sprite(sprite) => {
             let shading = emits(gi_mip_level(sprite, &node));
-            match sprite_instance(sprite, node, region, shading) {
+            match sprite_instance(sprite, node, region, shading, None) {
                 Some(drawn) => drawn,
                 None => {
                     out.stats.skipped += 1;
@@ -1380,7 +1444,13 @@ fn push_injected_light(
         }
         Light::Ray(_) => return,
         Light::Sprite(sprite) => {
-            match sprite_instance(sprite, node, region, emits(gi_mip_level(sprite, &node))) {
+            match sprite_instance(
+                sprite,
+                node,
+                region,
+                emits(gi_mip_level(sprite, &node)),
+                None,
+            ) {
                 Some(drawn) => drawn,
                 None => return,
             }
@@ -1517,7 +1587,7 @@ fn push_light(
             push_draw(&mut out.light_draws, Source::Rays, n);
             return;
         }
-        Light::Sprite(sprite) => match sprite_instance(sprite, node, region, clear) {
+        Light::Sprite(sprite) => match sprite_instance(sprite, node, region, clear, None) {
             Some(drawn) => drawn,
             None => {
                 out.stats.skipped += 1;
@@ -1575,7 +1645,7 @@ fn push_distortion(
     let (source, instance) = match *distortion {
         Distortion::Texture { sprite, strength } => {
             let Some((Source::Page(page), sprite)) =
-                sprite_instance(&sprite, node, region, Shading::default())
+                sprite_instance(&sprite, node, region, Shading::default(), None)
             else {
                 out.stats.skipped += 1;
                 return;

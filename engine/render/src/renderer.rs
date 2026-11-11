@@ -74,7 +74,7 @@
 use crate::atlas::{AtlasBuilder, MAX_PAGE, Sampling};
 use crate::batch::{
     Batches, Draw, INSTANCE_BYTES, LIGHT_INSTANCE_BYTES, RAY_INSTANCE_BYTES, Region, Source, Stats,
-    TEXT_INSTANCE_BYTES, batch_passes,
+    TEXT_INSTANCE_BYTES, batch_passes_at,
 };
 use crate::bloom::{DOWNSAMPLE_WEIGHTS, TENT_WEIGHTS, mip_sizes};
 use crate::color::Color;
@@ -7525,6 +7525,7 @@ impl Renderer {
                     page_size: (size.0 as f64, size.1 as f64),
                     normal: place.normal,
                     height: place.height,
+                    nearest: builder.sampling() == Sampling::Nearest,
                 },
             );
         }
@@ -7641,6 +7642,7 @@ impl Renderer {
                     page_size: (size.0 as f64, size.1 as f64),
                     normal: place.normal,
                     height: place.height,
+                    nearest: false,
                 },
             );
         }
@@ -7686,6 +7688,15 @@ impl Renderer {
             let mut rebound = self.atlas_page(gpu, &color, maps.as_ref(), straight, sampling);
             rebound.heights = heights;
             self.pages[id as usize] = Some(rebound);
+        }
+        // Its sprites snap as pixel art while it samples nearest (3b-C step 2).
+        let ids = self.atlases[atlas.0]
+            .as_ref()
+            .map_or_else(Vec::new, |loaded| loaded.ids.clone());
+        for id in ids {
+            if let Some(region) = self.regions.get_mut(&id) {
+                region.nearest = sampling == Sampling::Nearest;
+            }
         }
         true
     }
@@ -8959,6 +8970,8 @@ impl Renderer {
         }
         let after_text = now(&self.clock);
         // One run of draws per group, then the screen pass's (the whole frame's when direct).
+        // Pixel art's grid starts on a whole device pixel of the target (3b-C step 2).
+        let device_scale = target.size.0 as f64 / viewport.0;
         let mut batches = Batches::default();
         let mut runs = Vec::with_capacity(groups.len() + 1);
         let mut light_runs = Vec::with_capacity(groups.len() + 1);
@@ -8975,7 +8988,8 @@ impl Renderer {
                 baked
             };
             let mut add = |passes: &[&PassFrame]| {
-                let added = batch_passes(passes, frame.time, region, mesh_known, text);
+                let added =
+                    batch_passes_at(passes, frame.time, device_scale, region, mesh_known, text);
                 let lights = batches.light_draws.len();
                 let distortions = batches.distortion_draws.len();
                 let waters = batches.water_instances.len() as u32;
@@ -9067,7 +9081,14 @@ impl Renderer {
                         item.outline = None;
                         item.glow = None;
                     }
-                    let added = batch_passes(&[&front], frame.time, region, mesh_known, text);
+                    let added = batch_passes_at(
+                        &[&front],
+                        frame.time,
+                        device_scale,
+                        region,
+                        mesh_known,
+                        text,
+                    );
                     shaft_masks[i].push((layer, batches.append(added)));
                 }
                 shaft_lists[i] = list;
@@ -11840,6 +11861,7 @@ impl Renderer {
         passes.push(&frame.screen);
         #[cfg(feature = "runtime-text")]
         self.prepare_runtime_text(gpu, &passes);
+        let device_scale = target.size.0 as f64 / viewport.0;
         let mut batches = Batches::default();
         {
             let region = |id: TextureId| self.regions.get(&id).copied();
@@ -11851,7 +11873,8 @@ impl Renderer {
                 let _ = drawn;
                 baked
             };
-            let added = batch_passes(&passes, frame.time, region, mesh_known, text);
+            let added =
+                batch_passes_at(&passes, frame.time, device_scale, region, mesh_known, text);
             batches.append(added);
         }
         self.push_overlay(&mut batches, viewport, target.size);

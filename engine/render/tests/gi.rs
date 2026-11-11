@@ -1001,6 +1001,7 @@ fn region(_: TextureId) -> Option<Region> {
         page_size: (256.0, 256.0),
         normal: false,
         height: false,
+        nearest: false,
     })
 }
 

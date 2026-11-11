@@ -4492,3 +4492,69 @@ fn an_atlas_sampling_changes_only_while_it_is_loaded() {
     assert!(renderer.unload_atlas(handle));
     assert!(!renderer.set_atlas_sampling(&gpu, handle, Sampling::Linear));
 }
+
+#[test]
+fn snapped_pixel_art_holds_only_source_texels_under_fractional_scroll() {
+    // The roadmap's 3b-C test (`DECISIONS.md`, "3b-C step 2"): with 4x MSAA, a nearest atlas's
+    // sprite under a camera at fractional positions draws only its texels and the background.
+    use engine_render::atlas::{AtlasBuilder, Sampling};
+    use engine_render::image::Image;
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+    use engine_render::transform::Transform;
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = Renderer::with_samples(&gpu, 4).unwrap();
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.set_sampling(Sampling::Nearest);
+        let mut rgba = Vec::new();
+        for y in 0..4 {
+            for x in 0..4 {
+                rgba.extend(PIXEL_CHECKER[(x % 2) + 2 * (y % 2)]);
+            }
+        }
+        atlas.add(TextureId(1), Image::new((4, 4), rgba).unwrap());
+        renderer.load_atlas(&gpu, &atlas).unwrap();
+        let target = Target::new(&gpu, (64, 64));
+        let viewport = (64.0, 64.0);
+        for camera in [0.0, 0.25, 0.5, 0.75, 1.3, 2.6] {
+            let mut scene = Scene::default();
+            scene.teleport_view(View::new((camera, camera * 0.5), 1.0));
+            let sprite = Visual::Sprite(Sprite {
+                texture: TextureId(1),
+                source: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 4.0,
+                    height: 4.0,
+                },
+                size: (4.0, 4.0),
+                anchor: (0.0, 0.0),
+                tint: Color::WHITE,
+            });
+            let at = Transform {
+                translation: (-7.6, -9.1),
+                rotation: 0.0,
+                scale: (4.0, 4.0),
+            };
+            scene.add(Pass::World, None, 0, sprite, at);
+            renderer.render(
+                &gpu,
+                &scene.frame(1.0, viewport),
+                viewport,
+                &target,
+                Color::BLACK,
+            );
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            for (i, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
+                let px = *px;
+                assert!(
+                    px == [0, 0, 0, 255] || PIXEL_CHECKER.contains(&px),
+                    "{r:?}: camera {camera}, pixel ({}, {}) is {px:?}",
+                    i % 64,
+                    i / 64
+                );
+            }
+        }
+    }
+}

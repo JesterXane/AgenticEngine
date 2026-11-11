@@ -38,6 +38,7 @@ fn region(id: TextureId) -> Option<Region> {
         page_size: (64.0, 128.0),
         normal: false,
         height: false,
+        nearest: false,
     })
 }
 
@@ -657,4 +658,63 @@ fn a_nodes_gloss_reaches_its_instance() {
     assert_eq!(b.instances[1].gloss, [0.0, 0.0]);
     let bytes = b.instances[0].to_bytes();
     assert_eq!(f32::from_le_bytes(bytes[144..148].try_into().unwrap()), 0.8);
+}
+
+// Pixel art snaps to whole art pixels (`DECISIONS.md`, "3b-C step 2").
+
+#[test]
+fn pixel_art_snaps_to_one_world_grid_while_the_camera_moves_by_device_pixels() {
+    use engine_render::batch::{Snap, snap_to_art_pixels};
+    use engine_render::transform::Affine;
+    let at = |camera: f64| Snap {
+        view: Affine {
+            m: [1.0, 0.0, 0.0, 1.0, camera, 0.0],
+        },
+        device_scale: 1.0,
+    };
+    // A 4x4-texel sprite drawn 24 across: art pixels of 6.
+    let sprite = |x: f64, y: f64| [24.0, 0.0, 0.0, 24.0, x, y];
+    // The grid's origin rounds to a whole device pixel (10.3 to 10); the corner to whole art
+    // pixels from it.
+    assert_eq!(
+        snap_to_art_pixels(sprite(37.9, 5.2), (4.0, 4.0), at(10.3)),
+        [24.0, 0.0, 0.0, 24.0, 40.0, 6.0]
+    );
+    // A second sprite lands on the same grid: whole art pixels apart.
+    let other = snap_to_art_pixels(sprite(52.0, 5.2), (4.0, 4.0), at(10.3));
+    assert_eq!(other[4] - 40.0, 12.0);
+    // The camera moving half a pixel moves the art by a device pixel, not by an art pixel.
+    let moved = snap_to_art_pixels(sprite(38.4, 5.2), (4.0, 4.0), at(10.8));
+    assert_eq!(moved[4], 41.0);
+    // Unknown device scale: the grid's origin isn't rounded.
+    let unknown = Snap {
+        device_scale: 0.0,
+        ..at(10.3)
+    };
+    assert!((snap_to_art_pixels(sprite(37.9, 5.2), (4.0, 4.0), unknown)[4] - 40.3).abs() < 1e-9);
+    // A rotated sprite, or one with no texels, keeps its place.
+    let turned = [0.0, 24.0, -24.0, 0.0, 37.9, 5.2];
+    assert_eq!(snap_to_art_pixels(turned, (4.0, 4.0), at(10.3)), turned);
+    assert_eq!(
+        snap_to_art_pixels(sprite(37.9, 5.2), (0.0, 4.0), at(10.3)),
+        sprite(37.9, 5.2)
+    );
+}
+
+#[test]
+fn only_sprites_from_nearest_atlases_snap() {
+    use engine_render::batch::batch_passes_at;
+    let mut scene = Scene::new();
+    scene.teleport_view(View::new((0.3, 0.0), 1.0));
+    scene.add(Pass::World, None, 0, sprite(1), Transform::at(5.4, 7.0));
+    let frame = scene.frame(1.0, VIEWPORT);
+    let x = |nearest: bool| {
+        let region = |id: TextureId| region(id).map(|r| Region { nearest, ..r });
+        let b = batch_passes_at(&[&frame.world], frame.time, 1.0, region, no_meshes, no_text);
+        b.instances[0].affine[4]
+    };
+    // World x 5.4 lands at 100 - 0.3 + 5.4 = 105.1 in the viewport.
+    assert!((x(false) - 105.1).abs() < 1e-4, "{}", x(false));
+    // Nearest: the world origin (99.7) rounds to 100, and 5.4 art pixels to 5.
+    assert_eq!(x(true), 105.0);
 }

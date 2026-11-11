@@ -149,6 +149,13 @@ Tests: `tests/gpu.rs` (the native tier and its capabilities, the adapter's own l
 - **Lights** go in their own draws (`light_draws`), batched after each pass's items so they never break the items' draws: point lights as `LightInstance`s (48 bytes: center, radius and core in viewport pixels, color, and the direction with the cone's cosines, or -2 and -1 without a cone) on `Source::Lights`; shape lights as sprite and mesh instances with their tint and no fog or lighting; light rays as `RayInstance`s (72 bytes: the unit square's affine, color, the widths over the wider one, softness and dust amount, and dust cells along, across and scrolled) on `Source::Rays`. Scene rays are item draws on `Source::Rays`. Lights and rays that fail their check are skipped and counted.
 - **Sway and distortion:** swaying sprites draw apart on `Source::SwayPage` (as strips). Distortion nodes go in `distortion_draws` as `DistortionInstance`s (72 bytes: the unit quad's affine, a texture's UVs, the kind and strength in viewport pixels and a haze's cells or a ring's radius and width over its half-side, and a haze's drift) on `Source::Distort` (haze and ring) or `Source::DistortPage` (texture); bad ones are skipped and counted.
 - **`Stats`:** draws (light and distortion draws too), mesh draws, instances (every kind) and skipped items.
+- **Pixel-art snapping** (3b-C step 2, `DECISIONS.md`, "3b-C step 2"):
+    - A sprite whose `Region::nearest` is set (its atlas samples nearest) has its corner moved to the nearest whole art pixel. One art pixel is the sprite's drawn width or height over its source texels.
+    - The grid is fixed in the world: it starts at the pass view's image of the world origin, rounded to a whole device pixel. So all pixel art shares one grid while the camera moves smoothly, a device pixel at a time.
+    - `batch_passes_at(passes, time, device_scale, ...)` takes the target's device pixels per logical viewport pixel; the renderer passes its target's. `batch` and `batch_passes` snap with 0, which leaves the grid's origin unrounded. `snap_to_art_pixels(affine, texels, Snap)` is the rule.
+    - Rotated or sheared sprites, and everything that isn't a nearest sprite, are left where they are. GI's own batching doesn't snap.
+    - A layer group at a render scale other than 1 isn't pixel-exact.
+    - Tests: `tests/batch.rs` (the grid, the camera, nearest only) and `tests/gpu.rs` (only source texels under fractional scroll with 4× MSAA).
 
 ## Renderer (`renderer`)
 
