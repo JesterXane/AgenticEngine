@@ -23,6 +23,7 @@ pub mod entity;
 pub mod error;
 pub mod executor;
 pub mod fast_hash;
+pub mod gpu_node;
 mod hash;
 pub mod hook;
 pub mod inspect;

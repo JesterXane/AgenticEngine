@@ -6,7 +6,7 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
 
-From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Step 11 part 1: `cargo test -p engine-minds`, 314 passed (census 7, on its first run after the refactor). Step 11 part 2: `cargo test -p engine-minds`, 335 passed (tiers 21 on its first run). Step 12: `cargo test -p engine-minds`, 357 passed (episodes 22 on its first run). Not run: the WebAssembly builds of any of these tests.
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Step 11 part 1: `cargo test -p engine-minds`, 314 passed (census 7, on its first run after the refactor). Step 11 part 2: `cargo test -p engine-minds`, 335 passed (tiers 21 on its first run). Step 12: `cargo test -p engine-minds`, 357 passed (episodes 22 on its first run). Step 13, on the owner's go-ahead for these two: `cargo test -p engine-ecs --test gpu_node`, 16 passed, and `cargo test -p engine-minds-nn --features gpu --test gpu_node`, 1 passed on the RTX 5070 Ti, both on their first run. Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -587,12 +587,28 @@ This hand-written rule stands in for the spec's salience net, which replaces it 
 
 Tests: `engine/minds/tests/episodes.rs`.
 
+## GPU nodes (`engine-ecs`, `gpu_node`; `engine-minds-nn`, Phase 0 step 13)
+
+**Decided** Nov 11 (`DECISIONS.md`, "Living Minds GPU nodes, step 13"). The ECS design promised GPU nodes for Living Minds' `think` and `speak` batches; this step builds them.
+
+- **The scheduling half is in engine-ecs, with no GPU code:** `GpuNodes<D>`, a queue of jobs over a device type the ECS never names. `docs/spec/ecs.md`, "GPU nodes", describes it: a system queues a job with an estimate of its cost, the host runs the queue after the frame's render passes within a budget, jobs past the budget wait and the queue reports how many, and each result arrives as a message at the next frame.
+- **`gpu()`** in `engine-minds-nn`, behind the `gpu` feature, gives Burn's default wgpu device. For Living Minds, the device type `D` of a GPU node is Burn's `Device`.
+- **A real GPU job through a node:** `engine/minds-nn/tests/gpu_node.rs` queues a 64 × 64 matrix product, runs it on the GPU when the host runs the frame, reads the result from a message after delivery, and compares it with the same product on the CPU, to within a thousandth. On Nov 11 it ran on this dev box, where Burn reported the device as "NVIDIA GeForce RTX 5070 Ti".
+
+**My judgment, not asked:**
+- **The real job is a Burn tensor operation** on Burn's wgpu backend, not a hand-written wgpu compute pass: it is the kind of work Living Minds will queue, and `engine-minds-nn` is the crate that may name a GPU library.
+- **`gpu()` is Burn's default device.** Which adapter Living Minds uses, and sharing the renderer's device and queue, are step 14's.
+
+**Not built:** the governor that moves work back to the CPU when jobs wait too long; any Living Minds system that queues a job (the first networks are Phase 2); estimates from a device benchmark (step 14).
+
+Tests: `engine/ecs/tests/gpu_node.rs` (16, a stand-in device) and `engine/minds-nn/tests/gpu_node.rs` (1, a real GPU, `--features gpu`).
+
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 
 **Decided:** Burn `=0.22.1`, with default features off.
 
 - **Features on** (my judgment, the fewest that run a network): `std` and `flex`, the pure-Rust CPU backend. The training features (`autodiff`, `train`, `rl` and the rest) wait for the step that trains.
-- **The `gpu` feature** of `engine-minds-nn`, off by default, turns on Burn's `wgpu` backend (`DECISIONS.md`, "Living Minds, Burn's GPU behind a feature"). The GPU steps build and test with `--features gpu`. Nothing uses it yet.
+- **The `gpu` feature** of `engine-minds-nn`, off by default, turns on Burn's `wgpu` backend (`DECISIONS.md`, "Living Minds, Burn's GPU behind a feature"). The GPU steps build and test with `--features gpu`. Step 13's GPU node test is the first to use it.
 - **`cpu()`** returns the device that runs a network on the CPU on every target, Burn's Flex backend. It names Flex because Burn's default device is the first backend compiled in, GPU ones first, so it would change with a build's cargo features (`burn-tensor` 0.22.1, the docs on `Device` in `src/device.rs`).
 - **Burn 0.22's shape** (read from the downloaded source, `burn-tensor` 0.22.1): a tensor is `Tensor<const D, K = Float>` with no backend type parameter. The device it was made on says where it runs: `Device::flex()`, `Device::wgpu(kind)`.
 

@@ -14,3 +14,14 @@ use burn::tensor::Device;
 pub fn cpu() -> Device {
     Device::flex()
 }
+
+/// A device that runs a network on the GPU, through Burn's wgpu backend. Only with the `gpu`
+/// feature.
+///
+/// It is Burn's default wgpu device: the adapter wgpu picks as high-power. Which adapter Living
+/// Minds should use, and sharing the renderer's device and queue, are decided with the benchmarks
+/// (step 14).
+#[cfg(feature = "gpu")]
+pub fn gpu() -> Device {
+    Device::wgpu(burn::tensor::DeviceKind::DefaultDevice)
+}

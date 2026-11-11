@@ -1324,3 +1324,26 @@ Tests: `engine/reload/tests/dylib.rs`; `engine/ecs/tests/phases.rs` for removal.
   - `cargo run -p ecs-hotreload --bin ecs-hotreload-window --release` runs the window;
   - `cargo xtask web-hotreload <folder>` runs the web builds.
 - **Tests:** `examples/ecs-hotreload/tests/scene.rs` runs without the libraries. The stage goldens stay zero until reviewed.
+
+## GPU nodes (`gpu_node`, Living Minds Phase 0 step 13)
+
+**Decided** Nov 11 (`DECISIONS.md`, "Living Minds GPU nodes, step 13"; `docs/design/ecs.md`, "GPU nodes"). This is the scheduling half of GPU work. The crate still holds no window or GPU code.
+
+- **`GpuNodes<D>`** is a resource: a queue of jobs for a device of type `D`, which this crate never names. The host decides what `D` is: a renderer's device and queue, a tensor library's device, or a stand-in in a test.
+- **A system queues a job** with `nodes.submit(estimate_ms, |device: &mut D| ...)`, taking the queue as `ResMut<GpuNodes<D>>`. The estimate is what the job is expected to cost in milliseconds.
+- **The host runs the queue** after the frame's render passes: `nodes.run_frame(&mut device)`, which returns a `FrameReport { ran, waiting, estimated_ms }`.
+    - Jobs run strictly in the order queued, while their estimates fit the budget (`GpuNodes::new(budget_ms)`, `set_budget_ms`). The rest wait for the next frame.
+    - The first job of a frame runs whatever its estimate, so one that could never fit doesn't block the queue.
+    - A job never jumps past a bigger one ahead of it.
+- **A result is a message.** A job returns a value of any `Send + Sync + 'static` type, and `deliver_gpu_results::<D>(&mut world)`, which the host calls at the start of a frame, sends each as a message of that type, in the order the jobs ran. A system reads it with `MessageReader<R>` the frame after the job ran, so no system waits on the GPU.
+- **What is waiting:** `waiting()` and `oldest_wait_frames()`. A later governor reads these to decide when to move work back to the CPU.
+- **A job that panics** is dropped and the panic carries on to the host, as a system's does. The jobs behind it still wait, and the queue goes on working.
+
+**My judgment, not asked:**
+- **An estimate or budget that is negative or not a number** counts as zero. A budget of zero runs one job a frame.
+- **Nothing is measured.** The queue goes by estimates only; timing a job is the host's to do. The first-launch device benchmark that supplies estimates is Living Minds step 14.
+- **The host makes two calls a frame,** `deliver_gpu_results` at the start and `run_frame` after rendering. The scheduler doesn't call them itself, since it has no device.
+
+**Not built:** the governor that moves work to the CPU; GPU-resident columns; a job's measured time fed back into its estimate.
+
+Tests: `tests/gpu_node.rs`, with a stand-in device. A real GPU job through a node is `engine/minds-nn/tests/gpu_node.rs`.

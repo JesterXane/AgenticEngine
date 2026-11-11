@@ -24,5 +24,14 @@ gpu = ["burn/wgpu"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "=0.4.3", features = ["wasm_js"] }
 
+[dev-dependencies]
+# The GPU node test queues a Burn job on the ECS's queue (`DECISIONS.md`, "Living Minds GPU nodes,
+# step 13").
+engine-ecs = { path = "../ecs" }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"
+
+[[test]]
+name = "gpu_node"
+required-features = ["gpu"]
