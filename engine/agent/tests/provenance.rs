@@ -417,3 +417,86 @@ fn every_model_file_a_workflow_names_must_be_listed() {
         ])
     );
 }
+
+#[test]
+fn a_critic_event_records_what_was_measured_and_found() {
+    use engine_agent::provenance::{CriticEvent, CriticOutcome};
+    let findings = vec![
+        "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.258"
+            .to_string(),
+        "fail palette.no_pure_black: 0.50% of the image is \"pure\" black".to_string(),
+    ];
+    let event = CriticEvent {
+        date: date("2026-11-11"),
+        variant: 3,
+        file: "v003.png",
+        sha256: SHA_A,
+        critic: "pixel",
+        version: 1,
+        bible_hash: "00000000000000aa",
+        outcome: CriticOutcome::Fail,
+        measures: &[
+            ("lightness_low", 0.25),
+            ("chroma_high", 1e-7),
+            ("weight", 25500.0),
+        ],
+        findings: &findings,
+    }
+    .event();
+    assert!(event.starts_with("[[event]]\nkind = \"critic\"\nactor = \"agent\"\n"));
+    let log = Log::parse(&append(&header(&bottle(), &bible()), &event)).unwrap();
+    let read = &log.events[0];
+    assert_eq!((read.kind.as_str(), read.actor), ("critic", Actor::Agent));
+    assert_eq!(read.date, date("2026-11-11"));
+    assert_eq!(read.integer("variant"), Some(3));
+    assert_eq!(read.text("file"), Some("v003.png"));
+    assert_eq!(read.text("sha256"), Some(SHA_A));
+    assert_eq!(read.text("critic"), Some("pixel"));
+    assert_eq!(read.integer("version"), Some(1));
+    assert_eq!(read.text("bible_hash"), Some("00000000000000aa"));
+    assert_eq!(read.text("outcome"), Some("fail"));
+    assert_eq!(read.number("lightness_low"), Some(0.25));
+    assert_eq!(read.number("chroma_high"), Some(1e-7));
+    assert_eq!(read.number("weight"), Some(25500.0));
+    assert_eq!(
+        read.number("variant"),
+        None,
+        "a whole number isn't a measure"
+    );
+    assert_eq!(
+        read.texts("findings"),
+        Some(findings.iter().map(String::as_str).collect())
+    );
+}
+
+#[test]
+fn a_critic_event_with_nothing_found_passes() {
+    use engine_agent::provenance::{CriticEvent, CriticOutcome};
+    assert_eq!(
+        [
+            CriticOutcome::Pass,
+            CriticOutcome::Report,
+            CriticOutcome::Fail
+        ]
+        .map(CriticOutcome::name),
+        ["pass", "report", "fail"]
+    );
+    let event = CriticEvent {
+        date: date("2026-11-11"),
+        variant: 0,
+        file: "v000.png",
+        sha256: SHA_B,
+        critic: "pixel",
+        version: 1,
+        bible_hash: "00000000000000aa",
+        outcome: CriticOutcome::Pass,
+        measures: &[("pure_black", 0.0)],
+        findings: &[],
+    }
+    .event();
+    assert!(!event.contains("findings"), "{event}");
+    let log = Log::parse(&append(&header(&bottle(), &bible()), &event)).unwrap();
+    assert_eq!(log.events[0].text("outcome"), Some("pass"));
+    assert_eq!(log.events[0].number("pure_black"), Some(0.0));
+    assert_eq!(log.events[0].texts("findings"), None);
+}

@@ -360,6 +360,30 @@ impl Event {
             _ => None,
         }
     }
+
+    /// A measure of the event, if it has that key as a number with a fraction part written
+    /// (`0.25`, `1.0`, `1e-7`), which is how a critic's measures are written.
+    pub fn number(&self, key: &str) -> Option<f64> {
+        match self.fields.get(key)?.item {
+            Item::Float(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// A list of texts of the event, if it has that key as one.
+    pub fn texts(&self, key: &str) -> Option<Vec<&str>> {
+        match &self.fields.get(key)?.item {
+            Item::Array(array) if !array.of_tables => array
+                .items
+                .iter()
+                .map(|entry| match &entry.item {
+                    Item::Str(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            _ => None,
+        }
+    }
 }
 
 /// A log, read with [`Log::parse`].
@@ -483,6 +507,99 @@ impl Log {
             bible_hash,
             events,
         })
+    }
+}
+
+/// What a critic made of one file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CriticOutcome {
+    /// Nothing to say.
+    Pass,
+    /// Findings, none of them from an approved rule.
+    Report,
+    /// At least one approved rule is broken.
+    Fail,
+}
+
+impl CriticOutcome {
+    pub fn name(self) -> &'static str {
+        match self {
+            CriticOutcome::Pass => "pass",
+            CriticOutcome::Report => "report",
+            CriticOutcome::Fail => "fail",
+        }
+    }
+}
+
+/// A `critic` event: what a critic measured in one of a variant's files, and what the bible's
+/// rules said of it (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q35:
+/// per rule the measure, the threshold, the status and the outcome, and the critic's version).
+/// The file's hash and the bible's hash say exactly what was measured against what, so a later
+/// event under changed rules sits beside this one and replaces nothing.
+#[derive(Clone, Copy, Debug)]
+pub struct CriticEvent<'a> {
+    pub date: Date,
+    /// The variant's number.
+    pub variant: u32,
+    /// The file that was measured, by its name in the variants folder.
+    pub file: &'a str,
+    pub sha256: &'a str,
+    /// The critic's name, such as `pixel`.
+    pub critic: &'a str,
+    /// The critic's version: it goes up when what it measures changes.
+    pub version: u32,
+    /// The bible's content hash when the file was measured, 16 hex digits.
+    pub bible_hash: &'a str,
+    pub outcome: CriticOutcome,
+    /// Each measure by its key. A key is a bare word that isn't one of the event's own.
+    pub measures: &'a [(&'a str, f64)],
+    /// One line per finding: `fail` or `report`, the rule's key, a colon and the message,
+    /// which gives the measure and the rule's value.
+    pub findings: &'a [String],
+}
+
+impl CriticEvent<'_> {
+    /// The event's text, ready for [`append`].
+    pub fn event(&self) -> String {
+        let mut out = format!(
+            "[[event]]
+kind = \"critic\"
+actor = \"{}\"
+date = \"{}\"
+variant = {}
+file = {}
+sha256 = {}
+critic = {}
+version = {}
+bible_hash = {}
+outcome = \"{}\"
+",
+            Actor::Agent.name(),
+            self.date,
+            self.variant,
+            doc::quote(self.file),
+            doc::quote(self.sha256),
+            doc::quote(self.critic),
+            self.version,
+            doc::quote(self.bible_hash),
+            self.outcome.name(),
+        );
+        for (key, value) in self.measures {
+            // `{:?}` always writes a fraction part or an exponent, so it reads back as a measure.
+            out.push_str(&format!(
+                "{key} = {value:?}
+"
+            ));
+        }
+        if !self.findings.is_empty() {
+            let lines: Vec<String> = self.findings.iter().map(|f| doc::quote(f)).collect();
+            out.push_str(&format!(
+                "findings = [{}]
+",
+                lines.join(", ")
+            ));
+        }
+        out
     }
 }
 

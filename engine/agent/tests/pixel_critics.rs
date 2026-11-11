@@ -422,3 +422,54 @@ fn rules_come_from_the_assets_own_layers() {
         "nothing in the image is visible"
     );
 }
+
+#[test]
+fn a_reading_becomes_a_record_for_the_log() {
+    use engine_agent::critic::{PIXEL, PIXEL_VERSION};
+    use engine_agent::provenance::CriticOutcome;
+    assert_eq!((PIXEL, PIXEL_VERSION), ("pixel", 1));
+    let rules = |status: &str, cite: &str| {
+        bible(&format!(
+            "[palette]\nnear = {{ value = 0.02, status = \"proposed\", check = \"pixel\" }}\nshare_within = {{ status = \"pending\", check = \"pixel\" }}\nmax_chroma = {{ value = 0.2, status = \"{status}\", check = \"pixel\"{cite} }}\n\n[[palette.color]]\nid = \"red\"\nvalue = \"#ff0000\"\nstatus = \"proposed\"\ncheck = \"exact\"\n"
+        ))
+    };
+    let reading = pixel_report(
+        &rules("approved", &format!(", {DECIDED}")),
+        &Target::default(),
+        &grey_with_red(),
+    )
+    .unwrap();
+    assert_eq!(reading.outcome(), CriticOutcome::Fail);
+    assert_eq!(
+        reading.finding_lines(),
+        [
+            "report palette.share_within: `palette.share_within` is pending: this image measures 0.020 within 0.020 of the palette",
+            "fail palette.max_chroma: chroma reaches 0.258, above `palette.max_chroma`, 0.200"
+        ]
+    );
+    let measures = reading.measures();
+    let names: Vec<&str> = measures.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names,
+        [
+            "weight",
+            "lightness_low",
+            "lightness_high",
+            "chroma_high",
+            "pure_black",
+            "pure_white",
+            "share_within"
+        ]
+    );
+    assert_eq!(measures[0].1, 25500.0);
+    assert_eq!(measures[3].1, lab(RED).chroma());
+    assert_eq!(measures[6].1, 0.02);
+
+    // Nothing failing is a report; nothing found at all is a pass, with no share to record.
+    let proposed = pixel_report(&rules("proposed", ""), &Target::default(), &grey_with_red());
+    assert_eq!(proposed.unwrap().outcome(), CriticOutcome::Report);
+    let none = pixel_report(&bible(""), &Target::default(), &grey_with_red()).unwrap();
+    assert_eq!(none.outcome(), CriticOutcome::Pass);
+    assert_eq!(none.finding_lines(), [] as [String; 0]);
+    assert_eq!(none.measures().len(), 6);
+}

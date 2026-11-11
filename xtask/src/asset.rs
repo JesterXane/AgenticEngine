@@ -1,6 +1,8 @@
 //! The asset pipeline's commands (track G, M15 wave 2): `cargo xtask asset-check <art>` checks a
 //! game's art folder without touching the network, and `cargo xtask asset-run <art> <recipe id>`
-//! runs one model recipe on ComfyUI and saves its variants for the owner's pick.
+//! runs one model recipe on ComfyUI and saves its variants for the owner's pick. Each variant is
+//! measured by the pixel critics as it is saved, and `cargo xtask asset-critic <art>` measures
+//! the ones that haven't been (`DECISIONS.md`, 2026-11-11, "Track G, M15 measuring variants").
 //!
 //! Decided in `DECISIONS.md`, 2026-11-10: "Track G, M15 a game's art folder" (the layout),
 //! "Track G, M15 the runner on the dev box" (variants wait in `art/variants/<recipe id>/`, which
@@ -16,11 +18,14 @@ use crate::comfy_runner::{ComfyRunner, Server};
 use crate::http::Client;
 use crate::sha256::hex_digest;
 use engine_agent::bible::{Bible, Date};
+use engine_agent::critic::{PIXEL, PIXEL_VERSION, pixel_report};
 use engine_agent::job::{Plan, run_recipe};
+use engine_agent::layers::Target;
 use engine_agent::pipeline::Pipeline;
-use engine_agent::provenance::{self, Generated, Log, WeightsList};
+use engine_agent::provenance::{self, CriticEvent, CriticOutcome, Generated, Log, WeightsList};
 use engine_agent::recipe::{FILE_SUFFIX, Recipe};
 use engine_core::json::{self, Json};
+use engine_render::image::Image;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -561,6 +566,228 @@ pub fn png_info(bytes: &[u8]) -> Result<PngInfo, String> {
     })
 }
 
+/// How many files the pixel critics measured, by what they made of each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Outcomes {
+    pass: usize,
+    report: usize,
+    fail: usize,
+}
+
+impl Outcomes {
+    fn add(&mut self, outcome: CriticOutcome) {
+        match outcome {
+            CriticOutcome::Pass => self.pass += 1,
+            CriticOutcome::Report => self.report += 1,
+            CriticOutcome::Fail => self.fail += 1,
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.pass + self.report + self.fail
+    }
+
+    fn text(&self) -> String {
+        format!(
+            "{} pass, {} report, {} fail",
+            self.pass, self.report, self.fail
+        )
+    }
+}
+
+/// One of a variant's files as the pixel critics see it.
+struct Measure<'a> {
+    variant: u32,
+    file: &'a str,
+    sha256: &'a str,
+    bytes: &'a [u8],
+}
+
+/// Measures one file against the rules that apply to its recipe (its place, its class and its
+/// own overrides): the `critic` event for its log, and what the critics made of it.
+fn measure(
+    bible: &Bible,
+    recipe: &Recipe,
+    file: &Measure<'_>,
+    date: Date,
+) -> Result<(String, CriticOutcome), String> {
+    let image = Image::decode_png(file.bytes)?;
+    let target = Target {
+        place: recipe.place.as_deref(),
+        class: Some(&recipe.class),
+        asset: Some(&recipe.id),
+    };
+    let reading = pixel_report(bible, &target, image.rgba())?;
+    let event = CriticEvent {
+        date,
+        variant: file.variant,
+        file: file.file,
+        sha256: file.sha256,
+        critic: PIXEL,
+        version: PIXEL_VERSION,
+        bible_hash: &format!("{:016x}", bible.content_hash()),
+        outcome: reading.outcome(),
+        measures: &reading.measures(),
+        findings: &reading.finding_lines(),
+    }
+    .event();
+    Ok((event, reading.outcome()))
+}
+
+/// `asset-critic`: measures every variant file that a run recorded and that the pixel critics
+/// haven't yet measured under the bible as it is now, and adds a `critic` event for each to its
+/// recipe's log. `only` keeps it to one recipe. Nothing already in a log is changed, so a file
+/// measured again after the rules change has both results, each with its bible's hash.
+///
+/// A file is measured only if the log has its `generated` event and it still hashes to what
+/// that event recorded. Whatever can be measured is, and written, before the problems with the
+/// rest are returned.
+pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
+    let loaded = load(art).map_err(|problems| problems.join("\n"))?;
+    if let Some(id) = only {
+        let Some((_, recipe)) = loaded.recipes.iter().find(|(_, r)| r.id == id) else {
+            return Err(format!(
+                "no recipe has the id `{id}` under {}",
+                art.recipes().display()
+            ));
+        };
+        if recipe.model().is_none() {
+            return Err(format!(
+                "the recipe `{id}` is drawn in code: it has no variants to measure"
+            ));
+        }
+    }
+    let bible_hash = format!("{:016x}", loaded.bible.content_hash());
+    let date = today();
+    let mut lines: Vec<String> = Vec::new();
+    let mut problems: Vec<String> = Vec::new();
+    for (_, recipe) in &loaded.recipes {
+        let id = recipe.id.as_str();
+        if only.is_some_and(|only| only != id) || recipe.model().is_none() {
+            continue;
+        }
+        let folder = art.variants(id);
+        let mut files: Vec<(u32, String)> = std::fs::read_dir(&folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                variant_number(&name).map(|number| (number, name))
+            })
+            .collect();
+        files.sort();
+        if files.is_empty() {
+            continue;
+        }
+        let log_path = art.log(id);
+        if !log_path.is_file() {
+            problems.push(format!(
+                "{}: the variants here have no provenance log, so nothing says what made them",
+                log_path.display()
+            ));
+            continue;
+        }
+        let read = read_text(&log_path).and_then(|text| {
+            Log::parse(&text)
+                .map(|log| (text, log))
+                .map_err(|e| format!("{}: {e}", log_path.display()))
+        });
+        let (mut text, log) = match read {
+            Ok(read) => read,
+            Err(problem) => {
+                problems.push(problem);
+                continue;
+            }
+        };
+        let mut outcomes = Outcomes::default();
+        let mut already = 0;
+        for (variant, name) in &files {
+            let path = folder.join(name);
+            let mut fault =
+                |problem: String| problems.push(format!("{}: {problem}", path.display()));
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    fault(e.to_string());
+                    continue;
+                }
+            };
+            let hash = hex_digest(&bytes);
+            let generated = log.events.iter().find(|e| {
+                e.kind == "generated"
+                    && e.integer("variant") == Some(i64::from(*variant))
+                    && e.text("file") == Some(name)
+            });
+            let Some(generated) = generated else {
+                fault("the log has no `generated` event for this file".into());
+                continue;
+            };
+            if generated.text("sha256") != Some(&hash) {
+                fault(format!(
+                    "this isn't the file its log says was generated (the log has {}, the file is {hash})",
+                    generated.text("sha256").unwrap_or("no hash")
+                ));
+                continue;
+            }
+            let measured = log.events.iter().any(|e| {
+                e.kind == "critic"
+                    && e.text("file") == Some(name)
+                    && e.text("sha256") == Some(&hash)
+                    && e.text("critic") == Some(PIXEL)
+                    && e.integer("version") == Some(i64::from(PIXEL_VERSION))
+                    && e.text("bible_hash") == Some(&bible_hash)
+            });
+            if measured {
+                already += 1;
+                continue;
+            }
+            let file = Measure {
+                variant: *variant,
+                file: name,
+                sha256: &hash,
+                bytes: &bytes,
+            };
+            match measure(&loaded.bible, recipe, &file, date) {
+                Ok((event, outcome)) => {
+                    text = provenance::append(&text, &event);
+                    outcomes.add(outcome);
+                }
+                Err(problem) => fault(problem),
+            }
+        }
+        if outcomes.total() > 0
+            && let Err(e) = std::fs::write(&log_path, &text)
+        {
+            problems.push(format!("{}: {e}", log_path.display()));
+            continue;
+        }
+        lines.push(if outcomes.total() > 0 {
+            format!(
+                "`{id}`: {} measured ({}), {already} already measured",
+                outcomes.total(),
+                outcomes.text()
+            )
+        } else {
+            format!("`{id}`: 0 measured, {already} already measured")
+        });
+    }
+    if problems.is_empty() {
+        return Ok(if lines.is_empty() {
+            format!("{}: no variants to measure.", art.root.display())
+        } else {
+            lines.join("\n")
+        });
+    }
+    let count = problems.len();
+    lines.extend(problems);
+    Err(format!(
+        "{}\n{count} problem(s) in {}",
+        lines.join("\n"),
+        art.root.display()
+    ))
+}
+
 /// A variant's file as saved: its name in the variants folder, its bytes, and what they are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {
@@ -778,6 +1005,35 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
         .event();
         log = provenance::append(&log, &event);
     }
+    // Each saved file is measured by the pixel critics, after the run's own events. A file that
+    // can't be measured is still saved and recorded; the summary says so.
+    let mut outcomes = Outcomes::default();
+    let mut unmeasured = Vec::new();
+    for file in &saved {
+        let bytes = run
+            .variants
+            .iter()
+            .filter(|v| v.number == file.variant)
+            .flat_map(|v| v.outputs.iter().enumerate())
+            .find(|(nth, _)| variant_file(file.variant, *nth) == file.file)
+            .map(|(_, output)| &output.bytes[..]);
+        let Some(bytes) = bytes else {
+            continue;
+        };
+        let measured = Measure {
+            variant: file.variant,
+            file: &file.file,
+            sha256: &file.sha256,
+            bytes,
+        };
+        match measure(&loaded.bible, recipe, &measured, date) {
+            Ok((event, outcome)) => {
+                log = provenance::append(&log, &event);
+                outcomes.add(outcome);
+            }
+            Err(problem) => unmeasured.push(format!("{}: {problem}", file.file)),
+        }
+    }
     if !saved.is_empty() {
         std::fs::write(&log_path, &log).map_err(|e| format!("{}: {e}", log_path.display()))?;
     }
@@ -796,6 +1052,16 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
     }
     for refusal in &refused {
         summary.push_str(&format!("\nNot saved: {refusal}"));
+    }
+    if outcomes.total() > 0 {
+        summary.push_str(&format!(
+            "\nPixel critics: {} file(s) measured ({}).",
+            outcomes.total(),
+            outcomes.text()
+        ));
+    }
+    for problem in &unmeasured {
+        summary.push_str(&format!("\nNot measured: {problem}"));
     }
     match &run.error {
         Some(error) => Err(format!("{summary}\nThe run stopped early: {error}")),
@@ -822,6 +1088,8 @@ pub enum Command {
     },
     /// `asset-sheet <art> [--port <n>] [--no-open]`
     Sheet { art: PathBuf, port: u16, open: bool },
+    /// `asset-critic <art> [<recipe id>]`
+    Critic { art: PathBuf, id: Option<String> },
 }
 
 /// Reads `--flag value` pairs, each flag one of `allowed` and given at most once.
@@ -874,6 +1142,24 @@ impl Command {
             comfy_root: flag(&found, "--comfy-root").map(PathBuf::from),
             exemplars: flag(&found, "--exemplars").map(PathBuf::from),
         })
+    }
+
+    /// Reads what follows `asset-critic` on the command line.
+    pub fn parse_critic(args: &[String]) -> Result<Command, String> {
+        match args {
+            [art] => Ok(Command::Critic {
+                art: art.into(),
+                id: None,
+            }),
+            [art, id] => Ok(Command::Critic {
+                art: art.into(),
+                id: Some(id.clone()),
+            }),
+            _ => Err(
+                "asset-critic takes the art folder, and a recipe's id to measure only that one"
+                    .into(),
+            ),
+        }
     }
 
     /// Reads what follows `asset-sheet` on the command line.
@@ -949,6 +1235,7 @@ impl Command {
                     idle: crate::sheet::DEFAULT_IDLE,
                 },
             ),
+            Command::Critic { art, id } => critic(&Art::new(art), id.as_deref()),
         }
     }
 }
@@ -1029,17 +1316,13 @@ mod tests {
         assert_eq!(check(&art, None), [] as [String; 0]);
     }
 
-    /// A log as the contact sheet leaves it beside the masters: `bytes` generated as variant 0
-    /// of `recipe`, then kept by the owner as `master`.
-    fn kept_log(recipe: &str, bytes: &[u8], master: &str) -> String {
-        let recipe = Recipe::parse(recipe).unwrap();
-        let sha256 = hex_digest(bytes);
-        let file = variant_file(0, 0);
-        let generated = Generated {
+    /// A `generated` event as a run writes it for `bytes` saved as `variant`'s first file.
+    fn generated(variant: u32, bytes: &[u8]) -> String {
+        Generated {
             date: civil_date(20_401),
-            variant: 0,
-            file: &file,
-            sha256: &sha256,
+            variant,
+            file: &variant_file(variant, 0),
+            sha256: &hex_digest(bytes),
             seed: 7,
             gpu_seconds: 1.0,
             runner: "a test",
@@ -1053,7 +1336,14 @@ mod tests {
             bits: 8,
             color: "rgba",
         }
-        .event();
+        .event()
+    }
+
+    /// A log as the contact sheet leaves it beside the masters: `bytes` generated as variant 0
+    /// of `recipe`, then kept by the owner as `master`.
+    fn kept_log(recipe: &str, bytes: &[u8], master: &str) -> String {
+        let recipe = Recipe::parse(recipe).unwrap();
+        let generated = generated(0, bytes);
         let log = provenance::append(
             &provenance::header(&recipe, &Bible::parse(MINIMAL).unwrap()),
             &generated,
@@ -1403,7 +1693,8 @@ mod tests {
         let written = provenance::Log::parse(&text).unwrap();
         assert_eq!(written.asset, "test-bottle");
         assert_eq!(written.bible_name, "minimal");
-        assert_eq!(written.events.len(), 1);
+        assert_eq!(written.events.len(), 2, "the file, and what it measured");
+        assert_eq!(written.events[1].kind, "critic");
         let event = &written.events[0];
         assert_eq!(event.kind, "generated");
         assert_eq!(event.actor, provenance::Actor::Tool);
@@ -1504,8 +1795,21 @@ mod tests {
             .iter()
             .map(|e| (e.kind.as_str(), e.integer("variant")))
             .collect();
-        assert_eq!(kinds, [("shown", Some(0)), ("generated", Some(5))]);
-        assert_eq!(after.events[1].text("file"), Some("v005.png"));
+        assert_eq!(
+            kinds,
+            [
+                ("shown", Some(0)),
+                ("generated", Some(5)),
+                ("critic", Some(5))
+            ]
+        );
+        let files: Vec<Option<&str>> = after
+            .events
+            .iter()
+            .filter(|event| event.kind == "generated")
+            .map(|event| event.text("file"))
+            .collect();
+        assert_eq!(files, [Some("v005.png")]);
         let mut names: Vec<String> = std::fs::read_dir(&folder)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -1701,5 +2005,208 @@ mod tests {
                 "nothing answers at http://127.0.0.1:{port}, and no ComfyUI folder was given to start it from"
             )
         );
+    }
+
+    /// A 4 by 4 PNG of one flat colour.
+    fn flat(rgba: [u8; 4]) -> Vec<u8> {
+        let pixels: Vec<u8> = (0..16).flat_map(|_| rgba).collect();
+        engine_render::image::Image::new((4, 4), pixels)
+            .unwrap()
+            .encode_png()
+            .unwrap()
+    }
+
+    /// Puts a variant of the bottle in its folder as a run from before the critics left it: the
+    /// file, and its `generated` event at the end of the working log.
+    fn add_variant(art: &Art, variant: u32, png: &[u8]) {
+        put(
+            art,
+            &format!("variants/test-bottle/{}", variant_file(variant, 0)),
+            png,
+        );
+        let log = std::fs::read_to_string(art.log("test-bottle")).unwrap_or_else(|_| {
+            provenance::header(
+                &Recipe::parse(BOTTLE).unwrap(),
+                &Bible::parse(MINIMAL).unwrap(),
+            )
+        });
+        let log = provenance::append(&log, &generated(variant, png));
+        std::fs::write(art.log("test-bottle"), log).unwrap();
+    }
+
+    /// The bottle's `critic` events, in the order written.
+    fn critic_events(art: &Art) -> Vec<provenance::Event> {
+        let text = std::fs::read_to_string(art.log("test-bottle")).unwrap();
+        provenance::Log::parse(&text)
+            .unwrap()
+            .events
+            .into_iter()
+            .filter(|event| event.kind == "critic")
+            .collect()
+    }
+
+    const GREY: [u8; 4] = [128, 128, 128, 255];
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+
+    #[test]
+    fn a_run_measures_each_file_it_saves() {
+        let art = art("measures");
+        let one_second = swap(BOTTLE, "seed = 7", "seed = 7\ngpu_seconds = 1");
+        put(
+            &art,
+            "recipes/prop/test-bottle.recipe.toml",
+            one_second.as_bytes(),
+        );
+        let (client, _) = two_second_jobs();
+        let summary = run(&art, "test-bottle", &options(&client.base())).unwrap();
+        assert!(
+            summary.contains("Pixel critics: 1 file(s) measured (0 pass, 1 report, 0 fail)."),
+            "{summary}"
+        );
+        let events = critic_events(&art);
+        assert_eq!(events.len(), 1);
+        let event = &events[0];
+        assert_eq!(event.actor, provenance::Actor::Agent);
+        assert_eq!(event.date, today(), "unless the day turned over mid-test");
+        assert_eq!(event.integer("variant"), Some(0));
+        assert_eq!(event.text("file"), Some("v000.png"));
+        assert_eq!(event.text("sha256"), Some(hex_digest(VIEW_PNG).as_str()));
+        assert_eq!(event.text("critic"), Some("pixel"));
+        assert_eq!(event.integer("version"), Some(1));
+        let bible_hash = format!("{:016x}", Bible::parse(MINIMAL).unwrap().content_hash());
+        assert_eq!(event.text("bible_hash"), Some(bible_hash.as_str()));
+        // The test bible's palette share is pending, so there is something to report.
+        assert_eq!(event.text("outcome"), Some("report"));
+        assert!(event.number("weight").unwrap() > 0.0);
+        assert!(event.number("lightness_high").unwrap() >= event.number("lightness_low").unwrap());
+        assert!(
+            event
+                .texts("findings")
+                .unwrap()
+                .iter()
+                .any(|line| line.starts_with("report palette.share_within: "))
+        );
+    }
+
+    #[test]
+    fn asset_critic_measures_what_no_run_did_and_each_file_once() {
+        let art = art("critic");
+        add_variant(&art, 0, &flat(GREY));
+        add_variant(&art, 1, &flat(BLACK));
+        let before = std::fs::read_to_string(art.log("test-bottle")).unwrap();
+
+        let summary = critic(&art, None).unwrap();
+        assert!(
+            summary.contains(
+                "`test-bottle`: 2 measured (0 pass, 2 report, 0 fail), 0 already measured"
+            ),
+            "{summary}"
+        );
+        let after = std::fs::read_to_string(art.log("test-bottle")).unwrap();
+        assert!(after.starts_with(&before), "the log only grew");
+        let events = critic_events(&art);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].text("file"), Some("v000.png"));
+        assert_eq!(events[1].text("file"), Some("v001.png"));
+        assert_eq!(
+            events[1].text("sha256"),
+            Some(hex_digest(&flat(BLACK)).as_str())
+        );
+        assert_eq!(events[1].number("pure_black"), Some(1.0));
+        // The test bible's proposed rule against pure black reports; it can't fail.
+        let black = "report palette.no_pure_black: 100.00% of the image is pure black (#000000), which `palette.no_pure_black` rules out";
+        assert!(events[1].texts("findings").unwrap().contains(&black));
+        assert!(!events[0].texts("findings").unwrap().contains(&black));
+
+        // A second pass has nothing to add, for the whole folder or for the one recipe.
+        let summary = critic(&art, Some("test-bottle")).unwrap();
+        assert!(
+            summary.contains("`test-bottle`: 0 measured, 2 already measured"),
+            "{summary}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(art.log("test-bottle")).unwrap(),
+            after
+        );
+
+        // The bible changes: every file is measured again under the new rules, beside the old.
+        let allowed = swap(
+            MINIMAL,
+            "no_pure_black = ",
+            "no_pure_black = { value = false, status = \"proposed\", check = \"pixel\" }",
+        );
+        put(&art, "bible.toml", allowed.as_bytes());
+        let summary = critic(&art, None).unwrap();
+        assert!(summary.contains("2 measured"), "{summary}");
+        let events = critic_events(&art);
+        assert_eq!(events.len(), 4);
+        assert_ne!(events[3].text("bible_hash"), events[1].text("bible_hash"));
+        assert!(
+            !events[3]
+                .texts("findings")
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("pure black"))
+        );
+        assert!(
+            std::fs::read_to_string(art.log("test-bottle"))
+                .unwrap()
+                .starts_with(&after)
+        );
+    }
+
+    #[test]
+    fn asset_critic_says_which_recipes_it_cannot_measure() {
+        let art = art("critic-which");
+        // No recipe has run: there is nothing to measure, and that is not a fault.
+        let summary = critic(&art, None).unwrap();
+        assert!(summary.contains("no variants to measure"), "{summary}");
+        let error = critic(&art, Some("test-missing")).unwrap_err();
+        assert!(
+            error.starts_with("no recipe has the id `test-missing` under "),
+            "{error}"
+        );
+        let error = critic(&art, Some("test-lamp")).unwrap_err();
+        assert!(error.contains("is drawn in code"), "{error}");
+        // Variants with no log beside them can't be tied to a run.
+        put(&art, "variants/test-bottle/v000.png", &flat(GREY));
+        let error = critic(&art, None).unwrap_err();
+        assert!(
+            error.contains("test-bottle.prov.toml: the variants here have no provenance log"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn asset_critic_measures_only_the_files_a_run_recorded() {
+        let art = art("critic-faults");
+        // Variant 0 was changed after its run, variant 2 isn't an image the engine can read,
+        // v007.png was never generated, and variant 3 is as its run left it.
+        add_variant(&art, 0, &flat(GREY));
+        put(&art, "variants/test-bottle/v000.png", &flat(BLACK));
+        add_variant(&art, 2, b"not a png");
+        put(&art, "variants/test-bottle/v007.png", &flat(GREY));
+        add_variant(&art, 3, &flat(GREY));
+
+        let error = critic(&art, None).unwrap_err();
+        let has = |part: &str| error.contains(part);
+        assert!(
+            has("v000.png: this isn't the file its log says was generated"),
+            "{error}"
+        );
+        assert!(has("v002.png: "), "{error}");
+        assert!(
+            has("v007.png: the log has no `generated` event for this file"),
+            "{error}"
+        );
+        assert!(
+            has("`test-bottle`: 1 measured (0 pass, 1 report, 0 fail), 0 already measured"),
+            "{error}"
+        );
+        assert!(has("3 problem(s)"), "{error}");
+        // The good one was still written.
+        let events = critic_events(&art);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].text("file"), Some("v003.png"));
     }
 }

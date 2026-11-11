@@ -14,6 +14,7 @@ use crate::bible::{Bible, Field, Metric, Rule, Srgb8, Value};
 use crate::check::{Finding, Outcome, Report, outcome};
 use crate::color::Oklab;
 use crate::layers::Target;
+use crate::provenance::CriticOutcome;
 use std::collections::HashMap;
 
 /// How much of each end the lightness range and the chroma ceiling leave out, in percent of
@@ -145,6 +146,58 @@ pub struct PixelReading {
     /// A finding for every rule the image breaks and for every pending rule, in the bible's line
     /// order. An approved rule's finding fails; the rest report.
     pub report: Report,
+}
+
+/// The pixel critics' name in a provenance log.
+pub const PIXEL: &str = "pixel";
+
+/// The pixel critics' version in a provenance log. It goes up when what they measure changes.
+pub const PIXEL_VERSION: u32 = 1;
+
+impl PixelReading {
+    /// Fail if an approved rule is broken, report if there is anything else to say, or pass.
+    pub fn outcome(&self) -> CriticOutcome {
+        if self.report.failed() {
+            CriticOutcome::Fail
+        } else if self.report.findings.is_empty() {
+            CriticOutcome::Pass
+        } else {
+            CriticOutcome::Report
+        }
+    }
+
+    /// The measures by the keys a `critic` event writes them under. The palette share is there
+    /// only when it was measured.
+    pub fn measures(&self) -> Vec<(&'static str, f64)> {
+        let stats = &self.stats;
+        let mut measures = vec![
+            ("weight", stats.weight as f64),
+            ("lightness_low", stats.lightness_low),
+            ("lightness_high", stats.lightness_high),
+            ("chroma_high", stats.chroma_high),
+            ("pure_black", stats.pure_black),
+            ("pure_white", stats.pure_white),
+        ];
+        if let Some(share) = self.share {
+            measures.push(("share_within", share));
+        }
+        measures
+    }
+
+    /// One line per finding for a `critic` event: `fail` or `report`, the rule, the message.
+    pub fn finding_lines(&self) -> Vec<String> {
+        self.report
+            .findings
+            .iter()
+            .map(|finding| {
+                let outcome = match finding.outcome {
+                    Outcome::Fail => "fail",
+                    Outcome::Report => "report",
+                };
+                format!("{outcome} {}: {}", finding.rule, finding.message)
+            })
+            .collect()
+    }
 }
 
 /// The colours a palette share is measured against: the place's colour script if it has one
