@@ -318,6 +318,19 @@ fn point_glint(l: Lights, n: vec3<f32>, gloss: vec2<f32>, a: vec4<f32>, b: vec4<
 // shaded by their pseudo-normal against the point lights' half-axis weights, and take
 // undirected light through their front map; other texels light as `lit` does. B's alpha masks
 // the lit amount (emissive).
+// The view turns the art with the world (3b-C step 5): a vector in the world's axes (y down) in the
+// screen's (y down), through `globals.up`, the world's +y on screen. Level, as it is.
+fn world_to_screen(v: vec2<f32>) -> vec2<f32> {
+    let up = globals.up;
+    return v.x * vec2(up.y, -up.x) + v.y * up;
+}
+
+// An art normal (x right, y up in the art) in the light buffers' axes (x right, y up on screen).
+fn normal_on_screen(n: vec3<f32>) -> vec3<f32> {
+    let up = globals.up;
+    return vec3(n.x * up.y - n.y * up.x, n.x * up.x + n.y * up.y, n.z);
+}
+
 fn lit_mapped(
     c: vec4<f32>,
     light: vec4<f32>,
@@ -346,8 +359,11 @@ fn lit_mapped(
     } else {
         n = n / size;
     }
+    // The point lights' buffers are in the screen's axes; GI's direction is in the world's, as the
+    // art is.
+    let ns = normal_on_screen(n);
     // GI_DIRECTION_HOOK
-    let shade = dot(max(n, vec3(0.0)), l.plus.rgb) + dot(max(-n, vec3(0.0)), l.minus.rgb);
+    let shade = dot(max(ns, vec3(0.0)), l.plus.rgb) + dot(max(-ns, vec3(0.0)), l.minus.rgb);
     var directional = vec3(0.0);
     if l.c.a > 0.0 {
         directional = l.c.rgb * shade / l.c.a;
@@ -356,7 +372,7 @@ fn lit_mapped(
     let sum = flat + (mapped - flat) * a.a;
     let amount = lit_amount * (1.0 - b.a * a.a);
     // Glints (`docs/spec/glints.md`): the highlight over the lit colour, by coverage.
-    let glint = point_glint(l, n, gloss, a, b) * lit_amount * c.a;
+    let glint = point_glint(l, ns, gloss, a, b) * lit_amount * c.a;
     return vec4(c.rgb * mix(vec3(1.0), sum, amount) + glint, c.a);
 }
 
@@ -2352,7 +2368,7 @@ const HOOK_WGSL: &str = r#"
     let seen = ambient_seen(light.rgb, l) * b.b + l.u.rgb * gd.ratio;
     let toward = flat + (seen - flat) * a.a;
     // Glints (`docs/spec/glints.md`): GI's light × its mean highlight, and the point lights'.
-    var gi_glint = point_glint(l, n, gloss, a, b);
+    var gi_glint = point_glint(l, ns, gloss, a, b);
     if gloss.x > 0.0 {
         gi_glint += l.u.rgb * gd.glint * gloss.x * a.a * (1.0 - b.a * a.a);
     }
@@ -2518,6 +2534,9 @@ struct GiDirection {
     offset: vec2<f32>,
     elevation: vec2<f32>,
     unused: vec2<f32>,
+    // The screen-to-domain UV map's linear part, two columns (3b-C step 5): `rect.zw` on the
+    // diagonal when level.
+    linear: vec4<f32>,
 };
 @group(3) @binding(0) var dir_cascade: texture_2d<f32>;
 @group(3) @binding(1) var dir_field: texture_2d<f32>;
@@ -2576,7 +2595,7 @@ fn dir_shadow(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, here: f32, toward: ve
     if dir.elevation.x <= 0.0 {
         return 1.0;
     }
-    let tall = dir.unused.x * f32(textureDimensions(light_u).x) / (dir.rect.z * dir.size.x);
+    let tall = dir.unused.x * f32(textureDimensions(light_u).x) / (length(dir.linear.xy) * dir.size.x);
     let rise = dir.elevation.y / dir.elevation.x / tall;
     if rise <= 0.0 {
         return 0.0;
@@ -2617,7 +2636,8 @@ fn gi_directed(
 ) -> GiDirected {
     let none = GiDirected(vec3(1.0), vec3(0.0));
     let size = vec2<i32>(dir.size);
-    let uv = dir.rect.xy + position.xy / vec2<f32>(textureDimensions(light_u)) * dir.rect.zw;
+    let screen_uv = position.xy / vec2<f32>(textureDimensions(light_u));
+    let uv = dir.rect.xy + mat2x2<f32>(dir.linear.xy, dir.linear.zw) * screen_uv;
     var q = uv * dir.size;
     let here = vec2<i32>(floor(q));
     if here.x < 0 || here.y < 0 || here.x >= size.x || here.y >= size.y {
@@ -2695,7 +2715,7 @@ fn gi_directed(
         if has_height {
             let size = length(toward);
             if size > 1e-6 {
-                shadow = dir_shadow(art_uv, dx, dy, here_height, toward / size);
+                shadow = dir_shadow(art_uv, dx, dy, here_height, world_to_screen(toward / size));
             }
         }
         shaded += part * shadow;
@@ -5188,7 +5208,7 @@ impl GiInputs {
         let through = None;
         let direction_params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gi direction"),
-            size: 64,
+            size: 80,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -10149,10 +10169,10 @@ impl Renderer {
                     .as_ref()
                     .map_or(crate::gi::GI_ELEVATION, |g| g.elevation)
                     .to_radians() as f64;
-                // The shift and diagonal scale only: GI's direction on mapped sprites isn't turned
-                // with a turned view yet (3b-C step 5's open gap, `docs/spec/render.md`).
-                let rect = gi_maps[i].map_or([0.0; 4], |(rect, _)| rect);
-                let direction: [f32; 16] = [
+                // The map's shift and diagonal scale, then (at the end) its whole linear part, for a
+                // turned view (3b-C step 5).
+                let (rect, linear) = gi_maps[i].unwrap_or(([0.0; 4], [0.0; 4]));
+                let direction: [f32; 20] = [
                     rect[0],
                     rect[1],
                     rect[2],
@@ -10172,6 +10192,10 @@ impl Renderer {
                         .map_or(crate::gi::GI_HEIGHT_SCALE, |g| g.height_scale)
                         / domain.texel as f32,
                     0.0,
+                    linear[0],
+                    linear[1],
+                    linear[2],
+                    linear[3],
                 ];
                 let bytes: Vec<u8> = direction.iter().flat_map(|v| v.to_le_bytes()).collect();
                 gpu.queue.write_buffer(&inputs.direction_params, 0, &bytes);

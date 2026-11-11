@@ -4674,3 +4674,39 @@ fn turned_water_mirrors_across_its_line_as_it_turns_with_the_world() {
         }
     }
 }
+
+#[test]
+fn turned_normal_art_is_lit_on_the_side_facing_its_lamp() {
+    // `DECISIONS.md`, "3b-C step 5": the art turns with the world, so its normals are turned into
+    // the light buffers' screen axes. With the lamp to the sphere's right in the world, the lit
+    // half shows right when level and left when turned half a turn.
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let draw = |rotation: f64| {
+            let mut renderer = common::renderer(&gpu, 1);
+            let target = Target::new(&gpu, common::SIX_SIZE);
+            common::draw_sphere_turned(&gpu, &mut renderer, &target, true, None, Some(rotation));
+            block_on(read_rgba(&gpu, &target)).unwrap()
+        };
+        // The sphere spans x 112 to 144 and y 8 to 40 either way, its middle at (128, 24).
+        let half = |rgba: &[u8], xs: std::ops::Range<usize>| -> u32 {
+            let mut sum = 0;
+            for y in 16..32 {
+                for x in xs.clone() {
+                    sum += rgba[4 * (y * common::SIX_SIZE.0 as usize + x)] as u32;
+                }
+            }
+            sum
+        };
+        let level = draw(0.0);
+        assert!(
+            half(&level, 130..142) > half(&level, 114..126),
+            "{r:?}: level, the right half faces the lamp"
+        );
+        let turned = draw(std::f64::consts::PI);
+        assert!(
+            half(&turned, 114..126) > half(&turned, 130..142),
+            "{r:?}: turned, the left half faces the lamp"
+        );
+    }
+}
