@@ -26,6 +26,21 @@ use engine_ecs::schedule::{IntoSystem, Phase, Phases, Res, ResMut};
 use engine_ecs::signal::{Asleep, Signal};
 use engine_ecs::world::{World, WorldConfig};
 
+// The deterministic-math lint bans f32 sin, cos and hypot (clippy.toml): these go through
+// engine_core::math in f64, the same on every target.
+fn sin(x: f32) -> f32 {
+    engine_core::math::sin(f64::from(x)) as f32
+}
+
+fn cos(x: f32) -> f32 {
+    engine_core::math::cos(f64::from(x)) as f32
+}
+
+fn hypot(x: f32, y: f32) -> f32 {
+    let (x, y) = (f64::from(x), f64::from(y));
+    engine_core::math::sqrt(x * x + y * y) as f32
+}
+
 /// Steps a second; band rates must divide it.
 pub const STEP_HZ: u32 = 60;
 /// The hot state: 160 floats, 640 B (the spec's hot part).
@@ -152,11 +167,11 @@ fn band_of(tier: u8) -> Band {
 /// One mind tick: hidden = relu(W1 state), out = W2 hidden, state eases toward out.
 pub fn mind_core(weights: &Weights, state: &mut [f32; HOT]) {
     let mut hidden = vec![0.0f32; HIDDEN];
-    for (h, row) in hidden.iter_mut().zip(weights.w1.chunks_exact(HOT)) {
+    for (h, row) in hidden.iter_mut().zip(weights.w1.as_chunks::<HOT>().0) {
         let sum: f32 = row.iter().zip(state.iter()).map(|(w, s)| w * s).sum();
         *h = sum.max(0.0);
     }
-    for (i, row) in weights.w2.chunks_exact(HIDDEN).enumerate() {
+    for (i, row) in weights.w2.as_chunks::<HIDDEN>().0.iter().enumerate() {
         let out: f32 = row.iter().zip(&hidden).map(|(w, h)| w * h).sum();
         state[i] = state[i] * 0.9 + out.clamp(-1.0, 1.0) * 0.1;
     }
@@ -192,15 +207,15 @@ fn tier(
 ) {
     camera.step += 1;
     let turn = camera.step as f32 / (STEP_HZ as f32 * 30.0) * std::f32::consts::TAU;
-    let reach = camera.x.hypot(camera.y).max(1.0);
-    (camera.x, camera.y) = (turn.cos() * reach, turn.sin() * reach);
+    let reach = hypot(camera.x, camera.y).max(1.0);
+    (camera.x, camera.y) = (cos(turn) * reach, sin(turn) * reach);
     if camera.step % u64::from(STEP_HZ) != 1 {
         return;
     }
     let (cx, cy) = (camera.x, camera.y);
     let mut found: Vec<(f32, Entity)> = Vec::new();
     rows.for_each(|(entity, spot, _, _)| {
-        found.push(((spot.x - cx).hypot(spot.y - cy), entity));
+        found.push((hypot(spot.x - cx, spot.y - cy), entity));
     });
     let n = found.len();
     if n == 0 {
@@ -220,7 +235,7 @@ fn tier(
         (f32::NEG_INFINITY, Entity::DANGLING)
     };
     rows.for_each(|(entity, spot, tier, _)| {
-        let d = (spot.x - cx).hypot(spot.y - cy);
+        let d = hypot(spot.x - cx, spot.y - cy);
         let wanted = if d <= near_limit.0 {
             0
         } else if d <= mid_limit.0 {
@@ -245,7 +260,12 @@ fn tier(
     });
 }
 
-fn think(mut minds: Query<&mut MindHot>, weights: Res<Weights>, work: Res<Work>, mut stats: ResMut<VillageStats>) {
+fn think(
+    mut minds: Query<&mut MindHot>,
+    weights: Res<Weights>,
+    work: Res<Work>,
+    mut stats: ResMut<VillageStats>,
+) {
     let weights: &Weights = &weights;
     let on = work.0;
     let ticks = std::sync::atomic::AtomicU64::new(0);
@@ -291,8 +311,8 @@ fn act(mut rows: Query<(&Intent, &mut Plan, &mut Spot)>) {
         plan.at = (plan.at + 1) % 8;
         plan.steps[usize::from(plan.at)] = intent.action;
         let angle = f32::from(intent.action) * std::f32::consts::FRAC_PI_4;
-        spot.x += angle.cos() * 0.05;
-        spot.y += angle.sin() * 0.05;
+        spot.x += cos(angle) * 0.05;
+        spot.y += sin(angle) * 0.05;
     });
 }
 
@@ -304,7 +324,7 @@ fn socialize(
     let mut sent = 0;
     rows.for_each(|(entity, mind, pairs)| {
         let roll = u64::from(entity.index()).wrapping_mul(0x9E37_79B9) ^ stats.mind_ticks;
-        if roll % GOSSIP_EVERY == 0
+        if roll.is_multiple_of(GOSSIP_EVERY)
             && let Some((friend, ())) = pairs.iter().next()
         {
             commands.signal(*friend, Gossip(mind.state[0]));
@@ -317,7 +337,9 @@ fn socialize(
 fn speak(mut rows: Query<(Entity, &Intent)>, mut stats: ResMut<VillageStats>) {
     let mut queued = 0;
     rows.for_each(|(entity, intent)| {
-        if (u64::from(entity.index()) + u64::from(intent.action) + stats.mind_ticks) % SPEAK_EVERY == 0 {
+        if (u64::from(entity.index()) + u64::from(intent.action) + stats.mind_ticks)
+            .is_multiple_of(SPEAK_EVERY)
+        {
             queued += 1;
         }
     });
@@ -410,8 +432,8 @@ pub fn build(size: u64, work: bool) -> (World, Phases) {
         (
             MindHot { state },
             Spot {
-                x: angle.cos() * reach,
-                y: angle.sin() * reach,
+                x: cos(angle) * reach,
+                y: sin(angle) * reach,
             },
             Percepts { seen: [0; 8] },
             Intent { action: 0 },
@@ -460,16 +482,28 @@ pub fn build(size: u64, work: bool) -> (World, Phases) {
     // In the spec's order, which also settles who touches Intent, MindHot and the stats first.
     phases.add(Phase::PostPhysics, decide.tick_rates(rates()));
     phases.add(Phase::PostPhysics, act.tick_rates(rates()).after("decide"));
-    phases.add(Phase::PostPhysics, socialize.tick_rates(rates()).after("act"));
-    phases.add(Phase::PostPhysics, speak.tick_rates(Rates::hz(10, 0, 0)).after("socialize"));
-    phases.add(Phase::PostPhysics, settle.tick_rates(rates()).after("speak"));
-    phases.build(&mut world).expect("the village's systems build");
+    phases.add(
+        Phase::PostPhysics,
+        socialize.tick_rates(rates()).after("act"),
+    );
+    phases.add(
+        Phase::PostPhysics,
+        speak.tick_rates(Rates::hz(10, 0, 0)).after("socialize"),
+    );
+    phases.add(
+        Phase::PostPhysics,
+        settle.tick_rates(rates()).after("speak"),
+    );
+    phases
+        .build(&mut world)
+        .expect("the village's systems build");
     (world, phases)
 }
 
 /// How many villagers are asleep now: `With<Asleep>` reaches only sleepers.
 pub fn asleep_count(world: &mut World) -> u64 {
-    let mut query = engine_ecs::query::QueryState::<&Tier, engine_ecs::query::With<Asleep>>::new(world);
+    let mut query =
+        engine_ecs::query::QueryState::<&Tier, engine_ecs::query::With<Asleep>>::new(world);
     let mut count = 0;
     query.for_each(world, |_| count += 1);
     count
@@ -479,6 +513,8 @@ pub fn asleep_count(world: &mut World) -> u64 {
 pub fn tier_counts(world: &mut World) -> [u64; 3] {
     let mut counts = [0u64; 3];
     let mut query = engine_ecs::query::QueryState::<(&Tier, Option<&Asleep>)>::new(world);
-    query.for_each(world, |(tier, _)| counts[usize::from(tier.tier.min(2))] += 1);
+    query.for_each(world, |(tier, _)| {
+        counts[usize::from(tier.tier.min(2))] += 1
+    });
     counts
 }

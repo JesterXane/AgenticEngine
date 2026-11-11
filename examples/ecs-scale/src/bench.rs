@@ -30,5 +30,7 @@ fn main() {
             println!("{}", time_scene(scene, size).line());
         }
     }
-    println!("budgets: a frame {FRAME_BUDGET_MS:.1} ms; the ECS's own share {OVERHEAD_BUDGET_MS} ms");
+    println!(
+        "budgets: a frame {FRAME_BUDGET_MS:.1} ms; the ECS's own share {OVERHEAD_BUDGET_MS} ms"
+    );
 }

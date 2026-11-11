@@ -3,10 +3,10 @@
 //! draws. The ECS's own share comes from a second run with the work off, measured where the caller can
 //! afford it (the native stills) and left out where it can't.
 
+use crate::Scene;
 use crate::measure::{FrameStats, frame, stats};
 use crate::particles::Particle;
 use crate::village::{Spot, Tier, VillageStats};
-use crate::Scene;
 use engine_ecs::query::QueryState;
 use engine_ecs::schedule::Phases;
 use engine_ecs::signal::Asleep;
@@ -131,15 +131,18 @@ impl Show {
         match self.scene {
             Scene::Village => {
                 // Sleepers from `With<Asleep>`, which the signal module's docs say reaches only them.
-                let mut asleep =
-                    QueryState::<engine_ecs::entity::Entity, engine_ecs::query::With<Asleep>>::new(&mut self.world);
+                let mut asleep = QueryState::<
+                    engine_ecs::entity::Entity,
+                    engine_ecs::query::With<Asleep>,
+                >::new(&mut self.world);
                 let mut sleeping = std::collections::HashSet::new();
                 asleep.for_each(&mut self.world, |entity| {
                     sleeping.insert(entity);
                 });
-                let mut query = QueryState::<(engine_ecs::entity::Entity, &Spot, &Tier, Option<&Asleep>)>::new(
-                    &mut self.world,
-                );
+                let mut query =
+                    QueryState::<(engine_ecs::entity::Entity, &Spot, &Tier, Option<&Asleep>)>::new(
+                        &mut self.world,
+                    );
                 let mut reach = 1.0f32;
                 query.for_each(&mut self.world, |(entity, spot, tier, _)| {
                     reach = reach.max(spot.x.abs()).max(spot.y.abs());
@@ -205,7 +208,11 @@ impl Show {
         if self.scene == Scene::Village {
             let [near, mid, far] = crate::village::tier_counts(&mut self.world);
             let asleep = crate::village::asleep_count(&mut self.world);
-            let stats = self.world.resource::<VillageStats>().copied().unwrap_or_default();
+            let stats = self
+                .world
+                .resource::<VillageStats>()
+                .copied()
+                .unwrap_or_default();
             out.push_str(&format!(
                 "tiers: Near {near}, Mid {mid}, Far {far}; asleep {asleep}\nmind ticks (Near and Mid) {}, Far wakes {}\ngossip signals {}, speech requests {}\n",
                 stats.mind_ticks, stats.far_ticks, stats.gossip, stats.speech

@@ -93,10 +93,12 @@ impl Game for ScaleGame {
     }
 
     fn render(&mut self, graphics: &mut Graphics, _target: &Target) -> bool {
-        if let Err(error) = self
-            .view
-            .set_text(graphics.renderer, self.show.scene, &caption(&self.show), &self.panel)
-        {
+        if let Err(error) = self.view.set_text(
+            graphics.renderer,
+            self.show.scene,
+            &caption(&self.show),
+            &self.panel,
+        ) {
             eprintln!("ecs-scale: {error}");
         }
         false

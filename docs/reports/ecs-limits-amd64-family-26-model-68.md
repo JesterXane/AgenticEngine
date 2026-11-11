@@ -8,9 +8,9 @@ Run 2026-11-10. Rules (`DECISIONS.md`, "ECS Phase 7, scale and platform proof"):
 | --- | --- | --- | --- |
 | iterate | 1000000 | time per entity 2.67x the 100000 size's | cause not found |
 | fragmented | 100000 | time per entity 4.51x the 10000 size's | cause not found |
-| village | 100000 | a frame takes 23.8 ms, past 16.7 | cause not found |
-| particles, churn | 100000 | the ECS's share is 0.75 ms, past 0.5 | cause not found |
-| particles, pooled | 1000000 | the ECS's share is 4.28 ms, past 0.5 | cause not found |
+| village | 100000 | a frame takes 23.0 ms, past 16.7 | cause not found |
+| particles, churn | 100000 | the ECS's share is 0.69 ms, past 0.5 | cause not found |
+| particles, pooled | 1000000 | the ECS's share is 4.54 ms, past 0.5 | cause not found |
 
 42 points read.
 

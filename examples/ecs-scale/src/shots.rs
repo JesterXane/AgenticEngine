@@ -100,7 +100,8 @@ mod native {
             }
             let rgba = block_on(read_rgba(&gpu, &target))?;
             let path = format!("{folder}/{stem}.png");
-            std::fs::write(&path, Image::new(SIZE, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
+            std::fs::write(&path, Image::new(SIZE, rgba)?.encode_png()?)
+                .map_err(|e| e.to_string())?;
             println!(
                 "\n=== {path}\noverlay: {}\n{}\n{}",
                 renderer.overlay_text().unwrap_or("none"),

@@ -24,7 +24,11 @@ pub enum Scene {
 }
 
 impl Scene {
-    pub const ALL: [Scene; 3] = [Scene::Village, Scene::ParticlesChurn, Scene::ParticlesPooled];
+    pub const ALL: [Scene; 3] = [
+        Scene::Village,
+        Scene::ParticlesChurn,
+        Scene::ParticlesPooled,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -35,7 +39,11 @@ impl Scene {
     }
 
     /// The scene at `size`, its systems built; `work` off skips the scene's own math.
-    pub fn build(self, size: u64, work: bool) -> (engine_ecs::world::World, engine_ecs::schedule::Phases) {
+    pub fn build(
+        self,
+        size: u64,
+        work: bool,
+    ) -> (engine_ecs::world::World, engine_ecs::schedule::Phases) {
         match self {
             Scene::Village => village::build(size, work),
             Scene::ParticlesChurn => particles::build(size, particles::Form::Churn, work),

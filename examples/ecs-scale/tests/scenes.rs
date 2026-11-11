@@ -37,7 +37,10 @@ fn the_village_settles_into_the_specs_shares() {
     for _ in 0..60 {
         frame(&mut world, &mut phases);
     }
-    let ticked = world.resource::<village::VillageStats>().unwrap().mind_ticks;
+    let ticked = world
+        .resource::<village::VillageStats>()
+        .unwrap()
+        .mind_ticks;
     // Over a second: Near at 10 Hz and Mid at 1 Hz.
     assert!(ticked >= 100 * 10 + 400, "{ticked}");
 }

@@ -16,6 +16,16 @@ use engine_ecs::query::Query;
 use engine_ecs::schedule::{Phase, Phases, Res, ResMut};
 use engine_ecs::world::{World, WorldConfig};
 
+// The deterministic-math lint bans f32 sin, cos and hypot (clippy.toml): these go through
+// engine_core::math in f64, the same on every target.
+fn sin(x: f32) -> f32 {
+    engine_core::math::sin(f64::from(x)) as f32
+}
+
+fn cos(x: f32) -> f32 {
+    engine_core::math::cos(f64::from(x)) as f32
+}
+
 pub const STEP_HZ: u32 = 60;
 pub const EMITTERS: u32 = 64;
 /// A particle's mean life in frames: about 5% die each frame.
@@ -58,7 +68,7 @@ pub struct Graveyard {
 
 fn emitter_at(emitter: u32) -> [f32; 2] {
     let angle = emitter as f32 / EMITTERS as f32 * std::f32::consts::TAU;
-    [angle.cos() * 400.0, 200.0 + angle.sin() * 100.0]
+    [cos(angle) * 400.0, 200.0 + sin(angle) * 100.0]
 }
 
 /// A fresh particle from an emitter.
@@ -72,7 +82,11 @@ pub fn launch(rng: &mut Rng, emitter: u32) -> Particle {
     }
 }
 
-fn integrate(mut rows: Query<(Entity, &mut Particle)>, work: Res<Work>, mut yard: ResMut<Graveyard>) {
+fn integrate(
+    mut rows: Query<(Entity, &mut Particle)>,
+    work: Res<Work>,
+    mut yard: ResMut<Graveyard>,
+) {
     let on = work.0;
     let mut dead = std::mem::take(&mut yard.dead);
     dead.clear();
@@ -107,9 +121,7 @@ fn respawn_churn(mut yard: ResMut<Graveyard>, mut commands: Commands) {
 
 /// Pooled: the dead switched off and queued; as many waiting ones relaunched and switched on.
 fn respawn_pooled(world: &mut World) {
-    let mut yard = world
-        .remove_resource::<Graveyard>()
-        .expect("the graveyard");
+    let mut yard = world.remove_resource::<Graveyard>().expect("the graveyard");
     let mut rng = Rng::new(yard.rng);
     let dead = std::mem::take(&mut yard.dead);
     for &entity in &dead {
@@ -153,7 +165,8 @@ pub fn build(size: u64, form: Form, work: bool) -> (World, Phases) {
     if form == Form::Pooled {
         // A small reserve waiting off, so a frame with more deaths than usual still relaunches as many.
         let reserve = (size / 20).max(1);
-        let spare = world.spawn_batch((0..reserve).map(|k| (launch(&mut rng, k as u32 % EMITTERS),)));
+        let spare =
+            world.spawn_batch((0..reserve).map(|k| (launch(&mut rng, k as u32 % EMITTERS),)));
         for &entity in &spare {
             world.set_enabled::<Particle>(entity, false);
         }
@@ -168,7 +181,9 @@ pub fn build(size: u64, form: Form, work: bool) -> (World, Phases) {
             phases.add_exclusive(Phase::PostPhysics, "respawn_pooled", respawn_pooled);
         }
     }
-    phases.build(&mut world).expect("the particles' systems build");
+    phases
+        .build(&mut world)
+        .expect("the particles' systems build");
     (world, phases)
 }
 

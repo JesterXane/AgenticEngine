@@ -2,14 +2,14 @@
 //! entity as an instanced dot (the owner's choice, even at 1M). Right, the frame times, the ECS's share and
 //! the scene's counts.
 
-use crate::show::{Dot, Kind, Show};
 use crate::Scene;
-use engine_render::scene::NodeId;
+use crate::show::{Dot, Kind, Show};
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
 use engine_render::image::Image;
 use engine_render::renderer::{Corner, Overlay, Renderer};
+use engine_render::scene::NodeId;
 use engine_render::scene::{Pass, Rect, Scene as Drawn, Sprite, TextId, TextureId, Visual};
 use engine_render::text::{Font, FontId, TextSpec};
 use engine_render::transform::Transform;
@@ -131,7 +131,12 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     atlas.add(SOLID, Image::new((4, 4), vec![255; 4 * 4 * 4])?);
     renderer.load_atlas(gpu, &atlas)?;
     renderer.set_overlay_margin(20.0);
-    renderer.add_font(gpu, FONT, Font::parse(METRICS)?, &[Image::decode_png(PAGE)?])?;
+    renderer.add_font(
+        gpu,
+        FONT,
+        Font::parse(METRICS)?,
+        &[Image::decode_png(PAGE)?],
+    )?;
     renderer.set_text(
         TITLE_TEXT,
         TextSpec::new(FONT, "Every target, every tier: ECS Phase 7", 28.0),
@@ -210,9 +215,15 @@ impl ScaleView {
             match dots.get(i) {
                 Some(d) => {
                     let (x, y) = floor_point(scene, d.at, reach);
-                    let size = if d.kind == Kind::Camera { (24.0, 4.0) } else { (dot, dot) };
-                    self.drawn.set_visual(*handle, solid(size, color(color_of(d.kind))));
-                    self.drawn.teleport(*handle, at(x - size.0 / 2.0, y - size.1 / 2.0));
+                    let size = if d.kind == Kind::Camera {
+                        (24.0, 4.0)
+                    } else {
+                        (dot, dot)
+                    };
+                    self.drawn
+                        .set_visual(*handle, solid(size, color(color_of(d.kind))));
+                    self.drawn
+                        .teleport(*handle, at(x - size.0 / 2.0, y - size.1 / 2.0));
                     self.drawn.set_visible(*handle, true);
                 }
                 None => {

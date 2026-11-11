@@ -13,5 +13,7 @@ fn main() -> Result<(), String> {
         _ => ecs_scale::Scene::Village,
     };
     let size = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(100_000);
-    engine_host::run(ecs_scale::host::ScaleGame::new(ecs_scale::show::Show::new(scene, size)))
+    engine_host::run(ecs_scale::host::ScaleGame::new(ecs_scale::show::Show::new(
+        scene, size,
+    )))
 }
