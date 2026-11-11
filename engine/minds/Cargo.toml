@@ -7,6 +7,9 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Routes between regions use its path-finding, M12's A* (`DECISIONS.md`, "Living Minds decisions,
+# step 10").
+engine-behavior = { path = "../behavior" }
 # `Pcg32` for the fixed test stream, and xxh3 to fold timing into a key.
 engine-core = { path = "../core" }
 # Its parts are ECS components and system sets, an exception to track G's ECS-free module crates

@@ -2898,6 +2898,7 @@ dependencies = [
 name = "engine-minds"
 version = "0.1.0"
 dependencies = [
+ "engine-behavior",
  "engine-core",
  "engine-ecs",
  "getrandom 0.4.3",

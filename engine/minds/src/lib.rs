@@ -27,6 +27,7 @@ pub mod known;
 mod part;
 pub mod places;
 pub mod relationships;
+pub mod routes;
 pub mod senses;
 pub mod start;
 
