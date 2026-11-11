@@ -70,6 +70,13 @@ impl Art {
         self.root.join("recipes")
     }
 
+    /// The owner's approved reference images, which the bible lists by hash (`DECISIONS.md`,
+    /// 2026-11-11, "Track G, M15 figure-ground, exemplars, the style critic and audio": in the
+    /// game repo, in Git LFS).
+    pub fn exemplars(&self) -> PathBuf {
+        self.root.join("exemplars")
+    }
+
     pub fn masters(&self) -> PathBuf {
         self.root.join("masters")
     }
@@ -434,8 +441,8 @@ fn workflow(art: &Art, recipe: &Recipe) -> Result<(Json, String), String> {
 }
 
 /// The image a recipe's `reference` names, found by its SHA-256: a master under `masters/`, or
-/// a bible exemplar under `exemplars`, the exemplar store (which isn't in the art folder; where
-/// it lives is still open, so it is given on the command line).
+/// a bible exemplar in the exemplar store, which is the art folder's `exemplars/` unless
+/// another is given on the command line.
 fn reference(
     art: &Art,
     loaded: &Loaded,
@@ -455,13 +462,8 @@ fn reference(
         }
     }
     if let Some(exemplar) = loaded.bible.exemplars().iter().find(|x| x.sha256 == named) {
-        let Some(store) = exemplars else {
-            return Err(format!(
-                "the recipe `{}` names the exemplar `{}` as its reference; say where the exemplar store is with --exemplars <folder>",
-                recipe.id, exemplar.path
-            ));
-        };
-        let path = store.join(&exemplar.path);
+        let own = art.exemplars();
+        let path = exemplars.unwrap_or(&own).join(&exemplar.path);
         return match found(&path) {
             Some(bytes) => Ok(Some((named.to_string(), bytes))),
             None => Err(format!(
@@ -532,6 +534,66 @@ fn recipe_problems(
         .collect()
 }
 
+/// What is wrong with the exemplar store: an exemplar the bible lists whose file is missing, is
+/// a Git LFS pointer, or isn't the bytes the bible lists by SHA-256, and (in the art folder's
+/// own store) an image the bible doesn't list. Only the owner adds an exemplar, by listing it.
+fn exemplar_problems(art: &Art, loaded: &Loaded, exemplars: Option<&Path>) -> Vec<String> {
+    let own = art.exemplars();
+    let store = exemplars.unwrap_or(&own);
+    let mut problems = Vec::new();
+    let mut listed: Vec<PathBuf> = Vec::new();
+    for exemplar in loaded.bible.exemplars() {
+        let path = store.join(&exemplar.path);
+        listed.push(path.clone());
+        let fault = match std::fs::read(&path) {
+            Err(_) => Some("the bible lists this exemplar and the file isn't there".to_string()),
+            Ok(bytes) if bytes.starts_with(LFS_POINTER) => Some(
+                "this is a Git LFS pointer, not the image; fetch the exemplars with `git lfs pull`"
+                    .to_string(),
+            ),
+            Ok(bytes) => {
+                let hash = hex_digest(&bytes);
+                (hash != exemplar.sha256).then(|| {
+                    format!(
+                        "this isn't the file the bible lists (the bible has {}, the file is {hash})",
+                        exemplar.sha256
+                    )
+                })
+            }
+        };
+        if let Some(fault) = fault {
+            problems.push(format!("{}: {fault}", path.display()));
+        }
+    }
+    // Strays, in the folder's own store only: another store may hold other games' images.
+    if exemplars.is_none() {
+        let mut stack = vec![own];
+        let mut strays: Vec<PathBuf> = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+                    && !listed.contains(&path)
+                {
+                    strays.push(path);
+                }
+            }
+        }
+        strays.sort();
+        for path in strays {
+            problems.push(format!(
+                "{}: this isn't an exemplar the bible lists; only the owner adds one, by listing it with its SHA-256",
+                path.display()
+            ));
+        }
+    }
+    problems
+}
+
 /// `asset-check`: every problem in an art folder, in words; empty when there are none. Nothing
 /// is sent anywhere. It checks the files ([`load`]), the bible's own validity, budgets for
 /// classes the bible lacks, and for each recipe everything that would stop its run.
@@ -561,6 +623,7 @@ pub fn check(art: &Art, exemplars: Option<&Path>) -> Vec<String> {
             art.pipeline().display()
         ));
     }
+    problems.extend(exemplar_problems(art, &loaded, exemplars));
     for (_, recipe) in &loaded.recipes {
         problems.extend(recipe_problems(art, &loaded, recipe, exemplars));
     }
@@ -2362,6 +2425,94 @@ mod tests {
             kept_log(LAMP, VIEW_PNG, "test-lamp-1.png").as_bytes(),
         );
         assert_eq!(check(&art, None), [] as [String; 0]);
+    }
+
+    /// The test folder with one exemplar listed in its bible: `refs/bottle.png`, which is
+    /// `VIEW_PNG`.
+    fn exemplar_art(name: &str) -> Art {
+        let art = art(name);
+        let bible = format!(
+            "{MINIMAL}\n[[exemplar]]\npath = \"refs/bottle.png\"\nsha256 = \"{}\"\nrole = \"a test reference\"\nowner_date = \"2026-11-11\"\n",
+            hex_digest(VIEW_PNG)
+        );
+        put(&art, "bible.toml", bible.as_bytes());
+        art
+    }
+
+    #[test]
+    fn an_exemplar_is_a_file_in_the_art_folder_that_the_bible_lists_by_hash() {
+        // `DECISIONS.md`, 2026-11-11, "Track G, M15 figure-ground, exemplars, the style critic
+        // and audio": exemplars live in the game repo under `art/exemplars/`, in Git LFS.
+        let art = exemplar_art("exemplars");
+        assert_eq!(art.exemplars(), art.root.join("exemplars"));
+        // Listed and not there.
+        let problems = check(&art, None);
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(problems[0].contains("bottle.png"), "{problems:#?}");
+        assert!(
+            problems[0].contains("the bible lists this exemplar and the file isn't there"),
+            "{problems:#?}"
+        );
+        // There, and the file the bible lists.
+        put(&art, "exemplars/refs/bottle.png", VIEW_PNG);
+        assert_eq!(check(&art, None), [] as [String; 0]);
+        // Changed since the owner approved it.
+        put(&art, "exemplars/refs/bottle.png", &flat([9, 9, 9, 255]));
+        let problems = check(&art, None);
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0].contains("this isn't the file the bible lists"),
+            "{problems:#?}"
+        );
+        assert!(problems[0].contains(&hex_digest(VIEW_PNG)), "{problems:#?}");
+        // Not fetched from Git LFS.
+        put(
+            &art,
+            "exemplars/refs/bottle.png",
+            b"version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 1\n",
+        );
+        let problems = check(&art, None);
+        assert!(problems[0].contains("git lfs pull"), "{problems:#?}");
+        // An image there that the bible doesn't list is a stray.
+        put(&art, "exemplars/refs/bottle.png", VIEW_PNG);
+        put(&art, "exemplars/refs/other.png", &flat([9, 9, 9, 255]));
+        let problems = check(&art, None);
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(problems[0].contains("other.png"), "{problems:#?}");
+        assert!(
+            problems[0].contains("isn't an exemplar the bible lists"),
+            "{problems:#?}"
+        );
+    }
+
+    #[test]
+    fn a_recipe_may_name_an_exemplar_in_the_art_folder_as_its_reference() {
+        let art = exemplar_art("exemplar-reference");
+        put(&art, "exemplars/refs/bottle.png", VIEW_PNG);
+        let sha = hex_digest(VIEW_PNG);
+        let with_reference = swap(
+            &swap(
+                BOTTLE,
+                "height = 768",
+                &format!("height = 768\nreference = \"{sha}\""),
+            ),
+            "height = { node",
+            "height = { node = \"5\", input = \"height\" }\nreference = { node = \"12\", input = \"image\" }",
+        );
+        put(
+            &art,
+            "recipes/prop/test-bottle.recipe.toml",
+            with_reference.as_bytes(),
+        );
+        // Found in the folder's own store, with no flag.
+        assert_eq!(check(&art, None), [] as [String; 0]);
+        // A store given on the command line is used in its place.
+        let elsewhere = art.root.join("elsewhere");
+        let problems = check(&art, Some(&elsewhere));
+        assert!(
+            problems.iter().any(|p| p.contains("elsewhere")),
+            "{problems:#?}"
+        );
     }
 
     #[test]
