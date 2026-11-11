@@ -122,6 +122,34 @@ always-running slots, and particles in their emitter's space.
   splash with the CPU reference, as for the firework. The glassworks renders are byte-identical
   to step 3's: an emitter with no plane draws as before.
 
+## Ribbons (3c step 5)
+
+`DECISIONS.md`, "3c step 5, ribbons, trails and smears".
+
+- **`Emitter::ribbon: Option<Ribbon>`:** `Ribbon { kind, width: (head, tail), fade, texture }`
+  draws the emitter's particles as a ribbon instead of dots. Another emitter with the same seed
+  and settings draws the same particles, so it can add the heads. `check()`: widths at least 0,
+  fade 0 to 1, a tile above 0, and a trail's seconds above 0 and points 2 to
+  `MAX_TRAIL_POINTS` (16).
+- **`RibbonKind::Trail { seconds, points }`:** behind each particle, its own closed-form path
+  sampled at `points` ages evenly spaced over the last `seconds`, none before its birth (a
+  young particle's last points sit at its birth place). It follows stops and bounces too.
+- **`RibbonKind::Rope`:** a link from each particle to the next born: a rate emitter's next
+  slot (the next generation's slot 0 after the last), if that slot's life is the one born next;
+  a burst's next child of the same burst, the last joined to the first when there are 3 or more
+  (a ring).
+- **Taper and look** (`ribbon_in(chain, levels, slot, time)`, `RibbonPoint { position, width,
+  color, u }`): each point has an `f` along the ribbon, a trail's k / (points − 1) and a rope
+  end's age through its life. Its width runs from head to tail by `f`, and its colour (the
+  particle's then) is × (1 − fade × f). `RibbonTexture::Stretch`: u is f.
+  `RibbonTexture::Tile { length }`: a trail's u is the distance back from its head over the
+  length; a rope link's is 0 at its older end and, at the other, the whole number of repeats
+  nearest its length over the tile length, at least 1, so links meet at whole repeats.
+- **Drawing:** not yet (step 5b); until then the GPU draws a ribbon emitter's particles as dots.
+
+My details within the owner's choices: the 16-point cap, a rope's links and rings, a burst ring
+only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no heads.
+
 ## Drawing (step 2)
 
 - **`Visual::Particles(Emitter)`**, a node's visual: its particles in its space. Batching gives one
