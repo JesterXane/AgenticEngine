@@ -89,7 +89,10 @@ impl StateHash for Hall {
         (self.order.len() as u64).hash_state(hasher);
         for &e in &self.order {
             e.index().hash_state(hasher);
-            self.world.get::<Walker>(e).expect("alive").hash_state(hasher);
+            self.world
+                .get::<Walker>(e)
+                .expect("alive")
+                .hash_state(hasher);
         }
         self.step.hash_state(hasher);
     }

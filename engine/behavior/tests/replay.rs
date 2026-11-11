@@ -135,7 +135,10 @@ impl StateHash for Herd {
         (self.order.len() as u64).hash_state(hasher);
         for &e in &self.order {
             e.index().hash_state(hasher);
-            self.world.get::<Animal>(e).expect("alive").hash_state(hasher);
+            self.world
+                .get::<Animal>(e)
+                .expect("alive")
+                .hash_state(hasher);
         }
         self.player.hash_state(hasher);
         self.step.hash_state(hasher);
@@ -149,13 +152,13 @@ fn herd() -> Herd {
     let mut order: Vec<Entity> = Vec::new();
     for _ in 0..60 {
         order.push(world.spawn((Animal {
-                pos: Vec2::new(rng.range_f64(0.0, 320.0), rng.range_f64(0.0, 240.0)),
-                vel: Vec2::ZERO,
-                hunger: rng.next_f64(),
-                counter: 0,
-                brain: tree.brain(),
-                intent: None,
-            },)));
+            pos: Vec2::new(rng.range_f64(0.0, 320.0), rng.range_f64(0.0, 240.0)),
+            vel: Vec2::ZERO,
+            hunger: rng.next_f64(),
+            counter: 0,
+            brain: tree.brain(),
+            intent: None,
+        },)));
     }
     Herd {
         tree,

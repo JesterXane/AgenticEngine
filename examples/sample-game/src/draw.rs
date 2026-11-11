@@ -9,19 +9,21 @@
 //! banner texts picked by id. Every string the
 //! game can show is registered at [`load`], since the renderer only reaches the game there.
 
-use crate::{ENEMY_SIZE, Level, Lives, PLAYER_SIZE, Player, SPARK_SIZE, Safe, Sc, Score, TILE, VIEW};
+use crate::{
+    ENEMY_SIZE, Level, Lives, PLAYER_SIZE, Player, SPARK_SIZE, Safe, Sc, Score, TILE, VIEW,
+};
 use engine_core::camera::Camera;
 use engine_core::scene::SceneStack;
 use engine_ecs::entity::Entity;
 use engine_ecs::query::{QueryState, With};
 use engine_ecs::world::World;
 use engine_extract::{Drawn, Extraction};
-use engine_render::scene::NodeId;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
 use engine_render::image::Image;
 use engine_render::renderer::Renderer;
+use engine_render::scene::NodeId;
 use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextId, TextureId, View, Visual};
 use engine_render::shapes::{Paint, Part, Path, Shape, Spread, Stop, Stroke};
 use engine_render::text::{Font, FontId, Outline, TextSpec};
@@ -180,7 +182,9 @@ pub(crate) fn render_sync(world: &mut World) {
     let safe = world.resource::<Safe>().and_then(|s| s.0.as_ref());
     render.player_visible = safe.is_none_or(|safe| (safe.total() * 10.0).floor() as i64 % 2 == 0);
     if let Some(player) = player_of(world)
-        && world.get::<Drawn>(player).is_some_and(|d| d.visible != render.player_visible)
+        && world
+            .get::<Drawn>(player)
+            .is_some_and(|d| d.visible != render.player_visible)
         && let Some(drawn) = world.get_mut::<Drawn>(player)
     {
         drawn.visible = render.player_visible;
@@ -193,7 +197,9 @@ pub(crate) fn render_sync(world: &mut World) {
     render.extraction = Some(extraction);
     let score = world.resource::<Score>().map_or(0, |s| s.0);
     let lives = world.resource::<Lives>().map_or(0, |l| l.0);
-    let top = world.resource::<SceneStack<Sc>>().and_then(|s| s.top().copied());
+    let top = world
+        .resource::<SceneStack<Sc>>()
+        .and_then(|s| s.top().copied());
     let [score_node, lives_node, banner] = hud;
     render
         .scene

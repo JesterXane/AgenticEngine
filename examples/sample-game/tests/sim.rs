@@ -128,10 +128,7 @@ fn pause_freezes_play_and_unpausing_doesnt_pause_again() {
         Some(Sc::Play),
         "the unpause press isn't also a pause"
     );
-    assert!(
-        sim.player().pos.0 > x,
-        "and play ran in the same step"
-    );
+    assert!(sim.player().pos.0 > x, "and play ran in the same step");
     assert_eq!(sim.drain_sounds(), [Sound::Pause, Sound::Unpause]);
 }
 

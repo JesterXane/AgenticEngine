@@ -22,14 +22,14 @@ use engine_core::timeline::Playhead;
 use engine_ecs::commands::Commands;
 use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
+use engine_ecs::query::Changed;
 use engine_ecs::query::{Query, QueryState, With};
 use engine_ecs::schedule::{IntoSystem, Phase, Phases, Res, ResMut};
-use engine_ecs::query::Changed;
 use engine_ecs::world::World;
 use engine_extract::{Drawn, Placed};
+use engine_platform::input::{ActionMap, Button, InputFrame, Key, PadButton, PadSlot};
 use engine_render::scene::Pass;
 use engine_render::transform::Transform;
-use engine_platform::input::{ActionMap, Button, InputFrame, Key, PadButton, PadSlot};
 use std::fmt;
 
 /// Seconds per simulation step (60 Hz).
@@ -338,7 +338,12 @@ pub type Input = InputFrame<Action>;
 type PlayerBody<'w, 's> = Query<
     'w,
     's,
-    (&'static mut Pos, &'static mut Vel, &'static Size, &'static mut OnGround),
+    (
+        &'static mut Pos,
+        &'static mut Vel,
+        &'static Size,
+        &'static mut OnGround,
+    ),
     With<Player>,
 >;
 
@@ -379,7 +384,14 @@ fn control(frame: Res<Frame>, mut player: PlayerBody<'_, '_>, mut sounds: ResMut
 }
 
 /// Moves a box along one axis, stopping it at solid tiles.
-fn move_axis(level: &Level, pos: &mut (f64, f64), vel: &mut (f64, f64), size: (f64, f64), axis: usize, delta: f64) -> bool {
+fn move_axis(
+    level: &Level,
+    pos: &mut (f64, f64),
+    vel: &mut (f64, f64),
+    size: (f64, f64),
+    axis: usize,
+    delta: f64,
+) -> bool {
     if delta == 0.0 {
         return false;
     }
@@ -394,7 +406,11 @@ fn move_axis(level: &Level, pos: &mut (f64, f64), vel: &mut (f64, f64), size: (f
         return false;
     }
     // Stop flush against the tile edge in the direction of travel.
-    let (start, extent) = if axis == 0 { (to.0, size.0) } else { (to.1, size.1) };
+    let (start, extent) = if axis == 0 {
+        (to.0, size.0)
+    } else {
+        (to.1, size.1)
+    };
     let edge = if delta > 0.0 {
         ((start + extent) / TILE).floor() * TILE - extent
     } else {
@@ -534,7 +550,11 @@ fn safety(mut safe: ResMut<Safe>, dt: Res<Dt>) {
     }
 }
 
-fn camera(dt: Res<Dt>, mut player: Query<(&Pos, &Size, &Vel, &OnGround), With<Player>>, mut camera: ResMut<Camera>) {
+fn camera(
+    dt: Res<Dt>,
+    mut player: Query<(&Pos, &Size, &Vel, &OnGround), With<Player>>,
+    mut camera: ResMut<Camera>,
+) {
     let mut target = None;
     player.for_each(|(pos, size, vel, on_ground)| {
         target = Some(Target {
@@ -558,7 +578,11 @@ fn camera(dt: Res<Dt>, mut player: Query<(&Pos, &Size, &Vel, &OnGround), With<Pl
 
 // ---- the pause scene ----
 
-fn unpause(frame: Res<Frame>, mut scenes: ResMut<SceneStack<Sc>>, mut sounds: ResMut<Outbox<Sound>>) {
+fn unpause(
+    frame: Res<Frame>,
+    mut scenes: ResMut<SceneStack<Sc>>,
+    mut sounds: ResMut<Outbox<Sound>>,
+) {
     // The press that opened the pause scene isn't also an unpause.
     let entered = scenes.current_events().contains(&SceneEvent::Entered);
     if frame.0.presses(Action::Pause) > 0 && !entered {
@@ -881,7 +905,9 @@ impl Sim {
     }
 
     pub fn render(&self) -> &draw::Render {
-        self.world.resource::<draw::Render>().expect("the render nodes")
+        self.world
+            .resource::<draw::Render>()
+            .expect("the render nodes")
     }
 
     /// Settles the render nodes on this step: each node's previous transform (and the view's)

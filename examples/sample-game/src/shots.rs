@@ -101,8 +101,11 @@ mod native {
                 .map_err(|e| e.to_string())?;
             let big = (size.0 * SCALE, size.1 * SCALE);
             let path_big = format!("{folder}/step-{checkpoint:03}-x4.png");
-            std::fs::write(&path_big, Image::new(big, scaled(&rgba, size))?.encode_png()?)
-                .map_err(|e| e.to_string())?;
+            std::fs::write(
+                &path_big,
+                Image::new(big, scaled(&rgba, size))?.encode_png()?,
+            )
+            .map_err(|e| e.to_string())?;
             println!("{path}");
         }
         Ok(())

@@ -70,7 +70,10 @@ impl StateHash for Kitchen {
         (self.order.len() as u64).hash_state(hasher);
         for &e in &self.order {
             e.index().hash_state(hasher);
-            self.world.get::<Person>(e).expect("alive").hash_state(hasher);
+            self.world
+                .get::<Person>(e)
+                .expect("alive")
+                .hash_state(hasher);
         }
         self.target.hash_state(hasher);
         self.bumps.hash_state(hasher);
@@ -97,24 +100,24 @@ fn kitchen() -> Kitchen {
     let mut world = World::new();
     let mut order: Vec<Entity> = Vec::new();
     order.push(world.spawn((Person {
-            actor: Actor::new(
-                IVec2::new(30, 30),
-                IVec2::new(10, 12),
-                PEOPLE,
-                WALLS | COUNTERS,
-            ),
-            vel: Vec2::ZERO,
-            chef: true,
-        },)));
+        actor: Actor::new(
+            IVec2::new(30, 30),
+            IVec2::new(10, 12),
+            PEOPLE,
+            WALLS | COUNTERS,
+        ),
+        vel: Vec2::ZERO,
+        chef: true,
+    },)));
     while order.len() < 41 {
         let pos = IVec2::new(20 + rng.below(280) as i32, 20 + rng.below(180) as i32);
         let actor = Actor::new(pos, IVec2::new(8, 8), PEOPLE, WALLS | COUNTERS);
         if !solids.collides(&actor.aabb(), actor.mask) {
             order.push(world.spawn((Person {
-                    actor,
-                    vel: Vec2::ZERO,
-                    chef: false,
-                },)));
+                actor,
+                vel: Vec2::ZERO,
+                chef: false,
+            },)));
         }
     }
     Kitchen {
