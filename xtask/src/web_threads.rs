@@ -717,7 +717,12 @@ const HOT_STAGES: [(&str, u64); 4] = [
 /// Builds the Change the game while it runs showcase's two web builds, checks they reach the same hash at every stage, and has
 /// each draw every stage in the pinned Chrome, saving what it drew in `folder` as `<build>-<stage>.png`
 /// (`DECISIONS.md`, "ECS Phase 5 showcase, Change the game while it runs").
-pub fn run_hotreload(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> Result<(), String> {
+pub fn run_hotreload(
+    cargo: &str,
+    root: &Path,
+    toolchain: &str,
+    folder: &Path,
+) -> Result<(), String> {
     let out = build(cargo, root, toolchain, "ecs-hotreload")?;
     let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
     let isolated = serve(out.clone(), true)?;
@@ -806,7 +811,9 @@ pub fn run_scale(
                 let url = format!("http://127.0.0.1:{port}/?scene={scene}&size={size}&stop={stop}");
                 let path = folder.join(format!("{name}-{stem}-{size}.png"));
                 match driver.screenshot_after_steps(&url, stop, &path) {
-                    Ok((steps, text)) => eprintln!("{name}: drew {stem} at {size}, frame {steps}: {text}"),
+                    Ok((steps, text)) => {
+                        eprintln!("{name}: drew {stem} at {size}, frame {steps}: {text}")
+                    }
                     Err(error) => {
                         eprintln!("{name}: {stem} at {size} not drawn: {error}");
                         missed.push(format!("{name} {stem} {size}"));
@@ -879,7 +886,9 @@ impl BenchWeb {
         let mut rest = args.iter();
         while let Some(arg) = rest.next() {
             match arg.as_str() {
-                "--device" => out.device = Some(rest.next().ok_or("--device takes a name")?.clone()),
+                "--device" => {
+                    out.device = Some(rest.next().ok_or("--device takes a name")?.clone())
+                }
                 "--rounds" => {
                     out.rounds = Some(
                         rest.next()
@@ -919,7 +928,13 @@ fn build_bench(cargo: &str, root: &Path, toolchain: &str) -> Result<PathBuf, Str
     let out = bench.join("target/ecs-bench-web");
     let lib = "ecs_compare";
     let status = Command::new(cargo)
-        .args(["build", "--lib", "--release", "--target", "wasm32-unknown-unknown"])
+        .args([
+            "build",
+            "--lib",
+            "--release",
+            "--target",
+            "wasm32-unknown-unknown",
+        ])
         .arg("--manifest-path")
         .arg(&manifest)
         .status()
@@ -953,7 +968,11 @@ fn build_bench(cargo: &str, root: &Path, toolchain: &str) -> Result<PathBuf, Str
         return Err(format!("the threaded build: {status}"));
     }
     let release = PathBuf::from(format!("wasm32-unknown-unknown/release/{lib}.wasm"));
-    bind(&bench.join("target").join(&release), &out.join("single"), lib)?;
+    bind(
+        &bench.join("target").join(&release),
+        &out.join("single"),
+        lib,
+    )?;
     bind(&threaded_target.join(&release), &out.join("threaded"), lib)?;
     for (from, to) in [
         (bench.join("web/index.html"), "index.html"),
@@ -1000,7 +1019,12 @@ impl Driver {
 /// build's report and its main-comparison lines to `folder`. With `--save` or `--check`, the native
 /// benchmark judges each build's lines against `<device>--web-<build>.txt` (`DECISIONS.md`, "ECS Phase 7
 /// step 4").
-pub fn run_bench(cargo: &str, root: &Path, toolchain: &str, asked: &BenchWeb) -> Result<(), String> {
+pub fn run_bench(
+    cargo: &str,
+    root: &Path,
+    toolchain: &str,
+    asked: &BenchWeb,
+) -> Result<(), String> {
     let out = build_bench(cargo, root, toolchain)?;
     let folder = Path::new(&asked.folder);
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
@@ -1008,7 +1032,9 @@ pub fn run_bench(cargo: &str, root: &Path, toolchain: &str, asked: &BenchWeb) ->
     let isolated = serve(out.clone(), true)?;
     let plain = serve(out, false)?;
     let driver = Driver::start(&chromedriver, &chrome)?;
-    let rounds = asked.rounds.map_or(String::new(), |n| format!("&rounds={n}"));
+    let rounds = asked
+        .rounds
+        .map_or(String::new(), |n| format!("&rounds={n}"));
     let mut failed = Vec::new();
     for (build, port) in [("threaded", isolated), ("single", plain)] {
         let (mut report, mut lines) = (String::new(), String::new());
@@ -1152,7 +1178,8 @@ mod tests {
     #[test]
     fn the_sample_stills_are_its_drawn_checkpoints() {
         let source = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/sample-game/tests/common/mod.rs"),
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../examples/sample-game/tests/common/mod.rs"),
         )
         .unwrap();
         assert!(source.contains("pub const CHECKPOINTS: [usize; 6] = [1, 30, 57, 115, 180, 415];"));
@@ -1201,7 +1228,10 @@ mod tests {
     #[test]
     fn only_line_rows_become_baseline_lines() {
         let report = "scenario | x\nLINE insert 10000 56.700\nMET true\nLINE iterate 10000 0.400\n";
-        assert_eq!(bench_lines(report), "insert 10000 56.700\niterate 10000 0.400\n");
+        assert_eq!(
+            bench_lines(report),
+            "insert 10000 56.700\niterate 10000 0.400\n"
+        );
     }
 
     #[test]

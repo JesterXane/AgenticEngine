@@ -395,9 +395,12 @@ fn hotreload_libs() -> Result<(), String> {
         .join(format!("{prefix}ecs_hotreload_systems.{extension}"));
     for (name, features) in [("v1", None), ("v2", Some("v2"))] {
         let mut command = std::process::Command::new(&cargo);
-        command
-            .current_dir(root())
-            .args(["build", "--release", "--package", "ecs-hotreload-systems"]);
+        command.current_dir(root()).args([
+            "build",
+            "--release",
+            "--package",
+            "ecs-hotreload-systems",
+        ]);
         if let Some(features) = features {
             command.args(["--features", features]);
         }
@@ -556,7 +559,10 @@ fn run_step(step: &Step, cargo: &str) -> Result<(), String> {
             web_threads::run(cargo, &root(), MIRI_TOOLCHAIN)
         }
         Action::OldEcsBan => {
-            eprintln!("==> {}: no source names the deleted world or schedule", step.name);
+            eprintln!(
+                "==> {}: no source names the deleted world or schedule",
+                step.name
+            );
             let found = old_ecs_uses(&root());
             if found.is_empty() {
                 Ok(())
@@ -668,7 +674,12 @@ fn main() -> ExitCode {
         }
         Ok(Task::WebSample { folder }) => {
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-            match web_threads::run_sample(&cargo, &root(), MIRI_TOOLCHAIN, std::path::Path::new(&folder)) {
+            match web_threads::run_sample(
+                &cargo,
+                &root(),
+                MIRI_TOOLCHAIN,
+                std::path::Path::new(&folder),
+            ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("FAILED: web-sample: {error}");
@@ -1036,7 +1047,9 @@ mod tests {
     fn the_old_ecs_ban_finds_the_deleted_paths_and_nothing_else() {
         let [world, schedule] = old_ecs_paths();
         assert!(names_old_ecs(&format!("use {world}::{{Handle, World}};")));
-        assert!(names_old_ecs(&format!("let s: {schedule}::Schedule<S, I>;")));
+        assert!(names_old_ecs(&format!(
+            "let s: {schedule}::Schedule<S, I>;"
+        )));
         assert!(!names_old_ecs(&format!("use {world}s::Other;")));
         assert!(!names_old_ecs("use engine_ecs::world::World;"));
         assert!(!names_old_ecs("use engine_core::scene::SceneStack;"));
@@ -1055,7 +1068,10 @@ mod tests {
                 folder: "out".into()
             })
         );
-        assert_eq!(parse_task(&["hotreload-libs".into()]), Ok(Task::HotreloadLibs));
+        assert_eq!(
+            parse_task(&["hotreload-libs".into()]),
+            Ok(Task::HotreloadLibs)
+        );
     }
 
     #[test]
