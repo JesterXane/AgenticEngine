@@ -39,7 +39,7 @@ use crate::transform::Affine;
 use std::ops::Range;
 
 /// The size of one instance in the vertex buffer (WebGL2 allows strides up to 255).
-pub const INSTANCE_BYTES: u64 = 152;
+pub const INSTANCE_BYTES: u64 = 168;
 
 /// One sprite or mesh as the GPU draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -65,6 +65,9 @@ pub struct Instance {
     pub motion: [f32; 6],
     /// The node's gloss ([`crate::light::Gloss`]): strength and sharpness; all 0 without.
     pub gloss: [f32; 2],
+    /// The node's flash ([`crate::scene::Flash`]): its colour (linear, straight) and amount; all 0
+    /// without.
+    pub flash: [f32; 4],
 }
 
 impl Instance {
@@ -86,6 +89,7 @@ impl Instance {
             &self.motion[..4],
             &self.motion[4..],
             &self.gloss[..],
+            &self.flash[..],
         ];
         write_floats(
             bytes,
@@ -136,7 +140,7 @@ impl HaloInstance {
 }
 
 /// The size of one text instance in the vertex buffer.
-pub const TEXT_INSTANCE_BYTES: u64 = 136;
+pub const TEXT_INSTANCE_BYTES: u64 = 152;
 
 /// One glyph as the GPU draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -155,6 +159,8 @@ pub struct TextInstance {
     pub fog: [f32; 4],
     pub fog_ramp: [f32; 4],
     pub light: [f32; 4],
+    /// Its node's flash, as for sprites.
+    pub flash: [f32; 4],
 }
 
 impl TextInstance {
@@ -174,6 +180,7 @@ impl TextInstance {
             &self.fog,
             &self.fog_ramp,
             &self.light,
+            &self.flash,
         ];
         write_floats(
             bytes,
@@ -681,6 +688,11 @@ fn tinted(color: Color, tint: Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a]
 }
 
+/// A node's flash as an instance field: its colour and amount, all 0 without.
+fn flash_field(flash: Option<crate::scene::Flash>) -> [f32; 4] {
+    flash.map_or([0.0; 4], |f| [f.color.r, f.color.g, f.color.b, f.amount])
+}
+
 /// Adds a text's glyph instances (shadows first) and their draws.
 pub(crate) fn push_text(
     out: &mut Batches,
@@ -720,6 +732,7 @@ pub(crate) fn push_text(
                 fog: shading.fog,
                 fog_ramp: shading.fog_ramp,
                 light: shading.light,
+                flash: [0.0; 4],
             });
             push_draw(&mut out.draws, Source::Font(first_page + g.page), n);
         }
@@ -775,6 +788,7 @@ fn sprite_instance(
         sway: [0.0; 4],
         motion: [0.0; 6],
         gloss: [0.0; 2],
+        flash: [0.0; 4],
     };
     Some((Source::Page(r.page), instance))
 }
@@ -798,6 +812,7 @@ fn mesh_instance(
         sway: [0.0; 4],
         motion: [0.0; 6],
         gloss: [0.0; 2],
+        flash: [0.0; 4],
     };
     Some((Source::Mesh { mesh, bucket }, instance))
 }
@@ -952,7 +967,11 @@ fn batch_items<'a>(
                     if !(drawn.is_finite() && drawn > 0.0) {
                         continue;
                     }
+                    let first = out.text_instances.len();
                     push_text(out, laid_out, first_page, node, drawn, tint, shading);
+                    for glyph in &mut out.text_instances[first..] {
+                        glyph.flash = flash_field(item.flash);
+                    }
                     continue;
                 }
                 Visual::Ray(ray) => {
@@ -1050,6 +1069,7 @@ fn batch_items<'a>(
                 }
             };
             let mut instance = instance;
+            instance.flash = flash_field(item.flash);
             if let Some(gloss) = item.gloss {
                 instance.gloss = [gloss.strength, gloss.sharpness];
             }

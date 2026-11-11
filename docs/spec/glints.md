@@ -30,7 +30,7 @@ colour added over the lit colour, and no energy normalisation (strength is the b
 ## The specular term: drawing (step 2)
 
 - **Instance:** the sprite `Instance` carries the node's gloss after its motion (strength,
-  sharpness; 0, 0 without), as attribute 10; it is 152 bytes. Meshes keep their own attribute
+  sharpness; 0, 0 without), as attribute 10; it was 152 bytes, and the flash (3c step 2) made it 168. Meshes keep their own attribute
   offsets and ignore it.
 - **Point lights** (`lit_mapped`, every backend): a mapped texel adds `point_glint`, the
   shader's `point_specular`, × the node's lit amount × its coverage, over its lit colour.
@@ -72,7 +72,7 @@ the shape's core and ray sizes, and the twinkle taken on the CPU at batching.
 `tests/light.rs` (written, not run, by the owner's rule): the gloss's checks and its reaching the
 draw item, the highlight's peak, falloff and sharpness, the mean direction (one light, none, two
 cancelling), and point specular only on mapped, non-emissive texels in the light's colour.
-`tests/batch.rs`: the instance's 152 bytes in order and a node's gloss reaching its instance.
+`tests/batch.rs`: the instance's bytes in order (168 since the flash) and a node's gloss reaching its instance.
 `tests/gpu.rs`: `gloss_adds_a_highlight_where_the_sphere_faces_halfway_to_the_lamp` (six-way and
 normal art, 8-bit and HDR: brighter at the highlight, unchanged on the far side and off the sphere).
 `tests/glint.rs` (written, not run): the checks, the twinkle's range, period within the rate's

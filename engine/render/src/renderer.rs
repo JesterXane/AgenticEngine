@@ -223,6 +223,7 @@ struct Instance {
     @location(8) motion_linear: vec4<f32>,
     @location(9) motion_offset: vec2<f32>,
     @location(10) gloss: vec2<f32>,
+    @location(11) flash: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -234,6 +235,7 @@ struct Out {
     @location(5) light: vec4<f32>,
     @location(6) velocity: vec2<f32>,
     @location(7) @interpolate(flat) gloss: vec2<f32>,
+    @location(8) @interpolate(flat) flash: vec4<f32>,
 };
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
@@ -266,6 +268,7 @@ struct Out {
     out.velocity = i.motion_linear.xy * corner.x + i.motion_linear.zw * corner.y
         + i.motion_offset;
     out.gloss = i.gloss;
+    out.flash = i.flash;
     return out;
 }
 
@@ -275,7 +278,7 @@ fn shade(in: Out) -> vec4<f32> {
     let dy = dpdy(in.uv);
     let color = page_color(in.uv) * in.tint;
     let lit = lit_mapped(color, in.light, in.position, in.uv, dx, dy, in.gloss);
-    return fogged(lit, in.fog, in.fog_ramp, in.y, in.light, in.position);
+    return flashed(fogged(lit, in.fog, in.fog_ramp, in.y, in.light, in.position), in.flash);
 }
 
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
@@ -411,6 +414,7 @@ struct Instance {
     @location(8) light: vec4<f32>,
     @location(9) motion_linear: vec4<f32>,
     @location(10) motion_offset: vec2<f32>,
+    @location(11) flash: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -422,6 +426,7 @@ struct Out {
     @location(5) fog_ramp: vec4<f32>,
     @location(6) light: vec4<f32>,
     @location(7) velocity: vec2<f32>,
+    @location(8) @interpolate(flat) flash: vec4<f32>,
 };
 
 @vertex fn vs(v: Vertex, i: Instance) -> Out {
@@ -443,6 +448,7 @@ struct Out {
     out.light = i.light;
     out.velocity = i.motion_linear.xy * v.position.x + i.motion_linear.zw * v.position.y
         + i.motion_offset;
+    out.flash = i.flash;
     return out;
 }
 
@@ -473,7 +479,7 @@ fn paint(in: Out) -> vec4<f32> {
 }
 
 fn shade(in: Out) -> vec4<f32> {
-    return fogged(
+    let c = fogged(
         lit(paint(in), in.light, in.position),
         in.fog,
         in.fog_ramp,
@@ -481,6 +487,7 @@ fn shade(in: Out) -> vec4<f32> {
         in.light,
         in.position,
     );
+    return flashed(c, in.flash);
 }
 
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
@@ -520,6 +527,7 @@ struct Instance {
     @location(6) fog: vec4<f32>,
     @location(7) fog_ramp: vec4<f32>,
     @location(8) light: vec4<f32>,
+    @location(9) flash: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
@@ -531,6 +539,7 @@ struct Out {
     @location(5) fog: vec4<f32>,
     @location(6) fog_ramp: vec4<f32>,
     @location(7) light: vec4<f32>,
+    @location(8) @interpolate(flat) flash: vec4<f32>,
 };
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
@@ -552,6 +561,7 @@ struct Out {
     out.fog = i.fog;
     out.fog_ramp = i.fog_ramp;
     out.light = i.light;
+    out.flash = i.flash;
     return out;
 }
 
@@ -571,7 +581,7 @@ fn drawn(in: Out) -> vec4<f32> {
 }
 
 fn shade(in: Out) -> vec4<f32> {
-    return fogged(
+    let c = fogged(
         lit(drawn(in), in.light, in.position),
         in.fog,
         in.fog_ramp,
@@ -579,6 +589,7 @@ fn shade(in: Out) -> vec4<f32> {
         in.light,
         in.position,
     );
+    return flashed(c, in.flash);
 }
 
 @fragment fn fs(in: Out) -> @location(0) vec4<f32> {
@@ -3778,6 +3789,12 @@ pub const OFFSET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 /// group, fog that is also a medium (desaturation + 2) takes its color times the light GI gives
 /// the pixel, plus the layer's ambient (M9; `DECISIONS.md`, "fog as a medium").
 const FOG_SHADER: &str = r#"
+// A node's hit flash (`DECISIONS.md`, "3c step 2, flash"): the finished, premultiplied colour
+// mixed toward the flash colour (rgb, straight) by its amount (a), keeping its alpha.
+fn flashed(c: vec4<f32>, flash: vec4<f32>) -> vec4<f32> {
+    return vec4(mix(c.rgb, flash.rgb * c.a, flash.a), c.a);
+}
+
 fn fogged(
     c: vec4<f32>,
     fog: vec4<f32>,
@@ -6513,7 +6530,7 @@ impl Renderer {
         let sprite_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
             5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x2,
-            10 => Float32x2
+            10 => Float32x2, 11 => Float32x4
         ];
         let distortion_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
@@ -6583,6 +6600,12 @@ impl Renderer {
                 offset: 136,
                 shader_location: 10,
             },
+            // The flash (bytes 152 to 168), after the gloss meshes don't read.
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 152,
+                shader_location: 11,
+            },
         ];
         let halo_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
@@ -6590,7 +6613,7 @@ impl Renderer {
         ];
         let text_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4
+            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4
         ];
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let item_layouts = |second| {

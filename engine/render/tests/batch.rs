@@ -75,9 +75,9 @@ fn screen_scene(textures: &[u32]) -> Scene {
 }
 
 #[test]
-fn instances_are_152_bytes() {
-    assert_eq!(INSTANCE_BYTES, 152);
-    assert_eq!(Instance::default().to_bytes().len(), 152);
+fn instances_are_168_bytes() {
+    assert_eq!(INSTANCE_BYTES, 168);
+    assert_eq!(Instance::default().to_bytes().len(), 168);
 }
 
 #[test]
@@ -313,9 +313,10 @@ fn instance_bytes_are_the_fields_in_order_little_endian() {
         sway: [27.0, 28.0, 29.0, 30.0],
         motion: [31.0, 32.0, 33.0, 34.0, 35.0, 36.0],
         gloss: [37.0, 38.0],
+        flash: [39.0, 40.0, 41.0, 42.0],
     };
     let bytes = i.to_bytes();
-    assert_eq!(bytes.len(), 152);
+    assert_eq!(bytes.len(), 168);
     for (k, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
     }
@@ -468,9 +469,9 @@ fn text(id: u32) -> Visual {
 }
 
 #[test]
-fn text_instances_are_136_bytes() {
-    assert_eq!(TEXT_INSTANCE_BYTES, 136);
-    assert_eq!(TextInstance::default().to_bytes().len(), 136);
+fn text_instances_are_152_bytes() {
+    assert_eq!(TEXT_INSTANCE_BYTES, 152);
+    assert_eq!(TextInstance::default().to_bytes().len(), 152);
 }
 
 #[test]
@@ -596,8 +597,9 @@ fn text_instance_bytes_are_the_fields_in_order() {
         fog: [23.0, 24.0, 25.0, 26.0],
         fog_ramp: [27.0, 28.0, 29.0, 30.0],
         light: [31.0, 32.0, 33.0, 34.0],
+        flash: [35.0, 36.0, 37.0, 38.0],
     };
-    assert_eq!(i.to_bytes().len(), 136);
+    assert_eq!(i.to_bytes().len(), 152);
     for (k, chunk) in i.to_bytes().as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
     }
@@ -732,4 +734,45 @@ fn an_emitter_on_the_real_clock_draws_at_the_real_time() {
         vec![0.5, 3.0],
         "by layer: the scaled one, then the real one"
     );
+}
+
+#[test]
+fn a_node_s_flash_reaches_its_sprite_and_mesh_instances() {
+    // `DECISIONS.md`, "3c step 2, flash": the colour (straight) and the amount, inherited.
+    use engine_render::scene::Flash;
+    let mut scene = Scene::new();
+    let root = scene.add(Pass::World, None, 0, sprite(1), Transform::IDENTITY);
+    let child = scene.add(Pass::World, Some(root), 0, mesh(1), Transform::IDENTITY);
+    let flash = Flash {
+        color: Color::linear(1.0, 0.5, 0.25, 1.0),
+        amount: 0.75,
+    };
+    assert_eq!(scene.set_flash(root, Some(flash)), Ok(true));
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
+    assert_eq!(b.instances.len(), 2);
+    for i in &b.instances {
+        assert_eq!(i.flash, [1.0, 0.5, 0.25, 0.75], "the child inherits it");
+    }
+    scene.set_flash(child, Some(Flash::white(0.0))).unwrap();
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
+    assert_eq!(b.instances[1].flash, [1.0, 1.0, 1.0, 0.0], "its own wins");
+    scene.set_flash(root, None).unwrap();
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
+    assert_eq!(b.instances[0].flash, [0.0; 4], "none without");
+    assert!(scene.set_flash(root, Some(Flash::white(1.5))).is_err());
+}
+
+#[test]
+fn a_flashed_text_s_glyphs_carry_the_flash() {
+    use engine_render::scene::Flash;
+    let plain = text_layout("II", |_| {});
+    let mut scene = Scene::default();
+    let node = scene.add(Pass::Screen, None, 0, text(1), Transform::IDENTITY);
+    scene.set_flash(node, Some(Flash::white(0.5))).unwrap();
+    let lookup = |id: TextId, _| (id == TextId(1)).then_some((&plain, 7));
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, lookup);
+    assert_eq!(b.text_instances.len(), 2);
+    for glyph in &b.text_instances {
+        assert_eq!(glyph.flash, [1.0, 1.0, 1.0, 0.5]);
+    }
 }

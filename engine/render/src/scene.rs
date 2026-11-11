@@ -359,6 +359,46 @@ pub struct DrawItem {
     /// The time it animates by, in seconds: the frame's scaled time, or its real time where the
     /// node's [`Clock`] is real.
     pub time: f64,
+    /// Its flash ([`Scene::set_flash`]), its own or the nearest above it; none without.
+    pub flash: Option<Flash>,
+}
+
+/// A node's hit flash (`DECISIONS.md`, "3c step 2, flash"): what it draws mixed toward `color`
+/// by `amount`, after its lighting and fog, keeping its alpha and shape. Amount 1 with white is
+/// the all-white hit frame. The game sets the amount each step; it isn't blended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flash {
+    /// Linear light, straight (its alpha is ignored); above 1 is brighter than white in HDR.
+    pub color: Color,
+    /// 0 (none) to 1 (all flash colour).
+    pub amount: f32,
+}
+
+impl Flash {
+    /// White at `amount`.
+    pub const fn white(amount: f32) -> Flash {
+        Flash {
+            color: Color::WHITE,
+            amount,
+        }
+    }
+
+    /// Amount from 0 to 1, colour finite and at least 0.
+    pub fn check(&self) -> Result<(), String> {
+        if !(self.amount.is_finite() && (0.0..=1.0).contains(&self.amount)) {
+            return Err(format!(
+                "a flash's amount must be 0 to 1, not {}",
+                self.amount
+            ));
+        }
+        let c = self.color;
+        if ![c.r, c.g, c.b].iter().all(|v| v.is_finite() && *v >= 0.0) {
+            return Err(format!(
+                "a flash's colour must be finite and at least 0, not {c:?}"
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Which of the scene's times a node animates by (`DECISIONS.md`, "3c step 1b"): its particles,
@@ -432,6 +472,8 @@ struct Node {
     sort_root: Option<bool>,
     /// Its clock; none inherits its parent's (a root's is scaled).
     clock: Option<Clock>,
+    /// Its flash; none inherits its parent's.
+    flash: Option<Flash>,
 }
 
 impl Node {
@@ -559,6 +601,7 @@ impl Scene {
             z_current: None,
             sort_root: None,
             clock: None,
+            flash: None,
         };
         let handle = self.nodes.spawn(node);
         match parent {
@@ -615,6 +658,17 @@ impl Scene {
     /// [`Clock::Scaled`]. False for a stale handle.
     pub fn set_clock(&mut self, handle: NodeId, clock: Option<Clock>) -> bool {
         self.update(handle, |n| n.clock = clock)
+    }
+
+    /// The node's flash (`DECISIONS.md`, "3c step 2, flash", checked by [`Flash::check`]): it
+    /// and its subtree draw mixed toward the flash colour, until a node below sets its own (a
+    /// child unflashed under a flashing parent sets amount 0). None inherits its parent's.
+    /// Ok(false) for a stale handle; a bad flash changes nothing.
+    pub fn set_flash(&mut self, handle: NodeId, flash: Option<Flash>) -> Result<bool, String> {
+        if let Some(f) = flash {
+            f.check()?;
+        }
+        Ok(self.update(handle, |n| n.flash = flash))
     }
 
     /// Sets or clears a node's GI override (checked by [`crate::gi::GiNode::check`]; none
@@ -955,8 +1009,8 @@ impl Scene {
         let mut points: Vec<SortPoint> = Vec::new();
         // Depth-first, parents before children, in insertion order.
         // Each node's parent's transform interpolated, at the previous step and at the current,
-        // its parent's Z down the tree, the outermost sort root's point above it, and its
-        // parent's clock.
+        // its parent's Z down the tree, the outermost sort root's point above it, and what it
+        // inherits (its parent's clock and flash).
         let identity = (Affine::IDENTITY, Affine::IDENTITY, Affine::IDENTITY);
         type Zs = (Option<f64>, Option<f64>, Option<f64>);
         type Entry = (
@@ -964,19 +1018,19 @@ impl Scene {
             (Affine, Affine, Affine),
             Zs,
             Option<SortPoint>,
-            Clock,
+            (Clock, Option<Flash>),
         );
         let mut stack: Vec<Entry> = self.roots[pass.index()]
             .iter()
             .rev()
-            .map(|&h| (h, identity, (None, None, None), None, Clock::Scaled))
+            .map(|&h| (h, identity, (None, None, None), None, (Clock::Scaled, None)))
             .collect();
         while let Some((
             handle,
             (parent, parent_previous, parent_current),
             parent_zs,
             unit,
-            parent_clock,
+            (parent_clock, parent_flash),
         )) = stack.pop()
         {
             let node = self.nodes.get(handle).expect("tree links stay valid");
@@ -984,6 +1038,7 @@ impl Scene {
                 continue;
             }
             let clock = node.clock.unwrap_or(parent_clock);
+            let flash = node.flash.or(parent_flash);
             let local = Transform::lerp(&node.previous, &node.current, alpha);
             let transform = parent.then_local(local.matrix());
             let previous = parent_previous.then_local(node.previous.matrix());
@@ -1025,6 +1080,7 @@ impl Scene {
                         Clock::Scaled => times.0,
                         Clock::Real => times.1,
                     },
+                    flash,
                 });
                 points.push(unit.unwrap_or(point));
             }
@@ -1033,7 +1089,7 @@ impl Scene {
                 node.children
                     .iter()
                     .rev()
-                    .map(|&h| (h, chain, zs, unit, clock)),
+                    .map(|&h| (h, chain, zs, unit, (clock, flash))),
             );
         }
         if pass == Pass::World && !self.sorting.is_empty() {
