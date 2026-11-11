@@ -365,28 +365,30 @@ pub fn touch_look() -> engine_ui::touch::TouchLook {
 
 /// A floating stick over the left half, resting 10 points in from the bottom-left corner
 /// (radius 20); Fire and Jump, 30 points square, 10 and 50 points in from the bottom-right
-/// corner; and a look zone over the right half.
+/// corner; and a look zone over the right half. Sized for the tests' 320x180 view, so each is
+/// marked occasional (under the 44 point floor for frequent controls).
 pub fn touch_layout() -> engine_platform::input::touch::TouchLayout {
     use engine_platform::input::touch::{
         ButtonSpec, LookSpec, Place, Span, StickSpec, TouchLayout,
     };
     TouchLayout::new()
-        .stick(StickSpec::floating(
-            MOVE,
-            Span::new(0.0, 0.0, 0.5, 1.0),
-            Place::new((0.0, 1.0), (10.0, -10.0)),
-            20.0,
-        ))
-        .button(ButtonSpec::new(
-            FIRE,
-            Place::new((1.0, 1.0), (-10.0, -10.0)),
-            (30.0, 30.0),
-        ))
-        .button(ButtonSpec::new(
-            JUMP,
-            Place::new((1.0, 1.0), (-50.0, -10.0)),
-            (30.0, 30.0),
-        ))
+        .stick(
+            StickSpec::floating(
+                MOVE,
+                Span::new(0.0, 0.0, 0.5, 1.0),
+                Place::new((0.0, 1.0), (10.0, -10.0)),
+                20.0,
+            )
+            .occasional(),
+        )
+        .button(
+            ButtonSpec::new(FIRE, Place::new((1.0, 1.0), (-10.0, -10.0)), (30.0, 30.0))
+                .occasional(),
+        )
+        .button(
+            ButtonSpec::new(JUMP, Place::new((1.0, 1.0), (-50.0, -10.0)), (30.0, 30.0))
+                .occasional(),
+        )
         .look(LookSpec::new(LOOK, Span::new(0.5, 0.0, 1.0, 1.0)))
 }
 

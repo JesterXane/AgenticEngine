@@ -317,11 +317,8 @@ fn no_layout_draws_nothing_and_a_switch_draws_the_new_layouts_controls() {
     assert_eq!(scene.len(), 5);
     controls.add_layout(
         "bare",
-        TouchLayout::new().stick(StickSpec::fixed(
-            MOVE,
-            Place::new((0.5, 0.5), (0.0, 0.0)),
-            20.0,
-        )),
+        TouchLayout::new()
+            .stick(StickSpec::fixed(MOVE, Place::new((0.5, 0.5), (0.0, 0.0)), 20.0).occasional()),
     );
     controls.set_layout("bare");
     scene.begin_step();
@@ -346,22 +343,18 @@ fn two_layouts_with_as_many_pieces_dont_blend_into_each_other() {
     controls.add_layout(
         "other",
         TouchLayout::new()
-            .button(ButtonSpec::new(
-                FIRE,
-                Place::new((0.0, 0.0), (0.0, 0.0)),
-                (30.0, 30.0),
-            ))
-            .button(ButtonSpec::new(
-                JUMP,
-                Place::new((0.0, 0.0), (40.0, 0.0)),
-                (30.0, 30.0),
-            ))
-            .stick(StickSpec::floating(
-                MOVE,
-                Span::FULL,
-                Place::new((1.0, 0.0), (0.0, 0.0)),
-                20.0,
-            )),
+            .button(
+                ButtonSpec::new(FIRE, Place::new((0.0, 0.0), (0.0, 0.0)), (30.0, 30.0))
+                    .occasional(),
+            )
+            .button(
+                ButtonSpec::new(JUMP, Place::new((0.0, 0.0), (40.0, 0.0)), (30.0, 30.0))
+                    .occasional(),
+            )
+            .stick(
+                StickSpec::floating(MOVE, Span::FULL, Place::new((1.0, 0.0), (0.0, 0.0)), 20.0)
+                    .occasional(),
+            ),
     );
     controls.set_layout("other");
     scene.begin_step();

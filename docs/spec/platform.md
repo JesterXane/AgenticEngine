@@ -138,9 +138,22 @@ Mine, not asked (hiding):
 - **The controls track the last device themselves** from the events passed through them, with the map's own rules (a release or a drifting pad stick is no use).
 - **A stick kept across a layout switch** keeps its opacity.
 
-Not built here (outside these crates, see "Needed elsewhere" in the M2 report): the host passing its events through the controls and calling `flush` before each step's frame.
+Step 5 of the design's plan, sizes in points (M2-Q9: points with a 44 pt floor, times M1's UI scale):
+- **The mapping:** `Viewport::point` is how many logical pixels a point is (see "Size fit"), and `TouchControls::set_viewport` takes it along with the view and its safe rectangle. So a 44 point button covers 44 points of screen at any fit and any logical size.
+- **The floor:** `MIN_FREQUENT_POINTS` is 44. `TouchLayout::too_small()` lists the frequent controls under it either way (a stick's size is its diameter), and `add_layout` refuses a layout that has any, with a panic that names them.
+- **Frequent or not:** buttons and sticks are frequent unless marked `.occasional()`.
 
-Tests: `tests/touch.rs` (logic through the `ActionMap`'s frames; what is drawn; hiding and fading; and two 600-step goldens, `golden_hash_of_a_scripted_two_thumb_session` and `golden_hash_of_hiding_and_fading`, placeholders until their first run). Not run.
+Proposed, waiting for the owner's answer:
+- **The floor is checked on the size as written,** before the player's UI scale. At UI scale 0.75 a 44 point control is drawn at 33 points. Whether the floor should also hold after the UI scale (and after the player's own resizing, step 6) is asked in the M2 report; nothing clamps at run time yet.
+- **Occasional controls have no floor.** Apple's guideline gives 28 points for less important controls (design M2.2); whether to enforce that is asked too.
+
+Mine, not asked (points):
+- **Refusing is a panic in `add_layout`,** like its other checks of a layout's values; `too_small()` lets a tool or a test ask first.
+- **`set_viewport` replaces a point set by hand** with the viewport's.
+
+Not built here (outside these crates, see "Needed elsewhere" in the M2 report): the host reading the window's scale factor and giving it to the viewport (`with_scale_factor`), the host passing its events through the controls, and calling `flush` before each step's frame.
+
+Tests: `tests/touch.rs` (logic through the `ActionMap`'s frames; what is drawn; hiding and fading; and two 600-step goldens, `golden_hash_of_a_scripted_two_thumb_session` and `golden_hash_of_hiding_and_fading`, placeholders until their first run; points and the 44 point check). Not run.
 
 ## Saves (`storage`)
 
@@ -198,5 +211,6 @@ Tests: `tests/save_slots.rs`. The itch.io embed device test (`docs/device-tests/
 - **Render size:** `render_scale` is the display scale capped at `max_scale`, so the render is crisp at the device pixels it covers but never larger. `render_size()` is at least 1x1. Past the cap, the render is stretched to fill `rect`, as in Meat Grinder.
 - **Coordinates:** `to_logical(x, y)` maps device pixels to logical coordinates (top-left origin, y down). Points on a bar fall outside the view and are not clamped. `length_to_logical` scales lengths, such as wheel deltas. An empty surface maps everything to 0 instead of NaN.
 - **Safe area** (track G, M1): `with_safe_area(surface, SafeArea)` takes the window's unobstructed insets in device pixels from the surface's edges and keeps, in `Viewport::safe` (logical `Insets`), the part reaching into the view past any bar, never more than the view. `safe_rect()` is where UI goes; art fills the view.
+- **Points** (track G, M2 step 5; `DECISIONS.md`, "Track G wave 2: M2 ...", sizes in points): `with_scale_factor(scale_factor)` takes the window's scale factor (device pixels per point: the browser's `devicePixelRatio`, winit's scale factor) and keeps, in `Viewport::point`, how many logical pixels a point is: `scale_factor / display_scale`. It is 1 until the host gives a factor, and stays 1 for a factor that isn't above 0 and finite or for an empty surface. Written test-first; not run. The host doesn't read the scale factor yet (engine-host, outside M2's crates).
 
-Tests: `tests/viewport.rs`, including Meat Grinder's `tests/display.test.js` cases.
+Tests: `tests/viewport.rs`, including Meat Grinder's `tests/display.test.js` cases, the safe area and points.

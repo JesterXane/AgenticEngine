@@ -403,3 +403,54 @@ fn a_surface_smaller_than_the_logical_size_falls_back_to_a_plain_fit() {
     assert_eq!(v.display_scale, 0.0);
     assert_eq!(v.render_size(), (320, 180));
 }
+
+// Points (track G, M2 step 5; `DECISIONS.md`, "Track G wave 2: M2 ...": sizes in points). A
+// point is a CSS pixel on the web: the window's scale factor is its size in device pixels.
+
+#[test]
+fn a_point_is_one_logical_pixel_until_the_host_gives_a_scale_factor() {
+    assert_eq!(fit(MEAT_GRINDER, 1920, 1080).point, 1.0);
+    assert_eq!(fit(WIDE, 2556, 1179).point, 1.0);
+}
+
+#[test]
+fn a_points_size_is_the_scale_factor_over_the_display_scale() {
+    // 960x540 filling 1920x1080: 2 device pixels per logical pixel.
+    let v = fit(MEAT_GRINDER, 1920, 1080);
+    assert_eq!(v.with_scale_factor(1.0).point, 0.5);
+    assert_eq!(v.with_scale_factor(2.0).point, 1.0);
+    assert_eq!(v.with_scale_factor(3.0).point, 1.5);
+    // A phone held sideways: 2556x1179 device pixels at 3 to the point, a 540-row view.
+    let phone = fit(WIDE, 2556, 1179).with_scale_factor(3.0);
+    assert!(near(phone.point, 3.0 / (1179.0 / 540.0)), "{}", phone.point);
+    // So 44 points are 132 device pixels there, whatever the game's logical size.
+    assert!(near(44.0 * phone.point * phone.display_scale, 132.0));
+}
+
+#[test]
+fn a_bad_scale_factor_or_an_empty_surface_leaves_a_point_at_one() {
+    let v = fit(MEAT_GRINDER, 1920, 1080);
+    for bad in [0.0, -2.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(v.with_scale_factor(bad).point, 1.0, "{bad}");
+    }
+    assert_eq!(fit(MEAT_GRINDER, 0, 0).with_scale_factor(2.0).point, 1.0);
+}
+
+#[test]
+fn the_safe_area_and_the_point_keep_each_other() {
+    let area = SafeArea {
+        top: 0,
+        right: 0,
+        bottom: 42,
+        left: 120,
+    };
+    let v = fit(MEAT_GRINDER, 1920, 1080)
+        .with_scale_factor(3.0)
+        .with_safe_area((1920, 1080), area);
+    assert_eq!(v.point, 1.5);
+    let w = fit(MEAT_GRINDER, 1920, 1080)
+        .with_safe_area((1920, 1080), area)
+        .with_scale_factor(3.0);
+    assert_eq!(v, w);
+    assert_eq!(w.safe.left, 60.0);
+}

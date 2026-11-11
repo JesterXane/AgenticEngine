@@ -71,6 +71,10 @@ pub struct Viewport {
     /// corners, home bars), in logical pixels: none until the host gives a safe area
     /// ([`Viewport::with_safe_area`]). Art fills the view; UI keeps to [`Viewport::safe_rect`].
     pub safe: Insets,
+    /// How many logical pixels a point is (a CSS pixel on the web): 1 until the host gives the
+    /// window's scale factor ([`Viewport::with_scale_factor`]). On-screen controls are sized
+    /// in points, so they are the same physical size whatever the game's logical size.
+    pub point: f64,
 }
 
 /// Distances in from each edge, in logical pixels.
@@ -145,6 +149,22 @@ impl Viewport {
                 right,
                 bottom,
                 left,
+            },
+            ..self
+        }
+    }
+
+    /// This view with the window's scale factor (device pixels per point: the browser's
+    /// `devicePixelRatio`, winit's scale factor): a point is that many device pixels, so
+    /// `scale_factor / display_scale` logical pixels. A factor that isn't above 0 and finite,
+    /// or an empty surface, leaves a point at 1 logical pixel.
+    pub fn with_scale_factor(self, scale_factor: f64) -> Viewport {
+        let usable = scale_factor.is_finite() && scale_factor > 0.0 && self.display_scale > 0.0;
+        Viewport {
+            point: if usable {
+                scale_factor / self.display_scale
+            } else {
+                1.0
             },
             ..self
         }
@@ -249,6 +269,7 @@ pub fn fit(fit: Fit, surface_width: u32, surface_height: u32) -> Viewport {
         display_scale,
         render_scale,
         safe: Insets::ZERO,
+        point: 1.0,
     }
 }
 
@@ -296,5 +317,6 @@ fn integer_fit(
         display_scale: k,
         render_scale: k,
         safe: Insets::ZERO,
+        point: 1.0,
     }
 }

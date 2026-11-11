@@ -1640,3 +1640,112 @@ fn golden_hash_of_hiding_and_fading() {
     let actual = state_hash(&hashes);
     assert_eq!(actual, 0, "actual: {actual:#018x}");
 }
+
+// Sizes in points and the 44 point floor (M2 step 5; design M2-Q9).
+
+#[test]
+fn a_44_point_button_covers_44_points_of_screen_whatever_the_fit() {
+    use engine_platform::viewport::{Fit, IntegerFill, fit};
+    let fixed = Fit::Fixed {
+        width: 960.0,
+        height: 540.0,
+        max_scale: 4.0,
+    };
+    let tall = Fit::FixedHeight {
+        height: 1080.0,
+        min_aspect: 4.0 / 3.0,
+        max_aspect: 21.0 / 9.0,
+        max_scale: 4.0,
+    };
+    let pixel_art = Fit::Integer {
+        width: 320.0,
+        height: 180.0,
+        fill: IntegerFill::Bars,
+    };
+    // The fit, the surface in device pixels, and the window's scale factor (device pixels
+    // per point).
+    let cases = [
+        (fixed, (1920, 1080), 1.0),
+        (fixed, (1920, 1080), 2.0),
+        (tall, (2556, 1179), 3.0),
+        (pixel_art, (1920, 1200), 1.5),
+    ];
+    for (shape, (width, height), scale_factor) in cases {
+        let viewport = fit(shape, width, height).with_scale_factor(scale_factor);
+        let mut controls = TouchControls::new(TouchConfig::new(STEP));
+        controls.set_viewport(&viewport);
+        controls.add_layout(
+            "play",
+            TouchLayout::new().button(ButtonSpec::new(
+                FIRE,
+                Place::new((1.0, 1.0), (0.0, 0.0)),
+                (44.0, 44.0),
+            )),
+        );
+        controls.set_layout("play");
+        let area = controls.area(0).unwrap();
+        let on_screen = area.width * viewport.display_scale;
+        assert!(
+            (on_screen - 44.0 * scale_factor).abs() < 1e-9,
+            "{shape:?} at {scale_factor}: {on_screen} device pixels"
+        );
+    }
+}
+
+#[test]
+fn the_check_lists_frequent_controls_under_44_points() {
+    let place = Place::new((0.0, 0.0), (0.0, 0.0));
+    let layout = TouchLayout::new()
+        .button(ButtonSpec::new(FIRE, place, (43.0, 60.0)))
+        .button(ButtonSpec::new(JUMP, place, (44.0, 44.0)))
+        .button(ButtonSpec::new(CROUCH, place, (20.0, 20.0)).occasional())
+        .stick(StickSpec::fixed(MOVE, place, 21.0))
+        .stick(StickSpec::fixed(MOVE, place, 22.0))
+        .stick(StickSpec::fixed(MOVE, place, 10.0).occasional())
+        .look(LookSpec::new(LOOK, Span::FULL));
+    assert_eq!(
+        layout.too_small(),
+        [
+            TooSmall {
+                index: 0,
+                id: FIRE,
+                size: (43.0, 60.0)
+            },
+            // A stick's size is its diameter.
+            TooSmall {
+                index: 3,
+                id: MOVE,
+                size: (42.0, 42.0)
+            },
+        ]
+    );
+    assert_eq!(walk().too_small(), []);
+    assert_eq!(MIN_FREQUENT_POINTS, 44.0);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[should_panic(expected = "at least 44 points")]
+fn a_small_frequent_control_is_refused() {
+    controls().add_layout(
+        "bad",
+        TouchLayout::new().button(ButtonSpec::new(
+            FIRE,
+            Place::new((0.0, 0.0), (0.0, 0.0)),
+            (40.0, 40.0),
+        )),
+    );
+}
+
+#[test]
+fn an_occasional_control_may_be_small() {
+    let mut controls = controls();
+    controls.add_layout(
+        "small",
+        TouchLayout::new().button(
+            ButtonSpec::new(FIRE, Place::new((0.0, 0.0), (0.0, 0.0)), (28.0, 28.0)).occasional(),
+        ),
+    );
+    controls.set_layout("small");
+    assert_eq!(controls.area(0), Some(Area::new(0.0, 0.0, 28.0, 28.0)));
+}

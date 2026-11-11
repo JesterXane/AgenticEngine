@@ -160,6 +160,9 @@ pub struct StickSpec {
     pub radius: f64,
     /// The dead zone, as a part of the radius in [0, 1).
     pub dead_zone: f64,
+    /// Used all the time (the default): its diameter must be at least
+    /// [`MIN_FREQUENT_POINTS`].
+    pub frequent: bool,
 }
 
 impl StickSpec {
@@ -172,6 +175,7 @@ impl StickSpec {
             zone,
             radius,
             dead_zone: DEFAULT_DEAD_ZONE,
+            frequent: true,
         }
     }
 
@@ -195,6 +199,26 @@ impl StickSpec {
         self.dead_zone = dead_zone;
         self
     }
+
+    /// Not a frequent control: the size floor doesn't apply.
+    pub fn occasional(mut self) -> StickSpec {
+        self.frequent = false;
+        self
+    }
+}
+
+/// The smallest a frequent control may be, in points each way: Apple's Human Interface
+/// Guidelines give frequent game controls "a minimum size of 44x44 pt" (design
+/// `docs/design/g-controls-fpview.md`, M2.2, source S1).
+pub const MIN_FREQUENT_POINTS: f64 = 44.0;
+
+/// A frequent control under [`MIN_FREQUENT_POINTS`]: its place in the layout, its virtual id,
+/// and its size in points (a stick's is its diameter).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TooSmall {
+    pub index: usize,
+    pub id: u32,
+    pub size: (f64, f64),
 }
 
 /// How a button holds its action.
@@ -216,6 +240,8 @@ pub struct ButtonSpec {
     pub hold: Hold,
     /// Whether a finger that slides onto it presses it (off by default).
     pub slide_on: bool,
+    /// Used all the time (the default): it must be at least [`MIN_FREQUENT_POINTS`] each way.
+    pub frequent: bool,
 }
 
 impl ButtonSpec {
@@ -227,7 +253,14 @@ impl ButtonSpec {
             size,
             hold: Hold::Hold,
             slide_on: false,
+            frequent: true,
         }
+    }
+
+    /// Not a frequent control (a pause or map button, say): the size floor doesn't apply.
+    pub fn occasional(mut self) -> ButtonSpec {
+        self.frequent = false;
+        self
     }
 
     pub fn toggle(mut self) -> ButtonSpec {
@@ -286,6 +319,25 @@ impl TouchLayout {
     pub fn look(mut self, look: LookSpec) -> TouchLayout {
         self.controls.push(Control::Look(look));
         self
+    }
+
+    /// The frequent controls smaller than [`MIN_FREQUENT_POINTS`] either way, as written in
+    /// the layout (before the player's UI scale). [`TouchControls::add_layout`] refuses a
+    /// layout that has any.
+    pub fn too_small(&self) -> Vec<TooSmall> {
+        self.controls
+            .iter()
+            .enumerate()
+            .filter_map(|(index, control)| {
+                let (id, size, frequent) = match *control {
+                    Control::Button(b) => (b.id, b.size, b.frequent),
+                    Control::Stick(s) => (s.id, (2.0 * s.radius, 2.0 * s.radius), s.frequent),
+                    Control::Look(_) => return None,
+                };
+                let small = size.0 < MIN_FREQUENT_POINTS || size.1 < MIN_FREQUENT_POINTS;
+                (frequent && small).then_some(TooSmall { index, id, size })
+            })
+            .collect()
     }
 }
 
@@ -608,13 +660,15 @@ impl TouchControls {
         self.safe = safe;
     }
 
-    /// [`TouchControls::set_view`] from the host's viewport.
+    /// [`TouchControls::set_view`] and [`TouchControls::set_point`] from the host's viewport:
+    /// the view, its safe rectangle, and how big a point is in it.
     pub fn set_viewport(&mut self, viewport: &Viewport) {
         let (x, y, width, height) = viewport.safe_rect();
         self.set_view(
             Area::new(0.0, 0.0, viewport.width, viewport.height),
             Area::new(x, y, width, height),
         );
+        self.set_point(viewport.point);
     }
 
     /// How many logical pixels a point is (1 until told). A value that isn't above 0 and
@@ -663,6 +717,12 @@ impl TouchControls {
                 Control::Look(_) => {}
             }
         }
+        let small = layout.too_small();
+        assert!(
+            small.is_empty(),
+            "a frequent touch control must be at least 44 points each way (mark a rarely used \
+             one occasional): {small:?}"
+        );
         if self.current.as_deref() == Some(name) {
             self.retarget(layout.controls.clone());
         }
