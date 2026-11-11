@@ -40,6 +40,7 @@ pub mod shafts;
 pub mod shapes;
 pub mod smear;
 pub mod sort;
+pub mod spectacle;
 pub mod sway;
 pub mod text;
 pub mod timing;

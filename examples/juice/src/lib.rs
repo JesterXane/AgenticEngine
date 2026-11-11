@@ -353,3 +353,71 @@ pub fn fire_scene(time: f64, lights: bool) -> (Scene, [NodeId; 2]) {
     );
     (scene, [w, f])
 }
+
+/// When the spectacle scene's explosion and hit go off (`DECISIONS.md`, "3c step 7, spectacle
+/// presets"): just before the shots' times.
+pub const BLAST_AT: f64 = 3.2;
+pub const HIT_AT: f64 = 4.0;
+
+/// Where the orb circles: its centre and radius.
+pub const ORBIT: ((f64, f64), f64) = ((360.0, 90.0), 40.0);
+
+/// The orb's place at scene time `t`: once round its orbit every 2 seconds.
+pub fn orb_at(t: f64) -> Transform {
+    let a = std::f64::consts::PI * t;
+    let ((cx, cy), r) = ORBIT;
+    Transform::at(
+        cx + r * engine_core::math::cos(a),
+        cy + r * engine_core::math::sin(a),
+    )
+}
+
+/// The four spectacle presets at scene time `time`: an explosion over a floor, a hit on the
+/// ground, a fire, and a magic orb circling (stepped at 60 a second for half a second up to
+/// `time`, so its trail has a history). Untoned and undithered, in the dark.
+pub fn spectacle_scene(time: f64) -> Scene {
+    use engine_render::spectacle::{
+        Explosion, Fire, Impact, Magic, Place, explosion, fire, impact, magic,
+    };
+    let mut scene = Scene::new();
+    scene
+        .teleport_finish(Finish {
+            tone_map: false,
+            dither: false,
+            ..Finish::DEFAULT
+        })
+        .expect("a valid finish");
+    scene.teleport_view(View::new((VIEW.0 / 2.0, VIEW.1 / 2.0), 1.0));
+    explosion(
+        &mut scene,
+        Place::world((120.0, 160.0), 0),
+        BLAST_AT,
+        &Explosion::default(),
+    );
+    impact(
+        &mut scene,
+        Place::world((300.0, 250.0), 0),
+        HIT_AT,
+        &Impact::default(),
+    );
+    fire(
+        &mut scene,
+        Place::world((420.0, 250.0), 0),
+        &Fire::default(),
+    );
+    let start = time - 0.5;
+    scene.teleport_time(start);
+    let orb = magic(
+        &mut scene,
+        Place::world((0.0, 0.0), 1),
+        &Magic::default(),
+    );
+    scene.teleport(orb.nodes[0], orb_at(start));
+    for step in 1..=30 {
+        let at = start + step as f64 / 60.0;
+        scene.begin_step();
+        scene.set_time(at);
+        scene.set_transform(orb.nodes[0], orb_at(at));
+    }
+    scene
+}

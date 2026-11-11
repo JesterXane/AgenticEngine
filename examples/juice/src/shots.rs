@@ -315,6 +315,50 @@ fn run() -> Result<(), String> {
             println!("{path}");
         }
     }
+    // The spectacle presets (`DECISIONS.md`, "3c step 7, spectacle presets"): every particle
+    // item, ribbon and trail the frame holds, checked against the CPU as the others are.
+    // Off the fire's 1/120 s births: on them a flame born exactly at the frame is a knife edge
+    // between the CPU's f64 and the GPU's f32 (seen at 3.25, 3.6, 4.05 and 4.4 s).
+    for time in [3.2513, 3.6013, 4.0513, 4.4013] {
+        let scene = juice::spectacle_scene(time);
+        let frame = scene.frame(1.0, VIEW);
+        renderer.render(&gpu, &frame, VIEW, &target, Color::BLACK);
+        let rgba = block_on(read_rgba(&gpu, &target))?;
+        let (mut drawn, mut checked, mut stray, mut items) = (0, 0, 0, 0);
+        for item in &frame.world.items {
+            let shapes = item_shapes(item, item.time);
+            if shapes.is_empty() {
+                continue;
+            }
+            items += 1;
+            let inside =
+                |(x, y): (f64, f64)| x >= 0.0 && y >= 0.0 && x < size.0 as f64 && y < size.1 as f64;
+            for s in &shapes {
+                // Shapes under 2 pixels across may miss their middle pixel's samples: they are
+                // checked for strays only.
+                if inside(s.middle()) && s.bright * 255.0 >= 3.0 * LIT as f32 && s.r >= 1.0 {
+                    checked += 1;
+                    let (x, y) = s.middle();
+                    drawn += usize::from(lit(&rgba, x as usize, y as usize));
+                }
+            }
+            let mut alone = frame.clone();
+            alone.world.items.retain(|i| i.node == item.node);
+            renderer.render(&gpu, &alone, VIEW, &target, Color::BLACK);
+            let own = block_on(read_rgba(&gpu, &target))?;
+            for y in 0..size.1 as usize {
+                for x in 0..size.0 as usize {
+                    let p = (x as f64 + 0.5, y as f64 + 0.5);
+                    if lit(&own, x, y) && !shapes.iter().any(|s| s.distance(p) <= s.r + 1.5) {
+                        stray += 1;
+                    }
+                }
+            }
+        }
+        let path = format!("{folder}/spectacle-{time}s.png");
+        std::fs::write(&path, Image::new(size, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
+        println!("{path}: {items} items, {drawn} of {checked} drawn, {stray} stray pixels");
+    }
     Ok(())
 }
 
@@ -326,4 +370,63 @@ fn main() -> std::process::ExitCode {
             std::process::ExitCode::FAILURE
         }
     }
+}
+
+/// What the CPU says `item` draws at `time`, in device pixels (world units are logical pixels in
+/// these scenes): each particle a dot or splat, each ribbon piece and node trail its segments.
+fn item_shapes(item: &engine_render::scene::DrawItem, time: f64) -> Vec<Shape> {
+    use engine_render::scene::Visual;
+    let device = |p: (f64, f64)| {
+        let (x, y) = item.transform.apply(p);
+        (x * SCALE, y * SCALE)
+    };
+    let segment = |pair: &[engine_render::particles::RibbonPoint], place: &dyn Fn(_) -> _| {
+        let (a, b) = (place(pair[0].position), place(pair[1].position));
+        let bright = |c: Color| c.r.max(c.g).max(c.b);
+        (a != b).then(|| Shape {
+            a,
+            b,
+            r: pair[0].width.max(pair[1].width) * SCALE / 2.0,
+            bright: bright(pair[0].color).min(bright(pair[1].color)),
+        })
+    };
+    let mut shapes = Vec::new();
+    if let Some(t) = &item.trail {
+        // A trail's points are in the pass's space already.
+        let pass = |p: (f64, f64)| (p.0 * SCALE, p.1 * SCALE);
+        shapes.extend(t.points.windows(2).filter_map(|w| segment(w, &pass)));
+    }
+    let Visual::Particles(e) = item.visual else {
+        return shapes;
+    };
+    let chain: Vec<_> = std::iter::once(e)
+        .chain(item.ancestors.iter().copied())
+        .collect();
+    let Ok(levels) = plan(&chain) else {
+        return shapes;
+    };
+    for slot in 0..levels[0].slots {
+        if e.ribbon.is_some() {
+            if let Some(points) = ribbon_in(&chain, &levels, slot, time) {
+                shapes.extend(points.windows(2).filter_map(|w| segment(w, &device)));
+            }
+            continue;
+        }
+        let Some(p) = particle_in(&chain, &levels, slot, time) else {
+            continue;
+        };
+        // A splat or streak reaches half its length from its middle.
+        let speed = (p.velocity.0 * p.velocity.0 + p.velocity.1 * p.velocity.1).sqrt();
+        let reach = p
+            .splat
+            .map_or(p.size + speed * e.streak, |s| s.extent(p.size).0);
+        let at = device(p.position);
+        shapes.push(Shape {
+            a: at,
+            b: at,
+            r: reach * SCALE / 2.0,
+            bright: p.color.r.max(p.color.g).max(p.color.b),
+        });
+    }
+    shapes
 }

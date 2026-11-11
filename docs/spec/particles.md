@@ -217,6 +217,35 @@ only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no
   levels, as in 3c step 3) flipped back with the changed sum; the other scenes are
   byte-identical.
 
+## Spectacle presets (3c step 7)
+
+`DECISIONS.md`, "3c step 7, spectacle presets"; `engine_render::spectacle`.
+
+- **One call** adds an effect's nodes under a group root at a `Place { pass, parent, layer, at }`
+  and returns a `Spectacle { nodes, kick, ends }`: its nodes (the root first, to move or
+  remove), its `Kick { trauma, flash: ScreenFlash, hitstop, node_flash }` for the game to apply
+  this step, and the scene time its last particle is gone (none for one that loops).
+- **`explosion(scene, place, now, &Explosion)`:** a one-shot hot core (with fire lights), a
+  ring of streaking sparks, embers that bounce once on a floor below it and splat, and smoke;
+  trauma, a screen flash in its hot colour and a short hitstop.
+- **`impact(scene, place, now, &Impact)`:** a small one-shot spark burst off the struck
+  surface (along its normal), which splat when they fall back onto it; a white flash for the
+  struck node (`Kick::node_flash`), a little trauma and a tiny hitstop.
+- **`fire(scene, place, &Fire)`:** looping flames (with fire lights), rising embers and smoke
+  behind; no kicks, no end.
+- **`magic(scene, place, &Magic)`:** a glowing orb (soft particles) with a node trail on its
+  root, and sparkles bursting from the glow's particles (a birth burst), each a short particle
+  trail; the game moves its root. Its particles live in its space, so they travel with it.
+- **Settings:** a struct each with `Default` (seed, sizes, colours, counts, the extras on or off,
+  the kicks). Every value is my choice, tuned by eye in `examples/juice`.
+- **Checked on the RTX 5070 Ti:** `juice-shots` renders `juice::spectacle_scene` (all four:
+  an explosion going off at 3.2 s, a hit at 4.0 s, a fire, and an orb circling) at four times
+  off the fire's 1/120 s births, and checks every item's particles, ribbons and trail against the
+  CPU as for the firework: everything at least 2 pixels across drawn, 0 stray pixels. (At times
+  on the births, one flame born exactly at the frame was a knife edge between f64 and f32;
+  shapes under 2 pixels may miss their middle pixel's samples, so they are checked for strays
+  only.)
+
 ## Drawing (step 2)
 
 - **`Visual::Particles(Emitter)`**, a node's visual: its particles in its space. Batching gives one
