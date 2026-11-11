@@ -223,8 +223,23 @@ Source for the visual half, opened again on Nov 11: Rosenthal et al., "Revealing
 
 Tests: `tests/alarm.rs`.
 
+### Local avoidance (`steer`, step 13, M13-Q8 A)
+
+- **`avoid_collisions(pos, &vehicle, &others, clearance, seconds)`** is [P2]'s unaligned collision avoidance. From the two velocities as they are now, it works out when each neighbour makes its nearest approach. A neighbour is a threat when that time is ahead, within `seconds`, and the two would then be closer than `clearance`. The soonest threat is steered away from at top speed. Zero when nothing threatens.
+    - [P2]: the character "determines (based on current velocities) when and where the two will make their nearest approach", then "will steer laterally to turn away from the potential collision" and "also accelerate forward or decelerate backwards".
+- **With the path follower:** the budget takes `avoid_collisions` first, then `flock(..).separation`, then `match_velocity(&vehicle, velocity)` for the follower's `Steer::Move(velocity)`. The follower reads only the walker's position, so it still returns `Repath` when a walker stops making progress.
+- **ORCA is not built** (M13-Q8 C: later, if renders show walkers jostling; a port would need the owner's approval).
+
+**Mine, not asked:**
+- **One direction for both of [P2]'s moves:** the steering points from where the neighbour would be to where the vehicle would be at the nearest approach. Its sideways part turns away; its forward or backward part speeds up to pass in front or slows to pass behind.
+- **A dead-on meeting** (a nearest approach under a billionth of the clearance) is dodged to the vehicle's own `side()`, so two walkers meeting head on go opposite ways.
+- `clearance` is one number for all neighbours (the two radii plus any margin), since a `Neighbor` carries no size. A nearest approach exactly at the clearance is not a threat.
+- Equal times go to the earlier neighbour in the list, which `nearest` sorts by distance, then key.
+
+Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a doorway in a `NavGrid`, with a control run without avoidance; its shut-door test moves an M8 `Actor` against a `Solids` box until the follower asks for a new path.
+
 ## Open
 
 - **Flow fields:** decided for later (Dijkstra maps, "away" fields). Not built.
-- **Local avoidance** for moving obstacles is decided alongside repaths. It belongs with M13's steering (wave 2), so only the repath half is built.
+- **Local avoidance** for moving obstacles is built in M13's steering (step 13, above), alongside the follower's repath.
 - **Demos** (M11 step 8, M12 step 8): debug views, native and web. They need real renders, so they wait until tests may run.

@@ -7,15 +7,19 @@
 //!   [`evade`], [`arrive`], [`wander`] and [`avoid_obstacles`];
 //! - a priority [`Budget`] to combine them (M13-Q7 C);
 //! - flocks as boids steering by their k [`nearest`] neighbours ([`flock`]), and herds
-//!   following a lead animal ([`follow_leader`]) (M13-Q6 D).
+//!   following a lead animal ([`follow_leader`]) (M13-Q6 D);
+//! - local avoidance of moving neighbours: separation plus unaligned collision avoidance
+//!   ([`avoid_collisions`]) (M13-Q8 A).
 //!
 //! The game moves its animals itself: a vehicle gives a velocity, which the game feeds to M8's
 //! `move_x` and `move_y`. Details: `docs/spec/behavior.md`.
 
+mod avoid;
 mod behaviors;
 mod flock;
 mod vehicle;
 
+pub use avoid::avoid_collisions;
 pub use behaviors::{
     Obstacle, Wander, WanderSettings, arrive, avoid_obstacles, evade, flee, match_velocity,
     predict, pursue, seek, wander,
