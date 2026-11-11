@@ -6,7 +6,7 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
 
-From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Step 11 part 1: `cargo test -p engine-minds`, 314 passed (census 7, on its first run after the refactor). Step 11 part 2: `cargo test -p engine-minds`, 335 passed (tiers 21 on its first run). Step 12: `cargo test -p engine-minds`, 357 passed (episodes 22 on its first run). Step 13, on the owner's go-ahead for these two: `cargo test -p engine-ecs --test gpu_node`, 16 passed, and `cargo test -p engine-minds-nn --features gpu --test gpu_node`, 1 passed on the RTX 5070 Ti, both on their first run. Not run: the WebAssembly builds of any of these tests.
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Step 11 part 1: `cargo test -p engine-minds`, 314 passed (census 7, on its first run after the refactor). Step 11 part 2: `cargo test -p engine-minds`, 335 passed (tiers 21 on its first run). Step 12: `cargo test -p engine-minds`, 357 passed (episodes 22 on its first run). Step 13, on the owner's go-ahead for these two: `cargo test -p engine-ecs --test gpu_node`, 16 passed, and `cargo test -p engine-minds-nn --features gpu --test gpu_node`, 1 passed on the RTX 5070 Ti, both on their first run. Step 14, the networks: `cargo test -p engine-minds-nn --test nets`, 20 passed on its first run, and with `--features gpu`, 21 passed. Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -602,6 +602,35 @@ Tests: `engine/minds/tests/episodes.rs`.
 **Not built:** the governor that moves work back to the CPU when jobs wait too long; any Living Minds system that queues a job (the first networks are Phase 2); estimates from a device benchmark (step 14).
 
 Tests: `engine/ecs/tests/gpu_node.rs` (16, a stand-in device) and `engine/minds-nn/tests/gpu_node.rs` (1, a real GPU, `--features gpu`).
+
+## Mind networks (`engine-minds-nn`, `nets`, Phase 0 step 14)
+
+**Decided** Nov 11 (`DECISIONS.md`, "Living Minds mind networks, step 14"). The owner settled the networks' open shapes so the benchmark times the real architecture. **Shapes only:** the weights are random, nothing is trained until Phase 2, and no game system reads a network yet.
+
+| Network | Shape | Weights (Burn's count, pinned by a test) |
+| --- | --- | --- |
+| Perception encoder | Linear 32 → 64; one block at 64 wide (self-attention with 4 heads, feed-forward 64 → 128 → 64 with GELU, two layer norms applied first); the mean over the percepts present | 35,584, plus 8 per kind |
+| Mind core | GRU 98 → 128 | 87,552 |
+| Decision policy | MLP 176 → 256 → 128 | 78,208 |
+| Candidate embedding | Linear 44 → 128; a score is the candidate's 128 values dotted with the policy's | 5,760, plus 16 per affordance |
+| Salience net | MLP 64 → 96 → 40 → 3, each output squashed to 0–1 | 10,243, plus 8 per event kind and 8 for a one-off |
+
+That is 217,347 weights before the learned vectors, against the spec's "about 222K".
+
+- **Inputs** are tensors whose columns `nets.rs` names in the order decided, on its constants: a percept's 24 described values and its kind's learned vector (8); an NPC's 33 feelings (drives, moods, traits, the feeling about its region); the 15 other values of the policy's context; a candidate's 28 described values and its affordance's learned vector (16); an event's 56 described values and its kind's learned vector (8).
+- **The mind core's input is 98 values,** not the spec's 128: the 30 unassigned inputs are gone.
+- **An empty percept slot** is masked out of the attention and of the mean, so its contents don't matter. An NPC that perceives nothing gets a summary of zeros.
+- **A learned vector's table** takes a row number. For kinds and affordances, one past the last row means "none" and gives zeros; an affordance's vector counts only for a candidate that offers one. The event table's last row is a one-off's.
+- **`MindNets::seeded(tables, seed, &device)`** builds all five with every weight made at once, so a seed gives the same networks whatever runs afterwards. Burn otherwise makes a layer's weights when first used. `MindNets::tick` runs the encoder, the core, then the policy scoring the candidates from the new state.
+- **The salience net does nothing yet.** The events document's salience stays the rule (step 12) and is one of the net's inputs.
+
+**My judgment, not asked:**
+- **ReLU between the layers** of the policy and salience MLPs. The owner approved GELU only inside the encoder's block.
+- **Burn's default starting weights** for every layer. They are replaced by training.
+- **Building the inputs from a world is not here.** How each "scaled" value is scaled, and the system that fills these tensors from components, come with Phase 2, when a network first runs in a game.
+- **The CPU backend's seed is one for the whole process** (`burn-flex` 0.22.1, `backend.rs`, its `SEED` static), so networks must not be built on two threads at once. The tests take a lock.
+
+Tests: `engine/minds-nn/tests/nets.rs` (20, and 1 more with `--features gpu`: the same weights moved to the GPU give the same tick as the CPU, to within a ten-thousandth for the state and a thousandth for the scores).
 
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 

@@ -7,6 +7,8 @@
 
 use burn::tensor::Device;
 
+pub mod nets;
+
 /// The device that runs a network on the CPU, on every target: Burn's pure-Rust Flex backend.
 ///
 /// It names Flex because Burn's default device is the first backend compiled in, GPU ones first
