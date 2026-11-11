@@ -3,9 +3,9 @@
 
 use crate::Error;
 use crate::bible::{
-    Approval, Bible, Check, Class, Date, Domain, Exemplar, Field, ForbiddenWork, Kind, Metric,
-    Note, Override, Place, Record, Rule, Srgb8, Status, Style, Term, TextKind, TextRule, Value,
-    FORMAT_VERSION,
+    Approval, Bible, Check, Class, Date, Domain, Exemplar, FORMAT_VERSION, Field, ForbiddenWork,
+    Kind, Metric, Note, Override, Place, Record, Rule, Srgb8, Status, Style, Term, TextKind,
+    TextRule, Value,
 };
 use crate::doc::{Entry, Item, Table};
 use std::collections::BTreeMap;
@@ -247,7 +247,10 @@ fn record(f: &mut Fields<'_>, id: String, text_only: bool) -> Result<Record, Err
         None => None,
         Some(e) => Some(Date::parse(string(e, "decided")?).map_err(|m| Error::at(e.line, m))?),
     };
-    let decision = f.take("decision").map(|e| text(e, "decision")).transpose()?;
+    let decision = f
+        .take("decision")
+        .map(|e| text(e, "decision"))
+        .transpose()?;
     let approval = match (decided, decision) {
         (Some(decided), Some(decision)) => Some(Approval { decided, decision }),
         (None, None) => None,
@@ -329,9 +332,7 @@ fn value(e: &Entry, kind: Kind) -> Result<Value, Error> {
     };
     match kind {
         Kind::Fraction => Ok(Value::Number(unit(number(e, "value")?)?)),
-        Kind::NonNegative | Kind::Distance => {
-            Ok(Value::Number(non_negative(number(e, "value")?)?))
-        }
+        Kind::NonNegative | Kind::Distance => Ok(Value::Number(non_negative(number(e, "value")?)?)),
         Kind::UnitRange => range(&unit),
         Kind::NonNegativeRange => range(&non_negative),
         Kind::Flag => match e.item {
@@ -377,14 +378,21 @@ fn value(e: &Entry, kind: Kind) -> Result<Value, Error> {
 }
 
 fn tolerance(e: &Entry, kind: Kind) -> Result<f64, Error> {
-    if kind == Kind::Flag {
-        return Err(Error::at(e.line, "a yes/no rule takes no `tolerance`"));
-    }
     let t = number(e, "tolerance")?;
     if t < 0.0 {
         return Err(Error::at(
             e.line,
             format!("`tolerance` must be at least 0, not {t}"),
+        ));
+    }
+    // On a yes/no rule the tolerance is how much of the image may break it (`DECISIONS.md`,
+    // 2026-11-11, "Track G, M15 open points": pure black and pure white allow a share).
+    if kind == Kind::Flag && t > 1.0 {
+        return Err(Error::at(
+            e.line,
+            format!(
+                "`tolerance` on a yes/no rule is a share of the image, so it must be at most 1, not {t}"
+            ),
         ));
     }
     if matches!(kind, Kind::Fraction | Kind::UnitRange) && t > 1.0 {
@@ -409,7 +417,10 @@ fn rule_fields(f: &mut Fields<'_>, id: String, kind: Kind) -> Result<Rule, Error
             ),
         ));
     }
-    let tolerance = f.take("tolerance").map(|e| tolerance(e, kind)).transpose()?;
+    let tolerance = f
+        .take("tolerance")
+        .map(|e| tolerance(e, kind))
+        .transpose()?;
     let metric = match f.take("metric") {
         Some(e) if kind.takes_metric() => {
             let s = string(e, "metric")?;
@@ -563,18 +574,15 @@ fn text_rule(t: &Table, line: usize, domain: Domain, ids: &mut Ids) -> Result<Te
     })
 }
 
-fn domain_table(
-    bible: &mut Bible,
-    ids: &mut Ids,
-    domain: Domain,
-    e: &Entry,
-) -> Result<(), Error> {
+fn domain_table(bible: &mut Bible, ids: &mut Ids, domain: Domain, e: &Entry) -> Result<(), Error> {
     let t = table(e, domain.name())?;
     if domain == Domain::Ui {
         if let Some((key, entry)) = by_line(t).first() {
             return Err(Error::at(
                 entry.line,
-                format!("the `ui` domain is reserved: nothing in it is decided yet, so `{key}` can't be set"),
+                format!(
+                    "the `ui` domain is reserved: nothing in it is decided yet, so `{key}` can't be set"
+                ),
             ));
         }
         return Ok(());
@@ -690,10 +698,7 @@ fn overrides(bible: &mut Bible, e: &Entry) -> Result<(), Error> {
         let rule_entry = f.require("rule")?;
         let field = override_field(string(rule_entry, "rule")?, rule_entry.line)?;
         let Some(reason_entry) = f.take("reason") else {
-            return Err(Error::at(
-                line,
-                "an override needs a `reason`, for the log",
-            ));
+            return Err(Error::at(line, "an override needs a `reason`, for the log"));
         };
         let reason = text(reason_entry, "reason")?;
         let rule = rule_fields(&mut f, field.key().to_string(), field.kind())?;
@@ -755,7 +760,10 @@ fn exemplars(bible: &mut Bible, e: &Entry) -> Result<(), Error> {
         if let Some(first) = bible.exemplars.iter().find(|x| x.path == path) {
             return Err(Error::at(
                 path_entry.line,
-                format!("the exemplar `{path}` is already listed (line {})", first.line),
+                format!(
+                    "the exemplar `{path}` is already listed (line {})",
+                    first.line
+                ),
             ));
         }
         let sha_entry = f.require("sha256")?;
@@ -819,7 +827,10 @@ fn styles(e: &Entry) -> Result<Vec<Style>, Error> {
     if styles.is_empty() {
         return Err(Error::at(
             e.line,
-            format!("`styles` must name the looks the bible uses ({})", Style::names()),
+            format!(
+                "`styles` must name the looks the bible uses ({})",
+                Style::names()
+            ),
         ));
     }
     Ok(styles)

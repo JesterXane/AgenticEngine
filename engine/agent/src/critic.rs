@@ -390,13 +390,21 @@ pub fn pixel_report(
         let rule = found.rule;
         let key = field.path();
         let percent = share * 100.0;
+        // The rule's tolerance is the share of the image it allows. With none, any at all counts.
+        let allowed = rule.tolerance.unwrap_or(0.0);
         match rule.value {
-            // A yes/no rule takes no tolerance: any at all counts.
-            Some(Value::Flag(true)) if share > 0.0 => add(
+            Some(Value::Flag(true)) if share > allowed => add(
                 field,
                 rule,
                 outcome(&rule.record),
-                format!("{percent:.2}% of the image is {name}, which `{key}` rules out"),
+                if allowed > 0.0 {
+                    format!(
+                        "{percent:.2}% of the image is {name}, above the {:.2}% `{key}` allows",
+                        allowed * 100.0
+                    )
+                } else {
+                    format!("{percent:.2}% of the image is {name}, which `{key}` rules out")
+                },
             ),
             None => add(
                 field,

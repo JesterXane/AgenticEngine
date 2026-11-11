@@ -338,6 +338,48 @@ fn pure_black_and_white_fail_only_where_the_rule_says_none() {
 }
 
 #[test]
+fn a_pure_black_or_white_rule_with_a_tolerance_allows_that_share_of_the_image() {
+    // `DECISIONS.md`, 2026-11-11, "Track G, M15 open points": the two rules allow a share of
+    // the image in place of none. The share is the rule's tolerance.
+    let rules = |black: f64, white: f64| {
+        bible(&format!(
+            "[palette]\nno_pure_black = {{ value = true, tolerance = {black:?}, status = \"approved\", check = \"pixel\", {DECIDED} }}\nno_pure_white = {{ value = true, tolerance = {white:?}, status = \"approved\", check = \"pixel\", {DECIDED} }}\n"
+        ))
+    };
+    // Half a percent of each.
+    let picture = image(&[(BLACK, 255, 1), (GREY, 255, 198), (WHITE, 255, 1)]);
+    let within = pixel_report(&rules(0.006, 0.006), &Target::default(), &picture).unwrap();
+    assert!(within.report.findings.is_empty(), "{:?}", within.report);
+    assert_eq!(within.stats.pure_black, 0.005);
+
+    let over = pixel_report(&rules(0.004, 0.006), &Target::default(), &picture).unwrap();
+    let found: Vec<(Outcome, &str)> = over
+        .report
+        .findings
+        .iter()
+        .map(|f| (f.outcome, f.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            Outcome::Fail,
+            "0.50% of the image is pure black (#000000), above the 0.40% `palette.no_pure_black` allows"
+        )]
+    );
+    let over = pixel_report(&rules(0.006, 0.001), &Target::default(), &picture).unwrap();
+    assert_eq!(
+        over.report.findings[0].message,
+        "0.50% of the image is pure white (#ffffff), above the 0.10% `palette.no_pure_white` allows"
+    );
+    // A tolerance of nothing is the old rule, in the old words.
+    let none = pixel_report(&rules(0.0, 0.006), &Target::default(), &picture).unwrap();
+    assert_eq!(
+        none.report.findings[0].message,
+        "0.50% of the image is pure black (#000000), which `palette.no_pure_black` rules out"
+    );
+}
+
+#[test]
 fn the_palette_share_is_measured_against_the_palette_or_the_places_script() {
     let text = format!(
         "[palette]\nnear = {{ value = 0.02, status = \"proposed\", check = \"pixel\" }}\nshare_within = {{ value = 0.9, tolerance = 0.03, status = \"approved\", check = \"pixel\", {DECIDED} }}\n\n[[palette.color]]\nid = \"red\"\nvalue = \"#ff0000\"\nstatus = \"proposed\"\ncheck = \"exact\"\n\n[places.sea]\nscript = {{ value = [\"#0000ff\"], status = \"proposed\", check = \"pixel\" }}\n\n[places.shore]\nscript = {{ status = \"pending\", check = \"pixel\" }}\n"

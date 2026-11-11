@@ -39,7 +39,16 @@ fn hex_colours_parse_in_either_case_and_print_lowercase() {
 #[test]
 fn bad_hex_is_rejected() {
     for bad in [
-        "", "#", "7a3b2a", "#7a3b2", "#7a3b2a0", "#7a3b2aff", "#fff", "#7a3b2g", "#+1+1+1", " #7a3b2a",
+        "",
+        "#",
+        "7a3b2a",
+        "#7a3b2",
+        "#7a3b2a0",
+        "#7a3b2aff",
+        "#fff",
+        "#7a3b2g",
+        "#+1+1+1",
+        " #7a3b2a",
         "#７a3b2a",
     ] {
         assert!(Srgb8::from_hex(bad).is_err(), "{bad:?} should be rejected");
@@ -215,7 +224,10 @@ status = "proposed"
         bible.rule(Field::NoPureBlack).unwrap().value,
         Some(Value::Flag(true))
     );
-    assert_eq!(bible.rule(Field::NoPureBlack).unwrap().record.source, "Wesnoth");
+    assert_eq!(
+        bible.rule(Field::NoPureBlack).unwrap().record.source,
+        "Wesnoth"
+    );
 
     assert_eq!(bible.colors().len(), 1);
     assert_eq!(bible.colors()[0].record.id, "brick");
@@ -284,8 +296,9 @@ status = "proposed"
 
 #[test]
 fn a_rule_may_be_a_table_or_an_inline_table() {
-    let a = load("[palette]\nmax_chroma = { value = 0.2, status = \"proposed\", check = \"pixel\" }\n")
-        .unwrap();
+    let a =
+        load("[palette]\nmax_chroma = { value = 0.2, status = \"proposed\", check = \"pixel\" }\n")
+            .unwrap();
     let b = load("[palette.max_chroma]\nvalue = 0.2\nstatus = \"proposed\"\ncheck = \"pixel\"\n")
         .unwrap();
     assert_eq!(
@@ -327,7 +340,8 @@ fn field_kinds_are_fixed() {
 
 #[test]
 fn notes_only_domains_take_no_value_rules() {
-    let e = error("[motion]\nmax_chroma = { value = 0.2, status = \"proposed\", check = \"pixel\" }\n");
+    let e =
+        error("[motion]\nmax_chroma = { value = 0.2, status = \"proposed\", check = \"pixel\" }\n");
     assert_eq!(e.line, 5);
     assert!(e.message.contains("unknown key `max_chroma`"), "{e}");
     assert!(e.message.contains("[motion]"), "{e}");
@@ -444,16 +458,38 @@ fn tolerances_must_be_in_range() {
         "lightness_range = { value = [0.1, 0.9], tolerance = 2.0, status = \"proposed\", check = \"pixel\" }"
     ))
     .is_err());
-    // A yes/no rule takes none.
+    // On a yes/no rule it is the share of the image that may break it, so from 0 to 1.
+    for share in ["0.0", "0.01", "1.0"] {
+        assert!(
+            load(&rule(&format!(
+                "no_pure_black = {{ value = true, tolerance = {share}, status = \"proposed\", check = \"pixel\" }}"
+            )))
+            .is_ok(),
+            "{share}"
+        );
+    }
+    assert!(
+        load(&rule(
+            "no_pure_white = { tolerance = 0.01, status = \"pending\", check = \"pixel\" }"
+        ))
+        .is_ok()
+    );
+    let e = error(&rule(
+        "no_pure_black = { value = true, tolerance = 1.5, status = \"proposed\", check = \"pixel\" }",
+    ));
+    assert_eq!(e.line, 5);
+    assert!(e.message.contains("share of the image"), "{e}");
     assert!(load(&rule(
-        "no_pure_black = { value = true, tolerance = 0.0, status = \"proposed\", check = \"pixel\" }"
+        "no_pure_white = { value = true, tolerance = -0.01, status = \"proposed\", check = \"pixel\" }"
     ))
     .is_err());
     // A distance may exceed 1.
-    assert!(load(&rule(
-        "near = { value = 0.05, tolerance = 2.0, status = \"proposed\", check = \"pixel\" }"
-    ))
-    .is_ok());
+    assert!(
+        load(&rule(
+            "near = { value = 0.05, tolerance = 2.0, status = \"proposed\", check = \"pixel\" }"
+        ))
+        .is_ok()
+    );
 }
 
 #[test]
@@ -488,7 +524,10 @@ fn values_must_be_in_range() {
             "{body} should be rejected"
         );
     }
-    assert!(load("[characters]\nfeet_line = { value = 0, status = \"proposed\", check = \"exact\" }\n").is_ok());
+    assert!(
+        load("[characters]\nfeet_line = { value = 0, status = \"proposed\", check = \"exact\" }\n")
+            .is_ok()
+    );
 }
 
 #[test]
@@ -507,9 +546,11 @@ fn missing_status_or_check_is_rejected() {
 
 #[test]
 fn unknown_status_and_check_names_are_rejected() {
-    let e = error("[palette]\nmax_chroma = { value = 0.2, status = \"done\", check = \"pixel\" }\n");
+    let e =
+        error("[palette]\nmax_chroma = { value = 0.2, status = \"done\", check = \"pixel\" }\n");
     assert!(e.message.contains("done"), "{e}");
-    let e = error("[palette]\nmax_chroma = { value = 0.2, status = \"proposed\", check = \"eye\" }\n");
+    let e =
+        error("[palette]\nmax_chroma = { value = 0.2, status = \"proposed\", check = \"eye\" }\n");
     assert!(e.message.contains("eye"), "{e}");
 }
 
@@ -522,16 +563,21 @@ fn a_value_is_needed_unless_pending() {
 
 #[test]
 fn the_metric_defaults_to_deltae_ok_and_only_colour_rules_take_one() {
-    let bible = load(
-        "[palette]\nnear = { value = 0.05, status = \"pending\", check = \"pixel\" }\n",
-    )
-    .unwrap();
-    assert_eq!(bible.rule(Field::Near).unwrap().metric, Some(Metric::DeltaEOk));
+    let bible =
+        load("[palette]\nnear = { value = 0.05, status = \"pending\", check = \"pixel\" }\n")
+            .unwrap();
+    assert_eq!(
+        bible.rule(Field::Near).unwrap().metric,
+        Some(Metric::DeltaEOk)
+    );
     let bible = load(
         "[palette]\nnear = { value = 0.05, metric = \"deltaE_ok\", status = \"pending\", check = \"pixel\" }\n",
     )
     .unwrap();
-    assert_eq!(bible.rule(Field::Near).unwrap().metric, Some(Metric::DeltaEOk));
+    assert_eq!(
+        bible.rule(Field::Near).unwrap().metric,
+        Some(Metric::DeltaEOk)
+    );
     let e = error(
         "[palette]\nnear = { value = 0.05, metric = \"deltaE_2000\", status = \"pending\", check = \"pixel\" }\n",
     );
@@ -558,7 +604,8 @@ fn a_text_rule_needs_somewhere_to_apply_and_something_to_find() {
         "[[subjects.rule]]\nid = \"x\"\napplies_to = []\nforbid = [\"tepee\"]\nstatus = \"proposed\"\n",
     );
     assert!(e.message.contains("applies_to"), "{e}");
-    let e = error("[[subjects.rule]]\nid = \"x\"\napplies_to = [\"brief\"]\nstatus = \"proposed\"\n");
+    let e =
+        error("[[subjects.rule]]\nid = \"x\"\napplies_to = [\"brief\"]\nstatus = \"proposed\"\n");
     assert!(e.message.contains("forbid"), "{e}");
     let e = error(
         "[[subjects.rule]]\nid = \"x\"\napplies_to = [\"essay\"]\nforbid = [\"tepee\"]\nstatus = \"proposed\"\n",
@@ -590,9 +637,10 @@ fn styles_are_declared() {
     assert!(Bible::parse("format = 1\nname = \"t\"\nstyles = [\"vector\", \"vector\"]\n").is_err());
     assert!(Bible::parse("format = 1\nname = \"t\"\n").is_err());
     assert!(Bible::parse("format = 1\nstyles = [\"vector\"]\n").is_err());
-    let bible =
-        Bible::parse("format = 1\nname = \"t\"\nstyles = [\"hand_painted\", \"pixel\", \"rendered_3d\"]\n")
-            .unwrap();
+    let bible = Bible::parse(
+        "format = 1\nname = \"t\"\nstyles = [\"hand_painted\", \"pixel\", \"rendered_3d\"]\n",
+    )
+    .unwrap();
     assert_eq!(
         bible.styles(),
         [Style::HandPainted, Style::Pixel, Style::Rendered3d]
@@ -641,6 +689,8 @@ fn forbidden_works_need_names() {
     let bible = load(ok).unwrap();
     assert_eq!(bible.forbidden_works()[0].names.len(), 2);
     assert_eq!(bible.forbidden_works()[0].record.check, Check::Text);
-    assert!(load("[[forbidden_work]]\nid = \"a-game\"\nnames = []\nstatus = \"proposed\"\n").is_err());
+    assert!(
+        load("[[forbidden_work]]\nid = \"a-game\"\nnames = []\nstatus = \"proposed\"\n").is_err()
+    );
     assert!(load(&format!("{ok}\n{ok}")).is_err());
 }
