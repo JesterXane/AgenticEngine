@@ -63,10 +63,15 @@ fn world() -> World {
 
 #[test]
 fn a_bulk_spawn_gives_every_entity_the_compiled_values_in_one_archetype() {
+    // 1,000 under Miri, where 10,000 run past its time limit; still several chunks.
+    let count: usize = if cfg!(miri) { 1_000 } else { 10_000 };
     let mut world = world();
-    let made = world.spawn_template("Villager", 10_000).unwrap();
-    assert_eq!(made.len(), 10_000);
-    assert_eq!(world.len(), 10_000);
+    let made = world.spawn_template("Villager", count).unwrap();
+    assert_eq!(made.len(), count);
+    let rows = u32::try_from(count).unwrap();
+    assert_eq!(world.len(), rows);
+    let last = world.location(made[count - 1]).unwrap();
+    assert!(last.chunk() > 0, "the spawn spans several chunks");
     let archetype = world.location(made[0]).unwrap().archetype();
     for e in &made {
         assert_eq!(world.location(*e).unwrap().archetype(), archetype);
@@ -87,7 +92,7 @@ fn a_bulk_spawn_gives_every_entity_the_compiled_values_in_one_archetype() {
         );
         assert!((a.chunk(), a.row()) < (b.chunk(), b.row()));
     }
-    assert_eq!(world.resource::<Added>().unwrap().0, 10_000);
+    assert_eq!(world.resource::<Added>().unwrap().0, rows);
 }
 
 #[test]
