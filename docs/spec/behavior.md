@@ -236,7 +236,7 @@ Tests: `tests/alarm.rs`.
 - `clearance` is one number for all neighbours (the two radii plus any margin), since a `Neighbor` carries no size. A nearest approach exactly at the clearance is not a threat.
 - Equal times go to the earlier neighbour in the list, which `nearest` sorts by distance, then key.
 
-Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a doorway in a `NavGrid`, with a control run without avoidance; its shut-door test moves an M8 `Actor` against a `Solids` box until the follower asks for a new path.
+Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a doorway in a `NavGrid`, with a control run without avoidance; its shut-door test moves an M8 `Actor` against solid tiles until the follower asks for a new path.
 
 ### The hunt replay (step 14)
 

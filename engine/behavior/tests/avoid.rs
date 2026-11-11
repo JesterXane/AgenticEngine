@@ -8,7 +8,7 @@ use engine_behavior::steer::{
     Boid, FlockSettings, Neighbor, Vehicle, avoid_collisions, flock, match_velocity,
 };
 use engine_core::vec::{IVec2, Vec2};
-use engine_physics::{Aabb, Actor, SolidBox, Solids};
+use engine_physics::{Actor, Solids, TileMap};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -294,15 +294,15 @@ const WALKER: u32 = 1 << 1;
 #[test]
 fn a_repath_still_fires_when_the_door_is_shut() {
     // The walker's path runs along y = 56 from x = 24 to x = 184, planned while the door was
-    // open. Now a solid fills the doorway and the wall: x from 96 to 112, all the way down.
-    let solids = Solids::new(
-        vec![SolidBox {
-            aabb: Aabb::new(IVec2::new(96, 0), IVec2::new(16, 112)),
-            layer: WALL,
-        }],
-        None,
-        16,
+    // open. Now solid tiles fill the doorway and the wall: column 6 of 16-unit tiles, which is
+    // x from 96 to 112, all the way down.
+    let shut = TileMap::from_rows(
+        IVec2::new(0, 0),
+        IVec2::new(16, 16),
+        &["......#......"; 7],
+        WALL,
     );
+    let solids = Solids::new(Vec::new(), Some(shut), 16);
     // An 8 by 8 actor centred on the path's start.
     let mut actor = Actor::new(IVec2::new(20, 52), IVec2::new(8, 8), WALKER, WALL);
     let centre = |actor: &Actor| actor.pos.as_vec2() + v(4.0, 4.0);
