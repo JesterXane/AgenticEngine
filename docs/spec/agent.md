@@ -329,6 +329,36 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **How this was read:** a fetch of the repository's front page, its raw LICENSE and README, the two Hugging Face pages, the Drive link and the arXiv abstract (2404.01292), by an agent; the quotes are as it reported them. This is not legal advice.
 - **For the owner:** whether CSD may be installed for internal, report-only scoring under these terms. CC BY asks for attribution; the open points are the unconfirmed backbone, the Drive copy and the training data's sources.
 
+## Audio: WAV reading, loudness and true peak (`wav`, `loudness`, wave 2)
+
+**Decided** (Nov 10, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q22: audio is in wave 2 with a level critic, with WAV masters; Nov 11, "Track G, M15 figure-ground, exemplars, the style critic and audio": loudness in LUFS plus true peak, by ITU-R BS.1770, written from the published standard and checked against its own test signals; built and tested on sounds made in code, with no model downloaded).
+- **The source** is Recommendation ITU-R BS.1770-5 (11/2023), "Algorithms to measure audio programme loudness and true-peak audio level", Annex 1 and Annex 2, and for test signals EBU Tech 3341 (2023), Table 1. Both PDFs were fetched from itu.int and tech.ebu.ch on Nov 11 and read as text by a throwaway script, since no PDF reader is installed here; the numbers below were read from that text. LUFS is the EBU's name for the standard's LKFS.
+- **`Sound`** (`wav`) is sound as samples: each channel a run of numbers with full scale from -1 to 1, at a sampling rate. `Sound::from_wav(bytes)` reads a RIFF WAVE file holding plain PCM of 8, 16, 24 or 32 bits or floats of 32 or 64 bits, with any number of channels, in the plain or the "extensible" form of the format chunk; other chunks are passed over. `wav_info(bytes)` gives the rate, channels, bits and frames without reading the samples. Anything else is refused in words that start "not a WAV the engine can read": a compressed format, a data chunk that isn't whole frames, a file cut short. Which forms are read is the builder's.
+- **`integrated(sound)`** (`loudness`) is the integrated loudness in LUFS, as Annex 1 has it: each channel goes through the two K-weighting filters (Tables 1 and 2, kept as `K_STAGE_1` and `K_STAGE_2`), the weighted mean square is taken over 400 ms blocks that overlap by 75%, blocks under -70 LKFS are left out, then blocks more than 10 LU under the loudness of the rest, and the result is `-0.691 + 10 log10` of what remains, with the surrounds weighed 1.41 (Table 3). None for a sound with nothing over the absolute gate.
+- **`true_peak(sound)`** is the highest the wave reaches in any channel in dB TP, found with Annex 2's interpolating filter (four phases of twelve coefficients, kept as `TRUE_PEAK_PHASES`). None for silence.
+- **Mine, not asked,** where the standard leaves it to the implementer:
+    - **Other sampling rates.** The standard gives the filters for 48 kHz and says other rates "will require different coefficient values, which should be chosen to provide the same frequency response". `k_weighting_for(rate)` works each filter's corner frequency, Q and gains back from its 48 kHz coefficients (they have the form a bilinear transform gives) and redesigns it for the rate. At 48 kHz the tables themselves are used. A 1 kHz tone at -23 dBFS reads -22.99 at 44.1 kHz and -23.01 at 96 kHz.
+    - **Short sounds.** A sound under 400 ms has no gating block, so it is measured whole, by the same formula with no gate. Most game sound effects of that length would otherwise have no loudness at all.
+    - **Which channel is which:** one or two channels are front channels; five are L, R, C, Ls, Rs; six are L, R, C, LFE, Ls, Rs with the LFE left out, as the standard leaves it out; any other count is weighed 1.0 throughout.
+    - **True peak:** the highest sample counts too (the filter passes slightly less than all of a tone near the top of the band, and a wave is never lower than its samples); under 88 kHz all four phases are used, under 176 kHz every other one, above that the samples alone.
+- **Checked against the standard's own signals** (Nov 11, in `tests/loudness.rs`, every signal made in the test):
+
+  | Signal | The document says | This reads |
+  | --- | --- | --- |
+  | 0 dB FS 997 Hz sine in one channel (BS.1770-5, Annex 1) | -3.01 LKFS | -3.0103 |
+  | EBU case 1: stereo 1000 Hz, -23.0 dBFS, 20 s | -23.0 ±0.1 LUFS | -22.9933 |
+  | EBU case 2: as 1 at -33.0 dBFS | -33.0 ±0.1 | -32.9933 |
+  | EBU case 3: 10 s at -36, 60 s at -23, 10 s at -36 | -23.0 ±0.1 | -23.0139 |
+  | EBU case 4: as 3 with 10 s at -72 before and after | -23.0 ±0.1 | -23.0139 |
+  | EBU case 5: 20 s at -26, 20.1 s at -20, 20 s at -26 | -23.0 ±0.1 | -22.9787 |
+  | EBU case 6: 5.0 channels, -28 in L and R, -24 in C, -30 in Ls and Rs | -23.0 ±0.1 | -23.0163 |
+  | EBU cases 15 to 18: sines at fs/4, fs/4, fs/6 and fs/8, amplitude 0.50, phases 0, 45, 60 and 67.5 degrees | -6.0 +0.2/-0.4 dBTP | -6.02, -5.98, -6.02, -6.03 |
+  | EBU case 19: fs/4, amplitude 1.41, 45 degrees | +3.0 +0.2/-0.4 dBTP | +3.03 |
+
+  The EBU's own test files were not downloaded; the signals were made from the table's descriptions. Cases 7 to 14 (real programme material and the momentary and short-term meters) and 20 to 23 are not covered: this is the integrated measure and true peak only.
+- **Not here yet:** the level rule in the bible and its critic, audio recipes, WAV masters in the folder's checks, and sound on the contact sheet. Those are the next steps. No audio model is installed.
+- **Tests:** `tests/wav.rs` (5) and `tests/loudness.rs` (10), written before the code and seen failing to build.
+
 ## Models on the dev box (Nov 10)
 
 **Decided** (Nov 10, `DECISIONS.md`, "Track G, M15 the model test's setup, picks and pushing"): FLUX.2 klein 4B and Stable Diffusion 3.5 for the model test, fetched by the session where no account is needed, with templates written from ComfyUI's bundled examples and proven by a run.

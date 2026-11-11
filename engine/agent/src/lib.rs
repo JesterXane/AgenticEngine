@@ -32,11 +32,13 @@ pub mod doc;
 pub mod job;
 pub mod layers;
 mod load;
+pub mod loudness;
 pub mod pipeline;
 pub mod provenance;
 pub mod recipe;
 pub mod sheet;
 pub mod similar;
+pub mod wav;
 
 use std::fmt;
 
