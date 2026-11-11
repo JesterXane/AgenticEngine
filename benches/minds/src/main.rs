@@ -6,7 +6,8 @@
 //! timed steps; 1200), `--no-gpu` (leave the GPU out of a build that has it), `--save` (make this
 //! run the device's baseline), `--check` (compare with it, and fail if a line is slower than
 //! `stats::REGRESSION` times its baseline), `--device <name>` and `--build <name>` (whose
-//! baseline; this processor's, and `native` or `native-gpu`).
+//! baseline; this processor's, and `native` or `native-gpu`), and `--from <file>` (judge a web run's
+//! lines, which `cargo xtask bench-minds-web` wrote, with `--save` or `--check`, without a run here).
 
 use std::process::ExitCode;
 
@@ -47,12 +48,30 @@ fn main() -> ExitCode {
         baseline_key(&device, &build)
     );
 
-    let report = run(&options);
-    print!("{}", report.text);
+    // A web run's lines, which `cargo xtask bench-minds-web` wrote, are judged without a run here.
+    let lines = match arg_value(&args, "--from") {
+        Some(file) => {
+            let read = std::fs::read_to_string(&file)
+                .map_err(|error| error.to_string())
+                .and_then(|text| parse_baseline(&text));
+            match read {
+                Ok(lines) => lines,
+                Err(problem) => {
+                    eprintln!("could not read the lines in {file}: {problem}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        None => {
+            let report = run(&options);
+            print!("{}", report.text);
+            report.lines
+        }
+    };
     println!("\ndevice: {device}; build: {build}");
 
     if has("--save") {
-        if let Err(error) = std::fs::write(&path, format_baseline(&report.lines)) {
+        if let Err(error) = std::fs::write(&path, format_baseline(&lines)) {
             eprintln!("could not write the baseline {path}: {error}");
             return ExitCode::FAILURE;
         }
@@ -73,7 +92,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let slower = regressions(&baseline, &report.lines);
+        let slower = regressions(&baseline, &lines);
         if slower.is_empty() {
             println!("No line is slower than {REGRESSION} times its baseline.");
         } else {

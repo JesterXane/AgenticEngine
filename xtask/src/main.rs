@@ -137,6 +137,9 @@ enum Task {
         gpu: bool,
         args: Vec<String>,
     },
+    /// Living Minds' benchmark in its web build, in Chrome (`DECISIONS.md`, "Living Minds mind
+    /// networks, step 14").
+    BenchMindsWeb(web_threads::BenchWeb),
     /// [`web::package_itch`]: the look test's web build as an itch.io upload.
     PackageItch,
     /// [`asset::Command::execute`]: the asset pipeline's `asset-check` and `asset-run`
@@ -149,7 +152,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] | cargo xtask bench-minds [--gpu] [--no-gpu] [--rounds <n>] [--steps <n>] [--save] [--check] [--device <name>] |                    cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]] | cargo xtask asset-disclosure <art folder> [--write]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] | cargo xtask bench-minds [--gpu] [--no-gpu] [--rounds <n>] [--steps <n>] [--save] [--check] [--device <name>] | cargo xtask bench-minds-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] |                    cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]] | cargo xtask asset-disclosure <art folder> [--write]";
 
 /// The cargo arguments that run Living Minds' benchmarks: the `minds-bench` crate in release,
 /// with its `gpu` feature if asked, then the benchmark's own arguments.
@@ -236,6 +239,9 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         [task] if task == "gen-pixel-art" => Ok(Task::GenPixelArt),
         [task, rest @ ..] if task == "bench" => Ok(Task::Bench(rest.to_vec())),
         [task, rest @ ..] if task == "bench-ecs" => Ok(Task::BenchEcs(rest.to_vec())),
+        [task, rest @ ..] if task == "bench-minds-web" => web_threads::BenchWeb::parse(rest)
+            .map(Task::BenchMindsWeb)
+            .map_err(|error| error.replace("bench-ecs-web", "bench-minds-web")),
         [task, rest @ ..] if task == "bench-minds" => Ok(Task::BenchMinds {
             gpu: rest.iter().any(|arg| arg == "--gpu"),
             args: rest.iter().filter(|arg| *arg != "--gpu").cloned().collect(),
@@ -848,6 +854,16 @@ fn main() -> ExitCode {
                 }
                 Err(error) => {
                     eprintln!("FAILED: could not start cargo: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Task::BenchMindsWeb(asked)) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            match web_threads::run_minds_bench(&cargo, &root(), &asked) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: bench-minds-web: {error}");
                     ExitCode::FAILURE
                 }
             }
@@ -1501,6 +1517,25 @@ mod tests {
                 "--"
             ]
         );
+    }
+
+    #[test]
+    fn bench_minds_web_needs_a_folder_and_says_so_by_its_own_name() {
+        assert_eq!(
+            parse_task(&[
+                "bench-minds-web".into(),
+                "out".into(),
+                "--rounds".into(),
+                "3".into()
+            ]),
+            Ok(Task::BenchMindsWeb(web_threads::BenchWeb {
+                folder: "out".into(),
+                rounds: Some(3),
+                ..Default::default()
+            }))
+        );
+        let error = parse_task(&["bench-minds-web".into()]).unwrap_err();
+        assert!(error.contains("bench-minds-web needs a folder"), "{error}");
     }
 
     #[test]

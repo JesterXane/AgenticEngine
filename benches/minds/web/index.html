@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Living Minds Benchmarks</title>
+  <style>
+    html, body { margin: 0; background: #111; color: #ddd; font: 14px monospace; }
+    pre { padding: 16px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <pre id="out">running…</pre>
+  <script type="module">
+    // The whole benchmark in one load, on the CPU backend and one thread: `?rounds=<n>` overrides
+    // the rounds of each batch size. The run starts after the page has loaded, so the driver's
+    // navigation returns first; it blocks the page until done, then the report lands on
+    // `window.__benchText` and the build on `window.__benchBuild` for `cargo xtask bench-minds-web`.
+    import init, { run_minds_bench } from './single/minds_bench.js';
+
+    const params = new URLSearchParams(location.search);
+    const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+    const show = (text) => { document.getElementById('out').textContent = text; };
+
+    addEventListener('load', async () => {
+      await pause(50);
+      let text;
+      try {
+        await init();
+        text = run_minds_bench(Number(params.get('rounds') ?? '0'));
+      } catch (error) {
+        text = `ERROR ${error}`;
+      }
+      show(text);
+      window.__benchBuild = 'single';
+      window.__benchText = text;
+    });
+  </script>
+</body>
+</html>

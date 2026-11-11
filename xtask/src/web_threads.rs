@@ -1088,6 +1088,106 @@ pub fn run_bench(
     }
 }
 
+/// The one web build Living Minds' benchmark has: one thread, as its CPU backend and its village
+/// both run (`DECISIONS.md`, "Living Minds CPU backend, SIMD on").
+const MINDS_BENCH_BUILD: &str = "single";
+
+/// The cargo arguments that build Living Minds' benchmark library for the web.
+fn minds_bench_build() -> [&'static str; 7] {
+    [
+        "build",
+        "-p",
+        "minds-bench",
+        "--lib",
+        "--release",
+        "--target",
+        "wasm32-unknown-unknown",
+    ]
+}
+
+/// The benchmark page's address on a local port, with the rounds asked for.
+fn minds_bench_url(port: u16, rounds: Option<u32>) -> String {
+    match rounds {
+        Some(rounds) => format!("http://127.0.0.1:{port}/?rounds={rounds}"),
+        None => format!("http://127.0.0.1:{port}/"),
+    }
+}
+
+/// Runs Living Minds' benchmark in the pinned Chrome (`DECISIONS.md`, "Living Minds mind networks,
+/// step 14"): builds `benches/minds` for the web into `target/minds-bench-web`, checks it against
+/// the Safari 26 gate, loads its page, and writes the report and its lines to `folder`. With
+/// `--save` or `--check`, the native benchmark judges the lines against `<device>--web-single.txt`.
+pub fn run_minds_bench(cargo: &str, root: &Path, asked: &BenchWeb) -> Result<(), String> {
+    let status = Command::new(cargo)
+        .args(minds_bench_build())
+        .current_dir(root)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!("the web build: {status}"));
+    }
+    let out = root.join("target/minds-bench-web");
+    let bound = bind(
+        &root.join("target/wasm32-unknown-unknown/release/minds_bench.wasm"),
+        &out.join(MINDS_BENCH_BUILD),
+        "minds_bench",
+    )?;
+    safari::validate(&bound, "wasm-opt")?;
+    let page = root.join("benches/minds/web/index.html");
+    std::fs::copy(&page, out.join("index.html")).map_err(|e| format!("{}: {e}", page.display()))?;
+
+    let folder = Path::new(&asked.folder);
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
+    let port = serve(out, false)?;
+    let driver = Driver::start(&chromedriver, &chrome)?;
+    let url = minds_bench_url(port, asked.rounds);
+    let (ran, text) = driver.bench_report_of(&url)?;
+    if ran != MINDS_BENCH_BUILD {
+        return Err(format!(
+            "{url} ran the {ran} build, not {MINDS_BENCH_BUILD}"
+        ));
+    }
+    std::fs::write(folder.join(format!("{MINDS_BENCH_BUILD}.txt")), &text)
+        .map_err(|e| e.to_string())?;
+    let lines_file = folder.join(format!("{MINDS_BENCH_BUILD}-lines.txt"));
+    std::fs::write(&lines_file, bench_lines(&text)).map_err(|e| e.to_string())?;
+    if text.starts_with("ERROR") {
+        return Err(format!("the page failed: {text}"));
+    }
+    if asked.save || asked.check {
+        let mut judge = Command::new(cargo);
+        judge
+            .args([
+                "run",
+                "--release",
+                "-p",
+                "minds-bench",
+                "--bin",
+                "bench-minds",
+            ])
+            .args(["--", "--from"])
+            .arg(&lines_file)
+            .args(["--build", &format!("web-{MINDS_BENCH_BUILD}")])
+            .current_dir(root);
+        if let Some(device) = &asked.device {
+            judge.args(["--device", device]);
+        }
+        if asked.save {
+            judge.arg("--save");
+        }
+        if asked.check {
+            judge.arg("--check");
+        }
+        let status = judge.status().map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err("the baseline check".to_owned());
+        }
+    }
+    eprintln!("The web build ran the benchmark.");
+    Ok(())
+}
+
 /// Compares what a page reported with what it should have, returning its hash.
 fn expect_report(label: &str, report: &str, build: &str) -> Result<u64, String> {
     eprintln!("{label}: {report}");
@@ -1223,6 +1323,45 @@ mod tests {
         );
         assert!(BenchWeb::parse(&[]).is_err());
         assert!(BenchWeb::parse(&["out".into(), "--rounds".into()]).is_err());
+    }
+
+    #[test]
+    fn the_minds_benchmark_page_is_asked_for_its_rounds() {
+        assert_eq!(minds_bench_url(8080, None), "http://127.0.0.1:8080/");
+        assert_eq!(
+            minds_bench_url(8080, Some(3)),
+            "http://127.0.0.1:8080/?rounds=3"
+        );
+    }
+
+    #[test]
+    fn the_minds_benchmark_builds_its_library_for_the_web() {
+        assert_eq!(
+            minds_bench_build(),
+            [
+                "build",
+                "-p",
+                "minds-bench",
+                "--lib",
+                "--release",
+                "--target",
+                "wasm32-unknown-unknown"
+            ]
+        );
+    }
+
+    /// This crate doesn't depend on the benchmark, so it checks the page against the source: the
+    /// page calls what the library exports, and leaves its report where the driver reads it.
+    #[test]
+    fn the_minds_benchmark_page_calls_what_the_library_exports() {
+        let bench = Path::new(env!("CARGO_MANIFEST_DIR")).join("../benches/minds");
+        let page = std::fs::read_to_string(bench.join("web/index.html")).unwrap();
+        let library = std::fs::read_to_string(bench.join("src/web.rs")).unwrap();
+        assert!(library.contains("pub fn run_minds_bench(rounds: f64) -> String"));
+        assert!(page.contains("run_minds_bench(Number(params.get('rounds') ?? '0'))"));
+        assert!(page.contains(&format!("./{MINDS_BENCH_BUILD}/minds_bench.js")));
+        assert!(page.contains("window.__benchText = text"));
+        assert!(page.contains(&format!("window.__benchBuild = '{MINDS_BENCH_BUILD}'")));
     }
 
     #[test]
