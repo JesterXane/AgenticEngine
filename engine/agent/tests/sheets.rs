@@ -5,8 +5,8 @@
 use engine_agent::bible::Date;
 use engine_agent::provenance::{Actor, Log, OwnerKind, OwnerMark, Shown, append};
 use engine_agent::sheet::{
-    IndexEntry, Mark, Marked, Sheet, TallyRow, Tile, html, index_page, page, read_marks, tally,
-    tally_json, tiles,
+    Group, IndexEntry, Mark, Marked, Page, Sheet, TallyRow, Tile, groups, html, index_page, page,
+    read_marks, stamp, tally, tally_json, tiles, unseen,
 };
 
 const SHEET: &str = "format = 1\nid = \"test-turkey\"\ntitle = \"Model test: turkey\"\nblind = true\nscore_only = true\nper_recipe = 3\nrecipes = [\n  \"test-turkey-klein-base\",\n  \"test-turkey-sd35-large\",\n]\n";
@@ -16,6 +16,18 @@ fn sheet() -> Sheet {
         Ok(sheet) => sheet,
         Err(error) => panic!("{error}"),
     }
+}
+
+/// A sheet's page with no recipe groups, as a blind sheet's is.
+fn plain_page(sheet: &Sheet, tiles: usize, token: &str, tally: Option<&[TallyRow]>) -> String {
+    page(&Page {
+        sheet,
+        tiles,
+        token,
+        stamp: "0123456789abcdef",
+        groups: &[],
+        tally,
+    })
 }
 
 fn refusal(text: &str) -> (usize, String) {
@@ -230,7 +242,7 @@ fn a_sheet_that_is_not_blind_keeps_recipe_and_number_order() {
 
 #[test]
 fn the_pages_marks_are_read_in_tile_order() {
-    let body = r#"{"token": "abc", "marks": [
+    let body = r#"{"token": "abc", "stamp": "s1", "marks": [
         {"tile": 4, "mark": "reject", "note": "  feet are wrong  "},
         {"tile": 0, "mark": "keep", "note": ""},
         {"tile": 2, "mark": "", "note": "odd tail"},
@@ -238,7 +250,7 @@ fn the_pages_marks_are_read_in_tile_order() {
         {"tile": 1, "mark": "keep"}
     ]}"#;
     assert_eq!(
-        read_marks(body, "abc", 6),
+        read_marks(body, "abc", "s1", 6),
         Ok(vec![
             Marked {
                 tile: 0,
@@ -264,25 +276,39 @@ fn the_pages_marks_are_read_in_tile_order() {
         "a tile with no mark and a blank note is left out"
     );
     assert_eq!(
-        read_marks(r#"{"token": "abc", "marks": []}"#, "abc", 6),
+        read_marks(
+            r#"{"token": "abc", "stamp": "s1", "marks": []}"#,
+            "abc",
+            "s1",
+            6
+        ),
         Ok(vec![])
     );
 }
 
 #[test]
 fn marks_that_are_not_this_pages_or_do_not_fit_are_refused() {
-    let one = |entry: &str| format!("{{\"token\": \"abc\", \"marks\": [{entry}]}}");
-    let refused = |body: &str| read_marks(body, "abc", 6).unwrap_err();
+    let one =
+        |entry: &str| format!("{{\"token\": \"abc\", \"stamp\": \"s1\", \"marks\": [{entry}]}}");
+    let refused = |body: &str| read_marks(body, "abc", "s1", 6).unwrap_err();
     assert_eq!(
-        read_marks(&one(r#"{"tile": 0, "mark": "keep"}"#), "other", 6).unwrap_err(),
+        read_marks(&one(r#"{"tile": 0, "mark": "keep"}"#), "other", "s1", 6).unwrap_err(),
         "this page is out of date: reload it and mark the sheet again"
+    );
+    // Marks made on another set of tiles are refused: they are by place.
+    assert_eq!(
+        read_marks(&one(r#"{"tile": 0, "mark": "keep"}"#), "abc", "s2", 6).unwrap_err(),
+        "the sheet's tiles have changed since this page was loaded: reload it and mark the sheet again"
     );
     assert_eq!(
         refused(r#"{"marks": []}"#),
         "this page is out of date: reload it and mark the sheet again"
     );
     assert!(refused("not json").starts_with("the marks aren't JSON: "));
-    assert_eq!(refused(r#"{"token": "abc"}"#), "the marks are missing");
+    assert_eq!(
+        refused(r#"{"token": "abc", "stamp": "s1"}"#),
+        "the marks are missing"
+    );
     assert_eq!(
         refused(&one(r#"{"tile": 6, "mark": "keep"}"#)),
         r#"a mark names a tile the sheet doesn't have: {"tile":6,"mark":"keep"}"#
@@ -313,6 +339,7 @@ fn marks_that_are_not_this_pages_or_do_not_fit_are_refused() {
                 "{{\"tile\": 2, \"mark\": \"\", \"note\": \"{fits}\"}}"
             )),
             "abc",
+            "s1",
             6
         )
         .is_ok()
@@ -379,7 +406,7 @@ fn the_tally_counts_each_recipes_keeps_and_rejects() {
 #[test]
 fn a_blind_sheets_page_never_names_a_recipe() {
     let sheet = sheet();
-    let text = page(&sheet, 6, "tok123", None);
+    let text = plain_page(&sheet, 6, "tok123", None);
     assert!(text.starts_with("<!doctype html>"), "a whole page");
     assert!(text.contains("<title>Model test: turkey</title>"));
     assert!(text.contains("const sheet = \"test-turkey\";"));
@@ -388,6 +415,8 @@ fn a_blind_sheets_page_never_names_a_recipe() {
     assert!(text.contains("const scoreOnly = true;"));
     assert!(text.contains("const blind = true;"));
     assert!(text.contains("const done = null;"));
+    assert!(text.contains("const stamp = \"0123456789abcdef\";"));
+    assert!(text.contains("const groups = [];"));
     for recipe in &sheet.recipes {
         assert!(!text.contains(recipe.as_str()), "the page names {recipe}");
     }
@@ -408,7 +437,11 @@ fn a_finished_sheets_page_carries_its_tally() {
         kept: 2,
         rejected: 1,
     }];
-    let text = page(&sheet(), 6, "tok", Some(&rows));
+    // While tiles wait, the tally stays off the page, so a blind sheet names nothing.
+    let waiting = plain_page(&sheet(), 6, "tok", Some(&rows));
+    assert!(waiting.contains("const done = null;"));
+    assert!(!waiting.contains("test-turkey-klein-base"));
+    let text = plain_page(&sheet(), 0, "tok", Some(&rows));
     assert!(
         text.contains(
             r#"const done = [{"recipe":"test-turkey-klein-base","shown":3,"kept":2,"rejected":1}];"#
@@ -421,7 +454,7 @@ fn a_finished_sheets_page_carries_its_tally() {
 fn a_title_cannot_break_the_page() {
     let mut odd = sheet();
     odd.title = "Props <b> & \"jars\"".to_owned();
-    let text = page(&odd, 1, "t", None);
+    let text = plain_page(&odd, 1, "t", None);
     assert!(text.contains("<title>Props &lt;b&gt; &amp; &quot;jars&quot;</title>"));
     assert!(text.contains("<h1>Props &lt;b&gt; &amp; &quot;jars&quot;</h1>"));
     assert_eq!(
@@ -437,27 +470,166 @@ fn the_index_lists_every_sheet_and_its_state() {
             id: "test-turkey".to_owned(),
             title: "Model test: turkey".to_owned(),
             tiles: 48,
-            finished: false,
+            scored: 0,
         },
         IndexEntry {
             id: "test-deer".to_owned(),
             title: "Model test: deer".to_owned(),
-            tiles: 45,
-            finished: true,
+            tiles: 0,
+            scored: 45,
         },
         IndexEntry {
             id: "props".to_owned(),
             title: "Props & pots".to_owned(),
             tiles: 0,
-            finished: false,
+            scored: 0,
+        },
+        IndexEntry {
+            id: "birds".to_owned(),
+            title: "Birds".to_owned(),
+            tiles: 4,
+            scored: 12,
         },
     ];
     let text = index_page(&entries, "tok");
     assert!(text.contains("<a href=\"sheet/test-turkey/\">Model test: turkey</a><span class=\"n\">48 tiles</span><span class=\"todo\">to score</span>"));
     assert!(text.contains("<a href=\"sheet/test-deer/\">Model test: deer</a><span class=\"n\">45 tiles</span><span class=\"done\">scored</span>"));
     assert!(text.contains("<a href=\"sheet/props/\">Props &amp; pots</a><span class=\"n\">0 tiles</span><span class=\"none\">no variants yet</span>"));
+    assert!(text.contains("<a href=\"sheet/birds/\">Birds</a><span class=\"n\">4 new, 12 scored before</span><span class=\"todo\">to score</span>"));
     assert!(text.contains("const token = \"tok\";"));
     assert!(!text.contains("{{"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rounds, stamps and recipe groups
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn variants_already_shown_on_a_sheet_are_left_out_of_its_next_round() {
+    let mut open = sheet();
+    open.blind = false;
+    open.per_recipe = None;
+    let all = tiles(&open, &both(4));
+    assert_eq!(all.len(), 8);
+    let seen = [
+        ("test-turkey-klein-base".to_owned(), 0),
+        ("test-turkey-klein-base".to_owned(), 1),
+        ("test-turkey-sd35-large".to_owned(), 0),
+        // A variant of some other recipe with the same number changes nothing.
+        ("some-other-recipe".to_owned(), 3),
+    ];
+    let left: Vec<(String, u32)> = unseen(all.clone(), &seen)
+        .into_iter()
+        .map(|t| (t.recipe, t.variant))
+        .collect();
+    let expected: Vec<(String, u32)> = [
+        ("test-turkey-klein-base", 2),
+        ("test-turkey-klein-base", 3),
+        ("test-turkey-sd35-large", 1),
+        ("test-turkey-sd35-large", 2),
+        ("test-turkey-sd35-large", 3),
+    ]
+    .iter()
+    .map(|(r, n)| ((*r).to_owned(), *n))
+    .collect();
+    assert_eq!(left, expected, "the rest keep their order");
+    assert_eq!(unseen(all.clone(), &[]), all);
+}
+
+#[test]
+fn a_stamp_changes_with_the_tiles_and_their_order() {
+    let sheet = sheet();
+    let first = tiles(&sheet, &both(3));
+    let one = stamp(&sheet, &first);
+    assert_eq!(one.len(), 16);
+    assert!(one.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_eq!(
+        one,
+        stamp(&sheet, &tiles(&sheet, &both(3))),
+        "the same tiles, the same stamp"
+    );
+    let mut fewer = first.clone();
+    fewer.pop();
+    assert_ne!(stamp(&sheet, &fewer), one);
+    let mut swapped = first.clone();
+    swapped.swap(0, 1);
+    assert_ne!(stamp(&sheet, &swapped), one);
+    let mut other = sheet.clone();
+    other.id = "another".to_owned();
+    assert_ne!(stamp(&other, &first), one);
+}
+
+#[test]
+fn an_open_sheets_tiles_are_grouped_by_recipe() {
+    let mut open = sheet();
+    open.blind = false;
+    let shown = tiles(&open, &both(3));
+    let about = |recipe: &str| {
+        (
+            format!("brief of {recipe}"),
+            vec![format!("source for {recipe}")],
+        )
+    };
+    assert_eq!(
+        groups(&shown, about),
+        [
+            Group {
+                recipe: "test-turkey-klein-base".to_owned(),
+                brief: "brief of test-turkey-klein-base".to_owned(),
+                citations: vec!["source for test-turkey-klein-base".to_owned()],
+                first: 0,
+                count: 3,
+            },
+            Group {
+                recipe: "test-turkey-sd35-large".to_owned(),
+                brief: "brief of test-turkey-sd35-large".to_owned(),
+                citations: vec!["source for test-turkey-sd35-large".to_owned()],
+                first: 3,
+                count: 3,
+            },
+        ]
+    );
+    assert_eq!(groups(&[], about), []);
+}
+
+#[test]
+fn an_open_sheets_page_says_what_each_recipe_is_for_and_a_blind_one_never_does() {
+    let mut open = sheet();
+    open.blind = false;
+    open.score_only = false;
+    let said = [Group {
+        recipe: "bottle".to_owned(),
+        brief: "A glass bottle </script><b>".to_owned(),
+        citations: vec!["Winslow, \"Mourt's Relation\"".to_owned()],
+        first: 0,
+        count: 2,
+    }];
+    let make = |sheet: &Sheet| {
+        page(&Page {
+            sheet,
+            tiles: 2,
+            token: "tok",
+            stamp: "feedfacefeedface",
+            groups: &said,
+            tally: None,
+        })
+    };
+    let text = make(&open);
+    assert!(
+        text.contains(concat!(
+            r#"const groups = [{"recipe":"bottle","brief":"A glass bottle "#,
+            "\\u003c/script>\\u003cb>",
+            r#"","citations":["Winslow, \"Mourt's Relation\""],"first":0,"count":2}];"#
+        )),
+        "the brief can't close the page's script"
+    );
+    assert_eq!(text.matches("</script>").count(), 1, "only the page's own");
+    assert!(text.contains("const scoreOnly = false;"));
+    assert!(text.contains("const stamp = \"feedfacefeedface\";"));
+    // The same groups given to a blind sheet's page are dropped.
+    let blind = make(&sheet());
+    assert!(blind.contains("const groups = [];"));
+    assert!(!blind.contains("bottle"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -472,8 +644,22 @@ fn a_shown_variant_and_the_owners_marks_are_events_a_log_reads() {
         variant: 4,
         tile: 17,
         sheet: "test-turkey",
+        round: 1,
     }
     .event();
+    // A later round says which.
+    let again = Shown {
+        date,
+        variant: 9,
+        tile: 0,
+        sheet: "test-turkey",
+        round: 2,
+    }
+    .event();
+    assert!(
+        again.ends_with("sheet = \"test-turkey\"\nround = 2\n"),
+        "{again}"
+    );
     assert_eq!(
         shown,
         "[[event]]\nkind = \"shown\"\nactor = \"tool\"\ndate = \"2026-11-11\"\nvariant = 4\ntile = 17\nsheet = \"test-turkey\"\n"

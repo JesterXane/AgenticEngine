@@ -7,6 +7,10 @@
 //! owner's events; this server is the only code that writes an owner's event, and a test checks
 //! no other source builds one; a PNG of each sheet is kept) and "Track G, M15 the model test's
 //! contact sheet, and the cut-out choice put off" (a keep on a score-only sheet copies nothing).
+//! Real keeps follow "Track G, M15 the model test's setup, picks and pushing" (numbered masters
+//! sharing one log; rejects stay where they were made), "Track G, M15 a game's art folder" (the
+//! paths) and "Track G, M15 real keeps, and the model test's logs" (a finished sheet shows only
+//! the variants it hasn't shown; an unmarked tile stays undecided).
 //!
 //! The sheet's logic and its page are `engine_agent::sheet`'s. This file reads the files, makes
 //! the thumbnails, listens on the loopback address only, and appends the events. That the
@@ -14,6 +18,7 @@
 //! clicks.
 
 use crate::asset::{Art, Loaded, load, read_text, today, variant_number};
+use crate::sha256::hex_digest;
 use engine_agent::bible::Date;
 use engine_agent::provenance::{self, Log, OwnerKind, OwnerMark, Shown};
 use engine_agent::sheet::{self, IndexEntry, Mark, Marked, Sheet, TallyRow, Tile};
@@ -37,12 +42,27 @@ const GAP: u32 = 8;
 /// The most a request's body may be: far above any sheet's marks.
 const MAX_BODY: usize = 1024 * 1024;
 
-/// A sheet with its tiles, and its tally if it has been scored.
+/// What a sheet needs to know about one of its recipes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct About {
+    pub id: String,
+    pub class: String,
+    pub brief: String,
+    pub citations: Vec<String>,
+}
+
+/// A sheet with the tiles waiting to be scored, and what its recipes' logs say of earlier rounds.
 #[derive(Clone, Debug)]
 pub struct Ready {
     pub sheet: Sheet,
+    /// The tiles this sheet hasn't shown yet, in the order the page shows them.
     pub tiles: Vec<Tile>,
+    /// The sheet's tally over every round finished so far, or none if it was never finished.
     pub finished: Option<Vec<TallyRow>>,
+    /// The round the waiting tiles are: one more than the last round finished.
+    pub round: u32,
+    /// The sheet's recipes, those the art folder has.
+    pub recipes: Vec<About>,
 }
 
 /// The folder a game's sheet files are in.
@@ -50,10 +70,16 @@ pub fn sheets_dir(art: &Art) -> PathBuf {
     art.root.join("sheets")
 }
 
-/// Where a finished sheet's picture is kept: in the variants folder, which is never committed.
+/// Where the picture of one round of a sheet is kept: in the variants folder, which is never
+/// committed. Round 1 is `<sheet>.sheet.png` and later rounds `<sheet>.sheet-<round>.png`.
 /// Where a production sheet's picture should live is still open.
-pub fn picture_path(art: &Art, sheet: &str) -> PathBuf {
-    art.root.join("variants").join(format!("{sheet}.sheet.png"))
+pub fn picture_path(art: &Art, sheet: &str, round: u32) -> PathBuf {
+    let name = if round <= 1 {
+        format!("{sheet}.sheet.png")
+    } else {
+        format!("{sheet}.sheet-{round}.png")
+    };
+    art.root.join("variants").join(name)
 }
 
 /// A recipe's variants in its folder, as `(number, file)`.
@@ -70,39 +96,78 @@ fn recipe_variants(art: &Art, recipe: &str) -> Vec<(u32, String)> {
         .collect()
 }
 
-/// A sheet's tally as its recipes' logs record it, or none if no log shows it was scored.
-fn logged(art: &Art, sheet: &Sheet) -> Result<Option<Vec<TallyRow>>, String> {
-    let mut rows = Vec::new();
+/// A recipe's log as text: the working one in its variants folder, or, where that folder isn't
+/// on this machine, the copy beside its masters. None if it has neither.
+fn log_text(art: &Art, about: &About) -> Result<Option<String>, String> {
+    for path in [art.log(&about.id), art.master_log(&about.class, &about.id)] {
+        if path.is_file() {
+            return read_text(&path).map(Some);
+        }
+    }
+    Ok(None)
+}
+
+/// What the recipes' logs say a sheet has done so far.
+struct History {
+    /// Every variant the sheet has shown, as its recipe and number.
+    seen: Vec<(String, u32)>,
+    /// The tally over every round, one row per recipe in the sheet's order.
+    rows: Vec<TallyRow>,
+    /// How many rounds were finished; 0 if the sheet was never scored.
+    rounds: u32,
+}
+
+fn history(art: &Art, sheet: &Sheet, recipes: &[About]) -> Result<History, String> {
+    let mut history = History {
+        seen: Vec::new(),
+        rows: Vec::new(),
+        rounds: 0,
+    };
     for recipe in &sheet.recipes {
-        let path = art.log(recipe);
         let mut row = TallyRow {
             recipe: recipe.clone(),
             shown: 0,
             kept: 0,
             rejected: 0,
         };
-        if path.is_file() {
-            let log =
-                Log::parse(&read_text(&path)?).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = match recipes.iter().find(|about| &about.id == recipe) {
+            Some(about) => log_text(art, about)?,
+            None => None,
+        };
+        if let Some(text) = text {
+            let log = Log::parse(&text).map_err(|e| format!("the log of `{recipe}`: {e}"))?;
             for event in &log.events {
                 if event.text("sheet") != Some(sheet.id.as_str()) {
                     continue;
                 }
                 match event.kind.as_str() {
-                    "shown" => row.shown += 1,
+                    "shown" => {
+                        row.shown += 1;
+                        if let Some(variant) =
+                            event.integer("variant").and_then(|n| u32::try_from(n).ok())
+                        {
+                            history.seen.push((recipe.clone(), variant));
+                        }
+                        // A shown event with no round is from round 1.
+                        let round = event
+                            .integer("round")
+                            .and_then(|n| u32::try_from(n).ok())
+                            .unwrap_or(1);
+                        history.rounds = history.rounds.max(round);
+                    }
                     "selected" => row.kept += 1,
                     "rejected" => row.rejected += 1,
                     _ => {}
                 }
             }
         }
-        rows.push(row);
+        history.rows.push(row);
     }
-    Ok(rows.iter().any(|row| row.shown > 0).then_some(rows))
+    Ok(history)
 }
 
-/// Reads every sheet in the art folder's `sheets/`, in file order, each with its tiles and
-/// whether it is already scored. Every fault is reported with its file: a sheet that doesn't
+/// Reads every sheet in the art folder's `sheets/`, in file order, each with the tiles it hasn't
+/// shown yet and its tally so far. Every fault is reported with its file: a sheet that doesn't
 /// parse, isn't named `<id>.sheet.toml`, or names a recipe the folder doesn't have.
 pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
     let dir = sheets_dir(art);
@@ -150,14 +215,28 @@ pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
             .iter()
             .map(|recipe| (recipe.clone(), recipe_variants(art, recipe)))
             .collect();
-        let tiles = sheet::tiles(&parsed, &variants);
-        match logged(art, &parsed) {
-            Ok(finished) => ready.push(Ready {
+        let recipes: Vec<About> = parsed
+            .recipes
+            .iter()
+            .filter_map(|id| loaded.recipes.iter().find(|(_, r)| &r.id == id))
+            .map(|(_, recipe)| About {
+                id: recipe.id.clone(),
+                class: recipe.class.clone(),
+                brief: recipe.brief.clone(),
+                citations: recipe.citations.clone(),
+            })
+            .collect();
+        match history(art, &parsed, &recipes) {
+            // Only what the sheet hasn't shown waits: a finished sheet whose recipes gained
+            // variants goes back to being scored, with just the new ones.
+            Ok(history) => ready.push(Ready {
+                tiles: sheet::unseen(sheet::tiles(&parsed, &variants), &history.seen),
+                finished: (history.rounds > 0).then_some(history.rows),
+                round: history.rounds + 1,
+                recipes,
                 sheet: parsed,
-                tiles,
-                finished,
             }),
-            Err(problem) => problems.push(problem),
+            Err(problem) => problems.push(at(&problem)),
         }
     }
     if problems.is_empty() {
@@ -246,30 +325,90 @@ pub fn sheet_picture(thumbs: &[Image]) -> Result<Vec<u8>, String> {
     Image::new((width, height), canvas)?.encode_png()
 }
 
-/// Writes a finished sheet into its recipes' logs: for every tile a `shown` event, and for every
-/// tile the owner marked, the owner's event after it. Returns the tally.
+/// The number in a master's name, `<recipe>-<number>.png`, if `name` is one of `recipe`'s.
+pub fn master_number(name: &str, recipe: &str) -> Option<u32> {
+    name.strip_prefix(recipe)?
+        .strip_prefix('-')?
+        .strip_suffix(".png")?
+        .parse()
+        .ok()
+}
+
+/// The number the next master of `recipe` takes: one past the highest among the files in its
+/// class's masters folder and the masters its log names.
+fn next_master(dir: &Path, recipe: &str, log: &Log) -> u32 {
+    let on_disk = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| master_number(&entry.file_name().to_string_lossy(), recipe));
+    let in_log = log
+        .events
+        .iter()
+        .filter_map(|event| event.text("master"))
+        .filter_map(|name| master_number(name, recipe));
+    on_disk.chain(in_log).max().unwrap_or(0) + 1
+}
+
+/// The rejects manifest's text with `lines` added, each `<sha256>  <path under the art folder>`,
+/// the form `sha256sum` writes and checks. A line already there isn't added twice.
+pub fn manifest_with(old: &str, lines: &[String]) -> String {
+    let mut all: Vec<&str> = old.lines().filter(|line| !line.trim().is_empty()).collect();
+    for line in lines {
+        if !all.contains(&line.as_str()) {
+            all.push(line);
+        }
+    }
+    all.iter().map(|line| format!("{line}\n")).collect()
+}
+
+/// What finishing a round of a sheet did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finished {
+    /// The sheet's tally over every round, this one included.
+    pub tally: Vec<TallyRow>,
+    /// The masters this round's keeps are, in tile order. Empty for a score-only sheet.
+    pub masters: Vec<String>,
+}
+
+/// Writes a finished round of a sheet. Into each recipe's log goes a `shown` event for every
+/// tile and, for every tile the owner marked, the owner's event after it.
+///
+/// On a sheet that isn't score-only the marks are also carried out:
+/// - **A keep** copies the variant's file, byte for byte, to `masters/<class>/<id>-<n>.png`,
+///   numbered on from the recipe's highest master, and the `selected` event names it. A variant
+///   that already has a master keeps that one: nothing is copied again.
+/// - **A reject** adds the file's hash to `rejects.manifest`. The file stays where it is.
+/// - **An unmarked tile** is recorded as shown and nothing else.
+/// - Each recipe that has masters gets its whole log copied beside them.
+///
+/// A file that is kept or rejected must still hash to what its `generated` event recorded.
 ///
 /// THIS IS THE ONLY PLACE AN OWNER'S EVENT IS BUILT (`OwnerMark`); a test below holds the rest of
-/// the source to that. Every log's new text is built before any is written, so a fault part-way
-/// leaves the logs as they were. A sheet already scored is refused: a log only grows, and a
-/// second pass would contradict the first.
-pub fn finish(
-    art: &Art,
-    ready: &Ready,
-    marks: &[Marked],
-    date: Date,
-) -> Result<Vec<TallyRow>, String> {
+/// the source to that. Everything is read, checked and built before anything is written, so a
+/// fault found on the way leaves the folder as it was. Tiles the sheet has already shown are
+/// refused: a log only grows, and a second pass would contradict the first.
+pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<Finished, String> {
     let id = ready.sheet.id.as_str();
-    if !ready.sheet.score_only {
-        return Err(
-            "keeps that become masters aren't built yet: only a score-only sheet can be finished"
-                .into(),
-        );
+    if ready.tiles.is_empty() {
+        return Err("nothing on this sheet is waiting to be scored".into());
     }
-    if ready.finished.is_some() || logged(art, &ready.sheet)?.is_some() {
+    let before = history(art, &ready.sheet, &ready.recipes)?;
+    let seen = |tile: &Tile| {
+        before
+            .seen
+            .iter()
+            .any(|(recipe, variant)| *recipe == tile.recipe && *variant == tile.variant)
+    };
+    if ready.tiles.iter().any(seen) {
         return Err("this sheet is already scored".into());
     }
-    let mut writes: Vec<(PathBuf, String)> = Vec::new();
+    let round = before.rounds + 1;
+
+    let mut logs: Vec<(PathBuf, String)> = Vec::new();
+    let mut copies: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut rejects: Vec<String> = Vec::new();
+    let mut masters: Vec<String> = Vec::new();
     for recipe in &ready.sheet.recipes {
         let mine: Vec<(usize, &Tile)> = ready
             .tiles
@@ -280,20 +419,77 @@ pub fn finish(
         if mine.is_empty() {
             continue;
         }
+        let about = ready
+            .recipes
+            .iter()
+            .find(|about| &about.id == recipe)
+            .ok_or_else(|| format!("no recipe has the id `{recipe}`"))?;
         let path = art.log(recipe);
         let mut text = read_text(&path)?;
-        Log::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let log = Log::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let master_dir = art.master_dir(&about.class);
+        let mut next = next_master(&master_dir, recipe, &log);
+        let mut kept_here = false;
         for (place, tile) in mine {
             let shown = Shown {
                 date,
                 variant: tile.variant,
                 tile: place,
                 sheet: id,
+                round,
             };
             text = provenance::append(&text, &shown.event());
             let Some(marked) = marks.iter().find(|m| m.tile == place) else {
                 continue;
             };
+            let mut master: Option<String> = None;
+            if !ready.sheet.score_only && marked.mark.is_some() {
+                // What is kept or rejected must still be the file the runner wrote.
+                let file = art.variants(recipe).join(&tile.file);
+                let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                let hash = hex_digest(&bytes);
+                let variant = i64::from(tile.variant);
+                let recorded = log
+                    .events
+                    .iter()
+                    .find(|e| {
+                        e.kind == "generated"
+                            && e.integer("variant") == Some(variant)
+                            && e.text("file") == Some(tile.file.as_str())
+                    })
+                    .and_then(|e| e.text("sha256"));
+                if recorded != Some(hash.as_str()) {
+                    return Err(format!(
+                        "{}: this isn't the file its log says was generated (the log has {}, the file is {hash}); nothing was written",
+                        file.display(),
+                        recorded.unwrap_or("no record of it")
+                    ));
+                }
+                match marked.mark {
+                    Some(Mark::Keep) => {
+                        let already = log
+                            .events
+                            .iter()
+                            .filter(|e| {
+                                e.kind == "selected" && e.integer("variant") == Some(variant)
+                            })
+                            .find_map(|e| e.text("master").map(str::to_owned));
+                        let name = already.unwrap_or_else(|| {
+                            let name = format!("{recipe}-{next}.png");
+                            next += 1;
+                            copies.push((master_dir.join(&name), bytes));
+                            name
+                        });
+                        kept_here = true;
+                        masters.push(name.clone());
+                        master = Some(name);
+                    }
+                    Some(Mark::Reject) => {
+                        rejects.push(format!("{hash}  variants/{recipe}/{}", tile.file));
+                    }
+                    None => {}
+                }
+            }
             let owner = OwnerMark {
                 date,
                 kind: match marked.mark {
@@ -303,17 +499,70 @@ pub fn finish(
                 },
                 variant: tile.variant,
                 sheet: id,
-                master: None,
+                master: master.as_deref(),
                 note: (!marked.note.is_empty()).then_some(marked.note.as_str()),
             };
             text = provenance::append(&text, &owner.event());
         }
-        writes.push((path, text));
+        // The copy beside the masters follows the working log whenever the recipe has masters.
+        // It must be the start of the working log, or one of the two was changed by hand.
+        let beside = art.master_log(&about.class, recipe);
+        if beside.is_file() {
+            let old = read_text(&beside)?;
+            if !text.starts_with(&old) {
+                return Err(format!(
+                    "{} isn't the start of {}: a log only grows, so one of them was changed by hand; nothing was written",
+                    beside.display(),
+                    path.display()
+                ));
+            }
+        }
+        if kept_here || beside.is_file() {
+            logs.push((beside, text.clone()));
+        }
+        logs.push((path, text));
     }
-    for (path, text) in &writes {
+    let manifest = if rejects.is_empty() {
+        None
+    } else {
+        let path = art.rejects();
+        let old = if path.is_file() {
+            read_text(&path)?
+        } else {
+            String::new()
+        };
+        Some((path, manifest_with(&old, &rejects)))
+    };
+
+    // Nothing has been written yet. Masters go first, each a new file: if one can't be made, the
+    // ones made in this call are taken away again and no log has changed.
+    let mut made: Vec<&PathBuf> = Vec::new();
+    for (path, bytes) in &copies {
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)
+            })
+            .and_then(|mut file| file.write_all(bytes));
+        if let Err(e) = written {
+            for path in made {
+                let _ = std::fs::remove_file(path);
+            }
+            return Err(format!("{}: {e}; nothing was written", path.display()));
+        }
+        made.push(path);
+    }
+    for (path, text) in logs.iter().chain(&manifest) {
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    Ok(sheet::tally(&ready.sheet, &ready.tiles, marks))
+    Ok(Finished {
+        tally: history(art, &ready.sheet, &ready.recipes)?.rows,
+        masters,
+    })
 }
 
 /// What the server is asked for.
@@ -468,7 +717,7 @@ impl State {
                                 id: r.sheet.id.clone(),
                                 title: r.sheet.title.clone(),
                                 tiles: r.tiles.len(),
-                                finished: r.finished.is_some(),
+                                scored: r.finished.iter().flatten().map(|row| row.shown).sum(),
                             })
                             .collect()
                     })
@@ -488,7 +737,21 @@ impl State {
                 }
                 let page = self.ready.lock().ok().and_then(|ready| {
                     ready.iter().find(|r| r.sheet.id == *id).map(|r| {
-                        sheet::page(&r.sheet, r.tiles.len(), &self.token, r.finished.as_deref())
+                        let about = |recipe: &str| {
+                            r.recipes
+                                .iter()
+                                .find(|about| about.id == recipe)
+                                .map(|about| (about.brief.clone(), about.citations.clone()))
+                                .unwrap_or_default()
+                        };
+                        sheet::page(&sheet::Page {
+                            sheet: &r.sheet,
+                            tiles: r.tiles.len(),
+                            token: &self.token,
+                            stamp: &sheet::stamp(&r.sheet, &r.tiles),
+                            groups: &sheet::groups(&r.tiles, about),
+                            tally: r.finished.as_deref(),
+                        })
                     })
                 });
                 match page {
@@ -549,14 +812,23 @@ impl State {
         let Some(one) = ready.iter_mut().find(|r| r.sheet.id == id) else {
             return refuse(stream, "404 Not Found", "no such sheet");
         };
-        if one.finished.is_some() {
-            return refuse(stream, "409 Conflict", "this sheet is already scored");
-        }
-        let marks =
-            match sheet::read_marks(&String::from_utf8_lossy(body), &self.token, one.tiles.len()) {
-                Ok(marks) => marks,
-                Err(problem) => return refuse(stream, "400 Bad Request", &problem),
+        if one.tiles.is_empty() {
+            let problem = if one.finished.is_some() {
+                "this sheet is already scored"
+            } else {
+                "nothing on this sheet is waiting to be scored"
             };
+            return refuse(stream, "409 Conflict", problem);
+        }
+        let marks = match sheet::read_marks(
+            &String::from_utf8_lossy(body),
+            &self.token,
+            &sheet::stamp(&one.sheet, &one.tiles),
+            one.tiles.len(),
+        ) {
+            Ok(marks) => marks,
+            Err(problem) => return refuse(stream, "400 Bad Request", &problem),
+        };
         // The picture of what was shown is saved first: if it can't be made, nothing is written.
         let picture = one
             .tiles
@@ -570,16 +842,29 @@ impl State {
             .collect::<Result<Vec<Image>, String>>()
             .and_then(|thumbs| sheet_picture(&thumbs))
             .and_then(|png| {
-                let path = picture_path(&self.art, id);
+                let path = picture_path(&self.art, id, one.round);
                 std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display()))
             });
         if let Err(problem) = picture {
             return refuse(stream, "500 Internal Server Error", &problem);
         }
         match finish(&self.art, one, &marks, today()) {
-            Ok(rows) => {
-                let body = format!("{{\"ok\":true,\"tally\":{}}}", sheet::tally_json(&rows));
-                one.finished = Some(rows);
+            Ok(done) => {
+                let masters: Vec<String> = done.masters.iter().map(|m| json::quote(m)).collect();
+                let body = format!(
+                    "{{\"ok\":true,\"tally\":{},\"masters\":[{}]}}",
+                    sheet::tally_json(&done.tally),
+                    masters.join(",")
+                );
+                // The round is over: nothing waits until the recipes gain variants and the
+                // server is started again. Places will mean other tiles then, so the
+                // thumbnails kept for this round go.
+                one.tiles.clear();
+                one.finished = Some(done.tally);
+                one.round += 1;
+                if let Ok(mut thumbs) = self.thumbs.lock() {
+                    thumbs.retain(|(sheet, _), _| sheet != id);
+                }
                 if let Ok(mut scored) = self.scored.lock() {
                     scored.push(id.to_string());
                 }
@@ -796,11 +1081,57 @@ mod tests {
                 provenance::header(&recipe, &bible).as_bytes(),
             );
             for v in 0..4u8 {
-                let png = flat((8, 8), [40 * v, 200 * i as u8, 90, 255]);
-                put(&art, &format!("variants/{id}/v{v:03}.png"), &png);
+                add_variant(&art, id, v, [40 * v, 200 * i as u8, 90, 255]);
             }
         }
         art
+    }
+
+    /// Adds a variant to a recipe as a run would: its file, and a `generated` event with the
+    /// file's hash at the end of the working log.
+    fn add_variant(art: &Art, id: &str, v: u8, rgba: [u8; 4]) {
+        let png = flat((8, 8), rgba);
+        put(art, &format!("variants/{id}/v{v:03}.png"), &png);
+        let event = format!(
+            "[[event]]\nkind = \"generated\"\nactor = \"tool\"\ndate = \"2026-11-10\"\nvariant = {v}\nfile = \"v{v:03}.png\"\nsha256 = \"{}\"\n",
+            hex_digest(&png)
+        );
+        let log = std::fs::read_to_string(art.log(id)).unwrap();
+        std::fs::write(art.log(id), provenance::append(&log, &event)).unwrap();
+    }
+
+    const OPEN: &str = "format = 1\nid = \"jars\"\ntitle = \"Jars\"\nrecipes = [\"test-bottle\", \"test-flask\"]\n";
+
+    /// The same folder with one sheet that isn't blind and whose keeps are real: eight tiles,
+    /// the bottle's four variants and then the flask's.
+    fn open_art(name: &str) -> Art {
+        let art = art(name);
+        std::fs::remove_file(sheets_dir(&art).join("test-jars.sheet.toml")).unwrap();
+        put(&art, "sheets/jars.sheet.toml", OPEN.as_bytes());
+        art
+    }
+
+    fn only_sheet(art: &Art) -> Ready {
+        let mut all = sheets(art, &load(art).unwrap()).unwrap();
+        assert_eq!(all.len(), 1);
+        all.remove(0)
+    }
+
+    fn mark(tile: usize, mark: Option<Mark>, note: &str) -> Marked {
+        Marked {
+            tile,
+            mark,
+            note: note.to_owned(),
+        }
+    }
+
+    /// The events a sheet wrote into a recipe's log: every one but the run's own.
+    fn sheet_events(art: &Art, recipe: &str) -> Vec<provenance::Event> {
+        log_of(art, recipe)
+            .events
+            .into_iter()
+            .filter(|event| event.kind != "generated")
+            .collect()
     }
 
     fn options() -> Options {
@@ -829,9 +1160,16 @@ mod tests {
         );
         assert!(ready[0].tiles.iter().all(|t| t.variant < 3));
         assert!(ready[0].finished.is_none());
+        assert_eq!(ready[0].round, 1);
+        assert_eq!(ready[0].recipes.len(), 2);
+        assert_eq!(ready[0].recipes[0].class, "prop");
         assert_eq!(
-            picture_path(&art, "test-jars"),
+            picture_path(&art, "test-jars", 1),
             art.root.join("variants").join("test-jars.sheet.png")
+        );
+        assert_eq!(
+            picture_path(&art, "test-jars", 2),
+            art.root.join("variants").join("test-jars.sheet-2.png")
         );
     }
 
@@ -941,7 +1279,9 @@ mod tests {
             },
         ];
         let date = Date::parse("2026-11-11").unwrap();
-        let rows = finish(&art, &ready, &marks, date).unwrap();
+        let done = finish(&art, &ready, &marks, date).unwrap();
+        assert_eq!(done.masters, [] as [String; 0], "a score makes no master");
+        let rows = done.tally;
         assert_eq!(rows.iter().map(|r| r.shown).sum::<usize>(), 6);
         assert_eq!(rows.iter().map(|r| r.kept).sum::<usize>(), 1);
         assert_eq!(rows.iter().map(|r| r.rejected).sum::<usize>(), 1);
@@ -952,8 +1292,9 @@ mod tests {
         let mut shown = Vec::new();
         let mut owners = Vec::new();
         for recipe in ["test-bottle", "test-flask"] {
-            for event in &log_of(&art, recipe).events {
+            for event in &sheet_events(&art, recipe) {
                 assert_eq!(event.text("sheet"), Some("test-jars"));
+                assert_eq!(event.integer("round"), None, "round 1 isn't written");
                 assert_eq!(event.date, date);
                 let variant = u32::try_from(event.integer("variant").unwrap()).unwrap();
                 if event.kind == "shown" {
@@ -995,10 +1336,20 @@ mod tests {
         expected.sort();
         assert_eq!(owners, expected);
         assert!(!art.masters().exists(), "nothing was copied to the masters");
+        assert!(
+            !art.rejects().exists(),
+            "and a score's reject is listed nowhere"
+        );
 
         // The logs now say the sheet is scored, with the same tally, and it can't be done twice.
         let again = sheets(&art, &load(&art).unwrap()).unwrap().remove(0);
         assert_eq!(again.finished, Some(rows));
+        assert!(again.tiles.is_empty(), "nothing waits");
+        assert_eq!(again.round, 2);
+        assert_eq!(
+            finish(&art, &again, &[], date).unwrap_err(),
+            "nothing on this sheet is waiting to be scored"
+        );
         assert_eq!(
             finish(&art, &ready, &marks, date).unwrap_err(),
             "this sheet is already scored"
@@ -1006,24 +1357,404 @@ mod tests {
     }
 
     #[test]
-    fn a_sheet_whose_keeps_would_be_real_is_not_finished_yet() {
-        let art = art("real");
+    fn a_masters_name_carries_its_recipe_and_number() {
+        assert_eq!(master_number("bottle-1.png", "bottle"), Some(1));
+        assert_eq!(master_number("bottle-12.png", "bottle"), Some(12));
+        assert_eq!(master_number("bottle.png", "bottle"), None);
+        assert_eq!(master_number("bottle-1.prov.toml", "bottle"), None);
+        // Another recipe whose id starts the same way isn't this one's.
+        assert_eq!(master_number("bottle-green-1.png", "bottle"), None);
+        assert_eq!(master_number("bottle-green-1.png", "bottle-green"), Some(1));
+        assert_eq!(master_number("flask-1.png", "bottle"), None);
+    }
+
+    #[test]
+    fn the_rejects_manifest_gains_each_line_once() {
+        let a = format!("{}  variants/bottle/v001.png", "a".repeat(64));
+        let b = format!("{}  variants/bottle/v002.png", "b".repeat(64));
+        let first = manifest_with("", std::slice::from_ref(&a));
+        assert_eq!(first, format!("{a}\n"));
+        let second = manifest_with(&first, &[a.clone(), b.clone()]);
+        assert_eq!(
+            second,
+            format!("{a}\n{b}\n"),
+            "the line already there isn't repeated"
+        );
+        // A manifest checked out with Windows line endings reads the same.
+        assert_eq!(
+            manifest_with(&format!("{a}\r\n"), std::slice::from_ref(&b)),
+            second
+        );
+    }
+
+    #[test]
+    fn keeps_become_numbered_masters_and_rejects_are_listed() {
+        let art = open_art("keeps");
+        let ready = only_sheet(&art);
+        let order: Vec<(&str, u32)> = ready
+            .tiles
+            .iter()
+            .map(|t| (t.recipe.as_str(), t.variant))
+            .collect();
+        assert_eq!(order[0], ("test-bottle", 0));
+        assert_eq!(order[5], ("test-flask", 1));
+        assert_eq!(order.len(), 8);
+        let variant =
+            |recipe: &str, file: &str| std::fs::read(art.variants(recipe).join(file)).unwrap();
+
+        // Two bottles kept and one rejected, one flask kept, one tile with only a note, and
+        // tiles 3, 6 and 7 left alone.
+        let marks = [
+            mark(0, Some(Mark::Keep), ""),
+            mark(1, Some(Mark::Reject), "muddy"),
+            mark(2, Some(Mark::Keep), "best lid"),
+            mark(4, None, "maybe"),
+            mark(5, Some(Mark::Keep), ""),
+        ];
+        let date = Date::parse("2026-11-11").unwrap();
+        let done = finish(&art, &ready, &marks, date).unwrap();
+        assert_eq!(
+            done.masters,
+            ["test-bottle-1.png", "test-bottle-2.png", "test-flask-1.png"]
+        );
+
+        // Each master is its variant's file, byte for byte, in its class's folder.
+        let master = |name: &str| std::fs::read(art.master_dir("prop").join(name)).unwrap();
+        assert_eq!(
+            master("test-bottle-1.png"),
+            variant("test-bottle", "v000.png")
+        );
+        assert_eq!(
+            master("test-bottle-2.png"),
+            variant("test-bottle", "v002.png")
+        );
+        assert_eq!(
+            master("test-flask-1.png"),
+            variant("test-flask", "v001.png")
+        );
+        // Nothing was moved or deleted: every variant still waits where it was made.
+        for recipe in ["test-bottle", "test-flask"] {
+            for v in 0..4 {
+                assert!(art.variants(recipe).join(format!("v{v:03}.png")).is_file());
+            }
+        }
+
+        // The owner's events say which master each keep became; nothing else names one.
+        let bottle = sheet_events(&art, "test-bottle");
+        let owners: Vec<(&str, i64, Option<&str>, Option<&str>)> = bottle
+            .iter()
+            .filter(|e| e.actor == provenance::Actor::Owner)
+            .map(|e| {
+                (
+                    e.kind.as_str(),
+                    e.integer("variant").unwrap(),
+                    e.text("master"),
+                    e.text("note"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            owners,
+            [
+                ("selected", 0, Some("test-bottle-1.png"), None),
+                ("rejected", 1, None, Some("muddy")),
+                ("selected", 2, Some("test-bottle-2.png"), Some("best lid")),
+            ]
+        );
+        assert_eq!(bottle.iter().filter(|e| e.kind == "shown").count(), 4);
+        let flask = sheet_events(&art, "test-flask");
+        let flask_owners: Vec<(&str, i64, Option<&str>)> = flask
+            .iter()
+            .filter(|e| e.actor == provenance::Actor::Owner)
+            .map(|e| {
+                (
+                    e.kind.as_str(),
+                    e.integer("variant").unwrap(),
+                    e.text("master"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            flask_owners,
+            [("note", 0, None), ("selected", 1, Some("test-flask-1.png"))]
+        );
+
+        // The reject is listed by its hash; the file left unmarked and the one only noted aren't.
+        assert_eq!(
+            std::fs::read_to_string(art.rejects()).unwrap(),
+            format!(
+                "{}  variants/test-bottle/v001.png\n",
+                hex_digest(&variant("test-bottle", "v001.png"))
+            )
+        );
+
+        // Each recipe's whole log is copied beside its masters.
+        for recipe in ["test-bottle", "test-flask"] {
+            assert_eq!(
+                std::fs::read_to_string(art.master_log("prop", recipe)).unwrap(),
+                std::fs::read_to_string(art.log(recipe)).unwrap()
+            );
+        }
+        let kept: usize = done.tally.iter().map(|r| r.kept).sum();
+        let rejected: usize = done.tally.iter().map(|r| r.rejected).sum();
+        assert_eq!((kept, rejected), (3, 1));
+
+        // The sheet is finished: nothing waits, and the same marks can't be written twice.
+        let after = only_sheet(&art);
+        assert!(after.tiles.is_empty());
+        assert_eq!(
+            finish(&art, &ready, &marks, date).unwrap_err(),
+            "this sheet is already scored"
+        );
+    }
+
+    #[test]
+    fn a_finished_sheet_shows_only_the_variants_made_since() {
+        let art = open_art("rounds");
+        let date = Date::parse("2026-11-11").unwrap();
+        let first = only_sheet(&art);
+        finish(&art, &first, &[mark(0, Some(Mark::Keep), "")], date).unwrap();
+
+        // The bottle is run again and gains a variant.
+        add_variant(&art, "test-bottle", 4, [7, 7, 7, 255]);
+        let second = only_sheet(&art);
+        let waiting: Vec<(&str, u32)> = second
+            .tiles
+            .iter()
+            .map(|t| (t.recipe.as_str(), t.variant))
+            .collect();
+        assert_eq!(
+            waiting,
+            [("test-bottle", 4)],
+            "only what the sheet hasn't shown"
+        );
+        assert_eq!(second.round, 2);
+        let before = second.finished.clone().unwrap();
+        assert_eq!(before.iter().map(|r| r.shown).sum::<usize>(), 8);
+
+        // Keeping it numbers the master on from the first round's, and says which round.
+        let done = finish(&art, &second, &[mark(0, Some(Mark::Keep), "")], date).unwrap();
+        assert_eq!(done.masters, ["test-bottle-2.png"]);
+        assert_eq!(
+            std::fs::read(art.master_dir("prop").join("test-bottle-2.png")).unwrap(),
+            std::fs::read(art.variants("test-bottle").join("v004.png")).unwrap()
+        );
+        let events = sheet_events(&art, "test-bottle");
+        let last_shown = events.iter().rev().find(|e| e.kind == "shown").unwrap();
+        assert_eq!(last_shown.integer("variant"), Some(4));
+        assert_eq!(last_shown.integer("round"), Some(2));
+        assert_eq!(
+            last_shown.integer("tile"),
+            Some(0),
+            "its place in its own round"
+        );
+        assert_eq!(done.tally.iter().map(|r| r.shown).sum::<usize>(), 9);
+        assert_eq!(done.tally.iter().map(|r| r.kept).sum::<usize>(), 2);
+        // The copy beside the masters followed the working log, the run's event included.
+        assert_eq!(
+            std::fs::read_to_string(art.master_log("prop", "test-bottle")).unwrap(),
+            std::fs::read_to_string(art.log("test-bottle")).unwrap()
+        );
+        let third = only_sheet(&art);
+        assert!(third.tiles.is_empty());
+        assert_eq!(third.round, 3);
+    }
+
+    #[test]
+    fn a_variant_kept_on_one_sheet_keeps_its_master_on_another() {
+        let art = open_art("twice");
+        let date = Date::parse("2026-11-11").unwrap();
+        finish(
+            &art,
+            &only_sheet(&art),
+            &[mark(0, Some(Mark::Keep), "")],
+            date,
+        )
+        .unwrap();
+        // A second sheet over the bottle alone hasn't shown anything yet.
         put(
             &art,
-            "sheets/test-jars.sheet.toml",
-            SHEET.replace("score_only = true\n", "").as_bytes(),
+            "sheets/bottles.sheet.toml",
+            b"format = 1\nid = \"bottles\"\ntitle = \"Bottles\"\nrecipes = [\"test-bottle\"]\n",
         );
-        let ready = sheets(&art, &load(&art).unwrap()).unwrap().remove(0);
-        let before = std::fs::read_to_string(art.log("test-bottle")).unwrap();
-        let error = finish(&art, &ready, &[], Date::parse("2026-11-11").unwrap()).unwrap_err();
+        let all = sheets(&art, &load(&art).unwrap()).unwrap();
+        let bottles = all.iter().find(|r| r.sheet.id == "bottles").unwrap();
+        assert_eq!(bottles.tiles.len(), 4);
+        assert_eq!(bottles.round, 1);
+        let done = finish(
+            &art,
+            bottles,
+            &[mark(0, Some(Mark::Keep), ""), mark(1, Some(Mark::Keep), "")],
+            date,
+        )
+        .unwrap();
         assert_eq!(
-            error,
-            "keeps that become masters aren't built yet: only a score-only sheet can be finished"
+            done.masters,
+            ["test-bottle-1.png", "test-bottle-2.png"],
+            "variant 0 already is master 1; variant 1 becomes master 2"
+        );
+        let names: Vec<String> = std::fs::read_dir(art.master_dir("prop"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".png"))
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+    }
+
+    #[test]
+    fn a_file_that_changed_since_its_run_stops_the_whole_sheet() {
+        let art = open_art("changed");
+        let ready = only_sheet(&art);
+        let logs_before: Vec<String> = ["test-bottle", "test-flask"]
+            .iter()
+            .map(|r| std::fs::read_to_string(art.log(r)).unwrap())
+            .collect();
+        // Someone paints over variant 1 after it was generated.
+        put(
+            &art,
+            "variants/test-bottle/v001.png",
+            &flat((8, 8), [1, 2, 3, 255]),
+        );
+        let marks = [
+            mark(0, Some(Mark::Keep), ""),
+            mark(1, Some(Mark::Reject), ""),
+            mark(5, Some(Mark::Keep), ""),
+        ];
+        let error = finish(&art, &ready, &marks, Date::parse("2026-11-11").unwrap()).unwrap_err();
+        assert!(
+            error.contains("v001.png: this isn't the file its log says was generated")
+                && error.ends_with("nothing was written"),
+            "{error}"
+        );
+        // Nothing at all was written: no master, no manifest, and both logs as they were.
+        assert!(!art.masters().exists());
+        assert!(!art.rejects().exists());
+        let logs_after: Vec<String> = ["test-bottle", "test-flask"]
+            .iter()
+            .map(|r| std::fs::read_to_string(art.log(r)).unwrap())
+            .collect();
+        assert_eq!(logs_after, logs_before);
+        // A variant the log never recorded can't be kept either.
+        put(
+            &art,
+            "variants/test-flask/v009.png",
+            &flat((8, 8), [9, 9, 9, 255]),
+        );
+        let with_stray = only_sheet(&art);
+        let place = with_stray
+            .tiles
+            .iter()
+            .position(|t| t.recipe == "test-flask" && t.variant == 9)
+            .unwrap();
+        let error = finish(
+            &art,
+            &with_stray,
+            &[mark(place, Some(Mark::Keep), "")],
+            Date::parse("2026-11-11").unwrap(),
+        )
+        .unwrap_err();
+        assert!(error.contains("the log has no record of it"), "{error}");
+        assert!(!art.masters().exists());
+    }
+
+    #[test]
+    fn a_log_beside_the_masters_that_was_edited_stops_the_sheet() {
+        let art = open_art("edited");
+        let date = Date::parse("2026-11-11").unwrap();
+        finish(
+            &art,
+            &only_sheet(&art),
+            &[mark(0, Some(Mark::Keep), "")],
+            date,
+        )
+        .unwrap();
+        // The copy beside the masters is changed by hand, then the bottle gains a variant.
+        let beside = art.master_log("prop", "test-bottle");
+        let edited = std::fs::read_to_string(&beside)
+            .unwrap()
+            .replace("kind = \"selected\"", "kind = \"rejected\"");
+        std::fs::write(&beside, &edited).unwrap();
+        add_variant(&art, "test-bottle", 4, [7, 7, 7, 255]);
+        let working = std::fs::read_to_string(art.log("test-bottle")).unwrap();
+
+        let error = finish(
+            &art,
+            &only_sheet(&art),
+            &[mark(0, Some(Mark::Keep), "")],
+            date,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("isn't the start of") && error.ends_with("nothing was written"),
+            "{error}"
         );
         assert_eq!(
             std::fs::read_to_string(art.log("test-bottle")).unwrap(),
-            before
+            working
         );
+        assert_eq!(std::fs::read_to_string(&beside).unwrap(), edited);
+        assert!(!art.master_dir("prop").join("test-bottle-2.png").exists());
+    }
+
+    #[test]
+    fn the_server_names_an_open_sheets_recipes_and_says_which_masters_it_made() {
+        let art = open_art("serve-open");
+        let server = Server::bind(&art, &options()).unwrap();
+        let (url, token) = (server.url(), server.token());
+        let ready = only_sheet(&art);
+        let stamp = sheet::stamp(&ready.sheet, &ready.tiles);
+        let running = std::thread::spawn(move || server.run());
+        let client = Client::new(url.trim_end_matches('/')).unwrap();
+
+        // An open sheet's page says what each recipe is for, above its tiles.
+        let text = client.get("/sheet/jars/").unwrap().text();
+        assert!(text.contains("const scoreOnly = false;"));
+        assert!(text.contains(&format!("const stamp = \"{stamp}\";")));
+        assert!(
+            text.contains("{\"recipe\":\"test-bottle\",\"brief\":"),
+            "the bottle's group"
+        );
+        assert!(
+            text.contains("\"first\":4,\"count\":4}"),
+            "the flask's four tiles follow the bottle's"
+        );
+
+        let body = format!(
+            r#"{{"token": "{token}", "stamp": "{stamp}", "marks": [{{"tile": 0, "mark": "keep"}}, {{"tile": 4, "mark": "reject"}}]}}"#
+        );
+        let done = client
+            .post("/sheet/jars/finish", "application/json", body.as_bytes())
+            .unwrap();
+        assert_eq!(done.status, 200, "{}", done.text());
+        let answer = json::parse(&done.text()).unwrap();
+        let masters: Vec<&str> = answer
+            .get("masters")
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(Json::as_str)
+            .collect();
+        assert_eq!(masters, ["test-bottle-1.png"]);
+        assert!(art.master_dir("prop").join("test-bottle-1.png").is_file());
+        assert!(
+            std::fs::read_to_string(art.rejects())
+                .unwrap()
+                .ends_with("  variants/test-flask/v000.png\n")
+        );
+        assert!(picture_path(&art, "jars", 1).is_file());
+        assert!(
+            client
+                .get("/")
+                .unwrap()
+                .text()
+                .contains("8 tiles</span><span class=\"done\">scored")
+        );
+
+        let stop = format!(r#"{{"token": "{token}"}}"#);
+        client
+            .post("/stop", "application/json", stop.as_bytes())
+            .unwrap();
+        running.join().unwrap();
     }
 
     #[test]
@@ -1032,6 +1763,7 @@ mod tests {
         let server = Server::bind(&art, &options()).unwrap();
         let (url, token) = (server.url(), server.token());
         let ready = sheets(&art, &load(&art).unwrap()).unwrap().remove(0);
+        let stamp = sheet::stamp(&ready.sheet, &ready.tiles);
         let running = std::thread::spawn(move || server.run());
         let client = Client::new(url.trim_end_matches('/')).unwrap();
 
@@ -1098,12 +1830,24 @@ mod tests {
         let stale = post(r#"{"token": "nope", "marks": [{"tile": 0, "mark": "keep"}]}"#);
         assert_eq!(stale.status, 400);
         assert!(stale.text().contains("out of date"), "{}", stale.text());
-        assert!(log_of(&art, "test-bottle").events.is_empty());
-        assert!(log_of(&art, "test-flask").events.is_empty());
+        assert!(sheet_events(&art, "test-bottle").is_empty());
+        assert!(sheet_events(&art, "test-flask").is_empty());
+
+        // So are marks made on some other set of tiles.
+        let moved = post(&format!(
+            r#"{{"token": "{token}", "stamp": "0000000000000000", "marks": [{{"tile": 0, "mark": "keep"}}]}}"#
+        ));
+        assert_eq!(moved.status, 400);
+        assert!(
+            moved.text().contains("tiles have changed"),
+            "{}",
+            moved.text()
+        );
+        assert!(sheet_events(&art, "test-bottle").is_empty());
 
         // With it, they are written, the tally comes back, and the picture is kept.
         let body = format!(
-            r#"{{"token": "{token}", "marks": [{{"tile": 0, "mark": "keep", "note": "good"}}, {{"tile": 5, "mark": "reject"}}]}}"#
+            r#"{{"token": "{token}", "stamp": "{stamp}", "marks": [{{"tile": 0, "mark": "keep", "note": "good"}}, {{"tile": 5, "mark": "reject"}}]}}"#
         );
         let done = post(&body);
         assert_eq!(done.status, 200, "{}", done.text());
@@ -1121,10 +1865,17 @@ mod tests {
             .sum();
         assert_eq!((kept, shown), (1, 6));
         let events =
-            log_of(&art, "test-bottle").events.len() + log_of(&art, "test-flask").events.len();
+            sheet_events(&art, "test-bottle").len() + sheet_events(&art, "test-flask").len();
         assert_eq!(events, 8, "six shown, two of the owner's");
+        assert_eq!(
+            answer
+                .get("masters")
+                .and_then(Json::as_array)
+                .map(<[Json]>::len),
+            Some(0)
+        );
         let picture =
-            Image::decode_png(&std::fs::read(picture_path(&art, "test-jars")).unwrap()).unwrap();
+            Image::decode_png(&std::fs::read(picture_path(&art, "test-jars", 1)).unwrap()).unwrap();
         assert_eq!(picture.size(), (8 + 6 * 200, 8 + 200));
 
         // Once scored it can't be scored again, and its page carries the tally.

@@ -496,6 +496,9 @@ pub struct Shown<'a> {
     pub tile: usize,
     /// The sheet's id.
     pub sheet: &'a str,
+    /// Which round of the sheet it was shown in, from 1. A sheet has a new round each time its
+    /// recipes gain variants after it was finished. Round 1 is left out of the event's text.
+    pub round: u32,
 }
 
 impl Shown<'_> {
@@ -508,7 +511,11 @@ impl Shown<'_> {
             self.variant,
             self.tile,
             doc::quote(self.sheet)
-        )
+        ) + &if self.round > 1 {
+            format!("round = {}\n", self.round)
+        } else {
+            String::new()
+        }
     }
 }
 

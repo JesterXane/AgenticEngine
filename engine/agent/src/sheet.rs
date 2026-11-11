@@ -171,6 +171,64 @@ pub fn tiles(sheet: &Sheet, variants: &[(String, Vec<(u32, String)>)]) -> Vec<Ti
     out
 }
 
+/// The tiles still to be scored: `tiles` without the variants already shown on this sheet, each
+/// given in `seen` as its recipe and number. The order of the rest is kept.
+pub fn unseen(tiles: Vec<Tile>, seen: &[(String, u32)]) -> Vec<Tile> {
+    tiles
+        .into_iter()
+        .filter(|tile| {
+            !seen
+                .iter()
+                .any(|(recipe, variant)| *recipe == tile.recipe && *variant == tile.variant)
+        })
+        .collect()
+}
+
+/// A stamp of exactly which tiles a page shows and in what order: 16 hex digits. A page's marks
+/// are kept and posted under it, so marks made on one set of tiles are never read against
+/// another. It says nothing a blind sheet hides.
+pub fn stamp(sheet: &Sheet, tiles: &[Tile]) -> String {
+    let mut text = sheet.id.clone();
+    for tile in tiles {
+        text.push_str(&format!("\n{}/{}/{}", tile.recipe, tile.variant, tile.file));
+    }
+    format!("{:016x}", xxh3_64(text.as_bytes()))
+}
+
+/// What a sheet that isn't blind says about one recipe, above that recipe's tiles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub recipe: String,
+    pub brief: String,
+    pub citations: Vec<String>,
+    /// The place of its first tile.
+    pub first: usize,
+    /// How many tiles follow it.
+    pub count: usize,
+}
+
+/// The groups of a sheet's tiles: one for each run of tiles from the same recipe. `about` gives
+/// a recipe's brief and citations.
+pub fn groups(tiles: &[Tile], about: impl Fn(&str) -> (String, Vec<String>)) -> Vec<Group> {
+    let mut out: Vec<Group> = Vec::new();
+    for (place, tile) in tiles.iter().enumerate() {
+        match out.last_mut() {
+            Some(group) if group.recipe == tile.recipe => group.count += 1,
+            _ => {
+                let (brief, citations) = about(&tile.recipe);
+                out.push(Group {
+                    recipe: tile.recipe.clone(),
+                    brief,
+                    citations,
+                    first: place,
+                    count: 1,
+                });
+            }
+        }
+    }
+    out
+}
+
 /// What the owner marked a tile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -193,12 +251,25 @@ pub struct Marked {
 /// is `keep`, `reject` or empty. A tile with neither a mark nor a note is left out. The result
 /// is in tile order.
 ///
-/// `token` is the one the page was served with: a post without it isn't from that page. Errors
-/// are in words, for the page to show.
-pub fn read_marks(body: &str, token: &str, tiles: usize) -> Result<Vec<Marked>, String> {
+/// `token` is the one the page was served with: a post without it isn't from that page.
+/// `stamp` is the [`stamp`] of the tiles the page showed: marks are by place, so marks made on
+/// another set of tiles would land on the wrong variants. Errors are in words, for the page to
+/// show.
+pub fn read_marks(
+    body: &str,
+    token: &str,
+    stamp: &str,
+    tiles: usize,
+) -> Result<Vec<Marked>, String> {
     let posted = json::parse(body).map_err(|e| format!("the marks aren't JSON: {e}"))?;
     if posted.get("token").and_then(Json::as_str) != Some(token) {
         return Err("this page is out of date: reload it and mark the sheet again".into());
+    }
+    if posted.get("stamp").and_then(Json::as_str) != Some(stamp) {
+        return Err(
+            "the sheet's tiles have changed since this page was loaded: reload it and mark the sheet again"
+                .into(),
+        );
     }
     let list = posted
         .get("marks")
@@ -308,24 +379,71 @@ pub fn html(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-/// A sheet's page: `tiles` tiles to mark, or, for a sheet already finished, its tally and
-/// nothing to mark. Images are fetched from `tile/<n>.png` and `full/<n>.png` beside the page,
-/// and the marks are posted to `finish` with `token`.
+/// JSON made safe to sit inside a page's script: no `<`, so no text can close the script early.
+fn in_script(json: String) -> String {
+    json.replace('<', "\\u003c")
+}
+
+fn groups_json(groups: &[Group]) -> String {
+    let groups: Vec<String> = groups
+        .iter()
+        .map(|group| {
+            let citations: Vec<String> = group.citations.iter().map(|c| json::quote(c)).collect();
+            format!(
+                "{{\"recipe\":{},\"brief\":{},\"citations\":[{}],\"first\":{},\"count\":{}}}",
+                json::quote(&group.recipe),
+                json::quote(&group.brief),
+                citations.join(","),
+                group.first,
+                group.count
+            )
+        })
+        .collect();
+    format!("[{}]", groups.join(","))
+}
+
+/// What a sheet's page is made from.
+#[derive(Clone, Copy, Debug)]
+pub struct Page<'a> {
+    pub sheet: &'a Sheet,
+    /// How many tiles wait to be marked.
+    pub tiles: usize,
+    /// The token of this run of the server; the page posts with it.
+    pub token: &'a str,
+    /// The [`stamp`] of the waiting tiles.
+    pub stamp: &'a str,
+    /// What to say above each recipe's tiles. Left out of a blind sheet's page whatever is given.
+    pub groups: &'a [Group],
+    /// The sheet's tally so far. Shown only when no tile is waiting, so a blind sheet's recipes
+    /// are never named beside tiles still to be scored.
+    pub tally: Option<&'a [TallyRow]>,
+}
+
+/// A sheet's page: its waiting tiles to mark, or, when none wait, its tally. Images are fetched
+/// from `tile/<n>.png` and `full/<n>.png` beside the page, and the marks are posted to `finish`
+/// with the token and the stamp.
 ///
-/// The page names the sheet's title and its tiles' places only; a blind sheet's recipes appear
+/// A blind sheet's page names the sheet's title and its tiles' places only: its recipes appear
 /// nowhere in it until the tally comes back.
-pub fn page(sheet: &Sheet, tiles: usize, token: &str, finished: Option<&[TallyRow]>) -> String {
-    let done = finished.map_or("null".to_string(), tally_json);
+pub fn page(page: &Page) -> String {
+    let sheet = page.sheet;
+    let done = match page.tally {
+        Some(rows) if page.tiles == 0 => tally_json(rows),
+        _ => "null".to_string(),
+    };
+    let groups = if sheet.blind { &[][..] } else { page.groups };
     PAGE.replace("{{TITLE}}", &html(&sheet.title))
-        .replace("{{SHEET}}", &json::quote(&sheet.id))
-        .replace("{{TILES}}", &tiles.to_string())
-        .replace("{{TOKEN}}", &json::quote(token))
+        .replace("{{SHEET}}", &in_script(json::quote(&sheet.id)))
+        .replace("{{TILES}}", &page.tiles.to_string())
+        .replace("{{TOKEN}}", &in_script(json::quote(page.token)))
+        .replace("{{STAMP}}", &in_script(json::quote(page.stamp)))
+        .replace("{{GROUPS}}", &in_script(groups_json(groups)))
         .replace(
             "{{SCORE_ONLY}}",
             if sheet.score_only { "true" } else { "false" },
         )
         .replace("{{BLIND}}", if sheet.blind { "true" } else { "false" })
-        .replace("{{DONE}}", &done)
+        .replace("{{DONE}}", &in_script(done))
 }
 
 /// One line of the index of sheets.
@@ -333,31 +451,43 @@ pub fn page(sheet: &Sheet, tiles: usize, token: &str, finished: Option<&[TallyRo
 pub struct IndexEntry {
     pub id: String,
     pub title: String,
+    /// How many tiles wait to be scored.
     pub tiles: usize,
-    pub finished: bool,
+    /// How many were scored in earlier rounds.
+    pub scored: usize,
 }
 
 /// The page that lists every sheet, with a way to stop the server.
 pub fn index_page(entries: &[IndexEntry], token: &str) -> String {
     let mut rows = String::new();
     for entry in entries {
-        let state = if entry.finished {
-            "<span class=\"done\">scored</span>"
-        } else if entry.tiles == 0 {
-            "<span class=\"none\">no variants yet</span>"
-        } else {
-            "<span class=\"todo\">to score</span>"
+        let (count, state) = match (entry.tiles, entry.scored) {
+            (0, 0) => (
+                "0 tiles".to_string(),
+                "<span class=\"none\">no variants yet</span>",
+            ),
+            (0, scored) => (
+                format!("{scored} tiles"),
+                "<span class=\"done\">scored</span>",
+            ),
+            (tiles, 0) => (
+                format!("{tiles} tiles"),
+                "<span class=\"todo\">to score</span>",
+            ),
+            (tiles, scored) => (
+                format!("{tiles} new, {scored} scored before"),
+                "<span class=\"todo\">to score</span>",
+            ),
         };
         rows.push_str(&format!(
-            "<li><a href=\"sheet/{id}/\">{title}</a><span class=\"n\">{tiles} tiles</span>{state}</li>\n",
+            "<li><a href=\"sheet/{id}/\">{title}</a><span class=\"n\">{count}</span>{state}</li>\n",
             id = html(&entry.id),
             title = html(&entry.title),
-            tiles = entry.tiles,
         ));
     }
     INDEX
         .replace("{{ROWS}}", &rows)
-        .replace("{{TOKEN}}", &json::quote(token))
+        .replace("{{TOKEN}}", &in_script(json::quote(token)))
 }
 
 const INDEX: &str = r####"<!doctype html>
@@ -457,6 +587,10 @@ const PAGE: &str = r####"<!doctype html>
   table { border-collapse: collapse; margin: 8px 0 20px; background: var(--card); }
   th, td { border: 1px solid var(--line); padding: 8px 14px; text-align: right; font-variant-numeric: tabular-nums; }
   th:first-child, td:first-child { text-align: left; }
+  .group { grid-column: 1 / -1; margin-top: 10px; }
+  .group h2 { font-size: 16px; margin: 0; }
+  .group p { margin: 2px 0 0; color: var(--muted); max-width: 90ch; }
+  .group ul { margin: 2px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
   .bar { display: inline-block; height: 10px; background: var(--keep); border-radius: 3px; vertical-align: middle; margin-right: 8px; }
 </style>
 </head>
@@ -481,7 +615,12 @@ const PAGE: &str = r####"<!doctype html>
   const scoreOnly = {{SCORE_ONLY}};
   const blind = {{BLIND}};
   const done = {{DONE}};
-  const key = "sheet:" + sheet;
+  const stamp = {{STAMP}};
+  const groups = {{GROUPS}};
+  // Marks are by place, so they are kept under the stamp of the tiles they were made on.
+  const key = "sheet:" + sheet + ":" + stamp;
+  const cells = [];
+  const esc = (text) => String(text).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
   // Tells the server a tab is still open, so it doesn't stop while one is.
   setInterval(() => { fetch("../../ping").catch(() => {}); }, 30000);
   const grid = document.getElementById("grid");
@@ -493,13 +632,14 @@ const PAGE: &str = r####"<!doctype html>
   const save = () => { try { localStorage.setItem(key, JSON.stringify(state)); } catch (error) { /* marks stay on the page */ } };
   const at = (i) => state[i] || (state[i] = { mark: "", note: "" });
 
-  function showTally(rows) {
+  function showTally(rows, masters) {
     const most = Math.max(1, ...rows.map((row) => row.kept));
     const body = rows.map((row) =>
-      "<tr><td>" + row.recipe.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])) + "</td><td>" + row.shown + "</td><td><span class=\"bar\" style=\"width:" + Math.round(80 * row.kept / most) + "px\"></span>" + row.kept + "</td><td>" + row.rejected + "</td></tr>").join("");
+      "<tr><td>" + esc(row.recipe) + "</td><td>" + row.shown + "</td><td><span class=\"bar\" style=\"width:" + Math.round(80 * row.kept / most) + "px\"></span>" + row.kept + "</td><td>" + row.rejected + "</td></tr>").join("");
     document.getElementById("result").innerHTML =
       "<h2>This sheet is scored</h2><p class=\"help\">Your marks are in each recipe's log. Kept counts by recipe:</p>" +
-      "<table><thead><tr><th>Recipe</th><th>Shown</th><th>Kept</th><th>Rejected</th></tr></thead><tbody>" + body + "</tbody></table>";
+      "<table><thead><tr><th>Recipe</th><th>Shown</th><th>Kept</th><th>Rejected</th></tr></thead><tbody>" + body + "</tbody></table>" +
+      (masters.length ? "<p class=\"help\">Kept as: " + masters.map(esc).join(", ") + "</p>" : "");
     document.getElementById("finish").hidden = true;
     document.getElementById("counts").hidden = true;
     document.getElementById("help").hidden = true;
@@ -513,7 +653,7 @@ const PAGE: &str = r####"<!doctype html>
   }
 
   function paint(i) {
-    const el = grid.children[i];
+    const el = cells[i];
     const mark = at(i).mark;
     el.classList.toggle("keep", mark === "keep");
     el.classList.toggle("reject", mark === "reject");
@@ -527,13 +667,42 @@ const PAGE: &str = r####"<!doctype html>
   }
 
   if (done) {
-    showTally(done);
+    showTally(done, []);
+  } else if (tiles === 0) {
+    document.getElementById("result").innerHTML =
+      "<h2>Nothing is waiting on this sheet</h2><p class=\"help\">Its recipes have no variants yet. Run a recipe, then start the sheet server again.</p>";
+    document.getElementById("finish").hidden = true;
+    document.getElementById("counts").hidden = true;
   } else {
     document.getElementById("help").textContent =
       (blind ? "The tiles are in a shuffled order and nothing says what made each one. " : "") +
       "Mark each tile Keep or Reject, or leave it. Press a button again to clear it. Click an image to see it full size. With the pointer over a tile, K keeps it and R rejects it." +
-      (scoreOnly ? " On this sheet a keep is a score only: nothing is copied to the masters." : "");
+      (scoreOnly
+        ? " On this sheet a keep is a score only: nothing is copied to the masters."
+        : " A keep is copied to the masters as a numbered file, a reject is listed in the rejects manifest, and a tile you leave unmarked stays undecided.");
     for (let i = 0; i < tiles; i++) {
+      const group = groups.find((g) => g.first === i);
+      if (group) {
+        // What this recipe is for, and what it cites, above its tiles.
+        const head = document.createElement("div");
+        head.className = "group";
+        const name = document.createElement("h2");
+        name.textContent = group.recipe;
+        head.appendChild(name);
+        const brief = document.createElement("p");
+        brief.textContent = group.brief;
+        head.appendChild(brief);
+        if (group.citations.length) {
+          const list = document.createElement("ul");
+          for (const citation of group.citations) {
+            const item = document.createElement("li");
+            item.textContent = citation;
+            list.appendChild(item);
+          }
+          head.appendChild(list);
+        }
+        grid.appendChild(head);
+      }
       const el = document.createElement("div");
       el.className = "tile";
       el.dataset.i = i;
@@ -542,6 +711,7 @@ const PAGE: &str = r####"<!doctype html>
         "<div class=\"row\"><span class=\"num\">" + (i + 1) + "</span><button class=\"k\" type=\"button\">Keep</button><button class=\"r\" type=\"button\">Reject</button></div>" +
         "<input class=\"note\" type=\"text\" maxlength=\"500\" placeholder=\"Note\" aria-label=\"Note for tile " + (i + 1) + "\">";
       grid.appendChild(el);
+      cells.push(el);
       el.querySelector(".k").addEventListener("click", () => set(i, "keep"));
       el.querySelector(".r").addEventListener("click", () => set(i, "reject"));
       el.querySelector(".shot").addEventListener("click", () => {
@@ -577,16 +747,16 @@ const PAGE: &str = r####"<!doctype html>
       if (m.mark || (m.note || "").trim()) marks.push({ tile: i, mark: m.mark, note: m.note || "" });
     }
     const left = tiles - kept - rejected;
-    if (!confirm("Finish this sheet with " + kept + " kept, " + rejected + " rejected and " + left + " unmarked? Your marks are then written to the logs and can't be changed here.")) return;
+    if (!confirm("Finish this sheet with " + kept + " kept, " + rejected + " rejected and " + left + " unmarked? Your marks are then written to the logs and can't be changed here." + (scoreOnly ? "" : " Each keep is copied to the masters."))) return;
     const button = document.getElementById("finish");
     button.disabled = true;
     said.textContent = "";
     try {
-      const reply = await fetch("finish", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, marks }) });
+      const reply = await fetch("finish", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, stamp, marks }) });
       const answer = await reply.json();
       if (!reply.ok || !answer.ok) throw new Error(answer.error || "the server refused the marks");
       try { localStorage.removeItem(key); } catch (error) { /* nothing to clear */ }
-      showTally(answer.tally);
+      showTally(answer.tally, answer.masters || []);
     } catch (error) {
       said.textContent = "Not saved: " + error.message + ". Your marks are still on this page.";
       button.disabled = false;

@@ -71,6 +71,21 @@ impl Art {
         self.root.join("templates").join("weights.toml")
     }
 
+    /// The folder a class's masters are kept in.
+    pub fn master_dir(&self, class: &str) -> PathBuf {
+        self.masters().join(class)
+    }
+
+    /// The copy of an asset's provenance log beside its masters, made when something is kept.
+    pub fn master_log(&self, class: &str, id: &str) -> PathBuf {
+        self.master_dir(class).join(provenance::file_name(id))
+    }
+
+    /// The tracked list of rejected variants, by hash.
+    pub fn rejects(&self) -> PathBuf {
+        self.root.join("rejects.manifest")
+    }
+
     /// An asset's provenance log while its variants wait: in the variants folder.
     pub fn log(&self, id: &str) -> PathBuf {
         self.variants(id).join(provenance::file_name(id))
@@ -600,10 +615,15 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
             }
         }
     }
-    // The log: started on the recipe's first run, and only ever added to after that.
+    // The log: started on the recipe's first run, and only ever added to after that. On a
+    // machine that has the masters but not the variants (a fresh clone), it carries on from the
+    // copy beside the masters, so that copy stays the start of this one.
     let log_path = art.log(id);
+    let master_log = art.master_log(&recipe.class, id);
     let mut log = if log_path.is_file() {
         read_text(&log_path)?
+    } else if master_log.is_file() {
+        read_text(&master_log)?
     } else {
         provenance::header(recipe, &loaded.bible)
     };
@@ -1237,6 +1257,39 @@ mod tests {
             String::from_utf8_lossy(body).contains(&format!("\"seed\":{seed},")),
             "variant 5's seed is {seed}"
         );
+    }
+
+    #[test]
+    fn a_run_with_no_variants_folder_carries_on_from_the_log_beside_the_masters() {
+        // A fresh clone has the masters and their log, but not the variants folder.
+        let art = art("clone");
+        let one_second = swap(BOTTLE, "seed = 7", "seed = 7\ngpu_seconds = 1");
+        put(
+            &art,
+            "recipes/prop/test-bottle.recipe.toml",
+            one_second.as_bytes(),
+        );
+        let recipe = Recipe::parse(&one_second).unwrap();
+        let kept = provenance::append(
+            &provenance::header(&recipe, &Bible::parse(MINIMAL).unwrap()),
+            "[[event]]\nkind = \"shown\"\nactor = \"tool\"\ndate = \"2026-11-09\"\nvariant = 0\nsheet = \"jars\"\n",
+        );
+        put(&art, "masters/prop/test-bottle.prov.toml", kept.as_bytes());
+        let (client, _) = two_second_jobs();
+
+        run(&art, "test-bottle", &options(&client.base())).unwrap();
+
+        let working = std::fs::read_to_string(art.log("test-bottle")).unwrap();
+        assert!(
+            working.starts_with(&kept) && working.len() > kept.len(),
+            "the new log is the kept one with this run added"
+        );
+        assert_eq!(
+            std::fs::read_to_string(art.master_log("prop", "test-bottle")).unwrap(),
+            kept,
+            "a run doesn't touch the copy beside the masters"
+        );
+        assert_eq!(art.rejects(), art.root.join("rejects.manifest"));
     }
 
     #[test]
