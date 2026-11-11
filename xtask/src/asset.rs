@@ -18,6 +18,7 @@ use crate::comfy_runner::{ComfyRunner, Server};
 use crate::http::Client;
 use crate::sha256::hex_digest;
 use engine_agent::bible::{Bible, Date};
+use engine_agent::calibrate::{Proposal, Sample, envelope, write_class_rules};
 use engine_agent::critic::{
     CAST, CAST_VERSION, GEOMETRY, GEOMETRY_VERSION, HALO, HALO_VERSION, PIXEL, PIXEL_VERSION,
     Shape, cast_report, geometry_report, halo_stats, pixel_report,
@@ -794,6 +795,303 @@ pub fn near_duplicates(art: &Art, loaded: &Loaded) -> Result<Vec<String>, String
     Ok(notes)
 }
 
+/// One image as the calibration report sees it, read from its recipe's log: the measures the
+/// critics recorded for the file under the bible as it is. None if the log has no `generated`
+/// event for the file, or the pixel critics haven't measured it under this bible.
+///
+/// Shape measures count only for a cut-out: an image whose shape is the whole picture has
+/// nothing to say about where a subject stands or how it fills its box.
+fn sample_of(log: &Log, file: &str, name: &str, class: &str, bible_hash: &str) -> Option<Sample> {
+    let generated = log
+        .events
+        .iter()
+        .find(|e| e.kind == "generated" && e.text("file") == Some(file))?;
+    let sha256 = generated.text("sha256")?;
+    let latest = |critic: &str, version: u32| {
+        log.events.iter().rev().find(|e| {
+            e.kind == "critic"
+                && e.text("file") == Some(file)
+                && e.text("sha256") == Some(sha256)
+                && e.text("critic") == Some(critic)
+                && e.integer("version") == Some(i64::from(version))
+                && e.text("bible_hash") == Some(bible_hash)
+        })
+    };
+    let pixel = latest(PIXEL, PIXEL_VERSION)?;
+    let mut measures: Vec<(String, f64)> = Vec::new();
+    let mut take = |event: &provenance::Event, keys: &[&str]| {
+        for key in keys {
+            if let Some(value) = event.number(key) {
+                measures.push(((*key).to_owned(), value));
+            }
+        }
+    };
+    take(
+        pixel,
+        &[
+            "lightness_low",
+            "lightness_high",
+            "chroma_high",
+            "pure_black",
+            "pure_white",
+        ],
+    );
+    let shape = latest(GEOMETRY, GEOMETRY_VERSION)
+        .filter(|event| event.number("edge_touch").is_some_and(|touch| touch < 1.0));
+    if let Some(shape) = shape {
+        take(shape, &["fill", "feet_line"]);
+        if let Some(cast) = latest(CAST, CAST_VERSION) {
+            take(cast, &["overlap"]);
+        }
+    }
+    let side = |key: &str| generated.integer(key).and_then(|n| u32::try_from(n).ok());
+    Some(Sample {
+        name: name.to_owned(),
+        class: class.to_owned(),
+        size: side("width").zip(side("height")),
+        measures,
+    })
+}
+
+/// The images a calibration rests on, and the rejected ones it is compared with.
+#[derive(Default)]
+struct Gathered {
+    kept: Vec<Sample>,
+    rejected: Vec<Sample>,
+    /// Kept images the critics haven't measured under this bible, by name.
+    unmeasured: Vec<String>,
+}
+
+/// A recipe's working log, or the copy beside its masters where the variants folder isn't on
+/// this machine. None if it has neither or it doesn't read.
+fn recipe_log(art: &Art, recipe: &Recipe) -> Option<Log> {
+    [
+        art.log(&recipe.id),
+        art.master_log(&recipe.class, &recipe.id),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
+    .and_then(|path| std::fs::read_to_string(path).ok())
+    .and_then(|text| Log::parse(&text).ok())
+}
+
+/// The first file of each variant the owner marked with an event of `kind` in a log.
+fn marked(log: &Log, kind: &str) -> Vec<String> {
+    let mut files: Vec<String> = Vec::new();
+    for event in log.events.iter().filter(|e| e.kind == kind) {
+        let Some(variant) = event.integer("variant").and_then(|n| u32::try_from(n).ok()) else {
+            continue;
+        };
+        let file = variant_file(variant, 0);
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
+    files
+}
+
+fn gather(art: &Art, loaded: &Loaded, preview: Option<&str>) -> Result<Gathered, String> {
+    let bible_hash = format!("{:016x}", loaded.bible.content_hash());
+    let mut out = Gathered::default();
+    let masters = cast_of(art, loaded)?;
+    for (_, recipe) in &loaded.recipes {
+        if preview.is_some_and(|text| !recipe.id.contains(text)) {
+            continue;
+        }
+        let Some(log) = recipe_log(art, recipe) else {
+            continue;
+        };
+        // What counts as approved: a preview takes every keep in the log, score-only ones
+        // included; the real thing takes only the files that are masters now.
+        let kept: Vec<(String, String)> = match preview {
+            Some(_) => marked(&log, "selected")
+                .into_iter()
+                .map(|file| (format!("{}/{file}", recipe.id), file))
+                .collect(),
+            None => masters
+                .iter()
+                .filter(|master| master.recipe == recipe.id)
+                .filter_map(|master| {
+                    let file = log
+                        .events
+                        .iter()
+                        .find(|e| {
+                            e.kind == "generated" && e.text("sha256") == Some(&master.sha256)
+                        })?
+                        .text("file")?;
+                    Some((master.name.clone(), file.to_owned()))
+                })
+                .collect(),
+        };
+        for (name, file) in kept {
+            match sample_of(&log, &file, &name, &recipe.class, &bible_hash) {
+                Some(sample) => out.kept.push(sample),
+                None => out.unmeasured.push(name),
+            }
+        }
+        for file in marked(&log, "rejected") {
+            let name = format!("{}/{file}", recipe.id);
+            out.rejected
+                .extend(sample_of(&log, &file, &name, &recipe.class, &bible_hash));
+        }
+    }
+    Ok(out)
+}
+
+/// One group's lines of the report: each proposal in words, how many images it rests on, and
+/// how many of the group's rejected images fall outside it.
+fn envelope_lines(title: &str, kept: &[&Sample], rejected: &[&Sample]) -> (String, Vec<Proposal>) {
+    let proposals = envelope(kept);
+    let mut text = format!(
+        "\n{title} ({} images, {} rejected)\n",
+        kept.len(),
+        rejected.len()
+    );
+    for proposal in &proposals {
+        let judged: Vec<bool> = rejected.iter().filter_map(|s| proposal.admits(s)).collect();
+        let outside = judged.iter().filter(|inside| !**inside).count();
+        text.push_str(&format!(
+            "  {:<30} {:<40} from {}; {outside} of {} rejects fall outside it\n",
+            proposal.field.path(),
+            proposal.says(),
+            proposal.from,
+            judged.len()
+        ));
+    }
+    if proposals.is_empty() {
+        text.push_str("  nothing measured to set a rule from\n");
+    }
+    (text, proposals)
+}
+
+/// `asset-calibrate`: what each rule's number would be if it were set from the owner's kept
+/// masters (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q29, and
+/// 2026-11-11, "Track G, M15 the calibration report"). It shows the envelope for every class
+/// together and for each class. With `write`, each class's numbers go into the bible as that
+/// class's `proposed` rules; an approved rule is never changed, and nothing becomes approved.
+///
+/// `preview` runs it instead over every keep in the logs of the recipes whose id contains the
+/// text, score-only keeps included, and writes nothing.
+pub fn calibrate(art: &Art, write: bool, preview: Option<&str>) -> Result<String, String> {
+    if write && preview.is_some() {
+        return Err("a preview writes nothing: give --preview or --write, not both".into());
+    }
+    let loaded = load(art).map_err(|problems| problems.join("\n"))?;
+    let gathered = gather(art, &loaded, preview)?;
+    let mut report = match preview {
+        Some(text) => format!(
+            "PREVIEW of {}: {} keep(s) from recipes with `{text}` in their id. A preview proposes nothing and writes nothing.",
+            art.root.display(),
+            gathered.kept.len() + gathered.unmeasured.len()
+        ),
+        None => format!(
+            "Calibration of {} from {} kept master(s).",
+            art.root.display(),
+            gathered.kept.len() + gathered.unmeasured.len()
+        ),
+    };
+    report.push_str(&format!(
+        "\nThe bible is `{}`, {:016x}.",
+        loaded.bible.name(),
+        loaded.bible.content_hash()
+    ));
+    if !gathered.unmeasured.is_empty() {
+        let names: Vec<&str> = gathered
+            .unmeasured
+            .iter()
+            .take(5)
+            .map(String::as_str)
+            .collect();
+        let more = gathered.unmeasured.len().saturating_sub(names.len());
+        report.push_str(&format!(
+            "\n{} image(s) aren't measured under this bible and are left out: {}{}. To measure them, run `asset-critic`.",
+            gathered.unmeasured.len(),
+            names.join(", "),
+            if more > 0 { format!(" and {more} more") } else { String::new() }
+        ));
+    }
+    if gathered.kept.is_empty() {
+        report.push_str(match preview {
+            Some(_) => "\nNo measured keeps: nothing to show.",
+            None => {
+                "\nThere are no kept masters measured under this bible: nothing to calibrate from. `--preview [<text>]` runs the report over score-only keeps and writes nothing."
+            }
+        });
+        if preview.is_none() && gathered.unmeasured.is_empty() {
+            report.push_str(" (The folder has no kept masters yet.)");
+        }
+        return Ok(report);
+    }
+
+    let all_kept: Vec<&Sample> = gathered.kept.iter().collect();
+    let all_rejected: Vec<&Sample> = gathered.rejected.iter().collect();
+    report.push_str(&envelope_lines("Every class", &all_kept, &all_rejected).0);
+    let mut classes: Vec<&str> = gathered.kept.iter().map(|s| s.class.as_str()).collect();
+    classes.sort_unstable();
+    classes.dedup();
+    let mut per_class: Vec<(&str, Vec<Proposal>)> = Vec::new();
+    for class in classes {
+        let kept: Vec<&Sample> = all_kept
+            .iter()
+            .copied()
+            .filter(|s| s.class == class)
+            .collect();
+        let rejected: Vec<&Sample> = all_rejected
+            .iter()
+            .copied()
+            .filter(|s| s.class == class)
+            .collect();
+        let (text, proposals) = envelope_lines(&format!("Class `{class}`"), &kept, &rejected);
+        report.push_str(&text);
+        per_class.push((class, proposals));
+    }
+    report.push_str(
+        "\nNot set from images: `palette.near` and `palette.share_within` (they need palette colours), `characters.thumbnail_height` (the owner's to choose) and `line_shape.line_weight` (code-drawn art only).",
+    );
+    if preview.is_some() {
+        return Ok(report);
+    }
+    if !write {
+        report.push_str(
+            "\nNothing was written. Run again with --write to put each class's numbers into the bible as that class's proposed rules.",
+        );
+        return Ok(report);
+    }
+
+    let path = art.bible();
+    let mut text = read_text(&path)?;
+    let date = today();
+    let mut notes: Vec<String> = Vec::new();
+    for (class, proposals) in &per_class {
+        let rules: Vec<(engine_agent::bible::Field, String)> = proposals
+            .iter()
+            .map(|proposal| {
+                let why = format!(
+                    "The envelope of {} kept master(s) of class `{class}`, {date} (asset-calibrate).",
+                    proposal.from
+                );
+                (proposal.field, proposal.line(&why))
+            })
+            .collect();
+        let (next, said) = write_class_rules(&text, class, &rules)?;
+        report.push_str(&format!(
+            "\nWritten to {}: {} rule(s) for class `{class}`, as proposed.",
+            path.display(),
+            rules.len() - said.len()
+        ));
+        notes.extend(said);
+        text = next;
+    }
+    std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+    for note in &notes {
+        report.push_str(&format!("\nNote: {note}."));
+    }
+    report.push_str(
+        "\nNothing is approved by this: each rule is yours to approve or change. The bible has changed, so run `asset-critic` to measure the variants against it.",
+    );
+    Ok(report)
+}
+
 /// Measures one file with each of `critics`: a `critic` event apiece for its log, and the
 /// worst of what they made of it. The pixel critics check it against the rules that apply to
 /// its recipe (its place, its class and its own overrides). The halo critic has no rule yet: it
@@ -1370,6 +1668,13 @@ pub enum Command {
         art: PathBuf,
         exemplars: Option<PathBuf>,
     },
+    /// `asset-calibrate <art> [--write] [--preview [<text>]]`
+    Calibrate {
+        art: PathBuf,
+        write: bool,
+        /// The text a recipe's id must contain for its keeps to be previewed; empty for all.
+        preview: Option<String>,
+    },
     /// `asset-run <art> <recipe id> [--comfy <url>] [--comfy-root <folder>] [--exemplars <folder>]`
     Run {
         art: PathBuf,
@@ -1433,6 +1738,37 @@ impl Command {
             comfy: flag(&found, "--comfy"),
             comfy_root: flag(&found, "--comfy-root").map(PathBuf::from),
             exemplars: flag(&found, "--exemplars").map(PathBuf::from),
+        })
+    }
+
+    /// Reads what follows `asset-calibrate` on the command line.
+    pub fn parse_calibrate(args: &[String]) -> Result<Command, String> {
+        const USE: &str = "asset-calibrate takes the art folder, then --write, or --preview and a text that the recipes' ids must contain";
+        let [art, rest @ ..] = args else {
+            return Err(USE.into());
+        };
+        let (mut write, mut preview) = (false, None);
+        let mut rest = rest.iter().peekable();
+        while let Some(arg) = rest.next() {
+            match arg.as_str() {
+                "--write" if !write => write = true,
+                "--preview" if preview.is_none() => {
+                    preview = Some(
+                        rest.next_if(|next| !next.starts_with("--"))
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
+                }
+                _ => return Err(USE.into()),
+            }
+        }
+        if write && preview.is_some() {
+            return Err("a preview writes nothing: give --preview or --write, not both".into());
+        }
+        Ok(Command::Calibrate {
+            art: art.into(),
+            write,
+            preview,
         })
     }
 
@@ -1533,6 +1869,11 @@ impl Command {
                 },
             ),
             Command::Critic { art, id } => critic(&Art::new(art), id.as_deref()),
+            Command::Calibrate {
+                art,
+                write,
+                preview,
+            } => calibrate(&Art::new(art), *write, preview.as_deref()),
         }
     }
 }
@@ -1628,8 +1969,8 @@ mod tests {
             negative: None,
             reference: None,
             weights: &[],
-            width: 1,
-            height: 1,
+            width: png_info(bytes).map_or(1, |info| info.width),
+            height: png_info(bytes).map_or(1, |info| info.height),
             bits: 8,
             color: png_info(bytes).map_or("rgb", |info| info.color),
         }
@@ -2651,6 +2992,233 @@ mod tests {
         keep(&other, LAMP, "test-lamp", &square());
         let loaded = load(&other).unwrap();
         assert_eq!(near_duplicates(&other, &loaded).unwrap(), [] as [String; 0]);
+    }
+
+    /// Marks one of the bottle's variants as the sheet would: an owner's event of `kind` at the
+    /// end of its working log, and for a keep its file copied to the masters with the log.
+    fn mark_variant(art: &Art, variant: u32, kind: &str, master: Option<&str>) {
+        let naming = master
+            .map(|name| format!("master = \"{name}\"\n"))
+            .unwrap_or_default();
+        let event = format!(
+            "[[event]]\nkind = \"{kind}\"\nactor = \"owner\"\ndate = \"2026-11-11\"\nvariant = {variant}\nsheet = \"jars\"\n{naming}"
+        );
+        let log = std::fs::read_to_string(art.log("test-bottle")).unwrap();
+        let log = provenance::append(&log, &event);
+        std::fs::write(art.log("test-bottle"), &log).unwrap();
+        if let Some(name) = master {
+            let bytes =
+                std::fs::read(art.variants("test-bottle").join(variant_file(variant, 0))).unwrap();
+            put(art, &format!("masters/prop/{name}"), &bytes);
+            put(art, "masters/prop/test-bottle.prov.toml", log.as_bytes());
+        }
+    }
+
+    /// Three measured variants of the bottle: a texture and a cut-out block, both kept as
+    /// masters, and an all-black picture the owner rejected.
+    fn calibrated_art(name: &str) -> Art {
+        let art = art(name);
+        add_variant(&art, 0, &textured(0));
+        add_variant(
+            &art,
+            1,
+            &cut_out(|x, y| (4..10).contains(&x) && (2..12).contains(&y)),
+        );
+        add_variant(&art, 2, &flat([0, 0, 0, 255]));
+        critic(&art, None).unwrap();
+        mark_variant(&art, 0, "selected", Some("test-bottle-1.png"));
+        mark_variant(&art, 1, "selected", Some("test-bottle-2.png"));
+        mark_variant(&art, 2, "rejected", None);
+        art
+    }
+
+    #[test]
+    fn calibration_reports_each_classes_envelope_from_its_kept_masters() {
+        let art = calibrated_art("calibrate");
+        let before = std::fs::read_to_string(art.bible()).unwrap();
+        let report = calibrate(&art, false, None).unwrap();
+        assert!(report.contains("from 2 kept master(s)"), "{report}");
+        assert!(
+            report.contains("Every class (2 images, 1 rejected)"),
+            "{report}"
+        );
+        assert!(
+            report.contains("Class `prop` (2 images, 1 rejected)"),
+            "{report}"
+        );
+        // Both masters are 16 by 16, and only the block is a cut-out with a shape.
+        let line = |start: &str| {
+            report
+                .lines()
+                .find(|l| l.trim_start().starts_with(start))
+                .unwrap_or_else(|| panic!("no line for {start} in\n{report}"))
+                .to_owned()
+        };
+        assert!(line("characters.canvas").contains("16 by 16"), "{report}");
+        assert!(
+            line("characters.feet_line").contains("12 pixels down"),
+            "{report}"
+        );
+        assert!(line("characters.feet_line").contains("from 1"), "{report}");
+        assert!(line("palette.max_chroma").contains("from 2"), "{report}");
+        // The all-black reject is outside what the masters allow of pure black.
+        assert!(
+            line("palette.no_pure_black").contains("1 of 1 rejects"),
+            "{report}"
+        );
+        assert!(
+            report.contains("`palette.near` and `palette.share_within`"),
+            "{report}"
+        );
+        // Without the flag nothing is written.
+        assert!(report.contains("Nothing was written"), "{report}");
+        assert_eq!(std::fs::read_to_string(art.bible()).unwrap(), before);
+    }
+
+    #[test]
+    fn calibration_writes_proposed_rules_per_class_only_when_asked() {
+        let art = calibrated_art("calibrate-write");
+        let before = std::fs::read_to_string(art.bible()).unwrap();
+        let report = calibrate(&art, true, None).unwrap();
+        assert!(report.contains("rule(s) for class `prop`"), "{report}");
+        assert!(report.contains("run `asset-critic`"), "{report}");
+        let after = std::fs::read_to_string(art.bible()).unwrap();
+        assert!(after.starts_with(&before), "what was there is kept");
+        // The checks below read it whatever its line endings are on this checkout.
+        let after = after.replace("\r\n", "\n");
+        assert!(after.contains("\n[classes.prop.palette]\n"), "{after}");
+        assert!(after.contains("\n[classes.prop.characters]\n"), "{after}");
+        assert!(
+            after.contains("rationale = \"The envelope of 2 kept master(s) of class `prop`, "),
+            "{after}"
+        );
+        // The folder still loads, the rules are proposed, and they are the class's own.
+        let loaded = load(&art).unwrap();
+        let target = Target {
+            class: Some("prop"),
+            ..Target::default()
+        };
+        let chroma = loaded
+            .bible
+            .resolve(engine_agent::bible::Field::MaxChroma, &target)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            chroma.rule.record.status,
+            engine_agent::bible::Status::Proposed
+        );
+        assert!(matches!(
+            chroma.layer,
+            engine_agent::layers::Layer::Class("prop")
+        ));
+        assert!(chroma.rule.value.is_some());
+        // Nothing here is approved, so nothing can fail an image yet.
+        assert!(!after.contains("\"approved\""));
+    }
+
+    #[test]
+    fn a_preview_runs_over_score_only_keeps_and_writes_nothing() {
+        let art = art("calibrate-preview");
+        add_variant(&art, 0, &textured(0));
+        add_variant(&art, 1, &textured(40));
+        critic(&art, None).unwrap();
+        // Keeps on a score-only sheet: no master.
+        mark_variant(&art, 0, "selected", None);
+        mark_variant(&art, 1, "rejected", None);
+        let before = std::fs::read_to_string(art.bible()).unwrap();
+
+        // With no masters there is nothing to calibrate from, and it says how to preview.
+        let none = calibrate(&art, false, None).unwrap();
+        assert!(none.contains("no kept masters"), "{none}");
+        assert!(none.contains("--preview"), "{none}");
+
+        let report = calibrate(&art, false, Some("bottle")).unwrap();
+        assert!(report.starts_with("PREVIEW"), "{report}");
+        assert!(
+            report.contains("1 keep(s) from recipes with `bottle` in their id"),
+            "{report}"
+        );
+        assert!(
+            report.contains("Class `prop` (1 images, 1 rejected)"),
+            "{report}"
+        );
+        assert!(
+            report.contains("proposes nothing and writes nothing"),
+            "{report}"
+        );
+        assert_eq!(std::fs::read_to_string(art.bible()).unwrap(), before);
+        // A text no recipe has: no keeps.
+        let empty = calibrate(&art, false, Some("turkey")).unwrap();
+        assert!(empty.contains("0 keep(s)"), "{empty}");
+        // A preview never writes.
+        assert!(calibrate(&art, true, Some("bottle")).is_err());
+        assert_eq!(std::fs::read_to_string(art.bible()).unwrap(), before);
+    }
+
+    #[test]
+    fn a_master_not_measured_under_this_bible_is_named_and_left_out() {
+        let art = calibrated_art("calibrate-stale");
+        // The bible changes after the measuring: the masters' measures are no longer current.
+        let bible = std::fs::read_to_string(art.bible()).unwrap();
+        put(
+            &art,
+            "bible.toml",
+            bible
+                .replace("name = \"minimal\"", "name = \"minimal-two\"")
+                .as_bytes(),
+        );
+        let report = calibrate(&art, false, None).unwrap();
+        assert!(
+            report.contains("2 image(s) aren't measured under this bible and are left out"),
+            "{report}"
+        );
+        assert!(report.contains("test-bottle-1.png"), "{report}");
+        assert!(report.contains("run `asset-critic`"), "{report}");
+    }
+
+    #[test]
+    fn asset_calibrate_reads_its_flags() {
+        let args = |list: &[&str]| -> Vec<String> { list.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(
+            Command::parse_calibrate(&args(&["art"])),
+            Ok(Command::Calibrate {
+                art: "art".into(),
+                write: false,
+                preview: None
+            })
+        );
+        assert_eq!(
+            Command::parse_calibrate(&args(&["art", "--write"])),
+            Ok(Command::Calibrate {
+                art: "art".into(),
+                write: true,
+                preview: None
+            })
+        );
+        assert_eq!(
+            Command::parse_calibrate(&args(&["art", "--preview"])),
+            Ok(Command::Calibrate {
+                art: "art".into(),
+                write: false,
+                preview: Some(String::new())
+            })
+        );
+        assert_eq!(
+            Command::parse_calibrate(&args(&["art", "--preview", "sd35-large"])),
+            Ok(Command::Calibrate {
+                art: "art".into(),
+                write: false,
+                preview: Some("sd35-large".into())
+            })
+        );
+        for bad in [
+            &[][..],
+            &["art", "--write", "--preview"][..],
+            &["art", "--preview", "a", "b"][..],
+            &["art", "--nonsense"][..],
+        ] {
+            assert!(Command::parse_calibrate(&args(bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

@@ -143,7 +143,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -221,6 +221,9 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         }
         [task, rest @ ..] if task == "asset-critic" => {
             asset::Command::parse_critic(rest).map(Task::Asset)
+        }
+        [task, rest @ ..] if task == "asset-calibrate" => {
+            asset::Command::parse_calibrate(rest).map(Task::Asset)
         }
         [task] if task == "gi-reference" => Ok(Task::GiReference { only: None }),
         [task, flag, name] if task == "gi-reference" && flag == "--only" => Ok(Task::GiReference {
@@ -1181,6 +1184,19 @@ mod tests {
             }))
         );
         assert_eq!(
+            parse_task(&[
+                "asset-calibrate".into(),
+                "art".into(),
+                "--preview".into(),
+                "sd35-large".into()
+            ]),
+            Ok(Task::Asset(asset::Command::Calibrate {
+                art: "art".into(),
+                write: false,
+                preview: Some("sd35-large".into()),
+            }))
+        );
+        assert_eq!(
             parse_task(&["asset-critic".into(), "art".into(), "roast-turkey".into()]),
             Ok(Task::Asset(asset::Command::Critic {
                 art: "art".into(),
@@ -1189,16 +1205,17 @@ mod tests {
         );
         assert_eq!(
             parse_task(&["asset-critic".into()]),
-            Err("asset-critic takes the art folder, and a recipe's id to measure only that one".into())
+            Err(
+                "asset-critic takes the art folder, and a recipe's id to measure only that one"
+                    .into()
+            )
         );
         assert_eq!(
-            parse_task(&[
-                "asset-critic".into(),
-                "art".into(),
-                "a".into(),
-                "b".into()
-            ]),
-            Err("asset-critic takes the art folder, and a recipe's id to measure only that one".into())
+            parse_task(&["asset-critic".into(), "art".into(), "a".into(), "b".into()]),
+            Err(
+                "asset-critic takes the art folder, and a recipe's id to measure only that one"
+                    .into()
+            )
         );
         assert_eq!(
             parse_task(&[

@@ -22,6 +22,7 @@
 //! Read by tools and tests only, never at runtime.
 
 pub mod bible;
+pub mod calibrate;
 pub mod check;
 pub mod color;
 pub mod comfy;
