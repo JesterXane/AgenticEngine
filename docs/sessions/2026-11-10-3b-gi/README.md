@@ -19,10 +19,11 @@ This section supersedes the state described below where they differ.
   - the techniques and their close-ups;
   - re-rendered stills and light views, and a re-rendered 39 s video;
   - GI costs measured on the RTX 5070 Ti.
-- **Reviews:** two independent reviews against `docs/demo-checklist.md` ran.
+- **Reviews:** three independent reviews against `docs/demo-checklist.md` ran.
   - The owner chose to fix every placement and layering problem and record the rest (`DECISIONS.md`, "Glassworks version 5 review fixes").
-  - The fixes are in c2cd94d and dad5eb1. The art-only findings are under the document's Known limits.
-  - A third review was running when this was written.
+  - The fixes are in c2cd94d, dad5eb1 and 6d6a2d5. The art-only findings are under the document's Known limits.
+  - A third review followed; its placement fixes are in 6d6a2d5, and its art-only findings are under Known limits.
+  - No fourth review has run.
 - **ffmpeg 9.0.2** is installed with winget. It isn't on PATH for the shells. Its binary is at `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.2-full_build\bin\ffmpeg.exe`.
 - **Encoding:** use `-crf 19 -preset slow`. It keeps the video near 10 MB, under the artifact's 15 MB file limit; crf 16 made 16.8 MB.
 - **Frames tool:** it renders about 0.56 s a frame, so run it in pieces of at most 800 frames.
