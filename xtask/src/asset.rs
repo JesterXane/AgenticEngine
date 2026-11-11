@@ -23,6 +23,7 @@ use engine_agent::critic::{
     CAST, CAST_VERSION, GEOMETRY, GEOMETRY_VERSION, HALO, HALO_VERSION, PIXEL, PIXEL_VERSION,
     Shape, cast_report, geometry_report, halo_stats, pixel_report,
 };
+use engine_agent::disclosure::{Made, draft};
 use engine_agent::job::{Plan, run_recipe};
 use engine_agent::layers::Target;
 use engine_agent::pipeline::Pipeline;
@@ -793,6 +794,57 @@ pub fn near_duplicates(art: &Art, loaded: &Loaded) -> Result<Vec<String>, String
         }
     }
     Ok(notes)
+}
+
+/// `asset-disclosure`: the draft of the stores' AI disclosure, from the logs of the recipes whose
+/// masters ship (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q37). It
+/// is for the owner to edit and approve. With `write` it is also written to
+/// `disclosure.draft.md` in the art folder.
+pub fn disclosure(art: &Art, write: bool) -> Result<String, String> {
+    let loaded = load(art).map_err(|problems| problems.join("\n"))?;
+    let masters = cast_of(art, &loaded)?;
+    let mut made: Vec<Made> = Vec::new();
+    for (_, recipe) in &loaded.recipes {
+        let Some(log) = recipe_log(art, recipe) else {
+            continue;
+        };
+        let kept: Vec<&CastMember> = masters.iter().filter(|m| m.recipe == recipe.id).collect();
+        // The model files behind the kept files, each once, in the order first recorded.
+        let mut weights: Vec<String> = Vec::new();
+        for master in &kept {
+            let generated = log
+                .events
+                .iter()
+                .find(|e| e.kind == "generated" && e.text("sha256") == Some(&master.sha256));
+            for line in generated
+                .and_then(|e| e.texts("weights"))
+                .unwrap_or_default()
+            {
+                if !weights.iter().any(|seen| seen == line) {
+                    weights.push(line.to_owned());
+                }
+            }
+        }
+        let count = |kind: &str| log.events.iter().filter(|e| e.kind == kind).count();
+        made.push(Made {
+            recipe: recipe.id.clone(),
+            kind: log.disclosure.clone(),
+            route: log.route.clone(),
+            masters: kept.iter().map(|m| m.name.clone()).collect(),
+            weights,
+            generated: count("generated"),
+            shown: count("shown"),
+            kept: count("selected"),
+            rejected: count("rejected"),
+        });
+    }
+    let mut text = draft(loaded.bible.name(), today(), &made);
+    if write {
+        let path = art.root.join("disclosure.draft.md");
+        std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+        text.push_str(&format!("\nWritten to {}.", path.display()));
+    }
+    Ok(text)
 }
 
 /// One image as the calibration report sees it, read from its recipe's log: the measures the
@@ -1668,6 +1720,8 @@ pub enum Command {
         art: PathBuf,
         exemplars: Option<PathBuf>,
     },
+    /// `asset-disclosure <art> [--write]`
+    Disclosure { art: PathBuf, write: bool },
     /// `asset-calibrate <art> [--write] [--preview [<text>]]`
     Calibrate {
         art: PathBuf,
@@ -1739,6 +1793,23 @@ impl Command {
             comfy_root: flag(&found, "--comfy-root").map(PathBuf::from),
             exemplars: flag(&found, "--exemplars").map(PathBuf::from),
         })
+    }
+
+    /// Reads what follows `asset-disclosure` on the command line.
+    pub fn parse_disclosure(args: &[String]) -> Result<Command, String> {
+        match args {
+            [art] => Ok(Command::Disclosure {
+                art: art.into(),
+                write: false,
+            }),
+            [art, flag] if flag == "--write" => Ok(Command::Disclosure {
+                art: art.into(),
+                write: true,
+            }),
+            _ => Err(
+                "asset-disclosure takes the art folder, and --write to save the draft in it".into(),
+            ),
+        }
     }
 
     /// Reads what follows `asset-calibrate` on the command line.
@@ -1877,6 +1948,7 @@ impl Command {
                 },
             ),
             Command::Critic { art, id } => critic(&Art::new(art), id.as_deref()),
+            Command::Disclosure { art, write } => disclosure(&Art::new(art), *write),
             Command::Calibrate {
                 art,
                 write,
@@ -3227,6 +3299,133 @@ mod tests {
         ] {
             assert!(Command::parse_calibrate(&args(bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_disclosure_draft_is_gathered_from_the_logs_of_what_ships() {
+        // `DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q37.
+        let art = calibrated_art("disclosure");
+        let text = disclosure(&art, false).unwrap();
+        assert!(
+            text.starts_with("# AI disclosure for minimal: a draft"),
+            "{text}"
+        );
+        // The bottle has two kept masters, from three variants of which one was rejected. The
+        // lamp has no variants and no masters, so it is not something that ships.
+        assert!(
+            text.contains("- 2 shipped file(s) from 1 recipe(s) were made with generative AI models: 2 graphics."),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "Of 3 variant(s) generated for them, the owner was shown 0, kept 2 and rejected 1."
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("| test-bottle-1.png | test-bottle | graphics | model |"),
+            "{text}"
+        );
+        assert!(
+            text.contains("| test-bottle-2.png | test-bottle | graphics | model |"),
+            "{text}"
+        );
+        assert!(!text.contains("test-lamp"), "{text}");
+        assert!(
+            text.contains("Kinds to tick, from the logs: Graphics."),
+            "{text}"
+        );
+        // Nothing is written unless asked.
+        let file = art.root.join("disclosure.draft.md");
+        assert!(!file.exists());
+        let written = disclosure(&art, true).unwrap();
+        assert!(written.contains("Written to "), "{written}");
+        let on_disk = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            written.starts_with(&on_disk),
+            "the file is the draft, and the reply adds where it went"
+        );
+        // The draft sitting in the art folder doesn't trouble the folder's check.
+        assert_eq!(check(&art, None), [] as [String; 0]);
+    }
+
+    #[test]
+    fn the_disclosure_draft_names_the_models_the_kept_files_came_from() {
+        let art = art("disclosure-models");
+        let png = textured(0);
+        put(&art, "variants/test-bottle/v000.png", &png);
+        // A run's record with the model files it used, then the owner's keep.
+        let weights = |file: &str, sha256: &str, licence: &str| provenance::Weights {
+            file: format!("checkpoints/{file}"),
+            sha256: sha256.to_owned(),
+            licence: licence.to_owned(),
+            licence_read: civil_date(20_402),
+            source: "https://example.com".to_owned(),
+        };
+        let painter = weights("painter.safetensors", "aaaa", "A Test Licence");
+        let cutter = weights("cutter.safetensors", "bbbb", "MIT");
+        let read = civil_date(20_402);
+        let made = Generated {
+            date: civil_date(20_401),
+            variant: 0,
+            file: "v000.png",
+            sha256: &hex_digest(&png),
+            seed: 7,
+            gpu_seconds: 1.0,
+            runner: "a test",
+            workflow_sha256: &hex_digest(WORKFLOW),
+            prompt: "a bottle",
+            negative: None,
+            reference: None,
+            weights: &[&painter, &cutter],
+            width: 16,
+            height: 16,
+            bits: 8,
+            color: "rgba",
+        }
+        .event();
+        let log = provenance::append(
+            &provenance::header(
+                &Recipe::parse(BOTTLE).unwrap(),
+                &Bible::parse(MINIMAL).unwrap(),
+            ),
+            &made,
+        );
+        std::fs::write(art.log("test-bottle"), log).unwrap();
+        mark_variant(&art, 0, "selected", Some("test-bottle-1.png"));
+        let text = disclosure(&art, false).unwrap();
+        assert!(
+            text.contains(&format!(
+                "  - painter.safetensors: A Test Licence (read {read})"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("  - cutter.safetensors: MIT (read {read})")),
+            "{text}"
+        );
+        assert!(!text.contains("aaaa"), "{text}");
+    }
+
+    #[test]
+    fn asset_disclosure_reads_its_flag() {
+        let args = |list: &[&str]| -> Vec<String> { list.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(
+            Command::parse_disclosure(&args(&["art"])),
+            Ok(Command::Disclosure {
+                art: "art".into(),
+                write: false
+            })
+        );
+        assert_eq!(
+            Command::parse_disclosure(&args(&["art", "--write"])),
+            Ok(Command::Disclosure {
+                art: "art".into(),
+                write: true
+            })
+        );
+        assert!(Command::parse_disclosure(&args(&[])).is_err());
+        assert!(Command::parse_disclosure(&args(&["art", "--loud"])).is_err());
     }
 
     #[test]

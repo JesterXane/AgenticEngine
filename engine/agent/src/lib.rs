@@ -27,6 +27,7 @@ pub mod check;
 pub mod color;
 pub mod comfy;
 pub mod critic;
+pub mod disclosure;
 pub mod doc;
 pub mod job;
 pub mod layers;
