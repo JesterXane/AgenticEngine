@@ -36,12 +36,23 @@ always-running slots, and particles in their emitter's space.
 ## Drawing (step 2)
 
 - **`Visual::Particles(Emitter)`**, a node's visual: its particles in its space. Batching gives one
-  `ParticleInstance` per emitter (200 bytes: its node's affine to viewport pixels, the emitter's
-  settings, the scene's time, the layer's ambient and lit amount, and the smallest drawn size)
-  on `Source::Particles(page)`, the page of its sprite art or `PARTICLE_DOTS`, and its slots in
-  `Batches::particle_slots`. A draw is instanced over its emitters with 6 × the largest's slots
+  `ParticleInstance` per emitter (88 bytes since 3c step 3: its node's affine to viewport pixels,
+  its row, slots, art and glow, its sprite's UVs, the layer's ambient and lit amount, the
+  smallest drawn size and its time) on `Source::Particles(page)`, the page of its sprite art or
+  `PARTICLE_DOTS`, its slots in `Batches::particle_slots`, and its settings in
+  `Batches::particle_rows`. A draw is instanced over its emitters with 6 × the largest's slots
   vertices; the vertex shader (`PARTICLE_SHADER`) evaluates slot `vertex / 6` as `particle_at`
   does, and a slot between lives draws nothing.
+- **Settings rows** (`DECISIONS.md`, "3c step 3, sub-emitters"): each instance's `ParticleRow`
+  holds `emitter_texels` (nine texels: rate, life, life spread and slots; velocity and spreads;
+  gravity, drag and streak; wobble and sizes; the two colours; the spawn and GI strength; the
+  seed as a word; a texel kept for sub-emitters) for the emitter, then for up to `MAX_DEPTH` (8)
+  ancestors, zero past the last. The renderer writes the frame's rows into an `Rgba32Uint` data
+  texture, floats as their bits so no value changes on the way, `PARTICLE_ROW_TEXELS` (81) wide
+  with one row per instance, grown to the next power of two. On upload each instance's row is
+  its index among the frame's instances. The vertex shader reads its settings from there
+  (`settings_at`). Past the device's texture height (2048 rows on WebGL2) an emitter has no row
+  and draws nothing.
 - **Look:** a soft dot (coverage (1 − d²)², d the distance from the middle over the radius) or
   the sprite's art, × its colour; a glow adds (alpha 0) and isn't lit; others are lit like other
   art (`rgb × mix(1, ambient × sky visibility + light, lit)`). Streaking particles stretch along

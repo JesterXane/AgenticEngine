@@ -728,7 +728,7 @@ fn an_emitter_on_the_real_clock_draws_at_the_real_time() {
     let real = scene.add(Pass::World, None, 1, emitter, Transform::IDENTITY);
     scene.set_clock(real, Some(Clock::Real));
     let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, no_text);
-    let times: Vec<f32> = b.particle_instances.iter().map(|p| p.timing[3]).collect();
+    let times: Vec<f32> = b.particle_instances.iter().map(|p| p.extra[1]).collect();
     assert_eq!(
         times,
         vec![0.5, 3.0],
@@ -774,5 +774,66 @@ fn a_flashed_text_s_glyphs_carry_the_flash() {
     assert_eq!(b.text_instances.len(), 2);
     for glyph in &b.text_instances {
         assert_eq!(glyph.flash, [1.0, 1.0, 1.0, 0.5]);
+    }
+}
+
+// Particle rows (`DECISIONS.md`, "3c step 3, sub-emitters"): settings move into the data texture.
+
+#[test]
+fn particle_instances_are_88_bytes_and_rows_hold_each_emitter_s_settings() {
+    use engine_render::batch::{
+        EMITTER_TEXELS, PARTICLE_INSTANCE_BYTES, PARTICLE_ROW_TEXELS, ParticleInstance,
+        emitter_texels, particle_row,
+    };
+    use engine_render::particles::{Emitter, MAX_DEPTH, Spawn};
+    assert_eq!(PARTICLE_INSTANCE_BYTES, 88);
+    let mut bytes = Vec::new();
+    ParticleInstance::default().write(&mut bytes);
+    assert_eq!(bytes.len(), 88);
+    assert_eq!(PARTICLE_ROW_TEXELS, EMITTER_TEXELS * (1 + MAX_DEPTH));
+    let mut e = Emitter::new(0xdead_beef, 20.0, 1.5);
+    e.spawn = Spawn::Box { size: (6.0, 8.0) };
+    e.velocity = (3.0, -4.0);
+    e.gi = 2.0;
+    let t = emitter_texels(&e);
+    let f = |w: u32| f32::from_bits(w);
+    assert_eq!(f(t[0][0]), 20.0);
+    assert_eq!(f(t[0][1]), 1.5);
+    assert_eq!(f(t[0][3]), e.slots() as f32);
+    assert_eq!((f(t[1][0]), f(t[1][1])), (3.0, -4.0));
+    assert_eq!(t[6].map(f), [2.0, 6.0, 8.0, 2.0]);
+    assert_eq!(t[7], [0xdead_beef, 0, 0, 0], "the seed as a word");
+    let parent = Emitter::new(7, 5.0, 2.0);
+    let row = particle_row(&e, &[parent]);
+    assert_eq!(row[..EMITTER_TEXELS], t);
+    assert_eq!(
+        row[EMITTER_TEXELS..2 * EMITTER_TEXELS],
+        emitter_texels(&parent)
+    );
+    assert!(row[2 * EMITTER_TEXELS..].iter().all(|x| *x == [0; 4]));
+}
+
+#[test]
+fn particle_rows_stay_beside_their_instances_when_batches_append() {
+    use engine_render::batch::emitter_texels;
+    use engine_render::particles::Emitter;
+    let one = |seed: u32| {
+        let mut scene = Scene::new();
+        let e = Emitter::new(seed, 10.0, 1.0);
+        scene.add(
+            Pass::World,
+            None,
+            0,
+            Visual::Particles(e),
+            Transform::IDENTITY,
+        );
+        batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, no_text)
+    };
+    let mut b = one(1);
+    b.append(one(2));
+    assert_eq!(b.particle_instances.len(), 2);
+    assert_eq!(b.particle_rows.len(), 2);
+    for (row, seed) in b.particle_rows.iter().zip([1, 2]) {
+        assert_eq!(row[..9], emitter_texels(&Emitter::new(seed, 10.0, 1.0)));
     }
 }

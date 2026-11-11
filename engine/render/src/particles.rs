@@ -16,6 +16,10 @@ use engine_core::math;
 /// The most slots an emitter has: rate × the longest life, capped here.
 pub const MAX_PARTICLES: u32 = 8192;
 
+/// The most levels of sub-emitters below a rate emitter (`DECISIONS.md`, "3c step 3,
+/// sub-emitters"): the vertex shader's loop bound.
+pub const MAX_DEPTH: usize = 8;
+
 /// Where particles are born, in the emitter's space, around its origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Spawn {

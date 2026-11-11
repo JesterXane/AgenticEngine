@@ -2913,22 +2913,49 @@ struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>,
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var art: texture_2d<f32>;
 @group(1) @binding(1) var art_sampler: sampler;
+// Each instance's settings (`crate::batch::ParticleRow`): a row of texels, floats as their bits.
+@group(3) @binding(0) var particle_rows: texture_2d<u32>;
+
+// `crate::batch::EMITTER_TEXELS`.
+const EMITTER_TEXELS: i32 = 9;
 
 struct Instance {
     @location(0) linear: vec4<f32>,
     @location(1) offset: vec2<f32>,
     @location(2) ids: vec4<u32>,
-    @location(3) timing: vec4<f32>,
-    @location(4) velocity: vec4<f32>,
-    @location(5) gravity: vec4<f32>,
-    @location(6) wobble: vec4<f32>,
-    @location(7) color0: vec4<f32>,
-    @location(8) color1: vec4<f32>,
-    @location(9) spawn: vec4<f32>,
-    @location(10) uv: vec4<f32>,
-    @location(11) light: vec4<f32>,
-    @location(12) extra: vec4<f32>,
+    @location(3) uv: vec4<f32>,
+    @location(4) light: vec4<f32>,
+    @location(5) extra: vec4<f32>,
 };
+
+// One emitter's settings (`crate::batch::emitter_texels`); level 0 is the drawn emitter.
+struct Settings {
+    timing: vec4<f32>,
+    velocity: vec4<f32>,
+    gravity: vec4<f32>,
+    wobble: vec4<f32>,
+    color0: vec4<f32>,
+    color1: vec4<f32>,
+    spawn: vec4<f32>,
+    seed: u32,
+};
+
+fn row_texel(row: u32, level: u32, k: i32) -> vec4<u32> {
+    return textureLoad(particle_rows, vec2(i32(level) * EMITTER_TEXELS + k, i32(row)), 0);
+}
+
+fn settings_at(row: u32, level: u32) -> Settings {
+    var s: Settings;
+    s.timing = bitcast<vec4<f32>>(row_texel(row, level, 0));
+    s.velocity = bitcast<vec4<f32>>(row_texel(row, level, 1));
+    s.gravity = bitcast<vec4<f32>>(row_texel(row, level, 2));
+    s.wobble = bitcast<vec4<f32>>(row_texel(row, level, 3));
+    s.color0 = bitcast<vec4<f32>>(row_texel(row, level, 4));
+    s.color1 = bitcast<vec4<f32>>(row_texel(row, level, 5));
+    s.spawn = bitcast<vec4<f32>>(row_texel(row, level, 6));
+    s.seed = row_texel(row, level, 7).x;
+    return s;
+}
 struct Out {
     @builtin(position) position: vec4<f32>,
     @location(0) local: vec2<f32>,
@@ -2971,33 +2998,35 @@ const TAU: f32 = 6.283185307179586;
     if slot >= i.ids.y {
         return out;
     }
-    let rate = i.timing.x;
+    let e = settings_at(i.ids.x, 0u);
+    let time = i.extra.y;
+    let rate = e.timing.x;
     let period = f32(i.ids.y) / rate;
     let first = f32(slot) / rate;
-    let generation_f = floor((i.timing.w - first) / period);
-    let age = i.timing.w - (first + generation_f * period);
+    let generation_f = floor((time - first) / period);
+    let age = time - (first + generation_f * period);
     let generation = bitcast<u32>(i32(generation_f));
-    let seed = i.ids.x;
-    let life = i.timing.y * (1.0 + i.timing.z * (2.0 * particle_random(seed, slot, generation, 0u) - 1.0));
+    let seed = e.seed;
+    let life = e.timing.y * (1.0 + e.timing.z * (2.0 * particle_random(seed, slot, generation, 0u) - 1.0));
     if age >= life {
         return out;
     }
     let s = age / life;
     var born = vec2(0.0);
-    if i.spawn.x > 1.5 {
+    if e.spawn.x > 1.5 {
         born = vec2(
-            (particle_random(seed, slot, generation, 1u) - 0.5) * i.spawn.y,
-            (particle_random(seed, slot, generation, 2u) - 0.5) * i.spawn.z,
+            (particle_random(seed, slot, generation, 1u) - 0.5) * e.spawn.y,
+            (particle_random(seed, slot, generation, 2u) - 0.5) * e.spawn.z,
         );
-    } else if i.spawn.x > 0.5 {
-        born = vec2((particle_random(seed, slot, generation, 1u) - 0.5) * i.spawn.y, 0.0);
+    } else if e.spawn.x > 0.5 {
+        born = vec2((particle_random(seed, slot, generation, 1u) - 0.5) * e.spawn.y, 0.0);
     }
-    let turn = i.velocity.z * (2.0 * particle_random(seed, slot, generation, 3u) - 1.0);
-    let speed = 1.0 + i.velocity.w * (2.0 * particle_random(seed, slot, generation, 4u) - 1.0);
+    let turn = e.velocity.z * (2.0 * particle_random(seed, slot, generation, 3u) - 1.0);
+    let speed = 1.0 + e.velocity.w * (2.0 * particle_random(seed, slot, generation, 4u) - 1.0);
     let c = cos(turn);
     let sn = sin(turn);
-    let v0 = vec2(i.velocity.x * c - i.velocity.y * sn, i.velocity.x * sn + i.velocity.y * c) * speed;
-    let k = i.gravity.z;
+    let v0 = vec2(e.velocity.x * c - e.velocity.y * sn, e.velocity.x * sn + e.velocity.y * c) * speed;
+    let k = e.gravity.z;
     var f = age;
     var g_of = 0.5 * age * age;
     var decay = 1.0;
@@ -3006,26 +3035,26 @@ const TAU: f32 = 6.283185307179586;
         f = (1.0 - decay) / k;
         g_of = (age - f) / k;
     }
-    let g = i.gravity.xy;
+    let g = e.gravity.xy;
     var position = born + v0 * f + g * g_of;
     let velocity = v0 * decay + g * f;
-    if i.wobble.x != 0.0 {
+    if e.wobble.x != 0.0 {
         let len = length(v0);
         var across = vec2(0.0, 1.0);
         if len > 1e-9 {
             across = vec2(-v0.y, v0.x) / len;
         }
         let phase = TAU * particle_random(seed, slot, generation, 5u);
-        position = position + across * i.wobble.x * sin(TAU * i.wobble.y * age + phase);
+        position = position + across * e.wobble.x * sin(TAU * e.wobble.y * age + phase);
     }
-    let size = mix(i.wobble.z, i.wobble.w, s);
+    let size = mix(e.wobble.z, e.wobble.w, s);
     // Its quad: along its motion when it streaks, stretched by speed × streak.
     var dir = vec2(1.0, 0.0);
     let moving = length(velocity);
-    if i.gravity.w > 0.0 && moving > 1e-6 {
+    if e.gravity.w > 0.0 && moving > 1e-6 {
         dir = velocity / moving;
     }
-    var along = size + moving * i.gravity.w;
+    var along = size + moving * e.gravity.w;
     var across_size = size;
     // At least the smallest drawn size (GI's inject pass), keeping its total.
     let scale = length(i.linear.xy);
@@ -3052,9 +3081,9 @@ const TAU: f32 = 6.283185307179586;
         1.0,
     );
     out.local = corner;
-    out.color = mix(i.color0, i.color1, s);
+    out.color = mix(e.color0, e.color1, s);
     out.light = i.light;
-    out.gi = i.spawn.w * gi_scale;
+    out.gi = e.spawn.w * gi_scale;
     return out;
 }
 
@@ -5398,6 +5427,7 @@ struct Resources<'a> {
     /// Particle emitters, each one's slots, and their art: a page's bind group (texture and
     /// sampler) by page, or the white texel for dots.
     particle_instances: &'a wgpu::Buffer,
+    particle_rows: &'a wgpu::BindGroup,
     particle_slots: &'a [u32],
     /// Glint sprites (`docs/spec/glints.md`).
     glint_instances: &'a wgpu::Buffer,
@@ -5684,6 +5714,7 @@ impl Resources<'_> {
                         };
                         if let Some(art) = art {
                             pass.set_bind_group(1, art, &[]);
+                            pass.set_bind_group(3, self.particle_rows, &[]);
                             let stride = crate::batch::PARTICLE_INSTANCE_BYTES;
                             let slice =
                                 instance_slice(self.particle_instances, &draw.instances, stride);
@@ -5790,6 +5821,8 @@ pub struct Renderer {
     mip_pipeline: wgpu::RenderPipeline,
     globals_layout: wgpu::BindGroupLayout,
     page_layout: wgpu::BindGroupLayout,
+    /// The particle data texture's layout: one unsigned texture, read in the vertex stage.
+    particle_rows_layout: wgpu::BindGroupLayout,
     mip_layout: wgpu::BindGroupLayout,
     ramp_layout: wgpu::BindGroupLayout,
     composite_layout: wgpu::BindGroupLayout,
@@ -5831,6 +5864,8 @@ pub struct Renderer {
     ray_instances: Option<wgpu::Buffer>,
     /// Particle emitters' instances and slots, and their art's bind groups (`docs/spec/particles.md`).
     particle_instances: Option<wgpu::Buffer>,
+    /// The particle data texture (`crate::batch::ParticleRow`s), its bind group and its rows.
+    particle_rows: Option<(wgpu::Texture, wgpu::BindGroup, u32)>,
     particle_slots: Vec<u32>,
     particle_pages: HashMap<u32, wgpu::BindGroup>,
     glint_instances: Option<wgpu::Buffer>,
@@ -6174,6 +6209,19 @@ impl Renderer {
             label: Some("atlas page"),
             entries: &[texture_entry(0, true), sampler_entry(1)],
         });
+        let particle_rows_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("particle rows"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
         let ramp_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gradient ramps"),
             entries: &[texture_entry(0, true), sampler_entry(1)],
@@ -6338,6 +6386,7 @@ impl Renderer {
             mip_pipeline,
             globals_layout,
             page_layout,
+            particle_rows_layout,
             mip_layout,
             ramp_layout,
             composite_layout,
@@ -6365,6 +6414,7 @@ impl Renderer {
             light_instances: None,
             ray_instances: None,
             particle_instances: None,
+            particle_rows: None,
             particle_slots: Vec::new(),
             glint_instances: None,
             particle_pages: HashMap::new(),
@@ -6558,8 +6608,7 @@ impl Renderer {
         ];
         let particle_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Uint32x4, 3 => Float32x4, 4 => Float32x4,
-            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4,
-            10 => Float32x4, 11 => Float32x4, 12 => Float32x4
+            5 => Float32x4
         ];
         let ray_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
@@ -7129,7 +7178,12 @@ impl Renderer {
                 entry: "fs",
                 format,
                 source: &source,
-                layouts: &item_layouts(&self.page_layout),
+                layouts: &[
+                    Some(&self.globals_layout),
+                    Some(&self.page_layout),
+                    Some(&self.light_layout),
+                    Some(&self.particle_rows_layout),
+                ],
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: crate::batch::PARTICLE_INSTANCE_BYTES,
                     step_mode: wgpu::VertexStepMode::Instance,
@@ -10679,6 +10733,7 @@ impl Renderer {
             halo_instances: self.halo_instances.as_ref().unwrap(),
             mask_instances: self.mask_instances.as_ref().unwrap(),
             particle_instances: self.particle_instances.as_ref().unwrap(),
+            particle_rows: &self.particle_rows.as_ref().unwrap().1,
             particle_slots: &self.particle_slots,
             glint_instances: self.glint_instances.as_ref().unwrap(),
             particle_pages: &self.particle_pages,
@@ -11892,6 +11947,75 @@ impl Renderer {
         }
     }
 
+    /// Writes the frame's particle rows into the particle data texture (`DECISIONS.md`, "3c step
+    /// 3, sub-emitters"), one texture row each, growing it (to the next power of two) when it
+    /// has too few; it always has at least one row, so the bind group exists.
+    fn upload_particle_rows(&mut self, gpu: &Gpu, rows: &[crate::batch::ParticleRow]) {
+        use crate::batch::PARTICLE_ROW_TEXELS;
+        let needed = (rows.len() as u32).max(1);
+        if self
+            .particle_rows
+            .as_ref()
+            .is_none_or(|(_, _, have)| *have < needed)
+        {
+            let limit = gpu.device.limits().max_texture_dimension_2d;
+            let height = needed.next_power_of_two().min(limit);
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("particle rows"),
+                size: wgpu::Extent3d {
+                    width: PARTICLE_ROW_TEXELS as u32,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Uint,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("particle rows"),
+                layout: &self.particle_rows_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                }],
+            });
+            self.particle_rows = Some((texture, bind, height));
+        }
+        if rows.is_empty() {
+            return;
+        }
+        let bytes: Vec<u8> = rows
+            .iter()
+            .flatten()
+            .flatten()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        let (texture, _, _) = self.particle_rows.as_ref().unwrap();
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(PARTICLE_ROW_TEXELS as u32 * 16),
+                rows_per_image: Some(rows.len() as u32),
+            },
+            wgpu::Extent3d {
+                width: PARTICLE_ROW_TEXELS as u32,
+                height: rows.len() as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
     /// Uploads `batches`' instances into the instance buffers.
     fn upload_batches(&mut self, gpu: &Gpu, batches: &Batches) {
         let mut bytes = Vec::with_capacity(batches.instances.len() * INSTANCE_BYTES as usize);
@@ -11916,12 +12040,22 @@ impl Renderer {
         }
         upload_instances(gpu, &mut self.ray_instances, &bytes, RAY_INSTANCE_BYTES);
         let mut bytes = Vec::new();
-        for instance in &batches.particle_instances {
+        // Each instance reads its settings from its own row: its index in the frame. Past the
+        // texture's height limit (2048 rows on WebGL2) an emitter has no row and draws nothing.
+        let max_rows = gpu.device.limits().max_texture_dimension_2d as usize;
+        for (row, instance) in batches.particle_instances.iter().enumerate() {
+            let mut instance = *instance;
+            instance.ids[0] = row as u32;
+            if row >= max_rows {
+                instance.ids[1] = 0;
+            }
             instance.write(&mut bytes);
         }
         let stride = crate::batch::PARTICLE_INSTANCE_BYTES;
         upload_instances(gpu, &mut self.particle_instances, &bytes, stride);
         self.particle_slots.clone_from(&batches.particle_slots);
+        let kept = batches.particle_rows.len().min(max_rows);
+        self.upload_particle_rows(gpu, &batches.particle_rows[..kept]);
         let mut bytes = Vec::new();
         for instance in &batches.glint_instances {
             instance.write(&mut bytes);
@@ -12054,6 +12188,7 @@ impl Renderer {
             halo_instances: self.halo_instances.as_ref().unwrap(),
             mask_instances: self.mask_instances.as_ref().unwrap(),
             particle_instances: self.particle_instances.as_ref().unwrap(),
+            particle_rows: &self.particle_rows.as_ref().unwrap().1,
             particle_slots: &self.particle_slots,
             glint_instances: self.glint_instances.as_ref().unwrap(),
             particle_pages: &self.particle_pages,
