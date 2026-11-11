@@ -233,3 +233,86 @@ fn loading_playing_and_freeing_arena_pcm_never_allocate() {
     assert_eq!(graph.pcm_arena_free(), 20_000);
     assert_eq!(sender.dropped(), 0);
 }
+
+/// Part C step 3: synth patch voices (oscillators, noise, filters, automation and an LFO)
+/// start, play, end and are stolen without allocating.
+#[test]
+fn patch_voices_never_allocate() {
+    use engine_audio::{Filter, FilterKind, Layer, Lfo, LfoTarget, Param, Patch, Wave};
+    let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
+    config.voice_cap = 3;
+    config.patches = vec![
+        Patch::new("blip")
+            .layer(
+                Layer::wave(
+                    Wave::Saw,
+                    Param::constant(300.0).exponential_to(900.0, 0.01),
+                )
+                .filter(Filter::new(
+                    FilterKind::Lowpass,
+                    Param::constant(4000.0).linear_to(500.0, 0.02),
+                    Param::constant(1.0),
+                ))
+                .lfo(Lfo {
+                    wave: Wave::Square,
+                    hz: 30.0,
+                    depth: 0.5,
+                    target: LfoTarget::Gain,
+                }),
+            )
+            .layer(Layer::noise_at(Param::constant(0.5)).gain(Param::constant(0.2)))
+            .gain(
+                Param::constant(0.0)
+                    .linear_to(0.5, 0.002)
+                    .target(0.004, 0.1, 0.003),
+            )
+            .seconds(0.02),
+        Patch::new("held").layer(Layer::wave(Wave::Triangle, Param::constant(110.0))),
+    ];
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let layout = graph.layout().clone();
+    let master = layout.root();
+    let blip = layout.patch("blip").unwrap();
+    let held = layout.patch("held").unwrap();
+    let (producer, mut consumer) = command_queue(256);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+
+    let allocations = counted(|| {
+        sender.play(
+            Source::Patch {
+                patch: held,
+                seed: 0,
+            },
+            master,
+            Gain::linear(0.1),
+            Some(0),
+        );
+        for i in 0..12u64 {
+            let voice = sender.play(
+                Source::Patch {
+                    patch: blip,
+                    seed: i,
+                },
+                master,
+                Gain::linear(0.2),
+                Some(i * 300),
+            );
+            sender.send(
+                Command::VoiceRate {
+                    voice,
+                    rate: 0.5 + i as f32 * 0.1,
+                },
+                Some(i * 300),
+            );
+        }
+        for _ in 0..20 {
+            graph.drain(&mut consumer);
+            graph.render(&mut out);
+        }
+    });
+    assert_eq!(allocations, 0, "patch voices allocated");
+    assert!(graph.stats().stolen > 0, "stealing ran");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(sender.dropped(), 0);
+}

@@ -96,3 +96,30 @@ Mine, not asked:
 Not built in this step: the worklet's entry point for a posted batch of records (the worklet crate is still a stub waiting for prototype 10); the host's hookup (`AudioSetup` has no arena size of its own, but it passes the `AudioConfig` through, so the fields reach the graph); a loader that slices decode, resample and write over frames (it needs the decoder, step 4).
 
 Tests (written first, not run): `engine/audio/tests/pcm_arena.rs` (golden `PCM_ARENA_GOLDEN`, recorded on first run); the four commands added to the round trip in `commands.rs`; a third test in `no_alloc.rs`.
+
+## Step 3: the synth kit
+
+**Decided** (M3C-Q1 (a), M3C-Q2 (b)): patches as data from a fixed module set; PolyBLEP saw and square, sine and triangle exact; Cookbook biquads; automation curves that match Web Audio's `setValueAtTime`, `linearRampToValueAtTime`, `exponentialRampToValueAtTime` and `setTargetAtTime`; an LFO into gain and frequency. The game declares patches in `AudioConfig`, and `Play` names one.
+
+- **Patches:** `AudioConfig::patches` lists `Patch`es; `Layout::patch(name)` gives a `PatchId`; `Source::Patch { patch, seed }` plays one. A patch with `seconds` ends by itself; without, it holds until stopped.
+- **Modules** (`engine/audio/src/synth.rs`, `patch.rs`): oscillators (`Wave`: sine, triangle, saw, square; `wave_sample`), noise, biquad filters (`FilterKind`: lowpass, highpass, bandpass, notch; `biquad_coefficients`), automated values (`Param`, `ParamEvent`), an LFO (`Lfo`, `LfoTarget`), and the mix of layers.
+- **Wave shapes** are Web Audio's ("Basic Waveform Phase", Editor's Draft of 6 November 2026, opened Nov 11): odd functions with a positive slope at phase 0.
+- **Filters** use the Audio EQ Cookbook's coefficients (W3C Note, 08 June 2021, opened Nov 11) with `alpha = sin(w0) / (2 Q)`. **Q is the Cookbook's plain Q for every kind**, as the design's test needs (-3 dB at the cutoff with Q 0.707). Web Audio's own lowpass and highpass read Q in dB (same draft), so a port from Web Audio converts with `q_from_web_audio_db`.
+- **Automation** follows the draft's formulas: a ramp runs from the previous event's time and value; an exponential ramp from 0 or across 0 holds, then jumps; a target closes on its value by `e^(-t / time constant)`; a ramp after a target takes the target's place.
+- **Nothing allocates** when a patch voice starts or plays: every voice slot has state for the largest patch, made in `Graph::new`.
+
+Mine, not asked:
+
+- **A patch's wiring:** each layer is a source (oscillator or noise), an optional filter, then a gain with an optional LFO; the layers add, and the sum passes the patch's own gain envelope. Two oscillators through one filter are written as two layers with the same filter (the same sound, since the filter is linear).
+- **PolyBLEP's form** is my derivation, not taken from a paper: each jump of 2 becomes two parabolas, one sample each side (`engine/audio/src/synth.rs`, module docs). I opened no source for it: not confirmed against the literature.
+- **The LFO adds** its output times its depth to its target (a gain, or an oscillator's frequency in Hz), as a Web Audio oscillator connected to an `AudioParam` does. An LFO into frequency on a noise layer is refused. One LFO per layer.
+- **The voice's playback rate is a patch's pitch:** it scales every oscillator's frequency and every noise layer's rate, not the envelope's times.
+- **Noise:** each layer has its own PCG32 stream from the voice's `seed`. A noise `rate` below 1 draws new values that much less often, with a straight line between them (how a noise buffer sounds played slowly, which Meat Grinder's `burst` does); above 1 it skips values, up to 64 a frame.
+- **Filter coefficients** are worked out again at most every 16 frames while the frequency or Q moves, and only when they changed. Frequency is clamped to [1 Hz, 0.49 of the sample rate] and Q to [0.001, 1000].
+- **Exponential and target curves** are stepped by one multiplication a frame from a factor worked out when the piece starts, so no frame costs a `pow` or `exp`. Event times are rounded to whole frames.
+- An oscillator's frequency below 0 counts as 0, and above half the sample rate as half.
+- A config is refused for a patch with no layers, a length that isn't finite and above 0, events out of time order or before 0, values that aren't finite, a negative time constant, an exponential ramp to 0, or two patches of one name (`ConfigError::DuplicatePatch`).
+- Only the four filter kinds above are built; the Cookbook's peaking and shelf filters (which need a gain) are not.
+- Patch voices are mono.
+
+Tests (written first, not run): `engine/audio/tests/synth.rs`, with goldens `WHOOSH_GOLDEN`, `CRACK_GOLDEN` and `SAW_LOOP_GOLDEN` (Meat Grinder's jump whoosh, bone crack and saw whine as patches; recorded on first run); a patch `Play` added to the round trip in `commands.rs`; a fourth test in `no_alloc.rs`. The alias bound for the 1760 Hz saw is 1e-4 (-80 dB) at the two lowest alias frequencies, 480 Hz and 1280 Hz; my arithmetic puts them near 2e-6 and 2e-5.

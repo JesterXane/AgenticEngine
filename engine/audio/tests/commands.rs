@@ -2,8 +2,8 @@
 
 use engine_audio::{
     AudioConfig, BusDesc, BusId, COMMAND_BYTES, Command, CompressorDesc, CompressorParam,
-    DecodeError, Gain, Graph, PcmId, SendId, Sender, SnapshotDesc, SnapshotId, Source, VoiceId,
-    command_queue, decode, encode,
+    DecodeError, Gain, Graph, PatchId, PcmId, SendId, Sender, SnapshotDesc, SnapshotId, Source,
+    VoiceId, command_queue, decode, encode,
 };
 use engine_core::ease::Ease;
 #[cfg(target_arch = "wasm32")]
@@ -33,6 +33,16 @@ fn every_command() -> Vec<Command> {
             bus: BusId(u16::MAX),
             gain: Gain::UNITY,
             pan: 1.0,
+        },
+        Command::Play {
+            voice: VoiceId(3),
+            source: Source::Patch {
+                patch: PatchId(u16::MAX),
+                seed: 0xfedc_ba98_7654_3210,
+            },
+            bus: BusId(1),
+            gain: Gain::linear(0.75),
+            pan: -0.125,
         },
         Command::VoicePan {
             voice: VoiceId(9),

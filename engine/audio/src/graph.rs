@@ -19,6 +19,7 @@ use crate::compressor::Compressor;
 use crate::config::{AudioConfig, BusId, ConfigError, Layout, Target};
 use crate::gain::{Gain, Ramp};
 use crate::pan::{balance_matrix, pan_gains};
+use crate::patch::{PatchPlan, PatchState};
 use crate::pcm::{Freed, PcmStore, RECORD_SAMPLES, Reserved};
 use crate::queue::Consumer;
 use crate::source::{Oscillator, PcmId, Source, VoiceId};
@@ -131,6 +132,10 @@ pub struct Graph {
     playing: usize,
     started: u64,
     pcm: PcmStore,
+    /// The config's patches at this sample rate.
+    patches: Vec<PatchPlan>,
+    /// A patch voice's state, one for each voice slot.
+    patch_states: Vec<PatchState>,
     pending: Vec<Pending>,
     snapshot: Move,
     output: Ramp,
@@ -269,6 +274,16 @@ impl Graph {
             })
             .collect();
         let cap = layout.voice_cap as usize;
+        let patches: Vec<PatchPlan> = layout
+            .patches
+            .iter()
+            .map(|patch| PatchPlan::new(patch, sample_rate))
+            .collect();
+        let most_layers = patches
+            .iter()
+            .map(PatchPlan::layer_count)
+            .max()
+            .unwrap_or(0);
         let most_values = layout.snapshots.iter().map(Vec::len).max().unwrap_or(0);
         let ramp = frames(layout.ramp_seconds, sample_rate) as u32;
         Ok(Graph {
@@ -283,6 +298,8 @@ impl Graph {
             playing: 0,
             started: 0,
             pcm: PcmStore::new(layout.pcm_arena_samples, layout.pcm_buffers as usize),
+            patch_states: vec![PatchState::with_layers(most_layers); 2 * cap],
+            patches,
             pending: Vec::with_capacity(PENDING_CAPACITY),
             snapshot: Move {
                 values: Vec::with_capacity(most_values),
@@ -518,13 +535,19 @@ impl Graph {
     fn piece(&mut self, from: usize, to: usize) {
         self.advance_snapshot((to - from) as u64);
 
-        for slot in self.voices.iter_mut() {
+        for (slot, patch_state) in self.voices.iter_mut().zip(&mut self.patch_states) {
             let Some(voice) = slot else { continue };
             let bus = &mut self.buses[voice.bus as usize];
             let mut ended = false;
             for f in from..to {
                 let rate = voice.rate.next() as f64;
-                let Some([left, right]) = voice.oscillator.next(&self.pcm, rate) else {
+                let frame = match &mut voice.oscillator {
+                    Oscillator::Patch { patch } => patch_state
+                        .next(&self.patches[*patch as usize], rate)
+                        .map(|sample| [sample, sample]),
+                    other => other.next(&self.pcm, rate),
+                };
+                let Some([left, right]) = frame else {
                     ended = true;
                     break;
                 };
@@ -802,9 +825,12 @@ impl Graph {
     }
 
     fn play(&mut self, id: VoiceId, source: Source, bus: BusId, gain: Gain, pan: f32) {
-        let bad_buffer =
-            matches!(source, Source::Pcm { buffer } if self.pcm.channels(buffer).is_none());
-        if bus.0 as usize >= self.buses.len() || bad_buffer {
+        let bad_source = match source {
+            Source::Pcm { buffer } => self.pcm.channels(buffer).is_none(),
+            Source::Patch { patch, .. } => patch.0 as usize >= self.patches.len(),
+            Source::Sine { .. } | Source::Noise { .. } => false,
+        };
+        if bus.0 as usize >= self.buses.len() || bad_source {
             self.stats.invalid += 1;
             return;
         }
@@ -837,7 +863,11 @@ impl Graph {
         }
         let stereo = match source {
             Source::Pcm { buffer } => self.pcm.start_voice(buffer) == Some(2),
-            _ => false,
+            Source::Patch { patch, seed } => {
+                self.patch_states[slot].start(&self.patches[patch.0 as usize], seed);
+                false
+            }
+            Source::Sine { .. } | Source::Noise { .. } => false,
         };
         self.voices[slot] = Some(Voice {
             id,

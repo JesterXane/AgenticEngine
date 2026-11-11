@@ -6,6 +6,7 @@
 //! Ties keep declaration order.
 
 use crate::gain::Gain;
+use crate::patch::{Patch, PatchId};
 use std::fmt;
 
 /// A bus, by its index in [`AudioConfig::buses`].
@@ -37,6 +38,8 @@ pub struct AudioConfig {
     /// How many PCM buffer ids there are, counting buffers added before the graph starts
     /// (256 by default, my detail).
     pub pcm_buffers: u32,
+    /// The synth patches a `Play` can name (`crate::patch`).
+    pub patches: Vec<Patch>,
 }
 
 impl AudioConfig {
@@ -48,6 +51,7 @@ impl AudioConfig {
             ramp_seconds: 0.005,
             pcm_arena_bytes: 0,
             pcm_buffers: 256,
+            patches: Vec::new(),
         }
     }
 
@@ -307,6 +311,7 @@ pub enum ConfigError {
         what: String,
     },
     DuplicateSnapshot(String),
+    DuplicatePatch(String),
     UnknownSnapshotValue {
         snapshot: String,
         value: String,
@@ -334,6 +339,7 @@ impl fmt::Display for ConfigError {
             ConfigError::Cycle(buses) => write!(f, "these buses feed each other: {buses:?}"),
             ConfigError::BadValue { what } => write!(f, "bad value: {what}"),
             ConfigError::DuplicateSnapshot(n) => write!(f, "two snapshots are named {n:?}"),
+            ConfigError::DuplicatePatch(n) => write!(f, "two patches are named {n:?}"),
             ConfigError::UnknownSnapshotValue { snapshot, value } => {
                 write!(f, "snapshot {snapshot:?} sets {value}, which doesn't exist")
             }
@@ -410,6 +416,8 @@ pub struct Layout {
     /// The PCM arena's size in samples.
     pub(crate) pcm_arena_samples: usize,
     pub(crate) pcm_buffers: u32,
+    /// The config's patches, checked.
+    pub(crate) patches: Vec<Patch>,
 }
 
 fn bad(what: String) -> ConfigError {
@@ -590,7 +598,22 @@ impl Layout {
             ramp_seconds: config.ramp_seconds,
             pcm_arena_samples: config.pcm_arena_bytes / 2,
             pcm_buffers: config.pcm_buffers,
+            patches: Vec::new(),
         };
+        if config.patches.len() > u16::MAX as usize {
+            return Err(ConfigError::TooMany {
+                what: "patches".into(),
+            });
+        }
+        for patch in &config.patches {
+            if layout.patches.iter().any(|p| p.name == patch.name) {
+                return Err(ConfigError::DuplicatePatch(patch.name.clone()));
+            }
+            if let Some(fault) = patch.fault() {
+                return Err(bad(format!("patch {:?}: {fault}", patch.name)));
+            }
+            layout.patches.push(patch.clone());
+        }
         for snapshot in &config.snapshots {
             if layout.snapshot_names.contains(&snapshot.name) {
                 return Err(ConfigError::DuplicateSnapshot(snapshot.name.clone()));
@@ -725,6 +748,19 @@ impl Layout {
 
     pub fn send_count(&self) -> usize {
         self.sends.len()
+    }
+
+    /// A patch by its name.
+    pub fn patch(&self, name: &str) -> Result<PatchId, UnknownName> {
+        self.patches
+            .iter()
+            .position(|p| p.name == name)
+            .map(|i| PatchId(i as u16))
+            .ok_or_else(|| UnknownName(format!("no patch named {name:?}")))
+    }
+
+    pub fn patch_count(&self) -> usize {
+        self.patches.len()
     }
 
     pub fn snapshot_count(&self) -> usize {

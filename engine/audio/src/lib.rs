@@ -12,11 +12,13 @@ pub mod gain;
 pub mod graph;
 pub mod lifecycle;
 pub mod pan;
+pub mod patch;
 pub mod pcm;
 pub mod queue;
 pub mod sender;
 pub mod settings;
 pub mod source;
+pub mod synth;
 
 pub use command::{COMMAND_BYTES, Command, CompressorParam, DecodeError, decode, encode};
 pub use compressor::static_curve;
@@ -28,8 +30,12 @@ pub use gain::Gain;
 pub use graph::{BLOCK_FRAMES, CHANNELS, Graph, PENDING_CAPACITY, Stats};
 pub use lifecycle::{Action, AudioState, DeviceState, Lifecycle};
 pub use pan::{balance_matrix, pan_gains};
+pub use patch::{Filter, Layer, LayerSource, Lfo, LfoTarget, Patch, PatchId};
 pub use pcm::{PCM_CHUNK_SAMPLES, sample_from_i16, sample_to_i16};
 pub use queue::{Consumer, Producer, command_queue};
 pub use sender::Sender;
 pub use settings::{NativeLatency, OutputSettings, SessionType, WebLatency};
 pub use source::{PcmId, Source, VoiceId};
+pub use synth::{
+    FilterKind, Param, ParamEvent, Wave, biquad_coefficients, q_from_web_audio_db, wave_sample,
+};

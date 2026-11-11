@@ -10,6 +10,7 @@
 //! samples on each side (samples past either end count as 0); on a whole sample it is read
 //! exactly (my details).
 
+use crate::patch::PatchId;
 use crate::pcm::PcmStore;
 use engine_core::rng::Pcg32;
 
@@ -34,6 +35,9 @@ pub enum Source {
     Noise { seed: u64 },
     /// A mono or stereo buffer, played once from its start.
     Pcm { buffer: PcmId },
+    /// A synth patch from the config (`crate::patch`), mono. `seed` seeds its noise layers, so
+    /// the same seed gives the same samples.
+    Patch { patch: PatchId, seed: u64 },
 }
 
 /// A source's running state.
@@ -48,6 +52,10 @@ pub(crate) enum Oscillator {
     Pcm {
         buffer: u32,
         at: f64,
+    },
+    /// The graph keeps a patch voice's state beside its slot and renders it itself.
+    Patch {
+        patch: u16,
     },
 }
 
@@ -67,6 +75,7 @@ impl Oscillator {
                 buffer: buffer.0,
                 at: 0.0,
             },
+            Source::Patch { patch, .. } => Oscillator::Patch { patch: patch.0 },
         }
     }
 
@@ -102,6 +111,8 @@ impl Oscillator {
                 *at += rate;
                 Some(frame)
             }
+            // Rendered by the graph, which holds the patch's plan and state.
+            Oscillator::Patch { .. } => None,
         }
     }
 }

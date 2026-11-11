@@ -5,10 +5,11 @@
 //! Record layout (my design), little-endian:
 //! - byte 0: the command's tag; byte 1: 1 if a time follows, else 0; bytes 8..16: the time,
 //!   in sample frames since the graph started;
-//! - bytes 16..64: the command's fields, as `encode` writes them (`Play`'s pan at 40..44).
+//! - bytes 16..64: the command's fields, as `encode` writes them (`Play`'s pan at 40..44 and its patch at 44..46).
 
 use crate::config::{BusId, SendId, SnapshotId};
 use crate::gain::Gain;
+use crate::patch::PatchId;
 use crate::source::{PcmId, Source, VoiceId};
 use engine_core::ease::Ease;
 
@@ -151,6 +152,7 @@ const PCM_FREE: u8 = 15;
 const SINE: u8 = 1;
 const NOISE: u8 = 2;
 const PCM: u8 = 3;
+const PATCH: u8 = 4;
 
 const BEZIER: u8 = 255;
 
@@ -254,6 +256,11 @@ pub fn encode(command: &Command, at: Option<u64>) -> [u8; COMMAND_BYTES] {
                 Source::Pcm { buffer } => {
                     w.u8(16, PCM);
                     w.u32(32, buffer.0);
+                }
+                Source::Patch { patch, seed } => {
+                    w.u8(16, PATCH);
+                    w.u64(32, seed);
+                    w.u16(44, patch.0);
                 }
             }
         }
@@ -380,6 +387,10 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
                 NOISE => Source::Noise { seed: r.u64(32) },
                 PCM => Source::Pcm {
                     buffer: PcmId(r.u32(32)),
+                },
+                PATCH => Source::Patch {
+                    patch: PatchId(r.u16(44)),
+                    seed: r.u64(32),
                 },
                 other => return Err(DecodeError::UnknownSource(other)),
             },
