@@ -1207,6 +1207,16 @@ fn batch_items<'a>(
                     continue;
                 }
                 Visual::Sprite(sprite) => {
+                    // A smear stretches it along its motion or swaps in an artist frame
+                    // (`DECISIONS.md`, "3c step 5, ribbons, trails and smears").
+                    let (sprite, node) = match &item.smear {
+                        Some(s) => {
+                            let (art, at) =
+                                crate::smear::smeared(s, sprite, item.transform, item.velocity);
+                            (art, view.then_local(at))
+                        }
+                        None => (sprite, node),
+                    };
                     match sprite_instance(&sprite, node, region, shading, snap) {
                         Some((Source::Page(page), mut instance)) if item.sway.is_some() => {
                             let sway = item.sway.unwrap();

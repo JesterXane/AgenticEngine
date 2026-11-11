@@ -2627,6 +2627,68 @@ fn a_splat_lies_flat_where_its_closed_form_lands_and_a_hit_bursts_there() {
 }
 
 #[test]
+fn a_smeared_sprite_stretches_along_its_motion() {
+    // `DECISIONS.md`, "3c step 5, ribbons, trails and smears": an 8-unit sprite moving right at
+    // 200 a second with a 0.04 s smear is 16 long: x 2 to 18 about its origin at 10.
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+    use engine_render::smear::Smear;
+    use engine_render::transform::Transform;
+    let sprite = Sprite {
+        // The common renderer's gradient, opaque.
+        texture: TextureId(1),
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 16.0,
+            height: 16.0,
+        },
+        size: (8.0, 8.0),
+        anchor: (0.5, 0.5),
+        tint: Color::WHITE,
+    };
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let size = (96, 64);
+        let viewport = (size.0 as f64, size.1 as f64);
+        let target = Target::new(&gpu, size);
+        let mut renderer = common::renderer(&gpu, 1);
+        let mut drawn = Vec::new();
+        for smear in [None, Some(Smear::stretch(0.04))] {
+            let mut scene = Scene::default();
+            common::untoned(&mut scene);
+            scene.teleport_view(View::new((0.0, 0.0), 1.0));
+            let n = scene.add(
+                Pass::World,
+                None,
+                0,
+                Visual::Sprite(sprite),
+                Transform::IDENTITY,
+            );
+            scene.set_smear(n, smear).unwrap();
+            scene.begin_step();
+            scene.set_time(0.05);
+            scene.set_transform(n, Transform::at(10.0, 0.0));
+            let frame = scene.frame(1.0, viewport);
+            renderer.render(&gpu, &frame, viewport, &target, Color::BLACK);
+            drawn.push(block_on(read_rgba(&gpu, &target)).unwrap());
+        }
+        let lit = |rgba: &[u8], x: i32, y: i32| {
+            let i = 4 * ((y + 32) as usize * size.0 as usize + (x + 48) as usize);
+            rgba[i..i + 3].iter().map(|&c| c as u32).sum::<u32>() > 0
+        };
+        assert!(
+            lit(&drawn[0], 10, 0) && !lit(&drawn[0], 16, 0),
+            "{r:?}: plain, 8 long"
+        );
+        assert!(
+            lit(&drawn[1], 16, 0) && lit(&drawn[1], 3, 0),
+            "{r:?}: smeared, 16 long"
+        );
+        assert!(!lit(&drawn[1], 10, 5), "{r:?}: no taller");
+    }
+}
+
+#[test]
 fn ribbons_draw_where_their_closed_form_puts_them() {
     // `DECISIONS.md`, "3c step 5, ribbons, trails and smears": a dot moving right at 20 a second
     // leaves a 0.5 s trail 4 wide, so at 1 s it runs from x 20 back to x 10 along y 0; a burst of

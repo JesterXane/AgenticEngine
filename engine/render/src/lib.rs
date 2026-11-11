@@ -38,6 +38,7 @@ pub mod scale;
 pub mod scene;
 pub mod shafts;
 pub mod shapes;
+pub mod smear;
 pub mod sort;
 pub mod sway;
 pub mod text;

@@ -371,6 +371,12 @@ pub struct DrawItem {
     /// Its trail's points in its pass's space ([`Scene::set_trail`]), none without one or with
     /// fewer than two points. A trailed group's item draws only this.
     pub trail: Option<TrailDraw>,
+    /// How fast its origin moved over the last step, in its pass's units a second: from the
+    /// previous step's place to the current one, over its clock's time for the step (0 when the
+    /// clock held, as in hitstop).
+    pub velocity: (f64, f64),
+    /// Its smear ([`Scene::set_smear`]; a sprite's only), none without.
+    pub smear: Option<crate::smear::Smear>,
 }
 
 /// A trail as a frame draws it: its settings and its points, head first, in its pass's space
@@ -549,6 +555,8 @@ struct Node {
     /// trailed point was at each step, in its pass's space, stamped with its clock's time.
     trail: Option<crate::trail::Trail>,
     history: std::collections::VecDeque<(f64, (f64, f64))>,
+    /// Its smear (`DECISIONS.md`, "3c step 5, ribbons, trails and smears").
+    smear: Option<crate::smear::Smear>,
 }
 
 impl Node {
@@ -683,6 +691,7 @@ impl Scene {
             flash: None,
             trail: None,
             history: std::collections::VecDeque::new(),
+            smear: None,
         };
         let handle = self.nodes.spawn(node);
         match parent {
@@ -714,6 +723,21 @@ impl Scene {
             n.previous = transform;
             n.history.clear();
         })
+    }
+
+    /// The node's smear (`DECISIONS.md`, "3c step 5, ribbons, trails and smears"; checked by
+    /// [`crate::smear::Smear::check`]), none for none: a sprite stretched along its motion, or an
+    /// artist frame above a speed ([`crate::smear::smeared`]). Other visuals ignore it. Ok(false)
+    /// for a removed node; a bad smear changes nothing.
+    pub fn set_smear(
+        &mut self,
+        handle: NodeId,
+        smear: Option<crate::smear::Smear>,
+    ) -> Result<bool, String> {
+        if let Some(s) = &smear {
+            s.check()?;
+        }
+        Ok(self.update(handle, |n| n.smear = smear))
     }
 
     /// The node's trail (`DECISIONS.md`, "3c step 5, ribbons, trails and smears"; checked by
@@ -1242,6 +1266,20 @@ impl Scene {
             let light = world_only && pass == Pass::Screen;
             // Its trail's points, head first, the head where it is now (`DECISIONS.md`, "3c step
             // 5, ribbons, trails and smears"); none with fewer than two.
+            // Its velocity over the last step, on its clock (`DECISIONS.md`, "3c step 5,
+            // ribbons, trails and smears").
+            let step = match clock {
+                Clock::Scaled => self.time_current - self.time_previous,
+                Clock::Real => self.real_time_current - self.real_time_previous,
+            };
+            let velocity = if step > 0.0 {
+                (
+                    (current.m[4] - previous.m[4]) / step,
+                    (current.m[5] - previous.m[5]) / step,
+                )
+            } else {
+                (0.0, 0.0)
+            };
             let now = match clock {
                 Clock::Scaled => times.0,
                 Clock::Real => times.1,
@@ -1281,6 +1319,8 @@ impl Scene {
                     time: now,
                     flash,
                     trail,
+                    velocity,
+                    smear: node.smear.clone(),
                 });
                 points.push(unit.unwrap_or(point));
             }
