@@ -201,7 +201,8 @@ fn crowd(walkers: u32) -> (World, Entity, Entity) {
 
 #[test]
 fn a_preview_built_in_pieces_gives_the_same_diff_as_one_built_whole() {
-    let (world, a, b) = crowd(3_000);
+    // 1,100 under Miri, where 3,000 run past its time limit; either spans more than one chunk.
+    let (world, a, b) = crowd(if cfg!(miri) { 1_100 } else { 3_000 });
     let edits = parse(&format!(
         r#"[
           {{"op": "set_field", "entity": "{a}", "path": "Pos.x", "value": 4}},
