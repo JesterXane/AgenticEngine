@@ -25,14 +25,22 @@
 //!   time without straying past the tap slop is also a tap, where it landed.
 //! - **Mice and pens** pass through: these controls are for fingers.
 //!
+//! - **Hiding** (design M2-Q8): the controls are hidden while the last device used is a
+//!   gamepad, the keyboard or a mouse, and return with the next touch, which acts as well:
+//!   hidden controls still claim fingers. A stick at rest and buttons left idle are drawn
+//!   fainter ([`Fade`]). The game turns the whole set off and on by its own state
+//!   ([`TouchControls::set_enabled`]); off, nothing is claimed.
+//!
 //! Lengths in a layout are in points; [`TouchControls::set_point`] says how many logical
 //! pixels a point is, and [`TouchControls::set_scale`] is the player's UI scale.
 
 use super::{
     ActionMap, DEFAULT_DEAD_ZONE, Device, InputEvent, PointerKind, check_dead_zone, dead_zone_2d,
+    device_of,
 };
 use crate::viewport::Viewport;
 use engine_core::math::sqrt;
+use engine_core::state_hash::{StateHash, StateHasher};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A rectangle in logical pixels, top-left origin, y down.
@@ -290,6 +298,41 @@ pub struct TouchConfig {
     pub tap_seconds: f64,
     /// How far, in points, a touch may stray from where it landed and still be a tap.
     pub tap_slop: f64,
+    /// How the controls fade.
+    pub fade: Fade,
+}
+
+/// How the controls fade (design M2-Q8): a stick at rest and buttons left idle are drawn
+/// fainter, and hiding and showing take a moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fade {
+    /// The opacity (0 to 1) of a stick nobody holds, and of buttons left idle.
+    pub rest_opacity: f64,
+    /// How long, with no finger on the screen, until buttons dim. Infinity never dims them.
+    pub idle_seconds: f64,
+    /// How long a fade from nothing to full takes; 0 switches at once. Rounded to whole steps.
+    pub fade_seconds: f64,
+}
+
+impl Fade {
+    /// The default resting opacity, a half.
+    pub const REST_OPACITY: f64 = 0.5;
+    /// The default idle time before buttons dim, 3 s.
+    pub const IDLE_SECONDS: f64 = 3.0;
+    /// The default fade time, 0.25 s.
+    pub const FADE_SECONDS: f64 = 0.25;
+
+    pub const DEFAULT: Fade = Fade {
+        rest_opacity: Self::REST_OPACITY,
+        idle_seconds: Self::IDLE_SECONDS,
+        fade_seconds: Self::FADE_SECONDS,
+    };
+}
+
+impl Default for Fade {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
 }
 
 impl TouchConfig {
@@ -304,6 +347,7 @@ impl TouchConfig {
             step_seconds,
             tap_seconds: Self::TAP_SECONDS,
             tap_slop: Self::TAP_SLOP,
+            fade: Fade::DEFAULT,
         }
     }
 }
@@ -418,6 +462,18 @@ pub struct TouchControls {
     sticks: BTreeMap<usize, Thumb>,
     /// Events made outside `handle` (a layout switch's releases), waiting to go out.
     pending: Vec<InputEvent>,
+    /// The game's own switch ([`TouchControls::set_enabled`]).
+    enabled: bool,
+    /// The device the player used last, from every event passed through.
+    device: Option<Device>,
+    /// The whole set's opacity, 0 hidden to 1 shown, moving by the fade each step.
+    visibility: f64,
+    /// The buttons' opacity, between the resting opacity and 1.
+    button_level: f64,
+    /// Each stick's opacity, between the resting opacity and 1, by place in the layout.
+    stick_levels: BTreeMap<usize, f64>,
+    /// Fixed steps since a finger was last on the screen.
+    idle: u32,
 }
 
 impl TouchControls {
@@ -440,6 +496,22 @@ impl TouchControls {
             "tap_slop must be 0 or more, got {}",
             config.tap_slop
         );
+        let fade = config.fade;
+        assert!(
+            (0.0..=1.0).contains(&fade.rest_opacity),
+            "rest_opacity must be in [0, 1], got {}",
+            fade.rest_opacity
+        );
+        assert!(
+            fade.idle_seconds >= 0.0,
+            "idle_seconds must be 0 or more, got {}",
+            fade.idle_seconds
+        );
+        assert!(
+            fade.fade_seconds >= 0.0 && fade.fade_seconds.is_finite(),
+            "fade_seconds must be 0 or more, got {}",
+            fade.fade_seconds
+        );
         TouchControls {
             config,
             layouts: BTreeMap::new(),
@@ -455,7 +527,74 @@ impl TouchControls {
             toggled: BTreeSet::new(),
             sticks: BTreeMap::new(),
             pending: Vec::new(),
+            enabled: true,
+            device: None,
+            visibility: 1.0,
+            button_level: 1.0,
+            stick_levels: BTreeMap::new(),
+            idle: 0,
         }
+    }
+
+    /// Whether the game has the controls on ([`TouchControls::set_enabled`]).
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// The game's context switch: off (a menu is open, a cutscene plays), everything held is
+    /// released, nothing is claimed and the controls fade out; on, they return. The layout
+    /// stays. The releases go out with the next event or [`TouchControls::flush`].
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if enabled == self.enabled {
+            return;
+        }
+        self.enabled = enabled;
+        if !enabled {
+            // Let go of everything as if the layout had gone, then keep it for drawing.
+            let controls = self.active.clone();
+            let levels = self.stick_levels.clone();
+            self.retarget(Vec::new());
+            self.active = controls;
+            self.stick_levels = levels;
+        }
+    }
+
+    /// The device the player used last, as far as the controls have seen.
+    pub fn last_device(&self) -> Option<Device> {
+        self.device
+    }
+
+    /// Whether the controls are hidden (or fading out): the game has them off, or the last
+    /// device used is a gamepad, the keyboard or a mouse.
+    pub fn hidden(&self) -> bool {
+        !self.enabled
+            || matches!(
+                self.device,
+                Some(Device::Gamepad | Device::Keyboard | Device::Mouse)
+            )
+    }
+
+    /// The whole set's opacity now: 0 hidden, 1 shown, in between while fading.
+    pub fn visibility(&self) -> f64 {
+        self.visibility
+    }
+
+    /// How far a fade moves in one step.
+    fn fade_rate(&self) -> f64 {
+        let steps = (self.config.fade.fade_seconds / self.config.step_seconds).round();
+        if steps >= 1.0 {
+            1.0 / steps
+        } else {
+            f64::INFINITY
+        }
+    }
+
+    /// A stick's opacity before the whole set's: its level, or the resting one.
+    fn stick_level(&self, index: usize) -> f64 {
+        self.stick_levels
+            .get(&index)
+            .copied()
+            .unwrap_or(self.config.fade.rest_opacity)
     }
 
     pub fn config(&self) -> TouchConfig {
@@ -582,7 +721,7 @@ impl TouchControls {
                         Hold::Hold => self.pressed.contains_key(&button.id),
                         Hold::Toggle => self.toggled.contains(&button.id),
                     },
-                    opacity: 1.0,
+                    opacity: self.visibility * self.button_level,
                 }),
                 Control::Stick(stick) => {
                     let rest = self.stick_box(stick).center();
@@ -593,7 +732,7 @@ impl TouchControls {
                         knob: thumb.map_or(rest, |t| t.knob),
                         radius: stick.radius * self.unit(),
                         held: thumb.is_some(),
-                        opacity: 1.0,
+                        opacity: self.visibility * self.stick_level(i),
                     })
                 }
                 Control::Look(_) => None,
@@ -620,10 +759,39 @@ impl TouchControls {
         })
     }
 
-    /// One fixed step: fingers age (which times taps).
+    /// One fixed step: fingers age (which times taps), and the fades move.
     pub fn step(&mut self) {
         for finger in self.fingers.values_mut() {
             finger.age = finger.age.saturating_add(1);
+        }
+        let fade = self.config.fade;
+        let rate = self.fade_rate();
+        let shown = if self.hidden() { 0.0 } else { 1.0 };
+        self.visibility = approach(self.visibility, shown, rate);
+        // Buttons dim once no finger has been on the screen for the idle time.
+        self.idle = if self.fingers.is_empty() {
+            self.idle.saturating_add(1)
+        } else {
+            0
+        };
+        let idle_steps = (fade.idle_seconds / self.config.step_seconds).round();
+        let buttons = if self.idle as f64 >= idle_steps {
+            fade.rest_opacity
+        } else {
+            1.0
+        };
+        self.button_level = approach(self.button_level, buttons, rate);
+        // A stick is at full while held and at its resting opacity otherwise.
+        for (i, control) in self.active.iter().enumerate() {
+            if matches!(control, Control::Stick(_)) {
+                let level = self.stick_level(i);
+                let to = if self.sticks.contains_key(&i) {
+                    1.0
+                } else {
+                    fade.rest_opacity
+                };
+                self.stick_levels.insert(i, approach(level, to, rate));
+            }
         }
     }
 
@@ -631,6 +799,12 @@ impl TouchControls {
     /// (first anything waiting from a layout switch).
     pub fn handle(&mut self, event: InputEvent, out: &mut Vec<InputEvent>) {
         out.append(&mut self.pending);
+        if let Some(device) = device_of(event) {
+            self.device = Some(device);
+            if device == Device::Touch {
+                self.idle = 0;
+            }
+        }
         match event {
             InputEvent::PointerDown {
                 id,
@@ -720,6 +894,9 @@ impl TouchControls {
     fn owner_at(&self, at: (f64, f64)) -> Owner {
         if self.reserved.iter().any(|area| area.contains(at)) {
             return Owner::Ui;
+        }
+        if !self.enabled {
+            return Owner::World;
         }
         for (i, control) in self.active.iter().enumerate() {
             if let Control::Button(button) = control
@@ -983,6 +1160,9 @@ impl TouchControls {
     /// A button's or the world's finger is at `at`: it presses the slide-on buttons it is over
     /// (not its own), and lets go of the ones it left.
     fn slide(&mut self, id: u64, at: (f64, f64), out: &mut Vec<InputEvent>) {
+        if !self.enabled {
+            return;
+        }
         let Some(finger) = self.fingers.get_mut(&id) else {
             return;
         };
@@ -1067,6 +1247,8 @@ impl TouchControls {
         let old = std::mem::replace(&mut self.active, controls);
         let mut out = std::mem::take(&mut self.pending);
         let mut sticks = BTreeMap::new();
+        // A stick the new layout keeps stays as bright as it was.
+        let mut levels = BTreeMap::new();
         let ids: Vec<u64> = self.fingers.keys().copied().collect();
         for id in ids {
             let Some(finger) = self.fingers.get_mut(&id) else {
@@ -1102,6 +1284,7 @@ impl TouchControls {
                         match (found, self.sticks.remove(&i)) {
                             (Some(j), Some(thumb)) => {
                                 sticks.insert(j, thumb);
+                                levels.insert(j, self.stick_level(i));
                                 Owner::Stick(j)
                             }
                             (_, thumb) => {
@@ -1135,6 +1318,7 @@ impl TouchControls {
             }
         }
         self.sticks = sticks;
+        self.stick_levels = levels;
         // A toggle left on with no button to turn it off again is released.
         let on: Vec<u32> = self.toggled.iter().copied().collect();
         for id in on {
@@ -1148,6 +1332,92 @@ impl TouchControls {
             }
         }
         self.pending = out;
+    }
+}
+
+/// `value` moved toward `target` by at most `rate`.
+fn approach(value: f64, target: f64, rate: f64) -> f64 {
+    if value < target {
+        (value + rate).min(target)
+    } else {
+        (value - rate).max(target)
+    }
+}
+
+fn hash_point(point: (f64, f64), hasher: &mut StateHasher) {
+    point.0.hash_state(hasher);
+    point.1.hash_state(hasher);
+}
+
+/// The controls' state for replay goldens: the layout's name, the game's switch, the last
+/// device, the fades, the view and scale, every finger and what it holds, the buttons and
+/// toggles that are down, and each held stick. Layout definitions and settings are not state.
+impl StateHash for TouchControls {
+    fn hash_state(&self, hasher: &mut StateHasher) {
+        match &self.current {
+            None => 0u8.hash_state(hasher),
+            Some(name) => {
+                1u8.hash_state(hasher);
+                name.as_bytes().hash_state(hasher);
+            }
+        }
+        self.enabled.hash_state(hasher);
+        let device: u8 = match self.device {
+            None => 0,
+            Some(d) => d as u8 + 1,
+        };
+        device.hash_state(hasher);
+        self.visibility.hash_state(hasher);
+        self.button_level.hash_state(hasher);
+        self.idle.hash_state(hasher);
+        (self.stick_levels.len() as u64).hash_state(hasher);
+        for (&index, &level) in &self.stick_levels {
+            (index as u64).hash_state(hasher);
+            level.hash_state(hasher);
+        }
+        for area in [self.view, self.safe] {
+            hash_point((area.x, area.y), hasher);
+            hash_point((area.width, area.height), hasher);
+        }
+        hash_point((self.point, self.scale), hasher);
+        (self.fingers.len() as u64).hash_state(hasher);
+        for (&id, finger) in &self.fingers {
+            id.hash_state(hasher);
+            let (kind, index): (u8, usize) = match finger.owner {
+                Owner::World => (0, 0),
+                Owner::Ui => (1, 0),
+                Owner::Button(i) => (2, i),
+                Owner::Stick(i) => (3, i),
+                Owner::Look(i) => (4, i),
+                Owner::Dropped => (5, 0),
+            };
+            kind.hash_state(hasher);
+            (index as u64).hash_state(hasher);
+            hash_point(finger.start, hasher);
+            hash_point(finger.last, hasher);
+            finger.strayed.hash_state(hasher);
+            finger.age.hash_state(hasher);
+            (finger.over.len() as u64).hash_state(hasher);
+            for &i in &finger.over {
+                (i as u64).hash_state(hasher);
+            }
+        }
+        (self.pressed.len() as u64).hash_state(hasher);
+        for (&id, &fingers) in &self.pressed {
+            id.hash_state(hasher);
+            fingers.hash_state(hasher);
+        }
+        (self.toggled.len() as u64).hash_state(hasher);
+        for &id in &self.toggled {
+            id.hash_state(hasher);
+        }
+        (self.sticks.len() as u64).hash_state(hasher);
+        for (&index, thumb) in &self.sticks {
+            (index as u64).hash_state(hasher);
+            hash_point(thumb.base, hasher);
+            hash_point(thumb.knob, hasher);
+            hash_point(thumb.value, hasher);
+        }
     }
 }
 

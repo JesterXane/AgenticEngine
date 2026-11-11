@@ -119,9 +119,28 @@ Mine, not asked:
 - **`set_point` and `set_scale`:** a value that isn't above 0 and finite counts as 1. A layout with a stick radius or a button size that isn't above 0, or a dead zone outside [0, 1), panics.
 - **A `PointerGone` after a claimed finger's lift** passes through (the host reports a lift as up, then gone); the map ignores it.
 
+Step 4 of the design's plan, hiding (M2-Q8: by last device, fading at rest, and by game context):
+- **By last device:** the controls are hidden while the last device used is a gamepad, the keyboard or a mouse (`hidden()`, `last_device()`), and return with the next touch. Hidden controls still claim fingers, so the touch that brings them back also acts.
+- **At rest:** a stick nobody holds, and buttons once no finger has been on the screen for `idle_seconds`, are drawn at `rest_opacity`; a held stick and buttons in use are at full.
+- **By game context:** `set_enabled(false)` turns the whole set off: everything held is released, nothing is claimed (fingers go to the UI or the world) and the controls fade out, keeping their layout. `set_enabled(true)` brings them back. Named layouts change which controls there are.
+- **Fades** move in `step()`, by whole fixed steps, and `drawn()` reports each control's opacity (the whole set's `visibility()` times the control's own level).
+- **`StateHash`** for `TouchControls`: the layout's name, the switch, the last device, the fades, the view and scales, every finger and what it holds, pressed buttons, toggles and held sticks.
+
+Proposed, waiting for the owner's answer (built as recommended):
+- **`Fade` defaults:** `rest_opacity` 0.5, `idle_seconds` 3, `fade_seconds` 0.25 (`Fade::DEFAULT`), all game settings in `TouchConfig::fade`. No source gives numbers; Apple's guideline says only that a resting thumbstick fades (design M2.2).
+- **Before any input** the controls are shown.
+- **A pen** neither hides the controls nor is claimed by them: the decision lists gamepad, keyboard and mouse.
+- **The game's switch is the whole set.** Turning single controls on and off by state is done with another named layout.
+
+Mine, not asked (hiding):
+- **Fades are linear** and take `fade_seconds` from nothing to full, rounded to whole steps; 0 switches at once. Showing fades in the same way as hiding fades out.
+- **"Idle" means no finger down anywhere,** claimed or not; any finger landing or moving restarts it, a tap shorter than a step included.
+- **The controls track the last device themselves** from the events passed through them, with the map's own rules (a release or a drifting pad stick is no use).
+- **A stick kept across a layout switch** keeps its opacity.
+
 Not built here (outside these crates, see "Needed elsewhere" in the M2 report): the host passing its events through the controls and calling `flush` before each step's frame.
 
-Tests: `tests/touch.rs` (logic through the `ActionMap`'s frames, and a 600-step two-thumb golden, a placeholder until its first run). Not run.
+Tests: `tests/touch.rs` (logic through the `ActionMap`'s frames; what is drawn; hiding and fading; and two 600-step goldens, `golden_hash_of_a_scripted_two_thumb_session` and `golden_hash_of_hiding_and_fading`, placeholders until their first run). Not run.
 
 ## Saves (`storage`)
 

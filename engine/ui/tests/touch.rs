@@ -378,3 +378,72 @@ fn two_layouts_with_as_many_pieces_dont_blend_into_each_other() {
         "in place at once, not gliding from where the old layout's pieces were"
     );
 }
+
+// Fading and hiding (M2 step 4): opacity is the sprites' tint.
+
+/// The drawn sprites' tint alphas, in order.
+fn alphas(scene: &Scene) -> Vec<f32> {
+    frame(scene, 1.0)
+        .screen
+        .items
+        .iter()
+        .filter_map(|item| match item.visual {
+            Visual::Sprite(sprite) => Some(sprite.tint.a),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_stick_at_rest_is_fainter_and_hidden_controls_arent_drawn() {
+    let (mut controls, mut draw, mut scene) = drawn_controls();
+    // The default resting opacity is a half; buttons start at full.
+    assert_eq!(alphas(&scene), [0.5, 0.5, 1.0, 1.0, 1.0]);
+    // The keyboard is used: once the fade is over, nothing is drawn.
+    let mut map = map();
+    let key = InputEvent::KeyDown {
+        key: engine_platform::input::Key::Escape,
+        repeat: false,
+    };
+    controls.feed(key, &mut map);
+    for _ in 0..60 {
+        controls.step();
+    }
+    scene.begin_step();
+    draw.sync(&mut scene, &controls);
+    assert_eq!(describe(&frame(&scene, 1.0)), Vec::<String>::new());
+    assert_eq!(scene.len(), 5, "the nodes wait, hidden");
+    // A touch on Fire brings them back.
+    controls.feed(touch_down(1, 290.0, 150.0), &mut map);
+    for _ in 0..60 {
+        controls.step();
+    }
+    scene.begin_step();
+    draw.sync(&mut scene, &controls);
+    assert_eq!(
+        describe(&frame(&scene, 0.0)).len(),
+        5,
+        "in place from the first frame"
+    );
+    assert_eq!(alphas(&scene), [0.5, 0.5, 1.0, 1.0, 1.0]);
+}
+
+#[test]
+fn a_fading_control_is_drawn_at_its_opacity() {
+    let (mut controls, mut draw, mut scene) = drawn_controls();
+    let mut map = map();
+    // The stick is held: after one step of the default 15-step fade it is a little brighter,
+    // and in the end it is at full.
+    controls.feed(touch_down(1, 60.0, 100.0), &mut map);
+    controls.step();
+    scene.begin_step();
+    draw.sync(&mut scene, &controls);
+    let after_one = alphas(&scene)[0];
+    assert!(after_one > 0.5 && after_one < 0.6, "{after_one}");
+    for _ in 0..60 {
+        controls.step();
+    }
+    scene.begin_step();
+    draw.sync(&mut scene, &controls);
+    assert_eq!(alphas(&scene), [1.0, 1.0, 1.0, 1.0, 1.0]);
+}

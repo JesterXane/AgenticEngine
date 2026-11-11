@@ -1070,13 +1070,14 @@ fn drawn_lists_sticks_and_buttons_in_layout_order_and_no_look_zones() {
     assert_eq!(
         controls.drawn(),
         [
+            // A stick at rest is faded (step 4); buttons are full until they sit idle.
             Drawn::Stick {
                 id: MOVE,
                 base: (104.0, 296.0),
                 knob: (104.0, 296.0),
                 radius: 64.0,
                 held: false,
-                opacity: 1.0,
+                opacity: Fade::REST_OPACITY,
             },
             Drawn::Button {
                 id: FIRE,
@@ -1107,7 +1108,7 @@ fn a_held_stick_is_drawn_at_its_thumb_with_the_knob_kept_inside_the_radius() {
     let mut map = map();
     feed(&mut controls, &mut map, &[down(1, 100.0, 300.0)]);
     let stick = |controls: &TouchControls| controls.drawn()[0];
-    assert_eq!(
+    assert!(matches!(
         stick(&controls),
         Drawn::Stick {
             id: MOVE,
@@ -1115,9 +1116,9 @@ fn a_held_stick_is_drawn_at_its_thumb_with_the_knob_kept_inside_the_radius() {
             knob: (100.0, 300.0),
             radius: 64.0,
             held: true,
-            opacity: 1.0,
+            ..
         }
-    );
+    ));
     feed(&mut controls, &mut map, &[moved(1, 132.0, 300.0)]);
     assert!(matches!(
         stick(&controls),
@@ -1257,5 +1258,385 @@ fn golden_hash_of_a_scripted_two_thumb_session() {
         frames.push(feed(&mut controls, &mut map, &events));
     }
     let actual = state_hash(&frames);
+    assert_eq!(actual, 0, "actual: {actual:#018x}");
+}
+
+// Hiding (M2 step 4; design M2-Q8): by the last device, at rest, and by the game's context.
+
+/// Fades that take exactly four steps (a quarter each), a resting opacity of a half, and
+/// buttons that dim after ten idle steps: exact numbers to check against.
+fn fading() -> TouchControls {
+    let config = TouchConfig {
+        fade: Fade {
+            rest_opacity: 0.5,
+            idle_seconds: 10.0 * STEP,
+            fade_seconds: 4.0 * STEP,
+        },
+        ..TouchConfig::new(STEP)
+    };
+    let mut controls = TouchControls::new(config);
+    controls.set_view(VIEW, VIEW);
+    controls.add_layout("walk", walk());
+    controls.set_layout("walk");
+    controls
+}
+
+/// The opacity of the stick (the first control) and of Fire (the second).
+fn opacities(controls: &TouchControls) -> (f64, f64) {
+    let opacity = |d: &Drawn| match *d {
+        Drawn::Stick { opacity, .. } | Drawn::Button { opacity, .. } => opacity,
+    };
+    let drawn = controls.drawn();
+    (opacity(&drawn[0]), opacity(&drawn[1]))
+}
+
+fn key_down() -> InputEvent {
+    InputEvent::KeyDown {
+        key: Key::Escape,
+        repeat: false,
+    }
+}
+
+fn pad_down() -> InputEvent {
+    InputEvent::PadButtonDown {
+        pad: 0,
+        button: PadButton::South,
+    }
+}
+
+#[test]
+fn controls_show_at_first_with_the_stick_at_its_resting_opacity() {
+    let controls = fading();
+    assert!(!controls.hidden());
+    assert_eq!(controls.visibility(), 1.0);
+    assert_eq!(controls.last_device(), None);
+    assert_eq!(opacities(&controls), (0.5, 1.0));
+}
+
+#[test]
+fn a_pad_press_hides_the_controls_over_the_fade() {
+    let mut controls = fading();
+    let mut map = map();
+    feed(&mut controls, &mut map, &[pad_down()]);
+    assert!(controls.hidden());
+    assert_eq!(controls.last_device(), Some(Device::Gamepad));
+    // One step of the four has passed.
+    assert_eq!(controls.visibility(), 0.75);
+    assert_eq!(opacities(&controls), (0.375, 0.75));
+    feed(&mut controls, &mut map, &[]);
+    assert_eq!(controls.visibility(), 0.5);
+    feed(&mut controls, &mut map, &[]);
+    feed(&mut controls, &mut map, &[]);
+    assert_eq!(controls.visibility(), 0.0);
+    assert_eq!(opacities(&controls), (0.0, 0.0));
+    feed(&mut controls, &mut map, &[]);
+    assert_eq!(controls.visibility(), 0.0, "and stays");
+}
+
+#[test]
+fn keys_mice_and_pad_sticks_hide_too_and_a_drifting_stick_or_a_release_does_not() {
+    let hides = |event: InputEvent| {
+        let mut controls = fading();
+        let mut map = map();
+        feed(&mut controls, &mut map, &[event]);
+        controls.hidden()
+    };
+    assert!(hides(key_down()));
+    assert!(hides(InputEvent::PointerMoved {
+        id: 0,
+        kind: PointerKind::Mouse,
+        x: 1.0,
+        y: 1.0,
+    }));
+    assert!(hides(InputEvent::Wheel { dx: 0.0, dy: 1.0 }));
+    assert!(hides(InputEvent::PadAxisMoved {
+        pad: 0,
+        axis: PadAxis::LeftX,
+        value: 0.9,
+    }));
+    assert!(!hides(InputEvent::PadAxisMoved {
+        pad: 0,
+        axis: PadAxis::LeftX,
+        value: 0.1,
+    }));
+    assert!(!hides(InputEvent::KeyUp { key: Key::Escape }));
+    assert!(!hides(down(1, 500.0, 100.0)));
+}
+
+#[test]
+fn the_touch_that_brings_hidden_controls_back_also_acts() {
+    let mut controls = fading();
+    let mut map = map();
+    feed(&mut controls, &mut map, &[pad_down()]);
+    for _ in 0..5 {
+        feed(&mut controls, &mut map, &[]);
+    }
+    assert_eq!(controls.visibility(), 0.0);
+    // Fire, though it can't be seen; and a thumb where the stick's zone is.
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[
+            down(1, 740.0, 340.0),
+            down(2, 100.0, 300.0),
+            moved(2, 164.0, 300.0),
+        ],
+    );
+    assert_eq!(frame.button(Act::Fire), PRESSED);
+    assert_eq!(frame.stick(Act::Move), (1.0, 0.0));
+    assert_eq!(frame.last_device(), Some(Device::Touch));
+    assert!(!controls.hidden());
+    assert_eq!(controls.visibility(), 0.25, "fading back in");
+    for _ in 0..3 {
+        feed(&mut controls, &mut map, &[]);
+    }
+    assert_eq!(controls.visibility(), 1.0);
+    assert_eq!(
+        opacities(&controls),
+        (1.0, 1.0),
+        "the held stick is at full too"
+    );
+}
+
+#[test]
+fn a_stick_brightens_while_held_and_fades_back_at_rest() {
+    let mut controls = fading();
+    let mut map = map();
+    feed(&mut controls, &mut map, &[down(1, 100.0, 300.0)]);
+    assert_eq!(opacities(&controls).0, 0.75);
+    feed(&mut controls, &mut map, &[]);
+    assert_eq!(opacities(&controls).0, 1.0);
+    feed(&mut controls, &mut map, &[]);
+    assert_eq!(opacities(&controls).0, 1.0);
+    feed(&mut controls, &mut map, &[up(1, 100.0, 300.0), gone(1)]);
+    assert_eq!(opacities(&controls).0, 0.75);
+    feed(&mut controls, &mut map, &[]);
+    assert_eq!(opacities(&controls).0, 0.5);
+    feed(&mut controls, &mut map, &[]);
+    assert_eq!(
+        opacities(&controls).0,
+        0.5,
+        "no lower than its resting opacity"
+    );
+}
+
+#[test]
+fn buttons_dim_after_sitting_idle_and_any_finger_brings_them_back() {
+    let mut controls = fading();
+    let mut map = map();
+    for _ in 0..9 {
+        feed(&mut controls, &mut map, &[]);
+    }
+    assert_eq!(opacities(&controls).1, 1.0, "nine idle steps: not yet");
+    feed(&mut controls, &mut map, &[]);
+    assert_eq!(opacities(&controls).1, 0.75, "the tenth starts the fade");
+    feed(&mut controls, &mut map, &[]);
+    feed(&mut controls, &mut map, &[]);
+    assert_eq!(opacities(&controls).1, 0.5);
+    feed(&mut controls, &mut map, &[]);
+    assert_eq!(opacities(&controls).1, 0.5, "dimmed, not hidden");
+    // A finger in the look zone, nowhere near a button; even a tap shorter than a step.
+    feed(
+        &mut controls,
+        &mut map,
+        &[down(1, 500.0, 100.0), up(1, 500.0, 100.0), gone(1)],
+    );
+    assert_eq!(opacities(&controls).1, 0.75);
+    feed(&mut controls, &mut map, &[]);
+    assert_eq!(opacities(&controls).1, 1.0);
+    // While any finger is down they never dim.
+    feed(&mut controls, &mut map, &[down(2, 500.0, 100.0)]);
+    for _ in 0..30 {
+        feed(&mut controls, &mut map, &[]);
+    }
+    assert_eq!(opacities(&controls).1, 1.0);
+}
+
+#[test]
+fn a_fade_time_of_zero_switches_at_once() {
+    let config = TouchConfig {
+        fade: Fade {
+            rest_opacity: 0.25,
+            idle_seconds: f64::INFINITY,
+            fade_seconds: 0.0,
+        },
+        ..TouchConfig::new(STEP)
+    };
+    let mut controls = TouchControls::new(config);
+    controls.set_view(VIEW, VIEW);
+    controls.add_layout("walk", walk());
+    controls.set_layout("walk");
+    let mut map = map();
+    assert_eq!(opacities(&controls), (0.25, 1.0));
+    feed(&mut controls, &mut map, &[down(1, 100.0, 300.0)]);
+    assert_eq!(opacities(&controls), (1.0, 1.0));
+    feed(&mut controls, &mut map, &[up(1, 100.0, 300.0), key_down()]);
+    assert_eq!(opacities(&controls), (0.0, 0.0));
+    for _ in 0..600 {
+        feed(&mut controls, &mut map, &[]);
+    }
+    feed(&mut controls, &mut map, &[down(2, 500.0, 100.0)]);
+    assert_eq!(
+        opacities(&controls),
+        (0.25, 1.0),
+        "never idle with an endless idle time"
+    );
+}
+
+#[test]
+fn the_game_turns_the_controls_off_and_on_by_context() {
+    let mut controls = fading();
+    let mut map = map();
+    feed(
+        &mut controls,
+        &mut map,
+        &[
+            down(1, 100.0, 300.0),
+            moved(1, 164.0, 300.0),
+            down(2, 740.0, 340.0),
+        ],
+    );
+    // A menu opens.
+    controls.set_enabled(false);
+    assert!(!controls.enabled());
+    assert!(controls.hidden());
+    let frame = feed(&mut controls, &mut map, &[]);
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.0));
+    assert_eq!(frame.button(Act::Fire), RELEASED);
+    assert_eq!(controls.claim(1), Some(Claim::Dropped));
+    // Off, nothing is claimed: a new finger where Fire was is the world's (or the UI's).
+    let frame = feed(&mut controls, &mut map, &[down(3, 740.0, 340.0)]);
+    assert_eq!(controls.claim(3), Some(Claim::World));
+    assert_eq!(frame.button(Act::Poke), PRESSED);
+    assert_eq!(frame.button(Act::Fire), IDLE);
+    // Nor does it slide onto Jump.
+    let frame = feed(&mut controls, &mut map, &[moved(3, 640.0, 340.0)]);
+    assert_eq!(frame.button(Act::Jump), IDLE);
+    for _ in 0..4 {
+        feed(&mut controls, &mut map, &[]);
+    }
+    assert_eq!(
+        opacities(&controls),
+        (0.0, 0.0),
+        "faded out, still the same layout"
+    );
+    assert_eq!(controls.layout(), Some("walk"));
+    // The menu closes: they fade back, and a finger still down from before stays as it was.
+    controls.set_enabled(true);
+    assert!(!controls.hidden());
+    let frame = feed(&mut controls, &mut map, &[moved(3, 740.0, 340.0)]);
+    assert_eq!(controls.claim(3), Some(Claim::World));
+    assert_eq!(frame.button(Act::Fire), IDLE);
+    assert_eq!(controls.visibility(), 0.25);
+    let frame = feed(&mut controls, &mut map, &[down(4, 710.0, 310.0)]);
+    assert_eq!(frame.button(Act::Fire), PRESSED);
+}
+
+#[test]
+fn turned_off_controls_stay_hidden_whatever_the_device() {
+    let mut controls = fading();
+    let mut map = map();
+    controls.set_enabled(false);
+    feed(&mut controls, &mut map, &[down(1, 500.0, 100.0)]);
+    assert!(controls.hidden());
+    controls.set_enabled(true);
+    feed(&mut controls, &mut map, &[key_down()]);
+    assert!(controls.hidden(), "now by the keyboard");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[should_panic(expected = "rest_opacity must be in [0, 1]")]
+fn a_resting_opacity_above_1_is_rejected() {
+    TouchControls::new(TouchConfig {
+        fade: Fade {
+            rest_opacity: 1.5,
+            ..Fade::DEFAULT
+        },
+        ..TouchConfig::new(STEP)
+    });
+}
+
+#[test]
+fn the_controls_hash_their_state() {
+    let run = |events: &[InputEvent]| {
+        let mut controls = fading();
+        let mut map = map();
+        feed(&mut controls, &mut map, events);
+        state_hash(&controls)
+    };
+    let idle = run(&[]);
+    assert_eq!(idle, run(&[]));
+    assert_ne!(idle, run(&[down(1, 100.0, 300.0)]), "a held stick");
+    assert_ne!(idle, run(&[key_down()]), "hidden, mid-fade");
+    assert_ne!(
+        run(&[down(1, 740.0, 340.0)]),
+        run(&[down(1, 741.0, 340.0)]),
+        "where a finger is"
+    );
+    assert_ne!(
+        idle,
+        run(&[down(1, 750.0, 50.0), up(1, 750.0, 50.0)]),
+        "a toggle left on"
+    );
+    let mut off = fading();
+    off.set_enabled(false);
+    let mut on = fading();
+    assert_ne!(state_hash(&off), state_hash(&on));
+    on.add_layout("empty", TouchLayout::new());
+    on.set_layout("empty");
+    assert_ne!(state_hash(&fading()), state_hash(&on), "the layout's name");
+}
+
+/// Ten seconds of touch and pad use by turns, so the controls hide and return, with the game
+/// turning them off for a while: the controls' own state each step, and the frames.
+/// GOLDEN: record on first run (never run; written Nov 11 with M2 step 4).
+#[test]
+fn golden_hash_of_hiding_and_fading() {
+    let mut controls = fading();
+    let mut map = map();
+    let mut hashes: Vec<u64> = Vec::new();
+    let mut next_id = 1u64;
+    let mut thumb = None;
+    for step in 0..600u32 {
+        let t = step as f64 / 600.0;
+        let mut events = Vec::new();
+        match step % 150 {
+            0 => {
+                next_id += 1;
+                thumb = Some(next_id);
+                events.push(down(next_id, 100.0, 300.0));
+            }
+            1..=59 => {
+                if let Some(id) = thumb {
+                    events.push(moved(id, 100.0 + (step % 150) as f64, 300.0 - t * 50.0));
+                }
+            }
+            60 => {
+                if let Some(id) = thumb.take() {
+                    events.push(up(id, 160.0, 300.0));
+                    events.push(gone(id));
+                }
+            }
+            90 => events.push(pad_down()),
+            120 => events.push(key_down()),
+            _ => {}
+        }
+        if step % 37 == 5 {
+            next_id += 1;
+            events.push(down(next_id, 740.0, 340.0));
+            events.push(up(next_id, 740.0, 340.0));
+        }
+        if step == 200 {
+            controls.set_enabled(false);
+        }
+        if step == 260 {
+            controls.set_enabled(true);
+        }
+        let frame = feed(&mut controls, &mut map, &events);
+        hashes.push(state_hash(&frame));
+        hashes.push(state_hash(&controls));
+    }
+    let actual = state_hash(&hashes);
     assert_eq!(actual, 0, "actual: {actual:#018x}");
 }

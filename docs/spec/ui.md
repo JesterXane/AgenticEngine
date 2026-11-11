@@ -56,7 +56,7 @@ Mine, not asked (drawing):
 - **`TouchLook`:** sprites from the game's atlas, styled in code like the rest of M1: `stick_base` stretched over the square around the base circle, `stick_knob` at `knob_scale` of the base's width, `button` and `button_pressed` stretched over the button, and `icons` by virtual id at `icon_scale` of the button's shorter side. Buttons have no text.
 - **One layer** for every control, passed in by the game (below the UI's layers, so menus cover the controls).
 - **Blending:** pieces move with `set_transform`, so the scene blends the knob between steps. A stick picked up or let go, a piece that was hidden, and another layout's controls jump into place instead of gliding.
-- **Opacity** multiplies a piece's tint; a piece at 0 isn't drawn. Step 3 always reports 1 (fading is step 4).
+- **Opacity** multiplies a piece's tint; a piece at 0 isn't drawn (its node waits, hidden). The opacity comes from the controls' hiding and fading (step 4, `docs/spec/platform.md`).
 - **`TouchControls::drawn()`** (engine-platform): `Drawn::Button { id, area, pressed, opacity }` and `Drawn::Stick { id, base, knob, radius, held, opacity }` in logical pixels, in layout order. A held stick's knob never leaves its radius.
 
 Tests: `tests/touch.rs` (the UI's areas; recorded draws at rest, held, pressed, scaled, and across layout switches), `tests/pixels.rs` (`touch_controls_at_16_9` and `touch_controls_at_19_5_9_inside_the_safe_area`, on WARP and lavapipe) and `tests/browser.rs` (the same two on SwiftShader and WebGPU). The pixel goldens are placeholders until their first run. Not run.

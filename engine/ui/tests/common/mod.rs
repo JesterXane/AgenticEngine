@@ -426,6 +426,10 @@ pub fn touch_scene(
     ] {
         controls.feed(event, &mut map);
     }
+    // Long enough for every fade to finish: the held stick and the buttons at full.
+    for _ in 0..60 {
+        controls.step();
+    }
     let mut scene = engine_render::scene::Scene::new();
     let mut draw = engine_ui::touch::TouchDraw::new(touch_look(), 50);
     scene.begin_step();
