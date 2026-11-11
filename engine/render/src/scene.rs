@@ -368,6 +368,17 @@ pub struct DrawItem {
     pub ancestors: Vec<crate::particles::Emitter>,
     /// Its flash ([`Scene::set_flash`]), its own or the nearest above it; none without.
     pub flash: Option<Flash>,
+    /// Its trail's points in its pass's space ([`Scene::set_trail`]), none without one or with
+    /// fewer than two points. A trailed group's item draws only this.
+    pub trail: Option<TrailDraw>,
+}
+
+/// A trail as a frame draws it: its settings and its points, head first, in its pass's space
+/// ([`crate::trail::trail_points`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrailDraw {
+    pub trail: crate::trail::Trail,
+    pub points: Vec<crate::particles::RibbonPoint>,
 }
 
 /// A node's hit flash (`DECISIONS.md`, "3c step 2, flash"): what it draws mixed toward `color`
@@ -534,6 +545,10 @@ struct Node {
     clock: Option<Clock>,
     /// Its flash; none inherits its parent's.
     flash: Option<Flash>,
+    /// Its trail (`DECISIONS.md`, "3c step 5, ribbons, trails and smears"), and where its
+    /// trailed point was at each step, in its pass's space, stamped with its clock's time.
+    trail: Option<crate::trail::Trail>,
+    history: std::collections::VecDeque<(f64, (f64, f64))>,
 }
 
 impl Node {
@@ -666,6 +681,8 @@ impl Scene {
             sort_root: None,
             clock: None,
             flash: None,
+            trail: None,
+            history: std::collections::VecDeque::new(),
         };
         let handle = self.nodes.spawn(node);
         match parent {
@@ -690,12 +707,50 @@ impl Scene {
         self.update(handle, |n| n.current = transform)
     }
 
-    /// The node's new transform, without blending.
+    /// The node's new transform, without blending. Its trail forgets where it was.
     pub fn teleport(&mut self, handle: NodeId, transform: Transform) -> bool {
         self.update(handle, |n| {
             n.current = transform;
             n.previous = transform;
+            n.history.clear();
         })
+    }
+
+    /// The node's trail (`DECISIONS.md`, "3c step 5, ribbons, trails and smears"; checked by
+    /// [`crate::trail::Trail::check`]), none for none. Setting it starts its history afresh; from
+    /// then on each [`Scene::begin_step`] records where its trailed point was. A trailed group
+    /// draws its trail alone. Ok(false) for a removed node; a bad trail changes nothing.
+    pub fn set_trail(
+        &mut self,
+        handle: NodeId,
+        trail: Option<crate::trail::Trail>,
+    ) -> Result<bool, String> {
+        if let Some(t) = &trail {
+            t.check()?;
+        }
+        Ok(self.update(handle, |n| {
+            n.trail = trail;
+            n.history.clear();
+        }))
+    }
+
+    /// Where `handle`'s trailed point is at the current step, in its pass's space, and its
+    /// clock's time then: its own clock or the nearest above it.
+    fn trail_sample(&self, handle: NodeId, offset: (f64, f64)) -> (f64, (f64, f64)) {
+        let mut matrix = Affine::IDENTITY;
+        let mut clock = None;
+        let mut up = Some(handle);
+        while let Some(h) = up {
+            let n = self.nodes.get(h).expect("tree links stay valid");
+            matrix = n.current.matrix().then_local(matrix);
+            clock = clock.or(n.clock);
+            up = n.parent;
+        }
+        let time = match clock.unwrap_or(Clock::Scaled) {
+            Clock::Scaled => self.time_current,
+            Clock::Real => self.real_time_current,
+        };
+        (time, matrix.apply(offset))
     }
 
     pub fn set_visual(&mut self, handle: NodeId, visual: Visual) -> bool {
@@ -890,6 +945,18 @@ impl Scene {
     /// Starts a simulation step: every node's (and the view's) current transform becomes its
     /// previous one, to blend from.
     pub fn begin_step(&mut self) {
+        // Each trailed node's place as the last step left it (`DECISIONS.md`, "3c step 5,
+        // ribbons, trails and smears").
+        let trailed: Vec<(NodeId, (f64, f64))> = self
+            .nodes
+            .iter_mut()
+            .filter_map(|(h, n)| n.trail.map(|t| (h, t.offset)))
+            .collect();
+        for (h, offset) in trailed {
+            let (time, at) = self.trail_sample(h, offset);
+            let n = self.nodes.get_mut(h).expect("just found");
+            crate::trail::record(&mut n.history, time, at);
+        }
         for (_, node) in self.nodes.iter_mut() {
             node.previous = node.current;
             node.z_previous = node.z_current;
@@ -1173,7 +1240,18 @@ impl Scene {
                 Visual::Light(_) | Visual::Distortion(_) | Visual::Water(_) | Visual::Shaft(_)
             );
             let light = world_only && pass == Pass::Screen;
-            if node.visual != Visual::Group && !light {
+            // Its trail's points, head first, the head where it is now (`DECISIONS.md`, "3c step
+            // 5, ribbons, trails and smears"); none with fewer than two.
+            let now = match clock {
+                Clock::Scaled => times.0,
+                Clock::Real => times.1,
+            };
+            let trail = node.trail.and_then(|t| {
+                let head = transform.apply(t.offset);
+                let points = crate::trail::trail_points(&t, &node.history, now, head);
+                (!points.is_empty()).then_some(TrailDraw { trail: t, points })
+            });
+            if (node.visual != Visual::Group || trail.is_some()) && !light {
                 // A burst emitter draws from its ancestor emitters' particles, in its parent's
                 // space (`DECISIONS.md`, "3c step 3, sub-emitters").
                 let ancestors = self.burst_ancestors(node);
@@ -1200,11 +1278,9 @@ impl Scene {
                     z_previous: zs.1,
                     z_current: zs.2,
                     depth: z,
-                    time: match clock {
-                        Clock::Scaled => times.0,
-                        Clock::Real => times.1,
-                    },
+                    time: now,
                     flash,
+                    trail,
                 });
                 points.push(unit.unwrap_or(point));
             }

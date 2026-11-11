@@ -42,6 +42,7 @@ pub mod sort;
 pub mod sway;
 pub mod text;
 pub mod timing;
+pub mod trail;
 pub mod transform;
 pub mod water;
 
