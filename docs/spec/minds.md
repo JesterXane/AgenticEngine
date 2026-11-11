@@ -6,7 +6,7 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
 
-From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Not run: the WebAssembly builds of any of these tests.
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -172,6 +172,49 @@ Tests: `engine/minds/tests/feelings.rs`, and the personalities tests in `tests/d
 **Not built:** gossip changing a relationship (step 8), an evicted or consolidated episode feeding one (step 12), and saving the component with a world.
 
 Tests: `engine/minds/tests/relationships.rs`.
+
+## Geography and the place feelings part (`engine-minds`, `geography`, `places`, Phase 0 step 6)
+
+**Decided** Nov 10 (`DECISIONS.md`, "Living Minds joins track G" and "Living Minds place feelings, step 6").
+
+**`Geography::parse(text)`,** the `geography` document:
+
+```json
+{
+  "regions": [ { "name": "mill", "tags": ["work"] }, { "name": "market" }, { "name": "ford" } ],
+  "links": [
+    { "between": ["mill", "market"], "cost": 3 },
+    { "between": ["mill", "ford"], "cost": 2, "one_way": true }
+  ],
+  "place_feelings": { "half_life_seconds": 259200 }
+}
+```
+
+- **Regions:** up to 256 (`MAX_REGIONS`), each with a name and optional tags. A region's `RegionId` is its place in the document.
+- **Links:** each is written once, naming two regions and a travel cost above 0 that holds both ways. `"one_way": true` makes it hold only from the first region to the second, and two one-way links may run opposite ways at different costs.
+- **`place_feelings`:** the one rate every region's feeling fades at, as a half-life or as the formula's rate.
+- `region(name)`, `get(id)`, `has_tag(id, tag)`, `links(from)` in the order written, and `feeling_rate_per_second()`.
+
+**`PlaceFeelings`** is the part's component: one signed 16-bit feeling per region, from −1, fear, to 1, comfort. It lives in a sparse set.
+
+- **16,383 stands for 1,** which leaves the top half of the 16 bits as headroom. This replaces the first mapping, −32767 to 32767.
+- **Fading is applied when a feeling is read.** Feelings are stored as of a shared moment, the component's epoch, and `feeling(region, at)` multiplies by the fade since then. A 16-bit value faded a little at a time would round back to itself and never fade.
+- **A new feeling is stored against the old epoch,** scaled up by the fade so far, so the other 255 aren't touched. Once the fade so far passes a half, the next write re-bases every feeling to now, about once per half-life however often an NPC is touched. A faint feeling rounds to exactly 0 after a few re-bases.
+- **`feeling(region, at)`**, **`feel(region, amount, at)`** and **`set(region, feeling, at)`** each take a `PlaceTime`, the game time with the fade rate, from `geography.at(now)`.
+- **No system:** nothing has to run for place feelings to fade, asleep or awake.
+- **Accuracy:** about 6 in 100,000 of the full range. The tests allow 1 in 10,000.
+- **Size:** 528 bytes: the spec's 512, the 8-byte epoch, and the 8-byte game time of the last write.
+
+**My judgment, not asked:**
+- **Field names** and the document's exact shape: `between`, `cost`, `one_way`, `place_feelings`.
+- **A link's cost** is kept as an `f32`. A link from a region to itself, and the same way linked twice, are errors. A region with no links is allowed.
+- **Tags** are optional; an empty tag and a tag listed twice are errors.
+- **The time of the last write** (8 bytes more than I told the owner): a clock that reads earlier than it has gone back, and feelings then read as they were at that write, so nothing grows. A write under such a clock restarts fading from the new time, as the feelings part does. A clock that isn't a number reads and writes as of the last write.
+- **A value that isn't a number** becomes 0.
+
+**Not built:** witnessing and gossip changing a feeling (steps 8 and 9), paths weighing a feeling (step 10), an evicted episode folding into one (step 12), and saving the component with a world.
+
+Tests: `engine/minds/tests/geography.rs` and `tests/places.rs`.
 
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 

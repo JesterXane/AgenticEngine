@@ -28,7 +28,7 @@ pub const MAX_TRAITS: usize = 16;
 /// One problem in a data document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataError {
-    /// The document: `world`, `feelings` or `personalities`.
+    /// The document: `world`, `feelings`, `personalities` or `geography`.
     pub document: &'static str,
     /// The value at fault, such as `kinds[2].max`. Empty for the document as a whole.
     pub path: String,
@@ -49,20 +49,20 @@ impl fmt::Display for DataError {
 impl std::error::Error for DataError {}
 
 /// Collects a document's problems as it is read.
-struct Report {
+pub(crate) struct Report {
     document: &'static str,
     errors: Vec<DataError>,
 }
 
 impl Report {
-    fn new(document: &'static str) -> Self {
+    pub(crate) fn new(document: &'static str) -> Self {
         Report {
             document,
             errors: Vec::new(),
         }
     }
 
-    fn error(&mut self, path: impl Into<String>, message: impl Into<String>) {
+    pub(crate) fn error(&mut self, path: impl Into<String>, message: impl Into<String>) {
         self.errors.push(DataError {
             document: self.document,
             path: path.into(),
@@ -71,7 +71,7 @@ impl Report {
     }
 
     /// The document's top-level members, or nothing if the text isn't a JSON object.
-    fn document(&mut self, text: &str) -> Option<Json> {
+    pub(crate) fn document(&mut self, text: &str) -> Option<Json> {
         match json::parse(text) {
             Err(error) => {
                 self.error("", format!("isn't JSON: {error}"));
@@ -90,7 +90,7 @@ impl Report {
 
     /// Checks an object's keys against the ones it may have: an unknown key and a key written
     /// twice are each a problem.
-    fn keys(&mut self, path: &str, members: &[(String, Json)], known: &[&str]) {
+    pub(crate) fn keys(&mut self, path: &str, members: &[(String, Json)], known: &[&str]) {
         for (index, (key, _)) in members.iter().enumerate() {
             if !known.contains(&key.as_str()) {
                 self.error(
@@ -104,7 +104,7 @@ impl Report {
     }
 
     /// A key's value, reporting it missing.
-    fn required<'a>(
+    pub(crate) fn required<'a>(
         &mut self,
         path: &str,
         members: &'a [(String, Json)],
@@ -118,7 +118,7 @@ impl Report {
     }
 
     /// A key's value as an array, reporting it missing or not an array.
-    fn array<'a>(
+    pub(crate) fn array<'a>(
         &mut self,
         path: &str,
         members: &'a [(String, Json)],
@@ -136,7 +136,11 @@ impl Report {
     }
 
     /// A value as an object's members, reporting anything else.
-    fn object<'a>(&mut self, path: &str, value: &'a Json) -> Option<&'a [(String, Json)]> {
+    pub(crate) fn object<'a>(
+        &mut self,
+        path: &str,
+        value: &'a Json,
+    ) -> Option<&'a [(String, Json)]> {
         let members = value.as_object();
         if members.is_none() {
             self.error(
@@ -149,7 +153,7 @@ impl Report {
 
     /// A name: a string that isn't empty and that `taken` doesn't hold yet. A good name is added
     /// to `taken` with its path, so a later use can say where it was first used.
-    fn name(
+    pub(crate) fn name(
         &mut self,
         path: String,
         value: &Json,
@@ -171,7 +175,7 @@ impl Report {
         Some(name.to_string())
     }
 
-    fn finish<T>(self, value: T) -> Result<T, Vec<DataError>> {
+    pub(crate) fn finish<T>(self, value: T) -> Result<T, Vec<DataError>> {
         if self.errors.is_empty() {
             Ok(value)
         } else {
@@ -180,14 +184,14 @@ impl Report {
     }
 }
 
-fn member<'a>(members: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
+pub(crate) fn member<'a>(members: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
     members
         .iter()
         .find(|(name, _)| name == key)
         .map(|(_, value)| value)
 }
 
-fn join(path: &str, key: &str) -> String {
+pub(crate) fn join(path: &str, key: &str) -> String {
     if path.is_empty() {
         key.to_string()
     } else {
@@ -196,7 +200,7 @@ fn join(path: &str, key: &str) -> String {
 }
 
 /// A JSON number as `f64`, if it is one and is finite.
-fn number(value: &Json) -> Option<f64> {
+pub(crate) fn number(value: &Json) -> Option<f64> {
     match value {
         Json::Number(text) => text.parse::<f64>().ok().filter(|n| n.is_finite()),
         _ => None,
@@ -447,7 +451,7 @@ fn read_fading(
 }
 
 /// A rate, from a half-life or as the formula's own rate. Exactly one has to be given.
-fn read_rate(report: &mut Report, path: &str, entry: &[(String, Json)]) -> Option<f64> {
+pub(crate) fn read_rate(report: &mut Report, path: &str, entry: &[(String, Json)]) -> Option<f64> {
     let half_life = member(entry, "half_life_seconds").map(|value| {
         let seconds = number(value).filter(|&seconds| seconds > 0.0);
         if seconds.is_none() {
