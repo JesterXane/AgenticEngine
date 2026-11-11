@@ -156,7 +156,11 @@ pub const FURNACE_LIGHT: (f64, f64) = (350.0, -60.0);
 /// Where the water stands: the hall's pool and the cistern, x from and to, and its surface; each
 /// from or to an end wall's inner face, so no water lies over its rock.
 pub const POOL: (f64, f64, f64) = (-1890.0, -980.0, 150.0);
-pub const CISTERN: (f64, f64, f64) = (1000.0, 1890.0, 205.0);
+pub const CISTERN: (f64, f64, f64) = (CISTERN_PIER_AT.1, 1890.0, 205.0);
+/// The rock pier between the furnace room and the cistern, x from and to: it ends the furnace
+/// room's brick and the glaze, and the cistern's wall lamp hangs on its face, so the lamp moves
+/// with the playfield rather than sliding across the back wall in a pan.
+pub const CISTERN_PIER_AT: (f64, f64) = (990.0, 1110.0);
 /// How deep each water's surface reaches, as its mesh does.
 pub const WATER_DEPTH: f64 = 800.0;
 /// The water surfaces' looks (`docs/spec/water.md`), my judgment for this level: the hall's pool
@@ -290,7 +294,7 @@ const SKY_PATCH: MeshId = MeshId(37);
 const GLAZE: MeshId = MeshId(38);
 const KILN_WALL: MeshId = MeshId(39);
 const BEAM: MeshId = MeshId(40);
-const POOL_LIP: MeshId = MeshId(41);
+const CISTERN_PIER: MeshId = MeshId(41);
 
 const SOFT: TextureId = TextureId(1);
 const STONE: TextureId = TextureId(2);
@@ -696,16 +700,15 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             }
             Shape { parts, pen: None }
         }),
-        // The stone lip that holds the hall's pool at its right end: its surface stands above the
-        // next room's floor.
+        // The pier between the furnace room and the cistern, floor to ceiling.
         (
-            POOL_LIP,
+            CISTERN_PIER,
             rect(
-                POOL.1,
-                POOL.2 - 8.0,
-                POOL.1 + 24.0,
-                240.0,
-                down(140.0, 240.0, [0.34, 0.33, 0.31], [0.10, 0.10, 0.11]),
+                CISTERN_PIER_AT.0,
+                -800.0,
+                CISTERN_PIER_AT.1,
+                800.0,
+                down(-300.0, 300.0, [0.16, 0.15, 0.15], [0.05, 0.05, 0.06]),
             ),
         ),
         // A rough timber, 1 long and 22 thick, stretched and turned in the near layer.
@@ -1135,18 +1138,24 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             ),
         ),
         (
+            // The stone lip that holds the hall's pool at its right end (its surface stands above
+            // the next room's floor), stepping down to that floor; from the water's edge, so none
+            // lies over it.
             STEPS,
-            shape(
-                &[
-                    (-990.0, 176.0),
-                    (-960.0, 176.0),
-                    (-960.0, 196.0),
-                    (-940.0, 196.0),
-                    (-940.0, 230.0),
-                    (-990.0, 230.0),
-                ],
-                down(170.0, 230.0, [0.32, 0.31, 0.29], [0.14, 0.14, 0.15]),
-            ),
+            {
+                let (edge, top) = (POOL.1 as f32, POOL.2 as f32 - 8.0);
+                shape(
+                    &[
+                        (edge, top),
+                        (edge + 24.0, top),
+                        (edge + 24.0, 196.0),
+                        (-940.0, 196.0),
+                        (-940.0, 240.0),
+                        (edge, 240.0),
+                    ],
+                    down(170.0, 230.0, [0.32, 0.31, 0.29], [0.14, 0.14, 0.15]),
+                )
+            },
         ),
     ];
     for (id, s) in shapes {
@@ -1601,7 +1610,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     // The playfield's rock: floor, ceiling with its skylights, end walls, the partition.
     // Rock is dark inside under GI (light reaches only its rim), so it takes GI's light only in
     // part and shows its own paint, dim, rather than black.
-    let rock: Vec<MeshId> = [FLOOR, PARTITION_TOP, PARTITION_BOTTOM, STEPS, POOL_LIP]
+    let rock: Vec<MeshId> = [FLOOR, PARTITION_TOP, PARTITION_BOTTOM, STEPS]
         .into_iter()
         .chain(CEILING)
         .chain(END_WALLS)
@@ -1746,7 +1755,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
         let bottom = (0..=4)
             .map(|j| ceiling_at(x - width / 2.0 + width * j as f64 / 4.0))
             .fold(f64::MAX, f64::min)
-            - 3.0;
+            - 0.5;
         let slit = Visual::Mesh {
             mesh: SKY_PATCH,
             tint: Color::WHITE,
@@ -1977,10 +1986,10 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     // whose wall is the back group's, lit across depth.
     b.bricks(
         WALL_LAYER,
-        ((SCREEN_WALL.1, CISTERN.0), (-300.0, 300.0)),
+        ((SCREEN_WALL.1, CISTERN_PIER_AT.0), (-300.0, 300.0)),
         WALL_BRICK / 2.0,
         Color::linear(0.9, 0.9, 0.9, 1.0),
-        |x, _| x > SCREEN_WALL.1 && x < CISTERN.0,
+        |x, _| x > SCREEN_WALL.1 && x < CISTERN_PIER_AT.0,
     );
     let glaze = GiNode::occluder(Occlusion::Binary { threshold: 0.5 })
         .albedo(Color::linear(0.05, 0.75, 0.8, 1.0));
@@ -2104,7 +2113,7 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
 
     // 4, the cistern: stones lit from GI's direction (3b-GI M7), the water, and a lantern on a
     // drifting raft, its light reaching the back wall across depth (3b-GI M11).
-    for (x, size) in [(1060.0, 90.0), (1250.0, 70.0), (1480.0, 80.0)] {
+    for (x, size) in [(1170.0, 80.0), (1300.0, 70.0), (1480.0, 80.0)] {
         b.stone(x, size);
     }
     // A big stone out of the water at the cistern's right end, behind the water's surface: in
@@ -2136,7 +2145,11 @@ pub fn level(center: (f64, f64), zoom: f64, time: f64) -> Scene {
     let raft = raft_at(time);
     b.mesh(PROP_LAYER, RAFT, raft, Some(GiNode::none()));
     // On the raft: the lantern's shape reaches 22 below its middle, the raft's top is 6 above its.
-    // A lamp on a bracket by the cistern's steps, so its left side isn't a void: bright enough
+    // The pier the lamp hangs on: seen, not in GI, so the lamp's light still reaches the back wall.
+    let pier = b.mesh(ROCK_LAYER, CISTERN_PIER, (0.0, 0.0), Some(GiNode::none()));
+    // Dark stone: it takes some of the lamp's light, not so much it outshines the lantern.
+    b.scene.set_lit(pier, 0.5);
+    // A lamp on a bracket on the pier, so the cistern's left side isn't a void: bright enough
     // that its pool shows on the brick through the back wall's haze; the raft's lantern stays the
     // bright source.
     b.wall_lamp((1080.0, 30.0), Color::linear(2.2, 1.6, 0.85, 1.0));
