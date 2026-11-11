@@ -123,6 +123,40 @@ Tests, `tests/cast.rs` (not run):
 - no change across five cell sizes on 500 worlds × 20 moves;
 - 2,000 long casts across a 60 by 40 tile map and 200 boxes equal brute force.
 
+### Step 4: hurt cards, zones and the order of hits (M9-Q1 C, M9-Q7 C, M9-Q10 A and C)
+
+- **`Zone { name, min, max, multiplier, priority }`**: a named box on a target's card, in (across, up) units from the card's anchor, with the damage multiplier the game reads and a priority.
+- **`HurtShape`**: the zones of one kind of target, as Rust values. `new(zones)`; `with_frame(clip, frame, zone, min, max)` gives one zone a different box while that frame of that clip shows (M6's `ClipId`, and the frame index `Player::frame` returns); `zones()`, `zone_named(name)`, `zone_box(zone, pose)`. A zone is named in results by its index.
+- **`HurtCard { anchor, previous, right, half_depth }`**: where a target's card is during one step. It is a thin slab through the anchor: across along `right` (a unit vector on the plane), up along +z, `half_depth` thick either side along the way it faces. It moves straight from `previous` to `anchor` during the step (M9-Q6 B).
+    - `HurtCard::facing(anchor, previous, forward, half_depth)` faces a camera looking along `forward` on the plane. Every card faces the same way (M5's plane-aligned billboards). `card_right(forward)` is the camera's right, `(forward.y, -forward.x)` normalised.
+    - `HurtCard::world_box(anchor, previous, half_depth)` is the fallback without billboards (M9-Q1 B): across along +x, thickness along y, so the target is a box along the world's axes.
+    - `sweep(shape, pose, from, to, half) -> Option<ZoneHit { zone, t }>`: the first zone a projectile of half size `half` meets. The move is turned into the card's axes and each zone gets step 2's `sweep_box`. Zones met at the same time: highest priority, then first in the list.
+- **`contacts(&Chord, &Solids, targets, pierce, passed) -> Contacts { list, stopped }`**: everything one straight move meets, in order. `Chord { from, to, half, solid_mask, target_mask }` is a step's piece of a flight; a target is `HurtTarget { key, layer, card, shape, pose }`.
+    - **Order:** by time; at the same time a solid before a target; targets at the same time by key (M9-Q10 A). Each target is met once, in its best zone.
+    - **Stopping:** a solid always stops the move. The projectile passes through `pierce` targets and the next one stops it (M9-Q10 C). Nothing after the stop is listed, nor is a target met at the same time as the solid that stops the move.
+    - `passed` lists the targets it went through on earlier steps, which are left out.
+    - The order the targets are given in doesn't change the result. The game may give every target or only those a broadphase found (step 6 has the helpers).
+
+Mine, not asked:
+- **The camera is a plain vector.** M5 is not built, so nothing reads a camera type; the game passes the camera's forward direction on the plane.
+- **Which way is "right":** with x to the right, y forward and z up, `forward cross up`. A game whose plane runs the other way passes its own `right`. This should be checked against M5's axes when M5 is built.
+- **A frame override replaces one zone's box**, not the whole zone list, so a zone keeps its index, name, multiplier and priority on every frame. An override can't remove a zone.
+- Zone names are `&'static str`.
+- **One hit per target per move**, in the best zone; a target's other zones are not listed.
+- A higher `priority` number wins.
+- **The projectile is a cube** of half size `half`, aligned with the card it is tested against (and with the world's axes against solids).
+- The `passed` list (the design gave a pierce count but not how a pierced target avoids being hit again on the next step).
+- A card of no thickness is hit only by a projectile with size (it follows from "touching doesn't count").
+- Panics: a zone box with `min` above `max`, an override for a zone the shape lacks, a zero or non-finite `forward`.
+
+Tests, `tests/hurt.rs` (not run):
+- zone names and boxes, frame overrides, the two panics;
+- `card_right` for four cameras; the world box;
+- exact hand cases on a deer card: each zone, misses over the back and under the belly, edges, overlapping zones by priority and by order, a zone entered sooner from the side, a lowered head on its frame, a pellet with size, a card with no thickness, a camera turned a quarter, a card edge on;
+- a running target is hit where it is when the shot arrives, and missed if tested only at either end;
+- 4,000 seeded cases: a turned and moved scene gives the same zone, and the same time to 1e-9, as the scene unturned;
+- `contacts`: order by time, pierce counts 0, 1, 2 and 9, input order, masks, `passed`, a solid and a target at the same time, three targets at the same time by key, one contact per target, poses.
+
 ## Open
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.
