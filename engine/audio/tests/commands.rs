@@ -38,6 +38,10 @@ fn every_command() -> Vec<Command> {
             voice: VoiceId(9),
             pan: -0.5,
         },
+        Command::VoiceRate {
+            voice: VoiceId(9),
+            rate: 1.5,
+        },
         Command::Stop { voice: VoiceId(9) },
         Command::VoiceGain {
             voice: VoiceId(9),

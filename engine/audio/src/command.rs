@@ -51,6 +51,13 @@ pub enum Command {
         voice: VoiceId,
         pan: f32,
     },
+    /// Moves a voice's playback rate (1 is the source's own speed and pitch), ramped like a
+    /// gain; on the voice's first frame it applies at once. It scales a sine's frequency and
+    /// the speed a buffer is read at. A rate that isn't finite and above 0 is refused.
+    VoiceRate {
+        voice: VoiceId,
+        rate: f32,
+    },
     BusGain {
         bus: BusId,
         gain: Gain,
@@ -104,6 +111,7 @@ const COMPRESSOR: u8 = 7;
 const SNAPSHOT: u8 = 8;
 const VOICE_PAN: u8 = 9;
 const BUS_BALANCE: u8 = 10;
+const VOICE_RATE: u8 = 11;
 
 const SINE: u8 = 1;
 const NOISE: u8 = 2;
@@ -228,6 +236,11 @@ pub fn encode(command: &Command, at: Option<u64>) -> [u8; COMMAND_BYTES] {
             w.u32(16, voice.0);
             w.f32(20, pan);
         }
+        Command::VoiceRate { voice, rate } => {
+            w.u8(0, VOICE_RATE);
+            w.u32(16, voice.0);
+            w.f32(20, rate);
+        }
         Command::BusGain { bus, gain } => {
             w.u8(0, BUS_GAIN);
             w.u16(16, bus.0);
@@ -318,6 +331,10 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
         VOICE_PAN => Command::VoicePan {
             voice: VoiceId(r.u32(16)),
             pan: r.f32(20),
+        },
+        VOICE_RATE => Command::VoiceRate {
+            voice: VoiceId(r.u32(16)),
+            rate: r.f32(20),
         },
         BUS_GAIN => Command::BusGain {
             bus: BusId(r.u16(16)),

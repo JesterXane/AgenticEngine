@@ -1,8 +1,9 @@
 //! The mixer graph: voices into a bus tree, rendered in fixed 128-frame stereo blocks at the
 //! device's rate (`DECISIONS.md`, 2026-11-09, M3-Q6 (a)), adapted to any callback size.
 //!
-//! Voices are mono, panned by the equal-power law; each bus has a stereo balance after its
-//! gain and mute (`crate::pan`).
+//! A voice is mono, panned by the equal-power law, or (a stereo buffer) stereo, panned by the
+//! stereo law; each bus has a stereo balance after its gain and mute (`crate::pan`). Every
+//! voice has a playback rate (`crate::source`).
 //!
 //! Each block is split at the frames where timed commands fall, so a command takes effect on
 //! exactly its frame (M3-Q13 (b)). Within a piece, voices add into their buses, then every
@@ -11,7 +12,7 @@
 //! a bus's output after its gain and mute (my detail).
 //!
 //! Nothing on the render path allocates: every buffer is made in [`Graph::new`] and
-//! [`Graph::add_pcm`].
+//! [`Graph::add_pcm`] (or [`Graph::add_pcm_stereo`]).
 
 use crate::command::{Command, CompressorParam, decode};
 use crate::compressor::Compressor;
@@ -19,7 +20,7 @@ use crate::config::{AudioConfig, BusId, ConfigError, Layout, Target};
 use crate::gain::{Gain, Ramp};
 use crate::pan::{balance_matrix, pan_gains};
 use crate::queue::Consumer;
-use crate::source::{Oscillator, PcmId, Source, VoiceId};
+use crate::source::{Oscillator, PcmBuffer, PcmId, Source, VoiceId};
 use engine_core::ease::Ease;
 use std::ops::Range;
 
@@ -48,12 +49,29 @@ struct Voice {
     bus: u16,
     oscillator: Oscillator,
     gain: Ramp,
-    /// The pan's left and right gains, ramped separately.
-    left: Ramp,
-    right: Ramp,
+    /// Whether the source is a stereo buffer.
+    stereo: bool,
+    /// The pan as a matrix `[left from left, left from right, right from left, right from
+    /// right]`, each ramped. A mono voice uses the first and last as its left and right gains.
+    pan: [Ramp; 4],
+    /// The playback rate.
+    rate: Ramp,
+    /// Frames rendered so far.
+    played: u64,
     stopping: bool,
     /// When it started, for stealing the oldest.
     started: u64,
+}
+
+/// A voice's pan matrix: the equal-power gains for a mono voice, the stereo law for a stereo
+/// one.
+fn voice_pan(stereo: bool, pan: f32) -> [f32; 4] {
+    if stereo {
+        balance_matrix(pan)
+    } else {
+        let (left, right) = pan_gains(pan);
+        [left, 0.0, 0.0, right]
+    }
 }
 
 struct Bus {
@@ -109,7 +127,7 @@ pub struct Graph {
     cap: usize,
     playing: usize,
     started: u64,
-    pcm: Vec<Vec<f32>>,
+    pcm: Vec<PcmBuffer>,
     pending: Vec<Pending>,
     snapshot: Move,
     output: Ramp,
@@ -312,7 +330,21 @@ impl Graph {
     /// Adds a mono PCM buffer for `Source::Pcm`. This allocates: call it before the graph
     /// moves to the audio thread.
     pub fn add_pcm(&mut self, samples: Vec<f32>) -> PcmId {
-        self.pcm.push(samples);
+        self.pcm.push(PcmBuffer {
+            channels: 1,
+            samples,
+        });
+        PcmId(self.pcm.len() as u32 - 1)
+    }
+
+    /// Adds a stereo PCM buffer, interleaved left then right; a trailing odd sample is
+    /// dropped. Like [`Graph::add_pcm`], it allocates and is for before the graph starts.
+    pub fn add_pcm_stereo(&mut self, mut samples: Vec<f32>) -> PcmId {
+        samples.truncate(samples.len() / 2 * 2);
+        self.pcm.push(PcmBuffer {
+            channels: 2,
+            samples,
+        });
         PcmId(self.pcm.len() as u32 - 1)
     }
 
@@ -395,13 +427,23 @@ impl Graph {
             let bus = &mut self.buses[voice.bus as usize];
             let mut ended = false;
             for f in from..to {
-                let Some(sample) = voice.oscillator.next(&self.pcm) else {
+                let rate = voice.rate.next() as f64;
+                let Some([left, right]) = voice.oscillator.next(&self.pcm, rate) else {
                     ended = true;
                     break;
                 };
-                let y = sample * voice.gain.next();
-                bus.samples[2 * f] += y * voice.left.next();
-                bus.samples[2 * f + 1] += y * voice.right.next();
+                let gain = voice.gain.next();
+                if voice.stereo {
+                    let (l, r) = (left * gain, right * gain);
+                    let [ll, lr, rl, rr] = &mut voice.pan;
+                    bus.samples[2 * f] += ll.next() * l + lr.next() * r;
+                    bus.samples[2 * f + 1] += rl.next() * l + rr.next() * r;
+                } else {
+                    let y = left * gain;
+                    bus.samples[2 * f] += y * voice.pan[0].next();
+                    bus.samples[2 * f + 1] += y * voice.pan[3].next();
+                }
+                voice.played += 1;
                 if voice.stopping && voice.gain.settled() {
                     ended = true;
                     break;
@@ -570,10 +612,21 @@ impl Graph {
             }
             Command::VoicePan { voice, pan } => {
                 let ramp = self.ramp;
-                let (l, r) = pan_gains(pan);
                 if let Some(v) = self.voice_mut(voice) {
-                    v.left.set(l, ramp);
-                    v.right.set(r, ramp);
+                    for (ramped, to) in v.pan.iter_mut().zip(voice_pan(v.stereo, pan)) {
+                        ramped.set(to, ramp);
+                    }
+                }
+            }
+            Command::VoiceRate { voice, rate } => {
+                if !(rate.is_finite() && rate > 0.0) {
+                    self.stats.invalid += 1;
+                    return;
+                }
+                let ramp = self.ramp;
+                if let Some(v) = self.voice_mut(voice) {
+                    // On the voice's first frame there is nothing to glide from.
+                    v.rate.set(rate, if v.played == 0 { 0 } else { ramp });
                 }
             }
             Command::BusGain { bus, gain } => self.set(Target::BusGain(bus), gain.as_linear()),
@@ -671,14 +724,19 @@ impl Graph {
                 }
             }
         };
-        let (left, right) = pan_gains(pan);
+        let stereo = matches!(
+            source,
+            Source::Pcm { buffer } if self.pcm[buffer.0 as usize].channels == 2
+        );
         self.voices[slot] = Some(Voice {
             id,
             bus: bus.0,
             oscillator: Oscillator::new(source, self.rate),
             gain: Ramp::new(gain.as_linear()),
-            left: Ramp::new(left),
-            right: Ramp::new(right),
+            stereo,
+            pan: voice_pan(stereo, pan).map(Ramp::new),
+            rate: Ramp::new(1.0),
+            played: 0,
             stopping: false,
             started: self.started,
         });

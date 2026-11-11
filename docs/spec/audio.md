@@ -44,3 +44,29 @@ Layer 6 of `SPEC.md`. Part A is the mixer: a pure graph (no device code), a reco
 - `engine/audio/tests/`: `config.rs`, `adapter.rs`, `voices.rs`, `buses.rs`, `compressor.rs`, `snapshots.rs`, `commands.rs`, `no_alloc.rs` (a counting allocator), `lifecycle.rs` (a fake context), `settings.rs`, `pan.rs`, `balance.rs`. Level tests play voices centred (both gains exactly 1) so levels read exactly; `pan.rs` and `balance.rs` test hard pans and balance. Goldens `VOICES_GOLDEN`, `BUSES_GOLDEN`, `COMPRESSOR_GOLDEN`, `PAN_GOLDEN` and `BALANCE_GOLDEN` are recorded on first run.
 - `engine/testkit/tests/audio.rs`: the sink.
 - `engine/host/tests/audio_output.rs` (a fake device), `audio_hookup.rs` (`Game` and the runner on a fake device) and `audio_device.rs` (the real default device, 1 s, `harness = false`).
+
+# Parts C and E, and part B's music loops
+
+Design and sources: `docs/design/g-audio-ce.md`. **Decided:** `DECISIONS.md`, 2026-11-09, "Track G wave 2, M3 audio parts C and E, plus the music-loop slice of B" (the owner accepted every recommendation, M3C-Q1 to Q9, M3B-Q1 to Q4, M3E-Q1 to Q8). **Status:** built from Nov 11, 2026, on branch `track-g/m3`, one commit per step of the design's step plan. **None of these tests has been run** (the owner's standing rule); each step was compiled and linted only (`cargo check` and `cargo clippy` with `--all-targets` on `engine-audio`, `engine-audio-worklet` and `engine-testkit`).
+
+Where a step adds a `Command` or `Source` variant, the recording sink's `describe_command` in `engine/testkit/src/audio.rs` gains the matching arm in the same commit: it matches both enums exhaustively, so the workspace would not compile otherwise (a coordination ruling of Nov 11, not a design decision).
+
+## Step 1: stereo sources, the stereo pan law, playback rate
+
+**Decided** (M3C-Q9 (a), M3C-Q8 (a)): stereo sources panned by the spec's stereo law; a per-voice playback rate (pitch) with cubic interpolation.
+
+- **Stereo buffers:** `Graph::add_pcm_stereo(samples)` takes interleaved left and right samples, before the graph starts, like `add_pcm`. `Source::Pcm` plays either kind.
+- **Stereo pan:** a voice playing a stereo buffer is panned by the stereo-input law of Web Audio's `StereoPannerNode` (the same `balance_matrix` a bus's balance uses): the centre passes both sides through unchanged, and a hard pan folds both sides onto one. `Play`'s `pan` and `VoicePan` use it. Mono voices keep the equal-power law.
+- **Playback rate:** `Command::VoiceRate { voice, rate }`. 1 is the source's own speed. It scales a sine's frequency and the speed a buffer is read at; noise is unchanged.
+
+Mine, not asked:
+
+- The cubic is the uniform Catmull-Rom spline through the two samples on each side of the read position (the standard formula, written from memory, no page opened: not confirmed against a source). Samples past either end of the buffer count as 0. On a whole-sample position the buffer is read exactly, so a rate of 1 gives part A's samples bit for bit.
+- A rate change ramps over the ramp time like a gain, except on the voice's first frame, where it applies at once (so `Play` followed by `VoiceRate` at the same time starts at that rate with no glide).
+- A rate that is not finite or not above 0 is refused and counted in `Stats::invalid`. There is no upper limit.
+- A stereo voice's gain scales both sides. A trailing odd sample of a stereo buffer is dropped.
+- `Play` did not gain a rate field: a separate command leaves every existing `Play` as it is.
+
+Not built: looping a PCM voice (no step of the plan lists it; the music player loops, and synth patches hold). See the report's questions.
+
+Tests (written first, not run): `engine/audio/tests/stereo_rate.rs`; `VoiceRate` added to the round trip in `commands.rs`; a second test in `no_alloc.rs`.

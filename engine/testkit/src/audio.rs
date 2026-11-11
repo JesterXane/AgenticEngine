@@ -167,6 +167,7 @@ fn describe_command(command: &Command) -> String {
         Command::Stop { voice } => format!("stop voice {}", voice.0),
         Command::VoiceGain { voice, gain } => format!("voice {} gain {}", voice.0, db(*gain)),
         Command::VoicePan { voice, pan } => format!("voice {} pan {pan:.2}", voice.0),
+        Command::VoiceRate { voice, rate } => format!("voice {} rate {rate:.2}", voice.0),
         Command::BusGain { bus, gain } => format!("bus {} gain {}", bus.0, db(*gain)),
         Command::BusMute { bus, muted } => {
             format!("bus {} {}", bus.0, if *muted { "mute" } else { "unmute" })

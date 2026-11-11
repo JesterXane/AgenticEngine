@@ -135,3 +135,55 @@ fn pushing_draining_and_rendering_never_allocate() {
     assert!(graph.stats().stolen > 0, "stealing ran");
     assert_eq!(sender.dropped(), 0);
 }
+
+/// Part C step 1: stereo buffers, fractional rates and rate changes stay allocation-free.
+#[test]
+fn stereo_voices_and_playback_rates_never_allocate() {
+    let config = AudioConfig::new(vec![BusDesc::root("master")]);
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let master = graph.layout().root();
+    let mono = graph.add_pcm(vec![0.25; 4000]);
+    let stereo = graph.add_pcm_stereo(vec![0.25; 8000]);
+    let (producer, mut consumer) = command_queue(256);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+
+    let pushes = counted(|| {
+        for (i, buffer) in [mono, stereo, mono, stereo].into_iter().enumerate() {
+            let at = Some(i as u64 * 500);
+            let voice = sender.play_panned(
+                Source::Pcm { buffer },
+                master,
+                Gain::linear(0.2),
+                i as f32 / 2.0 - 1.0,
+                at,
+            );
+            sender.send(
+                Command::VoiceRate {
+                    voice,
+                    rate: 0.37 + i as f32 * 0.5,
+                },
+                at,
+            );
+            sender.send(
+                Command::VoiceRate { voice, rate: 1.9 },
+                Some(i as u64 * 500 + 700),
+            );
+            sender.send(
+                Command::VoicePan { voice, pan: 0.5 },
+                Some(i as u64 * 500 + 900),
+            );
+        }
+    });
+    assert_eq!(pushes, 0, "pushing allocated");
+
+    let rendering = counted(|| {
+        for _ in 0..20 {
+            graph.drain(&mut consumer);
+            graph.render(&mut out);
+        }
+    });
+    assert_eq!(rendering, 0, "the render path allocated");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(sender.dropped(), 0);
+}
