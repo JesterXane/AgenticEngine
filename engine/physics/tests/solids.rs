@@ -44,6 +44,7 @@ fn random_solids(rng: &mut Pcg32, cell: i32, outside_solid: bool) -> Solids {
         .map(|i| SolidBox {
             aabb: random_box(rng),
             layer: if i % 3 == 0 { GLASS } else { WALLS },
+            height: None,
         })
         .collect();
     Solids::new(boxes, Some(tiles(rng, outside_solid)), cell)
@@ -132,10 +133,12 @@ fn results_are_sorted_tiles_then_boxes_then_outside() {
         SolidBox {
             aabb: b(0, 0, 30, 30),
             layer: WALLS,
+            height: None,
         },
         SolidBox {
             aabb: b(5, 5, 1, 1),
             layer: WALLS,
+            height: None,
         },
     ];
     let solids = Solids::new(boxes, Some(map), 8);
@@ -196,6 +199,7 @@ fn a_box_only_world_works_without_a_tile_map() {
         vec![SolidBox {
             aabb: b(10, 10, 10, 10),
             layer: WALLS,
+            height: None,
         }],
         None,
         4,

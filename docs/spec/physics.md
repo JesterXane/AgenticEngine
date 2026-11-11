@@ -98,6 +98,31 @@ Tests, `tests/sweep.rs` (not run):
 - equal to interval halving, to 1e-9, on 10,000 seeded cases, with at least 500 hits and 500 misses;
 - the same times every run.
 
+### Step 3: height spans and `Solids::cast` (X-Q1 B)
+
+- **`HeightSpan { z0, z1 }`**: the heights a solid fills, `[z0, z1)` in whole units; `new` panics when `z1 < z0`, and equal ends make an empty span that nothing meets.
+- **`SolidBox` gains `height: Option<HeightSpan>`**, and **`TileMap` gains a public `height`** for all its tiles and its outside. `None` is every height, as before. **Only casts read heights**: `query`, `collides` and actors' moves are unchanged, so a low fence still stops feet. M8's tests changed only by saying `height: None` in each `SolidBox`; their expected results and goldens are untouched.
+- **`Solids::cast(from, to, mask) -> Option<CastHit { solid, t }>`**: the first solid on a layer in `mask` that a point meets going straight from `from` to `to`, with `t` the fraction of the move. **`cast_box(from, to, half, mask)`** does the same for a box of half size `half`.
+    - Each candidate gets step 2's `sweep_box`, so touching doesn't count and a start inside a solid gives `t = 0`.
+    - Solids met at the same `t` name the smallest `SolidRef` (tiles, then boxes, then the outside), M8's rule.
+    - The layer mask is how one set of solids says what blocks walking, shots and sight (X-Q1 A is kept inside B).
+    - The outside of a tile map is its four half-planes, with the map's layer and height.
+    - **Broadphase:** the tile map and the static grid are walked along the move, line by line of cells on the move's longer axis, taking every cell the mover could touch plus a little slack. The cell size changes speed only, never results.
+- **A floor:** nothing stops a cast at the ground. A game that wants shots to land puts a solid on a shot-only layer under the floor (for example a box with the height span `[-1, 0)`), which actors' masks leave out.
+
+Mine, not asked:
+- The cast takes `from` and `to` rather than a segment type, and there is a `cast_box` beside the design's point cast.
+- **The bottom of a height span is inside it for a level point:** a point with no height moving level at exactly `z0` is blocked, which is what `[z0, z1)` says and what a sight ray along the ground at height 0 needs against walls that start at 0. At exactly `z1` it passes over. A mover with height resting exactly on the top, or pressed exactly under the bottom, only touches.
+- The map's `height` covers its outside too.
+- The walk is my own conservative one, not Amanatides and Woo's stepping (which the design named as the technique; neither the design nor I opened that paper). Rounding can add a cell to it but cannot lose one; the tests check it against every solid tested one by one.
+- `debug_assert` that a cast is finite.
+
+Tests, `tests/cast.rs` (not run):
+- hand cases with exact answers: no height span, over and under a span, both ends of `[z0, z1)`, an empty span, masks, starts inside and on a face, tiles, the outside, ties, a mover with size;
+- equal to brute force **bit for bit** on 10,000 seeded cases (four cell sizes, moves on whole units, level moves, moves of no length, movers with size), with at least 500 hits and 500 misses;
+- no change across five cell sizes on 500 worlds × 20 moves;
+- 2,000 long casts across a 60 by 40 tile map and 200 boxes equal brute force.
+
 ## Open
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.

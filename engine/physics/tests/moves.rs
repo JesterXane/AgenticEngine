@@ -35,6 +35,7 @@ fn random_solids(rng: &mut Pcg32) -> Solids {
                 range(rng, 0, 20),
             ),
             layer: if i % 4 == 0 { GLASS } else { WALLS },
+            height: None,
         })
         .collect();
     Solids::new(boxes, Some(map), [1, 5, 16, 64][rng.below(4) as usize])
@@ -148,6 +149,7 @@ fn a_blocked_move_stops_flush_and_names_the_box() {
     let wall = SolidBox {
         aabb: b(20, -50, 10, 100),
         layer: WALLS,
+        height: None,
     };
     let solids = Solids::new(vec![wall], None, 8);
     let mut actor = Actor::new(IVec2::new(0, 0), IVec2::new(8, 8), 0, WALLS);
@@ -177,6 +179,7 @@ fn a_mask_without_the_solids_layer_passes_through() {
     let glass = SolidBox {
         aabb: b(20, -50, 10, 100),
         layer: GLASS,
+        height: None,
     };
     let solids = Solids::new(vec![glass], None, 8);
     let mut actor = Actor::new(IVec2::ZERO, IVec2::new(8, 8), 0, WALLS);
@@ -216,6 +219,7 @@ fn moving_x_then_y_slides_along_a_wall() {
     let wall = SolidBox {
         aabb: b(20, -100, 10, 300),
         layer: WALLS,
+        height: None,
     };
     let solids = Solids::new(vec![wall], None, 16);
     let mut actor = Actor::new(IVec2::new(10, 0), IVec2::new(8, 8), 0, WALLS);
@@ -232,6 +236,7 @@ fn an_actor_inside_a_solid_cant_move_into_it() {
         vec![SolidBox {
             aabb: b(0, 0, 100, 100),
             layer: WALLS,
+            height: None,
         }],
         None,
         16,

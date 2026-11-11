@@ -14,6 +14,7 @@
 mod aabb;
 mod actor;
 mod actor_grid;
+mod cast;
 mod solids;
 mod sweep;
 mod trajectory;
@@ -21,6 +22,7 @@ mod trajectory;
 pub use aabb::Aabb;
 pub use actor::{Actor, Hit};
 pub use actor_grid::ActorGrid;
-pub use solids::{SolidBox, SolidId, SolidRef, Solids, TileMap};
+pub use cast::CastHit;
+pub use solids::{HeightSpan, SolidBox, SolidId, SolidRef, Solids, TileMap};
 pub use sweep::{Box3, sweep_box};
 pub use trajectory::Trajectory;
