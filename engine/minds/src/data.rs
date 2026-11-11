@@ -22,6 +22,9 @@ use engine_core::json::{self, Json};
 pub const MAX_DRIVES: usize = 8;
 /// The most moods the mind block has room for.
 pub const MAX_MOODS: usize = 8;
+/// The most entities every kind may hold together: what a 32-bit entity number can count, less the
+/// 256 numbers regions may take.
+const MOST_KIND_ENTITIES: u64 = u32::MAX as u64 - 256;
 /// The most traits the mind block has room for.
 pub const MAX_TRAITS: usize = 16;
 
@@ -212,7 +215,7 @@ pub(crate) fn number(value: &Json) -> Option<f64> {
 /// One kind of entity in a game's world.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kind {
-    /// The kind's name, such as `npc` or `region`.
+    /// The kind's name, such as `npc` or `item`.
     pub name: String,
     /// The most entities of this kind the world can hold.
     pub max: u32,
@@ -221,9 +224,10 @@ pub struct Kind {
 /// The world schema: a game's entity kinds, and how many of each its world can hold.
 ///
 /// ```json
-/// { "kinds": [ { "name": "npc", "max": 1000 }, { "name": "region", "max": 256 } ] }
+/// { "kinds": [ { "name": "npc", "max": 1000 }, { "name": "item", "max": 200 } ] }
 /// ```
 ///
+/// Regions aren't a kind: they come from the geography document, and take the first numbers.
 /// A kind's properties aren't part of it yet: they are added at the first step that needs one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorldSchema {
@@ -250,7 +254,17 @@ impl WorldSchema {
                 }
             }
         }
-        report.finish(WorldSchema { kinds })
+        let schema = WorldSchema { kinds };
+        if schema.entity_count() > MOST_KIND_ENTITIES {
+            report.error(
+                "kinds",
+                format!(
+                    "allow {} entities together, and entity numbers run out at {MOST_KIND_ENTITIES}",
+                    schema.entity_count()
+                ),
+            );
+        }
+        report.finish(schema)
     }
 
     /// The kinds, in the document's order.
@@ -266,11 +280,6 @@ impl WorldSchema {
     /// The most entities the world can hold, across every kind.
     pub fn entity_count(&self) -> u64 {
         self.kinds.iter().map(|kind| u64::from(kind.max)).sum()
-    }
-
-    /// The size of one NPC's known-entity set: a bit per entity, rounded up to whole bytes.
-    pub fn known_entity_bytes(&self) -> u64 {
-        self.entity_count().div_ceil(8)
     }
 }
 

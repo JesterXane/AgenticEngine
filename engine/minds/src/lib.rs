@@ -18,8 +18,10 @@ pub mod data;
 pub mod entropy;
 pub mod feelings;
 pub mod geography;
+pub mod known;
 mod part;
 pub mod places;
 pub mod relationships;
+pub mod start;
 
 pub use part::Part;

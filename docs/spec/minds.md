@@ -6,7 +6,7 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
 
-From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Not run: the WebAssembly builds of any of these tests.
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -75,11 +75,11 @@ Tests: `engine/minds/tests/entropy.rs`, and `tests/capture.rs` with `--features 
 **`WorldSchema::parse(text)`,** the `world` document:
 
 ```json
-{ "kinds": [ { "name": "npc", "max": 1000 }, { "name": "region", "max": 256 } ] }
+{ "kinds": [ { "name": "npc", "max": 1000 }, { "name": "item", "max": 200 } ] }
 ```
 
 - A kind has a name and the most entities of that kind the world can hold.
-- `entity_count()` is the total, and `known_entity_bytes()` the size of one NPC's known-entity set, a bit per entity rounded up to whole bytes. The spec's 1,000 NPCs and 256 regions come to 157 bytes.
+- `entity_count()` is the total across kinds. Regions aren't a kind here: they come from the geography document, and the size of an NPC's known-entity set comes from `EntityNumbers` (step 7).
 - **Open:** a kind's properties, asked at the first step that needs one.
 
 **`FeelingsSchema::parse(text)`,** the `feelings` document. The game names its drives, moods and traits, up to 8, 8 and 16 (`MAX_DRIVES`, `MAX_MOODS`, `MAX_TRAITS`):
@@ -215,6 +215,44 @@ Tests: `engine/minds/tests/relationships.rs`.
 **Not built:** witnessing and gossip changing a feeling (steps 8 and 9), paths weighing a feeling (step 10), an evicted episode folding into one (step 12), and saving the component with a world.
 
 Tests: `engine/minds/tests/geography.rs` and `tests/places.rs`.
+
+## The known entities part (`engine-minds`, `start`, `known`, Phase 0 step 7)
+
+**Decided** Nov 10 (`DECISIONS.md`, "Living Minds known entities, step 7").
+
+- **A knowable entity is one the game's data names.** Its number is fixed for the whole game, so a save, a trained dialogue model and the lexicon all mean the same entity by it. Something spawned with no number (a stray wolf) can't be known or named; it can still be seen, feared and reacted to.
+
+**`StartState::parse(text, &world, &geography)`,** the `start` document. So far it holds only the named entities:
+
+```json
+{ "entities": { "npc": ["ada", "bob"], "item": ["old_sword"] } }
+```
+
+- Each key under `entities` is a kind from the world document, and its list names that kind's entities, at most the kind's `max`. A kind may be left out.
+- An entity's place in its list fixes its number, so a new name goes at the end.
+- No two entities share a name, across kinds, and none shares a region's.
+- **Not in it yet:** initial relationships, starting known sets and placement, which come when the showcase village needs them (step 17).
+
+**`EntityNumbers::new(&geography, &world, &start)`** numbers everything. It is a resource.
+
+- **Regions come first,** numbered by region id. The world document doesn't list regions.
+- **Then each kind's block,** in the world document's order, as long as the kind's `max`. An entity's number is its block's start plus its place in the start document's list. Because a block is as long as `max`, naming another NPC later moves no other entity's number.
+- `count()` and `bytes()`: the spec's 1,000 NPCs and 256 regions are 1,256 numbers, 157 bytes.
+- `of_region(id)`, `named(name)` (regions included), `name(number)` and `kind_of(number)`, where a region's kind is `region`.
+
+**Components:**
+- **`WorldNumber(EntityNumber)`,** 4 bytes: the number an ECS entity is known by.
+- **`KnownEntities`,** in a sparse set: one bit per number, `EntityNumbers::bytes()` long. `KnownEntities::new(&numbers)` knows nothing. `learn(number)` sets a bit and says whether it was news; `knows(number)`; `count()`; `share()`, the fraction known, which the harness will report over time; `iter()` in number order. Nothing clears a bit.
+
+**My judgment, not asked:**
+- **The document's shape and name** (`start`, `entities`), and that a name is used once across kinds and regions.
+- **A number past the game's** is never known and can't be learned, rather than a panic.
+- **The world document's kinds** may hold at most 4,294,967,039 entities together, so numbers fit 32 bits beside 256 regions.
+- **`WorldSchema::known_entity_bytes`** is gone: the size now comes from `EntityNumbers`, which knows the regions.
+
+**Not built:** perception and gossip setting bits (steps 8 and 9), the decoding mask and validator that read them (Phase 4), and whether minds ever forget, which stays **Open**.
+
+Tests: `engine/minds/tests/known.rs`, and the world schema tests in `tests/data.rs`.
 
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 

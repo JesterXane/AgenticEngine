@@ -10,7 +10,7 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 const WORLD: &str = r#"{
     "kinds": [
         { "name": "npc", "max": 1000 },
-        { "name": "region", "max": 256 }
+        { "name": "item", "max": 200 }
     ]
 }"#;
 
@@ -68,22 +68,16 @@ fn a_world_schema_lists_kinds_with_the_most_each_can_hold() {
     assert_eq!(world.kinds().len(), 2);
     assert_eq!(world.kinds()[0].name, "npc");
     assert_eq!(world.kinds()[0].max, 1000);
-    assert_eq!(world.kind("region").unwrap().max, 256);
+    assert_eq!(world.kind("item").unwrap().max, 200);
     assert!(world.kind("dragon").is_none());
 }
 
-/// The spec's own figure: 1,000 NPCs and 256 regions are 1,256 bits, 157 bytes.
+/// Each kind has room for its `max`. Regions aren't a kind here: they come from the geography
+/// document, and `EntityNumbers` puts the two together (`tests/known.rs`).
 #[test]
-fn the_entity_count_sizes_the_known_entity_set() {
+fn the_entity_count_is_every_kinds_most_added_up() {
     let world = WorldSchema::parse(WORLD).unwrap();
-    assert_eq!(world.entity_count(), 1256);
-    assert_eq!(world.known_entity_bytes(), 157);
-}
-
-#[test]
-fn a_count_that_is_not_a_whole_byte_rounds_up() {
-    let world = WorldSchema::parse(r#"{ "kinds": [ { "name": "npc", "max": 9 } ] }"#).unwrap();
-    assert_eq!(world.known_entity_bytes(), 2);
+    assert_eq!(world.entity_count(), 1200);
 }
 
 #[test]
@@ -449,4 +443,15 @@ fn a_key_written_twice_is_an_error() {
     let errors = WorldSchema::parse(r#"{ "kinds": [ { "name": "npc", "max": 1, "max": 2 } ] }"#)
         .unwrap_err();
     assert!(has(&errors, "kinds[0].max", "twice"), "{errors:?}");
+}
+
+/// An entity's number is 32 bits, shared with up to 256 regions.
+#[test]
+fn kinds_can_not_hold_more_than_entity_numbers_can_count() {
+    let errors = WorldSchema::parse(
+        r#"{ "kinds": [ { "name": "a", "max": 4294967295 }, { "name": "b", "max": 1 } ] }"#,
+    )
+    .unwrap_err();
+    assert!(has(&errors, "kinds", "numbers run out"), "{errors:?}");
+    assert_eq!(errors.len(), 1, "{:#?}", report(&errors));
 }
