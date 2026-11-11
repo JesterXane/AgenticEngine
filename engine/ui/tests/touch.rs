@@ -6,14 +6,16 @@ mod common;
 
 use common::*;
 use engine_platform::input::touch::{
-    Area, ButtonSpec, Claim, Place, TouchConfig, TouchControls, TouchLayout,
+    Area, ButtonSpec, Claim, Place, Span, StickSpec, TouchConfig, TouchControls, TouchLayout,
 };
 use engine_platform::input::{ActionMap, InputEvent};
+use engine_render::backend::RenderBackend;
+use engine_render::scene::{Frame, Rect as Source, Scene, Visual};
+use engine_testkit::render::{RecordingBackend, describe};
+use engine_ui::touch::TouchDraw;
 use engine_ui::{Fonts, Length, ScreenSpec, Spec, Ui, UiEvent, WidgetId};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
-
-const FIRE: u32 = 7;
 
 /// A screen with a label, a 100x20 button at (50, 50), a disabled button below it, and a
 /// 100x40 list at (200, 50); opened and laid out.
@@ -161,4 +163,218 @@ fn a_finger_on_a_ui_button_over_a_control_presses_the_ui_and_not_the_control() {
     );
     assert_eq!(controls.claim(2), None);
     assert_eq!(events, []);
+}
+
+// Drawing (M2 step 3): the controls as screen-pass sprites, through the test kit's recording
+// backend and `describe`.
+
+const LAYER: i32 = 50;
+const VIEW_AREA: Area = Area::new(0.0, 0.0, 320.0, 180.0);
+
+fn frame(scene: &Scene, alpha: f64) -> Frame {
+    let mut backend = RecordingBackend::default();
+    backend.submit(&scene.frame(alpha, (320.0, 180.0)));
+    backend.frames.pop().unwrap()
+}
+
+fn line(x: f64, y: f64) -> String {
+    format!("screen layer {LAYER}: sprite texture 40 at ({x:.2}, {y:.2})")
+}
+
+/// The drawn sprites' source cells, in order.
+fn sources(scene: &Scene) -> Vec<Source> {
+    frame(scene, 1.0)
+        .screen
+        .items
+        .iter()
+        .filter_map(|item| match item.visual {
+            Visual::Sprite(sprite) => Some(sprite.source),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The drawn sprites' sizes (their transforms' scales), in order.
+fn sizes(scene: &Scene) -> Vec<(f64, f64)> {
+    frame(scene, 1.0)
+        .screen
+        .items
+        .iter()
+        .map(|item| (item.transform.m[0], item.transform.m[3]))
+        .collect()
+}
+
+/// The sample controls with their drawer and a scene, synced once at rest.
+fn drawn_controls() -> (TouchControls, TouchDraw, Scene) {
+    let controls = touch_controls(VIEW_AREA, VIEW_AREA);
+    let mut scene = Scene::new();
+    let mut draw = TouchDraw::new(touch_look(), LAYER);
+    scene.begin_step();
+    draw.sync(&mut scene, &controls);
+    (controls, draw, scene)
+}
+
+#[test]
+fn controls_at_rest_draw_base_knob_and_buttons_on_their_layer() {
+    let (_, _, scene) = drawn_controls();
+    assert_eq!(
+        describe(&frame(&scene, 1.0)),
+        [
+            line(10.0, 130.0),  // the stick's base, 40 across
+            line(20.0, 140.0),  // its knob, 20 across, centred
+            line(280.0, 140.0), // Fire
+            line(287.5, 147.5), // Fire's icon, 15 across, centred
+            line(240.0, 140.0), // Jump, which has no icon
+        ]
+    );
+    assert_eq!(
+        sizes(&scene),
+        [
+            (40.0, 40.0),
+            (20.0, 20.0),
+            (30.0, 30.0),
+            (15.0, 15.0),
+            (30.0, 30.0)
+        ]
+    );
+    assert_eq!(
+        sources(&scene),
+        [cell(0, 0), cell(2, 2), cell(1, 0), cell(3, 2), cell(1, 0)]
+    );
+}
+
+#[test]
+fn a_held_stick_jumps_to_the_thumb_and_its_knob_glides_after() {
+    let (mut controls, mut draw, mut scene) = drawn_controls();
+    let mut map = map();
+    scene.begin_step();
+    controls.feed(touch_down(1, 60.0, 100.0), &mut map);
+    draw.sync(&mut scene, &controls);
+    // Even at the start of the frame's blend, the base is already under the thumb: it never
+    // sweeps across from its resting place.
+    let lines = describe(&frame(&scene, 0.0));
+    assert_eq!(lines[0], line(40.0, 80.0));
+    assert_eq!(lines[1], line(50.0, 90.0));
+
+    scene.begin_step();
+    controls.feed(touch_move(1, 100.0, 100.0), &mut map);
+    draw.sync(&mut scene, &controls);
+    // 40 right of the base is past the radius of 20: the knob stops at it, and blends there.
+    let lines = describe(&frame(&scene, 1.0));
+    assert_eq!(lines[0], line(40.0, 80.0), "the base stays");
+    assert_eq!(lines[1], line(70.0, 90.0));
+    assert_eq!(describe(&frame(&scene, 0.5))[1], line(60.0, 90.0));
+
+    scene.begin_step();
+    for event in touch_up(1, 100.0, 100.0) {
+        controls.feed(event, &mut map);
+    }
+    draw.sync(&mut scene, &controls);
+    let lines = describe(&frame(&scene, 0.0));
+    assert_eq!(lines[0], line(10.0, 130.0), "back at rest at once");
+    assert_eq!(lines[1], line(20.0, 140.0));
+}
+
+#[test]
+fn a_pressed_button_draws_its_pressed_look() {
+    let (mut controls, mut draw, mut scene) = drawn_controls();
+    let mut map = map();
+    scene.begin_step();
+    controls.feed(touch_down(1, 290.0, 150.0), &mut map);
+    draw.sync(&mut scene, &controls);
+    assert_eq!(
+        sources(&scene),
+        [cell(0, 0), cell(2, 2), cell(3, 0), cell(3, 2), cell(1, 0)]
+    );
+    scene.begin_step();
+    for event in touch_up(1, 290.0, 150.0) {
+        controls.feed(event, &mut map);
+    }
+    draw.sync(&mut scene, &controls);
+    assert_eq!(sources(&scene)[2], cell(1, 0));
+}
+
+#[test]
+fn drawing_follows_the_safe_rectangle_and_the_scale() {
+    let (mut controls, mut draw, mut scene) = drawn_controls();
+    // A notch on the left and a home bar below, and the player's UI scale of 1.5.
+    controls.set_view(VIEW_AREA, Area::new(20.0, 0.0, 300.0, 170.0));
+    controls.set_scale(1.5);
+    scene.begin_step();
+    draw.sync(&mut scene, &controls);
+    let lines = describe(&frame(&scene, 1.0));
+    // The base: 60 across, 15 in from the safe corner at (20, 170).
+    assert_eq!(lines[0], line(35.0, 95.0));
+    // Fire: 45 across, 15 in from (320, 170).
+    assert_eq!(lines[2], line(260.0, 110.0));
+    assert_eq!(sizes(&scene)[0], (60.0, 60.0));
+    assert_eq!(sizes(&scene)[2], (45.0, 45.0));
+}
+
+#[test]
+fn no_layout_draws_nothing_and_a_switch_draws_the_new_layouts_controls() {
+    let (mut controls, mut draw, mut scene) = drawn_controls();
+    assert_eq!(scene.len(), 5);
+    controls.add_layout(
+        "bare",
+        TouchLayout::new().stick(StickSpec::fixed(
+            MOVE,
+            Place::new((0.5, 0.5), (0.0, 0.0)),
+            20.0,
+        )),
+    );
+    controls.set_layout("bare");
+    scene.begin_step();
+    draw.sync(&mut scene, &controls);
+    assert_eq!(scene.len(), 2);
+    // The new stick is where its own layout puts it from the first frame.
+    assert_eq!(describe(&frame(&scene, 0.0))[0], line(140.0, 70.0));
+    controls.clear_layout();
+    scene.begin_step();
+    draw.sync(&mut scene, &controls);
+    assert_eq!(scene.len(), 0);
+    controls.set_layout("play");
+    scene.begin_step();
+    draw.sync(&mut scene, &controls);
+    assert_eq!(scene.len(), 5);
+}
+
+#[test]
+fn two_layouts_with_as_many_pieces_dont_blend_into_each_other() {
+    let (mut controls, mut draw, mut scene) = drawn_controls();
+    // Five pieces too, but other controls in other places.
+    controls.add_layout(
+        "other",
+        TouchLayout::new()
+            .button(ButtonSpec::new(
+                FIRE,
+                Place::new((0.0, 0.0), (0.0, 0.0)),
+                (30.0, 30.0),
+            ))
+            .button(ButtonSpec::new(
+                JUMP,
+                Place::new((0.0, 0.0), (40.0, 0.0)),
+                (30.0, 30.0),
+            ))
+            .stick(StickSpec::floating(
+                MOVE,
+                Span::FULL,
+                Place::new((1.0, 0.0), (0.0, 0.0)),
+                20.0,
+            )),
+    );
+    controls.set_layout("other");
+    scene.begin_step();
+    draw.sync(&mut scene, &controls);
+    assert_eq!(
+        describe(&frame(&scene, 0.0)),
+        [
+            line(0.0, 0.0),
+            line(7.5, 7.5),
+            line(40.0, 0.0),
+            line(280.0, 0.0),
+            line(290.0, 10.0),
+        ],
+        "in place at once, not gliding from where the old layout's pieces were"
+    );
 }

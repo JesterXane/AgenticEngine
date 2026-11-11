@@ -47,7 +47,7 @@ fn nine(col: u32, row: u32, tint: Color) -> NineSlice {
     }
 }
 
-fn sprite(col: u32, row: u32) -> SpriteStyle {
+pub fn sprite(col: u32, row: u32) -> SpriteStyle {
     SpriteStyle {
         texture: ATLAS,
         source: cell(col, row),
@@ -339,6 +339,98 @@ pub fn sample_menu(ui: &mut Ui) -> Vec<engine_ui::WidgetId> {
     ];
     ui.open(screen);
     ids
+}
+
+// On-screen touch controls (track G, M2).
+
+pub const MOVE: u32 = 1;
+pub const FIRE: u32 = 7;
+pub const JUMP: u32 = 8;
+pub const LOOK: u32 = 9;
+
+/// The controls' look over the test atlas: the panel cell as the stick's base, the slider's
+/// knob as its knob (half the base's width), the button cells for buttons, and the left arrow
+/// as Fire's icon (half the button's side).
+pub fn touch_look() -> engine_ui::touch::TouchLook {
+    engine_ui::touch::TouchLook {
+        stick_base: sprite(0, 0),
+        stick_knob: sprite(2, 2),
+        knob_scale: 0.5,
+        button: sprite(1, 0),
+        button_pressed: sprite(3, 0),
+        icons: vec![(FIRE, sprite(3, 2))],
+        icon_scale: 0.5,
+    }
+}
+
+/// A floating stick over the left half, resting 10 points in from the bottom-left corner
+/// (radius 20); Fire and Jump, 30 points square, 10 and 50 points in from the bottom-right
+/// corner; and a look zone over the right half.
+pub fn touch_layout() -> engine_platform::input::touch::TouchLayout {
+    use engine_platform::input::touch::{
+        ButtonSpec, LookSpec, Place, Span, StickSpec, TouchLayout,
+    };
+    TouchLayout::new()
+        .stick(StickSpec::floating(
+            MOVE,
+            Span::new(0.0, 0.0, 0.5, 1.0),
+            Place::new((0.0, 1.0), (10.0, -10.0)),
+            20.0,
+        ))
+        .button(ButtonSpec::new(
+            FIRE,
+            Place::new((1.0, 1.0), (-10.0, -10.0)),
+            (30.0, 30.0),
+        ))
+        .button(ButtonSpec::new(
+            JUMP,
+            Place::new((1.0, 1.0), (-50.0, -10.0)),
+            (30.0, 30.0),
+        ))
+        .look(LookSpec::new(LOOK, Span::new(0.5, 0.0, 1.0, 1.0)))
+}
+
+/// [`touch_layout`] as the current layout ("play") over `view` with its `safe` part.
+pub fn touch_controls(
+    view: engine_platform::input::touch::Area,
+    safe: engine_platform::input::touch::Area,
+) -> engine_platform::input::touch::TouchControls {
+    use engine_platform::input::touch::{TouchConfig, TouchControls};
+    let mut controls = TouchControls::new(TouchConfig::new(1.0 / 60.0));
+    controls.set_view(view, safe);
+    controls.add_layout("play", touch_layout());
+    controls.set_layout("play");
+    controls
+}
+
+/// The sample controls drawn (on layer 50) over a `size` view with its `safe` part, mid-play:
+/// the stick held and pushed up and right past its radius, and Fire pressed. Also gives Fire's
+/// centre, a pixel that must not be background.
+pub fn touch_scene(
+    size: (u32, u32),
+    safe: engine_platform::input::touch::Area,
+) -> (engine_render::scene::Scene, (f64, f64)) {
+    use engine_platform::input::touch::Area;
+    let (width, height) = (size.0 as f64, size.1 as f64);
+    let mut controls = touch_controls(Area::new(0.0, 0.0, width, height), safe);
+    let fire = controls
+        .area(1)
+        .expect("Fire is the layout's second control")
+        .center();
+    let mut map = map();
+    let thumb = (safe.x + 60.0, height - 80.0);
+    for event in [
+        touch_down(1, thumb.0, thumb.1),
+        touch_move(1, thumb.0 + 40.0, thumb.1 - 40.0),
+        touch_down(2, fire.0, fire.1),
+    ] {
+        controls.feed(event, &mut map);
+    }
+    let mut scene = engine_render::scene::Scene::new();
+    let mut draw = engine_ui::touch::TouchDraw::new(touch_look(), 50);
+    scene.begin_step();
+    draw.sync(&mut scene, &controls);
+    (scene, fire)
 }
 
 /// An RGBA image of the atlas, for the renderer.

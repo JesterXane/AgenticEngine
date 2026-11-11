@@ -23,10 +23,10 @@ pub struct TextChanges {
 
 /// One scene node a widget draws.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Piece {
-    visual: Visual,
-    transform: Transform,
-    visible: bool,
+pub(crate) struct Piece {
+    pub(crate) visual: Visual,
+    pub(crate) transform: Transform,
+    pub(crate) visible: bool,
 }
 
 /// A sprite stretched over `rect`: a unit quad scaled by its transform, so the scene blends
@@ -53,7 +53,7 @@ fn stretched(
     }
 }
 
-fn sprite(style: &SpriteStyle, rect: Rect) -> Piece {
+pub(crate) fn sprite(style: &SpriteStyle, rect: Rect) -> Piece {
     stretched((style.texture, style.source, style.tint), rect)
 }
 

@@ -1062,6 +1062,125 @@ fn a_stick_dead_zone_of_1_is_rejected() {
     );
 }
 
+// What is drawn (M2 step 3): engine-ui draws from this.
+
+#[test]
+fn drawn_lists_sticks_and_buttons_in_layout_order_and_no_look_zones() {
+    let controls = controls();
+    assert_eq!(
+        controls.drawn(),
+        [
+            Drawn::Stick {
+                id: MOVE,
+                base: (104.0, 296.0),
+                knob: (104.0, 296.0),
+                radius: 64.0,
+                held: false,
+                opacity: 1.0,
+            },
+            Drawn::Button {
+                id: FIRE,
+                area: Area::new(700.0, 300.0, 80.0, 80.0),
+                pressed: false,
+                opacity: 1.0,
+            },
+            Drawn::Button {
+                id: JUMP,
+                area: Area::new(600.0, 300.0, 80.0, 80.0),
+                pressed: false,
+                opacity: 1.0,
+            },
+            Drawn::Button {
+                id: CROUCH,
+                area: Area::new(720.0, 20.0, 60.0, 60.0),
+                pressed: false,
+                opacity: 1.0,
+            },
+        ]
+    );
+    assert_eq!(TouchControls::new(TouchConfig::new(STEP)).drawn(), []);
+}
+
+#[test]
+fn a_held_stick_is_drawn_at_its_thumb_with_the_knob_kept_inside_the_radius() {
+    let mut controls = controls();
+    let mut map = map();
+    feed(&mut controls, &mut map, &[down(1, 100.0, 300.0)]);
+    let stick = |controls: &TouchControls| controls.drawn()[0];
+    assert_eq!(
+        stick(&controls),
+        Drawn::Stick {
+            id: MOVE,
+            base: (100.0, 300.0),
+            knob: (100.0, 300.0),
+            radius: 64.0,
+            held: true,
+            opacity: 1.0,
+        }
+    );
+    feed(&mut controls, &mut map, &[moved(1, 132.0, 300.0)]);
+    assert!(matches!(
+        stick(&controls),
+        Drawn::Stick {
+            knob: (132.0, 300.0),
+            ..
+        }
+    ));
+    // Past the radius the knob stops at it; the base hasn't moved.
+    feed(&mut controls, &mut map, &[moved(1, 228.0, 300.0)]);
+    assert!(matches!(
+        stick(&controls),
+        Drawn::Stick {
+            base: (100.0, 300.0),
+            knob: (164.0, 300.0),
+            ..
+        }
+    ));
+    // At rest it is back at its place.
+    feed(&mut controls, &mut map, &[up(1, 228.0, 300.0)]);
+    assert!(matches!(
+        stick(&controls),
+        Drawn::Stick {
+            base: (104.0, 296.0),
+            knob: (104.0, 296.0),
+            held: false,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn pressed_buttons_and_toggles_that_are_on_are_drawn_pressed() {
+    let mut controls = controls();
+    let mut map = map();
+    let pressed = |controls: &TouchControls| -> Vec<bool> {
+        controls
+            .drawn()
+            .iter()
+            .filter_map(|d| match d {
+                Drawn::Button { pressed, .. } => Some(*pressed),
+                Drawn::Stick { .. } => None,
+            })
+            .collect()
+    };
+    // Fire held, and Crouch tapped on.
+    feed(
+        &mut controls,
+        &mut map,
+        &[
+            down(1, 740.0, 340.0),
+            down(2, 750.0, 50.0),
+            up(2, 750.0, 50.0),
+        ],
+    );
+    assert_eq!(pressed(&controls), [true, false, true]);
+    // Fire's finger slides onto Jump, which takes slides.
+    feed(&mut controls, &mut map, &[moved(1, 640.0, 340.0)]);
+    assert_eq!(pressed(&controls), [true, true, true]);
+    feed(&mut controls, &mut map, &[up(1, 640.0, 340.0)]);
+    assert_eq!(pressed(&controls), [false, false, true]);
+}
+
 // Replays.
 
 /// Ten seconds of two thumbs: the left circles the stick, the right

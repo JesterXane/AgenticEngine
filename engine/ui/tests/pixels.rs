@@ -190,3 +190,61 @@ fn the_loading_screen_after_a_failure_shows_retry() {
         &LOADING_FAILED,
     );
 }
+
+// On-screen touch controls (track G, M2 step 3): the sample layout mid-play (the stick held and
+// pushed, Fire pressed) at 16:9, and at 19.5:9 with safe-area insets.
+
+/// GOLDEN: record on first run.
+const TOUCH_16_9: [(Rasterizer, u64); 2] = [(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)];
+/// GOLDEN: record on first run.
+const TOUCH_19_5_9: [(Rasterizer, u64); 2] = [(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)];
+
+fn check_touch(
+    test: &str,
+    size: (u32, u32),
+    safe: engine_platform::input::touch::Area,
+    goldens: &[(Rasterizer, u64)],
+) {
+    let (scene, fire) = touch_scene(size, safe);
+    for r in native_rasterizers() {
+        let gpu = gpu(r).unwrap_or_else(|e| panic!("{e}"));
+        let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+        renderer.set_hdr(&gpu, false).unwrap();
+        let mut atlas = engine_render::atlas::AtlasBuilder::new(0);
+        atlas.add(ATLAS, atlas_rgba());
+        renderer.load_atlas(&gpu, &atlas).unwrap();
+        let target = Target::new(&gpu, size);
+        let logical = (size.0 as f64, size.1 as f64);
+        let background = Color::srgb8(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 255);
+        renderer.render(
+            &gpu,
+            &scene.frame(1.0, logical),
+            logical,
+            &target,
+            background,
+        );
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        // Never record a golden from a blank render: the top-left corner is background (only
+        // the look zone is there, which draws nothing), and Fire's middle isn't.
+        let pixel = |x: u32, y: u32| {
+            let i = ((y * size.0 + x) * 4) as usize;
+            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+        };
+        assert_eq!(pixel(0, 0), BACKGROUND);
+        assert_ne!(pixel(fire.0 as u32, fire.1 as u32), BACKGROUND);
+        assert_pixels(test, r, size, &rgba, goldens);
+    }
+}
+
+#[test]
+fn touch_controls_at_16_9() {
+    let safe = engine_platform::input::touch::Area::new(0.0, 0.0, 320.0, 180.0);
+    check_touch("ui-touch-16-9", (320, 180), safe, &TOUCH_16_9);
+}
+
+#[test]
+fn touch_controls_at_19_5_9_inside_the_safe_area() {
+    // A notch on the left, the same margin on the right, and a home bar below.
+    let safe = engine_platform::input::touch::Area::new(20.0, 0.0, 350.0, 170.0);
+    check_touch("ui-touch-19-5-9", (390, 180), safe, &TOUCH_19_5_9);
+}

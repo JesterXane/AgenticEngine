@@ -50,7 +50,16 @@ A ninth layer after rendering (track G, M1): retained screens, layout, focus and
 - **The UI gets a finger first** (step 2): `Ui::pointer_areas()` lists where a finger landing would be the UI's, as last laid out. The game passes it to `TouchControls::set_reserved` after each `Ui::step`, so the controls leave those fingers alone. The areas are one step old when a finger lands.
     - **Proposed, waiting for the owner's answer:** the areas are the top screen's shown, enabled, interactive widgets and its shown lists, which is exactly what a press can start on in M1. A finger beside them goes to the controls, even under a screen with a backdrop; the game turns the controls off under a menu with its own context (step 4).
 
-Tests: `tests/touch.rs`. Not run.
+- **Drawing** (step 3, `touch`): `TouchDraw::new(TouchLook, layer)` and `sync(&mut Scene, &TouchControls)` once per fixed step draw what `TouchControls::drawn()` reports as screen-pass sprites on the game's layer: each stick's base and knob, and each button's panel (its pressed look while a finger is on it, or while a toggle is on) with its icon. Look zones draw nothing, and no layout draws nothing. The screen pass is never lit, so GI doesn't see the controls.
+
+Mine, not asked (drawing):
+- **`TouchLook`:** sprites from the game's atlas, styled in code like the rest of M1: `stick_base` stretched over the square around the base circle, `stick_knob` at `knob_scale` of the base's width, `button` and `button_pressed` stretched over the button, and `icons` by virtual id at `icon_scale` of the button's shorter side. Buttons have no text.
+- **One layer** for every control, passed in by the game (below the UI's layers, so menus cover the controls).
+- **Blending:** pieces move with `set_transform`, so the scene blends the knob between steps. A stick picked up or let go, a piece that was hidden, and another layout's controls jump into place instead of gliding.
+- **Opacity** multiplies a piece's tint; a piece at 0 isn't drawn. Step 3 always reports 1 (fading is step 4).
+- **`TouchControls::drawn()`** (engine-platform): `Drawn::Button { id, area, pressed, opacity }` and `Drawn::Stick { id, base, knob, radius, held, opacity }` in logical pixels, in layout order. A held stick's knob never leaves its radius.
+
+Tests: `tests/touch.rs` (the UI's areas; recorded draws at rest, held, pressed, scaled, and across layout switches), `tests/pixels.rs` (`touch_controls_at_16_9` and `touch_controls_at_19_5_9_inside_the_safe_area`, on WARP and lavapipe) and `tests/browser.rs` (the same two on SwiftShader and WebGPU). The pixel goldens are placeholders until their first run. Not run.
 
 ## Tests
 

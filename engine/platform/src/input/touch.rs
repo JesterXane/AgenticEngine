@@ -323,6 +323,30 @@ pub enum Claim {
     Dropped,
 }
 
+/// What one control looks like now, in logical pixels, for whatever draws it (`engine-ui`).
+/// Look zones aren't drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Drawn {
+    Button {
+        id: u32,
+        area: Area,
+        /// A finger is on it, or it is a toggle that is on.
+        pressed: bool,
+        /// 0 (not drawn) to 1.
+        opacity: f64,
+    },
+    Stick {
+        id: u32,
+        /// The base's centre: under the thumb while held, at its place while at rest.
+        base: (f64, f64),
+        /// The knob's centre, never further than `radius` from the base.
+        knob: (f64, f64),
+        radius: f64,
+        held: bool,
+        opacity: f64,
+    },
+}
+
 /// What a finger belongs to, by the control's place in the current layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Owner {
@@ -543,6 +567,38 @@ impl TouchControls {
             Control::Stick(stick) => self.stick_box(stick),
             Control::Look(look) => look.zone.of(self.view),
         })
+    }
+
+    /// The current layout's buttons and sticks as they are now, in layout order.
+    pub fn drawn(&self) -> Vec<Drawn> {
+        self.active
+            .iter()
+            .enumerate()
+            .filter_map(|(i, control)| match control {
+                Control::Button(button) => Some(Drawn::Button {
+                    id: button.id,
+                    area: self.button_area(button),
+                    pressed: match button.hold {
+                        Hold::Hold => self.pressed.contains_key(&button.id),
+                        Hold::Toggle => self.toggled.contains(&button.id),
+                    },
+                    opacity: 1.0,
+                }),
+                Control::Stick(stick) => {
+                    let rest = self.stick_box(stick).center();
+                    let thumb = self.sticks.get(&i);
+                    Some(Drawn::Stick {
+                        id: stick.id,
+                        base: thumb.map_or(rest, |t| t.base),
+                        knob: thumb.map_or(rest, |t| t.knob),
+                        radius: stick.radius * self.unit(),
+                        held: thumb.is_some(),
+                        opacity: 1.0,
+                    })
+                }
+                Control::Look(_) => None,
+            })
+            .collect()
     }
 
     /// What finger `id` belongs to; `None` if it isn't down.
