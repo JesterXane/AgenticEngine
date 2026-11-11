@@ -15,7 +15,7 @@ use crate::check::{Outcome, Report, TextItem};
 use crate::doc::{self, Entry, Item, Table};
 use crate::layers::Target;
 use crate::load::{
-    Fields, check_id, integer, is_relative_path, is_sha256, string, strings, table, text,
+    Fields, check_id, integer, is_relative_path, is_sha256, number, string, strings, table, text,
 };
 use engine_core::json::Json;
 use std::collections::BTreeMap;
@@ -26,7 +26,7 @@ pub const FORMAT_VERSION: u32 = 1;
 /// How a recipe's file name ends, after its id.
 pub const FILE_SUFFIX: &str = ".recipe.toml";
 
-/// What a recipe makes. Audio recipes are refused until the audio step builds them.
+/// What a recipe makes: a picture or a sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Image,
@@ -52,17 +52,20 @@ pub enum SlotName {
     Width,
     Height,
     Reference,
+    /// A sound's length.
+    Seconds,
 }
 
 impl SlotName {
     /// Every slot, in the order they are read and reported.
-    pub const ALL: [SlotName; 6] = [
+    pub const ALL: [SlotName; 7] = [
         SlotName::Prompt,
         SlotName::Negative,
         SlotName::Seed,
         SlotName::Width,
         SlotName::Height,
         SlotName::Reference,
+        SlotName::Seconds,
     ];
 
     pub fn name(self) -> &'static str {
@@ -73,6 +76,7 @@ impl SlotName {
             SlotName::Width => "width",
             SlotName::Height => "height",
             SlotName::Reference => "reference",
+            SlotName::Seconds => "seconds",
         }
     }
 }
@@ -99,6 +103,9 @@ pub struct Model {
     pub height: Option<u32>,
     /// One input image by SHA-256: a bible exemplar, or an earlier asset the owner kept.
     pub reference: Option<String>,
+    /// A sound's length in milliseconds, written in the recipe as `seconds`. Only an audio
+    /// recipe has one, and it may leave it to its template.
+    pub seconds_ms: Option<u32>,
     pub slots: BTreeMap<SlotName, Slot>,
 }
 
@@ -271,6 +278,20 @@ fn read_model(e: &Entry) -> Result<Model, Error> {
         .take("reference")
         .map(|e| sha256(e, "reference"))
         .transpose()?;
+    let seconds_ms = match f.take("seconds") {
+        None => None,
+        Some(e) => {
+            let seconds = number(e, "seconds")?;
+            // Up to a day, which is far past any sound a recipe makes.
+            if !(seconds > 0.0 && seconds <= 86_400.0) {
+                return Err(Error::at(
+                    e.line,
+                    format!("`seconds` must be above 0 and at most 86400, not {seconds}"),
+                ));
+            }
+            Some((seconds * 1000.0).round() as u32)
+        }
+    };
     let slots_entry = f.require("slots")?;
     let slots = read_slots(slots_entry)?;
     f.finish()?;
@@ -289,6 +310,7 @@ fn read_model(e: &Entry) -> Result<Model, Error> {
         (SlotName::Width, width.is_some()),
         (SlotName::Height, height.is_some()),
         (SlotName::Reference, reference.is_some()),
+        (SlotName::Seconds, seconds_ms.is_some()),
     ];
     for (name, given) in given {
         let n = name.name();
@@ -316,6 +338,7 @@ fn read_model(e: &Entry) -> Result<Model, Error> {
         width,
         height,
         reference,
+        seconds_ms,
         slots: slots
             .into_iter()
             .map(|(name, slot, _)| (name, slot))
@@ -365,12 +388,7 @@ impl Recipe {
         let kind_entry = f.require("kind")?;
         let kind = match string(kind_entry, "kind")? {
             "image" => Kind::Image,
-            "audio" => {
-                return Err(Error::at(
-                    kind_entry.line,
-                    "audio recipes aren't built yet: this engine reads `kind = \"image\"` only",
-                ));
-            }
+            "audio" => Kind::Audio,
             other => {
                 return Err(Error::at(
                     kind_entry.line,
@@ -416,7 +434,27 @@ impl Recipe {
                     "a `model` recipe needs `[model]`",
                 ));
             }
-            ("model", Some(model), None) => Route::Model(read_model(model)?),
+            ("model", Some(model), None) => {
+                let line = model.line;
+                let read = read_model(model)?;
+                let wrong = match kind {
+                    Kind::Audio => [
+                        ("width", read.width.is_some()),
+                        ("height", read.height.is_some()),
+                        ("reference", read.reference.is_some()),
+                    ]
+                    .into_iter()
+                    .find(|(_, given)| *given)
+                    .map(|(name, _)| format!("an audio recipe gives no `{name}`")),
+                    Kind::Image => read
+                        .seconds_ms
+                        .map(|_| "only an audio recipe gives `seconds`".to_string()),
+                };
+                if let Some(wrong) = wrong {
+                    return Err(Error::at(line, wrong));
+                }
+                Route::Model(read)
+            }
             ("code", Some(model), _) => {
                 return Err(Error::at(model.line, "a `code` recipe has no `[model]`"));
             }

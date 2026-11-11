@@ -243,6 +243,9 @@ impl WeightsList {
 /// The start of an asset's log: what the asset is and which bible it was made under.
 pub fn header(recipe: &Recipe, bible: &Bible) -> String {
     let (route, source_type, disclosure) = match recipe.route {
+        Route::Model(_) if recipe.kind == crate::recipe::Kind::Audio => {
+            ("model", "trainedAlgorithmicMedia", "sound")
+        }
         Route::Model(_) => ("model", "trainedAlgorithmicMedia", "graphics"),
         Route::Code(_) => ("code", "algorithmicMedia", "code"),
     };
@@ -383,6 +386,73 @@ impl Event {
                 .collect(),
             _ => None,
         }
+    }
+}
+
+/// A `generated` event for a sound: what made one of a variant's files, and what the file is
+/// (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q22, and 2026-11-11,
+/// "Track G, M15 generated sound arrives as FLAC"). It carries what a picture's event carries
+/// about its making, and in place of a picture's size and colour type the sound's file format,
+/// sampling rate, channels, bits a sample and samples a channel.
+#[derive(Clone, Copy, Debug)]
+pub struct GeneratedSound<'a> {
+    pub date: Date,
+    /// The variant's number.
+    pub variant: u32,
+    /// The file's name in the variants folder.
+    pub file: &'a str,
+    pub sha256: &'a str,
+    /// Written as text: a seed may be above the subset's 64-bit signed integers.
+    pub seed: u64,
+    pub gpu_seconds: f64,
+    /// The runner's own description.
+    pub runner: &'a str,
+    pub workflow_sha256: &'a str,
+    pub prompt: &'a str,
+    pub negative: Option<&'a str>,
+    /// The model files the workflow loaded.
+    pub weights: &'a [&'a Weights],
+    /// `flac` or `wav`.
+    pub format: &'a str,
+    /// Samples a second.
+    pub rate: u32,
+    pub channels: u16,
+    /// Bits a sample.
+    pub bits: u16,
+    /// Samples a channel.
+    pub frames: u64,
+}
+
+impl GeneratedSound<'_> {
+    /// The event's text, ready for [`append`].
+    pub fn event(&self) -> String {
+        let mut out = format!(
+            "[[event]]\nkind = \"generated\"\nactor = \"{}\"\ndate = \"{}\"\nvariant = {}\nfile = {}\nsha256 = {}\nseed = \"{}\"\ngpu_seconds = {:?}\nrunner = {}\nworkflow_sha256 = {}\nprompt = {}\n",
+            Actor::Tool.name(),
+            self.date,
+            self.variant,
+            doc::quote(self.file),
+            doc::quote(self.sha256),
+            self.seed,
+            self.gpu_seconds,
+            doc::quote(self.runner),
+            doc::quote(self.workflow_sha256),
+            doc::quote(self.prompt),
+        );
+        if let Some(negative) = self.negative {
+            out.push_str(&format!("negative = {}\n", doc::quote(negative)));
+        }
+        let lines: Vec<String> = self.weights.iter().map(|w| doc::quote(&w.line())).collect();
+        out.push_str(&format!("weights = [{}]\n", lines.join(", ")));
+        out.push_str(&format!(
+            "format = {}\nrate = {}\nchannels = {}\nbits = {}\nframes = {}\n",
+            doc::quote(self.format),
+            self.rate,
+            self.channels,
+            self.bits,
+            self.frames
+        ));
+        out
     }
 }
 

@@ -337,14 +337,13 @@ fn every_top_level_value_is_needed_except_place_citations_and_the_budget() {
 }
 
 #[test]
-fn audio_recipes_are_refused_until_they_are_built() {
+fn a_recipes_kind_is_image_or_audio() {
+    // Audio recipes are read since 2026-11-11 (`the_audio_fixture_reads` below). A picture's
+    // recipe called audio is refused for the size it gives.
     let text = swap(BOTTLE, "kind =", "kind = \"audio\"");
     let (line, message) = refusal(&text);
-    assert_eq!(line, line_of(&text, "kind ="));
-    assert_eq!(
-        message,
-        "audio recipes aren't built yet: this engine reads `kind = \"image\"` only"
-    );
+    assert_eq!(line, line_of(&text, "[model]"));
+    assert_eq!(message, "an audio recipe gives no `width`");
     let (_, message) = refusal(&swap(BOTTLE, "kind =", "kind = \"video\""));
     assert_eq!(message, "unknown kind `video` (one of image, audio)");
 }
@@ -986,4 +985,75 @@ fn a_recipe_touches_a_subjects_rule_by_its_class_or_its_words() {
     assert_eq!(touched[0].why, "its class is `prop`");
     // With no subject rules nothing is touched.
     assert!(recipe(BOTTLE).subject_rules(&self::bible("")).is_empty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Audio recipes
+// ---------------------------------------------------------------------------------------------
+
+const CHIME: &str = include_str!("fixtures/recipes/test-chime.recipe.toml");
+
+#[test]
+fn the_audio_fixture_reads() {
+    // `DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q22: audio recipes.
+    let chime = recipe(CHIME);
+    assert_eq!(chime.kind, Kind::Audio);
+    let model = chime.model().unwrap();
+    assert_eq!(model.workflow, "templates/sound.api.json");
+    // A sound's length is given in seconds and kept in milliseconds.
+    assert_eq!(model.seconds_ms, Some(1500));
+    assert_eq!(
+        (model.width, model.height, model.reference.clone()),
+        (None, None, None)
+    );
+    let seconds = model.slots.get(&SlotName::Seconds).unwrap();
+    assert_eq!(
+        (seconds.node.as_str(), seconds.input.as_str()),
+        ("11", "seconds")
+    );
+    // Its slots resolve in its own template.
+    let template =
+        engine_core::json::parse(include_str!("fixtures/recipes/templates/sound.api.json"))
+            .unwrap();
+    assert_eq!(chime.workflow_problems(&template), [] as [String; 0]);
+    assert_eq!(chime.problems(&minimal(), &[]), [] as [String; 0]);
+}
+
+#[test]
+fn a_sound_has_a_length_and_a_picture_has_a_size() {
+    // Whole seconds are read too.
+    let whole = recipe(&swap(CHIME, "seconds = 1.5", "seconds = 2"));
+    assert_eq!(whole.model().unwrap().seconds_ms, Some(2000));
+    // The length is optional: a template may fix it.
+    let fixed = swap(&swap(CHIME, "seconds = 1.5", ""), "seconds = { node", "");
+    assert_eq!(recipe(&fixed).model().unwrap().seconds_ms, None);
+    let (_, said) = refusal(&swap(CHIME, "seconds = 1.5", "seconds = 0"));
+    assert!(said.contains("`seconds` must be above 0"), "{said}");
+    let (_, said) = refusal(&swap(CHIME, "seconds = 1.5", "seconds = \"long\""));
+    assert!(said.contains("seconds"), "{said}");
+    // A sound has no width, height or reference image.
+    let sized = swap(
+        &swap(CHIME, "seconds = 1.5", "seconds = 1.5\nwidth = 512"),
+        "seconds = { node",
+        "seconds = { node = \"11\", input = \"seconds\" }\nwidth = { node = \"11\", input = \"batch_size\" }",
+    );
+    let (_, said) = refusal(&sized);
+    assert!(said.contains("an audio recipe gives no `width`"), "{said}");
+    // And a picture has no length.
+    let timed = swap(
+        &swap(BOTTLE, "height = 768", "height = 768\nseconds = 2"),
+        "height = { node",
+        "height = { node = \"5\", input = \"height\" }\nseconds = { node = \"3\", input = \"steps\" }",
+    );
+    let (_, said) = refusal(&timed);
+    assert!(
+        said.contains("only an audio recipe gives `seconds`"),
+        "{said}"
+    );
+    // The length and its slot go together, as every other value does.
+    let (_, said) = refusal(&swap(CHIME, "seconds = { node", ""));
+    assert!(
+        said.contains("`[model]` gives `seconds`, so `[model.slots]` needs `seconds`"),
+        "{said}"
+    );
 }

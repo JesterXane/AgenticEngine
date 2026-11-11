@@ -612,3 +612,38 @@ fn every_problem_is_reported_together() {
     );
     assert!(problems[3].starts_with("the recipe `test-bottle` has no GPU-time budget"));
 }
+
+#[test]
+fn a_sounds_length_goes_into_its_slot_in_seconds() {
+    let chime = recipe(include_str!("fixtures/recipes/test-chime.recipe.toml"));
+    let template = json::parse(include_str!("fixtures/recipes/templates/sound.api.json")).unwrap();
+    let filled = fill(&chime, &template, 9, None).unwrap();
+    let input = |node: &str, name: &str| {
+        filled
+            .get(node)
+            .and_then(|n| n.get("inputs"))
+            .and_then(|i| i.get(name))
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(input("11", "seconds").to_text(), "1.5");
+    assert_eq!(input("3", "seed").to_text(), "9");
+    assert_eq!(
+        input("6", "text").as_str(),
+        Some("a small bell struck once, dry, close")
+    );
+    assert_eq!(input("7", "text").as_str(), Some("music, voices"));
+    // Whole seconds are written whole.
+    let whole = recipe(&swap(
+        include_str!("fixtures/recipes/test-chime.recipe.toml"),
+        "seconds = 1.5",
+        "seconds = 3",
+    ));
+    let filled = fill(&whole, &template, 9, None).unwrap();
+    let seconds = filled
+        .get("11")
+        .and_then(|n| n.get("inputs"))
+        .and_then(|i| i.get("seconds"))
+        .unwrap();
+    assert_eq!(seconds.to_text(), "3");
+}

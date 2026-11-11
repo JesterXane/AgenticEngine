@@ -1,0 +1,22 @@
+# A test recipe for the minimal bible that makes a sound: placeholder words, not game content.
+# `workflow_sha256` is the SHA-256 of templates/sound.api.json as committed (LF line endings).
+format = 1
+id = "test-chime"
+kind = "audio"
+class = "prop"
+route = "model"
+brief = "A small bell struck once."
+seed = 11
+
+[model]
+workflow = "templates/sound.api.json"
+workflow_sha256 = "e2a98046347094f4c297ff86d89bd17cc857aa3596fd0bd7c1c31cc73b77703e"
+prompt = "a small bell struck once, dry, close"
+negative = "music, voices"
+seconds = 1.5
+
+[model.slots]
+prompt = { node = "6", input = "text" }
+negative = { node = "7", input = "text" }
+seed = { node = "3", input = "seed" }
+seconds = { node = "11", input = "seconds" }

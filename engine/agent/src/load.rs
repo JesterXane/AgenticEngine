@@ -80,7 +80,7 @@ pub(crate) fn integer(e: &Entry, key: &str) -> Result<i64, Error> {
     }
 }
 
-fn number(e: &Entry, key: &str) -> Result<f64, Error> {
+pub(crate) fn number(e: &Entry, key: &str) -> Result<f64, Error> {
     match e.item {
         Item::Int(i) => Ok(i as f64),
         Item::Float(f) => Ok(f),

@@ -1,0 +1,32 @@
+{
+  "3": {
+    "class_type": "ExampleSampler",
+    "inputs": {
+      "seed": 0,
+      "steps": 8,
+      "latent": ["11", 0],
+      "positive": ["6", 0],
+      "negative": ["7", 0]
+    }
+  },
+  "6": {
+    "class_type": "ExampleTextEncode",
+    "inputs": { "text": "" }
+  },
+  "7": {
+    "class_type": "ExampleTextEncode",
+    "inputs": { "text": "" }
+  },
+  "11": {
+    "class_type": "ExampleEmptySound",
+    "inputs": { "seconds": 1.0, "batch_size": 1 }
+  },
+  "18": {
+    "class_type": "ExampleDecodeSound",
+    "inputs": { "samples": ["3", 0] }
+  },
+  "19": {
+    "class_type": "ExampleSaveSound",
+    "inputs": { "audio": ["18", 0], "filename_prefix": "engine-agent/sound" }
+  }
+}

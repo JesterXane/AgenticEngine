@@ -647,3 +647,71 @@ fn a_critic_event_can_carry_texts_of_its_own() {
     assert_eq!(log.events[0].text("nearest"), Some("lamp \"1\".png"));
     assert_eq!(log.events[0].number("overlap"), Some(0.75));
 }
+
+// ---------------------------------------------------------------------------------------------
+// A generated sound
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn a_sound_recipes_log_names_its_disclosure_kind_as_sound() {
+    let chime = Recipe::parse(include_str!("fixtures/recipes/test-chime.recipe.toml")).unwrap();
+    let text = header(&chime, &bible());
+    assert!(
+        text.contains(
+            "route = \"model\"\nsource_type = \"trainedAlgorithmicMedia\"\ndisclosure = \"sound\"\n"
+        ),
+        "{text}"
+    );
+    // A picture's still says graphics.
+    assert!(header(&bottle(), &bible()).contains("disclosure = \"graphics\""));
+}
+
+#[test]
+fn a_generated_sound_records_what_made_it_and_what_it_is() {
+    use engine_agent::provenance::GeneratedSound;
+    let list = weights();
+    let files: Vec<&engine_agent::provenance::Weights> = list.all().iter().collect();
+    let event = GeneratedSound {
+        date: date("2026-11-11"),
+        variant: 2,
+        file: "v002.flac",
+        sha256: SHA_A,
+        seed: 18446744073709551615,
+        gpu_seconds: 3.5,
+        runner: "a test",
+        workflow_sha256: WORKFLOW_SHA,
+        prompt: "a small bell",
+        negative: Some("music"),
+        weights: &files,
+        format: "flac",
+        rate: 44_100,
+        channels: 2,
+        bits: 16,
+        frames: 66_150,
+    }
+    .event();
+    assert!(
+        event.starts_with("[[event]]\nkind = \"generated\"\nactor = \"tool\"\n"),
+        "{event}"
+    );
+    assert!(
+        event.ends_with(
+            "format = \"flac\"\nrate = 44100\nchannels = 2\nbits = 16\nframes = 66150\n"
+        ),
+        "{event}"
+    );
+    let log = Log::parse(&append(&header(&bottle(), &bible()), &event)).unwrap();
+    let read = &log.events[0];
+    assert_eq!((read.kind.as_str(), read.actor), ("generated", Actor::Tool));
+    assert_eq!(read.integer("variant"), Some(2));
+    assert_eq!(read.text("file"), Some("v002.flac"));
+    assert_eq!(read.text("sha256"), Some(SHA_A));
+    assert_eq!(read.text("seed"), Some("18446744073709551615"));
+    assert_eq!(read.text("format"), Some("flac"));
+    assert_eq!(read.integer("rate"), Some(44_100));
+    assert_eq!(read.integer("frames"), Some(66_150));
+    // It has no picture's fields.
+    assert_eq!(read.integer("width"), None);
+    assert_eq!(read.text("color"), None);
+    assert!(read.texts("weights").is_some_and(|w| !w.is_empty()));
+}

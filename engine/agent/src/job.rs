@@ -80,6 +80,14 @@ pub fn fill(
             SlotName::Seed => Some(Json::Number(seed.to_string())),
             SlotName::Width => model.width.map(number),
             SlotName::Height => model.height.map(number),
+            // Seconds, written without a fraction where there is none.
+            SlotName::Seconds => model.seconds_ms.map(|ms| {
+                Json::Number(if ms % 1000 == 0 {
+                    (ms / 1000).to_string()
+                } else {
+                    format!("{}", f64::from(ms) / 1000.0)
+                })
+            }),
             SlotName::Reference => match reference {
                 Some(name) => Some(Json::Str(name.to_string())),
                 None => {
