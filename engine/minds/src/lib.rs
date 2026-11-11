@@ -19,6 +19,7 @@ mod choice;
 pub mod data;
 pub mod decisions;
 pub mod entropy;
+pub mod episodes;
 pub mod events;
 pub mod feelings;
 pub mod geography;

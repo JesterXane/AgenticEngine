@@ -6,7 +6,7 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
 
-From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Step 11 part 1: `cargo test -p engine-minds`, 314 passed (census 7, on its first run after the refactor). Step 11 part 2: `cargo test -p engine-minds`, 335 passed (tiers 21 on its first run). Not run: the WebAssembly builds of any of these tests.
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Step 11 part 1: `cargo test -p engine-minds`, 314 passed (census 7, on its first run after the refactor). Step 11 part 2: `cargo test -p engine-minds`, 335 passed (tiers 21 on its first run). Step 12: `cargo test -p engine-minds`, 357 passed (episodes 22 on its first run). Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -540,6 +540,52 @@ Tests: `engine/minds/tests/census.rs`, and the helpers in `tests/senses.rs`, `te
 **Not built:** real distance from positions (M13); a mind's tier shown in the inspector (step 15); tier sizes tuned to a budget (step 14).
 
 Tests: `engine/minds/tests/tiers.rs`.
+
+## The episodes part (`engine-minds`, `episodes`, Phase 0 step 12)
+
+**Decided** Nov 11 (`DECISIONS.md`, "Living Minds episodes, step 12", which holds the rule as the owner approved it).
+
+**Data.**
+- **`salience`,** an optional value of an event kind, from 0 to 1: how memorable witnessing it is. Left out, the event is never remembered. `Witnessing` carries it, so a message's own effects can too; a kind's and a message's combine as the higher.
+- **`EpisodeSettings::parse(text)`,** the `episodes` document, both values required:
+
+```json
+{ "half_life_seconds": 604800, "consolidation": 0.5 }
+```
+
+  The fade rate is given as `half_life_seconds` or `rate_per_second`. `consolidation`, from 0 to 1, is how much of a displaced episode folds into feeling.
+
+**An episode** is `Episode { what, place, who, felt, intensity, when }`: the event kind, the region, who it was about if the data names them, the event's change to the place feeling (how it felt, signed), its intensity when admitted, and the game time.
+
+**`Episodes`** is the component: 8 slots (`SLOTS`) of 16 bytes, the spec's 128 bytes, in a sparse set. `len()`, `is_empty()` and `iter()`.
+
+**Intensity now** is `intensity_at(&episode, now, rate)`: the intensity it was admitted at, faded since in closed form.
+
+**Admission,** `episodes.admit(episode, now, rate)`:
+1. If an episode with the same what, where and who is held, it is **renewed**: its intensity becomes the higher of what it has faded to and the new one's, and its time now. No second slot.
+2. Else it **takes a free slot**.
+3. Else, if it is more intense than the faintest held, it **displaces** that one, which comes back at the intensity it had faded to. Otherwise it is **not remembered**.
+
+This hand-written rule stands in for the spec's salience net, which replaces it in a later phase. Its admissions can be that net's first training labels.
+
+**Folding in,** `fold(&evicted, &settings, places, at, relationships, who)`. The strength is the displaced episode's intensity now × `consolidation`.
+- The feeling about its place moves by strength × how it felt.
+- If it was about someone an entity stands for: a frightening episode adds strength × its fright to fear of them, and a comforting one strength × its comfort to affection for them. This may open a relationship slot, and so may evict the weakest relationship.
+- The event's own effect on the witness at the time is unchanged. This is what stays after the details go.
+
+**`remember`** is the part's system: `remember.in_set(Part::Episodes.set_name()).after("witness")`, never with tick rates. It offers every `Happened` event that has a salience to the episodes of every awake NPC in its region, and of the sleepers too if the event wakes, and folds in what is displaced. It needs `GameTime`, `EventKinds`, `Geography`, `EpisodeSettings` and `Census`. It reads the same messages as `witness`, each with a reader of its own.
+
+**My judgment, not asked:**
+- **Stored sizes:** intensity in 16 bits, how it felt in 8 (about 1 in 127), and the time as an `f32` of game seconds, which is exact to the second up to about 190 game days and to about a minute at 30 game years.
+- **Among equally faint episodes,** the earliest slot is displaced.
+- **A renewed episode** takes the new event's feeling.
+- **`who` becomes an entity** through the census when an episode folds in. With no entity standing for the number, nothing folds into relationships.
+- **A one-off event** makes an episode of no kind, and two such at one place about one entity count as the same memory.
+- **`remember` is a system of its own,** not part of `witness`, which already has as many parameters as the ECS allows.
+
+**Not built:** the salience net, and whether an episode is gossiped (Phase 2); episodes as an input to the mind core (Phase 2) and to dialogue (Phase 4); the inspector's view of them (step 15); saving them with a world.
+
+Tests: `engine/minds/tests/episodes.rs`.
 
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 

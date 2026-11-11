@@ -43,6 +43,9 @@ pub struct Witnessing {
     /// Whether the event wakes the sleeping NPCs in its region, so they witness it too. An event
     /// that doesn't wake passes a sleeper by.
     pub wakes: bool,
+    /// How memorable witnessing it is, from 0 to 1: the intensity of the episode it makes. At 0
+    /// it is never remembered.
+    pub salience: f32,
 }
 
 impl Witnessing {
@@ -54,6 +57,7 @@ impl Witnessing {
         }
         self.makes_known |= other.makes_known;
         self.wakes |= other.wakes;
+        self.salience = self.salience.max(other.salience);
         self
     }
 }
@@ -143,7 +147,14 @@ fn read_kind(
     report.keys(
         path,
         entry,
-        &["name", "place_feeling", "moods", "makes_known", "wakes"],
+        &[
+            "name",
+            "place_feeling",
+            "moods",
+            "makes_known",
+            "wakes",
+            "salience",
+        ],
     );
     let name = report
         .required(path, entry, "name")
@@ -187,6 +198,19 @@ fn read_kind(
         }
     };
     let (makes_known, wakes) = (flag("makes_known"), flag("wakes"));
+    let salience = match member(entry, "salience") {
+        None => Some(0.0),
+        Some(value) => {
+            let salience = number(value).filter(|salience| (0.0..=1.0).contains(salience));
+            if salience.is_none() {
+                report.error(
+                    join(path, "salience"),
+                    format!("has to be a number from 0 to 1, and is {}", value.to_text()),
+                );
+            }
+            salience.map(|salience| salience as f32)
+        }
+    };
     Some(EventKind {
         name: name?,
         effects: Witnessing {
@@ -194,6 +218,7 @@ fn read_kind(
             moods: moods?,
             makes_known: makes_known?,
             wakes: wakes?,
+            salience: salience?,
         },
     })
 }
@@ -243,6 +268,15 @@ impl Happened {
         self.extra = extra;
         self
     }
+
+    /// Everything witnessing this event does: its kind's effects and its own together. A kind the
+    /// document lacks adds nothing.
+    pub fn effects(&self, kinds: &EventKinds) -> Witnessing {
+        self.kind
+            .and_then(|kind| kinds.get(kind))
+            .map_or(Witnessing::default(), |kind| kind.effects)
+            .and(&self.extra)
+    }
 }
 
 /// An NPC as an event can change it. Every part is optional. Naming `Asleep` is what lets an
@@ -286,13 +320,7 @@ pub fn witness(
     // Each event with its kind's effects and its own together.
     let events: Vec<(Happened, Witnessing)> = happened
         .read()
-        .map(|event| {
-            let of_kind = event
-                .kind
-                .and_then(|kind| kinds.get(kind))
-                .map_or(Witnessing::default(), |kind| kind.effects);
-            (*event, of_kind.and(&event.extra))
-        })
+        .map(|event| (*event, event.effects(&kinds)))
         .collect();
     if events.is_empty() {
         return;
