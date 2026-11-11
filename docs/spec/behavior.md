@@ -238,6 +238,22 @@ Tests: `tests/alarm.rs`.
 
 Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a doorway in a `NavGrid`, with a control run without avoidance; its shut-door test moves an M8 `Actor` against a `Solids` box until the follower asks for a new path.
 
+### The hunt replay (step 14)
+
+`tests/hunt_replay.rs`: 30 turkeys and 6 geese in flocks and 12 deer behind a lead doe, on a 2000 by 1500 field, with a hunter on a scripted loop. Every animal sees (staggered), hears, keeps its meter and memory, catches alarm from its neighbours, picks graze, watch or flee with an M11 tree, and steers through the budget. 1,200 steps, hashed every 60. The animals are components in an ECS world, as in the other replays; the keys the engine sees are entity indices.
+
+- **Its golden is not recorded yet** (21 zeros, to be recorded on the first run).
+- It also checks that visiting the animals in reverse order gives the same hashes, which is what double buffering promises.
+- **Narrower than the design's step 14:** the hunter's three shots are noises only, since projectiles are M9; there is no scenery and no occlusion; there is no scent or wind. The replay should gain each when it exists, which will change its golden.
+
+### What M13 has not built, and why
+
+- **Occlusion rays** (step 7's second half, M13-Q3 C): waits for `Solids::cast`, height spans and `Vec3` from M9.
+- **Scent and wind** (step 8's second half, M13-Q1): waits for the owner's answer on how wind is modelled and shown.
+- **The demo** (step 15): debug views of cones and alarms need real renders, so it waits until tests may run, and it is the coordinating session's.
+- **The glue crate:** wrapper components and ready-made systems for the ECS are **Open** ("Track G resumes after the ECS merge"). Until then a game calls these functions from its own systems, as the replay does.
+- **Living Minds:** `docs/spec/minds.md` holds 12 of a percept's 32 values for M13's distance, direction, awareness and loudness, and says sight and hearing "come once, from track G's perception module". What M13 offers for them: `Sighting { distance, direction, rate }`, `Heard { distance, direction, level }` and `Awareness::level()`. Which values go in which of the 12 places, and whether `engine-minds` may depend on `engine-behavior`, are not decided, and nothing under `engine/minds*` was changed.
+
 ## Open
 
 - **Flow fields:** decided for later (Dijkstra maps, "away" fields). Not built.
