@@ -80,6 +80,24 @@ Tests, `tests/trajectory.rs` (not run):
 - terminal velocity; velocity is the slope of position and obeys the drag law; restarts;
 - the `StateHash` bytes; a golden of 100 seeded launches (**not recorded**).
 
+### Step 2: `sweep_box`, a straight move against a box (M9-Q5 B, M9-Q6 B)
+
+- **`Box3 { min, max }`** is an f64 box; `new` panics unless `min <= max` on every axis.
+- **`sweep_box(from, to, half, &target, target_motion) -> Option<f64>`**: the mover is a box of half size `half` whose centre goes straight from `from` to `to`; the target starts at `target` and travels `target_motion` in a straight line meanwhile. The answer is the fraction of the move, in `[0, 1]`, at which they first share volume.
+    - The target is grown by `half` (a point against a bigger box), and the target's motion is taken off the mover's (a still target). The rest is the slab test, with an axis of no motion tested on its own.
+    - **Touching doesn't count**, as in M8: sliding along a face, passing through an edge or a corner, and reaching a face exactly as the move ends are all misses. The next step's move then starts on that face going in, and hits at 0.
+    - Sharing volume from the start gives 0 (always `+0.0`).
+    - Two things with no thickness on the same axis never share volume, so a flat target needs a mover with some size, or the other way round.
+
+Mine, not asked:
+- A hit exactly at the end of the move is left to the next move (it falls out of "touching doesn't count").
+- `half` is per axis (a `Vec3`); the projectile itself uses one number for all three (step 6).
+
+Tests, `tests/sweep.rs` (not run):
+- hand cases with exact answers: faces, misses, a bigger mover, parallel rays, starts on a face, ends on a face, an edge, starts inside, standing still, no thickness, moving targets, a fast target that jumps over a still point;
+- equal to interval halving, to 1e-9, on 10,000 seeded cases, with at least 500 hits and 500 misses;
+- the same times every run.
+
 ## Open
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.
