@@ -6,7 +6,7 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
 
-From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Not run: the WebAssembly builds of any of these tests.
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -253,6 +253,68 @@ Tests: `engine/minds/tests/geography.rs` and `tests/places.rs`.
 **Not built:** perception and gossip setting bits (steps 8 and 9), the decoding mask and validator that read them (Phase 4), and whether minds ever forget, which stays **Open**.
 
 Tests: `engine/minds/tests/known.rs`, and the world schema tests in `tests/data.rs`.
+
+## The gossip part (`engine-minds`, `gossip`, Phase 0 step 8)
+
+**Decided** Nov 10 and 11 (`DECISIONS.md`, "Living Minds gossip, step 8"). harvest-1621's word of mouth is this part.
+
+**`GossipSettings::parse(text)`,** the `gossip` document. Every value is required; there are no engine defaults:
+
+```json
+{
+  "chats_per_hour": 2,
+  "stranger_affection": 0.05,
+  "stranger_trust": 0.1,
+  "strength": 0.5,
+  "noise": 0.3,
+  "share_chance": 0.25
+}
+```
+
+| Value | Range | Meaning |
+| --- | --- | --- |
+| `chats_per_hour` | 0 or more | chats an NPC starts per game hour |
+| `stranger_affection` | 0 to 1 | the weight of an NPC the starter has no affection for, when drawing a partner |
+| `stranger_trust` | 0 to 1 | the least a speaker is believed; at 0 nothing is taken from the untrusted, as the spec's sentence reads |
+| `strength` | 0 to 1 | the share of the gap a fully trusted speaker closes |
+| `noise` | 0 to 1 | how far that share may be off, each way |
+| `share_chance` | 0 to 1 | the chance each entity a speaker knows and a listener doesn't is passed on |
+
+**`socialize`** is the part's system: `socialize.in_set(Part::Gossip.set_name())`. Each tick, for each awake NPC:
+
+1. **A chat clock.** The game time since its last gossip tick decides whether it starts a chat: chance = 1 − e^(−rate × time), one chat at most.
+2. **A partner by affection.** The partner is drawn from the other NPCs in its region, each weighted by the NPC's affection for them, or by `stranger_affection` if that is higher. Alone, or with every weight at zero, there is no chat.
+3. **An exchange both ways,** each side hearing the other as it was before the chat.
+
+**`hear(listener, speaker, chat, rng)`** is one direction:
+
+- **Knowledge:** each entity the speaker knows and the listener doesn't is passed on with chance `share_chance`. This needs no trust.
+- **Weight:** `strength` × the listener's trust in the speaker, or `stranger_trust` if higher. At a weight of zero nothing more happens and nothing is drawn.
+- **Places:** for each region both now know, the listener's feeling moves toward the speaker's. A speaker says nothing about a place it doesn't know, so ignorance can't dilute a witness's fear, and a listener takes no feeling about a place it wasn't told of.
+- **Regard for others:** for each third NPC both already hold a relationship with, the listener's trust, affection and fear move toward the speaker's, with one draw for all three. Gossip never opens a relationship slot, so it never evicts one. How the two regard each other isn't gossiped.
+
+**`blend(listener, speaker, weight, noise, u)`** is the arithmetic: the listener closes `weight × (1 + u × noise)` of the gap, with `u` drawn from −1 to 1. Two who agree stay where they are. The result lies between the listener's value and the speaker's, passing the speaker's by at most `noise` of the gap, and is then kept in range. This is Gate 0's "gossip blending stays within bounds" check.
+
+**Components and resources:**
+- **`Whereabouts(RegionId)`** (in `places`): the region an NPC is in, which the game keeps up to date. `WorldHost::region_of` can fill it later.
+- **`ChattedAt(f64)`:** the game time an NPC's chat clock last ran.
+- An NPC gossips if it has `Whereabouts`, `ChattedAt`, `NpcStream`, `PlaceFeelings` and `KnownEntities`. `Relationships` is optional: without it, everyone is a stranger.
+- Resources: `GameTime`, `GossipSettings`, `Geography`, `EntityNumbers`, `Entropy`, and `GossipTally { chats }`, a count for the harness and tests. A schedule built without one reports it by name.
+- **Draws** come from the NPC they happen to: the starter's stream for the clock and the partner, the listener's for what it hears.
+
+**My judgment, not asked:**
+- **A sleeping NPC** starts no chat and isn't drawn as a partner. Whether gossip wakes a Far mind is asked with tiers, step 11.
+- **Chats in one tick** are worked through in the order the query visits the starters, each from the state the one before left.
+- **Knowledge at a chance of 0 or 1** draws nothing; in between, one draw per entity. A feeling or regard that already matches draws nothing.
+
+**Known limits:**
+- **One chat at most per tick.** When the chat rate times the tick is not small, chats are lost: by the rule's arithmetic, at 60 chats an hour and one tick a minute an NPC starts about 38 an hour, not 60. At 6 an hour it starts about 5.7.
+- **The clock draws once per NPC per tick,** which builds a ChaCha20 generator each time. A 10 Hz hour for 20 NPCs took 7 s in a debug build; step 14 measures it in release.
+- **Finding the others in a region** scans every awake gossiper per chat.
+
+**Not built:** witnessing an event changing a feeling (step 9), gossip waking a sleeper (step 11), and the missing-part report for an NPC that lacks a component the part needs.
+
+Tests: `engine/minds/tests/gossip.rs`.
 
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 

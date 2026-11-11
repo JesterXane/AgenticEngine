@@ -1,0 +1,901 @@
+//! Living Minds Phase 0 step 8: the gossip part. The gossip document, the blend and its bounds, one
+//! direction of a chat (`hear`), and the `socialize` system that draws who chats with whom.
+
+use engine_ecs::component::Component;
+use engine_ecs::entity::Entity;
+use engine_ecs::schedule::{IntoSystem, Schedule};
+use engine_ecs::world::World;
+use engine_minds::Part;
+use engine_minds::data::{DataError, WorldSchema};
+use engine_minds::entropy::{Entropy, EntropySettings, FixedEntropy, NpcStream};
+use engine_minds::feelings::GameTime;
+use engine_minds::geography::{Geography, RegionId};
+use engine_minds::gossip::{
+    Chat, ChattedAt, GossipSettings, GossipTally, Heard, Mind, blend, hear, socialize,
+};
+use engine_minds::known::{EntityNumber, EntityNumbers, KnownEntities};
+use engine_minds::places::{PlaceFeelings, PlaceTime, Whereabouts};
+use engine_minds::relationships::{Regard, Relationships};
+use engine_minds::start::StartState;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+const MILL: RegionId = RegionId(0);
+const MARKET: RegionId = RegionId(1);
+const HOME: RegionId = RegionId(2);
+
+/// A place feeling is kept to about 6 in 100,000, and a regard to 16 bits.
+const KEPT: f32 = 2.0e-4;
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() <= KEPT
+}
+
+fn geography() -> Geography {
+    Geography::parse(
+        r#"{
+            "regions": [ { "name": "mill" }, { "name": "market" }, { "name": "home" } ],
+            "links": [],
+            "place_feelings": { "rate_per_second": 0 }
+        }"#,
+    )
+    .unwrap()
+}
+
+/// Three regions, numbers 0 to 2, then room for 100 NPCs, the first five named.
+fn numbers() -> EntityNumbers {
+    let geography = geography();
+    let world = WorldSchema::parse(r#"{ "kinds": [ { "name": "npc", "max": 100 } ] }"#).unwrap();
+    let start = StartState::parse(
+        r#"{ "entities": { "npc": ["ada", "bob", "cyd", "dee", "eve"] } }"#,
+        &world,
+        &geography,
+    )
+    .unwrap();
+    EntityNumbers::new(&geography, &world, &start)
+}
+
+/// Place feelings that never fade, so a test reads exactly what gossip did.
+fn now() -> PlaceTime {
+    geography().at(0.0)
+}
+
+fn settings(text: &str) -> GossipSettings {
+    GossipSettings::parse(text).unwrap()
+}
+
+/// No noise, no chance: a listener takes half the gap from a speaker it fully trusts.
+fn plain() -> GossipSettings {
+    GossipSettings {
+        chats_per_hour: 1.0,
+        stranger_affection: 0.0,
+        stranger_trust: 0.0,
+        strength: 0.5,
+        noise: 0.0,
+        share_chance: 0.0,
+    }
+}
+
+fn entropy(seed: u64) -> Entropy {
+    Entropy::new(FixedEntropy::new(seed), EntropySettings::default()).unwrap()
+}
+
+fn has(errors: &[DataError], path: &str, part_of_message: &str) -> bool {
+    errors
+        .iter()
+        .any(|error| error.path == path && error.message.contains(part_of_message))
+}
+
+fn report(errors: &[DataError]) -> Vec<String> {
+    errors
+        .iter()
+        .map(|error| format!("{}: {}", error.path, error.message))
+        .collect()
+}
+
+struct Marker;
+impl Component for Marker {}
+
+/// `count` live entities, to stand for NPCs.
+fn people(count: usize) -> Vec<Entity> {
+    let mut world = World::new();
+    (0..count).map(|_| world.spawn(Marker)).collect()
+}
+
+/// One NPC's gossip state, owned, for the tests that call `hear` directly.
+struct Npc {
+    entity: Entity,
+    places: PlaceFeelings,
+    known: KnownEntities,
+    relationships: Relationships,
+    stream: NpcStream,
+}
+
+impl Npc {
+    fn new(entity: Entity, entropy: &mut Entropy) -> Npc {
+        Npc {
+            entity,
+            places: PlaceFeelings::default(),
+            known: KnownEntities::new(&numbers()),
+            relationships: Relationships::default(),
+            stream: entropy.new_stream(),
+        }
+    }
+
+    fn knows_region(&mut self, region: RegionId) {
+        self.known.learn(EntityNumber(u32::from(region.0)));
+    }
+
+    fn feels(&mut self, region: RegionId, feeling: f32) {
+        self.knows_region(region);
+        self.places.set(region, feeling, now());
+    }
+
+    fn feeling(&self, region: RegionId) -> f32 {
+        self.places.feeling(region, now())
+    }
+
+    fn trusts(&mut self, other: &Npc, trust: f32) {
+        self.relationships.set(
+            other.entity,
+            Regard {
+                trust,
+                ..Regard::default()
+            },
+        );
+    }
+
+    fn heard(&self) -> Heard {
+        Heard {
+            entity: self.entity,
+            places: self.places.clone(),
+            known: self.known.clone(),
+            relationships: Some(self.relationships.clone()),
+        }
+    }
+
+    /// This NPC listens to `speaker` once.
+    fn hears(&mut self, speaker: &Npc, settings: &GossipSettings, entropy: &Entropy) {
+        let numbers = numbers();
+        let chat = Chat {
+            settings,
+            numbers: &numbers,
+            time: now(),
+        };
+        let heard = speaker.heard();
+        let mut rng = entropy.rng(&mut self.stream);
+        let mut mind = Mind {
+            entity: self.entity,
+            places: &mut self.places,
+            known: &mut self.known,
+            relationships: Some(&mut self.relationships),
+        };
+        hear(&mut mind, &heard, &chat, &mut rng);
+    }
+}
+
+/// A witness who fears the mill, and a listener who knows of the mill and feels nothing.
+fn witness_and_listener(entropy: &mut Entropy) -> (Npc, Npc) {
+    let them = people(2);
+    let mut witness = Npc::new(them[0], entropy);
+    witness.feels(MILL, -0.8);
+    let mut listener = Npc::new(them[1], entropy);
+    listener.knows_region(MILL);
+    (witness, listener)
+}
+
+// --- the gossip document ---
+
+#[test]
+fn the_gossip_document_gives_six_values() {
+    let gossip = settings(
+        r#"{
+            "chats_per_hour": 2,
+            "stranger_affection": 0.05,
+            "stranger_trust": 0.1,
+            "strength": 0.5,
+            "noise": 0.3,
+            "share_chance": 0.25
+        }"#,
+    );
+    assert_eq!(gossip.chats_per_hour, 2.0);
+    assert_eq!(gossip.stranger_affection, 0.05);
+    assert_eq!(gossip.stranger_trust, 0.1);
+    assert_eq!(gossip.strength, 0.5);
+    assert_eq!(gossip.noise, 0.3);
+    assert_eq!(gossip.share_chance, 0.25);
+}
+
+/// No engine defaults: a game states its own values, and the harness tunes them.
+#[test]
+fn every_gossip_value_is_required() {
+    let errors = GossipSettings::parse("{}").unwrap_err();
+    for key in [
+        "chats_per_hour",
+        "stranger_affection",
+        "stranger_trust",
+        "strength",
+        "noise",
+        "share_chance",
+    ] {
+        assert!(has(&errors, key, "missing"), "{key}: {errors:?}");
+    }
+    assert_eq!(errors.len(), 6, "{:#?}", report(&errors));
+    assert!(errors.iter().all(|error| error.document == "gossip"));
+}
+
+#[test]
+fn every_gossip_value_has_to_be_in_range() {
+    let errors = GossipSettings::parse(
+        r#"{
+            "chats_per_hour": -1,
+            "stranger_affection": 1.5,
+            "stranger_trust": -0.1,
+            "strength": 2,
+            "noise": 1.01,
+            "share_chance": "often",
+            "volume": 11
+        }"#,
+    )
+    .unwrap_err();
+    assert!(has(&errors, "chats_per_hour", "0 or more"), "{errors:?}");
+    assert!(has(&errors, "stranger_affection", "0 to 1"), "{errors:?}");
+    assert!(has(&errors, "stranger_trust", "0 to 1"), "{errors:?}");
+    assert!(has(&errors, "strength", "0 to 1"), "{errors:?}");
+    assert!(has(&errors, "noise", "0 to 1"), "{errors:?}");
+    assert!(has(&errors, "share_chance", "0 to 1"), "{errors:?}");
+    assert!(has(&errors, "volume", "unknown"), "{errors:?}");
+    assert_eq!(errors.len(), 7, "{:#?}", report(&errors));
+}
+
+// --- the blend ---
+
+#[test]
+fn a_blend_moves_a_listener_toward_a_speaker_by_the_weight() {
+    assert_eq!(blend(0.0, 1.0, 0.5, 0.0, 0.3), 0.5);
+    assert_eq!(blend(0.2, -0.6, 0.25, 0.0, -0.9), 0.0);
+    assert_eq!(blend(0.4, -0.6, 0.0, 0.5, 1.0), 0.4, "no weight, no change");
+    assert_eq!(
+        blend(0.4, -0.6, 1.0, 0.0, 0.0),
+        -0.6,
+        "full weight is the speaker's"
+    );
+}
+
+/// The noise scales how much of the gap is taken: overstated at +1, understated at −1.
+#[test]
+fn noise_scales_the_share_of_the_gap_taken() {
+    assert_eq!(blend(0.0, 1.0, 0.5, 0.5, 1.0), 0.75);
+    assert_eq!(blend(0.0, 1.0, 0.5, 0.5, -1.0), 0.25);
+    assert_eq!(blend(0.0, 1.0, 0.5, 0.5, 0.0), 0.5);
+}
+
+#[test]
+fn two_who_agree_stay_settled_whatever_the_noise() {
+    for u in [-1.0, -0.3, 0.0, 0.9] {
+        assert_eq!(blend(-0.7, -0.7, 1.0, 1.0, u), -0.7);
+    }
+}
+
+/// Gate 0's check, gossip blending stays within bounds: a result lies between the listener's
+/// value and the speaker's, passing the speaker's by no more than the noise's share of the gap.
+#[test]
+fn a_blend_stays_within_its_bounds() {
+    let mut entropy = entropy(21);
+    let mut stream = entropy.new_stream();
+    let mut rng = entropy.rng(&mut stream);
+    for _ in 0..20_000 {
+        let listener = rng.unit_f32() * 2.0 - 1.0;
+        let speaker = rng.unit_f32() * 2.0 - 1.0;
+        let weight = rng.unit_f32();
+        let noise = rng.unit_f32();
+        let u = rng.unit_f32() * 2.0 - 1.0;
+        let result = blend(listener, speaker, weight, noise, u);
+        let furthest = speaker + noise * (speaker - listener);
+        let (low, high) = (listener.min(furthest), listener.max(furthest));
+        assert!(
+            (low - 1.0e-6..=high + 1.0e-6).contains(&result),
+            "{listener} toward {speaker}, weight {weight}, noise {noise}, u {u}: {result}"
+        );
+    }
+}
+
+// --- one direction of a chat ---
+
+#[test]
+fn a_fully_trusted_speaker_closes_strength_of_the_gap() {
+    let mut entropy = entropy(1);
+    let (witness, mut listener) = witness_and_listener(&mut entropy);
+    listener.trusts(&witness, 1.0);
+    listener.hears(&witness, &plain(), &entropy);
+    assert!(
+        close(listener.feeling(MILL), -0.4),
+        "{}",
+        listener.feeling(MILL)
+    );
+    assert!(close(witness.feeling(MILL), -0.8), "hearing is one way");
+}
+
+/// The spec's scenario: who hears of the attack avoids the mill less than who saw it.
+#[test]
+fn a_listener_fears_less_than_the_witness_however_often_it_hears() {
+    let mut entropy = entropy(1);
+    let (witness, mut listener) = witness_and_listener(&mut entropy);
+    listener.trusts(&witness, 0.6);
+    for _ in 0..50 {
+        listener.hears(&witness, &plain(), &entropy);
+        assert!(listener.feeling(MILL) > witness.feeling(MILL) - KEPT);
+    }
+    assert!(
+        listener.feeling(MILL) < -0.7,
+        "it comes to nearly the witness's fear"
+    );
+}
+
+#[test]
+fn a_speaker_is_believed_as_far_as_it_is_trusted() {
+    let mut entropy = entropy(1);
+    let (witness, mut listener) = witness_and_listener(&mut entropy);
+    listener.trusts(&witness, 0.5);
+    listener.hears(&witness, &plain(), &entropy);
+    // weight = strength 0.5 x trust 0.5.
+    assert!(
+        close(listener.feeling(MILL), -0.2),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+#[test]
+fn a_stranger_is_believed_as_far_as_the_floor() {
+    let mut entropy = entropy(1);
+    let (witness, mut listener) = witness_and_listener(&mut entropy);
+    let mut with_floor = plain();
+    with_floor.stranger_trust = 0.2;
+    listener.hears(&witness, &with_floor, &entropy);
+    assert!(
+        close(listener.feeling(MILL), -0.08),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+/// With a floor of 0 the rule is the spec's sentence: nothing is taken from the untrusted.
+#[test]
+fn with_no_floor_a_stranger_changes_nothing() {
+    let mut entropy = entropy(1);
+    let (witness, mut listener) = witness_and_listener(&mut entropy);
+    let before = listener.stream.clone();
+    listener.hears(&witness, &plain(), &entropy);
+    assert_eq!(listener.feeling(MILL), 0.0);
+    assert_eq!(listener.stream, before, "and nothing is drawn");
+}
+
+#[test]
+fn trust_above_the_floor_is_used_as_it_is() {
+    let mut entropy = entropy(1);
+    let (witness, mut listener) = witness_and_listener(&mut entropy);
+    let mut with_floor = plain();
+    with_floor.stranger_trust = 0.2;
+    listener.trusts(&witness, 1.0);
+    listener.hears(&witness, &with_floor, &entropy);
+    assert!(
+        close(listener.feeling(MILL), -0.4),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+/// A speaker says nothing about a place it has never heard of, whatever it somehow feels.
+#[test]
+fn a_speaker_passes_on_nothing_about_a_place_it_does_not_know() {
+    let mut entropy = entropy(1);
+    let them = people(2);
+    let mut speaker = Npc::new(them[0], &mut entropy);
+    speaker.places.set(MILL, -0.8, now());
+    let mut listener = Npc::new(them[1], &mut entropy);
+    listener.knows_region(MILL);
+    listener.feels(HOME, 0.6);
+    listener.trusts(&speaker, 1.0);
+    listener.hears(&speaker, &plain(), &entropy);
+    assert_eq!(listener.feeling(MILL), 0.0);
+    // And the speaker's ignorance of the listener's home doesn't dilute the listener's comfort.
+    assert!(close(listener.feeling(HOME), 0.6));
+}
+
+/// A listener can't come to fear a place it has never heard of.
+#[test]
+fn a_listener_takes_no_feeling_about_a_place_it_was_not_told_of() {
+    let mut entropy = entropy(1);
+    let them = people(2);
+    let mut witness = Npc::new(them[0], &mut entropy);
+    witness.feels(MILL, -0.8);
+    let mut listener = Npc::new(them[1], &mut entropy);
+    listener.trusts(&witness, 1.0);
+    listener.hears(&witness, &plain(), &entropy);
+    assert!(!listener.known.knows(EntityNumber(0)), "share_chance is 0");
+    assert_eq!(listener.feeling(MILL), 0.0);
+}
+
+#[test]
+fn a_listener_told_of_a_place_learns_it_and_takes_the_feeling() {
+    let mut entropy = entropy(1);
+    let them = people(2);
+    let mut witness = Npc::new(them[0], &mut entropy);
+    witness.feels(MILL, -0.8);
+    let mut listener = Npc::new(them[1], &mut entropy);
+    listener.trusts(&witness, 1.0);
+    let mut telling = plain();
+    telling.share_chance = 1.0;
+    listener.hears(&witness, &telling, &entropy);
+    assert!(listener.known.knows(EntityNumber(0)));
+    assert!(
+        close(listener.feeling(MILL), -0.4),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+/// Known entities spread to strangers too: knowing of something needs no trust.
+#[test]
+fn everything_a_speaker_knows_is_passed_on_at_a_chance_of_one() {
+    let mut entropy = entropy(1);
+    let them = people(2);
+    let mut speaker = Npc::new(them[0], &mut entropy);
+    for number in [0, 2, 3, 7, 50, 102] {
+        speaker.known.learn(EntityNumber(number));
+    }
+    let mut listener = Npc::new(them[1], &mut entropy);
+    let mut telling = plain();
+    telling.share_chance = 1.0;
+    listener.hears(&speaker, &telling, &entropy);
+    assert_eq!(listener.known, speaker.known);
+}
+
+#[test]
+fn about_the_share_chance_of_what_a_speaker_knows_is_passed_on() {
+    let mut entropy = entropy(5);
+    let them = people(2);
+    let mut speaker = Npc::new(them[0], &mut entropy);
+    for number in 3..103 {
+        speaker.known.learn(EntityNumber(number));
+    }
+    let mut listener = Npc::new(them[1], &mut entropy);
+    let mut telling = plain();
+    telling.share_chance = 0.25;
+    listener.hears(&speaker, &telling, &entropy);
+    let learned = listener.known.count();
+    assert!(
+        (12..=40).contains(&learned),
+        "{learned} of 100 at a chance of 0.25"
+    );
+    // One draw for each entity the speaker knew and the listener didn't.
+    assert_eq!(listener.stream.position(), 100);
+}
+
+#[test]
+fn nothing_a_listener_knows_is_unlearned() {
+    let mut entropy = entropy(1);
+    let them = people(2);
+    let speaker = Npc::new(them[0], &mut entropy);
+    let mut listener = Npc::new(them[1], &mut entropy);
+    listener.knows_region(HOME);
+    let mut telling = plain();
+    telling.share_chance = 1.0;
+    listener.hears(&speaker, &telling, &entropy);
+    assert!(listener.known.knows(EntityNumber(2)));
+}
+
+// --- regard for others ---
+
+fn regard(trust: f32, affection: f32, fear: f32) -> Regard {
+    Regard {
+        trust,
+        affection,
+        fear,
+    }
+}
+
+#[test]
+fn regard_for_someone_both_know_moves_toward_the_speakers() {
+    let mut entropy = entropy(1);
+    let them = people(3);
+    let cyd = them[2];
+    let mut speaker = Npc::new(them[0], &mut entropy);
+    speaker.relationships.set(cyd, regard(0.1, 0.2, 0.9));
+    let mut listener = Npc::new(them[1], &mut entropy);
+    listener.relationships.set(cyd, regard(0.7, 0.6, 0.1));
+    listener.trusts(&speaker, 1.0);
+    listener.hears(&speaker, &plain(), &entropy);
+
+    let now_felt = listener.relationships.toward(cyd).unwrap();
+    assert!(close(now_felt.trust, 0.4), "{now_felt:?}");
+    assert!(close(now_felt.affection, 0.4), "{now_felt:?}");
+    assert!(close(now_felt.fear, 0.5), "{now_felt:?}");
+    assert_eq!(
+        speaker.relationships.toward(cyd),
+        Some(kept(regard(0.1, 0.2, 0.9)))
+    );
+}
+
+/// What a 16-bit slot gives back for a regard that was set.
+fn kept(regard: Regard) -> Regard {
+    let mut relationships = Relationships::default();
+    let someone = people(1)[0];
+    relationships.set(someone, regard);
+    relationships.toward(someone).unwrap()
+}
+
+/// Gossip never opens a relationship slot, so it never evicts one.
+#[test]
+fn hearing_of_someone_unknown_opens_no_slot() {
+    let mut entropy = entropy(1);
+    let them = people(3);
+    let cyd = them[2];
+    let mut speaker = Npc::new(them[0], &mut entropy);
+    speaker.relationships.set(cyd, regard(0.1, 0.2, 0.9));
+    let mut listener = Npc::new(them[1], &mut entropy);
+    listener.trusts(&speaker, 1.0);
+    listener.hears(&speaker, &plain(), &entropy);
+    assert_eq!(listener.relationships.toward(cyd), None);
+    assert_eq!(
+        listener.relationships.len(),
+        1,
+        "only its trust in the speaker"
+    );
+}
+
+/// The speaker's view of the listener, and the listener's of the speaker, aren't third parties.
+#[test]
+fn how_the_two_regard_each_other_is_not_gossiped() {
+    let mut entropy = entropy(1);
+    let them = people(2);
+    let mut speaker = Npc::new(them[0], &mut entropy);
+    let mut listener = Npc::new(them[1], &mut entropy);
+    speaker
+        .relationships
+        .set(listener.entity, regard(0.0, 0.0, 1.0));
+    speaker
+        .relationships
+        .set(speaker.entity, regard(1.0, 1.0, 0.0));
+    listener
+        .relationships
+        .set(speaker.entity, regard(1.0, 0.5, 0.0));
+    listener
+        .relationships
+        .set(listener.entity, regard(0.3, 0.3, 0.3));
+    let before = listener.relationships.clone();
+    listener.hears(&speaker, &plain(), &entropy);
+    assert_eq!(listener.relationships, before);
+}
+
+#[test]
+fn a_listener_with_no_relationships_part_still_hears_of_places() {
+    let mut entropy = entropy(1);
+    let (witness, mut listener) = witness_and_listener(&mut entropy);
+    let mut with_floor = plain();
+    with_floor.stranger_trust = 1.0;
+    let numbers = numbers();
+    let chat = Chat {
+        settings: &with_floor,
+        numbers: &numbers,
+        time: now(),
+    };
+    let mut heard = witness.heard();
+    heard.relationships = None;
+    let mut rng = entropy.rng(&mut listener.stream);
+    let mut mind = Mind {
+        entity: listener.entity,
+        places: &mut listener.places,
+        known: &mut listener.known,
+        relationships: None,
+    };
+    hear(&mut mind, &heard, &chat, &mut rng);
+    drop(rng);
+    assert!(
+        close(listener.feeling(MILL), -0.4),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+/// At full strength and full noise a result can pass the speaker's value, and still stays in range.
+#[test]
+fn everything_stays_in_range_under_the_loudest_gossip() {
+    let mut entropy = entropy(8);
+    let them = people(3);
+    let cyd = them[2];
+    let loud = GossipSettings {
+        chats_per_hour: 1.0,
+        stranger_affection: 1.0,
+        stranger_trust: 1.0,
+        strength: 1.0,
+        noise: 1.0,
+        share_chance: 1.0,
+    };
+    let mut a = Npc::new(them[0], &mut entropy);
+    let mut b = Npc::new(them[1], &mut entropy);
+    a.feels(MILL, -1.0);
+    a.feels(HOME, 1.0);
+    b.feels(MILL, 1.0);
+    b.feels(MARKET, -1.0);
+    a.relationships.set(cyd, regard(1.0, 0.0, 1.0));
+    b.relationships.set(cyd, regard(0.0, 1.0, 0.0));
+    for _ in 0..200 {
+        a.hears(&b, &loud, &entropy);
+        b.hears(&a, &loud, &entropy);
+        for npc in [&a, &b] {
+            for region in [MILL, MARKET, HOME] {
+                assert!((-1.0..=1.0).contains(&npc.feeling(region)));
+            }
+            let felt = npc.relationships.toward(cyd).unwrap();
+            for value in [felt.trust, felt.affection, felt.fear] {
+                assert!((0.0..=1.0).contains(&value), "{felt:?}");
+            }
+        }
+    }
+}
+
+// --- the socialize system ---
+
+/// A village: its resources, the gossip system, and nobody yet.
+fn village(gossip: GossipSettings, seed: u64) -> (World, Schedule) {
+    let mut world = World::new();
+    world.insert_resource(GameTime { seconds: 0.0 });
+    world.insert_resource(gossip);
+    world.insert_resource(geography());
+    world.insert_resource(numbers());
+    world.insert_resource(entropy(seed));
+    world.insert_resource(GossipTally::default());
+    let mut schedule = Schedule::new();
+    schedule.add(socialize.in_set(Part::Gossip.set_name()));
+    schedule.build(&mut world).unwrap();
+    (world, schedule)
+}
+
+/// Spawns an NPC with the whole gossip part, in `region`, knowing of that region.
+fn villager(world: &mut World, region: RegionId) -> Entity {
+    let numbers = numbers();
+    let mut known = KnownEntities::new(&numbers);
+    known.learn(numbers.of_region(region).unwrap());
+    let stream = world.resource_mut::<Entropy>().unwrap().new_stream();
+    world.spawn((
+        Whereabouts(region),
+        ChattedAt(0.0),
+        stream,
+        PlaceFeelings::default(),
+        known,
+        Relationships::default(),
+    ))
+}
+
+fn fear_the_mill(world: &mut World, npc: Entity, fear: f32) {
+    world
+        .get_mut::<KnownEntities>(npc)
+        .unwrap()
+        .learn(EntityNumber(0));
+    world
+        .get_mut::<PlaceFeelings>(npc)
+        .unwrap()
+        .set(MILL, fear, now());
+}
+
+fn mill_feeling(world: &World, npc: Entity) -> f32 {
+    world
+        .get::<PlaceFeelings>(npc)
+        .unwrap()
+        .feeling(MILL, now())
+}
+
+fn run_for(world: &mut World, schedule: &mut Schedule, seconds: f64, tick: f64) {
+    let start = world.resource::<GameTime>().unwrap().seconds;
+    let ticks = (seconds / tick).round() as u32;
+    for step in 1..=ticks {
+        world.resource_mut::<GameTime>().unwrap().seconds = start + f64::from(step) * tick;
+        schedule.run(world);
+    }
+}
+
+fn chats(world: &World) -> u64 {
+    world.resource::<GossipTally>().unwrap().chats
+}
+
+/// Talkative strangers who believe each other a little and tell everything they know.
+fn talkative() -> GossipSettings {
+    GossipSettings {
+        chats_per_hour: 6.0,
+        stranger_affection: 0.5,
+        stranger_trust: 0.3,
+        strength: 0.5,
+        noise: 0.2,
+        share_chance: 1.0,
+    }
+}
+
+/// The showcase's heart: fear of the mill reaches someone who never saw the wolf.
+#[test]
+fn fear_spreads_from_a_witness_to_someone_in_the_same_region() {
+    let (mut world, mut schedule) = village(talkative(), 3);
+    let witness = villager(&mut world, MARKET);
+    let listener = villager(&mut world, MARKET);
+    fear_the_mill(&mut world, witness, -0.9);
+    assert!(
+        !world
+            .get::<KnownEntities>(listener)
+            .unwrap()
+            .knows(EntityNumber(0))
+    );
+
+    run_for(&mut world, &mut schedule, 4.0 * 3600.0, 10.0);
+
+    assert!(chats(&world) > 0);
+    assert!(
+        world
+            .get::<KnownEntities>(listener)
+            .unwrap()
+            .knows(EntityNumber(0))
+    );
+    let (heard, saw) = (
+        mill_feeling(&world, listener),
+        mill_feeling(&world, witness),
+    );
+    assert!(heard < -0.1, "the listener fears the mill: {heard}");
+    assert!(saw < -0.1, "the witness still does: {saw}");
+}
+
+#[test]
+fn npcs_in_different_regions_never_chat() {
+    let (mut world, mut schedule) = village(talkative(), 3);
+    let witness = villager(&mut world, MARKET);
+    let far_away = villager(&mut world, HOME);
+    fear_the_mill(&mut world, witness, -0.9);
+    run_for(&mut world, &mut schedule, 4.0 * 3600.0, 10.0);
+    assert_eq!(chats(&world), 0);
+    assert_eq!(mill_feeling(&world, far_away), 0.0);
+    assert!(
+        !world
+            .get::<KnownEntities>(far_away)
+            .unwrap()
+            .knows(EntityNumber(0))
+    );
+}
+
+#[test]
+fn a_chat_rate_of_zero_means_no_gossip() {
+    let mut silent = talkative();
+    silent.chats_per_hour = 0.0;
+    let (mut world, mut schedule) = village(silent, 3);
+    let witness = villager(&mut world, MARKET);
+    let listener = villager(&mut world, MARKET);
+    fear_the_mill(&mut world, witness, -0.9);
+    run_for(&mut world, &mut schedule, 24.0 * 3600.0, 60.0);
+    assert_eq!(chats(&world), 0);
+    assert_eq!(mill_feeling(&world, listener), 0.0);
+}
+
+/// With strangers weighted at 0, an NPC only starts chats with those it has affection for.
+#[test]
+fn a_partner_is_drawn_by_affection() {
+    let mut choosy = talkative();
+    choosy.stranger_affection = 0.0;
+    let (mut world, mut schedule) = village(choosy, 3);
+    let witness = villager(&mut world, MARKET);
+    let friend = villager(&mut world, MARKET);
+    let stranger = villager(&mut world, MARKET);
+    fear_the_mill(&mut world, witness, -0.9);
+    world
+        .get_mut::<Relationships>(witness)
+        .unwrap()
+        .set(friend, regard(0.0, 1.0, 0.0));
+
+    run_for(&mut world, &mut schedule, 4.0 * 3600.0, 10.0);
+
+    assert!(chats(&world) > 0);
+    assert!(
+        mill_feeling(&world, friend) < -0.05,
+        "{}",
+        mill_feeling(&world, friend)
+    );
+    assert_eq!(mill_feeling(&world, stranger), 0.0);
+    assert!(
+        !world
+            .get::<KnownEntities>(stranger)
+            .unwrap()
+            .knows(EntityNumber(0))
+    );
+}
+
+/// The clock is in game time, so a crowd ticked every minute chats about as much as one ticked
+/// once a second, the Mid and Far tiers' rates: 20 NPCs at 6 chats an hour each start about 120
+/// chats in an hour. (A 10 Hz run of the same hour passed too, and took 7 s in a debug build.)
+#[test]
+fn the_amount_of_gossip_does_not_depend_on_the_tick_rate() {
+    let count = |tick: f64| -> u64 {
+        let (mut world, mut schedule) = village(talkative(), 11);
+        for _ in 0..20 {
+            villager(&mut world, MARKET);
+        }
+        run_for(&mut world, &mut schedule, 3600.0, tick);
+        chats(&world)
+    };
+    let (fast, slow) = (count(1.0), count(60.0));
+    assert!((75..=165).contains(&fast), "ticked every second: {fast}");
+    assert!((75..=165).contains(&slow), "ticked every 60 s: {slow}");
+}
+
+#[test]
+fn an_npc_alone_in_its_region_has_nobody_to_chat_with() {
+    let (mut world, mut schedule) = village(talkative(), 3);
+    let hermit = villager(&mut world, HOME);
+    run_for(&mut world, &mut schedule, 3600.0, 60.0);
+    assert_eq!(chats(&world), 0);
+    assert_eq!(world.get::<ChattedAt>(hermit), Some(&ChattedAt(3600.0)));
+}
+
+/// A Far mind sleeps: it starts no chat and isn't drawn as a partner.
+#[test]
+fn a_sleeping_npc_neither_chats_nor_is_chosen() {
+    let (mut world, mut schedule) = village(talkative(), 3);
+    let witness = villager(&mut world, MARKET);
+    let sleeper = villager(&mut world, MARKET);
+    fear_the_mill(&mut world, witness, -0.9);
+    world.sleep(sleeper);
+    run_for(&mut world, &mut schedule, 4.0 * 3600.0, 60.0);
+    assert_eq!(chats(&world), 0);
+    assert_eq!(mill_feeling(&world, sleeper), 0.0);
+}
+
+#[test]
+fn the_same_fixed_entropy_gives_the_same_village() {
+    let run = |seed: u64| -> (u64, Vec<f32>) {
+        let (mut world, mut schedule) = village(talkative(), seed);
+        let npcs: Vec<Entity> = (0..12).map(|_| villager(&mut world, MARKET)).collect();
+        fear_the_mill(&mut world, npcs[0], -0.9);
+        run_for(&mut world, &mut schedule, 2.0 * 3600.0, 10.0);
+        let feelings = npcs.iter().map(|&npc| mill_feeling(&world, npc)).collect();
+        (chats(&world), feelings)
+    };
+    assert_eq!(run(4), run(4));
+    assert_ne!(run(4), run(5));
+}
+
+/// Gate 0's check in a whole village: after a day of the loudest gossip, every feeling is in range.
+#[test]
+fn a_village_of_loud_gossips_stays_in_range() {
+    let loud = GossipSettings {
+        chats_per_hour: 30.0,
+        stranger_affection: 1.0,
+        stranger_trust: 1.0,
+        strength: 1.0,
+        noise: 1.0,
+        share_chance: 1.0,
+    };
+    let (mut world, mut schedule) = village(loud, 9);
+    let npcs: Vec<Entity> = (0..10).map(|_| villager(&mut world, MARKET)).collect();
+    fear_the_mill(&mut world, npcs[0], -1.0);
+    fear_the_mill(&mut world, npcs[1], 1.0);
+    run_for(&mut world, &mut schedule, 24.0 * 3600.0, 60.0);
+    assert!(chats(&world) > 1_000);
+    for &npc in &npcs {
+        let feeling = mill_feeling(&world, npc);
+        assert!((-1.0..=1.0).contains(&feeling), "{feeling}");
+    }
+}
+
+#[test]
+fn a_schedule_without_the_parts_resources_says_which_are_missing() {
+    let mut world = World::new();
+    let mut schedule = Schedule::new();
+    schedule.add(socialize.in_set(Part::Gossip.set_name()));
+    let problems = format!("{:?}", schedule.build(&mut world).unwrap_err());
+    for resource in [
+        "GameTime",
+        "GossipSettings",
+        "Geography",
+        "EntityNumbers",
+        "Entropy",
+        "GossipTally",
+    ] {
+        assert!(problems.contains(resource), "{resource}: {problems}");
+    }
+}

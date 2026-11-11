@@ -149,3 +149,10 @@ impl PlaceFeelings {
         self.epoch = now;
     }
 }
+
+/// The region an NPC is in. A component the game keeps up to date; gossip, and later perception
+/// and decisions, read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Whereabouts(pub RegionId);
+
+impl Component for Whereabouts {}

@@ -18,6 +18,7 @@ pub mod data;
 pub mod entropy;
 pub mod feelings;
 pub mod geography;
+pub mod gossip;
 pub mod known;
 mod part;
 pub mod places;

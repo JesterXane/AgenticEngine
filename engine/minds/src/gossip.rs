@@ -1,0 +1,399 @@
+//! The gossip part: feelings and knowledge passing between NPCs that meet.
+//!
+//! Decided Nov 10 and 11 (`DECISIONS.md`, "Living Minds gossip, step 8"). Each tick, for each
+//! awake NPC:
+//! 1. **A chat clock.** The game time since its last gossip tick decides whether it starts a chat:
+//!    chance = 1 − e^(−rate × time), one chat at most. The amount of gossip so doesn't depend on
+//!    how often an NPC is ticked.
+//! 2. **A partner by affection.** The partner is drawn from the other NPCs in its region, each
+//!    weighted by the NPC's affection for them, or by `stranger_affection` if that is higher.
+//! 3. **An exchange both ways,** from what each felt beforehand ([`hear`], once each way).
+//!
+//! One direction, a speaker to a listener:
+//! - **Knowledge:** each entity the speaker knows and the listener doesn't is passed on with
+//!   chance `share_chance`.
+//! - **Weight:** `strength` × the listener's trust in the speaker, or `stranger_trust` if higher.
+//! - **Places:** for each region both now know, the listener's feeling moves toward the speaker's
+//!   ([`blend`]).
+//! - **Regard for others:** for each third NPC both already hold a relationship with, the
+//!   listener's trust, affection and fear move toward the speaker's the same way. Gossip never
+//!   opens a relationship slot, so it never evicts one.
+//!
+//! Every draw comes from the NPC it happens to: the starter's stream for the clock and the
+//! partner, the listener's for what it hears.
+//!
+//! The part's set is [`Part::Gossip`](crate::Part::Gossip). Details: `docs/spec/minds.md`.
+
+use engine_core::json::Json;
+use engine_core::math;
+use engine_ecs::component::Component;
+use engine_ecs::entity::Entity;
+use engine_ecs::query::Query;
+use engine_ecs::schedule::{Res, ResMut};
+
+use crate::data::{DataError, Report, number};
+use crate::entropy::{Entropy, NpcRng, NpcStream};
+use crate::feelings::GameTime;
+use crate::geography::{Geography, MAX_REGIONS, RegionId};
+use crate::known::{EntityNumbers, KnownEntities};
+use crate::places::{PlaceFeelings, PlaceTime, Whereabouts};
+use crate::relationships::{Regard, Relationships};
+
+/// The gossip document: a game's own values for how gossip runs. A resource.
+///
+/// ```json
+/// {
+///   "chats_per_hour": 2,
+///   "stranger_affection": 0.05,
+///   "stranger_trust": 0.1,
+///   "strength": 0.5,
+///   "noise": 0.3,
+///   "share_chance": 0.25
+/// }
+/// ```
+///
+/// Every value is required: there are no engine defaults.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GossipSettings {
+    /// Chats an NPC starts per game hour, 0 or more.
+    pub chats_per_hour: f64,
+    /// The weight of an NPC the starter has no affection for, when drawing a partner. 0 to 1.
+    pub stranger_affection: f32,
+    /// The least a speaker is believed, whatever the listener's trust in it. 0 to 1; at 0 nothing
+    /// is taken from the untrusted.
+    pub stranger_trust: f32,
+    /// The share of the gap a fully trusted speaker closes. 0 to 1.
+    pub strength: f32,
+    /// How far that share may be off, each way, as a fraction of it. 0 to 1.
+    pub noise: f32,
+    /// The chance each entity a speaker knows and a listener doesn't is passed on. 0 to 1.
+    pub share_chance: f32,
+}
+
+impl GossipSettings {
+    /// Reads the `gossip` document, or returns every problem in it.
+    pub fn parse(text: &str) -> Result<GossipSettings, Vec<DataError>> {
+        const KEYS: [&str; 6] = [
+            "chats_per_hour",
+            "stranger_affection",
+            "stranger_trust",
+            "strength",
+            "noise",
+            "share_chance",
+        ];
+        let mut report = Report::new("gossip");
+        let mut settings = GossipSettings {
+            chats_per_hour: 0.0,
+            stranger_affection: 0.0,
+            stranger_trust: 0.0,
+            strength: 0.0,
+            noise: 0.0,
+            share_chance: 0.0,
+        };
+        if let Some(Json::Object(members)) = report.document(text) {
+            report.keys("", &members, &KEYS);
+            if let Some(value) = report.required("", &members, "chats_per_hour") {
+                match number(value).filter(|&rate| rate >= 0.0) {
+                    Some(rate) => settings.chats_per_hour = rate,
+                    None => report.error(
+                        "chats_per_hour",
+                        format!("has to be a number, 0 or more, and is {}", value.to_text()),
+                    ),
+                }
+            }
+            let mut unit = |key: &str, into: &mut f32| {
+                if let Some(value) = report.required("", &members, key) {
+                    match number(value).filter(|unit| (0.0..=1.0).contains(unit)) {
+                        Some(unit) => *into = unit as f32,
+                        None => report.error(
+                            key,
+                            format!("has to be a number from 0 to 1, and is {}", value.to_text()),
+                        ),
+                    }
+                }
+            };
+            unit("stranger_affection", &mut settings.stranger_affection);
+            unit("stranger_trust", &mut settings.stranger_trust);
+            unit("strength", &mut settings.strength);
+            unit("noise", &mut settings.noise);
+            unit("share_chance", &mut settings.share_chance);
+        }
+        report.finish(settings)
+    }
+}
+
+/// A listener's value after hearing a speaker's: it closes `weight × (1 + u × noise)` of the gap.
+///
+/// `u` is a draw from −1 to 1, so the noise overstates or understates what is taken, and two who
+/// agree stay where they are. With `weight` and `noise` from 0 to 1, the result lies between the
+/// listener's value and the speaker's, passing the speaker's by at most `noise` of the gap.
+pub fn blend(listener: f32, speaker: f32, weight: f32, noise: f32, u: f32) -> f32 {
+    listener + (speaker - listener) * weight * (1.0 + u * noise)
+}
+
+/// The game time an NPC's chat clock last ran. A component; an NPC without it doesn't gossip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChattedAt(pub f64);
+
+impl Component for ChattedAt {}
+
+/// How many chats have happened. A resource, for the harness and for tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GossipTally {
+    /// Chats since the resource was made, each counted once.
+    pub chats: u64,
+}
+
+/// What a speaker brings to a chat: its state as it was beforehand.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heard {
+    /// The speaker.
+    pub entity: Entity,
+    /// How it feels about places.
+    pub places: PlaceFeelings,
+    /// What it has heard of.
+    pub known: KnownEntities,
+    /// How it regards others, if it has the relationships part.
+    pub relationships: Option<Relationships>,
+}
+
+/// A listener in a chat: the parts of it that hearing can change.
+pub struct Mind<'a> {
+    /// The listener.
+    pub entity: Entity,
+    /// How it feels about places.
+    pub places: &'a mut PlaceFeelings,
+    /// What it has heard of.
+    pub known: &'a mut KnownEntities,
+    /// How it regards others, if it has the relationships part.
+    pub relationships: Option<&'a mut Relationships>,
+}
+
+/// What a chat happens under: the game's gossip values, its entity numbers, and the time.
+pub struct Chat<'a> {
+    /// The gossip document.
+    pub settings: &'a GossipSettings,
+    /// The game's entity numbers, which say which numbers are regions.
+    pub numbers: &'a EntityNumbers,
+    /// The game time, with the rate place feelings fade at.
+    pub time: PlaceTime,
+}
+
+/// A draw from −1 to 1.
+fn signed(rng: &mut NpcRng<'_>) -> f32 {
+    rng.unit_f32() * 2.0 - 1.0
+}
+
+/// One direction of a chat: `listener` hears `speaker`. Every draw is from `rng`, the listener's.
+///
+/// Knowledge passes whatever the trust; feelings and regard pass only at a weight above zero.
+pub fn hear(listener: &mut Mind<'_>, speaker: &Heard, chat: &Chat<'_>, rng: &mut NpcRng<'_>) {
+    let settings = chat.settings;
+
+    // Knowledge: each entity the speaker knows and the listener doesn't, at the share chance.
+    if settings.share_chance > 0.0 {
+        for number in speaker.known.iter() {
+            if !listener.known.knows(number)
+                && (settings.share_chance >= 1.0 || rng.unit_f32() < settings.share_chance)
+            {
+                listener.known.learn(number);
+            }
+        }
+    }
+
+    let trust = listener
+        .relationships
+        .as_deref()
+        .and_then(|relationships| relationships.toward(speaker.entity))
+        .map_or(0.0, |regard| regard.trust);
+    let weight = settings.strength * trust.max(settings.stranger_trust);
+    if weight <= 0.0 {
+        return;
+    }
+
+    // Places: each region both now know.
+    for index in 0..MAX_REGIONS {
+        let region = RegionId(index as u8);
+        let Some(number) = chat.numbers.of_region(region) else {
+            break;
+        };
+        if !speaker.known.knows(number) || !listener.known.knows(number) {
+            continue;
+        }
+        let said = speaker.places.feeling(region, chat.time);
+        let felt = listener.places.feeling(region, chat.time);
+        if said != felt {
+            let heard = blend(felt, said, weight, settings.noise, signed(rng));
+            listener.places.set(region, heard, chat.time);
+        }
+    }
+
+    // Regard for others: each third NPC both already hold a relationship with.
+    let (Some(mine), Some(theirs)) = (
+        listener.relationships.as_deref_mut(),
+        &speaker.relationships,
+    ) else {
+        return;
+    };
+    let shared: Vec<(Entity, Regard, Regard)> = mine
+        .iter()
+        .filter(|&(other, _)| other != speaker.entity && other != listener.entity)
+        .filter_map(|(other, felt)| theirs.toward(other).map(|said| (other, felt, said)))
+        .collect();
+    for (other, felt, said) in shared {
+        if felt == said {
+            continue;
+        }
+        let u = signed(rng);
+        let toward = |felt: f32, said: f32| blend(felt, said, weight, settings.noise, u);
+        mine.set(
+            other,
+            Regard {
+                trust: toward(felt.trust, said.trust),
+                affection: toward(felt.affection, said.affection),
+                fear: toward(felt.fear, said.fear),
+            },
+        );
+    }
+}
+
+/// An NPC's whole gossip state, as the system's query reaches it.
+type Gossiper<'a> = (
+    Entity,
+    &'a Whereabouts,
+    &'a mut ChattedAt,
+    &'a mut NpcStream,
+    &'a mut PlaceFeelings,
+    &'a mut KnownEntities,
+    Option<&'a mut Relationships>,
+);
+
+/// Runs every awake NPC's chat clock and the chats that start.
+///
+/// A game adds it to a step phase, in the gossip set:
+/// `socialize.in_set(Part::Gossip.set_name())`. It needs the [`GameTime`], [`GossipSettings`],
+/// [`Geography`], [`EntityNumbers`], [`Entropy`] and [`GossipTally`] resources. An NPC gossips if
+/// it has [`Whereabouts`], [`ChattedAt`], [`NpcStream`], [`PlaceFeelings`] and [`KnownEntities`];
+/// [`Relationships`] is optional. A sleeping NPC starts no chat and isn't drawn as a partner.
+pub fn socialize(
+    time: Res<GameTime>,
+    settings: Res<GossipSettings>,
+    geography: Res<Geography>,
+    numbers: Res<EntityNumbers>,
+    entropy: Res<Entropy>,
+    mut tally: ResMut<GossipTally>,
+    mut npcs: Query<Gossiper<'_>>,
+) {
+    let now = time.seconds;
+    if now.is_nan() {
+        return;
+    }
+    let rate_per_second = settings.chats_per_hour / 3600.0;
+
+    // Every awake gossiper and its region, and those whose clock starts a chat this tick.
+    let mut present: Vec<(Entity, RegionId)> = Vec::new();
+    let mut starters: Vec<(Entity, RegionId)> = Vec::new();
+    npcs.for_each(|(entity, whereabouts, chatted, stream, _, _, _)| {
+        present.push((entity, whereabouts.0));
+        let seconds = now - chatted.0;
+        chatted.0 = now;
+        if rate_per_second > 0.0 && seconds > 0.0 {
+            let chance = 1.0 - math::exp(-rate_per_second * seconds);
+            if entropy.rng(stream).unit_f64() < chance {
+                starters.push((entity, whereabouts.0));
+            }
+        }
+    });
+
+    let chat = Chat {
+        settings: &settings,
+        numbers: &numbers,
+        time: geography.at(now),
+    };
+    for (starter, region) in starters {
+        let Some(partner) = draw_partner(&mut npcs, &present, starter, region, &settings, &entropy)
+        else {
+            continue;
+        };
+        let (Some(started), Some(joined)) =
+            (state_of(&mut npcs, starter), state_of(&mut npcs, partner))
+        else {
+            continue;
+        };
+        listen(&mut npcs, starter, &joined, &chat, &entropy);
+        listen(&mut npcs, partner, &started, &chat, &entropy);
+        tally.chats += 1;
+    }
+}
+
+/// Draws the starter's partner from the others in its region, by affection. Nobody, if it is
+/// alone or every weight is zero.
+fn draw_partner(
+    npcs: &mut Query<Gossiper<'_>>,
+    present: &[(Entity, RegionId)],
+    starter: Entity,
+    region: RegionId,
+    settings: &GossipSettings,
+    entropy: &Entropy,
+) -> Option<Entity> {
+    let (_, _, _, stream, _, _, relationships) = npcs.get_mut(starter)?;
+    let others: Vec<(Entity, f32)> = present
+        .iter()
+        .filter(|&&(other, there)| other != starter && there == region)
+        .map(|&(other, _)| {
+            let affection = relationships
+                .as_deref()
+                .and_then(|relationships| relationships.toward(other))
+                .map_or(0.0, |regard| regard.affection);
+            (other, affection.max(settings.stranger_affection))
+        })
+        .collect();
+    let total: f32 = others.iter().map(|&(_, weight)| weight).sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let mut left = entropy.rng(stream).unit_f32() * total;
+    for &(other, weight) in &others {
+        if left < weight {
+            return Some(other);
+        }
+        left -= weight;
+    }
+    // Rounding can leave a sliver past the last weight.
+    others
+        .iter()
+        .rev()
+        .find(|&&(_, weight)| weight > 0.0)
+        .map(|&(other, _)| other)
+}
+
+/// An NPC's state as a speaker, copied before a chat changes anything.
+fn state_of(npcs: &mut Query<Gossiper<'_>>, npc: Entity) -> Option<Heard> {
+    let (entity, _, _, _, places, known, relationships) = npcs.get_mut(npc)?;
+    Some(Heard {
+        entity,
+        places: places.clone(),
+        known: known.clone(),
+        relationships: relationships.as_deref().cloned(),
+    })
+}
+
+/// One NPC hears a speaker, drawing from its own stream.
+fn listen(
+    npcs: &mut Query<Gossiper<'_>>,
+    listener: Entity,
+    speaker: &Heard,
+    chat: &Chat<'_>,
+    entropy: &Entropy,
+) {
+    let Some((entity, _, _, stream, places, known, relationships)) = npcs.get_mut(listener) else {
+        return;
+    };
+    let mut mind = Mind {
+        entity,
+        places,
+        known,
+        relationships,
+    };
+    hear(&mut mind, speaker, chat, &mut entropy.rng(stream));
+}
