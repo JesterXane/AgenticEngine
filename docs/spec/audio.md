@@ -70,3 +70,29 @@ Mine, not asked:
 Not built: looping a PCM voice (no step of the plan lists it; the music player loops, and synth patches hold). See the report's questions.
 
 Tests (written first, not run): `engine/audio/tests/stereo_rate.rs`; `VoiceRate` added to the round trip in `commands.rs`; a second test in `no_alloc.rs`.
+
+## Step 2: the PCM arena
+
+**Decided** (M3C-Q5 (a), M3C-Q7 (a)): PCM reaches a running graph through an arena reserved at start, filled by chunked write commands with ready and free; samples are i16 in an arena the game sizes (32 MB for harvest-1621); a load the arena can't fit is refused and counted.
+
+- **The arena:** `AudioConfig::pcm_arena_bytes` (0 by default: the game sizes it), reserved once in `Graph::new` as i16 samples. `AudioConfig::pcm_buffers` is how many buffer ids exist.
+- **Loading:** `Command::PcmReserve { buffer, frames, channels }`, then `Command::PcmWrite { buffer, offset, count }` in chunks, then `Command::PcmReady { buffer }`. `Command::PcmFree { buffer }` returns the space. `Sender::pcm_reserve`, `pcm_write`, `pcm_ready` and `pcm_free` send them; `Graph::pcm_write` is the same write for a caller that holds the graph (the sink, a worklet's message handler).
+- **Playing:** `Source::Pcm` plays a ready arena buffer like any other, mono or stereo, at any rate. A sample is its i16 over 32768 (`sample_from_i16`; `sample_to_i16` goes the other way, rounding and clamping).
+- **Counting:** a load that doesn't fit counts in `Stats::pcm_refused`; a PCM command out of turn counts in `Stats::invalid`. `Graph::pcm_ready` and `Graph::pcm_arena_free` report state.
+
+Mine, not asked:
+
+- **How samples travel.** A command is 64 bytes, too small for a chunk. So a `PcmWrite` command is followed in the queue by records of raw samples, 32 little-endian i16 to a record, at most 31 records (`PCM_CHUNK_SAMPLES` = 992 samples a command). `Producer::push_all` queues the command and its records so the graph sees all or none; `Graph::drain` takes them together. `Sender::pcm_write` takes as much of a slice as the queue has room for and returns the count, so a loader calls it again with the rest after the graph has drained; a write that waits is not a drop. The copy work in one drain is bounded by the queue's size.
+- **PCM commands are applied on arrival,** in the order sent, not at a frame; a time on one is ignored. So a `Play` sent after a `PcmReady` always finds the buffer ready.
+- **The game picks buffer ids.** Buffers added before the start take the lowest unused ids in order (0, 1, 2, ... as in part A); arena loads use any other id below `pcm_buffers`. There is no reply channel from the graph, so the graph could not hand ids out.
+- **A reserve command** (not in the design's list of write, ready and free) names the size, so the space is found once, before the first write.
+- **Writes come in order:** each must start where the last ended, and `PcmReady` needs every sample written. So a ready buffer never plays memory left from an older buffer, and nothing has to be zeroed on the audio thread. A dropped chunk leaves the buffer unready (plays of it are invalid and silent).
+- **The allocator** is first-fit over a list of free runs sorted by position; a freed run joins its free neighbours. The arena can fragment: a load is refused when no single run is long enough, even if the total free space is. Nothing compacts it.
+- **Freeing a playing buffer** ramps its voices out over the ramp time; the space and the id return when the last has ended (about 5 ms). Until then a reserve under that id is invalid.
+- **Buffers added before the start can't be freed** (their memory would be released on the audio thread). They stay f32, as in part A.
+- Invalid: a reserve with 0 frames, a channel count other than 1 or 2, an id past `pcm_buffers` or an id in use; a write to a buffer that isn't loading, out of order or past its end; ready before full; a free of an empty id.
+- A play of a buffer that isn't ready is invalid, as the design's test says.
+
+Not built in this step: the worklet's entry point for a posted batch of records (the worklet crate is still a stub waiting for prototype 10); the host's hookup (`AudioSetup` has no arena size of its own, but it passes the `AudioConfig` through, so the fields reach the graph); a loader that slices decode, resample and write over frames (it needs the decoder, step 4).
+
+Tests (written first, not run): `engine/audio/tests/pcm_arena.rs` (golden `PCM_ARENA_GOLDEN`, recorded on first run); the four commands added to the round trip in `commands.rs`; a third test in `no_alloc.rs`.

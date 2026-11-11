@@ -43,6 +43,20 @@ fn every_command() -> Vec<Command> {
             rate: 1.5,
         },
         Command::Stop { voice: VoiceId(9) },
+        Command::PcmReserve {
+            buffer: PcmId(12),
+            frames: 480_000,
+            channels: 2,
+        },
+        Command::PcmWrite {
+            buffer: PcmId(12),
+            offset: 959_008,
+            count: 992,
+        },
+        Command::PcmReady { buffer: PcmId(12) },
+        Command::PcmFree {
+            buffer: PcmId(u32::MAX),
+        },
         Command::VoiceGain {
             voice: VoiceId(9),
             gain: Gain::linear(0.3),

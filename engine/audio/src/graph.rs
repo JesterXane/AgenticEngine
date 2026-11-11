@@ -19,8 +19,9 @@ use crate::compressor::Compressor;
 use crate::config::{AudioConfig, BusId, ConfigError, Layout, Target};
 use crate::gain::{Gain, Ramp};
 use crate::pan::{balance_matrix, pan_gains};
+use crate::pcm::{Freed, PcmStore, RECORD_SAMPLES, Reserved};
 use crate::queue::Consumer;
-use crate::source::{Oscillator, PcmBuffer, PcmId, Source, VoiceId};
+use crate::source::{Oscillator, PcmId, Source, VoiceId};
 use engine_core::ease::Ease;
 use std::ops::Range;
 
@@ -38,10 +39,12 @@ pub struct Stats {
     /// Commands dropped because [`PENDING_CAPACITY`] commands were already waiting.
     pub dropped: u64,
     /// Commands that didn't decode or named a bus, send, effect, snapshot or buffer that
-    /// doesn't exist.
+    /// doesn't exist, and PCM commands out of turn (`crate::pcm`).
     pub invalid: u64,
     /// Voices stolen by the voice cap.
     pub stolen: u64,
+    /// PCM loads refused because no run of the arena was long enough.
+    pub pcm_refused: u64,
 }
 
 struct Voice {
@@ -127,7 +130,7 @@ pub struct Graph {
     cap: usize,
     playing: usize,
     started: u64,
-    pcm: Vec<PcmBuffer>,
+    pcm: PcmStore,
     pending: Vec<Pending>,
     snapshot: Move,
     output: Ramp,
@@ -279,7 +282,7 @@ impl Graph {
             cap,
             playing: 0,
             started: 0,
-            pcm: Vec::new(),
+            pcm: PcmStore::new(layout.pcm_arena_samples, layout.pcm_buffers as usize),
             pending: Vec::with_capacity(PENDING_CAPACITY),
             snapshot: Move {
                 values: Vec::with_capacity(most_values),
@@ -330,22 +333,38 @@ impl Graph {
     /// Adds a mono PCM buffer for `Source::Pcm`. This allocates: call it before the graph
     /// moves to the audio thread.
     pub fn add_pcm(&mut self, samples: Vec<f32>) -> PcmId {
-        self.pcm.push(PcmBuffer {
-            channels: 1,
-            samples,
-        });
-        PcmId(self.pcm.len() as u32 - 1)
+        self.pcm.add_owned(1, samples)
     }
 
     /// Adds a stereo PCM buffer, interleaved left then right; a trailing odd sample is
     /// dropped. Like [`Graph::add_pcm`], it allocates and is for before the graph starts.
     pub fn add_pcm_stereo(&mut self, mut samples: Vec<f32>) -> PcmId {
         samples.truncate(samples.len() / 2 * 2);
-        self.pcm.push(PcmBuffer {
-            channels: 2,
-            samples,
-        });
-        PcmId(self.pcm.len() as u32 - 1)
+        self.pcm.add_owned(2, samples)
+    }
+
+    /// Writes samples into a buffer reserved with `PcmReserve`, at `offset` (in samples from
+    /// its start), and applies at once. This is [`Command::PcmWrite`] for callers that hold
+    /// the graph (the recording sink, a worklet's message handler); the queue carries the
+    /// same thing for [`Sender::pcm_write`](crate::Sender::pcm_write). False, and counted as
+    /// invalid, if the buffer isn't loading, the offset isn't where the last write ended, or
+    /// the samples don't fit.
+    pub fn pcm_write(&mut self, buffer: PcmId, offset: u32, samples: &[i16]) -> bool {
+        let written = self.pcm.write(buffer, offset as usize, samples);
+        if !written {
+            self.stats.invalid += 1;
+        }
+        written
+    }
+
+    /// Whether a buffer loaded into the arena is ready to play.
+    pub fn pcm_ready(&self, buffer: PcmId) -> bool {
+        self.pcm.is_ready(buffer)
+    }
+
+    /// Samples of the PCM arena not reserved (they may be in several runs).
+    pub fn pcm_arena_free(&self) -> usize {
+        self.pcm.arena_free()
     }
 
     /// Ramps the whole output to a gain (the host's fade for focus and suspend).
@@ -359,7 +378,18 @@ impl Graph {
     }
 
     /// Queues a command for its frame (`None`, or a frame already rendered: the next block).
+    /// The PCM commands are applied here and now instead, in the order they arrive.
     pub fn send(&mut self, command: Command, at: Option<u64>) {
+        if matches!(
+            command,
+            Command::PcmReserve { .. }
+                | Command::PcmWrite { .. }
+                | Command::PcmReady { .. }
+                | Command::PcmFree { .. }
+        ) {
+            self.apply_pcm(command);
+            return;
+        }
         let at = at.unwrap_or(self.frame).max(self.frame);
         if self.pending.len() >= PENDING_CAPACITY {
             self.stats.dropped += 1;
@@ -373,9 +403,75 @@ impl Graph {
     pub fn drain(&mut self, queue: &mut Consumer) {
         while let Some(bytes) = queue.pop() {
             match decode(&bytes) {
+                Ok((
+                    Command::PcmWrite {
+                        buffer,
+                        offset,
+                        count,
+                    },
+                    _,
+                )) => self.drain_samples(queue, buffer, offset as usize, count as usize),
                 Ok((command, at)) => self.send(command, at),
                 Err(_) => self.stats.invalid += 1,
             }
+        }
+    }
+
+    /// Takes the records of samples that follow a `PcmWrite` in the queue and writes them.
+    /// A write the buffer can't take is counted invalid once, and its records are still
+    /// taken, so the commands after them stay in step.
+    fn drain_samples(&mut self, queue: &mut Consumer, buffer: PcmId, offset: usize, count: usize) {
+        let mut written = true;
+        let mut done = 0;
+        while done < count {
+            // `Sender::pcm_write` queues a command and its records together, so they are here.
+            let Some(record) = queue.pop() else {
+                written = false;
+                break;
+            };
+            let n = (count - done).min(RECORD_SAMPLES);
+            written &= self.pcm.write_le(buffer, offset + done, &record[..2 * n]);
+            done += n;
+        }
+        if !written {
+            self.stats.invalid += 1;
+        }
+    }
+
+    fn apply_pcm(&mut self, command: Command) {
+        match command {
+            Command::PcmReserve {
+                buffer,
+                frames,
+                channels,
+            } => match self.pcm.reserve(buffer, frames, channels) {
+                Reserved::Done => {}
+                Reserved::Invalid => self.stats.invalid += 1,
+                Reserved::Refused => self.stats.pcm_refused += 1,
+            },
+            Command::PcmReady { buffer } => {
+                if !self.pcm.ready(buffer) {
+                    self.stats.invalid += 1;
+                }
+            }
+            Command::PcmFree { buffer } => match self.pcm.free(buffer) {
+                Freed::Done => {}
+                Freed::Invalid => self.stats.invalid += 1,
+                Freed::Waiting => {
+                    // Ramp out the voices playing it; the space returns when they end.
+                    let ramp = self.ramp;
+                    for voice in self.voices.iter_mut().flatten() {
+                        if voice.oscillator.buffer() == Some(buffer) && !voice.stopping {
+                            voice.stopping = true;
+                            voice.gain.set(0.0, ramp);
+                            self.playing -= 1;
+                        }
+                    }
+                }
+            },
+            // A `PcmWrite` that reaches here came without its samples (module docs of
+            // `crate::command`); nothing else is passed in.
+            _ => self.stats.invalid += 1,
         }
     }
 
@@ -452,6 +548,9 @@ impl Graph {
             if ended {
                 if !voice.stopping {
                     self.playing -= 1;
+                }
+                if let Some(buffer) = voice.oscillator.buffer() {
+                    self.pcm.end_voice(buffer);
                 }
                 *slot = None;
             }
@@ -662,6 +761,11 @@ impl Graph {
                 seconds,
                 curve,
             } => self.start_snapshot(snapshot.0 as usize, seconds, curve),
+            // `send` applies these on arrival; they are never queued for a frame.
+            pcm @ (Command::PcmReserve { .. }
+            | Command::PcmWrite { .. }
+            | Command::PcmReady { .. }
+            | Command::PcmFree { .. }) => self.apply_pcm(pcm),
         }
     }
 
@@ -699,7 +803,7 @@ impl Graph {
 
     fn play(&mut self, id: VoiceId, source: Source, bus: BusId, gain: Gain, pan: f32) {
         let bad_buffer =
-            matches!(source, Source::Pcm { buffer } if buffer.0 as usize >= self.pcm.len());
+            matches!(source, Source::Pcm { buffer } if self.pcm.channels(buffer).is_none());
         if bus.0 as usize >= self.buses.len() || bad_buffer {
             self.stats.invalid += 1;
             return;
@@ -724,10 +828,17 @@ impl Graph {
                 }
             }
         };
-        let stereo = matches!(
-            source,
-            Source::Pcm { buffer } if self.pcm[buffer.0 as usize].channels == 2
-        );
+        // A voice cut to make room gives up its buffer here, since it never reaches its end.
+        if let Some(buffer) = self.voices[slot]
+            .as_ref()
+            .and_then(|v| v.oscillator.buffer())
+        {
+            self.pcm.end_voice(buffer);
+        }
+        let stereo = match source {
+            Source::Pcm { buffer } => self.pcm.start_voice(buffer) == Some(2),
+            _ => false,
+        };
         self.voices[slot] = Some(Voice {
             id,
             bus: bus.0,

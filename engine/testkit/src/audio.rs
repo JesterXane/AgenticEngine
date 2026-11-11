@@ -168,6 +168,21 @@ fn describe_command(command: &Command) -> String {
         Command::VoiceGain { voice, gain } => format!("voice {} gain {}", voice.0, db(*gain)),
         Command::VoicePan { voice, pan } => format!("voice {} pan {pan:.2}", voice.0),
         Command::VoiceRate { voice, rate } => format!("voice {} rate {rate:.2}", voice.0),
+        Command::PcmReserve {
+            buffer,
+            frames,
+            channels,
+        } => format!(
+            "reserve pcm {}: {frames} frames, {channels} channels",
+            buffer.0
+        ),
+        Command::PcmWrite {
+            buffer,
+            offset,
+            count,
+        } => format!("write pcm {}: {count} samples at {offset}", buffer.0),
+        Command::PcmReady { buffer } => format!("pcm {} ready", buffer.0),
+        Command::PcmFree { buffer } => format!("free pcm {}", buffer.0),
         Command::BusGain { bus, gain } => format!("bus {} gain {}", bus.0, db(*gain)),
         Command::BusMute { bus, muted } => {
             format!("bus {} {}", bus.0, if *muted { "mute" } else { "unmute" })

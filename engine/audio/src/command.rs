@@ -88,6 +88,37 @@ pub enum Command {
         seconds: f32,
         curve: Ease,
     },
+    /// Reserves arena space for a buffer of `frames` frames of `channels` (1 or 2) channels,
+    /// under an id no buffer is using (`crate::pcm`). With no run of the arena long enough
+    /// it is refused and counted in `Stats::pcm_refused`.
+    ///
+    /// The four PCM commands are applied when the graph receives them, in the order sent;
+    /// a time on them is ignored.
+    PcmReserve {
+        buffer: PcmId,
+        frames: u32,
+        channels: u8,
+    },
+    /// Writes `count` samples at `offset` (in samples from the buffer's start; interleaved
+    /// for a stereo buffer) of a reserved buffer. Writes come in order: `offset` must be where
+    /// the last write ended. The samples themselves follow this command in the queue, 32 to
+    /// a record as little-endian i16 ([`Sender::pcm_write`](crate::Sender::pcm_write) sends
+    /// both). Given to [`Graph::send`](crate::Graph::send) it has no samples and is invalid:
+    /// use [`Graph::pcm_write`](crate::Graph::pcm_write) there.
+    PcmWrite {
+        buffer: PcmId,
+        offset: u32,
+        count: u16,
+    },
+    /// Marks a buffer playable. Every sample must have been written.
+    PcmReady {
+        buffer: PcmId,
+    },
+    /// Returns a buffer's space to the arena. Voices playing it ramp out first, and the space
+    /// (and the id) is free once they are silent.
+    PcmFree {
+        buffer: PcmId,
+    },
 }
 
 /// Why bytes didn't decode.
@@ -112,6 +143,10 @@ const SNAPSHOT: u8 = 8;
 const VOICE_PAN: u8 = 9;
 const BUS_BALANCE: u8 = 10;
 const VOICE_RATE: u8 = 11;
+const PCM_RESERVE: u8 = 12;
+const PCM_WRITE: u8 = 13;
+const PCM_READY: u8 = 14;
+const PCM_FREE: u8 = 15;
 
 const SINE: u8 = 1;
 const NOISE: u8 = 2;
@@ -241,6 +276,34 @@ pub fn encode(command: &Command, at: Option<u64>) -> [u8; COMMAND_BYTES] {
             w.u32(16, voice.0);
             w.f32(20, rate);
         }
+        Command::PcmReserve {
+            buffer,
+            frames,
+            channels,
+        } => {
+            w.u8(0, PCM_RESERVE);
+            w.u32(16, buffer.0);
+            w.u32(20, frames);
+            w.u8(24, channels);
+        }
+        Command::PcmWrite {
+            buffer,
+            offset,
+            count,
+        } => {
+            w.u8(0, PCM_WRITE);
+            w.u32(16, buffer.0);
+            w.u32(20, offset);
+            w.u16(24, count);
+        }
+        Command::PcmReady { buffer } => {
+            w.u8(0, PCM_READY);
+            w.u32(16, buffer.0);
+        }
+        Command::PcmFree { buffer } => {
+            w.u8(0, PCM_FREE);
+            w.u32(16, buffer.0);
+        }
         Command::BusGain { bus, gain } => {
             w.u8(0, BUS_GAIN);
             w.u16(16, bus.0);
@@ -335,6 +398,22 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
         VOICE_RATE => Command::VoiceRate {
             voice: VoiceId(r.u32(16)),
             rate: r.f32(20),
+        },
+        PCM_RESERVE => Command::PcmReserve {
+            buffer: PcmId(r.u32(16)),
+            frames: r.u32(20),
+            channels: r.u8(24),
+        },
+        PCM_WRITE => Command::PcmWrite {
+            buffer: PcmId(r.u32(16)),
+            offset: r.u32(20),
+            count: r.u16(24),
+        },
+        PCM_READY => Command::PcmReady {
+            buffer: PcmId(r.u32(16)),
+        },
+        PCM_FREE => Command::PcmFree {
+            buffer: PcmId(r.u32(16)),
         },
         BUS_GAIN => Command::BusGain {
             bus: BusId(r.u16(16)),

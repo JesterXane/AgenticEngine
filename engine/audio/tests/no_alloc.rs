@@ -187,3 +187,49 @@ fn stereo_voices_and_playback_rates_never_allocate() {
     assert_eq!(graph.stats().invalid, 0);
     assert_eq!(sender.dropped(), 0);
 }
+
+/// Part C step 2: loading PCM into the arena through the queue, playing it and freeing it
+/// stay allocation-free.
+#[test]
+fn loading_playing_and_freeing_arena_pcm_never_allocate() {
+    let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
+    config.pcm_arena_bytes = 2 * 20_000;
+    config.pcm_buffers = 8;
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let master = graph.layout().root();
+    let (producer, mut consumer) = command_queue(1024);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+    let data: Vec<i16> = (0..6000).map(|i| (i % 2000) as i16).collect();
+
+    let allocations = counted(|| {
+        for round in 0..6u32 {
+            let buffer = engine_audio::PcmId(round % 3);
+            let channels = 1 + (round % 2) as u8;
+            sender.pcm_reserve(buffer, 6000 / channels as u32, channels);
+            let mut sent = 0;
+            while sent < data.len() {
+                sent += sender.pcm_write(buffer, sent as u32, &data[sent..]);
+                graph.drain(&mut consumer);
+            }
+            sender.pcm_ready(buffer);
+            let voice = sender.play(Source::Pcm { buffer }, master, Gain::linear(0.1), None);
+            sender.send(Command::VoiceRate { voice, rate: 1.7 }, None);
+            for _ in 0..3 {
+                graph.drain(&mut consumer);
+                graph.render(&mut out);
+            }
+            // Freed while it still plays: its voice ramps out, then the space returns.
+            sender.pcm_free(buffer);
+            for _ in 0..3 {
+                graph.drain(&mut consumer);
+                graph.render(&mut out);
+            }
+        }
+    });
+    assert_eq!(allocations, 0, "the PCM path allocated");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(graph.stats().pcm_refused, 0);
+    assert_eq!(graph.pcm_arena_free(), 20_000);
+    assert_eq!(sender.dropped(), 0);
+}

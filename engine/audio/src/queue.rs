@@ -105,3 +105,37 @@ impl Consumer {
         Some(bytes)
     }
 }
+
+impl Producer {
+    /// Records there is room for now. The consumer only ever makes more room, so this many
+    /// pushes will succeed.
+    pub fn free(&self) -> usize {
+        let shared = &*self.shared;
+        let write = shared.write.load(Ordering::Relaxed);
+        let read = shared.read.load(Ordering::Acquire);
+        shared.slots.len() - write.wrapping_sub(read)
+    }
+
+    /// Queues several records so that the consumer sees all of them or none: a command and
+    /// the payload records that follow it (`crate::pcm`). False, with nothing queued and
+    /// nothing counted as dropped, if they don't all fit.
+    pub fn push_all(&mut self, records: &[[u8; COMMAND_BYTES]]) -> bool {
+        let shared = &*self.shared;
+        let write = shared.write.load(Ordering::Relaxed);
+        let read = shared.read.load(Ordering::Acquire);
+        if records.len() > shared.slots.len() - write.wrapping_sub(read) {
+            return false;
+        }
+        for (i, bytes) in records.iter().enumerate() {
+            let slot = &shared.slots[write.wrapping_add(i) & (shared.slots.len() - 1)];
+            // SAFETY: these slots are outside [read, write): the check above left room for
+            // all of them, the consumer won't read any until the one release store below,
+            // and only this producer writes slots.
+            unsafe { *slot.get() = *bytes };
+        }
+        shared
+            .write
+            .store(write.wrapping_add(records.len()), Ordering::Release);
+        true
+    }
+}
