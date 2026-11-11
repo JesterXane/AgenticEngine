@@ -71,7 +71,7 @@
 //!   part of the target it reads, and blur taps) are slots of one buffer each, bound with
 //!   dynamic offsets.
 
-use crate::atlas::{AtlasBuilder, MAX_PAGE};
+use crate::atlas::{AtlasBuilder, MAX_PAGE, Sampling};
 use crate::batch::{
     Batches, Draw, INSTANCE_BYTES, LIGHT_INSTANCE_BYTES, RAY_INSTANCE_BYTES, Region, Source, Stats,
     TEXT_INSTANCE_BYTES, batch_passes,
@@ -4358,6 +4358,10 @@ struct Page {
     flat: Option<wgpu::BindGroup>,
     /// Its textures (color, then any maps), for [`Renderer::gpu_memory`].
     textures: Vec<wgpu::Texture>,
+    /// Whether its color is straight rather than premultiplied, and how it is sampled: kept so
+    /// [`Renderer::set_atlas_sampling`] can bind it again.
+    straight: bool,
+    sampling: Sampling,
 }
 
 struct LoadedAtlas {
@@ -5685,6 +5689,8 @@ pub struct Renderer {
     ramp_layout: wgpu::BindGroupLayout,
     composite_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    /// The sampler for atlases chosen to sample nearest: pixel art (`DECISIONS.md`, "3b-C step 1").
+    nearest_sampler: wgpu::Sampler,
     ramp_sampler: wgpu::Sampler,
     composite_sampler: wgpu::Sampler,
     /// GI's JFA seed format and the layout binding a seed target.
@@ -6119,6 +6125,13 @@ impl Renderer {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("nearest atlas pages"),
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
         let ramp_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("gradient ramps"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -6232,6 +6245,7 @@ impl Renderer {
             ramp_layout,
             composite_layout,
             sampler,
+            nearest_sampler,
             ramp_sampler,
             composite_sampler,
             gi_seed_format,
@@ -7496,7 +7510,8 @@ impl Renderer {
                 maps.each_ref()
                     .map(|m| self.upload_texture(gpu, m, page.size, levels, LIGHT_FORMAT_8BIT))
             });
-            let mut uploaded = self.atlas_page(gpu, &color, maps.as_ref(), false);
+            let mut uploaded =
+                self.atlas_page(gpu, &color, maps.as_ref(), false, builder.sampling());
             uploaded.heights = layout.places.iter().any(|p| p.page == index && p.height);
             self.pages.push(Some(uploaded));
         }
@@ -7613,7 +7628,7 @@ impl Renderer {
             // Compressed pages store straight color (`DECISIONS.md`, "Texture compression,
             // two follow-ups"); PNG pages are premultiplied, like runtime ones.
             let straight = format != PageFormat::Png;
-            let uploaded = self.atlas_page(gpu, color, maps.as_ref(), straight);
+            let uploaded = self.atlas_page(gpu, color, maps.as_ref(), straight, Sampling::Linear);
             self.pages.push(Some(uploaded));
         }
         for place in &layout.places {
@@ -7644,6 +7659,37 @@ impl Renderer {
 
     /// Frees an atlas's pages; its ids draw nothing until loaded again. False if it was
     /// already unloaded.
+    /// Samples a loaded atlas's pages `sampling` from now on (`DECISIONS.md`, "3b-C step 1"): for
+    /// atlases loaded packed, or to change one built with [`AtlasBuilder::set_sampling`]. False
+    /// if the atlas isn't loaded.
+    pub fn set_atlas_sampling(
+        &mut self,
+        gpu: &Gpu,
+        atlas: AtlasHandle,
+        sampling: Sampling,
+    ) -> bool {
+        let Some(Some(loaded)) = self.atlases.get(atlas.0) else {
+            return false;
+        };
+        for id in loaded.pages.clone() {
+            let Some(Some(page)) = self.pages.get(id as usize) else {
+                continue;
+            };
+            if page.sampling == sampling {
+                continue;
+            }
+            let color = page.textures[0].clone();
+            let maps = page
+                .maps
+                .then(|| [page.textures[1].clone(), page.textures[2].clone()]);
+            let (straight, heights) = (page.straight, page.heights);
+            let mut rebound = self.atlas_page(gpu, &color, maps.as_ref(), straight, sampling);
+            rebound.heights = heights;
+            self.pages[id as usize] = Some(rebound);
+        }
+        true
+    }
+
     pub fn unload_atlas(&mut self, atlas: AtlasHandle) -> bool {
         let Some(loaded) = self.atlases.get_mut(atlas.0).and_then(Option::take) else {
             return false;
@@ -8011,6 +8057,8 @@ impl Renderer {
             heights: false,
             flat: None,
             textures: vec![texture.clone()],
+            straight: false,
+            sampling: Sampling::Linear,
         }
     }
 
@@ -8661,14 +8709,19 @@ impl Renderer {
 
     /// An atlas page's bind group: its color, the sampler, and its maps (black without).
     /// An atlas page's bind group: its color (`straight` when unpremultiplied, as compressed
-    /// pages are), sampler and maps.
+    /// pages are), sampler (by `sampling`) and maps.
     fn atlas_page(
         &self,
         gpu: &Gpu,
         color: &wgpu::Texture,
         maps: Option<&[wgpu::Texture; 2]>,
         straight: bool,
+        sampling: Sampling,
     ) -> Page {
+        let sampler = match sampling {
+            Sampling::Linear => &self.sampler,
+            Sampling::Nearest => &self.nearest_sampler,
+        };
         let mut textures = vec![color.clone()];
         textures.extend(maps.into_iter().flatten().cloned());
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
@@ -8689,7 +8742,7 @@ impl Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        resource: wgpu::BindingResource::Sampler(sampler),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
@@ -8712,6 +8765,8 @@ impl Renderer {
             heights: false,
             flat: maps.is_some().then(|| bind(&self.black, &self.black)),
             textures,
+            straight,
+            sampling,
         }
     }
 

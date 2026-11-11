@@ -4376,3 +4376,119 @@ fn a_shaft_lights_the_open_side_and_what_stands_in_front_casts_a_gap() {
         }
     }
 }
+
+/// A 4x4 checker of four opaque primaries, drawn 4x at a whole-pixel place on a 32x32 target
+/// through an atlas sampled `sampling`, read back.
+fn draw_pixel_checker(r: Rasterizer, sampling: engine_render::atlas::Sampling) -> Vec<u8> {
+    use engine_render::atlas::AtlasBuilder;
+    use engine_render::image::Image;
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, Visual};
+    use engine_render::transform::Transform;
+    let gpu = gpu(r).unwrap();
+    let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.set_sampling(sampling);
+    let mut rgba = Vec::new();
+    for y in 0..4 {
+        for x in 0..4 {
+            rgba.extend(PIXEL_CHECKER[(x % 2) + 2 * (y % 2)]);
+        }
+    }
+    atlas.add(TextureId(1), Image::new((4, 4), rgba).unwrap());
+    renderer.load_atlas(&gpu, &atlas).unwrap();
+    let target = Target::new(&gpu, (32, 32));
+    let mut scene = Scene::default();
+    let sprite = Visual::Sprite(Sprite {
+        texture: TextureId(1),
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 4.0,
+            height: 4.0,
+        },
+        size: (4.0, 4.0),
+        anchor: (0.0, 0.0),
+        tint: Color::WHITE,
+    });
+    let at = Transform {
+        translation: (8.0, 8.0),
+        rotation: 0.0,
+        scale: (4.0, 4.0),
+    };
+    scene.add(Pass::Screen, None, 0, sprite, at);
+    let viewport = (32.0, 32.0);
+    renderer.render(
+        &gpu,
+        &scene.frame(1.0, viewport),
+        viewport,
+        &target,
+        Color::BLACK,
+    );
+    block_on(read_rgba(&gpu, &target)).unwrap()
+}
+
+const PIXEL_CHECKER: [[u8; 4]; 4] = [
+    [255, 0, 0, 255],
+    [0, 255, 0, 255],
+    [0, 0, 255, 255],
+    [255, 255, 0, 255],
+];
+
+#[test]
+fn a_nearest_atlas_draws_pixel_art_as_whole_source_texels_at_an_integer_scale() {
+    // `DECISIONS.md`, "3b-C step 1": per-atlas nearest sampling.
+    use engine_render::atlas::Sampling;
+    for r in native() {
+        let rgba = draw_pixel_checker(r, Sampling::Nearest);
+        let at = |x: usize, y: usize| -> [u8; 4] {
+            let i = (y * 32 + x) * 4;
+            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+        };
+        // Each source texel is one whole 4x4 block of its own color.
+        for ty in 0..4 {
+            for tx in 0..4 {
+                let want = PIXEL_CHECKER[(tx % 2) + 2 * (ty % 2)];
+                for y in 0..4 {
+                    for x in 0..4 {
+                        assert_eq!(
+                            at(8 + tx * 4 + x, 8 + ty * 4 + y),
+                            want,
+                            "{r:?}: texel ({tx}, {ty}), pixel ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
+        // Linear sampling blends neighbours across the same blocks.
+        let linear = draw_pixel_checker(r, Sampling::Linear);
+        let blended = (8..24)
+            .flat_map(|y| (8..24).map(move |x| (x, y)))
+            .any(|(x, y)| {
+                let i = (y * 32 + x) * 4;
+                !PIXEL_CHECKER.contains(&[linear[i], linear[i + 1], linear[i + 2], linear[i + 3]])
+            });
+        assert!(blended, "{r:?}: linear sampling should blend texels");
+    }
+}
+
+#[test]
+fn an_atlas_sampling_changes_only_while_it_is_loaded() {
+    use engine_render::atlas::{AtlasBuilder, Sampling};
+    use engine_render::image::Image;
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::TextureId;
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = Renderer::new(&gpu);
+    let mut atlas = AtlasBuilder::new(0);
+    assert_eq!(atlas.sampling(), Sampling::Linear);
+    atlas.add(TextureId(3), Image::new((1, 1), vec![255; 4]).unwrap());
+    let handle = renderer.load_atlas(&gpu, &atlas).unwrap();
+    assert!(renderer.set_atlas_sampling(&gpu, handle, Sampling::Nearest));
+    assert!(
+        renderer.set_atlas_sampling(&gpu, handle, Sampling::Nearest),
+        "again is fine"
+    );
+    assert!(renderer.unload_atlas(handle));
+    assert!(!renderer.set_atlas_sampling(&gpu, handle, Sampling::Linear));
+}
