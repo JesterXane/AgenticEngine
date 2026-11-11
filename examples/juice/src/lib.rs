@@ -4,7 +4,8 @@
 //! Step 4 adds rain: drops bounce once on a floor at the launch height, lie there as splats,
 //! and splash where they first hit (`DECISIONS.md`, "3c step 4, collision and splats"). Step 5
 //! adds ribbons: comet tails behind the shells and a rope of rising smoke (`DECISIONS.md`, "3c
-//! step 5, ribbons, trails and smears"). The settings are my choices, for a readable scene.
+//! step 5, ribbons, trails and smears"), and a swinging blade leaving a trail from its tip. The
+//! settings are my choices, for a readable scene.
 
 use engine_render::color::Color;
 use engine_render::finish::Finish;
@@ -12,6 +13,7 @@ use engine_render::particles::{
     Burst, Collide, Emitter, Response, Ribbon, RibbonKind, RibbonTexture, Spawn, Trigger,
 };
 use engine_render::scene::{NodeId, Pass, Scene, View, Visual};
+use engine_render::trail::Trail;
 use engine_render::transform::Transform;
 
 /// The view in world units (and logical pixels at zoom 1).
@@ -126,6 +128,29 @@ pub fn splash() -> Emitter {
         ..Emitter::new(0x5eed_0005, 1.0, 0.4)
     }
 }
+/// Where the blade turns about (`DECISIONS.md`, "3c step 5, ribbons, trails and smears").
+pub const PIVOT: (f64, f64) = (360.0, 100.0);
+
+/// The blade at scene time `t`: an empty node at [`PIVOT`] swinging back and forth through
+/// 3 radians a little over once a second; its tip is 45 units out along its x.
+pub fn blade_at(t: f64) -> Transform {
+    Transform {
+        rotation: 1.5 * engine_core::math::sin(4.0 * t),
+        ..Transform::at(PIVOT.0, PIVOT.1)
+    }
+}
+
+/// The blade's swipe: a glowing cyan trail from its tip over the last 0.2 s, 6 wide at the
+/// head, thinning and fading to nothing.
+pub fn swipe() -> Trail {
+    Trail {
+        offset: (45.0, 0.0),
+        width: (6.0, 0.0),
+        glow: true,
+        ..Trail::new(0.2, Color::linear(0.3, 0.9, 1.0, 1.0))
+    }
+}
+
 /// Where the smoke rises from (`DECISIONS.md`, "3c step 5, ribbons, trails and smears").
 pub const SMOKE: (f64, f64) = (390.0, 250.0);
 
@@ -193,8 +218,8 @@ pub const ORIGINS: [(f64, f64); 7] = [LAUNCH, LAUNCH, LAUNCH, RAIN, RAIN, LAUNCH
 /// The scene at time `time`, untoned and undithered so colours read as set: the shell node at
 /// [`LAUNCH`], the spark node under it and the ember node under that; the drop node at [`RAIN`]
 /// and the splash node under it; the shells' tails at [`LAUNCH`] and the smoke at [`SMOKE`].
-/// Its nodes are in [`NAMES`]' order.
-pub fn scene(time: f64) -> (Scene, [NodeId; 7]) {
+/// Its emitter nodes are in [`NAMES`]' order; then the blade, at [`PIVOT`], with its trail.
+pub fn scene(time: f64) -> (Scene, [NodeId; 7], NodeId) {
     let mut scene = Scene::new();
     scene
         .teleport_finish(Finish {
@@ -233,5 +258,17 @@ pub fn scene(time: f64) -> (Scene, [NodeId; 7]) {
     let t = scene.add(Pass::World, None, 0, Visual::Particles(tail()), at);
     let smoke_at = Transform::at(SMOKE.0, SMOKE.1);
     let m = scene.add(Pass::World, None, 0, Visual::Particles(smoke()), smoke_at);
-    (scene, [s, k, e, d, p, t, m])
+    // The blade: stepped at 60 a second for half a second up to `time`, so its trail has the
+    // history a game's steps would give it.
+    let start = time - 0.5;
+    scene.teleport_time(start);
+    let b = scene.add(Pass::World, None, 0, Visual::Group, blade_at(start));
+    scene.set_trail(b, Some(swipe())).expect("a valid trail");
+    for step in 1..=30 {
+        let at = start + step as f64 / 60.0;
+        scene.begin_step();
+        scene.set_time(at);
+        scene.set_transform(b, blade_at(at));
+    }
+    (scene, [s, k, e, d, p, t, m], b)
 }

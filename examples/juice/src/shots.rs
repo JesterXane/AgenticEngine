@@ -108,7 +108,7 @@ fn run() -> Result<(), String> {
         rgba[i..i + 3].iter().any(|&c| c >= LIT)
     };
     for time in TIMES {
-        let (scene, nodes) = scene(time);
+        let (scene, nodes, blade) = scene(time);
         let frame = scene.frame(1.0, VIEW);
         renderer.render(&gpu, &frame, VIEW, &target, Color::BLACK);
         let rgba = block_on(read_rgba(&gpu, &target))?;
@@ -194,6 +194,55 @@ fn run() -> Result<(), String> {
                 checked.len()
             ));
         }
+        // The blade's trail: each segment between the points the frame carries (world units are
+        // logical pixels here) drawn at its middle, and nothing lit off it.
+        let item = frame.world.items.iter().find(|i| i.node == blade);
+        let points = item
+            .and_then(|i| i.trail.as_ref())
+            .map_or(&[][..], |t| &t.points[..]);
+        let mut segments = Vec::new();
+        for pair in points.windows(2) {
+            let (a, b) = (pair[0].position, pair[1].position);
+            let device = |p: (f64, f64)| (p.0 * SCALE, p.1 * SCALE);
+            if a != b {
+                let bright = pair[0].color.r.max(pair[0].color.g).max(pair[0].color.b);
+                segments.push(Shape {
+                    a: device(a),
+                    b: device(b),
+                    r: pair[0].width.max(pair[1].width) * SCALE / 2.0,
+                    bright: bright.min(pair[1].color.r.max(pair[1].color.g).max(pair[1].color.b)),
+                });
+            }
+        }
+        let checked: Vec<&Shape> = segments
+            .iter()
+            .filter(|s| s.bright * 255.0 >= 3.0 * LIT as f32)
+            .collect();
+        let drawn = checked
+            .iter()
+            .filter(|s| {
+                let (x, y) = s.middle();
+                lit(&rgba, x as usize, y as usize)
+            })
+            .count();
+        let mut alone = frame.clone();
+        alone.world.items.retain(|i| i.node == blade);
+        renderer.render(&gpu, &alone, VIEW, &target, Color::BLACK);
+        let own = block_on(read_rgba(&gpu, &target))?;
+        let mut stray = 0;
+        for y in 0..size.1 as usize {
+            for x in 0..size.0 as usize {
+                let p = (x as f64 + 0.5, y as f64 + 0.5);
+                let near = segments.iter().any(|s| s.distance(p) <= s.r + 1.5);
+                if lit(&own, x, y) && !near {
+                    stray += 1;
+                }
+            }
+        }
+        report.push(format!(
+            "blade trail {drawn} of {} drawn, {stray} stray pixels",
+            checked.len()
+        ));
         let path = format!("{folder}/juice-{time}s.png");
         std::fs::write(&path, Image::new(size, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
         println!("{path}: {}", report.join(", "));

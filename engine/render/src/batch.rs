@@ -509,6 +509,59 @@ pub fn emitter_texels(
     ]
 }
 
+/// Where a node trail's points start in its row: after its look, in the first emitter's
+/// texels.
+pub const TRAIL_POINT_TEXEL: usize = EMITTER_TEXELS;
+
+const _: () = assert!(
+    TRAIL_POINT_TEXEL + crate::trail::MAX_TRAIL_SAMPLES <= PARTICLE_ROW_TEXELS,
+    "a node trail's points fit in a particle row"
+);
+
+/// A node trail (`DECISIONS.md`, "3c step 5, ribbons, trails and smears") as a particle
+/// instance with one slot drawing a quad between each two of its points, in its pass's space
+/// (`view` maps that to viewport pixels), and its row: texel 4 its colour, texel 10 ribbon kind 3
+/// (stored points) and its point count, texel 11 its widths and fade, texel 12 its tile length (0
+/// to stretch), then from [`TRAIL_POINT_TEXEL`] each point's place, `f` and u. None when its
+/// sprite isn't loaded.
+pub fn trail_instance(
+    trail: &crate::scene::TrailDraw,
+    view: Affine,
+    time: f64,
+    light: [f32; 4],
+    region: &impl Fn(TextureId) -> Option<Region>,
+) -> Option<(Source, ParticleInstance, ParticleRow)> {
+    use crate::particles::{Emitter, RibbonTexture};
+    let t = &trail.trail;
+    // Its art, glow and light as an emitter of its look would have them.
+    let look = Emitter {
+        art: t.art,
+        glow: t.glow,
+        ..Emitter::new(0, 1.0, 1.0)
+    };
+    let (source, mut instance) = particle_instance(&look, view, time, light, 0.0, region)?;
+    instance.ids[1] = 1;
+    let w = |v: f64| (v as f32).to_bits();
+    let mut row = [[0; 4]; PARTICLE_ROW_TEXELS];
+    let c = t.color;
+    row[4] = [c.r, c.g, c.b, c.a].map(f32::to_bits);
+    row[10] = [0, 0, 3, trail.points.len() as u32];
+    row[11] = [0, w(t.width.0), w(t.width.1), w(t.fade)];
+    row[12][0] = match t.texture {
+        RibbonTexture::Stretch => 0,
+        RibbonTexture::Tile { length } => w(length),
+    };
+    for (k, p) in trail
+        .points
+        .iter()
+        .take(crate::trail::MAX_TRAIL_SAMPLES)
+        .enumerate()
+    {
+        row[TRAIL_POINT_TEXEL + k] = [w(p.position.0), w(p.position.1), w(p.f), w(p.u)];
+    }
+    Some((source, instance, row))
+}
+
 /// The row for `chain` (the drawn emitter, then its ancestors nearest first) with its `levels`
 /// ([`crate::particles::plan`]); at most [`PARTICLE_LEVELS`] of them are kept.
 pub fn particle_row(
@@ -1043,6 +1096,20 @@ fn batch_items<'a>(
             let Some(shading) = shade(item, &node) else {
                 continue;
             };
+            // Its trail, drawn just before it (`DECISIONS.md`, "3c step 5, ribbons, trails and
+            // smears").
+            if let Some(trail) = &item.trail {
+                match trail_instance(trail, view, time, shading.light, region) {
+                    Some((source, instance, row)) => {
+                        let n = out.particle_instances.len() as u32;
+                        out.particle_instances.push(instance);
+                        out.particle_slots.push(trail.points.len() as u32 - 1);
+                        out.particle_rows.push(row);
+                        push_draw(&mut out.draws, source, n);
+                    }
+                    None => out.stats.skipped += 1,
+                }
+            }
             let (source, instance) = match item.visual {
                 Visual::Group => continue,
                 Visual::Text { text: id, tint } => {

@@ -152,6 +152,7 @@ pub fn trail_points(
             RibbonPoint {
                 position: at,
                 width: trail.width.0 + (trail.width.1 - trail.width.0) * f,
+                f,
                 color: Color {
                     r: c.r * keep,
                     g: c.g * keep,

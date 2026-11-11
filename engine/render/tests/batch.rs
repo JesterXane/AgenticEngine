@@ -829,6 +829,45 @@ fn particle_instances_are_88_bytes_and_rows_hold_each_emitter_s_settings() {
 }
 
 #[test]
+fn a_trailed_group_batches_its_points_into_a_particle_row() {
+    // `DECISIONS.md`, "3c step 5, ribbons, trails and smears".
+    use engine_render::batch::TRAIL_POINT_TEXEL;
+    use engine_render::trail::Trail;
+    let mut scene = Scene::new();
+    let n = scene.add(Pass::World, None, 3, Visual::Group, Transform::IDENTITY);
+    let trail = Trail {
+        width: (4.0, 2.0),
+        fade: 0.5,
+        ..Trail::new(1.0, Color::WHITE)
+    };
+    scene.set_trail(n, Some(trail)).unwrap();
+    for step in 1..=3 {
+        scene.begin_step();
+        scene.set_time(step as f64 * 0.1);
+        scene.set_transform(n, Transform::at(step as f64 * 10.0, 0.0));
+    }
+    let frame = scene.frame(1.0, VIEWPORT);
+    let points = frame.world.items[0].trail.clone().unwrap().points;
+    assert_eq!(points.len(), 4);
+    let b = batch(&frame, region, no_meshes, no_text);
+    assert_eq!(
+        b.particle_instances.len(),
+        1,
+        "the trail, and nothing for the group"
+    );
+    assert_eq!(b.particle_slots, [3], "a quad between each two points");
+    assert_eq!(b.particle_instances[0].ids[1], 1);
+    let row = &b.particle_rows[0];
+    let f = |w: u32| f32::from_bits(w);
+    assert_eq!((row[10][2], row[10][3]), (3, 4), "stored points, 4 of them");
+    assert_eq!(row[11].map(f)[1..], [4.0, 2.0, 0.5]);
+    for (k, p) in points.iter().enumerate() {
+        let t = row[TRAIL_POINT_TEXEL + k].map(f);
+        assert_eq!(t, [p.position.0, p.position.1, p.f, p.u].map(|v| v as f32));
+    }
+}
+
+#[test]
 fn a_ribbon_goes_in_the_row_and_a_trail_draws_a_quad_a_segment() {
     // `DECISIONS.md`, "3c step 5, ribbons, trails and smears".
     use engine_render::batch::emitter_texels;

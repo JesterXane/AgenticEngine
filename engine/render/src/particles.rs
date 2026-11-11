@@ -265,11 +265,13 @@ impl Ribbon {
 }
 
 /// One point of a ribbon, in its emitter's space: its place, width and colour (premultiplied),
-/// and its texture coordinate along the ribbon.
+/// how far back along the ribbon it is (`f`, 0 at the head to 1 at the tail, which sets its width
+/// and fade), and its texture coordinate along the ribbon.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RibbonPoint {
     pub position: (f64, f64),
     pub width: f64,
+    pub f: f64,
     pub color: Color,
     pub u: f64,
 }
@@ -910,6 +912,7 @@ fn ribbon_point(e: &Emitter, r: &Ribbon, l: &Life, age: f64, f: f64, u: f64) -> 
     RibbonPoint {
         position: p.position,
         width: r.width.0 + (r.width.1 - r.width.0) * f,
+        f,
         color: Color {
             r: p.color.r * keep,
             g: p.color.g * keep,

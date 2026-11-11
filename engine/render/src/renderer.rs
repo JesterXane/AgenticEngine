@@ -3465,6 +3465,11 @@ fn ribbon_point(e: Settings, l: Life, age: f32, f: f32) -> RibbonPoint {
     return out;
 }
 
+// A node trail's stored point `k` (`crate::batch::TRAIL_POINT_TEXEL`): its place, f and u.
+fn stored_point(row: u32, k: u32) -> vec4<f32> {
+    return bitcast<vec4<f32>>(row_texel(row, 0u, EMITTER_TEXELS + i32(k)));
+}
+
 // A trail point's age: k of `points`, evenly back over `seconds`, none before birth.
 fn trail_age(e: Settings, age: f32, k: u32) -> f32 {
     return max(age - e.seconds * f32(k) / f32(e.points - 1u), 0.0);
@@ -3493,9 +3498,10 @@ fn across_of(along: vec2<f32>) -> vec2<f32> {
     let row = i.ids.x;
     let e = settings_at(row, 0u);
     let time = i.extra.y;
-    // A trail draws points − 1 quads a slot (`crate::particles::quads_per_slot`).
+    // A trail draws points − 1 quads a slot (`crate::particles::quads_per_slot`), as does a
+    // node trail's one slot (`crate::batch::trail_instance`).
     var per_slot = 1u;
-    if e.ribbon == 1u {
+    if e.ribbon == 1u || e.ribbon == 3u {
         per_slot = max(e.points, 2u) - 1u;
     }
     let quad = v / 6u;
@@ -3503,6 +3509,50 @@ fn across_of(along: vec2<f32>) -> vec2<f32> {
     let segment = quad % per_slot;
     let corner_index = v % 6u;
     if slot >= i.ids.y {
+        return out;
+    }
+    if e.ribbon == 3u {
+        // A node trail (`crate::batch::trail_instance`): its points, stored in its row with their
+        // f and u, joined as a particle trail's are, in its pass's space.
+        let last = e.points - 1u;
+        let pa = stored_point(row, segment);
+        let pb = stored_point(row, segment + 1u);
+        let before = stored_point(row, max(segment, 1u) - 1u).xy;
+        let after = stored_point(row, min(segment + 2u, last)).xy;
+        var across_a = across_of(before - pb.xy);
+        if length(before - pb.xy) <= 1e-6 {
+            across_a = across_of(pa.xy - pb.xy);
+        }
+        var across_b = across_of(pa.xy - after);
+        if length(pa.xy - after) <= 1e-6 {
+            across_b = across_a;
+        }
+        var corners = array<vec2<f32>, 6>(
+            vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
+            vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
+        );
+        let corner = corners[corner_index];
+        let side = corner.y - 0.5;
+        var at = pa;
+        var across = across_a;
+        if corner.x > 0.5 {
+            at = pb;
+            across = across_b;
+        }
+        let local = at.xy + across * side * mix(e.width.x, e.width.y, at.z);
+        out.color = e.color0 * (1.0 - e.fade * at.z);
+        out.local = vec2(at.w, corner.y);
+        out.flags.z = 1u;
+        out.flags.w = select(0u, 1u, e.tile > 0.0);
+        out.gi = e.spawn.w;
+        let p = i.linear.xy * local.x + i.linear.zw * local.y + i.offset;
+        out.position = vec4(
+            p.x / globals.viewport.x * 2.0 - 1.0,
+            1.0 - p.y / globals.viewport.y * 2.0,
+            0.0,
+            1.0,
+        );
+        out.light = i.light;
         return out;
     }
     let found = find_life(row, slot, time);
