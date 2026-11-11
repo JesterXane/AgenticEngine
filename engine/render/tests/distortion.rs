@@ -395,3 +395,85 @@ fn a_painted_offset_turns_with_the_world() {
     let (x, y) = texture_offset_on_screen(texel, 4.0, (u.0 as f32, u.1 as f32));
     assert!(x.abs() < 1e-5 && (y + 4.0).abs() < 1e-5, "({x}, {y})");
 }
+
+// Refraction presets (`DECISIONS.md`, "3b-C step 6").
+
+#[test]
+fn the_haze_presets_differ_in_cell_size_and_drift_and_all_pass_their_check() {
+    use engine_render::distortion::{Distortion, RISING};
+    let haze = |d: Distortion| match d {
+        Distortion::Haze {
+            size,
+            strength,
+            scale,
+            speed,
+        } => (size, strength, scale, speed),
+        other => panic!("{other:?} isn't a haze"),
+    };
+    let size = (120.0, 80.0);
+    let (shimmer, glass, water) = (
+        Distortion::heat_shimmer(size, 2.0),
+        Distortion::glass(size, 2.0),
+        Distortion::underwater(size, 2.0),
+    );
+    for d in [shimmer, glass, water] {
+        assert_eq!(d.check(), Ok(()));
+        let (s, strength, ..) = haze(d);
+        assert_eq!((s, strength), (size, 2.0), "the size and strength as given");
+    }
+    // Fine and fast; broad and still; large and slow.
+    let (_, _, cells_shimmer, drift_shimmer) = haze(shimmer);
+    let (_, _, cells_glass, drift_glass) = haze(glass);
+    let (_, _, cells_water, drift_water) = haze(water);
+    assert!(cells_shimmer < cells_glass && cells_glass < cells_water);
+    assert_eq!(drift_glass, 0.0);
+    assert!(drift_shimmer > drift_water && drift_water > 0.0);
+    // Turned by RISING, the node's x points up the screen.
+    let up = engine_render::transform::Transform {
+        rotation: RISING,
+        ..engine_render::transform::Transform::IDENTITY
+    };
+    let (x, y) = up.matrix().apply((1.0, 0.0));
+    assert!(x.abs() < 1e-12 && (y + 1.0).abs() < 1e-12, "({x}, {y})");
+}
+
+#[test]
+fn a_shockwave_grows_narrows_and_fades_over_its_duration() {
+    use engine_render::distortion::Distortion;
+    let ring = |age: f64| match Distortion::shockwave(200.0, 8.0, age, 0.5) {
+        Some(Distortion::Ring {
+            radius,
+            width,
+            strength,
+        }) => (radius, width, strength),
+        other => panic!("at {age}: {other:?}"),
+    };
+    let (r0, w0, s0) = ring(0.0);
+    assert_eq!((r0, s0), (0.0, 8.0));
+    assert!((w0 - 30.0).abs() < 1e-12);
+    let mut last = ring(0.0);
+    for k in 1..50 {
+        let now = ring(k as f64 * 0.01);
+        assert!(
+            now.0 > last.0 && now.1 < last.1 && now.2 < last.2,
+            "at step {k}"
+        );
+        assert!(now.0 < 200.0);
+        last = now;
+    }
+    // Easing out: past halfway in time, it is three quarters of the way out.
+    assert!((ring(0.25).0 - 150.0).abs() < 1e-9);
+    for age in [-0.1, 0.5, 0.7] {
+        assert_eq!(
+            Distortion::shockwave(200.0, 8.0, age, 0.5),
+            None,
+            "at {age}"
+        );
+    }
+    assert_eq!(Distortion::shockwave(200.0, 8.0, 0.1, 0.0), None);
+    assert_eq!(Distortion::shockwave(0.0, 8.0, 0.1, 0.5), None);
+    assert_eq!(
+        Distortion::shockwave(200.0, 8.0, 0.1, 0.5).unwrap().check(),
+        Ok(())
+    );
+}

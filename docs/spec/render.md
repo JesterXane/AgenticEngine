@@ -278,6 +278,16 @@ Tests: `tests/bloom.rs` (headless: settings and their checks, scene blending wit
 ## Distortion and sway (`distortion`, `sway`, `renderer`, Phase 3b step 7)
 
 - **`Distortion`:** `Texture { sprite, strength }` (the sprite's red and green as painted, 128 neutral, `(v - 128) / 127` times strength, times its alpha: `texture_offset`), `Haze { size, strength, scale, speed }` (two channels of value noise in cells `scale` world units big, drifting `speed` units a second along x on the scene time, faded over the outer fifth of every side: `haze_fade`) or `Ring { radius, width, strength }` (pushing outward by a smoothstep of the distance to the radius over half the width: `ring_offset`). Strength is the largest shift in viewport pixels at zoom 1 (it scales with the node's drawn size). `check()`: strength finite, a haze's size and scale above 0 and speed finite, a ring's radius at least 0 and width above 0. The offset-buffer method is GPU Gems 2 ch. 19 ([NVIDIA](https://developer.nvidia.com/gpugems/gpugems2/part-ii-shading-lighting-and-shadows/chapter-19-generic-refraction-simulation)).
+- **Refraction presets** (3b-C step 6, `DECISIONS.md`, "3b-C step 6"): constructors returning an ordinary `Distortion`, which a game can still change. The values are my choices:
+    - `heat_shimmer(size, strength)`: haze in 6-unit cells drifting 40 a second. Turn its node by `RISING` (a quarter turn back) and it rises.
+    - `glass(size, strength)`: still haze in 48-unit cells.
+    - `underwater(size, strength)`: haze in 96-unit cells drifting 12 a second.
+    - `shockwave(reach, strength, age, duration)`: the ring at that age.
+        - The radius eases out to the reach as 1 − (1 − t)².
+        - The width narrows from 15% of the reach to half that.
+        - The strength fades as (1 − t)².
+        - None outside the duration, or for a duration or reach that isn't above 0.
+    - Tests: `tests/distortion.rs`.
 - **In the renderer** (HDR only, where the device renders, blends and filters `Rg16Float`, `OFFSET_FORMAT`): a group with distortion nodes adds their offsets into a buffer half its target's size (guard band included). The scene composite stops after that group; one pass resamples the scene so far through the offsets (bilinear; shifts under 1/64 of a pixel ignored, so undistorted pixels copy exactly) into the second scene target, and later groups composite there. So a group's distortion bends it and the groups behind it, never the groups in front or the UI. A ring is shaped in screen space, so rotating its node doesn't turn its push. The bloom source isn't bent.
 - **`Sway { amplitude, frequency, wavelength, stiffness, segments, free }`:** `Sway::new(amplitude, frequency, wavelength)` (stiffness 2, 8 segments, free at the top); `check()` (amplitude finite, frequency at least 0, wavelength above 0, stiffness at least 1, 2 to 16 segments). `FreeEnd::Top` (grass) or `Bottom` (hanging moss).
 - **`Wind { strength, lean }`:** `Wind::DEFAULT` (1, 0); `check()`; blended between steps.
