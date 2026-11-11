@@ -1,0 +1,23 @@
+[package]
+name = "pixel-camera"
+version = "0.1.0"
+description = "3b-C's gate scene: generated art reduced to true pixel art, under an integer-fit, snapped pixel-art camera."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Named apart from the library: on Windows both would otherwise write pixel_camera.pdb.
+[[bin]]
+name = "pixel-camera-window"
+path = "src/main.rs"
+
+# Real renders at 1x to 6x and 4.5x, each counted for pixels that aren't the art's colours.
+[[bin]]
+name = "pixel-camera-shots"
+path = "src/shots.rs"
+
+[dependencies]
+engine-core = { path = "../../engine/core" }
+engine-host = { path = "../../engine/host" }
+engine-platform = { path = "../../engine/platform" }
+engine-render = { path = "../../engine/render", default-features = false }
