@@ -6,7 +6,7 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
 
-From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Step 11 part 1: `cargo test -p engine-minds`, 314 passed (census 7, on its first run after the refactor). Not run: the WebAssembly builds of any of these tests.
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Step 11 part 1: `cargo test -p engine-minds`, 314 passed (census 7, on its first run after the refactor). Step 11 part 2: `cargo test -p engine-minds`, 335 passed (tiers 21 on its first run). Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -375,7 +375,7 @@ Tests: `engine/minds/tests/gossip.rs`.
 - **Percepts are ranked even when all fit,** so the order is the same rule in a crowd and out of one.
 - **A thing with no kind, number or player mark** isn't perceived, since there is nothing to perceive it as.
 - **An event of a kind the document lacks** does only the message's own effects.
-- **A sleeping NPC** witnesses nothing. Whether a salient event wakes one is asked with tiers, step 11.
+- **A sleeping NPC** witnesses only an event marked to wake, which wakes it (step 11; see "Tiers, part 2").
 
 **Not built:** preconditions, kind properties and effects on a target's state (the planner, Phase 3); affordances offered by a region; episodes from events (step 12); the 32 features per percept the encoder reads (Phase 2); sight and hearing (M13).
 
@@ -453,7 +453,7 @@ Tests: `engine/minds/tests/decisions_data.rs`, `decisions_choice.rs`, `decisions
 
 ## Tiers, part 1: the census and band rates (`engine-minds`, `senses`, Phase 0 step 11)
 
-**Decided** Nov 11 (`DECISIONS.md`, "Living Minds tiers, step 11"). **Part 1 of the step is built: the census, and gossip reaching sleepers.** The `tiers` document, the `tier` system, Far minds' sleep and wake, and events that wake are part 2, not built yet.
+**Decided** Nov 11 (`DECISIONS.md`, "Living Minds tiers, step 11"). Part 1 is the census and gossip reaching sleepers; part 2, the tiers themselves, is the next section.
 
 **The problem the census solves.** Near minds are the ECS's High band at 10 Hz and Mid minds its Medium band at 1 Hz (decided Nov 10). A system given tick rates visits only the chunks due that step (`docs/spec/ecs.md`, "LOD bands"). So a rated system can't find the NPCs of another band by visiting them, and `perceive`, `socialize` and `decide` each look across NPCs. The ECS's stand-in village didn't meet this, because its systems never looked across rows.
 
@@ -480,6 +480,66 @@ Tests: `engine/minds/tests/decisions_data.rs`, `decisions_choice.rs`, `decisions
 - **`gossips`** is whether an entity has the chat clock, so a partner is drawn only from those that can gossip.
 
 Tests: `engine/minds/tests/census.rs`, and the helpers in `tests/senses.rs`, `tests/gossip.rs` and `tests/decisions_systems.rs`, which now take the census.
+
+## Tiers, part 2: Near, Mid and Far (`engine-minds`, `tiers`, Phase 0 step 11)
+
+**Decided** Nov 10 and 11 (`DECISIONS.md`, "Living Minds joins track G" and "Living Minds tiers, step 11").
+
+**`TierSettings::parse(text)`,** the `tiers` document, every value required:
+
+```json
+{ "near_within": 0, "mid_within": 3, "near_max": 50, "mid_max": 200, "without_a_player": "far" }
+```
+
+| Value | Range | Meaning |
+| --- | --- | --- |
+| `near_within` | 0 or more | a mind whose score is at most this is Near |
+| `mid_within` | at least `near_within` | at most this is Mid; beyond it, Far |
+| `near_max` | a whole number | the most Near minds; past it, the furthest are Mid |
+| `mid_max` | a whole number | the most Mid minds; past it, the furthest are Far |
+| `without_a_player` | `near`, `mid` or `far` | the tier every mind takes when the world has no player, as in the headless harness |
+
+**A mind's score** is its route cost to the nearest player, divided by its importance.
+- **The cost** is the cheapest route by plain link costs, with no fear, from the mind's region to the nearest region holding a `Player`; 0 in the same region. A region no links lead from to a player gives no cost, and the mind is Far.
+- **`Importance(f32)`** is a component the game sets; a mind without one has an importance of one. Zero or less makes the mind Far.
+- **`TierTable`** is a resource holding each region's cost. It is worked out again only when the regions holding players change.
+
+**What each tier is:**
+
+| Tier | Band | Awake | Ticked |
+| --- | --- | --- | --- |
+| Near | High | always | 10 times a second |
+| Mid | Medium | always | once a second |
+| Far | none | one step a minute | every rated system, in its waking step |
+
+- **`MindTier`** is the component; `tier()` gives `Near`, `Mid` or `Far`, or nothing before the system has run. A mind without it has no tier and always runs.
+- **`tier`** is the system: `tier.in_set(SENSES_SET).after("take_census")`, never with tick rates. It needs `TierSettings`, `Geography`, `Census` and `TierTable`.
+- **`install_tiers(&mut world)`** is called once before the first step. It registers the observer that marks a Far mind when its own signal wakes it.
+- **`mind_rates()`** is `Rates::hz(10, 1, 0)`, the rates a game gives the systems that may be rated.
+
+**A Far mind's minute.**
+1. When a mind becomes Far it is put to sleep, with a signal to wake it 60 seconds on (the ECS's `signal_after`, in seconds of world steps).
+2. The signal wakes it at the start of a step. It stays awake for that whole step, with no band, so every rated system runs for it.
+3. At the next step it is put back to sleep with a new signal.
+- **A mind made Near or Mid** is woken at once.
+- **A wake signal from before a change of tier** is told apart by a count and doesn't start a second cycle, so a mind that goes Far, Near and Far again still wakes once a minute.
+
+**Events that wake.** An event kind may say `"wakes": true`, and `Witnessing` has a `wakes` flag for a message's own effects. Such an event is applied to the sleeping NPCs in its region as well as the awake ones, and wakes them, so they are awake for the systems ordered after `witness` in that step. A Far mind woken this way is put back to sleep at its next `tier` step, and its own minute carries on. Any other event passes a sleeper by. `witness` is never given tick rates.
+
+**My judgment, not asked:**
+- **A Far mind has no band** rather than the Low band, so that when it is awake every rated system runs for it that step.
+- **A Far mind's minute is counted in world steps,** as the ECS's signals are, like the 10 Hz and 1 Hz of the other tiers. It is not game time: a game that runs its clock fast gives a Far mind more game time between wakes. Each wake is also a step late, so the period is 60 seconds and one step.
+- **Among equal scores,** the later entity drops a tier when a tier is over its most.
+- **Tiers are worked out every step.** Only the regions' costs are cached.
+- **`SENSES_SET`** holds `tier`, as it does `take_census`, `perceive` and `witness`: none of them is one of the ten parts.
+
+**Known limits:**
+- **A waking event's sleepers** are awake only for the systems ordered after `witness` that step, so a schedule should put `decide` after it.
+- **`tier` visits every mind every step.** Step 14 measures it.
+
+**Not built:** real distance from positions (M13); a mind's tier shown in the inspector (step 15); tier sizes tuned to a budget (step 14).
+
+Tests: `engine/minds/tests/tiers.rs`.
 
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 

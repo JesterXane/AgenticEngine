@@ -31,5 +31,6 @@ pub mod relationships;
 pub mod routes;
 pub mod senses;
 pub mod start;
+pub mod tiers;
 
 pub use part::Part;

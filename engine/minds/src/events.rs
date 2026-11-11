@@ -11,15 +11,19 @@
 //! Details: `docs/spec/minds.md`.
 
 use engine_core::json::Json;
+use engine_ecs::commands::Commands;
+use engine_ecs::entity::Entity;
 use engine_ecs::message::MessageReader;
-use engine_ecs::query::Query;
+use engine_ecs::query::{Has, Query};
 use engine_ecs::schedule::Res;
+use engine_ecs::signal::Asleep;
 
 use crate::data::{DataError, FeelingsSchema, MAX_MOODS, Report, join, member, number, read_named};
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, settle_to};
 use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
 use crate::places::{PlaceFeelings, Whereabouts};
+use crate::tiers::Roused;
 
 pub use crate::senses::SENSES_SET;
 
@@ -36,6 +40,9 @@ pub struct Witnessing {
     pub moods: [f32; MAX_MOODS],
     /// Whether the event's region, and whoever it is about, become known to the witness.
     pub makes_known: bool,
+    /// Whether the event wakes the sleeping NPCs in its region, so they witness it too. An event
+    /// that doesn't wake passes a sleeper by.
+    pub wakes: bool,
 }
 
 impl Witnessing {
@@ -46,6 +53,7 @@ impl Witnessing {
             *mood += more;
         }
         self.makes_known |= other.makes_known;
+        self.wakes |= other.wakes;
         self
     }
 }
@@ -135,7 +143,7 @@ fn read_kind(
     report.keys(
         path,
         entry,
-        &["name", "place_feeling", "moods", "makes_known"],
+        &["name", "place_feeling", "moods", "makes_known", "wakes"],
     );
     let name = report
         .required(path, entry, "name")
@@ -165,25 +173,27 @@ fn read_kind(
         moods,
         Some((-1.0, 1.0)),
     );
-    let makes_known = match member(entry, "makes_known") {
+    let mut flag = |key: &str| match member(entry, key) {
         None => Some(false),
         Some(value) => {
             let flag = value.as_bool();
             if flag.is_none() {
                 report.error(
-                    join(path, "makes_known"),
+                    join(path, key),
                     format!("has to be true or false, and is {}", value.to_text()),
                 );
             }
             flag
         }
     };
+    let (makes_known, wakes) = (flag("makes_known"), flag("wakes"));
     Some(EventKind {
         name: name?,
         effects: Witnessing {
             place_feeling: place_feeling?,
             moods: moods?,
             makes_known: makes_known?,
+            wakes: wakes?,
         },
     })
 }
@@ -235,22 +245,34 @@ impl Happened {
     }
 }
 
-/// An NPC as an event can change it. Every part is optional.
+/// An NPC as an event can change it. Every part is optional. Naming `Asleep` is what lets an
+/// event that wakes reach a sleeper.
 type Witness<'a> = (
+    Entity,
     &'a Whereabouts,
     Option<&'a mut PlaceFeelings>,
     Option<&'a mut KnownEntities>,
     Option<&'a mut SettledAt>,
     Option<&'a mut Drives>,
     Option<&'a mut Moods>,
+    Has<Asleep>,
 );
 
-/// Applies every [`Happened`] message to every awake NPC in its region.
+/// Applies every [`Happened`] message to every NPC in its region that is awake, and, for an event
+/// that wakes, to the sleepers there too, which it wakes.
 ///
-/// A game adds it to a step phase as `witness.in_set(SENSES_SET)`. It needs the [`GameTime`],
-/// [`EventKinds`], [`Geography`], [`EntityNumbers`] and [`FeelingsSchema`] resources. An NPC takes
-/// what it has the parts for. Its drives and moods are brought up to the present before a mood
-/// changes, so `witness` and `settle_feelings` need an order between them in a schedule.
+/// A game adds it to a step phase as `witness.in_set(SENSES_SET)`, **without tick rates**: an
+/// event has to reach every NPC in the step it happens. It needs the [`GameTime`], [`EventKinds`],
+/// [`Geography`], [`EntityNumbers`] and [`FeelingsSchema`] resources. An NPC takes what it has the
+/// parts for. Its drives and moods are brought up to the present before a mood changes, so
+/// `witness` and `settle_feelings` need an order between them in a schedule.
+///
+/// A woken sleeper is awake for the systems ordered after this one in the step. If it is a Far
+/// mind, the `tier` system puts it back to sleep at the next step.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a system's parameters say what it touches, and the ECS allows eight"
+)]
 pub fn witness(
     time: Res<GameTime>,
     kinds: Res<EventKinds>,
@@ -258,6 +280,7 @@ pub fn witness(
     numbers: Res<EntityNumbers>,
     schema: Res<FeelingsSchema>,
     mut happened: MessageReader<Happened>,
+    mut commands: Commands,
     mut npcs: Query<Witness<'_>>,
 ) {
     // Each event with its kind's effects and its own together.
@@ -277,10 +300,29 @@ pub fn witness(
     let now = time.seconds;
     let at = geography.at(now);
     npcs.for_each(
-        |(whereabouts, mut places, mut known, mut settled, mut drives, mut moods)| {
+        |(
+            entity,
+            whereabouts,
+            mut places,
+            mut known,
+            mut settled,
+            mut drives,
+            mut moods,
+            asleep,
+        )| {
+            let mut roused = false;
             for (event, effects) in &events {
                 if event.region != whereabouts.0 {
                     continue;
+                }
+                if asleep {
+                    if !effects.wakes {
+                        continue;
+                    }
+                    if !roused {
+                        commands.signal(entity, Roused);
+                        roused = true;
+                    }
                 }
                 if effects.place_feeling != 0.0
                     && let Some(places) = places.as_deref_mut()
