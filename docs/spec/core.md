@@ -110,6 +110,19 @@ Tests: `tests/events.rs`, plus clearing and outbox behavior in `tests/schedule.r
 
 Tests: `tests/ease_enum.rs`, `tests/timeline.rs` (with a 600-step golden covering the clock, a looping playhead, tracks with several eases including a bezier, and events, on native and Wasm) and `tests/scaled_clock.rs`.
 
+## Trauma shake (`shake`)
+
+`DECISIONS.md`, "3c step 1, the clocks and shake"; after Squirrel Eiserloh's GDC 2016 talk "Juicing Your Cameras With Math" (from memory, not confirmed against the talk).
+
+- **`Shake::new(settings, seed)`:** trauma 0 at time 0. `ShakeSettings { max_offset, max_roll, frequency, decay, scale }`, every field finite and 0 or more (`check()`). The defaults (12 units, 0.08 rad, 15 cells a second, decay 1 a second, scale 1) are my judgment.
+- **Trauma:** `add_trauma(amount)` adds, clamped at 1. `advance(real_dt)` takes real seconds, so a hit-stop still shudders, and lowers trauma by `decay` a second to 0.
+- **`sample()`:** `ShakeSample { offset, roll }`. With `amount() = scale × trauma²`, the offset is `max_offset × amount × noise` and the roll `max_roll × amount × noise`, one smooth noise channel each, from its own seed, at `time × frequency`. `ShakeSample::NONE` when the amount is 0.
+- **`value_noise(t, seed)`:** -1 to 1, hashed values at whole `t` joined by Perlin's quintic fade.
+- **Use:** `View::from_camera(&camera).shaken(shake.sample())` in engine-render adds the offset to the center (as the camera's `offset` would) and the roll to the rotation.
+- Implements `StateHash`.
+
+Tests: `tests/shake.rs`.
+
 ## Scene stack (`scene`)
 
 **Decided** (Oct 30): Phase 2 step 5 (`DECISIONS.md`, "Scene stack").

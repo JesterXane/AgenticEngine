@@ -11,6 +11,7 @@ pub mod math;
 pub mod rng;
 pub mod scaled_clock;
 pub mod scene;
+pub mod shake;
 pub mod state_hash;
 pub mod timeline;
 pub mod vec;

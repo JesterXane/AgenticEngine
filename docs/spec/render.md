@@ -33,7 +33,7 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
     - `Text` has a `TextId` (laid out by the renderer's `set_text`) and a tint, drawn from the node's origin in text units.
     - `Light` (world pass only; the scene leaves it out of the screen pass) adds into its layer group's light buffer and draws nothing in the scene. `Ray` is a shaft of light drawn additively (see "Lighting I").
     - `Distortion` (world pass only) bends what's behind it in its layer group and draws nothing itself (see "Distortion and sway").
-- **Camera:** `View::from_camera(&camera)` is the engine camera's view center (shake offset included), zoom and distance. A render-sync system passes it to `set_view` each step, or to `teleport_view` on a cut.
+- **Camera:** `View::from_camera(&camera)` is the engine camera's view center (shake offset included), zoom and distance. A render-sync system passes it to `set_view` each step, or to `teleport_view` on a cut. `view.shaken(sample)` adds a trauma shake's offset to the center and its roll to the rotation (`engine_core::shake`).
 - **`View::new(center, zoom)`** makes a flat view (no distance); every `View` in the engine, its tests and examples is made this way or by struct update, so new fields don't break them (`DECISIONS.md`, 2026-11-09, "Track G wave 1, the builders' questions"). `distance` (see "Depth and perspective") blends between steps where both steps have one; one set with none before holds over the step.
 - **Rotation** (3b-C step 5, `DECISIONS.md`, "3b-C step 5"):
     - `View::rotation` is the camera's roll in radians about its center. Positive turns the camera clockwise, so the world turns counterclockwise on screen.

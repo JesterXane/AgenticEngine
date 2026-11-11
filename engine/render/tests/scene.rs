@@ -250,6 +250,32 @@ fn the_view_follows_a_camera_with_its_offset_and_zoom() {
     assert_eq!(View::from_camera(&camera), View::new((11.0, 18.0), 2.0));
 }
 
+#[test]
+fn a_shaken_view_adds_the_offset_and_roll_and_keeps_the_rest() {
+    use engine_core::camera::{Camera, CameraRig};
+    use engine_core::shake::ShakeSample;
+    let mut camera = Camera::new(CameraRig::default(), (10.0, 20.0));
+    camera.zoom = 2.0;
+    camera.distance = Some(500.0);
+    let sample = ShakeSample {
+        offset: (1.5, -0.5),
+        roll: 0.05,
+    };
+    let shaken = View::from_camera(&camera).shaken(sample);
+    // The same as putting the offset on the camera.
+    camera.offset = sample.offset;
+    let expected = View {
+        rotation: 0.05,
+        ..View::from_camera(&camera)
+    };
+    assert_eq!(shaken, expected);
+    assert_eq!(shaken.distance, Some(500.0));
+    assert_eq!(
+        View::new((3.0, 4.0), 1.0).shaken(ShakeSample::NONE),
+        View::new((3.0, 4.0), 1.0)
+    );
+}
+
 // The rotating camera (`DECISIONS.md`, "3b-C step 5").
 
 fn near(a: (f64, f64), b: (f64, f64)) -> bool {

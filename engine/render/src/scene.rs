@@ -270,6 +270,20 @@ impl View {
         }
     }
 
+    /// This view shaken (`DECISIONS.md`, "3c step 1, the clocks and shake"): the sample's
+    /// offset added to the center, as adding it to the camera's `offset` would, and its roll
+    /// added to the rotation. `View::from_camera(&camera).shaken(shake.sample())`.
+    pub fn shaken(self, sample: engine_core::shake::ShakeSample) -> View {
+        View {
+            center: (
+                self.center.0 + sample.offset.0,
+                self.center.1 + sample.offset.1,
+            ),
+            rotation: self.rotation + sample.roll,
+            ..self
+        }
+    }
+
     /// The map from world units to logical viewport pixels: the world turned by −`rotation`
     /// about `center` and scaled by `zoom`, `center` at the viewport's middle.
     pub fn matrix(&self, viewport: (f64, f64)) -> Affine {
