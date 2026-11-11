@@ -21,18 +21,22 @@ use engine_agent::bible::{Bible, Date};
 use engine_agent::calibrate::{Proposal, Sample, envelope, write_class_rules};
 use engine_agent::critic::{
     CAST, CAST_VERSION, GEOMETRY, GEOMETRY_VERSION, GROUND, GROUND_VERSION, HALO, HALO_VERSION,
-    PIXEL, PIXEL_VERSION, Shape, cast_report, geometry_report, ground_report, halo_stats,
-    mean_lightness, pixel_report,
+    LEVEL, LEVEL_VERSION, PIXEL, PIXEL_VERSION, Shape, cast_report, geometry_report, ground_report,
+    halo_stats, level_report, mean_lightness, pixel_report,
 };
 use engine_agent::disclosure::{Made, draft};
+use engine_agent::flac::flac_info;
 use engine_agent::job::{Plan, run_recipe};
 use engine_agent::layers::Target;
 use engine_agent::pipeline::Pipeline;
-use engine_agent::provenance::{self, CriticEvent, CriticOutcome, Generated, Log, WeightsList};
-use engine_agent::recipe::{FILE_SUFFIX, Recipe};
+use engine_agent::provenance::{
+    self, CriticEvent, CriticOutcome, Generated, GeneratedSound, Log, WeightsList,
+};
+use engine_agent::recipe::{FILE_SUFFIX, Kind, Recipe};
 use engine_agent::similar::{
     DUPLICATE, DUPLICATE_VERSION, Grey, NEAR_DUPLICATE, duplicate_report, ssim,
 };
+use engine_agent::wav::{Sound, wav_info};
 use engine_core::json::{self, Json};
 use engine_render::image::Image;
 use std::path::{Path, PathBuf};
@@ -120,8 +124,11 @@ pub struct Loaded {
     pub pipeline: Pipeline,
     /// Every recipe with its file, in path order.
     pub recipes: Vec<(PathBuf, Recipe)>,
-    /// The SHA-256 of every master: the assets the owner kept. Each one passed [`kept_master`].
+    /// The SHA-256 of every picture among the masters: the images the owner kept, which are
+    /// what a recipe may name as its reference. Each one passed [`kept_master`].
     pub keepers: Vec<String>,
+    /// The SHA-256 of every sound among the masters, each of which passed [`kept_master`] too.
+    pub sound_keepers: Vec<String>,
     /// The model files the templates load. Empty when the folder has no `templates/weights.toml`.
     pub weights: WeightsList,
 }
@@ -164,9 +171,42 @@ fn class_files(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
 /// The first line of the file Git LFS leaves where an image hasn't been fetched.
 const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/v1";
 
-/// A master's file name taken apart, `<id>-<number>.png`: the name the contact sheet gives a keep.
+/// What a variant's or a master's file holds, by how its name ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Media {
+    /// `.png`.
+    Picture,
+    /// `.flac`, which is how ComfyUI saves a sound, or `.wav` (`DECISIONS.md`, 2026-11-11,
+    /// "Track G, M15 generated sound arrives as FLAC").
+    Sound,
+}
+
+/// A file name without its ending, and what the ending says it holds. None for any other
+/// ending. The endings are matched as written, in lowercase, as the pipeline writes them.
+pub(crate) fn media_of(name: &str) -> Option<(&str, Media)> {
+    [
+        (".png", Media::Picture),
+        (".flac", Media::Sound),
+        (".wav", Media::Sound),
+    ]
+    .into_iter()
+    .find_map(|(ending, media)| Some((name.strip_suffix(ending)?, media)))
+}
+
+/// Whether a path ends as a picture or a sound does, in any spelling: `X.PNG` or `X.Flac` under
+/// `masters/` is still a file someone put there.
+fn looks_like_media(path: &Path) -> bool {
+    path.extension().is_some_and(|e| {
+        ["png", "flac", "wav"]
+            .iter()
+            .any(|ending| e.eq_ignore_ascii_case(ending))
+    })
+}
+
+/// A master's file name taken apart, `<id>-<number>.png` for a picture and `.flac` or `.wav`
+/// for a sound: the name the contact sheet gives a keep.
 pub(crate) fn master_name(name: &str) -> Option<(&str, u32)> {
-    let (id, number) = name.strip_suffix(".png")?.rsplit_once('-')?;
+    let (id, number) = media_of(name)?.0.rsplit_once('-')?;
     let number = number.parse().ok()?;
     (!id.is_empty()).then_some((id, number))
 }
@@ -227,10 +267,16 @@ fn kept_master(
         None
     };
     let Some((id, _)) = master_name(&name).filter(|_| !class.is_empty()) else {
-        return fault(
+        let picture = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        return fault(if picture {
             "a master is `masters/<class>/<id>-<number>.png`, the name the contact sheet gives a keep; this file isn't one"
-                .into(),
-        );
+                .into()
+        } else {
+            "a sound master is `masters/<class>/<id>-<number>.flac` or `.wav`, the name the contact sheet gives a keep; this file isn't one"
+                .into()
+        });
     };
     let log_name = provenance::file_name(id);
     let log_path = art.master_log(class, id);
@@ -385,6 +431,7 @@ pub fn load(art: &Art) -> Result<Loaded, Vec<String>> {
     }
 
     let mut keepers = Vec::new();
+    let mut sound_keepers = Vec::new();
     let mut logs = MasterLogs::new();
     match class_files(&art.masters()) {
         Err(problem) => problems.push(problem),
@@ -396,19 +443,20 @@ pub fn load(art: &Art) -> Result<Loaded, Vec<String>> {
                     continue;
                 }
                 // Any spelling of the ending: `X.PNG` is still an image someone put there.
-                if path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("png"))
-                {
+                if looks_like_media(&path) {
+                    let sound = !path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("png"));
                     match std::fs::read(&path) {
-                        Ok(bytes) => keepers.extend(kept_master(
-                            art,
-                            &class,
-                            &path,
-                            &bytes,
-                            &mut logs,
-                            &mut problems,
-                        )),
+                        Ok(bytes) => {
+                            let kept =
+                                kept_master(art, &class, &path, &bytes, &mut logs, &mut problems);
+                            if sound {
+                                sound_keepers.extend(kept);
+                            } else {
+                                keepers.extend(kept);
+                            }
+                        }
                         Err(e) => problems.push(at(&path, &e)),
                     }
                 }
@@ -422,6 +470,7 @@ pub fn load(art: &Art) -> Result<Loaded, Vec<String>> {
             pipeline,
             recipes,
             keepers,
+            sound_keepers,
             weights,
         }),
         _ => Err(problems),
@@ -685,6 +734,57 @@ pub fn png_info(bytes: &[u8]) -> Result<PngInfo, String> {
     })
 }
 
+/// What a sound file's header says: its format, sampling rate, channels, bits a sample and
+/// samples a channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SoundInfo {
+    /// `flac` or `wav`: also how the file's name ends.
+    pub format: &'static str,
+    pub rate: u32,
+    pub channels: u16,
+    pub bits: u16,
+    pub frames: u64,
+}
+
+/// Reads a sound variant's header: a FLAC file, which is what ComfyUI saves, or a WAV file
+/// (`DECISIONS.md`, 2026-11-11, "Track G, M15 generated sound arrives as FLAC"). Anything else
+/// is refused, MP3 and Opus among them: ComfyUI can save those, and the engine doesn't read
+/// them.
+pub fn sound_info(bytes: &[u8]) -> Result<SoundInfo, String> {
+    let refused =
+        |why: String| format!("not a sound the engine can read (it reads FLAC and WAV): {why}");
+    if bytes.starts_with(b"fLaC") {
+        let info = flac_info(bytes).map_err(refused)?;
+        Ok(SoundInfo {
+            format: "flac",
+            rate: info.rate,
+            channels: u16::from(info.channels),
+            bits: u16::from(info.bits),
+            frames: info.frames,
+        })
+    } else if bytes.starts_with(b"RIFF") {
+        let info = wav_info(bytes).map_err(refused)?;
+        Ok(SoundInfo {
+            format: "wav",
+            rate: info.rate,
+            channels: info.channels,
+            bits: info.bits,
+            frames: info.frames as u64,
+        })
+    } else {
+        Err(refused("it starts as neither does".into()))
+    }
+}
+
+/// A sound's samples, from the bytes of a FLAC or a WAV file.
+fn sound_of(bytes: &[u8]) -> Result<Sound, String> {
+    if bytes.starts_with(b"fLaC") {
+        Sound::from_flac(bytes)
+    } else {
+        Sound::from_wav(bytes)
+    }
+}
+
 /// How many files the critics measured, by the worst any of them made of each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Outcomes {
@@ -736,6 +836,17 @@ pub(crate) fn critics_for(color: Option<&str>) -> Vec<(&'static str, u32)> {
     critics
 }
 
+/// The critics that measure the file a `generated` event recorded. A sound, whose event names
+/// its `format`, has the level critic and no other; a picture has [`critics_for`] its colour
+/// type.
+pub(crate) fn critics_of(generated: &provenance::Event) -> Vec<(&'static str, u32)> {
+    if generated.text("format").is_some() {
+        vec![(LEVEL, LEVEL_VERSION)]
+    } else {
+        critics_for(generated.text("color"))
+    }
+}
+
 /// One of the game's kept masters, as the critics that compare against masters see it: the
 /// cast critic (`DECISIONS.md`, 2026-11-11, "Track G, M15 the geometry critics": every kept
 /// cut-out, whatever its class) and the near-duplicate check ("Track G, M15 the near-duplicate
@@ -749,6 +860,8 @@ struct CastMember {
     path: PathBuf,
     /// Whether its PNG has an alpha channel, so that it may be a cut-out.
     alpha: bool,
+    /// Whether it is a sound. No picture is compared with a sound.
+    sound: bool,
     /// Its shape, read from the file the first time it is compared with anything. None if the
     /// file doesn't decode, or if nothing was cut out of it.
     shape: std::cell::OnceCell<Option<Shape>>,
@@ -809,13 +922,16 @@ fn cast_of(art: &Art, loaded: &Loaded) -> Result<Vec<CastMember>, String> {
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let sha256 = hex_digest(&bytes);
         let alpha = png_info(&bytes).is_ok_and(|info| matches!(info.color, "rgba" | "grey-alpha"));
-        if loaded.keepers.contains(&sha256) {
+        let sound = loaded.sound_keepers.contains(&sha256)
+            && matches!(media_of(&name), Some((_, Media::Sound)));
+        if sound || loaded.keepers.contains(&sha256) {
             members.push(CastMember {
                 name: name.clone(),
                 recipe: recipe.to_owned(),
                 sha256,
                 path,
                 alpha,
+                sound,
                 shape: std::cell::OnceCell::new(),
                 grey: std::cell::OnceCell::new(),
                 lightness: std::cell::OnceCell::new(),
@@ -854,9 +970,9 @@ impl<'a> Cast<'a> {
     fn of(all: &'a [CastMember], recipe: &Recipe, bible: &Bible) -> Cast<'a> {
         let members: Vec<&CastMember> = all
             .iter()
-            .filter(|m| m.alpha && m.recipe != recipe.id)
+            .filter(|m| m.alpha && !m.sound && m.recipe != recipe.id)
             .collect();
-        let kept: Vec<&CastMember> = all.iter().collect();
+        let kept: Vec<&CastMember> = all.iter().filter(|m| !m.sound).collect();
         let backdrop = recipe
             .place
             .as_deref()
@@ -865,7 +981,7 @@ impl<'a> Cast<'a> {
             .filter(|backdrop| *backdrop != recipe.id);
         let grounds: Vec<&CastMember> = all
             .iter()
-            .filter(|m| backdrop == Some(m.recipe.as_str()))
+            .filter(|m| !m.sound && backdrop == Some(m.recipe.as_str()))
             .collect();
         Cast {
             hash: stamp_of(&members),
@@ -974,7 +1090,6 @@ fn sample_of(log: &Log, file: &str, name: &str, class: &str, bible_hash: &str) -
                 && e.text("bible_hash") == Some(bible_hash)
         })
     };
-    let pixel = latest(PIXEL, PIXEL_VERSION)?;
     let mut measures: Vec<(String, f64)> = Vec::new();
     let mut take = |event: &provenance::Event, keys: &[&str]| {
         for key in keys {
@@ -983,6 +1098,17 @@ fn sample_of(log: &Log, file: &str, name: &str, class: &str, bible_hash: &str) -
             }
         }
     };
+    // A sound's sample is its level, as the level critic measured it.
+    if generated.text("format").is_some() {
+        take(latest(LEVEL, LEVEL_VERSION)?, &["loudness", "true_peak"]);
+        return Some(Sample {
+            name: name.to_owned(),
+            class: class.to_owned(),
+            size: None,
+            measures,
+        });
+    }
+    let pixel = latest(PIXEL, PIXEL_VERSION)?;
     take(
         pixel,
         &[
@@ -1042,7 +1168,16 @@ fn marked(log: &Log, kind: &str) -> Vec<String> {
         let Some(variant) = event.integer("variant").and_then(|n| u32::try_from(n).ok()) else {
             continue;
         };
-        let file = variant_file(variant, 0);
+        // The variant's first file is a picture unless the log recorded it as a sound.
+        let file = ["flac", "wav"]
+            .iter()
+            .map(|ending| variant_file_as(variant, 0, ending))
+            .find(|name| {
+                log.events
+                    .iter()
+                    .any(|e| e.kind == "generated" && e.text("file") == Some(name))
+            })
+            .unwrap_or_else(|| variant_file(variant, 0));
         if !files.contains(&file) {
             files.push(file);
         }
@@ -1266,15 +1401,40 @@ fn measure(
     cast: &Cast<'_>,
     date: Date,
 ) -> Result<(Vec<String>, CriticOutcome), String> {
-    let image = Image::decode_png(file.bytes)?;
     let bible_hash = format!("{:016x}", bible.content_hash());
-    let mut events = Vec::new();
-    let mut worst = CriticOutcome::Pass;
     let target = Target {
         place: recipe.place.as_deref(),
         class: Some(&recipe.class),
         asset: Some(&recipe.id),
     };
+    // A sound has one critic, which checks its level against the bible's sound rules.
+    if critics.iter().any(|(critic, _)| *critic == LEVEL) {
+        let reading = level_report(bible, &target, &sound_of(file.bytes)?)?;
+        let events = critics
+            .iter()
+            .filter(|(critic, _)| *critic == LEVEL)
+            .map(|&(critic, version)| {
+                CriticEvent {
+                    date,
+                    variant: file.variant,
+                    file: file.file,
+                    sha256: file.sha256,
+                    critic,
+                    version,
+                    bible_hash: &bible_hash,
+                    outcome: reading.outcome(),
+                    measures: &reading.measures(),
+                    texts: &[],
+                    findings: &reading.finding_lines(),
+                }
+                .event()
+            })
+            .collect();
+        return Ok((events, reading.outcome()));
+    }
+    let image = Image::decode_png(file.bytes)?;
+    let mut events = Vec::new();
+    let mut worst = CriticOutcome::Pass;
     for &(critic, version) in critics {
         let mut texts: Vec<(&str, String)> = Vec::new();
         let (outcome, measures, findings) = if critic == HALO {
@@ -1418,7 +1578,7 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
             .flatten()
             .filter_map(|entry| {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                variant_number(&name).map(|number| (number, name))
+                variant_media(&name).map(|(number, _)| (number, name))
             })
             .collect();
         files.sort();
@@ -1491,7 +1651,7 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
                             || e.text("backdrop_hash") == Some(&cast.ground_hash))
                 })
             };
-            let needed: Vec<(&'static str, u32)> = critics_for(generated.text("color"))
+            let needed: Vec<(&'static str, u32)> = critics_of(generated)
                 .into_iter()
                 .filter(|(critic, version)| !measured(critic, *version))
                 .collect();
@@ -1547,22 +1707,35 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
     ))
 }
 
+/// What a saved variant's file is: a picture's header or a sound's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavedInfo {
+    Picture(PngInfo),
+    Sound(SoundInfo),
+}
+
 /// A variant's file as saved: its name in the variants folder, its bytes, and what they are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {
     pub file: String,
     pub sha256: String,
-    pub info: PngInfo,
+    pub info: SavedInfo,
     pub variant: u32,
 }
 
-/// The name a variant's file is saved under: `v000.png`, or `v000-1.png` and up for a job that
-/// made more than one file.
+/// The name a variant's picture is saved under: `v000.png`, or `v000-1.png` and up for a job
+/// that made more than one file.
 pub fn variant_file(variant: u32, nth: usize) -> String {
+    variant_file_as(variant, nth, "png")
+}
+
+/// The name a variant's file is saved under, ending as its kind does: `v000.flac` for a sound
+/// ComfyUI saved.
+pub fn variant_file_as(variant: u32, nth: usize, ending: &str) -> String {
     if nth == 0 {
-        format!("v{variant:03}.png")
+        format!("v{variant:03}.{ending}")
     } else {
-        format!("v{variant:03}-{nth}.png")
+        format!("v{variant:03}-{nth}.{ending}")
     }
 }
 
@@ -1579,10 +1752,24 @@ pub struct RunOptions {
     pub log: PathBuf,
 }
 
-/// The number a variant's file name carries: `v012.png` and `v012-1.png` are both variant 12.
-/// None for any other file.
+/// The number a variant's picture carries in its name: `v012.png` and `v012-1.png` are both
+/// variant 12. None for any other file, a sound among them.
 pub(crate) fn variant_number(name: &str) -> Option<u32> {
-    let rest = name.strip_prefix('v')?.strip_suffix(".png")?;
+    variant_media(name)
+        .filter(|(_, media)| *media == Media::Picture)
+        .map(|(number, _)| number)
+}
+
+/// The number a variant's file name carries, and whether the file is a picture or a sound:
+/// `v012.flac` and `v012-1.flac` are both sounds of variant 12. None for any other file.
+pub(crate) fn variant_media(name: &str) -> Option<(u32, Media)> {
+    let (stem, media) = media_of(name)?;
+    let rest = stem.strip_prefix('v')?;
+    let number = variant_stem_number(rest)?;
+    Some((number, media))
+}
+
+fn variant_stem_number(rest: &str) -> Option<u32> {
     let (number, nth) = match rest.split_once('-') {
         Some((number, nth)) => (number, Some(nth)),
         None => (rest, None),
@@ -1603,7 +1790,7 @@ pub fn next_variant(folder: &Path) -> Result<u32, String> {
     let mut highest = None;
     for entry in std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))? {
         let entry = entry.map_err(|e| format!("{}: {e}", folder.display()))?;
-        if let Some(number) = variant_number(&entry.file_name().to_string_lossy()) {
+        if let Some((number, _)) = variant_media(&entry.file_name().to_string_lossy()) {
             highest = highest.max(Some(number));
         }
     }
@@ -1708,8 +1895,23 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
     let mut refused = Vec::new();
     for variant in &run.variants {
         for (nth, output) in variant.outputs.iter().enumerate() {
-            let file = variant_file(variant.number, nth);
-            match png_info(&output.bytes) {
+            // An audio recipe's files are sounds and an image recipe's are pictures: a file of
+            // the other kind isn't saved.
+            let (file, info) = match recipe.kind {
+                Kind::Image => (
+                    variant_file(variant.number, nth),
+                    png_info(&output.bytes).map(SavedInfo::Picture),
+                ),
+                Kind::Audio => {
+                    let info = sound_info(&output.bytes);
+                    let ending = info.as_ref().map_or("flac", |info| info.format);
+                    (
+                        variant_file_as(variant.number, nth, ending),
+                        info.map(SavedInfo::Sound),
+                    )
+                }
+            };
+            match info {
                 Err(problem) => refused.push(format!("{file} (`{}`): {problem}", output.name)),
                 Ok(info) => {
                     let path = folder.join(&file);
@@ -1743,25 +1945,46 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
         let Some(variant) = run.variants.iter().find(|v| v.number == file.variant) else {
             continue;
         };
-        let event = Generated {
-            date,
-            variant: file.variant,
-            file: &file.file,
-            sha256: &file.sha256,
-            seed: variant.seed,
-            gpu_seconds: variant.gpu_seconds,
-            runner: &run.runner,
-            workflow_sha256: &workflow_sha256,
-            prompt: model.map_or("", |m| m.prompt.as_str()),
-            negative: model.and_then(|m| m.negative.as_deref()),
-            reference: model.and_then(|m| m.reference.as_deref()),
-            weights: &used_weights,
-            width: file.info.width,
-            height: file.info.height,
-            bits: file.info.bits,
-            color: file.info.color,
-        }
-        .event();
+        let event = match file.info {
+            SavedInfo::Picture(info) => Generated {
+                date,
+                variant: file.variant,
+                file: &file.file,
+                sha256: &file.sha256,
+                seed: variant.seed,
+                gpu_seconds: variant.gpu_seconds,
+                runner: &run.runner,
+                workflow_sha256: &workflow_sha256,
+                prompt: model.map_or("", |m| m.prompt.as_str()),
+                negative: model.and_then(|m| m.negative.as_deref()),
+                reference: model.and_then(|m| m.reference.as_deref()),
+                weights: &used_weights,
+                width: info.width,
+                height: info.height,
+                bits: info.bits,
+                color: info.color,
+            }
+            .event(),
+            SavedInfo::Sound(info) => GeneratedSound {
+                date,
+                variant: file.variant,
+                file: &file.file,
+                sha256: &file.sha256,
+                seed: variant.seed,
+                gpu_seconds: variant.gpu_seconds,
+                runner: &run.runner,
+                workflow_sha256: &workflow_sha256,
+                prompt: model.map_or("", |m| m.prompt.as_str()),
+                negative: model.and_then(|m| m.negative.as_deref()),
+                weights: &used_weights,
+                format: info.format,
+                rate: info.rate,
+                channels: info.channels,
+                bits: info.bits,
+                frames: info.frames,
+            }
+            .event(),
+        };
         log = provenance::append(&log, &event);
     }
     // Each saved file is measured by the critics, after the run's own events. A file that
@@ -1780,7 +2003,7 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
             .iter()
             .filter(|v| v.number == file.variant)
             .flat_map(|v| v.outputs.iter().enumerate())
-            .find(|(nth, _)| variant_file(file.variant, *nth) == file.file)
+            .find(|(_, output)| hex_digest(&output.bytes) == file.sha256)
             .map(|(_, output)| &output.bytes[..]);
         let Some(bytes) = bytes else {
             continue;
@@ -1791,7 +2014,10 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
             sha256: &file.sha256,
             bytes,
         };
-        let critics = critics_for(Some(file.info.color));
+        let critics = match file.info {
+            SavedInfo::Picture(info) => critics_for(Some(info.color)),
+            SavedInfo::Sound(_) => vec![(LEVEL, LEVEL_VERSION)],
+        };
         match measure(&loaded.bible, recipe, &measured, &critics, &cast, date) {
             Ok((events, outcome)) => {
                 for event in &events {
@@ -3952,5 +4178,442 @@ mod tests {
         let events = critic_events(&art);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].text("file"), Some("v003.png"));
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Sound through the asset commands (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the
+    // asset pipeline", Q22; 2026-11-11, "Track G, M15 generated sound arrives as FLAC").
+    // -----------------------------------------------------------------------------------------
+
+    const CHIME: &str =
+        include_str!("../../engine/agent/tests/fixtures/recipes/test-chime.recipe.toml");
+    const SOUND_WORKFLOW: &[u8] =
+        include_bytes!("../../engine/agent/tests/fixtures/recipes/templates/sound.api.json");
+    /// Half a second of two channels at 22.05 kHz, as the dev box's ComfyUI saved it.
+    const TONES_FLAC: &[u8] = include_bytes!("../../engine/agent/tests/fixtures/audio/tones.flac");
+    const TONES_WAV: &[u8] = include_bytes!("../../engine/agent/tests/fixtures/audio/tones.wav");
+
+    /// [`art`] with the sound recipe and its workflow template beside the others.
+    fn sound_art(name: &str) -> Art {
+        let art = art(name);
+        put(&art, "templates/sound.api.json", SOUND_WORKFLOW);
+        put(
+            &art,
+            "recipes/prop/test-chime.recipe.toml",
+            CHIME.as_bytes(),
+        );
+        art
+    }
+
+    /// A stand-in ComfyUI whose jobs each report two seconds, so a one-second budget is one
+    /// job, and hand back `file` from their save node.
+    fn a_job_that_makes(file: &'static [u8]) -> (Client, crate::comfy_runner::tests::Log) {
+        stand_in(move |line, _| {
+            let done = HISTORY_DONE.replace("1794341992785", "1794341994773");
+            assert_ne!(done, HISTORY_DONE);
+            match line {
+                "GET /system_stats" => ("200 OK", SYSTEM_STATS.to_vec()),
+                "POST /prompt" => ("200 OK", PROMPT_OK.to_vec()),
+                l if l == format!("GET /history/{ID}") => ("200 OK", done.into_bytes()),
+                l if l.starts_with("GET /view?") => ("200 OK", file.to_vec()),
+                _ => ("404 Not Found", Vec::new()),
+            }
+        })
+    }
+
+    /// A `generated` event as a run writes it for the sound `bytes` saved as variant 0.
+    fn generated_sound(bytes: &[u8]) -> String {
+        let info = sound_info(bytes).unwrap();
+        provenance::GeneratedSound {
+            date: civil_date(20_401),
+            variant: 0,
+            file: &variant_file_as(0, 0, info.format),
+            sha256: &hex_digest(bytes),
+            seed: 11,
+            gpu_seconds: 1.0,
+            runner: "a test",
+            workflow_sha256: &hex_digest(SOUND_WORKFLOW),
+            prompt: "a small bell",
+            negative: None,
+            weights: &[],
+            format: info.format,
+            rate: info.rate,
+            channels: info.channels,
+            bits: info.bits,
+            frames: info.frames,
+        }
+        .event()
+    }
+
+    /// Keeps the test sound as the chime's first master, as the contact sheet would leave it.
+    fn keep_sound(art: &Art) {
+        let recipe = Recipe::parse(CHIME).unwrap();
+        let log = provenance::append(
+            &provenance::header(&recipe, &Bible::parse(MINIMAL).unwrap()),
+            &generated_sound(TONES_FLAC),
+        );
+        let log = provenance::append(
+            &log,
+            "[[event]]\nkind = \"selected\"\nactor = \"owner\"\ndate = \"2025-11-09\"\nvariant = 0\nsheet = \"bells\"\nmaster = \"test-chime-1.flac\"\n",
+        );
+        put(art, "masters/prop/test-chime-1.flac", TONES_FLAC);
+        put(art, "masters/prop/test-chime.prov.toml", log.as_bytes());
+    }
+
+    #[test]
+    fn a_sound_file_says_what_it_is() {
+        assert_eq!(
+            sound_info(TONES_FLAC),
+            Ok(SoundInfo {
+                format: "flac",
+                rate: 22_050,
+                channels: 2,
+                bits: 16,
+                frames: 11_025
+            })
+        );
+        assert_eq!(
+            sound_info(TONES_WAV),
+            Ok(SoundInfo {
+                format: "wav",
+                rate: 22_050,
+                channels: 2,
+                bits: 16,
+                frames: 11_025
+            })
+        );
+        // ComfyUI can also save MP3 and Opus, which the engine doesn't read, and a picture
+        // isn't a sound.
+        for other in [&b"ID3\x04 an mp3"[..], b"OggS an opus file", VIEW_PNG] {
+            let error = sound_info(other).unwrap_err();
+            assert!(
+                error.starts_with("not a sound the engine can read (it reads FLAC and WAV)"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_variants_file_is_named_for_what_it_holds() {
+        assert_eq!(variant_file_as(0, 0, "flac"), "v000.flac");
+        assert_eq!(variant_file_as(12, 2, "wav"), "v012-2.wav");
+        assert_eq!(variant_file_as(3, 0, "png"), variant_file(3, 0));
+        // A picture's number is still a picture's alone; a sound's is read with its kind.
+        assert_eq!(variant_number("v003.flac"), None);
+        assert_eq!(variant_media("v003.flac"), Some((3, Media::Sound)));
+        assert_eq!(variant_media("v003-1.wav"), Some((3, Media::Sound)));
+        assert_eq!(variant_media("v003.png"), Some((3, Media::Picture)));
+        assert_eq!(variant_media("v003.mp3"), None);
+        assert_eq!(variant_media("v3x.flac"), None);
+        // A rerun carries on after the sounds that wait, as it does after pictures.
+        let art = sound_art("sound-names");
+        put(&art, "variants/test-chime/v000.flac", b"an earlier sound");
+        put(&art, "variants/test-chime/v006.wav", b"another");
+        assert_eq!(next_variant(&art.variants("test-chime")), Ok(7));
+        // A master's name is read the same way.
+        assert_eq!(master_name("test-chime-1.flac"), Some(("test-chime", 1)));
+        assert_eq!(master_name("test-chime-2.wav"), Some(("test-chime", 2)));
+        assert_eq!(master_name("test-chime-1.mp3"), None);
+    }
+
+    #[test]
+    fn a_run_of_an_audio_recipe_saves_its_sound_and_measures_its_level() {
+        let art = sound_art("sound-run");
+        let one_second = swap(CHIME, "seed = 11", "seed = 11\ngpu_seconds = 1");
+        put(
+            &art,
+            "recipes/prop/test-chime.recipe.toml",
+            one_second.as_bytes(),
+        );
+        let (client, sent) = a_job_that_makes(TONES_FLAC);
+
+        let summary = run(&art, "test-chime", &options(&client.base())).unwrap();
+        assert!(
+            summary.starts_with("1 file(s) from 1 variant(s) of `test-chime` saved in "),
+            "{summary}"
+        );
+        assert!(
+            summary.contains("Critics: 1 file(s) measured (1 pass, 0 report, 0 fail)."),
+            "{summary}"
+        );
+        let folder = art.variants("test-chime");
+        assert_eq!(
+            std::fs::read(folder.join("v000.flac")).unwrap(),
+            TONES_FLAC,
+            "the file is kept byte for byte"
+        );
+        let text = std::fs::read_to_string(art.log("test-chime")).unwrap();
+        assert!(text.contains("\ndisclosure = \"sound\"\n"), "{text}");
+        let written = provenance::Log::parse(&text).unwrap();
+        assert_eq!(written.events.len(), 2, "the file, and its level");
+        let event = &written.events[0];
+        assert_eq!(event.kind, "generated");
+        assert_eq!(event.text("file"), Some("v000.flac"));
+        assert_eq!(event.text("sha256"), Some(hex_digest(TONES_FLAC).as_str()));
+        assert_eq!(event.text("format"), Some("flac"));
+        assert_eq!(
+            (
+                event.integer("rate"),
+                event.integer("channels"),
+                event.integer("bits"),
+                event.integer("frames")
+            ),
+            (Some(22_050), Some(2), Some(16), Some(11_025))
+        );
+        assert_eq!(event.integer("width"), None);
+        assert_eq!(
+            event.text("prompt"),
+            Some("a small bell struck once, dry, close")
+        );
+        // The level critic is the one critic a sound has. The test bible has no level rule, so
+        // it records what it measured and passes.
+        let level = &written.events[1];
+        assert_eq!(
+            (level.kind.as_str(), level.text("critic")),
+            ("critic", Some("level"))
+        );
+        assert_eq!(level.text("file"), Some("v000.flac"));
+        let loudness = level.number("loudness").unwrap();
+        assert!((loudness + 6.30).abs() < 0.01, "{loudness}");
+        assert!((level.number("seconds").unwrap() - 0.5).abs() < 1e-9);
+        assert!(level.number("true_peak").is_some());
+        // The job sent was the template with the recipe's length in its slot.
+        let sent = sent.lock().unwrap();
+        let (_, body) = sent
+            .iter()
+            .find(|(line, _)| line == "POST /prompt")
+            .unwrap();
+        let body = String::from_utf8_lossy(body);
+        assert!(body.contains("\"seconds\":1.5"), "{body}");
+    }
+
+    #[test]
+    fn a_run_does_not_save_a_file_that_is_not_what_its_recipe_makes() {
+        // An audio recipe handed a picture.
+        let art = sound_art("sound-wrong");
+        let one_second = swap(CHIME, "seed = 11", "seed = 11\ngpu_seconds = 1");
+        put(
+            &art,
+            "recipes/prop/test-chime.recipe.toml",
+            one_second.as_bytes(),
+        );
+        let (client, _) = a_job_that_makes(VIEW_PNG);
+        let error = run(&art, "test-chime", &options(&client.base())).unwrap_err();
+        assert!(
+            error.contains("Not saved: v000.flac")
+                && error.contains("not a sound the engine can read"),
+            "{error}"
+        );
+        assert!(error.ends_with("Nothing was saved."), "{error}");
+        assert!(!art.variants("test-chime").join("v000.flac").exists());
+        assert!(!art.log("test-chime").exists());
+        // And an image recipe handed a sound.
+        let one_second = swap(BOTTLE, "seed = 7", "seed = 7\ngpu_seconds = 1");
+        put(
+            &art,
+            "recipes/prop/test-bottle.recipe.toml",
+            one_second.as_bytes(),
+        );
+        let (client, _) = a_job_that_makes(TONES_FLAC);
+        let error = run(&art, "test-bottle", &options(&client.base())).unwrap_err();
+        assert!(
+            error.contains("Not saved: v000.png")
+                && error.contains("not a PNG the engine can read"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn asset_critic_measures_a_waiting_sound_once() {
+        let art = sound_art("sound-critic");
+        put(&art, "variants/test-chime/v000.flac", TONES_FLAC);
+        let recipe = Recipe::parse(CHIME).unwrap();
+        let log = provenance::append(
+            &provenance::header(&recipe, &Bible::parse(MINIMAL).unwrap()),
+            &generated_sound(TONES_FLAC),
+        );
+        put(
+            &art,
+            "variants/test-chime/test-chime.prov.toml",
+            log.as_bytes(),
+        );
+
+        let summary = critic(&art, Some("test-chime")).unwrap();
+        assert_eq!(
+            summary,
+            "`test-chime`: 1 measured (1 pass, 0 report, 0 fail), 0 already measured"
+        );
+        let text = std::fs::read_to_string(art.log("test-chime")).unwrap();
+        let written = provenance::Log::parse(&text).unwrap();
+        let critics: Vec<_> = written
+            .events
+            .iter()
+            .filter(|e| e.kind == "critic")
+            .map(|e| e.text("critic"))
+            .collect();
+        assert_eq!(
+            critics,
+            [Some("level")],
+            "no picture's critic measures a sound"
+        );
+        assert_eq!(
+            critic(&art, Some("test-chime")).unwrap(),
+            "`test-chime`: 0 measured, 1 already measured"
+        );
+        // A sound that was changed after it was generated isn't measured.
+        put(&art, "variants/test-chime/v000.flac", TONES_WAV);
+        let error = critic(&art, Some("test-chime")).unwrap_err();
+        assert!(
+            error.contains("this isn't the file its log says was generated"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_level_rule_fails_a_sound_that_is_too_loud() {
+        let art = sound_art("sound-rule");
+        // The test sound reads -6.30 LUFS; an approved rule asks for -24 to -16.
+        let ruled = format!(
+            "{MINIMAL}\n[sound]\nloudness = {{ value = [-24.0, -16.0], status = \"approved\", check = \"sound\" }}\n"
+        );
+        put(&art, "bible.toml", ruled.as_bytes());
+        put(&art, "variants/test-chime/v000.flac", TONES_FLAC);
+        let recipe = Recipe::parse(CHIME).unwrap();
+        let log = provenance::append(
+            &provenance::header(&recipe, &Bible::parse(&ruled).unwrap()),
+            &generated_sound(TONES_FLAC),
+        );
+        put(
+            &art,
+            "variants/test-chime/test-chime.prov.toml",
+            log.as_bytes(),
+        );
+        let summary = critic(&art, Some("test-chime")).unwrap();
+        assert_eq!(
+            summary,
+            "`test-chime`: 1 measured (0 pass, 0 report, 1 fail), 0 already measured"
+        );
+        let text = std::fs::read_to_string(art.log("test-chime")).unwrap();
+        assert!(text.contains("fail sound.loudness: "), "{text}");
+    }
+
+    #[test]
+    fn a_kept_sound_is_a_master_and_one_put_there_by_hand_is_not() {
+        let art = sound_art("sound-master");
+        keep_sound(&art);
+        let loaded = load(&art).unwrap();
+        // Kept sounds are listed apart from kept pictures, which are what a recipe may name as
+        // its reference image.
+        assert_eq!(loaded.sound_keepers, [hex_digest(TONES_FLAC)]);
+        assert!(loaded.keepers.is_empty());
+        assert_eq!(check(&art, None), [] as [String; 0]);
+        // It is one of the game's masters, and no picture is compared with it: it is in nobody's
+        // cast and in nobody's near-duplicate set.
+        let all = cast_of(&art, &loaded).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            (all[0].name.as_str(), all[0].sound),
+            ("test-chime-1.flac", true)
+        );
+        let bottle = Recipe::parse(BOTTLE).unwrap();
+        let cast = Cast::of(&all, &bottle, &loaded.bible);
+        assert!(cast.members.is_empty() && cast.kept.is_empty() && cast.grounds.is_empty());
+        // A sound copied in by hand stops every command, as a picture does.
+        put(&art, "masters/prop/test-chime-2.flac", TONES_FLAC);
+        put(&art, "masters/prop/loose.wav", TONES_WAV);
+        let problems = load(&art).unwrap_err();
+        assert_eq!(problems.len(), 2, "{problems:#?}");
+        assert!(
+            problems[0].contains("loose.wav") && problems[0].contains("this file isn't one"),
+            "{problems:#?}"
+        );
+        assert!(
+            problems[1].contains("test-chime-2.flac")
+                && problems[1].contains("no keep of the owner's"),
+            "{problems:#?}"
+        );
+    }
+
+    #[test]
+    fn a_picture_recipe_cannot_take_a_kept_sound_as_its_reference() {
+        let art = sound_art("sound-reference");
+        keep_sound(&art);
+        let with_reference = swap(
+            &swap(
+                BOTTLE,
+                "height = 768",
+                &format!("height = 768\nreference = \"{}\"", hex_digest(TONES_FLAC)),
+            ),
+            "height = { node",
+            "height = { node = \"5\", input = \"height\" }\nreference = { node = \"12\", input = \"image\" }",
+        );
+        put(
+            &art,
+            "recipes/prop/test-bottle.recipe.toml",
+            with_reference.as_bytes(),
+        );
+        let problems = check(&art, None);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("test-bottle") && p.contains("reference")),
+            "{problems:#?}"
+        );
+    }
+
+    #[test]
+    fn the_disclosure_draft_counts_a_kept_sound_as_sound() {
+        let art = sound_art("sound-disclosure");
+        keep_sound(&art);
+        let text = disclosure(&art, false).unwrap();
+        assert!(
+            text.contains(
+                "- 1 shipped file(s) from 1 recipe(s) were made with generative AI models: 1 sound."
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("| test-chime-1.flac | test-chime | sound | model |"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn calibration_takes_a_kept_sounds_level() {
+        let art = sound_art("sound-calibrate");
+        keep_sound(&art);
+        // Unmeasured, it is named as such.
+        let before = calibrate(&art, false, None).unwrap();
+        assert!(before.contains("test-chime-1.flac"), "{before}");
+        // Measured, its level is what the class's sound rules are proposed from. A fresh clone
+        // has the masters and their logs but no variants, so the measure is put in that log.
+        let log_path = art.master_log("prop", "test-chime");
+        let log = std::fs::read_to_string(&log_path).unwrap();
+        let bible = Bible::parse(MINIMAL).unwrap();
+        let recipe = Recipe::parse(CHIME).unwrap();
+        let file = Measure {
+            variant: 0,
+            file: "v000.flac",
+            sha256: &hex_digest(TONES_FLAC),
+            bytes: TONES_FLAC,
+        };
+        let (events, _) = measure(
+            &bible,
+            &recipe,
+            &file,
+            &[(LEVEL, LEVEL_VERSION)],
+            &Cast::of(&[], &recipe, &bible),
+            civil_date(20_401),
+        )
+        .unwrap();
+        put(
+            &art,
+            "masters/prop/test-chime.prov.toml",
+            provenance::append(&log, &events[0]).as_bytes(),
+        );
+        let after = calibrate(&art, false, None).unwrap();
+        assert!(after.contains("loudness"), "{after}");
+        assert!(after.contains("-6.3"), "{after}");
+        assert!(after.contains("max_true_peak"), "{after}");
     }
 }
