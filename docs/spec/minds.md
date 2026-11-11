@@ -4,7 +4,9 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Decided** (Nov 10): `DECISIONS.md`, "Living Minds joins track G", "Living Minds Phase 0 plan" and "Living Minds, Burn's home and commits". The modules are written test-first, and tests run when the owner says.
 
-**Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first. Not run: the WebAssembly builds of these tests.
+**Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
+
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -146,7 +148,7 @@ Tests: `engine/minds/tests/feelings.rs`, and the personalities tests in `tests/d
 
 ## The relationships part (`engine-minds`, `relationships`, Phase 0 step 5)
 
-**Decided** Nov 10 (`DECISIONS.md`, "Living Minds joins track G" and "Living Minds relationships, step 5"). harvest-1621's returning diners are this part. **Its tests haven't run.**
+**Decided** Nov 10 (`DECISIONS.md`, "Living Minds joins track G" and "Living Minds relationships, step 5"). harvest-1621's returning diners are this part.
 
 - **`Relationships`** is a component holding up to 32 others (`SLOTS`), in a sparse set, as the cold part of a mind.
 - **A slot** is the other's full entity handle, 8 bytes, with trust, affection and fear, each from 0 to 1 and kept as 16 bits. A stranger is all zeros. The component is 448 bytes, 128 more than the spec's 320, which sized the id at 4 bytes.
