@@ -53,6 +53,10 @@ fn every_command() -> Vec<Command> {
             voice: VoiceId(9),
             rate: 1.5,
         },
+        Command::VoiceLowpass {
+            voice: VoiceId(9),
+            hz: 4321.5,
+        },
         Command::Stop { voice: VoiceId(9) },
         Command::PcmReserve {
             buffer: PcmId(12),

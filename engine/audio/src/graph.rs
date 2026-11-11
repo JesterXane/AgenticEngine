@@ -18,6 +18,7 @@ use crate::command::{Command, CompressorParam, decode};
 use crate::compressor::Compressor;
 use crate::config::{AudioConfig, BusId, ConfigError, Layout, Target};
 use crate::gain::{Gain, Ramp};
+use crate::lowpass::VoiceLowpass;
 use crate::music::{Cued, MusicAction, MusicId, MusicMeter, MusicPlayer, MusicWhen};
 use crate::pan::{balance_matrix, pan_gains};
 use crate::patch::{PatchPlan, PatchState};
@@ -65,6 +66,8 @@ struct Voice {
     pan: [Ramp; 4],
     /// The playback rate.
     rate: Ramp,
+    /// The low-pass positional audio sets (`crate::lowpass`).
+    lowpass: VoiceLowpass,
     /// Frames rendered so far.
     played: u64,
     stopping: bool,
@@ -776,10 +779,11 @@ impl Graph {
                         .map(|sample| [sample, sample]),
                     other => other.next(&self.pcm, rate),
                 };
-                let Some([left, right]) = frame else {
+                let Some(frame) = frame else {
                     ended = true;
                     break;
                 };
+                let [left, right] = voice.lowpass.process(frame, voice.stereo, self.rate as f64);
                 let gain = voice.gain.next();
                 if voice.stereo {
                     let (l, r) = (left * gain, right * gain);
@@ -989,6 +993,16 @@ impl Graph {
                     v.rate.set(rate, if v.played == 0 { 0 } else { ramp });
                 }
             }
+            Command::VoiceLowpass { voice, hz } => {
+                if !(hz.is_finite() && hz > 0.0) {
+                    self.stats.invalid += 1;
+                    return;
+                }
+                let ramp = self.ramp;
+                if let Some(v) = self.voice_mut(voice) {
+                    v.lowpass.set(hz, ramp, v.played == 0);
+                }
+            }
             Command::BusGain { bus, gain } => self.set(Target::BusGain(bus), gain.as_linear()),
             Command::BusMute { bus, muted } => {
                 let ramp = self.ramp;
@@ -1119,6 +1133,7 @@ impl Graph {
             stereo,
             pan: voice_pan(stereo, pan).map(Ramp::new),
             rate: Ramp::new(1.0),
+            lowpass: VoiceLowpass::new(),
             played: 0,
             stopping: false,
             started: self.started,

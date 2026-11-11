@@ -447,3 +447,47 @@ fn quantized_music_commands_and_fades_never_allocate() {
     assert_eq!(graph.stats().dropped, 0);
     assert_eq!(sender.dropped(), 0);
 }
+
+/// Part E step 9: a spatializer's updates and the voice low-pass stay allocation-free once
+/// its voices are tracked.
+#[test]
+fn spatializer_updates_and_voice_low_passes_never_allocate() {
+    use engine_audio::{Emitter, Listener, SpatialSettings, Spatializer};
+    let config = AudioConfig::new(vec![BusDesc::root("master")]);
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let master = graph.layout().root();
+    let (producer, mut consumer) = command_queue(256);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+    let mut spatializer = Spatializer::new(SpatialSettings::default());
+    // Tracking a voice grows the helper's list: that is setup, not the frame loop.
+    for i in 0..4u64 {
+        let emitter = Emitter::at([i as f32 - 2.0, 0.0, 3.0]);
+        let source = Source::Noise { seed: i };
+        spatializer.play(
+            &mut sender,
+            source,
+            master,
+            Gain::linear(0.2),
+            emitter,
+            None,
+        );
+    }
+
+    let allocations = counted(|| {
+        for step in 0..40 {
+            let turn = step as f32 * 0.2;
+            spatializer.set_listener(Listener::new(
+                [turn, 0.0, 0.0],
+                [turn - 4.0, 0.0, -1.0],
+                [0.0, 1.0, 0.0],
+            ));
+            spatializer.update(&mut sender);
+            graph.drain(&mut consumer);
+            graph.render(&mut out);
+        }
+    });
+    assert_eq!(allocations, 0, "the spatializer or the low-pass allocated");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(sender.dropped(), 0);
+}

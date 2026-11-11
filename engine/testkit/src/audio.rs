@@ -169,6 +169,7 @@ fn describe_command(command: &Command) -> String {
         Command::VoiceGain { voice, gain } => format!("voice {} gain {}", voice.0, db(*gain)),
         Command::VoicePan { voice, pan } => format!("voice {} pan {pan:.2}", voice.0),
         Command::VoiceRate { voice, rate } => format!("voice {} rate {rate:.2}", voice.0),
+        Command::VoiceLowpass { voice, hz } => format!("voice {} low-pass {hz:.0} Hz", voice.0),
         Command::PcmReserve {
             buffer,
             frames,

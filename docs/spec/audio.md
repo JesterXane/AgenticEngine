@@ -221,3 +221,34 @@ Mine, not asked (all are fields of `SpatialSettings`, so a game changes them wit
 Not built: the spec's cone (directional emitters); HRTF (the design keeps it as a later option).
 
 Tests (written first, not run): `engine/audio/tests/spatial.rs`.
+
+## Step 9: the `Spatializer` helper and the voice low-pass
+
+**Decided** (M3E-Q1 (a), Q5 (a), Q8 (a)): a `Spatializer` helper the game ticks each frame, which sends gain and pan commands only when they change; the listener follows the camera, passed in by the game; out-of-range loops keep playing silently and the voice cap handles crowding.
+
+- **`Spatializer`** (`engine/audio/src/spatializer.rs`, game thread, plain data): `set_listener`, then for each placed voice `play` (through a `Sender`: the voice starts at its placed gain and pan, low-passed from its first frame) or `track` (a voice the game started itself with `place`'s values), `set_emitter`, `set_gain`, `forget`. `update(sink)` works every voice out with `spatialize` and sends `VoiceGain`, `VoicePan` and `VoiceLowpass` for the values that changed. The sink is a `Sender` or any function taking a command (`CommandSink`), so it runs the same in the recording sink.
+- **The voice low-pass** (`Command::VoiceLowpass { voice, hz }`, `engine/audio/src/lowpass.rs`): the Cookbook low-pass at a Q of 1 over root 2 on any voice (mono or stereo, buffer, patch or test source). At or above `LOWPASS_OPEN` (20 kHz) the voice is not filtered and its samples pass exactly.
+
+Mine, not asked:
+
+- **A third command.** The decision says "gain and pan commands"; the rear cue, occlusion and distance low-pass it also decided need a per-voice filter, so the helper sends a low-pass cutoff too.
+- **When a value is sent again:** a gain that moved by more than 1% of itself (about 0.09 dB) or to or from silence; a pan that moved by more than 0.005; a cutoff that moved by more than 2% or opened or closed. Smaller moves wait until they add up. A command the queue refuses is sent at the next update.
+- **Click-free low-pass changes:** the cutoff ramps over the ramp time (coefficients every 16 frames); a filter coming in on a playing voice is faded in over the unfiltered signal across the ramp time, and faded out when it opens; on a voice's first frame it applies at once. A cutoff that isn't finite and above 0 is refused and counted.
+- **The helper can't know a voice has ended** (the graph tells the game nothing back), so the game calls `forget`; commands for a voice that has ended do nothing.
+- `track` assumes the voice was started with `place`'s gain and pan and no low-pass.
+- The helper's commands are untimed (they take effect at the next block).
+
+Not built: virtual voices (the design's M3E-Q8 (b), kept for later if stealing can be heard); the host's hookup of a camera to the listener (the game passes the listener in).
+
+Tests (written first, not run): `engine/audio/tests/spatializer.rs`; `VoiceLowpass` added to the round trip in `commands.rs`; a seventh test in `no_alloc.rs`.
+
+## Step 10 and what waits on other crates
+
+- **Step 10, the demo document** (`examples/audio-test` gaining a hunt scene and a music panel), is not built here: it comes from the coordinating session.
+- **`engine-host`** still starts the graph with part A's `AudioSetup`. The config's new fields (`pcm_arena_bytes`, `pcm_buffers`, `patches`, `music`) reach the graph through it unchanged, and the `Sender` it hands the game carries every new command. Not there yet: handing the game a `MusicMeter` (`Graph::music_meter`), sizing the command queue for PCM and music chunks (it holds 1024 records), and a loader that slices decode, resample and write across frames.
+- **`engine-audio-worklet`** is still a stub waiting for prototype 10. The web path needs an entry point that takes a posted batch of records (commands with their sample records), and a message back with each player's frames taken.
+- **The decoder** (step 4) is with the owner.
+
+## Tests for parts C, E and B's slice (none run yet)
+
+`engine/audio/tests/`: `stereo_rate.rs`, `pcm_arena.rs`, `synth.rs`, `resample.rs`, `music_stream.rs`, `music_player.rs`, `spatial.rs`, `spatializer.rs` (new), and additions to `commands.rs` and `no_alloc.rs`. Goldens recorded on first run: `PCM_ARENA_GOLDEN`, `WHOOSH_GOLDEN`, `CRACK_GOLDEN`, `SAW_LOOP_GOLDEN`. Part A's goldens are unchanged by design (a voice at rate 1 with no low-pass renders part A's samples), but they too have never been recorded.

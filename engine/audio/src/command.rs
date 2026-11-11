@@ -60,6 +60,13 @@ pub enum Command {
         voice: VoiceId,
         rate: f32,
     },
+    /// Moves a voice's low-pass cutoff in Hz (`crate::lowpass`), ramped; on the voice's first
+    /// frame it applies at once. At or above 20 kHz (`LOWPASS_OPEN`) the voice is not filtered.
+    /// A cutoff that isn't finite and above 0 is refused.
+    VoiceLowpass {
+        voice: VoiceId,
+        hz: f32,
+    },
     BusGain {
         bus: BusId,
         gain: Gain,
@@ -182,6 +189,7 @@ const MUSIC_TRACK: u8 = 16;
 const MUSIC_WRITE: u8 = 17;
 const MUSIC_END: u8 = 18;
 const MUSIC: u8 = 19;
+const VOICE_LOWPASS: u8 = 20;
 
 const WHEN_NOW: u8 = 0;
 const WHEN_BEAT: u8 = 1;
@@ -327,6 +335,11 @@ pub fn encode(command: &Command, at: Option<u64>) -> [u8; COMMAND_BYTES] {
             w.u8(0, VOICE_RATE);
             w.u32(16, voice.0);
             w.f32(20, rate);
+        }
+        Command::VoiceLowpass { voice, hz } => {
+            w.u8(0, VOICE_LOWPASS);
+            w.u32(16, voice.0);
+            w.f32(20, hz);
         }
         Command::PcmReserve {
             buffer,
@@ -522,6 +535,10 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
         VOICE_RATE => Command::VoiceRate {
             voice: VoiceId(r.u32(16)),
             rate: r.f32(20),
+        },
+        VOICE_LOWPASS => Command::VoiceLowpass {
+            voice: VoiceId(r.u32(16)),
+            hz: r.f32(20),
         },
         PCM_RESERVE => Command::PcmReserve {
             buffer: PcmId(r.u32(16)),
