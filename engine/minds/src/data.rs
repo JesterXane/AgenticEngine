@@ -7,8 +7,8 @@
 //!   can hold. The total sizes every NPC's known-entity set.
 //! - **[`FeelingsSchema`]:** the game names its drives, moods and traits, up to 8, 8 and 16, and
 //!   gives each drive and mood a rate to fade at.
-//! - **[`Personalities`]:** a uniform range per trait for each NPC class. Every class lists every
-//!   trait.
+//! - **[`Personalities`]:** for each NPC class, a uniform range per trait and per drive's starting
+//!   level. Every class lists every trait and every drive.
 //! - **Every problem at once:** a parse returns all of a document's [`DataError`]s, each with the
 //!   path of the value at fault.
 //!
@@ -486,30 +486,39 @@ fn read_rate(report: &mut Report, path: &str, entry: &[(String, Json)]) -> Optio
 
 // --- personalities ---
 
-/// One class of NPC: the range each trait is drawn from when an NPC of the class is spawned.
+/// One class of NPC: the ranges an NPC of the class draws from when it is spawned.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PersonalityClass {
     /// The class's name, such as `villager`.
     pub name: String,
     /// The lowest and highest value of each trait, in the feelings document's trait order.
-    pub ranges: Vec<(f32, f32)>,
+    pub traits: Vec<(f32, f32)>,
+    /// The lowest and highest starting level of each drive, in the feelings document's drive
+    /// order.
+    pub drives: Vec<(f32, f32)>,
 }
 
-/// The personalities document: a uniform range per trait, for each class of NPC.
+/// The personalities document: for each class of NPC, a uniform range per trait and per drive's
+/// starting level.
 ///
 /// ```json
-/// { "classes": [ { "name": "villager", "traits": { "patient": [0.2, 0.9], "fussy": [0, 0.5] } } ] }
+/// { "classes": [ {
+///     "name": "diner",
+///     "traits": { "patient": [0.2, 0.9], "fussy": [0, 0.5] },
+///     "drives": { "fed": [0.1, 0.4] }
+/// } ] }
 /// ```
 ///
-/// Every class lists every trait. No NPC is authored one by one: an NPC that has to be reliably
-/// one way gets a class of its own with narrow ranges, down to a single value.
+/// Every class lists every trait and every drive. No NPC is authored one by one: an NPC that has
+/// to be reliably one way gets a class of its own with narrow ranges, down to a single value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Personalities {
     classes: Vec<PersonalityClass>,
 }
 
 impl Personalities {
-    /// Reads the `personalities` document against the game's traits, or returns every problem.
+    /// Reads the `personalities` document against the game's traits and drives, or returns every
+    /// problem in it.
     pub fn parse(text: &str, feelings: &FeelingsSchema) -> Result<Personalities, Vec<DataError>> {
         let mut report = Report::new("personalities");
         let mut classes = Vec::new();
@@ -551,27 +560,66 @@ fn read_class(
     taken: &mut Vec<(String, String)>,
 ) -> Option<PersonalityClass> {
     let members = report.object(path, item)?;
-    report.keys(path, members, &["name", "traits"]);
-    let written_name = member(members, "name").and_then(Json::as_str);
+    report.keys(path, members, &["name", "traits", "drives"]);
+    let written_name = member(members, "name").and_then(Json::as_str).unwrap_or("");
     let name = report
         .required(path, members, "name")
         .and_then(|value| report.name(join(path, "name"), value, taken));
 
-    let traits_path = join(path, "traits");
-    let written = report
-        .required(path, members, "traits")
-        .and_then(|value| report.object(&traits_path, value))?;
+    let trait_names: Vec<&str> = feelings.traits().iter().map(String::as_str).collect();
+    let drive_names: Vec<&str> = feelings
+        .drives()
+        .iter()
+        .map(|drive| drive.name.as_str())
+        .collect();
+    let section = Section {
+        class_path: path,
+        class_name: written_name,
+        members,
+    };
+    let traits = read_ranges(report, &section, "traits", "trait", &trait_names);
+    let drives = read_ranges(report, &section, "drives", "drive", &drive_names);
+    Some(PersonalityClass {
+        name: name?,
+        traits: traits?,
+        drives: drives?,
+    })
+}
 
-    let mut ranges: Vec<Option<(f32, f32)>> = vec![None; feelings.traits().len()];
-    let mut given = vec![false; feelings.traits().len()];
-    for (index, (key, value)) in written.iter().enumerate() {
-        let range_path = join(&traits_path, key);
-        if written[..index].iter().any(|(earlier, _)| earlier == key) {
+/// The class a section of ranges is read from.
+struct Section<'a> {
+    class_path: &'a str,
+    class_name: &'a str,
+    members: &'a [(String, Json)],
+}
+
+/// One section of a class: a range for each of `names`, written under `key`. A name that is left
+/// out, one that isn't in `names`, and one written twice are each a problem.
+fn read_ranges(
+    report: &mut Report,
+    section: &Section<'_>,
+    key: &str,
+    what: &str,
+    names: &[&str],
+) -> Option<Vec<(f32, f32)>> {
+    let path = join(section.class_path, key);
+    let written = report
+        .required(section.class_path, section.members, key)
+        .and_then(|value| report.object(&path, value))?;
+
+    let mut ranges: Vec<Option<(f32, f32)>> = vec![None; names.len()];
+    let mut given = vec![false; names.len()];
+    for (index, (name, value)) in written.iter().enumerate() {
+        let range_path = join(&path, name);
+        if written[..index].iter().any(|(earlier, _)| earlier == name) {
             report.error(range_path, "is written twice");
             continue;
         }
-        let Some(place) = feelings.trait_index(key) else {
-            report.error(range_path, "isn't a trait in the feelings document");
+        let Some(place) = names.iter().position(|known| known == name) else {
+            report.error(
+                range_path,
+                format!("isn't a {what} in the feelings document"),
+            );
             continue;
         };
         given[place] = true;
@@ -580,23 +628,18 @@ fn read_class(
     for (place, given) in given.iter().enumerate() {
         if !given {
             report.error(
-                traits_path.clone(),
+                path.clone(),
                 format!(
-                    "class \"{}\" gives no range for the trait \"{}\"",
-                    written_name.unwrap_or(""),
-                    feelings.traits()[place]
+                    "class \"{}\" gives no range for the {what} \"{}\"",
+                    section.class_name, names[place]
                 ),
             );
         }
     }
-    let ranges: Option<Vec<(f32, f32)>> = ranges.into_iter().collect();
-    Some(PersonalityClass {
-        name: name?,
-        ranges: ranges?,
-    })
+    ranges.into_iter().collect()
 }
 
-/// A trait's range: two numbers from 0 to 1, the lowest then the highest.
+/// One range: two numbers from 0 to 1, the lowest then the highest.
 fn read_range(report: &mut Report, path: String, value: &Json) -> Option<(f32, f32)> {
     let pair = match value.as_array() {
         Some([Json::Number(low), Json::Number(high)]) => low

@@ -16,6 +16,7 @@
 
 pub mod data;
 pub mod entropy;
+pub mod feelings;
 mod part;
 
 pub use part::Part;

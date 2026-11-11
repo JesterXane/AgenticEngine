@@ -1,0 +1,193 @@
+//! The feelings part: drives, moods and traits, and how drives and moods fade.
+//!
+//! Decided Nov 10 (`DECISIONS.md`, "Living Minds data, step 3" and "Living Minds feelings, step
+//! 4"):
+//! - **Three components:** [`Drives`], [`Moods`] and [`Traits`], so a game can give an NPC moods
+//!   and traits without drives. Together they are the spec's 128 bytes.
+//! - **Every value is from 0 to 1.** A drive is how satisfied it is, a mood how strongly it is
+//!   felt, a trait how much of it the NPC has. Drives and moods fade toward 0; traits don't.
+//! - **Closed form:** a value after `Δt` seconds is `v × e^(−λΔt)` ([`fade`]), so catching up
+//!   after any gap is one step.
+//! - **Game time is passed in:** the game writes [`GameTime`] each step, and each NPC's
+//!   [`SettledAt`] remembers the game time its feelings were last brought up to date.
+//! - **Spawning:** [`newborn`] draws an NPC's traits and starting drives from its class's ranges.
+//!
+//! The part's set is [`Part::Feelings`](crate::Part::Feelings). Details: `docs/spec/minds.md`.
+
+use engine_core::math;
+use engine_ecs::component::Component;
+use engine_ecs::query::Query;
+use engine_ecs::schedule::Res;
+
+use crate::data::{Fading, FeelingsSchema, MAX_DRIVES, MAX_MOODS, MAX_TRAITS, PersonalityClass};
+use crate::entropy::{Entropy, NpcRng, NpcStream};
+
+/// A value after `seconds` of fading at `rate_per_second`: the spec's `v × e^(−λΔt)`.
+///
+/// No time, time running backwards and a rate of zero all leave the value as it is.
+pub fn fade(value: f32, rate_per_second: f64, seconds: f64) -> f32 {
+    if seconds <= 0.0 || rate_per_second <= 0.0 {
+        return value;
+    }
+    (f64::from(value) * math::exp(-rate_per_second * seconds)) as f32
+}
+
+/// A value kept from 0 to 1. Anything that isn't a number becomes 0.
+fn unit(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
+    }
+}
+
+macro_rules! feeling_component {
+    ($(#[$doc:meta])* $name:ident, $count:expr) => {
+        $(#[$doc])*
+        #[derive(Clone, Debug, Default, PartialEq)]
+        pub struct $name {
+            values: [f32; $count],
+        }
+
+        impl Component for $name {}
+
+        impl $name {
+            /// Every slot, in the feelings document's order. Slots the game didn't name are 0.
+            pub fn values(&self) -> &[f32; $count] {
+                &self.values
+            }
+
+            /// One slot's value, from 0 to 1.
+            pub fn get(&self, index: usize) -> f32 {
+                self.values[index]
+            }
+
+            /// Sets one slot, kept from 0 to 1.
+            pub fn set(&mut self, index: usize, value: f32) {
+                self.values[index] = unit(value);
+            }
+        }
+    };
+}
+
+feeling_component!(
+    /// How satisfied each of an NPC's drives is: 1 is fully met, and it fades toward 0.
+    Drives,
+    MAX_DRIVES
+);
+feeling_component!(
+    /// How strongly an NPC feels each mood: 0 is not at all, and it fades toward 0.
+    Moods,
+    MAX_MOODS
+);
+feeling_component!(
+    /// How much of each trait an NPC has. Traits don't fade.
+    Traits,
+    MAX_TRAITS
+);
+
+macro_rules! fading_component {
+    ($name:ident) => {
+        impl $name {
+            /// Adds to one slot (or takes away, with a negative amount), kept from 0 to 1.
+            pub fn add(&mut self, index: usize, amount: f32) {
+                self.values[index] = unit(self.values[index] + amount);
+            }
+
+            /// Fades every named slot by `seconds`, each at its own rate.
+            pub fn settle(&mut self, rates: &[Fading], seconds: f64) {
+                for (value, fading) in self.values.iter_mut().zip(rates) {
+                    *value = fade(*value, fading.rate_per_second, seconds);
+                }
+            }
+        }
+    };
+}
+
+fading_component!(Drives);
+fading_component!(Moods);
+
+/// The game time, in seconds, at which an NPC's drives and moods were last brought up to date.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SettledAt(pub f64);
+
+impl Component for SettledAt {}
+
+/// The game's clock, in seconds of game time. A resource the game writes each step; it may run
+/// faster or slower than the world's steps, pause, or skip ahead.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GameTime {
+    /// Seconds of game time since whatever the game calls zero.
+    pub seconds: f64,
+}
+
+/// Draws one value per range, uniformly from its lowest to its highest. One word is drawn for
+/// every range, a single-value range included, so a stream's position never depends on the data.
+fn draw<const N: usize>(ranges: &[(f32, f32)], rng: &mut NpcRng<'_>) -> [f32; N] {
+    let mut values = [0.0; N];
+    for (value, &(low, high)) in values.iter_mut().zip(ranges) {
+        *value = (low + (high - low) * rng.unit_f32()).clamp(low, high);
+    }
+    values
+}
+
+impl PersonalityClass {
+    /// An NPC's traits, each drawn from this class's range for it.
+    pub fn draw_traits(&self, rng: &mut NpcRng<'_>) -> Traits {
+        Traits {
+            values: draw(&self.traits, rng),
+        }
+    }
+
+    /// An NPC's starting drives, each drawn from this class's range for it.
+    pub fn draw_drives(&self, rng: &mut NpcRng<'_>) -> Drives {
+        Drives {
+            values: draw(&self.drives, rng),
+        }
+    }
+}
+
+/// What a newly spawned NPC of `class` starts with, as a bundle to spawn: its own stream, traits
+/// and starting drives drawn from the class (traits first), no mood felt, and settled at `now`.
+pub fn newborn(
+    class: &PersonalityClass,
+    entropy: &mut Entropy,
+    now: f64,
+) -> (NpcStream, Traits, Drives, Moods, SettledAt) {
+    let mut stream = entropy.new_stream();
+    let (traits, drives) = {
+        let mut rng = entropy.rng(&mut stream);
+        (class.draw_traits(&mut rng), class.draw_drives(&mut rng))
+    };
+    (stream, traits, drives, Moods::default(), SettledAt(now))
+}
+
+/// Brings every awake NPC's drives and moods up to the game's time, in one closed-form step each.
+///
+/// A game adds it to a step phase, in the feelings set:
+/// `settle_feelings.in_set(Part::Feelings.set_name())`. It needs the [`GameTime`] and
+/// [`FeelingsSchema`] resources. An NPC needs [`SettledAt`] and whichever of [`Drives`] and
+/// [`Moods`] it has. If the clock has gone back, nothing fades and fading restarts from there. A
+/// clock that isn't a number changes nothing.
+pub fn settle_feelings(
+    time: Res<GameTime>,
+    schema: Res<FeelingsSchema>,
+    mut npcs: Query<(&mut SettledAt, Option<&mut Drives>, Option<&mut Moods>)>,
+) {
+    let now = time.seconds;
+    if now.is_nan() {
+        return;
+    }
+    npcs.for_each(|(settled, drives, moods)| {
+        let seconds = now - settled.0;
+        if seconds > 0.0 {
+            if let Some(drives) = drives {
+                drives.settle(schema.drives(), seconds);
+            }
+            if let Some(moods) = moods {
+                moods.settle(schema.moods(), seconds);
+            }
+        }
+        settled.0 = now;
+    });
+}

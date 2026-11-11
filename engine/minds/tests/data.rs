@@ -29,8 +29,16 @@ const FEELINGS: &str = r#"{
 
 const PERSONALITIES: &str = r#"{
     "classes": [
-        { "name": "villager", "traits": { "patient": [0.2, 0.9], "fussy": [0.0, 0.5] } },
-        { "name": "elder", "traits": { "patient": [0.8, 0.8], "fussy": [0.1, 0.3] } }
+        {
+            "name": "villager",
+            "traits": { "patient": [0.2, 0.9], "fussy": [0.0, 0.5] },
+            "drives": { "fed": [0.1, 0.4], "rested": [0.5, 1], "safe": [1, 1] }
+        },
+        {
+            "name": "elder",
+            "traits": { "patient": [0.8, 0.8], "fussy": [0.1, 0.3] },
+            "drives": { "fed": [1, 1], "rested": [1, 1], "safe": [1, 1] }
+        }
     ]
 }"#;
 
@@ -286,16 +294,20 @@ fn a_game_may_leave_a_list_empty_but_not_out() {
     assert!(has(&errors, "traits", "missing"), "{errors:?}");
 }
 
-// --- personalities: a uniform range per trait, per class ---
+// --- personalities: a uniform range per trait and per starting drive, per class ---
+
+/// Every drive at one starting level, for classes whose drives a test doesn't care about.
+const FULL: &str = r#""drives": { "fed": [1, 1], "rested": [1, 1], "safe": [1, 1] }"#;
 
 #[test]
-fn a_class_gives_every_trait_a_range() {
+fn a_class_gives_every_trait_and_every_drive_a_range() {
     let personalities = Personalities::parse(PERSONALITIES, &feelings()).unwrap();
     assert_eq!(personalities.classes().len(), 2);
     let villager = personalities.class("villager").unwrap();
     assert_eq!(villager.name, "villager");
-    // In the feelings document's trait order, whatever order the class wrote them in.
-    assert_eq!(villager.ranges, [(0.2, 0.9), (0.0, 0.5)]);
+    // In the feelings document's order, whatever order the class wrote them in.
+    assert_eq!(villager.traits, [(0.2, 0.9), (0.0, 0.5)]);
+    assert_eq!(villager.drives, [(0.1, 0.4), (0.5, 1.0), (1.0, 1.0)]);
     assert!(personalities.class("dragon").is_none());
 }
 
@@ -304,34 +316,34 @@ fn a_class_gives_every_trait_a_range() {
 #[test]
 fn a_range_may_be_a_single_value() {
     let personalities = Personalities::parse(PERSONALITIES, &feelings()).unwrap();
-    assert_eq!(personalities.class("elder").unwrap().ranges[0], (0.8, 0.8));
+    assert_eq!(personalities.class("elder").unwrap().traits[0], (0.8, 0.8));
 }
 
 #[test]
-fn ranges_follow_the_feelings_documents_trait_order() {
-    let swapped = r#"{ "classes": [
-        { "name": "villager", "traits": { "fussy": [0.0, 0.5], "patient": [0.2, 0.9] } }
-    ] }"#;
+fn ranges_follow_the_feelings_documents_order() {
+    let swapped = r#"{ "classes": [ {
+        "name": "villager",
+        "drives": { "safe": [1, 1], "rested": [0.5, 1], "fed": [0.1, 0.4] },
+        "traits": { "fussy": [0.0, 0.5], "patient": [0.2, 0.9] }
+    } ] }"#;
     let personalities = Personalities::parse(swapped, &feelings()).unwrap();
-    assert_eq!(
-        personalities.class("villager").unwrap().ranges,
-        [(0.2, 0.9), (0.0, 0.5)]
-    );
+    let villager = personalities.class("villager").unwrap();
+    assert_eq!(villager.traits, [(0.2, 0.9), (0.0, 0.5)]);
+    assert_eq!(villager.drives, [(0.1, 0.4), (0.5, 1.0), (1.0, 1.0)]);
 }
 
 #[test]
 fn every_problem_in_the_personalities_is_reported_at_once() {
-    let errors = Personalities::parse(
-        r#"{
+    let text = format!(
+        r#"{{
             "classes": [
-                { "name": "villager", "traits": { "patient": [0.9, 0.2] } },
-                { "name": "villager", "traits": { "patient": [0.0, 1.5], "fussy": [0.1], "bold": [0, 1] } },
-                { "name": "elder", "traits": { "patient": [0.1, 0.2], "fussy": "very" } }
+                {{ "name": "villager", "traits": {{ "patient": [0.9, 0.2] }}, {FULL} }},
+                {{ "name": "villager", "traits": {{ "patient": [0.0, 1.5], "fussy": [0.1], "bold": [0, 1] }}, {FULL} }},
+                {{ "name": "elder", "traits": {{ "patient": [0.1, 0.2], "fussy": "very" }}, {FULL} }}
             ]
-        }"#,
-        &feelings(),
-    )
-    .unwrap_err();
+        }}"#
+    );
+    let errors = Personalities::parse(&text, &feelings()).unwrap_err();
     assert!(
         has(&errors, "classes[0].traits.patient", "above its highest"),
         "{errors:?}"
@@ -360,11 +372,10 @@ fn every_problem_in_the_personalities_is_reported_at_once() {
 
 #[test]
 fn a_class_that_leaves_a_trait_out_names_the_class_and_the_trait() {
-    let errors = Personalities::parse(
-        r#"{ "classes": [ { "name": "villager", "traits": { "patient": [0.2, 0.9] } } ] }"#,
-        &feelings(),
-    )
-    .unwrap_err();
+    let text = format!(
+        r#"{{ "classes": [ {{ "name": "villager", "traits": {{ "patient": [0.2, 0.9] }}, {FULL} }} ] }}"#
+    );
+    let errors = Personalities::parse(&text, &feelings()).unwrap_err();
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].path, "classes[0].traits");
     assert!(
@@ -375,6 +386,46 @@ fn a_class_that_leaves_a_trait_out_names_the_class_and_the_trait() {
     assert!(errors[0].message.contains("fussy"), "{}", errors[0].message);
 }
 
+/// Starting drives follow the traits' rules: every class lists every drive, as a range in 0 to 1.
+#[test]
+fn every_problem_in_a_classs_starting_drives_is_reported() {
+    let errors = Personalities::parse(
+        r#"{ "classes": [ {
+            "name": "villager",
+            "traits": { "patient": [0.2, 0.9], "fussy": [0.0, 0.5] },
+            "drives": { "fed": [0.4, 0.1], "safe": [0, 2], "irritated": [0, 1] }
+        } ] }"#,
+        &feelings(),
+    )
+    .unwrap_err();
+    assert!(
+        has(&errors, "classes[0].drives.fed", "above its highest"),
+        "{errors:?}"
+    );
+    assert!(
+        has(&errors, "classes[0].drives.safe", "0 to 1"),
+        "{errors:?}"
+    );
+    // A mood's name isn't a drive's.
+    assert!(
+        has(&errors, "classes[0].drives.irritated", "isn't a drive"),
+        "{errors:?}"
+    );
+    assert!(has(&errors, "classes[0].drives", "rested"), "{errors:?}");
+    assert_eq!(errors.len(), 4, "{:#?}", report(&errors));
+}
+
+#[test]
+fn a_class_has_to_have_both_sections() {
+    let errors = Personalities::parse(
+        r#"{ "classes": [ { "name": "villager", "traits": { "patient": [0.2, 0.9], "fussy": [0, 1] } } ] }"#,
+        &feelings(),
+    )
+    .unwrap_err();
+    assert!(has(&errors, "classes[0].drives", "missing"), "{errors:?}");
+    assert_eq!(errors.len(), 1, "{:#?}", report(&errors));
+}
+
 #[test]
 fn personalities_need_at_least_one_class() {
     let errors = Personalities::parse(r#"{ "classes": [] }"#, &feelings()).unwrap_err();
@@ -382,15 +433,15 @@ fn personalities_need_at_least_one_class() {
 }
 
 #[test]
-fn a_game_with_no_traits_has_classes_with_no_ranges() {
-    let no_traits =
-        FeelingsSchema::parse(r#"{ "drives": [], "moods": [], "traits": [] }"#).unwrap();
+fn a_game_with_no_traits_or_drives_has_classes_with_no_ranges() {
+    let nothing = FeelingsSchema::parse(r#"{ "drives": [], "moods": [], "traits": [] }"#).unwrap();
     let personalities = Personalities::parse(
-        r#"{ "classes": [ { "name": "villager", "traits": {} } ] }"#,
-        &no_traits,
+        r#"{ "classes": [ { "name": "villager", "traits": {}, "drives": {} } ] }"#,
+        &nothing,
     )
     .unwrap();
-    assert!(personalities.class("villager").unwrap().ranges.is_empty());
+    assert!(personalities.class("villager").unwrap().traits.is_empty());
+    assert!(personalities.class("villager").unwrap().drives.is_empty());
 }
 
 #[test]

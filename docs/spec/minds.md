@@ -97,13 +97,17 @@ Tests: `engine/minds/tests/entropy.rs`, and `tests/capture.rs` with `--features 
 **`Personalities::parse(text, &feelings)`,** the `personalities` document:
 
 ```json
-{ "classes": [ { "name": "villager", "traits": { "patient": [0.2, 0.9], "fussy": [0, 0.5] } } ] }
+{ "classes": [ {
+    "name": "diner",
+    "traits": { "patient": [0.2, 0.9], "fussy": [0, 0.5] },
+    "drives": { "fed": [0.1, 0.4] }
+} ] }
 ```
 
-- A class gives every trait its lowest and highest value, and a spawned NPC draws uniformly between them (the drawing comes with the feelings part, step 4).
-- A class that leaves a trait out is an error naming the class and the trait.
+- A class gives every trait its lowest and highest value, and every drive its lowest and highest starting level (step 4). A spawned NPC draws uniformly between them.
+- A class that leaves a trait or a drive out is an error naming the class and what is missing.
 - **No NPC is authored one by one.** An NPC that has to be reliably one way gets a class of its own with narrow ranges, down to a single value.
-- `ranges` are in the feelings document's trait order, whatever order the class wrote them in.
+- A class's `traits` and `drives` are in the feelings document's order, whatever order the class wrote them in.
 
 **My judgment, not asked:**
 - **Field names** and each document's exact shape.
@@ -113,6 +117,30 @@ Tests: `engine/minds/tests/entropy.rs`, and `tests/capture.rs` with `--features 
 - **Which affordances satisfy a drive** isn't in the feelings document. It comes with the affordance data, step 9.
 
 Tests: `engine/minds/tests/data.rs`.
+
+## The feelings part (`engine-minds`, `feelings`, Phase 0 step 4)
+
+**Decided** Nov 10 (`DECISIONS.md`, "Living Minds feelings, step 4"). harvest-1621's diner feelings are this part.
+
+- **Three components:** `Drives` (8 values, 32 bytes), `Moods` (8, 32 bytes) and `Traits` (16, 64 bytes), the spec's 128 bytes. A game can give an NPC any of them. Each has `get(index)`, `set(index, value)` and `values()`; `Drives` and `Moods` also have `add(index, amount)`. Every value is kept from 0 to 1.
+- **Fading:** `fade(value, rate_per_second, seconds)` is the spec's `v × e^(−λΔt)`, with `engine_core::math::exp`. Traits don't fade.
+- **Game time:** `GameTime { seconds }` is a resource the game writes each step. It may pause, run fast or skip ahead. Each NPC has `SettledAt`, 8 bytes: the game time its drives and moods were last brought up to date.
+- **`settle_feelings`** is the part's system. For every awake NPC with `SettledAt`, it fades whichever of `Drives` and `Moods` the NPC has across the time since it was last settled, each value at its own rate from the `FeelingsSchema` resource, in one step.
+    - A game adds it as `settle_feelings.in_set(Part::Feelings.set_name())`.
+    - A sleeping NPC is skipped, and catches up exactly when it wakes.
+    - Building a schedule without `GameTime` or `FeelingsSchema` reports each by name (the ECS's `MissingResource`).
+- **Spawning:** `newborn(class, &mut entropy, now)` gives the bundle a new NPC of a class starts with: its own stream, traits and starting drives drawn from the class's ranges, no mood felt, and settled at `now`. `class.draw_traits(rng)` and `class.draw_drives(rng)` draw one or the other.
+
+**My judgment, not asked:**
+- **Every class lists every drive,** as it does every trait.
+- **A value that isn't a number** becomes 0 when set or added.
+- **One word is drawn per range,** a single-value range included, traits before drives, so a stream's position doesn't depend on the data.
+- **A clock that has gone back** fades nothing, and fading restarts from the new time. A clock that isn't a number changes nothing.
+- **Closed form against steps:** the Gate 0 check compares one step across an hour with 3,600 and 216,000 small steps, to within a thousandth.
+
+**Not built:** an affordance raising a drive (step 9), events moving a mood, impulses changing traits (Phase 3), and saving these components with a world.
+
+Tests: `engine/minds/tests/feelings.rs`, and the personalities tests in `tests/data.rs`.
 
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 
