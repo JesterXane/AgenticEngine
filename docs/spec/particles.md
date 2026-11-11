@@ -200,6 +200,21 @@ only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no
   brightening centres within 0.5 px of it at four times; a far corner is untouched. The
   glassworks renders are byte-identical to step 5d's.
 
+## One-shot emitters (3c step 7)
+
+`DECISIONS.md`, "3c step 7, spectacle presets" (my detail, for the presets' one-off effects).
+
+- **`Emitter::window: Option<Window { start, duration }>`** (checked: finite, duration above 0):
+  the emitter has `rate × duration` slots (at least 1, at most `MAX_PARTICLES`), and slot `s`
+  is born once, at `start + s / rate`: its later generations are absent lives, so it lives one
+  life and is gone. Bursts under it happen once: its level's spacing is infinite, so they need
+  one copy each, and an absent parent life leaves its children absent.
+- **Drawing:** texel 12 carries the window's start and duration (0 for none); the shader adds
+  the start to the root's first birth and marks a windowed root's later lives absent. In the
+  glassworks, the skylight hall's one knife-edge particle (the same 375 pixels, by up to 52
+  levels, as in 3c step 3) flipped back with the changed sum; the other scenes are
+  byte-identical.
+
 ## Drawing (step 2)
 
 - **`Visual::Particles(Emitter)`**, a node's visual: its particles in its space. Batching gives one

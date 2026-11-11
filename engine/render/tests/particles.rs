@@ -919,3 +919,74 @@ fn a_dimmer_particle_pulls_its_light_less() {
     let lights = fire_lights(&fading, &plan(&fading).unwrap(), 1.5);
     assert!(lights[0].position.0 < 3.75, "{:?}", lights[0]);
 }
+
+// One-shot emitters (`DECISIONS.md`, "3c step 7, spectacle presets"; my detail).
+
+use engine_render::particles::Window;
+
+/// 10 dots a second for 0.5 s from 2 s, each living 1 s, moving right at 10.
+fn once() -> Emitter {
+    Emitter {
+        velocity: (10.0, 0.0),
+        window: Some(Window {
+            start: 2.0,
+            duration: 0.5,
+        }),
+        ..Emitter::new(61, 10.0, 1.0)
+    }
+}
+
+#[test]
+fn windows_are_checked() {
+    assert_eq!(once().check(), Ok(()));
+    let bad = Emitter {
+        window: Some(Window {
+            start: 0.0,
+            duration: 0.0,
+        }),
+        ..once()
+    };
+    assert!(bad.check().is_err());
+}
+
+#[test]
+fn a_windowed_emitter_gives_each_slot_one_life_in_its_window() {
+    let e = once();
+    assert_eq!(e.slots(), 5, "10 a second for 0.5 s");
+    // Nothing before the window.
+    assert!((0..5).all(|s| particle_at(&e, s, 1.9).is_none()));
+    // Slot 3 is born at 2.3 and lives to 3.3.
+    assert_eq!(particle_at(&e, 3, 2.29), None);
+    let p = particle_at(&e, 3, 2.8).unwrap();
+    assert!(close(p.position.0, 5.0) && close(p.life, 0.5));
+    // Once only: nothing after its life, ever.
+    for t in [3.31, 5.0, 50.0] {
+        assert_eq!(particle_at(&e, 3, t), None, "{t}");
+    }
+}
+
+#[test]
+fn bursts_under_a_windowed_emitter_happen_once() {
+    let child = Emitter {
+        burst: Some(Burst {
+            trigger: Trigger::Death,
+            count: 3,
+            inherit_velocity: 0.0,
+            inherit_color: false,
+        }),
+        ..Emitter::new(62, 1.0, 0.5)
+    };
+    let chain = [child, once()];
+    let levels = plan(&chain).unwrap();
+    assert_eq!(
+        (levels[0].copies, levels[0].slots),
+        (1, 15),
+        "one copy each"
+    );
+    // Parent slot 0 dies at 3.0 at x 10; its 3 children are there at 3.2, and never again.
+    for j in 0..3 {
+        let p = particle_in(&chain, &levels, j, 3.2).unwrap();
+        assert!(close(p.position.0, 10.0), "{p:?}");
+        assert_eq!(particle_in(&chain, &levels, j, 13.2), None);
+    }
+}

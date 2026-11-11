@@ -414,8 +414,9 @@ impl ParticleInstance {
 /// 10. a bounce's restitution and friction (`DECISIONS.md`, "3c step 4, collision and
 ///     splats"), then words: its ribbon's kind (0 none, 1 trail, 2 rope) and a trail's points;
 /// 11. a trail's seconds, the ribbon's head and tail widths and its fade;
-/// 12. its tile length (0 to stretch), then 0 (`DECISIONS.md`, "3c step 5, ribbons, trails and
-///     smears").
+/// 12. its tile length (0 to stretch; `DECISIONS.md`, "3c step 5, ribbons, trails and smears"),
+///     its one-shot window's start and duration (0 for none; "3c step 7, spectacle presets"),
+///     then 0.
 ///
 /// Slots and copies are its level's in a chain ([`crate::particles::plan`]).
 pub fn emitter_texels(
@@ -505,7 +506,12 @@ pub fn emitter_texels(
         [w(point.0), w(point.1), w(normal.0), w(normal.1)],
         [w(restitution), w(friction), ribbon_kind, points],
         [w(seconds), w(width.0), w(width.1), w(fade)],
-        [w(tile), 0, 0, 0],
+        [
+            w(tile),
+            emitter.window.map_or(0, |w_| w(w_.start)),
+            emitter.window.map_or(0, |w_| w(w_.duration)),
+            0,
+        ],
     ]
 }
 

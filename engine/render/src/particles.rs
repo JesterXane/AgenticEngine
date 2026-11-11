@@ -200,6 +200,10 @@ pub struct Emitter {
     /// A few point lights that follow its particles (`DECISIONS.md`, "3c step 6, fire lights"):
     /// [`fire_lights`]. None for none.
     pub lights: Option<FireLights>,
+    /// Emit only once, in this window of scene time (`DECISIONS.md`, "3c step 7, spectacle
+    /// presets"; my detail): each slot is born once, at `start + slot / rate`, and the emitter
+    /// has `rate × duration` slots. None runs always, as if it had always been running.
+    pub window: Option<Window>,
 }
 
 /// The most points a particle's trail samples ([`RibbonKind::Trail`]): the shader's loop bound.
@@ -305,12 +309,17 @@ impl Emitter {
             collide: None,
             ribbon: None,
             lights: None,
+            window: None,
         }
     }
 
     /// How many slots it has: enough that every particle lives out its life, at most
     /// [`MAX_PARTICLES`].
     pub fn slots(&self) -> u32 {
+        if let Some(w) = self.window {
+            // Each slot is born once, in the window.
+            return ((self.rate * w.duration).ceil().max(1.0) as u32).min(MAX_PARTICLES);
+        }
         let longest = self.life * (1.0 + self.life_spread);
         ((self.rate * longest).ceil().max(1.0) as u32).min(MAX_PARTICLES)
     }
@@ -374,6 +383,11 @@ impl Emitter {
         }
         if let Some(c) = self.collide {
             c.check()?;
+        }
+        if let Some(w) = self.window
+            && !(w.start.is_finite() && w.duration.is_finite() && w.duration > 0.0)
+        {
+            return Err("an emitter's window must be finite and last above 0".into());
         }
         if let Some(l) = self.lights {
             l.check()?;
@@ -466,7 +480,12 @@ pub fn plan(chain: &[Emitter]) -> Result<Vec<Level>, String> {
     let mut levels = vec![Level {
         slots,
         copies: 1,
-        spacing: slots as f64 / root.rate,
+        // A windowed emitter's slots never repeat: its bursts need one copy each.
+        spacing: if root.window.is_some() {
+            f64::INFINITY
+        } else {
+            slots as f64 / root.rate
+        },
         life_min,
         life_max,
     }];
@@ -533,14 +552,15 @@ fn life_of(chain: &[Emitter], levels: &[Level], slot: u32, occurrence: i64) -> L
     let r0 = random(e.seed, slot, occurrence as u32, 0);
     let life = e.life * (1.0 + e.life_spread * (2.0 * r0 - 1.0));
     let Some(b) = e.burst else {
-        let first = slot as f64 / e.rate;
+        let first = e.window.map_or(0.0, |w| w.start) + slot as f64 / e.rate;
         let period = levels[0].slots as f64 / e.rate;
         return Life {
             birth: first + occurrence as f64 * period,
             slot,
             occurrence,
             life,
-            present: true,
+            // A windowed emitter's slot is born once, in its window.
+            present: e.window.is_none() || occurrence == 0,
             from: None,
         };
     };
@@ -893,7 +913,7 @@ fn find(chain: &[Emitter], levels: &[Level], slot: u32, time: f64) -> Option<(Li
     }
     let root = chain.last().unwrap();
     let period = levels.last().unwrap().slots as f64 / root.rate;
-    let first = s as f64 / root.rate;
+    let first = root.window.map_or(0.0, |w| w.start) + s as f64 / root.rate;
     let newest = ((time - first) / period).floor();
     if newest.is_nan() {
         return None;
@@ -1142,4 +1162,12 @@ pub fn fire_lights(chain: &[Emitter], levels: &[Level], time: f64) -> Vec<FireLi
         });
     }
     lights
+}
+
+/// A one-shot emitter's window ([`Emitter::window`]): births from `start` (seconds of scene time)
+/// for `duration` (above 0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Window {
+    pub start: f64,
+    pub duration: f64,
 }

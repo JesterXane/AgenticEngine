@@ -2960,6 +2960,9 @@ struct Settings {
     width: vec2<f32>,
     fade: f32,
     tile: f32,
+    // A one-shot window's start and duration (0 for none; `crate::particles::Window`).
+    start: f32,
+    duration: f32,
 };
 
 fn row_texel(row: u32, level: u32, k: i32) -> vec4<u32> {
@@ -2999,7 +3002,10 @@ fn settings_at(row: u32, level: u32) -> Settings {
     s.seconds = look.x;
     s.width = look.yz;
     s.fade = look.w;
-    s.tile = bitcast<f32>(row_texel(row, level, 12).x);
+    let texel12 = bitcast<vec4<f32>>(row_texel(row, level, 12));
+    s.tile = texel12.x;
+    s.start = texel12.y;
+    s.duration = texel12.z;
     return s;
 }
 
@@ -3334,13 +3340,14 @@ fn leaf_life(
     let root = settings_at(row, depth);
     let rate = root.timing.x;
     let period = f32(level_slots(row, depth)) / rate;
-    let first = f32(level_slot[depth]) / rate;
+    let first = root.start + f32(level_slot[depth]) / rate;
     var l: Life;
     l.slot = level_slot[depth];
     l.occurrence = occurrences[depth];
     l.birth = first + f32(l.occurrence) * period;
     l.life = lifetime(root, l.slot, l.occurrence);
-    l.present = true;
+    // A windowed root's slot is born once (`crate::particles::Window`).
+    l.present = root.duration <= 0.0 || l.occurrence == 0;
     l.from_parent = false;
     l.place = vec2(0.0);
     l.velocity = vec2(0.0);
@@ -3431,7 +3438,7 @@ fn find_life(row: u32, slot: u32, time: f32) -> Found {
     let root = settings_at(row, depth);
     let rate = root.timing.x;
     let period = f32(level_slots(row, depth)) / rate;
-    let first = f32(s) / rate;
+    let first = root.start + f32(s) / rate;
     let newest = floor((time - first) / period);
     var n = floor_div(i32(newest) - residue, modulus);
     for (var step = 0u; step < LIFE_SEARCH; step++) {
