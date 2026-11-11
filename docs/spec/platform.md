@@ -151,9 +151,29 @@ Mine, not asked (points):
 - **Refusing is a panic in `add_layout`,** like its other checks of a layout's values; `too_small()` lets a tool or a test ask first.
 - **`set_viewport` replaces a point set by hand** with the viewport's.
 
+Step 6 of the design's plan, the player's own layout (M2-Q7: move, resize, opacity, a left-handed mirror, reset; saved as bytes the game stores). The logic is here; the edit screen is `engine_ui::touch` (`docs/spec/ui.md`).
+- **`TouchPrefs`:** a mirror flag, the whole set's opacity, and per control a move in points and a size factor. `to_bytes` and `from_bytes` are what the game stores, as with `UiSettings`; `from_bytes` refuses anything else and clamps values out of range.
+- **`TouchControls::set_prefs`, `prefs`, `reset_prefs`:** the prefs change where controls are drawn and where they are hit, both at once.
+- **`move_control(index, dx, dy)`** moves a button or a stick's resting place by logical pixels on screen, and **`resize_control(index, scale)`** sets its size factor (a stick's radius with it).
+- **The mirror** swaps left and right: anchors, offsets, and the zones of sticks and look zones.
+- **`set_editing(true)`** is for the edit screen: everything held is released, nothing is claimed, and every control is drawn in full. **`control_at(point)`** finds the button or stick under a point.
+
+Proposed, waiting for the owner's answer (built as recommended):
+- **A control's changes follow it into every layout:** prefs are kept by kind and virtual id, not per layout, so a stick moved in "walk" is moved in "aim" too.
+- **Ranges:** size factor 0.5 to 2 (`TouchPrefs::SCALE`), opacity 0.25 to 1 (`TouchPrefs::OPACITY`, never invisible).
+- **The 44 point floor holds against the player's resizing:** a frequent control can't be made smaller than 44 points as written, and a saved size below that is held at it. (The floor against the UI scale is the open question of step 5.)
+
+Mine, not asked (prefs):
+- **A moved control's box stays inside the whole view** (not just the safe rectangle).
+- **A resized control grows about its anchor point.**
+- **Moves are stored unmirrored,** so a mirrored control dragged right moves right, and un-mirroring puts everything back.
+- **The bytes** are text: a `touch-prefs 1 <mirror> <opacity>` line, then a `<stick|button> <id> <dx> <dy> <scale>` line per changed control. Another version number is refused.
+- **Prefs are settings, not state:** `StateHash` doesn't cover them, as it doesn't cover layouts.
+- **Look zones** can't be moved or resized; they mirror.
+
 Not built here (outside these crates, see "Needed elsewhere" in the M2 report): the host reading the window's scale factor and giving it to the viewport (`with_scale_factor`), the host passing its events through the controls, and calling `flush` before each step's frame.
 
-Tests: `tests/touch.rs` (logic through the `ActionMap`'s frames; what is drawn; hiding and fading; and two 600-step goldens, `golden_hash_of_a_scripted_two_thumb_session` and `golden_hash_of_hiding_and_fading`, placeholders until their first run; points and the 44 point check). Not run.
+Tests: `tests/touch.rs` (logic through the `ActionMap`'s frames; what is drawn; hiding and fading; and two 600-step goldens, `golden_hash_of_a_scripted_two_thumb_session` and `golden_hash_of_hiding_and_fading`, placeholders until their first run; points and the 44 point check; the player's prefs, their bytes and editing). Not run.
 
 ## Saves (`storage`)
 

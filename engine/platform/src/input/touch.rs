@@ -96,6 +96,11 @@ impl Span {
         }
     }
 
+    /// This span swapped left for right.
+    pub fn mirrored(&self) -> Span {
+        Span::new(1.0 - self.right, self.top, 1.0 - self.left, self.bottom)
+    }
+
     /// This part of `view`.
     pub fn of(&self, view: Area) -> Area {
         Area::new(
@@ -404,6 +409,176 @@ impl TouchConfig {
     }
 }
 
+/// The kinds of control a player can move and resize.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ControlKind {
+    Stick,
+    Button,
+}
+
+/// One control's changes: a move in points (before any mirror) and a size factor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ControlPref {
+    offset: (f64, f64),
+    scale: f64,
+}
+
+impl ControlPref {
+    const DEFAULT: ControlPref = ControlPref {
+        offset: (0.0, 0.0),
+        scale: 1.0,
+    };
+}
+
+/// The player's own changes to the on-screen controls (design M2-Q7): each control moved and
+/// resized, the whole set's opacity, and a left-handed mirror. A control is known by its kind
+/// and virtual id, so its changes follow it into every layout. The game stores
+/// [`TouchPrefs::to_bytes`] with its settings, as it does `UiSettings`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TouchPrefs {
+    mirror: bool,
+    opacity: f64,
+    controls: BTreeMap<(ControlKind, u32), ControlPref>,
+}
+
+impl Default for TouchPrefs {
+    fn default() -> Self {
+        TouchPrefs {
+            mirror: false,
+            opacity: 1.0,
+            controls: BTreeMap::new(),
+        }
+    }
+}
+
+impl TouchPrefs {
+    /// The range of a control's size factor.
+    pub const SCALE: (f64, f64) = (0.5, 2.0);
+    /// The range of the whole set's opacity: never invisible.
+    pub const OPACITY: (f64, f64) = (0.25, 1.0);
+
+    /// Whether left and right are swapped (for left-handed play).
+    pub fn mirror(&self) -> bool {
+        self.mirror
+    }
+
+    pub fn set_mirror(&mut self, mirror: bool) {
+        self.mirror = mirror;
+    }
+
+    /// The whole set's opacity, which multiplies every control's own.
+    pub fn opacity(&self) -> f64 {
+        self.opacity
+    }
+
+    /// Sets the opacity, clamped to [`TouchPrefs::OPACITY`]; a value that isn't finite is 1.
+    pub fn set_opacity(&mut self, opacity: f64) {
+        self.opacity = if opacity.is_finite() {
+            opacity.clamp(Self::OPACITY.0, Self::OPACITY.1)
+        } else {
+            1.0
+        };
+    }
+
+    /// How far the player moved a control, in points, as the layout is written (a mirror
+    /// swaps it with the rest).
+    pub fn offset(&self, kind: ControlKind, id: u32) -> (f64, f64) {
+        self.controls
+            .get(&(kind, id))
+            .map_or((0.0, 0.0), |c| c.offset)
+    }
+
+    /// The player's size factor for a control.
+    pub fn scale(&self, kind: ControlKind, id: u32) -> f64 {
+        self.controls.get(&(kind, id)).map_or(1.0, |c| c.scale)
+    }
+
+    /// Sets a control's move; one that isn't finite is no move.
+    pub fn set_offset(&mut self, kind: ControlKind, id: u32, offset: (f64, f64)) {
+        let offset = if offset.0.is_finite() && offset.1.is_finite() {
+            offset
+        } else {
+            (0.0, 0.0)
+        };
+        self.change(kind, id, |c| c.offset = offset);
+    }
+
+    /// Sets a control's size factor, clamped to [`TouchPrefs::SCALE`]; one that isn't finite
+    /// is 1.
+    pub fn set_scale(&mut self, kind: ControlKind, id: u32, scale: f64) {
+        let scale = if scale.is_finite() {
+            scale.clamp(Self::SCALE.0, Self::SCALE.1)
+        } else {
+            1.0
+        };
+        self.change(kind, id, |c| c.scale = scale);
+    }
+
+    /// Changes one control's entry, dropping it when it is back to no change.
+    fn change(&mut self, kind: ControlKind, id: u32, edit: impl FnOnce(&mut ControlPref)) {
+        let mut pref = self
+            .controls
+            .get(&(kind, id))
+            .copied()
+            .unwrap_or(ControlPref::DEFAULT);
+        edit(&mut pref);
+        if pref == ControlPref::DEFAULT {
+            self.controls.remove(&(kind, id));
+        } else {
+            self.controls.insert((kind, id), pref);
+        }
+    }
+
+    /// The bytes a game saves under its settings key: a `touch-prefs 1 <mirror> <opacity>`
+    /// line, then a `<stick|button> <id> <dx> <dy> <scale>` line per changed control.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut text = format!("touch-prefs 1 {} {}\n", self.mirror as u8, self.opacity);
+        for (&(kind, id), pref) in &self.controls {
+            let kind = match kind {
+                ControlKind::Stick => "stick",
+                ControlKind::Button => "button",
+            };
+            let (dx, dy) = pref.offset;
+            text.push_str(&format!("{kind} {id} {dx} {dy} {}\n", pref.scale));
+        }
+        text.into_bytes()
+    }
+
+    /// Prefs saved by [`TouchPrefs::to_bytes`]; `None` for anything else, another version's
+    /// included. Values out of range are clamped, as by the setters.
+    pub fn from_bytes(bytes: &[u8]) -> Option<TouchPrefs> {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let mut lines = text.lines();
+        let mut prefs = TouchPrefs::default();
+        let header: Vec<&str> = lines.next()?.split(' ').collect();
+        let &["touch-prefs", "1", mirror, opacity] = header.as_slice() else {
+            return None;
+        };
+        prefs.mirror = match mirror {
+            "0" => false,
+            "1" => true,
+            _ => return None,
+        };
+        let number = |field: &str| field.parse::<f64>().ok().filter(|v| v.is_finite());
+        prefs.set_opacity(number(opacity)?);
+        for line in lines {
+            let fields: Vec<&str> = line.split(' ').collect();
+            let &[kind, id, dx, dy, scale] = fields.as_slice() else {
+                return None;
+            };
+            let kind = match kind {
+                "stick" => ControlKind::Stick,
+                "button" => ControlKind::Button,
+                _ => return None,
+            };
+            let id: u32 = id.parse().ok()?;
+            prefs.set_offset(kind, id, (number(dx)?, number(dy)?));
+            prefs.set_scale(kind, id, number(scale)?);
+        }
+        Some(prefs)
+    }
+}
+
 /// What a finger belongs to, by the control's virtual id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Claim {
@@ -526,6 +701,10 @@ pub struct TouchControls {
     stick_levels: BTreeMap<usize, f64>,
     /// Fixed steps since a finger was last on the screen.
     idle: u32,
+    /// The player's own layout changes.
+    prefs: TouchPrefs,
+    /// The edit screen is open ([`TouchControls::set_editing`]).
+    editing: bool,
 }
 
 impl TouchControls {
@@ -585,7 +764,154 @@ impl TouchControls {
             button_level: 1.0,
             stick_levels: BTreeMap::new(),
             idle: 0,
+            prefs: TouchPrefs::default(),
+            editing: false,
         }
+    }
+
+    /// The player's own changes to the controls.
+    pub fn prefs(&self) -> &TouchPrefs {
+        &self.prefs
+    }
+
+    /// Applies the player's changes (loaded from the game's settings, or edited). A frequent
+    /// control is never drawn under [`MIN_FREQUENT_POINTS`], whatever size was saved.
+    pub fn set_prefs(&mut self, prefs: TouchPrefs) {
+        self.prefs = prefs;
+    }
+
+    /// Back to the game's own layout: no moves, sizes, mirror or opacity.
+    pub fn reset_prefs(&mut self) {
+        self.prefs = TouchPrefs::default();
+    }
+
+    /// Whether the edit screen has the controls ([`TouchControls::set_editing`]).
+    pub fn editing(&self) -> bool {
+        self.editing
+    }
+
+    /// For the edit screen: while editing, everything held is released, the controls claim
+    /// nothing (fingers pass through, for the screen to drag controls with) and every control
+    /// is drawn in full, whatever the last device or the fades.
+    pub fn set_editing(&mut self, editing: bool) {
+        if editing && !self.editing {
+            self.release_all();
+        }
+        self.editing = editing;
+    }
+
+    /// The current layout's button or stick whose box holds `at`, by place in the layout:
+    /// buttons before sticks, as fingers are claimed. Look zones aren't found.
+    pub fn control_at(&self, at: (f64, f64)) -> Option<usize> {
+        let button =
+            |c: &Control| matches!(c, Control::Button(b) if self.button_area(b).contains(at));
+        let stick = |c: &Control| matches!(c, Control::Stick(s) if self.stick_box(s).contains(at));
+        self.active
+            .iter()
+            .position(button)
+            .or_else(|| self.active.iter().position(stick))
+    }
+
+    /// The kind, id, size in points and frequency of the layout's control `index`, if it is
+    /// one the player can move and resize.
+    fn editable(&self, index: usize) -> Option<(ControlKind, u32, (f64, f64), bool)> {
+        match *self.active.get(index)? {
+            Control::Button(b) => Some((ControlKind::Button, b.id, b.size, b.frequent)),
+            Control::Stick(s) => {
+                let side = 2.0 * s.radius;
+                Some((ControlKind::Stick, s.id, (side, side), s.frequent))
+            }
+            Control::Look(_) => None,
+        }
+    }
+
+    /// Moves the layout's control `index` by `(dx, dy)` logical pixels on screen, as far as
+    /// its box stays inside the view. The move is kept in the player's prefs, in points.
+    pub fn move_control(&mut self, index: usize, dx: f64, dy: f64) {
+        let (Some((kind, id, ..)), Some(area)) = (self.editable(index), self.area(index)) else {
+            return;
+        };
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        let view = self.view;
+        let within =
+            |at: f64, size: f64, start: f64, length: f64| at.min(start + length - size).max(start);
+        let x = within(area.x + dx, area.width, view.x, view.width);
+        let y = within(area.y + dy, area.height, view.y, view.height);
+        let unit = self.unit();
+        let side = if self.prefs.mirror { -1.0 } else { 1.0 };
+        let (was_x, was_y) = self.prefs.offset(kind, id);
+        self.prefs.set_offset(
+            kind,
+            id,
+            (
+                was_x + side * (x - area.x) / unit,
+                was_y + (y - area.y) / unit,
+            ),
+        );
+    }
+
+    /// Sets the size factor of the layout's control `index`, within [`TouchPrefs::SCALE`] and,
+    /// for a frequent control, never under [`MIN_FREQUENT_POINTS`]. Its hit area follows.
+    pub fn resize_control(&mut self, index: usize, scale: f64) {
+        let Some((kind, id, size, frequent)) = self.editable(index) else {
+            return;
+        };
+        self.prefs.set_scale(kind, id, scale);
+        let held = self.player_scale(kind, id, size, frequent);
+        self.prefs.set_scale(kind, id, held);
+    }
+
+    /// The player's size factor for a control, held up so a frequent control of `size` points
+    /// is never under the floor.
+    fn player_scale(&self, kind: ControlKind, id: u32, size: (f64, f64), frequent: bool) -> f64 {
+        let scale = self.prefs.scale(kind, id);
+        let least = size.0.min(size.1);
+        if frequent && least > 0.0 {
+            scale.max((MIN_FREQUENT_POINTS / least).min(1.0))
+        } else {
+            scale
+        }
+    }
+
+    /// A control's place with the player's move, mirrored if they asked.
+    fn placed(&self, place: Place, kind: ControlKind, id: u32) -> Place {
+        let (dx, dy) = self.prefs.offset(kind, id);
+        let offset = (place.offset.0 + dx, place.offset.1 + dy);
+        if self.prefs.mirror {
+            Place::new(
+                (1.0 - place.anchor.0, place.anchor.1),
+                (-offset.0, offset.1),
+            )
+        } else {
+            Place::new(place.anchor, offset)
+        }
+    }
+
+    /// A zone on the view, mirrored if the player asked.
+    fn zone(&self, span: Span) -> Area {
+        if self.prefs.mirror {
+            span.mirrored().of(self.view)
+        } else {
+            span.of(self.view)
+        }
+    }
+
+    /// A stick's radius in logical pixels, at the player's size.
+    fn stick_radius(&self, stick: &StickSpec) -> f64 {
+        let side = 2.0 * stick.radius;
+        let scale = self.player_scale(ControlKind::Stick, stick.id, (side, side), stick.frequent);
+        stick.radius * self.unit() * scale
+    }
+
+    /// Lets go of everything as if the layout had gone, keeping it for drawing.
+    fn release_all(&mut self) {
+        let controls = self.active.clone();
+        let levels = self.stick_levels.clone();
+        self.retarget(Vec::new());
+        self.active = controls;
+        self.stick_levels = levels;
     }
 
     /// Whether the game has the controls on ([`TouchControls::set_enabled`]).
@@ -602,12 +928,7 @@ impl TouchControls {
         }
         self.enabled = enabled;
         if !enabled {
-            // Let go of everything as if the layout had gone, then keep it for drawing.
-            let controls = self.active.clone();
-            let levels = self.stick_levels.clone();
-            self.retarget(Vec::new());
-            self.active = controls;
-            self.stick_levels = levels;
+            self.release_all();
         }
     }
 
@@ -764,7 +1085,7 @@ impl TouchControls {
         Some(match self.active.get(index)? {
             Control::Button(button) => self.button_area(button),
             Control::Stick(stick) => self.stick_box(stick),
-            Control::Look(look) => look.zone.of(self.view),
+            Control::Look(look) => self.zone(look.zone),
         })
     }
 
@@ -781,7 +1102,7 @@ impl TouchControls {
                         Hold::Hold => self.pressed.contains_key(&button.id),
                         Hold::Toggle => self.toggled.contains(&button.id),
                     },
-                    opacity: self.visibility * self.button_level,
+                    opacity: self.opacity(self.button_level),
                 }),
                 Control::Stick(stick) => {
                     let rest = self.stick_box(stick).center();
@@ -790,9 +1111,9 @@ impl TouchControls {
                         id: stick.id,
                         base: thumb.map_or(rest, |t| t.base),
                         knob: thumb.map_or(rest, |t| t.knob),
-                        radius: stick.radius * self.unit(),
+                        radius: self.stick_radius(stick),
                         held: thumb.is_some(),
-                        opacity: self.visibility * self.stick_level(i),
+                        opacity: self.opacity(self.stick_level(i)),
                     })
                 }
                 Control::Look(_) => None,
@@ -926,20 +1247,36 @@ impl TouchControls {
         }
     }
 
+    /// A control's opacity as drawn: its own level under the whole set's fade (in full while
+    /// editing), times the player's.
+    fn opacity(&self, level: f64) -> f64 {
+        let shown = if self.editing {
+            1.0
+        } else {
+            self.visibility * level
+        };
+        shown * self.prefs.opacity()
+    }
+
     fn button_area(&self, button: &ButtonSpec) -> Area {
         let unit = self.unit();
-        button.place.area(
+        let kind = ControlKind::Button;
+        let scale = self.player_scale(kind, button.id, button.size, button.frequent) * unit;
+        self.placed(button.place, kind, button.id).area(
             self.safe,
-            (button.size.0 * unit, button.size.1 * unit),
+            (button.size.0 * scale, button.size.1 * scale),
             unit,
         )
     }
 
     /// The box around a stick's resting base.
     fn stick_box(&self, stick: &StickSpec) -> Area {
-        let unit = self.unit();
-        let side = 2.0 * stick.radius * unit;
-        stick.place.area(self.safe, (side, side), unit)
+        let side = 2.0 * self.stick_radius(stick);
+        self.placed(stick.place, ControlKind::Stick, stick.id).area(
+            self.safe,
+            (side, side),
+            self.unit(),
+        )
     }
 
     fn tap_steps(&self) -> u32 {
@@ -955,7 +1292,7 @@ impl TouchControls {
         if self.reserved.iter().any(|area| area.contains(at)) {
             return Owner::Ui;
         }
-        if !self.enabled {
+        if !self.enabled || self.editing {
             return Owner::World;
         }
         for (i, control) in self.active.iter().enumerate() {
@@ -971,10 +1308,10 @@ impl TouchControls {
             {
                 let takes = match stick.mode {
                     StickMode::Fixed => {
-                        distance(at, self.stick_box(stick).center()) <= stick.radius * self.unit()
+                        distance(at, self.stick_box(stick).center()) <= self.stick_radius(stick)
                     }
                     StickMode::Floating | StickMode::Following => {
-                        stick.zone.of(self.view).contains(at)
+                        self.zone(stick.zone).contains(at)
                     }
                 };
                 if takes {
@@ -984,7 +1321,7 @@ impl TouchControls {
         }
         for (i, control) in self.active.iter().enumerate() {
             if let Control::Look(look) = control
-                && look.zone.of(self.view).contains(at)
+                && self.zone(look.zone).contains(at)
             {
                 return Owner::Look(i);
             }
@@ -1162,7 +1499,7 @@ impl TouchControls {
         let Control::Stick(stick) = self.active[index] else {
             return;
         };
-        let radius = stick.radius * self.unit();
+        let radius = self.stick_radius(&stick);
         let rest = self.stick_box(&stick).center();
         let Some(thumb) = self.sticks.get_mut(&index) else {
             return;
@@ -1220,7 +1557,7 @@ impl TouchControls {
     /// A button's or the world's finger is at `at`: it presses the slide-on buttons it is over
     /// (not its own), and lets go of the ones it left.
     fn slide(&mut self, id: u64, at: (f64, f64), out: &mut Vec<InputEvent>) {
-        if !self.enabled {
+        if !self.enabled || self.editing {
             return;
         }
         let Some(finger) = self.fingers.get_mut(&id) else {

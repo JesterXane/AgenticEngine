@@ -1749,3 +1749,273 @@ fn an_occasional_control_may_be_small() {
     controls.set_layout("small");
     assert_eq!(controls.area(0), Some(Area::new(0.0, 0.0, 28.0, 28.0)));
 }
+
+// The player's own layout (M2 step 6; design M2-Q7: move, resize, opacity, a left-handed
+// mirror, reset, saved as bytes the game stores).
+
+#[test]
+fn fresh_prefs_change_nothing() {
+    let controls = controls();
+    assert_eq!(controls.prefs(), &TouchPrefs::default());
+    assert_eq!(controls.area(1), Some(Area::new(700.0, 300.0, 80.0, 80.0)));
+    assert_eq!(TouchPrefs::default().opacity(), 1.0);
+    assert!(!TouchPrefs::default().mirror());
+}
+
+#[test]
+fn moving_a_control_moves_what_is_drawn_and_what_is_hit() {
+    let mut controls = controls();
+    let mut map = map();
+    controls.move_control(1, -30.0, -10.0);
+    assert_eq!(controls.area(1), Some(Area::new(670.0, 290.0, 80.0, 80.0)));
+    assert_eq!(
+        controls.prefs().offset(ControlKind::Button, FIRE),
+        (-30.0, -10.0)
+    );
+    // Its old right edge is no longer Fire; its new left edge is.
+    feed(&mut controls, &mut map, &[down(1, 770.0, 340.0)]);
+    assert_eq!(controls.claim(1), Some(Claim::Look(LOOK)));
+    feed(&mut controls, &mut map, &[down(2, 675.0, 300.0)]);
+    assert_eq!(controls.claim(2), Some(Claim::Button(FIRE)));
+    // Moves add up, and are kept in points: at two logical pixels to the point, a 30 pixel
+    // drag is 15 points.
+    controls.set_point(2.0);
+    controls.move_control(1, 30.0, 0.0);
+    assert_eq!(
+        controls.prefs().offset(ControlKind::Button, FIRE),
+        (-15.0, -10.0)
+    );
+}
+
+#[test]
+fn a_moved_control_stays_inside_the_view() {
+    let mut controls = controls();
+    controls.move_control(1, 500.0, 500.0);
+    assert_eq!(controls.area(1), Some(Area::new(720.0, 320.0, 80.0, 80.0)));
+    controls.move_control(1, -5000.0, -5000.0);
+    assert_eq!(controls.area(1), Some(Area::new(0.0, 0.0, 80.0, 80.0)));
+    // The stick's resting box too.
+    controls.move_control(0, -500.0, 0.0);
+    assert_eq!(controls.area(0), Some(Area::new(0.0, 232.0, 128.0, 128.0)));
+    // A look zone isn't a control to move.
+    controls.move_control(4, 10.0, 10.0);
+    assert_eq!(controls.area(4), Some(Area::new(400.0, 0.0, 400.0, 400.0)));
+}
+
+#[test]
+fn resizing_a_control_resizes_its_hit_area_about_its_anchor() {
+    let mut controls = controls();
+    let mut map = map();
+    controls.resize_control(1, 1.5);
+    // Fire is anchored at its bottom-right corner, 20 points in: it grows up and left.
+    assert_eq!(
+        controls.area(1),
+        Some(Area::new(660.0, 260.0, 120.0, 120.0))
+    );
+    assert_eq!(controls.prefs().scale(ControlKind::Button, FIRE), 1.5);
+    feed(&mut controls, &mut map, &[down(1, 665.0, 265.0)]);
+    assert_eq!(controls.claim(1), Some(Claim::Button(FIRE)));
+    // A stick's radius grows with it: 80 logical pixels are now 0.625 of 128.
+    controls.resize_control(0, 2.0);
+    assert_eq!(controls.area(0), Some(Area::new(40.0, 104.0, 256.0, 256.0)));
+    feed(&mut controls, &mut map, &[down(2, 100.0, 200.0)]);
+    let frame = feed(&mut controls, &mut map, &[moved(2, 180.0, 200.0)]);
+    assert_eq!(frame.stick(Act::Move), (0.5, 0.0));
+}
+
+#[test]
+fn resizing_keeps_to_its_range_and_frequent_controls_to_44_points() {
+    let mut controls = controls();
+    controls.resize_control(1, 9.0);
+    assert_eq!(
+        controls.prefs().scale(ControlKind::Button, FIRE),
+        TouchPrefs::SCALE.1
+    );
+    // Crouch is 60 points: the smallest it goes is 44, not half of 60.
+    controls.resize_control(3, 0.1);
+    let area = controls.area(3).unwrap();
+    assert!((area.width - 44.0).abs() < 1e-9 && (area.height - 44.0).abs() < 1e-9);
+    // An occasional control goes down to the range's end.
+    controls.add_layout(
+        "small",
+        TouchLayout::new().button(
+            ButtonSpec::new(FIRE, Place::new((0.0, 0.0), (0.0, 0.0)), (40.0, 40.0)).occasional(),
+        ),
+    );
+    controls.set_layout("small");
+    controls.resize_control(0, 0.1);
+    let side = 40.0 * TouchPrefs::SCALE.0;
+    assert_eq!(controls.area(0), Some(Area::new(0.0, 0.0, side, side)));
+}
+
+#[test]
+fn saved_sizes_below_the_floor_are_held_at_it() {
+    // Bytes from a build whose Crouch was bigger: its 0.5 would make today's 60 points 30.
+    let mut prefs = TouchPrefs::default();
+    prefs.set_scale(ControlKind::Button, CROUCH, 0.5);
+    let mut controls = controls();
+    controls.set_prefs(prefs);
+    let area = controls.area(3).unwrap();
+    assert!((area.width - 44.0).abs() < 1e-9);
+}
+
+#[test]
+fn the_mirror_swaps_left_and_right() {
+    let mut controls = controls();
+    let mut map = map();
+    controls.move_control(1, -30.0, 0.0);
+    let mut prefs = controls.prefs().clone();
+    prefs.set_mirror(true);
+    controls.set_prefs(prefs);
+    // Fire was at 670..750 after its move; mirrored it is at 50..130. The stick rests on the
+    // right, its zone is the right half, and the look zone the left.
+    assert_eq!(controls.area(1), Some(Area::new(50.0, 300.0, 80.0, 80.0)));
+    assert_eq!(
+        controls.area(0),
+        Some(Area::new(632.0, 232.0, 128.0, 128.0))
+    );
+    assert_eq!(controls.area(4), Some(Area::new(0.0, 0.0, 400.0, 400.0)));
+    feed(
+        &mut controls,
+        &mut map,
+        &[
+            down(1, 60.0, 340.0),
+            down(2, 700.0, 100.0),
+            down(3, 300.0, 100.0),
+        ],
+    );
+    assert_eq!(controls.claim(1), Some(Claim::Button(FIRE)));
+    assert_eq!(controls.claim(2), Some(Claim::Stick(MOVE)));
+    assert_eq!(controls.claim(3), Some(Claim::Look(LOOK)));
+    // Dragging a mirrored control right moves it right on screen.
+    controls.move_control(1, 10.0, 0.0);
+    assert_eq!(controls.area(1), Some(Area::new(60.0, 300.0, 80.0, 80.0)));
+}
+
+#[test]
+fn the_players_opacity_multiplies_every_control() {
+    let mut controls = fading();
+    let mut prefs = TouchPrefs::default();
+    prefs.set_opacity(0.5);
+    controls.set_prefs(prefs.clone());
+    assert_eq!(opacities(&controls), (0.25, 0.5));
+    prefs.set_opacity(0.0);
+    assert_eq!(prefs.opacity(), TouchPrefs::OPACITY.0, "never invisible");
+    prefs.set_opacity(7.0);
+    assert_eq!(prefs.opacity(), 1.0);
+    prefs.set_opacity(f64::NAN);
+    assert_eq!(prefs.opacity(), 1.0);
+}
+
+#[test]
+fn a_controls_prefs_follow_it_into_every_layout() {
+    let mut controls = controls();
+    controls.add_layout(
+        "aim",
+        TouchLayout::new().stick(StickSpec::floating(
+            MOVE,
+            LEFT,
+            Place::new((0.0, 1.0), (40.0, -40.0)),
+            64.0,
+        )),
+    );
+    controls.move_control(0, 20.0, -20.0);
+    controls.set_layout("aim");
+    assert_eq!(controls.area(0), Some(Area::new(60.0, 212.0, 128.0, 128.0)));
+}
+
+#[test]
+fn reset_returns_to_the_games_layout() {
+    let mut controls = controls();
+    controls.move_control(1, -30.0, -10.0);
+    controls.resize_control(0, 1.5);
+    let mut prefs = controls.prefs().clone();
+    prefs.set_mirror(true);
+    prefs.set_opacity(0.5);
+    controls.set_prefs(prefs);
+    controls.reset_prefs();
+    assert_eq!(controls.prefs(), &TouchPrefs::default());
+    assert_eq!(controls.area(1), Some(Area::new(700.0, 300.0, 80.0, 80.0)));
+}
+
+#[test]
+fn prefs_round_trip_through_bytes() {
+    let mut prefs = TouchPrefs::default();
+    assert_eq!(
+        TouchPrefs::from_bytes(&prefs.to_bytes()),
+        Some(prefs.clone())
+    );
+    prefs.set_mirror(true);
+    prefs.set_opacity(0.625);
+    prefs.set_offset(ControlKind::Button, FIRE, (-30.5, 12.25));
+    prefs.set_scale(ControlKind::Button, FIRE, 1.5);
+    prefs.set_scale(ControlKind::Stick, MOVE, 0.75);
+    let bytes = prefs.to_bytes();
+    assert_eq!(TouchPrefs::from_bytes(&bytes), Some(prefs.clone()));
+    assert_eq!(
+        String::from_utf8(bytes).unwrap(),
+        "touch-prefs 1 1 0.625\nstick 1 0 0 0.75\nbutton 2 -30.5 12.25 1.5\n"
+    );
+}
+
+#[test]
+fn bytes_that_arent_prefs_are_refused_and_wild_values_are_clamped() {
+    for bad in [
+        &b""[..],
+        b"hello",
+        b"touch-prefs 2 0 1\n",
+        b"touch-prefs 1 0\n",
+        b"touch-prefs 1 2 1\n",
+        b"touch-prefs 1 0 1\nknob 1 0 0 1\n",
+        b"touch-prefs 1 0 1\nbutton 1 0 0\n",
+        b"touch-prefs 1 0 1\nbutton 1 0 nan 1\n",
+        b"touch-prefs 1 0 1\nbutton 1 0 0 1 9\n",
+        b"\xff\xfe",
+    ] {
+        assert_eq!(TouchPrefs::from_bytes(bad), None, "{bad:?}");
+    }
+    let prefs = TouchPrefs::from_bytes(b"touch-prefs 1 0 55\nbutton 2 0 0 100\n").unwrap();
+    assert_eq!(prefs.opacity(), 1.0);
+    assert_eq!(prefs.scale(ControlKind::Button, FIRE), TouchPrefs::SCALE.1);
+}
+
+#[test]
+fn while_editing_the_controls_claim_nothing_and_are_shown_in_full() {
+    let mut controls = fading();
+    let mut map = map();
+    feed(
+        &mut controls,
+        &mut map,
+        &[down(1, 100.0, 300.0), moved(1, 164.0, 300.0), key_down()],
+    );
+    for _ in 0..5 {
+        feed(&mut controls, &mut map, &[]);
+    }
+    assert_eq!(opacities(&controls), (0.0, 0.0), "hidden by the keyboard");
+    controls.set_editing(true);
+    assert!(controls.editing());
+    let frame = feed(&mut controls, &mut map, &[]);
+    assert_eq!(
+        frame.stick(Act::Move),
+        (0.0, 0.0),
+        "what was held is let go"
+    );
+    assert_eq!(
+        opacities(&controls),
+        (1.0, 1.0),
+        "whatever the device or the fades"
+    );
+    // A finger on Fire is the edit screen's to drag, not a press.
+    let frame = feed(&mut controls, &mut map, &[down(2, 740.0, 340.0)]);
+    assert_eq!(controls.claim(2), Some(Claim::World));
+    assert_eq!(frame.button(Act::Fire), IDLE);
+    assert_eq!(frame.pointer_presses().len(), 1);
+    // Which control is under a point: the topmost in claim order, look zones never.
+    assert_eq!(controls.control_at((740.0, 340.0)), Some(1));
+    assert_eq!(controls.control_at((104.0, 296.0)), Some(0));
+    assert_eq!(controls.control_at((500.0, 100.0)), None);
+    controls.set_editing(false);
+    feed(&mut controls, &mut map, &[up(2, 740.0, 340.0), gone(2)]);
+    let frame = feed(&mut controls, &mut map, &[down(3, 740.0, 340.0)]);
+    assert_eq!(frame.button(Act::Fire), PRESSED);
+}
