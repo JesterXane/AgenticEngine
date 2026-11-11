@@ -557,10 +557,28 @@ fn text_rule(t: &Table, line: usize, domain: Domain, ids: &mut Ids) -> Result<Te
         .map(|e| terms(e, "cite_when"))
         .transpose()?;
     let (forbid, cite_when) = (forbid.unwrap_or_default(), cite_when.unwrap_or_default());
-    if forbid.is_empty() && cite_when.is_empty() {
+    let mut classes: Vec<String> = Vec::new();
+    if let Some(e) = f.take("classes") {
+        if domain != Domain::Subjects {
+            return Err(Error::at(
+                e.line,
+                "only a subjects rule lists `classes`".to_string(),
+            ));
+        }
+        for (name, name_line) in strings(e, "classes")? {
+            if classes.iter().any(|class| class == name) {
+                return Err(Error::at(
+                    name_line,
+                    format!("`classes` names `{name}` twice"),
+                ));
+            }
+            classes.push(name.to_owned());
+        }
+    }
+    if forbid.is_empty() && cite_when.is_empty() && classes.is_empty() {
         return Err(Error::at(
             line,
-            format!("{at} needs `forbid` or `cite_when` terms"),
+            format!("{at} needs `forbid` or `cite_when` terms, or `classes`"),
         ));
     }
     let record = record(&mut f, id, true)?;
@@ -571,6 +589,7 @@ fn text_rule(t: &Table, line: usize, domain: Domain, ids: &mut Ids) -> Result<Te
         applies_to,
         forbid,
         cite_when,
+        classes,
     })
 }
 

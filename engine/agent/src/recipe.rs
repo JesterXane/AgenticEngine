@@ -10,7 +10,7 @@
 //! and an input name in it. The engine never needs to know a node's class.
 
 use crate::Error;
-use crate::bible::{Bible, TextKind};
+use crate::bible::{Bible, Domain, TextKind};
 use crate::check::{Outcome, Report, TextItem};
 use crate::doc::{self, Entry, Item, Table};
 use crate::layers::Target;
@@ -127,6 +127,20 @@ pub struct Code {
 pub enum Route {
     Model(Model),
     Code(Code),
+}
+
+/// A subjects rule a recipe touches, and why: what the contact sheet shows above the recipe's
+/// tiles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Subject {
+    /// The rule's key, such as `subjects.plimoth-avoid-list`.
+    pub rule: String,
+    /// The rule's cited source.
+    pub source: String,
+    /// The rule's rationale; empty if it gives none.
+    pub rationale: String,
+    /// Why the recipe touches it: its class, or the word it uses.
+    pub why: String,
 }
 
 /// A recipe, read with [`Recipe::parse`].
@@ -461,6 +475,46 @@ impl Recipe {
             class: Some(&self.class),
             asset: Some(&self.id),
         }
+    }
+
+    /// The subjects rules this recipe touches, in the bible's order: by its class, where a rule
+    /// lists it, or else by a word of the rule's in its brief, prompts or id, cited or not
+    /// (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q33, and
+    /// 2026-11-11, "Track G, M15 sensitive subjects on the contact sheet"). Each such recipe's
+    /// tiles are shown to the owner with the rule's source.
+    pub fn subject_rules(&self, bible: &Bible) -> Vec<Subject> {
+        let mut texts = vec![(TextKind::Brief, "brief", self.brief.as_str())];
+        if let Route::Model(model) = &self.route {
+            texts.push((TextKind::Prompt, "prompt", &model.prompt));
+            if let Some(negative) = &model.negative {
+                texts.push((TextKind::Prompt, "negative prompt", negative));
+            }
+        }
+        texts.push((TextKind::AssetName, "name", &self.id));
+        let mut touched = Vec::new();
+        for rule in bible.text_rules() {
+            if rule.domain != Domain::Subjects {
+                continue;
+            }
+            let why = if rule.classes.contains(&self.class) {
+                Some(format!("its class is `{}`", self.class))
+            } else {
+                texts.iter().find_map(|(kind, name, text)| {
+                    bible
+                        .mentions(rule, *kind, text)
+                        .map(|term| format!("its {name} mentions \"{}\"", term.text))
+                })
+            };
+            if let Some(why) = why {
+                touched.push(Subject {
+                    rule: format!("{}.{}", rule.domain.name(), rule.record.id),
+                    source: rule.record.source.clone(),
+                    rationale: rule.record.rationale.clone(),
+                    why,
+                });
+            }
+        }
+        touched
     }
 
     /// The bible's text check over everything the recipe says: its brief, its prompt and negative

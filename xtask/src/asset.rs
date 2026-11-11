@@ -1838,6 +1838,14 @@ impl Command {
                     art.root.display(),
                     loaded.recipes.len()
                 );
+                for (_, recipe) in &loaded.recipes {
+                    for subject in recipe.subject_rules(&loaded.bible) {
+                        said.push_str(&format!(
+                            "\nNote: `{}` falls under `{}` ({}): its tiles are to be reviewed against: {}",
+                            recipe.id, subject.rule, subject.why, subject.source
+                        ));
+                    }
+                }
                 for note in near_duplicates(&art, &loaded)? {
                     said.push_str(&format!("\nNote: {note}"));
                 }

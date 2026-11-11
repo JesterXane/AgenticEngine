@@ -954,3 +954,36 @@ fn a_budget_for_a_class_the_bible_lacks_is_reported() {
             .is_empty()
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// The subject rules a recipe touches
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn a_recipe_touches_a_subjects_rule_by_its_class_or_its_words() {
+    // `DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q33, and 2026-11-11,
+    // "Track G, M15 sensitive subjects on the contact sheet".
+    let rules = "[[subjects.rule]]\nid = \"props\"\napplies_to = [\"brief\"]\nclasses = [\"prop\"]\nsource = \"Source P\"\nrationale = \"Props are looked at.\"\nstatus = \"proposed\"\n\
+[[subjects.rule]]\nid = \"glass\"\napplies_to = [\"brief\", \"prompt\"]\ncite_when = [\"glass bottle\"]\nsource = \"Source G\"\nstatus = \"proposed\"\n\
+[[subjects.rule]]\nid = \"zebras\"\napplies_to = [\"brief\"]\nforbid = [\"zebra\"]\nsource = \"Source Z\"\nstatus = \"proposed\"\n\
+[[subjects.rule]]\nid = \"names\"\napplies_to = [\"asset-name\"]\nforbid = [\"squat\"]\nsource = \"Source N\"\nstatus = \"proposed\"\n\
+[[never_do.rule]]\nid = \"never\"\napplies_to = [\"brief\"]\nforbid = [\"bottle\"]\nstatus = \"proposed\"\n";
+    let bible = bible(rules);
+    let touched = recipe(BOTTLE).subject_rules(&bible);
+    let keys: Vec<&str> = touched.iter().map(|t| t.rule.as_str()).collect();
+    // By class, and by a term in the brief though the recipe cites a source. Not the rule whose
+    // word it doesn't use, nor the one that reads only names, nor a never-do rule.
+    assert_eq!(keys, ["subjects.props", "subjects.glass"]);
+    assert_eq!(touched[0].why, "its class is `prop`");
+    assert_eq!(touched[0].source, "Source P");
+    assert_eq!(touched[0].rationale, "Props are looked at.");
+    assert_eq!(touched[1].why, "its brief mentions \"glass bottle\"");
+    assert_eq!(touched[1].source, "Source G");
+    // A recipe of the class that also uses a rule's word is named for its class, once.
+    let both = "[[subjects.rule]]\nid = \"props\"\napplies_to = [\"brief\"]\nclasses = [\"prop\"]\nforbid = [\"bottle\"]\nsource = \"Source P\"\nstatus = \"proposed\"\n";
+    let touched = recipe(BOTTLE).subject_rules(&self::bible(both));
+    assert_eq!(touched.len(), 1);
+    assert_eq!(touched[0].why, "its class is `prop`");
+    // With no subject rules nothing is touched.
+    assert!(recipe(BOTTLE).subject_rules(&self::bible("")).is_empty());
+}

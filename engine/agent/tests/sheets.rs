@@ -7,8 +7,8 @@ use engine_agent::provenance::{
     Actor, CriticOutcome, Log, OwnerKind, OwnerMark, Shown, Verdict, append,
 };
 use engine_agent::sheet::{
-    Group, IndexEntry, Mark, Marked, Page, Sheet, TallyRow, Tile, failed_last, groups, html,
-    index_page, page, read_marks, stamp, tally, tally_json, tiles, unseen,
+    Group, IndexEntry, Mark, Marked, Page, Sheet, Subject, TallyRow, Tile, failed_last, groups,
+    html, index_page, page, read_marks, stamp, tally, tally_json, tiles, unseen,
 };
 
 const SHEET: &str = "format = 1\nid = \"test-turkey\"\ntitle = \"Model test: turkey\"\nblind = true\nscore_only = true\nper_recipe = 3\nrecipes = [\n  \"test-turkey-klein-base\",\n  \"test-turkey-sd35-large\",\n]\n";
@@ -29,6 +29,7 @@ fn plain_page(sheet: &Sheet, tiles: usize, token: &str, tally: Option<&[TallyRow
         stamp: "0123456789abcdef",
         groups: &[],
         critics: &[],
+        subjects: &[],
         tally,
     })
 }
@@ -582,6 +583,7 @@ fn an_open_sheets_tiles_are_grouped_by_recipe() {
                 citations: vec!["source for test-turkey-klein-base".to_owned()],
                 first: 0,
                 count: 3,
+                subjects: Vec::new(),
             },
             Group {
                 recipe: "test-turkey-sd35-large".to_owned(),
@@ -589,6 +591,7 @@ fn an_open_sheets_tiles_are_grouped_by_recipe() {
                 citations: vec!["source for test-turkey-sd35-large".to_owned()],
                 first: 3,
                 count: 3,
+                subjects: Vec::new(),
             },
         ]
     );
@@ -606,6 +609,7 @@ fn an_open_sheets_page_says_what_each_recipe_is_for_and_a_blind_one_never_does()
         citations: vec!["Winslow, \"Mourt's Relation\"".to_owned()],
         first: 0,
         count: 2,
+        subjects: Vec::new(),
     }];
     let make = |sheet: &Sheet| {
         page(&Page {
@@ -615,6 +619,7 @@ fn an_open_sheets_page_says_what_each_recipe_is_for_and_a_blind_one_never_does()
             stamp: "feedfacefeedface",
             groups: &said,
             critics: &[],
+            subjects: &[],
             tally: None,
         })
     };
@@ -676,6 +681,7 @@ fn a_shown_variant_and_the_owners_marks_are_events_a_log_reads() {
         master: None,
         note: Some("best \"feet\""),
         over: None,
+        subjects: &[],
     }
     .event();
     assert_eq!(
@@ -690,6 +696,7 @@ fn a_shown_variant_and_the_owners_marks_are_events_a_log_reads() {
         master: None,
         note: None,
         over: None,
+        subjects: &[],
     }
     .event();
     assert!(rejected.contains("kind = \"rejected\"\nactor = \"owner\""));
@@ -702,6 +709,7 @@ fn a_shown_variant_and_the_owners_marks_are_events_a_log_reads() {
         master: Some("bottle-1.png"),
         note: None,
         over: None,
+        subjects: &[],
     }
     .event();
     assert!(real.contains("\nmaster = \"bottle-1.png\"\n"));
@@ -713,6 +721,7 @@ fn a_shown_variant_and_the_owners_marks_are_events_a_log_reads() {
         master: None,
         note: Some("odd tail"),
         over: None,
+        subjects: &[],
     }
     .event();
     assert!(noted.contains("kind = \"note\"\nactor = \"owner\""));
@@ -819,6 +828,7 @@ fn an_open_sheets_page_says_what_the_critics_made_of_each_tile() {
             stamp: "feedfacefeedface",
             groups: &[],
             critics: &critics,
+            subjects: &[],
             tally: None,
         })
     };
@@ -853,6 +863,7 @@ fn a_finding_cannot_break_the_page() {
         stamp: "feedfacefeedface",
         groups: &[],
         critics: &critics,
+        subjects: &[],
         tally: None,
     });
     assert_eq!(text.matches("</script>").count(), 1, "only the page's own");
@@ -873,6 +884,7 @@ fn a_keep_over_the_critics_says_which_and_what_it_overrode() {
         master: Some("bottle-2.png"),
         note: None,
         over: Some(&verdict),
+        subjects: &[],
     }
     .event();
     assert!(
@@ -896,6 +908,7 @@ fn a_keep_over_the_critics_says_which_and_what_it_overrode() {
         master: Some("bottle-3.png"),
         note: None,
         over: Some(&report),
+        subjects: &[],
     }
     .event();
     assert!(!plain.contains("over"), "{plain}");
@@ -907,6 +920,7 @@ fn a_keep_over_the_critics_says_which_and_what_it_overrode() {
         master: None,
         note: None,
         over: Some(&verdict),
+        subjects: &[],
     }
     .event();
     assert!(!rejected.contains("over"), "{rejected}");
@@ -932,6 +946,7 @@ fn an_open_sheets_page_says_in_plain_sight_when_a_tile_is_nearly_a_master() {
             stamp: "feedfacefeedface",
             groups: &[],
             critics: &critics,
+            subjects: &[],
             tally: None,
         })
     };
@@ -942,4 +957,116 @@ fn an_open_sheets_page_says_in_plain_sight_when_a_tile_is_nearly_a_master() {
     assert!(text.contains("note.className = \"twin\";"));
     // A blind sheet says nothing of it.
     assert!(!make(&sheet()).contains("deer-1.png"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Subject rules on a sheet
+// ---------------------------------------------------------------------------------------------
+
+fn people() -> Subject {
+    Subject {
+        rule: "subjects.plimoth-avoid-list".to_owned(),
+        source: "Plimoth Patuxet, Historic Patuxet: https://plimoth.org/explore/historic-patuxet"
+            .to_owned(),
+        rationale: "Plimoth Patuxet's guidance </script>".to_owned(),
+        why: "its class is `person`".to_owned(),
+    }
+}
+
+#[test]
+fn a_sheets_page_shows_the_sources_of_the_subject_rules_its_recipes_touch() {
+    // `DECISIONS.md`, 2026-11-10, Q33: the rule's cited sources are shown beside the tiles.
+    let mut open = sheet();
+    open.blind = false;
+    let said = [Group {
+        recipe: "wampanoag-man".to_owned(),
+        brief: "A man.".to_owned(),
+        citations: Vec::new(),
+        first: 0,
+        count: 2,
+        subjects: vec![people()],
+    }];
+    let all = [people()];
+    let make = |sheet: &Sheet| {
+        page(&Page {
+            sheet,
+            tiles: 2,
+            token: "tok",
+            stamp: "feedfacefeedface",
+            groups: &said,
+            critics: &[],
+            subjects: &all,
+            tally: None,
+        })
+    };
+    let text = make(&open);
+    // The group carries its rules, and nothing in them can close the page's script.
+    assert!(text.contains("\"subjects\":[{\"rule\":\"subjects.plimoth-avoid-list\",\"source\":\"Plimoth Patuxet, Historic Patuxet: https://plimoth.org/explore/historic-patuxet\""));
+    assert!(text.contains("\"why\":\"its class is `person`\""));
+    assert_eq!(text.matches("</script>").count(), 1, "only the page's own");
+    // A blind sheet drops its groups, so it shows the rules once for the whole sheet, with
+    // their sources and without saying which recipe touched them or why.
+    let blind = make(&sheet());
+    assert!(blind.contains("const groups = [];"));
+    assert!(blind.contains("https://plimoth.org/explore/historic-patuxet"));
+    assert!(!blind.contains("wampanoag-man"));
+    assert!(!blind.contains("its class is"));
+    // A sheet with no such rules says nothing.
+    let none = page(&Page {
+        sheet: &open,
+        tiles: 2,
+        token: "tok",
+        stamp: "feedfacefeedface",
+        groups: &[],
+        critics: &[],
+        subjects: &[],
+        tally: None,
+    });
+    assert!(none.contains("const subjects = [];"));
+}
+
+#[test]
+fn a_keep_records_the_subject_rules_that_were_shown() {
+    let date = Date::parse("2026-11-11").unwrap();
+    let shown = [
+        "subjects.plimoth-avoid-list".to_owned(),
+        "subjects.wampanoag-needs-a-source".to_owned(),
+    ];
+    let kept = OwnerMark {
+        date,
+        kind: OwnerKind::Selected,
+        variant: 2,
+        sheet: "people",
+        master: Some("wampanoag-man-1.png"),
+        note: None,
+        over: None,
+        subjects: &shown,
+    }
+    .event();
+    assert!(
+        kept.ends_with("master = \"wampanoag-man-1.png\"\nsubjects = [\"subjects.plimoth-avoid-list\", \"subjects.wampanoag-needs-a-source\"]\n"),
+        "{kept}"
+    );
+    let start = "format = 1\nasset = \"wampanoag-man\"\nrecipe_hash = \"00\"\nroute = \"model\"\nsource_type = \"trainedAlgorithmicMedia\"\ndisclosure = \"graphics\"\n\n[bible]\nname = \"b\"\nformat = 1\nhash = \"00\"\n";
+    let read = Log::parse(&append(start, &kept)).unwrap();
+    assert_eq!(
+        read.events[0].texts("subjects"),
+        Some(vec![
+            "subjects.plimoth-avoid-list",
+            "subjects.wampanoag-needs-a-source"
+        ])
+    );
+    // A reject and a note record them too: the rules were in front of the owner either way.
+    let rejected = OwnerMark {
+        date,
+        kind: OwnerKind::Rejected,
+        variant: 3,
+        sheet: "people",
+        master: None,
+        note: None,
+        over: None,
+        subjects: &shown,
+    }
+    .event();
+    assert!(rejected.contains("subjects = ["), "{rejected}");
 }

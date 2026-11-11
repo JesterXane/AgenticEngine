@@ -6,7 +6,8 @@ use engine_agent::bible::{Bible, TextKind};
 use engine_agent::check::{Outcome, Report, TextItem};
 
 const HEAD: &str = "format = 1\nname = \"test\"\nstyles = [\"hand_painted\"]\n";
-const APPROVED: &str = "status = \"approved\"\ndecided = \"2026-11-20\"\ndecision = \"Rule 8 terms\"\n";
+const APPROVED: &str =
+    "status = \"approved\"\ndecided = \"2026-11-20\"\ndecision = \"Rule 8 terms\"\n";
 
 fn bible(body: &str) -> Bible {
     match Bible::parse(&format!("{HEAD}{body}")) {
@@ -59,7 +60,11 @@ fn a_forbidden_term_is_found_by_word_case_folded() {
 #[test]
 fn plurals_match_only_when_listed() {
     let b = approved("no-tepees", "[\"tepee\"]");
-    assert!(check(&b, TextKind::Prompt, "two tepees").findings.is_empty());
+    assert!(
+        check(&b, TextKind::Prompt, "two tepees")
+            .findings
+            .is_empty()
+    );
     let b = approved("no-tepees", "[\"tepee\", \"tepees\"]");
     assert_eq!(check(&b, TextKind::Prompt, "two tepees").findings.len(), 1);
 }
@@ -136,16 +141,36 @@ fn a_punctuated_term_matches_only_with_its_punctuation() {
 #[test]
 fn a_hyphenated_term_needs_its_hyphen() {
     let b = approved("no-war-whoop", "[\"war-whoop\"]");
-    assert_eq!(check(&b, TextKind::Prompt, "a War-Whoop at dawn").findings.len(), 1);
-    assert!(check(&b, TextKind::Prompt, "a war whoop at dawn").findings.is_empty());
-    assert!(check(&b, TextKind::Prompt, "a war-whooping").findings.is_empty());
-    assert!(check(&b, TextKind::Prompt, "prewar-whoop").findings.is_empty());
+    assert_eq!(
+        check(&b, TextKind::Prompt, "a War-Whoop at dawn")
+            .findings
+            .len(),
+        1
+    );
+    assert!(
+        check(&b, TextKind::Prompt, "a war whoop at dawn")
+            .findings
+            .is_empty()
+    );
+    assert!(
+        check(&b, TextKind::Prompt, "a war-whooping")
+            .findings
+            .is_empty()
+    );
+    assert!(
+        check(&b, TextKind::Prompt, "prewar-whoop")
+            .findings
+            .is_empty()
+    );
 }
 
 #[test]
 fn spaces_in_a_punctuated_term_match_any_run_of_whitespace() {
     let b = approved("no-how-how", "[\"How, how!\"]");
-    assert_eq!(check(&b, TextKind::Brief, "how,\n   how!").findings.len(), 1);
+    assert_eq!(
+        check(&b, TextKind::Brief, "how,\n   how!").findings.len(),
+        1
+    );
     assert!(check(&b, TextKind::Brief, "how,how!").findings.is_empty());
 }
 
@@ -162,12 +187,16 @@ fn punctuated_and_plain_terms_mix_in_one_rule() {
 fn asset_names_split_on_punctuation() {
     let b = approved("no-tepees", "[\"tepee\"]");
     assert_eq!(
-        check(&b, TextKind::AssetName, "props/tepee_01.png").findings.len(),
+        check(&b, TextKind::AssetName, "props/tepee_01.png")
+            .findings
+            .len(),
         1
     );
-    assert!(check(&b, TextKind::AssetName, "props/tepeeish_01.png")
-        .findings
-        .is_empty());
+    assert!(
+        check(&b, TextKind::AssetName, "props/tepeeish_01.png")
+            .findings
+            .is_empty()
+    );
 }
 
 #[test]
@@ -252,9 +281,11 @@ fn a_blank_citation_is_no_citation() {
 #[test]
 fn no_citation_is_needed_when_the_subject_is_absent() {
     let b = bible(CITE);
-    assert!(check(&b, TextKind::Brief, "A cornfield at dusk.")
-        .findings
-        .is_empty());
+    assert!(
+        check(&b, TextKind::Brief, "A cornfield at dusk.")
+            .findings
+            .is_empty()
+    );
 }
 
 const WORK: &str = "[[forbidden_work]]\nid = \"a-reference-game\"\nnames = [\"Reference Quest\", \"RefQuest\"]\nsource = \"DECISIONS.md, 2026-11-04\"\nstatus = \"approved\"\ndecided = \"2026-11-04\"\ndecision = \"Image and audio models, after the research\"\n";
@@ -262,7 +293,11 @@ const WORK: &str = "[[forbidden_work]]\nid = \"a-reference-game\"\nnames = [\"Re
 #[test]
 fn a_named_forbidden_work_in_a_prompt_fails() {
     let b = bible(WORK);
-    let report = check(&b, TextKind::Prompt, "in the style of reference quest, painterly");
+    let report = check(
+        &b,
+        TextKind::Prompt,
+        "in the style of reference quest, painterly",
+    );
     assert_eq!(
         hits(&report),
         [("forbidden_work.a-reference-game", Outcome::Fail)]
@@ -284,6 +319,67 @@ fn findings_come_in_rule_line_order() {
     let rules: Vec<&str> = report.findings.iter().map(|f| f.rule.as_str()).collect();
     assert_eq!(
         rules,
-        ["forbidden_work.a-reference-game", "subjects.b", "subjects.a"]
+        [
+            "forbidden_work.a-reference-game",
+            "subjects.b",
+            "subjects.a"
+        ]
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Subject rules by asset class
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn a_subjects_rule_may_list_asset_classes() {
+    // `DECISIONS.md`, 2026-11-11, "Track G, M15 sensitive subjects on the contact sheet".
+    let people = "[classes.person]\nstyle = \"hand_painted\"\n[[subjects.rule]]\nid = \"people\"\napplies_to = [\"brief\"]\nclasses = [\"person\"]\nsource = \"A test source\"\nstatus = \"proposed\"\n";
+    let read = bible(people);
+    let rule = &read.text_rules()[0];
+    assert_eq!(rule.classes, ["person"]);
+    assert!(
+        rule.forbid.is_empty() && rule.cite_when.is_empty(),
+        "classes alone are enough"
+    );
+    assert!(
+        read.validate()
+            .findings
+            .iter()
+            .all(|f| f.outcome != Outcome::Fail)
+    );
+    // A rule with terms and no classes reads as before, with none.
+    let words = bible(&subject(
+        "w",
+        "[\"brief\"]",
+        "[\"tepee\"]",
+        "status = \"proposed\"",
+    ));
+    assert!(words.text_rules()[0].classes.is_empty());
+
+    let refused = |body: &str| match Bible::parse(&format!("{HEAD}{body}")) {
+        Ok(_) => panic!("read:\n{body}"),
+        Err(e) => e.message,
+    };
+    // Neither terms nor classes.
+    assert!(
+        refused("[[subjects.rule]]\nid = \"x\"\napplies_to = [\"brief\"]\nsource = \"s\"\nstatus = \"proposed\"\n")
+            .contains("classes")
+    );
+    // Only a subjects rule lists classes.
+    assert!(
+        refused("[classes.person]\nstyle = \"hand_painted\"\n[[never_do.rule]]\nid = \"x\"\napplies_to = [\"brief\"]\nforbid = [\"a\"]\nclasses = [\"person\"]\nstatus = \"proposed\"\n")
+            .contains("only a subjects rule")
+    );
+    // A class named twice.
+    assert!(refused(&people.replace("[\"person\"]", "[\"person\", \"person\"]")).contains("twice"));
+    // A class the bible doesn't have fails the bible's own check, at the rule.
+    let stray = bible(&people.replace("classes = [\"person\"]", "classes = [\"fish\"]"));
+    let report = stray.validate();
+    assert!(
+        report.findings.iter().any(|f| f.outcome == Outcome::Fail
+            && f.rule == "subjects.people"
+            && f.message.contains("`fish`")),
+        "{report:?}"
     );
 }

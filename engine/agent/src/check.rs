@@ -5,7 +5,7 @@
 //! (M15-Q10 A, Q11 B). A fault in the bible itself (a subject rule with no source, an approved
 //! rule citing no decision) always fails.
 
-use crate::bible::{fold, words, Bible, Record, Status, Term, TextKind};
+use crate::bible::{fold, words, Bible, Record, Status, Term, TextKind, TextRule};
 
 /// Whether a finding fails the check or only reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +103,22 @@ impl Bible {
                 _ => {}
             }
         });
+        // A subjects rule's classes must be classes the bible has.
+        for rule in self.text_rules() {
+            for class in &rule.classes {
+                if self.class(class).is_none() {
+                    let key = format!("{}.{}", rule.domain.name(), rule.record.id);
+                    report.findings.push(Finding {
+                        message: format!(
+                            "`{key}` lists the class `{class}`, which the bible doesn't have"
+                        ),
+                        rule: key,
+                        line: rule.record.line,
+                        outcome: Outcome::Fail,
+                    });
+                }
+            }
+        }
         report.sorted()
     }
 
@@ -131,6 +147,20 @@ impl Bible {
             }
         });
         report.sorted()
+    }
+
+    /// The first of a text rule's terms, forbidden ones first, that a text of this kind uses:
+    /// none if the rule doesn't read that kind of text. Whether the text cites a source makes
+    /// no difference here.
+    pub fn mentions<'r>(&self, rule: &'r TextRule, kind: TextKind, text: &str) -> Option<&'r Term> {
+        if !rule.applies_to.contains(&kind) {
+            return None;
+        }
+        let (words, folded) = (words(text), fold(text));
+        find(&words, &folded, &rule.forbid)
+            .into_iter()
+            .chain(find(&words, &folded, &rule.cite_when))
+            .next()
     }
 
     /// Checks a brief, prompt or asset name against the text rules that apply to its kind and

@@ -18,6 +18,7 @@ use crate::Error;
 use crate::doc::{self, Entry, Item};
 use crate::load::{Fields, check_id, integer, strings, text};
 use crate::provenance::Verdict;
+pub use crate::recipe::Subject;
 use engine_core::json::{self, Json};
 use engine_core::xxh3::{xxh3_64, xxh3_64_with_seed};
 
@@ -232,6 +233,10 @@ pub struct Group {
     pub first: usize,
     /// How many tiles follow it.
     pub count: usize,
+    /// The subjects rules the recipe touches, shown with their sources above its tiles
+    /// (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q33). [`groups`]
+    /// leaves it empty; the caller fills it.
+    pub subjects: Vec<Subject>,
 }
 
 /// The groups of a sheet's tiles: one for each run of tiles from the same recipe. `about` gives
@@ -249,6 +254,7 @@ pub fn groups(tiles: &[Tile], about: impl Fn(&str) -> (String, Vec<String>)) -> 
                     citations,
                     first: place,
                     count: 1,
+                    subjects: Vec::new(),
                 });
             }
         }
@@ -411,19 +417,50 @@ fn in_script(json: String) -> String {
     json.replace('<', "\\u003c")
 }
 
+/// Subject rules as JSON for the page. Without `why`, which a blind sheet must not show: it
+/// would say what a recipe is.
+fn subjects_json(subjects: &[Subject], why: bool) -> String {
+    let all: Vec<String> = subjects
+        .iter()
+        .map(|subject| {
+            let mut text = format!(
+                "{{\"rule\":{},\"source\":{},\"rationale\":{}",
+                json::quote(&subject.rule),
+                json::quote(&subject.source),
+                json::quote(&subject.rationale)
+            );
+            if why {
+                text.push_str(&format!(",\"why\":{}", json::quote(&subject.why)));
+            }
+            text.push('}');
+            text
+        })
+        .collect();
+    format!("[{}]", all.join(","))
+}
+
 fn groups_json(groups: &[Group]) -> String {
     let groups: Vec<String> = groups
         .iter()
         .map(|group| {
             let citations: Vec<String> = group.citations.iter().map(|c| json::quote(c)).collect();
-            format!(
-                "{{\"recipe\":{},\"brief\":{},\"citations\":[{}],\"first\":{},\"count\":{}}}",
+            let mut text = format!(
+                "{{\"recipe\":{},\"brief\":{},\"citations\":[{}],\"first\":{},\"count\":{}",
                 json::quote(&group.recipe),
                 json::quote(&group.brief),
                 citations.join(","),
                 group.first,
                 group.count
-            )
+            );
+            // Left out where there are none, so a group reads as it always has.
+            if !group.subjects.is_empty() {
+                text.push_str(&format!(
+                    ",\"subjects\":{}",
+                    subjects_json(&group.subjects, true)
+                ));
+            }
+            text.push('}');
+            text
         })
         .collect();
     format!("[{}]", groups.join(","))
@@ -467,6 +504,10 @@ pub struct Page<'a> {
     /// label (`DECISIONS.md`, 2026-11-11, "Track G, M15 one model, cut-out edges, and the
     /// critics on the sheet"). Left out of a blind sheet's page whatever is given.
     pub critics: &'a [Option<Verdict>],
+    /// Every subjects rule any of the sheet's recipes touches. An open sheet shows a recipe's
+    /// rules above its tiles, from its group. A blind sheet has no groups, so it shows these
+    /// once for the whole sheet, each rule once, with its source and without the reason.
+    pub subjects: &'a [Subject],
     /// The sheet's tally so far. Shown only when no tile is waiting, so a blind sheet's recipes
     /// are never named beside tiles still to be scored.
     pub tally: Option<&'a [TallyRow]>,
@@ -486,6 +527,14 @@ pub fn page(page: &Page) -> String {
     };
     let groups = if sheet.blind { &[][..] } else { page.groups };
     let critics = if sheet.blind { &[][..] } else { page.critics };
+    let mut whole_sheet: Vec<Subject> = Vec::new();
+    if sheet.blind {
+        for subject in page.subjects {
+            if !whole_sheet.iter().any(|seen| seen.rule == subject.rule) {
+                whole_sheet.push(subject.clone());
+            }
+        }
+    }
     PAGE.replace("{{TITLE}}", &html(&sheet.title))
         .replace("{{SHEET}}", &in_script(json::quote(&sheet.id)))
         .replace("{{TILES}}", &page.tiles.to_string())
@@ -493,6 +542,10 @@ pub fn page(page: &Page) -> String {
         .replace("{{STAMP}}", &in_script(json::quote(page.stamp)))
         .replace("{{GROUPS}}", &in_script(groups_json(groups)))
         .replace("{{CRITICS}}", &in_script(critics_json(critics)))
+        .replace(
+            "{{SUBJECTS}}",
+            &in_script(subjects_json(&whole_sheet, false)),
+        )
         .replace(
             "{{SCORE_ONLY}}",
             if sheet.score_only { "true" } else { "false" },
@@ -650,6 +703,9 @@ const PAGE: &str = r####"<!doctype html>
   .group.sub h3 { font-size: 14px; margin: 0; color: var(--reject); }
   .tile.failed { opacity: .55; }
   .tile.failed:hover, .tile.failed:focus-within, .tile.failed.keep { opacity: 1; }
+  .subjects { grid-column: 1 / -1; margin: 6px 0 0; padding: 6px 10px; border-left: 3px solid var(--reject); background: var(--card); font-size: 14px; max-width: 100ch; }
+  .subjects strong { display: block; }
+  .subjects ul { margin: 2px 0 0; padding-left: 18px; color: var(--fg); font-size: 13px; }
   .twin { margin: 0 8px 8px; font-size: 13px; font-weight: 600; color: var(--reject); }
   .critic { margin: 0 8px 8px; font-size: 13px; color: var(--muted); }
   .critic summary { cursor: pointer; }
@@ -683,6 +739,24 @@ const PAGE: &str = r####"<!doctype html>
   const stamp = {{STAMP}};
   const groups = {{GROUPS}};
   const critics = {{CRITICS}};
+  const subjects = {{SUBJECTS}};
+  // The subject rules to review tiles against: each rule, what it is for, and its source.
+  function subjectBox(rules, lead) {
+    const box = document.createElement("div");
+    box.className = "subjects";
+    const head = document.createElement("strong");
+    head.textContent = lead;
+    box.appendChild(head);
+    const list = document.createElement("ul");
+    for (const rule of rules) {
+      const item = document.createElement("li");
+      item.textContent = rule.rule + (rule.why ? " (" + rule.why + ")" : "") + ". " +
+        (rule.rationale ? rule.rationale + " " : "") + "Source: " + rule.source;
+      list.appendChild(item);
+    }
+    box.appendChild(list);
+    return box;
+  }
   // Marks are by place, so they are kept under the stamp of the tiles they were made on.
   const key = "sheet:" + sheet + ":" + stamp;
   const cells = [];
@@ -746,6 +820,9 @@ const PAGE: &str = r####"<!doctype html>
       (scoreOnly
         ? " On this sheet a keep is a score only: nothing is copied to the masters."
         : " A keep is copied to the masters as a numbered file, a reject is listed in the rejects manifest, and a tile you leave unmarked stays undecided.");
+    if (subjects.length) {
+      grid.appendChild(subjectBox(subjects, "Some tiles on this sheet fall under subject rules. Review them against these sources:"));
+    }
     for (let i = 0; i < tiles; i++) {
       const group = groups.find((g) => g.first === i);
       if (group) {
@@ -766,6 +843,9 @@ const PAGE: &str = r####"<!doctype html>
             list.appendChild(item);
           }
           head.appendChild(list);
+        }
+        if (group.subjects && group.subjects.length) {
+          head.appendChild(subjectBox(group.subjects, "This recipe falls under subject rules. Review its tiles against these sources:"));
         }
         grid.appendChild(head);
       }

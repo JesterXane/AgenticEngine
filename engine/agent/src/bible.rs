@@ -531,6 +531,10 @@ pub struct TextRule {
     pub forbid: Vec<Term>,
     /// Terms whose appearance needs a cited source.
     pub cite_when: Vec<Term>,
+    /// The asset classes a subjects rule covers whatever a recipe's wording (`DECISIONS.md`,
+    /// 2026-11-11, "Track G, M15 sensitive subjects on the contact sheet"). Empty for a rule
+    /// that goes by words alone, and always for a never-do rule.
+    pub classes: Vec<String>,
 }
 
 /// A work that must never be named in a brief, prompt or asset name: a reference game or a

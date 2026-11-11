@@ -21,7 +21,7 @@ use crate::asset::{Art, Loaded, critic, critics_for, load, read_text, today, var
 use crate::sha256::hex_digest;
 use engine_agent::bible::Date;
 use engine_agent::provenance::{self, CriticOutcome, Log, OwnerKind, OwnerMark, Shown, Verdict};
-use engine_agent::sheet::{self, IndexEntry, Mark, Marked, Sheet, TallyRow, Tile};
+use engine_agent::sheet::{self, IndexEntry, Mark, Marked, Sheet, Subject, TallyRow, Tile};
 use engine_core::json::{self, Json};
 use engine_render::image::Image;
 use std::collections::HashMap;
@@ -49,6 +49,10 @@ pub struct About {
     pub class: String,
     pub brief: String,
     pub citations: Vec<String>,
+    /// The subjects rules the recipe touches: shown with their sources above its tiles, and
+    /// recorded on every mark of them (`DECISIONS.md`, 2026-11-10, Q33, and 2026-11-11, "Track
+    /// G, M15 sensitive subjects on the contact sheet").
+    pub subjects: Vec<Subject>,
 }
 
 /// A sheet with the tiles waiting to be scored, and what its recipes' logs say of earlier rounds.
@@ -257,6 +261,7 @@ pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
                 class: recipe.class.clone(),
                 brief: recipe.brief.clone(),
                 citations: recipe.citations.clone(),
+                subjects: recipe.subject_rules(&loaded.bible),
             })
             .collect();
         match history(art, &parsed, &recipes) {
@@ -487,6 +492,8 @@ pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<
         let mut text = read_text(&path)?;
         let log = Log::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         let master_dir = art.master_dir(&about.class);
+        // The subject rules shown above this recipe's tiles, for each mark's record.
+        let subjects: Vec<String> = about.subjects.iter().map(|s| s.rule.clone()).collect();
         let mut next = next_master(&master_dir, recipe, &log);
         let mut kept_here = false;
         for (place, tile) in mine {
@@ -562,6 +569,7 @@ pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<
                 note: (!marked.note.is_empty()).then_some(marked.note.as_str()),
                 // A keep of a tile the critics failed is a rescue, and the event says so.
                 over: ready.critics.get(place).and_then(Option::as_ref),
+                subjects: &subjects,
             };
             text = provenance::append(&text, &owner.event());
         }
@@ -805,12 +813,33 @@ impl State {
                                 .map(|about| (about.brief.clone(), about.citations.clone()))
                                 .unwrap_or_default()
                         };
+                        let mut groups = sheet::groups(&r.tiles, about);
+                        let touched = |recipe: &str| {
+                            r.recipes
+                                .iter()
+                                .find(|about| about.id == recipe)
+                                .map(|about| about.subjects.clone())
+                                .unwrap_or_default()
+                        };
+                        for group in &mut groups {
+                            group.subjects = touched(&group.recipe);
+                        }
+                        // Every rule a waiting tile's recipe touches, for a blind sheet's page.
+                        let mut subjects: Vec<Subject> = Vec::new();
+                        for tile in &r.tiles {
+                            for subject in touched(&tile.recipe) {
+                                if !subjects.iter().any(|seen| seen.rule == subject.rule) {
+                                    subjects.push(subject);
+                                }
+                            }
+                        }
                         sheet::page(&sheet::Page {
                             sheet: &r.sheet,
                             tiles: r.tiles.len(),
                             token: &self.token,
                             stamp: &sheet::stamp(&r.sheet, &r.tiles),
-                            groups: &sheet::groups(&r.tiles, about),
+                            groups: &groups,
+                            subjects: &subjects,
                             critics: &r.critics,
                             tally: r.finished.as_deref(),
                         })
@@ -2376,6 +2405,113 @@ mod tests {
                 .join("prop")
                 .join("test-bottle-1.png")
                 .exists()
+        );
+    }
+
+    /// The open sheet's folder under a bible with a subjects rule that covers the class `prop`,
+    /// which both recipes are.
+    fn subject_art(name: &str) -> Art {
+        let bible = format!(
+            "{MINIMAL}\n[[subjects.rule]]\nid = \"props\"\napplies_to = [\"brief\"]\nclasses = [\"prop\"]\nsource = \"A test source\"\nrationale = \"Props are looked at.\"\nstatus = \"proposed\"\n"
+        );
+        let art = art_with(name, &bible, |i, v| [40 * v, 200 * i as u8, 90, 255]);
+        std::fs::remove_file(sheets_dir(&art).join("test-jars.sheet.toml")).unwrap();
+        put(&art, "sheets/jars.sheet.toml", OPEN.as_bytes());
+        art
+    }
+
+    #[test]
+    fn a_recipe_under_a_subject_rule_shows_its_sources_and_a_mark_records_them() {
+        // `DECISIONS.md`, 2026-11-10, Q33, and 2026-11-11, "Track G, M15 sensitive subjects on
+        // the contact sheet".
+        let art = subject_art("subjects");
+        let ready = only_sheet(&art);
+        let bottle = &ready.recipes[0];
+        assert_eq!(bottle.subjects.len(), 1);
+        assert_eq!(bottle.subjects[0].rule, "subjects.props");
+        assert_eq!(bottle.subjects[0].why, "its class is `prop`");
+        assert_eq!(bottle.subjects[0].source, "A test source");
+
+        // The page carries the rule and its source above the recipe's tiles.
+        let server = Server::bind(&art, &options()).unwrap();
+        let (url, token) = (server.url(), server.token());
+        let running = std::thread::spawn(move || server.run());
+        let client = Client::new(url.trim_end_matches('/')).unwrap();
+        let text = client.get("/sheet/jars/").unwrap().text();
+        assert!(
+            text.contains(
+                "\"subjects\":[{\"rule\":\"subjects.props\",\"source\":\"A test source\",\"rationale\":\"Props are looked at.\",\"why\":\"its class is `prop`\"}]"
+            ),
+            "{text}"
+        );
+        let stop = format!(r#"{{"token": "{token}"}}"#);
+        client
+            .post("/stop", "application/json", stop.as_bytes())
+            .unwrap();
+        running.join().unwrap();
+
+        // A keep and a reject each record the rules that were shown; a tile left alone has
+        // only its `shown` event.
+        let ready = only_sheet(&art);
+        finish(
+            &art,
+            &ready,
+            &[
+                mark(0, Some(Mark::Keep), ""),
+                mark(1, Some(Mark::Reject), ""),
+            ],
+            Date::parse("2026-11-11").unwrap(),
+        )
+        .unwrap();
+        let events = sheet_events(&art, "test-bottle");
+        let marks: Vec<(&str, Option<Vec<&str>>)> = events
+            .iter()
+            .filter(|e| e.kind != "shown")
+            .map(|e| (e.kind.as_str(), e.texts("subjects")))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ("selected", Some(vec!["subjects.props"])),
+                ("rejected", Some(vec!["subjects.props"])),
+            ]
+        );
+        assert!(
+            events
+                .iter()
+                .filter(|e| e.kind == "shown")
+                .all(|e| e.texts("subjects").is_none())
+        );
+        // The asset check says which recipes are under which rule. It is a note, not a problem.
+        let said = crate::asset::Command::Check {
+            art: art.root.clone(),
+            exemplars: None,
+        }
+        .execute(&art.root, None)
+        .unwrap();
+        assert!(said.contains("no problems"), "{said}");
+        assert!(
+            said.contains("Note: `test-bottle` falls under `subjects.props` (its class is `prop`): its tiles are to be reviewed against: A test source"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_recipe_under_no_subject_rule_records_none() {
+        let art = open_art("subjects-none");
+        let ready = only_sheet(&art);
+        assert!(ready.recipes.iter().all(|about| about.subjects.is_empty()));
+        finish(
+            &art,
+            &ready,
+            &[mark(0, Some(Mark::Keep), "")],
+            Date::parse("2026-11-11").unwrap(),
+        )
+        .unwrap();
+        assert!(
+            sheet_events(&art, "test-bottle")
+                .iter()
+                .all(|e| e.texts("subjects").is_none())
         );
     }
 

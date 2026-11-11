@@ -769,6 +769,11 @@ pub struct OwnerMark<'a> {
     /// and the critics on the sheet"): the event names the critics that failed it
     /// (`over_critics`) and the findings the keep overrode (`overrode`).
     pub over: Option<&'a Verdict>,
+    /// The subjects rules whose sources were shown above the tile, by key: the recipe touches
+    /// them (`DECISIONS.md`, 2026-11-11, "Track G, M15 sensitive subjects on the contact
+    /// sheet"). Written as `subjects` on any mark, since the rules were in front of the owner
+    /// either way.
+    pub subjects: &'a [String],
 }
 
 impl OwnerMark<'_> {
@@ -801,6 +806,10 @@ impl OwnerMark<'_> {
                 list(verdict.failed.iter().map(String::as_str).collect()),
                 list(verdict.fails())
             ));
+        }
+        if !self.subjects.is_empty() {
+            let quoted: Vec<String> = self.subjects.iter().map(|key| doc::quote(key)).collect();
+            out.push_str(&format!("subjects = [{}]\n", quoted.join(", ")));
         }
         out
     }
