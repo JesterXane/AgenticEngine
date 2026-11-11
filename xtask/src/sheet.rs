@@ -1499,6 +1499,18 @@ mod tests {
         let rejected: usize = done.tally.iter().map(|r| r.rejected).sum();
         assert_eq!((kept, rejected), (3, 1));
 
+        // What the sheet made passes the folder's own check of its masters: all three are kept
+        // assets, so a recipe may name one as its reference.
+        let mut keepers = load(&art).unwrap().keepers;
+        keepers.sort();
+        let mut expected = [
+            hex_digest(&variant("test-bottle", "v000.png")),
+            hex_digest(&variant("test-bottle", "v002.png")),
+            hex_digest(&variant("test-flask", "v001.png")),
+        ];
+        expected.sort();
+        assert_eq!(keepers, expected);
+
         // The sheet is finished: nothing waits, and the same marks can't be written twice.
         let after = only_sheet(&art);
         assert!(after.tiles.is_empty());
@@ -1672,7 +1684,8 @@ mod tests {
         let beside = art.master_log("prop", "test-bottle");
         let edited = std::fs::read_to_string(&beside)
             .unwrap()
-            .replace("kind = \"selected\"", "kind = \"rejected\"");
+            .replace("date = \"2026-11-11\"", "date = \"2026-11-12\"");
+        assert_ne!(edited, std::fs::read_to_string(&beside).unwrap());
         std::fs::write(&beside, &edited).unwrap();
         add_variant(&art, "test-bottle", 4, [7, 7, 7, 255]);
         let working = std::fs::read_to_string(art.log("test-bottle")).unwrap();
@@ -1964,6 +1977,25 @@ mod tests {
         };
         assert!(
             error.starts_with("no sheets: put a `<id>.sheet.toml` file in "),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_server_does_not_start_over_a_file_put_among_the_masters_by_hand() {
+        let art = art("by-hand");
+        put(
+            &art,
+            "masters/prop/test-bottle-1.png",
+            &flat((2, 2), [9, 9, 9, 255]),
+        );
+        let Err(error) = Server::bind(&art, &options()) else {
+            panic!("bound");
+        };
+        assert!(
+            error.contains(
+                "test-bottle-1.png: there is no test-bottle.prov.toml beside it; only a keep on the contact sheet makes a master"
+            ),
             "{error}"
         );
     }

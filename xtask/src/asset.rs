@@ -18,7 +18,7 @@ use crate::sha256::hex_digest;
 use engine_agent::bible::{Bible, Date};
 use engine_agent::job::{Plan, run_recipe};
 use engine_agent::pipeline::Pipeline;
-use engine_agent::provenance::{self, Generated, WeightsList};
+use engine_agent::provenance::{self, Generated, Log, WeightsList};
 use engine_agent::recipe::{FILE_SUFFIX, Recipe};
 use engine_core::json::{self, Json};
 use std::path::{Path, PathBuf};
@@ -99,7 +99,7 @@ pub struct Loaded {
     pub pipeline: Pipeline,
     /// Every recipe with its file, in path order.
     pub recipes: Vec<(PathBuf, Recipe)>,
-    /// The SHA-256 of every PNG under `masters/`: the assets the owner kept.
+    /// The SHA-256 of every master: the assets the owner kept. Each one passed [`kept_master`].
     pub keepers: Vec<String>,
     /// The model files the templates load. Empty when the folder has no `templates/weights.toml`.
     pub weights: WeightsList,
@@ -140,10 +140,122 @@ fn class_files(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     Ok(files)
 }
 
+/// The first line of the file Git LFS leaves where an image hasn't been fetched.
+const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/v1";
+
+/// A master's file name taken apart, `<id>-<number>.png`: the name the contact sheet gives a keep.
+pub(crate) fn master_name(name: &str) -> Option<(&str, u32)> {
+    let (id, number) = name.strip_suffix(".png")?.rsplit_once('-')?;
+    let number = number.parse().ok()?;
+    (!id.is_empty()).then_some((id, number))
+}
+
+/// The logs beside the masters that [`kept_master`] has read so far, each read once. A log with a
+/// fault is `None`: the fault was reported when it was found.
+type MasterLogs = Vec<(PathBuf, Option<Log>)>;
+
+/// Whether a PNG under `masters/` is a master the owner kept: its SHA-256 if it is, and if not,
+/// why not goes into `problems` (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset
+/// pipeline", Q35, and "Track G, M15 the masters check").
+///
+/// A kept master is `masters/<class>/<id>-<number>.png`; `<id>.prov.toml` beside it reads as
+/// that asset's log; the log has a `selected` event, which only the owner's click on the contact
+/// sheet writes, naming the file; and the file's bytes still hash to what a `generated` event of
+/// the kept variant recorded. So a file copied in by hand, or changed after it was kept, isn't one.
+fn kept_master(
+    art: &Art,
+    class: &str,
+    path: &Path,
+    bytes: &[u8],
+    logs: &mut MasterLogs,
+    problems: &mut Vec<String>,
+) -> Option<String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut fault = |problem: String| {
+        problems.push(format!("{}: {problem}", path.display()));
+        None
+    };
+    let Some((id, _)) = master_name(&name).filter(|_| !class.is_empty()) else {
+        return fault(
+            "a master is `masters/<class>/<id>-<number>.png`, the name the contact sheet gives a keep; this file isn't one"
+                .into(),
+        );
+    };
+    let log_name = provenance::file_name(id);
+    let log_path = art.master_log(class, id);
+    if !log_path.is_file() {
+        return fault(format!(
+            "there is no {log_name} beside it; only a keep on the contact sheet makes a master"
+        ));
+    }
+    let known = logs.iter().position(|(path, _)| *path == log_path);
+    let index = known.unwrap_or_else(|| {
+        let at = |e: &dyn std::fmt::Display| format!("{}: {e}", log_path.display());
+        let read = read_text(&log_path)
+            .and_then(|text| Log::parse(&text).map_err(|e| at(&e)))
+            .and_then(|log| {
+                if log.asset == id {
+                    Ok(log)
+                } else {
+                    Err(at(&format!(
+                        "this is the log of `{}`, not of `{id}`",
+                        log.asset
+                    )))
+                }
+            });
+        // A log's own fault is reported once, however many masters it sits beside.
+        logs.push((log_path.clone(), read.map_err(|e| problems.push(e)).ok()));
+        logs.len() - 1
+    });
+    let log = logs[index].1.as_ref()?;
+    let mut fault = |problem: String| {
+        problems.push(format!("{}: {problem}", path.display()));
+        None
+    };
+    let Some(keep) = log
+        .events
+        .iter()
+        .find(|e| e.kind == "selected" && e.text("master") == Some(&*name))
+    else {
+        return fault(format!(
+            "no keep of the owner's in {log_name} names this file; only a keep on the contact sheet makes a master"
+        ));
+    };
+    let hash = hex_digest(bytes);
+    let variant = keep.integer("variant");
+    let recorded: Vec<&str> = log
+        .events
+        .iter()
+        .filter(|e| e.kind == "generated" && variant.is_some() && e.integer("variant") == variant)
+        .filter_map(|e| e.text("sha256"))
+        .collect();
+    if recorded.contains(&hash.as_str()) {
+        return Some(hash);
+    }
+    if bytes.starts_with(LFS_POINTER) {
+        return fault(
+            "this is a Git LFS pointer, not the image; fetch the masters with `git lfs pull`"
+                .into(),
+        );
+    }
+    let was = match (variant, recorded.is_empty()) {
+        (Some(variant), false) => format!(
+            "variant {variant} was generated as {}",
+            recorded.join(" or ")
+        ),
+        _ => format!("{log_name} has no generated file for the variant that was kept"),
+    };
+    fault(format!(
+        "this isn't the file that was kept ({was}, this file is {hash})"
+    ))
+}
+
 /// Reads an art folder: its bible, its pipeline settings, every recipe under
 /// `recipes/<class>/`, and the hashes of its masters. Every fault is reported, each with its
 /// file: a file that can't be read or parsed, a recipe that isn't named `<id>.recipe.toml`, one
-/// outside its class's folder, and an id used twice.
+/// outside its class's folder, an id used twice, and a PNG under `masters/` that isn't a master
+/// the owner kept ([`kept_master`]). Every asset command starts here, so each of them stops on
+/// such a file.
 pub fn load(art: &Art) -> Result<Loaded, Vec<String>> {
     let mut problems = Vec::new();
     let at = |path: &Path, error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
@@ -222,13 +334,25 @@ pub fn load(art: &Art) -> Result<Loaded, Vec<String>> {
     }
 
     let mut keepers = Vec::new();
+    let mut logs = MasterLogs::new();
     match class_files(&art.masters()) {
         Err(problem) => problems.push(problem),
         Ok(files) => {
-            for (_, path) in files {
-                if path.extension().is_some_and(|e| e == "png") {
+            for (class, path) in files {
+                // Any spelling of the ending: `X.PNG` is still an image someone put there.
+                if path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+                {
                     match std::fs::read(&path) {
-                        Ok(bytes) => keepers.push(hex_digest(&bytes)),
+                        Ok(bytes) => keepers.extend(kept_master(
+                            art,
+                            &class,
+                            &path,
+                            &bytes,
+                            &mut logs,
+                            &mut problems,
+                        )),
                         Err(e) => problems.push(at(&path, &e)),
                     }
                 }
@@ -905,12 +1029,156 @@ mod tests {
         assert_eq!(check(&art, None), [] as [String; 0]);
     }
 
+    /// A log as the contact sheet leaves it beside the masters: `bytes` generated as variant 0
+    /// of `recipe`, then kept by the owner as `master`.
+    fn kept_log(recipe: &str, bytes: &[u8], master: &str) -> String {
+        let recipe = Recipe::parse(recipe).unwrap();
+        let sha256 = hex_digest(bytes);
+        let file = variant_file(0, 0);
+        let generated = Generated {
+            date: civil_date(20_401),
+            variant: 0,
+            file: &file,
+            sha256: &sha256,
+            seed: 7,
+            gpu_seconds: 1.0,
+            runner: "a test",
+            workflow_sha256: &hex_digest(WORKFLOW),
+            prompt: "a bottle",
+            negative: None,
+            reference: None,
+            weights: &[],
+            width: 1,
+            height: 1,
+            bits: 8,
+            color: "rgba",
+        }
+        .event();
+        let log = provenance::append(
+            &provenance::header(&recipe, &Bible::parse(MINIMAL).unwrap()),
+            &generated,
+        );
+        provenance::append(
+            &log,
+            &format!(
+                "[[event]]\nkind = \"selected\"\nactor = \"owner\"\ndate = \"2025-11-09\"\nvariant = 0\nsheet = \"jars\"\nmaster = \"{master}\"\n"
+            ),
+        )
+    }
+
     #[test]
     fn a_master_is_a_kept_asset() {
         let art = art("keepers");
-        put(&art, "masters/prop/test-jar.png", VIEW_PNG);
-        put(&art, "masters/prop/test-jar.prov.toml", b"format = 1\n");
+        put(&art, "masters/prop/test-bottle-1.png", VIEW_PNG);
+        put(
+            &art,
+            "masters/prop/test-bottle.prov.toml",
+            kept_log(BOTTLE, VIEW_PNG, "test-bottle-1.png").as_bytes(),
+        );
         assert_eq!(load(&art).unwrap().keepers, [hex_digest(VIEW_PNG)]);
+        assert_eq!(check(&art, None), [] as [String; 0]);
+    }
+
+    #[test]
+    fn a_file_put_among_the_masters_by_hand_stops_every_command() {
+        let art = art("by-hand");
+        // A kept master, and beside it: a second image the log has no keep for, an image under
+        // a name the sheet never gives, one with no log, and one outside any class's folder.
+        put(&art, "masters/prop/test-bottle-1.png", VIEW_PNG);
+        put(
+            &art,
+            "masters/prop/test-bottle.prov.toml",
+            kept_log(BOTTLE, VIEW_PNG, "test-bottle-1.png").as_bytes(),
+        );
+        put(&art, "masters/prop/test-bottle-2.png", VIEW_PNG);
+        put(&art, "masters/prop/test-jar.PNG", VIEW_PNG);
+        put(&art, "masters/prop/test-lamp-1.png", VIEW_PNG);
+        put(&art, "masters/loose-1.png", VIEW_PNG);
+        // What isn't an image is left alone, as before.
+        put(&art, "masters/prop/notes.txt", b"notes");
+
+        let problems = load(&art).unwrap_err();
+        let has = |part: &str| problems.iter().any(|p| p.contains(part));
+        assert!(
+            has(
+                "test-bottle-2.png: no keep of the owner's in test-bottle.prov.toml names this file; only a keep on the contact sheet makes a master"
+            ),
+            "{problems:#?}"
+        );
+        assert!(has(
+            "test-jar.PNG: a master is `masters/<class>/<id>-<number>.png`, the name the contact sheet gives a keep; this file isn't one"
+        ));
+        assert!(has(
+            "test-lamp-1.png: there is no test-lamp.prov.toml beside it; only a keep on the contact sheet makes a master"
+        ));
+        assert!(has(
+            "loose-1.png: a master is `masters/<class>/<id>-<number>.png`, the name the contact sheet gives a keep; this file isn't one"
+        ));
+        assert_eq!(problems.len(), 4, "{problems:#?}");
+        assert_eq!(check(&art, None), problems, "asset-check reports the same");
+        // A run stops before ComfyUI is asked anything: nothing listens at this address.
+        let error = run(&art, "test-bottle", &options("http://127.0.0.1:9")).unwrap_err();
+        assert!(error.contains("test-bottle-2.png: no keep"), "{error}");
+        assert!(!art.variants("test-bottle").exists());
+    }
+
+    #[test]
+    fn a_master_that_is_not_the_file_that_was_kept_is_refused() {
+        let art = art("changed");
+        let log = kept_log(BOTTLE, VIEW_PNG, "test-bottle-1.png");
+        put(&art, "masters/prop/test-bottle.prov.toml", log.as_bytes());
+        // The image was edited after it was kept.
+        let mut edited = VIEW_PNG.to_vec();
+        edited.push(0);
+        put(&art, "masters/prop/test-bottle-1.png", &edited);
+        let problems = load(&art).unwrap_err();
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0].contains(&format!(
+                "test-bottle-1.png: this isn't the file that was kept (variant 0 was generated as {}, this file is {})",
+                hex_digest(VIEW_PNG),
+                hex_digest(&edited)
+            )),
+            "{problems:#?}"
+        );
+
+        // A clone made without Git LFS has a pointer where the image should be.
+        put(
+            &art,
+            "masters/prop/test-bottle-1.png",
+            b"version https://git-lfs.github.com/spec/v1\noid sha256:aa\nsize 1\n",
+        );
+        let problems = load(&art).unwrap_err();
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0].contains(
+                "test-bottle-1.png: this is a Git LFS pointer, not the image; fetch the masters with `git lfs pull`"
+            ),
+            "{problems:#?}"
+        );
+    }
+
+    #[test]
+    fn a_masters_log_must_read_and_be_its_own_assets() {
+        let art = art("wrong-log");
+        // Two masters share a log that doesn't parse: it is reported once.
+        put(&art, "masters/prop/test-bottle-1.png", VIEW_PNG);
+        put(&art, "masters/prop/test-bottle-2.png", VIEW_PNG);
+        put(&art, "masters/prop/test-bottle.prov.toml", b"format = 1\n");
+        // The lamp's master sits beside a log that is the bottle's under the lamp's name.
+        put(&art, "masters/prop/test-lamp-1.png", VIEW_PNG);
+        put(
+            &art,
+            "masters/prop/test-lamp.prov.toml",
+            kept_log(BOTTLE, VIEW_PNG, "test-lamp-1.png").as_bytes(),
+        );
+        let problems = load(&art).unwrap_err();
+        let has = |part: &str| problems.iter().any(|p| p.contains(part));
+        assert!(has("test-bottle.prov.toml: line "), "{problems:#?}");
+        assert!(has(
+            "test-lamp.prov.toml: this is the log of `test-bottle`, not of `test-lamp`"
+        ));
+        assert_eq!(problems.len(), 2, "{problems:#?}");
     }
 
     #[test]
@@ -1031,7 +1299,13 @@ mod tests {
         );
         assert!(problems[1].contains("but no image was given for it"));
 
-        put(&art, "masters/prop/test-jar.png", VIEW_PNG);
+        // Kept on the contact sheet as the lamp's first master, it can be a reference.
+        put(&art, "masters/prop/test-lamp-1.png", VIEW_PNG);
+        put(
+            &art,
+            "masters/prop/test-lamp.prov.toml",
+            kept_log(LAMP, VIEW_PNG, "test-lamp-1.png").as_bytes(),
+        );
         assert_eq!(check(&art, None), [] as [String; 0]);
     }
 
