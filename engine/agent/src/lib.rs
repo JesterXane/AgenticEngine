@@ -34,6 +34,7 @@ pub mod pipeline;
 pub mod provenance;
 pub mod recipe;
 pub mod sheet;
+pub mod similar;
 
 use std::fmt;
 

@@ -27,6 +27,9 @@ use engine_agent::layers::Target;
 use engine_agent::pipeline::Pipeline;
 use engine_agent::provenance::{self, CriticEvent, CriticOutcome, Generated, Log, WeightsList};
 use engine_agent::recipe::{FILE_SUFFIX, Recipe};
+use engine_agent::similar::{
+    DUPLICATE, DUPLICATE_VERSION, Grey, NEAR_DUPLICATE, duplicate_report, ssim,
+};
 use engine_core::json::{self, Json};
 use engine_render::image::Image;
 use std::path::{Path, PathBuf};
@@ -642,10 +645,10 @@ struct Measure<'a> {
 }
 
 /// The critics that measure a file, each with its version, by the colour type its `generated`
-/// event recorded: the pixel critics for every image, and the halo, geometry and cast critics for
-/// one with an alpha channel, since only that can be a cut-out.
+/// event recorded: the pixel critics and the near-duplicate check for every image, and the halo,
+/// geometry and cast critics for one with an alpha channel, since only that can be a cut-out.
 pub(crate) fn critics_for(color: Option<&str>) -> Vec<(&'static str, u32)> {
-    let mut critics = vec![(PIXEL, PIXEL_VERSION)];
+    let mut critics = vec![(PIXEL, PIXEL_VERSION), (DUPLICATE, DUPLICATE_VERSION)];
     if matches!(color, Some("rgba" | "grey-alpha")) {
         critics.push((HALO, HALO_VERSION));
         critics.push((GEOMETRY, GEOMETRY_VERSION));
@@ -654,9 +657,10 @@ pub(crate) fn critics_for(color: Option<&str>) -> Vec<(&'static str, u32)> {
     critics
 }
 
-/// One of the game's kept masters that has an alpha channel: a candidate for the cast a cut-out
-/// is compared with (`DECISIONS.md`, 2026-11-11, "Track G, M15 the geometry critics": every
-/// kept cut-out, whatever its class).
+/// One of the game's kept masters, as the critics that compare against masters see it: the
+/// cast critic (`DECISIONS.md`, 2026-11-11, "Track G, M15 the geometry critics": every kept
+/// cut-out, whatever its class) and the near-duplicate check ("Track G, M15 the near-duplicate
+/// check": every kept master).
 struct CastMember {
     /// The master's file name, such as `deer-1.png`.
     name: String,
@@ -664,9 +668,14 @@ struct CastMember {
     recipe: String,
     sha256: String,
     path: PathBuf,
+    /// Whether its PNG has an alpha channel, so that it may be a cut-out.
+    alpha: bool,
     /// Its shape, read from the file the first time it is compared with anything. None if the
     /// file doesn't decode, or if nothing was cut out of it.
     shape: std::cell::OnceCell<Option<Shape>>,
+    /// Its small grey picture for the near-duplicate check, made the first time it is wanted.
+    /// None if the file doesn't decode.
+    grey: std::cell::OnceCell<Option<Grey>>,
 }
 
 impl CastMember {
@@ -680,9 +689,19 @@ impl CastMember {
             })
             .as_ref()
     }
+
+    fn grey(&self) -> Option<&Grey> {
+        self.grey
+            .get_or_init(|| {
+                let bytes = std::fs::read(&self.path).ok()?;
+                let image = Image::decode_png(&bytes).ok()?;
+                Grey::from_rgba(image.rgba(), image.size()).ok()
+            })
+            .as_ref()
+    }
 }
 
-/// Every kept master with an alpha channel, in the masters folder's order.
+/// Every kept master, in the masters folder's order.
 fn cast_of(art: &Art, loaded: &Loaded) -> Result<Vec<CastMember>, String> {
     let mut members = Vec::new();
     for (class, path) in class_files(&art.masters())? {
@@ -700,38 +719,79 @@ fn cast_of(art: &Art, loaded: &Loaded) -> Result<Vec<CastMember>, String> {
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let sha256 = hex_digest(&bytes);
         let alpha = png_info(&bytes).is_ok_and(|info| matches!(info.color, "rgba" | "grey-alpha"));
-        if alpha && loaded.keepers.contains(&sha256) {
+        if loaded.keepers.contains(&sha256) {
             members.push(CastMember {
                 name: name.clone(),
                 recipe: recipe.to_owned(),
                 sha256,
                 path,
+                alpha,
                 shape: std::cell::OnceCell::new(),
+                grey: std::cell::OnceCell::new(),
             });
         }
     }
     Ok(members)
 }
 
-/// The cast one recipe's variants are compared with: every member that isn't that recipe's own
-/// master. With a stamp of exactly who is in it, 16 hex digits, so a log says which cast a
-/// measure was against and a changed cast is measured again.
+/// A stamp of exactly which masters a measure was against: 16 hex digits.
+fn stamp_of(members: &[&CastMember]) -> String {
+    let mut hashes: Vec<&str> = members.iter().map(|m| m.sha256.as_str()).collect();
+    hashes.sort_unstable();
+    format!(
+        "{:016x}",
+        engine_core::xxh3::xxh3_64(hashes.join("\n").as_bytes())
+    )
+}
+
+/// What one recipe's variants are compared with. The cast is every kept master with an alpha
+/// channel that isn't that recipe's own. The kept are every kept master, for the near-duplicate
+/// check. Each has a stamp of exactly who is in it, so a log says what a measure was against
+/// and a changed set is measured again.
 struct Cast<'a> {
     members: Vec<&'a CastMember>,
     hash: String,
+    kept: Vec<&'a CastMember>,
+    kept_hash: String,
 }
 
 impl<'a> Cast<'a> {
     fn of(all: &'a [CastMember], recipe: &str) -> Cast<'a> {
-        let members: Vec<&CastMember> = all.iter().filter(|m| m.recipe != recipe).collect();
-        let mut hashes: Vec<&str> = members.iter().map(|m| m.sha256.as_str()).collect();
-        hashes.sort_unstable();
-        let hash = format!(
-            "{:016x}",
-            engine_core::xxh3::xxh3_64(hashes.join("\n").as_bytes())
-        );
-        Cast { members, hash }
+        let members: Vec<&CastMember> = all
+            .iter()
+            .filter(|m| m.alpha && m.recipe != recipe)
+            .collect();
+        let kept: Vec<&CastMember> = all.iter().collect();
+        Cast {
+            hash: stamp_of(&members),
+            members,
+            kept_hash: stamp_of(&kept),
+            kept,
+        }
     }
+}
+
+/// `asset-check`'s notes on the masters: each pair that is nearly the same picture, by the
+/// near-duplicate check. They are notes, not problems: nothing is blocked (`DECISIONS.md`,
+/// 2026-11-11, "Track G, M15 the near-duplicate check").
+pub fn near_duplicates(art: &Art, loaded: &Loaded) -> Result<Vec<String>, String> {
+    let masters = cast_of(art, loaded)?;
+    let mut notes = Vec::new();
+    for (place, one) in masters.iter().enumerate() {
+        for two in &masters[place + 1..] {
+            let score = one
+                .grey()
+                .zip(two.grey())
+                .and_then(|(one, two)| ssim(one, two));
+            if let Some(score) = score.filter(|score| *score >= NEAR_DUPLICATE) {
+                notes.push(format!(
+                    "`{}` and `{}` are nearly the same: similarity {score:.3}, at or above {NEAR_DUPLICATE:.3}, a starting line that is the builder's guess",
+                    one.name, two.name
+                ));
+            }
+        }
+    }
+    Ok(notes)
 }
 
 /// Measures one file with each of `critics`: a `critic` event apiece for its log, and the
@@ -766,6 +826,25 @@ fn measure(
             (CriticOutcome::Pass, measures, Vec::new())
         } else if critic == GEOMETRY {
             let reading = geometry_report(bible, &target, image.rgba(), image.size())?;
+            (
+                reading.outcome(),
+                reading.measures(),
+                reading.finding_lines(),
+            )
+        } else if critic == DUPLICATE {
+            let picture = Grey::from_rgba(image.rgba(), image.size())?;
+            // A variant that became a master is that master: it isn't compared with itself.
+            let masters: Vec<(&str, &Grey)> = cast
+                .kept
+                .iter()
+                .filter(|master| master.sha256 != file.sha256)
+                .filter_map(|master| Some((master.name.as_str(), master.grey()?)))
+                .collect();
+            let reading = duplicate_report(&picture, &masters);
+            texts.push(("masters_hash", cast.kept_hash.clone()));
+            if let Some((name, _)) = &reading.nearest {
+                texts.push(("nearest", name.clone()));
+            }
             (
                 reading.outcome(),
                 reading.measures(),
@@ -932,6 +1011,8 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
                         && e.text("bible_hash") == Some(&bible_hash)
                         // The cast critic's measure is against a cast: a changed one is new.
                         && (critic != CAST || e.text("cast_hash") == Some(&cast.hash))
+                        && (critic != DUPLICATE
+                            || e.text("masters_hash") == Some(&cast.kept_hash))
                 })
             };
             let needed: Vec<(&'static str, u32)> = critics_for(generated.text("color"))
@@ -1415,11 +1496,16 @@ impl Command {
                         art.root.display()
                     ));
                 }
-                let recipes = load(&art).map_or(0, |loaded| loaded.recipes.len());
-                Ok(format!(
-                    "{}: {recipes} recipe(s), no problems. Nothing was sent anywhere.",
-                    art.root.display()
-                ))
+                let loaded = load(&art).map_err(|problems| problems.join("\n"))?;
+                let mut said = format!(
+                    "{}: {} recipe(s), no problems. Nothing was sent anywhere.",
+                    art.root.display(),
+                    loaded.recipes.len()
+                );
+                for note in near_duplicates(&art, &loaded)? {
+                    said.push_str(&format!("\nNote: {note}"));
+                }
+                Ok(said)
             }
             Command::Run {
                 art,
@@ -1951,8 +2037,13 @@ mod tests {
         let written = provenance::Log::parse(&text).unwrap();
         assert_eq!(written.asset, "test-bottle");
         assert_eq!(written.bible_name, "minimal");
-        assert_eq!(written.events.len(), 2, "the file, and what it measured");
+        assert_eq!(
+            written.events.len(),
+            3,
+            "the file, what it measured, and that no master is like it"
+        );
         assert_eq!(written.events[1].kind, "critic");
+        assert_eq!(written.events[2].text("critic"), Some("duplicate"));
         let event = &written.events[0];
         assert_eq!(event.kind, "generated");
         assert_eq!(event.actor, provenance::Actor::Tool);
@@ -2058,6 +2149,7 @@ mod tests {
             [
                 ("shown", Some(0)),
                 ("generated", Some(5)),
+                ("critic", Some(5)),
                 ("critic", Some(5))
             ]
         );
@@ -2403,12 +2495,13 @@ mod tests {
         assert_eq!(alone.len(), 16);
 
         // The lamp gains a master that is a cut-out. The cast has changed, so the bottle's
-        // cut-out is compared again, and by this critic only.
+        // cut-out is compared again, by this critic and the near-duplicate check only. (The
+        // other variant is measured again too, by the near-duplicate check.)
         keep(&art, LAMP, "test-lamp", &notched);
         let summary = critic(&art, None).unwrap();
         assert!(
             summary.contains(
-                "`test-bottle`: 1 measured (1 pass, 0 report, 0 fail), 1 already measured"
+                "`test-bottle`: 2 measured (2 pass, 0 report, 0 fail), 0 already measured"
             ),
             "{summary}"
         );
@@ -2442,6 +2535,122 @@ mod tests {
         assert_eq!(cast.len(), 1);
         assert_eq!(cast[0].number("overlap"), None);
         assert_eq!(cast[0].text("nearest"), None);
+    }
+
+    /// A 16 by 16 opaque PNG of a made-up texture, every pixel `add` lighter.
+    fn textured(add: u8) -> Vec<u8> {
+        let mut pixels = Vec::new();
+        for y in 0..16usize {
+            for x in 0..16usize {
+                let v = ((x * 37 + y * 91 + (x * y) % 13 * 17) % 200) as u8 + add;
+                pixels.extend([v, v, v, 255]);
+            }
+        }
+        engine_render::image::Image::new((16, 16), pixels)
+            .unwrap()
+            .encode_png()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_variant_nearly_the_same_as_a_kept_master_says_so() {
+        let art = art("duplicate");
+        add_variant(&art, 0, &textured(0));
+        add_variant(&art, 1, &square());
+
+        // No masters yet: the check says it looked, and has no measure.
+        critic(&art, None).unwrap();
+        let looked = events_of(&art, "duplicate");
+        assert_eq!(looked.len(), 2);
+        assert_eq!(looked[0].integer("version"), Some(1));
+        assert_eq!(looked[0].number("ssim"), None);
+        assert_eq!(looked[0].text("outcome"), Some("pass"));
+        let before = looked[0].text("masters_hash").unwrap().to_owned();
+        assert_eq!(before.len(), 16);
+
+        // The lamp gains a master that is variant 0 a touch lighter. The masters have changed,
+        // so both variants are compared again.
+        keep(&art, LAMP, "test-lamp", &textured(2));
+        critic(&art, None).unwrap();
+        let events = events_of(&art, "duplicate");
+        assert_eq!(events.len(), 4);
+        let twin = &events[2];
+        assert_eq!(twin.text("file"), Some("v000.png"));
+        assert!(
+            twin.number("ssim").unwrap() > 0.95,
+            "{:?}",
+            twin.number("ssim")
+        );
+        assert_eq!(twin.text("nearest"), Some("test-lamp-1.png"));
+        assert_eq!(twin.text("outcome"), Some("report"));
+        let said = twin.texts("findings").unwrap();
+        assert!(
+            said[0].starts_with(
+                "report near_duplicate: nearly the same as `test-lamp-1.png`: similarity "
+            ),
+            "{said:?}"
+        );
+        assert!(twin.number("ssim").unwrap() < 1.0, "like it, not it");
+        assert_ne!(twin.text("masters_hash"), Some(before.as_str()));
+        let unlike = &events[3];
+        assert_eq!(unlike.text("file"), Some("v001.png"));
+        assert!(unlike.number("ssim").unwrap() < 0.5);
+        assert_eq!(unlike.text("nearest"), Some("test-lamp-1.png"));
+        assert_eq!(unlike.texts("findings"), None);
+        // The other critics had nothing new to measure.
+        assert_eq!(events_of(&art, "pixel").len(), 2);
+
+        // Nothing has changed since: nothing is measured again.
+        let summary = critic(&art, None).unwrap();
+        assert!(
+            summary.contains("`test-bottle`: 0 measured, 2 already measured"),
+            "{summary}"
+        );
+    }
+
+    #[test]
+    fn a_variant_is_not_compared_with_the_master_it_became() {
+        let art = art("duplicate-own");
+        add_variant(&art, 0, &textured(0));
+        keep(&art, BOTTLE, "test-bottle", &textured(0));
+        critic(&art, None).unwrap();
+        let events = events_of(&art, "duplicate");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].number("ssim"), None);
+        assert_eq!(events[0].texts("findings"), None);
+    }
+
+    #[test]
+    fn the_asset_check_names_masters_that_are_nearly_the_same() {
+        let art = art("duplicate-masters");
+        keep(&art, BOTTLE, "test-bottle", &textured(0));
+        keep(&art, LAMP, "test-lamp", &textured(2));
+        let loaded = load(&art).unwrap();
+        let notes = near_duplicates(&art, &loaded).unwrap();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].starts_with(
+                "`test-bottle-1.png` and `test-lamp-1.png` are nearly the same: similarity "
+            ),
+            "{notes:?}"
+        );
+        // A note, not a problem: nothing is blocked.
+        assert_eq!(check(&art, None), [] as [String; 0]);
+        let said = Command::Check {
+            art: art.root.clone(),
+            exemplars: None,
+        }
+        .execute(&art.root, None)
+        .unwrap();
+        assert!(said.contains("no problems"), "{said}");
+        assert!(said.contains("are nearly the same"), "{said}");
+
+        // Unlike masters get no note.
+        let other = self::art("duplicate-masters-unlike");
+        keep(&other, BOTTLE, "test-bottle", &textured(0));
+        keep(&other, LAMP, "test-lamp", &square());
+        let loaded = load(&other).unwrap();
+        assert_eq!(near_duplicates(&other, &loaded).unwrap(), [] as [String; 0]);
     }
 
     #[test]

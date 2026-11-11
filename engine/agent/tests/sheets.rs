@@ -911,3 +911,35 @@ fn a_keep_over_the_critics_says_which_and_what_it_overrode() {
     .event();
     assert!(!rejected.contains("over"), "{rejected}");
 }
+
+#[test]
+fn an_open_sheets_page_says_in_plain_sight_when_a_tile_is_nearly_a_master() {
+    // `DECISIONS.md`, 2026-11-11, "Track G, M15 the near-duplicate check": a tile nearly the same
+    // as a kept master says so, with the master's name, before the owner decides.
+    let mut open = sheet();
+    open.blind = false;
+    let twin = "report near_duplicate: nearly the same as `deer-1.png`: similarity 0.981, at or above 0.950, a starting line that is the builder's guess";
+    let critics = [Some(Verdict {
+        outcome: CriticOutcome::Report,
+        findings: vec![twin.to_owned()],
+        failed: Vec::new(),
+    })];
+    let make = |sheet: &Sheet| {
+        page(&Page {
+            sheet,
+            tiles: 1,
+            token: "tok",
+            stamp: "feedfacefeedface",
+            groups: &[],
+            critics: &critics,
+            tally: None,
+        })
+    };
+    let text = make(&open);
+    assert!(text.contains("nearly the same as `deer-1.png`"));
+    // The page's script pulls that line out of the folded list and shows it on the tile.
+    assert!(text.contains("const TWIN = \"report near_duplicate: \";"));
+    assert!(text.contains("note.className = \"twin\";"));
+    // A blind sheet says nothing of it.
+    assert!(!make(&sheet()).contains("deer-1.png"));
+}

@@ -1295,7 +1295,7 @@ mod tests {
         log_of(art, recipe)
             .events
             .iter()
-            .filter(|event| event.kind == "critic")
+            .filter(|event| event.kind == "critic" && event.text("critic") == Some("pixel"))
             .count()
     }
 

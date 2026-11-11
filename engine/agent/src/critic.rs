@@ -762,7 +762,7 @@ pub struct GeometryReading {
 }
 
 /// Fail if an approved rule is broken, report if there is anything else to say, or pass.
-fn outcome_of(report: &Report) -> CriticOutcome {
+pub(crate) fn outcome_of(report: &Report) -> CriticOutcome {
     if report.failed() {
         CriticOutcome::Fail
     } else if report.findings.is_empty() {
@@ -773,7 +773,7 @@ fn outcome_of(report: &Report) -> CriticOutcome {
 }
 
 /// One line per finding for a `critic` event: `fail` or `report`, the rule, the message.
-fn lines_of(report: &Report) -> Vec<String> {
+pub(crate) fn lines_of(report: &Report) -> Vec<String> {
     report
         .findings
         .iter()

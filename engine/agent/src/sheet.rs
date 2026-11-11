@@ -650,6 +650,7 @@ const PAGE: &str = r####"<!doctype html>
   .group.sub h3 { font-size: 14px; margin: 0; color: var(--reject); }
   .tile.failed { opacity: .55; }
   .tile.failed:hover, .tile.failed:focus-within, .tile.failed.keep { opacity: 1; }
+  .twin { margin: 0 8px 8px; font-size: 13px; font-weight: 600; color: var(--reject); }
   .critic { margin: 0 8px 8px; font-size: 13px; color: var(--muted); }
   .critic summary { cursor: pointer; }
   .critic.fail summary { color: var(--reject); font-weight: 600; }
@@ -793,10 +794,21 @@ const PAGE: &str = r####"<!doctype html>
         "<button class=\"shot\" type=\"button\" aria-label=\"Tile " + (i + 1) + " at full size\"><img loading=\"lazy\" alt=\"Tile " + (i + 1) + "\" src=\"tile/" + i + ".png\"></button>" +
         "<div class=\"row\"><span class=\"num\">" + (i + 1) + "</span><button class=\"k\" type=\"button\">Keep</button><button class=\"r\" type=\"button\">Reject</button></div>" +
         "<input class=\"note\" type=\"text\" maxlength=\"500\" placeholder=\"Note\" aria-label=\"Note for tile " + (i + 1) + "\">";
-      if (critic && critic.findings.length) {
+      // A tile nearly the same as a kept master says so in plain sight, not in the folded list.
+      const TWIN = "report near_duplicate: ";
+      const twin = critic ? critic.findings.find((line) => line.startsWith(TWIN)) : null;
+      if (twin) {
+        const note = document.createElement("p");
+        note.className = "twin";
+        const said = twin.slice(TWIN.length);
+        note.textContent = said.charAt(0).toUpperCase() + said.slice(1);
+        el.appendChild(note);
+      }
+      const findings = critic ? critic.findings.filter((line) => !line.startsWith(TWIN)) : [];
+      if (findings.length) {
         const kind = (line) => (line.startsWith("fail ") ? "fail" : "report");
-        const broken = critic.findings.filter((line) => kind(line) === "fail").length;
-        const waiting = critic.findings.length - broken;
+        const broken = findings.filter((line) => kind(line) === "fail").length;
+        const waiting = findings.length - broken;
         const box = document.createElement("details");
         box.className = failed ? "critic fail" : "critic";
         box.open = failed;
@@ -807,8 +819,8 @@ const PAGE: &str = r####"<!doctype html>
         box.appendChild(summary);
         const list = document.createElement("ul");
         // What an approved rule said comes first.
-        const lines = critic.findings.filter((line) => kind(line) === "fail")
-          .concat(critic.findings.filter((line) => kind(line) !== "fail"));
+        const lines = findings.filter((line) => kind(line) === "fail")
+          .concat(findings.filter((line) => kind(line) !== "fail"));
         for (const line of lines) {
           const item = document.createElement("li");
           item.className = kind(line);
