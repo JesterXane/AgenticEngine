@@ -398,6 +398,8 @@ const INDEX: &str = r####"<!doctype html>
 </main>
 <script>
   const token = {{TOKEN}};
+  // Tells the server a tab is still open, so it doesn't stop while one is.
+  setInterval(() => { fetch("ping").catch(() => {}); }, 30000);
   document.getElementById("stop").addEventListener("click", async () => {
     const said = document.getElementById("said");
     try {
@@ -480,6 +482,8 @@ const PAGE: &str = r####"<!doctype html>
   const blind = {{BLIND}};
   const done = {{DONE}};
   const key = "sheet:" + sheet;
+  // Tells the server a tab is still open, so it doesn't stop while one is.
+  setInterval(() => { fetch("../../ping").catch(() => {}); }, 30000);
   const grid = document.getElementById("grid");
   const said = document.getElementById("said");
 

@@ -90,7 +90,7 @@ pub struct Loaded {
     pub weights: WeightsList,
 }
 
-fn read_text(path: &Path) -> Result<String, String> {
+pub(crate) fn read_text(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -456,7 +456,7 @@ pub struct RunOptions {
 
 /// The number a variant's file name carries: `v012.png` and `v012-1.png` are both variant 12.
 /// None for any other file.
-fn variant_number(name: &str) -> Option<u32> {
+pub(crate) fn variant_number(name: &str) -> Option<u32> {
     let rest = name.strip_prefix('v')?.strip_suffix(".png")?;
     let (number, nth) = match rest.split_once('-') {
         Some((number, nth)) => (number, Some(nth)),
@@ -676,6 +676,8 @@ pub enum Command {
         comfy_root: Option<PathBuf>,
         exemplars: Option<PathBuf>,
     },
+    /// `asset-sheet <art> [--port <n>] [--no-open]`
+    Sheet { art: PathBuf, port: u16, open: bool },
 }
 
 /// Reads `--flag value` pairs, each flag one of `allowed` and given at most once.
@@ -730,6 +732,32 @@ impl Command {
         })
     }
 
+    /// Reads what follows `asset-sheet` on the command line.
+    pub fn parse_sheet(args: &[String]) -> Result<Command, String> {
+        let [art, rest @ ..] = args else {
+            return Err("asset-sheet takes the art folder".into());
+        };
+        // `--no-open` takes no value, so it is picked out before the pairs are read.
+        let pairs: Vec<String> = rest.iter().filter(|a| *a != "--no-open").cloned().collect();
+        if rest.len() - pairs.len() > 1 {
+            return Err("--no-open is given twice".into());
+        }
+        let found = flags(&pairs, &["--port"])?;
+        let port = match flag(&found, "--port") {
+            None => crate::sheet::DEFAULT_PORT,
+            Some(text) => text
+                .parse::<u16>()
+                .ok()
+                .filter(|port| *port > 0)
+                .ok_or_else(|| format!("--port takes a number from 1 to 65535, not `{text}`"))?,
+        };
+        Ok(Command::Sheet {
+            art: art.into(),
+            port,
+            open: pairs.len() == rest.len(),
+        })
+    }
+
     /// Runs the command. `repo` is this repository's folder, whose `target/` takes ComfyUI's
     /// log; `comfy_root_env` is the value of [`COMFY_ROOT_VAR`], used when `--comfy-root` isn't
     /// given. The text returned is for the person who ran it.
@@ -769,6 +797,14 @@ impl Command {
                 };
                 run(&Art::new(art), id, &options)
             }
+            Command::Sheet { art, port, open } => crate::sheet::serve(
+                art,
+                &crate::sheet::Options {
+                    port: *port,
+                    open: *open,
+                    idle: crate::sheet::DEFAULT_IDLE,
+                },
+            ),
         }
     }
 }
