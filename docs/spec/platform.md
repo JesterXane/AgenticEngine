@@ -59,6 +59,28 @@ Tests: `tests/timing.rs`, which includes Meat Grinder's `tests/loop.test.js` cas
 
 Tests: `tests/input.rs` ports Meat Grinder's `tests/input.test.js` button cases, and covers axes, dead zones, pointers, gamepads, and a 600-step golden.
 
+## Virtual sources and deltas (`input`, track G M2)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13" (virtual sources at event time, with the logic in engine-platform and the drawing in engine-ui; a delta action kind shared with mouse look). Design: `docs/design/g-controls-fpview.md`, M2-Q1 and M2-Q4. Written test-first; **the tests have not been run.**
+
+Step 1 of the design's plan:
+- **Virtual sources:** `Button::Virtual(id)` and `StickSource::Virtual(id)`, driven by `InputEvent::VirtualDown { id }`, `VirtualUp { id }` and `VirtualStick { id, x, y }`.
+    - A virtual button counts presses, holds and releases like a key, so it also works inside `AxisSource::Keys` and `StickSource::Keys`.
+    - A virtual stick keeps its value until the next event. The largest stick still wins across virtual, pad and key sources.
+- **Deltas:** a fourth action kind. `bind_delta(action, DeltaSource)` with `DeltaSource::Virtual(id)` (`InputEvent::VirtualDelta { id, dx, dy }`) or `DeltaSource::MouseMotion` (`InputEvent::MouseMotion { dx, dy }`). `InputFrame::delta(action)` is the step's motion in logical pixels: an action's sources add together, and the total restarts each step, like the wheel.
+- **Focus loss** releases virtual buttons and zeroes virtual sticks.
+- **Hash:** `InputFrame` hashes its deltas and taps, so the 600-step input golden moves. That golden was already a placeholder waiting for its first run since M1's change, and its script now also feeds virtual sources.
+
+Mine, not asked:
+- **Taps:** `InputEvent::VirtualTap { id, x, y }` becomes `InputFrame::taps()` (`Tap { id, x, y }`, in order, each step's own), so the decided "tap event with its position" is in the frame that replays hash.
+- **`InputEvent::DeviceUsed { device }`** sets the last device. Virtual events name no device themselves; whatever feeds them says which device it was. On-screen controls send it for the fingers they claim, whose pointer events never reach the map.
+- **`MouseMotion`** counts as using the mouse. Nothing sends it yet: the host's pointer lock is M5 step 5.
+- **Clamping:** a virtual stick longer than 1 is scaled to length 1. A stick value or a delta that isn't finite is dropped.
+- **Focus loss also drops the step's pending deltas,** so motion from before a pause isn't played on return. (The wheel is not dropped, as before.)
+- **A delta source bound twice** to one action counts once.
+
+Tests: `tests/input.rs`, the cases from `virtual_presses_count_like_keys` on. Not run.
+
 ## Saves (`storage`)
 
 **Decided** (Oct 30): Phase 1 step 7 (`DECISIONS.md`, "Saves").
