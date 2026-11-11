@@ -25,6 +25,25 @@ pub enum Fit {
         max_aspect: f64,
         max_scale: f64,
     },
+    /// Pixel art (`DECISIONS.md`, "3b-C step 1"): a logical size drawn at the largest whole
+    /// scale that fits, rendered at that scale (no cap), so each logical pixel is a whole block of
+    /// device pixels. `fill` says what the rest of the surface shows. A surface smaller than the
+    /// logical size has no whole scale; it is fitted as [`Fit::Fixed`] at 1x render.
+    Integer {
+        width: f64,
+        height: f64,
+        fill: IntegerFill,
+    },
+}
+
+/// What an integer fit does with the surface its whole scale leaves over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntegerFill {
+    /// The logical size stays as given; the rest is bars.
+    Bars,
+    /// The view grows by whole logical pixels to cover the surface; less than one scale step of
+    /// bars remains on each axis.
+    Expand,
 }
 
 /// A rectangle in device pixels.
@@ -179,6 +198,11 @@ fn round_size(v: f64) -> u32 {
 pub fn fit(fit: Fit, surface_width: u32, surface_height: u32) -> Viewport {
     let (sw, sh) = (surface_width as f64, surface_height as f64);
     let (width, height, max_scale) = match fit {
+        Fit::Integer {
+            width,
+            height,
+            fill,
+        } => return integer_fit(width, height, fill, surface_width, surface_height),
         Fit::Fixed {
             width,
             height,
@@ -224,6 +248,53 @@ pub fn fit(fit: Fit, surface_width: u32, surface_height: u32) -> Viewport {
         rect,
         display_scale,
         render_scale,
+        safe: Insets::ZERO,
+    }
+}
+
+/// [`Fit::Integer`]: the largest whole scale `k` at which `width` x `height` fits, the view
+/// `width` x `height` (bars) or the surface's size in whole blocks of `k` (expand), centered.
+fn integer_fit(
+    width: f64,
+    height: f64,
+    fill: IntegerFill,
+    surface_width: u32,
+    surface_height: u32,
+) -> Viewport {
+    assert!(
+        width >= 1.0 && height >= 1.0,
+        "an integer fit's logical size must be at least 1x1"
+    );
+    let (sw, sh) = (surface_width as f64, surface_height as f64);
+    let k = f64::min(sw / width, sh / height).floor();
+    if k < 1.0 {
+        return fit(
+            Fit::Fixed {
+                width,
+                height,
+                max_scale: 1.0,
+            },
+            surface_width,
+            surface_height,
+        );
+    }
+    let (width, height) = match fill {
+        IntegerFill::Bars => (width, height),
+        IntegerFill::Expand => ((sw / k).floor(), (sh / k).floor()),
+    };
+    let w = round_size(width * k).min(surface_width);
+    let h = round_size(height * k).min(surface_height);
+    Viewport {
+        width,
+        height,
+        rect: Rect {
+            x: (surface_width - w) / 2,
+            y: (surface_height - h) / 2,
+            width: w,
+            height: h,
+        },
+        display_scale: k,
+        render_scale: k,
         safe: Insets::ZERO,
     }
 }
