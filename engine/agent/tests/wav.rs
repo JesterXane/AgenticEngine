@@ -140,3 +140,33 @@ fn a_sound_is_channels_of_one_length_at_one_rate() {
     assert!(Sound::new(48_000, Vec::new()).is_err());
     assert!(Sound::new(0, vec![vec![0.0]]).is_err());
 }
+
+#[test]
+fn a_sounds_peaks_are_the_lowest_and_highest_sample_in_each_column() {
+    // For the contact sheet's picture of a sound (`DECISIONS.md`, 2026-11-11, "Track G, M15
+    // sound on the contact sheet").
+    let wave = vec![0.0, 0.5, 1.0, 0.5, 0.0, -0.5, -1.0, -0.5];
+    let mono = Sound::new(8_000, vec![wave.clone()]).unwrap();
+    assert_eq!(
+        mono.peaks(4),
+        [(0.0, 0.5), (0.5, 1.0), (-0.5, 0.0), (-1.0, -0.5)]
+    );
+    assert_eq!(mono.peaks(1), [(-1.0, 1.0)]);
+    // Every channel counts: a column's peaks are over all of them.
+    let other: Vec<f64> = wave.iter().map(|s| -s / 2.0).collect();
+    let stereo = Sound::new(8_000, vec![wave, other]).unwrap();
+    assert_eq!(
+        stereo.peaks(4),
+        [(-0.25, 0.5), (-0.5, 1.0), (-0.5, 0.25), (-1.0, 0.5)]
+    );
+    // More columns than samples: each column takes the sample it falls on.
+    let short = Sound::new(8_000, vec![vec![0.25, -0.75]]).unwrap();
+    assert_eq!(
+        short.peaks(4),
+        [(0.25, 0.25), (0.25, 0.25), (-0.75, -0.75), (-0.75, -0.75)]
+    );
+    // No samples, or no columns.
+    let empty = Sound::new(8_000, vec![Vec::new()]).unwrap();
+    assert_eq!(empty.peaks(3), [(0.0, 0.0); 3]);
+    assert_eq!(mono.peaks(0), []);
+}

@@ -487,6 +487,37 @@ fn critics_json(critics: &[Option<Verdict>]) -> String {
     format!("[{}]", all.join(","))
 }
 
+/// What the page is told of a tile that is a sound (`DECISIONS.md`, 2026-11-11, "Track G, M15
+/// sound on the contact sheet"): the tile's picture is its waveform, and the page plays it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SoundTile {
+    /// How long it lasts; none if the level critic hasn't measured it.
+    pub seconds: Option<f64>,
+    /// Its integrated loudness in LUFS, from the level critic; none if that hasn't measured it
+    /// or found nothing over the gate. The page's switch plays every sound that has one at
+    /// the same loudness.
+    pub loudness: Option<f64>,
+}
+
+fn sounds_json(sounds: &[Option<SoundTile>]) -> String {
+    let number = |value: Option<f64>| match value {
+        Some(value) if value.is_finite() => format!("{value}"),
+        _ => "null".to_string(),
+    };
+    let all: Vec<String> = sounds
+        .iter()
+        .map(|sound| match sound {
+            None => "null".to_string(),
+            Some(sound) => format!(
+                "{{\"seconds\":{},\"loudness\":{}}}",
+                number(sound.seconds),
+                number(sound.loudness)
+            ),
+        })
+        .collect();
+    format!("[{}]", all.join(","))
+}
+
 /// What a sheet's page is made from.
 #[derive(Clone, Copy, Debug)]
 pub struct Page<'a> {
@@ -504,6 +535,10 @@ pub struct Page<'a> {
     /// label (`DECISIONS.md`, 2026-11-11, "Track G, M15 one model, cut-out edges, and the
     /// critics on the sheet"). Left out of a blind sheet's page whatever is given.
     pub critics: &'a [Option<Verdict>],
+    /// Which waiting tiles are sounds, in tile order; a picture has none, and so has a tile
+    /// past the end. Given to a blind sheet's page too: it must play them, and its loudness
+    /// switch needs the figures, though a blind page doesn't print a sound's loudness.
+    pub sounds: &'a [Option<SoundTile>],
     /// Every subjects rule any of the sheet's recipes touches. An open sheet shows a recipe's
     /// rules above its tiles, from its group. A blind sheet has no groups, so it shows these
     /// once for the whole sheet, each rule once, with its source and without the reason.
@@ -514,8 +549,12 @@ pub struct Page<'a> {
 }
 
 /// A sheet's page: its waiting tiles to mark, or, when none wait, its tally. Images are fetched
-/// from `tile/<n>.png` and `full/<n>.png` beside the page, and the marks are posted to `finish`
-/// with the token and the stamp.
+/// from `tile/<n>.png` and `full/<n>.png` beside the page, a sound from `sound/<n>`, and the
+/// marks are posted to `finish` with the token and the stamp.
+///
+/// A sound's tile shows `tile/<n>.png`, which is its waveform, and plays the sound when
+/// clicked. A switch plays every sound at the loudness of the quietest one on the sheet, by
+/// the level critic's measure; the files themselves are never changed.
 ///
 /// A blind sheet's page names the sheet's title and its tiles' places only: its recipes appear
 /// nowhere in it until the tally comes back.
@@ -542,6 +581,7 @@ pub fn page(page: &Page) -> String {
         .replace("{{STAMP}}", &in_script(json::quote(page.stamp)))
         .replace("{{GROUPS}}", &in_script(groups_json(groups)))
         .replace("{{CRITICS}}", &in_script(critics_json(critics)))
+        .replace("{{SOUNDS}}", &in_script(sounds_json(page.sounds)))
         .replace(
             "{{SUBJECTS}}",
             &in_script(subjects_json(&whole_sheet, false)),
@@ -682,6 +722,14 @@ const PAGE: &str = r####"<!doctype html>
   .tile.reject .shot img { opacity: .45; }
   .shot { display: block; padding: 0; border: 0; border-radius: 0; background: #fff; width: 100%; cursor: zoom-in; }
   .shot img { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: contain; }
+  .shot.sound { position: relative; cursor: pointer; }
+  .shot.sound img { aspect-ratio: 2 / 1; object-fit: fill; }
+  .shot.sound .head { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--reject); display: none; }
+  .tile.playing .shot.sound .head { display: block; }
+  .tile.playing .shot.sound { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .heard { margin: 0; padding: 6px 8px 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .heard b { color: var(--fg); font-weight: 600; }
+  .match { display: flex; gap: 6px; align-items: center; font-size: 14px; color: var(--muted); }
   .row { display: flex; gap: 6px; align-items: center; padding: 8px; }
   .num { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 2.2em; }
   .row button { flex: 1; padding: 6px 4px; }
@@ -719,6 +767,7 @@ const PAGE: &str = r####"<!doctype html>
 <header>
   <h1>{{TITLE}}</h1>
   <span class="counts" id="counts"></span>
+  <label class="match" id="matchbox" hidden><input type="checkbox" id="match"> <span id="matchsaid">Match loudness</span></label>
   <button id="finish" type="button">Finish this sheet</button>
   <a href="../../">All sheets</a>
 </header>
@@ -739,6 +788,7 @@ const PAGE: &str = r####"<!doctype html>
   const stamp = {{STAMP}};
   const groups = {{GROUPS}};
   const critics = {{CRITICS}};
+  const sounds = {{SOUNDS}};
   const subjects = {{SUBJECTS}};
   // The subject rules to review tiles against: each rule, what it is for, and its source.
   function subjectBox(rules, lead) {
@@ -765,6 +815,73 @@ const PAGE: &str = r####"<!doctype html>
   setInterval(() => { fetch("../../ping").catch(() => {}); }, 30000);
   const grid = document.getElementById("grid");
   const said = document.getElementById("said");
+
+  // Sounds: one player for the whole sheet, so only one tile is ever heard at a time. Each file
+  // plays as it is unless the switch is on; then every sound with a measured loudness plays at
+  // the loudness of the quietest one, so none is turned up and none can clip. The gain is a
+  // Web Audio gain, which is a plain multiplier; where that isn't there, the player's own
+  // volume stands in.
+  const measured = sounds.filter((s) => s && typeof s.loudness === "number").map((s) => s.loudness);
+  const quietest = measured.length ? Math.min(...measured) : null;
+  const matchKey = "sheet-match-loudness";
+  let matching = false;
+  try { matching = localStorage.getItem(matchKey) === "1"; } catch (error) { matching = false; }
+  const gainFor = (i) => {
+    const s = sounds[i];
+    if (!matching || quietest === null || !s || typeof s.loudness !== "number") return 1;
+    return Math.pow(10, (quietest - s.loudness) / 20);
+  };
+  const player = new Audio();
+  let playing = -1;
+  let gainNode = null;
+  function setGain(i) {
+    const gain = gainFor(i);
+    if (gainNode) gainNode.gain.value = gain; else player.volume = gain;
+  }
+  function stopSound() {
+    player.pause();
+    if (playing >= 0 && cells[playing]) cells[playing].classList.remove("playing");
+    playing = -1;
+  }
+  function playSound(i) {
+    if (playing === i) { stopSound(); return; }
+    stopSound();
+    if (!gainNode && (window.AudioContext || window.webkitAudioContext)) {
+      // Made on the first click: a page may not start sound before one.
+      try {
+        const context = new (window.AudioContext || window.webkitAudioContext)();
+        gainNode = context.createGain();
+        context.createMediaElementSource(player).connect(gainNode);
+        gainNode.connect(context.destination);
+        player.volume = 1;
+      } catch (error) { gainNode = null; }
+    }
+    playing = i;
+    setGain(i);
+    player.src = "sound/" + i;
+    cells[i].classList.add("playing");
+    player.play().catch(() => { said.textContent = "Tile " + (i + 1) + " could not be played."; stopSound(); });
+  }
+  player.addEventListener("ended", stopSound);
+  player.addEventListener("timeupdate", () => {
+    if (playing < 0 || !cells[playing] || !player.duration) return;
+    const head = cells[playing].querySelector(".head");
+    if (head) head.style.left = (100 * player.currentTime / player.duration) + "%";
+  });
+  if (sounds.some((s) => s)) {
+    const box = document.getElementById("match");
+    document.getElementById("matchbox").hidden = false;
+    document.getElementById("matchsaid").textContent = quietest === null
+      ? "Match loudness (no sound here has a measured loudness)"
+      : "Match loudness (play every sound at the quietest one's level" + (blind ? "" : ", " + quietest.toFixed(1) + " LUFS") + ")";
+    box.checked = matching;
+    box.disabled = quietest === null;
+    box.addEventListener("change", () => {
+      matching = box.checked;
+      try { localStorage.setItem(matchKey, matching ? "1" : "0"); } catch (error) { /* this visit only */ }
+      if (playing >= 0) setGain(playing);
+    });
+  }
 
   // Marks are kept in this browser until the sheet is finished, so a reload loses nothing.
   let state = {};
@@ -817,6 +934,7 @@ const PAGE: &str = r####"<!doctype html>
     document.getElementById("help").textContent =
       (blind ? "The tiles are in a shuffled order and nothing says what made each one. " : "") +
       "Mark each tile Keep or Reject, or leave it. Press a button again to clear it. Click an image to see it full size. With the pointer over a tile, K keeps it and R rejects it." +
+      (sounds.some((s) => s) ? " A sound is shown as its waveform: click it, or press P over its tile, to play it or stop it. Each plays as it was made unless Match loudness is on; the file is the same either way." : "") +
       (scoreOnly
         ? " On this sheet a keep is a score only: nothing is copied to the masters."
         : " A keep is copied to the masters as a numbered file, a reject is listed in the rejects manifest, and a tile you leave unmarked stays undecided.");
@@ -870,8 +988,18 @@ const PAGE: &str = r####"<!doctype html>
       const el = document.createElement("div");
       el.className = failed ? "tile failed" : "tile";
       el.dataset.i = i;
+      const sound = sounds[i] || null;
+      // A sound's length always; its loudness only where the critics' results are shown.
+      const heard = !sound ? "" :
+        "<p class=\"heard\">Sound" +
+        (typeof sound.seconds === "number" ? ", <b>" + sound.seconds.toFixed(sound.seconds < 10 ? 2 : 1) + " s</b>" : "") +
+        (!blind && typeof sound.loudness === "number" ? ", <b>" + sound.loudness.toFixed(1) + " LUFS</b>" : "") +
+        (!blind && typeof sound.loudness !== "number" && typeof sound.seconds === "number" ? ", too quiet to measure" : "") +
+        "</p>";
       el.innerHTML =
-        "<button class=\"shot\" type=\"button\" aria-label=\"Tile " + (i + 1) + " at full size\"><img loading=\"lazy\" alt=\"Tile " + (i + 1) + "\" src=\"tile/" + i + ".png\"></button>" +
+        (sound
+          ? "<button class=\"shot sound\" type=\"button\" aria-label=\"Play or stop tile " + (i + 1) + "\"><img loading=\"lazy\" alt=\"The waveform of tile " + (i + 1) + "\" src=\"tile/" + i + ".png\"><span class=\"head\"></span></button>" + heard
+          : "<button class=\"shot\" type=\"button\" aria-label=\"Tile " + (i + 1) + " at full size\"><img loading=\"lazy\" alt=\"Tile " + (i + 1) + "\" src=\"tile/" + i + ".png\"></button>") +
         "<div class=\"row\"><span class=\"num\">" + (i + 1) + "</span><button class=\"k\" type=\"button\">Keep</button><button class=\"r\" type=\"button\">Reject</button></div>" +
         "<input class=\"note\" type=\"text\" maxlength=\"500\" placeholder=\"Note\" aria-label=\"Note for tile " + (i + 1) + "\">";
       // A tile nearly the same as a kept master says so in plain sight, not in the folded list.
@@ -915,6 +1043,7 @@ const PAGE: &str = r####"<!doctype html>
       el.querySelector(".k").addEventListener("click", () => set(i, "keep"));
       el.querySelector(".r").addEventListener("click", () => set(i, "reject"));
       el.querySelector(".shot").addEventListener("click", () => {
+        if (sound) { playSound(i); return; }
         document.getElementById("zoomed").src = "full/" + i + ".png";
         document.getElementById("zoom").classList.add("open");
       });
@@ -934,6 +1063,7 @@ const PAGE: &str = r####"<!doctype html>
     if (!hovered) return;
     if (event.key === "k" || event.key === "K") set(Number(hovered.dataset.i), "keep");
     if (event.key === "r" || event.key === "R") set(Number(hovered.dataset.i), "reject");
+    if ((event.key === "p" || event.key === "P") && sounds[Number(hovered.dataset.i)]) playSound(Number(hovered.dataset.i));
   });
 
   document.getElementById("finish").addEventListener("click", async () => {

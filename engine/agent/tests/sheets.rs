@@ -29,6 +29,7 @@ fn plain_page(sheet: &Sheet, tiles: usize, token: &str, tally: Option<&[TallyRow
         stamp: "0123456789abcdef",
         groups: &[],
         critics: &[],
+        sounds: &[],
         subjects: &[],
         tally,
     })
@@ -619,6 +620,7 @@ fn an_open_sheets_page_says_what_each_recipe_is_for_and_a_blind_one_never_does()
             stamp: "feedfacefeedface",
             groups: &said,
             critics: &[],
+            sounds: &[],
             subjects: &[],
             tally: None,
         })
@@ -828,6 +830,7 @@ fn an_open_sheets_page_says_what_the_critics_made_of_each_tile() {
             stamp: "feedfacefeedface",
             groups: &[],
             critics: &critics,
+            sounds: &[],
             subjects: &[],
             tally: None,
         })
@@ -863,6 +866,7 @@ fn a_finding_cannot_break_the_page() {
         stamp: "feedfacefeedface",
         groups: &[],
         critics: &critics,
+        sounds: &[],
         subjects: &[],
         tally: None,
     });
@@ -946,6 +950,7 @@ fn an_open_sheets_page_says_in_plain_sight_when_a_tile_is_nearly_a_master() {
             stamp: "feedfacefeedface",
             groups: &[],
             critics: &critics,
+            sounds: &[],
             subjects: &[],
             tally: None,
         })
@@ -995,6 +1000,7 @@ fn a_sheets_page_shows_the_sources_of_the_subject_rules_its_recipes_touch() {
             stamp: "feedfacefeedface",
             groups: &said,
             critics: &[],
+            sounds: &[],
             subjects: &all,
             tally: None,
         })
@@ -1019,6 +1025,7 @@ fn a_sheets_page_shows_the_sources_of_the_subject_rules_its_recipes_touch() {
         stamp: "feedfacefeedface",
         groups: &[],
         critics: &[],
+        sounds: &[],
         subjects: &[],
         tally: None,
     });
@@ -1069,4 +1076,57 @@ fn a_keep_records_the_subject_rules_that_were_shown() {
     }
     .event();
     assert!(rejected.contains("subjects = ["), "{rejected}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sounds on a sheet (`DECISIONS.md`, 2026-11-11, "Track G, M15 sound on the contact sheet")
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn a_page_is_told_which_tiles_are_sounds_with_their_length_and_loudness() {
+    use engine_agent::sheet::SoundTile;
+    let mut open = sheet();
+    open.blind = false;
+    let sounds = [
+        None,
+        Some(SoundTile {
+            seconds: Some(1.5),
+            loudness: Some(-18.25),
+        }),
+        // A sound the level critic found nothing to measure in.
+        Some(SoundTile {
+            seconds: Some(2.0),
+            loudness: None,
+        }),
+    ];
+    let make = |sheet: &Sheet| {
+        page(&Page {
+            sheet,
+            tiles: 3,
+            token: "tok",
+            stamp: "feedfacefeedface",
+            groups: &[],
+            critics: &[],
+            sounds: &sounds,
+            subjects: &[],
+            tally: None,
+        })
+    };
+    let text = make(&open);
+    assert!(
+        text.contains(
+            "const sounds = [null,{\"seconds\":1.5,\"loudness\":-18.25},{\"seconds\":2,\"loudness\":null}];"
+        ),
+        "the page's script is given each tile's sound"
+    );
+    // A sound is fetched from `sound/<n>` beside the page, and the page has the switch that
+    // plays every sound at one loudness.
+    assert!(text.contains("\"sound/\" + i"));
+    assert!(text.contains("id=\"match\""));
+    assert!(text.contains("Match loudness"));
+    // A blind sheet's page is told too: it must play them, and the switch needs the figures.
+    let blind = make(&sheet());
+    assert!(blind.contains("const sounds = [null,{\"seconds\":1.5,\"loudness\":-18.25},"));
+    // A sheet of pictures has none.
+    assert!(plain_page(&sheet(), 6, "tok", None).contains("const sounds = [];"));
 }

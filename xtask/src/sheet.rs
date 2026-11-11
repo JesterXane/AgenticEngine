@@ -17,11 +17,18 @@
 //! person at the page is the owner is taken on trust: the guard is on the code, not on who
 //! clicks.
 
-use crate::asset::{Art, Loaded, critic, critics_for, load, read_text, today, variant_number};
+use crate::asset::{
+    Art, Loaded, Media, critic, critics_of, load, media_of, read_text, sound_of, today,
+    variant_media,
+};
 use crate::sha256::hex_digest;
 use engine_agent::bible::Date;
+use engine_agent::critic::LEVEL;
 use engine_agent::provenance::{self, CriticOutcome, Log, OwnerKind, OwnerMark, Shown, Verdict};
-use engine_agent::sheet::{self, IndexEntry, Mark, Marked, Sheet, Subject, TallyRow, Tile};
+use engine_agent::sheet::{
+    self, IndexEntry, Mark, Marked, Sheet, SoundTile, Subject, TallyRow, Tile,
+};
+use engine_agent::wav::Sound;
 use engine_core::json::{self, Json};
 use engine_render::image::Image;
 use std::collections::HashMap;
@@ -38,6 +45,46 @@ const THUMB: u32 = 512;
 /// The side of a cell in the kept sheet picture, and the gap between cells.
 const CELL: u32 = 192;
 const GAP: u32 = 8;
+
+/// The size of the picture of a sound, its waveform, which is its tile on the page and its cell
+/// in the kept sheet picture (`DECISIONS.md`, 2026-11-11, "Track G, M15 sound on the contact
+/// sheet"). How it is drawn is the builder's.
+const WAVE: (u32, u32) = (512, 256);
+/// How many rows the waveform's middle line takes.
+const WAVE_LINE: u32 = 1;
+/// The waveform's colour: the page's accent green, on the clear ground the page shows as white.
+const WAVE_COLOUR: [u8; 4] = [0x1f, 0x6f, 0x5c, 0xff];
+
+/// The picture of a sound: time from left to right over the whole sound, and in each column a
+/// bar from the lowest to the highest sample any channel has in that stretch, with full scale
+/// reaching the top and bottom edges. A middle line marks silence. Nothing is scaled to fit, so
+/// a quiet sound looks small.
+pub fn waveform(sound: &Sound) -> Result<Image, String> {
+    let (width, height) = WAVE;
+    let middle = height / 2;
+    let reach = f64::from(middle - 1);
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    let row_of = |sample: f64| {
+        let row = (f64::from(middle) - sample.clamp(-1.0, 1.0) * reach).round();
+        (row.max(0.0) as u32).min(height - 1)
+    };
+    for (x, (low, high)) in sound.peaks(width as usize).into_iter().enumerate() {
+        let (top, bottom) = (row_of(high), row_of(low));
+        let line = middle..middle + WAVE_LINE;
+        for y in top.min(line.start)..=bottom.max(line.end - 1) {
+            if (top..=bottom).contains(&y) || line.contains(&y) {
+                let at = ((y * width + x as u32) * 4) as usize;
+                pixels[at..at + 4].copy_from_slice(&WAVE_COLOUR);
+            }
+        }
+    }
+    Image::new(WAVE, pixels)
+}
+
+/// Whether a tile's file is a sound, by how its name ends.
+fn is_sound(file: &str) -> bool {
+    matches!(media_of(file), Some((_, Media::Sound)))
+}
 
 /// The most a request's body may be: far above any sheet's marks.
 const MAX_BODY: usize = 1024 * 1024;
@@ -64,6 +111,9 @@ pub struct Ready {
     /// What the critics made of each waiting tile under the bible as it is, read from its
     /// recipe's log; none for a tile they haven't all measured.
     pub critics: Vec<Option<Verdict>>,
+    /// Which waiting tiles are sounds, each with its length and loudness as the level critic
+    /// last measured them; none for a picture.
+    pub sounds: Vec<Option<SoundTile>>,
     /// The sheet's tally over every round finished so far, or none if it was never finished.
     pub finished: Option<Vec<TallyRow>>,
     /// The round the waiting tiles are: one more than the last round finished.
@@ -100,7 +150,7 @@ pub fn kept_picture_path(art: &Art, sheet: &str, round: u32) -> PathBuf {
     art.masters().join(picture_name(sheet, round))
 }
 
-/// A recipe's variants in its folder, as `(number, file)`.
+/// A recipe's variants in its folder, pictures and sounds, as `(number, file)`.
 fn recipe_variants(art: &Art, recipe: &str) -> Vec<(u32, String)> {
     let Ok(entries) = std::fs::read_dir(art.variants(recipe)) else {
         return Vec::new();
@@ -109,9 +159,39 @@ fn recipe_variants(art: &Art, recipe: &str) -> Vec<(u32, String)> {
         .filter_map(|entry| entry.ok())
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            variant_number(&name).map(|number| (number, name))
+            variant_media(&name).map(|(number, _)| (number, name))
         })
         .collect()
+}
+
+/// What the page is told of a tile that is a sound: its length and loudness from the level
+/// critic's latest measure of the file in its recipe's log, whatever bible that was under,
+/// since neither depends on the rules. None for a picture.
+fn sound_tile(log: Option<&Log>, tile: &Tile) -> Option<SoundTile> {
+    if !is_sound(&tile.file) {
+        return None;
+    }
+    let measured = log.and_then(|log| {
+        let sha256 = log
+            .events
+            .iter()
+            .find(|e| {
+                e.kind == "generated"
+                    && e.integer("variant") == Some(i64::from(tile.variant))
+                    && e.text("file") == Some(tile.file.as_str())
+            })?
+            .text("sha256")?;
+        log.events.iter().rev().find(|e| {
+            e.kind == "critic"
+                && e.text("critic") == Some(LEVEL)
+                && e.text("file") == Some(tile.file.as_str())
+                && e.text("sha256") == Some(sha256)
+        })
+    });
+    Some(SoundTile {
+        seconds: measured.and_then(|e| e.number("seconds")),
+        loudness: measured.and_then(|e| e.number("loudness")),
+    })
 }
 
 /// A recipe's log as text: the working one in its variants folder, or, where that folder isn't
@@ -197,7 +277,7 @@ fn verdict_of(log: &Log, tile: &Tile, bible_hash: &str) -> Option<Verdict> {
         &tile.file,
         generated.text("sha256")?,
         bible_hash,
-        &critics_for(generated.text("color")),
+        &critics_of(generated),
     )
 }
 
@@ -290,10 +370,21 @@ pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
                     verdict(tile).is_some_and(|v| v.outcome == CriticOutcome::Fail)
                 });
                 let critics = tiles.iter().map(&verdict).collect();
+                let sounds = tiles
+                    .iter()
+                    .map(|tile| {
+                        let log = logs
+                            .iter()
+                            .find(|(id, _)| *id == tile.recipe)
+                            .and_then(|(_, log)| log.as_ref());
+                        sound_tile(log, tile)
+                    })
+                    .collect();
                 drop(logs);
                 ready.push(Ready {
                     tiles,
                     critics,
+                    sounds,
                     finished: (history.rounds > 0).then_some(history.rows),
                     round: history.rounds + 1,
                     recipes,
@@ -389,11 +480,13 @@ pub fn sheet_picture(thumbs: &[Image]) -> Result<Vec<u8>, String> {
     Image::new((width, height), canvas)?.encode_png()
 }
 
-/// The number in a master's name, `<recipe>-<number>.png`, if `name` is one of `recipe`'s.
+/// The number in a master's name, `<recipe>-<number>.png` for a picture and `.flac` or `.wav`
+/// for a sound, if `name` is one of `recipe`'s.
 pub fn master_number(name: &str, recipe: &str) -> Option<u32> {
-    name.strip_prefix(recipe)?
+    media_of(name)?
+        .0
+        .strip_prefix(recipe)?
         .strip_prefix('-')?
-        .strip_suffix(".png")?
         .parse()
         .ok()
 }
@@ -541,7 +634,9 @@ pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<
                             })
                             .find_map(|e| e.text("master").map(str::to_owned));
                         let name = already.unwrap_or_else(|| {
-                            let name = format!("{recipe}-{next}.png");
+                            // A master ends as the variant it is a copy of does.
+                            let ending = tile.file.rsplit_once('.').map_or("png", |(_, e)| e);
+                            let name = format!("{recipe}-{next}.{ending}");
                             next += 1;
                             copies.push((master_dir.join(&name), bytes));
                             name
@@ -744,7 +839,13 @@ impl State {
             return Ok(found);
         }
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let made = Arc::new(shrink(&Image::decode_png(&bytes)?, THUMB)?.encode_png()?);
+        // A sound's picture is its waveform.
+        let sound = is_sound(&path.file_name().unwrap_or_default().to_string_lossy());
+        let made = Arc::new(if sound {
+            waveform(&sound_of(&bytes)?)?.encode_png()?
+        } else {
+            shrink(&Image::decode_png(&bytes)?, THUMB)?.encode_png()?
+        });
         if let Ok(mut thumbs) = self.thumbs.lock() {
             thumbs.insert(key, Arc::clone(&made));
         }
@@ -841,6 +942,7 @@ impl State {
                             groups: &groups,
                             subjects: &subjects,
                             critics: &r.critics,
+                            sounds: &r.sounds,
                             tally: r.finished.as_deref(),
                         })
                     })
@@ -860,6 +962,11 @@ impl State {
                 let Some(path) = self.tile_file(id, n) else {
                     return respond(stream, "404 Not Found", "text/plain", b"no such tile");
                 };
+                // A sound has a picture, its waveform, and no full-size image: it is played.
+                let sound = is_sound(&path.file_name().unwrap_or_default().to_string_lossy());
+                if sound && *kind == "full" {
+                    return respond(stream, "404 Not Found", "text/plain", b"a sound");
+                }
                 let bytes = if *kind == "full" {
                     std::fs::read(&path)
                         .map(Arc::new)
@@ -872,6 +979,33 @@ impl State {
                     Err(problem) => {
                         respond(stream, "404 Not Found", "text/plain", problem.as_bytes());
                     }
+                }
+            }
+            ("GET", ["sheet", id, "sound", n]) => {
+                // A tile that is a sound, byte for byte, for the page's player.
+                let path = n
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| self.tile_file(id, n))
+                    .filter(|path| {
+                        is_sound(&path.file_name().unwrap_or_default().to_string_lossy())
+                    });
+                let Some(path) = path else {
+                    return respond(stream, "404 Not Found", "text/plain", b"no such sound");
+                };
+                let kind = if path.extension().is_some_and(|e| e == "wav") {
+                    "audio/wav"
+                } else {
+                    "audio/flac"
+                };
+                match std::fs::read(&path) {
+                    Ok(bytes) => respond(stream, "200 OK", kind, &bytes),
+                    Err(e) => respond(
+                        stream,
+                        "404 Not Found",
+                        "text/plain",
+                        format!("{}: {e}", path.display()).as_bytes(),
+                    ),
                 }
             }
             ("GET", ["ping"]) => respond(stream, "200 OK", "text/plain", b"ok"),
@@ -971,6 +1105,7 @@ impl State {
                 // thumbnails kept for this round go.
                 one.tiles.clear();
                 one.critics.clear();
+                one.sounds.clear();
                 one.finished = Some(done.tally);
                 one.round += 1;
                 if let Ok(mut thumbs) = self.thumbs.lock() {
@@ -2659,5 +2794,230 @@ mod tests {
         for path in &allowed {
             assert!(std::fs::read_to_string(path).unwrap().contains("OwnerMark"));
         }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Sounds on a sheet (`DECISIONS.md`, 2026-11-11, "Track G, M15 sound on the contact sheet")
+    // -----------------------------------------------------------------------------------------
+
+    const CHIME: &str =
+        include_str!("../../engine/agent/tests/fixtures/recipes/test-chime.recipe.toml");
+    const SOUND_WORKFLOW: &[u8] =
+        include_bytes!("../../engine/agent/tests/fixtures/recipes/templates/sound.api.json");
+    /// Half a second of two channels at 22.05 kHz, as the dev box's ComfyUI saved it.
+    const TONES_FLAC: &[u8] = include_bytes!("../../engine/agent/tests/fixtures/audio/tones.flac");
+    const TONES_WAV: &[u8] = include_bytes!("../../engine/agent/tests/fixtures/audio/tones.wav");
+    const BELLS: &str = "format = 1\nid = \"bells\"\ntitle = \"Bells\"\nrecipes = [\"test-chime\", \"test-bottle\"]\n";
+
+    /// A `generated` event as a run writes it for a sound saved as variant `v`.
+    fn sound_event(v: u32, bytes: &[u8]) -> String {
+        let info = crate::asset::sound_info(bytes).unwrap();
+        provenance::GeneratedSound {
+            date: Date::parse("2026-11-10").unwrap(),
+            variant: v,
+            file: &format!("v{v:03}.{}", info.format),
+            sha256: &hex_digest(bytes),
+            seed: 11,
+            gpu_seconds: 1.0,
+            runner: "a test",
+            workflow_sha256: &hex_digest(SOUND_WORKFLOW),
+            prompt: "a small bell",
+            negative: None,
+            weights: &[],
+            format: info.format,
+            rate: info.rate,
+            channels: info.channels,
+            bits: info.bits,
+            frames: info.frames,
+        }
+        .event()
+    }
+
+    /// [`art`] with a sound recipe that has two variants waiting, a FLAC and a WAV of the same
+    /// sound, and one open sheet over it and the bottle: the two sounds, then four pictures.
+    fn sound_art(name: &str) -> Art {
+        let art = art(name);
+        std::fs::remove_file(sheets_dir(&art).join("test-jars.sheet.toml")).unwrap();
+        put(&art, "sheets/bells.sheet.toml", BELLS.as_bytes());
+        put(&art, "templates/sound.api.json", SOUND_WORKFLOW);
+        put(
+            &art,
+            "recipes/prop/test-chime.recipe.toml",
+            CHIME.as_bytes(),
+        );
+        let recipe = Recipe::parse(CHIME).unwrap();
+        let mut log = provenance::header(&recipe, &Bible::parse(MINIMAL).unwrap());
+        for (v, bytes) in [(0, TONES_FLAC), (1, TONES_WAV)] {
+            let event = sound_event(v, bytes);
+            let ending = if v == 0 { "flac" } else { "wav" };
+            put(
+                &art,
+                &format!("variants/test-chime/v{v:03}.{ending}"),
+                bytes,
+            );
+            log = provenance::append(&log, &event);
+        }
+        put(
+            &art,
+            "variants/test-chime/test-chime.prov.toml",
+            log.as_bytes(),
+        );
+        art
+    }
+
+    #[test]
+    fn a_sound_is_pictured_as_its_waveform() {
+        let sound = crate::asset::sound_of(TONES_FLAC).unwrap();
+        let picture = waveform(&sound).unwrap();
+        assert_eq!(picture.size(), (WAVE.0, WAVE.1));
+        let pixels = picture.rgba();
+        let alpha = |x: u32, y: u32| pixels[((y * WAVE.0 + x) * 4 + 3) as usize];
+        // The middle line runs the whole width, and the corners are clear.
+        assert!((0..WAVE.0).all(|x| alpha(x, WAVE.1 / 2) == 255));
+        assert_eq!((alpha(0, 0), alpha(WAVE.0 - 1, WAVE.1 - 1)), (0, 0));
+        // The test tones swing to about half of full scale: the picture is drawn out to there
+        // in the middle of the sound and no further.
+        let x = WAVE.0 / 2;
+        let top = (0..WAVE.1).find(|&y| alpha(x, y) == 255).unwrap();
+        let reach = f64::from(WAVE.1 / 2 - top) / f64::from(WAVE.1 / 2);
+        assert!((0.3..0.8).contains(&reach), "{reach}");
+        // Silence is the middle line alone.
+        let silent = Sound::new(8_000, vec![vec![0.0; 800]]).unwrap();
+        let flat = waveform(&silent).unwrap();
+        let drawn = flat
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] != 0)
+            .count();
+        assert_eq!(drawn as u32, WAVE.0 * WAVE_LINE);
+    }
+
+    #[test]
+    fn a_sheet_lists_waiting_sounds_with_their_length_and_loudness() {
+        let art = sound_art("sound-tiles");
+        // Unmeasured, a sound's tile still says it is one.
+        let before = only_sheet(&art);
+        let files: Vec<&str> = before.tiles.iter().map(|t| t.file.as_str()).collect();
+        assert_eq!(
+            files,
+            [
+                "v000.flac",
+                "v001.wav",
+                "v000.png",
+                "v001.png",
+                "v002.png",
+                "v003.png"
+            ]
+        );
+        assert_eq!(before.sounds.len(), 6);
+        assert_eq!(
+            before.sounds[0],
+            Some(SoundTile {
+                seconds: None,
+                loudness: None
+            })
+        );
+        assert_eq!(before.sounds[2], None, "a picture");
+        // The server measures what waits as it starts, and then each sound has its figures.
+        let server = Server::bind(&art, &options()).unwrap();
+        assert!(server.measured().contains("`test-chime`: 2 measured"));
+        let after = only_sheet(&art);
+        for place in [0, 1] {
+            let sound = after.sounds[place].unwrap();
+            assert!((sound.seconds.unwrap() - 0.5).abs() < 1e-9);
+            assert!((sound.loudness.unwrap() + 6.30).abs() < 0.01);
+            assert_eq!(
+                after.critics[place].as_ref().map(|v| v.outcome),
+                Some(CriticOutcome::Pass),
+                "the level critic is all that measures a sound"
+            );
+        }
+    }
+
+    #[test]
+    fn the_server_serves_a_sounds_picture_and_the_sound_itself() {
+        let art = sound_art("sound-serve");
+        let server = Server::bind(&art, &options()).unwrap();
+        let (url, token) = (server.url(), server.token());
+        let ready = only_sheet(&art);
+        let stamp = sheet::stamp(&ready.sheet, &ready.tiles);
+        let running = std::thread::spawn(move || server.run());
+        let client = Client::new(url.trim_end_matches('/')).unwrap();
+
+        let page = client.get("/sheet/bells/").unwrap().text();
+        assert!(
+            page.contains("const sounds = [{\"seconds\":0.5,\"loudness\":-6.3"),
+            "{page}"
+        );
+        // A sound's tile picture is its waveform.
+        let thumb = client.get("/sheet/bells/tile/0.png").unwrap();
+        assert_eq!(
+            (thumb.status, thumb.content_type.as_str()),
+            (200, "image/png")
+        );
+        assert_eq!(Image::decode_png(&thumb.body).unwrap().size(), WAVE);
+        // The sound is served byte for byte, as what it is.
+        let flac = client.get("/sheet/bells/sound/0").unwrap();
+        assert_eq!(
+            (flac.status, flac.content_type.as_str()),
+            (200, "audio/flac")
+        );
+        assert_eq!(flac.body, TONES_FLAC);
+        let wav = client.get("/sheet/bells/sound/1").unwrap();
+        assert_eq!((wav.status, wav.content_type.as_str()), (200, "audio/wav"));
+        assert_eq!(wav.body, TONES_WAV);
+        // A picture is not a sound, and a sound has no full-size picture.
+        assert_eq!(client.get("/sheet/bells/sound/2").unwrap().status, 404);
+        assert_eq!(client.get("/sheet/bells/full/0.png").unwrap().status, 404);
+        assert_eq!(client.get("/sheet/bells/sound/9").unwrap().status, 404);
+
+        // Keeping the FLAC and rejecting the WAV: the keep is a master with its own ending.
+        let marks = format!(
+            "{{\"token\":\"{token}\",\"stamp\":\"{stamp}\",\"marks\":[{{\"tile\":0,\"mark\":\"keep\",\"note\":\"\"}},{{\"tile\":1,\"mark\":\"reject\",\"note\":\"\"}}]}}"
+        );
+        let reply = client
+            .post("/sheet/bells/finish", "application/json", marks.as_bytes())
+            .unwrap();
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        assert!(reply.text().contains("\"masters\":[\"test-chime-1.flac\"]"));
+        let _ = client.post(
+            "/stop",
+            "application/json",
+            format!("{{\"token\":\"{token}\"}}").as_bytes(),
+        );
+        running.join().unwrap();
+
+        assert_eq!(
+            std::fs::read(art.master_dir("prop").join("test-chime-1.flac")).unwrap(),
+            TONES_FLAC
+        );
+        let kept: Vec<_> = sheet_events(&art, "test-chime")
+            .into_iter()
+            .filter(|e| e.kind == "selected")
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].text("master"), Some("test-chime-1.flac"));
+        let manifest = std::fs::read_to_string(art.rejects()).unwrap();
+        assert!(
+            manifest.contains(&format!(
+                "{}  variants/test-chime/v001.wav\n",
+                hex_digest(TONES_WAV)
+            )),
+            "{manifest}"
+        );
+        // The folder still checks: the kept sound is a master, and the round's picture, with
+        // the waveforms in it, sits beside the masters.
+        let loaded = load(&art).unwrap();
+        assert_eq!(loaded.sound_keepers, [hex_digest(TONES_FLAC)]);
+        assert!(kept_picture_path(&art, "bells", 1).is_file());
+    }
+
+    #[test]
+    fn a_sounds_master_takes_the_next_number_whatever_its_ending() {
+        assert_eq!(master_number("chime-1.flac", "chime"), Some(1));
+        assert_eq!(master_number("chime-12.wav", "chime"), Some(12));
+        assert_eq!(master_number("chime-1.mp3", "chime"), None);
     }
 }

@@ -777,7 +777,7 @@ pub fn sound_info(bytes: &[u8]) -> Result<SoundInfo, String> {
 }
 
 /// A sound's samples, from the bytes of a FLAC or a WAV file.
-fn sound_of(bytes: &[u8]) -> Result<Sound, String> {
+pub(crate) fn sound_of(bytes: &[u8]) -> Result<Sound, String> {
     if bytes.starts_with(b"fLaC") {
         Sound::from_flac(bytes)
     } else {
@@ -1750,14 +1750,6 @@ pub struct RunOptions {
     pub exemplars: Option<PathBuf>,
     /// Where a ComfyUI this process starts writes its output.
     pub log: PathBuf,
-}
-
-/// The number a variant's picture carries in its name: `v012.png` and `v012-1.png` are both
-/// variant 12. None for any other file, a sound among them.
-pub(crate) fn variant_number(name: &str) -> Option<u32> {
-    variant_media(name)
-        .filter(|(_, media)| *media == Media::Picture)
-        .map(|(number, _)| number)
 }
 
 /// The number a variant's file name carries, and whether the file is a picture or a sound:
@@ -4298,8 +4290,7 @@ mod tests {
         assert_eq!(variant_file_as(0, 0, "flac"), "v000.flac");
         assert_eq!(variant_file_as(12, 2, "wav"), "v012-2.wav");
         assert_eq!(variant_file_as(3, 0, "png"), variant_file(3, 0));
-        // A picture's number is still a picture's alone; a sound's is read with its kind.
-        assert_eq!(variant_number("v003.flac"), None);
+        // A variant's number is read with what the file holds.
         assert_eq!(variant_media("v003.flac"), Some((3, Media::Sound)));
         assert_eq!(variant_media("v003-1.wav"), Some((3, Media::Sound)));
         assert_eq!(variant_media("v003.png"), Some((3, Media::Picture)));

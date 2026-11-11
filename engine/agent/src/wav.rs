@@ -214,4 +214,30 @@ impl Sound {
     pub fn seconds(&self) -> f64 {
         self.frames() as f64 / f64::from(self.rate)
     }
+
+    /// The sound cut into `columns` equal stretches of time, each as the lowest and the highest
+    /// sample any channel has in it: what a picture of the waveform is drawn from. Where there
+    /// are more columns than samples, a column takes the sample it falls on. A sound with no
+    /// samples gives zeros.
+    pub fn peaks(&self, columns: usize) -> Vec<(f64, f64)> {
+        let frames = self.frames();
+        if frames == 0 {
+            return vec![(0.0, 0.0); columns];
+        }
+        (0..columns)
+            .map(|column| {
+                let start = column * frames / columns;
+                let end = ((column + 1) * frames / columns).clamp(start + 1, frames);
+                let mut low = f64::INFINITY;
+                let mut high = f64::NEG_INFINITY;
+                for channel in &self.channels {
+                    for &sample in &channel[start..end] {
+                        low = low.min(sample);
+                        high = high.max(sample);
+                    }
+                }
+                (low, high)
+            })
+            .collect()
+    }
 }
