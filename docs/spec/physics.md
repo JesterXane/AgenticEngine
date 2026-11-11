@@ -157,6 +157,31 @@ Tests, `tests/hurt.rs` (not run):
 - 4,000 seeded cases: a turned and moved scene gives the same zone, and the same time to 1e-9, as the scene unturned;
 - `contacts`: order by time, pierce counts 0, 1, 2 and 9, input order, masks, `passed`, a solid and a target at the same time, three targets at the same time by key, one contact per target, poses.
 
+### Step 5: `Spread`, shot spread (M9-Q8)
+
+- **`Spread`** is a setting: a pattern, the cone's radius at distance 1 (the tangent of its half angle), and whether pellet 0 flies straight down the aim.
+    - `Spread::table(offsets, radius)`: a fixed pattern, one pellet per offset, each in units of the cone's radius.
+    - `Spread::disc(pellets, exponent, radius)`: hashed offsets over the unit disc. The angle is even and the distance from the centre is `u^exponent`: 0.5 fills the disc evenly, and a larger exponent crowds the centre (the share inside a fraction `r` of the radius is `r^(1 / exponent)`).
+    - `with_centre_pellet()`: pellet 0 goes down the aim. A table gains a pellet; a disc keeps its count.
+- **`offset(shot, pellet, seed)`** is the pellet's offset in the unit disc. Disc offsets come from `hash3(shot, pellet, 0, seed)` (distance) and `hash3(shot, pellet, 1, seed)` (angle), so there is no random-number state: the game numbers its shots and passes its seed.
+- **`direction(forward, right, up, shot, pellet, seed)`** is `forward + right x + up y` for the offset scaled by the radius, normalised. No trigonometry goes into a direction; the disc's angle uses `engine_core::math`'s `cos` and `sin`, and its distance `math::pow`.
+- **`aim_axes(forward) -> (right, up)`**: right is level (`forward cross z`, as `card_right`), up is `right cross forward`. Aiming straight up or down uses +x for right.
+
+Mine, not asked:
+- The exponent is applied to the distance (`u^exponent`), with 0.5 as the even disc; the design said "a disc with a centre-weight exponent" without the form.
+- Which hash inputs give the distance and the angle.
+- The pellet count rules for the centre pellet.
+- `aim_axes` (the design built directions from a forward, right and up without saying where right and up come from; M5 would give the camera's).
+- Not built: rotating a table by a hashed angle per shot (mentioned in the design's option C, not in the accepted recommendation), and any rule for when the centre pellet applies (Team Fortress 2's has one; here the game turns the flag on or off).
+- Panics: a negative or non-finite radius, an exponent not above zero, a pellet index past the count.
+
+Tests, `tests/spread.rs` (not run):
+- a table's offsets exactly, for any shot and seed; the centre pellet on a table and on a disc;
+- the same pellets for the same shot and seed, others for another shot or seed;
+- over 100,000 pellets: a quarter inside half the radius for the even disc, halves and quarters by side, 19% in the outer ring, and the shares for exponents 1 and 2, each to within 0.01;
+- directions on 3-4-5 triangles, a zero radius, every pellet inside the cone and some near its edge;
+- `aim_axes` on four aims and as unit vectors at right angles; the three panics.
+
 ## Open
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.

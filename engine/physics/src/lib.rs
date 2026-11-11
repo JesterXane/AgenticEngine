@@ -17,6 +17,7 @@ mod actor_grid;
 mod cast;
 mod hurt;
 mod solids;
+mod spread;
 mod sweep;
 mod trajectory;
 
@@ -29,5 +30,6 @@ pub use hurt::{
     contacts,
 };
 pub use solids::{HeightSpan, SolidBox, SolidId, SolidRef, Solids, TileMap};
+pub use spread::{Spread, aim_axes};
 pub use sweep::{Box3, sweep_box};
 pub use trajectory::Trajectory;
