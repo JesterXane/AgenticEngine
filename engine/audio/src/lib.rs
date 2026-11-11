@@ -32,8 +32,8 @@ pub use gain::Gain;
 pub use graph::{BLOCK_FRAMES, CHANNELS, Graph, PENDING_CAPACITY, Stats};
 pub use lifecycle::{Action, AudioState, DeviceState, Lifecycle};
 pub use music::{
-    FadeCurve, MOST_STEMS, MusicAction, MusicDesc, MusicFeeder, MusicId, MusicMeter, MusicSource,
-    MusicTrack, MusicWhen,
+    FadeCurve, MOST_CUES, MOST_STEMS, MusicAction, MusicDesc, MusicFeeder, MusicId, MusicMeter,
+    MusicSource, MusicTrack, MusicWhen,
 };
 pub use pan::{balance_matrix, pan_gains};
 pub use patch::{Filter, Layer, LayerSource, Lfo, LfoTarget, Patch, PatchId};

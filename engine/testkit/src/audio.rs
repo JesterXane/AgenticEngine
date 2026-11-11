@@ -212,9 +212,33 @@ fn describe_command(command: &Command) -> String {
                     seconds,
                     curve,
                 } => format!("stop music {} over {seconds:.3} s {curve:?}", player.0),
+                MusicAction::Gain {
+                    player,
+                    gain,
+                    seconds,
+                    curve,
+                } => format!(
+                    "music {} gain {} over {seconds:.3} s {curve:?}",
+                    player.0,
+                    db(*gain)
+                ),
+                MusicAction::StemGain {
+                    player,
+                    stem,
+                    gain,
+                    seconds,
+                    curve,
+                } => format!(
+                    "music {} stem {stem} gain {} over {seconds:.3} s {curve:?}",
+                    player.0,
+                    db(*gain)
+                ),
             };
             match when {
                 MusicWhen::Now => action,
+                MusicWhen::Beat(of) => format!("{action} on music {}'s next beat", of.0),
+                MusicWhen::Bar(of) => format!("{action} on music {}'s next bar", of.0),
+                MusicWhen::End(of) => format!("{action} at music {}'s end", of.0),
             }
         }
         Command::BusGain { bus, gain } => format!("bus {} gain {}", bus.0, db(*gain)),

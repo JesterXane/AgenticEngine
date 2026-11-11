@@ -170,3 +170,28 @@ Mine, not asked:
 Not built in this step: loop points and crossfaded seams in the feeder, stem gains, crossfades between players, the beat grid's quantized transitions (all step 7); the host's hookup (handing the game a `MusicMeter`, and on the web posting the counts back from the worklet) is `engine-host`'s and the worklet's.
 
 Tests (written first, not run): `engine/audio/tests/music_stream.rs`; the music commands added to the round trip in `commands.rs`; a fifth test in `no_alloc.rs`.
+
+## Step 7: the music player (part B's music-loop slice)
+
+**Decided** (M3B-Q1 (c), Q2 (b), Q3 (a), Q4 (a)): loops and crossfades; synchronized stems on one shared playhead, with per-stem gain; transitions quantized to the next beat, bar or end, on a beat grid per music player; loop start and end in samples with an optional crossfade, passed by the game; crossfades equal-power by default, linear as an option.
+
+- **Stems:** a player's stems are one frame in one ring, so they cannot drift. `MusicAction::StemGain { player, stem, gain, seconds, curve }` fades one; at a gain of 0 it keeps playing silently, so it comes back in at the playhead.
+- **Crossfades between pieces:** `MusicAction::Gain { player, gain, seconds, curve }` fades a player; two players faded opposite ways are a crossfade. `FadeCurve::EqualPower` keeps the sum of the two players' power level; `FadeCurve::Linear` dips in the middle.
+- **Loop points:** `MusicTrack::looped(start, end)`. The feeder makes the loop: on reaching `end` it seeks its source back to `start`, so each pass is exactly `end - start` frames and the seam is sample-exact. `MusicFeeder::crossfade(frames, curve)` mixes the frames after `end` (the old pass's tail) under the start of the new pass, as Meat Grinder's title song does (`loopAt` and `xfade`).
+- **The beat grid:** `MusicTrack::grid(bpm, beats_per_bar, first_beat)`. Beat `n` is at `first_beat + round(n * 60 * rate / bpm)` frames.
+- **Quantized transitions:** `Command::Music { when, action }` with `MusicWhen::Beat(player)`, `Bar(player)` or `End(player)` waits for that player's playhead and applies the action on the exact frame, whichever player the action is for. `End` is a looped track's loop end, or an unlooped track's `end`.
+
+Mine, not asked:
+
+- **How a quantized command lands on its frame.** It is looked at on its own time, then waits on the named player as a count of frames that player still has to play. At the start of each piece of a block, waiting commands that come due within the block (and whose frames are already in the ring) are moved into the timed queue at their exact frame. So an underrun moves the landing with the music. Up to 16 commands wait on one player (`MOST_CUES`); more are dropped and counted in `Stats::dropped`.
+- **"Next" is after the playhead:** a command that arrives exactly on a beat waits for the one after.
+- **In a looped track,** a beat or bar that would fall at or past the loop's end is counted on from the loop's start (the loop's end and start are the same moment).
+- **Nothing to wait for applies at once:** the named player is stopped, or (for beat and bar) has no grid or a grid finer than a frame. An unknown player is invalid.
+- **Commands still waiting when their player stops, plays out or changes track** apply then, at the end of that piece of the block (up to one block, 2.7 ms at 48 kHz, after the last frame). This is also how `End` works for an unlooped track whose `end` was not given.
+- **Every music fade takes at least the ramp time,** so none clicks. A gain set while the player is stopped applies at once. Stem and player gains only move while frames play.
+- **The seam's crossfade** runs from the old pass alone at the first frame to the new pass alone after `frames` frames; its samples are rounded and clamped to i16. Its tail is read from the source in one go at the seam, over the feeder's budget for that call. Frames the source doesn't have past the loop's end are silence. A source that ends before the loop's end just ends.
+- The feeder needs `MusicSource::seek` for loops; a source that can't seek can't loop.
+
+Not built: sections within one piece and transitions between them (Godot's `AudioStreamInteractive` clips); the wider part B (the look-ahead sequencer). Neither was asked for this slice.
+
+Tests (written first, not run): `engine/audio/tests/music_player.rs`; the new actions and "when" values added to the round trip in `commands.rs`; a sixth test in `no_alloc.rs`.

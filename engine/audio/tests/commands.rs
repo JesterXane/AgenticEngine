@@ -86,6 +86,29 @@ fn every_command() -> Vec<Command> {
             action: MusicAction::Play { player: MusicId(5) },
         },
         Command::Music {
+            when: MusicWhen::Beat(MusicId(4)),
+            action: MusicAction::Gain {
+                player: MusicId(5),
+                gain: Gain::linear(0.25),
+                seconds: 2.5,
+                curve: FadeCurve::Linear,
+            },
+        },
+        Command::Music {
+            when: MusicWhen::Bar(MusicId(u16::MAX)),
+            action: MusicAction::StemGain {
+                player: MusicId(1),
+                stem: 31,
+                gain: Gain::UNITY,
+                seconds: 0.0,
+                curve: FadeCurve::EqualPower,
+            },
+        },
+        Command::Music {
+            when: MusicWhen::End(MusicId(2)),
+            action: MusicAction::Play { player: MusicId(3) },
+        },
+        Command::Music {
             when: MusicWhen::Now,
             action: MusicAction::Stop {
                 player: MusicId(5),

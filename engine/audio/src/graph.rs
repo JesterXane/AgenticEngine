@@ -18,7 +18,7 @@ use crate::command::{Command, CompressorParam, decode};
 use crate::compressor::Compressor;
 use crate::config::{AudioConfig, BusId, ConfigError, Layout, Target};
 use crate::gain::{Gain, Ramp};
-use crate::music::{MusicAction, MusicId, MusicMeter, MusicPlayer, MusicWhen};
+use crate::music::{Cued, MusicAction, MusicId, MusicMeter, MusicPlayer, MusicWhen};
 use crate::pan::{balance_matrix, pan_gains};
 use crate::patch::{PatchPlan, PatchState};
 use crate::pcm::{Freed, PcmStore, RECORD_SAMPLES, Reserved};
@@ -315,6 +315,7 @@ impl Graph {
                         bus.0,
                         desc.stems as usize,
                         desc.ring_frames(sample_rate) as usize,
+                        sample_rate,
                     )
                 })
                 .collect(),
@@ -431,6 +432,8 @@ impl Graph {
             Command::MusicTrack { .. } | Command::MusicWrite { .. } | Command::MusicEnd { .. }
         ) {
             self.apply_stream(command);
+            // A new track lets go of the commands that waited on the old one.
+            self.release_cues(self.frame);
             return;
         }
         let at = at.unwrap_or(self.frame).max(self.frame);
@@ -582,17 +585,93 @@ impl Graph {
 
     fn apply_music(&mut self, action: MusicAction) {
         let (ramp, rate) = (self.ramp, self.rate);
-        let player = match action {
-            MusicAction::Play { player } | MusicAction::Stop { player, .. } => player,
-        };
-        let Some(music) = self.music.get_mut(player.0 as usize) else {
+        let Some(music) = self.music.get_mut(action.player().0 as usize) else {
             self.stats.invalid += 1;
             return;
         };
-        match action {
-            MusicAction::Play { .. } => music.play(ramp),
+        // Every fade takes at least the ramp, so none clicks.
+        let fade = |seconds: f32| frames(seconds, rate).max(ramp as u64);
+        let valid = match action {
+            MusicAction::Play { .. } => {
+                music.play(ramp);
+                true
+            }
             MusicAction::Stop { seconds, curve, .. } => {
-                music.stop(frames(seconds, rate).max(ramp as u64), curve)
+                music.stop(fade(seconds), curve);
+                true
+            }
+            MusicAction::Gain {
+                gain,
+                seconds,
+                curve,
+                ..
+            } => {
+                music.set_gain(gain.as_linear(), fade(seconds), curve);
+                true
+            }
+            MusicAction::StemGain {
+                stem,
+                gain,
+                seconds,
+                curve,
+                ..
+            } => music.set_stem_gain(stem as usize, gain.as_linear(), fade(seconds), curve),
+        };
+        if !valid {
+            self.stats.invalid += 1;
+        }
+    }
+
+    /// Applies a transport command that waits for a player's beat, bar or end: it joins that
+    /// player's waiting commands, or applies now if there is nothing to wait for.
+    fn cue_music(&mut self, when: MusicWhen, action: MusicAction) {
+        let of = match when {
+            MusicWhen::Now => return self.apply_music(action),
+            MusicWhen::Beat(of) | MusicWhen::Bar(of) | MusicWhen::End(of) => of,
+        };
+        match self
+            .music
+            .get_mut(of.0 as usize)
+            .map(|m| m.cue(when, action))
+        {
+            Some(Cued::Waiting) => {}
+            Some(Cued::Now) => self.apply_music(action),
+            Some(Cued::Full) => self.stats.dropped += 1,
+            None => self.stats.invalid += 1,
+        }
+    }
+
+    /// Queues a command for a frame, in time order after those already there.
+    fn queue(&mut self, at: u64, command: Command) {
+        let index = self.pending.partition_point(|p| p.at <= at);
+        self.pending.insert(index, Pending { at, command });
+    }
+
+    /// Moves the waiting music commands that come due in the next `within` frames into the
+    /// timed queue, each at its exact frame. `now` is the frame about to be rendered.
+    fn schedule_cues(&mut self, now: u64, within: usize) {
+        for i in 0..self.music.len() {
+            while self.pending.len() < PENDING_CAPACITY {
+                let Some((frames, action)) = self.music[i].take_due(within as u64) else {
+                    break;
+                };
+                let when = MusicWhen::Now;
+                self.queue(now + frames, Command::Music { when, action });
+            }
+        }
+    }
+
+    /// Queues, for frame `at`, the commands that waited on players that have stopped or
+    /// changed track.
+    fn release_cues(&mut self, at: u64) {
+        for i in 0..self.music.len() {
+            while let Some(action) = self.music[i].take_released() {
+                if self.pending.len() >= PENDING_CAPACITY {
+                    self.stats.dropped += 1;
+                    continue;
+                }
+                let when = MusicWhen::Now;
+                self.queue(at, Command::Music { when, action });
             }
         }
     }
@@ -657,12 +736,17 @@ impl Graph {
         let start = self.frame;
         let mut from = 0usize;
         while from < BLOCK_FRAMES {
+            let now = start + from as u64;
+            // Waiting music commands that come due in the rest of this block get their frame;
+            // then the commands due now are applied, which may leave more waiting.
+            self.schedule_cues(now, BLOCK_FRAMES - from);
             while let Some(p) = self.pending.first()
-                && p.at <= start + from as u64
+                && p.at <= now
             {
                 let command = self.pending.remove(0).command;
                 self.apply(command);
             }
+            self.schedule_cues(now, BLOCK_FRAMES - from);
             let to = match self.pending.first() {
                 Some(p) if p.at < start + BLOCK_FRAMES as u64 => (p.at - start) as usize,
                 _ => BLOCK_FRAMES,
@@ -729,6 +813,9 @@ impl Graph {
             let rendered = music.render(bus, from, to, self.ramp);
             self.stats.music_underruns += rendered.underruns;
         }
+        // A player that stopped or played out in this piece lets its waiting commands go,
+        // at the piece's end.
+        self.release_cues(self.frame + to as u64);
 
         let range = 2 * from..2 * to;
         for i in 0..self.layout.order().len() {
@@ -943,9 +1030,7 @@ impl Graph {
             stream @ (Command::MusicTrack { .. }
             | Command::MusicWrite { .. }
             | Command::MusicEnd { .. }) => self.apply_stream(stream),
-            Command::Music { when, action } => match when {
-                MusicWhen::Now => self.apply_music(action),
-            },
+            Command::Music { when, action } => self.cue_music(when, action),
         }
     }
 

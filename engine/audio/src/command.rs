@@ -184,8 +184,13 @@ const MUSIC_END: u8 = 18;
 const MUSIC: u8 = 19;
 
 const WHEN_NOW: u8 = 0;
+const WHEN_BEAT: u8 = 1;
+const WHEN_BAR: u8 = 2;
+const WHEN_END: u8 = 3;
 const MUSIC_PLAY: u8 = 1;
 const MUSIC_STOP: u8 = 2;
+const MUSIC_GAIN: u8 = 3;
+const MUSIC_STEM_GAIN: u8 = 4;
 const FADE_EQUAL_POWER: u8 = 0;
 const FADE_LINEAR: u8 = 1;
 
@@ -373,26 +378,48 @@ pub fn encode(command: &Command, at: Option<u64>) -> [u8; COMMAND_BYTES] {
         Command::Music { when, action } => {
             w.u8(0, MUSIC);
             // Bytes 16..20 hold the "when", 20..36 the action.
-            match when {
-                MusicWhen::Now => w.u8(16, WHEN_NOW),
-            }
+            let (when_tag, of) = match when {
+                MusicWhen::Now => (WHEN_NOW, MusicId(0)),
+                MusicWhen::Beat(of) => (WHEN_BEAT, of),
+                MusicWhen::Bar(of) => (WHEN_BAR, of),
+                MusicWhen::End(of) => (WHEN_END, of),
+            };
+            w.u8(16, when_tag);
+            w.u16(18, of.0);
             let curve_tag = |curve| match curve {
                 FadeCurve::EqualPower => FADE_EQUAL_POWER,
                 FadeCurve::Linear => FADE_LINEAR,
             };
+            w.u16(22, action.player().0);
             match action {
-                MusicAction::Play { player } => {
-                    w.u8(20, MUSIC_PLAY);
-                    w.u16(22, player.0);
-                }
-                MusicAction::Stop {
-                    player,
-                    seconds,
-                    curve,
-                } => {
+                MusicAction::Play { .. } => w.u8(20, MUSIC_PLAY),
+                MusicAction::Stop { seconds, curve, .. } => {
                     w.u8(20, MUSIC_STOP);
                     w.u8(21, curve_tag(curve));
-                    w.u16(22, player.0);
+                    w.f32(32, seconds);
+                }
+                MusicAction::Gain {
+                    gain,
+                    seconds,
+                    curve,
+                    ..
+                } => {
+                    w.u8(20, MUSIC_GAIN);
+                    w.u8(21, curve_tag(curve));
+                    w.f32(28, gain.as_linear());
+                    w.f32(32, seconds);
+                }
+                MusicAction::StemGain {
+                    stem,
+                    gain,
+                    seconds,
+                    curve,
+                    ..
+                } => {
+                    w.u8(20, MUSIC_STEM_GAIN);
+                    w.u8(21, curve_tag(curve));
+                    w.u8(24, stem);
+                    w.f32(28, gain.as_linear());
                     w.f32(32, seconds);
                 }
             }
@@ -533,6 +560,9 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
         MUSIC => {
             let when = match r.u8(16) {
                 WHEN_NOW => MusicWhen::Now,
+                WHEN_BEAT => MusicWhen::Beat(MusicId(r.u16(18))),
+                WHEN_BAR => MusicWhen::Bar(MusicId(r.u16(18))),
+                WHEN_END => MusicWhen::End(MusicId(r.u16(18))),
                 other => return Err(DecodeError::UnknownMusic(other)),
             };
             let curve = match r.u8(21) {
@@ -545,6 +575,19 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
                 MUSIC_PLAY => MusicAction::Play { player },
                 MUSIC_STOP => MusicAction::Stop {
                     player,
+                    seconds: r.f32(32),
+                    curve,
+                },
+                MUSIC_GAIN => MusicAction::Gain {
+                    player,
+                    gain: r.gain(28),
+                    seconds: r.f32(32),
+                    curve,
+                },
+                MUSIC_STEM_GAIN => MusicAction::StemGain {
+                    player,
+                    stem: r.u8(24),
+                    gain: r.gain(28),
                     seconds: r.f32(32),
                     curve,
                 },

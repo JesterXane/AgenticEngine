@@ -24,6 +24,7 @@
 //! [`Command::MusicEnd`]: crate::Command::MusicEnd
 
 use crate::command::Command;
+use crate::gain::Gain;
 use crate::sender::Sender;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -152,11 +153,30 @@ pub enum FadeCurve {
     Linear,
 }
 
-/// When a transport command takes effect.
+/// The most commands that can wait on one player's beat, bar or end (my detail).
+pub const MOST_CUES: usize = 16;
+
+/// When a transport command takes effect (M3B-Q1 (c) and Q3 (a): transitions quantized to
+/// the next beat, bar or end of a player, on that player's beat grid).
+///
+/// A quantized command is looked at on its own time; from then it waits for the named
+/// player's playhead, so it lands on the exact frame of the beat even if an underrun has
+/// moved the music. "Next" means after the playhead: a command that arrives on a beat waits
+/// for the one after. In a looped track the loop's end counts on into its start. With
+/// nothing to wait for (the player is stopped, or has no beat grid) the command applies at
+/// once; and commands still waiting when the player stops, plays out or changes track apply
+/// then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MusicWhen {
     /// At the command's own time, like any command.
     Now,
+    /// On the player's next beat.
+    Beat(MusicId),
+    /// On the first beat of the player's next bar.
+    Bar(MusicId),
+    /// At the end of the player's track: a looped track's loop end (each time round), or
+    /// where an unlooped one ends.
+    End(MusicId),
 }
 
 /// What a transport command does.
@@ -171,6 +191,35 @@ pub enum MusicAction {
         seconds: f32,
         curve: FadeCurve,
     },
+    /// Fades a player's gain to `gain` over `seconds` (at least the ramp time; at once while
+    /// it is stopped). Two players faded opposite ways are a crossfade.
+    Gain {
+        player: MusicId,
+        gain: Gain,
+        seconds: f32,
+        curve: FadeCurve,
+    },
+    /// Fades one stem of a player. The stem keeps playing silently at a gain of 0, so it
+    /// comes back in at the playhead.
+    StemGain {
+        player: MusicId,
+        stem: u8,
+        gain: Gain,
+        seconds: f32,
+        curve: FadeCurve,
+    },
+}
+
+impl MusicAction {
+    /// The player it acts on.
+    pub fn player(&self) -> MusicId {
+        match *self {
+            MusicAction::Play { player }
+            | MusicAction::Stop { player, .. }
+            | MusicAction::Gain { player, .. }
+            | MusicAction::StemGain { player, .. } => player,
+        }
+    }
 }
 
 /// A gain that moves to a target along a [`FadeCurve`] over a number of frames, then holds.
@@ -266,10 +315,40 @@ pub(crate) struct MusicPlayer {
     /// The playhead in the track.
     position: u64,
     track: MusicTrack,
+    /// The player's own gain, and each stem's.
+    gain: Fader,
+    stem_gains: Vec<Fader>,
+    /// Frames played of this track, loops and all.
+    played: u64,
+    /// The track's beat in frames (0: no grid).
+    beat_frames: f64,
+    sample_rate: u32,
+    /// Commands waiting for this player's beat, bar or end.
+    cues: Vec<Cue>,
+    /// The player stopped or changed track: its waiting commands should go now.
+    release: bool,
+}
+
+/// A command waiting for a player to have played `at` frames of its track.
+#[derive(Clone, Copy, Debug)]
+struct Cue {
+    at: u64,
+    action: MusicAction,
+}
+
+/// What became of a quantized command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cued {
+    /// It waits on the player.
+    Waiting,
+    /// There is nothing to wait for (the player is stopped, or has no grid): apply it now.
+    Now,
+    /// Too many commands wait on the player already.
+    Full,
 }
 
 impl MusicPlayer {
-    pub(crate) fn new(bus: u16, stems: usize, ring_frames: usize) -> MusicPlayer {
+    pub(crate) fn new(bus: u16, stems: usize, ring_frames: usize, sample_rate: u32) -> MusicPlayer {
         let frame_samples = 2 * stems;
         MusicPlayer {
             bus,
@@ -286,7 +365,142 @@ impl MusicPlayer {
             taken: 0,
             position: 0,
             track: MusicTrack::unlooped(),
+            gain: Fader::new(1.0),
+            stem_gains: vec![Fader::new(1.0); stems],
+            played: 0,
+            beat_frames: 0.0,
+            sample_rate,
+            cues: Vec::with_capacity(MOST_CUES),
+            release: false,
         }
+    }
+
+    /// Fades the player's gain; at once if it isn't playing.
+    pub(crate) fn set_gain(&mut self, gain: f32, frames: u64, curve: FadeCurve) {
+        let frames = if self.playing { frames } else { 0 };
+        self.gain.set(gain, frames, curve);
+    }
+
+    /// Fades one stem's gain; at once if the player isn't playing. False if it has no such
+    /// stem.
+    pub(crate) fn set_stem_gain(
+        &mut self,
+        stem: usize,
+        gain: f32,
+        frames: u64,
+        curve: FadeCurve,
+    ) -> bool {
+        let frames = if self.playing { frames } else { 0 };
+        match self.stem_gains.get_mut(stem) {
+            Some(fader) => {
+                fader.set(gain, frames, curve);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Grid point `n` of a grid with `unit` frames between points.
+    fn grid_point(&self, unit: f64, n: u64) -> u64 {
+        self.track.first_beat as u64 + libm::round(n as f64 * unit) as u64
+    }
+
+    /// The first grid point after `position` (`or_at`: at or after it).
+    fn next_point(&self, unit: f64, position: u64, or_at: bool) -> u64 {
+        let first = self.track.first_beat as u64;
+        let mut n = if position > first {
+            libm::floor((position - first) as f64 / unit) as u64
+        } else {
+            0
+        };
+        // The estimate can be one out either way, from rounding.
+        let before = |point: u64| point < position || (!or_at && point == position);
+        while n > 0 && !before(self.grid_point(unit, n - 1)) {
+            n -= 1;
+        }
+        while before(self.grid_point(unit, n)) {
+            n += 1;
+        }
+        self.grid_point(unit, n)
+    }
+
+    /// How many frames this player has to play before `when` comes, or `None` if there is
+    /// nothing to wait for. `u64::MAX` waits for the stream's end, whenever that is.
+    fn frames_until(&self, when: MusicWhen) -> Option<u64> {
+        if !self.playing {
+            return None;
+        }
+        let position = self.position;
+        let end = self.track.end as u64;
+        let unit = match when {
+            MusicWhen::Now => return None,
+            MusicWhen::End(_) => {
+                return match end {
+                    0 => Some(u64::MAX),
+                    _ if position < end => Some(end - position),
+                    _ => None,
+                };
+            }
+            MusicWhen::Beat(_) => self.beat_frames,
+            MusicWhen::Bar(_) => self.beat_frames * self.track.beats_per_bar as f64,
+        };
+        // A grid finer than a frame is no grid.
+        if unit.is_nan() || unit < 1.0 {
+            return None;
+        }
+        let point = self.next_point(unit, position, false);
+        if self.track.looped && position < end && point >= end {
+            // The loop's end comes first: count on from its start.
+            let start = self.track.start as u64;
+            let after = self.next_point(unit, start, true);
+            let extra = if after < end { after - start } else { 0 };
+            return Some(end - position + extra);
+        }
+        Some(point - position)
+    }
+
+    /// Makes a command wait for this player's next beat, bar or end.
+    pub(crate) fn cue(&mut self, when: MusicWhen, action: MusicAction) -> Cued {
+        let Some(frames) = self.frames_until(when) else {
+            return Cued::Now;
+        };
+        if self.cues.len() >= MOST_CUES {
+            return Cued::Full;
+        }
+        self.cues.push(Cue {
+            at: self.played.saturating_add(frames),
+            action,
+        });
+        Cued::Waiting
+    }
+
+    /// Takes one waiting command that comes due within the next `within` frames this player
+    /// will play, with how many frames from now. A player that is stopped, or whose ring
+    /// doesn't hold the frames up to that point, keeps its commands.
+    pub(crate) fn take_due(&mut self, within: u64) -> Option<(u64, MusicAction)> {
+        if !self.playing {
+            return None;
+        }
+        let buffered = (self.held / self.frame_samples) as u64;
+        let played = self.played;
+        let index = self.cues.iter().position(|cue| {
+            let frames = cue.at.saturating_sub(played);
+            frames < within && frames <= buffered
+        })?;
+        let cue = self.cues.remove(index);
+        Some((cue.at.saturating_sub(played), cue.action))
+    }
+
+    /// Takes one waiting command of a player that stopped or changed track.
+    pub(crate) fn take_released(&mut self) -> Option<MusicAction> {
+        if !self.release {
+            return None;
+        }
+        if self.cues.is_empty() {
+            self.release = false;
+            return None;
+        }
+        Some(self.cues.remove(0).action)
     }
 
     pub(crate) fn playing(&self) -> bool {
@@ -324,7 +538,14 @@ impl MusicPlayer {
         self.ended = false;
         self.starved = false;
         self.position = 0;
+        self.played = 0;
+        self.beat_frames = if track.bpm > 0.0 {
+            60.0 * self.sample_rate as f64 / track.bpm as f64
+        } else {
+            0.0
+        };
         self.track = track;
+        self.release = true;
         true
     }
 
@@ -400,6 +621,7 @@ impl MusicPlayer {
     fn halt(&mut self) {
         self.playing = false;
         self.stopping = false;
+        self.release = true;
         self.flush();
     }
 
@@ -440,19 +662,21 @@ impl MusicPlayer {
                 self.fade += 1;
             }
             let (mut left, mut right) = (0.0f32, 0.0f32);
-            for stem in 0..self.frame_samples / 2 {
+            for (stem, stem_gain) in self.stem_gains.iter_mut().enumerate() {
                 let at = (self.read + 2 * stem) % capacity;
-                left += self.ring[at] as f32 / 32_768.0;
-                right += self.ring[(at + 1) % capacity] as f32 / 32_768.0;
+                let gain = stem_gain.next();
+                left += self.ring[at] as f32 / 32_768.0 * gain;
+                right += self.ring[(at + 1) % capacity] as f32 / 32_768.0 * gain;
             }
             self.read = (self.read + self.frame_samples) % capacity;
             self.held -= self.frame_samples;
             self.taken += 1;
+            self.played += 1;
             self.position += 1;
             if self.track.looped && self.position == self.track.end as u64 {
                 self.position = self.track.start as u64;
             }
-            let mut gain = self.transport.next();
+            let mut gain = self.transport.next() * self.gain.next();
             if ramp > 0 {
                 gain *= self.fade as f32 / ramp as f32;
             }
@@ -512,6 +736,12 @@ pub trait MusicSource {
 /// The game thread's side of a music stream: it reads a [`MusicSource`] ahead and queues the
 /// frames for a player, keeping the ring as full as it can within a budget of frames a call
 /// (so decoding can be sliced across the game's frames, as M16's loading is).
+///
+/// **Loops** (M3B-Q2 (b)) are made here: on reaching the track's `end` the feeder seeks the
+/// source back to `start`, so every pass is exactly `end - start` frames and the seam is
+/// sample-exact. With a crossfade set, the frames after `end` (the old pass's tail) are mixed
+/// under the first frames of the new pass: the tail fades out as the new pass fades in. A
+/// source that ends before the loop's end just ends.
 pub struct MusicFeeder {
     player: MusicId,
     frame_samples: usize,
@@ -523,6 +753,14 @@ pub struct MusicFeeder {
     pending_at: usize,
     source_done: bool,
     end_sent: bool,
+    track: MusicTrack,
+    /// The track position of the next frame to read.
+    position: u64,
+    crossfade: u32,
+    curve: FadeCurve,
+    /// The old pass's frames past the loop's end, and how many of them have been mixed in.
+    tail: Vec<i16>,
+    tail_at: usize,
 }
 
 impl MusicFeeder {
@@ -538,7 +776,20 @@ impl MusicFeeder {
             pending_at: 0,
             source_done: false,
             end_sent: false,
+            track: MusicTrack::unlooped(),
+            position: 0,
+            crossfade: 0,
+            curve: FadeCurve::EqualPower,
+            tail: Vec::new(),
+            tail_at: 0,
         }
+    }
+
+    /// Sets the crossfade at a loop's seam: `frames` frames (0 for none), along `curve`. It
+    /// applies from the next seam.
+    pub fn crossfade(&mut self, frames: u32, curve: FadeCurve) {
+        self.crossfade = frames;
+        self.curve = curve;
     }
 
     /// Starts a new piece on the player: the graph empties the ring and takes the track's
@@ -557,6 +808,10 @@ impl MusicFeeder {
             self.pending_at = 0;
             self.source_done = false;
             self.end_sent = false;
+            self.track = track;
+            self.position = 0;
+            self.tail.clear();
+            self.tail_at = 0;
         }
         sent
     }
@@ -568,7 +823,7 @@ impl MusicFeeder {
 
     /// Reads up to `most_frames` frames from the source, as far as the ring has room, and
     /// queues them. `taken` is the player's count from the [`MusicMeter`]. Returns the frames
-    /// queued by this call.
+    /// queued by this call. (A crossfade's tail is read whole at the seam, over the budget.)
     pub fn pump(
         &mut self,
         source: &mut dyn MusicSource,
@@ -604,7 +859,13 @@ impl MusicFeeder {
                 .div_ceil(self.frame_samples as u64)
                 .saturating_sub(taken);
             let room = self.ring_frames.saturating_sub(in_ring);
-            let want = room.min((most_frames - read) as u64) as usize;
+            let mut want = room.min((most_frames - read) as u64);
+            let looped = self.track.looped && self.track.end > self.track.start;
+            if looped {
+                // Read no further than the loop's end.
+                want = want.min((self.track.end as u64).saturating_sub(self.position));
+            }
+            let want = want as usize;
             if want == 0 {
                 break;
             }
@@ -614,8 +875,53 @@ impl MusicFeeder {
             let got = source.read(&mut self.pending).min(want);
             self.pending.truncate(got * self.frame_samples);
             self.source_done = got < want;
+            self.mix_tail();
+            self.position += got as u64;
             read += got;
+            if looped && !self.source_done && self.position >= self.track.end as u64 {
+                self.turn(source);
+            }
         }
         queued / self.frame_samples
+    }
+
+    /// At the loop's end: keeps the tail for the crossfade and goes back to the loop's start.
+    fn turn(&mut self, source: &mut dyn MusicSource) {
+        self.tail.clear();
+        self.tail_at = 0;
+        if self.crossfade > 0 {
+            // Frames the source doesn't have past the loop's end stay silent.
+            self.tail
+                .resize(self.crossfade as usize * self.frame_samples, 0);
+            source.read(&mut self.tail);
+        }
+        source.seek(self.track.start as u64);
+        self.position = self.track.start as u64;
+    }
+
+    /// Mixes the old pass's tail under the frames just read into `pending`.
+    fn mix_tail(&mut self) {
+        let total = self.tail.len() / self.frame_samples;
+        if self.tail_at >= total {
+            return;
+        }
+        let frames = (self.pending.len() / self.frame_samples).min(total - self.tail_at);
+        for i in 0..frames {
+            let t = (self.tail_at + i) as f64 / total as f64;
+            let (fade_in, fade_out) = match self.curve {
+                FadeCurve::Linear => (t, 1.0 - t),
+                FadeCurve::EqualPower => {
+                    let angle = t * std::f64::consts::FRAC_PI_2;
+                    (libm::sin(angle), libm::cos(angle))
+                }
+            };
+            for s in 0..self.frame_samples {
+                let head = &mut self.pending[i * self.frame_samples + s];
+                let tail = self.tail[(self.tail_at + i) * self.frame_samples + s];
+                let mixed = *head as f64 * fade_in + tail as f64 * fade_out;
+                *head = libm::round(mixed).clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+            }
+        }
+        self.tail_at += frames;
     }
 }

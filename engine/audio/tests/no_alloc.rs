@@ -378,3 +378,72 @@ fn music_streams_never_allocate() {
     assert_eq!(graph.stats().invalid, 0);
     assert_eq!(sender.dropped(), 0);
 }
+
+/// Part B step 7: stem and player fades, and commands waiting on a beat, a bar and a loop's
+/// end, stay allocation-free.
+#[test]
+fn quantized_music_commands_and_fades_never_allocate() {
+    use engine_audio::{FadeCurve, MusicAction, MusicDesc, MusicId, MusicTrack, MusicWhen};
+    let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
+    config.music = vec![
+        MusicDesc::new("a", "master").stems(2).ring_seconds(0.5),
+        MusicDesc::new("b", "master").ring_seconds(0.5),
+    ];
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let (a, b) = (MusicId(0), MusicId(1));
+    let (producer, mut consumer) = command_queue(2048);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+    let frames: Vec<i16> = (0..4 * 6000).map(|i| (i % 3000) as i16).collect();
+
+    let allocations = counted(|| {
+        // A beat every 500 frames, bars of two, looping every 2000.
+        let bpm = 60.0 * 48_000.0 / 500.0;
+        sender.send(
+            Command::MusicTrack {
+                player: a,
+                track: MusicTrack::looped(0, 2000).grid(bpm, 2, 0),
+            },
+            None,
+        );
+        sender.music_write(a, &frames);
+        sender.send(
+            Command::MusicTrack {
+                player: b,
+                track: MusicTrack::unlooped(),
+            },
+            None,
+        );
+        sender.music_write(b, &frames[..8000]);
+        let play = |player| MusicAction::Play { player };
+        let fade = |player, to: f32| MusicAction::Gain {
+            player,
+            gain: Gain::linear(to),
+            seconds: 0.01,
+            curve: FadeCurve::EqualPower,
+        };
+        let stem = MusicAction::StemGain {
+            player: a,
+            stem: 1,
+            gain: Gain::SILENT,
+            seconds: 0.02,
+            curve: FadeCurve::Linear,
+        };
+        let mut send = |when, action, at| sender.send(Command::Music { when, action }, Some(at));
+        send(MusicWhen::Now, play(a), 0);
+        send(MusicWhen::Beat(a), stem, 10);
+        send(MusicWhen::Bar(a), play(b), 20);
+        send(MusicWhen::Bar(a), fade(a, 0.0), 20);
+        send(MusicWhen::End(a), fade(a, 1.0), 1200);
+        send(MusicWhen::End(b), fade(b, 0.5), 1500);
+        for _ in 0..12 {
+            graph.drain(&mut consumer);
+            graph.render(&mut out);
+        }
+    });
+    assert_eq!(allocations, 0, "the music player allocated");
+    assert!(graph.music_playing(b), "the bar came");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(graph.stats().dropped, 0);
+    assert_eq!(sender.dropped(), 0);
+}
