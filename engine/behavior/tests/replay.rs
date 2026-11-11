@@ -249,7 +249,19 @@ fn run() -> Vec<(u32, u64)> {
 }
 
 // GOLDEN: record on first run (native, then check the wasm build reaches the same values).
-const GOLDEN: [u64; 11] = [0; 11];
+const GOLDEN: [u64; 11] = [
+    0x19cc0f346f6be756,
+    0x681d64574bc07475,
+    0x4f9040d92e0607a6,
+    0xe23f91650174da9d,
+    0x47632bc6b6331a44,
+    0x6f6bed0d53bff69d,
+    0x379e8617366e20b4,
+    0x555b268b515c6143,
+    0xf57f45855b0969ce,
+    0x96274bf29ff0c7b0,
+    0x78de70673f4dbf5a,
+];
 
 #[test]
 fn the_herd_replay_matches_its_golden_hashes() {

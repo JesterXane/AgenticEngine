@@ -192,7 +192,19 @@ fn run() -> Vec<(u32, u64)> {
 }
 
 // GOLDEN: record on first run (native, then check the wasm build reaches the same values).
-const GOLDEN: [u64; 11] = [0; 11];
+const GOLDEN: [u64; 11] = [
+    0x55ccb1d26284281b,
+    0xb91c2fab9710af8d,
+    0x8f8d84a5ab174818,
+    0xaa852de7e250d064,
+    0x031f074b73729809,
+    0x04df5679132dbae6,
+    0x5eaabd1eedd449c5,
+    0x2d546727bcf26fd1,
+    0xcf99a3c2a81ac8e0,
+    0x8dd1a3bbe7c33262,
+    0xa5c4f99e898cc1fb,
+];
 
 #[test]
 fn the_kitchen_replay_matches_its_golden_hashes() {

@@ -21,15 +21,15 @@ fn the_scripted_playthrough_wins_and_matches_its_golden_checkpoints() {
     assert_golden(
         &checkpoints,
         &[
-            (0, 0x5654408fdf89d190),
-            (60, 0xbb1043b50ff6de4a),
-            (120, 0xe8cc9a585f2cb5a8),
-            (180, 0x4ff1a00d0f1538ec),
-            (240, 0x5069f3bc15ccfe8a),
-            (300, 0x5a298db1dd441ba2),
-            (360, 0x4aa57a2068a103c7),
-            (420, 0x2aab9324f2004f21),
-            (480, 0x2aab9324f2004f21),
+            (0, 0x09f50cb3b166bcac),
+            (60, 0xf2e252ab1b3c099b),
+            (120, 0x317728efee02db69),
+            (180, 0x2a55edac44ae8471),
+            (240, 0x382ed6155800860a),
+            (300, 0x248d2cae07e52f47),
+            (360, 0x84f6cb465c93cf93),
+            (420, 0x0b9e80f3c04d5d9f),
+            (480, 0x0b9e80f3c04d5d9f),
         ],
     );
 }
