@@ -6,7 +6,7 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
 
-From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Not run: the WebAssembly builds of any of these tests.
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -325,9 +325,9 @@ Tests: `engine/minds/tests/gossip.rs`.
 | The spec's method | What stands for it |
 | --- | --- |
 | `percepts(npc, out)` | the `Percepts` component, filled by `perceive` |
-| `affordances_near(npc, out)` | the `Affordances` resource and the kinds of what an NPC perceives; candidates are gathered at step 10 |
+| `affordances_near(npc, out)` | the `Affordances` resource and the kinds of what an NPC perceives; `decide` gathers the candidates |
 | `region_of(e)` | the `Whereabouts` component, which the game writes |
-| `apply(npc, step)` | an intent component the game reads and reports on, step 10 |
+| `apply(npc, step)` | the `Intent` component, which the game reads and reports on |
 | `game_time()` (proposed) | the `GameTime` resource, which the game writes |
 | `occluded(from, to)` (proposed) | not needed while perception is by region; it comes with M13 |
 | `player_state(out)` (proposed) | the `Player` tag on a player's entity, which is perceived like anything else. What more of a player's state NPCs read is **Open** |
@@ -380,6 +380,76 @@ Tests: `engine/minds/tests/gossip.rs`.
 **Not built:** preconditions, kind properties and effects on a target's state (the planner, Phase 3); affordances offered by a region; episodes from events (step 12); the 32 features per percept the encoder reads (Phase 2); sight and hearing (M13).
 
 Tests: `engine/minds/tests/senses.rs`, `tests/events.rs` and `tests/affordances.rs`.
+
+## The decision layer (`engine-minds`, `decisions`, `routes`, Phase 0 step 10)
+
+**Decided** Nov 11 (`DECISIONS.md`, "Living Minds decisions, step 10", which holds both rules as the owner approved them). harvest-1621's diner choices are this part. This is the hand-written reference mind that the networks later imitate.
+
+**An intent is an affordance's action.** A candidate is an affordance paired with a perceived entity whose kind offers it. An NPC picks an action, then a target: the spec's two layers of sampling.
+
+**Data.**
+- **`appeal`,** an optional section of each affordance: `base`, a constant pull; `moods` and `traits`, the pull of each named one, multiplied by its level; `trust`, `affection` and `fear`, multiplied by the doer's regard for the target. A weight is any number.
+- **`DecisionSettings::parse(text)`,** the `decisions` document, every value required:
+
+| Value | Range | Meaning |
+| --- | --- | --- |
+| `need` | any | the weight of what an affordance does for the doer's drives |
+| `idle_score` | any | the score of doing nothing |
+| `idle_seconds` | above 0 | how long doing nothing lasts |
+| `intent_temperature` | above 0 | the spec starts this at 0.5 |
+| `target_temperature` | above 0 | the spec starts this at 0.8 |
+| `place` | any | the weight of the feeling about a destination |
+| `travel` | 0 or more | the weight of a route's cost |
+| `fear_detour` | 0 or more | how much fear of a region adds to the cost of passing through it |
+| `seconds_per_cost` | 0 or more | how long one unit of travel cost takes |
+
+- **`homes`,** an optional section of the start document: `"homes": { "bakery": "market" }`, the region a named entity is usually found in. `EntityNumbers::home(number)` and `kind_id(number)` read it back.
+
+**The score** of doing affordance A with target T (`score`):
+
+> `appeal.base` + `need` × Σ over drives (A's change × (1 − the drive's level)) + Σ over moods (appeal × level) + Σ over traits (appeal × level) + `appeal.trust` × trust(T) + `appeal.affection` × affection(T) + `appeal.fear` × fear(T)
+
+A drive change counts by how unmet the drive is: food matters to the hungry, and losing food matters to them too. A part an NPC lacks adds nothing.
+
+**Candidates.**
+- **Nearby** (`nearby`): each thing among the NPC's percepts, with each affordance its kind offers. The 32 highest-scoring are kept (`MAX_CANDIDATES`, the spec's cap).
+- **Idle** (`idle`) is always one, at `idle_score`.
+- **Journeys** (`journeys`): one for every region the NPC knows of, other than its own, that links lead to. They share one built-in action, "go".
+    - **A route** (`route`) is the cheapest way by links, where entering a region costs the link's cost × (1 + `fear_detour` × the NPC's fear of it), fear being how far below 0 its feeling is. So a route bends around a feared place. It is found with `engine_behavior::path::astar`, with costs counted in thousandths.
+    - **Hope** is the best score the NPC would get there now, among the affordances offered by named entities it knows of whose home is that region. It is 0 if it knows of nothing there, and never below 0.
+    - **A journey's score** is hope + `place` × the feeling about the destination − `travel` × the route's cost.
+    - This is the spec's open question on distant targets, answered: they come from what the NPC knows. Nothing is added to the mind block.
+
+**Choosing** (`choose`).
+1. **Intent:** each action name among the candidates, idle and "go" included, is weighed by its best candidate's score: chance ∝ e^(score ÷ `intent_temperature`). One draw from the NPC's stream. More targets don't make an action likelier, and two kinds offering an action of one name are one intent.
+2. **Target:** among that action's candidates, chance ∝ e^(score ÷ `target_temperature`). One draw.
+
+No draw is made where there is only one to choose from. `intent_chances` gives the first layer's distribution, which is what the harness will compare across runs and tiers, and `target_chances` the second's.
+
+**Doing.**
+- **`Intent`** is the component a game reads. `doing()` is `Undecided`, `Idle { until }`, `Acting { affordance, target, since }` or `Going { to, next, since, seconds }`. It is the spec's commitment, within its 64 bytes.
+- **`decide`** chooses for every awake NPC that is undecided. An NPC decides again only when it finishes, so how often it is ticked doesn't change how often it chooses.
+- **The game reports** with `intent.report(Outcome::Done)` or `Outcome::Failed`. For a journey, the game moves the NPC to `next`, sets its `Whereabouts`, and reports done.
+- **`act`** ends what is finished and leaves the NPC undecided. On done, an affordance's effects are applied, with the NPC's drives and moods settled to the present first. Idling always ends by the clock, and a report on it is ignored. An action whose target has been despawned fails.
+- **`finish_on_time`** is the ready-made timer: it reports an action done when its affordance's seconds are up, and when a walk's time is up (the link's cost × `seconds_per_cost`) it moves the NPC to the next region and reports arrival. On arrival the NPC decides afresh.
+- **Order in a schedule:** `finish_on_time`, then whatever settles feelings and fills percepts, then `act`, then `decide`. The ECS refuses a schedule that leaves the clashing ones unordered. `tests/decisions_systems.rs` builds the whole loop.
+
+**My judgment, not asked:**
+- **Among equal scores,** candidates keep the order they were found in: the earlier percept, then the earlier affordance. Journeys are in region order.
+- **The 32-candidate cap** applies to nearby candidates. Journeys aren't counted against it.
+- **A route may pass through a region the NPC hasn't heard of.** Only the destination has to be known. It learns the regions it walks through, by perceiving.
+- **Hope and regard:** `decide` looks up the entity that stands for a number among entities with a `WorldNumber`, so an NPC's regard for a named NPC counts toward its hope of finding them. With no such entity, it hopes as of a stranger.
+- **`decide` reads drives and moods as last settled.** A schedule should settle feelings before it.
+- **A failed action** has no consequence of its own. **A journey reported failed** leaves the NPC where it is, undecided.
+
+**Known limits:**
+- **Homes are fixed data.** An NPC hopes to find a named thing where the data says it usually is, wherever it really is now.
+- **An NPC walking a route decides afresh at each region,** so it may turn back if something there scores higher.
+- **`decide` builds its candidates in vectors on each choice,** and finds an entity for a number by scanning. Step 14 measures it.
+
+**Not built:** the planner turning a goal into several steps (Phase 3); preconditions; a mood or other consequence of failure; the intent distribution kept for the inspector (step 15).
+
+Tests: `engine/minds/tests/decisions_data.rs`, `decisions_choice.rs`, `decisions_routes.rs` and `decisions_systems.rs`.
 
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 

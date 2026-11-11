@@ -13,6 +13,7 @@ pub use crate::choice::{
     Action, Candidate, Choice, Doer, MAX_CANDIDATES, choose, idle, intent_chances, nearby, score,
     target_chances,
 };
+pub use crate::intent::{Doing, Intent, Outcome, act, decide, finish_on_time};
 
 /// The decisions document: a game's own values for how its NPCs choose. A resource.
 ///

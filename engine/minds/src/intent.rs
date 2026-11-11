@@ -1,0 +1,346 @@
+//! What an NPC is doing, and the systems that choose it and finish it.
+//!
+//! Decided Nov 11 (`DECISIONS.md`, "Living Minds decisions, step 10"):
+//! - **[`Intent`]** is the component a game reads: what the NPC is doing, with what, since when.
+//! - **[`decide`]** chooses for every awake NPC that has nothing in hand. An NPC decides again only
+//!   when it finishes, so how often it is ticked doesn't change how often it chooses.
+//! - **The game carries an action out and reports** done or failed with [`Intent::report`].
+//!   **[`act`]** then applies the affordance's effects on done, with the NPC's feelings settled to
+//!   the present first. Idling always ends by the clock, and an action whose target is gone fails.
+//! - **[`finish_on_time`]** is a ready-made timer: it reports an action done when its seconds are
+//!   up, and moves a travelling NPC to the next region. The headless harness needs it, and a
+//!   simple game can use it as it is.
+//!
+//! Everything here is re-exported from [`crate::decisions`].
+
+use engine_ecs::component::Component;
+use engine_ecs::entity::Entity;
+use engine_ecs::query::{Has, Query};
+use engine_ecs::schedule::Res;
+use engine_ecs::signal::Asleep;
+
+use crate::affordances::{AffordanceId, Affordances};
+use crate::choice::{Choice, Doer, choose, idle, nearby};
+use crate::data::FeelingsSchema;
+use crate::decisions::DecisionSettings;
+use crate::entropy::{Entropy, NpcStream};
+use crate::feelings::{Drives, GameTime, Moods, SettledAt, Traits, settle_to};
+use crate::geography::{Geography, RegionId};
+use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
+use crate::places::{PlaceFeelings, Whereabouts};
+use crate::relationships::Relationships;
+use crate::routes::{Surroundings, Traveller, journeys};
+use crate::senses::Percepts;
+
+/// What an NPC is doing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Doing {
+    /// Nothing in hand: [`decide`] will choose.
+    Undecided,
+    /// Nothing, until game time `until`.
+    Idle { until: f64 },
+    /// An affordance with the entity that offers it, since game time `since`.
+    Acting {
+        affordance: AffordanceId,
+        target: Entity,
+        since: f64,
+    },
+    /// Travelling to `to`, by way of `next`, the next region on the route. `seconds` is how long
+    /// the walk to `next` takes.
+    Going {
+        to: RegionId,
+        next: RegionId,
+        since: f64,
+        seconds: f64,
+    },
+}
+
+/// How an action ended, as the game reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// It was carried out. An affordance's effects then apply; a traveller has arrived at `next`,
+    /// and the game has moved it there.
+    Done,
+    /// It couldn't be carried out. Nothing applies.
+    Failed,
+}
+
+/// What an NPC is doing, and how it ended once the game has said. A component.
+///
+/// This is the spec's commitment, within its 64 bytes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Intent {
+    doing: Doing,
+    outcome: Option<Outcome>,
+}
+
+impl Component for Intent {}
+
+impl Default for Intent {
+    /// Nothing in hand.
+    fn default() -> Self {
+        Intent {
+            doing: Doing::Undecided,
+            outcome: None,
+        }
+    }
+}
+
+impl Intent {
+    /// What the NPC is doing.
+    pub fn doing(&self) -> Doing {
+        self.doing
+    }
+
+    /// How the action in hand ended, if the game has reported and [`act`] hasn't yet run.
+    pub fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+
+    /// The game reports how the action in hand ended. Ignored unless the NPC is acting or going:
+    /// there is nothing to report on while it idles or is undecided.
+    pub fn report(&mut self, outcome: Outcome) {
+        if matches!(self.doing, Doing::Acting { .. } | Doing::Going { .. }) {
+            self.outcome = Some(outcome);
+        }
+    }
+
+    fn start(&mut self, doing: Doing) {
+        self.doing = doing;
+        self.outcome = None;
+    }
+}
+
+/// An NPC as [`decide`] reads it: its intent and stream, where it is and what it perceives, and
+/// whichever parts it has that a score reads.
+type Decider<'a> = (
+    (
+        &'a mut Intent,
+        &'a mut NpcStream,
+        &'a Whereabouts,
+        &'a Percepts,
+    ),
+    (Option<&'a Drives>, Option<&'a Moods>, Option<&'a Traits>),
+    (
+        Option<&'a Relationships>,
+        Option<&'a PlaceFeelings>,
+        Option<&'a KnownEntities>,
+    ),
+);
+
+/// Chooses what every awake NPC with nothing in hand does next: the reference mind.
+///
+/// A game adds it to a step phase, in the decisions set, after [`act`] and after whatever fills
+/// [`Percepts`] and settles feelings: `decide.in_set(Part::Decisions.set_name()).after("act")`.
+/// It needs the [`GameTime`], [`DecisionSettings`], [`Affordances`], [`Geography`],
+/// [`EntityNumbers`] and [`Entropy`] resources. An NPC needs [`Intent`], [`NpcStream`],
+/// [`Whereabouts`] and [`Percepts`]. The parts a score reads are each optional; without
+/// [`KnownEntities`] an NPC has nowhere to go.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a system's parameters say what it touches, and the ECS allows eight"
+)]
+pub fn decide(
+    time: Res<GameTime>,
+    settings: Res<DecisionSettings>,
+    affordances: Res<Affordances>,
+    geography: Res<Geography>,
+    numbers: Res<EntityNumbers>,
+    entropy: Res<Entropy>,
+    mut numbered: Query<(Entity, &WorldNumber, Has<Asleep>)>,
+    mut npcs: Query<Decider<'_>>,
+) {
+    let now = time.seconds;
+    if now.is_nan() {
+        return;
+    }
+    // The entity that stands for each number, so regard for a named NPC can count toward hope.
+    let mut entities: Vec<(EntityNumber, Entity)> = Vec::new();
+    numbered.for_each(|(entity, number, _asleep)| entities.push((number.0, entity)));
+    let entity_of = |number: EntityNumber| {
+        entities
+            .iter()
+            .find(|&&(known, _)| known == number)
+            .map(|&(_, entity)| entity)
+    };
+    let surroundings = Surroundings {
+        geography: &geography,
+        numbers: &numbers,
+        affordances: &affordances,
+        time: geography.at(now),
+    };
+
+    npcs.for_each(
+        |((intent, stream, whereabouts, percepts), feelings, others)| {
+            if intent.doing != Doing::Undecided {
+                return;
+            }
+            let (drives, moods, traits) = feelings;
+            let (relationships, places, known) = others;
+            let doer = Doer {
+                drives,
+                moods,
+                traits,
+                relationships,
+            };
+            let here = whereabouts.0;
+            let mut candidates = vec![idle(&settings)];
+            candidates.extend(nearby(percepts, &affordances, &doer, &settings));
+            if let Some(known) = known {
+                let traveller = Traveller {
+                    here,
+                    known,
+                    places,
+                };
+                candidates.extend(journeys(
+                    &traveller,
+                    &doer,
+                    &surroundings,
+                    &entity_of,
+                    &settings,
+                ));
+            }
+            let choice = choose(
+                &candidates,
+                &affordances,
+                &settings,
+                &mut entropy.rng(stream),
+            );
+            intent.start(match choice {
+                Choice::Idle => Doing::Idle {
+                    until: now + settings.idle_seconds,
+                },
+                Choice::Do { affordance, target } => Doing::Acting {
+                    affordance,
+                    target,
+                    since: now,
+                },
+                Choice::Go { to, next } => {
+                    let cost = geography
+                        .links(here)
+                        .iter()
+                        .find(|link| link.to == next)
+                        .map_or(0.0, |link| f64::from(link.cost));
+                    Doing::Going {
+                        to,
+                        next,
+                        since: now,
+                        seconds: cost * settings.seconds_per_cost,
+                    }
+                }
+            });
+        },
+    );
+}
+
+/// An NPC as [`act`] changes it.
+type Actor<'a> = (
+    &'a mut Intent,
+    Option<&'a mut SettledAt>,
+    Option<&'a mut Drives>,
+    Option<&'a mut Moods>,
+);
+
+/// Ends what is finished: idling whose time is up, an action the game has reported on, and an
+/// action whose target is gone. On done, an affordance's effects are applied, with the NPC's
+/// drives and moods settled to the present first. The NPC is then left undecided for [`decide`].
+///
+/// A game adds it to a step phase, in the decisions set, before [`decide`]. It needs the
+/// [`GameTime`], [`Affordances`] and [`FeelingsSchema`] resources. Because it writes drives and
+/// moods, a schedule that also holds `settle_feelings` needs an order between the two.
+pub fn act(
+    time: Res<GameTime>,
+    affordances: Res<Affordances>,
+    schema: Res<FeelingsSchema>,
+    alive: Query<(Entity, Has<Asleep>)>,
+    mut npcs: Query<Actor<'_>>,
+) {
+    let now = time.seconds;
+    if now.is_nan() {
+        return;
+    }
+    npcs.for_each(|(intent, settled, drives, moods)| match intent.doing {
+        Doing::Undecided => {}
+        Doing::Idle { until } => {
+            if now >= until {
+                intent.start(Doing::Undecided);
+            }
+        }
+        Doing::Acting {
+            affordance, target, ..
+        } => {
+            if alive.get(target).is_none() {
+                intent.start(Doing::Undecided);
+                return;
+            }
+            match intent.outcome {
+                None => {}
+                Some(Outcome::Failed) => intent.start(Doing::Undecided),
+                Some(Outcome::Done) => {
+                    let (mut drives, mut moods) = (drives, moods);
+                    if let Some(settled) = settled {
+                        settle_to(
+                            now,
+                            &schema,
+                            settled,
+                            drives.as_deref_mut(),
+                            moods.as_deref_mut(),
+                        );
+                    }
+                    if let Some(affordance) = affordances.get(affordance) {
+                        affordance.apply(drives, moods);
+                    }
+                    intent.start(Doing::Undecided);
+                }
+            }
+        }
+        Doing::Going { .. } => {
+            if intent.outcome.is_some() {
+                intent.start(Doing::Undecided);
+            }
+        }
+    });
+}
+
+/// A ready-made timer: reports an action done when its affordance's seconds are up, and, when a
+/// traveller's walk is over, moves it to the next region and reports its arrival.
+///
+/// Optional. A game that carries actions out itself leaves it out and calls [`Intent::report`].
+/// With it, add it before [`act`], and before whatever reads [`Whereabouts`]. It needs the
+/// [`GameTime`] and [`Affordances`] resources.
+pub fn finish_on_time(
+    time: Res<GameTime>,
+    affordances: Res<Affordances>,
+    mut npcs: Query<(&mut Intent, Option<&mut Whereabouts>)>,
+) {
+    let now = time.seconds;
+    if now.is_nan() {
+        return;
+    }
+    npcs.for_each(|(intent, whereabouts)| match intent.doing {
+        Doing::Acting {
+            affordance, since, ..
+        } => {
+            let seconds = affordances
+                .get(affordance)
+                .map_or(0.0, |affordance| affordance.seconds);
+            if now >= since + seconds {
+                intent.report(Outcome::Done);
+            }
+        }
+        Doing::Going {
+            next,
+            since,
+            seconds,
+            ..
+        } => {
+            if now >= since + seconds && intent.outcome.is_none() {
+                if let Some(whereabouts) = whereabouts {
+                    whereabouts.0 = next;
+                }
+                intent.report(Outcome::Done);
+            }
+        }
+        Doing::Undecided | Doing::Idle { .. } => {}
+    });
+}

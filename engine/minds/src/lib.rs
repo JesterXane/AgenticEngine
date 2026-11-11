@@ -23,6 +23,7 @@ pub mod events;
 pub mod feelings;
 pub mod geography;
 pub mod gossip;
+mod intent;
 pub mod known;
 mod part;
 pub mod places;
