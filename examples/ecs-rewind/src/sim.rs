@@ -210,7 +210,7 @@ pub fn wander(
     let step = clock.step;
     let pull = festival.on;
     walkers.for_each(|(id, pos, vel, stride)| {
-        if (step + u64::from(id.0) * 7) % TURN_EVERY == 0 {
+        if (step + u64::from(id.0) * 7).is_multiple_of(TURN_EVERY) {
             let (x, y) = heading(id.0, step);
             (vel.x, vel.y) = (x * stride.speed, y * stride.speed);
         }
@@ -272,7 +272,8 @@ pub fn trade_with(walkers: &mut Traders<'_, '_>, ledger: &mut Ledger) -> Vec<Ent
             for dy in -1..=1 {
                 for j in grid.get(&(cx + dx, cy + dy)).into_iter().flatten() {
                     let b = &all[*j];
-                    if *j > i && (a.2 - b.2).powi(2) + (a.3 - b.3).powi(2) < BUMP * BUMP {
+                    let (ex, ey) = (a.2 - b.2, a.3 - b.3);
+                    if *j > i && ex * ex + ey * ey < BUMP * BUMP {
                         pairs.push((i, *j));
                     }
                 }
@@ -744,7 +745,7 @@ impl Market {
         let done = self.clock.now_ns();
         let (walkers, goods) = read(&mut loaded);
         let hash_after = {
-            let shown = std::mem::replace(&mut self.shown, Some((loaded, 0)));
+            let shown = self.shown.replace((loaded, 0));
             let (kept_walkers, kept_goods) = (
                 std::mem::replace(&mut self.walkers, walkers),
                 std::mem::replace(&mut self.goods, goods),
