@@ -98,7 +98,9 @@ mod native {
             distance: Some(distance),
             ..flat
         };
+        // Turned and zoomed, the view looks 40 units left, so the torch isn't cut at the edge.
         let turned = View {
+            center: (center.0 - 40.0, 0.0),
             zoom: TURNED_ZOOM,
             rotation: TURN,
             ..flat
@@ -107,7 +109,7 @@ mod native {
             ("perspective", deep(PERSPECTIVE_DISTANCE), true, false),
             (
                 "perspective-dolly",
-                deep(PERSPECTIVE_DISTANCE * 0.65),
+                deep(PERSPECTIVE_DISTANCE * 0.45),
                 true,
                 false,
             ),
@@ -126,7 +128,7 @@ mod native {
             (
                 "water-line-turned",
                 View {
-                    center: (center.0, 60.0),
+                    center: (center.0 - 40.0, 60.0),
                     ..turned
                 },
                 false,
@@ -173,7 +175,7 @@ mod native {
             ("refraction-none", None),
             (
                 "refraction-heat",
-                Some((Distortion::heat_shimmer((200.0, 300.0), 5.0), rising)),
+                Some((Distortion::heat_shimmer((200.0, 300.0), 2.5), rising)),
             ),
             (
                 "refraction-glass",
@@ -185,8 +187,8 @@ mod native {
             ),
             (
                 "refraction-shockwave",
-                Distortion::shockwave(160.0, 14.0, 0.3, 1.0)
-                    .map(|d| (d, Transform::at(-170.0, 60.0))),
+                Distortion::shockwave(140.0, 30.0, 0.35, 1.0)
+                    .map(|d| (d, Transform::at(-200.0, 100.0))),
             ),
         ];
         for (name, preset) in presets {
@@ -205,6 +207,29 @@ mod native {
             let path = format!("{folder}/{name}.png");
             write(&path, block_on(read_rgba(&gpu, &target))?)?;
             println!("{path}");
+        }
+
+        // Glass is still and underwater rolls: each at three scene times 0.75 s apart.
+        for (name, preset) in [
+            ("glass", Distortion::glass((300.0, 200.0), 12.0)),
+            ("underwater", Distortion::underwater((300.0, 200.0), 10.0)),
+        ] {
+            for k in 0..3 {
+                let mut scene = diorama(GOLDEN_TIME);
+                scene.add(Pass::World, None, 60, Visual::Distortion(preset), across);
+                scene.teleport_time(GOLDEN_TIME + k as f64 * 0.75);
+                scene.teleport_view(View::new(center, 1.0));
+                renderer.render(
+                    &gpu,
+                    &scene.frame(1.0, VIEWPORT),
+                    VIEWPORT,
+                    &target,
+                    Color::BLACK,
+                );
+                let path = format!("{folder}/refraction-{name}-t{k}.png");
+                write(&path, block_on(read_rgba(&gpu, &target))?)?;
+                println!("{path}");
+            }
         }
         Ok(())
     }

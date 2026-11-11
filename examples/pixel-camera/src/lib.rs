@@ -25,8 +25,8 @@ pub const STEP: f64 = 1.0 / 60.0;
 /// The art, by texture id, with its size in art pixels.
 pub const BACKDROP: (TextureId, (f64, f64)) = (TextureId(1), (336.0, 192.0));
 pub const WALL: (TextureId, (f64, f64)) = (TextureId(2), (64.0, 64.0));
-pub const LANTERN: (TextureId, (f64, f64)) = (TextureId(3), (13.0, 60.0));
-pub const LAMPLIGHTER: (TextureId, (f64, f64)) = (TextureId(4), (49.0, 50.0));
+pub const LANTERN: (TextureId, (f64, f64)) = (TextureId(3), (18.0, 81.0));
+pub const LAMPLIGHTER: (TextureId, (f64, f64)) = (TextureId(4), (67.0, 67.0));
 
 /// The wall's top, where the figure and the lanterns stand.
 pub const GROUND: f64 = 24.0;
@@ -39,8 +39,11 @@ pub const PERIOD: f64 = 20.0;
 /// stays within (336 - 256) / 2 / (1 - 0.75) = 160 of the middle.
 pub const PARALLAX: f64 = 0.75;
 /// Where the lanterns stand along the wall, and the figure beside the middle one.
-pub const LANTERNS: [f64; 3] = [-120.0, 20.0, 160.0];
-pub const FIGURE: f64 = -12.0;
+pub const LANTERNS: [f64; 3] = [-120.0, 20.0, 140.0];
+pub const FIGURE: f64 = -30.0;
+/// Where the backdrop's bottom sits: its height below the view's top, so its top band (the
+/// night sky's darkest, starry rows) is in view and its bottom is behind the wall.
+pub const BACKDROP_BASE: f64 = BACKDROP.1.1 - VIEW.1 / 2.0;
 /// Where the wall's tiles run, left edge first: wide enough for the view at either end of the pan.
 pub const WALL_FROM: f64 = -320.0;
 pub const WALL_TILES: usize = 11;
@@ -119,13 +122,13 @@ pub fn scene(camera: f64) -> Scene {
             ..Finish::DEFAULT
         })
         .expect("a valid finish");
-    // The backdrop's bottom hides behind the wall; its top clears the view's.
+    // The backdrop's top meets the view's, so its starry band shows; its bottom hides behind the wall.
     scene.add(
         Pass::World,
         None,
         0,
         sprite(BACKDROP, (0.5, 1.0)),
-        at(camera * PARALLAX, GROUND + 40.0),
+        at(camera * PARALLAX, BACKDROP_BASE),
     );
     for k in 0..WALL_TILES {
         let x = WALL_FROM + k as f64 * WALL.1.0;

@@ -34,13 +34,13 @@ const SOURCES: [Source; 4] = [
     Source {
         name: "lamplighter",
         master: "character/lamplighter-1.png",
-        cell: 16,
+        cell: 12,
         crop: true,
     },
     Source {
         name: "street-lantern",
         master: "prop/street-lantern-1.png",
-        cell: 16,
+        cell: 12,
         crop: true,
     },
     Source {

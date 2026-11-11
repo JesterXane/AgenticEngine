@@ -3,8 +3,8 @@
 
 use engine_render::image::Image;
 use pixel_camera::{
-    BACKDROP, GROUND, LAMPLIGHTER, LANTERN, PARALLAX, PERIOD, REACH, VIEW, WALL, WALL_FROM,
-    WALL_TILES, camera_at, palette,
+    BACKDROP, BACKDROP_BASE, GROUND, LAMPLIGHTER, LANTERN, PARALLAX, PERIOD, REACH, VIEW, WALL,
+    WALL_FROM, WALL_TILES, camera_at, palette,
 };
 
 #[test]
@@ -44,6 +44,8 @@ fn the_backdrop_and_the_wall_cover_the_view_all_along_the_pan() {
         t += 0.05;
     }
     // Down: the backdrop's top clears the view's, and the wall reaches past its bottom.
-    assert!(GROUND + 40.0 - BACKDROP.1.1 <= -VIEW.1 / 2.0);
+    assert!(BACKDROP_BASE - BACKDROP.1.1 <= -VIEW.1 / 2.0);
+    // The backdrop's bottom is behind the wall.
+    const { assert!(BACKDROP_BASE >= GROUND) };
     assert!(GROUND + WALL.1.1 >= VIEW.1 / 2.0);
 }

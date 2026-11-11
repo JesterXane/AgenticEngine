@@ -517,14 +517,14 @@ pub fn grass_sway() -> Sway {
 pub const PERSPECTIVE_DISTANCE: f64 = 1000.0;
 
 /// The diorama's groups with depths, for a view with a distance (3b-C step 4): the far hills
-/// 300 units behind the playfield and the near rocks 150 in front, their art-directed parallax
+/// 300 units behind the playfield and the near rocks 80 in front, their art-directed parallax
 /// kept. The sky stays flat and still. The depths are my choice: under
-/// [`PERSPECTIVE_DISTANCE`] they draw the hills at 0.77 and the rocks at 1.18 of the playfield's
-/// scale.
+/// [`PERSPECTIVE_DISTANCE`] they draw the hills at 0.77 and the rocks at 1.09 of the playfield's
+/// scale, which keeps the rocks' top in view.
 pub fn perspective_groups() -> Vec<LayerGroup> {
     let mut groups = diorama_groups();
     groups[1].depth = Some(300.0);
-    groups[2].depth = Some(-150.0);
+    groups[2].depth = Some(-80.0);
     groups
 }
 
@@ -535,26 +535,35 @@ pub const TURNED_ZOOM: f64 = 1.35;
 /// The turned shots' camera roll, in radians (about 11.5 degrees).
 pub const TURN: f64 = 0.2;
 
-/// Adds the far hills mirrored on either side of the one wide sprite, for the perspective shots:
-/// a group behind the playfield draws smaller, so its view reaches past the sprite's ends.
-/// Mirrored, each copy meets the original edge to edge without a seam.
+/// Adds the far hills mirrored around the one wide sprite, for the perspective shots: a group
+/// behind the playfield draws smaller, so its view reaches past the sprite's ends and below its
+/// foot. Copies mirrored across on either side, and three mirrored upside down below, meet the
+/// original edge to edge without a seam.
 pub fn add_hills_cover(scene: &mut Scene) {
-    let width = HILLS_TEXELS.0 * 2.5;
-    for side in [-1.0, 1.0] {
-        let hills = sprite(HILLS, HILLS_TEXELS, 2.5, (0.5, 0.0), Color::WHITE);
-        let at = Transform {
-            translation: (side * width, -215.0),
-            rotation: 0.0,
-            scale: (-1.0, 1.0),
-        };
-        scene.add(Pass::World, None, FAR_LAYER, hills, at);
+    let (width, height) = (HILLS_TEXELS.0 * 2.5, HILLS_TEXELS.1 * 2.5);
+    let top = -215.0;
+    for column in [-1.0, 0.0, 1.0] {
+        let across = if column == 0.0 { 1.0 } else { -1.0 };
+        // Beside: the same height, mirrored across. Below: mirrored down too, so the copy's foot
+        // meets the original's (the quad runs up from its origin when flipped).
+        let beside = (column != 0.0).then_some(((column * width, top), (across, 1.0)));
+        let below = Some(((column * width, top + 2.0 * height), (across, -1.0)));
+        for (translation, scale) in [beside, below].into_iter().flatten() {
+            let hills = sprite(HILLS, HILLS_TEXELS, 2.5, (0.5, 0.0), Color::WHITE);
+            let at = Transform {
+                translation,
+                rotation: 0.0,
+                scale,
+            };
+            scene.add(Pass::World, None, FAR_LAYER, hills, at);
+        }
     }
 }
 
-/// Where the gate's water line lies: at the foot of the ground's grassy lip (12 to 28 units
-/// below its top), so the grass, the cart's wheels and the torch stand at the water's edge and
-/// reflect in it.
-pub const WATER_LINE: f64 = 176.0;
+/// Where the gate's water line lies: 14 units below the foot of the ground's grassy lip (12 to
+/// 28 units below its top), so a strip of bank stays between what stands on the ground and the
+/// water, which reflects them.
+pub const WATER_LINE: f64 = 192.0;
 /// The water's layer: over the ground, under the cart and the lights' layers.
 pub const WATER_LAYER: i32 = 1;
 
@@ -567,7 +576,7 @@ pub fn add_water_line(scene: &mut Scene) {
         tint: Color::linear(0.75, 0.85, 1.0, 1.0),
         gloss: 0.02,
         ripples: Ripples {
-            amplitude: 1.5,
+            amplitude: 3.0,
             wavelength: 60.0,
             speed: 20.0,
             seed: 7,
