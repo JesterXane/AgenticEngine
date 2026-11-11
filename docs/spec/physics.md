@@ -41,6 +41,45 @@ Tests:
 - `tests/actor_grid.rs`: equals brute force; sorted; no despawned handle.
 - `tests/replay.rs`: a kitchen, one chef and 40 wanderers, 600 steps. Its golden is not recorded yet.
 
+## M9: projectiles and hit tests
+
+Track G, M9. Design questions and sources: `docs/design/g-projectiles-perception.md` (X-Q1, X-Q2, M9-Q1 to Q12).
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", its "Shared and M9" part. **Decided** (Nov 10, "Track G resumes after the ECS merge"): M9's per-entity state stays plain types here, and becomes ECS components through wrapper components in a glue crate that is not built yet; this crate stays free of the ECS.
+
+Built Nov 11, test-first, one design step per commit. **None of M9's tests has been run** (`DECISIONS.md`, "Track G working rules" and "Running tests and commands"); every golden below is still `0` in its test.
+
+**Axes and units:** x and y are M8's plane, z is height above it (X-Q1's "height span `[z0, z1)`"). Lengths are M8's units as f64, which holds every i32 exactly; times are seconds.
+
+### Step 0: `Vec3` and `math::expm1` (in engine-core)
+
+See `docs/spec/core.md`, "Vectors" and "Math functions". The coordinating session allowed these two additions to engine-core from M9's worktree.
+
+### Step 1: `Trajectory`, the closed-form arc (M9-Q3 B, M9-Q4 C)
+
+- **`Trajectory { origin, velocity, accel, drag, air }`**: the state at launch. `new` is drag-free; `with_drag` adds linear drag `mu` (per second) toward the air's velocity, and panics on a negative or non-finite `mu`.
+- **`position(t)`** and **`velocity_at(t)`** come from the closed form at any time, in any order, so nothing accumulates over steps.
+    - Drag-free: `origin + velocity t + accel t² / 2`, exactly those operations.
+    - `mu = 0` takes the drag-free branch, so it is the parabola bit for bit whatever `air` holds.
+    - With drag: `p = p0 + v0 t φ1(x) + (a + mu air) t² φ2(x)` and `v = v0 e^(-x) + (a + mu air) t φ1(x)`, where `x = mu t`, `φ1 = (1 - e^(-x)) / x` and `φ2 = (x - 1 + e^(-x)) / x²`. This is the Stokes-drag solution (Wikipedia, "Projectile motion", https://en.wikipedia.org/wiki/Projectile_motion, read Nov 11) rearranged so that no term grows as `mu` shrinks.
+- **`restarted(t, air)`** gives a new trajectory starting from the state at `t` in different air. It is how a change of wind is applied (step 6), since the closed form holds only while the wind is constant.
+- `StateHash`: origin, velocity, accel, drag, air.
+
+Mine, not asked:
+- The rearranged form above (the design gave the textbook form).
+- `φ1` uses `math::expm1`, as the design said. `φ2` uses a ten-term power series when `mu t < 1/16`, and `(1 - φ1) / x` otherwise. The design did not cover this term: `expm1` fixes `φ1` only, and the direct `φ2` loses about `log10(2 / (mu t))` digits, so for a very small `mu t` the gravity term would be wrong or vanish.
+- Gravity is whatever `accel` the game passes; the type has no "down".
+- A panic on a negative or non-finite `mu`.
+
+Tests, `tests/trajectory.rs` (not run):
+- the drag-free arc and `mu = 0` equal the parabola bit for bit;
+- the highest point, its time and the range equal the textbook formulas to 1e-12 on four launches;
+- a time gives the same position however it is reached;
+- linear drag equals the Stokes formulas to 1e-10, and a wind is the still-air arc carried along;
+- the series reference from `mu t` = 1e-12 to 2, to 1e-13; vanishing drag approaches the parabola down to `mu` = 1e-300;
+- terminal velocity; velocity is the slope of position and obeys the drag law; restarts;
+- the `StateHash` bytes; a golden of 100 seeded launches (**not recorded**).
+
 ## Open
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.

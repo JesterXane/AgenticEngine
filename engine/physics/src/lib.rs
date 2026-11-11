@@ -6,13 +6,19 @@
 //! axis; boxes plus a solid-tile map; actors that don't block each other but answer overlap
 //! queries with a layer and mask; a static grid plus a dynamic actor grid with sorted results.
 //! Static solids only for now. Details: `docs/spec/physics.md`.
+//!
+//! M9, projectiles and hit tests, is being added step by step (`DECISIONS.md`, "Track G wave 2:
+//! M2, M5, M6 rest, M7, M9 and M13", Nov 9). In its 3D, x and y are M8's plane and z is height
+//! above it.
 
 mod aabb;
 mod actor;
 mod actor_grid;
 mod solids;
+mod trajectory;
 
 pub use aabb::Aabb;
 pub use actor::{Actor, Hit};
 pub use actor_grid::ActorGrid;
 pub use solids::{SolidBox, SolidId, SolidRef, Solids, TileMap};
+pub use trajectory::Trajectory;
