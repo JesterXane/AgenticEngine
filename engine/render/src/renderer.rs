@@ -3441,6 +3441,10 @@ fn find_life(row: u32, slot: u32, time: f32) -> Found {
     let first = root.start + f32(s) / rate;
     let newest = floor((time - first) / period);
     var n = floor_div(i32(newest) - residue, modulus);
+    // A windowed root lives only its first generation (`crate::particles::Window`).
+    if root.duration > 0.0 {
+        n = min(n, 0);
+    }
     for (var step = 0u; step < LIFE_SEARCH; step++) {
         let l = leaf_life(row, depth, slots, cs, n);
         let age = time - l.birth;

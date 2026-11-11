@@ -207,7 +207,9 @@ only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no
 - **`Emitter::window: Option<Window { start, duration }>`** (checked: finite, duration above 0):
   the emitter has `rate × duration` slots (at least 1, at most `MAX_PARTICLES`), and slot `s`
   is born once, at `start + s / rate`: its later generations are absent lives, so it lives one
-  life and is gone. Bursts under it happen once: its level's spacing is infinite, so they need
+  life and is gone; the life search starts no later than generation 0 (a later one would be an
+  absent life "born" by then, though generation 0, living longer than the period, still lives).
+  Bursts under it happen once: its level's spacing is infinite, so they need
   one copy each, and an absent parent life leaves its children absent.
 - **Drawing:** texel 12 carries the window's start and duration (0 for none); the shader adds
   the start to the root's first birth and marks a windowed root's later lives absent. In the

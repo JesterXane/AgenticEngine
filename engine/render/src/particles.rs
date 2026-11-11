@@ -920,6 +920,11 @@ fn find(chain: &[Emitter], levels: &[Level], slot: u32, time: f64) -> Option<(Li
     }
     // The newest life that could be born by `time`, then back until one is.
     let mut n = (newest as i64 - residue).div_euclid(modulus);
+    // A windowed root lives only its first generation, which may outlive many periods: start
+    // there, not at a later (absent) one.
+    if root.window.is_some() {
+        n = n.min(0);
+    }
     for _ in 0..LIFE_SEARCH {
         let l = life_of(chain, levels, slot, n);
         let age = time - l.birth;
