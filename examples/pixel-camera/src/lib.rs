@@ -12,7 +12,7 @@ use engine_render::color::Color;
 use engine_render::finish::Finish;
 use engine_render::gpu::Gpu;
 use engine_render::image::Image;
-use engine_render::renderer::Renderer;
+use engine_render::renderer::{AtlasHandle, Renderer};
 use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
 use engine_render::transform::Transform;
 
@@ -66,15 +66,15 @@ pub fn palette() -> Result<Vec<[u8; 3]>, String> {
 
 /// Turns HDR off and loads the art as one nearest-sampled atlas without mips (`DECISIONS.md`,
 /// "3b-C step 1"). HDR's `Rg11b10Ufloat` scene target can't hold every 8-bit colour, so exact
-/// pixel art renders SDR (`DECISIONS.md`, "3b-C gate, exact colour").
-pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
+/// pixel art renders SDR (`DECISIONS.md`, "3b-C gate, exact colour"). Returns the atlas.
+pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<AtlasHandle, String> {
     renderer.set_hdr(gpu, false)?;
     let mut atlas = AtlasBuilder::new(0);
     atlas.set_sampling(Sampling::Nearest);
     for (id, bytes) in ART {
         atlas.add(id, Image::decode_png(bytes)?);
     }
-    renderer.load_atlas(gpu, &atlas).map(|_| ())
+    renderer.load_atlas(gpu, &atlas)
 }
 
 /// The camera's x at `time`: a slow pan there and back, which passes through fractional

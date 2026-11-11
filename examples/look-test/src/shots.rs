@@ -21,10 +21,12 @@ fn main() -> std::process::ExitCode {
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use engine_render::color::Color;
+    use engine_render::distortion::{Distortion, RISING};
     use engine_render::gpu::{Gpu, Target, read_rgba};
     use engine_render::image::Image;
     use engine_render::renderer::Renderer;
-    use engine_render::scene::View;
+    use engine_render::scene::{Pass, View, Visual};
+    use engine_render::transform::Transform;
     use engine_render::wgpu;
     use look_test::{
         GOLDEN_TIME, PERSPECTIVE_DISTANCE, SIZE, TURN, TURNED_ZOOM, VIEWPORT, add_hills_cover,
@@ -145,6 +147,54 @@ mod native {
                 add_hills_cover(&mut scene);
             }
             scene.teleport_view(view);
+            renderer.render(
+                &gpu,
+                &scene.frame(1.0, VIEWPORT),
+                VIEWPORT,
+                &target,
+                Color::BLACK,
+            );
+            let path = format!("{folder}/{name}.png");
+            write(&path, block_on(read_rgba(&gpu, &target))?)?;
+            println!("{path}");
+        }
+
+        // 3b-C step 6's refraction presets, each over the cart and the arch's left foot (x -320
+        // to -20, y -40 to 160) in the world pass, flat, with none for comparison. Strengths are
+        // my choices.
+        renderer.set_groups(diorama_groups())?;
+        let across = Transform::at(-320.0, -40.0);
+        let rising = Transform {
+            translation: (-320.0, 160.0),
+            rotation: RISING,
+            scale: (1.0, 1.0),
+        };
+        let presets: [(&str, Option<(Distortion, Transform)>); 5] = [
+            ("refraction-none", None),
+            (
+                "refraction-heat",
+                Some((Distortion::heat_shimmer((200.0, 300.0), 5.0), rising)),
+            ),
+            (
+                "refraction-glass",
+                Some((Distortion::glass((300.0, 200.0), 12.0), across)),
+            ),
+            (
+                "refraction-underwater",
+                Some((Distortion::underwater((300.0, 200.0), 10.0), across)),
+            ),
+            (
+                "refraction-shockwave",
+                Distortion::shockwave(160.0, 14.0, 0.3, 1.0)
+                    .map(|d| (d, Transform::at(-170.0, 60.0))),
+            ),
+        ];
+        for (name, preset) in presets {
+            let mut scene = diorama(GOLDEN_TIME);
+            if let Some((distortion, at)) = preset {
+                scene.add(Pass::World, None, 60, Visual::Distortion(distortion), at);
+            }
+            scene.teleport_view(View::new(center, 1.0));
             renderer.render(
                 &gpu,
                 &scene.frame(1.0, VIEWPORT),

@@ -2,12 +2,15 @@
 //! `cargo run -p pixel-camera --bin pixel-camera-shots --release [<folder>]` renders the 256 by
 //! 144 view at 1x to 6x and at 4.5x, with 4x MSAA, at several fractional camera positions, writes
 //! the first position's render at each scale into `target/pixel-camera` by default, and prints how
-//! many device pixels at each aren't one of the art's palette colours. With `frames <n>` after
+//! many device pixels at each aren't one of the art's palette colours; then a 1080p window under
+//! the integer fit, with bars and expanded. With `frames <n>` after
 //! the folder, it writes the pan's first `n` frames at 4x instead, for ffmpeg.
 
 // Built for wasm only so the check can lint every target; its native helpers go unused there.
 #![cfg_attr(target_arch = "wasm32", allow(unused))]
 
+use engine_platform::viewport::{Fit, IntegerFill, fit};
+use engine_render::atlas::Sampling;
 use engine_render::color::Color;
 use engine_render::gpu::{Gpu, Target, read_rgba};
 use engine_render::image::Image;
@@ -90,7 +93,7 @@ fn run() -> Result<(), String> {
     let gpu = device()?;
     println!("rendering on {}", gpu.adapter.get_info().name);
     let mut renderer = Renderer::with_samples(&gpu, 4)?;
-    load(&gpu, &mut renderer)?;
+    let atlas = load(&gpu, &mut renderer)?;
     if let Some(frames) = frames {
         let size = ((VIEW.0 * 4.0) as u32, (VIEW.1 * 4.0) as u32);
         let target = Target::new(&gpu, size);
@@ -157,6 +160,55 @@ fn run() -> Result<(), String> {
             }
         }
     }
+    // A 1080p window under the integer fit (`DECISIONS.md`, "3b-C step 1"): the view drawn at the
+    // fit's whole scale, placed in its rectangle on a black surface, with bars and expanded.
+    let surface = (1920u32, 1080u32);
+    for (name, fill) in [("bars", IntegerFill::Bars), ("expand", IntegerFill::Expand)] {
+        let fitted = fit(
+            Fit::Integer {
+                width: VIEW.0,
+                height: VIEW.1,
+                fill,
+            },
+            surface.0,
+            surface.1,
+        );
+        let (r, view) = (fitted.rect, (fitted.width, fitted.height));
+        let target = Target::new(&gpu, (r.width, r.height));
+        renderer.render(
+            &gpu,
+            &scene(CAMERAS[0]).frame(1.0, view),
+            view,
+            &target,
+            Color::BLACK,
+        );
+        let drawn = block_on(read_rgba(&gpu, &target))?;
+        let mut rgba = vec![0u8; (surface.0 * surface.1 * 4) as usize];
+        for i in 0..surface.0 * surface.1 {
+            rgba[i as usize * 4 + 3] = 255;
+        }
+        for y in 0..r.height {
+            let from = (y * r.width * 4) as usize;
+            let to = (((r.y + y) * surface.0 + r.x) * 4) as usize;
+            let row = (r.width * 4) as usize;
+            rgba[to..to + row].copy_from_slice(&drawn[from..from + row]);
+        }
+        let path = format!("{folder}/window-1080p-{name}.png");
+        std::fs::write(&path, Image::new(surface, rgba)?.encode_png()?)
+            .map_err(|e| e.to_string())?;
+        println!(
+            "{path}: {}x at ({}, {}), {}x{} drawn, a {}x{} view",
+            fitted.display_scale, r.x, r.y, r.width, r.height, view.0, view.1
+        );
+    }
+    // The same 4.5x view with the atlas sampled linearly, for comparison with sharp-bilinear.
+    renderer.set_atlas_sampling(&gpu, atlas, Sampling::Linear);
+    let size = ((VIEW.0 * 4.5) as u32, (VIEW.1 * 4.5) as u32);
+    let target = Target::new(&gpu, size);
+    let rgba = render(&gpu, &mut renderer, &target, CAMERAS[0])?;
+    let path = format!("{folder}/scale-4.5x-linear.png");
+    std::fs::write(&path, Image::new(size, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
+    println!("{path}");
     Ok(())
 }
 
