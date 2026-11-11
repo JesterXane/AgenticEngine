@@ -135,15 +135,9 @@ fn passes_can_be_batched_on_their_own() {
     scene.add(Pass::Screen, None, 0, sprite(1), Transform::IDENTITY);
     scene.add(Pass::World, None, 0, sprite(12), Transform::IDENTITY);
     let frame = scene.frame(1.0, VIEWPORT);
-    let world = batch_passes(&[&frame.world], frame.time, region, no_meshes, no_text);
+    let world = batch_passes(&[&frame.world], region, no_meshes, no_text);
     assert_eq!(pages(&world.draws), [(1, 0, 1)]);
-    let both = batch_passes(
-        &[&frame.world, &frame.screen],
-        frame.time,
-        region,
-        no_meshes,
-        no_text,
-    );
+    let both = batch_passes(&[&frame.world, &frame.screen], region, no_meshes, no_text);
     assert_eq!(both, batch(&frame, region, no_meshes, no_text));
 }
 
@@ -710,11 +704,32 @@ fn only_sprites_from_nearest_atlases_snap() {
     let frame = scene.frame(1.0, VIEWPORT);
     let x = |nearest: bool| {
         let region = |id: TextureId| region(id).map(|r| Region { nearest, ..r });
-        let b = batch_passes_at(&[&frame.world], frame.time, 1.0, region, no_meshes, no_text);
+        let b = batch_passes_at(&[&frame.world], 1.0, region, no_meshes, no_text);
         b.instances[0].affine[4]
     };
     // World x 5.4 lands at 100 - 0.3 + 5.4 = 105.1 in the viewport.
     assert!((x(false) - 105.1).abs() < 1e-4, "{}", x(false));
     // Nearest: the world origin (99.7) rounds to 100, and 5.4 art pixels to 5.
     assert_eq!(x(true), 105.0);
+}
+
+#[test]
+fn an_emitter_on_the_real_clock_draws_at_the_real_time() {
+    // `DECISIONS.md`, "3c step 1b": batching reads each item's own time.
+    use engine_render::particles::Emitter;
+    use engine_render::scene::Clock;
+    let mut scene = Scene::new();
+    scene.teleport_time(0.5);
+    scene.teleport_real_time(3.0);
+    let emitter = Visual::Particles(Emitter::new(1, 10.0, 1.0));
+    scene.add(Pass::World, None, 0, emitter, Transform::IDENTITY);
+    let real = scene.add(Pass::World, None, 1, emitter, Transform::IDENTITY);
+    scene.set_clock(real, Some(Clock::Real));
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, no_text);
+    let times: Vec<f32> = b.particle_instances.iter().map(|p| p.timing[3]).collect();
+    assert_eq!(
+        times,
+        vec![0.5, 3.0],
+        "by layer: the scaled one, then the real one"
+    );
 }

@@ -16,7 +16,9 @@
 //! The scene also keeps the world's fog ranges ([`crate::fog`]), ambient light ranges
 //! ([`crate::light`]), bloom and final-pass settings ([`crate::bloom`], [`crate::finish`]) and
 //! time (seconds, for animated looks
-//! such as rays' dust) beside the view, blended between steps like it. Each node has a lit amount (0 to 1, default 1): how
+//! such as rays' dust) beside the view, blended between steps like it, and a real time beside
+//! it; a node on the real [`Clock`] ([`Scene::set_clock`], inherited down the tree) animates by
+//! the real time instead, through slow motion and hit-stops. Each node has a lit amount (0 to 1, default 1): how
 //! much light and ambient change it where its layer is lit; 0 is emissive. A sprite node can
 //! sway ([`crate::sway`]) in the scene's wind.
 
@@ -354,6 +356,22 @@ pub struct DrawItem {
     /// Its depth for depth fog ([`crate::fog::Fog::at_depth`]): its Z in the scene's frame, plus
     /// its layer group's depth once [`crate::groups::split`] has placed it in a group.
     pub depth: Option<f64>,
+    /// The time it animates by, in seconds: the frame's scaled time, or its real time where the
+    /// node's [`Clock`] is real.
+    pub time: f64,
+}
+
+/// Which of the scene's times a node animates by (`DECISIONS.md`, "3c step 1b"): its particles,
+/// rays, haze, ripples, glints, sway and light flicker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Clock {
+    /// The scene's time ([`Scene::set_time`]), usually a scaled clock's: it slows and stops
+    /// with the game.
+    #[default]
+    Scaled,
+    /// The scene's real time ([`Scene::set_real_time`]): it runs on through slow motion and
+    /// hit-stops.
+    Real,
 }
 
 /// A pass's items in draw order, the map from its space to logical viewport pixels, and its
@@ -376,8 +394,8 @@ pub struct PassFrame {
 
 /// Everything a backend draws for one frame: the world pass, then the screen pass on top, the
 /// interpolated view the world pass was made with (layer groups see it through their parallax
-/// and zoom) and the views at the previous and current steps, the interpolated scene time in
-/// seconds, and the interpolated bloom, finish and motion blur.
+/// and zoom) and the views at the previous and current steps, the interpolated scene time and
+/// real time in seconds, and the interpolated bloom, finish and motion blur.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     pub world: PassFrame,
@@ -385,6 +403,7 @@ pub struct Frame {
     pub view: View,
     pub views: (View, View),
     pub time: f64,
+    pub real_time: f64,
     pub bloom: Bloom,
     pub finish: Finish,
     pub motion_blur: MotionBlur,
@@ -411,6 +430,8 @@ struct Node {
     z_current: Option<f64>,
     /// Whether the node is a sort root; none for the default (roots are, other nodes aren't).
     sort_root: Option<bool>,
+    /// Its clock; none inherits its parent's (a root's is scaled).
+    clock: Option<Clock>,
 }
 
 impl Node {
@@ -455,6 +476,8 @@ pub struct Scene {
     lighting_current: Vec<LightRange>,
     time_previous: f64,
     time_current: f64,
+    real_time_previous: f64,
+    real_time_current: f64,
     bloom_previous: Bloom,
     bloom_current: Bloom,
     finish_previous: Finish,
@@ -481,6 +504,8 @@ impl Default for Scene {
             lighting_current: Vec::new(),
             time_previous: 0.0,
             time_current: 0.0,
+            real_time_previous: 0.0,
+            real_time_current: 0.0,
             bloom_previous: Bloom::OFF,
             bloom_current: Bloom::OFF,
             finish_previous: Finish::DEFAULT,
@@ -533,6 +558,7 @@ impl Scene {
             z_previous: None,
             z_current: None,
             sort_root: None,
+            clock: None,
         };
         let handle = self.nodes.spawn(node);
         match parent {
@@ -582,6 +608,13 @@ impl Scene {
             lit.clamp(0.0, 1.0)
         };
         self.update(handle, |n| n.lit = lit)
+    }
+
+    /// The node's clock (`DECISIONS.md`, "3c step 1b"): which time it and its subtree animate
+    /// by, until a node below sets its own. None inherits its parent's; a root's default is
+    /// [`Clock::Scaled`]. False for a stale handle.
+    pub fn set_clock(&mut self, handle: NodeId, clock: Option<Clock>) -> bool {
+        self.update(handle, |n| n.clock = clock)
     }
 
     /// Sets or clears a node's GI override (checked by [`crate::gi::GiNode::check`]; none
@@ -747,6 +780,7 @@ impl Scene {
         self.fog_previous.clone_from(&self.fog_current);
         self.lighting_previous.clone_from(&self.lighting_current);
         self.time_previous = self.time_current;
+        self.real_time_previous = self.real_time_current;
         self.bloom_previous = self.bloom_current;
         self.finish_previous = self.finish_current;
         self.wind_previous = self.wind_current;
@@ -827,6 +861,18 @@ impl Scene {
         self.time_previous = seconds;
     }
 
+    /// The scene's real time in seconds (usually a scaled clock's real time), blended from the
+    /// previous step's: what nodes on [`Clock::Real`] animate by.
+    pub fn set_real_time(&mut self, seconds: f64) {
+        self.real_time_current = seconds;
+    }
+
+    /// The scene's real time, without blending.
+    pub fn teleport_real_time(&mut self, seconds: f64) {
+        self.real_time_current = seconds;
+        self.real_time_previous = seconds;
+    }
+
     /// The bloom settings (off unless set).
     pub fn bloom(&self) -> Bloom {
         self.bloom_current
@@ -893,6 +939,7 @@ impl Scene {
         view: Affine,
         views: (Affine, Affine),
         alpha: f64,
+        times: (f64, f64),
     ) -> PassFrame {
         let (fog, lighting, wind, gi_layers) = match pass {
             Pass::World => (
@@ -908,22 +955,35 @@ impl Scene {
         let mut points: Vec<SortPoint> = Vec::new();
         // Depth-first, parents before children, in insertion order.
         // Each node's parent's transform interpolated, at the previous step and at the current,
-        // its parent's Z down the tree, and the outermost sort root's point above it.
+        // its parent's Z down the tree, the outermost sort root's point above it, and its
+        // parent's clock.
         let identity = (Affine::IDENTITY, Affine::IDENTITY, Affine::IDENTITY);
         type Zs = (Option<f64>, Option<f64>, Option<f64>);
-        type Entry = (NodeId, (Affine, Affine, Affine), Zs, Option<SortPoint>);
+        type Entry = (
+            NodeId,
+            (Affine, Affine, Affine),
+            Zs,
+            Option<SortPoint>,
+            Clock,
+        );
         let mut stack: Vec<Entry> = self.roots[pass.index()]
             .iter()
             .rev()
-            .map(|&h| (h, identity, (None, None, None), None))
+            .map(|&h| (h, identity, (None, None, None), None, Clock::Scaled))
             .collect();
-        while let Some((handle, (parent, parent_previous, parent_current), parent_zs, unit)) =
-            stack.pop()
+        while let Some((
+            handle,
+            (parent, parent_previous, parent_current),
+            parent_zs,
+            unit,
+            parent_clock,
+        )) = stack.pop()
         {
             let node = self.nodes.get(handle).expect("tree links stay valid");
             if !node.visible {
                 continue;
             }
+            let clock = node.clock.unwrap_or(parent_clock);
             let local = Transform::lerp(&node.previous, &node.current, alpha);
             let transform = parent.then_local(local.matrix());
             let previous = parent_previous.then_local(node.previous.matrix());
@@ -961,11 +1021,20 @@ impl Scene {
                     z_previous: zs.1,
                     z_current: zs.2,
                     depth: z,
+                    time: match clock {
+                        Clock::Scaled => times.0,
+                        Clock::Real => times.1,
+                    },
                 });
                 points.push(unit.unwrap_or(point));
             }
             let chain = (transform, previous, current);
-            stack.extend(node.children.iter().rev().map(|&h| (h, chain, zs, unit)));
+            stack.extend(
+                node.children
+                    .iter()
+                    .rev()
+                    .map(|&h| (h, chain, zs, unit, clock)),
+            );
         }
         if pass == Pass::World && !self.sorting.is_empty() {
             // By layer, then a sorted layer's keys from the biggest (farthest); stable, so equal
@@ -1022,6 +1091,8 @@ impl Scene {
                 alpha,
             ),
         };
+        let time = f64::lerp(&self.time_previous, &self.time_current, alpha);
+        let real_time = f64::lerp(&self.real_time_previous, &self.real_time_current, alpha);
         Frame {
             world: self.pass_frame(
                 Pass::World,
@@ -1031,16 +1102,19 @@ impl Scene {
                     self.view_current.matrix(viewport),
                 ),
                 alpha,
+                (time, real_time),
             ),
             screen: self.pass_frame(
                 Pass::Screen,
                 Affine::IDENTITY,
                 (Affine::IDENTITY, Affine::IDENTITY),
                 alpha,
+                (time, real_time),
             ),
             view,
             views: (self.view_previous, self.view_current),
-            time: f64::lerp(&self.time_previous, &self.time_current, alpha),
+            time,
+            real_time,
             bloom: Bloom::lerp(&self.bloom_previous, &self.bloom_current, alpha),
             finish: Finish::lerp(&self.finish_previous, &self.finish_current, alpha),
             motion_blur: MotionBlur::lerp(&self.motion_previous, &self.motion_current, alpha),

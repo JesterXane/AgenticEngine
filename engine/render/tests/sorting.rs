@@ -492,7 +492,6 @@ fn gi_batching_follows_the_sorted_order() {
     let b = batch_gi(
         &frame.world,
         Affine::IDENTITY,
-        0.0,
         region,
         |_| true,
         |_, _| None,

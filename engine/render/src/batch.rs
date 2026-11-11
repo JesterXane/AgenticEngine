@@ -865,32 +865,25 @@ pub fn batch<'a>(
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
 ) -> Batches {
-    batch_passes(
-        &[&frame.world, &frame.screen],
-        frame.time,
-        region,
-        mesh_known,
-        text,
-    )
+    batch_passes(&[&frame.world, &frame.screen], region, mesh_known, text)
 }
 
-/// Batches `passes` in order at scene `time`, as [`batch`] does a frame's two passes. Pixel
-/// art snaps to whole art pixels, not rounded to device pixels ([`batch_passes_at`]).
+/// Batches `passes` in order, each item at its own time ([`DrawItem::time`]), as [`batch`] does a
+/// frame's two passes. Pixel art snaps to whole art pixels, not rounded to device pixels
+/// ([`batch_passes_at`]).
 pub fn batch_passes<'a>(
     passes: &[&PassFrame],
-    time: f64,
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
 ) -> Batches {
-    batch_passes_at(passes, time, 0.0, region, mesh_known, text)
+    batch_passes_at(passes, 0.0, region, mesh_known, text)
 }
 
 /// [`batch_passes`] for a target `device_scale` device pixels per logical viewport pixel: each
 /// pass's art-pixel grid starts on a whole device pixel (`DECISIONS.md`, "3b-C step 2").
 pub fn batch_passes_at<'a>(
     passes: &[&PassFrame],
-    time: f64,
     device_scale: f64,
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
@@ -903,7 +896,6 @@ pub fn batch_passes_at<'a>(
             &mut out,
             pass,
             pass.view,
-            time,
             &region,
             &mesh_known,
             &text,
@@ -912,7 +904,7 @@ pub fn batch_passes_at<'a>(
             0.0,
             Some(device_scale),
         );
-        for (light, node, layer, _) in lights {
+        for (light, node, layer, _, time) in lights {
             let ambient =
                 ambient_at(&pass.lighting, layer).map_or([0.0; 4], |a| [a.r, a.g, a.b, 0.0]);
             push_light(&mut out, &light, node, ambient, time, &region, &mesh_known);
@@ -932,7 +924,6 @@ fn batch_items<'a>(
     out: &mut Batches,
     pass: &PassFrame,
     view: Affine,
-    time: f64,
     region: &impl Fn(TextureId) -> Option<Region>,
     mesh_known: &impl Fn(MeshId) -> bool,
     text: &impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
@@ -945,6 +936,7 @@ fn batch_items<'a>(
     let mut lights = Vec::new();
     {
         for item in &pass.items {
+            let time = item.time;
             let node = view.then_local(item.transform);
             let Some(shading) = shade(item, &node) else {
                 continue;
@@ -975,7 +967,7 @@ fn batch_items<'a>(
                 }
                 Visual::Light(light) => {
                     let height = item.gi.and_then(|g| g.height);
-                    lights.push((light, node, item.layer, height));
+                    lights.push((light, node, item.layer, height, time));
                     continue;
                 }
                 Visual::Distortion(distortion) => {
@@ -1087,22 +1079,11 @@ fn batch_items<'a>(
 pub fn batch_gi<'a>(
     pass: &PassFrame,
     view: Affine,
-    time: f64,
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
 ) -> Batches {
-    batch_gi_discs(
-        pass,
-        view,
-        time,
-        region,
-        mesh_known,
-        text,
-        |_| None,
-        |_| None,
-        0,
-    )
+    batch_gi_discs(pass, view, region, mesh_known, text, |_| None, |_| None, 0)
 }
 
 /// The disc a small glowing `item` becomes, if it does (`DECISIONS.md`, "3b-GI, small glowing
@@ -1185,7 +1166,6 @@ fn gi_disc(
 pub fn batch_gi_discs<'a>(
     pass: &PassFrame,
     view: Affine,
-    time: f64,
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
@@ -1196,7 +1176,6 @@ pub fn batch_gi_discs<'a>(
     batch_gi_with(
         pass,
         view,
-        time,
         region,
         mesh_known,
         text,
@@ -1217,7 +1196,6 @@ pub fn batch_gi_discs<'a>(
 pub fn batch_gi_injected<'a>(
     pass: &PassFrame,
     view: Affine,
-    time: f64,
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
@@ -1227,7 +1205,6 @@ pub fn batch_gi_injected<'a>(
     batch_gi_with(
         pass,
         view,
-        time,
         region,
         mesh_known,
         text,
@@ -1249,7 +1226,6 @@ struct Injected {
 fn batch_gi_with<'a>(
     pass: &PassFrame,
     view: Affine,
-    time: f64,
     region: impl Fn(TextureId) -> Option<Region>,
     mesh_known: impl Fn(MeshId) -> bool,
     text: impl Fn(TextId, f64) -> Option<(&'a TextLayout, u32)>,
@@ -1337,7 +1313,6 @@ fn batch_gi_with<'a>(
         &mut out,
         pass,
         view,
-        time,
         &region,
         &mesh_known,
         &text,
@@ -1347,12 +1322,12 @@ fn batch_gi_with<'a>(
         None,
     );
     let unit = scale(&view.m) as f32;
-    for (light, node, _, height) in &lights {
-        let height = gi_height(*height, unit);
+    for &(ref light, node, _, height, time) in &lights {
+        let height = gi_height(height, unit);
         match inject {
-            None => push_gi_light(&mut out, light, *node, height, time, &region, &mesh_known),
+            None => push_gi_light(&mut out, light, node, height, time, &region, &mesh_known),
             Some(strengths) => {
-                push_injected_light(&mut out, light, *node, strengths, &region, &mesh_known)
+                push_injected_light(&mut out, light, node, strengths, &region, &mesh_known)
             }
         }
     }
@@ -1514,8 +1489,8 @@ fn gi_mip_level(sprite: &Sprite, node: &Affine) -> f32 {
 }
 
 /// A light `batch_items` hands back: the light, its node's transform, its layer, and its node's
-/// [`crate::gi::GiNode::height`].
-pub type ItemLight = (Light, Affine, i32, Option<f32>);
+/// [`crate::gi::GiNode::height`], and its time ([`DrawItem::time`]).
+pub type ItemLight = (Light, Affine, i32, Option<f32>, f64);
 
 /// Counts a batch's draws and instances into its stats.
 /// A sprite's or mesh's halo, drawn just before it, and its silhouette in the mask.

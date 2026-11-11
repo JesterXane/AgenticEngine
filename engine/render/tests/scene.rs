@@ -363,3 +363,73 @@ fn layer_groups_turn_with_the_camera_whatever_their_parallax() {
     assert_eq!(seen.rotation, -1.1);
     assert_eq!(seen.center, (20.0, 5.0));
 }
+
+// The clocks (`DECISIONS.md`, "3c step 1b"): a real time beside the scaled one, and a clock per
+// node, inherited down the tree.
+
+#[test]
+fn the_real_time_blends_and_teleports_like_the_scene_time() {
+    let mut scene = Scene::new();
+    scene.teleport_time(1.0);
+    scene.teleport_real_time(10.0);
+    scene.begin_step();
+    scene.set_time(1.5);
+    scene.set_real_time(12.0);
+    let frame = scene.frame(0.5, (100.0, 100.0));
+    assert_eq!(frame.time, 1.25);
+    assert_eq!(frame.real_time, 11.0);
+    scene.teleport_real_time(20.0);
+    assert_eq!(scene.frame(0.0, (100.0, 100.0)).real_time, 20.0);
+}
+
+#[test]
+fn a_node_s_clock_picks_its_time_and_its_subtree_inherits_it() {
+    use engine_render::scene::Clock;
+    let mut scene = Scene::new();
+    scene.teleport_time(2.0);
+    scene.teleport_real_time(7.0);
+    let ui = scene.add(Pass::Screen, None, 0, Visual::Group, Transform::IDENTITY);
+    let child = scene.add(Pass::Screen, Some(ui), 0, sprite(1), Transform::IDENTITY);
+    let back = scene.add(Pass::Screen, Some(ui), 0, sprite(2), Transform::IDENTITY);
+    let grandchild = scene.add(Pass::Screen, Some(back), 0, sprite(3), Transform::IDENTITY);
+    let world = scene.add(Pass::World, None, 0, sprite(4), Transform::IDENTITY);
+    let time_of = |scene: &Scene, node| {
+        let frame = scene.frame(1.0, (100.0, 100.0));
+        frame
+            .world
+            .items
+            .iter()
+            .chain(&frame.screen.items)
+            .find(|i| i.node == node)
+            .map(|i| i.time)
+    };
+    // Scaled by default.
+    assert_eq!(time_of(&scene, child), Some(2.0));
+    assert_eq!(time_of(&scene, world), Some(2.0));
+    assert!(scene.set_clock(ui, Some(Clock::Real)));
+    assert!(scene.set_clock(back, Some(Clock::Scaled)));
+    assert_eq!(
+        time_of(&scene, child),
+        Some(7.0),
+        "inherited from its parent"
+    );
+    assert_eq!(time_of(&scene, back), Some(2.0), "its own clock wins");
+    assert_eq!(
+        time_of(&scene, grandchild),
+        Some(2.0),
+        "from the nearest set"
+    );
+    assert_eq!(
+        time_of(&scene, world),
+        Some(2.0),
+        "another tree is untouched"
+    );
+    assert!(scene.set_clock(back, None));
+    assert_eq!(
+        time_of(&scene, grandchild),
+        Some(7.0),
+        "none inherits again"
+    );
+    scene.remove(world);
+    assert!(!scene.set_clock(world, Some(Clock::Real)), "a stale handle");
+}

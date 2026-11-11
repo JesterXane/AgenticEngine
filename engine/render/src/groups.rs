@@ -320,6 +320,7 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                             view,
                             views: frame.views,
                             time: frame.time,
+                            real_time: frame.real_time,
                             bloom: frame.bloom,
                             finish: frame.finish,
                             motion_blur: frame.motion_blur,

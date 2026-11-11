@@ -409,16 +409,7 @@ fn injected_light_is_only_what_emits_at_its_strength() {
     );
     let frame = scene.frame(1.0, VIEWPORT);
     let view = engine_render::transform::Affine::IDENTITY;
-    let b = batch_gi_injected(
-        &frame.world,
-        view,
-        0.0,
-        region,
-        |_| true,
-        |_, _| None,
-        0.5,
-        0.5,
-    );
+    let b = batch_gi_injected(&frame.world, view, region, |_| true, |_, _| None, 0.5, 0.5);
     // The glow (mode 3, strength 0.5) and the emitter node (its color halved), nothing occluding.
     assert_eq!(b.instances.len(), 2);
     assert_eq!(b.instances[0].fog, [0.0, 0.0, 3.0, 0.0]);
@@ -470,7 +461,6 @@ fn injected_art_and_lights_take_their_own_strengths() {
     let b = batch_gi_injected(
         &frame.world,
         view,
-        0.0,
         region,
         |_| true,
         |_, _| None,
@@ -1070,14 +1060,7 @@ fn gi_batches_carry_each_item_in_domain_texels_with_its_role() {
         GiPreset::Medium.quality(),
     );
     assert_eq!(d.texel, 2.0);
-    let b = batch_gi(
-        &frame.world,
-        domain_view(&d),
-        0.0,
-        region,
-        |_| true,
-        |_, _| None,
-    );
+    let b = batch_gi(&frame.world, domain_view(&d), region, |_| true, |_, _| None);
     // The lamp (a light) and the sprite on the none layer are left out, in draw order.
     assert_eq!(b.instances.len(), 4);
     assert!(b.light_draws.is_empty() && b.light_instances.is_empty());
@@ -1144,7 +1127,6 @@ fn gi_batches_keep_sway_and_draw_overridden_text() {
     let b = batch_gi(
         &frame.world,
         domain_view(&d),
-        0.0,
         region,
         |_| true,
         |_, _| Some((&layout, 0)),
@@ -1248,7 +1230,6 @@ fn shape_lights_and_rays_batch_as_emitters() {
     let b = batch_gi(
         &frame.world,
         engine_render::transform::Affine::IDENTITY,
-        0.0,
         region,
         |_| true,
         |_, _| None,
@@ -1289,7 +1270,6 @@ fn light_rays_with_density_batch_as_dust_natively() {
     let b = batch_gi(
         &frame.world,
         engine_render::transform::Affine::IDENTITY,
-        0.0,
         region,
         |_| true,
         |_, _| None,
@@ -1398,7 +1378,7 @@ fn gi_instances_carry_their_nodes_height_in_domain_texels() {
     let view = engine_render::transform::Affine {
         m: [2.0, 0.0, 0.0, 2.0, 0.0, 0.0],
     };
-    let b = batch_gi(&frame.world, view, 0.0, region, |_| true, |_, _| None);
+    let b = batch_gi(&frame.world, view, region, |_| true, |_, _| None);
     let heights: Vec<f32> = b.instances.iter().map(|i| i.light[3]).collect();
     assert_eq!(heights, [48.0, -1.0, 6.0, 20.0]);
     // The receiver adds nothing else: no occlusion, no emission.
@@ -1718,7 +1698,6 @@ fn small_glowing_shapes_become_discs_up_to_the_budget() {
         batch_gi_discs(
             &frame.world,
             domain_view(&d),
-            0.0,
             region,
             |_| true,
             |_, _| None,

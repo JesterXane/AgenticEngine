@@ -9058,8 +9058,7 @@ impl Renderer {
                 baked
             };
             let mut add = |passes: &[&PassFrame]| {
-                let added =
-                    batch_passes_at(passes, frame.time, device_scale, region, mesh_known, text);
+                let added = batch_passes_at(passes, device_scale, region, mesh_known, text);
                 let lights = batches.light_draws.len();
                 let distortions = batches.distortion_draws.len();
                 let waters = batches.water_instances.len() as u32;
@@ -9151,14 +9150,7 @@ impl Renderer {
                         item.outline = None;
                         item.glow = None;
                     }
-                    let added = batch_passes_at(
-                        &[&front],
-                        frame.time,
-                        device_scale,
-                        region,
-                        mesh_known,
-                        text,
-                    );
+                    let added = batch_passes_at(&[&front], device_scale, region, mesh_known, text);
                     shaft_masks[i].push((layer, batches.append(added)));
                 }
                 shaft_lists[i] = list;
@@ -9194,7 +9186,6 @@ impl Renderer {
                     let mut added = crate::batch::batch_gi_discs(
                         &group.frame.world,
                         view,
-                        frame.time,
                         region,
                         mesh_known,
                         text,
@@ -9231,7 +9222,6 @@ impl Renderer {
                         let mut extra = crate::batch::batch_gi_injected(
                             &groups[k].frame.world,
                             into(k),
-                            frame.time,
                             region,
                             mesh_known,
                             text,
@@ -11974,8 +11964,7 @@ impl Renderer {
                 let _ = drawn;
                 baked
             };
-            let added =
-                batch_passes_at(&passes, frame.time, device_scale, region, mesh_known, text);
+            let added = batch_passes_at(&passes, device_scale, region, mesh_known, text);
             batches.append(added);
         }
         self.push_overlay(&mut batches, viewport, target.size);
