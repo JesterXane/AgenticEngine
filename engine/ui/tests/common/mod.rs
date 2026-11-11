@@ -439,6 +439,27 @@ pub fn touch_scene(
     (scene, fire)
 }
 
+/// The controls' edit screen's look over the test atlas: the panel, and the focus ring's cell
+/// as the frame over the selected control.
+pub fn edit_look() -> engine_ui::touch::EditLook {
+    engine_ui::touch::EditLook {
+        panel: panel_look(),
+        selected: sprite(1, 1),
+        width: 200.0,
+        spacing: 4.0,
+        padding: Insets::all(6.0),
+    }
+}
+
+pub const EDIT_TEXT: engine_ui::touch::EditText<'static> = engine_ui::touch::EditText {
+    title: "Controls",
+    size: "Size",
+    opacity: "Opacity",
+    mirror: "Left-handed",
+    reset: "Reset",
+    done: "Done",
+};
+
 /// An RGBA image of the atlas, for the renderer.
 pub fn atlas_rgba() -> engine_render::image::Image {
     let (w, h, rgba) = atlas_image();

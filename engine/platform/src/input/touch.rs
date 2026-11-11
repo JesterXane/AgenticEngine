@@ -812,6 +812,12 @@ impl TouchControls {
             .or_else(|| self.active.iter().position(stick))
     }
 
+    /// The kind and virtual id of the layout's control `index`, if it is one the player can
+    /// move and resize (a button or a stick): the key of its [`TouchPrefs`].
+    pub fn control_id(&self, index: usize) -> Option<(ControlKind, u32)> {
+        self.editable(index).map(|(kind, id, ..)| (kind, id))
+    }
+
     /// The kind, id, size in points and frequency of the layout's control `index`, if it is
     /// one the player can move and resize.
     fn editable(&self, index: usize) -> Option<(ControlKind, u32, (f64, f64), bool)> {

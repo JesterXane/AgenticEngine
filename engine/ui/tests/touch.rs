@@ -440,3 +440,266 @@ fn a_fading_control_is_drawn_at_its_opacity() {
     draw.sync(&mut scene, &controls);
     assert_eq!(alphas(&scene), [1.0, 1.0, 1.0, 1.0, 1.0]);
 }
+
+// The edit screen (M2 step 6; design M2-Q7): the player drags controls, resizes the selected
+// one, sets the opacity, mirrors and resets.
+
+use engine_platform::input::touch::{ControlKind, TouchPrefs};
+use engine_ui::touch::{Edited, TouchEditor};
+
+const BIG: Area = Area::new(0.0, 0.0, 640.0, 360.0);
+
+/// The sample controls over a 640x360 view (the stick's box at (10, 310), Fire at (600, 320)
+/// and Jump at (560, 320), 30 square), with the edit screen open over them.
+fn editing() -> (Ui, TouchControls, TouchEditor, ActionMap<Action>, Fonts) {
+    let mut ui = ui();
+    let area = engine_ui::Rect::new(0.0, 0.0, 640.0, 360.0);
+    ui.set_area(area, area);
+    let mut controls = touch_controls(BIG, BIG);
+    let mut editor = TouchEditor::new(&mut ui, &edit_look(), &EDIT_TEXT);
+    editor.open(&mut ui, &mut controls);
+    (ui, controls, editor, map(), fonts())
+}
+
+/// One step with the edit screen open: the events through the controls into the map, the UI
+/// stepped with the frame, then the editor with the UI's events and the frame.
+fn edit(
+    ui: &mut Ui,
+    controls: &mut TouchControls,
+    editor: &mut TouchEditor,
+    map: &mut ActionMap<Action>,
+    fonts: &Fonts,
+    events: &[InputEvent],
+) -> Edited {
+    for &event in events {
+        controls.feed(event, map);
+    }
+    controls.flush_into(map);
+    let frame = map.take_step();
+    let ui_events = ui.step(&frame, &BINDINGS, fonts);
+    controls.set_reserved(&ui.pointer_areas());
+    controls.step();
+    editor.step(ui, &ui_events, &frame, controls)
+}
+
+/// An editor step with only these UI events (as if the player had used the screen's widgets).
+fn widget(
+    ui: &mut Ui,
+    controls: &mut TouchControls,
+    editor: &mut TouchEditor,
+    events: &[UiEvent],
+) -> Edited {
+    let frame = map().take_step();
+    editor.step(ui, events, &frame, controls)
+}
+
+#[test]
+fn opening_the_edit_screen_puts_the_controls_in_editing() {
+    let (mut ui, mut controls, mut editor, mut map, fonts) = editing();
+    assert!(controls.editing());
+    assert_eq!(ui.top(), Some(editor.screen));
+    let edited = edit(&mut ui, &mut controls, &mut editor, &mut map, &fonts, &[]);
+    assert_eq!(
+        edited,
+        Edited {
+            changed: false,
+            done: false
+        }
+    );
+    assert_eq!(editor.selected(), None);
+    assert!(!ui.is_shown(editor.highlight));
+    assert!(!ui.spec(editor.size).enabled, "nothing to resize yet");
+    assert_eq!(ui.slider_value(editor.opacity), Some(1.0));
+    assert_eq!(ui.toggle_on(editor.mirror), Some(false));
+}
+
+#[test]
+fn dragging_a_control_selects_and_moves_it() {
+    let (mut ui, mut controls, mut editor, mut map, fonts) = editing();
+    edit(&mut ui, &mut controls, &mut editor, &mut map, &fonts, &[]);
+    // A finger lands on Fire, 10 in from its corner.
+    let events = [touch_down(1, 610.0, 330.0)];
+    let edited = edit(
+        &mut ui,
+        &mut controls,
+        &mut editor,
+        &mut map,
+        &fonts,
+        &events,
+    );
+    assert_eq!(editor.selected(), Some(1));
+    assert!(!edited.changed, "selected, not yet moved");
+    assert!(ui.spec(editor.size).enabled);
+    let events = [touch_move(1, 580.0, 300.0)];
+    let edited = edit(
+        &mut ui,
+        &mut controls,
+        &mut editor,
+        &mut map,
+        &fonts,
+        &events,
+    );
+    assert!(edited.changed);
+    assert_eq!(controls.area(1), Some(Area::new(570.0, 290.0, 30.0, 30.0)));
+    assert_eq!(
+        controls.prefs().offset(ControlKind::Button, FIRE),
+        (-30.0, -30.0)
+    );
+    // The highlight sits on it.
+    edit(&mut ui, &mut controls, &mut editor, &mut map, &fonts, &[]);
+    assert!(ui.is_shown(editor.highlight));
+    assert!(rect_close(
+        ui.rect(editor.highlight),
+        engine_ui::Rect::new(570.0, 290.0, 30.0, 30.0)
+    ));
+    // Lifting leaves it there, still selected.
+    let events = touch_up(1, 580.0, 300.0);
+    edit(
+        &mut ui,
+        &mut controls,
+        &mut editor,
+        &mut map,
+        &fonts,
+        &events,
+    );
+    assert_eq!(controls.area(1), Some(Area::new(570.0, 290.0, 30.0, 30.0)));
+    assert_eq!(editor.selected(), Some(1));
+    // The mouse drags too: the stick's box, within one step.
+    let events = [mouse_down(30.0, 330.0), mouse_up(130.0, 330.0)];
+    edit(
+        &mut ui,
+        &mut controls,
+        &mut editor,
+        &mut map,
+        &fonts,
+        &events,
+    );
+    assert_eq!(editor.selected(), Some(0));
+    assert_eq!(controls.area(0), Some(Area::new(110.0, 310.0, 40.0, 40.0)));
+}
+
+#[test]
+fn a_drag_past_the_views_edge_stops_there_and_comes_back_with_the_finger() {
+    let (mut ui, mut controls, mut editor, mut map, fonts) = editing();
+    edit(&mut ui, &mut controls, &mut editor, &mut map, &fonts, &[]);
+    let events = [touch_down(1, 610.0, 330.0)];
+    edit(
+        &mut ui,
+        &mut controls,
+        &mut editor,
+        &mut map,
+        &fonts,
+        &events,
+    );
+    let events = [touch_move(1, 900.0, 500.0)];
+    edit(
+        &mut ui,
+        &mut controls,
+        &mut editor,
+        &mut map,
+        &fonts,
+        &events,
+    );
+    assert_eq!(controls.area(1), Some(Area::new(610.0, 330.0, 30.0, 30.0)));
+    let events = [touch_move(1, 610.0, 330.0)];
+    edit(
+        &mut ui,
+        &mut controls,
+        &mut editor,
+        &mut map,
+        &fonts,
+        &events,
+    );
+    assert_eq!(
+        controls.area(1),
+        Some(Area::new(600.0, 320.0, 30.0, 30.0)),
+        "under the finger where it was grabbed, not dragged short"
+    );
+}
+
+#[test]
+fn a_press_on_the_edit_panel_doesnt_grab_a_control_under_it() {
+    let (mut ui, mut controls, mut editor, mut map, fonts) = editing();
+    edit(&mut ui, &mut controls, &mut editor, &mut map, &fonts, &[]);
+    let panel = ui.rect(editor.panel);
+    let (x, y) = (panel.x + 2.0, panel.y + 2.0);
+    // Fire is moved under the panel's corner.
+    let fire = controls.area(1).unwrap();
+    controls.move_control(1, x - fire.x - 10.0, y - fire.y - 10.0);
+    assert_eq!(controls.control_at((x, y)), Some(1));
+    let events = [touch_down(1, x, y)];
+    edit(
+        &mut ui,
+        &mut controls,
+        &mut editor,
+        &mut map,
+        &fonts,
+        &events,
+    );
+    assert_eq!(editor.selected(), None);
+}
+
+#[test]
+fn the_screens_widgets_resize_fade_mirror_and_reset() {
+    let (mut ui, mut controls, mut editor, mut map, fonts) = editing();
+    edit(&mut ui, &mut controls, &mut editor, &mut map, &fonts, &[]);
+    let events = [touch_down(1, 610.0, 330.0), touch_move(1, 610.0, 330.0)];
+    edit(
+        &mut ui,
+        &mut controls,
+        &mut editor,
+        &mut map,
+        &fonts,
+        &events,
+    );
+    let events = touch_up(1, 610.0, 330.0);
+    edit(
+        &mut ui,
+        &mut controls,
+        &mut editor,
+        &mut map,
+        &fonts,
+        &events,
+    );
+
+    // The size slider resizes the selected control, and shows the size it ended at.
+    let size = UiEvent::SliderChanged(editor.size, 1.5);
+    assert!(widget(&mut ui, &mut controls, &mut editor, &[size]).changed);
+    assert_eq!(controls.area(1), Some(Area::new(585.0, 305.0, 45.0, 45.0)));
+    assert_eq!(ui.slider_value(editor.size), Some(1.5));
+
+    let opacity = UiEvent::SliderChanged(editor.opacity, 0.5);
+    widget(&mut ui, &mut controls, &mut editor, &[opacity]);
+    assert_eq!(controls.prefs().opacity(), 0.5);
+
+    let mirror = UiEvent::Toggled(editor.mirror, true);
+    widget(&mut ui, &mut controls, &mut editor, &[mirror]);
+    assert!(controls.prefs().mirror());
+    assert_eq!(controls.area(1), Some(Area::new(10.0, 305.0, 45.0, 45.0)));
+
+    let reset = UiEvent::Activated(editor.reset);
+    assert!(widget(&mut ui, &mut controls, &mut editor, &[reset]).changed);
+    assert_eq!(controls.prefs(), &TouchPrefs::default());
+    assert_eq!(ui.slider_value(editor.size), Some(1.0));
+    assert_eq!(ui.slider_value(editor.opacity), Some(1.0));
+    assert_eq!(ui.toggle_on(editor.mirror), Some(false));
+}
+
+#[test]
+fn done_and_back_end_the_edit_and_closing_gives_the_controls_back() {
+    let (mut ui, mut controls, mut editor, _, _) = editing();
+    let done = UiEvent::Activated(editor.done);
+    assert!(widget(&mut ui, &mut controls, &mut editor, &[done]).done);
+    let back = UiEvent::Back(editor.screen);
+    assert!(widget(&mut ui, &mut controls, &mut editor, &[back]).done);
+    assert!(!widget(&mut ui, &mut controls, &mut editor, &[]).done);
+    editor.close(&mut ui, &mut controls);
+    assert!(!controls.editing());
+    assert_eq!(ui.top(), None);
+    // What the game then saves.
+    let bytes = controls.prefs().to_bytes();
+    assert_eq!(
+        TouchPrefs::from_bytes(&bytes).as_ref(),
+        Some(controls.prefs())
+    );
+}

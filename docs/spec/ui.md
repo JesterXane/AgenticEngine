@@ -59,7 +59,23 @@ Mine, not asked (drawing):
 - **Opacity** multiplies a piece's tint; a piece at 0 isn't drawn (its node waits, hidden). The opacity comes from the controls' hiding and fading (step 4, `docs/spec/platform.md`).
 - **`TouchControls::drawn()`** (engine-platform): `Drawn::Button { id, area, pressed, opacity }` and `Drawn::Stick { id, base, knob, radius, held, opacity }` in logical pixels, in layout order. A held stick's knob never leaves its radius.
 
-Tests: `tests/touch.rs` (the UI's areas; recorded draws at rest, held, pressed, scaled, and across layout switches), `tests/pixels.rs` (`touch_controls_at_16_9` and `touch_controls_at_19_5_9_inside_the_safe_area`, on WARP and lavapipe) and `tests/browser.rs` (the same two on SwiftShader and WebGPU). The pixel goldens are placeholders until their first run. Not run.
+- **The edit screen** (step 6, `touch::TouchEditor`): where a player arranges the controls (design M2-Q7: move, resize, opacity, a left-handed mirror, reset). The prefs and their bytes are engine-platform's `TouchPrefs`.
+    - `TouchEditor::new(&mut Ui, &EditLook, &EditText)` builds the screen from M1 widgets; `open` puts the controls in editing (they claim nothing and are drawn in full) and `close` gives them back.
+    - `step(&mut Ui, &events, &InputFrame, &mut TouchControls)` runs after each `Ui::step` and returns `Edited { changed, done }`. The game saves `controls.prefs().to_bytes()` when it likes, and closes the screen on `done` (the Done button or the back action).
+    - A press on a control selects it and takes hold; dragging moves it, with a finger or the mouse. The size slider resizes the selected control, the opacity slider fades the whole set, the toggle mirrors it, and Reset returns to the game's layout.
+
+Proposed, waiting for the owner's answer (the edit screen's arrangement is something a player sees, and the design gives it one sentence):
+- **The arrangement:** one panel at the top centre of the safe rectangle with, top to bottom, a title, "size" and its slider, "opacity" and its slider, the left-handed toggle, Reset and Done. The controls stay where they are in play, and a frame (`EditLook::selected`) sits over the selected one.
+- **Only the current layout's controls can be edited.** A control that appears only in another layout is reached by the game switching layouts while the screen is open; the screen has no layout picker.
+- **Sliders move in steps of 0.05.**
+
+Mine, not asked (the edit screen):
+- **The words are the game's** (`EditText`), like the slot screen's.
+- **A dragged control stays under the finger at the point it was taken by,** and stops at the view's edge.
+- **A press on the panel never grabs a control under it.** One drag at a time; a pointer gone without lifting lets go.
+- **The size slider shows the size the control ended at** (after the range and the 44 point floor), and is disabled until a control is selected.
+
+Tests: `tests/touch.rs` (the UI's areas; recorded draws at rest, held, pressed, scaled, and across layout switches; the edit screen's drags and widgets), `tests/pixels.rs` (`touch_controls_at_16_9`, `touch_controls_at_19_5_9_inside_the_safe_area` and `the_touch_edit_screen_with_a_control_selected`, on WARP and lavapipe; there is no browser golden of the edit screen) and `tests/browser.rs` (the same two on SwiftShader and WebGPU). The pixel goldens are placeholders until their first run. Not run.
 
 ## Tests
 
