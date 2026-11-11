@@ -433,3 +433,33 @@ fn a_node_s_clock_picks_its_time_and_its_subtree_inherits_it() {
     scene.remove(world);
     assert!(!scene.set_clock(world, Some(Clock::Real)), "a stale handle");
 }
+
+// The screen flash (`DECISIONS.md`, "3c step 2, flash").
+
+#[test]
+fn the_screen_flash_is_off_by_default_checked_and_blended_between_steps() {
+    use engine_render::scene::ScreenFlash;
+    let mut scene = Scene::new();
+    assert_eq!(
+        scene.frame(1.0, (10.0, 10.0)).screen_flash,
+        ScreenFlash::OFF
+    );
+    assert!(!ScreenFlash::OFF.is_on());
+    let white = |amount| ScreenFlash {
+        color: Color::WHITE,
+        amount,
+    };
+    scene.teleport_screen_flash(white(1.0)).unwrap();
+    scene.begin_step();
+    scene.set_screen_flash(white(0.0)).unwrap();
+    let half = scene.frame(0.5, (10.0, 10.0)).screen_flash;
+    assert_eq!(half.amount, 0.5);
+    assert_eq!(half.light(), [0.5, 0.5, 0.5]);
+    assert!(scene.set_screen_flash(white(-1.0)).is_err());
+    assert!(scene.set_screen_flash(white(f32::NAN)).is_err());
+    assert_eq!(
+        scene.screen_flash(),
+        white(0.0),
+        "a bad flash changes nothing"
+    );
+}

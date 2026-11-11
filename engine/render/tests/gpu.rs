@@ -1009,6 +1009,58 @@ fn meshes_and_text_are_fogged_like_sprites() {
     }
 }
 
+#[test]
+fn a_flashed_groups_meshes_and_text_turn_the_flash_colour() {
+    // `DECISIONS.md`, "3c step 2, flash": inherited, mixed after lighting and fog.
+    use engine_render::scene::Flash;
+    let red = Flash {
+        color: Color::linear(1.0, 0.0, 0.0, 1.0),
+        amount: 1.0,
+    };
+    for r in native() {
+        for hdr in [true, false] {
+            let gpu = gpu(r).unwrap();
+            let mut renderer = common::renderer(&gpu, 4);
+            renderer.set_hdr(&gpu, hdr).unwrap();
+            common::add_fogged_kinds(&gpu, &mut renderer);
+            let target = Target::new(&gpu, common::LOOK_SIZE);
+            let mut drawn = Vec::new();
+            for flash in [None, Some(red)] {
+                common::draw_flashed_kinds(&gpu, &mut renderer, &target, flash);
+                drawn.push(block_on(read_rgba(&gpu, &target)).unwrap());
+            }
+            common::check_flashed_kinds(&drawn[0], &drawn[1])
+                .unwrap_or_else(|e| panic!("{r:?} hdr {hdr}: {e}"));
+        }
+    }
+}
+
+#[test]
+fn a_screen_flash_lights_the_world_and_leaves_the_ui() {
+    // `DECISIONS.md`, "3c step 2, flash": light added before the final pass, in 8-bit too.
+    use engine_render::scene::ScreenFlash;
+    let flash = ScreenFlash {
+        color: Color::WHITE,
+        amount: 0.25,
+    };
+    for r in native() {
+        for hdr in [true, false] {
+            let gpu = gpu(r).unwrap();
+            let mut renderer = common::renderer(&gpu, 4);
+            renderer.set_hdr(&gpu, hdr).unwrap();
+            common::add_fogged_kinds(&gpu, &mut renderer);
+            let target = Target::new(&gpu, common::LOOK_SIZE);
+            let mut drawn = Vec::new();
+            for f in [ScreenFlash::OFF, flash] {
+                common::draw_screen_flash(&gpu, &mut renderer, &target, f);
+                drawn.push(block_on(read_rgba(&gpu, &target)).unwrap());
+            }
+            common::check_screen_flash(&drawn[0], &drawn[1])
+                .unwrap_or_else(|e| panic!("{r:?} hdr {hdr}: {e}"));
+        }
+    }
+}
+
 /// Recorded on Oct 31, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe.
 const LIT_GOLDENS_HDR: [(Rasterizer, u64); 2] = [
     (Rasterizer::Warp, 0x9e5b9b526b5d170c),

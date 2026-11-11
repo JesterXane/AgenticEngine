@@ -3975,11 +3975,12 @@ struct Both {
 }
 "#;
 
-/// What the bloom passes share: a tap `o` source texels from `uv`, Flick's soft threshold
+/// What the bloom passes share: a tap `o` source texels from `uv` (plus the screen flash's light
+/// in the first downsample's second tap, 0 in the others; `DECISIONS.md`, "3c step 2, flash"), Flick's soft threshold
 /// ([`crate::bloom::prefilter`]) and the Karis weight ([`crate::bloom::karis_weight`]).
 const BLOOM_COMMON: &str = r#"
 fn bloom_tap(uv: vec2<f32>, o: vec2<f32>) -> vec3<f32> {
-    return textureSampleLevel(source, source_sampler, uv + o * params.step, 0.0).rgb;
+    return textureSampleLevel(source, source_sampler, uv + o * params.step, 0.0).rgb + params.taps[1].rgb;
 }
 
 fn soft_threshold(c: vec3<f32>) -> vec3<f32> {
@@ -4153,7 +4154,8 @@ fn dither(u: f32, v: vec3<f32>, levels: f32) -> vec3<f32> {{
     let f = params.taps[0];
     let g = params.taps[1];
     let hdr = params.taps[3];
-    let exposed = (scene.rgb + glow * params.amount) * f.x;
+    // The screen flash's light (3c step 2) is added to the scene before bloom and exposure.
+    let exposed = (scene.rgb + params.taps[4].rgb + glow * params.amount) * f.x;
     var c = exposed;
     var ratio = 1.0;
     if f.y > 0.5 {{
@@ -4193,8 +4195,15 @@ fn dither(u: f32, v: vec3<f32>, levels: f32) -> vec3<f32> {{
     )
 }
 
-/// The final pass's parameters: the bloom amount, the finish's settings and HDR output's levels.
-fn final_params(finish: &Finish, bloom: f32, grade: bool, hdr: Option<&Levels>) -> Vec<u8> {
+/// The final pass's parameters: the bloom amount, the finish's settings, HDR output's levels and
+/// the screen flash's light (tap 4).
+fn final_params(
+    finish: &Finish,
+    bloom: f32,
+    grade: bool,
+    hdr: Option<&Levels>,
+    flash: [f32; 3],
+) -> Vec<u8> {
     let exposure = engine_core::math::exp2(finish.exposure) as f32;
     let switch = |on: bool| if on { 1.0 } else { 0.0 };
     let mix = finish.grade.map_or(0.0, |g| g.mix as f32);
@@ -4219,6 +4228,7 @@ fn final_params(finish: &Finish, bloom: f32, grade: bool, hdr: Option<&Levels>) 
         Some(l) => [1.0, l.paper_white_nits as f32, l.peak_nits as f32, 0.0],
         None => [0.0; 4],
     });
+    values.extend([flash[0], flash[1], flash[2], 0.0]);
     values.resize((PARAMS_BYTES / 4) as usize, 0.0);
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
@@ -8929,7 +8939,9 @@ impl Renderer {
             .items
             .iter()
             .any(|i| matches!(i.visual, Visual::Shaft(_)));
-        let finished = self.hdr || finish.needs_8_bit_pass() || watery || shafty;
+        // A screen flash adds its light in the final pass, in 8-bit too.
+        let flashing = frame.screen_flash.is_on();
+        let finished = self.hdr || finish.needs_8_bit_pass() || watery || shafty || flashing;
         let output_format = self.output_format();
         let direct = !self.hdr && self.groups.is_empty() && !lit && !finished;
         let mut groups = if direct {
@@ -9756,7 +9768,14 @@ impl Renderer {
         if bloom_on {
             let texel = |(w, h): (u32, u32)| [1.0 / w as f32, 1.0 / h as f32];
             let threshold = [(bloom.threshold, bloom.soft)];
-            params_slots.push(params(ALL, texel(target.size), 0.0, &threshold));
+            let mut first = params(ALL, texel(target.size), 0.0, &threshold);
+            // The screen flash's light, added to every tap (3c step 2): the second tap's xyz.
+            let light = frame.screen_flash.light();
+            for (k, v) in light.iter().enumerate() {
+                let at = 48 + 4 * k;
+                first[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            params_slots.push(first);
             for &size in &bloom_sizes[..bloom_sizes.len() - 1] {
                 params_slots.push(params(ALL, texel(size), 0.0, &[]));
             }
@@ -9957,6 +9976,7 @@ impl Renderer {
             bloom_amount,
             graded.is_some(),
             self.hdr_output.as_ref(),
+            frame.screen_flash.light(),
         ));
         self.params.write(gpu, &self.params_layout, &params_slots);
         self.upload_batches(gpu, &batches);

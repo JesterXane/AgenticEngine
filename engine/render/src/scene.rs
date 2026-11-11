@@ -401,6 +401,58 @@ impl Flash {
     }
 }
 
+/// The screen flash (`DECISIONS.md`, "3c step 2, flash"): `color × amount` of light added to
+/// the whole world image before bloom, exposure and tone mapping, so it glows and the bright
+/// parts bloom harder. It never reaches pure white through the tone map, and the screen pass
+/// (the UI) draws after it, untouched. Blended between steps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenFlash {
+    /// Linear light, straight (its alpha is ignored).
+    pub color: Color,
+    /// 0 (none) or more.
+    pub amount: f32,
+}
+
+impl ScreenFlash {
+    pub const OFF: ScreenFlash = ScreenFlash {
+        color: Color::WHITE,
+        amount: 0.0,
+    };
+
+    /// The light it adds, per channel.
+    pub fn light(&self) -> [f32; 3] {
+        let c = self.color;
+        [c.r * self.amount, c.g * self.amount, c.b * self.amount]
+    }
+
+    /// Whether it adds any light.
+    pub fn is_on(&self) -> bool {
+        self.light().iter().any(|&v| v > 0.0)
+    }
+
+    /// Amount and colour finite and at least 0.
+    pub fn check(&self) -> Result<(), String> {
+        let c = self.color;
+        let fine = |v: f32| v.is_finite() && v >= 0.0;
+        if !(fine(self.amount) && fine(c.r) && fine(c.g) && fine(c.b)) {
+            return Err(format!(
+                "a screen flash's amount and colour must be finite and at least 0, not {} and {c:?}",
+                self.amount
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Lerp for ScreenFlash {
+    fn lerp(a: &Self, b: &Self, t: f64) -> Self {
+        ScreenFlash {
+            color: Color::lerp(&a.color, &b.color, t),
+            amount: f32::lerp(&a.amount, &b.amount, t),
+        }
+    }
+}
+
 /// Which of the scene's times a node animates by (`DECISIONS.md`, "3c step 1b"): its particles,
 /// rays, haze, ripples, glints, sway and light flicker.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -435,7 +487,7 @@ pub struct PassFrame {
 /// Everything a backend draws for one frame: the world pass, then the screen pass on top, the
 /// interpolated view the world pass was made with (layer groups see it through their parallax
 /// and zoom) and the views at the previous and current steps, the interpolated scene time and
-/// real time in seconds, and the interpolated bloom, finish and motion blur.
+/// real time in seconds, and the interpolated bloom, finish, motion blur and screen flash.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     pub world: PassFrame,
@@ -447,6 +499,7 @@ pub struct Frame {
     pub bloom: Bloom,
     pub finish: Finish,
     pub motion_blur: MotionBlur,
+    pub screen_flash: ScreenFlash,
 }
 
 #[derive(Clone, Debug)]
@@ -528,6 +581,8 @@ pub struct Scene {
     wind_current: Wind,
     motion_previous: MotionBlur,
     motion_current: MotionBlur,
+    screen_flash_previous: ScreenFlash,
+    screen_flash_current: ScreenFlash,
     gi_layers: Vec<crate::gi::GiLayers>,
     sorting: Vec<LayerSort>,
 }
@@ -556,6 +611,8 @@ impl Default for Scene {
             wind_current: Wind::DEFAULT,
             motion_previous: MotionBlur::OFF,
             motion_current: MotionBlur::OFF,
+            screen_flash_previous: ScreenFlash::OFF,
+            screen_flash_current: ScreenFlash::OFF,
             gi_layers: Vec::new(),
             sorting: Vec::new(),
         }
@@ -839,6 +896,7 @@ impl Scene {
         self.finish_previous = self.finish_current;
         self.wind_previous = self.wind_current;
         self.motion_previous = self.motion_current;
+        self.screen_flash_previous = self.screen_flash_current;
     }
 
     /// The world pass's new view, blended from the previous step's.
@@ -925,6 +983,26 @@ impl Scene {
     pub fn teleport_real_time(&mut self, seconds: f64) {
         self.real_time_current = seconds;
         self.real_time_previous = seconds;
+    }
+
+    /// The screen flash (checked by [`ScreenFlash::check`]; off unless set), blended from the
+    /// previous step's. A bad flash changes nothing.
+    pub fn set_screen_flash(&mut self, flash: ScreenFlash) -> Result<(), String> {
+        flash.check()?;
+        self.screen_flash_current = flash;
+        Ok(())
+    }
+
+    /// The screen flash, without blending.
+    pub fn teleport_screen_flash(&mut self, flash: ScreenFlash) -> Result<(), String> {
+        self.set_screen_flash(flash)?;
+        self.screen_flash_previous = flash;
+        Ok(())
+    }
+
+    /// The screen flash as set this step.
+    pub fn screen_flash(&self) -> ScreenFlash {
+        self.screen_flash_current
     }
 
     /// The bloom settings (off unless set).
@@ -1174,6 +1252,11 @@ impl Scene {
             bloom: Bloom::lerp(&self.bloom_previous, &self.bloom_current, alpha),
             finish: Finish::lerp(&self.finish_previous, &self.finish_current, alpha),
             motion_blur: MotionBlur::lerp(&self.motion_previous, &self.motion_current, alpha),
+            screen_flash: ScreenFlash::lerp(
+                &self.screen_flash_previous,
+                &self.screen_flash_current,
+                alpha,
+            ),
         }
     }
 }

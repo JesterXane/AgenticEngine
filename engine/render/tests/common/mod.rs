@@ -1218,6 +1218,115 @@ pub fn check_fogged_kinds(plain: &[u8], fogged: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// The fogged kinds' white panel and text (`add_fogged_kinds`), children of one group node on
+/// world layer 0, with `flash` set on the group (`DECISIONS.md`, "3c step 2, flash").
+pub fn draw_flashed_kinds(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    flash: Option<engine_render::scene::Flash>,
+) {
+    let mut scene = Scene::default();
+    untoned(&mut scene);
+    scene.teleport_view(View::new((64.0, 36.0), 1.0));
+    let group = scene.add(Pass::World, None, 0, Visual::Group, Transform::IDENTITY);
+    scene.add(
+        Pass::World,
+        Some(group),
+        0,
+        mesh(FOGGED_PANEL),
+        Transform::at(4.0, 4.0),
+    );
+    let text = Visual::Text {
+        text: FOGGED_TEXT,
+        tint: Color::WHITE,
+    };
+    scene.add(Pass::World, Some(group), 0, text, Transform::at(60.0, 10.0));
+    scene.set_flash(group, flash).unwrap();
+    let frame = scene.frame(1.0, LOOK_VIEWPORT);
+    renderer.render(gpu, &frame, LOOK_VIEWPORT, target, background());
+}
+
+/// Every pixel white unflashed is pure red under a full red flash, and the background is the
+/// same in both: the panel, and the text's solid insides.
+pub fn check_flashed_kinds(plain: &[u8], flashed: &[u8]) -> Result<(), String> {
+    let white = [255; 4];
+    let red = [255, 0, 0, 255];
+    let mut solid = 0;
+    for y in 0..LOOK_SIZE.1 {
+        for x in 0..LOOK_SIZE.0 {
+            let (p, f) = (
+                pixel(plain, LOOK_SIZE.0, x, y),
+                pixel(flashed, LOOK_SIZE.0, x, y),
+            );
+            if p == white {
+                solid += 1;
+                if f != red {
+                    return Err(format!("({x}, {y}) is white plain but {f:?} flashed"));
+                }
+            }
+        }
+    }
+    let (x, y) = (LOOK_SIZE.0 - 1, LOOK_SIZE.1 - 1);
+    let (a, b) = (
+        pixel(plain, LOOK_SIZE.0, x, y),
+        pixel(flashed, LOOK_SIZE.0, x, y),
+    );
+    if a != b {
+        return Err(format!("the background changed: {a:?} to {b:?}"));
+    }
+    // Most of the panel's 40 by 30, and some text.
+    if solid < 1100 {
+        return Err(format!("only {solid} solid white pixels"));
+    }
+    Ok(())
+}
+
+/// A grey panel (linear 0.25) in the world pass at (4, 4) and another in the screen pass at
+/// (70, 30), untoned, under `flash`, on a black clear (`DECISIONS.md`, "3c step 2, flash").
+pub fn draw_screen_flash(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+    flash: engine_render::scene::ScreenFlash,
+) {
+    let mut scene = Scene::default();
+    untoned(&mut scene);
+    scene.teleport_view(View::new((64.0, 36.0), 1.0));
+    let grey = Visual::Mesh {
+        mesh: FOGGED_PANEL,
+        tint: Color::linear(0.25, 0.25, 0.25, 1.0),
+    };
+    scene.add(Pass::World, None, 0, grey, Transform::at(4.0, 4.0));
+    scene.add(Pass::Screen, None, 0, grey, Transform::at(70.0, 30.0));
+    scene.teleport_screen_flash(flash).unwrap();
+    let frame = scene.frame(1.0, LOOK_VIEWPORT);
+    renderer.render(gpu, &frame, LOOK_VIEWPORT, target, Color::BLACK);
+}
+
+/// Under a white screen flash of 0.25, the world panel's linear 0.25 becomes 0.5 (sRGB 188) and
+/// the black clear 0.25 (sRGB 137), while the screen-pass panel stays 0.25 (sRGB 137): the flash
+/// adds light to the world image only. Within one level, for rounding.
+pub fn check_screen_flash(plain: &[u8], flashed: &[u8]) -> Result<(), String> {
+    let near = |p: [u8; 4], v: u8| p[..3].iter().all(|&c| c.abs_diff(v) <= 1);
+    let at = |rgba: &[u8], (x, y): (u32, u32)| pixel(rgba, LOOK_SIZE.0, x, y);
+    let (world, screen, clear) = ((24, 19), (90, 45), (60, 66));
+    let checks = [
+        ("the world panel, plain", at(plain, world), 137),
+        ("the world panel, flashed", at(flashed, world), 188),
+        ("the screen panel, plain", at(plain, screen), 137),
+        ("the screen panel, flashed", at(flashed, screen), 137),
+        ("the clear, plain", at(plain, clear), 0),
+        ("the clear, flashed", at(flashed, clear), 137),
+    ];
+    for (what, p, v) in checks {
+        if !near(p, v) {
+            return Err(format!("{what} is {p:?}, not about {v}"));
+        }
+    }
+    Ok(())
+}
+
 pub const LIT_SIZE: (u32, u32) = (160, 90);
 const LIT_VIEWPORT: (f64, f64) = (160.0, 90.0);
 const AMBIENT: f32 = 0.1;
