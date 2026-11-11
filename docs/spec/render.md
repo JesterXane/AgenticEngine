@@ -161,11 +161,15 @@ Tests: `tests/gpu.rs` (the native tier and its capabilities, the adapter's own l
 
 - **`Renderer::new(gpu)`** uses 4 MSAA samples (`DEFAULT_SAMPLES`). `with_samples(gpu, 1 | 4)` lets a game or quality tier drop to 1; other counts, or 4 on an adapter that can't, are errors.
 - **Atlases:** `load_atlas(gpu, builder)` packs (pages capped at `page_limit(gpu)`, the smaller of 4096 and the device's limit), uploads each page as `Rgba8UnormSrgb`, and renders its mip levels on the GPU. Each level is the average of the 2×2 texels above it, read with `textureLoad` in linear light. It fails if an id is already loaded. `unload_atlas(handle)` frees the pages; their ids draw nothing until loaded again.
-- **Sampling per atlas** (3b-C step 1, `DECISIONS.md`, "3b-C step 1"):
-    - `AtlasBuilder::set_sampling(Sampling::Linear | Sampling::Nearest)` picks how its pages, light maps included, are sampled. Linear is the default; nearest is for pixel art, whose texels then stay whole blocks at an integer scale with `Fit::Integer`.
+- **Sampling per atlas** (3b-C steps 1 and 3, `DECISIONS.md`, "3b-C step 1" and "3b-C step 3"):
+    - `AtlasBuilder::set_sampling(Sampling::Linear | Sampling::Nearest)` picks how its sprites are sampled. Linear is the default. Nearest is for pixel art.
+    - A nearest page binds the linear sampler with its page uniform's y set to 1. The sprite shader then reads its color sharp-bilinear: each texel solid, blended over one device pixel at its edges.
+        - At a whole number of device pixels per texel on the texel grid (`Fit::Integer` with snapping), that is exactly the nearest result: whole blocks.
+        - At a scale such as 4.5×, or rotated or scaled, texels look even and edges stay smooth.
+        - Light maps and GI's reads of the page stay plain linear.
     - `set_atlas_sampling(gpu, handle, sampling)` changes a loaded atlas, packed ones included, by rebinding its pages. It is false if the atlas isn't loaded.
     - Pixel art draws at the window's resolution, and GI, fog, bloom and blurs stay smooth over it, by the owner's choice.
-    - Tests: `tests/gpu.rs`, the nearest checker drawn 4× and the sampling change.
+    - Tests: in `tests/gpu.rs`, the nearest checker drawn 4× (whole blocks), the sampling change, and sharp-bilinear at 4.5×.
 - **Shapes:** `add_shape(gpu, id, shape)` validates and test-tessellates the shape and stores each gradient's ramp row. It fails if the id is taken. Ramp rows live in one texture that doubles when full, uploading every row again. `remove_shape(id)` frees the shape, its rows and its meshes. Meshes are tessellated per zoom bucket on first use and freed after 120 frames unused (`cached_meshes()` counts them).
 - **Text:** `add_font(gpu, id, font, pages)` uploads a baked font's decoded page PNGs as `Rgba8Unorm` (distances, never premultiplied), and fails if the id is taken or the pages don't match the metrics. `set_text(id, spec)` lays a text out (replacing any with that id) and fails if its font isn't added; `remove_text(id)` and `text_layout(id)`.
 - **`render(gpu, frame, viewport, target, clear)`** clears to `clear`, draws the batches with premultiplied "over" blending, and returns the stats.

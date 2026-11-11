@@ -4558,3 +4558,77 @@ fn snapped_pixel_art_holds_only_source_texels_under_fractional_scroll() {
         }
     }
 }
+
+#[test]
+fn sharp_bilinear_keeps_texels_solid_at_a_non_integer_scale() {
+    // `DECISIONS.md`, "3b-C step 3": at 4.5x a nearest atlas's texels are solid, blended only
+    // within a device pixel of their edges.
+    use engine_render::atlas::{AtlasBuilder, Sampling};
+    use engine_render::image::Image;
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, Visual};
+    use engine_render::transform::Transform;
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.set_sampling(Sampling::Nearest);
+        let mut rgba = Vec::new();
+        for y in 0..4 {
+            for x in 0..4 {
+                rgba.extend(PIXEL_CHECKER[(x % 2) + 2 * (y % 2)]);
+            }
+        }
+        atlas.add(TextureId(1), Image::new((4, 4), rgba).unwrap());
+        renderer.load_atlas(&gpu, &atlas).unwrap();
+        let target = Target::new(&gpu, (32, 32));
+        let mut scene = Scene::default();
+        let sprite = Visual::Sprite(Sprite {
+            texture: TextureId(1),
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 4.0,
+                height: 4.0,
+            },
+            size: (4.0, 4.0),
+            anchor: (0.0, 0.0),
+            tint: Color::WHITE,
+        });
+        let at = Transform {
+            translation: (8.0, 8.0),
+            rotation: 0.0,
+            scale: (4.5, 4.5),
+        };
+        scene.add(Pass::Screen, None, 0, sprite, at);
+        let viewport = (32.0, 32.0);
+        renderer.render(
+            &gpu,
+            &scene.frame(1.0, viewport),
+            viewport,
+            &target,
+            Color::BLACK,
+        );
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        // Texel edges inside the sprite at 8 + 4.5 i; a pixel's center is at its index + 0.5.
+        let near_edge = |c: f64| (1..4).any(|i| (c - (8.0 + 4.5 * i as f64)).abs() < 1.0);
+        let mut solid = 0;
+        for y in 8..26 {
+            for x in 8..26 {
+                let i = (y * 32 + x) * 4;
+                let px = [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
+                let (cx, cy) = (x as f64 + 0.5, y as f64 + 0.5);
+                if PIXEL_CHECKER.contains(&px) {
+                    solid += 1;
+                } else {
+                    assert!(
+                        near_edge(cx) || near_edge(cy),
+                        "{r:?}: ({x}, {y}) is blended ({px:?}) away from any texel edge"
+                    );
+                }
+            }
+        }
+        // Most of the sprite is solid texels: at least 3 of each 4.5 pixels across and down.
+        assert!(solid >= 12 * 12, "{r:?}: {solid} solid pixels");
+    }
+}

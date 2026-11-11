@@ -187,12 +187,27 @@ struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
 @group(1) @binding(1) var page_sampler: sampler;
 @group(1) @binding(2) var map_a: texture_2d<f32>;
 @group(1) @binding(3) var map_b: texture_2d<f32>;
-// Whether the page's color is straight (compressed pages: `crate::packed`) rather than
-// premultiplied; its color is premultiplied after sampling then.
+// x: whether the page's color is straight (compressed pages: `crate::packed`) rather than
+// premultiplied; its color is premultiplied after sampling then. y: whether it is pixel art,
+// sampled sharp-bilinear (`DECISIONS.md`, "3b-C step 3").
 @group(1) @binding(4) var<uniform> page_alpha: vec4<f32>;
 
+// Sharp-bilinear: each texel solid, blended over one device pixel at its edges, through the
+// linear sampler. At a whole number of device pixels per texel on the texel grid it lands on
+// texel centers, the nearest result. Taken in uniform control flow (it uses derivatives).
+fn sharp_uv(uv: vec2<f32>) -> vec2<f32> {
+    let size = vec2<f32>(textureDimensions(page, 0));
+    let t = uv * size;
+    let pixels_per_texel = 1.0 / max(fwidth(t), vec2(1e-6));
+    let f = fract(t - 0.5);
+    let inside = clamp((f - 0.5) * pixels_per_texel + 0.5, vec2(0.0), vec2(1.0));
+    return (floor(t - 0.5) + 0.5 + inside) / size;
+}
+
 fn page_color(uv: vec2<f32>) -> vec4<f32> {
-    let c = textureSample(page, page_sampler, uv);
+    let plain = textureSample(page, page_sampler, uv);
+    let crisp = textureSampleGrad(page, page_sampler, sharp_uv(uv), dpdx(uv), dpdy(uv));
+    let c = select(plain, crisp, page_alpha.y > 0.5);
     return select(c, vec4(c.rgb * c.a, c.a), page_alpha.x > 0.5);
 }
 
@@ -4799,6 +4814,12 @@ fn black_texture(gpu: &Gpu) -> wgpu::TextureView {
     texture.create_view(&Default::default())
 }
 
+/// Which of [`Renderer`]'s page alpha buffers a page binds: x 1 for straight color, y 1 for
+/// pixel art read sharp-bilinear (`DECISIONS.md`, "3b-C step 3").
+fn page_alpha_index(straight: bool, sampling: Sampling) -> usize {
+    straight as usize + 2 * (sampling == Sampling::Nearest) as usize
+}
+
 /// A target's size at a group's scale, at least one pixel.
 fn scaled((width, height): (u32, u32), scale: f64) -> (u32, u32) {
     let side = |v: u32| ((v as f64 * scale).round() as u32).max(1);
@@ -5689,8 +5710,6 @@ pub struct Renderer {
     ramp_layout: wgpu::BindGroupLayout,
     composite_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    /// The sampler for atlases chosen to sample nearest: pixel art (`DECISIONS.md`, "3b-C step 1").
-    nearest_sampler: wgpu::Sampler,
     ramp_sampler: wgpu::Sampler,
     composite_sampler: wgpu::Sampler,
     /// GI's JFA seed format and the layout binding a seed target.
@@ -5711,9 +5730,9 @@ pub struct Renderer {
     no_light: LightTarget,
     /// A 1×1 black texture: missing light buffers and map pages.
     black: wgpu::TextureView,
-    /// Each atlas page reads one: its color premultiplied (0), or straight (1, compressed
-    /// pages), premultiplied after sampling.
-    page_alpha: [wgpu::Buffer; 2],
+    /// Each atlas page reads one ([`page_alpha_index`]): whether its color is straight (compressed
+    /// pages), premultiplied after sampling, and whether it is pixel art, sampled sharp-bilinear.
+    page_alpha: [wgpu::Buffer; 4],
     /// Atlas pages: color, sampler, and six-way maps A and B.
     sprite_page_layout: wgpu::BindGroupLayout,
     /// Renders map pages' mip levels (linear `Rgba8Unorm`).
@@ -6011,20 +6030,21 @@ impl Renderer {
             ],
         });
         let black = black_texture(gpu);
-        let page_alpha = [0.0f32, 1.0].map(|straight| {
-            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("page alpha"),
-                size: 16,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
+        let page_alpha =
+            [(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(straight, sharp)| {
+                let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("page alpha"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let bytes: Vec<u8> = [straight, sharp, 0.0, 0.0]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+                gpu.queue.write_buffer(&buffer, 0, &bytes);
+                buffer
             });
-            let bytes: Vec<u8> = [straight, 0.0, 0.0, 0.0]
-                .iter()
-                .flat_map(|v| v.to_le_bytes())
-                .collect();
-            gpu.queue.write_buffer(&buffer, 0, &bytes);
-            buffer
-        });
         let lut_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -6123,13 +6143,6 @@ impl Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            ..Default::default()
-        });
-        let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("nearest atlas pages"),
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
         let ramp_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -6245,7 +6258,6 @@ impl Renderer {
             ramp_layout,
             composite_layout,
             sampler,
-            nearest_sampler,
             ramp_sampler,
             composite_sampler,
             gi_seed_format,
@@ -8720,7 +8732,8 @@ impl Renderer {
 
     /// An atlas page's bind group: its color, the sampler, and its maps (black without).
     /// An atlas page's bind group: its color (`straight` when unpremultiplied, as compressed
-    /// pages are), sampler (by `sampling`) and maps.
+    /// pages are), sampler and maps. A page sampled [`Sampling::Nearest`] is pixel art: the
+    /// sprite shader reads it sharp-bilinear through the same linear sampler (3b-C step 3).
     fn atlas_page(
         &self,
         gpu: &Gpu,
@@ -8729,10 +8742,7 @@ impl Renderer {
         straight: bool,
         sampling: Sampling,
     ) -> Page {
-        let sampler = match sampling {
-            Sampling::Linear => &self.sampler,
-            Sampling::Nearest => &self.nearest_sampler,
-        };
+        let sampler = &self.sampler;
         let mut textures = vec![color.clone()];
         textures.extend(maps.into_iter().flatten().cloned());
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
@@ -8765,7 +8775,8 @@ impl Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
-                        resource: self.page_alpha[straight as usize].as_entire_binding(),
+                        resource: self.page_alpha[page_alpha_index(straight, sampling)]
+                            .as_entire_binding(),
                     },
                 ],
             })
