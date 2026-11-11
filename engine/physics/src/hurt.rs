@@ -12,8 +12,9 @@
 //! takes the camera's forward direction on the plane as a plain vector.
 
 use engine_core::animation::ClipId;
-use engine_core::vec::{Vec2, Vec3};
+use engine_core::vec::{IVec2, Vec2, Vec3};
 
+use crate::aabb::Aabb;
 use crate::solids::{SolidRef, Solids};
 use crate::sweep::{Box3, sweep_box};
 
@@ -348,5 +349,64 @@ where
     Contacts {
         list,
         stopped: wall.is_some(),
+    }
+}
+
+/// The whole-unit box on the plane around `min..max`, rounded outward with a little slack so
+/// that rounding in the corners can't leave anything out. Coordinates are kept within a
+/// billion units of the origin, which keeps the box's far corner inside i32.
+fn plane_box(min: Vec2, max: Vec2) -> Aabb {
+    const LIMIT: f64 = 1.0e9;
+    let slack = |x: f64| 1.0e-9 * (1.0 + x.abs());
+    let low = |x: f64| (x - slack(x)).floor().clamp(-LIMIT, LIMIT) as i32;
+    let high = |x: f64| (x + slack(x)).ceil().clamp(-LIMIT, LIMIT) as i32;
+    let pos = IVec2::new(low(min.x), low(min.y));
+    Aabb::new(pos, IVec2::new(high(max.x), high(max.y)) - pos)
+}
+
+impl Chord {
+    /// A whole-unit box on the plane holding everywhere the projectile can be during this
+    /// move, for asking an [`crate::ActorGrid`] of card footprints ([`HurtCard::footprint`])
+    /// which targets are worth testing. It reaches one and a half times the half size past the
+    /// move's ends, which covers the projectile's cube turned to face any card.
+    pub fn footprint(&self) -> Aabb {
+        let reach = 1.5 * self.half;
+        let (a, b) = (self.from.xy(), self.to.xy());
+        plane_box(
+            Vec2::new(a.x.min(b.x) - reach, a.y.min(b.y) - reach),
+            Vec2::new(a.x.max(b.x) + reach, a.y.max(b.y) + reach),
+        )
+    }
+}
+
+impl HurtCard {
+    /// A whole-unit box on the plane holding every zone of `shape`, on every frame, wherever
+    /// the card is during the step. Whenever [`HurtCard::sweep`] finds a hit, this box and the
+    /// move's [`Chord::footprint`] overlap.
+    pub fn footprint(&self, shape: &HurtShape) -> Aabb {
+        // The furthest any zone reaches to either side, over its own box and its overrides.
+        let boxes = shape
+            .zones
+            .iter()
+            .map(|z| (z.min.x, z.max.x))
+            .chain(shape.frames.iter().map(|f| (f.min.x, f.max.x)));
+        let (mut left, mut right) = (0.0f64, 0.0f64);
+        for (min, max) in boxes {
+            left = left.min(min);
+            right = right.max(max);
+        }
+        let facing = Vec2::new(-self.right.y, self.right.x);
+        let mut min = Vec2::new(f64::INFINITY, f64::INFINITY);
+        let mut max = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for anchor in [self.previous.xy(), self.anchor.xy()] {
+            for across in [left, right] {
+                for depth in [-self.half_depth, self.half_depth] {
+                    let corner = anchor + self.right * across + facing * depth;
+                    min = Vec2::new(min.x.min(corner.x), min.y.min(corner.y));
+                    max = Vec2::new(max.x.max(corner.x), max.y.max(corner.y));
+                }
+            }
+        }
+        plane_box(min, max)
     }
 }

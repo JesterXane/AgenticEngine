@@ -182,6 +182,44 @@ Tests, `tests/spread.rs` (not run):
 - directions on 3-4-5 triangles, a zero radius, every pellet inside the cone and some near its edge;
 - `aim_axes` on four aims and as unit vectors at right angles; the three panics.
 
+### Step 6: `Projectile`, the step (M9-Q9 A, M9-Q10, M9-Q11 A, X-Q2 A)
+
+- **`ProjectileKind { gravity, drag, half, pierce, solid_mask, target_mask }`**: one kind's settings (a ball, a pellet, an arrow), owned by the game and passed to `launch` and to every `step`.
+- **`Projectile<K> { trajectory, arc_start, time, pierce_left, passed, stopped }`**: a flight in progress, as plain state with a `StateHash` (for `K: StateHash`). `K` is the game's key for projectiles and targets, as `ActorGrid<K>`.
+    - It lives in the game's entities. Since the ECS merge that means a wrapper component in the glue crate, which is not built; nothing here depends on the ECS.
+- **`Projectile::launch(&kind, origin, velocity, wind)`**, `position()`, `velocity()`.
+- **`step(me, &kind, dt, wind, &solids, targets) -> Vec<ProjectileHit<K>>`**: flies `dt` seconds and returns what it hit, in step 4's order: the targets it passed through, then whatever stopped it.
+    - **Every shot flies** (M9-Q9 A): there is no hitscan.
+    - The move tested is the chord between the arc's points at the step's start and end. Each step's chord starts exactly where the last one ended, so nothing slips between steps.
+    - **`ProjectileHit { projectile, what, point, time, stopped }`**: the projectile's key (`me`), the solid or the target and zone, the projectile's centre at the hit, the flight time in seconds since launch, and whether this hit stopped it.
+    - Hits are **return values** (M9-Q10 A). The game may send them on its own `Events` queue; the engine sends nothing.
+    - A target passed through costs one of `pierce_left` and joins `passed`. A stop sets `stopped` and leaves `time` at the hit; a stopped projectile's `step` does nothing, and the game removes it when it likes.
+    - **Wind** is a vector on the plane that the game passes each step (X-Q2 A). It acts only through drag. While it stays the same the projectile keeps one closed-form arc from launch; when it changes, a projectile with drag starts a new arc from where it is (`Trajectory::restarted`), and `arc_start` records when.
+- **`chord(&kind, dt, wind)`** is the move the next `step` will test, for a broadphase.
+- **Broadphase helpers:** `Chord::footprint()` and `HurtCard::footprint(&shape)` are whole-unit boxes on the plane, rounded outward. A game with many targets inserts each card's footprint in an `ActorGrid`, queries it with the chord's footprint and passes `step` only the targets found; the result is the same as passing them all.
+- **Not built, by decision:** the matchlock's delay and misfire are game code (M9-Q12 A).
+
+Mine, not asked:
+- **A change of wind restarts the arc.** The two decisions, "closed-form arcs" and "wind is a vector the game passes" each step, meet here; freezing the wind at launch would ignore the vector after the first step.
+- The flight time is kept as an f64 sum of the `dt`s given, so a game on a scaled clock can pass a different `dt` each step.
+- `ProjectileHit::stopped`, and that a stopped projectile stays in place until the game removes it.
+- `kind` is passed to every step rather than copied into the projectile (gravity and drag are copied into the trajectory at launch).
+- The projectile's cube also applies against solids (`cast_box`), not only against zones.
+- The footprint helpers, with a chord reaching 1.5 times its half size (a cube turned to any card reaches at most √2 times), and coordinates kept within a billion units.
+- **No lifetime or range:** a projectile that meets nothing flies on until the game removes it.
+
+Tests (not run):
+- `tests/projectile.rs`: the launch state; a free flight equals its arc bit for bit and chords chain exactly; the same place for three step sizes; a wall stop with exact time; a wall exactly at a step's end is hit once, at the start of the next; a target stop; piercing a thick target without hitting it again; two targets and a wall in one step; steady wind keeps one arc and a change starts a new one; no wind effect without drag; a lobbed ball lands on a shot-only floor that a walker crosses; the `StateHash` fields; footprints overlap whenever a chord hits a card, on 20,000 seeded cases; footprints on hand cases.
+- `tests/projectile_replay.rs`: a musket, a fowling piece and a bow fired in turn at 12 deer and 20 turkeys among trees, boulders and a fence, under a swinging camera and a changing wind, 600 steps, hashed every 60, with animals and shots as entities of an ECS world. Each step every shot is stepped both through an `ActorGrid` of footprints and against every target, and the two must agree. **Its golden is not recorded.**
+
+### Not built in M9
+
+- **The glue crate's wrapper components** for `Projectile` (and for the game's hurt cards): Open in `DECISIONS.md`, "Track G resumes after the ECS merge".
+- **Anything that reads M5's camera** (`View::ray`, `View::project`): M5 is not built. Cards take the camera's forward direction as a vector, and the game builds the shot's ray.
+- **Hitscan** (M9-Q9 C was kept only as a later setting), **quadratic drag**, **a wind model or field** (X-Q2 B and C), **painted zone masks** (M9-Q7 B) and **zones read from data files**.
+- **The demo** (design step 15, with M13): it needs runs and real renders.
+
 ## Open
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.
+- **M9's demo** (its design's step 15): debug views of arcs and cards, native and web; the same wait.
