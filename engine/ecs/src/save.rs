@@ -328,288 +328,8 @@ impl World {
     /// Builds a save's world in this one, which must have no entities and must register every type the
     /// save holds. Loading is silent: hooks, observers and reactive queries don't fire.
     pub fn load(&mut self, bytes: &[u8]) -> Result<(), LoadError> {
-        if !self.is_empty() {
-            return Err(LoadError::NotFresh);
-        }
-        if bytes.len() < MAGIC.len() || &bytes[..MAGIC.len()] != MAGIC {
-            return Err(LoadError::NotASave);
-        }
-        self.silent = true;
-        let result = self.load_silently(&bytes[MAGIC.len()..]);
-        self.silent = false;
-        result
-    }
-
-    fn load_silently(&mut self, bytes: &[u8]) -> Result<(), LoadError> {
-        let mut input = Reader::new(bytes);
-        let format = input.u32()?;
-        if format != FORMAT {
-            return Err(LoadError::UnsupportedFormat { found: format });
-        }
-        let step = input.u64()?;
-        let change_tick = input.u64()?;
-        let rng = (input.u64()?, input.u64()?);
-
-        self.register_builtins();
-
-        let type_count = input.u32()? as usize;
-        let mut types = Vec::with_capacity(type_count.min(1024));
-        for _ in 0..type_count {
-            let kind = input.u8()?;
-            let relation_path = if kind == RELATION {
-                Some(input.str()?)
-            } else {
-                None
-            };
-            let mut record = input.schema()?;
-            if let Some(path) = relation_path {
-                record.path = path;
-            }
-            let unknown = || LoadError::UnknownType {
-                path: record.path.clone(),
-            };
-            let target = match kind {
-                COMPONENT => {
-                    let id = self
-                        .components
-                        .by_stable_id(record.stable_id)
-                        .ok_or_else(unknown)?;
-                    Target::Component(self.components.info(id).reflect.ok_or_else(unknown)?)
-                }
-                RELATION => Target::Relation(
-                    self.components
-                        .relations
-                        .reflections()
-                        .find(|r| r.path == record.path)
-                        .ok_or_else(unknown)?,
-                ),
-                SIGNAL => Target::Signal(
-                    *self
-                        .reflected_signals
-                        .iter()
-                        .find(|s| (s.schema)().stable_id() == record.stable_id)
-                        .ok_or_else(unknown)?,
-                ),
-                RESOURCE => Target::Resource(
-                    *self
-                        .reflected_resources
-                        .iter()
-                        .find(|r| (r.schema)().stable_id() == record.stable_id)
-                        .ok_or_else(unknown)?,
-                ),
-                _ => return Err(LoadError::NotASave),
-            };
-            types.push(Resolved {
-                shape: record.shape,
-                version: record.version,
-                target,
-            });
-        }
-
-        let entity_count = input.u32()? as usize;
-        let mut map: FastMap<u64, Entity> = FastMap::default();
-        let mut loaded = Vec::with_capacity(entity_count.min(bytes.len() / 8));
-        for _ in 0..entity_count {
-            let old = input.u64()?;
-            let entity = self.spawn(());
-            map.insert(old, entity);
-            loaded.push(entity);
-        }
-        let entity_at = |input: &Reader<'_>, i: u32| {
-            loaded.get(i as usize).copied().ok_or_else(|| {
-                LoadError::Decode(DecodeError {
-                    at: input.position(),
-                    message: format!("entity {i} of {}", loaded.len()),
-                })
-            })
-        };
-        let resolved = |input: &Reader<'_>, i: u32| {
-            types.get(i as usize).ok_or_else(|| {
-                LoadError::Decode(DecodeError {
-                    at: input.position(),
-                    message: format!("type {i} of {}", types.len()),
-                })
-            })
-        };
-        // A value as its current version reads it, entities remapped.
-        // Fitted to the current shape, so a field added or dropped without a version bump loads.
-        let current = |value: Value,
-                       ty: &Resolved,
-                       schema: &Schema,
-                       migrations: &[Migration],
-                       default: Option<Value>| {
-            let value = run_migrations(schema, migrations, value, ty.version)?;
-            let mut value = crate::reflect::fit_fields(value, &schema.shape, default.as_ref())
-                .map_err(|e| e.within(schema.name))?;
-            remap(&mut value, &map);
-            Ok::<Value, LoadError>(value)
-        };
-
-        // Ticks to restore once every row has landed: each row's chunk ticks and row ticks.
-        let mut chunk_ticks: Vec<(Entity, ComponentId, Ticks)> = Vec::new();
-        let mut row_ticks: Vec<(Entity, ComponentId, Ticks)> = Vec::new();
-        let mut sparse_ticks: Vec<(Entity, TypeId, Ticks)> = Vec::new();
-
-        let sections = input.u32()?;
-        for _ in 0..sections {
-            let rows = input.u32()? as usize;
-            if rows > bytes.len() {
-                return Err(LoadError::Decode(DecodeError {
-                    at: input.position(),
-                    message: format!("{rows} rows in a chunk"),
-                }));
-            }
-            let mut members = Vec::with_capacity(rows);
-            for _ in 0..rows {
-                let i = input.u32()?;
-                members.push(entity_at(&input, i)?);
-            }
-            let columns = input.u32()?;
-            for _ in 0..columns {
-                let at = input.u32()?;
-                let ty = resolved(&input, at)?;
-                let Target::Component(reflect) = ty.target else {
-                    return Err(LoadError::NotASave);
-                };
-                let schema = (reflect.schema)();
-                let migrations = (reflect.migrations)();
-                let values = input.column(&ty.shape)?;
-                if values.len() != members.len() {
-                    return Err(LoadError::Decode(DecodeError {
-                        at: input.position(),
-                        message: "a column's length isn't its chunk's".into(),
-                    }));
-                }
-                for (entity, value) in members.iter().zip(values) {
-                    let value = current(value, ty, &schema, &migrations, (reflect.default)())?;
-                    (reflect.set)(self, *entity, &value)?;
-                }
-                let id = self
-                    .components
-                    .by_stable_id((reflect.stable_id)())
-                    .expect("resolved above");
-                if input.u8()? == 1 {
-                    for entity in &members {
-                        let on = input.u8()? != 0;
-                        if !on {
-                            self.set_enabled_by_id(*entity, id, false);
-                        }
-                    }
-                }
-                if input.u8()? == 1 {
-                    let ticks = read_ticks(&mut input)?;
-                    chunk_ticks.extend(members.iter().map(|e| (*e, id, ticks)));
-                }
-                if input.u8()? == 1 {
-                    for entity in &members {
-                        row_ticks.push((*entity, id, read_ticks(&mut input)?));
-                    }
-                }
-            }
-        }
-
-        let sparse = input.u32()?;
-        for _ in 0..sparse {
-            let at = input.u32()?;
-            let ty = resolved(&input, at)?;
-            let Target::Component(reflect) = ty.target else {
-                return Err(LoadError::NotASave);
-            };
-            let schema = (reflect.schema)();
-            let migrations = (reflect.migrations)();
-            let holders = input.u32()?;
-            for _ in 0..holders {
-                let i = input.u32()?;
-                let entity = entity_at(&input, i)?;
-                let value = current(
-                    input.value(&ty.shape)?,
-                    ty,
-                    &schema,
-                    &migrations,
-                    (reflect.default)(),
-                )?;
-                (reflect.set)(self, entity, &value)?;
-                let id = self
-                    .components
-                    .by_stable_id((reflect.stable_id)())
-                    .expect("resolved above");
-                sparse_ticks.push((
-                    entity,
-                    self.components.info(id).type_id,
-                    read_ticks(&mut input)?,
-                ));
-            }
-        }
-
-        let relations = input.u32()?;
-        for _ in 0..relations {
-            let at = input.u32()?;
-            let ty = resolved(&input, at)?;
-            let Target::Relation(reflect) = ty.target else {
-                return Err(LoadError::NotASave);
-            };
-            let schema = (reflect.data_schema)();
-            let migrations = (reflect.data_migrations)();
-            let pairs = input.u32()?;
-            for _ in 0..pairs {
-                let (s, t) = (input.u32()?, input.u32()?);
-                let (source, target) = (entity_at(&input, s)?, entity_at(&input, t)?);
-                let value = current(input.value(&ty.shape)?, ty, &schema, &migrations, None)?;
-                (reflect.set_pair)(self, source, target, &value)?;
-            }
-        }
-
-        let resources = input.u32()?;
-        for _ in 0..resources {
-            let at = input.u32()?;
-            let ty = resolved(&input, at)?;
-            let Target::Resource(reflect) = ty.target else {
-                return Err(LoadError::NotASave);
-            };
-            let schema = (reflect.schema)();
-            let migrations = (reflect.migrations)();
-            let value = current(
-                input.value(&ty.shape)?,
-                ty,
-                &schema,
-                &migrations,
-                (reflect.default)(),
-            )?;
-            (reflect.set)(self, &value)?;
-        }
-        let signals = input.u32()?;
-        for _ in 0..signals {
-            let at = input.u32()?;
-            let ty = resolved(&input, at)?;
-            let Target::Signal(reflect) = ty.target else {
-                return Err(LoadError::NotASave);
-            };
-            let due = input.u64()?;
-            let entity = map.get(&input.u64()?).copied().unwrap_or(Entity::DANGLING);
-            let schema = (reflect.schema)();
-            let migrations = (reflect.migrations)();
-            let value = current(input.value(&ty.shape)?, ty, &schema, &migrations, None)?;
-            (reflect.queue)(self, entity, &value, due)?;
-        }
-
-        if !input.is_done() {
-            return Err(LoadError::Decode(DecodeError {
-                at: input.position(),
-                message: "more after the save".into(),
-            }));
-        }
-        self.step = step;
-        self.restore_ticks(&chunk_ticks, &row_ticks, &sparse_ticks);
-
-        // Stable ids were inserted silently, so their map is rebuilt here.
-        for entity in &loaded {
-            if let Some(id) = self.get::<StableId>(*entity) {
-                let id = id.0;
-                self.stable_ids.insert(id, *entity);
-            }
-        }
-        self.stable_rng = engine_core::rng::Pcg32::from_parts(rng.0, rng.1);
-        self.raise_change_tick(change_tick);
+        let mut loader = Loader::begin(self, bytes)?;
+        while !loader.advance(self, &mut || true)? {}
         Ok(())
     }
 
@@ -929,4 +649,420 @@ pub(crate) fn write_save(
         out.value(&signal.value, &shape(signal.stable_id, true));
     }
     Ok(out.into_bytes())
+}
+
+/// A load in progress, built over as many calls as its caller likes: the save's head and every entity
+/// on the first, then its chunks, then the rest at once (`DECISIONS.md`, "ECS Phases 3 to 7 gate
+/// answers": the agent's preview, split across frames). [`World::load`] runs one to the end.
+pub(crate) struct Loader {
+    /// The save after its magic.
+    body: Vec<u8>,
+    /// Where the next read starts in `body`.
+    at: usize,
+    step: u64,
+    change_tick: u64,
+    rng: (u64, u64),
+    types: Vec<Resolved>,
+    map: FastMap<u64, Entity>,
+    loaded: Vec<Entity>,
+    /// Ticks to restore once every row has landed: each row's chunk ticks and row ticks.
+    chunk_ticks: Vec<(Entity, ComponentId, Ticks)>,
+    row_ticks: Vec<(Entity, ComponentId, Ticks)>,
+    sparse_ticks: Vec<(Entity, TypeId, Ticks)>,
+    sections_left: u32,
+    done: bool,
+}
+
+/// The `i`th saved entity's new handle.
+fn entity_at(loaded: &[Entity], input: &Reader<'_>, i: u32) -> Result<Entity, LoadError> {
+    loaded.get(i as usize).copied().ok_or_else(|| {
+        LoadError::Decode(DecodeError {
+            at: input.position(),
+            message: format!("entity {i} of {}", loaded.len()),
+        })
+    })
+}
+
+/// The `i`th type in the save's table.
+fn resolved<'t>(
+    types: &'t [Resolved],
+    input: &Reader<'_>,
+    i: u32,
+) -> Result<&'t Resolved, LoadError> {
+    types.get(i as usize).ok_or_else(|| {
+        LoadError::Decode(DecodeError {
+            at: input.position(),
+            message: format!("type {i} of {}", types.len()),
+        })
+    })
+}
+
+/// A value as its current version reads it, entities remapped. Fitted to the current shape, so a field
+/// added or dropped without a version bump loads.
+fn current(
+    value: Value,
+    ty: &Resolved,
+    schema: &Schema,
+    migrations: &[Migration],
+    default: Option<Value>,
+    map: &FastMap<u64, Entity>,
+) -> Result<Value, LoadError> {
+    let value = run_migrations(schema, migrations, value, ty.version)?;
+    let mut value = crate::reflect::fit_fields(value, &schema.shape, default.as_ref())
+        .map_err(|e| e.within(schema.name))?;
+    remap(&mut value, map);
+    Ok(value)
+}
+
+impl Loader {
+    /// Starts loading a save into `world`, which must have no entities: reads its head and type table
+    /// and spawns every saved entity, empty.
+    pub(crate) fn begin(world: &mut World, bytes: &[u8]) -> Result<Loader, LoadError> {
+        if !world.is_empty() {
+            return Err(LoadError::NotFresh);
+        }
+        if bytes.len() < MAGIC.len() || &bytes[..MAGIC.len()] != MAGIC {
+            return Err(LoadError::NotASave);
+        }
+        world.silent = true;
+        let begun = Loader::head(world, bytes[MAGIC.len()..].to_vec());
+        world.silent = false;
+        begun
+    }
+
+    fn head(world: &mut World, body: Vec<u8>) -> Result<Loader, LoadError> {
+        let mut input = Reader::new(&body);
+        let format = input.u32()?;
+        if format != FORMAT {
+            return Err(LoadError::UnsupportedFormat { found: format });
+        }
+        let step = input.u64()?;
+        let change_tick = input.u64()?;
+        let rng = (input.u64()?, input.u64()?);
+
+        world.register_builtins();
+
+        let type_count = input.u32()? as usize;
+        let mut types = Vec::with_capacity(type_count.min(1024));
+        for _ in 0..type_count {
+            let kind = input.u8()?;
+            let relation_path = if kind == RELATION {
+                Some(input.str()?)
+            } else {
+                None
+            };
+            let mut record = input.schema()?;
+            if let Some(path) = relation_path {
+                record.path = path;
+            }
+            let unknown = || LoadError::UnknownType {
+                path: record.path.clone(),
+            };
+            let target = match kind {
+                COMPONENT => {
+                    let id = world
+                        .components
+                        .by_stable_id(record.stable_id)
+                        .ok_or_else(unknown)?;
+                    Target::Component(world.components.info(id).reflect.ok_or_else(unknown)?)
+                }
+                RELATION => Target::Relation(
+                    world
+                        .components
+                        .relations
+                        .reflections()
+                        .find(|r| r.path == record.path)
+                        .ok_or_else(unknown)?,
+                ),
+                SIGNAL => Target::Signal(
+                    *world
+                        .reflected_signals
+                        .iter()
+                        .find(|s| (s.schema)().stable_id() == record.stable_id)
+                        .ok_or_else(unknown)?,
+                ),
+                RESOURCE => Target::Resource(
+                    *world
+                        .reflected_resources
+                        .iter()
+                        .find(|r| (r.schema)().stable_id() == record.stable_id)
+                        .ok_or_else(unknown)?,
+                ),
+                _ => return Err(LoadError::NotASave),
+            };
+            types.push(Resolved {
+                shape: record.shape,
+                version: record.version,
+                target,
+            });
+        }
+
+        let entity_count = input.u32()? as usize;
+        let mut map: FastMap<u64, Entity> = FastMap::default();
+        let mut loaded = Vec::with_capacity(entity_count.min(body.len() / 8));
+        for _ in 0..entity_count {
+            let old = input.u64()?;
+            let entity = world.spawn(());
+            map.insert(old, entity);
+            loaded.push(entity);
+        }
+        let sections_left = input.u32()?;
+        let at = input.position();
+        Ok(Loader {
+            body,
+            at,
+            step,
+            change_tick,
+            rng,
+            types,
+            map,
+            loaded,
+            chunk_ticks: Vec::new(),
+            row_ticks: Vec::new(),
+            sparse_ticks: Vec::new(),
+            sections_left,
+            done: false,
+        })
+    }
+
+    /// Loads the save's chunks, one at least, while `keep_going` says to; once they're all in, loads the
+    /// rest. True once the world is whole; after that, calls do nothing.
+    pub(crate) fn advance(
+        &mut self,
+        world: &mut World,
+        keep_going: &mut dyn FnMut() -> bool,
+    ) -> Result<bool, LoadError> {
+        if self.done {
+            return Ok(true);
+        }
+        let body = std::mem::take(&mut self.body);
+        world.silent = true;
+        let result = self.read_on(world, &body, keep_going);
+        world.silent = false;
+        self.body = body;
+        result
+    }
+
+    fn read_on(
+        &mut self,
+        world: &mut World,
+        body: &[u8],
+        keep_going: &mut dyn FnMut() -> bool,
+    ) -> Result<bool, LoadError> {
+        let mut input = Reader::resume(body, self.at);
+        while self.sections_left > 0 {
+            self.section(world, &mut input, body.len())?;
+            self.sections_left -= 1;
+            if self.sections_left > 0 && !keep_going() {
+                self.at = input.position();
+                return Ok(false);
+            }
+        }
+        self.rest(world, &mut input)?;
+        self.done = true;
+        Ok(true)
+    }
+
+    /// One saved chunk: its members, then each column's values, enable bits and ticks.
+    fn section(
+        &mut self,
+        world: &mut World,
+        input: &mut Reader<'_>,
+        body_len: usize,
+    ) -> Result<(), LoadError> {
+        let rows = input.u32()? as usize;
+        if rows > body_len {
+            return Err(LoadError::Decode(DecodeError {
+                at: input.position(),
+                message: format!("{rows} rows in a chunk"),
+            }));
+        }
+        let mut members = Vec::with_capacity(rows);
+        for _ in 0..rows {
+            let i = input.u32()?;
+            members.push(entity_at(&self.loaded, input, i)?);
+        }
+        let columns = input.u32()?;
+        for _ in 0..columns {
+            let at = input.u32()?;
+            let ty = resolved(&self.types, input, at)?;
+            let Target::Component(reflect) = ty.target else {
+                return Err(LoadError::NotASave);
+            };
+            let schema = (reflect.schema)();
+            let migrations = (reflect.migrations)();
+            let values = input.column(&ty.shape)?;
+            if values.len() != members.len() {
+                return Err(LoadError::Decode(DecodeError {
+                    at: input.position(),
+                    message: "a column's length isn't its chunk's".into(),
+                }));
+            }
+            for (entity, value) in members.iter().zip(values) {
+                let value = current(
+                    value,
+                    ty,
+                    &schema,
+                    &migrations,
+                    (reflect.default)(),
+                    &self.map,
+                )?;
+                (reflect.set)(world, *entity, &value)?;
+            }
+            let id = world
+                .components
+                .by_stable_id((reflect.stable_id)())
+                .expect("resolved above");
+            if input.u8()? == 1 {
+                for entity in &members {
+                    let on = input.u8()? != 0;
+                    if !on {
+                        world.set_enabled_by_id(*entity, id, false);
+                    }
+                }
+            }
+            if input.u8()? == 1 {
+                let ticks = read_ticks(input)?;
+                self.chunk_ticks
+                    .extend(members.iter().map(|e| (*e, id, ticks)));
+            }
+            if input.u8()? == 1 {
+                for entity in &members {
+                    self.row_ticks.push((*entity, id, read_ticks(input)?));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Everything after the chunks: sparse sets, relations, resources and signals, then the ticks, the
+    /// stable ids, the generator and the step.
+    fn rest(&mut self, world: &mut World, input: &mut Reader<'_>) -> Result<(), LoadError> {
+        let sparse = input.u32()?;
+        for _ in 0..sparse {
+            let at = input.u32()?;
+            let ty = resolved(&self.types, input, at)?;
+            let Target::Component(reflect) = ty.target else {
+                return Err(LoadError::NotASave);
+            };
+            let schema = (reflect.schema)();
+            let migrations = (reflect.migrations)();
+            let holders = input.u32()?;
+            for _ in 0..holders {
+                let i = input.u32()?;
+                let entity = entity_at(&self.loaded, input, i)?;
+                let value = current(
+                    input.value(&ty.shape)?,
+                    ty,
+                    &schema,
+                    &migrations,
+                    (reflect.default)(),
+                    &self.map,
+                )?;
+                (reflect.set)(world, entity, &value)?;
+                let id = world
+                    .components
+                    .by_stable_id((reflect.stable_id)())
+                    .expect("resolved above");
+                self.sparse_ticks.push((
+                    entity,
+                    world.components.info(id).type_id,
+                    read_ticks(input)?,
+                ));
+            }
+        }
+
+        let relations = input.u32()?;
+        for _ in 0..relations {
+            let at = input.u32()?;
+            let ty = resolved(&self.types, input, at)?;
+            let Target::Relation(reflect) = ty.target else {
+                return Err(LoadError::NotASave);
+            };
+            let schema = (reflect.data_schema)();
+            let migrations = (reflect.data_migrations)();
+            let pairs = input.u32()?;
+            for _ in 0..pairs {
+                let (s, t) = (input.u32()?, input.u32()?);
+                let (source, target) = (
+                    entity_at(&self.loaded, input, s)?,
+                    entity_at(&self.loaded, input, t)?,
+                );
+                let value = current(
+                    input.value(&ty.shape)?,
+                    ty,
+                    &schema,
+                    &migrations,
+                    None,
+                    &self.map,
+                )?;
+                (reflect.set_pair)(world, source, target, &value)?;
+            }
+        }
+
+        let resources = input.u32()?;
+        for _ in 0..resources {
+            let at = input.u32()?;
+            let ty = resolved(&self.types, input, at)?;
+            let Target::Resource(reflect) = ty.target else {
+                return Err(LoadError::NotASave);
+            };
+            let schema = (reflect.schema)();
+            let migrations = (reflect.migrations)();
+            let value = current(
+                input.value(&ty.shape)?,
+                ty,
+                &schema,
+                &migrations,
+                (reflect.default)(),
+                &self.map,
+            )?;
+            (reflect.set)(world, &value)?;
+        }
+        let signals = input.u32()?;
+        for _ in 0..signals {
+            let at = input.u32()?;
+            let ty = resolved(&self.types, input, at)?;
+            let Target::Signal(reflect) = ty.target else {
+                return Err(LoadError::NotASave);
+            };
+            let due = input.u64()?;
+            let entity = self
+                .map
+                .get(&input.u64()?)
+                .copied()
+                .unwrap_or(Entity::DANGLING);
+            let schema = (reflect.schema)();
+            let migrations = (reflect.migrations)();
+            let value = current(
+                input.value(&ty.shape)?,
+                ty,
+                &schema,
+                &migrations,
+                None,
+                &self.map,
+            )?;
+            (reflect.queue)(world, entity, &value, due)?;
+        }
+
+        if !input.is_done() {
+            return Err(LoadError::Decode(DecodeError {
+                at: input.position(),
+                message: "more after the save".into(),
+            }));
+        }
+        world.step = self.step;
+        world.restore_ticks(&self.chunk_ticks, &self.row_ticks, &self.sparse_ticks);
+
+        // Stable ids were inserted silently, so their map is rebuilt here.
+        for entity in &self.loaded {
+            if let Some(id) = world.get::<StableId>(*entity) {
+                let id = id.0;
+                world.stable_ids.insert(id, *entity);
+            }
+        }
+        world.stable_rng = engine_core::rng::Pcg32::from_parts(self.rng.0, self.rng.1);
+        world.raise_change_tick(self.change_tick);
+        Ok(())
+    }
 }

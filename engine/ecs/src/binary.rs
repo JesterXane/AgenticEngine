@@ -397,6 +397,11 @@ impl<'b> Reader<'b> {
         Reader { bytes, at: 0 }
     }
 
+    /// A reader picking up at `at`, where an earlier one over the same bytes stopped.
+    pub(crate) fn resume(bytes: &'b [u8], at: usize) -> Reader<'b> {
+        Reader { bytes, at }
+    }
+
     /// Whether every byte has been read.
     pub fn is_done(&self) -> bool {
         self.at == self.bytes.len()

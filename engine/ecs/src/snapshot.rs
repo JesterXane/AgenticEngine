@@ -170,6 +170,18 @@ impl Snapshots {
     /// register the same types: the base before it and every delta up to it merge into one save, which
     /// loads silently (`DECISIONS.md`, "ECS snapshots, step 7").
     pub fn restore(&self, index: usize, world: &mut World) -> Result<(), crate::save::LoadError> {
+        let mut loader = self.begin_restore(index, world)?;
+        while !loader.advance(world, &mut || true)? {}
+        Ok(())
+    }
+
+    /// The start of [`Snapshots::restore`], for a restore built over several calls: the merged save
+    /// written, its head read and its entities spawned; the [`crate::save::Loader`] loads the rest.
+    pub(crate) fn begin_restore(
+        &self,
+        index: usize,
+        world: &mut World,
+    ) -> Result<crate::save::Loader, crate::save::LoadError> {
         if index >= self.list.len() {
             return Err(crate::save::LoadError::NoSnapshot { index });
         }
@@ -179,7 +191,7 @@ impl Snapshots {
         let merged = self.merged(index);
         world.register_builtins();
         let bytes = crate::save::write_save(&merged, world)?;
-        world.load(&bytes)
+        crate::save::Loader::begin(world, &bytes)
     }
 
     /// The base before `index` with every delta up to it laid over it: a later chunk, sparse set,

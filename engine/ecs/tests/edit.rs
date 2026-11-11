@@ -175,3 +175,72 @@ fn a_preview_leaves_the_live_world_alone_and_names_its_entities() {
     assert_eq!(world.len(), 3);
     let _ = (a, b);
 }
+
+/// Runs a preview job a piece at a time (one chunk of its scratch copy a call), counting the calls.
+fn finish_in_pieces(job: &mut engine_ecs::edit::PreviewJob) -> (Result<String, EditError>, usize) {
+    let mut calls = 0;
+    loop {
+        calls += 1;
+        if let Some(done) = job.advance(&mut || false) {
+            return (done, calls);
+        }
+    }
+}
+
+/// A world of `walkers` with positions over several chunks, and the two named ones from `world()`.
+fn crowd(walkers: u32) -> (World, Entity, Entity) {
+    let (mut world, a, b) = world();
+    for i in 0..walkers {
+        world.spawn((Pos {
+            x: i as f32,
+            y: 0.0,
+        },));
+    }
+    (world, a, b)
+}
+
+#[test]
+fn a_preview_built_in_pieces_gives_the_same_diff_as_one_built_whole() {
+    let (world, a, b) = crowd(3_000);
+    let edits = parse(&format!(
+        r#"[
+          {{"op": "set_field", "entity": "{a}", "path": "Pos.x", "value": 4}},
+          {{"op": "despawn", "entity": "{b}"}},
+          {{"op": "spawn", "components": {{"Name": "Eve"}}}}
+        ]"#
+    ))
+    .unwrap();
+    let whole = world.preview_edits(&edits).unwrap();
+    let mut job = world.start_preview(&edits).unwrap();
+    let (pieces, calls) = finish_in_pieces(&mut job);
+    assert_eq!(pieces.unwrap(), whole);
+    assert!(
+        calls > 2,
+        "3,000 walkers take several chunks: {calls} calls"
+    );
+    // Asked again once done, it has nothing more to give.
+    assert!(job.advance(&mut || true).is_none());
+}
+
+#[test]
+fn a_preview_answers_for_the_world_as_it_was_when_asked() {
+    let (mut world, a, b) = crowd(500);
+    world.give_stable_id(a);
+    let stable = world.stable_id(a).unwrap();
+    let edits = parse(&format!(
+        r#"[
+          {{"op": "set_field", "entity": "{b}", "path": "Pos.y", "value": 7}},
+          {{"op": "set_field", "entity": "{:032x}", "path": "Pos.x", "value": 3}}
+        ]"#,
+        stable.0
+    ))
+    .unwrap();
+    let asked = world.preview_edits(&edits).unwrap();
+    let mut job = world.start_preview(&edits).unwrap();
+    // The live world moves on while the preview is built: b is gone and a has moved.
+    job.advance(&mut || false);
+    world.despawn(b);
+    world.get_mut::<Pos>(a).unwrap().x = 99.0;
+    let (later, _) = finish_in_pieces(&mut job);
+    assert_eq!(later.unwrap(), asked);
+}

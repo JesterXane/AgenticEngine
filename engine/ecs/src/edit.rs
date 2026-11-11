@@ -554,29 +554,120 @@ impl World {
 
     /// A transaction's dry run: the live world copied into a scratch world, the edits applied there,
     /// and the diff of before and after, the live world untouched. Live entities keep their names in
-    /// the diff; ones the edits spawned are named `new <handle>`.
+    /// the diff; ones the edits spawned are named `new <handle>`. A [`PreviewJob`] run to the end.
     pub fn preview_edits(&self, edits: &Json) -> Result<String, EditError> {
+        let mut job = self.start_preview(edits)?;
+        loop {
+            if let Some(done) = job.advance(&mut || true) {
+                return done;
+            }
+        }
+    }
+
+    /// Starts a dry run to be built over several calls (`DECISIONS.md`, "ECS Phases 3 to 7 gate
+    /// answers"): the world is captured now, so the preview answers for it as it is now, however it
+    /// changes before the job is done.
+    pub fn start_preview(&self, edits: &Json) -> Result<PreviewJob, EditError> {
         let mut copy = Snapshots::new(SnapshotConfig::default());
         copy.take(self);
         let mut scratch = self.empty_copy();
-        copy.restore(0, &mut scratch)
-            .map_err(|e| EditError::Refused {
-                index: 0,
-                message: format!("the scratch copy failed: {e}"),
-            })?;
+        let loader = copy
+            .begin_restore(0, &mut scratch)
+            .map_err(|e| scratch_failed(&e))?;
         // A restore spawns the live entities in storage order, into a fresh world, so the nth live
         // entity is the scratch world's index n.
         let live = self.every_entity();
+        let index_of = live
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.to_bits(), u32::try_from(i).expect("under 2^32 entities")))
+            .collect();
+        Ok(PreviewJob {
+            edits: edits.clone(),
+            live,
+            index_of,
+            scratch,
+            loader,
+            done: false,
+        })
+    }
+}
+
+fn scratch_failed(error: &crate::save::LoadError) -> EditError {
+    EditError::Refused {
+        index: 0,
+        message: format!("the scratch copy failed: {error}"),
+    }
+}
+
+/// A transaction's dry run in progress ([`World::start_preview`]): its scratch copy is built a chunk
+/// at a time, then the edits are applied there and diffed. It holds its own copy, so the live world
+/// can change, or be borrowed, between calls.
+pub struct PreviewJob {
+    edits: Json,
+    /// The live entities when the preview was asked, in storage order.
+    live: Vec<Entity>,
+    /// Each of them by its bits: where it sits in `live`, and so its scratch index.
+    index_of: crate::fast_hash::FastMap<u64, u32>,
+    scratch: World,
+    loader: crate::save::Loader,
+    done: bool,
+}
+
+impl std::fmt::Debug for PreviewJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreviewJob")
+            .field("entities", &self.live.len())
+            .field("done", &self.done)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreviewJob {
+    /// Builds more of the scratch copy, a chunk at least, while `keep_going` says to. Once it's
+    /// whole, applies the edits and gives the diff. `None` until then, and once it has given it.
+    pub fn advance(
+        &mut self,
+        keep_going: &mut dyn FnMut() -> bool,
+    ) -> Option<Result<String, EditError>> {
+        if self.done {
+            return None;
+        }
+        match self.loader.advance(&mut self.scratch, keep_going) {
+            Ok(false) => return None,
+            Ok(true) => {}
+            Err(e) => {
+                self.done = true;
+                return Some(Err(scratch_failed(&e)));
+            }
+        }
+        self.done = true;
+        Some(self.finish())
+    }
+
+    /// The edits applied to the whole scratch copy, and the diff. Names are read as the world was when
+    /// the preview was asked: a handle by its place among the live entities then, a stable id by the
+    /// copy, which holds the same ids.
+    fn finish(&mut self) -> Result<String, EditError> {
+        let index_of = &self.index_of;
         let to_scratch = |world: &World, name: &str| {
-            let e = world_entity_named(self, name)?;
-            let at = live.iter().position(|l| *l == e)?;
-            let scratch = Entity::from_bits(u64::try_from(at).ok()?);
+            let scratch = if name.len() == 32 && name.chars().all(|c| c.is_ascii_hexdigit()) {
+                world.find_stable(crate::reflect::StableId(
+                    u128::from_str_radix(name, 16).ok()?,
+                ))?
+            } else {
+                let (index, generation) = name.split_once('v')?;
+                let bits = u64::from(index.parse::<u32>().ok()?)
+                    | (u64::from(generation.parse::<u32>().ok()?) << 32);
+                Entity::from_bits(u64::from(*index_of.get(&bits)?))
+            };
             world.contains(scratch).then_some(scratch)
         };
         let mut steps = Snapshots::new(SnapshotConfig::default());
-        steps.take(&scratch);
-        scratch.apply_edits(edits, &to_scratch)?;
-        steps.take(&scratch);
+        steps.take(&self.scratch);
+        self.scratch.apply_edits(&self.edits, &to_scratch)?;
+        steps.take(&self.scratch);
+        let live = &self.live;
         let rename = |bits: u64| {
             let e = Entity::from_bits(bits);
             match usize::try_from(e.index()).ok().and_then(|i| live.get(i)) {
@@ -585,15 +676,10 @@ impl World {
             }
         };
         steps
-            .diff_renamed(0, 1, &scratch, &rename)
+            .diff_renamed(0, 1, &self.scratch, &rename)
             .map_err(|e| EditError::Refused {
                 index: 0,
                 message: e.to_string(),
             })
     }
-}
-
-/// A live entity by name, as [`World::parse_entity`] reads it.
-fn world_entity_named(world: &World, name: &str) -> Option<Entity> {
-    world.parse_entity(name)
 }
