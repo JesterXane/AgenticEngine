@@ -1,0 +1,10 @@
+# GPU seconds per asset class (AgenticEngine DECISIONS.md, 2026-11-10, "Track G, M15 recipes").
+# My choice: about five SD 3.5 Large images each (one took 18.6 s plain, 20.5 s cut out, on the
+# dev box: harvest-1621's art/templates/README.md).
+format = 1
+
+[gpu_seconds]
+character = 100
+prop = 100
+tile = 100
+backdrop = 100

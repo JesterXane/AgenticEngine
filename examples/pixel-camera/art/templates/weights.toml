@@ -1,0 +1,18 @@
+# The model files the templates in this folder load, with the licence each was read under, copied
+# from harvest-1621's art/templates/weights.toml (read there on Nov 10, 2026). `file` is the path
+# under ComfyUI's `models` folder.
+format = 1
+
+[[weights]]
+file = "checkpoints/sd3.5_large_fp8_scaled.safetensors"
+sha256 = "5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be"
+licence = "Stability AI Community License (2024-07-05)"
+licence_read = "2026-11-10"
+source = "https://huggingface.co/Comfy-Org/stable-diffusion-3.5-fp8"
+
+[[weights]]
+file = "background_removal/birefnet.safetensors"
+sha256 = "9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154"
+licence = "MIT"
+licence_read = "2026-11-10"
+source = "https://huggingface.co/Comfy-Org/BiRefNet"

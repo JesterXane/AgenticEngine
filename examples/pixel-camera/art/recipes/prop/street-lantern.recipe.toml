@@ -1,0 +1,24 @@
+# The 3b-C gate's pixel-art scene (AgenticEngine DECISIONS.md, 2026-11-10, "3b-C gate"): an
+# original asset, reduced to true pixel art in code after the owner picks a variant.
+format = 1
+id = "street-lantern"
+kind = "image"
+class = "prop"
+route = "model"
+brief = "A street lantern on a post, its glass glowing, for the lamplighter to light."
+seed = 3102
+
+[model]
+workflow = "templates/sd3.5-large-fp8-cutout.api.json"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of an iron street lantern on a tall post, warm glowing yellow glass, side view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+width = 1024
+height = 1024
+
+[model.slots]
+prompt = { node = "16", input = "text" }
+negative = { node = "40", input = "text" }
+seed = { node = "3", input = "seed" }
+width = { node = "53", input = "width" }
+height = { node = "53", input = "height" }
