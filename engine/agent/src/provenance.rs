@@ -485,3 +485,89 @@ impl Log {
         })
     }
 }
+
+/// A `shown` event: a variant was put on a contact sheet.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown<'a> {
+    pub date: Date,
+    /// The variant's number.
+    pub variant: u32,
+    /// Its place on the sheet, counted from 0 along the rows.
+    pub tile: usize,
+    /// The sheet's id.
+    pub sheet: &'a str,
+}
+
+impl Shown<'_> {
+    /// The event's text, ready for [`append`].
+    pub fn event(&self) -> String {
+        format!(
+            "[[event]]\nkind = \"shown\"\nactor = \"{}\"\ndate = \"{}\"\nvariant = {}\ntile = {}\nsheet = {}\n",
+            Actor::Tool.name(),
+            self.date,
+            self.variant,
+            self.tile,
+            doc::quote(self.sheet)
+        )
+    }
+}
+
+/// What the owner did with a variant on a contact sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerKind {
+    Selected,
+    Rejected,
+    /// A note on a variant that was neither kept nor rejected.
+    Note,
+}
+
+impl OwnerKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            OwnerKind::Selected => "selected",
+            OwnerKind::Rejected => "rejected",
+            OwnerKind::Note => "note",
+        }
+    }
+}
+
+/// One of the owner's own events: a keep, a reject or a note made on a contact sheet.
+///
+/// Only the contact sheet's server may build one (`xtask/src/sheet.rs`), from what the owner
+/// clicked on the page it served; a test there checks no other source names this type
+/// (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q32). That is a guard
+/// on the code, not proof of who clicked.
+#[derive(Clone, Copy, Debug)]
+pub struct OwnerMark<'a> {
+    pub date: Date,
+    pub kind: OwnerKind,
+    /// The variant's number.
+    pub variant: u32,
+    /// The sheet it was marked on.
+    pub sheet: &'a str,
+    /// The master the keep was copied to; none for a score-only sheet, where nothing is copied.
+    pub master: Option<&'a str>,
+    /// What the owner wrote on the tile.
+    pub note: Option<&'a str>,
+}
+
+impl OwnerMark<'_> {
+    /// The event's text, ready for [`append`].
+    pub fn event(&self) -> String {
+        let mut out = format!(
+            "[[event]]\nkind = \"{}\"\nactor = \"{}\"\ndate = \"{}\"\nvariant = {}\nsheet = {}\n",
+            self.kind.name(),
+            Actor::Owner.name(),
+            self.date,
+            self.variant,
+            doc::quote(self.sheet)
+        );
+        if let Some(master) = self.master {
+            out.push_str(&format!("master = {}\n", doc::quote(master)));
+        }
+        if let Some(note) = self.note {
+            out.push_str(&format!("note = {}\n", doc::quote(note)));
+        }
+        out
+    }
+}

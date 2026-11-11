@@ -128,6 +128,18 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **My details:** the weights list's name and keys; which endings mark a model file; dates without times; `critic` as the agent's kind.
 - **Tests:** `tests/provenance.rs`, written before the code: 13 pass.
 
+## Contact sheets (`sheet`, wave 2)
+
+**Decided** (Nov 10, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q31 and Q32, and "Track G, M15 the model test's contact sheet, and the cut-out choice put off").
+- **A sheet's file,** `<id>.sheet.toml`: `format = 1`, `id`, `title`, `recipes` (the recipes whose variants it shows), and optionally `blind`, `score_only` and `per_recipe`. The file and its keys are my details.
+- **Tiles:** `tiles(sheet, variants)` takes each recipe's lowest-numbered variants, at most `per_recipe`, one file each. A blind sheet orders them by a hash of the sheet's id with each tile's recipe and number: the same order every time, and nothing in it says which recipe a tile came from. Any other sheet keeps recipe order, then variant number.
+- **Marks:** `read_marks(body, token, tiles)` reads what the page posts when the owner finishes: for each tile `keep`, `reject` or nothing, and a note of up to 500 characters. A post without the page's token, a tile out of range or marked twice, or an unknown mark is refused in words.
+- **Tally:** `tally(sheet, tiles, marks)` counts shown, kept and rejected per recipe, in the sheet's order.
+- **The page:** `page(sheet, tiles, token, finished)` is one self-contained HTML page: a grid of tiles with Keep and Reject buttons and a note each, a count, full-size view on click, and a Finish button that posts every mark at once. Marks wait in the browser until then, so a reload loses nothing and the logs get one event a tile. A blind sheet's page names no recipe; the tally that comes back after Finish is the first place a recipe appears. `index_page` lists every sheet and whether it is scored.
+- **Events:** `provenance::Shown` (a tool's: the variant, its place on the sheet, the sheet's id) and `provenance::OwnerMark` (the owner's `selected`, `rejected` or `note`, with the sheet, the note, and the master's name when a keep is real). Only xtask's sheet server may build an `OwnerMark`.
+- **Tests:** `tests/sheets.rs`, 15 pass. They include a check that a blind sheet's page contains no recipe id and no model's name.
+- **Not here:** files, thumbnails, the server and the command, which are xtask's (`xtask/src/sheet.rs`).
+
 ## Models on the dev box (Nov 10)
 
 **Decided** (Nov 10, `DECISIONS.md`, "Track G, M15 the model test's setup, picks and pushing"): FLUX.2 klein 4B and Stable Diffusion 3.5 for the model test, fetched by the session where no account is needed, with templates written from ComfyUI's bundled examples and proven by a run.

@@ -15,6 +15,7 @@
 //! - [`job`]: a model recipe's variants as jobs for a runner, and the runner interface.
 //! - [`comfy`]: what ComfyUI's HTTP API takes and answers, as text. No network here.
 //! - [`provenance`]: an asset's append-only log, and the list of model files with their licences.
+//! - [`sheet`]: a contact sheet's tiles, marks, tally and page. The server is xtask's.
 //!
 //! Read by tools and tests only, never at runtime.
 
@@ -28,6 +29,7 @@ mod load;
 pub mod pipeline;
 pub mod provenance;
 pub mod recipe;
+pub mod sheet;
 
 use std::fmt;
 
