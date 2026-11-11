@@ -195,7 +195,8 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
   Rejected of 51: 41, 32, 32, 39. Left unmarked: 1, 1, 0, 2.
 - **What the numbers can carry** (my reading): with 9 to 12 tiles a cell, a gap of one or two keeps is noise. The gaps that are not noise are the deer (19 of 20 kept from klein distilled and SD 3.5 Large, none of 20 from the other two), the turkey (none of 24 kept from either klein model) and the woods (SD 3.5 Large kept least). Only 4 of 40 trenchers and 8 of 36 kettles were kept from any model, which points at those prompts or subjects more than at a model. The scores say which images the owner liked, not why: no notes were written.
 - **Two caveats:** two first variants of the turkey were shown to the owner with their models named before the blind sheet existed, and both were on the turkey sheet. And a builder's screenshot of the turkey sheet was taken before scoring; the page names no model.
-- **Open:** which model, or which model for which class, production recipes use. SD 3.5 output can't ship until the owner registers with Stability AI.
+- **Chosen** (Nov 10, `DECISIONS.md`, "Track G, M15 the model test's result"): SD 3.5 Large for animals and props, FLUX.2 klein base for backdrops. SD 3.5 output can't ship until the owner registers with Stability AI.
+- **Open:** which model draws people and other classes; whether sprites and backdrops from two models sit together in one scene; and the owner's marks live only in harvest-1621's git-ignored `art/variants/` logs, so nothing but that folder holds them.
 
 ## Transparent masters: what was found and tried (Nov 10)
 
