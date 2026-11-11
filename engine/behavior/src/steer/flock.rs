@@ -2,17 +2,17 @@
 //!
 //! - **Flocks** are Reynolds' boids: separation ("steer to avoid crowding local flockmates"),
 //!   alignment ("steer towards the average heading of local flockmates") and cohesion ("steer
-//!   to move toward the average position of local flockmates") ([P1] in the design document:
-//!   Craig Reynolds, "Boids", https://www.red3d.com/cwr/boids/), computed as in his steering
-//!   paper ([P2], https://www.red3d.com/cwr/steer/gdc99/).
+//!   to move toward the average position of local flockmates") (\[P1\] in the design document:
+//!   Craig Reynolds, "Boids", <https://www.red3d.com/cwr/boids/>), computed as in his steering
+//!   paper (\[P2\], <https://www.red3d.com/cwr/steer/gdc99/>).
 //! - **Neighbours are topological:** the k nearest within a radius, not everyone within it.
 //!   Starlings were found to interact "with a fixed number of neighbors (six to seven)" whatever
-//!   the distance, which keeps a flock together when it is scared ([P19]: Ballerini et al.,
+//!   the distance, which keeps a flock together when it is scared (\[P19\]: Ballerini et al.,
 //!   "Interaction ruling animal collective behavior depends on topological rather than metric
-//!   distance", PNAS 2008, https://pmc.ncbi.nlm.nih.gov/articles/PMC2234121). It also fixes the
-//!   cost per member however dense the flock ([P1]: the plain algorithm is O(n²), and a spatial
+//!   distance", PNAS 2008, <https://pmc.ncbi.nlm.nih.gov/articles/PMC2234121>). It also fixes the
+//!   cost per member however dense the flock (\[P1\]: the plain algorithm is O(n²), and a spatial
 //!   structure brings it near O(n)).
-//! - **Herds** follow a lead animal ([P2]'s leader following), with separation.
+//! - **Herds** follow a lead animal (\[P2\]'s leader following), with separation.
 
 use engine_core::vec::{IVec2, Vec2};
 use engine_physics::{Aabb, ActorGrid};
@@ -20,7 +20,7 @@ use engine_physics::{Aabb, ActorGrid};
 use super::behaviors::arrive;
 use super::vehicle::Vehicle;
 
-/// The number of neighbours a starling steers by ([P19]: "six to seven"). The decided default
+/// The number of neighbours a starling steers by (\[P19\]: "six to seven"). The decided default
 /// for flocks; it is a setting, [`FlockSettings::neighbors`].
 pub const STARLING_NEIGHBORS: u32 = 7;
 
@@ -113,7 +113,7 @@ pub struct FlockSettings {
     /// Separation counts only neighbours nearer than this.
     pub personal_space: f64,
     /// Separation's weight. The push from one neighbour is a unit vector away from it times
-    /// `1 / distance` ([P2]'s weighting), times this.
+    /// `1 / distance` (\[P2\]'s weighting), times this.
     pub separation: f64,
     /// Alignment's weight, on the difference between the neighbours' average velocity and the
     /// member's own.
@@ -162,11 +162,11 @@ impl Flocking {
 
 /// Flocking steering for a member at `pos` from its neighbours (from [`nearest`]).
 ///
-/// - **Separation** ([P2]): for each neighbour inside the personal space, the offset from it to
+/// - **Separation** (\[P2\]): for each neighbour inside the personal space, the offset from it to
 ///   the member, normalised and weighted by `1 / distance`; the pushes are summed. A neighbour
 ///   on the very same spot gives no direction and is left out.
-/// - **Alignment** ([P2]): the neighbours' average velocity minus the member's own.
-/// - **Cohesion** ([P1]): the offset from the member to the neighbours' average position.
+/// - **Alignment** (\[P2\]): the neighbours' average velocity minus the member's own.
+/// - **Cohesion** (\[P1\]): the offset from the member to the neighbours' average position.
 ///
 /// All zero with no neighbours.
 pub fn flock<K>(
@@ -215,9 +215,10 @@ pub struct LeaderSettings {
     pub clear_half_width: f64,
 }
 
-/// Leader following ([P2]: "The arrival target is a point offset slightly behind the leader"):
-/// a follower arrives at that point, and a follower that finds itself in the leader's way steers sideways out of it, at top
-/// speed, to the side it is already on (the leader's left when it is exactly on its line).
+/// Leader following (\[P2\]: "The arrival target is a point offset slightly behind the leader"):
+/// a follower arrives at that point, and a follower that finds itself in the leader's way
+/// steers sideways out of it, at top speed, to the side it is already on (the side of the
+/// leader's own quarter turn, as [`Vehicle::side`], when it is exactly on its line).
 /// The paper's followers also use separation, which the game adds from [`flock`], ahead of
 /// this in the budget. A leader with no heading has no "behind" or "ahead": it is followed to
 /// where it stands.

@@ -4,7 +4,7 @@
 //!
 //! The visual half follows Rosenthal et al., "Revealing the hidden networks of interaction in
 //! mobile animal groups allows prediction of complex behavioral contagion", PNAS 2015,
-//! https://pmc.ncbi.nlm.nih.gov/articles/PMC4403201 ([P18] in the design document). In fish
+//! <https://pmc.ncbi.nlm.nih.gov/articles/PMC4403201> (\[P18\] in the design document). In fish
 //! schools they found a startle spreads by sight ("fish being unlikely to respond if the
 //! initiator is occluded from view, regardless of their proximity"), and that the best
 //! predictors of a response were "the logarithm of the metric distance to visible neighbors"

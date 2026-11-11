@@ -1,5 +1,5 @@
 //! Steering behaviours for one vehicle, from Reynolds' "Steering Behaviors For Autonomous
-//! Characters" ([P2] in the design document, https://www.red3d.com/cwr/steer/gdc99/). Each
+//! Characters" (\[P2\] in the design document, <https://www.red3d.com/cwr/steer/gdc99/>). Each
 //! returns a steering vector, the paper's `desired_velocity - velocity`: the change of velocity
 //! the behaviour wants. A [`Budget`](super::Budget) combines them and
 //! [`Vehicle::steer`] applies what the vehicle can do in a step.
@@ -14,14 +14,14 @@ use engine_core::vec::Vec2;
 use super::vehicle::Vehicle;
 use crate::Dice;
 
-/// Seek ([P2]): steer so the velocity points at `target` at full speed.
+/// Seek (\[P2\]): steer so the velocity points at `target` at full speed.
 /// `desired_velocity = normalize(target - position) * max_speed`. On the target the desired
 /// velocity is zero.
 pub fn seek(pos: Vec2, vehicle: &Vehicle, target: Vec2) -> Vec2 {
     (target - pos).normalized_or_zero() * vehicle.max_speed - vehicle.velocity
 }
 
-/// Flee ([P2]): seek with the desired velocity pointing the opposite way. On top of the
+/// Flee (\[P2\]): seek with the desired velocity pointing the opposite way. On top of the
 /// threat, where there is no way that is "away", it runs along its heading.
 pub fn flee(pos: Vec2, vehicle: &Vehicle, threat: Vec2) -> Vec2 {
     let mut away = (pos - threat).normalized_or_zero();
@@ -32,24 +32,24 @@ pub fn flee(pos: Vec2, vehicle: &Vehicle, threat: Vec2) -> Vec2 {
 }
 
 /// Where a mover at `pos` with `velocity` is expected to be when a vehicle at `from` could
-/// meet it: after `T = D·c` seconds, with `D` the distance between them now. This is [P2]'s
+/// meet it: after `T = D·c` seconds, with `D` the distance between them now. This is \[P2\]'s
 /// "simple estimator of moderate quality"; `c` is the game's setting, in seconds per world
 /// unit (for example 1 over the vehicle's top speed). 0 predicts nothing.
 pub fn predict(from: Vec2, pos: Vec2, velocity: Vec2, c: f64) -> Vec2 {
     pos + velocity * ((pos - from).length() * c)
 }
 
-/// Pursuit ([P2]): seek the quarry's predicted position ([`predict`]).
+/// Pursuit (\[P2\]): seek the quarry's predicted position ([`predict`]).
 pub fn pursue(pos: Vec2, vehicle: &Vehicle, quarry: Vec2, quarry_velocity: Vec2, c: f64) -> Vec2 {
     seek(pos, vehicle, predict(pos, quarry, quarry_velocity, c))
 }
 
-/// Evasion ([P2]): flee the pursuer's predicted position ([`predict`]).
+/// Evasion (\[P2\]): flee the pursuer's predicted position ([`predict`]).
 pub fn evade(pos: Vec2, vehicle: &Vehicle, pursuer: Vec2, pursuer_velocity: Vec2, c: f64) -> Vec2 {
     flee(pos, vehicle, predict(pos, pursuer, pursuer_velocity, c))
 }
 
-/// Arrival ([P2]): seek that slows to a stop on the target. Inside `slowing_distance` the
+/// Arrival (\[P2\]): seek that slows to a stop on the target. Inside `slowing_distance` the
 /// desired speed is `max_speed * (distance / slowing_distance)`, and outside it `max_speed`.
 /// A slowing distance that isn't above 0 gives plain seek.
 pub fn arrive(pos: Vec2, vehicle: &Vehicle, target: Vec2, slowing_distance: f64) -> Vec2 {
@@ -69,7 +69,7 @@ pub fn match_velocity(vehicle: &Vehicle, desired: Vec2) -> Vec2 {
     desired - vehicle.velocity
 }
 
-/// Wander's settings ([P2]): the steering is kept on a circle ahead of the vehicle (the paper's
+/// Wander's settings (\[P2\]): the steering is kept on a circle ahead of the vehicle (the paper's
 /// sphere, in 2D).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WanderSettings {
@@ -104,7 +104,7 @@ impl StateHash for Wander {
 /// Keeps wander's draws apart from the draws a tree's random nodes make with the same dice.
 const WANDER_SALT: u64 = 0x7761_6e64_6572_3133;
 
-/// Wander ([P2]): each step "a random displacement is added to the previous value, and the sum
+/// Wander (\[P2\]): each step "a random displacement is added to the previous value, and the sum
 /// is constrained again to the sphere's surface", which gives turns that carry on from one
 /// step to the next. The displacement is hashed from `dice` (entity, step and seed), so it
 /// needs no generator state.
@@ -126,14 +126,14 @@ pub fn wander(
     vehicle.heading * settings.distance + state.offset * settings.radius
 }
 
-/// Something round to steer around ([P2]'s obstacles are spheres).
+/// Something round to steer around (\[P2\]'s obstacles are spheres).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Obstacle {
     pub center: Vec2,
     pub radius: f64,
 }
 
-/// Obstacle avoidance ([P2]): keep "an imaginary cylinder of free space in front of the
+/// Obstacle avoidance (\[P2\]): keep "an imaginary cylinder of free space in front of the
 /// character", here a corridor along the heading as wide as the vehicle (`radius` to each
 /// side) and `speed × seconds` long. Of the obstacles in the corridor, the one met first is the
 /// most threatening (the paper picks the one "which intersects the forward axis nearest the

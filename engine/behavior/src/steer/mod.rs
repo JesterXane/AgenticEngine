@@ -3,7 +3,7 @@
 //! Decided Nov 9 (`DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", the M13
 //! part; the questions and sources are in `docs/design/g-projectiles-perception.md`):
 //! - a Reynolds [`Vehicle`] kept in the game's entity (M13-Q9 A);
-//! - steering behaviours from Reynolds' paper ([P2]): [`seek`], [`flee`], [`pursue`],
+//! - steering behaviours from Reynolds' paper (\[P2\]): [`seek`], [`flee`], [`pursue`],
 //!   [`evade`], [`arrive`], [`wander`] and [`avoid_obstacles`];
 //! - a priority [`Budget`] to combine them (M13-Q7 C);
 //! - flocks as boids steering by their k [`nearest`] neighbours ([`flock`]), and herds

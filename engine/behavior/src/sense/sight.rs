@@ -1,6 +1,6 @@
 //! Sight (M13-Q2 C): zones around an eye, each a range, a half-angle and a detection rate. A
 //! typical animal has a short all-round circle, a main cone and a long narrow cone, the shape
-//! the Splinter Cell: Blacklist article calls "a coffin" ([P5] in the design document).
+//! the Splinter Cell: Blacklist article calls "a coffin" (\[P5\] in the design document).
 
 use core::f64::consts::PI;
 

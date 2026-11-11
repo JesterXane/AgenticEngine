@@ -1,6 +1,6 @@
 //! Hearing (M13-Q5 A): noises are events inside the simulation, apart from audio, which leaves
 //! the simulation through an outbox and can't be read back. A noise's intensity falls with the
-//! square of the straight-line distance, which is 6.02 dB for each doubling ([P21] in the
+//! square of the straight-line distance, which is 6.02 dB for each doubling (\[P21\] in the
 //! design document: Wikipedia, "Inverse-square law"), and an animal hears it when the intensity
 //! reaches its threshold.
 

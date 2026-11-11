@@ -266,7 +266,8 @@ fn rock(x: f64, y: f64, radius: f64) -> Obstacle {
 
 #[test]
 fn an_obstacle_in_the_corridor_ahead_is_steered_away_from_sideways() {
-    // Its centre is to the left (+y), so the steering is to the right, at top speed sideways, which the budget cuts to what the vehicle can do.
+    // Its centre is to the left (+y), so the steering is to the right, at top speed sideways,
+    // which the budget cuts to what the vehicle can do.
     assert_eq!(avoid(&[rock(6.0, 0.5, 1.0)]), v(0.0, -5.0));
     // And the mirror image.
     assert_eq!(avoid(&[rock(6.0, -0.5, 1.0)]), v(0.0, 5.0));

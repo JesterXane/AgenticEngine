@@ -2,8 +2,8 @@
 //! used with separation ([`flock`](super::flock)) ahead of path following in the budget. ORCA
 //! stays a later option if renders show walkers jostling (M13-Q8 C).
 //!
-//! [P2] in the design document (Craig Reynolds, "Steering Behaviors For Autonomous
-//! Characters", https://www.red3d.com/cwr/steer/gdc99/) describes the behaviour: the character
+//! \[P2\] in the design document (Craig Reynolds, "Steering Behaviors For Autonomous
+//! Characters", <https://www.red3d.com/cwr/steer/gdc99/>) describes the behaviour: the character
 //! "determines (based on current velocities) when and where the two will make their nearest
 //! approach"; if that is a collision, "it will steer laterally to turn away from the potential
 //! collision" and "also accelerate forward or decelerate backwards" to reach the place before
@@ -14,7 +14,7 @@ use engine_core::vec::Vec2;
 use super::flock::Neighbor;
 use super::vehicle::Vehicle;
 
-/// Unaligned collision avoidance ([P2]) for a vehicle at `pos` against `others` (from
+/// Unaligned collision avoidance (\[P2\]) for a vehicle at `pos` against `others` (from
 /// [`nearest`](super::nearest)).
 ///
 /// For each neighbour, the time of nearest approach is worked out from the two velocities as

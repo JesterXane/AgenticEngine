@@ -1,8 +1,8 @@
 //! The vehicle (M13-Q9 A) and the priority budget (M13-Q7 C).
 //!
-//! The vehicle is Reynolds' "simple vehicle model" ([P2] in the design document: Craig
+//! The vehicle is Reynolds' "simple vehicle model" (\[P2\] in the design document: Craig
 //! Reynolds, "Steering Behaviors For Autonomous Characters", GDC 1999,
-//! https://www.red3d.com/cwr/steer/gdc99/): a point mass with a velocity, a `max_force` and a
+//! <https://www.red3d.com/cwr/steer/gdc99/>): a point mass with a velocity, a `max_force` and a
 //! `max_speed`, stepped by forward Euler as
 //! `steering_force = truncate(steering_direction, max_force)`,
 //! `acceleration = steering_force / mass`,
@@ -94,8 +94,8 @@ impl StateHash for Vehicle {
 /// Steering combined by priority (M13-Q7 C): each behaviour's steering is added in the order
 /// the game calls [`Budget::add`], highest priority first, and takes what it asks for from the
 /// budget until none is left. So a lower behaviour can never cancel a higher one out, which a
-/// weighted sum allows ([P2]: with a sum, "components" can cancel "each other out"), and a
-/// higher behaviour that asks for little leaves the rest to the lower ones, which strict
+/// weighted sum allows (\[P2\] names "the problem of components canceling each other out"),
+/// and a higher behaviour that asks for little leaves the rest to the lower ones, which strict
 /// priority doesn't. The decided order is avoid, separate, flee, flock, follow the path.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Budget {

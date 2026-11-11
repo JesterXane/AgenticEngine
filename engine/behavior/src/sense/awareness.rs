@@ -18,7 +18,7 @@ pub struct AwarenessSettings {
     pub alarmed: f64,
     /// Awareness lost per second once nothing has been sensed for more than `hold_steps`
     /// steps. 0 never decays (Splinter Cell: Blacklist's guards don't lower raised awareness,
-    /// [P5] in the design document).
+    /// \[P5\] in the design document).
     pub decay: f64,
     /// How many steps after the last stimulus the level is held before it decays.
     pub hold_steps: u32,
