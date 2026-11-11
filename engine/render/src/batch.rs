@@ -349,7 +349,7 @@ pub const PARTICLE_DOTS: u32 = u32::MAX;
 pub const PARTICLE_INSTANCE_BYTES: u64 = 88;
 
 /// Texels (4 words each) of one emitter's settings in a particle row.
-pub const EMITTER_TEXELS: usize = 9;
+pub const EMITTER_TEXELS: usize = 11;
 
 /// Emitters a particle row holds: the drawn one, then up to [`crate::particles::MAX_DEPTH`]
 /// ancestors it bursts from (`DECISIONS.md`, "3c step 3, sub-emitters").
@@ -399,23 +399,27 @@ impl ParticleInstance {
     }
 }
 
-/// An emitter's settings as the shader reads them, nine texels:
+/// An emitter's settings as the shader reads them, eleven texels:
 /// 0. rate, life, life spread, slots;
 /// 1. velocity, spread, speed spread;
 /// 2. gravity, drag, streak;
 /// 3. wobble amplitude and frequency, size at birth and at death;
 /// 4. and 5. colour (premultiplied) at birth and at death;
 /// 6. spawn kind (0 point, 1 line, 2 box), its two sizes, GI's strength;
-/// 7. words: the seed, its level's copies, its burst's trigger (0 none, 1 birth, 2 death) and
+/// 7. words: the seed, its level's copies, its burst's trigger (0 none, 1 birth, 2 death, 3 hit) and
 ///    count;
-/// 8. its burst's inherited velocity (a float) and 1 if it inherits colour (a word), then 0.
+/// 8. its burst's inherited velocity (a float) and 1 if it inherits colour (a word), its
+///    plane's response (a word: 0 none, 1 stop, 2 bounce) and splat (a float);
+/// 9. its plane's point and unit normal;
+/// 10. a bounce's restitution and friction, then 0 (`DECISIONS.md`, "3c step 4, collision and
+///     splats").
 ///
 /// Slots and copies are its level's in a chain ([`crate::particles::plan`]).
 pub fn emitter_texels(
     emitter: &crate::particles::Emitter,
     level: &crate::particles::Level,
 ) -> [[u32; 4]; EMITTER_TEXELS] {
-    use crate::particles::{Spawn, Trigger};
+    use crate::particles::{Response, Spawn, Trigger};
     let (kind, a, b) = match emitter.spawn {
         Spawn::Point => (0.0, 0.0, 0.0),
         Spawn::Line { length } => (1.0, length, 0.0),
@@ -423,6 +427,20 @@ pub fn emitter_texels(
     };
     let w = |v: f64| (v as f32).to_bits();
     let c = |c: crate::color::Color| [c.r, c.g, c.b, c.a].map(f32::to_bits);
+    // Its plane, its normal made unit length here as the CPU model does.
+    let collide = emitter.collide;
+    let (response, (restitution, friction)) = match collide.map(|c| c.response) {
+        None => (0, (0.0, 0.0)),
+        Some(Response::Stop) => (1, (0.0, 0.0)),
+        Some(Response::Bounce {
+            restitution,
+            friction,
+        }) => (2, (restitution, friction)),
+    };
+    let (point, normal) = collide.map_or(((0.0, 0.0), (0.0, 0.0)), |c| {
+        let len = (c.normal.0 * c.normal.0 + c.normal.1 * c.normal.1).sqrt();
+        (c.point, (c.normal.0 / len, c.normal.1 / len))
+    });
     [
         [
             w(emitter.rate),
@@ -465,9 +483,11 @@ pub fn emitter_texels(
         [
             emitter.burst.map_or(0, |b| w(b.inherit_velocity)),
             emitter.burst.is_some_and(|b| b.inherit_color) as u32,
-            0,
-            0,
+            response,
+            collide.map_or(0, |c| w(c.splat)),
         ],
+        [w(point.0), w(point.1), w(normal.0), w(normal.1)],
+        [w(restitution), w(friction), 0, 0],
     ]
 }
 

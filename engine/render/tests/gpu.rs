@@ -2535,6 +2535,98 @@ fn nested_bursts_draw_where_their_closed_form_puts_them() {
 }
 
 #[test]
+fn a_splat_lies_flat_where_its_closed_form_lands_and_a_hit_bursts_there() {
+    // `DECISIONS.md`, "3c step 4, collision and splats": a dot thrown right at 20 a second under
+    // gravity 40 lands on a floor at y 20 at 1 s, at (20, 20), moving (20, 40). Its splat
+    // (0.5 s) is 8 + 0.5 × √2000 ≈ 30 long along the floor and about 2 wide. A splash bursts
+    // there and flies up at 20 a second: at 1.5 s it is at (20, 10).
+    use engine_render::particles::{
+        Burst, Collide, Emitter, Trigger, particle_at, particle_in, plan,
+    };
+    use engine_render::scene::{Pass, Scene, View, Visual};
+    use engine_render::transform::Transform;
+    let look = |e: Emitter| Emitter {
+        size: (8.0, 8.0),
+        color: (Color::WHITE, Color::WHITE),
+        glow: true,
+        ..e
+    };
+    let thrown = look(Emitter {
+        velocity: (20.0, 0.0),
+        gravity: (0.0, 40.0),
+        collide: Some(Collide {
+            splat: 0.5,
+            ..Collide::floor(20.0)
+        }),
+        ..Emitter::new(1, 0.25, 4.0)
+    });
+    let splash = look(Emitter {
+        velocity: (0.0, -20.0),
+        burst: Some(Burst {
+            trigger: Trigger::Hit,
+            count: 1,
+            inherit_velocity: 0.0,
+            inherit_color: false,
+        }),
+        ..Emitter::new(2, 1.0, 1.0)
+    });
+    let p = particle_at(&thrown, 0, 1.5).unwrap();
+    let (length, width) = p.splat.unwrap().extent(p.size);
+    assert!((p.position.0 - 20.0).abs() < 1e-9 && (p.position.1 - 20.0).abs() < 1e-9);
+    assert!(length > 30.0 && width < 2.2, "{length} {width}");
+    let chain = [splash, thrown];
+    let levels = plan(&chain).unwrap();
+    let c = particle_in(&chain, &levels, 0, 1.5).unwrap();
+    assert!((c.position.0 - 20.0).abs() < 1e-9 && (c.position.1 - 10.0).abs() < 1e-9);
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let size = (96, 64);
+        let viewport = (size.0 as f64, size.1 as f64);
+        let target = Target::new(&gpu, size);
+        let mut renderer = common::renderer(&gpu, 1);
+        let mut scene = Scene::default();
+        common::untoned(&mut scene);
+        scene.teleport_view(View::new((0.0, 0.0), 1.0));
+        scene.teleport_time(1.5);
+        let at_origin = Transform::at(0.0, 0.0);
+        let t = scene.add(Pass::World, None, 0, Visual::Particles(thrown), at_origin);
+        let s = scene.add(
+            Pass::World,
+            Some(t),
+            0,
+            Visual::Particles(splash),
+            at_origin,
+        );
+        let mut draw = |node| {
+            let mut frame = scene.frame(1.0, viewport);
+            frame.world.items.retain(|i| i.node == node);
+            renderer.render(&gpu, &frame, viewport, &target, Color::BLACK);
+            block_on(read_rgba(&gpu, &target)).unwrap()
+        };
+        let at = |rgba: &[u8], x: i32, y: i32| {
+            let (px, py) = ((x + 48) as usize, (y + 32) as usize);
+            rgba[4 * (py * size.0 as usize + px)]
+        };
+        let splat = draw(t);
+        assert!(at(&splat, 20, 20) > 200, "{r:?}: the splat's middle");
+        assert!(
+            at(&splat, 30, 20) > 20,
+            "{r:?}: stretched along the floor, reads {}",
+            at(&splat, 30, 20)
+        );
+        assert_eq!(at(&splat, 20, 23), 0, "{r:?}: squashed across it");
+        assert_eq!(at(&splat, 20, 10), 0, "{r:?}: the splash is its own node");
+        let splashed = draw(s);
+        assert!(
+            at(&splashed, 20, 10) > 200,
+            "{r:?}: the splash at (20, 10) reads {}",
+            at(&splashed, 20, 10)
+        );
+        assert_eq!(at(&splashed, 20, 20), 0, "{r:?}: nothing left on the floor");
+    }
+}
+
+#[test]
 fn gi_ambient_occlusion_stays_smooth_at_a_large_radius() {
     // "3b-GI's cost": at four times the default radius each sample's cover fades over the gap
     // between samples, so moving away from the wall shows no steps.

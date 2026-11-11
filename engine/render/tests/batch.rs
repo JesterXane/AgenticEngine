@@ -829,6 +829,60 @@ fn particle_instances_are_88_bytes_and_rows_hold_each_emitter_s_settings() {
 }
 
 #[test]
+fn a_plane_and_a_hit_burst_go_in_the_row() {
+    // `DECISIONS.md`, "3c step 4, collision and splats".
+    use engine_render::batch::{EMITTER_TEXELS, emitter_texels};
+    use engine_render::particles::{Burst, Collide, Emitter, Response, Trigger, plan};
+    assert_eq!(EMITTER_TEXELS, 11);
+    let f = |w: u32| f32::from_bits(w);
+    let plain = Emitter::new(1, 2.0, 1.0);
+    let t = emitter_texels(&plain, &plan(&[plain]).unwrap()[0]);
+    assert_eq!(t[8..], [[0; 4]; 3], "no plane");
+    let bouncer = Emitter {
+        collide: Some(Collide {
+            point: (3.0, 4.0),
+            normal: (0.0, -2.0),
+            response: Response::Bounce {
+                restitution: 0.5,
+                friction: 0.25,
+            },
+            splat: 0.1,
+        }),
+        ..plain
+    };
+    let t = emitter_texels(&bouncer, &plan(&[bouncer]).unwrap()[0]);
+    assert_eq!((t[8][2], f(t[8][3])), (2, 0.1));
+    assert_eq!(
+        t[9].map(f),
+        [3.0, 4.0, 0.0, -1.0],
+        "the normal made unit length"
+    );
+    assert_eq!(t[10].map(f), [0.5, 0.25, 0.0, 0.0]);
+    let stop = Emitter {
+        collide: Some(Collide::floor(5.0)),
+        ..plain
+    };
+    let t = emitter_texels(&stop, &plan(&[stop]).unwrap()[0]);
+    assert_eq!(t[8][2], 1);
+    let splash = Emitter {
+        burst: Some(Burst {
+            trigger: Trigger::Hit,
+            count: 2,
+            inherit_velocity: 0.0,
+            inherit_color: false,
+        }),
+        ..plain
+    };
+    let chain = [splash, stop];
+    let levels = plan(&chain).unwrap();
+    assert_eq!(
+        emitter_texels(&splash, &levels[0])[7][2],
+        3,
+        "a hit trigger"
+    );
+}
+
+#[test]
 fn particle_rows_stay_beside_their_instances_when_batches_append() {
     use engine_render::batch::emitter_texels;
     use engine_render::particles::{Emitter, plan};
@@ -850,7 +904,10 @@ fn particle_rows_stay_beside_their_instances_when_batches_append() {
     assert_eq!(b.particle_rows.len(), 2);
     for (row, seed) in b.particle_rows.iter().zip([1, 2]) {
         let e = Emitter::new(seed, 10.0, 1.0);
-        assert_eq!(row[..9], emitter_texels(&e, &plan(&[e]).unwrap()[0]));
+        assert_eq!(
+            row[..engine_render::batch::EMITTER_TEXELS],
+            emitter_texels(&e, &plan(&[e]).unwrap()[0])
+        );
     }
 }
 

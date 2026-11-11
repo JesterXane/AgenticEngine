@@ -1,11 +1,13 @@
 //! 3c's gate scene (`DECISIONS.md`, "3c plan"): juice and effects, built a step at a time. So far
 //! step 3's sub-emitters: a firework whose shells rise and die, bursting sparks where they die,
 //! and the sparks bursting embers where they die (`DECISIONS.md`, "3c step 3, sub-emitters").
-//! The settings are my choices, for a readable burst.
+//! Step 4 adds rain: drops bounce once on a floor at the launch height, lie there as splats,
+//! and splash where they first hit (`DECISIONS.md`, "3c step 4, collision and splats"). The
+//! settings are my choices, for a readable scene.
 
 use engine_render::color::Color;
 use engine_render::finish::Finish;
-use engine_render::particles::{Burst, Emitter, Trigger};
+use engine_render::particles::{Burst, Collide, Emitter, Response, Spawn, Trigger};
 use engine_render::scene::{NodeId, Pass, Scene, View, Visual};
 use engine_render::transform::Transform;
 
@@ -73,19 +75,77 @@ pub fn ember() -> Emitter {
     }
 }
 
-/// Each drawn emitter's chain (itself, then its ancestors), shell, spark, ember, as
-/// [`engine_render::particles::plan`] takes it.
-pub fn chains() -> [Vec<Emitter>; 3] {
+/// Where the rain falls from (`DECISIONS.md`, "3c step 4, collision and splats").
+pub const RAIN: (f64, f64) = (110.0, 40.0);
+
+/// Drops: 6 a second along a line, falling onto the floor at the launch height, bouncing once
+/// and lying there as splats.
+pub fn drop() -> Emitter {
+    let blue = Color::linear(0.5, 0.7, 1.0, 1.0);
+    Emitter {
+        spawn: Spawn::Line { length: 140.0 },
+        velocity: (15.0, 120.0),
+        speed_spread: 0.2,
+        gravity: (0.0, 200.0),
+        size: (4.0, 3.0),
+        color: (blue, Color::linear(0.1, 0.15, 0.3, 1.0)),
+        glow: true,
+        collide: Some(Collide {
+            point: (0.0, LAUNCH.1 - RAIN.1),
+            normal: (0.0, -1.0),
+            response: Response::Bounce {
+                restitution: 0.3,
+                friction: 0.2,
+            },
+            splat: 0.03,
+        }),
+        ..Emitter::new(0x5eed_0004, 6.0, 3.0)
+    }
+}
+
+/// Splashes: 3 where each drop first hits the floor, thrown up and falling back.
+pub fn splash() -> Emitter {
+    let pale = Color::linear(0.7, 0.85, 1.0, 1.0);
+    Emitter {
+        velocity: (0.0, -70.0),
+        spread: 1.0,
+        speed_spread: 0.4,
+        gravity: (0.0, 200.0),
+        size: (2.0, 1.5),
+        color: (pale, pale),
+        glow: true,
+        burst: Some(Burst {
+            trigger: Trigger::Hit,
+            count: 3,
+            inherit_velocity: 0.0,
+            inherit_color: false,
+        }),
+        ..Emitter::new(0x5eed_0005, 1.0, 0.4)
+    }
+}
+
+/// The names of the drawn emitters, in [`chains`]' order.
+pub const NAMES: [&str; 5] = ["shells", "sparks", "embers", "drops", "splashes"];
+
+/// Each drawn emitter's chain (itself, then its ancestors), as
+/// [`engine_render::particles::plan`] takes it, in [`NAMES`]' order.
+pub fn chains() -> [Vec<Emitter>; 5] {
     [
         vec![shell()],
         vec![spark(), shell()],
         vec![ember(), spark(), shell()],
+        vec![drop()],
+        vec![splash(), drop()],
     ]
 }
 
-/// The firework at scene time `time`, untoned and undithered so colours read as set: the shell
-/// node at [`LAUNCH`], the spark node under it and the ember node under that.
-pub fn scene(time: f64) -> (Scene, [NodeId; 3]) {
+/// Where each chain's particles are placed in the world: its root node's place.
+pub const ORIGINS: [(f64, f64); 5] = [LAUNCH, LAUNCH, LAUNCH, RAIN, RAIN];
+
+/// The scene at time `time`, untoned and undithered so colours read as set: the shell node at
+/// [`LAUNCH`], the spark node under it and the ember node under that; the drop node at [`RAIN`]
+/// and the splash node under it. Its nodes are in [`NAMES`]' order.
+pub fn scene(time: f64) -> (Scene, [NodeId; 5]) {
     let mut scene = Scene::new();
     scene
         .teleport_finish(Finish {
@@ -112,5 +172,14 @@ pub fn scene(time: f64) -> (Scene, [NodeId; 3]) {
         Visual::Particles(ember()),
         Transform::IDENTITY,
     );
-    (scene, [s, k, e])
+    let rain = Transform::at(RAIN.0, RAIN.1);
+    let d = scene.add(Pass::World, None, 0, Visual::Particles(drop()), rain);
+    let p = scene.add(
+        Pass::World,
+        Some(d),
+        0,
+        Visual::Particles(splash()),
+        Transform::IDENTITY,
+    );
+    (scene, [s, k, e, d, p])
 }

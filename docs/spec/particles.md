@@ -111,6 +111,16 @@ always-running slots, and particles in their emitter's space.
   anywhere in the parent's life: jitter is the parent's longest life. A parent life with no hit
   leaves its children's life absent: the slot is empty then, and the absent life keeps its
   parent's birth so the search still finds lives in order.
+- **Drawing:** the row's texel 8 carries the plane's response (0 none, 1 stop, 2 bounce) and
+  splat, texel 9 its point and normal (made unit length by batching), texel 10 a bounce's
+  restitution and friction; a hit burst's trigger is 3. The shader mirrors `first_hit`,
+  `launch`, `motion` and the stop or bounce in `particle_state`, and the hit trigger and absent
+  lives in `leaf_life`. A splat's quad lies along `along`, `Splat::extent` long and wide; it
+  has no streak (it's still).
+- **Checked on the GPU:** `juice-shots` adds rain to the juice scene (drops that bounce once on
+  a floor, lie there as splats, and splash at their first hit) and compares each drop and
+  splash with the CPU reference, as for the firework. The glassworks renders are byte-identical
+  to step 3's: an emitter with no plane draws as before.
 
 ## Drawing (step 2)
 
@@ -123,11 +133,12 @@ always-running slots, and particles in their emitter's space.
   vertices; the vertex shader (`PARTICLE_SHADER`) evaluates slot `vertex / 6` as `particle_at`
   does, and a slot between lives draws nothing.
 - **Settings rows** (`DECISIONS.md`, "3c step 3, sub-emitters"): each instance's `ParticleRow`
-  holds `emitter_texels` (nine texels: rate, life, life spread and slots; velocity and spreads;
+  holds `emitter_texels` (eleven texels: rate, life, life spread and slots; velocity and spreads;
   gravity, drag and streak; wobble and sizes; the two colours; the spawn and GI strength; the
-  seed as a word; a texel kept for sub-emitters) for the emitter, then for up to `MAX_DEPTH` (8)
+  seed and burst as words; the burst's inheritance and the plane's response and splat; the plane;
+  a bounce) for the emitter, then for up to `MAX_DEPTH` (8)
   ancestors, zero past the last. The renderer writes the frame's rows into an `Rgba32Uint` data
-  texture, floats as their bits so no value changes on the way, `PARTICLE_ROW_TEXELS` (81) wide
+  texture, floats as their bits so no value changes on the way, `PARTICLE_ROW_TEXELS` (99) wide
   with one row per instance, grown to the next power of two. On upload each instance's row is
   its index among the frame's instances. The vertex shader reads its settings from there
   (`settings_at`). Past the device's texture height (2048 rows on WebGL2) an emitter has no row
@@ -145,7 +156,8 @@ always-running slots, and particles in their emitter's space.
 
 ## Tests
 
-`tests/gpu.rs`, `particles_draw_where_their_closed_form_puts_them` (step 2), and `tests/particles.rs` (written, not yet run, by the owner's rule): slots and the cap, the checks,
+`tests/gpu.rs`, `particles_draw_where_their_closed_form_puts_them` (step 2) and
+`a_splat_lies_flat_where_its_closed_form_lands_and_a_hit_bursts_there` (3c step 4), and `tests/particles.rs` (written, not yet run, by the owner's rule): slots and the cap, the checks,
 the hash, slot births and lives, motion in closed form with and without drag, spread and speed
 bounds, spawn areas, size and colour over life, the wobble's sway, and the same seed and time
 giving the same particles; for collision (3c step 4): the checks, a stop and its splat, the hit

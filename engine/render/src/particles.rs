@@ -649,7 +649,7 @@ fn stopped(c: &Collide, n: (f64, f64), p: (f64, f64), v: (f64, f64)) -> Flight {
     let vn = dot(n, v);
     let slide = (v.0 - vn * n.0, v.1 - vn * n.1);
     let len = dot(slide, slide).sqrt();
-    let along = if len > 1e-9 {
+    let along = if len > 0.0 && len > 1e-4 * dot(v, v).sqrt() {
         (slide.0 / len, slide.1 / len)
     } else {
         (-n.1, n.0)

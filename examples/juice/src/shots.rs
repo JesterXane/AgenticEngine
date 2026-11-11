@@ -1,7 +1,8 @@
 //! Real renders of the juice scene on this machine's GPU: `cargo run -p juice --bin juice-shots
-//! --release [<folder>]` renders the firework (`DECISIONS.md`, "3c step 3, sub-emitters") at 2x
+//! --release [<folder>]` renders the firework and the rain (`DECISIONS.md`, "3c step 3,
+//! sub-emitters" and "3c step 4, collision and splats") at 2x
 //! with 4x MSAA at several times, writes each into `target/juice` by default, and prints, for
-//! shells, sparks and embers, how many of the particles the CPU reference
+//! each emitter, how many of the particles the CPU reference
 //! ([`engine_render::particles::particle_in`]) puts in view the GPU drew there: a lit pixel at
 //! each one's centre.
 
@@ -14,7 +15,7 @@ use engine_render::image::Image;
 use engine_render::particles::{particle_in, plan};
 use engine_render::renderer::Renderer;
 use engine_render::wgpu;
-use juice::{LAUNCH, VIEW, chains, scene};
+use juice::{NAMES, ORIGINS, VIEW, chains, scene};
 use std::future::Future;
 
 fn block_on<F: Future>(future: F) -> F::Output {
@@ -84,11 +85,12 @@ fn run() -> Result<(), String> {
         renderer.render(&gpu, &frame, VIEW, &target, Color::BLACK);
         let rgba = block_on(read_rgba(&gpu, &target))?;
         let mut report = Vec::new();
-        for (((name, chain), levels), node) in ["shells", "sparks", "embers"]
+        for ((((name, chain), levels), node), origin) in NAMES
             .iter()
             .zip(&chains)
             .zip(&levels)
             .zip(nodes)
+            .zip(ORIGINS)
         {
             // Where the CPU puts each in view, in device pixels, with its drawn radius.
             let mut centres = Vec::new();
@@ -96,10 +98,12 @@ fn run() -> Result<(), String> {
                 let Some(p) = particle_in(chain, levels, slot, time) else {
                     continue;
                 };
-                let x = (LAUNCH.0 + p.position.0) * SCALE;
-                let y = (LAUNCH.1 + p.position.1) * SCALE;
+                let x = (origin.0 + p.position.0) * SCALE;
+                let y = (origin.1 + p.position.1) * SCALE;
                 if x >= 0.0 && y >= 0.0 && x < size.0 as f64 && y < size.1 as f64 {
-                    centres.push((x, y, p.size * SCALE / 2.0));
+                    // A splat reaches half its length from its middle.
+                    let reach = p.splat.map_or(p.size, |s| s.extent(p.size).0);
+                    centres.push((x, y, reach * SCALE / 2.0));
                 }
             }
             let drawn = centres
@@ -130,7 +134,7 @@ fn run() -> Result<(), String> {
                 centres.len()
             ));
         }
-        let path = format!("{folder}/firework-{time}s.png");
+        let path = format!("{folder}/juice-{time}s.png");
         std::fs::write(&path, Image::new(size, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
         println!("{path}: {}", report.join(", "));
     }

@@ -2917,7 +2917,7 @@ struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>,
 @group(3) @binding(0) var particle_rows: texture_2d<u32>;
 
 // `crate::batch::EMITTER_TEXELS`.
-const EMITTER_TEXELS: i32 = 9;
+const EMITTER_TEXELS: i32 = 11;
 
 struct Instance {
     @location(0) linear: vec4<f32>,
@@ -2945,6 +2945,13 @@ struct Settings {
     count: u32,
     inherit_velocity: f32,
     inherit_color: bool,
+    // Its plane (`DECISIONS.md`, "3c step 4, collision and splats"): 0 none, 1 stop, 2 bounce.
+    collide: u32,
+    splat: f32,
+    point: vec2<f32>,
+    normal: vec2<f32>,
+    restitution: f32,
+    friction: f32,
 };
 
 fn row_texel(row: u32, level: u32, k: i32) -> vec4<u32> {
@@ -2968,6 +2975,14 @@ fn settings_at(row: u32, level: u32) -> Settings {
     let burst = row_texel(row, level, 8);
     s.inherit_velocity = bitcast<f32>(burst.x);
     s.inherit_color = burst.y == 1u;
+    s.collide = burst.z;
+    s.splat = bitcast<f32>(burst.w);
+    let plane = bitcast<vec4<f32>>(row_texel(row, level, 9));
+    s.point = plane.xy;
+    s.normal = plane.zw;
+    let bounce = bitcast<vec4<f32>>(row_texel(row, level, 10));
+    s.restitution = bounce.x;
+    s.friction = bounce.y;
     return s;
 }
 
@@ -3013,6 +3028,8 @@ struct Life {
     slot: u32,
     occurrence: i32,
     life: f32,
+    // False for a hit burst's life whose parent never hit then: the slot is empty for it.
+    present: bool,
     from_parent: bool,
     place: vec2<f32>,
     velocity: vec2<f32>,
@@ -3025,6 +3042,10 @@ struct State {
     s: f32,
     size: f32,
     color: vec4<f32>,
+    // Once stopped on its plane (`crate::particles::Splat`): along the plane, and its stretch.
+    splat: bool,
+    along: vec2<f32>,
+    stretch: f32,
 };
 
 fn lifetime(e: Settings, slot: u32, occurrence: i32) -> f32 {
@@ -3032,8 +3053,101 @@ fn lifetime(e: Settings, slot: u32, occurrence: i32) -> f32 {
     return e.timing.y * (1.0 + e.timing.z * (2.0 * r0 - 1.0));
 }
 
-// `crate::particles` `state`: emitter `e`'s particle in life `l`, `age` seconds in.
-fn particle_state(e: Settings, l: Life, age: f32) -> State {
+// `crate::particles::HIT_SLACK` and `HIT_STEPS`.
+const HIT_SLACK: f32 = 0.001;
+const HIT_STEPS: u32 = 24u;
+
+// The distance from the plane `t` seconds in, with drag `k` above 0.
+fn plane_distance(d0: f32, a: f32, b: f32, k: f32, t: f32) -> f32 {
+    let f = (1.0 - exp(-k * t)) / k;
+    return d0 + a * f + b * (t - f) / k;
+}
+
+// `crate::particles` `first_hit`: the first time in 0 to `horizon` that a distance `d0` (at
+// least 0), moving `a` and accelerating `b` along the normal with drag `k`, reaches 0; or -1.
+fn first_hit(d0: f32, a: f32, b: f32, k: f32, horizon: f32) -> f32 {
+    if d0 <= 0.0 && (a < 0.0 || (a == 0.0 && b < 0.0)) {
+        return 0.0;
+    }
+    var t = -1.0;
+    if k > 0.0 {
+        // Where the slope turns, if it does (-1 for never).
+        let ratio = b / (b - a * k);
+        var turn = -1.0;
+        if ratio > 0.0 && ratio < 1.0 {
+            turn = -log(ratio) / k;
+        }
+        var lo = 0.0;
+        var hi = horizon;
+        if a < 0.0 {
+            if turn >= 0.0 {
+                hi = min(turn, horizon);
+            }
+        } else if b < 0.0 {
+            if turn >= 0.0 {
+                lo = turn;
+            }
+        } else {
+            return -1.0;
+        }
+        if lo >= hi || plane_distance(d0, a, b, k, hi) > 0.0 {
+            return -1.0;
+        }
+        for (var i = 0u; i < HIT_STEPS; i++) {
+            let mid = 0.5 * (lo + hi);
+            if plane_distance(d0, a, b, k, mid) > 0.0 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        t = hi;
+    } else {
+        let half = 0.5 * b;
+        if half == 0.0 {
+            if a >= 0.0 {
+                return -1.0;
+            }
+            t = -d0 / a;
+        } else {
+            let disc = a * a - 4.0 * half * d0;
+            if disc < 0.0 {
+                return -1.0;
+            }
+            let root = sqrt(disc);
+            var q = -0.5 * (a + root);
+            if a < 0.0 {
+                q = -0.5 * (a - root);
+            }
+            let r1 = q / half;
+            var r2 = -1.0;
+            if q != 0.0 {
+                r2 = d0 / q;
+            }
+            if r1 > 0.0 && r2 > 0.0 {
+                t = min(r1, r2);
+            } else if r1 > 0.0 {
+                t = r1;
+            } else if r2 > 0.0 {
+                t = r2;
+            } else {
+                return -1.0;
+            }
+        }
+    }
+    if t > horizon {
+        return -1.0;
+    }
+    return t;
+}
+
+// `crate::particles` `launch`: where the particle is born and its initial velocity.
+struct Launch {
+    born: vec2<f32>,
+    v0: vec2<f32>,
+};
+
+fn launch(e: Settings, l: Life) -> Launch {
     let seed = e.seed;
     let slot = l.slot;
     let generation = bitcast<u32>(l.occurrence);
@@ -3055,6 +3169,19 @@ fn particle_state(e: Settings, l: Life, age: f32) -> State {
         born = l.place + born;
         v0 = v0 + l.velocity;
     }
+    var out: Launch;
+    out.born = born;
+    out.v0 = v0;
+    return out;
+}
+
+// `crate::particles` `motion`: free flight from `start` at `v0` for `age` seconds, no wobble.
+struct Motion {
+    position: vec2<f32>,
+    velocity: vec2<f32>,
+};
+
+fn motion(e: Settings, start: vec2<f32>, v0: vec2<f32>, age: f32) -> Motion {
     let k = e.gravity.z;
     var f = age;
     var g_of = 0.5 * age * age;
@@ -3065,17 +3192,99 @@ fn particle_state(e: Settings, l: Life, age: f32) -> State {
         g_of = (age - f) / k;
     }
     let g = e.gravity.xy;
-    var out: State;
-    out.position = born + v0 * f + g * g_of;
+    var out: Motion;
+    out.position = start + v0 * f + g * g_of;
     out.velocity = v0 * decay + g * f;
-    if e.wobble.x != 0.0 {
-        let len = length(v0);
-        var across = vec2(0.0, 1.0);
-        if len > 1e-9 {
-            across = vec2(-v0.y, v0.x) / len;
+    return out;
+}
+
+// `crate::particles` `hit_from`: the first hit of a flight within `horizon`, or -1.
+fn hit_from(e: Settings, start: vec2<f32>, v0: vec2<f32>, horizon: f32) -> f32 {
+    let d0 = dot(e.normal, start - e.point);
+    if d0 < -HIT_SLACK {
+        return -1.0;
+    }
+    return first_hit(max(d0, 0.0), dot(e.normal, v0), dot(e.normal, e.gravity.xy), e.gravity.z, horizon);
+}
+
+// `crate::particles` `hit_age`: how far into life `l` its particle first hits, or -1.
+fn hit_age(e: Settings, l: Life) -> f32 {
+    if e.collide == 0u {
+        return -1.0;
+    }
+    let start = launch(e, l);
+    return hit_from(e, start.born, start.v0, l.life);
+}
+
+fn onto(e: Settings, p: vec2<f32>) -> vec2<f32> {
+    return p - e.normal * dot(e.normal, p - e.point);
+}
+
+// `crate::particles` `state`: emitter `e`'s particle in life `l`, `age` seconds in.
+fn particle_state(e: Settings, l: Life, age: f32) -> State {
+    let seed = e.seed;
+    let slot = l.slot;
+    let generation = bitcast<u32>(l.occurrence);
+    let start = launch(e, l);
+    var out: State;
+    out.splat = false;
+    out.along = vec2(1.0, 0.0);
+    out.stretch = 0.0;
+    var t1 = -1.0;
+    if e.collide != 0u {
+        t1 = hit_from(e, start.born, start.v0, l.life);
+    }
+    if t1 >= 0.0 && age >= t1 {
+        // `crate::particles` `after_hit`: pinned by a stop; a bounce flies on until its next hit.
+        let n = e.normal;
+        let m1 = motion(e, start.born, start.v0, t1);
+        let p1 = onto(e, m1.position);
+        var stop_at = p1;
+        var stop_v = m1.velocity;
+        var stops = true;
+        if e.collide == 2u {
+            let vn = dot(n, m1.velocity);
+            let v2 = (m1.velocity - vn * n) * (1.0 - e.friction) - e.restitution * vn * n;
+            let rest = age - t1;
+            let t2 = first_hit(0.0, dot(n, v2), dot(n, e.gravity.xy), e.gravity.z, l.life - t1);
+            if t2 >= 0.0 && rest >= t2 {
+                let m2 = motion(e, p1, v2, t2);
+                stop_at = onto(e, m2.position);
+                stop_v = m2.velocity;
+            } else {
+                stops = false;
+                let m = motion(e, p1, v2, rest);
+                out.position = m.position;
+                out.velocity = m.velocity;
+            }
         }
-        let phase = TAU * particle_random(seed, slot, generation, 5u);
-        out.position = out.position + across * e.wobble.x * sin(TAU * e.wobble.y * age + phase);
+        if stops {
+            // `crate::particles` `stopped`: still, along its slide, stretched by its speed.
+            out.position = stop_at;
+            out.velocity = vec2(0.0);
+            out.splat = true;
+            let slide = stop_v - dot(n, stop_v) * n;
+            let len = length(slide);
+            out.along = vec2(-n.y, n.x);
+            if len > 0.0 && len > 1e-4 * length(stop_v) {
+                out.along = slide / len;
+            }
+            out.stretch = length(stop_v) * e.splat;
+        }
+    } else {
+        let m = motion(e, start.born, start.v0, age);
+        out.position = m.position;
+        out.velocity = m.velocity;
+        if e.wobble.x != 0.0 {
+            let v0 = start.v0;
+            let len = length(v0);
+            var across = vec2(0.0, 1.0);
+            if len > 1e-9 {
+                across = vec2(-v0.y, v0.x) / len;
+            }
+            let phase = TAU * particle_random(seed, slot, generation, 5u);
+            out.position = out.position + across * e.wobble.x * sin(TAU * e.wobble.y * age + phase);
+        }
     }
     out.s = age / l.life;
     out.size = mix(e.wobble.z, e.wobble.w, out.s);
@@ -3114,6 +3323,7 @@ fn leaf_life(
     l.occurrence = occurrences[depth];
     l.birth = first + f32(l.occurrence) * period;
     l.life = lifetime(root, l.slot, l.occurrence);
+    l.present = true;
     l.from_parent = false;
     l.place = vec2(0.0);
     l.velocity = vec2(0.0);
@@ -3122,8 +3332,20 @@ fn leaf_life(
     for (var level = depth; level > 0u; level--) {
         let child = settings_at(row, level - 1u);
         var age = 0.0;
+        var present = l.present;
         if child.trigger == 2u {
             age = l.life;
+        } else if child.trigger == 3u {
+            // A hit: where the parent first hits; none if it doesn't this life.
+            var hit = -1.0;
+            if l.present {
+                hit = hit_age(parent, l);
+            }
+            if hit >= 0.0 {
+                age = hit;
+            } else {
+                present = false;
+            }
         }
         let then = particle_state(parent, l, age);
         var c: Life;
@@ -3131,6 +3353,7 @@ fn leaf_life(
         c.slot = level_slot[level - 1u];
         c.occurrence = occurrences[level - 1u];
         c.life = lifetime(child, c.slot, c.occurrence);
+        c.present = present;
         c.from_parent = true;
         c.place = then.position;
         c.velocity = then.velocity * child.inherit_velocity;
@@ -3212,7 +3435,7 @@ fn floor_div(a: i32, m: i32) -> i32 {
         }
         n = n - 1;
     }
-    if !found || age >= l.life {
+    if !found || !l.present || age >= l.life {
         return out;
     }
     let st = particle_state(e, l, age);
@@ -3226,6 +3449,16 @@ fn floor_div(a: i32, m: i32) -> i32 {
     }
     var along = size + moving * e.gravity.w;
     var across_size = size;
+    // A splat lies along its plane, longer by its stretch and narrower to keep its area
+    // (`crate::particles::Splat::extent`).
+    if st.splat {
+        dir = st.along;
+        along = size + st.stretch;
+        across_size = 0.0;
+        if along > 0.0 {
+            across_size = size * size / along;
+        }
+    }
     // At least the smallest drawn size (GI's inject pass), keeping its total.
     let scale = length(i.linear.xy);
     var gi_scale = 1.0;
