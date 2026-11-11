@@ -2,7 +2,9 @@
 
 Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The design is the Claude Doc [Living Minds: Neural NPC System — Design Spec](https://claude.ai/artifact/W8QSgYd3GyWzWKi18WDSZr); this file says what is built so far. Anything labeled "my judgment" is an implementation choice the spec and the owner's answers leave open.
 
-**Decided** (Nov 10): `DECISIONS.md`, "Living Minds joins track G", "Living Minds Phase 0 plan" and "Living Minds, Burn's home and commits". The modules are written test-first. Their tests haven't run yet: tests run when the owner says.
+**Decided** (Nov 10): `DECISIONS.md`, "Living Minds joins track G", "Living Minds Phase 0 plan" and "Living Minds, Burn's home and commits". The modules are written test-first, and tests run when the owner says.
+
+**Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first. Not run: the WebAssembly builds of these tests.
 
 ## Crates (Phase 0 step 1)
 
