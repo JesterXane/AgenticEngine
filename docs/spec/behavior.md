@@ -202,6 +202,27 @@ Sources, each opened again on Nov 11 while building: Craig Reynolds, "Boids", ht
 
 Tests: `tests/flock.rs`.
 
+### Alarm and double buffering (`sense`, step 12, M13-Q10 D and Q11 A)
+
+Source for the visual half, opened again on Nov 11: Rosenthal et al., "Revealing the hidden networks of interaction in mobile animal groups allows prediction of complex behavioral contagion", PNAS 2015, https://pmc.ncbi.nlm.nih.gov/articles/PMC4403201 ([P18]). In fish schools a startle spreads by sight ("fish being unlikely to respond if the initiator is occluded from view, regardless of their proximity"), best predicted by "the logarithm of the metric distance to visible neighbors" and the initiator's rank by "the angular area subtended on the retina".
+
+- **`AlarmSettings { call_loudness, contagion }`** is an animal kind's alarm.
+    - `call(before, after, pos, source)` returns the alarm call, a `Noise`, only on the step an animal's state becomes alarmed. The game sends it on the noise queue, so it is heard like any other noise.
+    - `catch(&sight, &eye, mate, size, visible)` returns the awareness per second gained from seeing an alarmed animal: `contagion` × its apparent size (`size / distance`, at most 1) × `visible`, and 0 unless the eye sees the place by its sight zones.
+- **Double buffering** (M13-Q11 A): every animal reads what the others showed and sounded on the step before, and the game flips both buffers once at the end of a step. So an alarm moves one hop a step, and the order the animals are updated in can't change the result.
+    - **`NoiseQueue<K>`:** `send(noise)` makes a noise, `iter()` gives the noises made on the step before, and `flip()` ends the step. It has `StateHash`.
+    - **`Snapshot<K, T>`:** `record(key, value)` writes what an animal shows, `get(key)` and `iter()` read what was shown at the end of the step before, and `flip()` ends the step. `T` is the game's: a `Boid` for `nearest`'s lookup, an alarmed flag, a size. It has `StateHash` when `K` and `T` do.
+
+**Mine, not asked:**
+- **The call is made once,** on the step the state becomes alarmed, not for as long as the animal stays alarmed. An animal that calms down and is alarmed again calls again. A kind with `call_loudness` not above 0 is silent.
+- **The contagion formula** is my own, on the two things [P18] found to matter (distance and apparent size, through sight). It is not the paper's fitted model, which used the logarithm of distance and a rank.
+- **A sight zone's own rate does not scale contagion.** The zones only decide whether the alarmed animal is seen.
+- **Seeing an alarmed animal adds to the meter but leaves no memory,** since the alarmed animal is not the threat. Hearing its call does leave one, as any noise does.
+- **`NoiseQueue::flip` orders the noises by source** (a stable sort), and `Snapshot::flip` by key, so update order leaves no trace. A key should record once a step (checked in debug builds).
+- **The two buffers are engine types.** The design said "double-buffered" without saying who holds the buffers. In an ECS game they would be resources.
+
+Tests: `tests/alarm.rs`.
+
 ## Open
 
 - **Flow fields:** decided for later (Dijkstra maps, "away" fields). Not built.
