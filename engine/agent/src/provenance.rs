@@ -636,6 +636,10 @@ pub struct CriticEvent<'a> {
     pub outcome: CriticOutcome,
     /// Each measure by its key. A key is a bare word that isn't one of the event's own.
     pub measures: &'a [(&'a str, f64)],
+    /// Texts of the critic's own, each by its key, written after the measures: what a number
+    /// can't say, such as which other image a measure is against. A key is a bare word that
+    /// isn't one of the event's own.
+    pub texts: &'a [(&'a str, &'a str)],
     /// One line per finding: `fail` or `report`, the rule's key, a colon and the message,
     /// which gives the measure and the rule's value.
     pub findings: &'a [String],
@@ -673,6 +677,10 @@ outcome = \"{}\"
                 "{key} = {value:?}
 "
             ));
+        }
+        for (key, value) in self.texts {
+            out.push_str(&format!("{key} = {}", doc::quote(value)));
+            out.push(char::from(10));
         }
         if !self.findings.is_empty() {
             let lines: Vec<String> = self.findings.iter().map(|f| doc::quote(f)).collect();

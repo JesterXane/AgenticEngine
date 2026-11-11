@@ -19,8 +19,8 @@ use crate::http::Client;
 use crate::sha256::hex_digest;
 use engine_agent::bible::{Bible, Date};
 use engine_agent::critic::{
-    GEOMETRY, GEOMETRY_VERSION, HALO, HALO_VERSION, PIXEL, PIXEL_VERSION, geometry_report,
-    halo_stats, pixel_report,
+    CAST, CAST_VERSION, GEOMETRY, GEOMETRY_VERSION, HALO, HALO_VERSION, PIXEL, PIXEL_VERSION,
+    Shape, cast_report, geometry_report, halo_stats, pixel_report,
 };
 use engine_agent::job::{Plan, run_recipe};
 use engine_agent::layers::Target;
@@ -642,27 +642,110 @@ struct Measure<'a> {
 }
 
 /// The critics that measure a file, each with its version, by the colour type its `generated`
-/// event recorded: the pixel critics for every image, and the halo and geometry critics for one
-/// with an alpha channel, since only that can be a cut-out.
+/// event recorded: the pixel critics for every image, and the halo, geometry and cast critics for
+/// one with an alpha channel, since only that can be a cut-out.
 pub(crate) fn critics_for(color: Option<&str>) -> Vec<(&'static str, u32)> {
     let mut critics = vec![(PIXEL, PIXEL_VERSION)];
     if matches!(color, Some("rgba" | "grey-alpha")) {
         critics.push((HALO, HALO_VERSION));
         critics.push((GEOMETRY, GEOMETRY_VERSION));
+        critics.push((CAST, CAST_VERSION));
     }
     critics
+}
+
+/// One of the game's kept masters that has an alpha channel: a candidate for the cast a cut-out
+/// is compared with (`DECISIONS.md`, 2026-11-11, "Track G, M15 the geometry critics": every
+/// kept cut-out, whatever its class).
+struct CastMember {
+    /// The master's file name, such as `deer-1.png`.
+    name: String,
+    /// The recipe it is a master of.
+    recipe: String,
+    sha256: String,
+    path: PathBuf,
+    /// Its shape, read from the file the first time it is compared with anything. None if the
+    /// file doesn't decode, or if nothing was cut out of it.
+    shape: std::cell::OnceCell<Option<Shape>>,
+}
+
+impl CastMember {
+    fn shape(&self) -> Option<&Shape> {
+        self.shape
+            .get_or_init(|| {
+                let bytes = std::fs::read(&self.path).ok()?;
+                let image = Image::decode_png(&bytes).ok()?;
+                let shape = Shape::from_rgba(image.rgba(), image.size()).ok()?;
+                shape.is_cut_out().then_some(shape)
+            })
+            .as_ref()
+    }
+}
+
+/// Every kept master with an alpha channel, in the masters folder's order.
+fn cast_of(art: &Art, loaded: &Loaded) -> Result<Vec<CastMember>, String> {
+    let mut members = Vec::new();
+    for (class, path) in class_files(&art.masters())? {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let Some((recipe, _)) = master_name(&name) else {
+            continue;
+        };
+        if class.is_empty() {
+            continue;
+        }
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let sha256 = hex_digest(&bytes);
+        let alpha = png_info(&bytes).is_ok_and(|info| matches!(info.color, "rgba" | "grey-alpha"));
+        if alpha && loaded.keepers.contains(&sha256) {
+            members.push(CastMember {
+                name: name.clone(),
+                recipe: recipe.to_owned(),
+                sha256,
+                path,
+                shape: std::cell::OnceCell::new(),
+            });
+        }
+    }
+    Ok(members)
+}
+
+/// The cast one recipe's variants are compared with: every member that isn't that recipe's own
+/// master. With a stamp of exactly who is in it, 16 hex digits, so a log says which cast a
+/// measure was against and a changed cast is measured again.
+struct Cast<'a> {
+    members: Vec<&'a CastMember>,
+    hash: String,
+}
+
+impl<'a> Cast<'a> {
+    fn of(all: &'a [CastMember], recipe: &str) -> Cast<'a> {
+        let members: Vec<&CastMember> = all.iter().filter(|m| m.recipe != recipe).collect();
+        let mut hashes: Vec<&str> = members.iter().map(|m| m.sha256.as_str()).collect();
+        hashes.sort_unstable();
+        let hash = format!(
+            "{:016x}",
+            engine_core::xxh3::xxh3_64(hashes.join("\n").as_bytes())
+        );
+        Cast { members, hash }
+    }
 }
 
 /// Measures one file with each of `critics`: a `critic` event apiece for its log, and the
 /// worst of what they made of it. The pixel critics check it against the rules that apply to
 /// its recipe (its place, its class and its own overrides). The halo critic has no rule yet: it
 /// records its measures and passes, and where nothing was cut out it records only that it
-/// looked.
+/// looked. The geometry critic checks the shape rules, and the cast critic compares the shape
+/// with `cast` and says which cast that was.
 fn measure(
     bible: &Bible,
     recipe: &Recipe,
     file: &Measure<'_>,
     critics: &[(&'static str, u32)],
+    cast: &Cast<'_>,
     date: Date,
 ) -> Result<(Vec<String>, CriticOutcome), String> {
     let image = Image::decode_png(file.bytes)?;
@@ -675,6 +758,7 @@ fn measure(
         asset: Some(&recipe.id),
     };
     for &(critic, version) in critics {
+        let mut texts: Vec<(&str, String)> = Vec::new();
         let (outcome, measures, findings) = if critic == HALO {
             let measures = halo_stats(image.rgba(), image.size())?
                 .map(|halo| halo.measures())
@@ -682,6 +766,23 @@ fn measure(
             (CriticOutcome::Pass, measures, Vec::new())
         } else if critic == GEOMETRY {
             let reading = geometry_report(bible, &target, image.rgba(), image.size())?;
+            (
+                reading.outcome(),
+                reading.measures(),
+                reading.finding_lines(),
+            )
+        } else if critic == CAST {
+            let shape = Shape::from_rgba(image.rgba(), image.size())?;
+            let others: Vec<(&str, &Shape)> = cast
+                .members
+                .iter()
+                .filter_map(|member| Some((member.name.as_str(), member.shape()?)))
+                .collect();
+            let reading = cast_report(bible, &target, &shape, &others)?;
+            texts.push(("cast_hash", cast.hash.clone()));
+            if let Some((name, _)) = &reading.nearest {
+                texts.push(("nearest", name.clone()));
+            }
             (
                 reading.outcome(),
                 reading.measures(),
@@ -695,6 +796,10 @@ fn measure(
                 reading.finding_lines(),
             )
         };
+        let texts: Vec<(&str, &str)> = texts
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
         events.push(
             CriticEvent {
                 date,
@@ -706,6 +811,7 @@ fn measure(
                 bible_hash: &bible_hash,
                 outcome,
                 measures: &measures,
+                texts: &texts,
                 findings: &findings,
             }
             .event(),
@@ -743,6 +849,7 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
     }
     let bible_hash = format!("{:016x}", loaded.bible.content_hash());
     let date = today();
+    let all_cast = cast_of(art, &loaded)?;
     let mut lines: Vec<String> = Vec::new();
     let mut problems: Vec<String> = Vec::new();
     for (_, recipe) in &loaded.recipes {
@@ -750,6 +857,7 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
         if only.is_some_and(|only| only != id) || recipe.model().is_none() {
             continue;
         }
+        let cast = Cast::of(&all_cast, id);
         let folder = art.variants(id);
         let mut files: Vec<(u32, String)> = std::fs::read_dir(&folder)
             .into_iter()
@@ -822,6 +930,8 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
                         && e.text("critic") == Some(critic)
                         && e.integer("version") == Some(i64::from(version))
                         && e.text("bible_hash") == Some(&bible_hash)
+                        // The cast critic's measure is against a cast: a changed one is new.
+                        && (critic != CAST || e.text("cast_hash") == Some(&cast.hash))
                 })
             };
             let needed: Vec<(&'static str, u32)> = critics_for(generated.text("color"))
@@ -838,7 +948,7 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
                 sha256: &hash,
                 bytes: &bytes,
             };
-            match measure(&loaded.bible, recipe, &file, &needed, date) {
+            match measure(&loaded.bible, recipe, &file, &needed, &cast, date) {
                 Ok((events, outcome)) => {
                     for event in &events {
                         text = provenance::append(&text, event);
@@ -1101,6 +1211,12 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
     // can't be measured is still saved and recorded; the summary says so.
     let mut outcomes = Outcomes::default();
     let mut unmeasured = Vec::new();
+    // If the kept cut-outs can't be read, the files are still measured, against nobody.
+    let all_cast = cast_of(art, &loaded).unwrap_or_else(|problem| {
+        unmeasured.push(format!("the cast: {problem}"));
+        Vec::new()
+    });
+    let cast = Cast::of(&all_cast, id);
     for file in &saved {
         let bytes = run
             .variants
@@ -1119,7 +1235,7 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
             bytes,
         };
         let critics = critics_for(Some(file.info.color));
-        match measure(&loaded.bible, recipe, &measured, &critics, date) {
+        match measure(&loaded.bible, recipe, &measured, &critics, &cast, date) {
             Ok((events, outcome)) => {
                 for event in &events {
                     log = provenance::append(&log, event);
@@ -2246,6 +2362,86 @@ mod tests {
             "{summary}"
         );
         assert_eq!(events_of(&art, "geometry").len(), 1);
+    }
+
+    /// Keeps `png` as the first master of a recipe, as the contact sheet would leave it.
+    fn keep(art: &Art, recipe: &str, id: &str, png: &[u8]) {
+        put(art, &format!("masters/prop/{id}-1.png"), png);
+        put(
+            art,
+            &format!("masters/prop/{id}.prov.toml"),
+            kept_log(recipe, png, &format!("{id}-1.png")).as_bytes(),
+        );
+    }
+
+    fn square() -> Vec<u8> {
+        cut_out(|x, y| (4..12).contains(&x) && (4..12).contains(&y))
+    }
+
+    #[test]
+    fn a_cut_out_is_compared_with_the_games_other_kept_cut_outs() {
+        let art = art("cast");
+        // The same square with its top right quarter gone: three quarters shared.
+        let notched = cut_out(|x, y| {
+            (4..12).contains(&x)
+                && (4..12).contains(&y)
+                && !((8..12).contains(&x) && (4..8).contains(&y))
+        });
+        add_variant(&art, 0, &square());
+        add_variant(&art, 1, VIEW_PNG);
+
+        // Nobody to compare with yet: the critic says it looked, and has no measure.
+        critic(&art, None).unwrap();
+        let cast = events_of(&art, "cast");
+        let files: Vec<Option<&str>> = cast.iter().map(|event| event.text("file")).collect();
+        assert_eq!(files, [Some("v000.png")], "not the one with no alpha");
+        assert_eq!(cast[0].integer("version"), Some(1));
+        assert_eq!(cast[0].number("overlap"), None);
+        assert_eq!(cast[0].text("nearest"), None);
+        assert_eq!(cast[0].text("outcome"), Some("pass"));
+        let alone = cast[0].text("cast_hash").unwrap().to_owned();
+        assert_eq!(alone.len(), 16);
+
+        // The lamp gains a master that is a cut-out. The cast has changed, so the bottle's
+        // cut-out is compared again, and by this critic only.
+        keep(&art, LAMP, "test-lamp", &notched);
+        let summary = critic(&art, None).unwrap();
+        assert!(
+            summary.contains(
+                "`test-bottle`: 1 measured (1 pass, 0 report, 0 fail), 1 already measured"
+            ),
+            "{summary}"
+        );
+        let cast = events_of(&art, "cast");
+        assert_eq!(cast.len(), 2);
+        assert_eq!(cast[1].number("overlap"), Some(0.75));
+        assert_eq!(cast[1].text("nearest"), Some("test-lamp-1.png"));
+        assert_ne!(cast[1].text("cast_hash"), Some(alone.as_str()));
+        assert_eq!(events_of(&art, "geometry").len(), 1);
+        assert_eq!(events_of(&art, "halo").len(), 1);
+        assert_eq!(events_of(&art, "pixel").len(), 2);
+
+        // Nothing has changed since: nothing is measured again.
+        let summary = critic(&art, None).unwrap();
+        assert!(
+            summary.contains("`test-bottle`: 0 measured, 2 already measured"),
+            "{summary}"
+        );
+        assert_eq!(events_of(&art, "cast").len(), 2);
+    }
+
+    #[test]
+    fn a_recipes_own_masters_and_masters_with_no_alpha_are_not_in_its_cast() {
+        let art = art("cast-own");
+        add_variant(&art, 0, &square());
+        // The bottle's own kept master, the very same cut-out, and a lamp with no alpha channel.
+        keep(&art, BOTTLE, "test-bottle", &square());
+        keep(&art, LAMP, "test-lamp", VIEW_PNG);
+        critic(&art, None).unwrap();
+        let cast = events_of(&art, "cast");
+        assert_eq!(cast.len(), 1);
+        assert_eq!(cast[0].number("overlap"), None);
+        assert_eq!(cast[0].text("nearest"), None);
     }
 
     #[test]

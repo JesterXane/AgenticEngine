@@ -1,8 +1,9 @@
 //! The pixel critics (track G, M15 wave 2): what an image measures against the bible's palette
 //! rules, and which of those rules it breaks. The halo critic, which measures a cut-out's edge
-//! against what is just inside it and reports only. And the geometry critic, which measures a
+//! against what is just inside it and reports only. The geometry critic, which measures a
 //! cut-out's shape from its alpha against the bible's shape rules (Q27; 2026-11-11, "Track G,
-//! M15 the geometry critics").
+//! M15 the geometry critics"). And the cast critic, which compares a cut-out's silhouette with
+//! the game's other kept cut-outs.
 //!
 //! Decided in `DECISIONS.md`: 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q23 (which
 //! critics), Q24 (ΔEOK) and Q28 (each pixel counts by its alpha); 2026-11-11, "Track G, M15 the
@@ -960,6 +961,158 @@ pub fn geometry_report(
     Ok(GeometryReading {
         stats,
         readability,
+        report: Report { findings },
+    })
+}
+
+/// The cast critic's name in a provenance log.
+pub const CAST: &str = "cast";
+
+/// Raised whenever the measuring below changes, so a log says which measuring made its numbers.
+pub const CAST_VERSION: u32 = 1;
+
+/// The height in rows every shape is brought to before two are compared. The number is the
+/// builder's.
+pub const CAST_HEIGHT: usize = 64;
+
+impl Shape {
+    /// Whether the image is a cut-out: something is in the shape and something is outside it.
+    pub fn is_cut_out(&self) -> bool {
+        self.on.iter().any(|on| *on) && self.on.iter().any(|on| !*on)
+    }
+
+    /// The shape's bounding box redrawn [`CAST_HEIGHT`] rows tall, keeping its proportions: its
+    /// width in columns, and which cells are on. Each cell takes the pixel under its middle.
+    fn standing(&self) -> Option<(usize, Vec<bool>)> {
+        let (left, top, width, height) = self.bounds()?;
+        let rows = CAST_HEIGHT;
+        let columns = ((2 * width * rows + height) / (2 * height)).max(1);
+        let mut cells = vec![false; rows * columns];
+        for row in 0..rows {
+            let y = top + (2 * row + 1) * height / (2 * rows);
+            for column in 0..columns {
+                let x = left + (2 * column + 1) * width / (2 * columns);
+                cells[row * columns + column] = self.at(x, y);
+            }
+        }
+        Some((columns, cells))
+    }
+
+    /// How alike two silhouettes are, from 0 to 1 (`DECISIONS.md`, 2026-11-10, "Track G wave 2,
+    /// M15 the asset pipeline", Q27): each shape's bounding box is brought to one height, the
+    /// two are stood on one line with their middles together, and the measure is what they
+    /// share over what either covers. Where and how large each was drawn makes no difference. A
+    /// shape and its mirror image are not treated as alike. None if either shape is empty.
+    pub fn overlap(&self, other: &Shape) -> Option<f64> {
+        let (mine, a) = self.standing()?;
+        let (theirs, b) = other.standing()?;
+        let columns = mine.max(theirs);
+        let (shift_a, shift_b) = ((columns - mine) / 2, (columns - theirs) / 2);
+        let cell = |cells: &[bool], width: usize, shift: usize, row: usize, column: usize| {
+            column >= shift && column - shift < width && cells[row * width + column - shift]
+        };
+        let (mut shared, mut either) = (0u64, 0u64);
+        for row in 0..CAST_HEIGHT {
+            for column in 0..columns {
+                let one = cell(&a, mine, shift_a, row, column);
+                let two = cell(&b, theirs, shift_b, row, column);
+                shared += u64::from(one && two);
+                either += u64::from(one || two);
+            }
+        }
+        (either > 0).then(|| shared as f64 / either as f64)
+    }
+}
+
+/// What the cast critic found for one shape: which of the cast it is most like, and what the
+/// bible's overlap rule said of that.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CastReading {
+    /// The cast member the shape overlaps most, by name, and by how much. None with nobody to
+    /// compare with, or nothing to compare.
+    pub nearest: Option<(String, f64)>,
+    pub report: Report,
+}
+
+impl CastReading {
+    /// Fail if an approved rule is broken, report if there is anything else to say, or pass.
+    pub fn outcome(&self) -> CriticOutcome {
+        outcome_of(&self.report)
+    }
+
+    /// `overlap`, where there was anyone to compare with.
+    pub fn measures(&self) -> Vec<(&'static str, f64)> {
+        self.nearest
+            .iter()
+            .map(|(_, overlap)| ("overlap", *overlap))
+            .collect()
+    }
+
+    /// One line per finding for a `critic` event: `fail` or `report`, the rule, the message.
+    pub fn finding_lines(&self) -> Vec<String> {
+        lines_of(&self.report)
+    }
+}
+
+/// Compares a shape with each of `cast` (a name and a shape apiece: the game's other kept
+/// cut-outs, `DECISIONS.md`, 2026-11-11, "Track G, M15 the geometry critics") and checks the
+/// most it overlaps any of them against `characters.silhouette_overlap`, the most the bible
+/// allows. A tolerance widens the rule by that much. Of two it overlaps equally, the first in
+/// `cast` is named.
+///
+/// Errors: a place or class the bible doesn't have.
+pub fn cast_report(
+    bible: &Bible,
+    target: &Target<'_>,
+    shape: &Shape,
+    cast: &[(&str, &Shape)],
+) -> Result<CastReading, String> {
+    let mut nearest: Option<(String, f64)> = None;
+    for (name, other) in cast {
+        if let Some(overlap) = shape.overlap(other)
+            && nearest.as_ref().is_none_or(|(_, most)| overlap > *most)
+        {
+            nearest = Some(((*name).to_owned(), overlap));
+        }
+    }
+    let mut findings: Vec<Finding> = Vec::new();
+    if let Some(found) = bible.resolve(Field::SilhouetteOverlap, target)? {
+        let field = Field::SilhouetteOverlap;
+        let rule = found.rule;
+        let key = field.path();
+        let (tolerance, tolerance_text) = tolerance(rule);
+        let said = match (&nearest, &rule.value) {
+            (Some((name, overlap)), Some(Value::Number(most))) if *overlap > *most + tolerance => {
+                Some((
+                    outcome(&rule.record),
+                    format!(
+                        "the shape overlaps `{name}` by {overlap:.3}, above `{key}`, {most:.3}{tolerance_text}"
+                    ),
+                ))
+            }
+            (Some((name, overlap)), None) => Some((
+                Outcome::Report,
+                format!("`{key}` is pending: this shape overlaps `{name}` most, by {overlap:.3}"),
+            )),
+            (None, None) if shape.bounds().is_some() => Some((
+                Outcome::Report,
+                format!(
+                    "`{key}` is pending, and wasn't measured: there is no other kept cut-out to compare with"
+                ),
+            )),
+            _ => None,
+        };
+        if let Some((outcome, message)) = said {
+            findings.push(Finding {
+                rule: key,
+                line: rule.record.line,
+                outcome,
+                message,
+            });
+        }
+    }
+    Ok(CastReading {
+        nearest,
         report: Report { findings },
     })
 }

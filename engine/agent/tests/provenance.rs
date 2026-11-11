@@ -441,6 +441,7 @@ fn a_critic_event_records_what_was_measured_and_found() {
             ("weight", 25500.0),
         ],
         findings: &findings,
+        texts: &[],
     }
     .event();
     assert!(event.starts_with("[[event]]\nkind = \"critic\"\nactor = \"agent\"\n"));
@@ -492,6 +493,7 @@ fn a_critic_event_with_nothing_found_passes() {
         outcome: CriticOutcome::Pass,
         measures: &[("pure_black", 0.0)],
         findings: &[],
+        texts: &[],
     }
     .event();
     assert!(!event.contains("findings"), "{event}");
@@ -530,6 +532,7 @@ fn critic_event(
         outcome,
         measures: &[],
         findings: &findings,
+        texts: &[],
     }
     .event()
 }
@@ -611,4 +614,36 @@ fn a_critics_latest_event_is_the_one_that_counts() {
         .unwrap();
     assert_eq!(verdict.outcome, Pass);
     assert!(verdict.findings.is_empty() && verdict.failed.is_empty());
+}
+
+#[test]
+fn a_critic_event_can_carry_texts_of_its_own() {
+    use engine_agent::provenance::{CriticEvent, CriticOutcome};
+    let event = CriticEvent {
+        date: date("2026-11-11"),
+        variant: 0,
+        file: "v000.png",
+        sha256: SHA_A,
+        critic: "cast",
+        version: 1,
+        bible_hash: BIBLE_NOW,
+        outcome: CriticOutcome::Pass,
+        measures: &[("overlap", 0.75)],
+        texts: &[
+            ("cast_hash", "00000000000000ff"),
+            ("nearest", "lamp \"1\".png"),
+        ],
+        findings: &[],
+    }
+    .event();
+    assert!(
+        event.ends_with(
+            "overlap = 0.75\ncast_hash = \"00000000000000ff\"\nnearest = \"lamp \\\"1\\\".png\"\n"
+        ),
+        "{event}"
+    );
+    let log = log_with(&[event]);
+    assert_eq!(log.events[0].text("cast_hash"), Some("00000000000000ff"));
+    assert_eq!(log.events[0].text("nearest"), Some("lamp \"1\".png"));
+    assert_eq!(log.events[0].number("overlap"), Some(0.75));
 }
