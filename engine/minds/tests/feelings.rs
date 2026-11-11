@@ -8,7 +8,7 @@ use engine_minds::Part;
 use engine_minds::data::{FeelingsSchema, Personalities};
 use engine_minds::entropy::{Entropy, EntropySettings, FixedEntropy};
 use engine_minds::feelings::{
-    Drives, GameTime, Moods, SettledAt, Traits, fade, newborn, settle_feelings,
+    Drives, GameTime, Moods, SettledAt, Traits, fade, fade_between, newborn, settle_feelings,
 };
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -262,6 +262,10 @@ fn a_newborns_stream_carries_on_after_its_own_draws() {
 
 // --- the settle system ---
 
+/// How close a settled value is to the closed form: each value fades in whole periods of its
+/// own, a period changing it by a hundred-thousandth, so it is at most one period behind.
+const SETTLED: f32 = 2e-5;
+
 #[test]
 fn settling_fades_each_drive_and_mood_at_its_own_rate() {
     let (mut world, mut schedule) = feelings_world();
@@ -270,13 +274,13 @@ fn settling_fades_each_drive_and_mood_at_its_own_rate() {
     set_time(&mut world, IRRITATED_HALF_LIFE);
     schedule.run(&mut world);
 
-    assert!(close(irritated(&world, npc), 0.5, 1e-6));
+    assert!(close(irritated(&world, npc), 0.5, SETTLED));
     let fed_left = fade(
         1.0,
         std::f64::consts::LN_2 / FED_HALF_LIFE,
         IRRITATED_HALF_LIFE,
     );
-    assert!(close(fed(&world, npc), fed_left, 1e-6));
+    assert!(close(fed(&world, npc), fed_left, SETTLED));
     assert_eq!(
         world.get::<Drives>(npc).unwrap().get(1),
         1.0,
@@ -347,13 +351,13 @@ fn a_sleeping_npc_catches_up_when_it_wakes() {
     set_time(&mut world, IRRITATED_HALF_LIFE);
     schedule.run(&mut world);
     assert_eq!(irritated(&world, sleeper), 1.0);
-    assert!(close(irritated(&world, awake), 0.5, 1e-6));
+    assert!(close(irritated(&world, awake), 0.5, SETTLED));
 
     world.wake(sleeper);
     set_time(&mut world, 2.0 * IRRITATED_HALF_LIFE);
     schedule.run(&mut world);
-    assert!(close(irritated(&world, sleeper), 0.25, 1e-6));
-    assert!(close(irritated(&world, awake), 0.25, 1e-6));
+    assert!(close(irritated(&world, sleeper), 0.25, SETTLED));
+    assert!(close(irritated(&world, awake), 0.25, SETTLED));
 }
 
 /// Three components, so a game can give an NPC moods without drives, or drives without moods.
@@ -370,7 +374,7 @@ fn an_npc_with_only_some_feelings_still_settles() {
     set_time(&mut world, IRRITATED_HALF_LIFE);
     schedule.run(&mut world);
 
-    assert!(close(irritated(&world, moody), 0.5, 1e-6));
+    assert!(close(irritated(&world, moody), 0.5, SETTLED));
     assert!(fed(&world, driven) < 1.0);
     assert!(world.get::<Drives>(moody).is_none());
     assert!(world.get::<Moods>(driven).is_none());
@@ -392,7 +396,7 @@ fn a_clock_set_back_fades_nothing_and_restarts_from_there() {
 
     set_time(&mut world, 400.0 + IRRITATED_HALF_LIFE);
     schedule.run(&mut world);
-    assert!(close(irritated(&world, npc), at_a_thousand / 2.0, 1e-6));
+    assert!(close(irritated(&world, npc), at_a_thousand / 2.0, SETTLED));
 }
 
 /// What the part needs is said by name when a schedule is built without it.
@@ -421,7 +425,7 @@ fn a_newborn_lives_in_a_world() {
 
     set_time(&mut world, FED_HALF_LIFE);
     schedule.run(&mut world);
-    assert!(close(fed(&world, npc), fed_at_birth / 2.0, 1e-6));
+    assert!(close(fed(&world, npc), fed_at_birth / 2.0, SETTLED));
 }
 
 /// A game bug shouldn't poison every NPC: nothing is settled against a clock that isn't a number.
@@ -436,5 +440,118 @@ fn a_clock_that_is_not_a_number_changes_nothing() {
 
     set_time(&mut world, IRRITATED_HALF_LIFE);
     schedule.run(&mut world);
-    assert!(close(irritated(&world, npc), 0.5, 1e-6));
+    assert!(close(irritated(&world, npc), 0.5, SETTLED));
+}
+
+// --- slow fading under fast steps ---
+
+/// Thirty game days.
+const SLOW_HALF_LIFE: f64 = 2_592_000.0;
+
+/// A world whose one drive fades with a thirty-day half-life and whose one mood with ten minutes.
+fn slow_world() -> (World, Schedule) {
+    let mut world = World::new();
+    world.insert_resource(GameTime { seconds: 0.0 });
+    world.insert_resource(
+        FeelingsSchema::parse(
+            r#"{
+                "drives": [ { "name": "safe", "half_life_seconds": 2592000 } ],
+                "moods": [ { "name": "irritated", "half_life_seconds": 600 } ],
+                "traits": []
+            }"#,
+        )
+        .unwrap(),
+    );
+    let mut schedule = Schedule::new();
+    schedule.add(settle_feelings.in_set(Part::Feelings.set_name()));
+    schedule.build(&mut world).unwrap();
+    (world, schedule)
+}
+
+/// One sixtieth of a second changes a thirty-day drive by less than an `f32` near 1 can hold, so
+/// fading it a step at a time would never move it. An hour of 60 Hz steps has to land where one
+/// closed-form step does.
+#[test]
+fn a_slow_drive_does_not_stall_when_settled_every_step() {
+    let (mut world, mut schedule) = slow_world();
+    let npc = spawn_full(&mut world);
+    for step in 1..=216_000 {
+        set_time(&mut world, f64::from(step) / 60.0);
+        schedule.run(&mut world);
+    }
+    let rate = std::f64::consts::LN_2 / SLOW_HALF_LIFE;
+    let expected = fade(1.0, rate, 3_600.0);
+    assert!(expected < 0.9995, "an hour is enough to see: {expected}");
+    let safe = world.get::<Drives>(npc).unwrap().get(0);
+    assert!(close(safe, expected, SETTLED), "{safe} against {expected}");
+}
+
+/// The fast mood beside the slow drive still follows its own half-life closely.
+#[test]
+fn a_fast_mood_beside_a_slow_drive_keeps_pace() {
+    let (mut world, mut schedule) = slow_world();
+    let npc = spawn_full(&mut world);
+    for step in 1..=36_000 {
+        set_time(&mut world, f64::from(step) / 60.0);
+        schedule.run(&mut world);
+    }
+    // Ten minutes: one half-life.
+    assert!(
+        close(irritated(&world, npc), 0.5, 1e-3),
+        "{}",
+        irritated(&world, npc)
+    );
+}
+
+// --- fading on each value's own grid ---
+
+#[test]
+fn a_change_too_small_for_an_f32_waits_for_the_next_grid_line() {
+    let rate = std::f64::consts::LN_2 / SLOW_HALF_LIFE;
+    // A thirty-day drive's period is about 37 seconds.
+    assert_eq!(fade_between(1.0, rate, 0.0, 1.0 / 60.0), 1.0);
+    assert_eq!(fade_between(1.0, rate, 5.0, 30.0), 1.0);
+    assert!(fade_between(1.0, rate, 5.0, 40.0) < 1.0);
+}
+
+/// Whatever pieces a stretch of time is settled in, the same grid lines are crossed.
+#[test]
+fn fading_in_pieces_lands_where_fading_once_does() {
+    let rate = std::f64::consts::LN_2 / SLOW_HALF_LIFE;
+    let once = fade_between(1.0, rate, 0.0, 86_400.0);
+    let mut in_pieces = 1.0;
+    let mut at = 0.0;
+    // Uneven pieces: a frame, a second, a minute, over and over, for a game day.
+    for piece in [1.0 / 60.0, 1.0, 60.0].into_iter().cycle() {
+        let next = f64::min(at + piece, 86_400.0);
+        in_pieces = fade_between(in_pieces, rate, at, next);
+        at = next;
+        if at >= 86_400.0 {
+            break;
+        }
+    }
+    assert!(close(once, in_pieces, 1e-6), "{once} {in_pieces}");
+}
+
+#[test]
+fn a_fade_on_the_grid_is_within_one_period_of_the_closed_form() {
+    for half_life in [5.0, IRRITATED_HALF_LIFE, FED_HALF_LIFE, SLOW_HALF_LIFE] {
+        let rate = std::f64::consts::LN_2 / half_life;
+        for seconds in [0.5 * half_life, half_life, 3.3 * half_life] {
+            let on_the_grid = fade_between(1.0, rate, 0.0, seconds);
+            let closed_form = fade(1.0, rate, seconds);
+            assert!(
+                close(on_the_grid, closed_form, 1.1e-5),
+                "half-life {half_life}, {seconds} s: {on_the_grid} against {closed_form}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_grid_fade_ignores_time_running_backwards_and_a_rate_of_zero() {
+    assert_eq!(fade_between(0.7, 0.01, 100.0, 40.0), 0.7);
+    assert_eq!(fade_between(0.7, 0.01, 100.0, 100.0), 0.7);
+    assert_eq!(fade_between(0.7, 0.0, 0.0, 1.0e9), 0.7);
+    assert_eq!(fade_between(0.7, 0.01, 0.0, f64::NAN), 0.7);
 }

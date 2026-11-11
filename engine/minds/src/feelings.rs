@@ -32,6 +32,37 @@ pub fn fade(value: f32, rate_per_second: f64, seconds: f64) -> f32 {
     (f64::from(value) * math::exp(-rate_per_second * seconds)) as f32
 }
 
+/// The relative change one application of a fade makes: a hundred-thousandth.
+///
+/// An `f32` near 1 can't hold a change much under a ten-millionth, so a slow value faded a step at
+/// a time would never move. Each value instead fades in whole periods of its own, a period being
+/// the time it takes to change by this much.
+const FADE_STEP: f64 = 1e-5;
+
+/// A value faded from game time `from` to game time `to`, in whole periods of its own grid.
+///
+/// A value's period is the time its rate takes to change it by a hundred-thousandth, and its grid
+/// is the multiples of that period in game time. The fade applied is the number of grid lines
+/// crossed between `from` and `to`. So:
+/// - settling often costs no accuracy: a slow value waits for its next grid line and then takes a
+///   change an `f32` can hold;
+/// - settling in pieces crosses the same lines as settling once, so a time skip lands where
+///   steady settling does;
+/// - a settled value is within one period, a hundred-thousandth of itself, of the closed form.
+///
+/// No time, time running backwards and a rate of zero all leave the value as it is.
+pub fn fade_between(value: f32, rate_per_second: f64, from: f64, to: f64) -> f32 {
+    if rate_per_second <= 0.0 || to.partial_cmp(&from) != Some(std::cmp::Ordering::Greater) {
+        return value;
+    }
+    let period = FADE_STEP / rate_per_second;
+    let crossed = (to / period).floor() - (from / period).floor();
+    if crossed <= 0.0 {
+        return value;
+    }
+    (f64::from(value) * math::exp(-FADE_STEP * crossed)) as f32
+}
+
 /// A value kept from 0 to 1. Anything that isn't a number becomes 0.
 fn unit(value: f32) -> f32 {
     if value.is_nan() {
@@ -94,10 +125,11 @@ macro_rules! fading_component {
                 self.values[index] = unit(self.values[index] + amount);
             }
 
-            /// Fades every named slot by `seconds`, each at its own rate.
-            pub fn settle(&mut self, rates: &[Fading], seconds: f64) {
+            /// Fades every named slot from game time `from` to `to`, each at its own rate and on
+            /// its own grid ([`fade_between`]).
+            pub fn settle(&mut self, rates: &[Fading], from: f64, to: f64) {
                 for (value, fading) in self.values.iter_mut().zip(rates) {
-                    *value = fade(*value, fading.rate_per_second, seconds);
+                    *value = fade_between(*value, fading.rate_per_second, from, to);
                 }
             }
         }
@@ -179,13 +211,13 @@ pub fn settle_feelings(
         return;
     }
     npcs.for_each(|(settled, drives, moods)| {
-        let seconds = now - settled.0;
-        if seconds > 0.0 {
+        let from = settled.0;
+        if now > from {
             if let Some(drives) = drives {
-                drives.settle(schema.drives(), seconds);
+                drives.settle(schema.drives(), from, now);
             }
             if let Some(moods) = moods {
-                moods.settle(schema.moods(), seconds);
+                moods.settle(schema.moods(), from, now);
             }
         }
         settled.0 = now;

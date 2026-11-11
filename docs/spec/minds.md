@@ -6,7 +6,7 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
 
-From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. Not run: the WebAssembly builds of any of these tests.
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -128,6 +128,10 @@ Tests: `engine/minds/tests/data.rs`.
 
 - **Three components:** `Drives` (8 values, 32 bytes), `Moods` (8, 32 bytes) and `Traits` (16, 64 bytes), the spec's 128 bytes. A game can give an NPC any of them. Each has `get(index)`, `set(index, value)` and `values()`; `Drives` and `Moods` also have `add(index, amount)`. Every value is kept from 0 to 1.
 - **Fading:** `fade(value, rate_per_second, seconds)` is the spec's `v × e^(−λΔt)`, with `engine_core::math::exp`. Traits don't fade.
+- **Fading on a grid:** the system fades with `fade_between(value, rate, from, to)`. Each value has a period, the time its rate takes to change it by a hundred-thousandth, and fades by the number of whole periods of game time crossed between `from` and `to`.
+    - **Why (a bug found Nov 10, after step 4):** an `f32` near 1 can't hold a change much under a ten-millionth. Fading a thirty-day drive by one 60 Hz step asked for less than that, so settling every step left it at exactly 1 forever. `a_slow_drive_does_not_stall_when_settled_every_step` failed that way before the fix.
+    - Settling often now costs no accuracy, settling in pieces crosses the same grid lines as settling once, and no state was added.
+    - **Accuracy:** a settled value is at most one period behind the closed form, so within a hundred-thousandth of itself. The system's tests allow 2 in 100,000.
 - **Game time:** `GameTime { seconds }` is a resource the game writes each step. It may pause, run fast or skip ahead. Each NPC has `SettledAt`, 8 bytes: the game time its drives and moods were last brought up to date.
 - **`settle_feelings`** is the part's system. For every awake NPC with `SettledAt`, it fades whichever of `Drives` and `Moods` the NPC has across the time since it was last settled, each value at its own rate from the `FeelingsSchema` resource, in one step.
     - A game adds it as `settle_feelings.in_set(Part::Feelings.set_name())`.
