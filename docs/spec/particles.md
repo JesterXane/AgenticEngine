@@ -33,6 +33,37 @@ reference the shader is checked against. Visual effects may differ slightly betw
 My details within the owner's choices: the parameter names and ranges above, the hash, the
 always-running slots, and particles in their emitter's space.
 
+## Sub-emitters (3c step 3)
+
+`DECISIONS.md`, "3c step 3, sub-emitters".
+
+- **`Emitter::burst: Option<Burst>`:** `Burst { trigger: Trigger::Birth | Trigger::Death, count,
+  inherit_velocity, inherit_color }` (`check()`: count at least 1, inherited velocity 0 to 1). A
+  burst emitter is a scene child of its parent emitter's node. Its particles come in bursts of
+  `count` where each parent particle is born or dies, and its own rate is ignored. A child starts
+  at the parent's place then, plus its own spawn area. Its velocity is its own plus
+  `inherit_velocity` of the parent's; the parent's velocity there leaves out the wobble's sway.
+  With `inherit_color`, its colours are multiplied by the parent's colour then.
+- **Chains and levels:** `plan(chain)` takes the drawn emitter, then its ancestors nearest first;
+  the last must be a rate emitter and the others bursts, at most `MAX_DEPTH` (8) of them. It gives
+  each a `Level`:
+  - **Rate emitter:** its slots, copies 1, spacing `slots / rate`.
+  - **Burst:** `copies = ceil((longest life + jitter) / parent spacing)`, at least 1, where jitter
+    is the parent's longest life less its shortest for a death trigger and 0 for a birth. Its
+    slots are `count × the parent's slots × copies`, at most `MAX_PARTICLES` or the plan is
+    refused. Its spacing is `copies × parent spacing − jitter`, which is at least its longest
+    life, so one slot's lives never overlap.
+- **Lives:** a burst's slot `j` is child `j mod count` of parent slot `(j / count) mod parent
+  slots`, covering the parent's lives `c, c + copies, …` with `c = j / count / parent slots`. Its
+  life `n` follows the parent's life `c + copies × n`. Each life draws its randomness from the
+  burst emitter's seed, its slot and `n`, as a rate emitter's generation does. Going up the
+  chain, life `n` is root generation `residue + modulus × n`.
+- **`particle_in(chain, levels, slot, time)`:** starts from the newest root generation born by
+  `time` and steps back, at most `LIFE_SEARCH` (4) lives, to the newest life born by then. The
+  slot is in that life if it hasn't ended. `particle_at(emitter, slot, time)` is the chain of one
+  rate emitter, with the same arithmetic as before.
+- **Not yet drawn:** batching and the shader follow in step 3c.
+
 ## Drawing (step 2)
 
 - **`Visual::Particles(Emitter)`**, a node's visual: its particles in its space. Batching gives one

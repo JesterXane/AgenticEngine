@@ -229,3 +229,158 @@ fn the_same_seed_and_time_give_the_same_particles() {
         .count();
     assert!(moved > 0);
 }
+
+// Sub-emitters (`DECISIONS.md`, "3c step 3, sub-emitters").
+
+use engine_render::particles::{Burst, MAX_DEPTH, Trigger, particle_in, plan};
+
+/// A rate emitter of still-born dots moving at (10, 0) for exactly 1 s, 2 a second: slot s is
+/// born at s / 2 + g and dies at s / 2 + g + 1, at (10, 0).
+fn shell() -> Emitter {
+    Emitter {
+        velocity: (10.0, 0.0),
+        ..Emitter::new(11, 2.0, 1.0)
+    }
+}
+
+fn burst(trigger: Trigger, count: u32, life: f64) -> Emitter {
+    Emitter {
+        burst: Some(Burst {
+            trigger,
+            count,
+            inherit_velocity: 0.0,
+            inherit_color: false,
+        }),
+        ..Emitter::new(22, 1.0, life)
+    }
+}
+
+#[test]
+fn a_plan_lays_out_copies_and_slots_and_refuses_broken_chains() {
+    let child = burst(Trigger::Death, 3, 0.5);
+    let levels = plan(&[child, shell()]).unwrap();
+    assert_eq!(levels[1].slots, 2, "the shell: 2 a second for 1 s");
+    assert_eq!(levels[1].spacing, 1.0);
+    assert_eq!(
+        levels[0].copies, 1,
+        "a 0.5 s child fits between deaths 1 s apart"
+    );
+    assert_eq!(levels[0].slots, 3 * 2);
+    // A child living 2.5 s needs three of its parent slot's events in turn.
+    let long = plan(&[burst(Trigger::Birth, 1, 2.5), shell()]).unwrap();
+    assert_eq!((long[0].copies, long[0].slots), (3, 6));
+    assert!(plan(&[child]).is_err(), "a burst needs a parent");
+    assert!(
+        plan(&[shell(), shell()]).is_err(),
+        "only the last may be a rate emitter"
+    );
+    let deep: Vec<Emitter> = std::iter::repeat_n(burst(Trigger::Birth, 1, 0.1), MAX_DEPTH + 1)
+        .chain([shell()])
+        .collect();
+    assert!(plan(&deep).is_err(), "deeper than the cap");
+    assert!(plan(&deep[1..]).is_ok(), "exactly the cap");
+    assert!(
+        plan(&[burst(Trigger::Death, 5000, 0.5), shell()]).is_err(),
+        "too many slots"
+    );
+}
+
+#[test]
+fn a_death_burst_starts_where_its_parent_died() {
+    let child = burst(Trigger::Death, 3, 0.5);
+    let chain = [child, shell()];
+    let levels = plan(&chain).unwrap();
+    // At 5.2 s shell slot 0 died 0.2 s ago (born 4, died 5); slot 1 died at 4.5, too long ago.
+    for slot in 0..3 {
+        let p = particle_in(&chain, &levels, slot, 5.2).expect("a child of slot 0");
+        assert!(
+            close(p.position.0, 10.0) && close(p.position.1, 0.0),
+            "{p:?}"
+        );
+        assert!(close(p.life, 0.4));
+    }
+    for slot in 3..6 {
+        assert_eq!(particle_in(&chain, &levels, slot, 5.2), None);
+    }
+    assert_eq!(particle_in(&chain, &levels, 0, 5.6), None, "lived out");
+    assert_eq!(particle_in(&chain, &levels, 6, 5.2), None, "past the slots");
+}
+
+#[test]
+fn a_birth_burst_inherits_velocity_and_colour() {
+    let red = Color::linear(1.0, 0.0, 0.0, 1.0);
+    let shell = Emitter {
+        color: (red, red),
+        ..shell()
+    };
+    let child = Emitter {
+        burst: Some(Burst {
+            trigger: Trigger::Birth,
+            count: 1,
+            inherit_velocity: 1.0,
+            inherit_color: true,
+        }),
+        ..Emitter::new(22, 1.0, 0.75)
+    };
+    let chain = [child, shell];
+    let levels = plan(&chain).unwrap();
+    // Slot 0's child at 4.5 s: born with shell slot 0 at 4, moving with it at (10, 0).
+    let p = particle_in(&chain, &levels, 0, 4.5).unwrap();
+    let parent = particle_at(&shell, 0, 4.5).unwrap();
+    assert!(close(p.position.0, parent.position.0) && close(p.position.0, 5.0));
+    assert!(close(p.velocity.0, 10.0));
+    assert_eq!(p.color, red, "white × red");
+}
+
+#[test]
+fn bursts_nest_a_level_below_bursts() {
+    let child = Emitter {
+        velocity: (0.0, 5.0),
+        ..burst(Trigger::Death, 1, 0.5)
+    };
+    let grandchild = burst(Trigger::Death, 1, 0.25);
+    let chain = [grandchild, child, shell()];
+    let levels = plan(&chain).unwrap();
+    assert_eq!(
+        levels.iter().map(|l| l.slots).collect::<Vec<_>>(),
+        [2, 2, 2]
+    );
+    // Shell slot 0 dies at 5 at (10, 0); its child flies up to (10, 2.5) and dies at 5.5; the
+    // grandchild is born there.
+    let p = particle_in(&chain, &levels, 0, 5.6).unwrap();
+    assert!(
+        close(p.position.0, 10.0) && close(p.position.1, 2.5),
+        "{p:?}"
+    );
+    assert!(close(p.life, 0.4));
+    assert_eq!(
+        particle_in(&chain, &levels, 0, 5.4),
+        None,
+        "not born yet: its parent lives"
+    );
+}
+
+#[test]
+fn a_slot_s_lives_follow_one_another_with_their_own_randomness() {
+    let child = Emitter {
+        velocity: (0.0, 3.0),
+        spread: 1.0,
+        ..burst(Trigger::Death, 2, 0.5)
+    };
+    let chain = [child, shell()];
+    let levels = plan(&chain).unwrap();
+    // Slot 0 at 5.1 (from the death at 5) and at 6.1 (from the death at 6): different lives.
+    let a = particle_in(&chain, &levels, 0, 5.1).unwrap();
+    let b = particle_in(&chain, &levels, 0, 6.1).unwrap();
+    assert!(close(a.life, b.life));
+    assert_ne!(a.velocity, b.velocity, "each life draws its own turn");
+    // Every slot is empty or in one life at every moment we sample.
+    for step in 0..400 {
+        let t = -3.0 + step as f64 * 0.0371;
+        for slot in 0..levels[0].slots {
+            if let Some(p) = particle_in(&chain, &levels, slot, t) {
+                assert!((0.0..1.0).contains(&p.life), "slot {slot} at {t}");
+            }
+        }
+    }
+}
