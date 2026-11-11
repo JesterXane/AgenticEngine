@@ -147,6 +147,15 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **For the owner:** using Stable Diffusion 3.5 commercially requires registering with Stability AI, and its outputs must not be used to train another maker's model. Both are in the licence notes.
 - **Not done:** transparent backgrounds (every image so far is opaque RGB, and Q21 wants RGBA masters), a `reference` slot in any template, and anything for audio.
 
+## The model test's run (Nov 10)
+
+**Decided** (Nov 10, `DECISIONS.md`, "Track G, the model test's content, M15's tests, and three of the game's open points" and "Track G, M15 provenance layout, and the model test's look and size"): five subjects with no people, the storybook watercolour look, about 12 variants of each subject on each model.
+- **What ran:** harvest-1621's twenty test recipes (a turkey, a deer, a kettle over a fire, a trencher with roast fowl and an autumn woodland, each on FLUX.2 klein base, klein distilled, SD 3.5 Large and SD 3.5 Medium), each through `cargo xtask asset-run` on the dev box. Every run exited cleanly, and ComfyUI was started and stopped by each.
+- **What it made:** 284 opaque PNGs in `art/variants/`, 467 MB, none committed (the folder is ignored). Every recipe's folder has its provenance log with one `generated` event per file.
+- **Counts:** the turkey recipes ran on first-guess budgets and made 15, 49, 18 and 21 variants. The other sixteen ran on budgets of twelve times the measured time per image and made 9 to 12 each.
+- **Measured speed at about one megapixel, after the model is loaded:** klein base about 17 s an image, klein distilled about 2 s, SD 3.5 Large about 12.5 s, SD 3.5 Medium about 6.7 s. Each run's first image also pays the model's load.
+- **Not judged:** nobody has scored these. The owner scores them blind on the contact sheet, which isn't built yet. Two first variants of the turkey were shown to the owner with their models named, before the blind sheet existed.
+
 ## Transparent masters: what was found and tried (Nov 10)
 
 **Decided** (Nov 10, `DECISIONS.md`, "Track G, the model test's content, M15's tests, and three of the game's open points"): the session researches, proves and shows; the owner chooses. **The choice is still open.**
