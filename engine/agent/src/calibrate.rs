@@ -81,6 +81,8 @@ fn spread(samples: &[&Sample], key: &str) -> Option<(f64, f64, usize)> {
 /// - `feet_line`: the middle of where the shapes stood, with half the spread as its tolerance.
 /// - `silhouette_fill`: from the least to the most.
 /// - `silhouette_overlap`: the most any of them overlapped another.
+/// - `loudness`: from the quietest to the loudest, to one decimal. `max_true_peak`: the
+///   highest, to one decimal.
 ///
 /// The roundings, and the feet line as a middle and a spread, are the builder's.
 pub fn envelope(samples: &[&Sample]) -> Vec<Proposal> {
@@ -161,6 +163,22 @@ pub fn envelope(samples: &[&Sample]) -> Vec<Proposal> {
             from,
         });
     }
+    if let Some((least, most, from)) = spread(samples, "loudness") {
+        out.push(Proposal {
+            field: Field::Loudness,
+            value: Value::Range(down(least, 1), up(most, 1)),
+            tolerance: None,
+            from,
+        });
+    }
+    if let Some((_, most, from)) = spread(samples, "true_peak") {
+        out.push(Proposal {
+            field: Field::MaxTruePeak,
+            value: Value::Number(up(most, 1)),
+            tolerance: None,
+            from,
+        });
+    }
     out
 }
 
@@ -168,6 +186,7 @@ pub fn envelope(samples: &[&Sample]) -> Vec<Proposal> {
 fn check_of(field: Field) -> &'static str {
     match field {
         Field::Canvas => "exact",
+        Field::Loudness | Field::MaxTruePeak => "sound",
         Field::Near
         | Field::ShareWithin
         | Field::LightnessRange
@@ -201,6 +220,11 @@ impl Proposal {
                 let fill = sample.get("fill")?;
                 Some(fill >= *from && fill <= *to)
             }
+            (Field::Loudness, Value::Range(from, to)) => {
+                let lufs = sample.get("loudness")?;
+                Some(lufs >= *from && lufs <= *to)
+            }
+            (Field::MaxTruePeak, Value::Number(most)) => Some(sample.get("true_peak")? <= *most),
             (Field::SilhouetteOverlap, Value::Number(most)) => {
                 Some(sample.get("overlap")? <= *most)
             }
@@ -214,6 +238,15 @@ impl Proposal {
             && let Value::Number(least) = &self.value
         {
             return format!("at least {least:.3} apart");
+        }
+        match (self.field, &self.value) {
+            (Field::Loudness, Value::Range(from, to)) => {
+                return format!("{from:.1} to {to:.1} LUFS");
+            }
+            (Field::MaxTruePeak, Value::Number(most)) => {
+                return format!("at most {most:.1} dB TP");
+            }
+            _ => {}
         }
         match (&self.value, self.tolerance) {
             (Value::Range(from, to), _) => format!("{from:.3} to {to:.3}"),

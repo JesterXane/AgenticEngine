@@ -18,7 +18,9 @@ use crate::bible::{Bible, Field, Metric, Rule, Srgb8, Value};
 use crate::check::{Finding, Outcome, Report, outcome};
 use crate::color::Oklab;
 use crate::layers::Target;
+use crate::loudness::{integrated, true_peak};
 use crate::provenance::CriticOutcome;
+use crate::wav::Sound;
 use std::collections::HashMap;
 
 /// How much of each end the lightness range and the chroma ceiling leave out, in percent of
@@ -1253,6 +1255,154 @@ pub fn ground_report(
     Ok(GroundReading {
         figure,
         nearest,
+        report: Report { findings },
+    })
+}
+
+/// The level critic's name in a provenance log.
+pub const LEVEL: &str = "level";
+
+/// Raised whenever the measuring it rests on changes, so a log says which measuring made its
+/// numbers.
+pub const LEVEL_VERSION: u32 = 1;
+
+/// What the level critic measured in a sound, and what the bible's level rules said of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LevelReading {
+    /// The integrated loudness in LUFS; none for a sound with nothing over the gate.
+    pub loudness: Option<f64>,
+    /// The true peak in dB TP; none for silence.
+    pub true_peak: Option<f64>,
+    /// How long the sound lasts.
+    pub seconds: f64,
+    pub report: Report,
+}
+
+impl LevelReading {
+    /// Fail if an approved rule is broken, report if there is anything else to say, or pass.
+    pub fn outcome(&self) -> CriticOutcome {
+        outcome_of(&self.report)
+    }
+
+    /// `loudness` and `true_peak` where they were measured, and `seconds`.
+    pub fn measures(&self) -> Vec<(&'static str, f64)> {
+        let mut measures = Vec::new();
+        if let Some(loudness) = self.loudness {
+            measures.push(("loudness", loudness));
+        }
+        if let Some(peak) = self.true_peak {
+            measures.push(("true_peak", peak));
+        }
+        measures.push(("seconds", self.seconds));
+        measures
+    }
+
+    /// One line per finding for a `critic` event: `fail` or `report`, the rule, the message.
+    pub fn finding_lines(&self) -> Vec<String> {
+        lines_of(&self.report)
+    }
+}
+
+/// Measures a sound's level ([`crate::loudness`]) and checks it against the level rules that
+/// apply to `target`: `sound.loudness`, the quietest and loudest its integrated loudness may
+/// be, and `sound.max_true_peak`, the highest its true peak may reach (`DECISIONS.md`,
+/// 2026-11-11, "Track G, M15 figure-ground, exemplars, the style critic and audio"). A
+/// tolerance widens its rule by that much. A rule with no value yet reports the measure, and a
+/// silent sound isn't measured and says so.
+///
+/// Errors: a place or class the bible doesn't have.
+pub fn level_report(
+    bible: &Bible,
+    target: &Target<'_>,
+    sound: &Sound,
+) -> Result<LevelReading, String> {
+    let loudness = integrated(sound);
+    let peak = true_peak(sound);
+    let mut findings: Vec<Finding> = Vec::new();
+    let mut add = |field: Field, rule: &Rule, outcome: Outcome, message: String| {
+        findings.push(Finding {
+            rule: field.path(),
+            line: rule.record.line,
+            outcome,
+            message,
+        })
+    };
+    let silent = |key: &str, rule: &Rule| {
+        let pending = if rule.value.is_none() {
+            " is pending, and"
+        } else {
+            ""
+        };
+        format!("`{key}`{pending} wasn't measured: the sound is silent")
+    };
+
+    if let Some(found) = bible.resolve(Field::Loudness, target)? {
+        let field = Field::Loudness;
+        let rule = found.rule;
+        let key = field.path();
+        let (tolerance, tolerance_text) = tolerance(rule);
+        match (loudness, &rule.value) {
+            (None, _) => add(field, rule, Outcome::Report, silent(&key, rule)),
+            (Some(lufs), Some(Value::Range(from, to))) => {
+                let side = if lufs < *from - tolerance {
+                    Some("below")
+                } else if lufs > *to + tolerance {
+                    Some("above")
+                } else {
+                    None
+                };
+                if let Some(side) = side {
+                    add(
+                        field,
+                        rule,
+                        outcome(&rule.record),
+                        format!(
+                            "loudness is {lufs:.1} LUFS, {side} `{key}`, {from:.1} to {to:.1}{tolerance_text}"
+                        ),
+                    );
+                }
+            }
+            (Some(lufs), None) => add(
+                field,
+                rule,
+                Outcome::Report,
+                format!("`{key}` is pending: this sound measures {lufs:.1} LUFS"),
+            ),
+            _ => {}
+        }
+    }
+
+    if let Some(found) = bible.resolve(Field::MaxTruePeak, target)? {
+        let field = Field::MaxTruePeak;
+        let rule = found.rule;
+        let key = field.path();
+        let (tolerance, tolerance_text) = tolerance(rule);
+        match (peak, &rule.value) {
+            (None, _) => add(field, rule, Outcome::Report, silent(&key, rule)),
+            (Some(db), Some(Value::Number(most))) if db > *most + tolerance => add(
+                field,
+                rule,
+                outcome(&rule.record),
+                format!(
+                    "true peak reaches {db:.1} dB TP, above `{key}`, {most:.1}{tolerance_text}"
+                ),
+            ),
+            (Some(db), None) => add(
+                field,
+                rule,
+                Outcome::Report,
+                format!("`{key}` is pending: this sound peaks at {db:.1} dB TP"),
+            ),
+            _ => {}
+        }
+    }
+
+    // Stable, so one rule's findings keep their order.
+    findings.sort_by_key(|finding| finding.line);
+    Ok(LevelReading {
+        loudness,
+        true_peak: peak,
+        seconds: sound.seconds(),
         report: Report { findings },
     })
 }

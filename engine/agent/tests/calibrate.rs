@@ -399,3 +399,47 @@ fn figure_ground_is_proposed_as_the_least_any_kept_sprite_stood_from_its_backdro
     let near = sample("fawn-1.png", None, &[("difference", 0.05)]);
     assert_eq!(ground.admits(&near), Some(false));
 }
+
+#[test]
+fn the_level_rules_are_proposed_from_the_kept_sounds() {
+    let samples = [
+        sample(
+            "chime-1.wav",
+            None,
+            &[("loudness", -22.96), ("true_peak", -3.42)],
+        ),
+        sample(
+            "thud-1.wav",
+            None,
+            &[("loudness", -17.31), ("true_peak", -1.08)],
+        ),
+    ];
+    let all: Vec<&Sample> = samples.iter().collect();
+    let proposals = envelope(&all);
+    let fields: Vec<Field> = proposals.iter().map(|p| p.field).collect();
+    assert_eq!(fields, [Field::Loudness, Field::MaxTruePeak]);
+    // To one decimal, outward: quieter than the quietest, louder than the loudest.
+    let loudness = of(&proposals, Field::Loudness);
+    assert_eq!(loudness.value, Value::Range(-23.0, -17.3));
+    assert_eq!(loudness.says(), "-23.0 to -17.3 LUFS");
+    assert_eq!(
+        loudness.line("A test."),
+        "loudness = { value = [-23.0, -17.3], status = \"proposed\", check = \"sound\", rationale = \"A test.\" }"
+    );
+    let peak = of(&proposals, Field::MaxTruePeak);
+    assert_eq!(peak.value, Value::Number(-1.0));
+    assert_eq!(peak.says(), "at most -1.0 dB TP");
+    for sample in &samples {
+        assert_eq!(loudness.admits(sample), Some(true));
+        assert_eq!(peak.admits(sample), Some(true));
+    }
+    let hot = sample(
+        "bang-1.wav",
+        None,
+        &[("loudness", -9.0), ("true_peak", 0.4)],
+    );
+    assert_eq!(
+        (loudness.admits(&hot), peak.admits(&hot)),
+        (Some(false), Some(false))
+    );
+}

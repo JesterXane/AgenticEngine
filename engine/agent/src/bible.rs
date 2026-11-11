@@ -143,6 +143,8 @@ pub enum Check {
     Pixel,
     /// A measure of shape: silhouettes, line weight.
     Geometry,
+    /// A measure over a sound's samples: its level.
+    Sound,
     /// A model critic.
     Critic,
     /// The owner's eye.
@@ -155,6 +157,7 @@ names!(Check {
     Exact => "exact",
     Pixel => "pixel",
     Geometry => "geometry",
+    Sound => "sound",
     Critic => "critic",
     Owner => "owner",
     Text => "text",
@@ -269,6 +272,10 @@ pub enum Kind {
     Count,
     /// An integer of at least 1.
     PositiveCount,
+    /// Any number, such as a level in decibels.
+    AnyNumber,
+    /// `[low, high]`, any numbers with the lower first.
+    AnyRange,
     /// `[width, height]`, integers of at least 1.
     Size,
     /// `"#rrggbb"`.
@@ -314,6 +321,11 @@ pub enum Field {
     SilhouetteFill,
     /// The most two characters' normalized silhouettes may overlap (IoU).
     SilhouetteOverlap,
+    /// A sound's integrated loudness in LUFS, quietest and loudest allowed (`DECISIONS.md`,
+    /// 2026-11-11, "Track G, M15 figure-ground, exemplars, the style critic and audio").
+    Loudness,
+    /// The highest a sound's true peak may reach, in dB TP.
+    MaxTruePeak,
 }
 
 impl Field {
@@ -331,6 +343,8 @@ impl Field {
         Field::ThumbnailHeight,
         Field::SilhouetteFill,
         Field::SilhouetteOverlap,
+        Field::Loudness,
+        Field::MaxTruePeak,
     ];
 
     /// The key in its domain's table.
@@ -349,6 +363,8 @@ impl Field {
             Field::ThumbnailHeight => "thumbnail_height",
             Field::SilhouetteFill => "silhouette_fill",
             Field::SilhouetteOverlap => "silhouette_overlap",
+            Field::Loudness => "loudness",
+            Field::MaxTruePeak => "max_true_peak",
         }
     }
 
@@ -367,6 +383,7 @@ impl Field {
             | Field::ThumbnailHeight
             | Field::SilhouetteFill
             | Field::SilhouetteOverlap => Domain::Characters,
+            Field::Loudness | Field::MaxTruePeak => Domain::Sound,
         }
     }
 
@@ -381,6 +398,8 @@ impl Field {
             Field::Canvas => Kind::Size,
             Field::FeetLine => Kind::Count,
             Field::ThumbnailHeight => Kind::PositiveCount,
+            Field::Loudness => Kind::AnyRange,
+            Field::MaxTruePeak => Kind::AnyNumber,
         }
     }
 

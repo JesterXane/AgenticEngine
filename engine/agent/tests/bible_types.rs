@@ -327,15 +327,19 @@ fn field_kinds_are_fixed() {
     assert!(Kind::Color.takes_metric());
     assert!(Kind::Colors.takes_metric());
     assert!(!Kind::Fraction.takes_metric());
+    // The sound domain gained its two level rules on 2026-11-11 (`DECISIONS.md`, "Track G, M15
+    // figure-ground, exemplars, the style critic and audio"); the other domains hold notes.
     for f in Field::ALL {
         assert!(
             matches!(
                 f.domain(),
-                Domain::Palette | Domain::LineShape | Domain::Characters
+                Domain::Palette | Domain::LineShape | Domain::Characters | Domain::Sound
             ),
             "{f:?}"
         );
     }
+    assert_eq!(Field::Loudness.kind(), Kind::AnyRange);
+    assert_eq!(Field::MaxTruePeak.kind(), Kind::AnyNumber);
 }
 
 #[test]

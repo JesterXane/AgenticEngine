@@ -334,6 +334,8 @@ fn value(e: &Entry, kind: Kind) -> Result<Value, Error> {
         Kind::Fraction => Ok(Value::Number(unit(number(e, "value")?)?)),
         Kind::NonNegative | Kind::Distance => Ok(Value::Number(non_negative(number(e, "value")?)?)),
         Kind::UnitRange => range(&unit),
+        Kind::AnyNumber => Ok(Value::Number(number(e, "value")?)),
+        Kind::AnyRange => range(&|v| Ok(v)),
         Kind::NonNegativeRange => range(&non_negative),
         Kind::Flag => match e.item {
             Item::Bool(b) => Ok(Value::Flag(b)),
@@ -486,7 +488,12 @@ fn field_rules(
 /// A place's or class's layer: its `palette`, `line_shape` and `characters` sub-tables.
 fn layer(f: &mut Fields<'_>, prefix: &str) -> Result<BTreeMap<Field, Rule>, Error> {
     let mut rules = BTreeMap::new();
-    for domain in [Domain::Palette, Domain::LineShape, Domain::Characters] {
+    for domain in [
+        Domain::Palette,
+        Domain::LineShape,
+        Domain::Characters,
+        Domain::Sound,
+    ] {
         if let Some(e) = f.take(domain.name()) {
             let at = format!("{prefix}.{}", domain.name());
             let mut inner = Fields::new(table(e, domain.name())?, format!("[{at}]"), e.line);
