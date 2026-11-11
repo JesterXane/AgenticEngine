@@ -372,3 +372,26 @@ fn swaying_sprites_carry_their_shift_and_draw_apart() {
     // 4 segments, bottom free.
     assert_eq!(b.instances[1].sway, [0.25, 2.0, 4.0, 0.0]);
 }
+
+#[test]
+fn a_painted_offset_turns_with_the_world() {
+    // `DECISIONS.md`, "3b-C step 5": red along the world's x on screen, green along its up.
+    use engine_render::batch::up_on_screen;
+    use engine_render::distortion::{texture_offset, texture_offset_on_screen};
+    use engine_render::scene::View;
+    let texel = [255, 128, 0, 255];
+    let level = up_on_screen(&View::new((0.0, 0.0), 1.0).matrix((100.0, 100.0)));
+    let up = (level.0 as f32, level.1 as f32);
+    assert_eq!(
+        texture_offset_on_screen(texel, 4.0, up),
+        texture_offset(texel, 4.0)
+    );
+    // A quarter turn: the world's x shows going up the screen, its y going right.
+    let turned = View {
+        rotation: std::f64::consts::FRAC_PI_2,
+        ..View::new((0.0, 0.0), 1.0)
+    };
+    let u = up_on_screen(&turned.matrix((100.0, 100.0)));
+    let (x, y) = texture_offset_on_screen(texel, 4.0, (u.0 as f32, u.1 as f32));
+    assert!(x.abs() < 1e-5 && (y + 4.0).abs() < 1e-5, "({x}, {y})");
+}

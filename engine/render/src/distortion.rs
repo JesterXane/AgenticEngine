@@ -104,6 +104,15 @@ pub fn texture_offset(texel: [u8; 4], strength: f32) -> (f32, f32) {
     (axis(texel[0]), axis(texel[1]))
 }
 
+/// [`texture_offset`] on screen through a view whose world up on screen is `up` (unit; (0, 1)
+/// level, `crate::batch::up_on_screen`): red along the world's x, green along its y, so a painted
+/// offset turns with the world (`DECISIONS.md`, "3b-C step 5"). Level, the offset as painted.
+pub fn texture_offset_on_screen(texel: [u8; 4], strength: f32, up: (f32, f32)) -> (f32, f32) {
+    let (x, y) = texture_offset(texel, strength);
+    let right = (up.1, -up.0);
+    (x * right.0 + y * up.0, x * right.1 + y * up.1)
+}
+
 /// How much of a haze's offset reaches `uv` across it (0 to 1 each way): a smoothstep over the
 /// outer fifth on every side.
 pub fn haze_fade((u, v): (f32, f32)) -> f32 {

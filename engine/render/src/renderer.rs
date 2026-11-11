@@ -3436,7 +3436,11 @@ fn encode(c: vec3<f32>) -> vec3<f32> {
     let c = page_color(in.uv);
     let painted = encode(clamp(c.rgb / max(c.a, 0.00001), vec3(0.0), vec3(1.0)));
     let offset = (painted.rg * 255.0 - 128.0) / 127.0 * in.params.y * c.a;
-    return vec4(offset, 0.0, 0.0);
+    // Red along the world's x on screen, green along its up, so it turns with the world (3b-C
+    // step 5; `distortion::texture_offset_on_screen`). Level, as painted.
+    let up = globals.up;
+    let turned = offset.x * vec2(up.y, -up.x) + offset.y * up;
+    return vec4(turned, 0.0, 0.0);
 }
 "#;
 
