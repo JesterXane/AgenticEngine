@@ -131,6 +131,12 @@ enum Task {
     Bench(Vec<String>),
     /// `ecs-compare` in release with these arguments (`DECISIONS.md`, "ECS benchmarks").
     BenchEcs(Vec<String>),
+    /// `minds-bench` in release with these arguments, and with its `gpu` feature if asked
+    /// (`DECISIONS.md`, "Living Minds mind networks, step 14").
+    BenchMinds {
+        gpu: bool,
+        args: Vec<String>,
+    },
     /// [`web::package_itch`]: the look test's web build as an itch.io upload.
     PackageItch,
     /// [`asset::Command::execute`]: the asset pipeline's `asset-check` and `asset-run`
@@ -143,7 +149,28 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]] | cargo xtask asset-disclosure <art folder> [--write]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] | cargo xtask bench-minds [--gpu] [--no-gpu] [--rounds <n>] [--steps <n>] [--save] [--check] [--device <name>] |                    cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]] | cargo xtask asset-disclosure <art folder> [--write]";
+
+/// The cargo arguments that run Living Minds' benchmarks: the `minds-bench` crate in release,
+/// with its `gpu` feature if asked, then the benchmark's own arguments.
+fn minds_bench_command(gpu: bool, args: &[String]) -> Vec<String> {
+    let mut command: Vec<String> = [
+        "run",
+        "--release",
+        "-p",
+        "minds-bench",
+        "--bin",
+        "bench-minds",
+    ]
+    .map(String::from)
+    .to_vec();
+    if gpu {
+        command.extend(["--features", "gpu"].map(String::from));
+    }
+    command.push("--".to_owned());
+    command.extend(args.iter().cloned());
+    command
+}
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -209,6 +236,10 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         [task] if task == "gen-pixel-art" => Ok(Task::GenPixelArt),
         [task, rest @ ..] if task == "bench" => Ok(Task::Bench(rest.to_vec())),
         [task, rest @ ..] if task == "bench-ecs" => Ok(Task::BenchEcs(rest.to_vec())),
+        [task, rest @ ..] if task == "bench-minds" => Ok(Task::BenchMinds {
+            gpu: rest.iter().any(|arg| arg == "--gpu"),
+            args: rest.iter().filter(|arg| *arg != "--gpu").cloned().collect(),
+        }),
         [task] if task == "package-itch" => Ok(Task::PackageItch),
         [task, rest @ ..] if task == "asset-check" => {
             asset::Command::parse_check(rest).map(Task::Asset)
@@ -821,6 +852,24 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(Task::BenchMinds { gpu, args }) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            let status = Command::new(cargo)
+                .args(minds_bench_command(gpu, &args))
+                .current_dir(root())
+                .status();
+            match status {
+                Ok(status) if status.success() => ExitCode::SUCCESS,
+                Ok(status) => {
+                    eprintln!("FAILED: bench-minds: {status}");
+                    ExitCode::FAILURE
+                }
+                Err(error) => {
+                    eprintln!("FAILED: could not start cargo: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Task::FetchTools) => match tools::fetch_all(&root()) {
             Ok(_) => {
                 eprintln!("All tools are installed.");
@@ -1406,6 +1455,52 @@ mod tests {
                 other => panic!("{} runs {other:?}", step.name),
             }
         }
+    }
+
+    /// `--gpu` is the build's, the rest are the benchmark's.
+    #[test]
+    fn bench_minds_takes_gpu_for_itself_and_passes_the_rest_along() {
+        assert_eq!(
+            parse_task(&["bench-minds".into(), "--rounds".into(), "3".into()]),
+            Ok(Task::BenchMinds {
+                gpu: false,
+                args: vec!["--rounds".into(), "3".into()]
+            })
+        );
+        assert_eq!(
+            parse_task(&["bench-minds".into(), "--save".into(), "--gpu".into()]),
+            Ok(Task::BenchMinds {
+                gpu: true,
+                args: vec!["--save".into()]
+            })
+        );
+        assert_eq!(
+            minds_bench_command(true, &["--save".to_owned()]),
+            [
+                "run",
+                "--release",
+                "-p",
+                "minds-bench",
+                "--bin",
+                "bench-minds",
+                "--features",
+                "gpu",
+                "--",
+                "--save"
+            ]
+        );
+        assert_eq!(
+            minds_bench_command(false, &[]),
+            [
+                "run",
+                "--release",
+                "-p",
+                "minds-bench",
+                "--bin",
+                "bench-minds",
+                "--"
+            ]
+        );
     }
 
     #[test]

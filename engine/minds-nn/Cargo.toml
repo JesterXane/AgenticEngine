@@ -10,7 +10,10 @@ publish.workspace = true
 # Approved Nov 10, pinned exactly (`DECISIONS.md`, "Living Minds joins track G"). The spec warns of
 # breaking changes between Burn releases, so only this crate names Burn. `flex` is the pure-Rust
 # CPU backend; the training features wait for the step that trains.
-burn = { version = "=0.22.1", default-features = false, features = ["std", "flex"] }
+# `simd` (owner, Nov 11; `DECISIONS.md`, "Living Minds CPU backend, SIMD on") is the CPU backend's
+# SIMD, which Burn's defaults have on and `default-features = false` had left off. Its threads
+# (`rayon`) stay off, so a batch runs on the thread that asked for it.
+burn = { version = "=0.22.1", default-features = false, features = ["std", "flex", "simd"] }
 
 [features]
 # Burn's GPU backend. Off by default: with it on, a workspace-wide build compiles wgpu with the

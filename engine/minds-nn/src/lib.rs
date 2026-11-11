@@ -5,7 +5,7 @@
 //!
 //! Details: `docs/spec/minds.md`.
 
-use burn::tensor::Device;
+pub use burn::tensor::Device;
 
 pub mod nets;
 
@@ -26,4 +26,17 @@ pub fn cpu() -> Device {
 #[cfg(feature = "gpu")]
 pub fn gpu() -> Device {
     Device::wgpu(burn::tensor::DeviceKind::DefaultDevice)
+}
+
+/// A device's name for a report: the adapter's, as Burn gives it, or the CPU backend's.
+pub fn device_name(device: &Device) -> String {
+    if matches!(device.as_dispatch(), burn::backend::DispatchDevice::Flex(_)) {
+        return "CPU (Flex)".to_owned();
+    }
+    // Burn reports who a device is only for its GPU backends, which need the `gpu` feature.
+    #[cfg(feature = "gpu")]
+    if let Some(identity) = device.identity() {
+        return identity.name;
+    }
+    "unknown device".to_owned()
 }

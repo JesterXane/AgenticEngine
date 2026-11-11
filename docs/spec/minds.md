@@ -6,7 +6,7 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
 
-From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Step 11 part 1: `cargo test -p engine-minds`, 314 passed (census 7, on its first run after the refactor). Step 11 part 2: `cargo test -p engine-minds`, 335 passed (tiers 21 on its first run). Step 12: `cargo test -p engine-minds`, 357 passed (episodes 22 on its first run). Step 13, on the owner's go-ahead for these two: `cargo test -p engine-ecs --test gpu_node`, 16 passed, and `cargo test -p engine-minds-nn --features gpu --test gpu_node`, 1 passed on the RTX 5070 Ti, both on their first run. Step 14, the networks: `cargo test -p engine-minds-nn --test nets`, 20 passed on its first run, and with `--features gpu`, 21 passed. Not run: the WebAssembly builds of any of these tests.
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Step 11 part 1: `cargo test -p engine-minds`, 314 passed (census 7, on its first run after the refactor). Step 11 part 2: `cargo test -p engine-minds`, 335 passed (tiers 21 on its first run). Step 12: `cargo test -p engine-minds`, 357 passed (episodes 22 on its first run). Step 13, on the owner's go-ahead for these two: `cargo test -p engine-ecs --test gpu_node`, 16 passed, and `cargo test -p engine-minds-nn --features gpu --test gpu_node`, 1 passed on the RTX 5070 Ti, both on their first run. Step 14, the networks: `cargo test -p engine-minds-nn --test nets`, 20 passed on its first run, and with `--features gpu`, 21 passed. Step 14, the benchmark: `cargo test -p engine-minds-nn`, 3 + 26 passed, and with `--features gpu`, 3 + 1 + 28; `cargo test -p minds-bench`, 14 + 5 + 8 passed; `cargo test -p xtask bench_minds`, 1 passed; `cargo xtask bench-minds --gpu --save` ran twice, before and after SIMD went on. Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -631,6 +631,52 @@ That is 217,347 weights before the learned vectors, against the spec's "about 22
 - **The CPU backend's seed is one for the whole process** (`burn-flex` 0.22.1, `backend.rs`, its `SEED` static), so networks must not be built on two threads at once. The tests take a lock.
 
 Tests: `engine/minds-nn/tests/nets.rs` (20, and 1 more with `--features gpu`: the same weights moved to the GPU give the same tick as the CPU, to within a ten-thousandth for the state and a thousandth for the scores).
+
+## Benchmarks (`benches/minds`, Phase 0 step 14)
+
+**Decided** Nov 11 (`DECISIONS.md`, "Living Minds mind networks, step 14" and "Living Minds CPU backend, SIMD on"). `cargo xtask bench-minds [--gpu]` runs them in release and prints a report. They measure and report only: nothing chooses a device.
+
+- **Arguments:** `--gpu` builds with Burn's GPU backend; `--rounds <n>` (31), `--steps <n>` (1,200), `--no-gpu`, `--save` (make this run the device's baseline, in `benches/minds/baselines/`), `--check` (fail if a line is slower than 1.25 times its baseline), `--device <name>`, `--build <name>`.
+- **The village** (`village.rs`) holds every Phase 0 part in one world and one schedule of twelve systems, on one thread, so a system's time is main-thread time. The data is the benchmark's own, written to keep it busy: villagers eat at stalls, walk to a well in every other region to rest, and talk; each chats about twice a minute; a wolf attack or a fair happens somewhere every two seconds; one player stands in the first region. The tiers are the spec's: at most 50 Near and 200 Mid.
+- **A network batch** is timed as a game would pay for it: plain numbers up to the device, one tick with 32 candidates a mind, plain numbers back (`MindNets::tick_values`).
+- **The crossover** is the smallest timed batch from which the GPU is no slower at every larger timed size.
+- **The tier table's cost** is each tier's batch time times how often it runs (50 minds ten times a second, 200 once a second, 750 once a minute), spread over a second's frames.
+
+**Measured Nov 11 on the dev box** (AMD64 Family 26 Model 68, which is how Windows names the processor; Burn names the GPU "NVIDIA GeForce RTX 5070 Ti"), one run of `cargo xtask bench-minds --gpu --save`, weights random:
+
+| Systems, one thread | Median frame | 99th percentile | Worst | Costliest systems |
+| --- | --- | --- | --- | --- |
+| Village of 50 (14 Near, 12 Mid, 24 Far) | 0.003 ms | 0.011 ms | 0.036 ms | `tier` 24%, `socialize` 22% |
+| Village of 1,000 (50 Near, 200 Mid, 750 Far) | 0.016 ms | 0.075 ms | 0.170 ms | `socialize` 25%, `tier` 22%, `perceive` 22% |
+
+| Minds in a batch | CPU | CPU, a mind | GPU round trip | GPU, a mind |
+| --- | --- | --- | --- | --- |
+| 1 | 0.074 ms | 74 µs | 0.918 ms | 918 µs |
+| 8 | 0.504 ms | 63 µs | 1.200 ms | 150 µs |
+| 50 | 2.696 ms | 54 µs | 1.218 ms | 24 µs |
+| 200 | 10.118 ms | 51 µs | 1.535 ms | 7.7 µs |
+| 750 | 37.039 ms | 49 µs | 3.898 ms | 5.2 µs |
+| 1,000 | 47.659 ms | 48 µs | 4.900 ms | 4.9 µs |
+| 4,000 | 197.210 ms | 49 µs | 19.801 ms | 5.0 µs |
+
+- **The Phase 0 systems are far inside R12:** a village of 1,000 costs 0.016 ms of a 1 ms budget at the median. Most of its minds are Far and asleep.
+- **The crossover is at a batch of 50,** among the sizes timed; at 8 the CPU is faster. A GPU round trip costs about a millisecond however small the batch.
+- **The spec's tier table on the CPU** is a mean of 0.628 ms a frame at 60 fps, within R12, and 1.257 ms at 30 fps, over it. With the village's systems it is 0.644 ms at 60 fps. The spec predicted the CPU fallback would fit only the fastest desktop case.
+- **On the GPU** the same table is a mean of 0.230 ms a frame at 60 fps and 0.459 ms at 30 fps.
+- **A whole tier in one batch does not fit a frame.** 750 Far minds at once is 37 ms on the CPU and 3.9 ms on the GPU, and 50 Near minds 2.7 ms on the CPU. The mean fits only if a tier's ticks are spread over frames, which is for the system that runs the networks (Phase 2) to decide.
+- **GPU node estimates** (step 13) from this machine: 1.218 ms for 50 minds, 1.535 ms for 200, 3.898 ms for 750. These are blocking round trips. A GPU node doesn't block, so the main thread should pay less; that was not measured.
+- **The salience net** judges 50 events in 0.015 ms on the CPU and 0.364 ms on the GPU.
+- **SIMD on** (`burn/simd`, decided after the first run) moved a mind from about 55 µs to about 50 µs on the CPU. One run each way, so the size of the gain is not confirmed beyond that.
+
+**My judgment, not asked:**
+- **The benchmark crate is a member of the main workspace,** unlike `benches/ecs-compare`: it brings no library the engine lacks, and shares the build of Burn.
+- **The village's data and its one-after-another schedule** are the benchmark's. The showcase (step 17) sets a game's.
+- **A regression is 1.25 times the baseline,** wider than the ECS benchmark's 1.05, since a GPU round trip and a whole frame vary more between runs.
+- **A run with the GPU and one without have separate baselines** (`native-gpu` and `native`), since they have different lines.
+
+**Not measured:** the networks running inside the village (they aren't wired to it until Phase 2); GPU time as the GPU counts it, as opposed to the calling thread's wait; any machine but this one; the WebAssembly build, which compiles and waits for the owner's word to run.
+
+Tests: `benches/minds` (14 in the library, `tests/village.rs` 8, `tests/report.rs` 5) and one in `xtask`.
 
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 

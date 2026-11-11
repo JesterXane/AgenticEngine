@@ -20,7 +20,7 @@ use burn::module::{Module, ModuleVisitor, Param};
 use burn::nn::transformer::{TransformerEncoderConfig, TransformerEncoderLayer};
 use burn::nn::{Embedding, EmbeddingConfig, Gru, GruConfig, Linear, LinearConfig};
 use burn::tensor::activation::{relu, sigmoid};
-use burn::tensor::{Bool, Device, Int, Tensor};
+use burn::tensor::{Bool, Device, Int, Tensor, TensorData};
 
 /// The most percepts an NPC has: `engine_minds::senses::MAX_PERCEPTS`.
 pub const PERCEPTS: usize = 16;
@@ -386,5 +386,165 @@ impl MindNets {
             .candidates
             .score(self.candidates.embed(tick.candidates), wants);
         Ticked { h, scores }
+    }
+}
+
+/// A tick's input for a batch of NPCs as plain numbers, row after row, for a caller that keeps
+/// minds in components and doesn't name a tensor. Each list is the tensor of the same name in
+/// [`Tick`], flattened.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TickValues {
+    pub npcs: usize,
+    /// How many candidates each NPC has.
+    pub candidates: usize,
+    /// `npcs × 16 × 24`.
+    pub percepts: Vec<f32>,
+    /// `npcs × 16`.
+    pub percept_kinds: Vec<i64>,
+    /// `npcs × 16`.
+    pub present: Vec<bool>,
+    /// `npcs × 33`.
+    pub feelings: Vec<f32>,
+    /// `npcs`.
+    pub elapsed: Vec<f32>,
+    /// `npcs × 128`.
+    pub h: Vec<f32>,
+    /// `npcs × 15`.
+    pub choosing: Vec<f32>,
+    /// `npcs × candidates × 28`.
+    pub candidate_values: Vec<f32>,
+    /// `npcs × candidates`.
+    pub affordances: Vec<i64>,
+}
+
+/// A tick's output as plain numbers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TickedValues {
+    /// `npcs × 128`.
+    pub h: Vec<f32>,
+    /// `npcs × candidates`.
+    pub scores: Vec<f32>,
+}
+
+impl TickValues {
+    /// What is wrong with the lists' lengths, if anything: the first that doesn't fit.
+    pub fn problem(&self) -> Option<String> {
+        let (npcs, candidates) = (self.npcs, self.candidates);
+        let lengths = [
+            (
+                "percepts",
+                self.percepts.len(),
+                npcs * PERCEPTS * PERCEPT_VALUES,
+            ),
+            ("percept_kinds", self.percept_kinds.len(), npcs * PERCEPTS),
+            ("present", self.present.len(), npcs * PERCEPTS),
+            ("feelings", self.feelings.len(), npcs * FEELINGS),
+            ("elapsed", self.elapsed.len(), npcs),
+            ("h", self.h.len(), npcs * HIDDEN),
+            ("choosing", self.choosing.len(), npcs * CHOOSING),
+            (
+                "candidate_values",
+                self.candidate_values.len(),
+                npcs * candidates * CANDIDATE_VALUES,
+            ),
+            ("affordances", self.affordances.len(), npcs * candidates),
+        ];
+        lengths
+            .into_iter()
+            .find(|(_, has, needs)| has != needs)
+            .map(|(name, has, needs)| format!("{name} has {has} values and needs {needs}"))
+    }
+
+    /// The same input as tensors on `device`. Panics if a list's length doesn't fit.
+    pub fn upload(&self, device: &Device) -> Tick {
+        if let Some(problem) = self.problem() {
+            panic!("a tick's values don't fit: {problem}");
+        }
+        let (npcs, candidates) = (self.npcs, self.candidates);
+        Tick {
+            percepts: Percepts {
+                values: Tensor::from_data(
+                    TensorData::new(self.percepts.clone(), [npcs, PERCEPTS, PERCEPT_VALUES]),
+                    device,
+                ),
+                kinds: Tensor::from_data(
+                    TensorData::new(self.percept_kinds.clone(), [npcs, PERCEPTS]),
+                    device,
+                ),
+                present: Tensor::from_data(
+                    TensorData::new(self.present.clone(), [npcs, PERCEPTS]),
+                    device,
+                ),
+            },
+            feelings: Tensor::from_data(
+                TensorData::new(self.feelings.clone(), [npcs, FEELINGS]),
+                device,
+            ),
+            elapsed: Tensor::from_data(TensorData::new(self.elapsed.clone(), [npcs, 1]), device),
+            h: Tensor::from_data(TensorData::new(self.h.clone(), [npcs, HIDDEN]), device),
+            choosing: Tensor::from_data(
+                TensorData::new(self.choosing.clone(), [npcs, CHOOSING]),
+                device,
+            ),
+            candidates: Candidates {
+                values: Tensor::from_data(
+                    TensorData::new(
+                        self.candidate_values.clone(),
+                        [npcs, candidates, CANDIDATE_VALUES],
+                    ),
+                    device,
+                ),
+                affordances: Tensor::from_data(
+                    TensorData::new(self.affordances.clone(), [npcs, candidates]),
+                    device,
+                ),
+            },
+        }
+    }
+}
+
+/// A tensor's values, read back from its device.
+fn read<const D: usize>(tensor: Tensor<D>) -> Vec<f32> {
+    tensor
+        .into_data_as::<f32>()
+        .try_into_vec::<f32>()
+        .expect("a float tensor read as f32")
+}
+
+impl MindNets {
+    /// One mind tick from plain numbers to plain numbers: the values go to `device`, which must
+    /// be the one the networks are on, the tick runs, and the results are read back. Panics if a
+    /// list's length doesn't fit.
+    pub fn tick_values(&self, values: &TickValues, device: &Device) -> TickedValues {
+        let ticked = self.tick(values.upload(device));
+        TickedValues {
+            h: read(ticked.h),
+            scores: read(ticked.scores),
+        }
+    }
+
+    /// The salience net's verdicts from plain numbers, three for each event: `values` is
+    /// `events × 56` and `kinds` one row number for each event.
+    pub fn judge_values(&self, values: &[f32], kinds: &[i64], device: &Device) -> Vec<f32> {
+        let events = kinds.len();
+        assert_eq!(
+            values.len(),
+            events * EVENT_VALUES,
+            "each event has {EVENT_VALUES} values"
+        );
+        read(self.salience.forward(Events {
+            values: Tensor::from_data(
+                TensorData::new(values.to_vec(), [events, EVENT_VALUES]),
+                device,
+            ),
+            kinds: Tensor::from_data(TensorData::new(kinds.to_vec(), [events]), device),
+        }))
+    }
+}
+
+impl MindNets {
+    /// A copy of these networks on `device`, with the same weights.
+    pub fn on(&self, device: &Device) -> MindNets {
+        self.clone().to_device(device)
     }
 }

@@ -11,7 +11,8 @@ use burn::tensor::{Bool, Device, Int, Tensor, TensorData};
 use engine_minds_nn::cpu;
 use engine_minds_nn::nets::{
     AFFORDANCE_COLUMN, CANDIDATE_VALUES, CHOOSING, Candidates, EVENT_VALUES, Events, FEELINGS,
-    HIDDEN, MindNets, PERCEPT_VALUES, PERCEPTS, Percepts, SUMMARY, Tables, Tick, VERDICTS,
+    HIDDEN, MindNets, PERCEPT_VALUES, PERCEPTS, Percepts, SUMMARY, Tables, Tick, TickValues,
+    VERDICTS,
 };
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -512,4 +513,109 @@ fn a_tick_on_the_gpu_matches_the_cpu() {
     let cpu_verdicts = read(on_cpu.salience.forward(events(&cpu())));
     let gpu_verdicts = read(on_gpu.salience.forward(events(&gpu)));
     assert!(furthest(&cpu_verdicts, &gpu_verdicts) < 1.0e-4);
+}
+
+// --- plain numbers in and out ---
+
+/// A tick's input as plain numbers, the same values `tick` builds as tensors.
+fn tick_values(npcs: usize, count: usize) -> TickValues {
+    let device = cpu();
+    let input = tick(npcs, count, &device);
+    let ints = |tensor: Tensor<2, Int>| tensor.into_data_as::<i64>().try_into_vec::<i64>().unwrap();
+    TickValues {
+        npcs,
+        candidates: count,
+        percepts: read(input.percepts.values),
+        percept_kinds: ints(input.percepts.kinds),
+        present: input
+            .percepts
+            .present
+            .into_data()
+            .try_into_vec::<bool>()
+            .unwrap(),
+        feelings: read(input.feelings),
+        elapsed: read(input.elapsed),
+        h: read(input.h),
+        choosing: read(input.choosing),
+        candidate_values: read(input.candidates.values),
+        affordances: ints(input.candidates.affordances),
+    }
+}
+
+/// A caller that keeps minds as plain numbers, as components do, gets the same tick without
+/// naming a tensor.
+#[test]
+fn a_tick_from_plain_numbers_is_the_same_tick() {
+    let device = cpu();
+    let nets = nets(7);
+    let from_tensors = nets.tick(tick(3, 6, &device));
+    let from_numbers = nets.tick_values(&tick_values(3, 6), &device);
+    assert_eq!(from_numbers.h, read(from_tensors.h));
+    assert_eq!(from_numbers.scores, read(from_tensors.scores));
+    assert_eq!(from_numbers.h.len(), 3 * HIDDEN);
+    assert_eq!(from_numbers.scores.len(), 3 * 6);
+}
+
+#[test]
+fn plain_numbers_of_the_wrong_length_are_refused() {
+    let mut values = tick_values(3, 6);
+    assert_eq!(values.problem(), None);
+    values.feelings.pop();
+    let problem = values.problem().expect("one value short");
+    assert!(problem.contains("feelings"), "{problem}");
+    assert!(problem.contains("99"), "{problem}");
+
+    let mut values = tick_values(3, 6);
+    values.affordances.push(0);
+    assert!(values.problem().unwrap().contains("affordances"));
+}
+
+#[test]
+#[should_panic(expected = "feelings")]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_tick_from_numbers_of_the_wrong_length_panics() {
+    let mut values = tick_values(3, 6);
+    values.feelings.pop();
+    nets(7).tick_values(&values, &cpu());
+}
+
+#[test]
+fn verdicts_from_plain_numbers_are_the_same_verdicts() {
+    let device = cpu();
+    let nets = nets(7);
+    let kinds = vec![0, 1, 2, 3, TABLES.event_kinds as i64];
+    let from_tensors = nets.salience.forward(Events {
+        values: floats([5, EVENT_VALUES], 8, &device),
+        kinds: whole([5], kinds.clone(), &device),
+    });
+    let from_numbers = nets.judge_values(&values(5 * EVENT_VALUES, 8), &kinds, &device);
+    assert_eq!(from_numbers, read(from_tensors));
+}
+
+// --- for callers that don't name Burn ---
+
+/// Networks copied to a device give the same tick there.
+#[test]
+fn networks_copied_to_a_device_are_the_same_networks() {
+    let device = cpu();
+    let nets = nets(7);
+    let copy = nets.on(&device);
+    assert_eq!(
+        copy.tick_values(&tick_values(2, 4), &device),
+        nets.tick_values(&tick_values(2, 4), &device)
+    );
+}
+
+#[test]
+fn a_device_has_a_name_for_a_report() {
+    let name = engine_minds_nn::device_name(&cpu());
+    assert!(name.contains("CPU"), "{name}");
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn the_gpu_devices_name_is_the_adapters() {
+    let name = engine_minds_nn::device_name(&engine_minds_nn::gpu());
+    assert!(!name.is_empty() && !name.contains("CPU (Flex)"), "{name}");
+    eprintln!("the GPU device: {name}");
 }

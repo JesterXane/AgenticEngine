@@ -1,0 +1,39 @@
+# Living Minds' benchmarks (`DECISIONS.md`, "Living Minds mind networks, step 14"): each system's
+# cost in a village, and the mind networks' batches on the CPU and the GPU. Run with
+# `cargo xtask bench-minds`.
+#
+# A member of the main workspace, unlike `benches/ecs-compare`: it brings no library the engine
+# doesn't already have, and shares the build of Burn.
+[package]
+name = "minds-bench"
+version = "0.1.0"
+description = "Times Living Minds' systems and mind networks on this machine"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib for the web build, rlib for the command line.
+crate-type = ["cdylib", "rlib"]
+
+# Named apart from the library: on Windows a `minds-bench` binary and the `minds_bench` library
+# would both write `minds_bench.pdb`, which cargo warns about.
+[[bin]]
+name = "bench-minds"
+path = "src/main.rs"
+
+[features]
+# Also times the networks on the GPU, through Burn's wgpu backend (`engine-minds-nn`'s `gpu`).
+gpu = ["engine-minds-nn/gpu"]
+
+[dependencies]
+engine-ecs = { path = "../../engine/ecs" }
+engine-minds = { path = "../../engine/minds" }
+engine-minds-nn = { path = "../../engine/minds-nn" }
+
+# The web build: the page's glue and the browser clock. Already pinned in the engine's workspace.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
