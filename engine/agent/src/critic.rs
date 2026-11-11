@@ -1,6 +1,8 @@
 //! The pixel critics (track G, M15 wave 2): what an image measures against the bible's palette
-//! rules, and which of those rules it breaks. And the halo critic, which measures a cut-out's
-//! edge against what is just inside it and reports only.
+//! rules, and which of those rules it breaks. The halo critic, which measures a cut-out's edge
+//! against what is just inside it and reports only. And the geometry critic, which measures a
+//! cut-out's shape from its alpha against the bible's shape rules (Q27; 2026-11-11, "Track G,
+//! M15 the geometry critics").
 //!
 //! Decided in `DECISIONS.md`: 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q23 (which
 //! critics), Q24 (ΔEOK) and Q28 (each pixel counts by its alpha); 2026-11-11, "Track G, M15 the
@@ -8,8 +10,8 @@
 //! alpha-halo critic is its own step). Only an approved rule can fail an image; a proposed or
 //! pending one reports (2026-11-09, "Track G, M15 style bible, wave 1").
 //!
-//! An image here is RGBA8 bytes with straight alpha, as a PNG holds them. Only the halo critic
-//! needs the image's width and height.
+//! An image here is RGBA8 bytes with straight alpha, as a PNG holds them. The halo and geometry
+//! critics also need the image's width and height.
 
 use crate::bible::{Bible, Field, Metric, Rule, Srgb8, Value};
 use crate::check::{Finding, Outcome, Report, outcome};
@@ -158,13 +160,7 @@ pub const PIXEL_VERSION: u32 = 1;
 impl PixelReading {
     /// Fail if an approved rule is broken, report if there is anything else to say, or pass.
     pub fn outcome(&self) -> CriticOutcome {
-        if self.report.failed() {
-            CriticOutcome::Fail
-        } else if self.report.findings.is_empty() {
-            CriticOutcome::Pass
-        } else {
-            CriticOutcome::Report
-        }
+        outcome_of(&self.report)
     }
 
     /// The measures by the keys a `critic` event writes them under. The palette share is there
@@ -187,17 +183,7 @@ impl PixelReading {
 
     /// One line per finding for a `critic` event: `fail` or `report`, the rule, the message.
     pub fn finding_lines(&self) -> Vec<String> {
-        self.report
-            .findings
-            .iter()
-            .map(|finding| {
-                let outcome = match finding.outcome {
-                    Outcome::Fail => "fail",
-                    Outcome::Report => "report",
-                };
-                format!("{outcome} {}: {}", finding.rule, finding.message)
-            })
-            .collect()
+        lines_of(&self.report)
     }
 }
 
@@ -557,4 +543,423 @@ pub fn halo_stats(rgba: &[u8], size: (u32, u32)) -> Result<Option<HaloStats>, St
         lightness: lightness / compared as f64,
         distance: distance / compared as f64,
     }))
+}
+
+/// The geometry critic's name in a provenance log.
+pub const GEOMETRY: &str = "geometry";
+
+/// Raised whenever the measuring below changes, so a log says which measuring made its numbers.
+pub const GEOMETRY_VERSION: u32 = 1;
+
+/// A pixel is part of an image's shape from this alpha up: half opaque. The number is the
+/// builder's.
+pub const SHAPE_ALPHA: u8 = 128;
+
+/// Which pixels of an image are its subject's shape, from alpha alone (`DECISIONS.md`,
+/// 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q27).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shape {
+    width: usize,
+    height: usize,
+    on: Vec<bool>,
+}
+
+/// What a shape measures. Every definition here is the builder's: no published measure was
+/// found for any of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShapeStats {
+    /// How many pixels are in the shape.
+    pub area: u64,
+    /// The shape's bounding box: its left column, its top row, and its size.
+    pub left: u32,
+    pub top: u32,
+    pub width: u32,
+    pub height: u32,
+    /// How much of its bounding box the shape covers, from 0 to 1.
+    pub fill: f64,
+    /// How far down from the picture's top edge the shape's lowest row ends, in pixels: where
+    /// it stands.
+    pub feet_line: u32,
+    /// How much of the picture's outermost ring of pixels is shape, from 0 to 1. Above 0 the
+    /// subject touches the edge, and may be cut off by it.
+    pub edge_touch: f64,
+    /// How much of the shape lies outside its largest piece, from 0 to 1. Pieces are joined by
+    /// pixels' sides, not their corners.
+    pub stray: f64,
+    /// How many pieces the shape is in.
+    pub pieces: u32,
+}
+
+impl Shape {
+    /// The shape of an RGBA8 image with straight alpha.
+    pub fn from_rgba(rgba: &[u8], size: (u32, u32)) -> Result<Shape, String> {
+        let (width, height) = (size.0 as usize, size.1 as usize);
+        if rgba.len() != width * height * 4 {
+            return Err(format!(
+                "{} bytes aren't the pixels of an image {} by {}",
+                rgba.len(),
+                size.0,
+                size.1
+            ));
+        }
+        let on = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| pixel[3] >= SHAPE_ALPHA)
+            .collect();
+        Ok(Shape { width, height, on })
+    }
+
+    fn at(&self, x: usize, y: usize) -> bool {
+        self.on[y * self.width + x]
+    }
+
+    /// The shape's bounding box as `(left, top, width, height)`, or none if nothing is in it.
+    fn bounds(&self) -> Option<(usize, usize, usize, usize)> {
+        let mut found: Option<(usize, usize, usize, usize)> = None;
+        for y in 0..self.height {
+            for x in 0..self.width {
+                if self.at(x, y) {
+                    found = Some(match found {
+                        None => (x, y, x, y),
+                        Some((left, top, right, bottom)) => {
+                            (left.min(x), top.min(y), right.max(x), bottom.max(y))
+                        }
+                    });
+                }
+            }
+        }
+        found.map(|(left, top, right, bottom)| (left, top, right - left + 1, bottom - top + 1))
+    }
+
+    /// The sizes of the shape's pieces, each a run of pixels joined by their sides.
+    fn pieces(&self) -> Vec<u64> {
+        let mut seen = vec![false; self.on.len()];
+        let mut sizes = Vec::new();
+        let mut stack: Vec<usize> = Vec::new();
+        for start in 0..self.on.len() {
+            if !self.on[start] || seen[start] {
+                continue;
+            }
+            seen[start] = true;
+            stack.push(start);
+            let mut size = 0u64;
+            while let Some(i) = stack.pop() {
+                size += 1;
+                let (x, y) = (i % self.width, i / self.width);
+                let mut visit = |j: usize| {
+                    if self.on[j] && !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                };
+                if x > 0 {
+                    visit(i - 1);
+                }
+                if x + 1 < self.width {
+                    visit(i + 1);
+                }
+                if y > 0 {
+                    visit(i - self.width);
+                }
+                if y + 1 < self.height {
+                    visit(i + self.width);
+                }
+            }
+            sizes.push(size);
+        }
+        sizes
+    }
+
+    /// What the shape measures, or none if nothing is in it.
+    pub fn stats(&self) -> Option<ShapeStats> {
+        let (left, top, width, height) = self.bounds()?;
+        let area = self.on.iter().filter(|on| **on).count() as u64;
+        // The picture's outermost ring, each pixel counted once.
+        let mut ring = 0u64;
+        let mut touching = 0u64;
+        for y in 0..self.height {
+            for x in 0..self.width {
+                if x == 0 || y == 0 || x + 1 == self.width || y + 1 == self.height {
+                    ring += 1;
+                    touching += u64::from(self.at(x, y));
+                }
+            }
+        }
+        let pieces = self.pieces();
+        let largest = pieces.iter().copied().max().unwrap_or(0);
+        Some(ShapeStats {
+            area,
+            left: left as u32,
+            top: top as u32,
+            width: width as u32,
+            height: height as u32,
+            fill: area as f64 / (width * height) as f64,
+            feet_line: (top + height) as u32,
+            edge_touch: touching as f64 / ring as f64,
+            stray: (area - largest) as f64 / area as f64,
+            pieces: pieces.len() as u32,
+        })
+    }
+
+    /// How much of the shape survives being drawn `thumbnail_height` pixels tall, from 0 to 1:
+    /// the shape is shrunk within its bounding box (a small pixel is on where at least half of
+    /// the block it covers is), blown back up, and compared with itself, as what the two share
+    /// over what either covers. A shape no taller than that is unchanged, 1. None if nothing is
+    /// in the shape or the height is 0.
+    pub fn readability(&self, thumbnail_height: u32) -> Option<f64> {
+        let (left, top, width, height) = self.bounds()?;
+        let rows = thumbnail_height as usize;
+        if rows == 0 {
+            return None;
+        }
+        if rows >= height {
+            return Some(1.0);
+        }
+        // As many columns as keep the box's proportions, to the nearest, and at least one.
+        let columns = ((2 * width * rows + height) / (2 * height)).clamp(1, width);
+        let mut small = vec![false; rows * columns];
+        for row in 0..rows {
+            let (y0, y1) = (row * height / rows, (row + 1) * height / rows);
+            for column in 0..columns {
+                let (x0, x1) = (column * width / columns, (column + 1) * width / columns);
+                let mut covered = 0usize;
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        covered += usize::from(self.at(left + x, top + y));
+                    }
+                }
+                small[row * columns + column] = 2 * covered >= (y1 - y0) * (x1 - x0);
+            }
+        }
+        let (mut shared, mut either) = (0u64, 0u64);
+        for y in 0..height {
+            // The small row whose block holds this row.
+            let row = ((y + 1) * rows).div_ceil(height) - 1;
+            for x in 0..width {
+                let column = ((x + 1) * columns).div_ceil(width) - 1;
+                let back = small[row * columns + column];
+                let was = self.at(left + x, top + y);
+                shared += u64::from(back && was);
+                either += u64::from(back || was);
+            }
+        }
+        Some(shared as f64 / either as f64)
+    }
+}
+
+/// What the geometry critic measured in an image, and what the bible's shape rules said of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeometryReading {
+    /// None where nothing in the image is part of a shape.
+    pub stats: Option<ShapeStats>,
+    /// How the shape reads at the bible's thumbnail height; none where the bible gives no
+    /// height.
+    pub readability: Option<f64>,
+    pub report: Report,
+}
+
+/// Fail if an approved rule is broken, report if there is anything else to say, or pass.
+fn outcome_of(report: &Report) -> CriticOutcome {
+    if report.failed() {
+        CriticOutcome::Fail
+    } else if report.findings.is_empty() {
+        CriticOutcome::Pass
+    } else {
+        CriticOutcome::Report
+    }
+}
+
+/// One line per finding for a `critic` event: `fail` or `report`, the rule, the message.
+fn lines_of(report: &Report) -> Vec<String> {
+    report
+        .findings
+        .iter()
+        .map(|finding| {
+            let outcome = match finding.outcome {
+                Outcome::Fail => "fail",
+                Outcome::Report => "report",
+            };
+            format!("{outcome} {}: {}", finding.rule, finding.message)
+        })
+        .collect()
+}
+
+impl GeometryReading {
+    /// Fail if an approved rule is broken, report if there is anything else to say, or pass.
+    pub fn outcome(&self) -> CriticOutcome {
+        outcome_of(&self.report)
+    }
+
+    /// The measures by the keys a `critic` event writes them under: none where there is no
+    /// shape, and `readability` only where it was measured.
+    pub fn measures(&self) -> Vec<(&'static str, f64)> {
+        let Some(stats) = self.stats else {
+            return Vec::new();
+        };
+        let mut measures = vec![
+            ("area", stats.area as f64),
+            ("box_width", f64::from(stats.width)),
+            ("box_height", f64::from(stats.height)),
+            ("fill", stats.fill),
+            ("feet_line", f64::from(stats.feet_line)),
+            ("edge_touch", stats.edge_touch),
+            ("stray", stats.stray),
+            ("pieces", f64::from(stats.pieces)),
+        ];
+        if let Some(readability) = self.readability {
+            measures.push(("readability", readability));
+        }
+        measures
+    }
+
+    /// One line per finding for a `critic` event: `fail` or `report`, the rule, the message.
+    pub fn finding_lines(&self) -> Vec<String> {
+        lines_of(&self.report)
+    }
+}
+
+/// Measures an image's shape and checks it against the shape rules that apply to `target`: the
+/// canvas, the feet line, the silhouette's fill, and (as a measure only) how it reads at the
+/// thumbnail height. A tolerance widens its rule by that much. A rule with no value yet reports
+/// what the image measured. The edge and stray-piece measures have no rule, so they are
+/// recorded and fail nothing (`DECISIONS.md`, 2026-11-11, "Track G, M15 the geometry critics").
+///
+/// An image with nothing in its shape is checked for its size only.
+///
+/// Errors: bytes that aren't the image's pixels, and a place or class the bible doesn't have.
+pub fn geometry_report(
+    bible: &Bible,
+    target: &Target<'_>,
+    rgba: &[u8],
+    size: (u32, u32),
+) -> Result<GeometryReading, String> {
+    let shape = Shape::from_rgba(rgba, size)?;
+    let stats = shape.stats();
+    let mut findings: Vec<Finding> = Vec::new();
+    let mut add = |field: Field, rule: &Rule, outcome: Outcome, message: String| {
+        findings.push(Finding {
+            rule: field.path(),
+            line: rule.record.line,
+            outcome,
+            message,
+        })
+    };
+
+    if let Some(found) = bible.resolve(Field::Canvas, target)? {
+        let field = Field::Canvas;
+        let rule = found.rule;
+        let key = field.path();
+        let (width, height) = size;
+        match rule.value {
+            Some(Value::Size(w, h)) if (w, h) != size => add(
+                field,
+                rule,
+                outcome(&rule.record),
+                format!("this image is {width} by {height}, not `{key}`, {w} by {h}"),
+            ),
+            None => add(
+                field,
+                rule,
+                Outcome::Report,
+                format!("`{key}` is pending: this image is {width} by {height}"),
+            ),
+            _ => {}
+        }
+    }
+
+    let mut readability = None;
+    if let Some(stats) = stats {
+        if let Some(found) = bible.resolve(Field::FeetLine, target)? {
+            let field = Field::FeetLine;
+            let rule = found.rule;
+            let key = field.path();
+            let feet = stats.feet_line;
+            let (tolerance, tolerance_text) = tolerance(rule);
+            match rule.value {
+                Some(Value::Count(want)) if (f64::from(feet) - want as f64).abs() > tolerance => {
+                    add(
+                        field,
+                        rule,
+                        outcome(&rule.record),
+                        format!(
+                            "the shape stands {feet} pixels down, not `{key}`, {want}{tolerance_text}"
+                        ),
+                    )
+                }
+                None => add(
+                    field,
+                    rule,
+                    Outcome::Report,
+                    format!("`{key}` is pending: this shape stands {feet} pixels down"),
+                ),
+                _ => {}
+            }
+        }
+
+        if let Some(found) = bible.resolve(Field::ThumbnailHeight, target)? {
+            let field = Field::ThumbnailHeight;
+            let rule = found.rule;
+            let key = field.path();
+            match rule.value {
+                Some(Value::Count(rows)) => {
+                    readability = u32::try_from(rows)
+                        .ok()
+                        .and_then(|rows| shape.readability(rows));
+                }
+                None => add(
+                    field,
+                    rule,
+                    Outcome::Report,
+                    format!("`{key}` is pending, so how the shape reads small wasn't measured"),
+                ),
+                _ => {}
+            }
+        }
+
+        if let Some(found) = bible.resolve(Field::SilhouetteFill, target)? {
+            let field = Field::SilhouetteFill;
+            let rule = found.rule;
+            let key = field.path();
+            let fill = stats.fill;
+            let (tolerance, tolerance_text) = tolerance(rule);
+            match rule.value {
+                Some(Value::Range(from, to)) => {
+                    let said = if fill < from - tolerance {
+                        Some("below")
+                    } else if fill > to + tolerance {
+                        Some("above")
+                    } else {
+                        None
+                    };
+                    if let Some(side) = said {
+                        add(
+                            field,
+                            rule,
+                            outcome(&rule.record),
+                            format!(
+                                "the shape fills {fill:.3} of its box, {side} `{key}`, {from:.3} to {to:.3}{tolerance_text}"
+                            ),
+                        );
+                    }
+                }
+                None => add(
+                    field,
+                    rule,
+                    Outcome::Report,
+                    format!("`{key}` is pending: this shape fills {fill:.3} of its box"),
+                ),
+                _ => {}
+            }
+        }
+    }
+
+    // Stable, so one rule's findings keep their order.
+    findings.sort_by_key(|finding| finding.line);
+    Ok(GeometryReading {
+        stats,
+        readability,
+        report: Report { findings },
+    })
 }

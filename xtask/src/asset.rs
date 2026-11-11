@@ -18,7 +18,10 @@ use crate::comfy_runner::{ComfyRunner, Server};
 use crate::http::Client;
 use crate::sha256::hex_digest;
 use engine_agent::bible::{Bible, Date};
-use engine_agent::critic::{HALO, HALO_VERSION, PIXEL, PIXEL_VERSION, halo_stats, pixel_report};
+use engine_agent::critic::{
+    GEOMETRY, GEOMETRY_VERSION, HALO, HALO_VERSION, PIXEL, PIXEL_VERSION, geometry_report,
+    halo_stats, pixel_report,
+};
 use engine_agent::job::{Plan, run_recipe};
 use engine_agent::layers::Target;
 use engine_agent::pipeline::Pipeline;
@@ -639,12 +642,13 @@ struct Measure<'a> {
 }
 
 /// The critics that measure a file, each with its version, by the colour type its `generated`
-/// event recorded: the pixel critics for every image, and the halo critic for one with an alpha
-/// channel, since only that can be a cut-out.
+/// event recorded: the pixel critics for every image, and the halo and geometry critics for one
+/// with an alpha channel, since only that can be a cut-out.
 pub(crate) fn critics_for(color: Option<&str>) -> Vec<(&'static str, u32)> {
     let mut critics = vec![(PIXEL, PIXEL_VERSION)];
     if matches!(color, Some("rgba" | "grey-alpha")) {
         critics.push((HALO, HALO_VERSION));
+        critics.push((GEOMETRY, GEOMETRY_VERSION));
     }
     critics
 }
@@ -665,18 +669,25 @@ fn measure(
     let bible_hash = format!("{:016x}", bible.content_hash());
     let mut events = Vec::new();
     let mut worst = CriticOutcome::Pass;
+    let target = Target {
+        place: recipe.place.as_deref(),
+        class: Some(&recipe.class),
+        asset: Some(&recipe.id),
+    };
     for &(critic, version) in critics {
         let (outcome, measures, findings) = if critic == HALO {
             let measures = halo_stats(image.rgba(), image.size())?
                 .map(|halo| halo.measures())
                 .unwrap_or_default();
             (CriticOutcome::Pass, measures, Vec::new())
+        } else if critic == GEOMETRY {
+            let reading = geometry_report(bible, &target, image.rgba(), image.size())?;
+            (
+                reading.outcome(),
+                reading.measures(),
+                reading.finding_lines(),
+            )
         } else {
-            let target = Target {
-                place: recipe.place.as_deref(),
-                class: Some(&recipe.class),
-                asset: Some(&recipe.id),
-            };
             let reading = pixel_report(bible, &target, image.rgba())?;
             (
                 reading.outcome(),
@@ -2179,6 +2190,62 @@ mod tests {
     /// The pixel critics' events for the bottle.
     fn critic_events(art: &Art) -> Vec<provenance::Event> {
         events_of(art, "pixel")
+    }
+
+    /// A 16 by 16 PNG that is solid where `inside(x, y)` and clear elsewhere.
+    fn cut_out(inside: impl Fn(usize, usize) -> bool) -> Vec<u8> {
+        let mut pixels = Vec::new();
+        for y in 0..16usize {
+            for x in 0..16usize {
+                pixels.extend(if inside(x, y) {
+                    [64, 64, 64, 255]
+                } else {
+                    [0, 0, 0, 0]
+                });
+            }
+        }
+        engine_render::image::Image::new((16, 16), pixels)
+            .unwrap()
+            .encode_png()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_cut_out_is_also_measured_for_its_shape() {
+        let art = art("geometry");
+        // Variant 0: a block 6 wide and 10 tall on a clear ground. Variant 1: no alpha channel.
+        let block = cut_out(|x, y| (4..10).contains(&x) && (2..12).contains(&y));
+        add_variant(&art, 0, &block);
+        add_variant(&art, 1, VIEW_PNG);
+        critic(&art, None).unwrap();
+
+        let shapes = events_of(&art, "geometry");
+        let files: Vec<Option<&str>> = shapes.iter().map(|event| event.text("file")).collect();
+        assert_eq!(files, [Some("v000.png")], "not the one with no alpha");
+        let shape = &shapes[0];
+        assert_eq!(shape.integer("version"), Some(1));
+        assert_eq!(shape.text("sha256"), Some(hex_digest(&block).as_str()));
+        assert_eq!(shape.number("area"), Some(60.0));
+        assert_eq!(shape.number("fill"), Some(1.0));
+        assert_eq!(shape.number("feet_line"), Some(12.0));
+        assert_eq!(shape.number("edge_touch"), Some(0.0));
+        assert_eq!(shape.number("stray"), Some(0.0));
+        // The test bible's one shape rule is pending, so the critic reports the image's size.
+        assert_eq!(shape.text("outcome"), Some("report"));
+        assert_eq!(
+            shape.texts("findings"),
+            Some(vec![
+                "report characters.canvas: `characters.canvas` is pending: this image is 16 by 16"
+            ])
+        );
+
+        // Once is enough.
+        let summary = critic(&art, None).unwrap();
+        assert!(
+            summary.contains("`test-bottle`: 0 measured, 2 already measured"),
+            "{summary}"
+        );
+        assert_eq!(events_of(&art, "geometry").len(), 1);
     }
 
     #[test]
