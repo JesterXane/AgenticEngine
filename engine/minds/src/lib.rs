@@ -18,5 +18,6 @@ pub mod data;
 pub mod entropy;
 pub mod feelings;
 mod part;
+pub mod relationships;
 
 pub use part::Part;

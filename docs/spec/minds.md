@@ -144,6 +144,29 @@ Tests: `engine/minds/tests/data.rs`.
 
 Tests: `engine/minds/tests/feelings.rs`, and the personalities tests in `tests/data.rs`.
 
+## The relationships part (`engine-minds`, `relationships`, Phase 0 step 5)
+
+**Decided** Nov 10 (`DECISIONS.md`, "Living Minds joins track G" and "Living Minds relationships, step 5"). harvest-1621's returning diners are this part. **Its tests haven't run.**
+
+- **`Relationships`** is a component holding up to 32 others (`SLOTS`), in a sparse set, as the cold part of a mind.
+- **A slot** is the other's full entity handle, 8 bytes, with trust, affection and fear, each from 0 to 1 and kept as 16 bits. A stranger is all zeros. The component is 448 bytes, 128 more than the spec's 320, which sized the id at 4 bytes.
+- **Why the full handle:** the ECS gives a dead entity's slot number to the next spawn. With the generation in the slot, that newcomer is a stranger.
+- **Reading:** `toward(other)` gives a `Regard { trust, affection, fear }` or nothing for a stranger; `iter()` lists every relationship in the order they were made; `len()`, `is_empty()` and `weakest()`.
+- **Changing:** `set(other, regard)` sets one; `adjust(other, change)` adds to one, starting from zeros for someone new; `forget(other)` drops one; `retain(keep)` keeps some.
+- **Eviction:** when someone new arrives and all 32 slots are taken, the weakest relationship goes, whoever the newcomer is, and `set` and `adjust` return who it was.
+- **No fading.** Only interactions, gossip and, later, consolidated episodes change a slot.
+- **`forget_the_despawned`** is the part's system: `forget_the_despawned.in_set(Part::Relationships.set_name())`. It makes every NPC, asleep or awake, forget the entities despawned since it last ran, waking nobody. On a step with no despawns it visits nothing.
+
+**My judgment, not asked:**
+- **Weakest** means the least trust, affection and fear added together, so a feared NPC isn't forgotten for being disliked. Among equals, the one held longest goes.
+- **An empty slot** is marked with all bits set, which no live handle has (`docs/spec/ecs.md`, "Entities": a slot number is retired before its generation reaches `u32::MAX`). That keeps the component at 448 bytes with no separate count.
+- **Order:** used slots stay first and in the order made; forgetting one closes the gap.
+- **A value that isn't a number** becomes 0.
+
+**Not built:** gossip changing a relationship (step 8), an evicted or consolidated episode feeding one (step 12), and saving the component with a world.
+
+Tests: `engine/minds/tests/relationships.rs`.
+
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 
 **Decided:** Burn `=0.22.1`, with default features off.
