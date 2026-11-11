@@ -3840,6 +3840,20 @@ struct Out {
 }
 "#;
 
+/// The offscreen vertex mapping, with the UV map's linear part taken whole from `taps[8]` (its two
+/// columns) rather than as `rect.zw`'s scale: for passes that read GI's world-aligned domain
+/// through a turned view (3b-C step 5). Level, `taps[8]` is the scale on the diagonal.
+fn turned_offscreen() -> String {
+    let level = "out.uv = params.rect.xy + vec2(p.x, 1.0 - p.y) * params.rect.zw;";
+    let turned = "out.uv = params.rect.xy
+        + mat2x2<f32>(params.taps[8].xy, params.taps[8].zw) * vec2(p.x, 1.0 - p.y);";
+    assert!(
+        OFFSCREEN_SHADER.contains(level),
+        "the offscreen mapping moved"
+    );
+    OFFSCREEN_SHADER.replace(level, turned)
+}
+
 /// The overdraw view's count target: each drawn fragment adds 1/32 ([`COUNT_FS`]), so 8 bits
 /// count to 32.
 pub const COUNT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -6708,7 +6722,7 @@ impl Renderer {
                 unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
-            Kind::GiView => format!("{OFFSCREEN_SHADER}{GI_VIEW_FS}"),
+            Kind::GiView => format!("{}{GI_VIEW_FS}", turned_offscreen()),
             Kind::GiCascade
             | Kind::GiCascadeLights
             | Kind::GiCascadeTinted
@@ -6730,17 +6744,19 @@ impl Renderer {
             ),
             Kind::GiIntegrate => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_INTEGRATE_FS}"),
             Kind::GiSurface => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_SURFACE_FS}"),
-            Kind::GiRead => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_READ_FS}"),
+            Kind::GiRead => format!("{}{GI_HEIGHTS_WGSL}{GI_READ_FS}", turned_offscreen()),
             Kind::GiLitRays => format!(
                 "{RAY_SHADER}{NOISE_SHADER}{SIX_OUT_SHADER}{VELOCITY_SHADER}{COUNT_FS}{RAY_GI_LIT_FS}"
             ),
             Kind::GiMarks => GI_MARK_SHADER.to_string(),
-            Kind::GiFieldView => format!("{OFFSCREEN_SHADER}{GI_FIELD_VIEW_FS}"),
+            Kind::GiFieldView => format!("{}{GI_FIELD_VIEW_FS}", turned_offscreen()),
             Kind::GiBounceView
             | Kind::GiCascadeView
             | Kind::GiDirectionView
             | Kind::GiThinView
-            | Kind::GiHeightsView => format!("{OFFSCREEN_SHADER}{GI_HEIGHTS_WGSL}{GI_DEBUG_FS}"),
+            | Kind::GiHeightsView => {
+                format!("{}{GI_HEIGHTS_WGSL}{GI_DEBUG_FS}", turned_offscreen())
+            }
             Kind::GiCopy => format!("{OFFSCREEN_SHADER}{GI_COPY_FS}"),
             Kind::GiSeed | Kind::GiJump | Kind::GiDistance => {
                 let s = if self.gi_seed_format == wgpu::TextureFormat::Rg16Uint {
@@ -9576,21 +9592,39 @@ impl Renderer {
         // the group's view (a scale and a shift), and the view's scale.
         // A group sharing another's domain (M11's option B) maps through that group's view, so it
         // reads its light where it appears on screen.
-        let gi_maps: Vec<Option<[f32; 4]>> = layouts
+        // Each is the shift (`rect.xy`, with the scale's diagonal in `rect.zw`) and the whole
+        // linear part (`taps[8]`, two columns), so a turned view maps too (3b-C step 5; see
+        // [`turned_offscreen`]). Level, the linear part is the diagonal scale.
+        let gi_maps: Vec<Option<([f32; 4], [f32; 4])>> = layouts
             .iter()
             .zip(&gi_source)
             .map(|(layout, source)| {
                 let source = (*source)?;
                 let (_, domain) = gi_domains[source].as_ref()?;
-                let [s, _, _, sy, tx, ty] = groups[source].frame.world.view.m;
                 let extent = |n: u32| domain.texel * n as f64;
                 let (w, h) = (extent(domain.size.0), extent(domain.size.1));
-                let scale = [layout.viewport.0 / (s * w), layout.viewport.1 / (sy * h)];
-                let shift = [
-                    (-tx / s - domain.origin.0) / w,
-                    (-ty / sy - domain.origin.1) / h,
-                ];
-                Some([shift[0], shift[1], scale[0], scale[1]].map(|v| v as f32))
+                // Group UV to its viewport's pixels, back through its view to the world, then
+                // into the domain's UV.
+                let to_pixels = Affine {
+                    m: [layout.viewport.0, 0.0, 0.0, layout.viewport.1, 0.0, 0.0],
+                };
+                let to_world =
+                    crate::gi::internal::gi_across(to_pixels, groups[source].frame.world.view);
+                let to_domain = Affine {
+                    m: [
+                        1.0 / w,
+                        0.0,
+                        0.0,
+                        1.0 / h,
+                        -domain.origin.0 / w,
+                        -domain.origin.1 / h,
+                    ],
+                };
+                let [a, b, c, d, e, f] = to_domain.then_local(to_world).m;
+                Some((
+                    [e, f, a, d].map(|v| v as f32),
+                    [a, b, c, d].map(|v| v as f32),
+                ))
             })
             .collect();
         let gi_view_slots: Vec<Option<usize>> = gi_maps
@@ -9598,7 +9632,7 @@ impl Renderer {
             .enumerate()
             .map(|(i, rect)| {
                 use crate::gi::GiDebug;
-                let (view, rect) = (self.gi_debug?, (*rect)?);
+                let (view, (rect, linear)) = (self.gi_debug?, (*rect)?);
                 let amount = match view {
                     GiDebug::Emission if !caps.half_float_targets => 8.0,
                     GiDebug::Bounce => self.gi.as_ref().map_or(0.0, |g| g.bounce),
@@ -9642,7 +9676,7 @@ impl Renderer {
                         [0.0; 4],
                         [0.0; 4],
                     ],
-                    &[],
+                    &[[0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], linear],
                 ));
                 Some(params_slots.len() - 1)
             })
@@ -9656,7 +9690,7 @@ impl Renderer {
             .enumerate()
             .map(|(i, (rect, g))| {
                 let source = gi_source[i]?;
-                let (rect, (_, domain)) = ((*rect)?, gi_domains[source].as_ref()?);
+                let ((rect, linear), (_, domain)) = ((*rect)?, gi_domains[source].as_ref()?);
                 let size = [domain.size.0 as f32, domain.size.1 as f32];
                 let ao = g.group.ambient_occlusion;
                 let strength = if cfg!(target_arch = "wasm32") {
@@ -9667,7 +9701,8 @@ impl Renderer {
                 let mut taps = [[0.0; 4]; 4];
                 taps[0] = [strength, (ao.radius / domain.texel) as f32, 0.0, 0.0];
                 taps[1] = height_taps(source);
-                params_slots.push(gi_params(rect, size, 0.0, write, taps));
+                let more = [[0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], linear];
+                params_slots.push(gi_params_more(rect, size, 0.0, write, taps, &more));
                 Some(params_slots.len() - 1)
             })
             .collect();
@@ -10110,7 +10145,9 @@ impl Renderer {
                     .as_ref()
                     .map_or(crate::gi::GI_ELEVATION, |g| g.elevation)
                     .to_radians() as f64;
-                let rect = gi_maps[i].unwrap_or([0.0; 4]);
+                // The shift and diagonal scale only: GI's direction on mapped sprites isn't turned
+                // with a turned view yet (3b-C step 5's open gap, `docs/spec/render.md`).
+                let rect = gi_maps[i].map_or([0.0; 4], |(rect, _)| rect);
                 let direction: [f32; 16] = [
                     rect[0],
                     rect[1],

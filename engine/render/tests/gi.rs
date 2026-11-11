@@ -1934,3 +1934,37 @@ mod gi_auto {
         assert_eq!(auto.level(), 0);
     }
 }
+
+#[test]
+fn a_turned_views_domain_covers_its_corners_and_keeps_one_size_as_it_spins() {
+    // `DECISIONS.md`, "3b-C step 5": GI's domain is world-aligned, so a turned view needs the
+    // world box around its turned viewport; it covers the viewport's diagonal on both axes, the
+    // same at every angle, so spinning never remakes its targets.
+    let quality = GiPreset::High.quality();
+    let viewport = (320.0, 180.0);
+    let turned = |rotation: f64| View {
+        rotation,
+        ..View::new((10.0, -4.0), 1.0)
+    };
+    let sizes: Vec<(u32, u32)> = [0.3, 0.9, 1.6, 2.5, -1.2]
+        .iter()
+        .map(|&r| domain(turned(r), viewport, 1.0, quality).size)
+        .collect();
+    assert!(sizes.iter().all(|&s| s == sizes[0]), "{sizes:?}");
+    for r in [0.3, 0.9, 1.6, 2.5, -1.2] {
+        let d = domain(turned(r), viewport, 1.0, quality);
+        let (left, top, right, bottom) = turned(r).world_bounds(viewport);
+        let end = (
+            d.origin.0 + d.texel * d.size.0 as f64,
+            d.origin.1 + d.texel * d.size.1 as f64,
+        );
+        assert!(
+            d.origin.0 <= left && d.origin.1 <= top && end.0 >= right && end.1 >= bottom,
+            "rotation {r}: {d:?} misses {:?}",
+            (left, top, right, bottom)
+        );
+    }
+    // Level, the domain is what it was: the viewport's own extents.
+    let level = domain(View::new((10.0, -4.0), 1.0), viewport, 1.0, quality);
+    assert!(level.size.0 > level.size.1, "{:?}", level.size);
+}

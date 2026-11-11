@@ -63,8 +63,17 @@ pub fn domain(
         let size = (2.0 * half / texel).ceil() as u32 + 1;
         (start * texel, size)
     };
-    let (x, w) = axis(view.center.0, viewport.0);
-    let (y, h) = axis(view.center.1, viewport.1);
+    // A turned view (3b-C step 5) shows the world box around its turned viewport; the domain
+    // covers the viewport's diagonal on both axes, which holds at every angle, so a spinning
+    // camera never remakes the domain's targets. Level, the viewport as it is.
+    let diagonal = (viewport.0 * viewport.0 + viewport.1 * viewport.1).sqrt();
+    let extent = if view.rotation == 0.0 {
+        viewport
+    } else {
+        (diagonal, diagonal)
+    };
+    let (x, w) = axis(view.center.0, extent.0);
+    let (y, h) = axis(view.center.1, extent.1);
     Domain {
         origin: (x, y),
         texel,
