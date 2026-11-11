@@ -3492,16 +3492,31 @@ struct WaterOut {{
     @builtin(position) position: vec4<f32>,
     // The water's space: across, and depth below the line.
     @location(0) local: vec2<f32>,
-    // Where it is, and the mirror line's height above it, in the pass's logical pixels.
+    // Where it is, and the point on the mirror line straight up the water from it, in the pass's
+    // logical pixels.
     @location(1) screen: vec2<f32>,
-    @location(2) line: f32,
+    @location(2) edge: vec2<f32>,
     @location(3) @interpolate(flat) wave0: vec4<f32>,
     @location(4) @interpolate(flat) wave1: vec4<f32>,
     @location(5) @interpolate(flat) wave2: vec4<f32>,
     @location(6) @interpolate(flat) node: vec4<f32>,
     @location(7) @interpolate(flat) look: vec4<f32>,
     @location(8) @interpolate(flat) tint: vec4<f32>,
+    // Down the water on screen, a unit vector: (0, 1) level, turned with the view (3b-C step 5).
+    @location(9) @interpolate(flat) down: vec2<f32>,
 }};
+
+// `q` moved back onto the mirror line through `edge` wherever it falls below it (down `down`).
+fn above_line(q: vec2<f32>, edge: vec2<f32>, down: vec2<f32>) -> vec2<f32> {{
+    return q - down * max(dot(q - edge, down), 0.0);
+}}
+
+// Whether a mirrored point's scene UV `at` has nothing to read: above the scene when level, off
+// any side when turned.
+fn off_scene(at: vec2<f32>, down: vec2<f32>) -> bool {{
+    let off = any(at < vec2(0.0)) || any(at > vec2(1.0));
+    return at.y < 0.0 || (down.x != 0.0 && off);
+}}
 
 // The strip's corner `v` at `p`, the pass's logical pixel `p` maps to clip space by `viewport`.
 fn water_out(v: u32, i: WaterInstance, shift: vec2<f32>, viewport: vec2<f32>) -> WaterOut {{
@@ -3511,8 +3526,10 @@ fn water_out(v: u32, i: WaterInstance, shift: vec2<f32>, viewport: vec2<f32>) ->
     out.position = vec4(p.x / viewport.x * 2.0 - 1.0, 1.0 - p.y / viewport.y * 2.0, 0.0, 1.0);
     out.local = corner * i.size.xy;
     out.screen = p;
-    // The top edge's point straight up the quad from this one.
-    out.line = p.y - i.linear.w * corner.y;
+    // The top edge's point straight up the quad from this one; the mirror is across it.
+    out.edge = p - i.linear.zw * corner.y;
+    let along = length(i.linear.zw);
+    out.down = select(vec2(0.0, 1.0), i.linear.zw / along, along > 0.0);
     out.wave0 = i.wave0;
     out.wave1 = i.wave1;
     out.wave2 = i.wave2;
@@ -3592,10 +3609,10 @@ const MAX_BLUR: f32 = {max_blur:?};
     let uv = in.screen * params.step;
     let r = params.taps[0];
     let o = textureSampleLevel(ripple_buffer, ripple_sampler, r.xy + uv * r.zw, 0.0).rg;
-    let depth = in.screen.y - in.line;
-    let mirrored = vec2(in.screen.x + o.x, min(in.line - depth + o.y, in.line));
+    // Across the line through `edge`, bent by the ripples, never below the line.
+    let mirrored = above_line(2.0 * in.edge - in.screen + o, in.edge, in.down);
     let at = mirrored * params.step;
-    if at.y < 0.0 {{
+    if off_scene(at, in.down) {{
         return vec4(0.0);
     }}
     var c = textureSampleLevel(source, source_sampler, at, 0.0);
@@ -3603,8 +3620,7 @@ const MAX_BLUR: f32 = {max_blur:?};
     if blur >= 0.5 {{
         for (var k = 0; k < 8; k++) {{
             let angle = f32(k) * 0.78539816;
-            var p = mirrored + vec2(cos(angle), sin(angle)) * blur;
-            p.y = min(p.y, in.line);
+            let p = above_line(mirrored + vec2(cos(angle), sin(angle)) * blur, in.edge, in.down);
             c += textureSampleLevel(source, source_sampler, max(p * params.step, vec2(0.0)), 0.0);
         }}
         c = c / 9.0;
@@ -3640,9 +3656,8 @@ struct Params {
 }
 
 @fragment fn fs(in: WaterOut) -> @location(0) vec4<f32> {
-    let depth = in.screen.y - in.line;
-    let mirrored = vec2(in.screen.x, in.line - depth);
-    if mirrored.y < 0.0 {
+    let mirrored = 2.0 * in.edge - in.screen;
+    if off_scene(mirrored * params.step, in.down) {
         return vec4(0.0);
     }
     let e = textureSampleLevel(source, source_sampler, mirrored * params.step, 0.0).rgb;

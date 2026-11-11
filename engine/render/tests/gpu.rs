@@ -3976,6 +3976,11 @@ fn gi_debug_views_show_light_cascades_direction_bounce_thin_art_and_heights() {
 /// 10) to (56, 30) over black, and water from y 32 down, half strength, unfaded and sharp,
 /// rippled or still.
 fn draw_water(r: Rasterizer, hdr: bool, rippled: bool) -> Vec<u8> {
+    draw_turned_water(r, hdr, rippled, 0.0)
+}
+
+/// [`draw_water`] with the view turned by `rotation` about the scene's middle (3b-C step 5).
+fn draw_turned_water(r: Rasterizer, hdr: bool, rippled: bool, rotation: f64) -> Vec<u8> {
     use engine_render::atlas::AtlasBuilder;
     use engine_render::image::Image;
     use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
@@ -3992,7 +3997,10 @@ fn draw_water(r: Rasterizer, hdr: bool, rippled: bool) -> Vec<u8> {
     renderer.load_atlas(&gpu, &atlas).unwrap();
     let mut scene = Scene::default();
     common::untoned(&mut scene);
-    scene.teleport_view(View::new((48.0, 32.0), 1.0));
+    scene.teleport_view(View {
+        rotation,
+        ..View::new((48.0, 32.0), 1.0)
+    });
     scene.teleport_time(0.75);
     let bar = Visual::Sprite(Sprite {
         texture: WHITE,
@@ -4630,5 +4638,39 @@ fn sharp_bilinear_keeps_texels_solid_at_a_non_integer_scale() {
         }
         // Most of the sprite is solid texels: at least 3 of each 4.5 pixels across and down.
         assert!(solid >= 12 * 12, "{r:?}: {solid} solid pixels");
+    }
+}
+
+#[test]
+fn turned_water_mirrors_across_its_line_as_it_turns_with_the_world() {
+    // `DECISIONS.md`, "3b-C step 5": the water line stays fixed in the world. Turned a half turn,
+    // the water shows above its line on screen and the bar below it, so the bar's reflection is
+    // above the line: world (40..56, 34..54) mirrored lands on screen (40..56, 10..30).
+    for r in native() {
+        for hdr in [true, false] {
+            let rgba = draw_turned_water(r, hdr, false, std::f64::consts::PI);
+            let px = |x: usize, y: usize| {
+                let i = 4 * (y * 96 + x);
+                [rgba[i], rgba[i + 1], rgba[i + 2]]
+            };
+            // The bar itself, below the line.
+            let bar = px(48, 44);
+            assert!(
+                bar[0] > 200 && bar[1] < 40,
+                "{r:?} hdr {hdr}: the bar {bar:?}"
+            );
+            // Its reflection, in the water above the line.
+            let reflected = px(48, 20);
+            assert!(
+                reflected[0] > reflected[1] + 40,
+                "{r:?} hdr {hdr}: the reflection {reflected:?}"
+            );
+            // Water beside the reflection doesn't redden.
+            let beside = px(10, 20);
+            assert!(
+                beside[0] <= beside[1] + 10,
+                "{r:?} hdr {hdr}: beside {beside:?}"
+            );
+        }
     }
 }
