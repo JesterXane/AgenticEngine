@@ -988,6 +988,6 @@ mod node_store_tests {
         assert_eq!(nodes.despawn(a), Some(1));
         let b = nodes.spawn(2);
         assert_eq!(b.index(), 1, "slot 0 is retired");
-        assert!(nodes.is_empty() == false && nodes.get(a).is_none());
+        assert!(!nodes.is_empty() && nodes.get(a).is_none());
     }
 }

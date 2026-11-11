@@ -1012,6 +1012,8 @@ mod tests {
         assert_eq!(
             names,
             [
+                // ECS Phase 6 step 7: the old world and schedule are banned before anything else.
+                "old ECS ban",
                 "format",
                 "clippy native",
                 "clippy wasm",
