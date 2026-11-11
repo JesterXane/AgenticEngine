@@ -4,8 +4,8 @@
 //!
 //! - **delta** (gated): a delta snapshot with 0, 1, 10, 50 and 100% of entities changed. The changed
 //!   entities are a run at the start of each archetype, in chunk order, so 1% of entities touches
-//!   about 1% of chunks. A 1% delta must cost under 5% of a base, and a 0% delta under 1%; the other
-//!   points are reported.
+//!   about 1% of chunks. From 100,000 entities, a 1% delta must cost under 5% of a base and a 0%
+//!   delta under 1%; the other points, and every point at 10,000, are reported.
 //! - **base** (reported): a base snapshot of the whole world.
 //! - **save** and **load** (reported): the whole world's save, and loading it into a fresh world, with
 //!   bytes per entity.
@@ -47,6 +47,19 @@ const FRACTIONS: [usize; 5] = [0, 1, 10, 50, 100];
 
 /// The gates: a delta with this percentage changed must cost under this share of a base.
 const GATES: [(usize, f64); 2] = [(0, 0.01), (1, 0.05)];
+
+/// The smallest world the gates hold at: the 100,000 they were decided at. Below it a delta is
+/// reported only, since 1% of 10,000 over three archetypes touches a whole chunk in each, about
+/// 23% of the rows (owner, Nov 10: `DECISIONS.md`, "ECS Phases 3 to 7 gate answers").
+const GATED_FROM: usize = 100_000;
+
+/// The share of a base a delta with `percent` changed must stay under, at `entities`, if gated.
+fn gate_for(percent: usize, entities: usize) -> Option<f64> {
+    if entities < GATED_FROM {
+        return None;
+    }
+    GATES.iter().find(|(p, _)| *p == percent).map(|(_, g)| *g)
+}
 
 
 pub(crate) fn types(world: &mut World) {
@@ -142,7 +155,7 @@ pub fn run_at(rounds: u32, entities: usize) -> bool {
     for (k, percent) in FRACTIONS.iter().enumerate() {
         let delta = median(&deltas[k]);
         let share = delta / base_ms;
-        let gate = GATES.iter().find(|(p, _)| p == percent).map(|(_, g)| *g);
+        let gate = gate_for(*percent, entities);
         let result = match gate {
             Some(limit) if share < limit => "pass",
             Some(_) => {
@@ -238,4 +251,23 @@ pub fn run_at(rounds: u32, entities: usize) -> bool {
         template / batch
     );
     met
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gate_for;
+
+    #[test]
+    fn deltas_are_gated_from_100k_and_reported_below() {
+        // The gate as decided: 100,000 entities (and 1M), 0% under 1%, 1% under 5% of a base.
+        assert_eq!(gate_for(0, 100_000), Some(0.01));
+        assert_eq!(gate_for(1, 100_000), Some(0.05));
+        assert_eq!(gate_for(1, 1_000_000), Some(0.05));
+        // At 10K, 1% touches a whole chunk per archetype, so it's reported (owner, Nov 10).
+        assert_eq!(gate_for(0, 10_000), None);
+        assert_eq!(gate_for(1, 10_000), None);
+        // The other fractions are reported at every size.
+        assert_eq!(gate_for(10, 100_000), None);
+        assert_eq!(gate_for(100, 1_000_000), None);
+    }
 }

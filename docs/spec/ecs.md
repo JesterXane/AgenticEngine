@@ -1057,7 +1057,7 @@ Tests: `tests/lint.rs`, native and Wasm.
 
 - **Running it:** `cargo xtask bench-ecs --snapshots` runs `benches/ecs-compare/src/snapshots.rs`, engine-only, with at most 21 rounds; save, load and restore get 11.
 - **The world:** 100,000 entities over three archetypes with reflected `Position`, `Velocity` and `Health`.
-- **Gated:** a delta with 1% of entities changed costs under 5% of a base, and 0% under 1%.
+- **Gated, from 100,000 entities:** a delta with 1% of entities changed costs under 5% of a base, and 0% under 1%. At 10,000 they are reported only, since 1% there touches a whole chunk per archetype (owner, Nov 10).
   - The changed entities are a run at the start of each archetype, so 1% of entities touches about 1% of chunks.
   - Each delta follows a fresh, untimed base, so deltas don't pile up in memory.
 - **Reported:**
