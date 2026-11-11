@@ -181,7 +181,7 @@ pub fn hdr_support(gpu: &Gpu, samples: u32) -> Result<(), String> {
 }
 
 const SPRITE_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var page: texture_2d<f32>;
 @group(1) @binding(1) var page_sampler: sampler;
@@ -258,7 +258,8 @@ struct Out {
     );
     out.uv = mix(i.uv.xy, i.uv.zw, corner);
     out.tint = i.tint;
-    out.y = p.y;
+    // Along the world's up on screen, so fog bands stay level in the world as the view turns.
+    out.y = dot(p, globals.up);
     out.fog = i.fog;
     out.fog_ramp = i.fog_ramp;
     out.light = i.light;
@@ -375,7 +376,7 @@ fn lit_mapped(
 /// gradient (linear: interpolated from the vertices; radial: the distance from the center),
 /// after the spread mode folds it into 0 to 1.
 const MESH_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var ramp: texture_2d<f32>;
 @group(1) @binding(1) var ramp_sampler: sampler;
@@ -419,7 +420,8 @@ struct Out {
     out.paint = v.paint;
     out.mode = v.mode;
     out.tint = i.tint;
-    out.y = p.y;
+    // Along the world's up on screen, so fog bands stay level in the world as the view turns.
+    out.y = dot(p, globals.up);
     out.fog = i.fog;
     out.fog_ramp = i.fog_ramp;
     out.light = i.light;
@@ -487,7 +489,7 @@ fn shade(in: Out) -> vec4<f32> {
 /// turned into coverage over one screen pixel, or over the blur for a shadow. The outline is
 /// the same edge moved out by its width, under the fill.
 const TEXT_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var page: texture_2d<f32>;
 @group(1) @binding(1) var page_sampler: sampler;
@@ -529,7 +531,8 @@ struct Out {
     out.color = i.color;
     out.outline = i.outline;
     out.params = i.params;
-    out.y = p.y;
+    // Along the world's up on screen, so fog bands stay level in the world as the view turns.
+    out.y = dot(p, globals.up);
     out.fog = i.fog;
     out.fog_ramp = i.fog_ramp;
     out.light = i.light;
@@ -1869,7 +1872,7 @@ fn probe_mean(p: vec2<i32>, b: i32) -> vec4<f32> {
 /// K2's marks: a square per point or spot light, its cluster's first table row + 1 in emission's
 /// alpha, blended by max (`DECISIONS.md`, "3b-GI M3, part (c), K2").
 const GI_MARK_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 
 struct Instance {
@@ -2420,7 +2423,7 @@ const HALO_JFA_FS: &str = r#"
 /// drawn just before the node. Each pixel whose nearest silhouette is its own node's takes the
 /// outline (`width` logical pixels from the edge) over the glow (fading to 0 at `radius`, added).
 const HALO_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var nearest: texture_2d<f32>;
 @group(1) @binding(1) var nearest_sampler: sampler;
@@ -2777,7 +2780,7 @@ fn undirected(rgb: vec3<f32>) -> SixOut {
 /// Karis's windowed inverse-square falloff over its core ([`crate::light::falloff`]) and a
 /// spot's smooth edge between its cone's cosines ([`crate::light::cone_factor`]).
 const POINT_LIGHT_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 
 struct Instance {
@@ -2875,7 +2878,7 @@ fn strength(in: Out) -> f32 {
 /// vertex shader evaluates each slot's particle in closed form, as `particles::particle_at` does;
 /// a slot between lives, or past the emitter's own, draws nothing.
 const PARTICLE_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var art: texture_2d<f32>;
 @group(1) @binding(1) var art_sampler: sampler;
@@ -3058,7 +3061,7 @@ fn particle_color(in: Out) -> vec4<f32> {
 fn glint_shader() -> String {
     format!(
         r#"
-struct Globals {{ viewport: vec2<f32>, ramp_rows: f32, light: f32 }};
+struct Globals {{ viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> }};
 @group(0) @binding(0) var<uniform> globals: Globals;
 
 const GLINT_CORE: f32 = {core:?};
@@ -3163,7 +3166,7 @@ fn particle_gi(in: Out) -> GiOut {
 }
 "#;
 const RAY_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 
 struct Instance {
@@ -3350,7 +3353,7 @@ fn value_noise(p: vec2<f32>) -> f32 {
 /// `fs_texture`: a texture's red and green as painted (encoded back to sRGB, unpremultiplied),
 /// 128 neutral, times its alpha.
 const DISTORTION_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var page: texture_2d<f32>;
 @group(1) @binding(1) var page_sampler: sampler;
@@ -3540,7 +3543,7 @@ fn ripples(in: WaterOut) -> vec2<f32> {{
 
 /// A group's water into its ripple buffer, through the group's globals.
 const RIPPLES_SHADER: &str = r#"
-struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32 };
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
 @group(0) @binding(0) var<uniform> globals: Globals;
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: WaterInstance) -> WaterOut {
@@ -4150,8 +4153,9 @@ fn final_params(finish: &Finish, bloom: f32, grade: bool, hdr: Option<&Levels>) 
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-/// The bytes of one pass's globals: its viewport in logical pixels and the ramp rows.
-const GLOBALS_BYTES: u64 = 16;
+/// The bytes of one pass's globals: its viewport in logical pixels, the ramp rows, the light
+/// scale, and the world's up on screen (unit; (0, 1) level, 3b-C step 5).
+const GLOBALS_BYTES: u64 = 32;
 /// The bytes of one offscreen pass's parameters: `rect`, `step`, `count`, and 9 taps.
 const PARAMS_BYTES: u64 = 176;
 /// The most blur taps: the center and [`crate::groups::MAX_BLUR_TEXELS`] texels in pairs.
@@ -9315,18 +9319,24 @@ impl Renderer {
         // buffers store light / 2).
         let rows = self.ramps.capacity as f32;
         let (read, write) = if self.hdr { (1.0, 1.0) } else { (2.0, 0.5) };
-        let slot = |(w, h): (f64, f64), light: f32| -> Vec<u8> {
-            [w as f32, h as f32, rows, light]
-                .iter()
-                .flat_map(|v| v.to_le_bytes())
-                .collect()
+        // Every world pass turns by the camera's rotation alike, so they share its up on screen
+        // (3b-C step 5); the screen pass has no fog, and GI's passes are level in their domains.
+        let world_up = crate::batch::up_on_screen(&frame.view.matrix(viewport));
+        let slot_up = |(w, h): (f64, f64), light: f32, (ux, uy): (f64, f64)| -> Vec<u8> {
+            [
+                w as f32, h as f32, rows, light, ux as f32, uy as f32, 0.0, 0.0,
+            ]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect()
         };
+        let slot = |size: (f64, f64), light: f32| slot_up(size, light, world_up);
         // Then each group's GI inject pass, over its domain's texels, scaling emission into an
         // 8-bit target.
         let gi_scale = if caps.half_float_targets { 1.0 } else { 0.125 };
         let gi_slot = |d: &Option<(usize, crate::gi::internal::Domain)>| match d {
-            Some((_, d)) => slot((d.size.0 as f64, d.size.1 as f64), gi_scale),
-            None => slot((1.0, 1.0), gi_scale),
+            Some((_, d)) => slot_up((d.size.0 as f64, d.size.1 as f64), gi_scale, (0.0, 1.0)),
+            None => slot_up((1.0, 1.0), gi_scale, (0.0, 1.0)),
         };
         let globals: Vec<Vec<u8>> = std::iter::once(slot(viewport, read))
             .chain(layouts.iter().map(|l| slot(l.viewport, read)))
@@ -11891,10 +11901,20 @@ impl Renderer {
         self.push_overlay(&mut batches, viewport, target.size);
         self.upload_meshes(gpu, &batches, frame.time);
         let rows = self.ramps.capacity as f32;
-        let globals: Vec<u8> = [viewport.0 as f32, viewport.1 as f32, rows, 1.0]
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
+        let world_up = crate::batch::up_on_screen(&frame.view.matrix(viewport));
+        let globals: Vec<u8> = [
+            viewport.0 as f32,
+            viewport.1 as f32,
+            rows,
+            1.0,
+            world_up.0 as f32,
+            world_up.1 as f32,
+            0.0,
+            0.0,
+        ]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
         self.globals.write(gpu, &self.globals_layout, &[globals]);
         let whole = params(ALL, [0.0; 2], 0.0, &[]);
         self.params.write(gpu, &self.params_layout, &[whole]);

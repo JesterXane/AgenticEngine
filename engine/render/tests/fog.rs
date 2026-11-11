@@ -376,3 +376,37 @@ fn fog_that_is_a_medium_says_so_to_the_shaders_only_in_gi_groups() {
         assert!((w - desaturate).abs() < 1e-6, "{lit} {fog:?}: {w}");
     }
 }
+
+#[test]
+fn a_turned_views_fog_heights_run_along_the_worlds_up_on_screen() {
+    // `DECISIONS.md`, "3b-C step 5": fog bands stay level in the world. Turned a quarter, the
+    // world's up runs along the screen's x, and the heights are distances along it, which the
+    // shaders measure the same way (`globals.up`).
+    use engine_render::batch::up_on_screen;
+    let mut scene = Scene::default();
+    let turned = View {
+        rotation: std::f64::consts::FRAC_PI_2,
+        ..View::new((100.0, 50.0), 2.0)
+    };
+    scene.teleport_view(turned);
+    scene
+        .teleport_fog(vec![FogRange::new(-5..=5, misty())])
+        .unwrap();
+    scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    let frame = scene.frame(1.0, VIEWPORT);
+    let up = up_on_screen(&frame.world.view);
+    assert!((up.0 - 1.0).abs() < 1e-9 && up.1.abs() < 1e-9, "{up:?}");
+    let b = batch(&frame, region, |_| true, no_text);
+    let ramp = b.instances[0].fog_ramp;
+    // Heights 40 and 60 at zoom 2, from the turned center 50: 80 and 120 along x.
+    assert!(
+        (ramp[0] - 80.0).abs() < 1e-4 && (ramp[1] - 120.0).abs() < 1e-4,
+        "{ramp:?}"
+    );
+    assert_eq!([ramp[2], ramp[3]], [0.2, 0.6]);
+    // Level, the world's up is the screen's down-going y, as before.
+    assert_eq!(
+        up_on_screen(&View::new((0.0, 0.0), 3.0).matrix(VIEWPORT)),
+        (0.0, 1.0)
+    );
+}

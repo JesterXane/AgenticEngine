@@ -638,14 +638,32 @@ fn shading(pass: &PassFrame, item: &DrawItem) -> Shading {
     }
 }
 
+/// The world's +y on screen through `view`, as a unit vector: (0, 1) for a level view
+/// (3b-C step 5). A degenerate view gives (0, 1).
+pub fn up_on_screen(view: &Affine) -> (f64, f64) {
+    let (x, y) = (view.m[2], view.m[3]);
+    let length = (x * x + y * y).sqrt();
+    if length > 0.0 && length.is_finite() {
+        (x / length, y / length)
+    } else {
+        (0.0, 1.0)
+    }
+}
+
 /// An instance's fog fields for `fog` seen through `view` (all 0 without fog).
 fn fog_fields(fog: Option<Fog>, view: &Affine) -> ([f32; 4], [f32; 4]) {
     let Some(fog) = fog else {
         return ([0.0; 4], [0.0; 4]);
     };
-    // A view has no rotation: world y lands on d y + f.
-    let [_, _, _, d, _, f] = view.m;
-    let (y0, y1) = (d * fog.heights.0 + f, d * fog.heights.1 + f);
+    // Each height as a distance along the world's up on screen, which the shaders measure the
+    // same way (`globals.up`), so a band stays level in the world as the view turns (3b-C step
+    // 5). Level, this is the height's viewport y.
+    let up = up_on_screen(view);
+    let along = |h: f64| {
+        let (x, y) = view.apply((0.0, h));
+        x * up.0 + y * up.1
+    };
+    let (y0, y1) = (along(fog.heights.0), along(fog.heights.1));
     let c = fog.color;
     (
         [c.r, c.g, c.b, fog.desaturate as f32],
