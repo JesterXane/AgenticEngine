@@ -17,6 +17,7 @@
 //! - [`provenance`]: an asset's append-only log, and the list of model files with their licences.
 //! - [`sheet`]: a contact sheet's tiles, marks, tally and page. The server is xtask's.
 //! - [`color`]: OKLab and the ΔEOK distance, for the critics.
+//! - [`critic`]: the pixel critics: what an image measures, and which palette rules it breaks.
 //!
 //! Read by tools and tests only, never at runtime.
 
@@ -24,6 +25,7 @@ pub mod bible;
 pub mod check;
 pub mod color;
 pub mod comfy;
+pub mod critic;
 pub mod doc;
 pub mod job;
 pub mod layers;

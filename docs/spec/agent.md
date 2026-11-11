@@ -182,7 +182,26 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **Same bits everywhere, by design:** every step is libm or exact arithmetic. A golden hash over 4,096 colours was recorded from the native build; the WebAssembly run that would compare the two builds has not been made.
 - **My details:** the module's name and its function names; f64 throughout; building the table at first use and not as numbers in the source; the test tolerances.
 - **Tests:** `tests/oklab.rs`, written before the code and seen failing: 9 pass. They check the table against the transfer function bit for bit; white, black and every grey (Ottosson's table has D65 white at L 1.000, a 0.000, b 0.000); six colours against values worked in Node from the same constants, to 1e-11 (a second implementation, not a published table); blue's and yellow's lightness and chroma against CSS Color 4's `oklch(0.452 0.313 264.1)` and `oklch(0.968 0.211 109.8)`, which came from a summary of that page and are not confirmed word for word; the distance on a worked triangle; and the golden hash.
-- **Not here yet:** ΔEOK2 and ΔEOKr2 (they come with the calibration report, Q24), and every critic that uses this.
+- **`Metric::between(one, other)`** is the same distance for two colours already in OKLab, so a critic converts each colour once.
+- **Not here yet:** ΔEOK2 and ΔEOKr2 (they come with the calibration report, Q24).
+
+## The pixel critics (`critic`, wave 2)
+
+**Decided** (`DECISIONS.md`: Nov 10, "Track G wave 2, M15 the asset pipeline", Q23, Q24 and Q28; Nov 11, "Track G, M15 the pixel critics").
+- **Input:** RGBA8 bytes with straight alpha, as a PNG holds them. Every pixel counts by its alpha (Q28), added up as whole numbers, so a clear pixel counts for nothing whatever colour is under it.
+- **`pixel_stats(rgba)`** gives `PixelStats`: how much is visible (`weight`), `lightness_low` and `lightness_high` (OKLab lightness), `chroma_high`, and `pure_black` and `pure_white` (the share that is exactly `#000000` or `#ffffff`). `None` if nothing is visible.
+- **The extreme 1% is left out** of the lightness range and the chroma ceiling (the owner, Nov 11; `TRIM_PERCENT`). An end of the range is the first value at which more than 1% of what is visible has been passed, so strays that add up to exactly 1% are left out and anything more counts. The 1% is the builder's guess.
+- **`share_near(rgba, palette, near, metric)`** is the share of what is visible within `near` of any palette colour.
+- **`pixel_report(bible, target, rgba)`** measures an image and checks it against the rules that apply to `target` (its place, class and asset, through `Bible::resolve`): `share_within` with `near`, `lightness_range`, `max_chroma`, `no_pure_black` and `no_pure_white`. It returns the stats, the palette share if it could be measured, and a `check::Report`: a finding for every rule the image breaks and for every pending rule, in the bible's line order. Only an approved rule's finding fails.
+- **My details:**
+    - A tolerance widens its rule by that much: the share may be that far under, the lightness that far outside either end, the chroma that far over.
+    - The palette share is measured against the place's colour script when it has colours, and against the bible's palette otherwise.
+    - Pure black and white are exact matches and any visible amount counts, with no trim; a yes/no rule takes no tolerance (wave 1's loader).
+    - A pending rule reports what the image measured. A share rule with no `near` distance, or with no colours to measure against, reports that it wasn't measured and doesn't fail.
+    - Each distinct colour is converted to OKLab once.
+- **Tests:** `tests/pixel_critics.rs`, 15 pass, on made-up images of a few flat colours. They were written before the code and seen failing (the module didn't exist), but the code was written before that first run.
+- **Not run on a real image yet.** Nothing calls this module: reading a variant's PNG, recording a `critic` event in its log and showing the result on the contact sheet are the next step.
+- **Not here yet:** the alpha-halo critic (its own step, report only), the geometry critics, the near-duplicate check, the calibration report, and the figure-ground field (Q26).
 
 ## Models on the dev box (Nov 10)
 

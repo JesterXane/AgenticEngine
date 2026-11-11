@@ -44,7 +44,7 @@ impl Report {
 }
 
 /// The outcome a check of `record` gives: only approved rules fail.
-fn outcome(record: &Record) -> Outcome {
+pub(crate) fn outcome(record: &Record) -> Outcome {
     if record.status == Status::Approved {
         Outcome::Fail
     } else {

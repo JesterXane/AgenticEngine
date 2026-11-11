@@ -80,10 +80,15 @@ pub fn delta_e_ok(one: Oklab, other: Oklab) -> f64 {
 }
 
 impl Metric {
+    /// The distance between two colours already in OKLab, in this metric.
+    pub fn between(self, one: Oklab, other: Oklab) -> f64 {
+        match self {
+            Metric::DeltaEOk => delta_e_ok(one, other),
+        }
+    }
+
     /// The distance between two sRGB colours in this metric.
     pub fn distance(self, one: Srgb8, other: Srgb8) -> f64 {
-        match self {
-            Metric::DeltaEOk => delta_e_ok(Oklab::from_srgb8(one), Oklab::from_srgb8(other)),
-        }
+        self.between(Oklab::from_srgb8(one), Oklab::from_srgb8(other))
     }
 }
