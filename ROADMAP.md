@@ -106,6 +106,7 @@ Meat Grinder releases Oct 31, 2026. Items the research flagged for that launch a
     - **New:** a UI layer, on-screen controls, a first-person 2.5D view, perception and flocking, save slots and asset loading.
     - **Unchanged:** the remaining steps of those phases keep their order.
     - **Each module:** its own design questions, test-first, then its demo document.
+    - **Living Minds** (joined Nov 10; `DECISIONS.md`, "Living Minds joins track G"): the neural NPC module, from its spec, [Living Minds: Neural NPC System — Design Spec](https://claude.ai/artifact/W8QSgYd3GyWzWKi18WDSZr). Crates `engine-minds` and `engine-minds-nn`. Seven phases, 0 to 6, each ending at a gate with a showcase and the owner's sign-off. A game can use parts of it; harvest-1621 takes diner feelings, diner choices, and returning diners with word of mouth. Phase 0's 17 steps are in `DECISIONS.md`, "Living Minds Phase 0 plan" (approved Nov 10).
 - **3b-C, camera and depth I** (decided Nov 1; `docs/research/aaa-2d-features.md`, sections 4.7, 4.8, 4.11 A and D). After 3b-GI. Steps: (1) the pixel-art camera: an integer `Fit` mode with bars and nearest sampling per atlas, with goldens at integer scales; (2) position snapping and sub-pixel scrolling, with the fractional-scroll test that the output holds only source texels; (3) sharp-bilinear presentation for non-integer scales (Shovel Knight's 400x240 at 4.5x) and rotation of the finished low-resolution image; (4) perspective parallax layers: a depth per layer group under a perspective view, art-directed factors kept; (5) a rotating camera on `View`, carried through batching, motion blur and distortion; (6) reflections: a mirror node about a water line with gloss blur, and refraction presets on the distortion node. **Gate:** a pixel-art scene exact at 1x to 6x and clean at 4.5x; the diorama in perspective and rotated; a water line. Checklist traits 6, 14, 15, 21, 22. Then its demo document.
 - **3c, juice and effects:** particles, splats, shake, flash, slow motion, the spectacle kit. **Added Nov 1** (`docs/research/aaa-2d-features.md`, sections 4.4 and 4.5): sprite smears and trails for the WebGL2 tier; particles as emissive sources in the GI (with the flicker prototype, research prototype 2); GPU simulation on the native compute tier; distance-field collision for visual-only particles. Checklist traits 3, 16, 17. Then its demo document.
 - **3c-A, 2D animation** (decided Nov 1; `docs/research/aaa-2d-features.md`, section 4.16). After 3c. Steps: (1) flipbook clips on sprite nodes with frame events; (2) bones as scene nodes with sprite attachments; (3) sprite swap; (4) deterministic IK (two-bone, CCD, FABRIK) in the engine's math so gameplay may use it; (5) a state machine with blends between clips; (6) ink figures from Meat Grinder as the vector variant; (7) the pack tool's byte report for 1,000 frames against the iOS budget. **Gate:** a rigged and a flipbook character in the sample game with replay goldens. Checklist traits 18, 19. Then its demo document.
@@ -143,9 +144,9 @@ From the AAA 2D/2.5D research (`DECISIONS.md`, "AAA 2D/2.5D research checkpoint"
 
 ## Phase 4: Physics and behavior
 
-Port `engine/gore` (fix its README test command); platformer movement layer; hitboxes and hurtboxes; broadphase grid; decision systems and pathfinding; neural-net brain with offline training.
+Port `engine/gore` (fix its README test command); platformer movement layer; hitboxes and hurtboxes; broadphase grid; decision systems and pathfinding; ~~neural-net brain with offline training~~ (replaced Nov 10 by Living Minds, on track G: `DECISIONS.md`, "Living Minds joins track G").
 
-**Gate:** a trained NPC clears a test level.
+**Gate:** ~~a trained NPC clears a test level~~ Living Minds has its own gates, in its spec.
 
 ## Phase 5: First new game
 
