@@ -175,3 +175,94 @@ fn a_handle_sends_from_another_thread() {
     service.serve(&mut world, &clock);
     assert_eq!(ticket.wait(), Ok(r#"{"from":"thread"}"#.to_owned()));
 }
+
+/// A job of `pieces` pieces, each taking `ns` of the fake clock; done, it answers "done".
+struct Pieces {
+    clock: FakeClock,
+    left: u32,
+    ns: u64,
+}
+
+impl engine_ecs_agent::Job for Pieces {
+    fn advance(
+        &mut self,
+        keep_going: &mut dyn FnMut() -> bool,
+    ) -> Option<Result<String, AgentError>> {
+        loop {
+            self.clock.0.set(self.clock.0.get() + self.ns);
+            self.left -= 1;
+            if self.left == 0 {
+                return Some(Ok("done".to_owned()));
+            }
+            if !keep_going() {
+                return None;
+            }
+        }
+    }
+}
+
+/// `test.slow`, and `test.job`: a later op whose job takes `pieces` pieces of 0.9 ms each.
+fn service_with_jobs(clock: &FakeClock) -> Service {
+    let mut service = service(clock);
+    let job_clock = clock.clone();
+    service.register(
+        "test.job",
+        Op::later(move |_, params: &Json| {
+            let pieces = params.get("pieces").and_then(Json::as_u64).unwrap_or(1);
+            Ok(Box::new(Pieces {
+                clock: job_clock.clone(),
+                left: u32::try_from(pieces).unwrap(),
+                ns: 900_000,
+            }) as Box<dyn engine_ecs_agent::Job>)
+        }),
+    );
+    service
+}
+
+#[test]
+fn a_later_op_answers_when_its_job_is_done_and_others_are_served_meanwhile() {
+    let clock = FakeClock::default();
+    let mut service = service_with_jobs(&clock);
+    let handle = service.handle();
+    let job = handle.send("test.job", r#"{"pieces": 5}"#);
+    let mut world = World::new();
+    service.serve(&mut world, &clock);
+    assert_eq!(
+        job.try_take(),
+        None,
+        "five pieces of 0.9 ms don't fit a 2 ms frame"
+    );
+    // A request sent while the job runs is answered in the next frame, not after the job.
+    let read = handle.send("test.slow", r#"{"n": 7}"#);
+    service.serve(&mut world, &clock);
+    assert_eq!(read.try_take(), Some(Ok(r#"{"n":7}"#.to_owned())));
+    let mut frames = 2;
+    let answer = loop {
+        if let Some(answer) = job.try_take() {
+            break answer;
+        }
+        service.serve(&mut world, &clock);
+        frames += 1;
+        assert!(frames < 10, "the job never finished");
+    };
+    assert_eq!(answer, Ok("done".to_owned()));
+    // No frame ran past its budget by more than the one piece that crossed it.
+    for frame in service.frames() {
+        assert!(frame.used_ns <= 2_000_000 + 900_000, "{frame:?}");
+    }
+}
+
+#[test]
+fn a_job_moves_a_piece_a_frame_even_when_requests_use_the_budget() {
+    let clock = FakeClock::default();
+    let mut service = service_with_jobs(&clock);
+    let handle = service.handle();
+    let job = handle.send("test.job", r#"{"pieces": 3}"#);
+    let mut world = World::new();
+    for _ in 0..3 {
+        // A request that uses the whole budget, every frame.
+        handle.send("test.slow", r#"{"ns": 2500000}"#);
+        service.serve(&mut world, &clock);
+    }
+    assert_eq!(job.try_take(), Some(Ok("done".to_owned())));
+}

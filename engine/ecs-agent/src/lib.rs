@@ -177,8 +177,28 @@ pub struct OpContext<'a> {
     pub who: String,
 }
 
-/// The body of an operation.
-type Run = Box<dyn FnMut(&mut OpContext<'_>, &Json) -> Result<String, AgentError>>;
+/// Work an operation hands back to finish in later frames (`DECISIONS.md`, "ECS Phases 3 to 7 gate
+/// answers"): the service advances it with what's left of each frame's budget, a piece at least, while
+/// other requests go on being served, and sends its answer once it's done.
+pub trait Job {
+    /// More of the work, while `keep_going` says to; the answer once it's done, then `None`.
+    fn advance(
+        &mut self,
+        keep_going: &mut dyn FnMut() -> bool,
+    ) -> Option<Result<String, AgentError>>;
+}
+
+/// The body of an operation: an answer now, or a job that answers later.
+enum Run {
+    Now(Box<dyn FnMut(&mut OpContext<'_>, &Json) -> Result<String, AgentError>>),
+    Later(Box<dyn FnMut(&mut OpContext<'_>, &Json) -> Result<Box<dyn Job>, AgentError>>),
+}
+
+/// What running an operation gave: its answer, or a job to finish it.
+enum Outcome {
+    Now(Result<String, AgentError>),
+    Later(Box<dyn Job>),
+}
 
 /// One operation: its params as parsed JSON in, its result as JSON text out, and the scope it needs.
 pub struct Op {
@@ -192,7 +212,17 @@ impl Op {
         run: impl FnMut(&mut OpContext<'_>, &Json) -> Result<String, AgentError> + 'static,
     ) -> Op {
         Op {
-            run: Box::new(run),
+            run: Run::Now(Box::new(run)),
+            scope: Scope::Read,
+        }
+    }
+
+    /// A read operation whose answer comes from a [`Job`] the service finishes in later frames.
+    pub fn later(
+        start: impl FnMut(&mut OpContext<'_>, &Json) -> Result<Box<dyn Job>, AgentError> + 'static,
+    ) -> Op {
+        Op {
+            run: Run::Later(Box::new(start)),
             scope: Scope::Read,
         }
     }
@@ -379,13 +409,32 @@ pub struct ServeReport {
 /// How many frames' reports the service keeps.
 pub const FRAMES_KEPT: usize = 600;
 
-/// The agent service: its operations, its inbox and its frames' reports.
+/// The agent service: its operations, its inbox, its running jobs and its frames' reports.
 pub struct Service {
     config: AgentConfig,
     state: AgentState,
     ops: BTreeMap<String, Op>,
     inbox: Inbox,
+    jobs: VecDeque<Running>,
     frames: VecDeque<ServeReport>,
+}
+
+/// A job in progress, and what its answer is for.
+struct Running {
+    job: Box<dyn Job>,
+    then: Then,
+}
+
+enum Then {
+    /// The answer to the request that started it.
+    Reply(Sender<Result<String, AgentError>>),
+    /// A session's commit waiting to be asked about: the dry run's diff becomes the approval's
+    /// summary.
+    Approval {
+        pending: Pending,
+        who: String,
+        asked_ns: u64,
+    },
 }
 
 impl std::fmt::Debug for Service {
@@ -406,6 +455,7 @@ impl Service {
             state: AgentState::default(),
             ops: BTreeMap::new(),
             inbox,
+            jobs: VecDeque::new(),
             frames: VecDeque::new(),
         }
     }
@@ -528,11 +578,22 @@ impl Service {
                 self.ask(world, pending, &who, began);
                 continue;
             }
-            let answer = self.answer(world, phases, &pending.op, &pending.params, began, who);
             // An agent that stopped waiting isn't an error here.
-            let _ = pending.reply.send(answer);
+            match self.answer(world, phases, &pending.op, &pending.params, began, who) {
+                Ok(Outcome::Now(answer)) => {
+                    let _ = pending.reply.send(answer);
+                }
+                Ok(Outcome::Later(job)) => self.jobs.push_back(Running {
+                    job,
+                    then: Then::Reply(pending.reply),
+                }),
+                Err(error) => {
+                    let _ = pending.reply.send(Err(error));
+                }
+            }
             report.served += 1;
         }
+        self.run_jobs(clock, began);
         report.used_ns = clock.now_ns().saturating_sub(began);
         report.over_budget_ns = report.used_ns.saturating_sub(self.config.budget_ns);
         report.waiting = lock(&self.inbox).inbox.len();
@@ -541,6 +602,54 @@ impl Service {
             self.frames.pop_front();
         }
         report
+    }
+
+    /// Advances running jobs, oldest first, with what's left of the frame's budget: the first a piece
+    /// at least, however much the requests used, so a busy inbox can't starve a job.
+    fn run_jobs(&mut self, clock: &dyn Clock, began: u64) {
+        let budget = self.config.budget_ns;
+        let mut first = true;
+        while let Some(mut running) = self.jobs.pop_front() {
+            if !first && clock.now_ns().saturating_sub(began) >= budget {
+                self.jobs.push_front(running);
+                return;
+            }
+            first = false;
+            let mut keep_going = || clock.now_ns().saturating_sub(began) < budget;
+            match running.job.advance(&mut keep_going) {
+                // It stopped for the budget.
+                None => {
+                    self.jobs.push_front(running);
+                    return;
+                }
+                Some(result) => self.finish_job(running.then, result),
+            }
+        }
+    }
+
+    /// Sends a finished job's answer, size-checked as any answer is, or files the approval it was for.
+    fn finish_job(&mut self, then: Then, result: Result<String, AgentError>) {
+        match then {
+            Then::Reply(reply) => {
+                let limit = self.config.limits.response_bytes;
+                let result = result.and_then(|answer| {
+                    if answer.len() > limit {
+                        Err(AgentError::ResponseTooLarge {
+                            limit,
+                            size: answer.len(),
+                        })
+                    } else {
+                        Ok(answer)
+                    }
+                });
+                let _ = reply.send(result);
+            }
+            Then::Approval {
+                pending,
+                who,
+                asked_ns,
+            } => self.file_approval(pending, &who, result.ok(), asked_ns),
+        }
     }
 
     /// Refuses approvals unanswered for the configured time.
@@ -585,17 +694,32 @@ impl Service {
         }
     }
 
-    /// Files a request for the person's answer, with a summary from a dry run when it's a commit.
+    /// Asks the person about a request. A commit is asked once a dry run of it, built over frames as a
+    /// job, gives its summary; anything else is asked now.
     fn ask(&mut self, world: &mut World, pending: Pending, who: &str, now_ns: u64) {
-        let scope = self.ops.get(&pending.op).map_or(Scope::Read, |op| op.scope);
-        let diff = if pending.op == "tx.commit" {
-            json::parse(&pending.params)
+        if pending.op == "tx.commit" {
+            let job = json::parse(&pending.params)
                 .ok()
                 .and_then(|p| p.get("edits").cloned())
-                .and_then(|edits| world.preview_edits(&edits).ok())
-        } else {
-            None
-        };
+                .and_then(|edits| world.start_preview(&edits).ok());
+            if let Some(job) = job {
+                self.jobs.push_back(Running {
+                    job: Box::new(tx::Preview(job)),
+                    then: Then::Approval {
+                        pending,
+                        who: who.to_owned(),
+                        asked_ns: now_ns,
+                    },
+                });
+                return;
+            }
+        }
+        self.file_approval(pending, who, None, now_ns);
+    }
+
+    /// Files a request for the person's answer, with a summary from its dry run's diff if it has one.
+    fn file_approval(&mut self, pending: Pending, who: &str, diff: Option<String>, now_ns: u64) {
+        let scope = self.ops.get(&pending.op).map_or(Scope::Read, |op| op.scope);
         let summary = match &diff {
             Some(diff) => access::summarize(&pending.op, who, diff),
             None => format!("{who} asks to {}", pending.op),
@@ -654,7 +778,7 @@ impl Service {
         params: &str,
         now_ns: u64,
         who: String,
-    ) -> Result<String, AgentError> {
+    ) -> Result<Outcome, AgentError> {
         let limits = self.config.limits;
         if params.len() > limits.request_bytes {
             return Err(AgentError::RequestTooLarge {
@@ -683,13 +807,16 @@ impl Service {
             now_ns,
             who,
         };
-        let result = (run.run)(&mut context, &params)?;
+        let result = match &mut run.run {
+            Run::Now(run) => run(&mut context, &params)?,
+            Run::Later(start) => return Ok(Outcome::Later(start(&mut context, &params)?)),
+        };
         if result.len() > limits.response_bytes {
             return Err(AgentError::ResponseTooLarge {
                 limit: limits.response_bytes,
                 size: result.len(),
             });
         }
-        Ok(result)
+        Ok(Outcome::Now(Ok(result)))
     }
 }

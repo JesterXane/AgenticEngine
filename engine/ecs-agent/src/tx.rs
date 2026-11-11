@@ -4,7 +4,7 @@
 //! diff; `tx.undo` reverts the newest commit not yet undone, refusing if what it touched has changed
 //! since; `tx.journal` lists the journal, newest first.
 
-use crate::{AgentError, Op, Scope, Service};
+use crate::{AgentError, Job, Op, Scope, Service};
 use engine_ecs::edit::{EditError, EditRecord};
 use engine_ecs::json::{Json, quote};
 use engine_ecs::snapshot::{SnapshotConfig, Snapshots};
@@ -101,15 +101,31 @@ pub(crate) fn commit(
     Ok(answer)
 }
 
+/// A dry run built over frames (`DECISIONS.md`, "ECS Phases 3 to 7 gate answers"): `tx.preview`'s
+/// answer, and the summary a session's commit is asked about.
+pub(crate) struct Preview(pub(crate) engine_ecs::edit::PreviewJob);
+
+impl Job for Preview {
+    fn advance(
+        &mut self,
+        keep_going: &mut dyn FnMut() -> bool,
+    ) -> Option<Result<String, AgentError>> {
+        self.0
+            .advance(keep_going)
+            .map(|done| done.map_err(|e| edit_failed(&e)))
+    }
+}
+
 /// Adds `tx.preview`, `tx.commit`, `tx.undo` and `tx.journal` to a service.
 pub fn register_tx(service: &mut Service) {
     service.register(
         "tx.preview",
-        Op::new(|context, params| {
-            context
+        Op::later(|context, params| {
+            let job = context
                 .world
-                .preview_edits(edits(params)?)
-                .map_err(|e| edit_failed(&e))
+                .start_preview(edits(params)?)
+                .map_err(|e| edit_failed(&e))?;
+            Ok(Box::new(Preview(job)) as Box<dyn Job>)
         }),
     );
     service.register(
