@@ -398,3 +398,275 @@ fn the_deepest_chain_of_deaths_still_finds_its_life() {
     let p = particle_in(&chain, &levels, 0, 100.5).expect("born at 100 from the root of 92");
     assert!(close(p.life, 0.5));
 }
+
+// Collision and splats (`DECISIONS.md`, "3c step 4, collision and splats").
+
+use engine_render::particles::{Collide, Response};
+
+/// A dot falling from the origin under gravity 10, one slot born every 3 s living 3 s, onto a
+/// floor at y 5: it lands at 1 s at 10 units a second.
+fn faller(collide: Collide) -> Emitter {
+    Emitter {
+        gravity: (0.0, 10.0),
+        collide: Some(collide),
+        ..Emitter::new(31, 1.0 / 3.0, 3.0)
+    }
+}
+
+fn floor(response: Response) -> Collide {
+    Collide {
+        response,
+        splat: 0.1,
+        ..Collide::floor(5.0)
+    }
+}
+
+#[test]
+fn collisions_are_checked() {
+    assert_eq!(faller(floor(Response::Stop)).check(), Ok(()));
+    let bad = [
+        Collide {
+            normal: (0.0, 0.0),
+            ..Collide::floor(5.0)
+        },
+        Collide {
+            point: (f64::NAN, 0.0),
+            ..Collide::floor(5.0)
+        },
+        Collide {
+            splat: -1.0,
+            ..Collide::floor(5.0)
+        },
+        floor(Response::Bounce {
+            restitution: 1.5,
+            friction: 0.0,
+        }),
+        floor(Response::Bounce {
+            restitution: 0.5,
+            friction: -0.1,
+        }),
+    ];
+    for c in bad {
+        assert!(faller(c).check().is_err(), "{c:?}");
+    }
+}
+
+#[test]
+fn a_falling_particle_stops_on_the_floor_and_flattens() {
+    let e = faller(floor(Response::Stop));
+    let p = particle_at(&e, 0, 0.5).unwrap();
+    assert!(close(p.position.1, 1.25) && p.splat.is_none(), "{p:?}");
+    let p = particle_at(&e, 0, 2.0).unwrap();
+    assert!(
+        close(p.position.0, 0.0) && close(p.position.1, 5.0),
+        "{p:?}"
+    );
+    assert_eq!(p.velocity, (0.0, 0.0));
+    assert!(close(p.life, 2.0 / 3.0), "it keeps fading over its life");
+    let s = p.splat.expect("a splat");
+    // It hit at 10 a second straight down: stretched along the floor by 10 × 0.1.
+    assert!(
+        close(s.along.0.abs(), 1.0) && close(s.along.1, 0.0),
+        "{s:?}"
+    );
+    assert!(close(s.stretch, 1.0));
+    let (length, width) = s.extent(4.0);
+    assert!(close(length, 5.0) && close(width, 16.0 / 5.0), "area kept");
+}
+
+#[test]
+fn drag_finds_the_hit_by_bisection() {
+    // Thrown down at 20 with drag 1: y = 20 (1 − e^−t) reaches 10 at t = ln 2.
+    let e = Emitter {
+        velocity: (0.0, 20.0),
+        drag: 1.0,
+        collide: Some(Collide::floor(10.0)),
+        ..Emitter::new(32, 1.0 / 3.0, 3.0)
+    };
+    let hit = std::f64::consts::LN_2;
+    let before = particle_at(&e, 0, hit - 0.01).unwrap();
+    assert!(before.splat.is_none() && before.position.1 < 10.0);
+    let after = particle_at(&e, 0, hit + 0.01).unwrap();
+    assert!(
+        after.splat.is_some() && close(after.position.1, 10.0),
+        "{after:?}"
+    );
+    // Its impact speed, 10, to within the bisection's steps, × the floor's 0.02 s.
+    let s = after.splat.unwrap();
+    assert!((s.stretch - 10.0 * 0.02).abs() < 1e-5, "{s:?}");
+}
+
+#[test]
+fn a_bounce_reflects_once_and_the_next_hit_stops() {
+    // Thrown along x at 10: lands at 1 s at (10, 5) moving (10, 10), bounces with half its
+    // speed into the floor, (10, -5), and lands again 1 s later at (20, 5).
+    let bounce = |friction| Emitter {
+        velocity: (10.0, 0.0),
+        ..faller(floor(Response::Bounce {
+            restitution: 0.5,
+            friction,
+        }))
+    };
+    let e = bounce(0.0);
+    let p = particle_at(&e, 0, 1.5).unwrap();
+    assert!(
+        close(p.position.0, 15.0) && close(p.position.1, 3.75),
+        "{p:?}"
+    );
+    assert!(
+        close(p.velocity.0, 10.0) && close(p.velocity.1, 0.0),
+        "{p:?}"
+    );
+    assert!(p.splat.is_none(), "a bounce isn't a splat");
+    let p = particle_at(&e, 0, 2.5).unwrap();
+    assert!(
+        close(p.position.0, 20.0) && close(p.position.1, 5.0),
+        "{p:?}"
+    );
+    let s = p.splat.expect("stopped by the second hit");
+    assert!(close(s.stretch, 0.1 * 125f64.sqrt()));
+    assert!(s.along.0 > 0.99, "along its slide: {s:?}");
+    // Friction takes half the speed along the floor at the bounce.
+    let p = particle_at(&bounce(0.5), 0, 1.5).unwrap();
+    assert!(
+        close(p.position.0, 12.5) && close(p.velocity.0, 5.0),
+        "{p:?}"
+    );
+}
+
+#[test]
+fn a_particle_born_behind_its_plane_never_hits_it() {
+    // The floor's normal faces up (−y); a dot born below it at y 0 falls on through.
+    let e = faller(Collide::floor(-5.0));
+    let p = particle_at(&e, 0, 2.0).unwrap();
+    assert!(close(p.position.1, 20.0) && p.splat.is_none(), "{p:?}");
+}
+
+#[test]
+fn any_line_is_a_plane() {
+    // A wall at x 10 facing −x (its normal needn't be unit length), met at 1 s by a dot moving
+    // at (10, 0).
+    let wall = Collide {
+        point: (10.0, 3.0),
+        normal: (-2.0, 0.0),
+        ..Collide::floor(0.0)
+    };
+    let e = Emitter {
+        velocity: (10.0, 0.0),
+        collide: Some(wall),
+        ..Emitter::new(33, 1.0 / 3.0, 3.0)
+    };
+    let p = particle_at(&e, 0, 1.5).unwrap();
+    assert!(
+        close(p.position.0, 10.0) && close(p.position.1, 0.0),
+        "{p:?}"
+    );
+    let s = p.splat.unwrap();
+    assert!(
+        close(s.along.0, 0.0) && close(s.along.1.abs(), 1.0),
+        "along the wall: {s:?}"
+    );
+}
+
+fn splash(count: u32, life: f64) -> Emitter {
+    Emitter {
+        burst: Some(Burst {
+            trigger: Trigger::Hit,
+            count,
+            inherit_velocity: 1.0,
+            inherit_color: false,
+        }),
+        ..Emitter::new(34, 1.0, life)
+    }
+}
+
+#[test]
+fn a_hit_bursts_where_and_when_its_parent_lands() {
+    let chain = [splash(2, 0.5), faller(floor(Response::Stop))];
+    let levels = plan(&chain).unwrap();
+    // A hit can come any time in the parent's 3 s life: 2 copies of its 3 s period.
+    assert_eq!((levels[0].copies, levels[0].slots), (2, 4));
+    for slot in 0..2 {
+        let p = particle_in(&chain, &levels, slot, 1.25).expect("a splash from slot 0");
+        assert!(
+            close(p.position.0, 0.0) && close(p.position.1, 5.0),
+            "{p:?}"
+        );
+        assert!(close(p.life, 0.5));
+        assert_eq!(p.velocity, (0.0, 0.0), "a stopped parent gives no velocity");
+    }
+    assert_eq!(particle_in(&chain, &levels, 0, 0.9), None, "not landed yet");
+    assert_eq!(particle_in(&chain, &levels, 0, 1.6), None, "lived out");
+    // A bouncing parent gives its splash the velocity it leaves with.
+    let bouncer = faller(floor(Response::Bounce {
+        restitution: 0.5,
+        friction: 0.0,
+    }));
+    let chain = [splash(1, 0.5), bouncer];
+    let levels = plan(&chain).unwrap();
+    let p = particle_in(&chain, &levels, 0, 1.0 + 1e-9).unwrap();
+    assert!((p.velocity.1 + 5.0).abs() < 1e-6, "{p:?}");
+}
+
+#[test]
+fn a_parent_that_never_hits_bursts_nothing() {
+    let free = Emitter {
+        gravity: (0.0, 10.0),
+        ..Emitter::new(31, 1.0 / 3.0, 3.0)
+    };
+    let high = faller(Collide::floor(500.0));
+    for parent in [free, high] {
+        let chain = [splash(2, 0.5), parent];
+        let levels = plan(&chain).unwrap();
+        for step in 0..200 {
+            let t = step as f64 * 0.05;
+            for slot in 0..levels[0].slots {
+                assert_eq!(particle_in(&chain, &levels, slot, t), None, "{t}");
+            }
+        }
+    }
+}
+
+#[test]
+fn hit_bursts_follow_one_another_in_each_slot() {
+    // Parents with spread lives and directions land at different times; every splash slot is
+    // in one life at most, and each landing's splash is found.
+    let parent = Emitter {
+        rate: 2.0,
+        velocity: (0.0, -6.0),
+        spread: 0.8,
+        speed_spread: 0.5,
+        life_spread: 0.3,
+        ..faller(floor(Response::Stop))
+    };
+    let chain = [splash(1, 0.4), parent];
+    let levels = plan(&chain).unwrap();
+    let mut found = 0;
+    for step in 0..600 {
+        let t = step as f64 * 0.0173;
+        for slot in 0..levels[0].slots {
+            if let Some(p) = particle_in(&chain, &levels, slot, t) {
+                assert!((0.0..1.0).contains(&p.life), "slot {slot} at {t}");
+                assert!(close(p.position.1, 5.0), "born on the floor: {p:?}");
+                found += 1;
+            }
+        }
+        // Every parent that landed within the splash's life of `t` has its splash drawn.
+        for s in 0..levels[1].slots {
+            let (Some(now), Some(then)) = (
+                particle_at(&parent, s, t),
+                particle_at(&parent, s, t - 0.39),
+            ) else {
+                continue;
+            };
+            if now.splat.is_some() && then.splat.is_none() {
+                let seen = (0..levels[0].slots).any(|c| {
+                    particle_in(&chain, &levels, c, t)
+                        .is_some_and(|p| close(p.position.0, now.position.0))
+                });
+                assert!(seen, "parent slot {s} landed by {t} with no splash");
+            }
+        }
+    }
+    assert!(found > 0);
+}

@@ -184,6 +184,9 @@ pub struct Sprite {
 
 /// What a node draws.
 #[derive(Clone, Copy, Debug, PartialEq)]
+// Visuals are `Copy` values the scene stores inline; an emitter is the largest, and boxing it
+// would end that.
+#[allow(clippy::large_enum_variant)]
 pub enum Visual {
     /// Nothing: a node that only carries a transform for its children.
     Group,

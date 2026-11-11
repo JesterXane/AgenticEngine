@@ -81,6 +81,37 @@ always-running slots, and particles in their emitter's space.
   bursting where shells die, embers where sparks die) and compares each particle with the CPU
   reference.
 
+## Collision and splats (3c step 4)
+
+`DECISIONS.md`, "3c step 4, collision and splats".
+
+- **`Emitter::collide: Option<Collide>`:** `Collide { point, normal, response, splat }`, a line
+  through `point` facing `normal` (any length but 0) in the emitter's space, so it moves with the
+  node. `Collide::floor(y)` faces up (normal (0, −1)), stops, and splats by 0.02 s. `check()`:
+  finite, a normal that isn't 0, a splat of at least 0, and a bounce's fractions 0 to 1.
+- **Who hits:** a particle born on the plane's front, or less than `HIT_SLACK` (0.001) behind it,
+  clamped onto it; one born further behind never hits. The wobble's sway is left out of the hit
+  and stops there.
+- **The first hit** (`first_hit`): the plane distance is d(t) = d0 + a·F + b·G (a the speed
+  towards the normal, b the gravity along it, F and G the motion's terms). Without drag it's
+  the smallest positive root of d0 + a t + b t² / 2, its two roots found without cancelling.
+  With drag, d's slope changes sign at most once, so the root is bracketed where d falls and
+  found by `HIT_STEPS` (24) halvings, the same on the CPU and in the shader. A hit past the
+  life's end is none.
+- **`Response::Stop`:** the particle is pinned where it hit, moved exactly onto the plane, with
+  no velocity and a `Splat` for the rest of its life. **`Response::Bounce { restitution,
+  friction }`:** the speed into the plane is reversed × restitution and the speed along it ×
+  (1 − friction); it flies on from the hit, and its next hit stops it.
+- **The splat** (`Particle::splat`): `along` the plane, the way it slid (the plane's own
+  direction when it hit straight on), and `stretch`, its impact speed × `splat`.
+  `Splat::extent(size)` is its length, size + stretch, and its width, size² over the length, so
+  its area stays. Size and colour keep changing over its life.
+- **`Trigger::Hit`:** a burst where the parent first hits (its bounce, for a bouncer), with the
+  velocity it leaves with (none for a stop). Its plan treats the hit like a death that can come
+  anywhere in the parent's life: jitter is the parent's longest life. A parent life with no hit
+  leaves its children's life absent: the slot is empty then, and the absent life keeps its
+  parent's birth so the search still finds lives in order.
+
 ## Drawing (step 2)
 
 - **`Visual::Particles(Emitter)`**, a node's visual: its particles in its space. Batching gives one
@@ -117,4 +148,6 @@ always-running slots, and particles in their emitter's space.
 `tests/gpu.rs`, `particles_draw_where_their_closed_form_puts_them` (step 2), and `tests/particles.rs` (written, not yet run, by the owner's rule): slots and the cap, the checks,
 the hash, slot births and lives, motion in closed form with and without drag, spread and speed
 bounds, spawn areas, size and colour over life, the wobble's sway, and the same seed and time
-giving the same particles.
+giving the same particles; for collision (3c step 4): the checks, a stop and its splat, the hit
+with drag, a bounce and friction, a particle born behind its plane, a slanted plane, and hit
+bursts (where and when, none without a hit, lives in turn).

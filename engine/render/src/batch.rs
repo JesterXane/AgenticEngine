@@ -458,6 +458,7 @@ pub fn emitter_texels(
                 None => 0,
                 Some(Trigger::Birth) => 1,
                 Some(Trigger::Death) => 2,
+                Some(Trigger::Hit) => 3,
             },
             emitter.burst.map_or(0, |b| b.count),
         ],

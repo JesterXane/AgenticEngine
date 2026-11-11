@@ -55,6 +55,90 @@ pub enum Trigger {
     Birth,
     /// Where and when the parent dies.
     Death,
+    /// Where and when the parent first hits its plane (`DECISIONS.md`, "3c step 4, collision and
+    /// splats"), with the velocity it leaves with: none for a stop. A parent that never hits in
+    /// a life bursts nothing then.
+    Hit,
+}
+
+/// What a particle does when it hits its emitter's plane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Response {
+    /// It stops there and becomes a splat for the rest of its life.
+    Stop,
+    /// It bounces once: the speed into the plane reversed × `restitution` (0 to 1), the speed
+    /// along it × (1 − `friction`) (0 to 1). Its next hit stops it.
+    Bounce { restitution: f64, friction: f64 },
+}
+
+/// An emitter's plane (`DECISIONS.md`, "3c step 4, collision and splats"): a line through
+/// `point` facing `normal` (any length but 0), in the emitter's space. Particles born on its
+/// front stop or bounce where they first meet it; those born behind it never do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Collide {
+    pub point: (f64, f64),
+    pub normal: (f64, f64),
+    pub response: Response,
+    /// How much a splat flattens: its length along the plane grows by its impact speed ×
+    /// `splat` seconds, its width shrinking to keep its area (at least 0).
+    pub splat: f64,
+}
+
+impl Collide {
+    /// A floor at height `y` (particles above it, at smaller y), stopping them with a splat of
+    /// 0.02 s.
+    pub fn floor(y: f64) -> Collide {
+        Collide {
+            point: (0.0, y),
+            normal: (0.0, -1.0),
+            response: Response::Stop,
+            splat: 0.02,
+        }
+    }
+
+    /// Finite numbers, a normal that isn't 0, fractions 0 to 1 and a splat of at least 0.
+    pub fn check(&self) -> Result<(), String> {
+        let pair = |v: (f64, f64)| v.0.is_finite() && v.1.is_finite();
+        let unit = |v: f64| (0.0..=1.0).contains(&v);
+        if !(pair(self.point) && pair(self.normal)) || self.normal == (0.0, 0.0) {
+            return Err("a particle plane needs a finite point and a normal that isn't 0".into());
+        }
+        if !(self.splat.is_finite() && self.splat >= 0.0) {
+            return Err(format!("a splat must be at least 0, not {}", self.splat));
+        }
+        if let Response::Bounce {
+            restitution,
+            friction,
+        } = self.response
+            && !(unit(restitution) && unit(friction))
+        {
+            return Err("a bounce's restitution and friction must be 0 to 1".into());
+        }
+        Ok(())
+    }
+}
+
+/// How a stopped particle lies on its plane: `along` the plane (a unit direction, the way it
+/// was sliding, or the plane's own when it hit straight on) and `stretch`, its impact speed ×
+/// [`Collide::splat`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Splat {
+    pub along: (f64, f64),
+    pub stretch: f64,
+}
+
+impl Splat {
+    /// Its length along the plane and width across it for a particle `size` across: the
+    /// length grows by the stretch and the width shrinks to keep the area.
+    pub fn extent(&self, size: f64) -> (f64, f64) {
+        let length = size + self.stretch;
+        let width = if length > 0.0 {
+            size * size / length
+        } else {
+            0.0
+        };
+        (length, width)
+    }
 }
 
 /// A sub-emitter's burst (`DECISIONS.md`, "3c step 3, sub-emitters"): `count` children for each
@@ -106,6 +190,9 @@ pub struct Emitter {
     /// A sub-emitter's burst: its particles come from its parent emitter's (the emitter node it
     /// is a child of), and its own rate is ignored. None for an emitter of its own.
     pub burst: Option<Burst>,
+    /// A plane its particles stop or bounce on (`DECISIONS.md`, "3c step 4, collision and
+    /// splats"). None for none.
+    pub collide: Option<Collide>,
 }
 
 impl Emitter {
@@ -131,6 +218,7 @@ impl Emitter {
             streak: 0.0,
             gi: 0.0,
             burst: None,
+            collide: None,
         }
     }
 
@@ -194,7 +282,12 @@ impl Emitter {
         if let Some(b) = self.burst
             && !(b.count >= 1 && unit(b.inherit_velocity))
         {
-            return Err("a burst needs at least 1 child and an inherited velocity of 0 to 1".into());
+            return Err(
+                "a burst needs at least 1 child and an inherited velocity of 0 to 1".into(),
+            );
+        }
+        if let Some(c) = self.collide {
+            c.check()?;
         }
         match self.spawn {
             Spawn::Point => {}
@@ -216,6 +309,8 @@ pub struct Particle {
     pub size: f64,
     /// Colour and alpha, premultiplied as [`Color`] holds them.
     pub color: Color,
+    /// Once it has stopped on its plane, how it lies there; none before.
+    pub splat: Option<Splat>,
 }
 
 /// A 32-bit hash of four words, the same on the CPU and in the shader (`lowbias32`-style mixing).
@@ -268,7 +363,12 @@ pub fn plan(chain: &[Emitter]) -> Result<Vec<Level>, String> {
             bursts.len()
         ));
     }
-    let lives = |e: &Emitter| (e.life * (1.0 - e.life_spread), e.life * (1.0 + e.life_spread));
+    let lives = |e: &Emitter| {
+        (
+            e.life * (1.0 - e.life_spread),
+            e.life * (1.0 + e.life_spread),
+        )
+    };
     let (life_min, life_max) = lives(root);
     let slots = root.slots();
     let mut levels = vec![Level {
@@ -284,10 +384,12 @@ pub fn plan(chain: &[Emitter]) -> Result<Vec<Level>, String> {
         };
         let parent = *levels.last().unwrap();
         let (life_min, life_max) = lives(e);
-        // A death can come as much as the parent's spread of lives sooner after the one before.
+        // A death can come as much as the parent's spread of lives sooner after the one before;
+        // a hit, anywhere in the parent's life.
         let jitter = match b.trigger {
             Trigger::Birth => 0.0,
             Trigger::Death => parent.life_max - parent.life_min,
+            Trigger::Hit => parent.life_max,
         };
         let copies = ((life_max + jitter) / parent.spacing).ceil().max(1.0);
         let slots = b.count as f64 * parent.slots as f64 * copies;
@@ -316,6 +418,10 @@ struct Life {
     slot: u32,
     occurrence: i64,
     life: f64,
+    /// False for a hit burst's life whose parent never hit then (or whose own parent's life was
+    /// absent): the slot is empty for it. Its `birth` is then its parent's, which keeps the
+    /// slot's lives in order for the search.
+    present: bool,
     /// Where its parent was, its parent's velocity × the inherited share, and the colour it
     /// multiplies by.
     from: Option<Inherited>,
@@ -342,6 +448,7 @@ fn life_of(chain: &[Emitter], levels: &[Level], slot: u32, occurrence: i64) -> L
             slot,
             occurrence,
             life,
+            present: true,
             from: None,
         };
     };
@@ -351,9 +458,13 @@ fn life_of(chain: &[Emitter], levels: &[Level], slot: u32, occurrence: i64) -> L
     let (s, c) = (rest % parent_slots, rest / parent_slots);
     let m = c as i64 + occurrence * levels[0].copies as i64;
     let parent = life_of(&chain[1..], &levels[1..], s, m);
-    let age = match b.trigger {
-        Trigger::Birth => 0.0,
-        Trigger::Death => parent.life,
+    let (age, present) = match b.trigger {
+        Trigger::Birth => (0.0, parent.present),
+        Trigger::Death => (parent.life, parent.present),
+        Trigger::Hit => match hit_age(&chain[1], &parent).filter(|_| parent.present) {
+            Some(t) => (t, true),
+            None => (0.0, false),
+        },
     };
     let then = state(&chain[1], &parent, age);
     let v = b.inherit_velocity;
@@ -362,6 +473,7 @@ fn life_of(chain: &[Emitter], levels: &[Level], slot: u32, occurrence: i64) -> L
         slot,
         occurrence,
         life,
+        present,
         from: Some(Inherited {
             place: then.position,
             velocity: (then.velocity.0 * v, then.velocity.1 * v),
@@ -370,18 +482,97 @@ fn life_of(chain: &[Emitter], levels: &[Level], slot: u32, occurrence: i64) -> L
     }
 }
 
-/// `e`'s particle in life `l`, `age` seconds into it (0 to its life).
-fn state(e: &Emitter, l: &Life, age: f64) -> Particle {
+/// How far behind its plane a particle may be born and still count as on it: a hit burst's
+/// children are born on their parent's plane, and rounding (in f32 on the GPU) may put them a
+/// hair behind it.
+pub const HIT_SLACK: f64 = 1e-3;
+
+/// How many halvings find a hit with drag (`DECISIONS.md`, "3c step 4, collision and
+/// splats"), the same on the CPU and in the shader.
+pub const HIT_STEPS: u32 = 24;
+
+fn dot(a: (f64, f64), b: (f64, f64)) -> f64 {
+    a.0 * b.0 + a.1 * b.1
+}
+
+/// The first time `t` in 0 to `horizon` that a distance from a plane, `d0` (at least 0) at the
+/// start, moving `a` towards the normal and accelerating `b` along it with drag `k`, reaches 0.
+/// Without drag it's the smallest positive root of d0 + a t + b t² / 2; with drag, d's slope
+/// a e^(−kt) + b (1 − e^(−kt)) / k changes sign at most once, so the root is bracketed where d
+/// falls and found by [`HIT_STEPS`] halvings.
+fn first_hit(d0: f64, a: f64, b: f64, k: f64, horizon: f64) -> Option<f64> {
+    if d0 <= 0.0 && (a < 0.0 || (a == 0.0 && b < 0.0)) {
+        return Some(0.0);
+    }
+    let t = if k > 0.0 {
+        let d = |t: f64| {
+            let f = (1.0 - math::exp(-k * t)) / k;
+            d0 + a * f + b * (t - f) / k
+        };
+        // Where the slope turns, if it does.
+        let ratio = b / (b - a * k);
+        let turn = if ratio > 0.0 && ratio < 1.0 {
+            -math::ln(ratio) / k
+        } else {
+            f64::INFINITY
+        };
+        let (mut lo, mut hi) = if a < 0.0 {
+            (0.0, turn.min(horizon))
+        } else if b < 0.0 {
+            (if turn.is_finite() { turn } else { 0.0 }, horizon)
+        } else {
+            return None;
+        };
+        if lo >= hi || d(hi) > 0.0 {
+            return None;
+        }
+        for _ in 0..HIT_STEPS {
+            let mid = 0.5 * (lo + hi);
+            if d(mid) > 0.0 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        hi
+    } else {
+        let half = 0.5 * b;
+        if half == 0.0 {
+            if a >= 0.0 {
+                return None;
+            }
+            -d0 / a
+        } else {
+            let disc = a * a - 4.0 * half * d0;
+            if disc < 0.0 {
+                return None;
+            }
+            let root = disc.sqrt();
+            // The two roots, q / half and d0 / q, without cancelling.
+            let q = -0.5 * (a + if a >= 0.0 { root } else { -root });
+            let r1 = q / half;
+            let r2 = if q != 0.0 { d0 / q } else { -1.0 };
+            match (r1 > 0.0, r2 > 0.0) {
+                (true, true) => r1.min(r2),
+                (true, false) => r1,
+                (false, true) => r2,
+                (false, false) => return None,
+            }
+        }
+    };
+    (t <= horizon).then_some(t)
+}
+
+/// Where `e`'s particle in life `l` is born and its initial velocity: in its spawn area,
+/// around its parent's place for a burst; turned by up to the spread, its speed varied, plus its
+/// share of its parent's.
+fn launch(e: &Emitter, l: &Life) -> ((f64, f64), (f64, f64)) {
     let r = |k| random(e.seed, l.slot, l.occurrence as u32, k);
-    let s = age / l.life;
-    // Where it's born: in its spawn area, around its parent's place for a burst.
     let mut born = match e.spawn {
         Spawn::Point => (0.0, 0.0),
         Spawn::Line { length } => ((r(1) - 0.5) * length, 0.0),
         Spawn::Box { size } => ((r(1) - 0.5) * size.0, (r(2) - 0.5) * size.1),
     };
-    // Its initial velocity: turned by up to the spread, its speed varied, plus its share of its
-    // parent's.
     let turn = e.spread * (2.0 * r(3) - 1.0);
     let speed = 1.0 + e.speed_spread * (2.0 * r(4) - 1.0);
     let (c, sn) = (math::cos(turn), math::sin(turn));
@@ -391,7 +582,13 @@ fn state(e: &Emitter, l: &Life, age: f64) -> Particle {
         born = (from.place.0 + born.0, from.place.1 + born.1);
         v0 = (v0.0 + from.velocity.0, v0.1 + from.velocity.1);
     }
-    // Drag as exponential decay: F is how far a unit initial velocity carries, G a unit gravity.
+    (born, v0)
+}
+
+/// Free flight from `start` at `v0` for `age` seconds under `e`'s gravity and drag (drag as
+/// exponential decay: F is how far a unit initial velocity carries, G a unit gravity): its
+/// place and velocity, without the wobble.
+fn motion(e: &Emitter, start: (f64, f64), v0: (f64, f64), age: f64) -> ((f64, f64), (f64, f64)) {
     let k = e.drag;
     let (f, g_of) = if k > 0.0 {
         let f = (1.0 - math::exp(-k * age)) / k;
@@ -401,21 +598,131 @@ fn state(e: &Emitter, l: &Life, age: f64) -> Particle {
     };
     let decay = if k > 0.0 { math::exp(-k * age) } else { 1.0 };
     let (gx, gy) = e.gravity;
-    let mut position = (born.0 + v0.0 * f + gx * g_of, born.1 + v0.1 * f + gy * g_of);
-    let velocity = (v0.0 * decay + gx * f, v0.1 * decay + gy * f);
-    // The wobble, across the initial direction (across x when still).
-    let (amp, freq) = e.wobble;
-    if amp != 0.0 {
-        let len = (v0.0 * v0.0 + v0.1 * v0.1).sqrt();
-        let across = if len > 1e-9 {
-            (-v0.1 / len, v0.0 / len)
-        } else {
-            (0.0, 1.0)
-        };
-        let phase = std::f64::consts::TAU * r(5);
-        let w = amp * math::sin(std::f64::consts::TAU * freq * age + phase);
-        position = (position.0 + across.0 * w, position.1 + across.1 * w);
+    (
+        (
+            start.0 + v0.0 * f + gx * g_of,
+            start.1 + v0.1 * f + gy * g_of,
+        ),
+        (v0.0 * decay + gx * f, v0.1 * decay + gy * f),
+    )
+}
+
+/// The plane's unit normal.
+fn unit_normal(c: &Collide) -> (f64, f64) {
+    let len = dot(c.normal, c.normal).sqrt();
+    (c.normal.0 / len, c.normal.1 / len)
+}
+
+/// `p` moved straight onto the plane.
+fn onto(c: &Collide, n: (f64, f64), p: (f64, f64)) -> (f64, f64) {
+    let d = dot(n, (p.0 - c.point.0, p.1 - c.point.1));
+    (p.0 - n.0 * d, p.1 - n.1 * d)
+}
+
+/// The first hit of a flight from `start` at `v0` within `horizon` seconds, if it was born on
+/// the plane's front.
+fn hit_from(
+    e: &Emitter,
+    c: &Collide,
+    start: (f64, f64),
+    v0: (f64, f64),
+    horizon: f64,
+) -> Option<f64> {
+    let n = unit_normal(c);
+    let d0 = dot(n, (start.0 - c.point.0, start.1 - c.point.1));
+    if d0 < -HIT_SLACK {
+        return None;
     }
+    first_hit(d0.max(0.0), dot(n, v0), dot(n, e.gravity), e.drag, horizon)
+}
+
+/// How far into life `l` `e`'s particle first hits its plane, if it does.
+fn hit_age(e: &Emitter, l: &Life) -> Option<f64> {
+    let c = e.collide?;
+    let (born, v0) = launch(e, l);
+    hit_from(e, &c, born, v0, l.life)
+}
+
+/// A particle stopped at `p` after hitting at velocity `v`: still, lying along its slide (or
+/// the plane, when it hit straight on), stretched by its impact speed.
+fn stopped(c: &Collide, n: (f64, f64), p: (f64, f64), v: (f64, f64)) -> Flight {
+    let vn = dot(n, v);
+    let slide = (v.0 - vn * n.0, v.1 - vn * n.1);
+    let len = dot(slide, slide).sqrt();
+    let along = if len > 1e-9 {
+        (slide.0 / len, slide.1 / len)
+    } else {
+        (-n.1, n.0)
+    };
+    Flight {
+        position: p,
+        velocity: (0.0, 0.0),
+        splat: Some(Splat {
+            along,
+            stretch: dot(v, v).sqrt() * c.splat,
+        }),
+    }
+}
+
+/// Where a particle is and how it moves, and its splat once stopped.
+struct Flight {
+    position: (f64, f64),
+    velocity: (f64, f64),
+    splat: Option<Splat>,
+}
+
+/// `e`'s particle in life `l` `age` seconds in, after its first hit on its plane, or none
+/// before (or with no plane). A stop pins it to the plane; a bounce reflects it, and its next hit
+/// stops it. The wobble's sway is left out of the hits and stops at the first.
+fn after_hit(e: &Emitter, l: &Life, age: f64) -> Option<Flight> {
+    let c = e.collide?;
+    let (born, v0) = launch(e, l);
+    let t1 = hit_from(e, &c, born, v0, l.life)?;
+    if age < t1 {
+        return None;
+    }
+    let n = unit_normal(&c);
+    let (p1, v1) = motion(e, born, v0, t1);
+    let p1 = onto(&c, n, p1);
+    let Response::Bounce {
+        restitution,
+        friction,
+    } = c.response
+    else {
+        return Some(stopped(&c, n, p1, v1));
+    };
+    let vn = dot(n, v1);
+    let slide = (v1.0 - vn * n.0, v1.1 - vn * n.1);
+    let v2 = (
+        slide.0 * (1.0 - friction) - restitution * vn * n.0,
+        slide.1 * (1.0 - friction) - restitution * vn * n.1,
+    );
+    let rest = age - t1;
+    if let Some(t2) = first_hit(0.0, dot(n, v2), dot(n, e.gravity), e.drag, l.life - t1)
+        && rest >= t2
+    {
+        let (p2, v3) = motion(e, p1, v2, t2);
+        return Some(stopped(&c, n, onto(&c, n, p2), v3));
+    }
+    let (position, velocity) = motion(e, p1, v2, rest);
+    Some(Flight {
+        position,
+        velocity,
+        splat: None,
+    })
+}
+
+/// `e`'s particle in life `l`, `age` seconds into it (0 to its life).
+fn state(e: &Emitter, l: &Life, age: f64) -> Particle {
+    let s = age / l.life;
+    let (position, velocity, splat) = match after_hit(e, l, age) {
+        Some(f) => (f.position, f.velocity, f.splat),
+        None => {
+            let (born, v0) = launch(e, l);
+            let (position, velocity) = motion(e, born, v0, age);
+            (wobbled(e, l, v0, position, age), velocity, None)
+        }
+    };
     let size = e.size.0 + (e.size.1 - e.size.0) * s;
     let (a, b) = e.color;
     let mix = |x: f32, y: f32| x + (y - x) * s as f32;
@@ -439,11 +746,29 @@ fn state(e: &Emitter, l: &Life, age: f64) -> Particle {
         life: s,
         size,
         color,
+        splat,
     }
 }
 
+/// `position` plus the wobble's sway, across the initial direction (across x when still).
+fn wobbled(e: &Emitter, l: &Life, v0: (f64, f64), position: (f64, f64), age: f64) -> (f64, f64) {
+    let (amp, freq) = e.wobble;
+    if amp == 0.0 {
+        return position;
+    }
+    let len = (v0.0 * v0.0 + v0.1 * v0.1).sqrt();
+    let across = if len > 1e-9 {
+        (-v0.1 / len, v0.0 / len)
+    } else {
+        (0.0, 1.0)
+    };
+    let phase = std::f64::consts::TAU * random(e.seed, l.slot, l.occurrence as u32, 5);
+    let w = amp * math::sin(std::f64::consts::TAU * freq * age + phase);
+    (position.0 + across.0 * w, position.1 + across.1 * w)
+}
+
 /// How many lives back from the newest a search may step (the shader's loop bound too). Each
-/// death trigger delays a child by up to its parent's longest life, which is at most its
+/// death or hit trigger delays a child by up to its parent's longest life, which is at most its
 /// parent's spacing, and so at most one step back (a step is the product of every level's
 /// copies root periods). So a chain needs at most one step per level plus one; this allows one
 /// more. A rate emitter's search stops at the first.
@@ -451,12 +776,7 @@ pub const LIFE_SEARCH: u32 = MAX_DEPTH as u32 + 2;
 
 /// Slot `slot`'s particle of `chain[0]` at scene time `time` (`chain` as [`plan`] takes it, with
 /// its `levels`), or none while the slot is between lives.
-pub fn particle_in(
-    chain: &[Emitter],
-    levels: &[Level],
-    slot: u32,
-    time: f64,
-) -> Option<Particle> {
+pub fn particle_in(chain: &[Emitter], levels: &[Level], slot: u32, time: f64) -> Option<Particle> {
     if slot >= levels[0].slots {
         return None;
     }
@@ -486,7 +806,7 @@ pub fn particle_in(
         let l = life_of(chain, levels, slot, n);
         let age = time - l.birth;
         if age >= 0.0 {
-            return (age < l.life).then(|| state(&chain[0], &l, age));
+            return (l.present && age < l.life).then(|| state(&chain[0], &l, age));
         }
         n -= 1;
     }
@@ -500,4 +820,3 @@ pub fn particle_at(emitter: &Emitter, slot: u32, time: f64) -> Option<Particle> 
     let levels = plan(&chain).ok()?;
     particle_in(&chain, &levels, slot, time)
 }
-
