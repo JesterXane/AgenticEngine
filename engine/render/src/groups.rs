@@ -105,9 +105,9 @@ impl LayerGroup {
         }
     }
 
-    /// What the group sees of the camera's `view`: its center times the parallax and its zoom
+    /// What the group sees of the camera's `view`: its center times the parallax, its zoom
     /// times the depth's scale and the zoom factor (a group at or behind the camera, which isn't
-    /// drawn, takes no depth scale).
+    /// drawn, takes no depth scale), and the camera's rotation as it is (3b-C step 5).
     pub fn view(&self, view: View) -> View {
         let s = self.depth_scale(view).unwrap_or(1.0);
         View {
@@ -117,6 +117,7 @@ impl LayerGroup {
             ),
             zoom: view.zoom * s * self.zoom,
             distance: view.distance,
+            rotation: view.rotation,
         }
     }
 
