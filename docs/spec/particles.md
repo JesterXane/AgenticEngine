@@ -162,4 +162,6 @@ the hash, slot births and lives, motion in closed form with and without drag, sp
 bounds, spawn areas, size and colour over life, the wobble's sway, and the same seed and time
 giving the same particles; for collision (3c step 4): the checks, a stop and its splat, the hit
 with drag, a bounce and friction, a particle born behind its plane, a slanted plane, and hit
-bursts (where and when, none without a hit, lives in turn).
+bursts (where and when, none without a hit, lives in turn); for ribbons (3c step 5): the checks, a
+trail along its own path and from its birth, a tiled trail, a rope in birth order, a tiled
+rope's whole repeats, and a burst's ring.

@@ -193,6 +193,85 @@ pub struct Emitter {
     /// A plane its particles stop or bounce on (`DECISIONS.md`, "3c step 4, collision and
     /// splats"). None for none.
     pub collide: Option<Collide>,
+    /// Draw its particles as a ribbon instead of dots (`DECISIONS.md`, "3c step 5, ribbons,
+    /// trails and smears"). None for dots. Another emitter with the same seed and settings
+    /// draws the same particles, so it can add the heads.
+    pub ribbon: Option<Ribbon>,
+}
+
+/// The most points a particle's trail samples ([`RibbonKind::Trail`]): the shader's loop bound.
+pub const MAX_TRAIL_POINTS: u32 = 16;
+
+/// Which ribbon an emitter draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RibbonKind {
+    /// Behind each particle, along its own path over the last `seconds` (above 0), sampled at
+    /// `points` evenly spaced ages (2 to [`MAX_TRAIL_POINTS`]), reaching back no further than
+    /// its birth.
+    Trail { seconds: f64, points: u32 },
+    /// Through its particles in birth order: a rate emitter's slot to the next born, and a
+    /// burst's children in turn, closed into a ring when there are 3 or more.
+    Rope,
+}
+
+/// How a ribbon's texture runs along it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RibbonTexture {
+    /// Once from head to tail (a swipe, a comet): a trail's by its points, a rope's by each
+    /// particle's age through its life.
+    Stretch,
+    /// Repeated every `length` world units (above 0) so it doesn't smear (a rope, a chain): a
+    /// trail's by the distance back from its head; a rope's a whole number of times a link, so
+    /// its joints meet.
+    Tile { length: f64 },
+}
+
+/// A ribbon's settings (`DECISIONS.md`, "3c step 5, ribbons, trails and smears").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ribbon {
+    pub kind: RibbonKind,
+    /// Its width at the head and at the tail (at least 0).
+    pub width: (f64, f64),
+    /// How much its colour fades by the tail (0 to 1): the tail's colour × (1 − fade).
+    pub fade: f64,
+    pub texture: RibbonTexture,
+}
+
+impl Ribbon {
+    /// Points 2 to [`MAX_TRAIL_POINTS`], seconds and a tile above 0, widths at least 0 and a
+    /// fade of 0 to 1, all finite.
+    pub fn check(&self) -> Result<(), String> {
+        if let RibbonKind::Trail { seconds, points } = self.kind
+            && !(seconds.is_finite() && seconds > 0.0 && (2..=MAX_TRAIL_POINTS).contains(&points))
+        {
+            return Err(format!(
+                "a trail needs seconds above 0 and 2 to {MAX_TRAIL_POINTS} points"
+            ));
+        }
+        if let RibbonTexture::Tile { length } = self.texture
+            && !(length.is_finite() && length > 0.0)
+        {
+            return Err("a ribbon's tile length must be above 0".into());
+        }
+        let (a, b) = self.width;
+        if !(a.is_finite() && b.is_finite() && a >= 0.0 && b >= 0.0) {
+            return Err("a ribbon's widths must be at least 0".into());
+        }
+        if !(0.0..=1.0).contains(&self.fade) {
+            return Err("a ribbon's fade must be 0 to 1".into());
+        }
+        Ok(())
+    }
+}
+
+/// One point of a ribbon, in its emitter's space: its place, width and colour (premultiplied),
+/// and its texture coordinate along the ribbon.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RibbonPoint {
+    pub position: (f64, f64),
+    pub width: f64,
+    pub color: Color,
+    pub u: f64,
 }
 
 impl Emitter {
@@ -219,6 +298,7 @@ impl Emitter {
             gi: 0.0,
             burst: None,
             collide: None,
+            ribbon: None,
         }
     }
 
@@ -288,6 +368,9 @@ impl Emitter {
         }
         if let Some(c) = self.collide {
             c.check()?;
+        }
+        if let Some(r) = self.ribbon {
+            r.check()?;
         }
         match self.spawn {
             Spawn::Point => {}
@@ -777,6 +860,12 @@ pub const LIFE_SEARCH: u32 = MAX_DEPTH as u32 + 2;
 /// Slot `slot`'s particle of `chain[0]` at scene time `time` (`chain` as [`plan`] takes it, with
 /// its `levels`), or none while the slot is between lives.
 pub fn particle_in(chain: &[Emitter], levels: &[Level], slot: u32, time: f64) -> Option<Particle> {
+    let (l, age) = find(chain, levels, slot, time)?;
+    Some(state(&chain[0], &l, age))
+}
+
+/// The life slot `slot` is in at `time`, and how far into it, or none between lives.
+fn find(chain: &[Emitter], levels: &[Level], slot: u32, time: f64) -> Option<(Life, f64)> {
     if slot >= levels[0].slots {
         return None;
     }
@@ -806,11 +895,113 @@ pub fn particle_in(chain: &[Emitter], levels: &[Level], slot: u32, time: f64) ->
         let l = life_of(chain, levels, slot, n);
         let age = time - l.birth;
         if age >= 0.0 {
-            return (l.present && age < l.life).then(|| state(&chain[0], &l, age));
+            return (l.present && age < l.life).then_some((l, age));
         }
         n -= 1;
     }
     None
+}
+
+/// A ribbon point from `e`'s particle in life `l` at `age`: `f` along the ribbon (0 at its head,
+/// 1 at its tail) sets its width and fade.
+fn ribbon_point(e: &Emitter, r: &Ribbon, l: &Life, age: f64, f: f64, u: f64) -> RibbonPoint {
+    let p = state(e, l, age);
+    let keep = (1.0 - r.fade * f) as f32;
+    RibbonPoint {
+        position: p.position,
+        width: r.width.0 + (r.width.1 - r.width.0) * f,
+        color: Color {
+            r: p.color.r * keep,
+            g: p.color.g * keep,
+            b: p.color.b * keep,
+            a: p.color.a * keep,
+        },
+        u,
+    }
+}
+
+/// Slot `slot`'s piece of `chain[0]`'s ribbon at `time` (`DECISIONS.md`, "3c step 5, ribbons,
+/// trails and smears"), or none (no ribbon, or between lives, or a rope link with no next):
+///
+/// - **A trail:** its points, head first, at ages `age − k × seconds / (points − 1)`, none
+///   before its birth; `f` is k / (points − 1); stretched, u is f; tiled, the distance back
+///   from the head over the tile length.
+/// - **A rope:** the link from this slot's particle to the next born (a rate emitter's next
+///   slot, the next generation's first after the last; a burst's next child of the same burst,
+///   the last joined to the first when there are 3 or more), the older first. `f` is each
+///   end's age through its life; stretched, u is f; tiled, 0 at the older end and a whole number
+///   of repeats, the nearest to the link's length over the tile length and at least 1, at the
+///   other.
+pub fn ribbon_in(
+    chain: &[Emitter],
+    levels: &[Level],
+    slot: u32,
+    time: f64,
+) -> Option<Vec<RibbonPoint>> {
+    let e = &chain[0];
+    let r = e.ribbon?;
+    let (l, age) = find(chain, levels, slot, time)?;
+    match r.kind {
+        RibbonKind::Trail { seconds, points } => {
+            let last = (points - 1) as f64;
+            let mut out: Vec<RibbonPoint> = Vec::with_capacity(points as usize);
+            let mut along = 0.0;
+            for k in 0..points {
+                let f = k as f64 / last;
+                let at = (age - seconds * f).max(0.0);
+                let mut p = ribbon_point(e, &r, &l, at, f, f);
+                if let RibbonTexture::Tile { length } = r.texture {
+                    if let Some(prev) = out.last() {
+                        let (dx, dy) = (
+                            p.position.0 - prev.position.0,
+                            p.position.1 - prev.position.1,
+                        );
+                        along += (dx * dx + dy * dy).sqrt();
+                    }
+                    p.u = along / length;
+                }
+                out.push(p);
+            }
+            Some(out)
+        }
+        RibbonKind::Rope => {
+            let (next, occurrence) = match e.burst {
+                None => {
+                    if slot + 1 < levels[0].slots {
+                        (slot + 1, l.occurrence)
+                    } else {
+                        (0, l.occurrence + 1)
+                    }
+                }
+                Some(b) => {
+                    let (group, child) = (slot / b.count, slot % b.count);
+                    if child + 1 < b.count {
+                        (slot + 1, l.occurrence)
+                    } else if b.count >= 3 {
+                        (group * b.count, l.occurrence)
+                    } else {
+                        return None;
+                    }
+                }
+            };
+            let (m, next_age) = find(chain, levels, next, time)?;
+            if m.occurrence != occurrence {
+                return None;
+            }
+            let (fa, fb) = (age / l.life, next_age / m.life);
+            let mut ends = [
+                ribbon_point(e, &r, &l, age, fa, fa),
+                ribbon_point(e, &r, &m, next_age, fb, fb),
+            ];
+            if let RibbonTexture::Tile { length } = r.texture {
+                let (a, b) = (ends[0].position, ends[1].position);
+                let span = ((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1)).sqrt();
+                ends[0].u = 0.0;
+                ends[1].u = (span / length + 0.5).floor().max(1.0);
+            }
+            Some(ends.to_vec())
+        }
+    }
 }
 
 /// Slot `slot`'s particle at scene time `time`, or none while the slot is between lives: an

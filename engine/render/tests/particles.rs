@@ -670,3 +670,177 @@ fn hit_bursts_follow_one_another_in_each_slot() {
     }
     assert!(found > 0);
 }
+
+// Ribbons (`DECISIONS.md`, "3c step 5, ribbons, trails and smears").
+
+use engine_render::particles::{MAX_TRAIL_POINTS, Ribbon, RibbonKind, RibbonTexture, ribbon_in};
+
+/// Dots moving right at 10 a second, `rate` a second, each living 2 s, as a ribbon.
+fn ribboned(rate: f64, ribbon: Ribbon) -> Emitter {
+    Emitter {
+        velocity: (10.0, 0.0),
+        ribbon: Some(ribbon),
+        ..Emitter::new(41, rate, 2.0)
+    }
+}
+
+fn trail(texture: RibbonTexture) -> Ribbon {
+    Ribbon {
+        kind: RibbonKind::Trail {
+            seconds: 0.5,
+            points: 6,
+        },
+        width: (4.0, 1.0),
+        fade: 0.5,
+        texture,
+    }
+}
+
+#[test]
+fn ribbons_are_checked() {
+    assert_eq!(ribboned(1.0, trail(RibbonTexture::Stretch)).check(), Ok(()));
+    let base = trail(RibbonTexture::Stretch);
+    let bad = [
+        Ribbon {
+            kind: RibbonKind::Trail {
+                seconds: 0.5,
+                points: 1,
+            },
+            ..base
+        },
+        Ribbon {
+            kind: RibbonKind::Trail {
+                seconds: 0.5,
+                points: MAX_TRAIL_POINTS + 1,
+            },
+            ..base
+        },
+        Ribbon {
+            kind: RibbonKind::Trail {
+                seconds: 0.0,
+                points: 4,
+            },
+            ..base
+        },
+        Ribbon {
+            width: (-1.0, 1.0),
+            ..base
+        },
+        Ribbon { fade: 1.5, ..base },
+        trail(RibbonTexture::Tile { length: 0.0 }),
+    ];
+    for r in bad {
+        assert!(ribboned(1.0, r).check().is_err(), "{r:?}");
+    }
+}
+
+#[test]
+fn a_trail_follows_its_particle_s_own_path_back() {
+    let e = ribboned(1.0, trail(RibbonTexture::Stretch));
+    let chain = [e];
+    let levels = plan(&chain).unwrap();
+    // Slot 0 at 1 s, 1 s old at x 10: its points at ages 1, 0.9, ... 0.5.
+    let points = ribbon_in(&chain, &levels, 0, 1.0).unwrap();
+    assert_eq!(points.len(), 6);
+    let head = particle_at(&e, 0, 1.0).unwrap();
+    for (k, p) in points.iter().enumerate() {
+        let f = k as f64 / 5.0;
+        assert!(close(p.position.0, 10.0 - k as f64), "{k}: {p:?}");
+        assert!(close(p.u, f), "stretched once, head to tail");
+        assert!(close(p.width, 4.0 - 3.0 * f), "tapered");
+        let fade = (1.0 - 0.5 * f) as f32;
+        assert!((p.color.a - head.color.a * fade).abs() < 1e-6, "faded");
+    }
+    // At 0.2 s old it reaches back only to its birth.
+    let young = ribbon_in(&chain, &levels, 0, 0.2).unwrap();
+    assert!(close(young[0].position.0, 2.0));
+    assert!(close(young[5].position.0, 0.0) && close(young[3].position.0, 0.0));
+    assert_eq!(ribbon_in(&chain, &levels, 2, 1.0), None, "past the slots");
+}
+
+#[test]
+fn a_tiled_trail_repeats_by_length() {
+    let e = ribboned(1.0, trail(RibbonTexture::Tile { length: 2.0 }));
+    let chain = [e];
+    let levels = plan(&chain).unwrap();
+    let points = ribbon_in(&chain, &levels, 0, 1.0).unwrap();
+    for (k, p) in points.iter().enumerate() {
+        assert!(
+            close(p.u, k as f64 / 2.0),
+            "1 unit a point, 2 a repeat: {p:?}"
+        );
+    }
+}
+
+fn rope(texture: RibbonTexture) -> Ribbon {
+    Ribbon {
+        kind: RibbonKind::Rope,
+        width: (2.0, 2.0),
+        fade: 0.0,
+        texture,
+    }
+}
+
+#[test]
+fn a_rope_joins_a_rate_emitter_s_particles_in_birth_order() {
+    // 2 a second, 4 slots: at 3.1 s slot 3 (born 1.5), then 0 (2.0), 1 (2.5) and 2 (3.0).
+    let e = ribboned(2.0, rope(RibbonTexture::Stretch));
+    let chain = [e];
+    let levels = plan(&chain).unwrap();
+    assert_eq!(levels[0].slots, 4);
+    let x = |slot| particle_at(&e, slot, 3.1).unwrap().position.0;
+    for (from, to) in [(3, 0), (0, 1), (1, 2)] {
+        let link = ribbon_in(&chain, &levels, from, 3.1).expect("a link to the next born");
+        assert_eq!(link.len(), 2);
+        assert!(close(link[0].position.0, x(from)) && close(link[1].position.0, x(to)));
+        // Stretched by life: the older end further along.
+        assert!(link[0].u > link[1].u, "{link:?}");
+    }
+    assert_eq!(
+        ribbon_in(&chain, &levels, 2, 3.1),
+        None,
+        "the newest has no next yet"
+    );
+}
+
+#[test]
+fn a_tiled_rope_repeats_whole_times_a_link() {
+    // Links 5 units long, a repeat every 2: 2 or 3 whole repeats, never a fraction.
+    let e = ribboned(2.0, rope(RibbonTexture::Tile { length: 2.0 }));
+    let chain = [e];
+    let levels = plan(&chain).unwrap();
+    let link = ribbon_in(&chain, &levels, 0, 3.1).unwrap();
+    assert_eq!(link[0].u, 0.0);
+    assert!(link[1].u == 2.0 || link[1].u == 3.0, "{link:?}");
+}
+
+#[test]
+fn a_burst_rope_is_a_ring_of_its_children() {
+    let shell = Emitter {
+        velocity: (10.0, 0.0),
+        ..Emitter::new(11, 2.0, 1.0)
+    };
+    let ring = Emitter {
+        velocity: (0.0, 20.0),
+        spread: std::f64::consts::PI,
+        burst: Some(Burst {
+            trigger: Trigger::Death,
+            count: 5,
+            inherit_velocity: 0.0,
+            inherit_color: false,
+        }),
+        ribbon: Some(rope(RibbonTexture::Stretch)),
+        ..Emitter::new(22, 1.0, 0.5)
+    };
+    let chain = [ring, shell];
+    let levels = plan(&chain).unwrap();
+    // Shell slot 0 dies at 5; its five children are slots 0 to 4, joined 0-1-2-3-4-0.
+    for j in 0..5u32 {
+        let link = ribbon_in(&chain, &levels, j, 5.2).expect("a ring link");
+        let next = particle_in(&chain, &levels, (j + 1) % 5, 5.2).unwrap();
+        assert!(
+            close(link[1].position.0, next.position.0)
+                && close(link[1].position.1, next.position.1)
+        );
+    }
+}
