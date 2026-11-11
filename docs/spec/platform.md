@@ -81,6 +81,48 @@ Mine, not asked:
 
 Tests: `tests/input.rs`, the cases from `virtual_presses_count_like_keys` on. Not run.
 
+## On-screen controls (`input::touch`, track G M2)
+
+**Decided** (Nov 9): the same row and design (M2-Q1 to Q6): fingers belong first to the UI, then the controls, the look zone, then the world; a floating stick by default; drag to look; named layouts as Rust values; sizes in points. Written test-first; **the tests have not been run.**
+
+Step 2 of the design's plan: `TouchControls`, a filter between the host's events and the `ActionMap`.
+- **Use:** `TouchControls::new(TouchConfig)`, `set_view(view, safe)` (or `set_viewport`), `add_layout(name, TouchLayout)` and `set_layout(name)`.
+    - Every host event goes through `handle(event, &mut out)` (or `feed(event, &mut map)`), and what the map should hear comes out.
+    - The game calls `step()` once per fixed step.
+    - With no layout, every event passes unchanged.
+- **Layouts:** a `TouchLayout` lists `Control::Button(ButtonSpec)`, `Control::Stick(StickSpec)` and `Control::Look(LookSpec)`. Each carries the virtual id the game binds (`Button::Virtual`, `StickSource::Virtual`, `DeltaSource::Virtual`), so the game's bindings and remap screen cover touch too.
+    - A `Place { anchor, offset }` puts a button or a stick's resting base on the view's **safe rectangle**, with the offset and all sizes in **points**.
+    - A `Span` (fractions of the **whole view**) says where a floating stick or a look zone takes fingers.
+- **Who gets a new finger:** a reserved area (`set_reserved`, the UI's), then buttons, then sticks, then look zones, each in layout order; else the world. It stays with what it landed on until it lifts.
+- **Claimed fingers never reach the map:** they are not in `pointers()` or `pointer_presses()` and never match `Button::Touch`. The map gets `DeviceUsed { Touch }` for their landings and moves, so `last_device` is still Touch.
+- **Buttons** press on touch-down and release on lift, wherever the finger has slid. `Hold::Toggle`: one touch on, the next off. `slide_on` (off by default): the button is also pressed by a finger sliding over it, for as long as it is over it. Two fingers on one button are one press, held until both lift.
+- **Sticks:** `StickMode::Floating` (the default constructor; the base appears where the thumb lands in the zone), `Fixed` (a touch inside the radius, measured from the base's centre) or `Following` (the base is dragged along past the radius). The value is the offset over the radius through `dead_zone_2d`, sent only when it changes. One thumb per stick.
+- **Look zones:** each move is a `VirtualDelta` in logical pixels. A touch that lifts within `tap_seconds` without straying more than `tap_slop` points is also a `VirtualTap`.
+- **Cancelled fingers** (`PointerGone` without a lift) release what they held, without a tap. **Focus loss** releases everything, toggles included, and fingers still down do nothing more until they lift.
+- **`area(index)`** gives a control's place in logical pixels, and **`claim(finger)`** what a finger belongs to (`Claim`).
+
+Proposed, waiting for the owner's answer (built as recommended so the rest could go on):
+- **A layout switch mid-touch:** a finger keeps its control if the new layout has one of the same kind and id (a held stick stays held through "walk" to "aim"). Otherwise what it held is released and the finger does nothing more until it lifts. A toggle left on is released if the new layout has no such toggle.
+- **Which fingers slide onto a `slide_on` button:** a button's finger and the world's finger. A stick's thumb, a look finger and the UI's finger never do.
+- **Defaults:** tap time 0.3 s (`TouchConfig::TAP_SECONDS`), tap slop 10 points (`TAP_SLOP`), stick dead zone 0.25 of the radius (`DEFAULT_DEAD_ZONE`, the pads' value). No source was opened for the tap values: not confirmed against any platform's own.
+- **What the UI reserves** is listed in `docs/spec/ui.md`.
+
+Mine, not asked:
+- **Buttons before sticks before look zones,** whatever their order in the layout; within a kind, the earlier one wins an overlap.
+- **Hit shapes:** a button is its rectangle (edges as in M1: left and top in, right and bottom out); a fixed stick is a circle of its radius.
+- **A floating base** is exactly where the thumb landed, even at the view's edge.
+- **Look motion starts at once,** with no dead zone, so a tap can turn the view by up to the tap slop.
+- **A tap is reported where the finger landed,** when it lifts. Taps come only from look zones.
+- **Tap time counts fixed steps** (`step()` calls) since landing, so a tap replays the same. The limit is `tap_seconds` rounded to whole steps.
+- **Mice and pens pass through:** only fingers are claimed.
+- **Releases from a layout switch** wait inside the controls and go out ahead of the next event, or on `flush`.
+- **`set_point` and `set_scale`:** a value that isn't above 0 and finite counts as 1. A layout with a stick radius or a button size that isn't above 0, or a dead zone outside [0, 1), panics.
+- **A `PointerGone` after a claimed finger's lift** passes through (the host reports a lift as up, then gone); the map ignores it.
+
+Not built here (outside these crates, see "Needed elsewhere" in the M2 report): the host passing its events through the controls and calling `flush` before each step's frame.
+
+Tests: `tests/touch.rs` (logic through the `ActionMap`'s frames, and a 600-step two-thumb golden, a placeholder until its first run). Not run.
+
 ## Saves (`storage`)
 
 **Decided** (Oct 30): Phase 1 step 7 (`DECISIONS.md`, "Saves").

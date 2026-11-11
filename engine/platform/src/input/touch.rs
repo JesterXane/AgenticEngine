@@ -1,0 +1,1104 @@
+//! On-screen touch controls (track G, M2): a filter between the window host's events and the
+//! [`ActionMap`]. It claims the fingers that land on its controls and turns them into virtual
+//! sources (a button down or up, a stick value, a look drag's motion, a tap), so a game binds
+//! an action to a key, a pad button and an on-screen button alike, and the step's
+//! [`InputFrame`](super::InputFrame) carries the result (`DECISIONS.md`, "Track G wave 2: M2,
+//! M5, M6 rest, M7, M9 and M13"; design `docs/design/g-controls-fpview.md`, M2-Q1 to Q6).
+//! Drawing them is `engine-ui`'s.
+//!
+//! - **Who gets a finger:** the UI first (a finger landing in a reserved area,
+//!   [`TouchControls::set_reserved`], is left alone), then the layout's buttons, then its
+//!   sticks, then its look zones, each in layout order; anything else is the world's and
+//!   passes through. A finger stays with whatever it landed on until it lifts.
+//! - **A claimed finger never reaches the map:** it is no pointer in the frame and never
+//!   matches `Button::Touch`. The map hears [`InputEvent::DeviceUsed`] instead, so the last
+//!   device is still touch.
+//! - **Buttons** press when the finger lands and release when it lifts, wherever it has slid
+//!   to. A [`Hold::Toggle`] button turns on with one touch and off with the next. A button
+//!   with `slide_on` is also pressed by a button's or the world's finger for as long as it is
+//!   over it.
+//! - **Sticks** are fixed (a touch inside the radius drives it from the base's centre),
+//!   floating (the base appears where the thumb lands in the stick's zone) or following (as
+//!   floating, and the base is dragged along past the radius). The offset over the radius
+//!   goes through [`dead_zone_2d`].
+//! - **Look zones** report each move's motion as a delta. A touch that lifts within the tap
+//!   time without straying past the tap slop is also a tap, where it landed.
+//! - **Mice and pens** pass through: these controls are for fingers.
+//!
+//! Lengths in a layout are in points; [`TouchControls::set_point`] says how many logical
+//! pixels a point is, and [`TouchControls::set_scale`] is the player's UI scale.
+
+use super::{
+    ActionMap, DEFAULT_DEAD_ZONE, Device, InputEvent, PointerKind, check_dead_zone, dead_zone_2d,
+};
+use crate::viewport::Viewport;
+use engine_core::math::sqrt;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A rectangle in logical pixels, top-left origin, y down.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Area {
+    pub const fn new(x: f64, y: f64, width: f64, height: f64) -> Area {
+        Area {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Whether `(x, y)` is inside: left and top edges in, right and bottom out.
+    pub fn contains(&self, (x, y): (f64, f64)) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+
+    pub fn center(&self) -> (f64, f64) {
+        (self.x + self.width / 2.0, self.y + self.height / 2.0)
+    }
+}
+
+/// A part of the whole view, as fractions of its width and height (0 to 1): where a floating
+/// stick or a look zone takes fingers. Zones cover the view, not just its safe rectangle, so a
+/// thumb beside a notch still counts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Span {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+impl Span {
+    /// The whole view.
+    pub const FULL: Span = Span::new(0.0, 0.0, 1.0, 1.0);
+
+    pub const fn new(left: f64, top: f64, right: f64, bottom: f64) -> Span {
+        Span {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    /// This part of `view`.
+    pub fn of(&self, view: Area) -> Area {
+        Area::new(
+            view.x + self.left * view.width,
+            view.y + self.top * view.height,
+            (self.right - self.left) * view.width,
+            (self.bottom - self.top) * view.height,
+        )
+    }
+}
+
+/// Where a control sits on the view's safe rectangle, as M1's `Place::At` does for widgets:
+/// the control's own `anchor` point (0 to 1 each way) sits at the same point of the safe
+/// rectangle, moved by `offset` points. `((1.0, 1.0), (-20.0, -20.0))` is 20 points in from
+/// the bottom-right corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub anchor: (f64, f64),
+    pub offset: (f64, f64),
+}
+
+impl Place {
+    pub const fn new(anchor: (f64, f64), offset: (f64, f64)) -> Place {
+        Place { anchor, offset }
+    }
+
+    /// Where a box of `size` logical pixels sits on `safe`, at `unit` logical pixels a point.
+    fn area(&self, safe: Area, size: (f64, f64), unit: f64) -> Area {
+        let x = safe.x + self.anchor.0 * safe.width + self.offset.0 * unit;
+        let y = safe.y + self.anchor.1 * safe.height + self.offset.1 * unit;
+        Area::new(
+            x - self.anchor.0 * size.0,
+            y - self.anchor.1 * size.1,
+            size.0,
+            size.1,
+        )
+    }
+}
+
+/// How a stick's base behaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StickMode {
+    /// The base stays at its place; a touch inside its radius drives it.
+    Fixed,
+    /// The base appears where the thumb lands in the stick's zone and stays until it lifts.
+    Floating,
+    /// As `Floating`, and the base is dragged along once the thumb goes past the radius.
+    Following,
+}
+
+/// A virtual stick, feeding `StickSource::Virtual(id)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StickSpec {
+    pub id: u32,
+    pub mode: StickMode,
+    /// Where the base rests: its circle's box is placed like a button's. A fixed stick is
+    /// touched here; a floating or following one is only drawn here while at rest.
+    pub place: Place,
+    /// Where a thumb landing starts a floating or following stick.
+    pub zone: Span,
+    /// The knob's travel in points: full deflection at this distance from the base.
+    pub radius: f64,
+    /// The dead zone, as a part of the radius in [0, 1).
+    pub dead_zone: f64,
+}
+
+impl StickSpec {
+    /// A floating stick with the default dead zone ([`DEFAULT_DEAD_ZONE`]).
+    pub fn floating(id: u32, zone: Span, place: Place, radius: f64) -> StickSpec {
+        StickSpec {
+            id,
+            mode: StickMode::Floating,
+            place,
+            zone,
+            radius,
+            dead_zone: DEFAULT_DEAD_ZONE,
+        }
+    }
+
+    /// A following stick with the default dead zone.
+    pub fn following(id: u32, zone: Span, place: Place, radius: f64) -> StickSpec {
+        StickSpec {
+            mode: StickMode::Following,
+            ..StickSpec::floating(id, zone, place, radius)
+        }
+    }
+
+    /// A fixed stick with the default dead zone.
+    pub fn fixed(id: u32, place: Place, radius: f64) -> StickSpec {
+        StickSpec {
+            mode: StickMode::Fixed,
+            ..StickSpec::floating(id, Span::FULL, place, radius)
+        }
+    }
+
+    pub fn dead_zone(mut self, dead_zone: f64) -> StickSpec {
+        self.dead_zone = dead_zone;
+        self
+    }
+}
+
+/// How a button holds its action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// Down while a finger is on it.
+    Hold,
+    /// One touch turns it on, the next turns it off.
+    Toggle,
+}
+
+/// A virtual button, feeding `Button::Virtual(id)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ButtonSpec {
+    pub id: u32,
+    pub place: Place,
+    /// Its size in points: what is drawn and what a finger hits.
+    pub size: (f64, f64),
+    pub hold: Hold,
+    /// Whether a finger that slides onto it presses it (off by default).
+    pub slide_on: bool,
+}
+
+impl ButtonSpec {
+    /// A button held while touched, which fingers can't slide onto.
+    pub fn new(id: u32, place: Place, size: (f64, f64)) -> ButtonSpec {
+        ButtonSpec {
+            id,
+            place,
+            size,
+            hold: Hold::Hold,
+            slide_on: false,
+        }
+    }
+
+    pub fn toggle(mut self) -> ButtonSpec {
+        self.hold = Hold::Toggle;
+        self
+    }
+
+    pub fn slide_on(mut self) -> ButtonSpec {
+        self.slide_on = true;
+        self
+    }
+}
+
+/// A look zone, feeding `DeltaSource::Virtual(id)` and the frame's taps with the same id.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LookSpec {
+    pub id: u32,
+    pub zone: Span,
+}
+
+impl LookSpec {
+    pub const fn new(id: u32, zone: Span) -> LookSpec {
+        LookSpec { id, zone }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Control {
+    Stick(StickSpec),
+    Button(ButtonSpec),
+    Look(LookSpec),
+}
+
+/// One set of controls, as Rust values (`DECISIONS.md`: named layouts as Rust values). A game
+/// adds several by name and switches between them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TouchLayout {
+    pub controls: Vec<Control>,
+}
+
+impl TouchLayout {
+    pub fn new() -> TouchLayout {
+        TouchLayout::default()
+    }
+
+    pub fn stick(mut self, stick: StickSpec) -> TouchLayout {
+        self.controls.push(Control::Stick(stick));
+        self
+    }
+
+    pub fn button(mut self, button: ButtonSpec) -> TouchLayout {
+        self.controls.push(Control::Button(button));
+        self
+    }
+
+    pub fn look(mut self, look: LookSpec) -> TouchLayout {
+        self.controls.push(Control::Look(look));
+        self
+    }
+}
+
+/// The game's settings for its on-screen controls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TouchConfig {
+    /// The game's fixed step in seconds, which times taps.
+    pub step_seconds: f64,
+    /// The longest a touch in a look zone may last and still be a tap, rounded to whole steps.
+    pub tap_seconds: f64,
+    /// How far, in points, a touch may stray from where it landed and still be a tap.
+    pub tap_slop: f64,
+}
+
+impl TouchConfig {
+    /// The default tap time, 0.3 s.
+    pub const TAP_SECONDS: f64 = 0.3;
+    /// The default tap slop, 10 points.
+    pub const TAP_SLOP: f64 = 10.0;
+
+    /// The defaults at a fixed step of `step_seconds`.
+    pub const fn new(step_seconds: f64) -> TouchConfig {
+        TouchConfig {
+            step_seconds,
+            tap_seconds: Self::TAP_SECONDS,
+            tap_slop: Self::TAP_SLOP,
+        }
+    }
+}
+
+/// What a finger belongs to, by the control's virtual id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Claim {
+    /// Nothing claimed it: it passes through to the map.
+    World,
+    /// It landed in a reserved area: it passes through, for the UI.
+    Ui,
+    Button(u32),
+    Stick(u32),
+    Look(u32),
+    /// What it held is gone (a layout switch, or focus was lost): it does nothing more until
+    /// it lifts.
+    Dropped,
+}
+
+/// What a finger belongs to, by the control's place in the current layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owner {
+    World,
+    Ui,
+    Button(usize),
+    Stick(usize),
+    Look(usize),
+    Dropped,
+}
+
+impl Owner {
+    fn claimed(self) -> bool {
+        !matches!(self, Owner::World | Owner::Ui)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Finger {
+    owner: Owner,
+    start: (f64, f64),
+    last: (f64, f64),
+    /// It has been further than the tap slop from where it landed.
+    strayed: bool,
+    /// Fixed steps since it landed.
+    age: u32,
+    /// The slide-on buttons it is pressing now, by place in the layout.
+    over: Vec<usize>,
+}
+
+/// A stick being driven.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Thumb {
+    base: (f64, f64),
+    knob: (f64, f64),
+    value: (f64, f64),
+}
+
+const TOUCH_USED: InputEvent = InputEvent::DeviceUsed {
+    device: Device::Touch,
+};
+
+fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (a.0 - b.0, a.1 - b.1);
+    sqrt(dx * dx + dy * dy)
+}
+
+/// The on-screen controls' state. The host passes every input event through
+/// [`TouchControls::handle`] (or [`TouchControls::feed`]) on its way to the map; the game calls
+/// [`TouchControls::step`] once in each fixed step.
+#[derive(Clone, Debug)]
+pub struct TouchControls {
+    config: TouchConfig,
+    layouts: BTreeMap<String, TouchLayout>,
+    current: Option<String>,
+    /// The current layout's controls.
+    active: Vec<Control>,
+    view: Area,
+    safe: Area,
+    point: f64,
+    scale: f64,
+    reserved: Vec<Area>,
+    fingers: BTreeMap<u64, Finger>,
+    /// How many fingers hold each hold button, by virtual id.
+    pressed: BTreeMap<u32, u32>,
+    /// The toggle buttons that are on, by virtual id.
+    toggled: BTreeSet<u32>,
+    /// The sticks being driven, by place in the layout.
+    sticks: BTreeMap<usize, Thumb>,
+    /// Events made outside `handle` (a layout switch's releases), waiting to go out.
+    pending: Vec<InputEvent>,
+}
+
+impl TouchControls {
+    /// Controls with no layout over a 0x0 view: give them the view with
+    /// [`TouchControls::set_view`], and a layout with [`TouchControls::add_layout`] and
+    /// [`TouchControls::set_layout`]. Until then every event passes through.
+    pub fn new(config: TouchConfig) -> TouchControls {
+        assert!(
+            config.step_seconds > 0.0 && config.step_seconds.is_finite(),
+            "step_seconds must be above 0, got {}",
+            config.step_seconds
+        );
+        assert!(
+            config.tap_seconds >= 0.0 && config.tap_seconds.is_finite(),
+            "tap_seconds must be 0 or more, got {}",
+            config.tap_seconds
+        );
+        assert!(
+            config.tap_slop >= 0.0 && config.tap_slop.is_finite(),
+            "tap_slop must be 0 or more, got {}",
+            config.tap_slop
+        );
+        TouchControls {
+            config,
+            layouts: BTreeMap::new(),
+            current: None,
+            active: Vec::new(),
+            view: Area::default(),
+            safe: Area::default(),
+            point: 1.0,
+            scale: 1.0,
+            reserved: Vec::new(),
+            fingers: BTreeMap::new(),
+            pressed: BTreeMap::new(),
+            toggled: BTreeSet::new(),
+            sticks: BTreeMap::new(),
+            pending: Vec::new(),
+        }
+    }
+
+    pub fn config(&self) -> TouchConfig {
+        self.config
+    }
+
+    /// The whole view (for zones) and its safe part (where controls are placed), in logical
+    /// pixels.
+    pub fn set_view(&mut self, view: Area, safe: Area) {
+        self.view = view;
+        self.safe = safe;
+    }
+
+    /// [`TouchControls::set_view`] from the host's viewport.
+    pub fn set_viewport(&mut self, viewport: &Viewport) {
+        let (x, y, width, height) = viewport.safe_rect();
+        self.set_view(
+            Area::new(0.0, 0.0, viewport.width, viewport.height),
+            Area::new(x, y, width, height),
+        );
+    }
+
+    /// How many logical pixels a point is (1 until told). A value that isn't above 0 and
+    /// finite counts as 1.
+    pub fn set_point(&mut self, logical_per_point: f64) {
+        self.point = positive_or_one(logical_per_point);
+    }
+
+    /// The player's UI scale (M1's `UiSettings::ui_scale`), which multiplies every length. A
+    /// value that isn't above 0 and finite counts as 1.
+    pub fn set_scale(&mut self, ui_scale: f64) {
+        self.scale = positive_or_one(ui_scale);
+    }
+
+    /// Logical pixels per point of a layout's lengths.
+    fn unit(&self) -> f64 {
+        self.point * self.scale
+    }
+
+    /// The areas where the UI takes fingers first, in logical pixels: a finger landing in one
+    /// passes through untouched. Fingers already down keep what they have.
+    pub fn set_reserved(&mut self, areas: &[Area]) {
+        self.reserved = areas.to_vec();
+    }
+
+    /// Adds a layout under `name`, replacing one already there (the current one too, as a
+    /// switch to the new version).
+    pub fn add_layout(&mut self, name: &str, layout: TouchLayout) {
+        for control in &layout.controls {
+            match control {
+                Control::Stick(stick) => {
+                    check_dead_zone(stick.dead_zone);
+                    assert!(
+                        stick.radius > 0.0 && stick.radius.is_finite(),
+                        "a stick's radius must be above 0, got {}",
+                        stick.radius
+                    );
+                }
+                Control::Button(button) => {
+                    let (w, h) = button.size;
+                    assert!(
+                        w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite(),
+                        "a button's size must be above 0, got {w} x {h}"
+                    );
+                }
+                Control::Look(_) => {}
+            }
+        }
+        if self.current.as_deref() == Some(name) {
+            self.retarget(layout.controls.clone());
+        }
+        self.layouts.insert(name.to_string(), layout);
+    }
+
+    /// The current layout's name.
+    pub fn layout(&self) -> Option<&str> {
+        self.current.as_deref()
+    }
+
+    /// Switches to the layout added as `name`. A finger keeps its control if the new layout
+    /// has one of the same kind and id (a held stick stays held); otherwise what it held is
+    /// released and it does nothing more until it lifts. A toggle that is on is released if
+    /// the new layout has no such toggle. The releases go out with the next event or
+    /// [`TouchControls::flush`].
+    pub fn set_layout(&mut self, name: &str) {
+        let Some(layout) = self.layouts.get(name) else {
+            panic!("no touch layout named {name:?}");
+        };
+        if self.current.as_deref() == Some(name) {
+            return;
+        }
+        let controls = layout.controls.clone();
+        self.current = Some(name.to_string());
+        self.retarget(controls);
+    }
+
+    /// No layout: everything held is released and every new finger passes through.
+    pub fn clear_layout(&mut self) {
+        if self.current.take().is_some() {
+            self.retarget(Vec::new());
+        }
+    }
+
+    /// Where the current layout's control `index` is, in logical pixels: a button's box, a
+    /// stick's resting box, or a look zone.
+    pub fn area(&self, index: usize) -> Option<Area> {
+        Some(match self.active.get(index)? {
+            Control::Button(button) => self.button_area(button),
+            Control::Stick(stick) => self.stick_box(stick),
+            Control::Look(look) => look.zone.of(self.view),
+        })
+    }
+
+    /// What finger `id` belongs to; `None` if it isn't down.
+    pub fn claim(&self, id: u64) -> Option<Claim> {
+        let finger = self.fingers.get(&id)?;
+        let virtual_id = |index: usize| match self.active.get(index) {
+            Some(Control::Button(b)) => b.id,
+            Some(Control::Stick(s)) => s.id,
+            Some(Control::Look(l)) => l.id,
+            None => 0,
+        };
+        Some(match finger.owner {
+            Owner::World => Claim::World,
+            Owner::Ui => Claim::Ui,
+            Owner::Button(i) => Claim::Button(virtual_id(i)),
+            Owner::Stick(i) => Claim::Stick(virtual_id(i)),
+            Owner::Look(i) => Claim::Look(virtual_id(i)),
+            Owner::Dropped => Claim::Dropped,
+        })
+    }
+
+    /// One fixed step: fingers age (which times taps).
+    pub fn step(&mut self) {
+        for finger in self.fingers.values_mut() {
+            finger.age = finger.age.saturating_add(1);
+        }
+    }
+
+    /// Passes one host event through: what the map should be told goes onto `out`, in order
+    /// (first anything waiting from a layout switch).
+    pub fn handle(&mut self, event: InputEvent, out: &mut Vec<InputEvent>) {
+        out.append(&mut self.pending);
+        match event {
+            InputEvent::PointerDown {
+                id,
+                kind: PointerKind::Touch,
+                x,
+                y,
+                ..
+            } => self.finger_down(id, (x, y), event, out),
+            InputEvent::PointerMoved {
+                id,
+                kind: PointerKind::Touch,
+                x,
+                y,
+            } => self.finger_moved(id, (x, y), event, out),
+            InputEvent::PointerUp {
+                id,
+                kind: PointerKind::Touch,
+                x,
+                y,
+                ..
+            } => self.finger_up(id, (x, y), event, out),
+            InputEvent::PointerGone { id } => self.finger_gone(id, event, out),
+            InputEvent::FocusLost => {
+                // The map releases everything itself; fingers still down do nothing more.
+                self.pressed.clear();
+                self.toggled.clear();
+                self.sticks.clear();
+                for finger in self.fingers.values_mut() {
+                    finger.over.clear();
+                    if finger.owner.claimed() {
+                        finger.owner = Owner::Dropped;
+                    }
+                }
+                out.push(event);
+            }
+            _ => out.push(event),
+        }
+    }
+
+    /// Whatever is waiting from a layout switch goes onto `out`. The host calls this before
+    /// each step's frame is taken, so a release never waits for the next event.
+    pub fn flush(&mut self, out: &mut Vec<InputEvent>) {
+        out.append(&mut self.pending);
+    }
+
+    /// [`TouchControls::handle`] straight into a map.
+    pub fn feed<A: Copy + Ord>(&mut self, event: InputEvent, map: &mut ActionMap<A>) {
+        let mut out = Vec::new();
+        self.handle(event, &mut out);
+        for event in out {
+            map.handle(event);
+        }
+    }
+
+    /// [`TouchControls::flush`] straight into a map.
+    pub fn flush_into<A: Copy + Ord>(&mut self, map: &mut ActionMap<A>) {
+        for event in std::mem::take(&mut self.pending) {
+            map.handle(event);
+        }
+    }
+
+    fn button_area(&self, button: &ButtonSpec) -> Area {
+        let unit = self.unit();
+        button.place.area(
+            self.safe,
+            (button.size.0 * unit, button.size.1 * unit),
+            unit,
+        )
+    }
+
+    /// The box around a stick's resting base.
+    fn stick_box(&self, stick: &StickSpec) -> Area {
+        let unit = self.unit();
+        let side = 2.0 * stick.radius * unit;
+        stick.place.area(self.safe, (side, side), unit)
+    }
+
+    fn tap_steps(&self) -> u32 {
+        (self.config.tap_seconds / self.config.step_seconds).round() as u32
+    }
+
+    fn tap_slop(&self) -> f64 {
+        self.config.tap_slop * self.unit()
+    }
+
+    /// What a finger landing at `at` belongs to.
+    fn owner_at(&self, at: (f64, f64)) -> Owner {
+        if self.reserved.iter().any(|area| area.contains(at)) {
+            return Owner::Ui;
+        }
+        for (i, control) in self.active.iter().enumerate() {
+            if let Control::Button(button) = control
+                && self.button_area(button).contains(at)
+            {
+                return Owner::Button(i);
+            }
+        }
+        for (i, control) in self.active.iter().enumerate() {
+            if let Control::Stick(stick) = control
+                && !self.sticks.contains_key(&i)
+            {
+                let takes = match stick.mode {
+                    StickMode::Fixed => {
+                        distance(at, self.stick_box(stick).center()) <= stick.radius * self.unit()
+                    }
+                    StickMode::Floating | StickMode::Following => {
+                        stick.zone.of(self.view).contains(at)
+                    }
+                };
+                if takes {
+                    return Owner::Stick(i);
+                }
+            }
+        }
+        for (i, control) in self.active.iter().enumerate() {
+            if let Control::Look(look) = control
+                && look.zone.of(self.view).contains(at)
+            {
+                return Owner::Look(i);
+            }
+        }
+        Owner::World
+    }
+
+    fn finger_down(
+        &mut self,
+        id: u64,
+        at: (f64, f64),
+        event: InputEvent,
+        out: &mut Vec<InputEvent>,
+    ) {
+        if let Some(finger) = self.fingers.get(&id) {
+            // A second landing without a lift: nothing new for a claimed finger.
+            if !finger.owner.claimed() {
+                out.push(event);
+            }
+            return;
+        }
+        let owner = self.owner_at(at);
+        self.fingers.insert(
+            id,
+            Finger {
+                owner,
+                start: at,
+                last: at,
+                strayed: false,
+                age: 0,
+                over: Vec::new(),
+            },
+        );
+        if !owner.claimed() {
+            out.push(event);
+            return;
+        }
+        out.push(TOUCH_USED);
+        match owner {
+            Owner::Button(i) => {
+                if let Control::Button(button) = self.active[i] {
+                    self.engage(button, out);
+                }
+            }
+            Owner::Stick(i) => {
+                if let Control::Stick(stick) = self.active[i] {
+                    let base = match stick.mode {
+                        StickMode::Fixed => self.stick_box(&stick).center(),
+                        StickMode::Floating | StickMode::Following => at,
+                    };
+                    self.sticks.insert(
+                        i,
+                        Thumb {
+                            base,
+                            knob: base,
+                            value: (0.0, 0.0),
+                        },
+                    );
+                    self.drive_stick(i, at, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn finger_moved(
+        &mut self,
+        id: u64,
+        at: (f64, f64),
+        event: InputEvent,
+        out: &mut Vec<InputEvent>,
+    ) {
+        let slop = self.tap_slop();
+        let Some(finger) = self.fingers.get_mut(&id) else {
+            // A finger never seen landing: not ours.
+            out.push(event);
+            return;
+        };
+        let (owner, last) = (finger.owner, finger.last);
+        finger.last = at;
+        if distance(finger.start, at) > slop {
+            finger.strayed = true;
+        }
+        match owner {
+            Owner::World => {
+                out.push(event);
+                self.slide(id, at, out);
+            }
+            Owner::Ui => out.push(event),
+            Owner::Dropped => {}
+            Owner::Button(_) => {
+                out.push(TOUCH_USED);
+                self.slide(id, at, out);
+            }
+            Owner::Stick(i) => {
+                out.push(TOUCH_USED);
+                self.drive_stick(i, at, out);
+            }
+            Owner::Look(i) => {
+                out.push(TOUCH_USED);
+                self.look(i, last, at, out);
+            }
+        }
+    }
+
+    fn finger_up(&mut self, id: u64, at: (f64, f64), event: InputEvent, out: &mut Vec<InputEvent>) {
+        let Some(finger) = self.fingers.remove(&id) else {
+            out.push(event);
+            return;
+        };
+        match finger.owner {
+            Owner::World | Owner::Ui => out.push(event),
+            Owner::Dropped => {}
+            Owner::Button(i) => {
+                if let Control::Button(button) = self.active[i] {
+                    self.disengage(button, out);
+                }
+            }
+            Owner::Stick(i) => self.rest_stick(i, out),
+            Owner::Look(i) => {
+                self.look(i, finger.last, at, out);
+                let still = !finger.strayed && distance(finger.start, at) <= self.tap_slop();
+                if still
+                    && finger.age <= self.tap_steps()
+                    && let Control::Look(look) = self.active[i]
+                {
+                    out.push(InputEvent::VirtualTap {
+                        id: look.id,
+                        x: finger.start.0,
+                        y: finger.start.1,
+                    });
+                }
+            }
+        }
+        self.leave(&finger.over, out);
+    }
+
+    /// A finger left or was cancelled: what it held is released, without a tap. One already
+    /// lifted (the host reports a lifted finger as up, then gone) passes through, and the map
+    /// ignores it.
+    fn finger_gone(&mut self, id: u64, event: InputEvent, out: &mut Vec<InputEvent>) {
+        let Some(finger) = self.fingers.remove(&id) else {
+            out.push(event);
+            return;
+        };
+        match finger.owner {
+            Owner::World | Owner::Ui => out.push(event),
+            Owner::Dropped | Owner::Look(_) => {}
+            Owner::Button(i) => {
+                if let Control::Button(button) = self.active[i] {
+                    self.disengage(button, out);
+                }
+            }
+            Owner::Stick(i) => self.rest_stick(i, out),
+        }
+        self.leave(&finger.over, out);
+    }
+
+    /// A look zone's finger moved from `from` to `to`.
+    fn look(&mut self, index: usize, from: (f64, f64), to: (f64, f64), out: &mut Vec<InputEvent>) {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        if (dx != 0.0 || dy != 0.0)
+            && let Control::Look(look) = self.active[index]
+        {
+            out.push(InputEvent::VirtualDelta {
+                id: look.id,
+                dx,
+                dy,
+            });
+        }
+    }
+
+    /// The stick at `index` follows its thumb to `at`.
+    fn drive_stick(&mut self, index: usize, at: (f64, f64), out: &mut Vec<InputEvent>) {
+        let Control::Stick(stick) = self.active[index] else {
+            return;
+        };
+        let radius = stick.radius * self.unit();
+        let rest = self.stick_box(&stick).center();
+        let Some(thumb) = self.sticks.get_mut(&index) else {
+            return;
+        };
+        if stick.mode == StickMode::Fixed {
+            // Wherever the layout puts it now.
+            thumb.base = rest;
+        }
+        let (mut dx, mut dy) = (at.0 - thumb.base.0, at.1 - thumb.base.1);
+        let mut length = sqrt(dx * dx + dy * dy);
+        if !length.is_finite() {
+            return;
+        }
+        if length > radius {
+            let k = radius / length;
+            if stick.mode == StickMode::Following {
+                // The base stays one radius behind the thumb.
+                thumb.base = (at.0 - dx * k, at.1 - dy * k);
+                dx *= k;
+                dy *= k;
+                length = radius;
+            }
+        }
+        let value = dead_zone_2d(dx / radius, dy / radius, stick.dead_zone);
+        let reach = if length > radius {
+            radius / length
+        } else {
+            1.0
+        };
+        thumb.knob = (thumb.base.0 + dx * reach, thumb.base.1 + dy * reach);
+        if value != thumb.value {
+            thumb.value = value;
+            out.push(InputEvent::VirtualStick {
+                id: stick.id,
+                x: value.0,
+                y: value.1,
+            });
+        }
+    }
+
+    /// The stick at `index` is let go.
+    fn rest_stick(&mut self, index: usize, out: &mut Vec<InputEvent>) {
+        if let Some(thumb) = self.sticks.remove(&index)
+            && thumb.value != (0.0, 0.0)
+            && let Control::Stick(stick) = self.active[index]
+        {
+            out.push(InputEvent::VirtualStick {
+                id: stick.id,
+                x: 0.0,
+                y: 0.0,
+            });
+        }
+    }
+
+    /// A button's or the world's finger is at `at`: it presses the slide-on buttons it is over
+    /// (not its own), and lets go of the ones it left.
+    fn slide(&mut self, id: u64, at: (f64, f64), out: &mut Vec<InputEvent>) {
+        let Some(finger) = self.fingers.get_mut(&id) else {
+            return;
+        };
+        let own = match finger.owner {
+            Owner::Button(i) => Some(i),
+            _ => None,
+        };
+        let before = std::mem::take(&mut finger.over);
+        let now: Vec<usize> = (0..self.active.len())
+            .filter(|&i| {
+                Some(i) != own
+                    && matches!(self.active[i], Control::Button(b)
+                        if b.slide_on && self.button_area(&b).contains(at))
+            })
+            .collect();
+        let left: Vec<usize> = before
+            .iter()
+            .copied()
+            .filter(|i| !now.contains(i))
+            .collect();
+        self.leave(&left, out);
+        for &i in &now {
+            if !before.contains(&i)
+                && let Control::Button(button) = self.active[i]
+            {
+                self.engage(button, out);
+            }
+        }
+        if let Some(finger) = self.fingers.get_mut(&id) {
+            finger.over = now;
+        }
+    }
+
+    /// A finger is no longer over these slide-on buttons.
+    fn leave(&mut self, over: &[usize], out: &mut Vec<InputEvent>) {
+        for &i in over {
+            if let Some(&Control::Button(button)) = self.active.get(i) {
+                self.disengage(button, out);
+            }
+        }
+    }
+
+    /// A finger starts pressing `button`.
+    fn engage(&mut self, button: ButtonSpec, out: &mut Vec<InputEvent>) {
+        let id = button.id;
+        match button.hold {
+            Hold::Hold => {
+                let fingers = self.pressed.entry(id).or_insert(0);
+                *fingers += 1;
+                if *fingers == 1 {
+                    out.push(InputEvent::VirtualDown { id });
+                }
+            }
+            Hold::Toggle => {
+                if self.toggled.remove(&id) {
+                    out.push(InputEvent::VirtualUp { id });
+                } else {
+                    self.toggled.insert(id);
+                    out.push(InputEvent::VirtualDown { id });
+                }
+            }
+        }
+    }
+
+    /// A finger stops pressing `button`; a toggle stays as it is.
+    fn disengage(&mut self, button: ButtonSpec, out: &mut Vec<InputEvent>) {
+        let id = button.id;
+        if button.hold == Hold::Hold
+            && let Some(fingers) = self.pressed.get_mut(&id)
+        {
+            *fingers -= 1;
+            if *fingers == 0 {
+                self.pressed.remove(&id);
+                out.push(InputEvent::VirtualUp { id });
+            }
+        }
+    }
+
+    /// The current layout's controls become `controls`: each finger keeps its control if the
+    /// new set has one of the same kind and id, and otherwise lets go and is dropped.
+    fn retarget(&mut self, controls: Vec<Control>) {
+        let old = std::mem::replace(&mut self.active, controls);
+        let mut out = std::mem::take(&mut self.pending);
+        let mut sticks = BTreeMap::new();
+        let ids: Vec<u64> = self.fingers.keys().copied().collect();
+        for id in ids {
+            let Some(finger) = self.fingers.get_mut(&id) else {
+                continue;
+            };
+            let owner = finger.owner;
+            // Slide-on presses are found again on the finger's next move.
+            for i in std::mem::take(&mut finger.over) {
+                if let Some(&Control::Button(button)) = old.get(i) {
+                    self.disengage(button, &mut out);
+                }
+            }
+            let owner = match owner {
+                Owner::Button(i) => match old.get(i) {
+                    Some(&Control::Button(was)) => {
+                        let same = |c: &Control| matches!(c, Control::Button(b) if b.id == was.id && b.hold == was.hold);
+                        match self.active.iter().position(same) {
+                            Some(j) => Owner::Button(j),
+                            None => {
+                                self.disengage(was, &mut out);
+                                Owner::Dropped
+                            }
+                        }
+                    }
+                    _ => Owner::Dropped,
+                },
+                Owner::Stick(i) => match old.get(i) {
+                    Some(&Control::Stick(was)) => {
+                        let found = (0..self.active.len()).find(|j| {
+                            !sticks.contains_key(j)
+                                && matches!(self.active[*j], Control::Stick(s) if s.id == was.id)
+                        });
+                        match (found, self.sticks.remove(&i)) {
+                            (Some(j), Some(thumb)) => {
+                                sticks.insert(j, thumb);
+                                Owner::Stick(j)
+                            }
+                            (_, thumb) => {
+                                if thumb.is_some_and(|t| t.value != (0.0, 0.0)) {
+                                    out.push(InputEvent::VirtualStick {
+                                        id: was.id,
+                                        x: 0.0,
+                                        y: 0.0,
+                                    });
+                                }
+                                Owner::Dropped
+                            }
+                        }
+                    }
+                    _ => Owner::Dropped,
+                },
+                Owner::Look(i) => match old.get(i) {
+                    Some(&Control::Look(was)) => {
+                        let same = |c: &Control| matches!(c, Control::Look(l) if l.id == was.id);
+                        match self.active.iter().position(same) {
+                            Some(j) => Owner::Look(j),
+                            None => Owner::Dropped,
+                        }
+                    }
+                    _ => Owner::Dropped,
+                },
+                other => other,
+            };
+            if let Some(finger) = self.fingers.get_mut(&id) {
+                finger.owner = owner;
+            }
+        }
+        self.sticks = sticks;
+        // A toggle left on with no button to turn it off again is released.
+        let on: Vec<u32> = self.toggled.iter().copied().collect();
+        for id in on {
+            let kept = self
+                .active
+                .iter()
+                .any(|c| matches!(c, Control::Button(b) if b.id == id && b.hold == Hold::Toggle));
+            if !kept {
+                self.toggled.remove(&id);
+                out.push(InputEvent::VirtualUp { id });
+            }
+        }
+        self.pending = out;
+    }
+}
+
+fn positive_or_one(value: f64) -> f64 {
+    if value.is_finite() && value > 0.0 {
+        value
+    } else {
+        1.0
+    }
+}

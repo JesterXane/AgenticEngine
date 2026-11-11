@@ -21,6 +21,7 @@
 //! drag, or mouse motion while the pointer is locked) summed per step, in logical pixels.
 
 mod keys;
+pub mod touch;
 
 pub use keys::Key;
 

@@ -1,0 +1,1142 @@
+//! On-screen touch controls (track G, M2 step 2; `DECISIONS.md`, "Track G wave 2: M2, M5, M6
+//! rest, M7, M9 and M13"; design `docs/design/g-controls-fpview.md`, M2-Q1 to Q6): fingers
+//! claimed at event time and turned into virtual sources, checked through the `ActionMap`'s
+//! frames. Written before the code; not yet run.
+
+use engine_core::state_hash::{StateHash, StateHasher, state_hash};
+use engine_platform::input::touch::*;
+use engine_platform::input::*;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Act {
+    Move,
+    Aim,
+    Fire,
+    Jump,
+    Crouch,
+    /// Bound to `Button::Touch`: what a finger in the world does.
+    Poke,
+    /// Bound to a key, to show other devices pass through.
+    Pause,
+}
+
+impl StateHash for Act {
+    fn hash_state(&self, hasher: &mut StateHasher) {
+        (*self as u8).hash_state(hasher);
+    }
+}
+
+const MOVE: u32 = 1;
+const FIRE: u32 = 2;
+const JUMP: u32 = 3;
+const CROUCH: u32 = 4;
+const LOOK: u32 = 5;
+
+const VIEW: Area = Area::new(0.0, 0.0, 800.0, 400.0);
+const STEP: f64 = 1.0 / 60.0;
+
+/// The left half of the view, and the right half.
+const LEFT: Span = Span::new(0.0, 0.0, 0.5, 1.0);
+const RIGHT: Span = Span::new(0.5, 0.0, 1.0, 1.0);
+
+/// A floating stick in the left half (radius 64, dead zone 0.25, so 40 px is exactly half);
+/// Fire at (700..780, 300..380); Jump at (600..680, 300..380), which fingers can slide onto;
+/// Crouch, a toggle, at (720..780, 20..80); and a look zone over the right half.
+fn walk() -> TouchLayout {
+    TouchLayout::new()
+        .stick(StickSpec::floating(
+            MOVE,
+            LEFT,
+            Place::new((0.0, 1.0), (40.0, -40.0)),
+            64.0,
+        ))
+        .button(ButtonSpec::new(
+            FIRE,
+            Place::new((1.0, 1.0), (-20.0, -20.0)),
+            (80.0, 80.0),
+        ))
+        .button(
+            ButtonSpec::new(JUMP, Place::new((1.0, 1.0), (-120.0, -20.0)), (80.0, 80.0)).slide_on(),
+        )
+        .button(
+            ButtonSpec::new(CROUCH, Place::new((1.0, 0.0), (-20.0, 20.0)), (60.0, 60.0)).toggle(),
+        )
+        .look(LookSpec::new(LOOK, RIGHT))
+}
+
+fn controls_with(layout: TouchLayout) -> TouchControls {
+    let mut controls = TouchControls::new(TouchConfig::new(STEP));
+    controls.set_view(VIEW, VIEW);
+    controls.add_layout("walk", layout);
+    controls.set_layout("walk");
+    controls
+}
+
+fn controls() -> TouchControls {
+    controls_with(walk())
+}
+
+fn map() -> ActionMap<Act> {
+    let mut map = ActionMap::new();
+    map.bind_stick(Act::Move, StickSource::Virtual(MOVE));
+    map.bind_delta(Act::Aim, DeltaSource::Virtual(LOOK));
+    map.bind_button(Act::Fire, Button::Virtual(FIRE));
+    map.bind_button(Act::Jump, Button::Virtual(JUMP));
+    map.bind_button(Act::Crouch, Button::Virtual(CROUCH));
+    map.bind_button(Act::Poke, Button::Touch);
+    map.bind_button(Act::Pause, Button::Key(Key::Escape));
+    map
+}
+
+fn down(id: u64, x: f64, y: f64) -> InputEvent {
+    InputEvent::PointerDown {
+        id,
+        kind: PointerKind::Touch,
+        button: MouseButton::Left,
+        x,
+        y,
+    }
+}
+
+fn moved(id: u64, x: f64, y: f64) -> InputEvent {
+    InputEvent::PointerMoved {
+        id,
+        kind: PointerKind::Touch,
+        x,
+        y,
+    }
+}
+
+fn up(id: u64, x: f64, y: f64) -> InputEvent {
+    InputEvent::PointerUp {
+        id,
+        kind: PointerKind::Touch,
+        button: MouseButton::Left,
+        x,
+        y,
+    }
+}
+
+fn gone(id: u64) -> InputEvent {
+    InputEvent::PointerGone { id }
+}
+
+/// One step as the host and game run it: the step's events go through the controls into the
+/// map, the map gives the step's frame, then the controls take their own step.
+fn feed(
+    controls: &mut TouchControls,
+    map: &mut ActionMap<Act>,
+    events: &[InputEvent],
+) -> InputFrame<Act> {
+    for &event in events {
+        controls.feed(event, map);
+    }
+    controls.flush_into(map);
+    let frame = map.take_step();
+    controls.step();
+    frame
+}
+
+/// What the controls pass on for `events`.
+fn passed(controls: &mut TouchControls, events: &[InputEvent]) -> Vec<InputEvent> {
+    let mut out = Vec::new();
+    for &event in events {
+        controls.handle(event, &mut out);
+    }
+    out
+}
+
+fn close(a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12
+}
+
+const HELD: ButtonState = ButtonState {
+    held: true,
+    presses: 0,
+    releases: 0,
+};
+const PRESSED: ButtonState = ButtonState {
+    held: true,
+    presses: 1,
+    releases: 0,
+};
+const RELEASED: ButtonState = ButtonState {
+    held: false,
+    presses: 0,
+    releases: 1,
+};
+const IDLE: ButtonState = ButtonState {
+    held: false,
+    presses: 0,
+    releases: 0,
+};
+
+// Passing through.
+
+#[test]
+fn without_a_layout_every_event_passes_unchanged() {
+    let mut controls = TouchControls::new(TouchConfig::new(STEP));
+    controls.set_view(VIEW, VIEW);
+    let events = [
+        down(1, 740.0, 340.0),
+        moved(1, 741.0, 340.0),
+        up(1, 741.0, 340.0),
+        gone(1),
+        InputEvent::Wheel { dx: 0.0, dy: 1.0 },
+    ];
+    assert_eq!(passed(&mut controls, &events), events);
+    assert_eq!(controls.layout(), None);
+}
+
+#[test]
+fn keys_pads_mice_and_pens_pass_unchanged() {
+    let mut controls = controls();
+    let events = [
+        InputEvent::KeyDown {
+            key: Key::Escape,
+            repeat: false,
+        },
+        InputEvent::PadButtonDown {
+            pad: 0,
+            button: PadButton::South,
+        },
+        // A mouse and a pen pressing where Fire is: on-screen controls are for fingers.
+        InputEvent::PointerDown {
+            id: 0,
+            kind: PointerKind::Mouse,
+            button: MouseButton::Left,
+            x: 740.0,
+            y: 340.0,
+        },
+        InputEvent::PointerDown {
+            id: 1,
+            kind: PointerKind::Pen,
+            button: MouseButton::Left,
+            x: 740.0,
+            y: 340.0,
+        },
+        InputEvent::PointerMoved {
+            id: 0,
+            kind: PointerKind::Mouse,
+            x: 741.0,
+            y: 340.0,
+        },
+        InputEvent::PointerGone { id: 0 },
+    ];
+    assert_eq!(passed(&mut controls, &events), events);
+}
+
+#[test]
+fn a_finger_outside_every_control_belongs_to_the_world() {
+    // A layout without a look zone: the right half's free space is the world.
+    let layout = TouchLayout::new().button(ButtonSpec::new(
+        FIRE,
+        Place::new((1.0, 1.0), (-20.0, -20.0)),
+        (80.0, 80.0),
+    ));
+    let mut controls = controls_with(layout);
+    let mut map = map();
+    let frame = feed(&mut controls, &mut map, &[down(1, 500.0, 100.0)]);
+    assert_eq!(frame.button(Act::Poke), PRESSED);
+    assert_eq!(frame.button(Act::Fire), IDLE);
+    assert!(frame.pointer(1).is_some());
+    assert_eq!(frame.pointer_presses().len(), 1);
+    assert_eq!(controls.claim(1), Some(Claim::World));
+    let frame = feed(&mut controls, &mut map, &[up(1, 500.0, 100.0), gone(1)]);
+    assert_eq!(frame.button(Act::Poke), RELEASED);
+    assert_eq!(controls.claim(1), None);
+}
+
+// Buttons.
+
+#[test]
+fn a_button_presses_on_touch_down_and_releases_on_lift() {
+    let mut controls = controls();
+    let mut map = map();
+    let frame = feed(&mut controls, &mut map, &[down(1, 740.0, 340.0)]);
+    assert_eq!(frame.button(Act::Fire), PRESSED, "down, not release");
+    assert_eq!(controls.claim(1), Some(Claim::Button(FIRE)));
+    assert_eq!(feed(&mut controls, &mut map, &[]).button(Act::Fire), HELD);
+    let frame = feed(&mut controls, &mut map, &[up(1, 740.0, 340.0), gone(1)]);
+    assert_eq!(frame.button(Act::Fire), RELEASED);
+}
+
+#[test]
+fn a_claimed_finger_is_never_a_pointer_and_never_matches_touch() {
+    let mut controls = controls();
+    let mut map = map();
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[down(1, 740.0, 340.0), moved(1, 742.0, 341.0)],
+    );
+    assert!(frame.pointers().is_empty());
+    assert!(frame.pointer_presses().is_empty());
+    assert_eq!(frame.button(Act::Poke), IDLE);
+    let frame = feed(&mut controls, &mut map, &[up(1, 742.0, 341.0), gone(1)]);
+    assert!(frame.pointers().is_empty());
+    assert!(frame.pointer_presses().is_empty());
+    assert_eq!(frame.button(Act::Poke), IDLE);
+}
+
+#[test]
+fn a_claimed_finger_passes_no_pointer_events_on() {
+    let mut controls = controls();
+    let out = passed(
+        &mut controls,
+        &[
+            down(1, 740.0, 340.0),
+            moved(1, 742.0, 341.0),
+            up(1, 742.0, 341.0),
+        ],
+    );
+    assert!(
+        out.iter().all(|e| !matches!(
+            e,
+            InputEvent::PointerDown { .. }
+                | InputEvent::PointerMoved { .. }
+                | InputEvent::PointerUp { .. }
+        )),
+        "{out:?}"
+    );
+    assert!(out.contains(&InputEvent::VirtualDown { id: FIRE }));
+    assert!(out.contains(&InputEvent::VirtualUp { id: FIRE }));
+}
+
+#[test]
+fn a_claimed_finger_counts_as_using_touch() {
+    let mut controls = controls();
+    let mut map = map();
+    let key = InputEvent::KeyDown {
+        key: Key::Escape,
+        repeat: false,
+    };
+    assert_eq!(
+        feed(&mut controls, &mut map, &[key]).last_device(),
+        Some(Device::Keyboard)
+    );
+    // The thumb lands on the floating stick: no stick value yet, but touch was used.
+    let frame = feed(&mut controls, &mut map, &[down(1, 100.0, 300.0)]);
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.0));
+    assert_eq!(frame.last_device(), Some(Device::Touch));
+}
+
+#[test]
+fn a_tap_on_a_button_shorter_than_a_step_still_counts() {
+    let mut controls = controls();
+    let mut map = map();
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[down(1, 740.0, 340.0), up(1, 740.0, 340.0), gone(1)],
+    );
+    assert_eq!(
+        frame.button(Act::Fire),
+        ButtonState {
+            held: false,
+            presses: 1,
+            releases: 1
+        }
+    );
+}
+
+#[test]
+fn two_fingers_on_one_button_are_one_press_held_until_both_lift() {
+    let mut controls = controls();
+    let mut map = map();
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[down(1, 740.0, 340.0), down(2, 710.0, 310.0)],
+    );
+    assert_eq!(frame.button(Act::Fire), PRESSED);
+    assert_eq!(
+        feed(&mut controls, &mut map, &[up(1, 740.0, 340.0)]).button(Act::Fire),
+        HELD
+    );
+    assert_eq!(
+        feed(&mut controls, &mut map, &[up(2, 710.0, 310.0)]).button(Act::Fire),
+        RELEASED
+    );
+}
+
+#[test]
+fn a_finger_sliding_off_its_button_holds_it_until_it_lifts() {
+    let mut controls = controls();
+    let mut map = map();
+    feed(&mut controls, &mut map, &[down(1, 740.0, 340.0)]);
+    // Off Fire, across the look zone: still Fire's finger, so no look and no poke.
+    let frame = feed(&mut controls, &mut map, &[moved(1, 500.0, 100.0)]);
+    assert_eq!(frame.button(Act::Fire), HELD);
+    assert_eq!(frame.delta(Act::Aim), (0.0, 0.0));
+    assert_eq!(frame.button(Act::Poke), IDLE);
+    let frame = feed(&mut controls, &mut map, &[up(1, 500.0, 100.0)]);
+    assert_eq!(frame.button(Act::Fire), RELEASED);
+}
+
+#[test]
+fn sliding_onto_a_button_presses_it_only_if_the_button_allows() {
+    let mut controls = controls();
+    let mut map = map();
+    // Crouch's finger slides down onto Fire (no slide-on), then along onto Jump (slide-on).
+    feed(&mut controls, &mut map, &[down(1, 750.0, 50.0)]);
+    let frame = feed(&mut controls, &mut map, &[moved(1, 740.0, 340.0)]);
+    assert_eq!(frame.button(Act::Fire), IDLE, "Fire doesn't take slides");
+    let frame = feed(&mut controls, &mut map, &[moved(1, 640.0, 340.0)]);
+    assert_eq!(frame.button(Act::Jump), PRESSED);
+    assert_eq!(feed(&mut controls, &mut map, &[]).button(Act::Jump), HELD);
+    // Leaving Jump releases it; the finger is still Crouch's.
+    let frame = feed(&mut controls, &mut map, &[moved(1, 640.0, 200.0)]);
+    assert_eq!(frame.button(Act::Jump), RELEASED);
+    assert_eq!(controls.claim(1), Some(Claim::Button(CROUCH)));
+    // Back on, then lifting while over it releases it too.
+    feed(&mut controls, &mut map, &[moved(1, 640.0, 340.0)]);
+    let frame = feed(&mut controls, &mut map, &[up(1, 640.0, 340.0)]);
+    assert_eq!(frame.button(Act::Jump), RELEASED);
+}
+
+#[test]
+fn a_stick_thumb_or_a_look_finger_never_slides_onto_a_button() {
+    let mut controls = controls();
+    let mut map = map();
+    feed(
+        &mut controls,
+        &mut map,
+        &[down(1, 100.0, 300.0), down(2, 500.0, 100.0)],
+    );
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[moved(1, 640.0, 340.0), moved(2, 640.0, 340.0)],
+    );
+    assert_eq!(frame.button(Act::Jump), IDLE);
+}
+
+#[test]
+fn a_world_finger_slides_onto_a_slide_on_button() {
+    let layout = TouchLayout::new().button(
+        ButtonSpec::new(JUMP, Place::new((1.0, 1.0), (-120.0, -20.0)), (80.0, 80.0)).slide_on(),
+    );
+    let mut controls = controls_with(layout);
+    let mut map = map();
+    feed(&mut controls, &mut map, &[down(1, 500.0, 100.0)]);
+    let frame = feed(&mut controls, &mut map, &[moved(1, 640.0, 340.0)]);
+    assert_eq!(frame.button(Act::Jump), PRESSED);
+    assert_eq!(
+        frame.button(Act::Poke),
+        HELD,
+        "it is still the world's finger"
+    );
+    let frame = feed(&mut controls, &mut map, &[up(1, 640.0, 340.0)]);
+    assert_eq!(frame.button(Act::Jump), RELEASED);
+}
+
+#[test]
+fn a_toggle_button_turns_on_with_one_tap_and_off_with_the_next() {
+    let mut controls = controls();
+    let mut map = map();
+    let tap = [down(1, 750.0, 50.0), up(1, 750.0, 50.0), gone(1)];
+    assert_eq!(
+        feed(&mut controls, &mut map, &tap).button(Act::Crouch),
+        PRESSED,
+        "held after the finger lifted"
+    );
+    assert_eq!(feed(&mut controls, &mut map, &[]).button(Act::Crouch), HELD);
+    let tap = [down(2, 750.0, 50.0), up(2, 750.0, 50.0), gone(2)];
+    assert_eq!(
+        feed(&mut controls, &mut map, &tap).button(Act::Crouch),
+        RELEASED
+    );
+}
+
+// Sticks.
+
+#[test]
+fn a_floating_stick_starts_where_the_thumb_lands() {
+    let mut controls = controls();
+    let mut map = map();
+    let frame = feed(&mut controls, &mut map, &[down(1, 100.0, 300.0)]);
+    assert_eq!(controls.claim(1), Some(Claim::Stick(MOVE)));
+    assert_eq!(
+        frame.stick(Act::Move),
+        (0.0, 0.0),
+        "at rest under the thumb"
+    );
+    // In the dead zone (16 of 64 is exactly 0.25).
+    let frame = feed(&mut controls, &mut map, &[moved(1, 116.0, 300.0)]);
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.0));
+    // 40 of 64 is 0.625, which the 0.25 dead zone rescales to exactly a half.
+    let frame = feed(&mut controls, &mut map, &[moved(1, 140.0, 300.0)]);
+    assert_eq!(frame.stick(Act::Move), (0.5, 0.0));
+    // At its radius, and past it.
+    let frame = feed(&mut controls, &mut map, &[moved(1, 164.0, 300.0)]);
+    assert_eq!(frame.stick(Act::Move), (1.0, 0.0));
+    let frame = feed(&mut controls, &mut map, &[moved(1, 100.0, 172.0)]);
+    assert_eq!(
+        frame.stick(Act::Move),
+        (0.0, -1.0),
+        "up is -y, clamped to 1"
+    );
+    // Lifting returns it to rest.
+    let frame = feed(&mut controls, &mut map, &[up(1, 100.0, 172.0), gone(1)]);
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.0));
+    assert_eq!(controls.claim(1), None);
+}
+
+#[test]
+fn a_floating_stick_keeps_its_base_past_the_radius() {
+    let mut controls = controls();
+    let mut map = map();
+    feed(&mut controls, &mut map, &[down(1, 100.0, 300.0)]);
+    feed(&mut controls, &mut map, &[moved(1, 228.0, 300.0)]);
+    // Back 80 px: still 48 from the base, so still pushed right.
+    let frame = feed(&mut controls, &mut map, &[moved(1, 148.0, 300.0)]);
+    let (x, y) = frame.stick(Act::Move);
+    assert!(close((x, y), ((0.75 - 0.25) / 0.75, 0.0)), "{x}, {y}");
+}
+
+#[test]
+fn a_following_stick_drags_its_base_along_past_the_radius() {
+    let layout = TouchLayout::new().stick(StickSpec::following(
+        MOVE,
+        LEFT,
+        Place::new((0.0, 1.0), (40.0, -40.0)),
+        64.0,
+    ));
+    let mut controls = controls_with(layout);
+    let mut map = map();
+    feed(&mut controls, &mut map, &[down(1, 100.0, 300.0)]);
+    let frame = feed(&mut controls, &mut map, &[moved(1, 228.0, 300.0)]);
+    assert_eq!(frame.stick(Act::Move), (1.0, 0.0));
+    // The base followed to 164, so coming back 80 px is 16 px left of it: the dead zone.
+    let frame = feed(&mut controls, &mut map, &[moved(1, 148.0, 300.0)]);
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.0));
+    let frame = feed(&mut controls, &mut map, &[moved(1, 100.0, 300.0)]);
+    assert_eq!(
+        frame.stick(Act::Move),
+        (-1.0, 0.0),
+        "reversed in one radius"
+    );
+}
+
+#[test]
+fn a_fixed_stick_takes_touches_inside_its_radius_and_measures_from_its_centre() {
+    // The base's box is 128 square with its bottom-left 40 in from the corner: centre (104, 296).
+    let layout = TouchLayout::new().stick(StickSpec::fixed(
+        MOVE,
+        Place::new((0.0, 1.0), (40.0, -40.0)),
+        64.0,
+    ));
+    let mut controls = controls_with(layout);
+    let mut map = map();
+    // Outside the radius: the world's.
+    let frame = feed(&mut controls, &mut map, &[down(1, 104.0, 200.0)]);
+    assert_eq!(controls.claim(1), Some(Claim::World));
+    assert_eq!(frame.button(Act::Poke), PRESSED);
+    // Inside, 40 px right of the centre: half at once.
+    let frame = feed(&mut controls, &mut map, &[down(2, 144.0, 296.0)]);
+    assert_eq!(controls.claim(2), Some(Claim::Stick(MOVE)));
+    assert_eq!(frame.stick(Act::Move), (0.5, 0.0));
+    let frame = feed(&mut controls, &mut map, &[moved(2, 104.0, 360.0)]);
+    assert_eq!(frame.stick(Act::Move), (0.0, 1.0));
+}
+
+#[test]
+fn a_stick_has_one_thumb_and_a_second_finger_goes_on_down_the_order() {
+    // The look zone covers everything here, under the stick's zone.
+    let layout = TouchLayout::new()
+        .stick(StickSpec::floating(
+            MOVE,
+            LEFT,
+            Place::new((0.0, 1.0), (40.0, -40.0)),
+            64.0,
+        ))
+        .look(LookSpec::new(LOOK, Span::FULL));
+    let mut controls = controls_with(layout);
+    let mut map = map();
+    feed(
+        &mut controls,
+        &mut map,
+        &[down(1, 100.0, 300.0), down(2, 200.0, 300.0)],
+    );
+    assert_eq!(controls.claim(1), Some(Claim::Stick(MOVE)));
+    assert_eq!(controls.claim(2), Some(Claim::Look(LOOK)));
+    // Once the thumb lifts, the stick is free again.
+    feed(&mut controls, &mut map, &[up(1, 100.0, 300.0), gone(1)]);
+    feed(&mut controls, &mut map, &[down(3, 120.0, 300.0)]);
+    assert_eq!(controls.claim(3), Some(Claim::Stick(MOVE)));
+}
+
+#[test]
+fn stick_values_dont_repeat_while_unchanged() {
+    let mut controls = controls();
+    let out = passed(
+        &mut controls,
+        &[
+            down(1, 100.0, 300.0),
+            moved(1, 228.0, 300.0),
+            moved(1, 356.0, 300.0),
+        ],
+    );
+    let sticks: Vec<&InputEvent> = out
+        .iter()
+        .filter(|e| matches!(e, InputEvent::VirtualStick { .. }))
+        .collect();
+    assert_eq!(
+        sticks,
+        [&InputEvent::VirtualStick {
+            id: MOVE,
+            x: 1.0,
+            y: 0.0
+        }],
+        "resting on landing and full twice: one change"
+    );
+}
+
+// Looking and taps.
+
+#[test]
+fn dragging_in_the_look_zone_gives_the_motion_of_each_step() {
+    let mut controls = controls();
+    let mut map = map();
+    let frame = feed(&mut controls, &mut map, &[down(1, 500.0, 100.0)]);
+    assert_eq!(controls.claim(1), Some(Claim::Look(LOOK)));
+    assert_eq!(frame.delta(Act::Aim), (0.0, 0.0));
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[moved(1, 510.0, 96.0), moved(1, 525.0, 90.0)],
+    );
+    assert_eq!(frame.delta(Act::Aim), (25.0, -10.0));
+    assert_eq!(
+        feed(&mut controls, &mut map, &[]).delta(Act::Aim),
+        (0.0, 0.0)
+    );
+    // The lift's own position counts as the last move.
+    let frame = feed(&mut controls, &mut map, &[up(1, 520.0, 90.0), gone(1)]);
+    assert_eq!(frame.delta(Act::Aim), (-5.0, 0.0));
+    assert!(frame.taps().is_empty(), "a drag is not a tap");
+}
+
+#[test]
+fn two_thumbs_at_once_move_and_look() {
+    let mut controls = controls();
+    let mut map = map();
+    feed(
+        &mut controls,
+        &mut map,
+        &[down(1, 100.0, 300.0), down(2, 500.0, 100.0)],
+    );
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[moved(1, 100.0, 236.0), moved(2, 530.0, 100.0)],
+    );
+    assert_eq!(frame.stick(Act::Move), (0.0, -1.0));
+    assert_eq!(frame.delta(Act::Aim), (30.0, 0.0));
+    // The stick thumb lifts; the look finger carries on.
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[up(1, 100.0, 236.0), gone(1), moved(2, 540.0, 105.0)],
+    );
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.0));
+    assert_eq!(frame.delta(Act::Aim), (10.0, 5.0));
+}
+
+#[test]
+fn two_thumbs_at_once_move_and_fire() {
+    let mut controls = controls();
+    let mut map = map();
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[
+            down(1, 100.0, 300.0),
+            moved(1, 164.0, 300.0),
+            down(2, 740.0, 340.0),
+        ],
+    );
+    assert_eq!(frame.stick(Act::Move), (1.0, 0.0));
+    assert_eq!(frame.button(Act::Fire), PRESSED);
+    let frame = feed(&mut controls, &mut map, &[up(2, 740.0, 340.0), gone(2)]);
+    assert_eq!(frame.stick(Act::Move), (1.0, 0.0), "the stick is untouched");
+    assert_eq!(frame.button(Act::Fire), RELEASED);
+}
+
+#[test]
+fn a_short_still_touch_in_the_look_zone_is_a_tap_where_it_landed() {
+    let mut controls = controls();
+    let mut map = map();
+    // Shorter than a step.
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[down(1, 500.0, 100.0), up(1, 500.0, 100.0), gone(1)],
+    );
+    assert_eq!(
+        frame.taps(),
+        [Tap {
+            id: LOOK,
+            x: 500.0,
+            y: 100.0
+        }]
+    );
+    // Over a few steps, wobbling less than the slop (10 points by default).
+    feed(&mut controls, &mut map, &[down(2, 600.0, 200.0)]);
+    feed(&mut controls, &mut map, &[moved(2, 606.0, 200.0)]);
+    let frame = feed(&mut controls, &mut map, &[up(2, 606.0, 208.0), gone(2)]);
+    assert_eq!(
+        frame.taps(),
+        [Tap {
+            id: LOOK,
+            x: 600.0,
+            y: 200.0
+        }],
+        "where it landed"
+    );
+}
+
+#[test]
+fn a_touch_that_moves_past_the_slop_is_not_a_tap_even_if_it_comes_back() {
+    let mut controls = controls();
+    let mut map = map();
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[
+            down(1, 500.0, 100.0),
+            moved(1, 511.0, 100.0),
+            moved(1, 500.0, 100.0),
+            up(1, 500.0, 100.0),
+        ],
+    );
+    assert!(frame.taps().is_empty());
+}
+
+#[test]
+fn a_touch_held_longer_than_the_tap_time_is_not_a_tap() {
+    // 0.1 s at 60 steps a second is 6 steps.
+    let config = TouchConfig {
+        tap_seconds: 0.1,
+        ..TouchConfig::new(STEP)
+    };
+    let lift_after = |steps: u32| {
+        let mut controls = TouchControls::new(config);
+        controls.set_view(VIEW, VIEW);
+        controls.add_layout("walk", walk());
+        controls.set_layout("walk");
+        let mut map = map();
+        feed(&mut controls, &mut map, &[down(1, 500.0, 100.0)]);
+        for _ in 1..steps {
+            feed(&mut controls, &mut map, &[]);
+        }
+        feed(&mut controls, &mut map, &[up(1, 500.0, 100.0)])
+            .taps()
+            .len()
+    };
+    assert_eq!(lift_after(6), 1, "lifted 6 steps after landing");
+    assert_eq!(lift_after(7), 0);
+}
+
+#[test]
+fn a_tap_on_a_stick_or_a_button_is_no_tap_event() {
+    let mut controls = controls();
+    let mut map = map();
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[
+            down(1, 100.0, 300.0),
+            up(1, 100.0, 300.0),
+            down(2, 740.0, 340.0),
+            up(2, 740.0, 340.0),
+        ],
+    );
+    assert!(frame.taps().is_empty());
+}
+
+// Cancelled touches and focus.
+
+#[test]
+fn a_cancelled_finger_releases_what_it_held_without_a_tap() {
+    let mut controls = controls();
+    let mut map = map();
+    feed(
+        &mut controls,
+        &mut map,
+        &[
+            down(1, 100.0, 300.0),
+            moved(1, 164.0, 300.0),
+            down(2, 740.0, 340.0),
+            down(3, 500.0, 100.0),
+        ],
+    );
+    let frame = feed(&mut controls, &mut map, &[gone(1), gone(2), gone(3)]);
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.0));
+    assert_eq!(frame.button(Act::Fire), RELEASED);
+    assert!(frame.taps().is_empty(), "a cancelled touch, not a tap");
+    assert_eq!(controls.claim(1), None);
+    // The stick is free for the next thumb.
+    feed(&mut controls, &mut map, &[down(4, 100.0, 300.0)]);
+    assert_eq!(controls.claim(4), Some(Claim::Stick(MOVE)));
+}
+
+#[test]
+fn focus_loss_releases_everything_and_held_fingers_do_nothing_until_they_lift() {
+    let mut controls = controls();
+    let mut map = map();
+    feed(
+        &mut controls,
+        &mut map,
+        &[
+            down(1, 100.0, 300.0),
+            moved(1, 164.0, 300.0),
+            down(2, 740.0, 340.0),
+            down(3, 750.0, 50.0),
+            up(3, 750.0, 50.0),
+        ],
+    );
+    let frame = feed(&mut controls, &mut map, &[InputEvent::FocusLost]);
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.0));
+    assert_eq!(frame.button(Act::Fire), RELEASED);
+    assert_eq!(frame.button(Act::Crouch), RELEASED, "toggles too");
+    // The thumb is still down when focus returns: it does nothing more.
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[moved(1, 100.0, 236.0), moved(2, 640.0, 340.0)],
+    );
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.0));
+    assert_eq!(frame.button(Act::Fire), IDLE);
+    assert_eq!(frame.button(Act::Jump), IDLE);
+    assert!(
+        frame.pointers().is_empty(),
+        "nor does it turn into a pointer"
+    );
+    assert_eq!(controls.claim(1), Some(Claim::Dropped));
+    // After lifting, the next touch works as usual, and Crouch starts from off.
+    feed(&mut controls, &mut map, &[up(1, 100.0, 236.0), gone(1)]);
+    let frame = feed(&mut controls, &mut map, &[down(4, 750.0, 50.0)]);
+    assert_eq!(frame.button(Act::Crouch), PRESSED);
+}
+
+// Who gets a finger.
+
+#[test]
+fn the_ui_comes_first_a_finger_landing_on_a_reserved_area_is_left_alone() {
+    let mut controls = controls();
+    let mut map = map();
+    // A UI button drawn over Fire's corner.
+    controls.set_reserved(&[Area::new(730.0, 330.0, 70.0, 70.0)]);
+    let frame = feed(&mut controls, &mut map, &[down(1, 740.0, 340.0)]);
+    assert_eq!(controls.claim(1), Some(Claim::Ui));
+    assert_eq!(frame.button(Act::Fire), IDLE);
+    assert_eq!(frame.pointer_presses().len(), 1, "the UI sees its press");
+    // It stays the UI's: sliding onto Jump doesn't press it.
+    let frame = feed(&mut controls, &mut map, &[moved(1, 640.0, 340.0)]);
+    assert_eq!(frame.button(Act::Jump), IDLE);
+    assert_eq!(frame.pointer(1).map(|p| (p.x, p.y)), Some((640.0, 340.0)));
+    // The rest of Fire still works, and a reservation made later doesn't take a held finger.
+    feed(&mut controls, &mut map, &[down(2, 710.0, 310.0)]);
+    controls.set_reserved(&[VIEW]);
+    let frame = feed(&mut controls, &mut map, &[]);
+    assert_eq!(frame.button(Act::Fire), HELD);
+}
+
+#[test]
+fn buttons_come_before_sticks_and_sticks_before_the_look_zone() {
+    // Everything overlaps: a button inside the stick's zone, and the look zone over it all.
+    let layout = TouchLayout::new()
+        .look(LookSpec::new(LOOK, Span::FULL))
+        .stick(StickSpec::floating(
+            MOVE,
+            LEFT,
+            Place::new((0.0, 1.0), (40.0, -40.0)),
+            64.0,
+        ))
+        .button(ButtonSpec::new(
+            FIRE,
+            Place::new((0.0, 0.0), (20.0, 20.0)),
+            (80.0, 80.0),
+        ));
+    let mut controls = controls_with(layout);
+    let mut map = map();
+    feed(
+        &mut controls,
+        &mut map,
+        &[
+            down(1, 60.0, 60.0),
+            down(2, 100.0, 300.0),
+            down(3, 300.0, 300.0),
+        ],
+    );
+    assert_eq!(controls.claim(1), Some(Claim::Button(FIRE)));
+    assert_eq!(controls.claim(2), Some(Claim::Stick(MOVE)));
+    assert_eq!(controls.claim(3), Some(Claim::Look(LOOK)));
+}
+
+#[test]
+fn of_two_overlapping_buttons_the_earlier_in_the_layout_wins() {
+    let layout = TouchLayout::new()
+        .button(ButtonSpec::new(
+            FIRE,
+            Place::new((0.0, 0.0), (0.0, 0.0)),
+            (100.0, 100.0),
+        ))
+        .button(ButtonSpec::new(
+            JUMP,
+            Place::new((0.0, 0.0), (50.0, 0.0)),
+            (100.0, 100.0),
+        ));
+    let mut controls = controls_with(layout);
+    let mut map = map();
+    feed(&mut controls, &mut map, &[down(1, 75.0, 50.0)]);
+    assert_eq!(controls.claim(1), Some(Claim::Button(FIRE)));
+}
+
+// Layouts.
+
+#[test]
+fn controls_sit_on_the_safe_rectangle_in_points() {
+    let mut controls = controls();
+    // Fire is index 1 of walk(): 80 square, 20 in from the bottom-right corner.
+    assert_eq!(controls.area(1), Some(Area::new(700.0, 300.0, 80.0, 80.0)));
+    // The stick's resting box, and the look zone (a part of the whole view).
+    assert_eq!(controls.area(0), Some(Area::new(40.0, 232.0, 128.0, 128.0)));
+    assert_eq!(controls.area(4), Some(Area::new(400.0, 0.0, 400.0, 400.0)));
+    assert_eq!(controls.area(5), None);
+    // A notch on the right and a home bar below: anchored controls move in; zones don't.
+    controls.set_view(VIEW, Area::new(0.0, 0.0, 760.0, 380.0));
+    assert_eq!(controls.area(1), Some(Area::new(660.0, 280.0, 80.0, 80.0)));
+    assert_eq!(controls.area(4), Some(Area::new(400.0, 0.0, 400.0, 400.0)));
+    // Two logical pixels to the point, and the player's UI scale of 1.5: three times the size
+    // and the offset, still from the safe corner.
+    controls.set_point(2.0);
+    controls.set_scale(1.5);
+    assert_eq!(controls.area(1), Some(Area::new(460.0, 80.0, 240.0, 240.0)));
+}
+
+#[test]
+fn stick_radius_and_tap_slop_scale_with_the_point() {
+    let mut controls = controls();
+    controls.set_point(2.0);
+    let mut map = map();
+    feed(&mut controls, &mut map, &[down(1, 100.0, 200.0)]);
+    // The radius is 128 logical pixels now, so 80 is 0.625: a half.
+    let frame = feed(&mut controls, &mut map, &[moved(1, 180.0, 200.0)]);
+    assert_eq!(frame.stick(Act::Move), (0.5, 0.0));
+    // 15 px is within the 20 px slop.
+    let frame = feed(
+        &mut controls,
+        &mut map,
+        &[
+            down(2, 500.0, 100.0),
+            moved(2, 515.0, 100.0),
+            up(2, 515.0, 100.0),
+        ],
+    );
+    assert_eq!(frame.taps().len(), 1);
+}
+
+#[test]
+fn switching_layouts_mid_touch_keeps_controls_the_new_layout_also_has() {
+    let mut controls = controls();
+    // "aim" keeps the stick and the look zone, drops Fire, Jump and Crouch.
+    controls.add_layout(
+        "aim",
+        TouchLayout::new()
+            .stick(StickSpec::floating(
+                MOVE,
+                LEFT,
+                Place::new((0.0, 1.0), (40.0, -40.0)),
+                64.0,
+            ))
+            .look(LookSpec::new(LOOK, RIGHT)),
+    );
+    let mut map = map();
+    feed(
+        &mut controls,
+        &mut map,
+        &[
+            down(1, 100.0, 300.0),
+            moved(1, 164.0, 300.0),
+            down(2, 740.0, 340.0),
+            down(3, 750.0, 50.0),
+            up(3, 750.0, 50.0),
+        ],
+    );
+    controls.set_layout("aim");
+    assert_eq!(controls.layout(), Some("aim"));
+    let frame = feed(&mut controls, &mut map, &[]);
+    assert_eq!(frame.stick(Act::Move), (1.0, 0.0), "the stick never let go");
+    assert_eq!(frame.button(Act::Fire), RELEASED, "its button is gone");
+    assert_eq!(frame.button(Act::Crouch), RELEASED, "and so is the toggle");
+    // The stick still follows its thumb from the same base.
+    let frame = feed(&mut controls, &mut map, &[moved(1, 100.0, 236.0)]);
+    assert_eq!(frame.stick(Act::Move), (0.0, -1.0));
+    // Fire's finger now sits in aim's look zone, but it does nothing until it lifts.
+    assert_eq!(controls.claim(2), Some(Claim::Dropped));
+    let frame = feed(&mut controls, &mut map, &[moved(2, 700.0, 300.0)]);
+    assert_eq!(frame.delta(Act::Aim), (0.0, 0.0));
+    assert!(frame.pointers().is_empty());
+    let frame = feed(&mut controls, &mut map, &[up(2, 700.0, 300.0), gone(2)]);
+    assert!(frame.taps().is_empty());
+    feed(&mut controls, &mut map, &[down(4, 700.0, 300.0)]);
+    assert_eq!(controls.claim(4), Some(Claim::Look(LOOK)));
+}
+
+#[test]
+fn a_layout_switchs_releases_reach_the_map_before_the_next_event_or_on_flush() {
+    let mut controls = controls();
+    controls.add_layout("empty", TouchLayout::new());
+    let mut out = passed(&mut controls, &[down(1, 740.0, 340.0)]);
+    out.clear();
+    controls.set_layout("empty");
+    controls.flush(&mut out);
+    assert_eq!(out, [InputEvent::VirtualUp { id: FIRE }]);
+    // Or ahead of whatever event comes next.
+    controls.set_layout("walk");
+    let mut out = passed(&mut controls, &[down(2, 740.0, 340.0)]);
+    out.clear();
+    controls.set_layout("empty");
+    let key = InputEvent::KeyUp { key: Key::Escape };
+    assert_eq!(
+        passed(&mut controls, &[key]),
+        [InputEvent::VirtualUp { id: FIRE }, key]
+    );
+}
+
+#[test]
+fn clearing_the_layout_releases_everything_and_fingers_pass_again() {
+    let mut controls = controls();
+    let mut map = map();
+    feed(
+        &mut controls,
+        &mut map,
+        &[down(1, 100.0, 300.0), moved(1, 164.0, 300.0)],
+    );
+    controls.clear_layout();
+    assert_eq!(controls.layout(), None);
+    let frame = feed(&mut controls, &mut map, &[]);
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.0));
+    let frame = feed(&mut controls, &mut map, &[down(2, 740.0, 340.0)]);
+    assert_eq!(frame.button(Act::Poke), PRESSED);
+    assert_eq!(frame.button(Act::Fire), IDLE);
+}
+
+#[test]
+fn setting_the_layout_it_already_has_changes_nothing() {
+    let mut controls = controls();
+    let mut map = map();
+    feed(&mut controls, &mut map, &[down(1, 740.0, 340.0)]);
+    controls.set_layout("walk");
+    assert_eq!(feed(&mut controls, &mut map, &[]).button(Act::Fire), HELD);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[should_panic(expected = "no touch layout named \"swim\"")]
+fn an_unknown_layout_name_is_a_mistake() {
+    controls().set_layout("swim");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[should_panic(expected = "step_seconds must be above 0")]
+fn a_step_of_no_length_is_rejected() {
+    TouchControls::new(TouchConfig::new(0.0));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[should_panic(expected = "dead_zone must be in [0, 1)")]
+fn a_stick_dead_zone_of_1_is_rejected() {
+    controls().add_layout(
+        "bad",
+        TouchLayout::new().stick(
+            StickSpec::fixed(MOVE, Place::new((0.0, 1.0), (40.0, -40.0)), 64.0).dead_zone(1.0),
+        ),
+    );
+}
+
+// Replays.
+
+/// Ten seconds of two thumbs: the left circles the stick, the right
+/// drags to look, with taps, Fire presses, a cancelled touch and a layout switch on the way.
+/// GOLDEN: record on first run (never run; written Nov 11 with M2 step 2).
+#[test]
+fn golden_hash_of_a_scripted_two_thumb_session() {
+    let mut controls = controls();
+    controls.add_layout(
+        "aim",
+        TouchLayout::new()
+            .stick(StickSpec::following(
+                MOVE,
+                LEFT,
+                Place::new((0.0, 1.0), (40.0, -40.0)),
+                64.0,
+            ))
+            .look(LookSpec::new(LOOK, RIGHT)),
+    );
+    let mut map = map();
+    let mut frames = Vec::new();
+    let mut next_id = 10u64;
+    let (mut fire, mut tap) = (None, None);
+    for step in 0..600u32 {
+        let t = step as f64 / 600.0;
+        let mut events = Vec::new();
+        if step == 0 {
+            events.push(down(1, 100.0, 300.0));
+            events.push(down(2, 500.0, 100.0));
+        }
+        // The left thumb sweeps a diamond around its base; the right drifts across.
+        let phase = (step % 120) as f64 / 30.0;
+        let (sx, sy) = match phase as u32 {
+            0 => (phase, 1.0 - phase),
+            1 => (2.0 - phase, 1.0 - phase),
+            2 => (2.0 - phase, phase - 3.0),
+            _ => (phase - 4.0, phase - 3.0),
+        };
+        events.push(moved(1, 100.0 + sx * 90.0, 300.0 + sy * 90.0));
+        events.push(moved(2, 500.0 + t * 250.0, 100.0 + (step % 40) as f64));
+        if step % 45 == 10 {
+            next_id += 1;
+            fire = Some(next_id);
+            events.push(down(next_id, 740.0, 340.0));
+        }
+        if step % 45 == 25
+            && let Some(id) = fire.take()
+        {
+            // Every other Fire finger is cancelled rather than lifted.
+            if step % 90 == 25 {
+                events.push(gone(id));
+            } else {
+                events.push(up(id, 742.0, 338.0));
+                events.push(gone(id));
+            }
+        }
+        if step % 70 == 30 {
+            next_id += 1;
+            tap = Some(next_id);
+            events.push(down(next_id, 450.0 + t * 100.0, 250.0));
+        }
+        if step % 70 == 33
+            && let Some(id) = tap.take()
+        {
+            events.push(up(id, 452.0 + t * 100.0, 251.0));
+            events.push(gone(id));
+        }
+        if step == 300 {
+            controls.set_layout("aim");
+        }
+        if step == 450 {
+            controls.set_layout("walk");
+        }
+        frames.push(feed(&mut controls, &mut map, &events));
+    }
+    let actual = state_hash(&frames);
+    assert_eq!(actual, 0, "actual: {actual:#018x}");
+}

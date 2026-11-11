@@ -43,6 +43,15 @@ A ninth layer after rendering (track G, M1): retained screens, layout, focus and
 - `loading::LoadingScreen` (track G, M16): the title, a bar and "x of y MB", or the error and a Retry button.
 - `slot_screen::SlotScreen` (track G, M14): a title, a scroll list with a button per slot from `Slots::list` (worded by the game; disabled where loading or saving can't use it, and a newer game's slot never), and Back; `slot_of` maps an activated button to its slot.
 
+## On-screen touch controls (track G, M2)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13": the controls' logic is in engine-platform (`docs/spec/platform.md`, "On-screen controls") and their drawing is here. Written test-first; **the tests have not been run.**
+
+- **The UI gets a finger first** (step 2): `Ui::pointer_areas()` lists where a finger landing would be the UI's, as last laid out. The game passes it to `TouchControls::set_reserved` after each `Ui::step`, so the controls leave those fingers alone. The areas are one step old when a finger lands.
+    - **Proposed, waiting for the owner's answer:** the areas are the top screen's shown, enabled, interactive widgets and its shown lists, which is exactly what a press can start on in M1. A finger beside them goes to the controls, even under a screen with a backdrop; the game turns the controls off under a menu with its own context (step 4).
+
+Tests: `tests/touch.rs`. Not run.
+
 ## Tests
 
 `tests/layout.rs`, `navigation.rs`, `pointer.rs`, `widgets.rs`, `draw.rs` (recorded draws through the test kit's `describe`), `loading.rs`, `slot_screen.rs` (`navigation.rs` and `pointer.rs` also cover repeat and taps within a step); `pixels.rs` (WARP, lavapipe) and `browser.rs` (SwiftShader, WebGPU) with goldens to record.
