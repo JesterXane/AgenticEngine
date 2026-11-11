@@ -55,8 +55,11 @@ pub fn parse_report(text: &str) -> Vec<Point> {
         let c = cells(line);
         // ecs-scale-bench: scene | size | frame median | p99 | overhead median | p99
         if c.len() == 6
-            && let (Ok(size), Ok(frame), Ok(overhead)) =
-                (c[1].parse::<u64>(), c[2].parse::<f64>(), c[4].parse::<f64>())
+            && let (Ok(size), Ok(frame), Ok(overhead)) = (
+                c[1].parse::<u64>(),
+                c[2].parse::<f64>(),
+                c[4].parse::<f64>(),
+            )
         {
             points.push(Point {
                 scenario: c[0].to_owned(),
@@ -132,7 +135,9 @@ pub fn limits(points: &[Point]) -> Vec<Limit> {
             if let Some(overhead) = p.overhead_ms
                 && overhead > OVERHEAD_MS
             {
-                reasons.push(format!("the ECS's share is {overhead:.2} ms, past {OVERHEAD_MS}"));
+                reasons.push(format!(
+                    "the ECS's share is {overhead:.2} ms, past {OVERHEAD_MS}"
+                ));
             }
             if !reasons.is_empty() {
                 out.push(Limit {
@@ -165,7 +170,9 @@ pub fn render(device: &str, date: &str, sections: &[Section]) -> String {
         out.push_str(&format!("\n## {platform}\n\n"));
         let Some(section) = section else {
             if platform == "steam-deck" {
-                out.push_str("Not run: unverified until a Deck runs it (`benches/ecs-compare/DECK.md`).\n");
+                out.push_str(
+                    "Not run: unverified until a Deck runs it (`benches/ecs-compare/DECK.md`).\n",
+                );
             } else {
                 out.push_str("Not run.\n");
             }
@@ -183,7 +190,9 @@ pub fn render(device: &str, date: &str, sections: &[Section]) -> String {
                 ));
             }
             for f in &section.failed {
-                out.push_str(&format!("| {f} | - | didn't finish (see the run's output) | cause not found |\n"));
+                out.push_str(&format!(
+                    "| {f} | - | didn't finish (see the run's output) | cause not found |\n"
+                ));
             }
         }
         out.push_str(&format!("\n{} points read.\n", section.points.len()));

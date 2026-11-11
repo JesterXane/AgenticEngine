@@ -547,12 +547,12 @@ pub fn run_size(n: u64, with_520: bool, rounds: Option<u32>) -> Vec<Scenario> {
         // Worlds to iterate over are made once a size, as a game's would be.
         eprintln!("size {n}: making the worlds");
         let mut ours_world = engine_ecs::world::World::new();
-        ours_world.spawn_batch(
-            (0..n).map(|i| (ours::Position(i as f64, 0.0), ours::Velocity(1.0, 0.0))),
-        );
+        ours_world
+            .spawn_batch((0..n).map(|i| (ours::Position(i as f64, 0.0), ours::Velocity(1.0, 0.0))));
         let mut ours_query = engine_ecs::query::QueryState::new(&mut ours_world);
         let mut bevy_world = bevy_ecs::world::World::new();
-        bevy_world.spawn_batch((0..n).map(|i| (bv::Position(i as f64, 0.0), bv::Velocity(1.0, 0.0))));
+        bevy_world
+            .spawn_batch((0..n).map(|i| (bv::Position(i as f64, 0.0), bv::Velocity(1.0, 0.0))));
         let mut bevy_query = bevy_world.query::<(&mut bv::Position, &bv::Velocity)>();
         let mut hecs_world = hecs::World::new();
         for i in 0..n {
@@ -588,11 +588,13 @@ pub fn run_size(n: u64, with_520: bool, rounds: Option<u32>) -> Vec<Scenario> {
                 [
                     &mut || {
                         iterate_ours(&mut ours_world, &mut ours_query, n);
-                        s.ours.push(iterate_ours(&mut ours_world, &mut ours_query, n));
+                        s.ours
+                            .push(iterate_ours(&mut ours_world, &mut ours_query, n));
                     },
                     &mut || {
                         iterate_bevy(&mut bevy_world, &mut bevy_query, n);
-                        s.bevy.push(iterate_bevy(&mut bevy_world, &mut bevy_query, n));
+                        s.bevy
+                            .push(iterate_bevy(&mut bevy_world, &mut bevy_query, n));
                     },
                     &mut || {
                         iterate_hecs(&mut hecs_world, n);
@@ -645,9 +647,7 @@ pub fn run_size(n: u64, with_520: bool, rounds: Option<u32>) -> Vec<Scenario> {
 /// Prints each chunk size's cost for the plan's "benchmarked in Phase 0".
 pub fn compare_chunks(rounds: u32) {
     const N: u64 = 100_000;
-    say!(
-        "chunk bytes | insert ns | iterate ns | add-remove ns | rows per chunk | chunks | MiB"
-    );
+    say!("chunk bytes | insert ns | iterate ns | add-remove ns | rows per chunk | chunks | MiB");
     for chunk_bytes in [4096, 8192, 16_384, 32_768, 65_536] {
         let config = engine_ecs::world::WorldConfig {
             chunk_bytes,
@@ -720,4 +720,3 @@ pub fn table(scenarios: &[Scenario]) -> (bool, Vec<(String, f64)>) {
     }
     (passed, lines)
 }
-

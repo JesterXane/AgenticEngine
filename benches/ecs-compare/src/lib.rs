@@ -215,7 +215,6 @@ pub fn break_even(reads_per_second: f64, extra_read: f64, saved_change: f64) -> 
     reads_per_second * extra_read / saved_change
 }
 
-
 /// Each source's `Likes` pairs.
 pub const PAIRS_PER_SOURCE: usize = 10;
 
@@ -279,10 +278,7 @@ mod tests {
 
     #[test]
     fn fragmented_keeps_twenty_a_archetype_and_fits_the_markers() {
-        assert_eq!(
-            SIZES.map(fragment_archetypes),
-            [500, 5_000, 50_000]
-        );
+        assert_eq!(SIZES.map(fragment_archetypes), [500, 5_000, 50_000]);
         assert!(fragment_archetypes(*SIZES.last().unwrap()) <= 1 << MARKERS);
     }
 

@@ -23,8 +23,7 @@ pub fn run_suite(mode: &str, size: f64, rounds: f64) -> String {
     let _ = crate::out::take();
     let met = match mode {
         "main" => {
-            let scenarios =
-                crate::compare::run_size(size, size == crate::SIZES[0], Some(rounds));
+            let scenarios = crate::compare::run_size(size, size == crate::SIZES[0], Some(rounds));
             let (met, lines) = crate::compare::table(&scenarios);
             for (name, ns) in lines {
                 say!("LINE {name} {ns:.3}");

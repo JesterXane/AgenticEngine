@@ -75,8 +75,10 @@ rounds: {rounds_said}; device: {device}; build: {build}"
 
     if args.iter().any(|a| a == "--snapshots") {
         let met = ecs_compare::snapshots::run(rounds_given);
-        println!("
-rounds: {rounds_said}; device: {device}; build: {build}");
+        println!(
+            "
+rounds: {rounds_said}; device: {device}; build: {build}"
+        );
         return if met {
             println!("All gated lines met.");
             std::process::ExitCode::SUCCESS
@@ -107,7 +109,9 @@ rounds: {rounds_said}; device: {device}; build: {build}");
             }
             match sections.iter_mut().find(|s| s.platform == platform) {
                 Some(section) => {
-                    section.points.extend(ecs_compare::limits::parse_report(&text));
+                    section
+                        .points
+                        .extend(ecs_compare::limits::parse_report(&text));
                     section.failed.extend(failed);
                 }
                 None => sections.push(ecs_compare::limits::Section {

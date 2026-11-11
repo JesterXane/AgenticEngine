@@ -8,11 +8,11 @@
 //! 100K only, as Gate 1 set it, and reported at the other sizes. The small-systems comparison is sized
 //! by its system count, not its entities, so it runs once.
 
+use crate::clock::Instant;
 use crate::{
     FLOOR, OVERHEAD_BUDGET_NS, SIZES, break_even, median, paired_ratio, percentile, rounds_for,
 };
 use std::hint::black_box;
-use crate::clock::Instant;
 use std::time::Duration;
 
 /// Whether the lines that run on several threads run here. On the web, a world's workers start only
@@ -268,9 +268,7 @@ fn scheduling_against_bevy(rounds: u32) -> bool {
     use engine_ecs::world::Threads;
     let mut met = true;
     let systems = SMALL_SYSTEMS as f64;
-    say!(
-        "\nSmall systems: {SMALL_SYSTEMS} systems of {ROWS_EACH} rows, ns per system per frame"
-    );
+    say!("\nSmall systems: {SMALL_SYSTEMS} systems of {ROWS_EACH} rows, ns per system per frame");
     say!("executor | engine-ecs | bevy_ecs | ratio | result");
     let cases: [(&str, Threads, bool); 2] = [
         ("one thread", Threads::Exactly(1), false),

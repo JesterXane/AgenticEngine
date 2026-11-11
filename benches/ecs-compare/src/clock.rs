@@ -24,7 +24,10 @@ impl Instant {
 fn now_ns() -> f64 {
     use std::sync::OnceLock;
     static ORIGIN: OnceLock<std::time::Instant> = OnceLock::new();
-    ORIGIN.get_or_init(std::time::Instant::now).elapsed().as_nanos() as f64
+    ORIGIN
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_nanos() as f64
 }
 
 #[cfg(target_arch = "wasm32")]

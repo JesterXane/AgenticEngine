@@ -23,11 +23,11 @@ use engine_ecs::relation::{Pairs, Relation};
 use engine_ecs::world::World;
 use flecs_ecs::prelude as fl;
 // Flecs's traits, unnamed, so its `World` and `Entity` stay apart from ours.
+use crate::clock::Instant;
 use flecs_ecs::prelude::{
     Builder as _, FlecsConstantId as _, IdOperations as _, QueryAPI as _, QueryBuilderImpl as _,
 };
 use std::hint::black_box;
-use crate::clock::Instant;
 
 struct Likes;
 impl Relation for Likes {
@@ -306,12 +306,7 @@ fn run_shape<R: Relation<Data = ()>>(
     let churned = churn_for(sources_made as usize);
     let shape = &format!("{shape} {sources_made}");
     eprintln!("shape {shape}: building");
-    let picks = pick_targets(
-        sources_made as usize,
-        PAIRS_PER_SOURCE,
-        pool as usize,
-        SEED,
-    );
+    let picks = pick_targets(sources_made as usize, PAIRS_PER_SOURCE, pool as usize, SEED);
     let popular = most_liked(&picks, pool);
     let mut ours = build_ours::<R>(&picks, pool);
     let flecs = build_flecs(&picks, pool, popular);

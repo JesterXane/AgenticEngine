@@ -16,13 +16,13 @@
 //! Each point is a median over rounds, in milliseconds. Each size takes `rounds_for` rounds unless
 //! `--rounds` overrides them.
 
+use crate::clock::Instant;
 use crate::{SIZES, median, rounds_for};
 use engine_ecs::entity::Entity;
 use engine_ecs::snapshot::{SnapshotConfig, Snapshots};
 use engine_ecs::world::World;
 use engine_ecs::{Component, Reflect};
 use std::hint::black_box;
-use crate::clock::Instant;
 
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
 struct Position {
@@ -60,7 +60,6 @@ fn gate_for(percent: usize, entities: usize) -> Option<f64> {
     }
     GATES.iter().find(|(p, _)| *p == percent).map(|(_, g)| *g)
 }
-
 
 pub(crate) fn types(world: &mut World) {
     world.register::<Position>().unwrap();
@@ -114,8 +113,10 @@ pub fn run(rounds: Option<u32>) -> bool {
     let mut met = true;
     for entities in SIZES {
         let rounds = rounds.unwrap_or_else(|| rounds_for(entities)).max(1);
-        say!("
-{entities} entities, {rounds} rounds");
+        say!(
+            "
+{entities} entities, {rounds} rounds"
+        );
         met &= run_at(rounds, entities as usize);
     }
     met
@@ -209,7 +210,10 @@ pub fn run_at(rounds: u32, entities: usize) -> bool {
         restore.push(ms(begun));
         black_box(&fresh);
     }
-    say!("restore 59 deltas after a base | {:.3} ms", median(&restore));
+    say!(
+        "restore 59 deltas after a base | {:.3} ms",
+        median(&restore)
+    );
 
     // A template's bulk spawn against spawn_batch of the same bundle.
     let mut template = Vec::new();

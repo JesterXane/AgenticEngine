@@ -11,13 +11,13 @@
 //!   reported apart. On the web there's no process to relaunch, so the page saves to bytes and restores
 //!   into a fresh world, as Phase 5's warm restart does there, reported and not gated.
 
-use crate::snapshots::{crowd, types};
-use crate::{AGENT_BUDGET_MS, SIZES, budget_check, median, rounds_for};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::RESTART_BUDGET_MS;
+use crate::clock::Instant;
+use crate::snapshots::{crowd, types};
+use crate::{AGENT_BUDGET_MS, SIZES, budget_check, median, rounds_for};
 use engine_ecs::world::World;
 use std::hint::black_box;
-use crate::clock::Instant;
 
 /// The agent's query: two components read, one excluded, as an agent asking for movers would.
 pub const AGENT_QUERY: &str = "Position, Velocity, !Health";
@@ -40,9 +40,14 @@ pub fn restore_child(args: &[String]) -> std::process::ExitCode {
     let mut world = World::new();
     types(&mut world);
     match engine_reload::warm::restore(&mut world, &file) {
-        Ok(()) if expect.is_none_or(|n| n == (world.len() as usize)) => std::process::ExitCode::SUCCESS,
+        Ok(()) if expect.is_none_or(|n| n == (world.len() as usize)) => {
+            std::process::ExitCode::SUCCESS
+        }
         Ok(()) => {
-            eprintln!("restored {} entities, expected {expect:?}", (world.len() as usize));
+            eprintln!(
+                "restored {} entities, expected {expect:?}",
+                (world.len() as usize)
+            );
             std::process::ExitCode::FAILURE
         }
         Err(error) => {
@@ -83,10 +88,18 @@ pub fn run_size(size: u64, rounds: u32) -> bool {
         let (world, _) = crowd(size as usize);
 
         let mut query = Vec::new();
-        black_box(world.query_json(AGENT_QUERY, &[], 0, PAGE).expect("the query runs"));
+        black_box(
+            world
+                .query_json(AGENT_QUERY, &[], 0, PAGE)
+                .expect("the query runs"),
+        );
         for _ in 0..rounds {
             let begun = Instant::now();
-            black_box(world.query_json(AGENT_QUERY, &[], 0, PAGE).expect("the query runs"));
+            black_box(
+                world
+                    .query_json(AGENT_QUERY, &[], 0, PAGE)
+                    .expect("the query runs"),
+            );
             query.push(ms(begun));
         }
         let query = median(&query);
@@ -113,45 +126,48 @@ pub fn run_size(size: u64, rounds: u32) -> bool {
 fn restart(world: &World, size: u64, rounds: u32) -> bool {
     let exe = std::env::current_exe().expect("this binary's path");
     let mut met = true;
-        let (mut whole, mut saves, mut restores) = (Vec::new(), Vec::new(), Vec::new());
-        for round in 0..rounds {
-            eprint!("\rsize {size}: restart {}/{rounds}", round + 1);
-            let begun = Instant::now();
-            let file = engine_reload::warm::prepare(world).expect("the world saves");
-            saves.push(ms(begun));
-            let status = engine_reload::warm::relaunch(
-                &exe,
-                &["--expect".to_owned(), (world.len() as usize).to_string()],
-                &file,
-            )
-            .expect("the child starts")
-            .wait()
-            .expect("the child runs");
-            whole.push(ms(begun));
-            assert!(status.success(), "the child restored the world");
+    let (mut whole, mut saves, mut restores) = (Vec::new(), Vec::new(), Vec::new());
+    for round in 0..rounds {
+        eprint!("\rsize {size}: restart {}/{rounds}", round + 1);
+        let begun = Instant::now();
+        let file = engine_reload::warm::prepare(world).expect("the world saves");
+        saves.push(ms(begun));
+        let status = engine_reload::warm::relaunch(
+            &exe,
+            &["--expect".to_owned(), (world.len() as usize).to_string()],
+            &file,
+        )
+        .expect("the child starts")
+        .wait()
+        .expect("the child runs");
+        whole.push(ms(begun));
+        assert!(status.success(), "the child restored the world");
 
-            // The restore alone, in this process, from a fresh save.
-            let file = engine_reload::warm::prepare(world).expect("the world saves");
-            let begun = Instant::now();
-            let mut fresh = World::new();
-            types(&mut fresh);
-            engine_reload::warm::restore(&mut fresh, &file).expect("the world restores");
-            restores.push(ms(begun));
-            black_box(fresh);
-        }
-        eprintln!();
-        let whole = median(&whole);
-        let check = budget_check(size, whole, RESTART_BUDGET_MS);
-        met &= check != Some(false);
-        say!(
-            "warm restart: save, relaunch, restore | {size} | {whole:.1} | {RESTART_BUDGET_MS} | {}",
-            verdict(check)
-        );
-        say!("  save alone | {size} | {:.1} | - | reported", median(&saves));
-        say!(
-            "  restore alone, in process | {size} | {:.1} | - | reported",
-            median(&restores)
-        );
+        // The restore alone, in this process, from a fresh save.
+        let file = engine_reload::warm::prepare(world).expect("the world saves");
+        let begun = Instant::now();
+        let mut fresh = World::new();
+        types(&mut fresh);
+        engine_reload::warm::restore(&mut fresh, &file).expect("the world restores");
+        restores.push(ms(begun));
+        black_box(fresh);
+    }
+    eprintln!();
+    let whole = median(&whole);
+    let check = budget_check(size, whole, RESTART_BUDGET_MS);
+    met &= check != Some(false);
+    say!(
+        "warm restart: save, relaunch, restore | {size} | {whole:.1} | {RESTART_BUDGET_MS} | {}",
+        verdict(check)
+    );
+    say!(
+        "  save alone | {size} | {:.1} | - | reported",
+        median(&saves)
+    );
+    say!(
+        "  restore alone, in process | {size} | {:.1} | - | reported",
+        median(&restores)
+    );
     met
 }
 
