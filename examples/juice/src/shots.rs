@@ -12,7 +12,7 @@
 use engine_render::color::Color;
 use engine_render::gpu::{Gpu, Target, read_rgba};
 use engine_render::image::Image;
-use engine_render::particles::{particle_in, plan};
+use engine_render::particles::{particle_in, plan, ribbon_in};
 use engine_render::renderer::Renderer;
 use engine_render::wgpu;
 use juice::{NAMES, ORIGINS, VIEW, chains, scene};
@@ -56,6 +56,34 @@ fn device() -> Result<Gpu, String> {
     Err("a native tool; run it natively".into())
 }
 
+/// A drawn particle (`a` = `b`) or ribbon segment from `a` to `b`, in device pixels, `r` from
+/// its line, and its brightest channel (0 to 1, the dimmer end's for a segment).
+struct Shape {
+    a: (f64, f64),
+    b: (f64, f64),
+    r: f64,
+    bright: f32,
+}
+
+impl Shape {
+    fn middle(&self) -> (f64, f64) {
+        ((self.a.0 + self.b.0) / 2.0, (self.a.1 + self.b.1) / 2.0)
+    }
+
+    /// How far `p` is from its line.
+    fn distance(&self, p: (f64, f64)) -> f64 {
+        let (dx, dy) = (self.b.0 - self.a.0, self.b.1 - self.a.1);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 > 0.0 {
+            (((p.0 - self.a.0) * dx + (p.1 - self.a.1) * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (x, y) = (self.a.0 + dx * t - p.0, self.a.1 + dy * t - p.1);
+        (x * x + y * y).sqrt()
+    }
+}
+
 /// Device pixels per world unit.
 const SCALE: f64 = 2.0;
 /// The moments shown: a shell rising, sparks out, embers falling.
@@ -92,23 +120,58 @@ fn run() -> Result<(), String> {
             .zip(nodes)
             .zip(ORIGINS)
         {
-            // Where the CPU puts each in view, in device pixels, with its drawn radius.
-            let mut centres = Vec::new();
+            // What the CPU draws, in device pixels: each particle a dot (a segment from a point
+            // to itself) and each ribbon piece its segments, with its drawn radius and
+            // brightness.
+            let device = |p: (f64, f64)| ((origin.0 + p.0) * SCALE, (origin.1 + p.1) * SCALE);
+            let mut shapes: Vec<Shape> = Vec::new();
             for slot in 0..levels[0].slots {
+                if chain[0].ribbon.is_some() {
+                    let Some(points) = ribbon_in(chain, levels, slot, time) else {
+                        continue;
+                    };
+                    for pair in points.windows(2) {
+                        let (a, b) = (device(pair[0].position), device(pair[1].position));
+                        // A segment of no length (a young trail's points at its birth) has no
+                        // area and draws nothing.
+                        if a == b {
+                            continue;
+                        }
+                        let r = pair[0].width.max(pair[1].width) * SCALE / 2.0;
+                        let c = [pair[0].color, pair[1].color];
+                        let bright = c.iter().map(|c| c.r.max(c.g).max(c.b)).fold(1.0, f32::min);
+                        shapes.push(Shape { a, b, r, bright });
+                    }
+                    continue;
+                }
                 let Some(p) = particle_in(chain, levels, slot, time) else {
                     continue;
                 };
-                let x = (origin.0 + p.position.0) * SCALE;
-                let y = (origin.1 + p.position.1) * SCALE;
-                if x >= 0.0 && y >= 0.0 && x < size.0 as f64 && y < size.1 as f64 {
-                    // A splat reaches half its length from its middle.
-                    let reach = p.splat.map_or(p.size, |s| s.extent(p.size).0);
-                    centres.push((x, y, reach * SCALE / 2.0));
-                }
+                // A splat reaches half its length from its middle.
+                let reach = p.splat.map_or(p.size, |s| s.extent(p.size).0);
+                let at = device(p.position);
+                let bright = p.color.r.max(p.color.g).max(p.color.b);
+                shapes.push(Shape {
+                    a: at,
+                    b: at,
+                    r: reach * SCALE / 2.0,
+                    bright,
+                });
             }
-            let drawn = centres
+            // A shape is checked for drawing at its middle when that's in view and it's bright
+            // enough to read at 8 bits.
+            let inside =
+                |(x, y): (f64, f64)| x >= 0.0 && y >= 0.0 && x < size.0 as f64 && y < size.1 as f64;
+            let checked: Vec<&Shape> = shapes
                 .iter()
-                .filter(|(x, y, _)| lit(&rgba, *x as usize, *y as usize))
+                .filter(|s| inside(s.middle()) && s.bright * 255.0 >= 3.0 * LIT as f32)
+                .collect();
+            let drawn = checked
+                .iter()
+                .filter(|s| {
+                    let (x, y) = s.middle();
+                    lit(&rgba, x as usize, y as usize)
+                })
                 .count();
             // This emitter on its own: any lit pixel not on one of its particles is a stray.
             let mut alone = frame.clone();
@@ -120,10 +183,7 @@ fn run() -> Result<(), String> {
                 for x in 0..size.0 as usize {
                     let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
                     // One pixel of slack for the dot's edge and MSAA.
-                    let near = centres.iter().any(|(cx, cy, r)| {
-                        let (dx, dy) = (px - cx, py - cy);
-                        dx * dx + dy * dy <= (r + 1.5) * (r + 1.5)
-                    });
+                    let near = shapes.iter().any(|s| s.distance((px, py)) <= s.r + 1.5);
                     if lit(&own, x, y) && !near {
                         stray += 1;
                     }
@@ -131,7 +191,7 @@ fn run() -> Result<(), String> {
             }
             report.push(format!(
                 "{name} {drawn} of {} drawn, {stray} stray pixels",
-                centres.len()
+                checked.len()
             ));
         }
         let path = format!("{folder}/juice-{time}s.png");

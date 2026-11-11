@@ -2627,6 +2627,96 @@ fn a_splat_lies_flat_where_its_closed_form_lands_and_a_hit_bursts_there() {
 }
 
 #[test]
+fn ribbons_draw_where_their_closed_form_puts_them() {
+    // `DECISIONS.md`, "3c step 5, ribbons, trails and smears": a dot moving right at 20 a second
+    // leaves a 0.5 s trail 4 wide, so at 1 s it runs from x 20 back to x 10 along y 0; a burst of
+    // 4 where a still shell dies at the origin is joined into a ring of links between them.
+    use engine_render::particles::{
+        Burst, Emitter, Ribbon, RibbonKind, RibbonTexture, Trigger, plan, ribbon_in,
+    };
+    use engine_render::scene::{Pass, Scene, View, Visual};
+    use engine_render::transform::Transform;
+    let ribbon = |kind| Ribbon {
+        kind,
+        width: (4.0, 4.0),
+        fade: 0.0,
+        texture: RibbonTexture::Stretch,
+    };
+    let white = |e: Emitter| Emitter {
+        color: (Color::WHITE, Color::WHITE),
+        glow: true,
+        ..e
+    };
+    let comet = white(Emitter {
+        velocity: (20.0, 0.0),
+        ribbon: Some(ribbon(RibbonKind::Trail {
+            seconds: 0.5,
+            points: 6,
+        })),
+        ..Emitter::new(1, 0.25, 4.0)
+    });
+    let shell = Emitter::new(2, 1.0, 0.5);
+    let ring = white(Emitter {
+        velocity: (0.0, 20.0),
+        spread: std::f64::consts::PI,
+        burst: Some(Burst {
+            trigger: Trigger::Death,
+            count: 4,
+            inherit_velocity: 0.0,
+            inherit_color: false,
+        }),
+        ribbon: Some(ribbon(RibbonKind::Rope)),
+        ..Emitter::new(3, 1.0, 1.0)
+    });
+    let chain = [ring, shell];
+    let levels = plan(&chain).unwrap();
+    // Shell slot 0 is born at 0 and dies at 0.5 s; at 1 s its children are 0.5 s out.
+    let links: Vec<_> = (0..4)
+        .map(|j| ribbon_in(&chain, &levels, j, 1.0).expect("a ring link"))
+        .collect();
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let size = (96, 64);
+        let viewport = (size.0 as f64, size.1 as f64);
+        let target = Target::new(&gpu, size);
+        let mut renderer = common::renderer(&gpu, 1);
+        let mut scene = Scene::default();
+        common::untoned(&mut scene);
+        scene.teleport_view(View::new((0.0, 0.0), 1.0));
+        scene.teleport_time(1.0);
+        let at_origin = Transform::at(0.0, 0.0);
+        let c = scene.add(Pass::World, None, 0, Visual::Particles(comet), at_origin);
+        let s = scene.add(Pass::World, None, 0, Visual::Particles(shell), at_origin);
+        let g = scene.add(Pass::World, Some(s), 0, Visual::Particles(ring), at_origin);
+        let mut draw = |node| {
+            let mut frame = scene.frame(1.0, viewport);
+            frame.world.items.retain(|i| i.node == node);
+            renderer.render(&gpu, &frame, viewport, &target, Color::BLACK);
+            block_on(read_rgba(&gpu, &target)).unwrap()
+        };
+        let at = |rgba: &[u8], x: f64, y: f64| {
+            let (px, py) = ((x + 48.0) as usize, (y + 32.0) as usize);
+            rgba[4 * (py * size.0 as usize + px)]
+        };
+        let trail = draw(c);
+        for x in [11.0, 15.0, 19.0] {
+            assert!(at(&trail, x, 0.0) > 100, "{r:?}: the trail at x {x}");
+        }
+        assert_eq!(at(&trail, 15.0, 4.0), 0, "{r:?}: 4 wide");
+        assert_eq!(at(&trail, 7.0, 0.0), 0, "{r:?}: only 0.5 s back");
+        let rope = draw(g);
+        for link in &links {
+            let (a, b) = (link[0].position, link[1].position);
+            let middle = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            assert!(
+                at(&rope, middle.0, middle.1) > 100,
+                "{r:?}: the link from {a:?} to {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn gi_ambient_occlusion_stays_smooth_at_a_large_radius() {
     // "3b-GI's cost": at four times the default radius each sample's cover fades over the gap
     // between samples, so moving away from the wall shows no steps.

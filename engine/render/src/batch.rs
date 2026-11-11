@@ -349,7 +349,7 @@ pub const PARTICLE_DOTS: u32 = u32::MAX;
 pub const PARTICLE_INSTANCE_BYTES: u64 = 88;
 
 /// Texels (4 words each) of one emitter's settings in a particle row.
-pub const EMITTER_TEXELS: usize = 11;
+pub const EMITTER_TEXELS: usize = 13;
 
 /// Emitters a particle row holds: the drawn one, then up to [`crate::particles::MAX_DEPTH`]
 /// ancestors it bursts from (`DECISIONS.md`, "3c step 3, sub-emitters").
@@ -399,7 +399,7 @@ impl ParticleInstance {
     }
 }
 
-/// An emitter's settings as the shader reads them, eleven texels:
+/// An emitter's settings as the shader reads them, thirteen texels:
 /// 0. rate, life, life spread, slots;
 /// 1. velocity, spread, speed spread;
 /// 2. gravity, drag, streak;
@@ -411,15 +411,18 @@ impl ParticleInstance {
 /// 8. its burst's inherited velocity (a float) and 1 if it inherits colour (a word), its
 ///    plane's response (a word: 0 none, 1 stop, 2 bounce) and splat (a float);
 /// 9. its plane's point and unit normal;
-/// 10. a bounce's restitution and friction, then 0 (`DECISIONS.md`, "3c step 4, collision and
-///     splats").
+/// 10. a bounce's restitution and friction (`DECISIONS.md`, "3c step 4, collision and
+///     splats"), then words: its ribbon's kind (0 none, 1 trail, 2 rope) and a trail's points;
+/// 11. a trail's seconds, the ribbon's head and tail widths and its fade;
+/// 12. its tile length (0 to stretch), then 0 (`DECISIONS.md`, "3c step 5, ribbons, trails and
+///     smears").
 ///
 /// Slots and copies are its level's in a chain ([`crate::particles::plan`]).
 pub fn emitter_texels(
     emitter: &crate::particles::Emitter,
     level: &crate::particles::Level,
 ) -> [[u32; 4]; EMITTER_TEXELS] {
-    use crate::particles::{Response, Spawn, Trigger};
+    use crate::particles::{Response, RibbonKind, RibbonTexture, Spawn, Trigger};
     let (kind, a, b) = match emitter.spawn {
         Spawn::Point => (0.0, 0.0, 0.0),
         Spawn::Line { length } => (1.0, length, 0.0),
@@ -427,6 +430,19 @@ pub fn emitter_texels(
     };
     let w = |v: f64| (v as f32).to_bits();
     let c = |c: crate::color::Color| [c.r, c.g, c.b, c.a].map(f32::to_bits);
+    // Its ribbon.
+    let (ribbon_kind, points, seconds) = match emitter.ribbon.map(|r| r.kind) {
+        None => (0, 0, 0.0),
+        Some(RibbonKind::Trail { seconds, points }) => (1, points, seconds),
+        Some(RibbonKind::Rope) => (2, 0, 0.0),
+    };
+    let (width, fade, tile) = emitter.ribbon.map_or(((0.0, 0.0), 0.0, 0.0), |r| {
+        let tile = match r.texture {
+            RibbonTexture::Stretch => 0.0,
+            RibbonTexture::Tile { length } => length,
+        };
+        (r.width, r.fade, tile)
+    });
     // Its plane, its normal made unit length here as the CPU model does.
     let collide = emitter.collide;
     let (response, (restitution, friction)) = match collide.map(|c| c.response) {
@@ -487,7 +503,9 @@ pub fn emitter_texels(
             collide.map_or(0, |c| w(c.splat)),
         ],
         [w(point.0), w(point.1), w(normal.0), w(normal.1)],
-        [w(restitution), w(friction), 0, 0],
+        [w(restitution), w(friction), ribbon_kind, points],
+        [w(seconds), w(width.0), w(width.1), w(fade)],
+        [w(tile), 0, 0, 0],
     ]
 }
 
@@ -573,7 +591,8 @@ pub struct Batches {
     pub text_instances: Vec<TextInstance>,
     pub light_instances: Vec<LightInstance>,
     pub ray_instances: Vec<RayInstance>,
-    /// Particle emitters, and each one's slots (a draw draws its largest's).
+    /// Particle emitters, and each one's quads: its slots × its quads a slot (a draw draws its
+    /// largest's).
     pub particle_instances: Vec<ParticleInstance>,
     pub particle_slots: Vec<u32>,
     /// Each particle instance's settings, in the same order ([`ParticleRow`]).
@@ -1109,7 +1128,10 @@ fn batch_items<'a>(
                             instance.ids[1] = levels[0].slots;
                             let n = out.particle_instances.len() as u32;
                             out.particle_instances.push(instance);
-                            out.particle_slots.push(levels[0].slots);
+                            // A trail draws points − 1 quads a slot (`DECISIONS.md`, "3c step
+                            // 5, ribbons, trails and smears").
+                            out.particle_slots
+                                .push(levels[0].slots * crate::particles::quads_per_slot(&emitter));
                             out.particle_rows.push(particle_row(&chain, &levels));
                             push_draw(&mut out.draws, source, n);
                         }

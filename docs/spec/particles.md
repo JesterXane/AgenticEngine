@@ -145,7 +145,21 @@ always-running slots, and particles in their emitter's space.
   `RibbonTexture::Tile { length }`: a trail's u is the distance back from its head over the
   length; a rope link's is 0 at its older end and, at the other, the whole number of repeats
   nearest its length over the tile length, at least 1, so links meet at whole repeats.
-- **Drawing:** not yet (step 5b); until then the GPU draws a ribbon emitter's particles as dots.
+- **Drawing:** texel 10 adds the ribbon's kind (0 none, 1 trail, 2 rope) and a trail's points,
+  texel 11 its seconds, widths and fade, texel 12 its tile length (0 to stretch). An instance
+  draws `quads_per_slot` quads a slot (a trail's points − 1, else 1), so the draw's count is
+  slots × that, and the vertex shader splits its quad into the slot and the segment; the life
+  search is its own function (`find_life`), used twice for a rope link. A trail quad joins two
+  of its points, each edge across its path there (from its neighbours, so quads meet at their
+  joints); a rope link is a quad across the line between its ends, with no mitre at the joints
+  (a sharp bend shows a small notch: my choice, to keep a link one quad). A soft dot ribbon is
+  soft across only; a sprite runs along by u, clamped when stretched and repeating when tiled.
+  Ribbons write no velocity and draw at their width in GI too (no smallest size).
+- **Checked on the GPU:** `juice-shots` adds comet tails (the shells' own particles, same seed,
+  as trails) and a rope of smoke, and checks each segment's middle against `ribbon_in`: every
+  one drawn, 0 stray pixels, at four times, but for one smoke link at 3.75 s whose newer end is
+  born exactly then (45 / 12 s): in f64 the CPU counts it born, the GPU's f32 just before
+  (checkpoint answer 12). The glassworks renders are byte-identical to step 4's.
 
 My details within the owner's choices: the 16-point cap, a rope's links and rings, a burst ring
 only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no heads.
@@ -161,12 +175,12 @@ only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no
   vertices; the vertex shader (`PARTICLE_SHADER`) evaluates slot `vertex / 6` as `particle_at`
   does, and a slot between lives draws nothing.
 - **Settings rows** (`DECISIONS.md`, "3c step 3, sub-emitters"): each instance's `ParticleRow`
-  holds `emitter_texels` (eleven texels: rate, life, life spread and slots; velocity and spreads;
+  holds `emitter_texels` (thirteen texels: rate, life, life spread and slots; velocity and spreads;
   gravity, drag and streak; wobble and sizes; the two colours; the spawn and GI strength; the
   seed and burst as words; the burst's inheritance and the plane's response and splat; the plane;
-  a bounce) for the emitter, then for up to `MAX_DEPTH` (8)
+  a bounce and the ribbon's kind and points; a trail's seconds, widths and fade; the tile) for the emitter, then for up to `MAX_DEPTH` (8)
   ancestors, zero past the last. The renderer writes the frame's rows into an `Rgba32Uint` data
-  texture, floats as their bits so no value changes on the way, `PARTICLE_ROW_TEXELS` (99) wide
+  texture, floats as their bits so no value changes on the way, `PARTICLE_ROW_TEXELS` (117) wide
   with one row per instance, grown to the next power of two. On upload each instance's row is
   its index among the frame's instances. The vertex shader reads its settings from there
   (`settings_at`). Past the device's texture height (2048 rows on WebGL2) an emitter has no row
@@ -185,7 +199,8 @@ only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no
 ## Tests
 
 `tests/gpu.rs`, `particles_draw_where_their_closed_form_puts_them` (step 2) and
-`a_splat_lies_flat_where_its_closed_form_lands_and_a_hit_bursts_there` (3c step 4), and `tests/particles.rs` (written, not yet run, by the owner's rule): slots and the cap, the checks,
+`a_splat_lies_flat_where_its_closed_form_lands_and_a_hit_bursts_there` (3c step 4) and
+`ribbons_draw_where_their_closed_form_puts_them` (3c step 5), and `tests/particles.rs` (written, not yet run, by the owner's rule): slots and the cap, the checks,
 the hash, slot births and lives, motion in closed form with and without drag, spread and speed
 bounds, spawn areas, size and colour over life, the wobble's sway, and the same seed and time
 giving the same particles; for collision (3c step 4): the checks, a stop and its splat, the hit

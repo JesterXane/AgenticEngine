@@ -829,15 +829,63 @@ fn particle_instances_are_88_bytes_and_rows_hold_each_emitter_s_settings() {
 }
 
 #[test]
+fn a_ribbon_goes_in_the_row_and_a_trail_draws_a_quad_a_segment() {
+    // `DECISIONS.md`, "3c step 5, ribbons, trails and smears".
+    use engine_render::batch::emitter_texels;
+    use engine_render::particles::{Emitter, Ribbon, RibbonKind, RibbonTexture, plan};
+    let f = |w: u32| f32::from_bits(w);
+    let ribbon = Ribbon {
+        kind: RibbonKind::Trail {
+            seconds: 0.5,
+            points: 6,
+        },
+        width: (4.0, 1.0),
+        fade: 0.25,
+        texture: RibbonTexture::Tile { length: 3.0 },
+    };
+    let trail = Emitter {
+        ribbon: Some(ribbon),
+        ..Emitter::new(1, 2.0, 1.0)
+    };
+    let levels = plan(&[trail]).unwrap();
+    let t = emitter_texels(&trail, &levels[0]);
+    assert_eq!((t[10][2], t[10][3]), (1, 6), "a trail of 6 points");
+    assert_eq!(t[11].map(f), [0.5, 4.0, 1.0, 0.25]);
+    assert_eq!(t[12].map(f), [3.0, 0.0, 0.0, 0.0]);
+    let rope = Emitter {
+        ribbon: Some(Ribbon {
+            kind: RibbonKind::Rope,
+            texture: RibbonTexture::Stretch,
+            ..ribbon
+        }),
+        ..trail
+    };
+    let t = emitter_texels(&rope, &plan(&[rope]).unwrap()[0]);
+    assert_eq!((t[10][2], f(t[12][0])), (2, 0.0), "a stretched rope");
+    // Batched, the trail draws 5 quads for each of its 2 slots.
+    let mut scene = Scene::new();
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Particles(trail),
+        Transform::IDENTITY,
+    );
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, no_text);
+    assert_eq!(b.particle_slots, [10]);
+    assert_eq!(b.particle_instances[0].ids[1], 2, "its slots");
+}
+
+#[test]
 fn a_plane_and_a_hit_burst_go_in_the_row() {
     // `DECISIONS.md`, "3c step 4, collision and splats".
     use engine_render::batch::{EMITTER_TEXELS, emitter_texels};
     use engine_render::particles::{Burst, Collide, Emitter, Response, Trigger, plan};
-    assert_eq!(EMITTER_TEXELS, 11);
+    assert_eq!(EMITTER_TEXELS, 13);
     let f = |w: u32| f32::from_bits(w);
     let plain = Emitter::new(1, 2.0, 1.0);
     let t = emitter_texels(&plain, &plan(&[plain]).unwrap()[0]);
-    assert_eq!(t[8..], [[0; 4]; 3], "no plane");
+    assert_eq!(t[8..], [[0; 4]; 5], "no plane, no ribbon");
     let bouncer = Emitter {
         collide: Some(Collide {
             point: (3.0, 4.0),

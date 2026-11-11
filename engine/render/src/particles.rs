@@ -920,6 +920,15 @@ fn ribbon_point(e: &Emitter, r: &Ribbon, l: &Life, age: f64, f: f64, u: f64) -> 
     }
 }
 
+/// How many quads one slot of `emitter` draws: a trail's points − 1, else 1 (a dot or a rope
+/// link).
+pub fn quads_per_slot(emitter: &Emitter) -> u32 {
+    match emitter.ribbon.map(|r| r.kind) {
+        Some(RibbonKind::Trail { points, .. }) => points.saturating_sub(1).max(1),
+        _ => 1,
+    }
+}
+
 /// Slot `slot`'s piece of `chain[0]`'s ribbon at `time` (`DECISIONS.md`, "3c step 5, ribbons,
 /// trails and smears"), or none (no ribbon, or between lives, or a rope link with no next):
 ///

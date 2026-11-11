@@ -2,12 +2,15 @@
 //! step 3's sub-emitters: a firework whose shells rise and die, bursting sparks where they die,
 //! and the sparks bursting embers where they die (`DECISIONS.md`, "3c step 3, sub-emitters").
 //! Step 4 adds rain: drops bounce once on a floor at the launch height, lie there as splats,
-//! and splash where they first hit (`DECISIONS.md`, "3c step 4, collision and splats"). The
-//! settings are my choices, for a readable scene.
+//! and splash where they first hit (`DECISIONS.md`, "3c step 4, collision and splats"). Step 5
+//! adds ribbons: comet tails behind the shells and a rope of rising smoke (`DECISIONS.md`, "3c
+//! step 5, ribbons, trails and smears"). The settings are my choices, for a readable scene.
 
 use engine_render::color::Color;
 use engine_render::finish::Finish;
-use engine_render::particles::{Burst, Collide, Emitter, Response, Spawn, Trigger};
+use engine_render::particles::{
+    Burst, Collide, Emitter, Response, Ribbon, RibbonKind, RibbonTexture, Spawn, Trigger,
+};
 use engine_render::scene::{NodeId, Pass, Scene, View, Visual};
 use engine_render::transform::Transform;
 
@@ -123,29 +126,75 @@ pub fn splash() -> Emitter {
         ..Emitter::new(0x5eed_0005, 1.0, 0.4)
     }
 }
+/// Where the smoke rises from (`DECISIONS.md`, "3c step 5, ribbons, trails and smears").
+pub const SMOKE: (f64, f64) = (390.0, 250.0);
+
+/// Comet tails: the shells' own particles (same seed and settings), each drawing its path over
+/// the last 0.3 s as a trail that thins and fades.
+pub fn tail() -> Emitter {
+    Emitter {
+        ribbon: Some(Ribbon {
+            kind: RibbonKind::Trail {
+                seconds: 0.3,
+                points: 8,
+            },
+            width: (3.0, 0.5),
+            fade: 0.9,
+            texture: RibbonTexture::Stretch,
+        }),
+        ..shell()
+    }
+}
+
+/// Smoke: 12 puffs a second rising and bent by a sideways wind, joined in birth order into one
+/// rope that widens and fades as it rises. Each puff's own randomness is small, so the rope
+/// stays smooth.
+pub fn smoke() -> Emitter {
+    let grey = Color::linear(0.35, 0.35, 0.4, 1.0);
+    Emitter {
+        velocity: (0.0, -45.0),
+        spread: 0.06,
+        gravity: (14.0, 0.0),
+        size: (2.0, 2.0),
+        color: (grey, Color::linear(0.05, 0.05, 0.06, 0.2)),
+        glow: true,
+        ribbon: Some(Ribbon {
+            kind: RibbonKind::Rope,
+            width: (2.0, 9.0),
+            fade: 0.5,
+            texture: RibbonTexture::Stretch,
+        }),
+        ..Emitter::new(0x5eed_0006, 12.0, 4.0)
+    }
+}
 
 /// The names of the drawn emitters, in [`chains`]' order.
-pub const NAMES: [&str; 5] = ["shells", "sparks", "embers", "drops", "splashes"];
+pub const NAMES: [&str; 7] = [
+    "shells", "sparks", "embers", "drops", "splashes", "tails", "smoke",
+];
 
 /// Each drawn emitter's chain (itself, then its ancestors), as
 /// [`engine_render::particles::plan`] takes it, in [`NAMES`]' order.
-pub fn chains() -> [Vec<Emitter>; 5] {
+pub fn chains() -> [Vec<Emitter>; 7] {
     [
         vec![shell()],
         vec![spark(), shell()],
         vec![ember(), spark(), shell()],
         vec![drop()],
         vec![splash(), drop()],
+        vec![tail()],
+        vec![smoke()],
     ]
 }
 
 /// Where each chain's particles are placed in the world: its root node's place.
-pub const ORIGINS: [(f64, f64); 5] = [LAUNCH, LAUNCH, LAUNCH, RAIN, RAIN];
+pub const ORIGINS: [(f64, f64); 7] = [LAUNCH, LAUNCH, LAUNCH, RAIN, RAIN, LAUNCH, SMOKE];
 
 /// The scene at time `time`, untoned and undithered so colours read as set: the shell node at
 /// [`LAUNCH`], the spark node under it and the ember node under that; the drop node at [`RAIN`]
-/// and the splash node under it. Its nodes are in [`NAMES`]' order.
-pub fn scene(time: f64) -> (Scene, [NodeId; 5]) {
+/// and the splash node under it; the shells' tails at [`LAUNCH`] and the smoke at [`SMOKE`].
+/// Its nodes are in [`NAMES`]' order.
+pub fn scene(time: f64) -> (Scene, [NodeId; 7]) {
     let mut scene = Scene::new();
     scene
         .teleport_finish(Finish {
@@ -181,5 +230,8 @@ pub fn scene(time: f64) -> (Scene, [NodeId; 5]) {
         Visual::Particles(splash()),
         Transform::IDENTITY,
     );
-    (scene, [s, k, e, d, p])
+    let t = scene.add(Pass::World, None, 0, Visual::Particles(tail()), at);
+    let smoke_at = Transform::at(SMOKE.0, SMOKE.1);
+    let m = scene.add(Pass::World, None, 0, Visual::Particles(smoke()), smoke_at);
+    (scene, [s, k, e, d, p, t, m])
 }

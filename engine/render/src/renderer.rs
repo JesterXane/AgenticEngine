@@ -2917,7 +2917,7 @@ struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>,
 @group(3) @binding(0) var particle_rows: texture_2d<u32>;
 
 // `crate::batch::EMITTER_TEXELS`.
-const EMITTER_TEXELS: i32 = 11;
+const EMITTER_TEXELS: i32 = 13;
 
 struct Instance {
     @location(0) linear: vec4<f32>,
@@ -2952,6 +2952,14 @@ struct Settings {
     normal: vec2<f32>,
     restitution: f32,
     friction: f32,
+    // Its ribbon: 0 none, 1 trail, 2 rope; a trail's points and seconds; its head and tail
+    // widths, fade, and tile length (0 to stretch).
+    ribbon: u32,
+    points: u32,
+    seconds: f32,
+    width: vec2<f32>,
+    fade: f32,
+    tile: f32,
 };
 
 fn row_texel(row: u32, level: u32, k: i32) -> vec4<u32> {
@@ -2983,6 +2991,15 @@ fn settings_at(row: u32, level: u32) -> Settings {
     let bounce = bitcast<vec4<f32>>(row_texel(row, level, 10));
     s.restitution = bounce.x;
     s.friction = bounce.y;
+    // Its ribbon (`DECISIONS.md`, "3c step 5, ribbons, trails and smears").
+    let ribbon = row_texel(row, level, 10);
+    s.ribbon = ribbon.z;
+    s.points = ribbon.w;
+    let look = bitcast<vec4<f32>>(row_texel(row, level, 11));
+    s.seconds = look.x;
+    s.width = look.yz;
+    s.fade = look.w;
+    s.tile = bitcast<f32>(row_texel(row, level, 12).x);
     return s;
 }
 
@@ -3373,26 +3390,20 @@ fn floor_div(a: i32, m: i32) -> i32 {
     return (a - r) / m;
 }
 
-@vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
-    var out: Out;
-    // Off screen and empty unless the slot holds a particle.
-    out.position = vec4(2.0, 2.0, 2.0, 1.0);
-    out.local = vec2(0.0);
-    out.color = vec4(0.0);
-    out.light = vec4(0.0);
-    out.flags = vec4(i.ids.z, i.ids.w, 0u, 0u);
-    out.uv = i.uv;
-    out.gi = 0.0;
-    let slot = v / 6u;
-    let corner_index = v % 6u;
-    if slot >= i.ids.y {
-        return out;
-    }
-    let row = i.ids.x;
-    let e = settings_at(row, 0u);
-    let time = i.extra.y;
-    // `crate::particles::particle_in`: up the chain to the root's slot, and the residue its
-    // generations take for this slot's lives.
+// `crate::particles` `find`: the life `slot` is in at `time` and how far in, if it holds a
+// particle then.
+struct Found {
+    ok: bool,
+    l: Life,
+    age: f32,
+};
+
+fn find_life(row: u32, slot: u32, time: f32) -> Found {
+    var out: Found;
+    out.ok = false;
+    out.age = 0.0;
+    // Up the chain to the root's slot, and the residue its generations take for this slot's
+    // lives.
     var depth = 0u;
     for (var level = 0u; level < MAX_DEPTH; level++) {
         if row_texel(row, level, 7).z == 0u {
@@ -3423,59 +3434,222 @@ fn floor_div(a: i32, m: i32) -> i32 {
     let first = f32(s) / rate;
     let newest = floor((time - first) / period);
     var n = floor_div(i32(newest) - residue, modulus);
-    var found = false;
-    var l: Life;
-    var age = 0.0;
     for (var step = 0u; step < LIFE_SEARCH; step++) {
-        l = leaf_life(row, depth, slots, cs, n);
-        age = time - l.birth;
+        let l = leaf_life(row, depth, slots, cs, n);
+        let age = time - l.birth;
         if age >= 0.0 {
-            found = true;
-            break;
+            out.l = l;
+            out.age = age;
+            out.ok = l.present && age < l.life;
+            return out;
         }
         n = n - 1;
     }
-    if !found || !l.present || age >= l.life {
+    return out;
+}
+
+// `crate::particles` `ribbon_point`: the particle's place and colour at `age`, the colour faded
+// by `f` along the ribbon.
+struct RibbonPoint {
+    position: vec2<f32>,
+    width: f32,
+    color: vec4<f32>,
+};
+
+fn ribbon_point(e: Settings, l: Life, age: f32, f: f32) -> RibbonPoint {
+    let st = particle_state(e, l, age);
+    var out: RibbonPoint;
+    out.position = st.position;
+    out.width = mix(e.width.x, e.width.y, f);
+    out.color = st.color * (1.0 - e.fade * f);
+    return out;
+}
+
+// A trail point's age: k of `points`, evenly back over `seconds`, none before birth.
+fn trail_age(e: Settings, age: f32, k: u32) -> f32 {
+    return max(age - e.seconds * f32(k) / f32(e.points - 1u), 0.0);
+}
+
+// The unit direction across a ribbon at a point whose path runs `along` (any length), or across
+// x when it doesn't move.
+fn across_of(along: vec2<f32>) -> vec2<f32> {
+    let len = length(along);
+    if len > 1e-6 {
+        return vec2(-along.y, along.x) / len;
+    }
+    return vec2(0.0, 1.0);
+}
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
+    var out: Out;
+    // Off screen and empty unless the slot holds a particle.
+    out.position = vec4(2.0, 2.0, 2.0, 1.0);
+    out.local = vec2(0.0);
+    out.color = vec4(0.0);
+    out.light = vec4(0.0);
+    out.flags = vec4(i.ids.z, i.ids.w, 0u, 0u);
+    out.uv = i.uv;
+    out.gi = 0.0;
+    let row = i.ids.x;
+    let e = settings_at(row, 0u);
+    let time = i.extra.y;
+    // A trail draws points − 1 quads a slot (`crate::particles::quads_per_slot`).
+    var per_slot = 1u;
+    if e.ribbon == 1u {
+        per_slot = max(e.points, 2u) - 1u;
+    }
+    let quad = v / 6u;
+    let slot = quad / per_slot;
+    let segment = quad % per_slot;
+    let corner_index = v % 6u;
+    if slot >= i.ids.y {
         return out;
     }
-    let st = particle_state(e, l, age);
-    let size = st.size;
-    let velocity = st.velocity;
-    // Its quad: along its motion when it streaks, stretched by speed × streak.
-    var dir = vec2(1.0, 0.0);
-    let moving = length(velocity);
-    if e.gravity.w > 0.0 && moving > 1e-6 {
-        dir = velocity / moving;
+    let found = find_life(row, slot, time);
+    if !found.ok {
+        return out;
     }
-    var along = size + moving * e.gravity.w;
-    var across_size = size;
-    // A splat lies along its plane, longer by its stretch and narrower to keep its area
-    // (`crate::particles::Splat::extent`).
-    if st.splat {
-        dir = st.along;
-        along = size + st.stretch;
-        across_size = 0.0;
-        if along > 0.0 {
-            across_size = size * size / along;
-        }
-    }
-    // At least the smallest drawn size (GI's inject pass), keeping its total.
-    let scale = length(i.linear.xy);
-    var gi_scale = 1.0;
-    if i.extra.x > 0.0 && size * scale < i.extra.x && size > 0.0 {
-        let grow = i.extra.x / (size * scale);
-        along = along * grow;
-        across_size = across_size * grow;
-        gi_scale = 1.0 / (grow * grow);
-    }
+    let l = found.l;
+    let age = found.age;
     var corners = array<vec2<f32>, 6>(
         vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
         vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
     );
     let corner = corners[corner_index];
-    let q = corner - vec2(0.5);
-    let side = vec2(-dir.y, dir.x);
-    let local = st.position + dir * q.x * along + side * q.y * across_size;
+    var local = vec2(0.0);
+    if e.ribbon != 0u {
+        // `crate::particles::ribbon_in` (`DECISIONS.md`, "3c step 5, ribbons, trails and
+        // smears"): this quad joins ribbon point a to point b; corner.x picks the end, corner.y
+        // the side.
+        var a: RibbonPoint;
+        var b: RibbonPoint;
+        var across_a = vec2(0.0, 1.0);
+        var across_b = vec2(0.0, 1.0);
+        var u_a = 0.0;
+        var u_b = 0.0;
+        if e.ribbon == 1u {
+            // A trail: its points from the head back to one past b, for the distance along it
+            // and each end's direction (from its neighbours, so quads meet at their joints).
+            let last = e.points - 1u;
+            let end = min(segment + 2u, last);
+            var at: array<vec2<f32>, 16>;
+            var distance = 0.0;
+            for (var k = 0u; k <= end; k++) {
+                at[k] = particle_state(e, l, trail_age(e, age, k)).position;
+                if k > 0u && k <= segment + 1u {
+                    distance = distance + length(at[k] - at[k - 1u]);
+                }
+                if k == segment {
+                    u_a = distance;
+                }
+            }
+            u_b = distance;
+            let fa = f32(segment) / f32(last);
+            let fb = f32(segment + 1u) / f32(last);
+            a = ribbon_point(e, l, trail_age(e, age, segment), fa);
+            b = ribbon_point(e, l, trail_age(e, age, segment + 1u), fb);
+            let before = at[max(segment, 1u) - 1u];
+            across_a = across_of(before - at[segment + 1u]);
+            across_b = across_of(at[segment] - at[end]);
+            if length(before - at[segment + 1u]) <= 1e-6 {
+                across_a = across_of(at[segment] - at[segment + 1u]);
+            }
+            if length(at[segment] - at[end]) <= 1e-6 {
+                across_b = across_a;
+            }
+            if e.tile > 0.0 {
+                u_a = u_a / e.tile;
+                u_b = u_b / e.tile;
+            } else {
+                u_a = fa;
+                u_b = fb;
+            }
+        } else {
+            // A rope: from this particle to the next born.
+            var next = slot + 1u;
+            var occurrence = l.occurrence;
+            if e.trigger == 0u {
+                if next >= i.ids.y {
+                    next = 0u;
+                    occurrence = occurrence + 1;
+                }
+            } else {
+                let child = slot % e.count;
+                if child + 1u >= e.count {
+                    if e.count < 3u {
+                        return out;
+                    }
+                    next = slot - child;
+                }
+            }
+            let other = find_life(row, next, time);
+            if !other.ok || other.l.occurrence != occurrence {
+                return out;
+            }
+            let fa = age / l.life;
+            let fb = other.age / other.l.life;
+            a = ribbon_point(e, l, age, fa);
+            b = ribbon_point(e, other.l, other.age, fb);
+            across_a = across_of(b.position - a.position);
+            across_b = across_a;
+            if e.tile > 0.0 {
+                u_b = max(floor(length(b.position - a.position) / e.tile + 0.5), 1.0);
+            } else {
+                u_a = fa;
+                u_b = fb;
+            }
+        }
+        let side = corner.y - 0.5;
+        if corner.x < 0.5 {
+            local = a.position + across_a * side * a.width;
+            out.color = a.color;
+            out.local = vec2(u_a, corner.y);
+        } else {
+            local = b.position + across_b * side * b.width;
+            out.color = b.color;
+            out.local = vec2(u_b, corner.y);
+        }
+        out.flags.z = 1u;
+        out.flags.w = select(0u, 1u, e.tile > 0.0);
+        out.gi = e.spawn.w;
+    } else {
+        let st = particle_state(e, l, age);
+        let size = st.size;
+        let velocity = st.velocity;
+        // Its quad: along its motion when it streaks, stretched by speed × streak.
+        var dir = vec2(1.0, 0.0);
+        let moving = length(velocity);
+        if e.gravity.w > 0.0 && moving > 1e-6 {
+            dir = velocity / moving;
+        }
+        var along = size + moving * e.gravity.w;
+        var across_size = size;
+        // A splat lies along its plane, longer by its stretch and narrower to keep its area
+        // (`crate::particles::Splat::extent`).
+        if st.splat {
+            dir = st.along;
+            along = size + st.stretch;
+            across_size = 0.0;
+            if along > 0.0 {
+                across_size = size * size / along;
+            }
+        }
+        // At least the smallest drawn size (GI's inject pass), keeping its total.
+        let scale = length(i.linear.xy);
+        var gi_scale = 1.0;
+        if i.extra.x > 0.0 && size * scale < i.extra.x && size > 0.0 {
+            let grow = i.extra.x / (size * scale);
+            along = along * grow;
+            across_size = across_size * grow;
+            gi_scale = 1.0 / (grow * grow);
+        }
+        let q = corner - vec2(0.5);
+        let side = vec2(-dir.y, dir.x);
+        local = st.position + dir * q.x * along + side * q.y * across_size;
+        out.local = corner;
+        out.color = st.color;
+        out.gi = e.spawn.w * gi_scale;
+    }
     let p = i.linear.xy * local.x + i.linear.zw * local.y + i.offset;
     out.position = vec4(
         p.x / globals.viewport.x * 2.0 - 1.0,
@@ -3483,21 +3657,31 @@ fn floor_div(a: i32, m: i32) -> i32 {
         0.0,
         1.0,
     );
-    out.local = corner;
-    out.color = st.color;
     out.light = i.light;
-    out.gi = e.spawn.w * gi_scale;
     return out;
 }
 
-// Its art's coverage and colour: a soft dot, or the sprite (premultiplied).
+// Its art's coverage and colour: a soft dot, or the sprite (premultiplied). A ribbon's dot is
+// soft across it only; its sprite runs along it by u, once (clamped) or repeating.
 fn particle_art(in: Out) -> vec4<f32> {
-    if in.flags.x == 0u {
+    var at = in.local;
+    if in.flags.z == 1u {
+        if in.flags.x == 0u {
+            let d = in.local.y * 2.0 - 1.0;
+            let a = clamp(1.0 - d * d, 0.0, 1.0);
+            return vec4(a * a);
+        }
+        if in.flags.w == 1u {
+            at.x = fract(at.x);
+        } else {
+            at.x = clamp(at.x, 0.0, 1.0);
+        }
+    } else if in.flags.x == 0u {
         let d = length(in.local * 2.0 - 1.0);
         let a = clamp(1.0 - d * d, 0.0, 1.0);
         return vec4(a * a);
     }
-    return textureSampleLevel(art, art_sampler, mix(in.uv.xy, in.uv.zw, in.local), 0.0);
+    return textureSampleLevel(art, art_sampler, mix(in.uv.xy, in.uv.zw, at), 0.0);
 }
 
 // Premultiplied: its colour × its art; a glow adds, its alpha 0.
