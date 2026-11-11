@@ -510,6 +510,10 @@ mod threads {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "settling is judged by wall-clock timings, which Miri slows about a thousandfold; runs natively and on Wasm (owner, Nov 10)"
+    )]
     fn systems_too_small_to_share_settle_on_the_calling_thread() {
         static SEEN: Threads2 = Threads2 {
             elsewhere: AtomicU32::new(0),
@@ -530,6 +534,10 @@ mod threads {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "settling is judged by wall-clock timings, which Miri slows about a thousandfold; runs natively and on Wasm (owner, Nov 10)"
+    )]
     fn a_stage_of_many_small_systems_finds_its_way_back_from_sharing() {
         // Its first run shares, since nothing's known, and times run high while shared.
         static SEEN: Threads2 = Threads2 {
@@ -646,6 +654,10 @@ mod threads {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "settling is judged by wall-clock timings, which Miri slows about a thousandfold; runs natively and on Wasm (owner, Nov 10)"
+    )]
     fn a_chunk_visit_too_small_to_share_settles_on_the_calling_thread() {
         static SEEN: Threads2 = Threads2 {
             elsewhere: AtomicU32::new(0),

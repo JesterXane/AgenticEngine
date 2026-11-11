@@ -575,6 +575,10 @@ fn a_component_at_no_rows_right_now_isnt_flagged() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "needs 128 rows for 5 s to reach min_rows and min_seconds, past ten minutes under Miri; runs natively and on Wasm (owner, Nov 10)"
+)]
 fn it_only_recommends_and_a_reset_starts_a_new_window() {
     let mut world = profiled();
     let mut schedule = toggler(&mut world, 128);
