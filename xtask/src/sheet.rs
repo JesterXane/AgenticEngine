@@ -73,16 +73,27 @@ pub fn sheets_dir(art: &Art) -> PathBuf {
     art.root.join("sheets")
 }
 
-/// Where the picture of one round of a sheet is kept: in the variants folder, which is never
-/// committed. Round 1 is `<sheet>.sheet.png` and later rounds `<sheet>.sheet-<round>.png`.
-/// Where a production sheet's picture should live is still open.
-pub fn picture_path(art: &Art, sheet: &str, round: u32) -> PathBuf {
-    let name = if round <= 1 {
+/// The file name of the picture of one round of a sheet: `<sheet>.sheet.png` for round 1 and
+/// `<sheet>.sheet-<round>.png` after.
+fn picture_name(sheet: &str, round: u32) -> String {
+    if round <= 1 {
         format!("{sheet}.sheet.png")
     } else {
         format!("{sheet}.sheet-{round}.png")
-    };
-    art.root.join("variants").join(name)
+    }
+}
+
+/// Where the picture of one round of a sheet is written: in the variants folder, which is never
+/// committed. Every round of every sheet has one.
+pub fn picture_path(art: &Art, sheet: &str, round: u32) -> PathBuf {
+    art.root.join("variants").join(picture_name(sheet, round))
+}
+
+/// Where the picture of a round that made masters is also kept: directly in `masters/`, beside
+/// the masters, where Git LFS takes it with them (`DECISIONS.md`, 2026-11-11, "Track G, M15 open
+/// points"). The masters check knows such a file by its name and lets it be.
+pub fn kept_picture_path(art: &Art, sheet: &str, round: u32) -> PathBuf {
+    art.masters().join(picture_name(sheet, round))
 }
 
 /// A recipe's variants in its folder, as `(number, file)`.
@@ -894,12 +905,31 @@ impl State {
             .and_then(|thumbs| sheet_picture(&thumbs))
             .and_then(|png| {
                 let path = picture_path(&self.art, id, one.round);
-                std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display()))
+                std::fs::write(&path, &png).map_err(|e| format!("{}: {e}", path.display()))?;
+                // A round whose keeps are real also keeps its picture beside the masters.
+                let keeps =
+                    !one.sheet.score_only && marks.iter().any(|m| m.mark == Some(Mark::Keep));
+                if !keeps {
+                    return Ok(None);
+                }
+                let beside = kept_picture_path(&self.art, id, one.round);
+                beside
+                    .parent()
+                    .map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|()| std::fs::write(&beside, &png))
+                    .map_err(|e| format!("{}: {e}", beside.display()))?;
+                Ok(Some(beside))
             });
-        if let Err(problem) = picture {
-            return refuse(stream, "500 Internal Server Error", &problem);
+        let beside = match picture {
+            Ok(beside) => beside,
+            Err(problem) => return refuse(stream, "500 Internal Server Error", &problem),
+        };
+        let finished = finish(&self.art, one, &marks, today());
+        if let (Err(_), Some(beside)) = (&finished, &beside) {
+            // Nothing was kept after all, so its picture doesn't stay among the masters.
+            let _ = std::fs::remove_file(beside);
         }
-        match finish(&self.art, one, &marks, today()) {
+        match finished {
             Ok(done) => {
                 let masters: Vec<String> = done.masters.iter().map(|m| json::quote(m)).collect();
                 let body = format!(
@@ -2245,6 +2275,107 @@ mod tests {
         assert_eq!(
             said,
             "The sheet server stopped. Scored: test-jars. The marks are in each recipe's log."
+        );
+    }
+
+    /// Runs the server over `art`, does `first`, posts `marks` (a JSON list) for the sheet `id`,
+    /// stops the server, and gives the reply's status.
+    fn score_after(art: &Art, id: &str, marks: &str, first: impl FnOnce()) -> u16 {
+        let server = Server::bind(art, &options()).unwrap();
+        let (url, token) = (server.url(), server.token());
+        let ready = sheets(art, &load(art).unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|r| r.sheet.id == id)
+            .unwrap();
+        let stamp = sheet::stamp(&ready.sheet, &ready.tiles);
+        let running = std::thread::spawn(move || server.run());
+        let client = Client::new(url.trim_end_matches('/')).unwrap();
+        first();
+        let body = format!(r#"{{"token": "{token}", "stamp": "{stamp}", "marks": {marks}}}"#);
+        let done = client
+            .post(
+                &format!("/sheet/{id}/finish"),
+                "application/json",
+                body.as_bytes(),
+            )
+            .unwrap();
+        let stop = format!(r#"{{"token": "{token}"}}"#);
+        client
+            .post("/stop", "application/json", stop.as_bytes())
+            .unwrap();
+        running.join().unwrap();
+        done.status
+    }
+
+    fn score(art: &Art, id: &str, marks: &str) -> u16 {
+        score_after(art, id, marks, || {})
+    }
+
+    #[test]
+    fn a_sheet_that_made_masters_keeps_its_picture_beside_them() {
+        // `DECISIONS.md`, 2026-11-11, "Track G, M15 open points".
+        let art = open_art("picture-kept");
+        let marks = r#"[{"tile": 0, "mark": "keep"}, {"tile": 4, "mark": "reject"}]"#;
+        assert_eq!(score(&art, "jars", marks), 200);
+        let kept = kept_picture_path(&art, "jars", 1);
+        assert_eq!(kept, art.masters().join("jars.sheet.png"));
+        assert_eq!(
+            std::fs::read(&kept).unwrap(),
+            std::fs::read(picture_path(&art, "jars", 1)).unwrap(),
+            "the same picture as the one in the variants folder"
+        );
+        // It is not a master, and the masters check lets it be.
+        assert_eq!(load(&art).unwrap().keepers.len(), 1);
+
+        // A later round's picture sits beside it under the round's number.
+        add_variant(&art, "test-bottle", 4, [9, 9, 90, 255]);
+        assert_eq!(score(&art, "jars", r#"[{"tile": 0, "mark": "keep"}]"#), 200);
+        assert_eq!(
+            kept_picture_path(&art, "jars", 2),
+            art.masters().join("jars.sheet-2.png")
+        );
+        assert!(kept_picture_path(&art, "jars", 2).is_file());
+        assert_eq!(load(&art).unwrap().keepers.len(), 2);
+    }
+
+    #[test]
+    fn a_round_with_no_keep_and_a_score_only_sheet_put_no_picture_among_the_masters() {
+        let open = open_art("picture-none");
+        assert_eq!(
+            score(&open, "jars", r#"[{"tile": 4, "mark": "reject"}]"#),
+            200
+        );
+        assert!(picture_path(&open, "jars", 1).is_file());
+        assert!(!kept_picture_path(&open, "jars", 1).exists());
+
+        let score_only = art("picture-score-only");
+        assert_eq!(
+            score(&score_only, "test-jars", r#"[{"tile": 0, "mark": "keep"}]"#),
+            200
+        );
+        assert!(picture_path(&score_only, "test-jars", 1).is_file());
+        assert!(!kept_picture_path(&score_only, "test-jars", 1).exists());
+    }
+
+    #[test]
+    fn a_round_that_cannot_be_written_leaves_no_picture_among_the_masters() {
+        let art = open_art("picture-undone");
+        // The bottle's first variant changes after the page was served: its keep is refused.
+        let status = score_after(&art, "jars", r#"[{"tile": 0, "mark": "keep"}]"#, || {
+            put(
+                &art,
+                "variants/test-bottle/v000.png",
+                &flat((8, 8), [1, 2, 3, 255]),
+            );
+        });
+        assert_eq!(status, 409);
+        assert!(!kept_picture_path(&art, "jars", 1).exists());
+        assert!(
+            !art.masters()
+                .join("prop")
+                .join("test-bottle-1.png")
+                .exists()
         );
     }
 

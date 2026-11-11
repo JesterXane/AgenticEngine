@@ -155,6 +155,36 @@ pub(crate) fn master_name(name: &str) -> Option<(&str, u32)> {
     (!id.is_empty()).then_some((id, number))
 }
 
+/// Whether a file name is a contact sheet's kept picture: `<sheet>.sheet.png` for a sheet's first
+/// round and `<sheet>.sheet-<round>.png` for a later one (`DECISIONS.md`, 2026-11-11, "Track G,
+/// M15 open points": a production sheet's picture is kept beside the masters it made). Directly
+/// in `masters/` such a file is not a master and not a fault.
+pub(crate) fn sheet_picture_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".png") else {
+        return false;
+    };
+    let sheet = match stem.rsplit_once(".sheet-") {
+        // A later round's number, written as the server writes it: 2 or more, no leading zero.
+        Some((sheet, round)) => {
+            let plain = round
+                .parse::<u32>()
+                .is_ok_and(|n| n >= 2 && n.to_string() == round);
+            if !plain {
+                return false;
+            }
+            sheet
+        }
+        None => match stem.strip_suffix(".sheet") {
+            Some(sheet) => sheet,
+            None => return false,
+        },
+    };
+    !sheet.is_empty()
+        && sheet
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
 /// The logs beside the masters that [`kept_master`] has read so far, each read once. A log with a
 /// fault is `None`: the fault was reported when it was found.
 type MasterLogs = Vec<(PathBuf, Option<Log>)>;
@@ -344,6 +374,11 @@ pub fn load(art: &Art) -> Result<Loaded, Vec<String>> {
         Err(problem) => problems.push(problem),
         Ok(files) => {
             for (class, path) in files {
+                // A sheet's kept picture sits directly in `masters/` and is not a master.
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                if class.is_empty() && sheet_picture_name(&name) {
+                    continue;
+                }
                 // Any spelling of the ending: `X.PNG` is still an image someone put there.
                 if path
                     .extension()
@@ -1494,6 +1529,53 @@ mod tests {
                 "test-bottle-1.png: this is a Git LFS pointer, not the image; fetch the masters with `git lfs pull`"
             ),
             "{problems:#?}"
+        );
+    }
+
+    #[test]
+    fn a_sheets_picture_among_the_masters_is_not_a_master_or_a_fault() {
+        // `DECISIONS.md`, 2026-11-11, "Track G, M15 open points": a production sheet's picture
+        // is kept beside the masters it made.
+        assert!(sheet_picture_name("jars.sheet.png"));
+        assert!(sheet_picture_name("jars.sheet-2.png"));
+        assert!(sheet_picture_name("test-jars_2.sheet-12.png"));
+        for not_one in [
+            "jars.png",
+            ".sheet.png",
+            "jars.sheet-1.png",
+            "jars.sheet-0.png",
+            "jars.sheet-x.png",
+            "jars.sheet-02.png",
+            "jars.sheet.PNG",
+            "jars.sheet.png.png",
+            "jars-1.png",
+        ] {
+            assert!(!sheet_picture_name(not_one), "{not_one}");
+        }
+
+        let art = art("sheet-picture");
+        put(&art, "masters/jars.sheet.png", VIEW_PNG);
+        put(&art, "masters/jars.sheet-2.png", VIEW_PNG);
+        let loaded = load(&art).unwrap();
+        assert!(
+            loaded.keepers.is_empty(),
+            "a picture of a sheet is not a master"
+        );
+
+        // Only there, and only by that name: inside a class's folder it is a stray image.
+        put(&art, "masters/prop/jars.sheet.png", VIEW_PNG);
+        put(&art, "masters/loose.png", VIEW_PNG);
+        let problems = load(&art).err().unwrap();
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(
+            problems.iter().any(|p| p.contains("loose.png")),
+            "{problems:?}"
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("prop") && p.contains("jars.sheet.png")),
+            "{problems:?}"
         );
     }
 
