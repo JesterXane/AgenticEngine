@@ -4,14 +4,18 @@
 //! part; the questions and sources are in `docs/design/g-projectiles-perception.md`):
 //! - **sight** in zones, each with its own detection rate, scaled by the target's movement and
 //!   posture and by how much of it shows ([`SightSettings`]);
+//! - **hearing** of noise events by straight-line distance with a 1/r² falloff against a
+//!   threshold per animal ([`HearingSettings`], [`Noise`]);
 //! - checks **staggered** over the steps by a hash of the entity ([`Stagger`]).
 //!
 //! Everything here is plain values and functions: the game keeps the state in its own entities
 //! (as ECS components through a glue crate, `DECISIONS.md`, "Track G resumes after the ECS
 //! merge") and passes settings in. Details: `docs/spec/behavior.md`.
 
+mod hearing;
 mod sight;
 mod stagger;
 
+pub use hearing::{Heard, HearingSettings, Noise, decibels};
 pub use sight::{Eye, SightSettings, SightZone, Sighting, Target};
 pub use stagger::Stagger;

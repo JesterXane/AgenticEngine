@@ -97,6 +97,29 @@ The steps are the design document's (7 to 14). Each is written test-first. **Non
 
 Tests: `tests/sight.rs`.
 
+### Hearing (step 8, M13-Q5 A)
+
+- **`Noise<K> { pos, loudness, source }`** is a sound animals can hear. The game sends noises on an `Events<Noise<K>>` queue. They are simulation events, apart from audio, which leaves the simulation through the outbox.
+    - `loudness` is the intensity one world unit from the source, in the game's own scale.
+    - `intensity_at(point)` is the loudness over the squared straight-line distance: 1/r², which is 6.02 dB less for each doubling ([P21]).
+    - `Noise` has `StateHash` (place, loudness, source), so a queue of them can be hashed.
+- **`HearingSettings { threshold, gain, max_noises }`** is an animal kind's hearing.
+    - `hear_one(at, &noise)` returns `Option<Heard { source, pos, level, distance, direction, stimulus }>`: heard when the intensity at the listener is at or above `threshold`. `level` is the intensity over the threshold, so it is 1 or more.
+    - `hear(at, me, noises)` returns every noise heard, loudest first, cut to `max_noises` (M13-Q12 A's cap), leaving out the listener's own.
+    - `range(loudness)` is how far away a noise of that loudness is heard.
+- **`decibels(ratio)`** is `10 · log10(ratio)`, for tuning and tests. Hearing itself uses no logarithm.
+
+**Mine, not asked:**
+- A noise names its source (`K`, any copyable key), so an animal can leave out its own noise and remember who made one. The design wrote `Noise { pos, loudness }`.
+- Within one world unit of the source the intensity is the loudness itself, so it never grows without bound.
+- The awareness a heard noise adds (`stimulus`) is `gain × level`: in proportion to the intensity heard. `gain` is what a noise exactly at the threshold adds.
+- Equal levels keep the order the noises were sent in.
+- A threshold that isn't above 0 hears nothing, and a noise whose loudness isn't above 0 is never heard.
+
+**Not built: scent** (M13-Q1, in since Nov 10). It needs the wind, and how wind is modelled and shown is the owner's to answer when M13 is built. **Not built: muffling by walls** (M13-Q5 B, a flag for later) and path distance (C).
+
+Tests: `tests/hearing.rs`.
+
 ## Open
 
 - **Flow fields:** decided for later (Dijkstra maps, "away" fields). Not built.
