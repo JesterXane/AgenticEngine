@@ -17,6 +17,7 @@
 use crate::Error;
 use crate::doc::{self, Entry, Item};
 use crate::load::{Fields, check_id, integer, strings, text};
+use crate::provenance::Verdict;
 use engine_core::json::{self, Json};
 use engine_core::xxh3::{xxh3_64, xxh3_64_with_seed};
 
@@ -182,6 +183,32 @@ pub fn unseen(tiles: Vec<Tile>, seen: &[(String, u32)]) -> Vec<Tile> {
                 .any(|(recipe, variant)| *recipe == tile.recipe && *variant == tile.variant)
         })
         .collect()
+}
+
+/// `tiles` with the ones the critics failed moved to the end of their recipe's run, so a sheet
+/// shows what passed first (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset
+/// pipeline", Q31). Each recipe's tiles stay together and both halves keep their order. A blind
+/// sheet's tiles are returned as they came: its order must say nothing.
+pub fn failed_last(sheet: &Sheet, tiles: Vec<Tile>, failed: impl Fn(&Tile) -> bool) -> Vec<Tile> {
+    if sheet.blind {
+        return tiles;
+    }
+    let mut out: Vec<Tile> = Vec::with_capacity(tiles.len());
+    let mut held: Vec<Tile> = Vec::new();
+    let mut run: Option<String> = None;
+    for tile in tiles {
+        if run.as_deref() != Some(tile.recipe.as_str()) {
+            out.append(&mut held);
+            run = Some(tile.recipe.clone());
+        }
+        if failed(&tile) {
+            held.push(tile);
+        } else {
+            out.push(tile);
+        }
+    }
+    out.append(&mut held);
+    out
 }
 
 /// A stamp of exactly which tiles a page shows and in what order: 16 hex digits. A page's marks
@@ -402,6 +429,27 @@ fn groups_json(groups: &[Group]) -> String {
     format!("[{}]", groups.join(","))
 }
 
+/// What the critics made of each tile, for the page: `null` for a tile with no verdict, or
+/// `{"outcome": "fail", "findings": ["fail palette.no_pure_black: ...", ...]}`.
+fn critics_json(critics: &[Option<Verdict>]) -> String {
+    let all: Vec<String> = critics
+        .iter()
+        .map(|verdict| match verdict {
+            None => "null".to_string(),
+            Some(verdict) => {
+                let findings: Vec<String> =
+                    verdict.findings.iter().map(|f| json::quote(f)).collect();
+                format!(
+                    "{{\"outcome\":\"{}\",\"findings\":[{}]}}",
+                    verdict.outcome.name(),
+                    findings.join(",")
+                )
+            }
+        })
+        .collect();
+    format!("[{}]", all.join(","))
+}
+
 /// What a sheet's page is made from.
 #[derive(Clone, Copy, Debug)]
 pub struct Page<'a> {
@@ -414,6 +462,11 @@ pub struct Page<'a> {
     pub stamp: &'a str,
     /// What to say above each recipe's tiles. Left out of a blind sheet's page whatever is given.
     pub groups: &'a [Group],
+    /// What the critics made of each waiting tile, in tile order; a tile past its end has none.
+    /// A tile the critics failed is dimmed and says why, and one with reports has a small
+    /// label (`DECISIONS.md`, 2026-11-11, "Track G, M15 one model, cut-out edges, and the
+    /// critics on the sheet"). Left out of a blind sheet's page whatever is given.
+    pub critics: &'a [Option<Verdict>],
     /// The sheet's tally so far. Shown only when no tile is waiting, so a blind sheet's recipes
     /// are never named beside tiles still to be scored.
     pub tally: Option<&'a [TallyRow]>,
@@ -432,12 +485,14 @@ pub fn page(page: &Page) -> String {
         _ => "null".to_string(),
     };
     let groups = if sheet.blind { &[][..] } else { page.groups };
+    let critics = if sheet.blind { &[][..] } else { page.critics };
     PAGE.replace("{{TITLE}}", &html(&sheet.title))
         .replace("{{SHEET}}", &in_script(json::quote(&sheet.id)))
         .replace("{{TILES}}", &page.tiles.to_string())
         .replace("{{TOKEN}}", &in_script(json::quote(page.token)))
         .replace("{{STAMP}}", &in_script(json::quote(page.stamp)))
         .replace("{{GROUPS}}", &in_script(groups_json(groups)))
+        .replace("{{CRITICS}}", &in_script(critics_json(critics)))
         .replace(
             "{{SCORE_ONLY}}",
             if sheet.score_only { "true" } else { "false" },
@@ -591,6 +646,15 @@ const PAGE: &str = r####"<!doctype html>
   .group h2 { font-size: 16px; margin: 0; }
   .group p { margin: 2px 0 0; color: var(--muted); max-width: 90ch; }
   .group ul { margin: 2px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+  .group.sub { margin-top: 4px; }
+  .group.sub h3 { font-size: 14px; margin: 0; color: var(--reject); }
+  .tile.failed { opacity: .55; }
+  .tile.failed:hover, .tile.failed:focus-within, .tile.failed.keep { opacity: 1; }
+  .critic { margin: 0 8px 8px; font-size: 13px; color: var(--muted); }
+  .critic summary { cursor: pointer; }
+  .critic.fail summary { color: var(--reject); font-weight: 600; }
+  .critic ul { margin: 4px 0 0; padding-left: 16px; }
+  .critic li.fail { color: var(--reject); }
   .bar { display: inline-block; height: 10px; background: var(--keep); border-radius: 3px; vertical-align: middle; margin-right: 8px; }
 </style>
 </head>
@@ -617,6 +681,7 @@ const PAGE: &str = r####"<!doctype html>
   const done = {{DONE}};
   const stamp = {{STAMP}};
   const groups = {{GROUPS}};
+  const critics = {{CRITICS}};
   // Marks are by place, so they are kept under the stamp of the tiles they were made on.
   const key = "sheet:" + sheet + ":" + stamp;
   const cells = [];
@@ -703,13 +768,56 @@ const PAGE: &str = r####"<!doctype html>
         }
         grid.appendChild(head);
       }
+      // What the critics made of this tile. The ones they failed come last in each recipe.
+      const critic = critics[i] || null;
+      const failed = !!critic && critic.outcome === "fail";
+      const before = i > 0 ? critics[i - 1] : null;
+      if (failed && (group || !before || before.outcome !== "fail")) {
+        const sub = document.createElement("div");
+        sub.className = "group sub";
+        const name = document.createElement("h3");
+        name.textContent = "Failed the critics";
+        sub.appendChild(name);
+        const why = document.createElement("p");
+        why.textContent = "Each of these broke an approved rule of the style bible. " +
+          (scoreOnly
+            ? "A keep here is recorded as kept over the critics."
+            : "Keeping one rescues it: it becomes a master, and its log records what it was kept over.");
+        sub.appendChild(why);
+        grid.appendChild(sub);
+      }
       const el = document.createElement("div");
-      el.className = "tile";
+      el.className = failed ? "tile failed" : "tile";
       el.dataset.i = i;
       el.innerHTML =
         "<button class=\"shot\" type=\"button\" aria-label=\"Tile " + (i + 1) + " at full size\"><img loading=\"lazy\" alt=\"Tile " + (i + 1) + "\" src=\"tile/" + i + ".png\"></button>" +
         "<div class=\"row\"><span class=\"num\">" + (i + 1) + "</span><button class=\"k\" type=\"button\">Keep</button><button class=\"r\" type=\"button\">Reject</button></div>" +
         "<input class=\"note\" type=\"text\" maxlength=\"500\" placeholder=\"Note\" aria-label=\"Note for tile " + (i + 1) + "\">";
+      if (critic && critic.findings.length) {
+        const kind = (line) => (line.startsWith("fail ") ? "fail" : "report");
+        const broken = critic.findings.filter((line) => kind(line) === "fail").length;
+        const waiting = critic.findings.length - broken;
+        const box = document.createElement("details");
+        box.className = failed ? "critic fail" : "critic";
+        box.open = failed;
+        const summary = document.createElement("summary");
+        summary.textContent = failed
+          ? "Failed the critics: " + broken + (broken === 1 ? " rule broken" : " rules broken")
+          : "Measured against " + waiting + (waiting === 1 ? " rule" : " rules") + " not yet approved";
+        box.appendChild(summary);
+        const list = document.createElement("ul");
+        // What an approved rule said comes first.
+        const lines = critic.findings.filter((line) => kind(line) === "fail")
+          .concat(critic.findings.filter((line) => kind(line) !== "fail"));
+        for (const line of lines) {
+          const item = document.createElement("li");
+          item.className = kind(line);
+          item.textContent = line.replace(/^(fail|report) /, "");
+          list.appendChild(item);
+        }
+        box.appendChild(list);
+        el.appendChild(box);
+      }
       grid.appendChild(el);
       cells.push(el);
       el.querySelector(".k").addEventListener("click", () => set(i, "keep"));

@@ -17,10 +17,10 @@
 //! person at the page is the owner is taken on trust: the guard is on the code, not on who
 //! clicks.
 
-use crate::asset::{Art, Loaded, load, read_text, today, variant_number};
+use crate::asset::{Art, Loaded, critic, critics_for, load, read_text, today, variant_number};
 use crate::sha256::hex_digest;
 use engine_agent::bible::Date;
-use engine_agent::provenance::{self, Log, OwnerKind, OwnerMark, Shown};
+use engine_agent::provenance::{self, CriticOutcome, Log, OwnerKind, OwnerMark, Shown, Verdict};
 use engine_agent::sheet::{self, IndexEntry, Mark, Marked, Sheet, TallyRow, Tile};
 use engine_core::json::{self, Json};
 use engine_render::image::Image;
@@ -57,6 +57,9 @@ pub struct Ready {
     pub sheet: Sheet,
     /// The tiles this sheet hasn't shown yet, in the order the page shows them.
     pub tiles: Vec<Tile>,
+    /// What the critics made of each waiting tile under the bible as it is, read from its
+    /// recipe's log; none for a tile they haven't all measured.
+    pub critics: Vec<Option<Verdict>>,
     /// The sheet's tally over every round finished so far, or none if it was never finished.
     pub finished: Option<Vec<TallyRow>>,
     /// The round the waiting tiles are: one more than the last round finished.
@@ -166,8 +169,26 @@ fn history(art: &Art, sheet: &Sheet, recipes: &[About]) -> Result<History, Strin
     Ok(history)
 }
 
+/// What the critics made of a tile's file under the bible with this hash, from its recipe's log:
+/// the file as its `generated` event recorded it, measured by every critic that measures a file
+/// of its colour type. None if any of that is missing.
+fn verdict_of(log: &Log, tile: &Tile, bible_hash: &str) -> Option<Verdict> {
+    let generated = log.events.iter().find(|e| {
+        e.kind == "generated"
+            && e.integer("variant") == Some(i64::from(tile.variant))
+            && e.text("file") == Some(tile.file.as_str())
+    })?;
+    log.verdict(
+        &tile.file,
+        generated.text("sha256")?,
+        bible_hash,
+        &critics_for(generated.text("color")),
+    )
+}
+
 /// Reads every sheet in the art folder's `sheets/`, in file order, each with the tiles it hasn't
-/// shown yet and its tally so far. Every fault is reported with its file: a sheet that doesn't
+/// shown yet and its tally so far. On a sheet that isn't blind, the tiles the critics failed
+/// come last within their recipe. Every fault is reported with its file: a sheet that doesn't
 /// parse, isn't named `<id>.sheet.toml`, or names a recipe the folder doesn't have.
 pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
     let dir = sheets_dir(art);
@@ -182,6 +203,7 @@ pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
         Err(_) => Vec::new(),
     };
     paths.sort();
+    let bible_hash = format!("{:016x}", loaded.bible.content_hash());
     let mut problems = Vec::new();
     let mut ready: Vec<Ready> = Vec::new();
     for path in paths {
@@ -229,13 +251,39 @@ pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
         match history(art, &parsed, &recipes) {
             // Only what the sheet hasn't shown waits: a finished sheet whose recipes gained
             // variants goes back to being scored, with just the new ones.
-            Ok(history) => ready.push(Ready {
-                tiles: sheet::unseen(sheet::tiles(&parsed, &variants), &history.seen),
-                finished: (history.rounds > 0).then_some(history.rows),
-                round: history.rounds + 1,
-                recipes,
-                sheet: parsed,
-            }),
+            Ok(history) => {
+                // The history read every log, so one that doesn't read here has none.
+                let logs: Vec<(&str, Option<Log>)> = recipes
+                    .iter()
+                    .map(|about| {
+                        let log = log_text(art, about)
+                            .ok()
+                            .flatten()
+                            .and_then(|text| Log::parse(&text).ok());
+                        (about.id.as_str(), log)
+                    })
+                    .collect();
+                let verdict = |tile: &Tile| {
+                    logs.iter()
+                        .find(|(id, _)| *id == tile.recipe)
+                        .and_then(|(_, log)| log.as_ref())
+                        .and_then(|log| verdict_of(log, tile, &bible_hash))
+                };
+                let waiting = sheet::unseen(sheet::tiles(&parsed, &variants), &history.seen);
+                let tiles = sheet::failed_last(&parsed, waiting, |tile| {
+                    verdict(tile).is_some_and(|v| v.outcome == CriticOutcome::Fail)
+                });
+                let critics = tiles.iter().map(&verdict).collect();
+                drop(logs);
+                ready.push(Ready {
+                    tiles,
+                    critics,
+                    finished: (history.rounds > 0).then_some(history.rows),
+                    round: history.rounds + 1,
+                    recipes,
+                    sheet: parsed,
+                });
+            }
             Err(problem) => problems.push(at(&problem)),
         }
     }
@@ -501,6 +549,8 @@ pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<
                 sheet: id,
                 master: master.as_deref(),
                 note: (!marked.note.is_empty()).then_some(marked.note.as_str()),
+                // A keep of a tile the critics failed is a rescue, and the event says so.
+                over: ready.critics.get(place).and_then(Option::as_ref),
             };
             text = provenance::append(&text, &owner.event());
         }
@@ -750,6 +800,7 @@ impl State {
                             token: &self.token,
                             stamp: &sheet::stamp(&r.sheet, &r.tiles),
                             groups: &sheet::groups(&r.tiles, about),
+                            critics: &r.critics,
                             tally: r.finished.as_deref(),
                         })
                     })
@@ -860,6 +911,7 @@ impl State {
                 // server is started again. Places will mean other tiles then, so the
                 // thumbnails kept for this round go.
                 one.tiles.clear();
+                one.critics.clear();
                 one.finished = Some(done.tally);
                 one.round += 1;
                 if let Ok(mut thumbs) = self.thumbs.lock() {
@@ -899,6 +951,9 @@ pub struct Server {
     listener: TcpListener,
     state: Arc<State>,
     options: Options,
+    /// What the critics measured before the server opened, a line per recipe; empty if no
+    /// recipe had tiles waiting.
+    measured: String,
 }
 
 /// A token for one run of the server, so a post has to come from a page this run served.
@@ -918,13 +973,43 @@ impl Server {
     /// Reads the art folder and its sheets and starts listening on the loopback address.
     pub fn bind(art: &Art, options: &Options) -> Result<Server, String> {
         let loaded = load(art).map_err(|problems| problems.join("\n"))?;
-        let ready = sheets(art, &loaded).map_err(|problems| problems.join("\n"))?;
+        let mut ready = sheets(art, &loaded).map_err(|problems| problems.join("\n"))?;
         if ready.is_empty() {
             return Err(format!(
                 "no sheets: put a `<id>{}` file in {}",
                 sheet::FILE_SUFFIX,
                 sheets_dir(art).display()
             ));
+        }
+        // Every recipe with tiles waiting is measured first, so each tile has the critics'
+        // verdict under the bible as it is (`DECISIONS.md`, 2026-11-11, "Track G, M15 one model,
+        // cut-out edges, and the critics on the sheet"). A recipe drawn in code has nothing to
+        // measure. A file that can't be measured stops the server, as a changed file stops a
+        // sheet.
+        let mut waiting: Vec<&str> = Vec::new();
+        for tile in ready.iter().flat_map(|r| &r.tiles) {
+            let model = loaded
+                .recipes
+                .iter()
+                .any(|(_, r)| r.id == tile.recipe && r.model().is_some());
+            if model && !waiting.contains(&tile.recipe.as_str()) {
+                waiting.push(&tile.recipe);
+            }
+        }
+        let mut lines = Vec::new();
+        let mut problems = Vec::new();
+        for id in &waiting {
+            match critic(art, Some(id)) {
+                Ok(line) => lines.push(line),
+                Err(problem) => problems.push(problem),
+            }
+        }
+        if !problems.is_empty() {
+            return Err(problems.join("\n"));
+        }
+        let measured = lines.join("\n");
+        if !waiting.is_empty() {
+            ready = sheets(art, &loaded).map_err(|problems| problems.join("\n"))?;
         }
         let listener = TcpListener::bind(("127.0.0.1", options.port))
             .map_err(|e| format!("127.0.0.1:{}: {e}", options.port))?;
@@ -943,7 +1028,14 @@ impl Server {
                 scored: Mutex::new(Vec::new()),
             }),
             options: options.clone(),
+            measured,
         })
+    }
+
+    /// What the critics measured before the server opened: a line per recipe that had tiles
+    /// waiting, or nothing.
+    pub fn measured(&self) -> &str {
+        &self.measured
     }
 
     /// The address of the index page.
@@ -1016,6 +1108,9 @@ fn open_in_browser(url: &str) {
 /// `asset-sheet`: serves the art folder's contact sheets until stopped.
 pub fn serve(art: &Path, options: &Options) -> Result<String, String> {
     let server = Server::bind(&Art::new(art), options)?;
+    if !server.measured().is_empty() {
+        eprintln!("{}", server.measured());
+    }
     eprintln!(
         "Contact sheets are at {} (this machine only). Stop with the button on that page, or Ctrl+C.",
         server.url()
@@ -1058,15 +1153,21 @@ mod tests {
     /// A fresh art folder with two model recipes, four variants of each with their logs, and
     /// one blind, score-only sheet over both.
     fn art(name: &str) -> Art {
+        art_with(name, MINIMAL, |i, v| [40 * v, 200 * i as u8, 90, 255])
+    }
+
+    /// The same folder under another bible, with each variant's colour given by its recipe's
+    /// place (0 the bottle, 1 the flask) and its number.
+    fn art_with(name: &str, bible: &str, colour: impl Fn(usize, u8) -> [u8; 4]) -> Art {
         let root = std::env::temp_dir().join(format!("xtask-sheet-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let art = Art::new(root);
-        put(&art, "bible.toml", MINIMAL.as_bytes());
+        put(&art, "bible.toml", bible.as_bytes());
         put(&art, "pipeline.toml", PIPELINE.as_bytes());
         put(&art, "templates/sprite.api.json", WORKFLOW);
         put(&art, "templates/weights.toml", WEIGHTS.as_bytes());
         put(&art, "sheets/test-jars.sheet.toml", SHEET.as_bytes());
-        let bible = Bible::parse(MINIMAL).unwrap();
+        let bible = Bible::parse(bible).unwrap();
         for (i, id) in ["test-bottle", "test-flask"].into_iter().enumerate() {
             let text = BOTTLE.replace("id = \"test-bottle\"", &format!("id = \"{id}\""));
             put(
@@ -1081,7 +1182,7 @@ mod tests {
                 provenance::header(&recipe, &bible).as_bytes(),
             );
             for v in 0..4u8 {
-                add_variant(&art, id, v, [40 * v, 200 * i as u8, 90, 255]);
+                add_variant(&art, id, v, colour(i, v));
             }
         }
         art
@@ -1125,13 +1226,242 @@ mod tests {
         }
     }
 
-    /// The events a sheet wrote into a recipe's log: every one but the run's own.
+    /// The events a sheet wrote into a recipe's log: every one but the run's own and the
+    /// critics'.
     fn sheet_events(art: &Art, recipe: &str) -> Vec<provenance::Event> {
         log_of(art, recipe)
             .events
             .into_iter()
-            .filter(|event| event.kind != "generated")
+            .filter(|event| event.kind != "generated" && event.kind != "critic")
             .collect()
+    }
+
+    /// The minimal bible with pure black forbidden by an approved rule.
+    fn strict_bible() -> String {
+        let proposed = "no_pure_black = { value = true, status = \"proposed\", check = \"pixel\", ";
+        assert!(MINIMAL.contains(proposed));
+        MINIMAL.replace(
+            proposed,
+            "no_pure_black = { value = true, status = \"approved\", check = \"pixel\", decided = \"2026-11-11\", decision = \"A test decision\", ",
+        )
+    }
+
+    /// The open sheet's folder under the strict bible, with the bottle's variant 1 pure black:
+    /// the one tile of the eight that the critics fail.
+    fn strict_art(name: &str) -> Art {
+        let art = art_with(name, &strict_bible(), |i, v| {
+            if (i, v) == (0, 1) {
+                [0, 0, 0, 255]
+            } else {
+                [40 * v, 200 * i as u8, 90, 255]
+            }
+        });
+        std::fs::remove_file(sheets_dir(&art).join("test-jars.sheet.toml")).unwrap();
+        put(&art, "sheets/jars.sheet.toml", OPEN.as_bytes());
+        art
+    }
+
+    fn critic_count(art: &Art, recipe: &str) -> usize {
+        log_of(art, recipe)
+            .events
+            .iter()
+            .filter(|event| event.kind == "critic")
+            .count()
+    }
+
+    #[test]
+    fn a_sheet_puts_what_the_critics_failed_last_and_says_why() {
+        let art = strict_art("critics");
+        // Nothing is measured yet: no verdicts, and the tiles in number order.
+        let before = only_sheet(&art);
+        assert_eq!(before.critics.len(), 8);
+        assert!(before.critics.iter().all(Option::is_none));
+        assert_eq!(before.tiles[1].variant, 1);
+
+        crate::asset::critic(&art, None).unwrap();
+        let ready = only_sheet(&art);
+        let order: Vec<(&str, u32)> = ready
+            .tiles
+            .iter()
+            .map(|t| (t.recipe.as_str(), t.variant))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("test-bottle", 0),
+                ("test-bottle", 2),
+                ("test-bottle", 3),
+                ("test-bottle", 1),
+                ("test-flask", 0),
+                ("test-flask", 1),
+                ("test-flask", 2),
+                ("test-flask", 3),
+            ],
+            "the bottle's pure black variant comes after the bottle's others"
+        );
+        assert_eq!(ready.critics.len(), 8);
+        for (place, verdict) in ready.critics.iter().enumerate() {
+            let verdict = verdict.as_ref().expect("every tile is measured");
+            if place == 3 {
+                assert_eq!(verdict.outcome, CriticOutcome::Fail);
+                assert_eq!(verdict.failed, ["pixel"]);
+                let fails = verdict.fails();
+                assert_eq!(fails.len(), 1, "{fails:?}");
+                assert!(
+                    fails[0].starts_with("fail palette.no_pure_black: "),
+                    "{fails:?}"
+                );
+            } else {
+                assert_ne!(verdict.outcome, CriticOutcome::Fail, "tile {place}");
+            }
+        }
+        // A blind sheet over the same variants keeps its own order, whatever the critics said.
+        put(
+            &art,
+            "sheets/jars.sheet.toml",
+            OPEN.replace("title", "blind = true\ntitle").as_bytes(),
+        );
+        let blind = only_sheet(&art);
+        assert!(blind.sheet.blind);
+        let variants: Vec<(String, Vec<(u32, String)>)> = blind
+            .sheet
+            .recipes
+            .iter()
+            .map(|recipe| (recipe.clone(), recipe_variants(&art, recipe)))
+            .collect();
+        assert_eq!(blind.tiles, sheet::tiles(&blind.sheet, &variants));
+    }
+
+    #[test]
+    fn the_server_measures_what_the_critics_have_not_before_it_opens() {
+        let art = strict_art("measure");
+        assert_eq!(
+            (
+                critic_count(&art, "test-bottle"),
+                critic_count(&art, "test-flask")
+            ),
+            (0, 0)
+        );
+        let server = Server::bind(&art, &options()).unwrap();
+        assert_eq!(
+            (
+                critic_count(&art, "test-bottle"),
+                critic_count(&art, "test-flask")
+            ),
+            (4, 4)
+        );
+        assert!(
+            server.measured().contains(
+                "`test-bottle`: 4 measured (0 pass, 3 report, 1 fail), 0 already measured"
+            ),
+            "{}",
+            server.measured()
+        );
+        let (url, token) = (server.url(), server.token());
+        let running = std::thread::spawn(move || server.run());
+        let client = Client::new(url.trim_end_matches('/')).unwrap();
+        // The page has each tile's verdict, the failed one in the bottle's last place.
+        let text = client.get("/sheet/jars/").unwrap().text();
+        let critics = text
+            .split("const critics = ")
+            .nth(1)
+            .and_then(|rest| rest.split(";\n").next())
+            .unwrap();
+        let critics = json::parse(critics).unwrap();
+        let outcomes: Vec<&str> = critics
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.get("outcome").and_then(Json::as_str).unwrap())
+            .collect();
+        assert_eq!(outcomes.len(), 8);
+        assert_eq!(outcomes[3], "fail");
+        assert_eq!(outcomes.iter().filter(|o| **o == "fail").count(), 1);
+        let stop = format!(r#"{{"token": "{token}"}}"#);
+        client
+            .post("/stop", "application/json", stop.as_bytes())
+            .unwrap();
+        running.join().unwrap();
+
+        // Started again, it has nothing left to measure.
+        let again = Server::bind(&art, &options()).unwrap();
+        assert_eq!(
+            (
+                critic_count(&art, "test-bottle"),
+                critic_count(&art, "test-flask")
+            ),
+            (4, 4)
+        );
+        assert!(
+            again
+                .measured()
+                .contains("`test-bottle`: 0 measured, 4 already measured"),
+            "{}",
+            again.measured()
+        );
+    }
+
+    #[test]
+    fn a_sheet_with_nothing_waiting_measures_nothing() {
+        let art = strict_art("measure-none");
+        let ready = only_sheet(&art);
+        finish(&art, &ready, &[], Date::parse("2026-11-11").unwrap()).unwrap();
+        let server = Server::bind(&art, &options()).unwrap();
+        assert_eq!(
+            (
+                critic_count(&art, "test-bottle"),
+                critic_count(&art, "test-flask")
+            ),
+            (0, 0)
+        );
+        assert_eq!(server.measured(), "");
+    }
+
+    #[test]
+    fn keeping_a_tile_the_critics_failed_is_a_rescue_the_log_records() {
+        let art = strict_art("rescue");
+        crate::asset::critic(&art, None).unwrap();
+        let ready = only_sheet(&art);
+        assert_eq!(
+            (ready.tiles[3].recipe.as_str(), ready.tiles[3].variant),
+            ("test-bottle", 1)
+        );
+        // The owner keeps a bottle that passed and the one the critics failed.
+        let done = finish(
+            &art,
+            &ready,
+            &[
+                mark(0, Some(Mark::Keep), ""),
+                mark(3, Some(Mark::Keep), "the dark one is right"),
+            ],
+            Date::parse("2026-11-11").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(done.masters, ["test-bottle-1.png", "test-bottle-2.png"]);
+        let log = log_of(&art, "test-bottle");
+        let kept: Vec<&provenance::Event> =
+            log.events.iter().filter(|e| e.kind == "selected").collect();
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].integer("variant"), Some(0));
+        assert_eq!(
+            kept[0].texts("over_critics"),
+            None,
+            "it passed: nothing was overridden"
+        );
+        assert_eq!(kept[0].texts("overrode"), None);
+        assert_eq!(kept[1].integer("variant"), Some(1));
+        assert_eq!(kept[1].text("master"), Some("test-bottle-2.png"));
+        assert_eq!(kept[1].texts("over_critics"), Some(vec!["pixel"]));
+        let overrode = kept[1].texts("overrode").unwrap();
+        assert_eq!(overrode.len(), 1, "{overrode:?}");
+        assert!(
+            overrode[0].starts_with("fail palette.no_pure_black: "),
+            "{overrode:?}"
+        );
+        // The rescued file is a master like any other: the masters check passes it.
+        let loaded = load(&art).unwrap();
+        assert_eq!(loaded.keepers.len(), 2);
+        assert!(art.master_dir("prop").join("test-bottle-2.png").is_file());
     }
 
     fn options() -> Options {

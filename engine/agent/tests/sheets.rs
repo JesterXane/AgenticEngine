@@ -3,10 +3,12 @@
 //! choice put off"). No files and no network here: xtask's server does those.
 
 use engine_agent::bible::Date;
-use engine_agent::provenance::{Actor, Log, OwnerKind, OwnerMark, Shown, append};
+use engine_agent::provenance::{
+    Actor, CriticOutcome, Log, OwnerKind, OwnerMark, Shown, Verdict, append,
+};
 use engine_agent::sheet::{
-    Group, IndexEntry, Mark, Marked, Page, Sheet, TallyRow, Tile, groups, html, index_page, page,
-    read_marks, stamp, tally, tally_json, tiles, unseen,
+    Group, IndexEntry, Mark, Marked, Page, Sheet, TallyRow, Tile, failed_last, groups, html,
+    index_page, page, read_marks, stamp, tally, tally_json, tiles, unseen,
 };
 
 const SHEET: &str = "format = 1\nid = \"test-turkey\"\ntitle = \"Model test: turkey\"\nblind = true\nscore_only = true\nper_recipe = 3\nrecipes = [\n  \"test-turkey-klein-base\",\n  \"test-turkey-sd35-large\",\n]\n";
@@ -26,6 +28,7 @@ fn plain_page(sheet: &Sheet, tiles: usize, token: &str, tally: Option<&[TallyRow
         token,
         stamp: "0123456789abcdef",
         groups: &[],
+        critics: &[],
         tally,
     })
 }
@@ -611,6 +614,7 @@ fn an_open_sheets_page_says_what_each_recipe_is_for_and_a_blind_one_never_does()
             token: "tok",
             stamp: "feedfacefeedface",
             groups: &said,
+            critics: &[],
             tally: None,
         })
     };
@@ -671,6 +675,7 @@ fn a_shown_variant_and_the_owners_marks_are_events_a_log_reads() {
         sheet: "test-turkey",
         master: None,
         note: Some("best \"feet\""),
+        over: None,
     }
     .event();
     assert_eq!(
@@ -684,6 +689,7 @@ fn a_shown_variant_and_the_owners_marks_are_events_a_log_reads() {
         sheet: "test-turkey",
         master: None,
         note: None,
+        over: None,
     }
     .event();
     assert!(rejected.contains("kind = \"rejected\"\nactor = \"owner\""));
@@ -695,6 +701,7 @@ fn a_shown_variant_and_the_owners_marks_are_events_a_log_reads() {
         sheet: "props",
         master: Some("bottle-1.png"),
         note: None,
+        over: None,
     }
     .event();
     assert!(real.contains("\nmaster = \"bottle-1.png\"\n"));
@@ -705,6 +712,7 @@ fn a_shown_variant_and_the_owners_marks_are_events_a_log_reads() {
         sheet: "test-turkey",
         master: None,
         note: Some("odd tail"),
+        over: None,
     }
     .event();
     assert!(noted.contains("kind = \"note\"\nactor = \"owner\""));
@@ -734,4 +742,172 @@ fn a_shown_variant_and_the_owners_marks_are_events_a_log_reads() {
     assert_eq!(read.events[0].integer("tile"), Some(17));
     assert_eq!(read.events[1].text("note"), Some("best \"feet\""));
     assert_eq!(read.events[1].text("sheet"), Some("test-turkey"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The critics' results on a sheet
+// ---------------------------------------------------------------------------------------------
+
+const FAILS: &str = "fail palette.no_pure_black: 0.50% of the image is \"pure\" black";
+const REPORTS: &str =
+    "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.258";
+
+fn failed() -> Verdict {
+    Verdict {
+        outcome: CriticOutcome::Fail,
+        findings: vec![REPORTS.to_owned(), FAILS.to_owned()],
+        failed: vec!["pixel".to_owned()],
+    }
+}
+
+fn reported() -> Verdict {
+    Verdict {
+        outcome: CriticOutcome::Report,
+        findings: vec![REPORTS.to_owned()],
+        failed: Vec::new(),
+    }
+}
+
+#[test]
+fn tiles_the_critics_failed_go_last_within_their_recipe() {
+    let mut open = sheet();
+    open.blind = false;
+    open.per_recipe = None;
+    let all = tiles(&open, &both(4));
+    let is_failed = |tile: &Tile| {
+        (tile.recipe == "test-turkey-klein-base" && (tile.variant == 0 || tile.variant == 2))
+            || (tile.recipe == "test-turkey-sd35-large" && tile.variant == 1)
+    };
+    let order: Vec<(String, u32)> = failed_last(&open, all.clone(), is_failed)
+        .into_iter()
+        .map(|tile| (tile.recipe, tile.variant))
+        .collect();
+    let base = |n: u32| ("test-turkey-klein-base".to_owned(), n);
+    let large = |n: u32| ("test-turkey-sd35-large".to_owned(), n);
+    assert_eq!(
+        order,
+        [
+            base(1),
+            base(3),
+            base(0),
+            base(2),
+            large(0),
+            large(2),
+            large(3),
+            large(1)
+        ],
+        "each recipe's tiles stay together, the failed ones after the rest, both in number order"
+    );
+    // With nothing failed the order is as it was.
+    assert_eq!(failed_last(&open, all.clone(), |_| false), all);
+    // A blind sheet's order says nothing, so it is never changed.
+    let blind = sheet();
+    let shuffled = tiles(&blind, &both(3));
+    assert_eq!(failed_last(&blind, shuffled.clone(), is_failed), shuffled);
+}
+
+#[test]
+fn an_open_sheets_page_says_what_the_critics_made_of_each_tile() {
+    let mut open = sheet();
+    open.blind = false;
+    let critics = [Some(reported()), None, Some(failed())];
+    let make = |sheet: &Sheet| {
+        page(&Page {
+            sheet,
+            tiles: 3,
+            token: "tok",
+            stamp: "feedfacefeedface",
+            groups: &[],
+            critics: &critics,
+            tally: None,
+        })
+    };
+    let text = make(&open);
+    assert!(
+        text.contains(concat!(
+            r#"const critics = [{"outcome":"report","findings":["report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.258"]},"#,
+            r#"null,"#,
+            r#"{"outcome":"fail","findings":["report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.258","fail palette.no_pure_black: 0.50% of the image is \"pure\" black"]}];"#
+        )),
+        "{text}"
+    );
+    // A blind sheet's page is given the same and shows none of it.
+    let blind = make(&sheet());
+    assert!(blind.contains("const critics = [];"));
+    assert!(!blind.contains("no_pure_black") && !blind.contains("max_chroma"));
+}
+
+#[test]
+fn a_finding_cannot_break_the_page() {
+    let mut open = sheet();
+    open.blind = false;
+    let critics = [Some(Verdict {
+        outcome: CriticOutcome::Report,
+        findings: vec!["report x: </script><b>".to_owned()],
+        failed: Vec::new(),
+    })];
+    let text = page(&Page {
+        sheet: &open,
+        tiles: 1,
+        token: "tok",
+        stamp: "feedfacefeedface",
+        groups: &[],
+        critics: &critics,
+        tally: None,
+    });
+    assert_eq!(text.matches("</script>").count(), 1, "only the page's own");
+    // Each `<` is written as its character code, as the groups' are.
+    let escaped = format!("report x: {0}u003c/script>{0}u003cb>", '\\');
+    assert!(text.contains(&escaped), "{text}");
+}
+
+#[test]
+fn a_keep_over_the_critics_says_which_and_what_it_overrode() {
+    let date = Date::parse("2026-11-11").unwrap();
+    let verdict = failed();
+    let rescued = OwnerMark {
+        date,
+        kind: OwnerKind::Selected,
+        variant: 2,
+        sheet: "props",
+        master: Some("bottle-2.png"),
+        note: None,
+        over: Some(&verdict),
+    }
+    .event();
+    assert!(
+        rescued.ends_with(
+            "master = \"bottle-2.png\"\nover_critics = [\"pixel\"]\noverrode = [\"fail palette.no_pure_black: 0.50% of the image is \\\"pure\\\" black\"]\n"
+        ),
+        "{rescued}"
+    );
+    let start = "format = 1\nasset = \"bottle\"\nrecipe_hash = \"00\"\nroute = \"model\"\nsource_type = \"trainedAlgorithmicMedia\"\ndisclosure = \"graphics\"\n\n[bible]\nname = \"b\"\nformat = 1\nhash = \"00\"\n";
+    let read = Log::parse(&append(start, &rescued)).unwrap();
+    assert_eq!(read.events[0].texts("over_critics"), Some(vec!["pixel"]));
+    assert_eq!(read.events[0].texts("overrode"), Some(vec![FAILS]));
+
+    // A verdict that didn't fail is nothing to override, and neither is a reject.
+    let report = reported();
+    let plain = OwnerMark {
+        date,
+        kind: OwnerKind::Selected,
+        variant: 3,
+        sheet: "props",
+        master: Some("bottle-3.png"),
+        note: None,
+        over: Some(&report),
+    }
+    .event();
+    assert!(!plain.contains("over"), "{plain}");
+    let rejected = OwnerMark {
+        date,
+        kind: OwnerKind::Rejected,
+        variant: 2,
+        sheet: "props",
+        master: None,
+        note: None,
+        over: Some(&verdict),
+    }
+    .event();
+    assert!(!rejected.contains("over"), "{rejected}");
 }

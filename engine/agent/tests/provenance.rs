@@ -500,3 +500,115 @@ fn a_critic_event_with_nothing_found_passes() {
     assert_eq!(log.events[0].number("pure_black"), Some(0.0));
     assert_eq!(log.events[0].texts("findings"), None);
 }
+
+// ---------------------------------------------------------------------------------------------
+// What the critics made of a file, read back from its log
+// ---------------------------------------------------------------------------------------------
+
+const BIBLE_NOW: &str = "00000000000000aa";
+const FAILS: &str = "fail palette.no_pure_black: 0.50% of the image is \"pure\" black";
+const REPORTS: &str =
+    "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.258";
+
+/// A `critic` event for `v000.png`, whose hash is `SHA_A`.
+fn critic_event(
+    critic: &str,
+    version: u32,
+    bible_hash: &str,
+    outcome: engine_agent::provenance::CriticOutcome,
+    findings: &[&str],
+) -> String {
+    let findings: Vec<String> = findings.iter().map(|f| f.to_string()).collect();
+    engine_agent::provenance::CriticEvent {
+        date: date("2026-11-11"),
+        variant: 0,
+        file: "v000.png",
+        sha256: SHA_A,
+        critic,
+        version,
+        bible_hash,
+        outcome,
+        measures: &[],
+        findings: &findings,
+    }
+    .event()
+}
+
+fn log_with(events: &[String]) -> Log {
+    let mut text = header(&bottle(), &bible());
+    for event in events {
+        text = append(&text, event);
+    }
+    Log::parse(&text).unwrap()
+}
+
+#[test]
+fn a_files_verdict_is_the_worst_its_critics_made_of_it() {
+    use engine_agent::provenance::CriticOutcome::{Fail, Pass, Report};
+    let both = [("pixel", 1), ("halo", 1)];
+    let log = log_with(&[
+        critic_event("pixel", 1, BIBLE_NOW, Fail, &[REPORTS, FAILS]),
+        critic_event("halo", 1, BIBLE_NOW, Pass, &[]),
+    ]);
+    let verdict = log.verdict("v000.png", SHA_A, BIBLE_NOW, &both).unwrap();
+    assert_eq!(verdict.outcome, Fail);
+    assert_eq!(verdict.findings, [REPORTS, FAILS]);
+    assert_eq!(verdict.failed, ["pixel"], "the critics that failed it");
+    assert_eq!(verdict.fails(), [FAILS], "only what an approved rule said");
+
+    let log = log_with(&[
+        critic_event("pixel", 1, BIBLE_NOW, Report, &[REPORTS]),
+        critic_event("halo", 1, BIBLE_NOW, Pass, &[]),
+    ]);
+    let verdict = log.verdict("v000.png", SHA_A, BIBLE_NOW, &both).unwrap();
+    assert_eq!(verdict.outcome, Report);
+    assert_eq!(verdict.findings, [REPORTS]);
+    assert!(verdict.failed.is_empty() && verdict.fails().is_empty());
+
+    let log = log_with(&[critic_event("pixel", 1, BIBLE_NOW, Pass, &[])]);
+    let verdict = log
+        .verdict("v000.png", SHA_A, BIBLE_NOW, &[("pixel", 1)])
+        .unwrap();
+    assert_eq!(verdict.outcome, Pass);
+    assert!(verdict.findings.is_empty());
+}
+
+#[test]
+fn a_file_has_no_verdict_until_every_critic_measured_it_under_this_bible() {
+    use engine_agent::provenance::CriticOutcome::Report;
+    let log = log_with(&[critic_event("pixel", 1, BIBLE_NOW, Report, &[REPORTS])]);
+    let pixel = [("pixel", 1)];
+    assert!(log.verdict("v000.png", SHA_A, BIBLE_NOW, &pixel).is_some());
+    // The halo critic hasn't looked yet.
+    assert_eq!(
+        log.verdict("v000.png", SHA_A, BIBLE_NOW, &[("pixel", 1), ("halo", 1)]),
+        None
+    );
+    // Another bible, another file, other bytes, or a newer critic: not measured.
+    assert_eq!(
+        log.verdict("v000.png", SHA_A, "00000000000000bb", &pixel),
+        None
+    );
+    assert_eq!(log.verdict("v001.png", SHA_A, BIBLE_NOW, &pixel), None);
+    assert_eq!(log.verdict("v000.png", SHA_B, BIBLE_NOW, &pixel), None);
+    assert_eq!(
+        log.verdict("v000.png", SHA_A, BIBLE_NOW, &[("pixel", 2)]),
+        None
+    );
+    // Asking no critic is no verdict, not a pass.
+    assert_eq!(log.verdict("v000.png", SHA_A, BIBLE_NOW, &[]), None);
+}
+
+#[test]
+fn a_critics_latest_event_is_the_one_that_counts() {
+    use engine_agent::provenance::CriticOutcome::{Fail, Pass};
+    let log = log_with(&[
+        critic_event("pixel", 1, BIBLE_NOW, Fail, &[FAILS]),
+        critic_event("pixel", 1, BIBLE_NOW, Pass, &[]),
+    ]);
+    let verdict = log
+        .verdict("v000.png", SHA_A, BIBLE_NOW, &[("pixel", 1)])
+        .unwrap();
+    assert_eq!(verdict.outcome, Pass);
+    assert!(verdict.findings.is_empty() && verdict.failed.is_empty());
+}

@@ -606,7 +606,7 @@ struct Measure<'a> {
 /// The critics that measure a file, each with its version, by the colour type its `generated`
 /// event recorded: the pixel critics for every image, and the halo critic for one with an alpha
 /// channel, since only that can be a cut-out.
-fn critics_for(color: Option<&str>) -> Vec<(&'static str, u32)> {
+pub(crate) fn critics_for(color: Option<&str>) -> Vec<(&'static str, u32)> {
     let mut critics = vec![(PIXEL, PIXEL_VERSION)];
     if matches!(color, Some("rgba" | "grey-alpha")) {
         critics.push((HALO, HALO_VERSION));

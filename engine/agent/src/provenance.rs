@@ -529,6 +529,89 @@ impl CriticOutcome {
             CriticOutcome::Fail => "fail",
         }
     }
+
+    /// The outcome a `critic` event wrote under this name.
+    pub fn from_name(name: &str) -> Option<CriticOutcome> {
+        match name {
+            "pass" => Some(CriticOutcome::Pass),
+            "report" => Some(CriticOutcome::Report),
+            "fail" => Some(CriticOutcome::Fail),
+            _ => None,
+        }
+    }
+}
+
+/// What the critics made of one file under one bible, read back from its log with
+/// [`Log::verdict`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    /// The worst outcome any of the critics gave.
+    pub outcome: CriticOutcome,
+    /// Every critic's finding lines, in the order the critics were asked for.
+    pub findings: Vec<String>,
+    /// The critics that failed it.
+    pub failed: Vec<String>,
+}
+
+impl Verdict {
+    /// The findings an approved rule made: the lines a critic wrote as `fail`.
+    pub fn fails(&self) -> Vec<&str> {
+        self.findings
+            .iter()
+            .map(String::as_str)
+            .filter(|line| line.starts_with("fail "))
+            .collect()
+    }
+}
+
+impl Log {
+    /// What `critics` (each a name and a version) made of a file with this hash under the bible
+    /// with this hash. None unless every one of them has an event for exactly that, so a file is
+    /// either measured by all that should measure it or not measured. Where a critic has more
+    /// than one such event, its latest counts.
+    pub fn verdict(
+        &self,
+        file: &str,
+        sha256: &str,
+        bible_hash: &str,
+        critics: &[(&str, u32)],
+    ) -> Option<Verdict> {
+        if critics.is_empty() {
+            return None;
+        }
+        let mut verdict = Verdict {
+            outcome: CriticOutcome::Pass,
+            findings: Vec::new(),
+            failed: Vec::new(),
+        };
+        for &(critic, version) in critics {
+            let event = self.events.iter().rev().find(|e| {
+                e.kind == "critic"
+                    && e.text("file") == Some(file)
+                    && e.text("sha256") == Some(sha256)
+                    && e.text("critic") == Some(critic)
+                    && e.integer("version") == Some(i64::from(version))
+                    && e.text("bible_hash") == Some(bible_hash)
+            })?;
+            let outcome = CriticOutcome::from_name(event.text("outcome")?)?;
+            if let Some(lines) = event.texts("findings") {
+                verdict
+                    .findings
+                    .extend(lines.into_iter().map(str::to_owned));
+            }
+            match outcome {
+                CriticOutcome::Fail => {
+                    verdict.failed.push(critic.to_owned());
+                    verdict.outcome = CriticOutcome::Fail;
+                }
+                CriticOutcome::Report if verdict.outcome == CriticOutcome::Pass => {
+                    verdict.outcome = CriticOutcome::Report;
+                }
+                _ => {}
+            }
+        }
+        Some(verdict)
+    }
 }
 
 /// A `critic` event: what a critic measured in one of a variant's files, and what the bible's
@@ -673,6 +756,11 @@ pub struct OwnerMark<'a> {
     pub master: Option<&'a str>,
     /// What the owner wrote on the tile.
     pub note: Option<&'a str>,
+    /// What the critics made of the variant. Where they failed it and the owner kept it, the
+    /// keep is a rescue (`DECISIONS.md`, 2026-11-11, "Track G, M15 one model, cut-out edges,
+    /// and the critics on the sheet"): the event names the critics that failed it
+    /// (`over_critics`) and the findings the keep overrode (`overrode`).
+    pub over: Option<&'a Verdict>,
 }
 
 impl OwnerMark<'_> {
@@ -691,6 +779,20 @@ impl OwnerMark<'_> {
         }
         if let Some(note) = self.note {
             out.push_str(&format!("note = {}\n", doc::quote(note)));
+        }
+        let rescued = self.over.filter(|verdict| {
+            self.kind == OwnerKind::Selected && verdict.outcome == CriticOutcome::Fail
+        });
+        if let Some(verdict) = rescued {
+            let list = |items: Vec<&str>| {
+                let quoted: Vec<String> = items.into_iter().map(doc::quote).collect();
+                quoted.join(", ")
+            };
+            out.push_str(&format!(
+                "over_critics = [{}]\noverrode = [{}]\n",
+                list(verdict.failed.iter().map(String::as_str).collect()),
+                list(verdict.fails())
+            ));
         }
         out
     }
