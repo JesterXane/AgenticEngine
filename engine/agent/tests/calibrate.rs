@@ -364,3 +364,38 @@ fn a_bibles_line_endings_are_kept() {
     );
     assert!(Bible::parse(&text).is_ok());
 }
+
+#[test]
+fn figure_ground_is_proposed_as_the_least_any_kept_sprite_stood_from_its_backdrop() {
+    let samples = [
+        sample("deer-1.png", None, &[("difference", 0.2104)]),
+        sample("deer-2.png", None, &[("difference", 0.1537)]),
+        sample(
+            "woods-1.png",
+            None,
+            &[("lightness_low", 0.2), ("lightness_high", 0.9)],
+        ),
+    ];
+    let all: Vec<&Sample> = samples.iter().collect();
+    let proposals = envelope(&all);
+    let ground = of(&proposals, Field::FigureGround);
+    // Rounded down: the nearest kept sprite must still be inside it.
+    assert_eq!(
+        (ground.value.clone(), ground.from),
+        (Value::Number(0.153), 2)
+    );
+    assert_eq!(ground.says(), "at least 0.153 apart");
+    assert_eq!(
+        ground.line("A test."),
+        "figure_ground = { value = 0.153, status = \"proposed\", check = \"pixel\", rationale = \"A test.\" }"
+    );
+    assert_eq!(ground.admits(&samples[0]), Some(true));
+    assert_eq!(ground.admits(&samples[1]), Some(true));
+    assert_eq!(
+        ground.admits(&samples[2]),
+        None,
+        "a backdrop has no backdrop"
+    );
+    let near = sample("fawn-1.png", None, &[("difference", 0.05)]);
+    assert_eq!(ground.admits(&near), Some(false));
+}

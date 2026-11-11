@@ -641,12 +641,21 @@ fn places(bible: &mut Bible, e: &Entry) -> Result<(), Error> {
             .take("script")
             .map(|s| value_rule(s, format!("[{at}.script]"), "script", Kind::Colors))
             .transpose()?;
+        let backdrop = match f.take("backdrop") {
+            Some(e) => {
+                let name = text(e, "backdrop")?;
+                check_id(&name, e.line, "the backdrop")?;
+                Some(name)
+            }
+            None => None,
+        };
         let rules = layer(&mut f, &at)?;
         f.finish()?;
         bible.places.insert(
             id.to_string(),
             Place {
                 id: id.to_string(),
+                backdrop,
                 script,
                 rules,
                 line: entry.line,

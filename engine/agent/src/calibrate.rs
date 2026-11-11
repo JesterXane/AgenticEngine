@@ -75,6 +75,8 @@ fn spread(samples: &[&Sample], key: &str) -> Option<(f64, f64, usize)> {
 /// - `max_chroma`: the highest.
 /// - `no_pure_black` and `no_pure_white`: the rule stays `true`, with the largest share seen as
 ///   its tolerance (none where no sample had any).
+/// - `figure_ground`: the least any of them stood from its backdrop in average lightness,
+///   rounded down.
 /// - `canvas`: the samples' size, if they all share one.
 /// - `feet_line`: the middle of where the shapes stood, with half the spread as its tolerance.
 /// - `silhouette_fill`: from the least to the most.
@@ -113,6 +115,14 @@ pub fn envelope(samples: &[&Sample]) -> Vec<Proposal> {
                 from,
             });
         }
+    }
+    if let Some((least, _, from)) = spread(samples, "difference") {
+        out.push(Proposal {
+            field: Field::FigureGround,
+            value: Value::Number(down(least, 3)),
+            tolerance: None,
+            from,
+        });
     }
     let sizes: Vec<(u32, u32)> = samples.iter().filter_map(|s| s.size).collect();
     if let Some(first) = sizes.first()
@@ -163,7 +173,8 @@ fn check_of(field: Field) -> &'static str {
         | Field::LightnessRange
         | Field::MaxChroma
         | Field::NoPureBlack
-        | Field::NoPureWhite => "pixel",
+        | Field::NoPureWhite
+        | Field::FigureGround => "pixel",
         _ => "geometry",
     }
 }
@@ -179,6 +190,9 @@ impl Proposal {
             (Field::MaxChroma, Value::Number(most)) => Some(sample.get("chroma_high")? <= *most),
             (Field::NoPureBlack, Value::Flag(true)) => Some(sample.get("pure_black")? <= tolerance),
             (Field::NoPureWhite, Value::Flag(true)) => Some(sample.get("pure_white")? <= tolerance),
+            (Field::FigureGround, Value::Number(least)) => {
+                Some(sample.get("difference")? >= *least)
+            }
             (Field::Canvas, Value::Size(width, height)) => Some(sample.size? == (*width, *height)),
             (Field::FeetLine, Value::Count(line)) => {
                 Some((sample.get("feet_line")? - *line as f64).abs() <= tolerance)
@@ -196,6 +210,11 @@ impl Proposal {
 
     /// The proposal in words, for the report.
     pub fn says(&self) -> String {
+        if self.field == Field::FigureGround
+            && let Value::Number(least) = &self.value
+        {
+            return format!("at least {least:.3} apart");
+        }
         match (&self.value, self.tolerance) {
             (Value::Range(from, to), _) => format!("{from:.3} to {to:.3}"),
             (Value::Number(number), _) => format!("{number:.3}"),

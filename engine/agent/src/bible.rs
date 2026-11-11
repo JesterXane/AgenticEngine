@@ -59,7 +59,9 @@ impl Date {
         if b.len() != 10
             || b[4] != b'-'
             || b[7] != b'-'
-            || ![0, 1, 2, 3, 5, 6, 8, 9].iter().all(|&i| b[i].is_ascii_digit())
+            || ![0, 1, 2, 3, 5, 6, 8, 9]
+                .iter()
+                .all(|&i| b[i].is_ascii_digit())
         {
             return Err(bad());
         }
@@ -296,6 +298,10 @@ pub enum Field {
     MaxChroma,
     NoPureBlack,
     NoPureWhite,
+    /// The least difference in average OKLab lightness between an asset's shape and its place's
+    /// backdrop (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q26, and
+    /// 2026-11-11, "Track G, M15 figure-ground, exemplars, the style critic and audio").
+    FigureGround,
     /// Line width in pixels, low and high.
     LineWeight,
     /// A character's canvas in pixels.
@@ -318,6 +324,7 @@ impl Field {
         Field::MaxChroma,
         Field::NoPureBlack,
         Field::NoPureWhite,
+        Field::FigureGround,
         Field::LineWeight,
         Field::Canvas,
         Field::FeetLine,
@@ -335,6 +342,7 @@ impl Field {
             Field::MaxChroma => "max_chroma",
             Field::NoPureBlack => "no_pure_black",
             Field::NoPureWhite => "no_pure_white",
+            Field::FigureGround => "figure_ground",
             Field::LineWeight => "line_weight",
             Field::Canvas => "canvas",
             Field::FeetLine => "feet_line",
@@ -351,7 +359,8 @@ impl Field {
             | Field::LightnessRange
             | Field::MaxChroma
             | Field::NoPureBlack
-            | Field::NoPureWhite => Domain::Palette,
+            | Field::NoPureWhite
+            | Field::FigureGround => Domain::Palette,
             Field::LineWeight => Domain::LineShape,
             Field::Canvas
             | Field::FeetLine
@@ -364,7 +373,7 @@ impl Field {
     pub fn kind(self) -> Kind {
         match self {
             Field::Near => Kind::Distance,
-            Field::ShareWithin | Field::SilhouetteOverlap => Kind::Fraction,
+            Field::ShareWithin | Field::SilhouetteOverlap | Field::FigureGround => Kind::Fraction,
             Field::LightnessRange | Field::SilhouetteFill => Kind::UnitRange,
             Field::MaxChroma => Kind::NonNegative,
             Field::NoPureBlack | Field::NoPureWhite => Kind::Flag,
@@ -389,7 +398,10 @@ impl Field {
 
     /// The fields of `domain`.
     pub fn of(domain: Domain) -> impl Iterator<Item = Field> {
-        Field::ALL.iter().copied().filter(move |f| f.domain() == domain)
+        Field::ALL
+            .iter()
+            .copied()
+            .filter(move |f| f.domain() == domain)
     }
 }
 
@@ -561,6 +573,9 @@ pub struct Exemplar {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub id: String,
+    /// The recipe whose kept masters are this place's backdrop, which the figure-ground rule
+    /// measures assets of the place against. None if the place names none.
+    pub backdrop: Option<String>,
     pub script: Option<Rule>,
     pub rules: BTreeMap<Field, Rule>,
     pub line: usize,

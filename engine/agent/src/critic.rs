@@ -1116,3 +1116,143 @@ pub fn cast_report(
         report: Report { findings },
     })
 }
+
+/// The figure-ground critic's name in a provenance log.
+pub const GROUND: &str = "ground";
+
+/// Raised whenever the measuring below changes, so a log says which measuring made its numbers.
+pub const GROUND_VERSION: u32 = 1;
+
+/// An image's average OKLab lightness, each pixel counted by its alpha. None if nothing in it
+/// is visible.
+pub fn mean_lightness(rgba: &[u8]) -> Result<Option<f64>, String> {
+    let (mut colours, total) = colours(rgba)?;
+    if total == 0 {
+        return Ok(None);
+    }
+    // In a fixed order, so the sum is the same every time.
+    colours.sort_by_key(|(colour, _)| (colour.r, colour.g, colour.b));
+    let sum: f64 = colours
+        .iter()
+        .map(|(colour, weight)| Oklab::from_srgb8(*colour).l * *weight as f64)
+        .sum();
+    Ok(Some(sum / total as f64))
+}
+
+/// What the figure-ground critic found for one image: how light its shape is on average, which
+/// of its place's backdrops it is nearest in lightness, and what the bible's rule said of that.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroundReading {
+    /// The image's average lightness; none if nothing in it is visible.
+    pub figure: Option<f64>,
+    /// The backdrop it differs from least: its name, its average lightness, and the difference.
+    /// None with no backdrop to compare with.
+    pub nearest: Option<(String, f64, f64)>,
+    pub report: Report,
+}
+
+impl GroundReading {
+    /// Fail if an approved rule is broken, report if there is anything else to say, or pass.
+    pub fn outcome(&self) -> CriticOutcome {
+        outcome_of(&self.report)
+    }
+
+    /// `figure`, and with a backdrop `ground` and `difference`.
+    pub fn measures(&self) -> Vec<(&'static str, f64)> {
+        let mut measures = Vec::new();
+        if let Some(figure) = self.figure {
+            measures.push(("figure", figure));
+        }
+        if let Some((_, ground, difference)) = &self.nearest {
+            measures.push(("ground", *ground));
+            measures.push(("difference", *difference));
+        }
+        measures
+    }
+
+    /// One line per finding for a `critic` event: `fail` or `report`, the rule, the message.
+    pub fn finding_lines(&self) -> Vec<String> {
+        lines_of(&self.report)
+    }
+}
+
+/// Measures an image's average lightness against each of `grounds` (a name and an average
+/// lightness apiece: the kept backdrops of the asset's place) and checks the least difference
+/// against `palette.figure_ground`, the least the bible allows (`DECISIONS.md`, 2026-11-11,
+/// "Track G, M15 figure-ground, exemplars, the style critic and audio": whole sprite against
+/// whole backdrop). A tolerance widens the rule by that much. Of two backdrops equally near, the
+/// first is named. With no backdrop the rule isn't measured, and says so without failing.
+///
+/// Errors: bytes that aren't whole pixels, and a place or class the bible doesn't have.
+pub fn ground_report(
+    bible: &Bible,
+    target: &Target<'_>,
+    rgba: &[u8],
+    grounds: &[(&str, f64)],
+) -> Result<GroundReading, String> {
+    let figure = mean_lightness(rgba)?;
+    let mut nearest: Option<(String, f64, f64)> = None;
+    if let Some(figure) = figure {
+        for (name, ground) in grounds {
+            let difference = (figure - ground).abs();
+            if nearest
+                .as_ref()
+                .is_none_or(|(_, _, least)| difference < *least)
+            {
+                nearest = Some(((*name).to_owned(), *ground, difference));
+            }
+        }
+    }
+    let mut findings: Vec<Finding> = Vec::new();
+    if let Some(found) = bible.resolve(Field::FigureGround, target)? {
+        let field = Field::FigureGround;
+        let rule = found.rule;
+        let key = field.path();
+        let (tolerance, tolerance_text) = tolerance(rule);
+        let said = match (&nearest, &rule.value, figure) {
+            (Some((name, ground, difference)), Some(Value::Number(least)), Some(figure))
+                if *difference < *least - tolerance =>
+            {
+                Some((
+                    outcome(&rule.record),
+                    format!(
+                        "the shape's average lightness, {figure:.3}, is {difference:.3} from its backdrop `{name}`, {ground:.3}: under `{key}`, {least:.3}{tolerance_text}"
+                    ),
+                ))
+            }
+            (Some((name, _, difference)), None, _) => Some((
+                Outcome::Report,
+                format!(
+                    "`{key}` is pending: this shape's average lightness is {difference:.3} from its backdrop `{name}`"
+                ),
+            )),
+            (None, value, Some(_)) => {
+                let pending = if value.is_none() {
+                    " is pending, and"
+                } else {
+                    ""
+                };
+                Some((
+                    Outcome::Report,
+                    format!(
+                        "`{key}`{pending} wasn't measured: there is no kept backdrop of this asset's place to compare with"
+                    ),
+                ))
+            }
+            _ => None,
+        };
+        if let Some((outcome, message)) = said {
+            findings.push(Finding {
+                rule: key,
+                line: rule.record.line,
+                outcome,
+                message,
+            });
+        }
+    }
+    Ok(GroundReading {
+        figure,
+        nearest,
+        report: Report { findings },
+    })
+}

@@ -20,8 +20,9 @@ use crate::sha256::hex_digest;
 use engine_agent::bible::{Bible, Date};
 use engine_agent::calibrate::{Proposal, Sample, envelope, write_class_rules};
 use engine_agent::critic::{
-    CAST, CAST_VERSION, GEOMETRY, GEOMETRY_VERSION, HALO, HALO_VERSION, PIXEL, PIXEL_VERSION,
-    Shape, cast_report, geometry_report, halo_stats, pixel_report,
+    CAST, CAST_VERSION, GEOMETRY, GEOMETRY_VERSION, GROUND, GROUND_VERSION, HALO, HALO_VERSION,
+    PIXEL, PIXEL_VERSION, Shape, cast_report, geometry_report, ground_report, halo_stats,
+    mean_lightness, pixel_report,
 };
 use engine_agent::disclosure::{Made, draft};
 use engine_agent::job::{Plan, run_recipe};
@@ -624,6 +625,18 @@ pub fn check(art: &Art, exemplars: Option<&Path>) -> Vec<String> {
         ));
     }
     problems.extend(exemplar_problems(art, &loaded, exemplars));
+    // A place's backdrop is a recipe of the folder.
+    for (id, place) in loaded.bible.places() {
+        if let Some(backdrop) = &place.backdrop
+            && !loaded.recipes.iter().any(|(_, r)| &r.id == backdrop)
+        {
+            problems.push(format!(
+                "{}: line {}: the place `{id}` names the backdrop `{backdrop}`, and no recipe has that id",
+                art.bible().display(),
+                place.line
+            ));
+        }
+    }
     for (_, recipe) in &loaded.recipes {
         problems.extend(recipe_problems(art, &loaded, recipe, exemplars));
     }
@@ -718,6 +731,7 @@ pub(crate) fn critics_for(color: Option<&str>) -> Vec<(&'static str, u32)> {
         critics.push((HALO, HALO_VERSION));
         critics.push((GEOMETRY, GEOMETRY_VERSION));
         critics.push((CAST, CAST_VERSION));
+        critics.push((GROUND, GROUND_VERSION));
     }
     critics
 }
@@ -741,6 +755,9 @@ struct CastMember {
     /// Its small grey picture for the near-duplicate check, made the first time it is wanted.
     /// None if the file doesn't decode.
     grey: std::cell::OnceCell<Option<Grey>>,
+    /// Its average lightness, for the figure-ground rule where it is a place's backdrop. None
+    /// if the file doesn't decode or nothing in it is visible.
+    lightness: std::cell::OnceCell<Option<f64>>,
 }
 
 impl CastMember {
@@ -753,6 +770,14 @@ impl CastMember {
                 shape.is_cut_out().then_some(shape)
             })
             .as_ref()
+    }
+
+    fn lightness(&self) -> Option<f64> {
+        *self.lightness.get_or_init(|| {
+            let bytes = std::fs::read(&self.path).ok()?;
+            let image = Image::decode_png(&bytes).ok()?;
+            mean_lightness(image.rgba()).ok()?
+        })
     }
 
     fn grey(&self) -> Option<&Grey> {
@@ -793,6 +818,7 @@ fn cast_of(art: &Art, loaded: &Loaded) -> Result<Vec<CastMember>, String> {
                 alpha,
                 shape: std::cell::OnceCell::new(),
                 grey: std::cell::OnceCell::new(),
+                lightness: std::cell::OnceCell::new(),
             });
         }
     }
@@ -811,27 +837,43 @@ fn stamp_of(members: &[&CastMember]) -> String {
 
 /// What one recipe's variants are compared with. The cast is every kept master with an alpha
 /// channel that isn't that recipe's own. The kept are every kept master, for the near-duplicate
-/// check. Each has a stamp of exactly who is in it, so a log says what a measure was against
-/// and a changed set is measured again.
+/// check. The grounds are the kept masters of the recipe that the asset's place names as its
+/// backdrop, for the figure-ground rule; none for the backdrop's own recipe. Each has a stamp of
+/// exactly who is in it, so a log says what a measure was against and a changed set is measured
+/// again.
 struct Cast<'a> {
     members: Vec<&'a CastMember>,
     hash: String,
     kept: Vec<&'a CastMember>,
     kept_hash: String,
+    grounds: Vec<&'a CastMember>,
+    ground_hash: String,
 }
 
 impl<'a> Cast<'a> {
-    fn of(all: &'a [CastMember], recipe: &str) -> Cast<'a> {
+    fn of(all: &'a [CastMember], recipe: &Recipe, bible: &Bible) -> Cast<'a> {
         let members: Vec<&CastMember> = all
             .iter()
-            .filter(|m| m.alpha && m.recipe != recipe)
+            .filter(|m| m.alpha && m.recipe != recipe.id)
             .collect();
         let kept: Vec<&CastMember> = all.iter().collect();
+        let backdrop = recipe
+            .place
+            .as_deref()
+            .and_then(|place| bible.place(place))
+            .and_then(|place| place.backdrop.as_deref())
+            .filter(|backdrop| *backdrop != recipe.id);
+        let grounds: Vec<&CastMember> = all
+            .iter()
+            .filter(|m| backdrop == Some(m.recipe.as_str()))
+            .collect();
         Cast {
             hash: stamp_of(&members),
             members,
             kept_hash: stamp_of(&kept),
             kept,
+            ground_hash: stamp_of(&grounds),
+            grounds,
         }
     }
 }
@@ -957,6 +999,9 @@ fn sample_of(log: &Log, file: &str, name: &str, class: &str, bible_hash: &str) -
         take(shape, &["fill", "feet_line"]);
         if let Some(cast) = latest(CAST, CAST_VERSION) {
             take(cast, &["overlap"]);
+        }
+        if let Some(ground) = latest(GROUND, GROUND_VERSION) {
+            take(ground, &["difference"]);
         }
     }
     let side = |key: &str| generated.integer(key).and_then(|n| u32::try_from(n).ok());
@@ -1263,6 +1308,22 @@ fn measure(
                 reading.measures(),
                 reading.finding_lines(),
             )
+        } else if critic == GROUND {
+            let grounds: Vec<(&str, f64)> = cast
+                .grounds
+                .iter()
+                .filter_map(|master| Some((master.name.as_str(), master.lightness()?)))
+                .collect();
+            let reading = ground_report(bible, &target, image.rgba(), &grounds)?;
+            texts.push(("backdrop_hash", cast.ground_hash.clone()));
+            if let Some((name, _, _)) = &reading.nearest {
+                texts.push(("backdrop", name.clone()));
+            }
+            (
+                reading.outcome(),
+                reading.measures(),
+                reading.finding_lines(),
+            )
         } else if critic == CAST {
             let shape = Shape::from_rgba(image.rgba(), image.size())?;
             let others: Vec<(&str, &Shape)> = cast
@@ -1349,7 +1410,7 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
         if only.is_some_and(|only| only != id) || recipe.model().is_none() {
             continue;
         }
-        let cast = Cast::of(&all_cast, id);
+        let cast = Cast::of(&all_cast, recipe, &loaded.bible);
         let folder = art.variants(id);
         let mut files: Vec<(u32, String)> = std::fs::read_dir(&folder)
             .into_iter()
@@ -1426,6 +1487,8 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
                         && (critic != CAST || e.text("cast_hash") == Some(&cast.hash))
                         && (critic != DUPLICATE
                             || e.text("masters_hash") == Some(&cast.kept_hash))
+                        && (critic != GROUND
+                            || e.text("backdrop_hash") == Some(&cast.ground_hash))
                 })
             };
             let needed: Vec<(&'static str, u32)> = critics_for(generated.text("color"))
@@ -1710,7 +1773,7 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
         unmeasured.push(format!("the cast: {problem}"));
         Vec::new()
     });
-    let cast = Cast::of(&all_cast, id);
+    let cast = Cast::of(&all_cast, recipe, &loaded.bible);
     for file in &saved {
         let bytes = run
             .variants
@@ -3577,6 +3640,89 @@ mod tests {
         );
         assert!(Command::parse_disclosure(&args(&[])).is_err());
         assert!(Command::parse_disclosure(&args(&["art", "--loud"])).is_err());
+    }
+
+    /// The test folder under a bible whose test room names the lamp as its backdrop, with a
+    /// pending figure-ground rule. The bottle belongs to the test room.
+    fn ground_art(name: &str, backdrop: &str) -> Art {
+        let art = art(name);
+        let bible = MINIMAL
+            .replace(
+                "[places.test-room]",
+                &format!("[places.test-room]\nbackdrop = \"{backdrop}\""),
+            )
+            .replace(
+                "[palette]",
+                "[palette]\nfigure_ground = { status = \"pending\", check = \"pixel\" }",
+            );
+        assert_ne!(bible, MINIMAL);
+        put(&art, "bible.toml", bible.as_bytes());
+        art
+    }
+
+    #[test]
+    fn a_cut_out_is_measured_against_its_places_kept_backdrop() {
+        // `DECISIONS.md`, 2026-11-11, "Track G, M15 figure-ground, exemplars, the style critic
+        // and audio".
+        let art = ground_art("ground", "test-lamp");
+        add_variant(&art, 0, &square());
+        add_variant(&art, 1, VIEW_PNG);
+
+        // No backdrop is kept yet: the figure is measured and the rule says it couldn't be.
+        critic(&art, None).unwrap();
+        let first = events_of(&art, "ground");
+        let files: Vec<Option<&str>> = first.iter().map(|event| event.text("file")).collect();
+        assert_eq!(files, [Some("v000.png")], "not the one with no alpha");
+        assert!(first[0].number("figure").is_some());
+        assert_eq!(first[0].number("difference"), None);
+        assert_eq!(first[0].text("backdrop"), None);
+        assert_eq!(first[0].text("outcome"), Some("report"));
+        let said = first[0].texts("findings").unwrap();
+        assert!(
+            said[0].contains("`palette.figure_ground` is pending, and wasn't measured"),
+            "{said:?}"
+        );
+
+        // The lamp, the room's backdrop, gains a kept master: a flat light picture. The cut-out
+        // is measured again, against it.
+        keep(&art, LAMP, "test-lamp", &flat([200, 200, 200, 255]));
+        critic(&art, None).unwrap();
+        let events = events_of(&art, "ground");
+        assert_eq!(events.len(), 2);
+        let now = &events[1];
+        assert_eq!(now.text("backdrop"), Some("test-lamp-1.png"));
+        let number = |key: &str| now.number(key).unwrap();
+        assert!((number("difference") - (number("ground") - number("figure")).abs()).abs() < 1e-12);
+        assert!(number("difference") > 0.3, "a dark block on a light ground");
+        assert_ne!(now.text("backdrop_hash"), first[0].text("backdrop_hash"));
+        let said = now.texts("findings").unwrap();
+        assert!(
+            said[0].starts_with(
+                "report palette.figure_ground: `palette.figure_ground` is pending: this shape's average lightness is"
+            ),
+            "{said:?}"
+        );
+
+        // Nothing has changed since: nothing is measured again.
+        let summary = critic(&art, None).unwrap();
+        assert!(
+            summary.contains("`test-bottle`: 0 measured, 2 already measured"),
+            "{summary}"
+        );
+        assert_eq!(events_of(&art, "ground").len(), 2);
+    }
+
+    #[test]
+    fn a_place_whose_backdrop_no_recipe_is_stops_the_asset_check() {
+        let art = ground_art("ground-missing", "no-such-backdrop");
+        let problems = check(&art, None);
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0].contains(
+                "the place `test-room` names the backdrop `no-such-backdrop`, and no recipe has that id"
+            ),
+            "{problems:#?}"
+        );
     }
 
     #[test]
