@@ -384,3 +384,17 @@ fn a_slot_s_lives_follow_one_another_with_their_own_randomness() {
         }
     }
 }
+
+#[test]
+fn the_deepest_chain_of_deaths_still_finds_its_life() {
+    // Eight still death bursts, each living 1 s, under a still rate emitter of 1 a second: the
+    // leaf is born 8 s after its root, nine of the root's periods back from the newest.
+    let still = Emitter::new(1, 1.0, 1.0);
+    let chain: Vec<Emitter> = std::iter::repeat_n(burst(Trigger::Death, 1, 1.0), MAX_DEPTH)
+        .chain([still])
+        .collect();
+    let levels = plan(&chain).unwrap();
+    assert!(levels.iter().all(|l| l.slots == 1 && l.copies == 1));
+    let p = particle_in(&chain, &levels, 0, 100.5).expect("born at 100 from the root of 92");
+    assert!(close(p.life, 0.5));
+}

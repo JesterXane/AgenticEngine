@@ -59,10 +59,27 @@ always-running slots, and particles in their emitter's space.
   burst emitter's seed, its slot and `n`, as a rate emitter's generation does. Going up the
   chain, life `n` is root generation `residue + modulus × n`.
 - **`particle_in(chain, levels, slot, time)`:** starts from the newest root generation born by
-  `time` and steps back, at most `LIFE_SEARCH` (4) lives, to the newest life born by then. The
+  `time` and steps back, at most `LIFE_SEARCH` (10: one per level, plus two) lives, to the newest life born by then. The
   slot is in that life if it hasn't ended. `particle_at(emitter, slot, time)` is the chain of one
   rate emitter, with the same arithmetic as before.
-- **Not yet drawn:** batching and the shader follow in step 3c.
+- **Drawing:**
+  - **The scene:** a burst emitter node's `DrawItem` carries its `ancestors`: its parent node's
+    emitter, then on up while each is a burst, up to and including the first that isn't. It draws
+    with its parent's transform. A burst whose chain breaks (a node above it that isn't an
+    emitter, or no rate emitter at the top) has none.
+  - **Batching:** batching checks every emitter in the chain and plans it. A failed check or plan
+    skips the item, counted. The instance's slots are its level's. Its row holds every level's
+    settings, with each level's slots and copies, its burst's trigger, count, inherited velocity
+    and colour (`emitter_texels(emitter, level)`).
+  - **The shader:** the vertex shader mirrors `particle_in` with loops. It goes up the chain to
+    the root's slot and residue, steps back from the newest root generation, and builds a life
+    down from the root (`leaf_life`), then the particle (`particle_state`).
+  - **Plain emitters:** they take the same path with no levels above. Their arithmetic is the
+    same as before, but the reorganised shader rounds differently at a life's edge: in the
+    glassworks one ember moved, and the GI it lights changed by up to 2 levels.
+- **Checked on the GPU:** `examples/juice`'s `juice-shots` renders a firework (shells, sparks
+  bursting where shells die, embers where sparks die) and compares each particle with the CPU
+  reference.
 
 ## Drawing (step 2)
 

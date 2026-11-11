@@ -2928,7 +2928,8 @@ struct Instance {
     @location(5) extra: vec4<f32>,
 };
 
-// One emitter's settings (`crate::batch::emitter_texels`); level 0 is the drawn emitter.
+// One emitter's settings (`crate::batch::emitter_texels`); level 0 is the drawn emitter, the
+// levels above its ancestors (`DECISIONS.md`, "3c step 3, sub-emitters").
 struct Settings {
     timing: vec4<f32>,
     velocity: vec4<f32>,
@@ -2938,6 +2939,12 @@ struct Settings {
     color1: vec4<f32>,
     spawn: vec4<f32>,
     seed: u32,
+    // Its plan (`crate::particles::Level`) and burst: 0 copies and trigger 0 for a rate emitter.
+    copies: u32,
+    trigger: u32,
+    count: u32,
+    inherit_velocity: f32,
+    inherit_color: bool,
 };
 
 fn row_texel(row: u32, level: u32, k: i32) -> vec4<u32> {
@@ -2953,9 +2960,22 @@ fn settings_at(row: u32, level: u32) -> Settings {
     s.color0 = bitcast<vec4<f32>>(row_texel(row, level, 4));
     s.color1 = bitcast<vec4<f32>>(row_texel(row, level, 5));
     s.spawn = bitcast<vec4<f32>>(row_texel(row, level, 6));
-    s.seed = row_texel(row, level, 7).x;
+    let plan = row_texel(row, level, 7);
+    s.seed = plan.x;
+    s.copies = plan.y;
+    s.trigger = plan.z;
+    s.count = plan.w;
+    let burst = row_texel(row, level, 8);
+    s.inherit_velocity = bitcast<f32>(burst.x);
+    s.inherit_color = burst.y == 1u;
     return s;
 }
+
+// A level's slots (the row keeps them as a float, exact up to the cap).
+fn level_slots(row: u32, level: u32) -> u32 {
+    return u32(bitcast<f32>(row_texel(row, level, 0).w));
+}
+
 struct Out {
     @builtin(position) position: vec4<f32>,
     @location(0) local: vec2<f32>,
@@ -2982,6 +3002,153 @@ fn particle_random(seed: u32, slot: u32, generation: u32, k: u32) -> f32 {
 }
 
 const TAU: f32 = 6.283185307179586;
+// `crate::particles::MAX_DEPTH` and `LIFE_SEARCH`.
+const MAX_DEPTH: u32 = 8u;
+const LIFE_SEARCH: u32 = 10u;
+
+// One life of a slot (`crate::particles` `Life`): when it began, its randomness keys, how long it
+// lasts, and for a burst what its parent gave it.
+struct Life {
+    birth: f32,
+    slot: u32,
+    occurrence: i32,
+    life: f32,
+    from_parent: bool,
+    place: vec2<f32>,
+    velocity: vec2<f32>,
+    tint: vec4<f32>,
+};
+
+struct State {
+    position: vec2<f32>,
+    velocity: vec2<f32>,
+    s: f32,
+    size: f32,
+    color: vec4<f32>,
+};
+
+fn lifetime(e: Settings, slot: u32, occurrence: i32) -> f32 {
+    let r0 = particle_random(e.seed, slot, bitcast<u32>(occurrence), 0u);
+    return e.timing.y * (1.0 + e.timing.z * (2.0 * r0 - 1.0));
+}
+
+// `crate::particles` `state`: emitter `e`'s particle in life `l`, `age` seconds in.
+fn particle_state(e: Settings, l: Life, age: f32) -> State {
+    let seed = e.seed;
+    let slot = l.slot;
+    let generation = bitcast<u32>(l.occurrence);
+    var born = vec2(0.0);
+    if e.spawn.x > 1.5 {
+        born = vec2(
+            (particle_random(seed, slot, generation, 1u) - 0.5) * e.spawn.y,
+            (particle_random(seed, slot, generation, 2u) - 0.5) * e.spawn.z,
+        );
+    } else if e.spawn.x > 0.5 {
+        born = vec2((particle_random(seed, slot, generation, 1u) - 0.5) * e.spawn.y, 0.0);
+    }
+    let turn = e.velocity.z * (2.0 * particle_random(seed, slot, generation, 3u) - 1.0);
+    let speed = 1.0 + e.velocity.w * (2.0 * particle_random(seed, slot, generation, 4u) - 1.0);
+    let c = cos(turn);
+    let sn = sin(turn);
+    var v0 = vec2(e.velocity.x * c - e.velocity.y * sn, e.velocity.x * sn + e.velocity.y * c) * speed;
+    if l.from_parent {
+        born = l.place + born;
+        v0 = v0 + l.velocity;
+    }
+    let k = e.gravity.z;
+    var f = age;
+    var g_of = 0.5 * age * age;
+    var decay = 1.0;
+    if k > 0.0 {
+        decay = exp(-k * age);
+        f = (1.0 - decay) / k;
+        g_of = (age - f) / k;
+    }
+    let g = e.gravity.xy;
+    var out: State;
+    out.position = born + v0 * f + g * g_of;
+    out.velocity = v0 * decay + g * f;
+    if e.wobble.x != 0.0 {
+        let len = length(v0);
+        var across = vec2(0.0, 1.0);
+        if len > 1e-9 {
+            across = vec2(-v0.y, v0.x) / len;
+        }
+        let phase = TAU * particle_random(seed, slot, generation, 5u);
+        out.position = out.position + across * e.wobble.x * sin(TAU * e.wobble.y * age + phase);
+    }
+    out.s = age / l.life;
+    out.size = mix(e.wobble.z, e.wobble.w, out.s);
+    out.color = mix(e.color0, e.color1, out.s);
+    if l.from_parent {
+        out.color = out.color * l.tint;
+    }
+    return out;
+}
+
+// `crate::particles` `life_of`, unrolled: the life `n` of the drawn emitter's slot, from the
+// root's life down through each burst. `slots` holds each level's slot, `cs` which of its
+// parent's lives in turn it covers.
+fn leaf_life(
+    row: u32,
+    depth: u32,
+    slots: array<u32, 9>,
+    cs: array<i32, 9>,
+    n: i32,
+) -> Life {
+    // Copied into variables, so they can be indexed at run time on every backend.
+    var level_slot = slots;
+    var level_c = cs;
+    var occurrences: array<i32, 9>;
+    occurrences[0] = n;
+    for (var level = 0u; level < depth; level++) {
+        let copies = i32(row_texel(row, level, 7).y);
+        occurrences[level + 1u] = level_c[level] + copies * occurrences[level];
+    }
+    let root = settings_at(row, depth);
+    let rate = root.timing.x;
+    let period = f32(level_slots(row, depth)) / rate;
+    let first = f32(level_slot[depth]) / rate;
+    var l: Life;
+    l.slot = level_slot[depth];
+    l.occurrence = occurrences[depth];
+    l.birth = first + f32(l.occurrence) * period;
+    l.life = lifetime(root, l.slot, l.occurrence);
+    l.from_parent = false;
+    l.place = vec2(0.0);
+    l.velocity = vec2(0.0);
+    l.tint = vec4(1.0);
+    var parent = root;
+    for (var level = depth; level > 0u; level--) {
+        let child = settings_at(row, level - 1u);
+        var age = 0.0;
+        if child.trigger == 2u {
+            age = l.life;
+        }
+        let then = particle_state(parent, l, age);
+        var c: Life;
+        c.birth = l.birth + age;
+        c.slot = level_slot[level - 1u];
+        c.occurrence = occurrences[level - 1u];
+        c.life = lifetime(child, c.slot, c.occurrence);
+        c.from_parent = true;
+        c.place = then.position;
+        c.velocity = then.velocity * child.inherit_velocity;
+        c.tint = vec4(1.0);
+        if child.inherit_color {
+            c.tint = then.color;
+        }
+        l = c;
+        parent = child;
+    }
+    return l;
+}
+
+// Floor division, as Rust's `div_euclid` for a positive modulus.
+fn floor_div(a: i32, m: i32) -> i32 {
+    let r = ((a % m) + m) % m;
+    return (a - r) / m;
+}
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
     var out: Out;
@@ -2998,56 +3165,59 @@ const TAU: f32 = 6.283185307179586;
     if slot >= i.ids.y {
         return out;
     }
-    let e = settings_at(i.ids.x, 0u);
+    let row = i.ids.x;
+    let e = settings_at(row, 0u);
     let time = i.extra.y;
-    let rate = e.timing.x;
-    let period = f32(i.ids.y) / rate;
-    let first = f32(slot) / rate;
-    let generation_f = floor((time - first) / period);
-    let age = time - (first + generation_f * period);
-    let generation = bitcast<u32>(i32(generation_f));
-    let seed = e.seed;
-    let life = e.timing.y * (1.0 + e.timing.z * (2.0 * particle_random(seed, slot, generation, 0u) - 1.0));
-    if age >= life {
+    // `crate::particles::particle_in`: up the chain to the root's slot, and the residue its
+    // generations take for this slot's lives.
+    var depth = 0u;
+    for (var level = 0u; level < MAX_DEPTH; level++) {
+        if row_texel(row, level, 7).z == 0u {
+            break;
+        }
+        depth = level + 1u;
+    }
+    var slots: array<u32, 9>;
+    var cs: array<i32, 9>;
+    slots[0] = slot;
+    var s = slot;
+    var residue = 0;
+    var modulus = 1;
+    for (var level = 0u; level < depth; level++) {
+        let plan = row_texel(row, level, 7);
+        let rest = s / plan.w;
+        let parent_slots = level_slots(row, level + 1u);
+        let c = rest / parent_slots;
+        s = rest % parent_slots;
+        cs[level] = i32(c);
+        slots[level + 1u] = s;
+        residue = i32(c) + i32(plan.y) * residue;
+        modulus = modulus * i32(plan.y);
+    }
+    let root = settings_at(row, depth);
+    let rate = root.timing.x;
+    let period = f32(level_slots(row, depth)) / rate;
+    let first = f32(s) / rate;
+    let newest = floor((time - first) / period);
+    var n = floor_div(i32(newest) - residue, modulus);
+    var found = false;
+    var l: Life;
+    var age = 0.0;
+    for (var step = 0u; step < LIFE_SEARCH; step++) {
+        l = leaf_life(row, depth, slots, cs, n);
+        age = time - l.birth;
+        if age >= 0.0 {
+            found = true;
+            break;
+        }
+        n = n - 1;
+    }
+    if !found || age >= l.life {
         return out;
     }
-    let s = age / life;
-    var born = vec2(0.0);
-    if e.spawn.x > 1.5 {
-        born = vec2(
-            (particle_random(seed, slot, generation, 1u) - 0.5) * e.spawn.y,
-            (particle_random(seed, slot, generation, 2u) - 0.5) * e.spawn.z,
-        );
-    } else if e.spawn.x > 0.5 {
-        born = vec2((particle_random(seed, slot, generation, 1u) - 0.5) * e.spawn.y, 0.0);
-    }
-    let turn = e.velocity.z * (2.0 * particle_random(seed, slot, generation, 3u) - 1.0);
-    let speed = 1.0 + e.velocity.w * (2.0 * particle_random(seed, slot, generation, 4u) - 1.0);
-    let c = cos(turn);
-    let sn = sin(turn);
-    let v0 = vec2(e.velocity.x * c - e.velocity.y * sn, e.velocity.x * sn + e.velocity.y * c) * speed;
-    let k = e.gravity.z;
-    var f = age;
-    var g_of = 0.5 * age * age;
-    var decay = 1.0;
-    if k > 0.0 {
-        decay = exp(-k * age);
-        f = (1.0 - decay) / k;
-        g_of = (age - f) / k;
-    }
-    let g = e.gravity.xy;
-    var position = born + v0 * f + g * g_of;
-    let velocity = v0 * decay + g * f;
-    if e.wobble.x != 0.0 {
-        let len = length(v0);
-        var across = vec2(0.0, 1.0);
-        if len > 1e-9 {
-            across = vec2(-v0.y, v0.x) / len;
-        }
-        let phase = TAU * particle_random(seed, slot, generation, 5u);
-        position = position + across * e.wobble.x * sin(TAU * e.wobble.y * age + phase);
-    }
-    let size = mix(e.wobble.z, e.wobble.w, s);
+    let st = particle_state(e, l, age);
+    let size = st.size;
+    let velocity = st.velocity;
     // Its quad: along its motion when it streaks, stretched by speed × streak.
     var dir = vec2(1.0, 0.0);
     let moving = length(velocity);
@@ -3072,7 +3242,7 @@ const TAU: f32 = 6.283185307179586;
     let corner = corners[corner_index];
     let q = corner - vec2(0.5);
     let side = vec2(-dir.y, dir.x);
-    let local = position + dir * q.x * along + side * q.y * across_size;
+    let local = st.position + dir * q.x * along + side * q.y * across_size;
     let p = i.linear.xy * local.x + i.linear.zw * local.y + i.offset;
     out.position = vec4(
         p.x / globals.viewport.x * 2.0 - 1.0,
@@ -3081,7 +3251,7 @@ const TAU: f32 = 6.283185307179586;
         1.0,
     );
     out.local = corner;
-    out.color = mix(e.color0, e.color1, s);
+    out.color = st.color;
     out.light = i.light;
     out.gi = e.spawn.w * gi_scale;
     return out;

@@ -777,7 +777,8 @@ fn a_flashed_text_s_glyphs_carry_the_flash() {
     }
 }
 
-// Particle rows (`DECISIONS.md`, "3c step 3, sub-emitters"): settings move into the data texture.
+// Particle rows (`DECISIONS.md`, "3c step 3, sub-emitters"): settings move into the data texture,
+// with each burst's ancestors and plan.
 
 #[test]
 fn particle_instances_are_88_bytes_and_rows_hold_each_emitter_s_settings() {
@@ -785,7 +786,7 @@ fn particle_instances_are_88_bytes_and_rows_hold_each_emitter_s_settings() {
         EMITTER_TEXELS, PARTICLE_INSTANCE_BYTES, PARTICLE_ROW_TEXELS, ParticleInstance,
         emitter_texels, particle_row,
     };
-    use engine_render::particles::{Emitter, MAX_DEPTH, Spawn};
+    use engine_render::particles::{Burst, Emitter, MAX_DEPTH, Spawn, Trigger, plan};
     assert_eq!(PARTICLE_INSTANCE_BYTES, 88);
     let mut bytes = Vec::new();
     ParticleInstance::default().write(&mut bytes);
@@ -795,28 +796,42 @@ fn particle_instances_are_88_bytes_and_rows_hold_each_emitter_s_settings() {
     e.spawn = Spawn::Box { size: (6.0, 8.0) };
     e.velocity = (3.0, -4.0);
     e.gi = 2.0;
-    let t = emitter_texels(&e);
+    let levels = plan(&[e]).unwrap();
+    let t = emitter_texels(&e, &levels[0]);
     let f = |w: u32| f32::from_bits(w);
     assert_eq!(f(t[0][0]), 20.0);
     assert_eq!(f(t[0][1]), 1.5);
     assert_eq!(f(t[0][3]), e.slots() as f32);
     assert_eq!((f(t[1][0]), f(t[1][1])), (3.0, -4.0));
     assert_eq!(t[6].map(f), [2.0, 6.0, 8.0, 2.0]);
-    assert_eq!(t[7], [0xdead_beef, 0, 0, 0], "the seed as a word");
-    let parent = Emitter::new(7, 5.0, 2.0);
-    let row = particle_row(&e, &[parent]);
-    assert_eq!(row[..EMITTER_TEXELS], t);
-    assert_eq!(
-        row[EMITTER_TEXELS..2 * EMITTER_TEXELS],
-        emitter_texels(&parent)
-    );
+    assert_eq!(t[7], [0xdead_beef, 1, 0, 0], "the seed, 1 copy, no burst");
+    assert_eq!(t[8], [0; 4]);
+    // A death burst of 3 under it: its level's slots and copies, and its burst.
+    let child = Emitter {
+        burst: Some(Burst {
+            trigger: Trigger::Death,
+            count: 3,
+            inherit_velocity: 0.5,
+            inherit_color: true,
+        }),
+        ..Emitter::new(7, 1.0, 0.5)
+    };
+    let chain = [child, e];
+    let levels = plan(&chain).unwrap();
+    let row = particle_row(&chain, &levels);
+    let c = emitter_texels(&child, &levels[0]);
+    assert_eq!(row[..EMITTER_TEXELS], c);
+    assert_eq!(f(c[0][3]), levels[0].slots as f32);
+    assert_eq!(c[7], [7, levels[0].copies, 2, 3]);
+    assert_eq!(c[8], [0.5f32.to_bits(), 1, 0, 0]);
+    assert_eq!(row[EMITTER_TEXELS..2 * EMITTER_TEXELS], t);
     assert!(row[2 * EMITTER_TEXELS..].iter().all(|x| *x == [0; 4]));
 }
 
 #[test]
 fn particle_rows_stay_beside_their_instances_when_batches_append() {
     use engine_render::batch::emitter_texels;
-    use engine_render::particles::Emitter;
+    use engine_render::particles::{Emitter, plan};
     let one = |seed: u32| {
         let mut scene = Scene::new();
         let e = Emitter::new(seed, 10.0, 1.0);
@@ -834,6 +849,63 @@ fn particle_rows_stay_beside_their_instances_when_batches_append() {
     assert_eq!(b.particle_instances.len(), 2);
     assert_eq!(b.particle_rows.len(), 2);
     for (row, seed) in b.particle_rows.iter().zip([1, 2]) {
-        assert_eq!(row[..9], emitter_texels(&Emitter::new(seed, 10.0, 1.0)));
+        let e = Emitter::new(seed, 10.0, 1.0);
+        assert_eq!(row[..9], emitter_texels(&e, &plan(&[e]).unwrap()[0]));
     }
+}
+
+#[test]
+fn a_burst_node_batches_with_its_ancestors_in_its_parent_s_space() {
+    use engine_render::particles::{Burst, Emitter, Trigger, plan};
+    let shell = Emitter {
+        velocity: (10.0, 0.0),
+        ..Emitter::new(11, 2.0, 1.0)
+    };
+    let spark = Emitter {
+        burst: Some(Burst {
+            trigger: Trigger::Death,
+            count: 4,
+            inherit_velocity: 0.0,
+            inherit_color: false,
+        }),
+        ..Emitter::new(22, 1.0, 0.5)
+    };
+    let mut scene = Scene::new();
+    let parent = scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Particles(shell),
+        Transform::at(5.0, 6.0),
+    );
+    // Its own offset is ignored: it draws in its parent's space.
+    let child = scene.add(
+        Pass::World,
+        Some(parent),
+        0,
+        Visual::Particles(spark),
+        Transform::at(100.0, 0.0),
+    );
+    let frame = scene.frame(1.0, VIEWPORT);
+    let item = frame.world.items.iter().find(|i| i.node == child).unwrap();
+    assert_eq!(item.ancestors, vec![shell]);
+    let parent_item = frame.world.items.iter().find(|i| i.node == parent).unwrap();
+    assert_eq!(item.transform, parent_item.transform);
+    assert!(parent_item.ancestors.is_empty());
+    let b = batch(&frame, region, no_meshes, no_text);
+    let levels = plan(&[spark, shell]).unwrap();
+    assert_eq!(b.particle_slots, vec![shell.slots(), levels[0].slots]);
+    assert_eq!(b.particle_instances[1].ids[1], levels[0].slots);
+    // A burst with no emitter above it draws nothing, counted as skipped.
+    let mut lone = Scene::new();
+    lone.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Particles(spark),
+        Transform::IDENTITY,
+    );
+    let b = batch(&lone.frame(1.0, VIEWPORT), region, no_meshes, no_text);
+    assert!(b.particle_instances.is_empty());
+    assert_eq!(b.stats.skipped, 1);
 }

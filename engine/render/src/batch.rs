@@ -406,10 +406,16 @@ impl ParticleInstance {
 /// 3. wobble amplitude and frequency, size at birth and at death;
 /// 4. and 5. colour (premultiplied) at birth and at death;
 /// 6. spawn kind (0 point, 1 line, 2 box), its two sizes, GI's strength;
-/// 7. the seed (a word, not a float), then 0;
-/// 8. 0 (for sub-emitters).
-pub fn emitter_texels(emitter: &crate::particles::Emitter) -> [[u32; 4]; EMITTER_TEXELS] {
-    use crate::particles::Spawn;
+/// 7. words: the seed, its level's copies, its burst's trigger (0 none, 1 birth, 2 death) and
+///    count;
+/// 8. its burst's inherited velocity (a float) and 1 if it inherits colour (a word), then 0.
+///
+/// Slots and copies are its level's in a chain ([`crate::particles::plan`]).
+pub fn emitter_texels(
+    emitter: &crate::particles::Emitter,
+    level: &crate::particles::Level,
+) -> [[u32; 4]; EMITTER_TEXELS] {
+    use crate::particles::{Spawn, Trigger};
     let (kind, a, b) = match emitter.spawn {
         Spawn::Point => (0.0, 0.0, 0.0),
         Spawn::Line { length } => (1.0, length, 0.0),
@@ -422,7 +428,7 @@ pub fn emitter_texels(emitter: &crate::particles::Emitter) -> [[u32; 4]; EMITTER
             w(emitter.rate),
             w(emitter.life),
             w(emitter.life_spread),
-            w(emitter.slots() as f64),
+            w(level.slots as f64),
         ],
         [
             w(emitter.velocity.0),
@@ -445,25 +451,35 @@ pub fn emitter_texels(emitter: &crate::particles::Emitter) -> [[u32; 4]; EMITTER
         c(emitter.color.0),
         c(emitter.color.1),
         [w(kind), w(a), w(b), w(emitter.gi)],
-        [emitter.seed, 0, 0, 0],
-        [0; 4],
+        [
+            emitter.seed,
+            level.copies,
+            match emitter.burst.map(|b| b.trigger) {
+                None => 0,
+                Some(Trigger::Birth) => 1,
+                Some(Trigger::Death) => 2,
+            },
+            emitter.burst.map_or(0, |b| b.count),
+        ],
+        [
+            emitter.burst.map_or(0, |b| w(b.inherit_velocity)),
+            emitter.burst.is_some_and(|b| b.inherit_color) as u32,
+            0,
+            0,
+        ],
     ]
 }
 
-/// The row for `emitter` and its `ancestors` (nearest first, at most
-/// [`crate::particles::MAX_DEPTH`] of them; any more are left out).
+/// The row for `chain` (the drawn emitter, then its ancestors nearest first) with its `levels`
+/// ([`crate::particles::plan`]); at most [`PARTICLE_LEVELS`] of them are kept.
 pub fn particle_row(
-    emitter: &crate::particles::Emitter,
-    ancestors: &[crate::particles::Emitter],
+    chain: &[crate::particles::Emitter],
+    levels: &[crate::particles::Level],
 ) -> ParticleRow {
     let mut row = [[0; 4]; PARTICLE_ROW_TEXELS];
-    for (level, e) in std::iter::once(emitter)
-        .chain(ancestors)
-        .take(PARTICLE_LEVELS)
-        .enumerate()
-    {
-        row[level * EMITTER_TEXELS..(level + 1) * EMITTER_TEXELS]
-            .copy_from_slice(&emitter_texels(e));
+    for (i, (e, level)) in chain.iter().zip(levels).take(PARTICLE_LEVELS).enumerate() {
+        row[i * EMITTER_TEXELS..(i + 1) * EMITTER_TEXELS]
+            .copy_from_slice(&emitter_texels(e, level));
     }
     row
 }
@@ -1047,10 +1063,19 @@ fn batch_items<'a>(
                     continue;
                 }
                 Visual::Particles(emitter) => {
-                    if emitter.check().is_err() {
+                    // A burst draws from its ancestors' particles (`DECISIONS.md`, "3c step 3,
+                    // sub-emitters"); a broken or oversized chain draws nothing.
+                    let chain: Vec<crate::particles::Emitter> = std::iter::once(emitter)
+                        .chain(item.ancestors.iter().copied())
+                        .collect();
+                    let levels = chain
+                        .iter()
+                        .try_for_each(|e| e.check())
+                        .and_then(|()| crate::particles::plan(&chain));
+                    let Ok(levels) = levels else {
                         out.stats.skipped += 1;
                         continue;
-                    }
+                    };
                     match particle_instance(
                         &emitter,
                         node,
@@ -1059,11 +1084,12 @@ fn batch_items<'a>(
                         particle_min,
                         region,
                     ) {
-                        Some((source, instance)) => {
+                        Some((source, mut instance)) => {
+                            instance.ids[1] = levels[0].slots;
                             let n = out.particle_instances.len() as u32;
                             out.particle_instances.push(instance);
-                            out.particle_slots.push(emitter.slots());
-                            out.particle_rows.push(particle_row(&emitter, &[]));
+                            out.particle_slots.push(levels[0].slots);
+                            out.particle_rows.push(particle_row(&chain, &levels));
                             push_draw(&mut out.draws, source, n);
                         }
                         None => out.stats.skipped += 1,

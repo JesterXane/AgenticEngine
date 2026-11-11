@@ -2464,6 +2464,77 @@ fn particles_draw_where_their_closed_form_puts_them() {
 }
 
 #[test]
+fn nested_bursts_draw_where_their_closed_form_puts_them() {
+    // `DECISIONS.md`, "3c step 3, sub-emitters": a shell (1 a second, living 1 s, moving 20 a
+    // second right) whose sparks burst where it dies and fly down 20 a second for 1 s, whose
+    // embers burst where they die and stay. At 2.5 s the ember from the first shell's spark is
+    // at (20, 20); the second shell's spark, at (20, 10), and the third shell, at (10, 0), are
+    // drawn by their own nodes, which are left out here.
+    use engine_render::particles::{Burst, Emitter, Trigger, particle_in, plan};
+    use engine_render::scene::{Pass, Scene, View, Visual};
+    use engine_render::transform::Transform;
+    let look = |e: Emitter| Emitter {
+        size: (8.0, 8.0),
+        color: (Color::WHITE, Color::WHITE),
+        glow: true,
+        ..e
+    };
+    let burst = |seed, velocity| {
+        look(Emitter {
+            velocity,
+            burst: Some(Burst {
+                trigger: Trigger::Death,
+                count: 1,
+                inherit_velocity: 0.0,
+                inherit_color: false,
+            }),
+            ..Emitter::new(seed, 1.0, 1.0)
+        })
+    };
+    let shell = look(Emitter {
+        velocity: (20.0, 0.0),
+        ..Emitter::new(1, 1.0, 1.0)
+    });
+    let spark = burst(2, (0.0, 20.0));
+    let ember = burst(3, (0.0, 0.0));
+    let chain = [ember, spark, shell];
+    let levels = plan(&chain).unwrap();
+    let p = particle_in(&chain, &levels, 0, 2.5).unwrap();
+    assert!((p.position.0 - 20.0).abs() < 1e-9 && (p.position.1 - 20.0).abs() < 1e-9);
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let size = (96, 64);
+        let viewport = (size.0 as f64, size.1 as f64);
+        let target = Target::new(&gpu, size);
+        let mut renderer = common::renderer(&gpu, 1);
+        let mut scene = Scene::default();
+        common::untoned(&mut scene);
+        scene.teleport_view(View::new((0.0, 0.0), 1.0));
+        scene.teleport_time(2.5);
+        let at_origin = Transform::at(0.0, 0.0);
+        let s = scene.add(Pass::World, None, 0, Visual::Particles(shell), at_origin);
+        let k = scene.add(Pass::World, Some(s), 0, Visual::Particles(spark), at_origin);
+        let e = scene.add(Pass::World, Some(k), 0, Visual::Particles(ember), at_origin);
+        // Only the embers draw.
+        let mut frame = scene.frame(1.0, viewport);
+        frame.world.items.retain(|i| i.node == e);
+        renderer.render(&gpu, &frame, viewport, &target, Color::BLACK);
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        let at = |x: i32, y: i32| {
+            let (px, py) = ((x + 48) as usize, (y + 32) as usize);
+            rgba[4 * (py * size.0 as usize + px)]
+        };
+        assert!(
+            at(20, 20) > 200,
+            "{r:?}: the ember at (20, 20) reads {}",
+            at(20, 20)
+        );
+        assert_eq!(at(20, 10), 0, "{r:?}: no ember where the second spark is");
+        assert_eq!(at(10, 0), 0, "{r:?}: no ember where the third shell is");
+    }
+}
+
+#[test]
 fn gi_ambient_occlusion_stays_smooth_at_a_large_radius() {
     // "3b-GI's cost": at four times the default radius each sample's cover fades over the gap
     // between samples, so moving away from the wall shows no steps.

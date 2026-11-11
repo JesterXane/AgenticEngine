@@ -1,0 +1,148 @@
+//! Real renders of the juice scene on this machine's GPU: `cargo run -p juice --bin juice-shots
+//! --release [<folder>]` renders the firework (`DECISIONS.md`, "3c step 3, sub-emitters") at 2x
+//! with 4x MSAA at several times, writes each into `target/juice` by default, and prints, for
+//! shells, sparks and embers, how many of the particles the CPU reference
+//! ([`engine_render::particles::particle_in`]) puts in view the GPU drew there: a lit pixel at
+//! each one's centre.
+
+// Built for wasm only so the check can lint every target; its native helpers go unused there.
+#![cfg_attr(target_arch = "wasm32", allow(unused))]
+
+use engine_render::color::Color;
+use engine_render::gpu::{Gpu, Target, read_rgba};
+use engine_render::image::Image;
+use engine_render::particles::{particle_in, plan};
+use engine_render::renderer::Renderer;
+use engine_render::wgpu;
+use juice::{LAUNCH, VIEW, chains, scene};
+use std::future::Future;
+
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+        std::thread::yield_now();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn device() -> Result<Gpu, String> {
+    let mut last = String::from("no backends to try");
+    for backends in engine_host::hdr_output::native_backends(cfg!(windows)) {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }));
+        match adapter {
+            Ok(adapter) => return block_on(Gpu::new(adapter)),
+            Err(e) => last = format!("no GPU adapter on {backends:?}: {e}"),
+        }
+    }
+    Err(last)
+}
+
+/// A native tool: the web build compiles it (the check lints every target for wasm) but it has
+/// no browser GPU to run on.
+#[cfg(target_arch = "wasm32")]
+fn device() -> Result<Gpu, String> {
+    Err("a native tool; run it natively".into())
+}
+
+/// Device pixels per world unit.
+const SCALE: f64 = 2.0;
+/// The moments shown: a shell rising, sparks out, embers falling.
+const TIMES: [f64; 4] = [3.3, 3.75, 4.2, 4.6];
+/// A centre counts as drawn when its brightest channel is at least this (of 255).
+const LIT: u8 = 4;
+
+fn run() -> Result<(), String> {
+    let folder = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "target/juice".into());
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let gpu = device()?;
+    println!("rendering on {}", gpu.adapter.get_info().name);
+    let mut renderer = Renderer::with_samples(&gpu, 4)?;
+    let size = ((VIEW.0 * SCALE) as u32, (VIEW.1 * SCALE) as u32);
+    let target = Target::new(&gpu, size);
+    let chains = chains();
+    let levels: Vec<_> = chains.iter().map(|c| plan(c)).collect::<Result<_, _>>()?;
+    let lit = |rgba: &[u8], x: usize, y: usize| {
+        let i = 4 * (y * size.0 as usize + x);
+        rgba[i..i + 3].iter().any(|&c| c >= LIT)
+    };
+    for time in TIMES {
+        let (scene, nodes) = scene(time);
+        let frame = scene.frame(1.0, VIEW);
+        renderer.render(&gpu, &frame, VIEW, &target, Color::BLACK);
+        let rgba = block_on(read_rgba(&gpu, &target))?;
+        let mut report = Vec::new();
+        for (((name, chain), levels), node) in ["shells", "sparks", "embers"]
+            .iter()
+            .zip(&chains)
+            .zip(&levels)
+            .zip(nodes)
+        {
+            // Where the CPU puts each in view, in device pixels, with its drawn radius.
+            let mut centres = Vec::new();
+            for slot in 0..levels[0].slots {
+                let Some(p) = particle_in(chain, levels, slot, time) else {
+                    continue;
+                };
+                let x = (LAUNCH.0 + p.position.0) * SCALE;
+                let y = (LAUNCH.1 + p.position.1) * SCALE;
+                if x >= 0.0 && y >= 0.0 && x < size.0 as f64 && y < size.1 as f64 {
+                    centres.push((x, y, p.size * SCALE / 2.0));
+                }
+            }
+            let drawn = centres
+                .iter()
+                .filter(|(x, y, _)| lit(&rgba, *x as usize, *y as usize))
+                .count();
+            // This emitter on its own: any lit pixel not on one of its particles is a stray.
+            let mut alone = frame.clone();
+            alone.world.items.retain(|i| i.node == node);
+            renderer.render(&gpu, &alone, VIEW, &target, Color::BLACK);
+            let own = block_on(read_rgba(&gpu, &target))?;
+            let mut stray = 0;
+            for y in 0..size.1 as usize {
+                for x in 0..size.0 as usize {
+                    let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                    // One pixel of slack for the dot's edge and MSAA.
+                    let near = centres.iter().any(|(cx, cy, r)| {
+                        let (dx, dy) = (px - cx, py - cy);
+                        dx * dx + dy * dy <= (r + 1.5) * (r + 1.5)
+                    });
+                    if lit(&own, x, y) && !near {
+                        stray += 1;
+                    }
+                }
+            }
+            report.push(format!(
+                "{name} {drawn} of {} drawn, {stray} stray pixels",
+                centres.len()
+            ));
+        }
+        let path = format!("{folder}/firework-{time}s.png");
+        std::fs::write(&path, Image::new(size, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
+        println!("{path}: {}", report.join(", "));
+    }
+    Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("juice-shots: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}

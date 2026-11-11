@@ -442,9 +442,12 @@ fn state(e: &Emitter, l: &Life, age: f64) -> Particle {
     }
 }
 
-/// How many lives back from the newest a search may step (the shader's loop bound too). A slot's
-/// lives follow one another in time, so one or two steps are enough in practice.
-pub const LIFE_SEARCH: u32 = 4;
+/// How many lives back from the newest a search may step (the shader's loop bound too). Each
+/// death trigger delays a child by up to its parent's longest life, which is at most its
+/// parent's spacing, and so at most one step back (a step is the product of every level's
+/// copies root periods). So a chain needs at most one step per level plus one; this allows one
+/// more. A rate emitter's search stops at the first.
+pub const LIFE_SEARCH: u32 = MAX_DEPTH as u32 + 2;
 
 /// Slot `slot`'s particle of `chain[0]` at scene time `time` (`chain` as [`plan`] takes it, with
 /// its `levels`), or none while the slot is between lives.

@@ -1,0 +1,18 @@
+[package]
+name = "juice"
+version = "0.1.0"
+description = "3c's gate scene: juice and effects, built step by step."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Real renders of the scene, each checked against the CPU reference (named apart from the
+# library: on Windows both would otherwise write juice.pdb).
+[[bin]]
+name = "juice-shots"
+path = "src/shots.rs"
+
+[dependencies]
+engine-core = { path = "../../engine/core" }
+engine-host = { path = "../../engine/host" }
+engine-render = { path = "../../engine/render", default-features = false }

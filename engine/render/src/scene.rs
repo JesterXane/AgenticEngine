@@ -359,6 +359,10 @@ pub struct DrawItem {
     /// The time it animates by, in seconds: the frame's scaled time, or its real time where the
     /// node's [`Clock`] is real.
     pub time: f64,
+    /// For a burst emitter ([`crate::particles::Emitter::burst`]), the emitters it bursts from:
+    /// its parent node's, then on up while each is a burst, nearest first (`DECISIONS.md`, "3c
+    /// step 3, sub-emitters"). Empty for everything else, or when its parent isn't an emitter.
+    pub ancestors: Vec<crate::particles::Emitter>,
     /// Its flash ([`Scene::set_flash`]), its own or the nearest above it; none without.
     pub flash: Option<Flash>,
 }
@@ -1065,6 +1069,36 @@ impl Scene {
         Ok(())
     }
 
+    /// A burst emitter node's ancestor emitters, nearest first, up to and including the first
+    /// that isn't a burst; empty when `node` isn't a burst, or a node above it before that isn't
+    /// an emitter (the chain is broken, and batching skips it). The walk stops one past
+    /// [`crate::particles::MAX_DEPTH`], so an over-deep chain fails its plan.
+    fn burst_ancestors(&self, node: &Node) -> Vec<crate::particles::Emitter> {
+        let Visual::Particles(e) = node.visual else {
+            return Vec::new();
+        };
+        if e.burst.is_none() {
+            return Vec::new();
+        }
+        let mut ancestors = Vec::new();
+        let mut up = node.parent;
+        while let Some(handle) = up {
+            let Some(parent) = self.nodes.get(handle) else {
+                break;
+            };
+            let Visual::Particles(p) = parent.visual else {
+                return Vec::new();
+            };
+            ancestors.push(p);
+            if p.burst.is_none() || ancestors.len() > crate::particles::MAX_DEPTH {
+                return ancestors;
+            }
+            up = parent.parent;
+        }
+        // Bursts all the way up, with no emitter of its own at the top.
+        Vec::new()
+    }
+
     fn pass_frame(
         &self,
         pass: Pass,
@@ -1137,12 +1171,21 @@ impl Scene {
             );
             let light = world_only && pass == Pass::Screen;
             if node.visual != Visual::Group && !light {
+                // A burst emitter draws from its ancestor emitters' particles, in its parent's
+                // space (`DECISIONS.md`, "3c step 3, sub-emitters").
+                let ancestors = self.burst_ancestors(node);
+                let (drawn, drawn_previous, drawn_current) = if ancestors.is_empty() {
+                    (transform, previous, current)
+                } else {
+                    (parent, parent_previous, parent_current)
+                };
                 items.push(DrawItem {
                     node: handle,
                     layer: node.layer,
-                    transform,
-                    previous,
-                    current,
+                    transform: drawn,
+                    previous: drawn_previous,
+                    current: drawn_current,
+                    ancestors,
                     visual: node.visual,
                     lit: node.lit,
                     sway: node.sway,
