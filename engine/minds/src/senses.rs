@@ -16,11 +16,12 @@
 use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
 use engine_ecs::query::{Has, Query};
-use engine_ecs::schedule::Res;
+use engine_ecs::schedule::{Res, ResMut};
 use engine_ecs::signal::Asleep;
 
 use crate::data::KindId;
 use crate::geography::RegionId;
+use crate::gossip::ChattedAt;
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
 use crate::places::Whereabouts;
 use crate::relationships::Relationships;
@@ -149,16 +150,96 @@ impl Percepts {
     }
 }
 
-/// Everything in the world that can be perceived: it has a region and something to say what it
-/// is. Sleepers are included, since a sleeping NPC is still there to be seen.
-type Perceivable<'a> = (
+/// One entity in the census: where it is, and what it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Present {
+    /// The entity.
+    pub entity: Entity,
+    /// The region it is in.
+    pub region: RegionId,
+    /// Its number, if the game's data names it.
+    pub number: Option<EntityNumber>,
+    /// Its kind, if it has one.
+    pub kind: Option<KindId>,
+    /// Whether it is a player.
+    pub player: bool,
+    /// Whether it is asleep. A sleeper is still there to be seen and spoken to.
+    pub asleep: bool,
+    /// Whether it has the gossip part's chat clock, so it can be drawn as a chat partner.
+    pub gossips: bool,
+}
+
+impl Present {
+    /// Whether there is anything to perceive it as: a number, a kind or a player's mark.
+    fn perceivable(&self) -> bool {
+        self.number.is_some() || self.kind.is_some() || self.player
+    }
+}
+
+/// Who is where: everything with a [`Whereabouts`], sleepers included, as of this step. A resource
+/// that [`take_census`] refills.
+///
+/// It exists because of band rates. A system given tick rates visits only the chunks due that
+/// step, so it can't find the NPCs of another band by visiting. It reads them here, and reaches
+/// one by direct lookup, which rates don't block.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Census {
+    present: Vec<Present>,
+}
+
+impl Census {
+    /// Everything counted, in the order the ECS visits it, which is the fixed order.
+    pub fn all(&self) -> &[Present] {
+        &self.present
+    }
+
+    /// What is in a region.
+    pub fn in_region(&self, region: RegionId) -> impl Iterator<Item = &Present> {
+        self.present
+            .iter()
+            .filter(move |present| present.region == region)
+    }
+
+    /// The entity that stands for a number, if one does.
+    pub fn entity_of(&self, number: EntityNumber) -> Option<Entity> {
+        self.present
+            .iter()
+            .find(|present| present.number == Some(number))
+            .map(|present| present.entity)
+    }
+}
+
+/// Everything in the world with a region. Naming `Asleep` is what reaches sleepers.
+type Counted<'a> = (
     Entity,
     &'a Whereabouts,
     Option<&'a WorldNumber>,
     Option<&'a Kind>,
     Has<Player>,
     Has<Asleep>,
+    Has<ChattedAt>,
 );
+
+/// Refills the [`Census`] with everything that has a [`Whereabouts`].
+///
+/// A game adds it to a step phase as `take_census.in_set(SENSES_SET)`, before the systems that
+/// read the census, and **without tick rates**: it has to see every chunk every step.
+pub fn take_census(mut census: ResMut<Census>, mut things: Query<Counted<'_>>) {
+    census.present.clear();
+    things.for_each(
+        |(entity, whereabouts, number, kind, player, asleep, gossips)| {
+            census.present.push(Present {
+                entity,
+                region: whereabouts.0,
+                number: number.map(|number| number.0),
+                kind: kind.map(|kind| kind.0),
+                player,
+                asleep,
+                gossips,
+            });
+        },
+    );
+}
 
 /// An NPC that perceives.
 type Perceiver<'a> = (
@@ -172,44 +253,31 @@ type Perceiver<'a> = (
 /// Fills every awake NPC's [`Percepts`] with what shares its region, and makes what it perceives,
 /// and the region itself, known to it.
 ///
-/// A game adds it to a step phase as `perceive.in_set(SENSES_SET)`. It needs the
-/// [`EntityNumbers`] resource. To be perceived, an entity needs [`Whereabouts`] and at least one of
-/// [`WorldNumber`], [`Kind`] and [`Player`]. To perceive, an NPC needs [`Whereabouts`] and
-/// [`Percepts`]; [`Relationships`] and [`KnownEntities`] are used if it has them.
-pub fn perceive(
-    mut things: Query<Perceivable<'_>>,
-    numbers: Res<EntityNumbers>,
-    mut npcs: Query<Perceiver<'_>>,
-) {
-    // What is in each region, in the order the query visits it, which is the fixed order.
-    let mut present: Vec<(RegionId, Percept)> = Vec::new();
-    things.for_each(|(entity, whereabouts, number, kind, player, _asleep)| {
-        if number.is_some() || kind.is_some() || player {
-            present.push((
-                whereabouts.0,
-                Percept {
-                    entity,
-                    number: number.map(|number| number.0),
-                    kind: kind.map(|kind| kind.0),
-                    player,
-                },
-            ));
-        }
-    });
-
+/// A game adds it to a step phase as `perceive.in_set(SENSES_SET).after("take_census")`. It may
+/// be given tick rates. It needs the [`Census`] and [`EntityNumbers`] resources. To be perceived,
+/// an entity needs [`Whereabouts`] and at least one of [`WorldNumber`], [`Kind`] and [`Player`].
+/// To perceive, an NPC needs [`Whereabouts`] and [`Percepts`]; [`Relationships`] and
+/// [`KnownEntities`] are used if it has them.
+pub fn perceive(census: Res<Census>, numbers: Res<EntityNumbers>, mut npcs: Query<Perceiver<'_>>) {
     let mut ranked: Vec<(bool, f32, Percept)> = Vec::new();
     npcs.for_each(|(npc, whereabouts, percepts, relationships, known)| {
         let region = whereabouts.0;
         ranked.clear();
         ranked.extend(
-            present
-                .iter()
-                .filter(|(there, percept)| *there == region && percept.entity != npc)
-                .map(|&(_, percept)| {
+            census
+                .in_region(region)
+                .filter(|present| present.entity != npc && present.perceivable())
+                .map(|present| {
                     let regard = relationships
-                        .and_then(|relationships| relationships.toward(percept.entity))
+                        .and_then(|relationships| relationships.toward(present.entity))
                         .map_or(0.0, |regard| regard.trust + regard.affection + regard.fear);
-                    (percept.player, regard, percept)
+                    let percept = Percept {
+                        entity: present.entity,
+                        number: present.number,
+                        kind: present.kind,
+                        player: present.player,
+                    };
+                    (present.player, regard, percept)
                 }),
         );
         // The player first, then by regard. A stable sort keeps the fixed order among equals.

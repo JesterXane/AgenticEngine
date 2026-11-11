@@ -16,7 +16,7 @@ use engine_minds::geography::{Geography, RegionId};
 use engine_minds::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
 use engine_minds::places::{PlaceFeelings, Whereabouts};
 use engine_minds::relationships::Relationships;
-use engine_minds::senses::{Kind, Percepts, SENSES_SET, perceive};
+use engine_minds::senses::{Census, Kind, Percepts, SENSES_SET, perceive, take_census};
 use engine_minds::start::StartState;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -131,6 +131,7 @@ fn world_with(kind: Loop, seed: u64) -> (World, Schedule) {
     world.insert_resource(geography());
     world.insert_resource(numbers());
     world.insert_resource(feelings());
+    world.insert_resource(Census::default());
     world.insert_resource(
         Entropy::new(FixedEntropy::new(seed), EntropySettings::default()).unwrap(),
     );
@@ -143,7 +144,8 @@ fn world_with(kind: Loop, seed: u64) -> (World, Schedule) {
                 .in_set(Part::Feelings.set_name())
                 .after("finish_on_time"),
         );
-        schedule.add(perceive.in_set(SENSES_SET).after("finish_on_time"));
+        schedule.add(take_census.in_set(SENSES_SET).after("finish_on_time"));
+        schedule.add(perceive.in_set(SENSES_SET).after("take_census"));
         schedule.add(act.in_set(decisions).after("settle_feelings"));
         schedule.add(decide.in_set(decisions).after("act").after("perceive"));
     } else {
@@ -636,6 +638,7 @@ fn a_schedule_without_the_parts_resources_says_which_are_missing() {
         "EntityNumbers",
         "Entropy",
         "FeelingsSchema",
+        "Census",
     ] {
         assert!(problems.contains(resource), "{resource}: {problems}");
     }

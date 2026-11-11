@@ -6,7 +6,7 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 **Test runs.** Nov 10, native, on the owner's go-ahead after step 4: `cargo test -p engine-minds` (83 tests: data 26, entropy 29, feelings 24, parts 4), `cargo test -p engine-minds --features capture --test capture` (6) and `cargo test -p engine-minds-nn` (3) all passed on their first run. Since the tests were written before the code but first run after it, none was seen failing first.
 
-From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Not run: the WebAssembly builds of any of these tests.
+From step 5 on, each step runs its own test files natively (the owner's standing go-ahead, `DECISIONS.md`, "Living Minds, tests each step"). Step 5: `cargo test -p engine-minds --test relationships`, 17 passed on the first run. The stall fix in the feelings part: its new test failed first (1 against 0.99903774), then `cargo test -p engine-minds` passed, 106 tests. Step 6: `cargo test -p engine-minds`, 139 passed (geography 12 and places 21 on their first run). Step 7: `cargo test -p engine-minds`, 158 passed (known 19 on its first run). Step 8: `cargo test -p engine-minds`, 192 passed (gossip 34 on its first run). Step 9: `cargo test -p engine-minds`, 233 passed (affordances 11, events 17 and senses 13 on their first run). Step 10: `cargo test -p engine-minds`, 307 passed (decisions_data 10, decisions_choice 25, decisions_routes 20 and decisions_systems 19, each on its first run). Step 11 part 1: `cargo test -p engine-minds`, 314 passed (census 7, on its first run after the refactor). Not run: the WebAssembly builds of any of these tests.
 
 ## Crates (Phase 0 step 1)
 
@@ -303,7 +303,7 @@ Tests: `engine/minds/tests/known.rs`, and the world schema tests in `tests/data.
 - **Draws** come from the NPC they happen to: the starter's stream for the clock and the partner, the listener's for what it hears.
 
 **My judgment, not asked:**
-- **A sleeping NPC** starts no chat and isn't drawn as a partner. Whether gossip wakes a Far mind is asked with tiers, step 11.
+- **A sleeping NPC** starts no chat. Since step 11 it can be drawn as a partner and hears as it sleeps (see "Tiers, part 1").
 - **Chats in one tick** are worked through in the order the query visits the starters, each from the state the one before left.
 - **Knowledge at a chance of 0 or 1** draws nothing; in between, one draw per entity. A feeling or regard that already matches draws nothing.
 
@@ -450,6 +450,36 @@ No draw is made where there is only one to choose from. `intent_chances` gives t
 **Not built:** the planner turning a goal into several steps (Phase 3); preconditions; a mood or other consequence of failure; the intent distribution kept for the inspector (step 15).
 
 Tests: `engine/minds/tests/decisions_data.rs`, `decisions_choice.rs`, `decisions_routes.rs` and `decisions_systems.rs`.
+
+## Tiers, part 1: the census and band rates (`engine-minds`, `senses`, Phase 0 step 11)
+
+**Decided** Nov 11 (`DECISIONS.md`, "Living Minds tiers, step 11"). **Part 1 of the step is built: the census, and gossip reaching sleepers.** The `tiers` document, the `tier` system, Far minds' sleep and wake, and events that wake are part 2, not built yet.
+
+**The problem the census solves.** Near minds are the ECS's High band at 10 Hz and Mid minds its Medium band at 1 Hz (decided Nov 10). A system given tick rates visits only the chunks due that step (`docs/spec/ecs.md`, "LOD bands"). So a rated system can't find the NPCs of another band by visiting them, and `perceive`, `socialize` and `decide` each look across NPCs. The ECS's stand-in village didn't meet this, because its systems never looked across rows.
+
+- **`Census`** is a resource: everything with a `Whereabouts`, sleepers included, as `Present { entity, region, number, kind, player, asleep, gossips }`. `all()`, `in_region(region)` and `entity_of(number)`.
+- **`take_census`** refills it each step: `take_census.in_set(SENSES_SET)`. It must run **without tick rates**, before the systems that read it.
+- **`perceive`, `socialize` and `decide`** read the census to find who is where, and reach another NPC by direct lookup, which rates don't block. Each now needs the `Census` resource and an order after `take_census`.
+
+**Which systems may be given tick rates:**
+
+| May be rated | Must run every step, unrated |
+| --- | --- |
+| `perceive`, `settle_feelings`, `socialize`, `finish_on_time`, `act`, `decide` | `take_census`, `witness`, `forget_the_despawned`, `advance_entropy` |
+
+- The rated ones work from game time, so a slower tick changes how fresh a mind is, not what happens to it.
+- `witness` and `forget_the_despawned` visit nothing on a step with no events or despawns, so running them unrated costs little.
+
+**Gossip reaches sleepers** (the owner's choice, replacing "a sleeping NPC isn't drawn as a partner"). An awake NPC may draw a sleeping one in its region as its chat partner. The exchange is applied to both, and the sleeper stays asleep: its stream, place feelings, known set and relationships change, and nothing else runs for it. A sleeper starts no chat, and its own chat clock waits for it to wake. So rumours keep travelling where every mind is Far.
+
+**Checked under real rates:** `tests/census.rs` runs `perceive` and `socialize` at `Rates::hz(10, 1, 0)` in a 60 Hz world with NPCs in different bands, and shows the rates are in force (a Mid mind holds a percept up to a second old).
+
+**My judgment, not asked:**
+- **The census itself.** It follows from the bands decision and the ECS's rate rule; the alternative was not to use band rates.
+- **It lists everything with a `Whereabouts`,** and is rebuilt whole each step: a visit of every such entity, every step.
+- **`gossips`** is whether an entity has the chat clock, so a partner is drawn only from those that can gossip.
+
+Tests: `engine/minds/tests/census.rs`, and the helpers in `tests/senses.rs`, `tests/gossip.rs` and `tests/decisions_systems.rs`, which now take the census.
 
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 

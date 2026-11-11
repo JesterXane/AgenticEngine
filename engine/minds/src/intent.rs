@@ -26,11 +26,11 @@ use crate::decisions::DecisionSettings;
 use crate::entropy::{Entropy, NpcStream};
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, Traits, settle_to};
 use crate::geography::{Geography, RegionId};
-use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
+use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::Relationships;
 use crate::routes::{Surroundings, Traveller, journeys};
-use crate::senses::Percepts;
+use crate::senses::{Census, Percepts};
 
 /// What an NPC is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,10 +130,11 @@ type Decider<'a> = (
 
 /// Chooses what every awake NPC with nothing in hand does next: the reference mind.
 ///
-/// A game adds it to a step phase, in the decisions set, after [`act`] and after whatever fills
-/// [`Percepts`] and settles feelings: `decide.in_set(Part::Decisions.set_name()).after("act")`.
-/// It needs the [`GameTime`], [`DecisionSettings`], [`Affordances`], [`Geography`],
-/// [`EntityNumbers`] and [`Entropy`] resources. An NPC needs [`Intent`], [`NpcStream`],
+/// A game adds it to a step phase, in the decisions set, after [`act`] and after whatever takes
+/// the census, fills [`Percepts`] and settles feelings:
+/// `decide.in_set(Part::Decisions.set_name()).after("act")`. It may be given tick rates. It needs
+/// the [`GameTime`], [`DecisionSettings`], [`Affordances`], [`Geography`], [`EntityNumbers`],
+/// [`Entropy`] and [`Census`] resources. An NPC needs [`Intent`], [`NpcStream`],
 /// [`Whereabouts`] and [`Percepts`]. The parts a score reads are each optional; without
 /// [`KnownEntities`] an NPC has nowhere to go.
 #[expect(
@@ -147,7 +148,7 @@ pub fn decide(
     geography: Res<Geography>,
     numbers: Res<EntityNumbers>,
     entropy: Res<Entropy>,
-    mut numbered: Query<(Entity, &WorldNumber, Has<Asleep>)>,
+    census: Res<Census>,
     mut npcs: Query<Decider<'_>>,
 ) {
     let now = time.seconds;
@@ -155,14 +156,7 @@ pub fn decide(
         return;
     }
     // The entity that stands for each number, so regard for a named NPC can count toward hope.
-    let mut entities: Vec<(EntityNumber, Entity)> = Vec::new();
-    numbered.for_each(|(entity, number, _asleep)| entities.push((number.0, entity)));
-    let entity_of = |number: EntityNumber| {
-        entities
-            .iter()
-            .find(|&&(known, _)| known == number)
-            .map(|&(_, entity)| entity)
-    };
+    let entity_of = |number: EntityNumber| census.entity_of(number);
     let surroundings = Surroundings {
         geography: &geography,
         numbers: &numbers,

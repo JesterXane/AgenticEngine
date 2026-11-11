@@ -16,6 +16,7 @@ use engine_minds::gossip::{
 use engine_minds::known::{EntityNumber, EntityNumbers, KnownEntities};
 use engine_minds::places::{PlaceFeelings, PlaceTime, Whereabouts};
 use engine_minds::relationships::{Regard, Relationships};
+use engine_minds::senses::{Census, SENSES_SET, take_census};
 use engine_minds::start::StartState;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -647,8 +648,14 @@ fn village(gossip: GossipSettings, seed: u64) -> (World, Schedule) {
     world.insert_resource(numbers());
     world.insert_resource(entropy(seed));
     world.insert_resource(GossipTally::default());
+    world.insert_resource(Census::default());
     let mut schedule = Schedule::new();
-    schedule.add(socialize.in_set(Part::Gossip.set_name()));
+    schedule.add(take_census.in_set(SENSES_SET));
+    schedule.add(
+        socialize
+            .in_set(Part::Gossip.set_name())
+            .after("take_census"),
+    );
     schedule.build(&mut world).unwrap();
     (world, schedule)
 }
@@ -832,17 +839,30 @@ fn an_npc_alone_in_its_region_has_nobody_to_chat_with() {
     assert_eq!(world.get::<ChattedAt>(hermit), Some(&ChattedAt(3600.0)));
 }
 
-/// A Far mind sleeps: it starts no chat and isn't drawn as a partner.
+/// A Far mind sleeps. It starts no chat of its own, so two sleepers exchange nothing. But an awake
+/// NPC may draw a sleeper as its partner (the owner's choice at step 11, replacing "isn't drawn
+/// as a partner"), and the sleeper hears as it sleeps.
 #[test]
-fn a_sleeping_npc_neither_chats_nor_is_chosen() {
+fn a_sleeping_npc_starts_no_chat_but_can_be_spoken_to() {
     let (mut world, mut schedule) = village(talkative(), 3);
     let witness = villager(&mut world, MARKET);
     let sleeper = villager(&mut world, MARKET);
     fear_the_mill(&mut world, witness, -0.9);
+    world.sleep(witness);
     world.sleep(sleeper);
     run_for(&mut world, &mut schedule, 4.0 * 3600.0, 60.0);
-    assert_eq!(chats(&world), 0);
+    assert_eq!(chats(&world), 0, "nobody is awake to start one");
     assert_eq!(mill_feeling(&world, sleeper), 0.0);
+
+    world.wake(witness);
+    run_for(&mut world, &mut schedule, 4.0 * 3600.0, 60.0);
+    assert!(chats(&world) > 0);
+    assert!(world.is_asleep(sleeper));
+    assert!(
+        mill_feeling(&world, sleeper) < -0.05,
+        "{}",
+        mill_feeling(&world, sleeper)
+    );
 }
 
 #[test]
@@ -895,6 +915,7 @@ fn a_schedule_without_the_parts_resources_says_which_are_missing() {
         "EntityNumbers",
         "Entropy",
         "GossipTally",
+        "Census",
     ] {
         assert!(problems.contains(resource), "{resource}: {problems}");
     }

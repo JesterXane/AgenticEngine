@@ -28,8 +28,9 @@ use engine_core::json::Json;
 use engine_core::math;
 use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
-use engine_ecs::query::Query;
+use engine_ecs::query::{Has, Query};
 use engine_ecs::schedule::{Res, ResMut};
+use engine_ecs::signal::Asleep;
 
 use crate::data::{DataError, Report, number};
 use crate::entropy::{Entropy, NpcRng, NpcStream};
@@ -38,6 +39,7 @@ use crate::geography::{Geography, MAX_REGIONS, RegionId};
 use crate::known::{EntityNumbers, KnownEntities};
 use crate::places::{PlaceFeelings, PlaceTime, Whereabouts};
 use crate::relationships::{Regard, Relationships};
+use crate::senses::Census;
 
 /// The gossip document: a game's own values for how gossip runs. A resource.
 ///
@@ -257,7 +259,8 @@ pub fn hear(listener: &mut Mind<'_>, speaker: &Heard, chat: &Chat<'_>, rng: &mut
     }
 }
 
-/// An NPC's whole gossip state, as the system's query reaches it.
+/// An NPC's whole gossip state, as the system's query reaches it. Naming `Asleep` lets a direct
+/// lookup reach a sleeping partner.
 type Gossiper<'a> = (
     Entity,
     &'a Whereabouts,
@@ -266,21 +269,31 @@ type Gossiper<'a> = (
     &'a mut PlaceFeelings,
     &'a mut KnownEntities,
     Option<&'a mut Relationships>,
+    Has<Asleep>,
 );
 
 /// Runs every awake NPC's chat clock and the chats that start.
 ///
-/// A game adds it to a step phase, in the gossip set:
-/// `socialize.in_set(Part::Gossip.set_name())`. It needs the [`GameTime`], [`GossipSettings`],
-/// [`Geography`], [`EntityNumbers`], [`Entropy`] and [`GossipTally`] resources. An NPC gossips if
-/// it has [`Whereabouts`], [`ChattedAt`], [`NpcStream`], [`PlaceFeelings`] and [`KnownEntities`];
-/// [`Relationships`] is optional. A sleeping NPC starts no chat and isn't drawn as a partner.
+/// A game adds it to a step phase, in the gossip set, after the census:
+/// `socialize.in_set(Part::Gossip.set_name()).after("take_census")`. It may be given tick rates:
+/// it finds an NPC's possible partners in the [`Census`], not by visiting them. It needs the
+/// [`GameTime`], [`GossipSettings`], [`Geography`], [`EntityNumbers`], [`Entropy`], [`GossipTally`]
+/// and [`Census`] resources. An NPC gossips if it has [`Whereabouts`], [`ChattedAt`],
+/// [`NpcStream`], [`PlaceFeelings`] and [`KnownEntities`]; [`Relationships`] is optional.
+///
+/// A sleeping NPC starts no chat, and its own chat clock waits for it to wake. It can be drawn as
+/// a partner: the exchange is applied to it as it sleeps, and it stays asleep.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a system's parameters say what it touches, and the ECS allows eight"
+)]
 pub fn socialize(
     time: Res<GameTime>,
     settings: Res<GossipSettings>,
     geography: Res<Geography>,
     numbers: Res<EntityNumbers>,
     entropy: Res<Entropy>,
+    census: Res<Census>,
     mut tally: ResMut<GossipTally>,
     mut npcs: Query<Gossiper<'_>>,
 ) {
@@ -290,11 +303,12 @@ pub fn socialize(
     }
     let rate_per_second = settings.chats_per_hour / 3600.0;
 
-    // Every awake gossiper and its region, and those whose clock starts a chat this tick.
-    let mut present: Vec<(Entity, RegionId)> = Vec::new();
+    // Those whose clock starts a chat this tick: awake, and visited this step.
     let mut starters: Vec<(Entity, RegionId)> = Vec::new();
-    npcs.for_each(|(entity, whereabouts, chatted, stream, _, _, _)| {
-        present.push((entity, whereabouts.0));
+    npcs.for_each(|(entity, whereabouts, chatted, stream, _, _, _, asleep)| {
+        if asleep {
+            return;
+        }
         let seconds = now - chatted.0;
         chatted.0 = now;
         if rate_per_second > 0.0 && seconds > 0.0 {
@@ -311,7 +325,7 @@ pub fn socialize(
         time: geography.at(now),
     };
     for (starter, region) in starters {
-        let Some(partner) = draw_partner(&mut npcs, &present, starter, region, &settings, &entropy)
+        let Some(partner) = draw_partner(&mut npcs, &census, starter, region, &settings, &entropy)
         else {
             continue;
         };
@@ -326,26 +340,26 @@ pub fn socialize(
     }
 }
 
-/// Draws the starter's partner from the others in its region, by affection. Nobody, if it is
-/// alone or every weight is zero.
+/// Draws the starter's partner from the other gossipers in its region, asleep or awake, by
+/// affection. Nobody, if it is alone or every weight is zero.
 fn draw_partner(
     npcs: &mut Query<Gossiper<'_>>,
-    present: &[(Entity, RegionId)],
+    census: &Census,
     starter: Entity,
     region: RegionId,
     settings: &GossipSettings,
     entropy: &Entropy,
 ) -> Option<Entity> {
-    let (_, _, _, stream, _, _, relationships) = npcs.get_mut(starter)?;
-    let others: Vec<(Entity, f32)> = present
-        .iter()
-        .filter(|&&(other, there)| other != starter && there == region)
-        .map(|&(other, _)| {
+    let (_, _, _, stream, _, _, relationships, _) = npcs.get_mut(starter)?;
+    let others: Vec<(Entity, f32)> = census
+        .in_region(region)
+        .filter(|present| present.gossips && present.entity != starter)
+        .map(|present| {
             let affection = relationships
                 .as_deref()
-                .and_then(|relationships| relationships.toward(other))
+                .and_then(|relationships| relationships.toward(present.entity))
                 .map_or(0.0, |regard| regard.affection);
-            (other, affection.max(settings.stranger_affection))
+            (present.entity, affection.max(settings.stranger_affection))
         })
         .collect();
     let total: f32 = others.iter().map(|&(_, weight)| weight).sum();
@@ -369,7 +383,7 @@ fn draw_partner(
 
 /// An NPC's state as a speaker, copied before a chat changes anything.
 fn state_of(npcs: &mut Query<Gossiper<'_>>, npc: Entity) -> Option<Heard> {
-    let (entity, _, _, _, places, known, relationships) = npcs.get_mut(npc)?;
+    let (entity, _, _, _, places, known, relationships, _) = npcs.get_mut(npc)?;
     Some(Heard {
         entity,
         places: places.clone(),
@@ -386,7 +400,8 @@ fn listen(
     chat: &Chat<'_>,
     entropy: &Entropy,
 ) {
-    let Some((entity, _, _, stream, places, known, relationships)) = npcs.get_mut(listener) else {
+    let Some((entity, _, _, stream, places, known, relationships, _)) = npcs.get_mut(listener)
+    else {
         return;
     };
     let mut mind = Mind {

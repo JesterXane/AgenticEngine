@@ -9,7 +9,9 @@ use engine_minds::geography::{Geography, RegionId};
 use engine_minds::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
 use engine_minds::places::Whereabouts;
 use engine_minds::relationships::{Regard, Relationships};
-use engine_minds::senses::{Kind, MAX_PERCEPTS, Percepts, Player, SENSES_SET, perceive};
+use engine_minds::senses::{
+    Census, Kind, MAX_PERCEPTS, Percepts, Player, SENSES_SET, perceive, take_census,
+};
 use engine_minds::start::StartState;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -50,8 +52,10 @@ fn numbers() -> EntityNumbers {
 fn world() -> (World, Schedule) {
     let mut world = World::new();
     world.insert_resource(numbers());
+    world.insert_resource(Census::default());
     let mut schedule = Schedule::new();
-    schedule.add(perceive.in_set(SENSES_SET));
+    schedule.add(take_census.in_set(SENSES_SET));
+    schedule.add(perceive.in_set(SENSES_SET).after("take_census"));
     schedule.build(&mut world).unwrap();
     (world, schedule)
 }
@@ -310,4 +314,5 @@ fn a_schedule_without_the_entity_numbers_says_so() {
     schedule.add(perceive.in_set(SENSES_SET));
     let problems = format!("{:?}", schedule.build(&mut world).unwrap_err());
     assert!(problems.contains("EntityNumbers"), "{problems}");
+    assert!(problems.contains("Census"), "{problems}");
 }
