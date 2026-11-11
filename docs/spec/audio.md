@@ -195,3 +195,29 @@ Mine, not asked:
 Not built: sections within one piece and transitions between them (Godot's `AudioStreamInteractive` clips); the wider part B (the look-ahead sequencer). Neither was asked for this slice.
 
 Tests (written first, not run): `engine/audio/tests/music_player.rs`; the new actions and "when" values added to the round trip in `commands.rs`; a sixth test in `no_alloc.rs`.
+
+## Step 8: positional audio as pure functions
+
+**Decided** (M3E-Q1 (a) to Q7): pure functions in `engine-audio` (listener and emitter in, gain and pan out); one 3D model as in Web Audio, with a 2D helper on the M8 plane; the spec's linear, inverse and exponential distance models plus a custom curve and an audible-range cut-off, defaulting to inverse with ref 1 and rolloff 1; equal-power panning with a rear cue (a few dB down and a low-pass) and a pan-strength setting; the listener follows the camera, passed in by the game each frame; a per-emitter occlusion amount the game sets, plus an optional distance low-pass; no Doppler.
+
+- `spatialize(&Listener, &Emitter, &SpatialSettings) -> Spatial { gain, pan, lowpass_hz }` (`engine/audio/src/spatial.rs`). `azimuth` and `distance_gain` are its two halves.
+- **Direction** is the spec's "Azimuth and elevation" algorithm (Editor's Draft of 6 November 2026, opened Nov 11): 0 ahead, 90 right, -90 left. Height is left out. The pan is the spec's equal-power `x = (azimuth + 90) / 180`, with a source behind folded into the front as the spec does, so a source at 90 degrees is fully on one side.
+- **Distance** is the spec's `DistanceModelType`: linear `1 - f (clamp(d, ref, max) - ref) / (max - ref)`, inverse `ref / (ref + f (max(d, ref) - ref))`, exponential `(max(d, ref) / ref)^-f`, with the spec's special cases (a reference of 0, a reference equal to the max).
+- `Listener::on_plane(position, facing, PlaneY)` and `plane_point(point, PlaneY)` place a listener and emitters on a 2D plane.
+
+Mine, not asked (all are fields of `SpatialSettings`, so a game changes them without code):
+
+- **The rear cue's amounts:** -3 dB and a 4,000 Hz low-pass for a source straight behind, growing from nothing at the sides in a straight line of angle (in dB and in octaves). The design said "a few dB down and a low-pass" and that the amount was not sourced.
+- **Occlusion's mapping:** a fully occluded source is -12 dB with a 1,000 Hz low-pass; a part of that for a part, in dB and in octaves.
+- **The distance low-pass** (off by default) closes from open at the reference distance to its cutoff at the max distance, in octaves of the way.
+- **One low-pass per voice:** the lowest of the three cutoffs wins; the gains multiply. `LOWPASS_OPEN` (20 kHz) means no filter.
+- **The audible-range cut-off:** past the max distance the gain falls in a straight line to silence over `cutoff` more distance (0: silent at once, with the voice's own gain ramp keeping it click-free). The default max distance is the spec's 10,000, and there is no cut-off unless the game sets one.
+- **The custom curve** is points of (distance, gain) read in straight lines, flat past both ends.
+- **Pan strength** multiplies the pan (clamped to 0 to 1).
+- **The plane helper asks which way the plane's second axis points** (`PlaneY::Up`: away, as on a map with maths axes; `PlaneY::Down`: screen axes), because M8's plane has axes the game names and left and right depend on it. The listener takes a facing direction, not a yaw angle, since M5's yaw convention is still Open.
+- Where the spec's algorithm has no answer (the source at the listener or straight above it, forward and up in line) the direction is straight ahead. A position that isn't finite gives silence in the centre.
+- Positions are `[f32; 3]`; the maths is f64 through the pinned `libm`.
+
+Not built: the spec's cone (directional emitters); HRTF (the design keeps it as a later option).
+
+Tests (written first, not run): `engine/audio/tests/spatial.rs`.

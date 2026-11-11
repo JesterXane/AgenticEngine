@@ -20,6 +20,7 @@ pub mod resample;
 pub mod sender;
 pub mod settings;
 pub mod source;
+pub mod spatial;
 pub mod synth;
 
 pub use command::{COMMAND_BYTES, Command, CompressorParam, DecodeError, decode, encode};
@@ -43,6 +44,10 @@ pub use resample::{Resampler, resample, resample_i16, resampled_frames};
 pub use sender::Sender;
 pub use settings::{NativeLatency, OutputSettings, SessionType, WebLatency};
 pub use source::{PcmId, Source, VoiceId};
+pub use spatial::{
+    DistanceModel, Emitter, LOWPASS_OPEN, Listener, PlaneY, Spatial, SpatialSettings, azimuth,
+    distance_gain, plane_point, spatialize,
+};
 pub use synth::{
     FilterKind, Param, ParamEvent, Wave, biquad_coefficients, q_from_web_audio_db, wave_sample,
 };
