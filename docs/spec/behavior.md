@@ -120,6 +120,30 @@ Tests: `tests/sight.rs`.
 
 Tests: `tests/hearing.rs`.
 
+### Awareness and memory (step 9, M13-Q4 C)
+
+- **`Awareness<K>`** is one animal's meter and memory, kept in the game's entity. `K` names a source: any copyable, ordered key.
+    - `level()` is the meter, 0 to 1.
+    - `alert(&settings)` is `Alert::Calm`, `Wary` or `Alarmed` by the settings' thresholds. A level equal to a threshold has reached it.
+    - `sense(stimulus, step)` adds to the meter, which is full at 1.
+    - `see(source, pos, &sighting, elapsed, step, &settings)` adds the sighting's rate × `elapsed` seconds and remembers the place. `hear(&heard, step, &settings)` adds the noise's stimulus at once and remembers where it was made.
+    - `settle(dt, step, &settings)` ends a step: the level decays, and old memories are dropped.
+    - `memory(source)`, `memories()` (sorted by source), `latest()` and `freshness(step, &settings)`.
+    - It has `StateHash`: the level, the step of the last stimulus, and the memories.
+- **`AwarenessSettings { wary, alarmed, decay, hold_steps, memory_slots, forget_steps }`.** `decay` is awareness lost per second, and 0 never decays, as Blacklist's guards don't ([P5]).
+- **`Memory { source, pos, step }`** is the last known position and the step, with `age(step)`.
+- **In M11's trees:** the game's `Context` answers conditions from `alert` and inputs from `level` and `freshness`, both already 0 to 1. There is no blackboard.
+
+**Mine, not asked:**
+- **The decay is a straight line** (`decay` per second, down to 0), and it starts only after `hold_steps` steps with no stimulus. The hold keeps a staggered sense from decaying between its checks. The design said only "rising by stimulus strength and decaying".
+- **No hysteresis on the thresholds:** `alert` is read straight from the level. A tree's running bonus or memory can keep a reaction from flickering.
+- **Memory slots:** when all are taken, the newest memories are kept, and among memories of the same step the smaller source wins. So the order a step's reports arrive in doesn't change which sources are kept.
+- A source has one memory. A report older than what is held doesn't replace it; one of the same step does.
+- `freshness` is 1 on the step of the latest memory and falls in a straight line to 0 at `forget_steps`.
+- A stimulus that isn't above 0 does nothing and doesn't restart the hold.
+
+Tests: `tests/awareness.rs`.
+
 ## Open
 
 - **Flow fields:** decided for later (Dijkstra maps, "away" fields). Not built.

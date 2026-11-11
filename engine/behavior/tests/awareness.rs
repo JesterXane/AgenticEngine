@@ -1,0 +1,418 @@
+//! M13 step 9: the awareness meter and the memory of sources. The meter rises with what an
+//! animal sees and hears and decays when left alone; its thresholds give calm, wary and alarmed.
+//! A short memory keeps where and when each source was last sensed. M11's trees read both
+//! through the game's `Context`, with no blackboard.
+
+use core::f64::consts::PI;
+
+use engine_behavior::sense::{
+    Alert, Awareness, AwarenessSettings, Eye, HearingSettings, Memory, Noise, SightSettings,
+    SightZone, Target,
+};
+use engine_behavior::{
+    Context, Curve, Dice, Tree, action, condition, option, selector, sequence, utility,
+};
+use engine_core::ease::Ease;
+use engine_core::state_hash::state_hash;
+use engine_core::vec::Vec2;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+const DT: f64 = 0.25;
+
+fn settings() -> AwarenessSettings {
+    AwarenessSettings {
+        wary: 0.25,
+        alarmed: 0.75,
+        decay: 0.5,
+        hold_steps: 2,
+        memory_slots: 2,
+        forget_steps: 100,
+    }
+}
+
+type Meter = Awareness<u32>;
+
+#[test]
+fn an_animal_starts_calm_with_nothing_remembered() {
+    let a = Meter::new();
+    assert_eq!(a.level(), 0.0);
+    assert_eq!(a.alert(&settings()), Alert::Calm);
+    assert!(a.memories().is_empty());
+    assert_eq!(a.latest(), None);
+    assert_eq!(a.freshness(0, &settings()), 0.0);
+    assert_eq!(a, Meter::default());
+}
+
+#[test]
+fn a_stimulus_raises_the_meter_and_the_thresholds_name_the_state() {
+    let s = settings();
+    let mut a = Meter::new();
+    a.sense(0.125, 0);
+    assert_eq!((a.level(), a.alert(&s)), (0.125, Alert::Calm));
+    a.sense(0.125, 1);
+    // A threshold is reached when the level equals it.
+    assert_eq!((a.level(), a.alert(&s)), (0.25, Alert::Wary));
+    a.sense(0.25, 2);
+    assert_eq!((a.level(), a.alert(&s)), (0.5, Alert::Wary));
+    a.sense(0.25, 3);
+    assert_eq!((a.level(), a.alert(&s)), (0.75, Alert::Alarmed));
+    // The meter is full at 1.
+    a.sense(5.0, 4);
+    assert_eq!((a.level(), a.alert(&s)), (1.0, Alert::Alarmed));
+    assert!(Alert::Calm < Alert::Wary && Alert::Wary < Alert::Alarmed);
+}
+
+#[test]
+fn a_stimulus_that_is_not_above_zero_does_nothing() {
+    let s = settings();
+    let mut a = Meter::new();
+    a.sense(0.5, 10);
+    for nothing in [0.0, -1.0, f64::NAN] {
+        a.sense(nothing, 20);
+    }
+    assert_eq!(a.level(), 0.5);
+    // Nor did it count as being sensed at step 20: the decay runs from step 10.
+    a.settle(DT, 20, &s);
+    assert_eq!(a.level(), 0.375);
+}
+
+#[test]
+fn seeing_adds_the_rate_over_the_time_and_remembers_the_place() {
+    let s = settings();
+    let sight = SightSettings {
+        zones: vec![SightZone {
+            range: 100.0,
+            half_angle: PI,
+            rate: 0.5,
+        }],
+    };
+    let eye = Eye {
+        pos: Vec2::ZERO,
+        facing: Vec2::new(1.0, 0.0),
+    };
+    let hunter = Target::plain(Vec2::new(30.0, 40.0));
+    let sighting = sight.see(&eye, &hunter).unwrap();
+    let mut a = Meter::new();
+    // Half a point a second for a quarter second, four times: wary after two, then half way.
+    for step in 0..4 {
+        a.see(7, hunter.pos, &sighting, DT, step, &s);
+    }
+    assert_eq!(a.level(), 0.5);
+    assert_eq!(
+        a.memory(7),
+        Some(&Memory {
+            source: 7,
+            pos: Vec2::new(30.0, 40.0),
+            step: 3
+        })
+    );
+}
+
+#[test]
+fn hearing_adds_its_stimulus_at_once_and_remembers_where_the_noise_was() {
+    let s = settings();
+    let ears = HearingSettings {
+        threshold: 1.0,
+        gain: 0.125,
+        max_noises: 4,
+    };
+    let shot = Noise {
+        pos: Vec2::new(50.0, 0.0),
+        loudness: 10_000.0,
+        source: 3u32,
+    };
+    // Level 4 at the origin, so the stimulus is half a point.
+    let heard = ears.hear_one(Vec2::ZERO, &shot).unwrap();
+    let mut a = Meter::new();
+    a.hear(&heard, 12, &s);
+    assert_eq!(a.level(), 0.5);
+    assert_eq!(a.alert(&s), Alert::Wary);
+    assert_eq!(
+        a.latest(),
+        Some(&Memory {
+            source: 3,
+            pos: Vec2::new(50.0, 0.0),
+            step: 12
+        })
+    );
+}
+
+#[test]
+fn the_meter_holds_then_decays_to_zero() {
+    let s = settings();
+    let mut a = Meter::new();
+    a.sense(0.5, 10);
+    // Held for the step of the stimulus and the two after it.
+    for step in 10..=12 {
+        a.settle(DT, step, &s);
+        assert_eq!(a.level(), 0.5, "step {step}");
+    }
+    // Then half a point a second.
+    a.settle(DT, 13, &s);
+    assert_eq!(a.level(), 0.375);
+    a.settle(DT, 14, &s);
+    assert_eq!(a.level(), 0.25);
+    assert_eq!(a.alert(&s), Alert::Wary);
+    a.settle(DT, 15, &s);
+    assert_eq!(a.alert(&s), Alert::Calm);
+    for step in 16..40 {
+        a.settle(DT, step, &s);
+    }
+    assert_eq!(a.level(), 0.0);
+}
+
+#[test]
+fn a_new_stimulus_starts_the_hold_again() {
+    let s = settings();
+    let mut a = Meter::new();
+    a.sense(0.5, 10);
+    a.settle(DT, 13, &s);
+    assert_eq!(a.level(), 0.375);
+    a.sense(0.125, 14);
+    a.settle(DT, 14, &s);
+    a.settle(DT, 16, &s);
+    assert_eq!(a.level(), 0.5);
+    a.settle(DT, 17, &s);
+    assert_eq!(a.level(), 0.375);
+}
+
+#[test]
+fn with_no_decay_awareness_never_falls() {
+    // Splinter Cell: Blacklist's guards don't lower raised awareness ([P5]): decay is a setting.
+    let s = AwarenessSettings {
+        decay: 0.0,
+        ..settings()
+    };
+    let mut a = Meter::new();
+    a.sense(0.8, 0);
+    for step in 0..10_000 {
+        a.settle(DT, step, &s);
+    }
+    assert_eq!(a.level(), 0.8);
+    assert_eq!(a.alert(&s), Alert::Alarmed);
+}
+
+#[test]
+fn a_source_sensed_again_updates_its_one_memory() {
+    let s = settings();
+    let mut a = Meter::new();
+    a.remember(7, Vec2::new(1.0, 1.0), 5, &s);
+    a.remember(7, Vec2::new(2.0, 2.0), 9, &s);
+    assert_eq!(a.memories().len(), 1);
+    let m = *a.memory(7).unwrap();
+    assert_eq!((m.pos, m.step), (Vec2::new(2.0, 2.0), 9));
+    assert_eq!(m.age(9), 0);
+    assert_eq!(m.age(30), 21);
+    // An age can't be negative.
+    assert_eq!(m.age(4), 0);
+    // An older report of the same source doesn't replace a newer one.
+    a.remember(7, Vec2::new(3.0, 3.0), 6, &s);
+    assert_eq!(a.memory(7).unwrap().step, 9);
+    assert_eq!(a.memory(8), None);
+}
+
+#[test]
+fn the_memory_keeps_the_newest_sources_in_any_order_of_arrival() {
+    let s = settings();
+    let mut a = Meter::new();
+    a.remember(1, Vec2::new(1.0, 0.0), 1, &s);
+    a.remember(2, Vec2::new(2.0, 0.0), 2, &s);
+    a.remember(3, Vec2::new(3.0, 0.0), 3, &s);
+    // Two slots: the oldest went.
+    let sources: Vec<u32> = a.memories().iter().map(|m| m.source).collect();
+    assert_eq!(sources, [2, 3]);
+    // Something older than everything kept is not let in.
+    a.remember(9, Vec2::ZERO, 0, &s);
+    assert_eq!(a.memory(9), None);
+
+    // The same reports in any order leave the same memory, ties going to the smaller source.
+    let reports = [(7u32, 4u32), (4, 4), (5, 4), (6, 2)];
+    let mut expected: Option<Meter> = None;
+    let orders = [[0, 1, 2, 3], [3, 2, 1, 0], [1, 3, 0, 2], [2, 0, 3, 1]];
+    for order in orders {
+        let mut b = Meter::new();
+        for i in order {
+            let (source, step) = reports[i];
+            b.remember(source, Vec2::new(source as f64, 0.0), step, &s);
+        }
+        let kept: Vec<u32> = b.memories().iter().map(|m| m.source).collect();
+        assert_eq!(kept, [4, 5], "order {order:?}");
+        match &expected {
+            None => expected = Some(b),
+            Some(first) => assert_eq!(&b, first),
+        }
+    }
+}
+
+#[test]
+fn with_no_slots_nothing_is_remembered() {
+    let s = AwarenessSettings {
+        memory_slots: 0,
+        ..settings()
+    };
+    let mut a = Meter::new();
+    a.remember(1, Vec2::ZERO, 1, &s);
+    assert!(a.memories().is_empty());
+}
+
+#[test]
+fn a_memory_is_forgotten_after_the_set_number_of_steps() {
+    let s = settings();
+    let mut a = Meter::new();
+    a.remember(1, Vec2::ZERO, 10, &s);
+    a.remember(2, Vec2::ZERO, 60, &s);
+    a.settle(DT, 110, &s);
+    // 100 steps old is still kept; 101 is not.
+    assert_eq!(a.memories().len(), 2);
+    a.settle(DT, 111, &s);
+    let sources: Vec<u32> = a.memories().iter().map(|m| m.source).collect();
+    assert_eq!(sources, [2]);
+}
+
+#[test]
+fn the_latest_memory_and_its_freshness() {
+    let s = settings();
+    let mut a = Meter::new();
+    a.remember(5, Vec2::new(5.0, 0.0), 20, &s);
+    a.remember(2, Vec2::new(2.0, 0.0), 40, &s);
+    assert_eq!(a.latest().unwrap().source, 2);
+    // Fresh when just sensed, fading in a straight line to nothing at `forget_steps`.
+    assert_eq!(a.freshness(40, &s), 1.0);
+    assert_eq!(a.freshness(65, &s), 0.75);
+    assert_eq!(a.freshness(90, &s), 0.5);
+    assert_eq!(a.freshness(140, &s), 0.0);
+    assert_eq!(a.freshness(500, &s), 0.0);
+    // Two sources at the same step: the smaller source is the latest.
+    a.remember(1, Vec2::new(1.0, 0.0), 40, &s);
+    assert_eq!(a.latest().unwrap().source, 1);
+}
+
+#[test]
+fn the_state_hash_covers_the_level_the_hold_and_the_memory() {
+    let s = settings();
+    let base = || {
+        let mut a = Meter::new();
+        a.sense(0.5, 3);
+        a.remember(1, Vec2::new(1.0, 2.0), 3, &s);
+        a
+    };
+    assert_eq!(state_hash(&base()), state_hash(&base()));
+    let mut level = base();
+    level.sense(0.125, 3);
+    let mut hold = Meter::new();
+    hold.sense(0.5, 4);
+    hold.remember(1, Vec2::new(1.0, 2.0), 3, &s);
+    let mut place = base();
+    place.remember(1, Vec2::new(1.0, 2.5), 3, &s);
+    let mut more = base();
+    more.remember(2, Vec2::new(1.0, 2.0), 3, &s);
+    let fresh = Meter::new();
+    let hashes = [
+        state_hash(&base()),
+        state_hash(&level),
+        state_hash(&hold),
+        state_hash(&place),
+        state_hash(&more),
+        state_hash(&fresh),
+    ];
+    for i in 0..hashes.len() {
+        for j in 0..i {
+            assert_ne!(hashes[i], hashes[j], "{i} and {j}");
+        }
+    }
+}
+
+// The meter and the memory as a tree's conditions and utility inputs.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    Flee,
+    Watch,
+    Search,
+    Graze,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cond {
+    Alarmed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum In {
+    Awareness,
+    Freshness,
+    Ease,
+}
+
+struct View<'a> {
+    meter: &'a Meter,
+    settings: &'a AwarenessSettings,
+    step: u32,
+}
+
+impl Context<Cond, In> for View<'_> {
+    fn condition(&self, c: &Cond) -> bool {
+        match c {
+            Cond::Alarmed => self.meter.alert(self.settings) == Alert::Alarmed,
+        }
+    }
+
+    fn input(&self, k: &In) -> f64 {
+        match k {
+            In::Awareness => self.meter.level(),
+            In::Freshness => self.meter.freshness(self.step, self.settings),
+            In::Ease => 1.0 - self.meter.level(),
+        }
+    }
+}
+
+#[test]
+fn a_tree_reads_the_meter_and_the_memory_through_the_context() {
+    let s = settings();
+    let tree: Tree<Act, Cond, In> = Tree::build(selector(vec![
+        sequence(vec![condition(Cond::Alarmed), action(Act::Flee)]),
+        utility(vec![
+            option(action(Act::Watch)).consider(In::Awareness, Curve::Ease(Ease::Linear)),
+            option(action(Act::Search))
+                .weight(0.4)
+                .consider(In::Freshness, Curve::Ease(Ease::Linear)),
+            option(action(Act::Graze))
+                .weight(0.3)
+                .consider(In::Ease, Curve::Ease(Ease::Linear)),
+        ]),
+    ]))
+    .unwrap_or_else(|errors| panic!("{errors:?}"));
+    let intent = |meter: &Meter, step: u32| {
+        let mut brain = tree.brain();
+        let view = View {
+            meter,
+            settings: &s,
+            step,
+        };
+        let dice = Dice {
+            seed: 1,
+            entity: 0,
+            step,
+        };
+        tree.tick(&mut brain, &view, dice);
+        tree.intent(&brain).copied()
+    };
+
+    // Calm, nothing remembered: watch scores 0, search 0, graze 0.3.
+    let mut a = Meter::new();
+    assert_eq!(intent(&a, 0), Some(Act::Graze));
+    // Half aware of a noise just heard: watch 0.5, search 0.4, graze 0.15.
+    a.sense(0.5, 0);
+    a.remember(9, Vec2::new(10.0, 0.0), 0, &s);
+    assert_eq!(intent(&a, 0), Some(Act::Watch));
+    // The level has decayed to an eighth but the memory is still fresh: watch 0.125, search
+    // 0.4 x 0.9, graze 0.2625.
+    let mut later = Meter::new();
+    later.sense(0.125, 0);
+    later.remember(9, Vec2::new(10.0, 0.0), 0, &s);
+    assert_eq!(intent(&later, 10), Some(Act::Search));
+    // Alarmed: the condition wins before any scoring.
+    a.sense(0.25, 1);
+    assert_eq!(intent(&a, 1), Some(Act::Flee));
+}

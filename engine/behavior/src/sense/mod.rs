@@ -6,16 +6,20 @@
 //!   posture and by how much of it shows ([`SightSettings`]);
 //! - **hearing** of noise events by straight-line distance with a 1/r² falloff against a
 //!   threshold per animal ([`HearingSettings`], [`Noise`]);
+//! - an **awareness** meter with thresholds, and a memory of each source's last known place
+//!   ([`Awareness`]), read by M11's trees through the game's `Context`;
 //! - checks **staggered** over the steps by a hash of the entity ([`Stagger`]).
 //!
 //! Everything here is plain values and functions: the game keeps the state in its own entities
 //! (as ECS components through a glue crate, `DECISIONS.md`, "Track G resumes after the ECS
 //! merge") and passes settings in. Details: `docs/spec/behavior.md`.
 
+mod awareness;
 mod hearing;
 mod sight;
 mod stagger;
 
+pub use awareness::{Alert, Awareness, AwarenessSettings, Memory};
 pub use hearing::{Heard, HearingSettings, Noise, decibels};
 pub use sight::{Eye, SightSettings, SightZone, Sighting, Target};
 pub use stagger::Stagger;
