@@ -35,6 +35,32 @@ Layer 7 of the architecture in `SPEC.md`: the neural-net brain. Track G. The des
 
 Tests: `engine/minds/tests/parts.rs`.
 
+## Entropy (`engine-minds`, `entropy`, Phase 0 step 2)
+
+**Decided** Nov 10 (`DECISIONS.md`, "Living Minds entropy, step 2"). Dependencies: `getrandom =0.4.3` and `rand_chacha =0.10.0`.
+
+- **Passed in:** `Entropy::new(source, settings)` takes an `EntropySource`, a trait with one method, `fill`. `OsEntropy` is the operating system's entropy through `getrandom` (in a browser, the page's crypto API); a shipped build passes it, so no run has a seed. `FixedEntropy::new(seed)` gives the same bytes on every platform, for tests and the harness.
+- **One key, a stream per NPC:** `Entropy` is a world resource holding one ChaCha20 key. `entropy.new_stream()` gives a newly spawned NPC its `NpcStream`, a 16-byte component: a stream number no other has, and the NPC's position in that stream in 32-bit words.
+- **Drawing:** `entropy.rng(&mut stream)` gives an `NpcRng` that carries on from the stream's position and writes the new position back when dropped. It has `next_u32`, `next_u64` (two words, low half first), `unit_f32`, `unit_f64` and `below(bound)`.
+    - A system takes `Res<Entropy>`, so systems that draw can run side by side.
+    - What an NPC draws doesn't depend on which NPCs were visited before it.
+- **Reseeding:** `EntropySettings { reseed_seconds, step_hz }`, 60 seconds at 60 steps a second by default. `entropy.step()` counts a world step and draws a new key when the interval has passed; `advance_entropy` is the ready-made system that calls it. `entropy.reseed()` draws one now. Zero seconds means the startup key is the only one. A reseed leaves every stream's number and position alone.
+- **Timing:** `entropy.note_timing(nanos)` notes an input or frame time. It changes no draw until the next new key, which every timing noted so far is mixed into.
+- **Capture:** the `capture` cargo feature, off by default and for developers only. `entropy.recording()` lists the entropy behind every key (the source's block and the timing mixed in), and `Entropy::replay(recording, settings)` plays one back, whatever timing is noted meanwhile. When a recording ends, a reseed fails and the last key stays.
+
+**My judgment, not asked:**
+- **Stream numbers** count up from 0 in the order `new_stream` is called.
+- **Positions** are kept as 64 bits of rand_chacha's 68.
+- **The interval** rounds up to whole steps, taking a value within a billionth of a whole step as that step, as the ECS's `signal_after` does. A negative, infinite or NaN interval, or a step rate of 0, is `EntropyError::BadSettings`.
+- **Failure:** a source that fails at startup makes `Entropy::new` return `EntropyError::Source`. A failed reseed keeps the key in use, is counted in `failed_reseeds()`, and the next try is an interval later (`SPEC.md`, principle 6).
+- **Calling `reseed()` by hand** doesn't restart the count toward the next scheduled one.
+- **How timing is mixed:** timings fold into a 64-bit pool with xxh3, each seeded by the pool before it, so their order matters. A new key is the source's block XORed with four hashes of the pool, which can't take entropy away from the block. With no timing noted, the key is the block as it came. The pool carries over from key to key.
+- **Capture records per key, not per draw:** draws follow from the key, the stream and the position, so the entropy behind each key is enough to replay them.
+
+**Not built:** the check that a release build holds no capture code, which the spec proposes; recording inputs and frame times, which wait for the showcase; saving an `NpcStream` with a world.
+
+Tests: `engine/minds/tests/entropy.rs`, and `tests/capture.rs` with `--features capture`. The generator is checked against ChaCha20's published keystream for an all-zero key, the values in rand_chacha 0.10.0's own `test_chacha_true_values_a`.
+
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 
 **Decided:** Burn `=0.22.1`, with default features off.

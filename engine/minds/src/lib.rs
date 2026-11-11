@@ -8,10 +8,13 @@
 //!   their training and dialogue are `engine-minds-nn`, which holds Burn.
 //! - **ECS-native:** this crate depends on `engine-ecs`. Its pure math stays in plain functions
 //!   that tests call without a world.
+//! - **Entropy is passed in:** the [`entropy`] module. Shipped builds draw from the operating
+//!   system and have no seed; tests pass a fixed stream.
 //!
 //! The design is the Living Minds spec, <https://claude.ai/artifact/W8QSgYd3GyWzWKi18WDSZr>.
 //! Details: `docs/spec/minds.md`.
 
+pub mod entropy;
 mod part;
 
 pub use part::Part;
