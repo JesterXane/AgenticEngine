@@ -123,3 +123,24 @@ Mine, not asked:
 - Patch voices are mono.
 
 Tests (written first, not run): `engine/audio/tests/synth.rs`, with goldens `WHOOSH_GOLDEN`, `CRACK_GOLDEN` and `SAW_LOOP_GOLDEN` (Meat Grinder's jump whoosh, bone crack and saw whine as patches; recorded on first run); a patch `Play` added to the round trip in `commands.rs`; a fourth test in `no_alloc.rs`. The alias bound for the 1760 Hz saw is 1e-4 (-80 dB) at the two lowest alias frequencies, 480 Hz and 1280 Hz; my arithmetic puts them near 2e-6 and 2e-5.
+
+## Step 4: the decoder crate (not built)
+
+**Decided** (M3C-Q3 (a), M3C-Q4 (a)): Ogg Vorbis through symphonia `=0.6.1` in a new crate `engine-audio-decode`, lewton `=0.10.2` as the fallback. **Not built, and back with the owner as a question:** the step needs a new crate, the root `Cargo.toml` and `Cargo.lock`, and a download, all outside this branch's brief; and on Nov 11 the owner decided that generated sound arrives and is kept as FLAC (`DECISIONS.md`, "Track G, M15 generated sound arrives as FLAC"), with a FLAC reader and a WAV reader now in `engine-agent`. The Nov 9 row approved symphonia for Ogg and Vorbis only, so what format the game ships, and which code decodes it, is open again. Steps 5 to 9 do not depend on the answer: they take decoded samples.
+
+## Step 5: sample-rate conversion at load
+
+**Decided** (M3C-Q8 (a)): resample once, on the game thread, after decoding, with our own windowed-sinc code.
+
+- `resample(input, channels, from_rate, to_rate)` converts a whole interleaved f32 buffer; `resample_i16` does the same for the arena's samples; `Resampler` converts a stream a chunk at a time (for music decoded ahead, step 6), with the same samples however the input is cut. `resampled_frames(frames, from, to)` is the length: the ratio rounded to nearest. Equal rates return the input exactly.
+- It runs on the game thread and allocates; nothing of it is in the graph.
+
+Mine, not asked:
+
+- **The filter:** a sinc low-pass at 0.94 of the lower rate's half, under a Kaiser window (beta 9) spanning 32 zero crossings each side: 64 input frames per output going up, about 70 going down from 48 to 44.1 kHz. By the Kaiser formulas (from memory, no page opened: not confirmed) that is about 90 dB of rejection and a pass band flat to about 18.7 kHz for 44.1 kHz material. **Not measured.** The tests ask for an error under 1e-3 (-60 dB) on tones, to be tightened after the first run.
+- Positions are exact fractions (the rates over their greatest common divisor), so nothing drifts. Weights are tabulated per fraction when there are at most 2048 of them (160 for 44.1 to 48 kHz) and worked out per output otherwise.
+- Each set of weights is scaled to add up to 1, so a constant level is unchanged.
+- Past either end the input reads as silence, so the first and last 35 or so frames fade slightly.
+- `resample_i16` rounds and clamps (a full-scale input can overshoot between samples).
+
+Tests (written first, not run): `engine/audio/tests/resample.rs`.
