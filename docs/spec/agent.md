@@ -172,6 +172,18 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **Seen working, real keeps** (Nov 10): an open sheet over a throwaway copy of two of the test's recipes was served and screenshotted in headless Chrome; each recipe's id, brief and citations showed above its tiles. No mark was posted in that run, and no real master exists in harvest-1621 yet.
 - **Not built:** critic notes on tiles, flagging the recipes that touch a subject rule for the owner's review (Q33; the page shows every recipe's own citations, not the rule's), changing a finished round, and seeing new variants without restarting the server.
 
+## OKLab and ΔEOK (`color`, wave 2)
+
+**Decided** (Nov 10, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q24 and Q25): checks use ΔEOK; the cube root is a new `engine_core::math::cbrt` over libm; 8-bit input goes through a 256-entry sRGB-to-linear table.
+- **`Oklab { l, a, b }`**, in f64. `Oklab::from_linear(r, g, b)` takes linear-light sRGB; `Oklab::from_srgb8(colour)` takes the bible's `Srgb8`. `chroma()` is the length of `a` and `b`.
+- **The constants** are the ones in `linear_srgb_to_oklab` on Björn Ottosson's page, digit for digit (https://bottosson.github.io/posts/oklab/, read Nov 10). The page says its matrices were updated on 2021-01-25, and offers the code as public domain or under MIT.
+- **`linear(byte)`** is one 8-bit sRGB channel as linear light: the IEC 61966-2-1 transfer function as `engine/render/src/color.rs` has it, from a table built once with `engine_core::math::pow`.
+- **`delta_e_ok(one, other)`** is the straight-line distance in OKLab. `Metric::distance(one, other)` measures two `Srgb8` colours in a rule's metric; ΔEOK is the only metric so far.
+- **Same bits everywhere, by design:** every step is libm or exact arithmetic. A golden hash over 4,096 colours was recorded from the native build; the WebAssembly run that would compare the two builds has not been made.
+- **My details:** the module's name and its function names; f64 throughout; building the table at first use and not as numbers in the source; the test tolerances.
+- **Tests:** `tests/oklab.rs`, written before the code and seen failing: 9 pass. They check the table against the transfer function bit for bit; white, black and every grey (Ottosson's table has D65 white at L 1.000, a 0.000, b 0.000); six colours against values worked in Node from the same constants, to 1e-11 (a second implementation, not a published table); blue's and yellow's lightness and chroma against CSS Color 4's `oklch(0.452 0.313 264.1)` and `oklch(0.968 0.211 109.8)`, which came from a summary of that page and are not confirmed word for word; the distance on a worked triangle; and the golden hash.
+- **Not here yet:** ΔEOK2 and ΔEOKr2 (they come with the calibration report, Q24), and every critic that uses this.
+
 ## Models on the dev box (Nov 10)
 
 **Decided** (Nov 10, `DECISIONS.md`, "Track G, M15 the model test's setup, picks and pushing"): FLUX.2 klein 4B and Stable Diffusion 3.5 for the model test, fetched by the session where no account is needed, with templates written from ComfyUI's bundled examples and proven by a run.

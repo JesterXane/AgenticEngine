@@ -169,3 +169,31 @@ fn golden_hashes_match_on_every_target() {
         panic!("golden hashes differ; actual:\n{}", lines.join("\n"));
     }
 }
+
+/// The cube root (track G, M15: OKLab needs one, and `f64::cbrt` is banned). It is libm's,
+/// bit for bit, and exact on small perfect cubes of either sign.
+#[test]
+fn cbrt_is_libms_cube_root() {
+    for n in -20..=20i32 {
+        let n = f64::from(n);
+        assert_eq!(math::cbrt(n * n * n), n, "the cube root of {n} cubed");
+    }
+    assert!(math::cbrt(0.0).is_sign_positive() && math::cbrt(-0.0).is_sign_negative());
+    for x in sweep(-1.0e4, 1.0e4, 20_001) {
+        assert_eq!(math::cbrt(x).to_bits(), libm::cbrt(x).to_bits(), "x = {x}");
+    }
+    for x in sweep(0.0, 1.0, 20_001) {
+        let root = math::cbrt(x);
+        assert!((root * root * root - x).abs() <= 4.0 * f64::EPSILON, "x = {x}");
+    }
+}
+
+/// A hash of the cube root over fixed sweeps. Recorded from the native build on 2026-11-10. The
+/// WebAssembly run of this test checks both builds agree bit for bit; it has not been made yet.
+#[test]
+fn cbrt_golden_hash_matches_on_every_target() {
+    let mut inputs = sweep(-1.0e4, 1.0e4, 50_001);
+    inputs.extend(sweep(0.0, 1.0, 50_001));
+    let roots: Vec<f64> = inputs.iter().map(|&x| math::cbrt(x)).collect();
+    assert_eq!(state_hash(&roots), 0xaa9f712e548c6b24);
+}

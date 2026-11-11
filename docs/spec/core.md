@@ -22,10 +22,10 @@ Tests: `engine/core/tests/pcg32.rs` reruns pcg-c's `check-pcg32` harness and com
 ## Math functions (`math`)
 
 **Decided** (Oct 30): f64 gameplay math.
-- **Transcendentals:** `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `exp2`, `ln`, `log2` and `log10` wrap the `libm` crate, pinned at `=0.2.16`; a version bump is a golden change. `sqrt` is std's, which is correctly rounded.
+- **Transcendentals:** `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `exp2`, `ln`, `log2`, `log10`, `pow` and `cbrt` wrap the `libm` crate, pinned at `=0.2.16`; a version bump is a golden change. `sqrt` is std's, which is correctly rounded.
 - **Fast approximations:** `fast_cos_sin` and `fast_atan2` port Box2D v3's approximations (MIT). Tested error bounds: 1.62e-3, and 2.77e-5 rad.
 - **Why:** measured here, std's own transcendentals differ between native and Wasm, so `clippy.toml` bans them in every crate, which keeps replays and goldens stable across machines, architectures and compiler upgrades. Web and native no longer have to match each other (`DECISIONS.md`, "Web and native no longer have to match"), but this rule stays. `xtask`'s `lint_ban` test proves every listed path fires, because clippy silently ignores a path that doesn't resolve.
-- **Tests:** `tests/math_functions.rs`: libm-exact, error bounds, and 17 golden hashes.
+- **Tests:** `tests/math_functions.rs`: libm-exact, error bounds, and 17 golden hashes. `cbrt` (added Nov 10 for track G's OKLab, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q25) has its own two tests: libm-exact and exact on small whole cubes, and a golden hash recorded from the native build. The WebAssembly run of that hash has not been made.
 
 ## Gameplay hash (`hash`)
 

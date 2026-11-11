@@ -29,7 +29,7 @@ disallowed-methods = [
     { path = "f64::ln_1p", reason = "not deterministic across targets" },
     { path = "f64::powf", reason = "use engine_core::math::pow" },
     { path = "f64::powi", reason = "multiply, or use engine_core::math::pow" },
-    { path = "f64::cbrt", reason = "not deterministic across targets" },
+    { path = "f64::cbrt", reason = "use engine_core::math::cbrt" },
     { path = "f64::hypot", reason = "use engine_core::math::sqrt(x * x + y * y)" },
     { path = "f32::sin", reason = "use engine_core::math (f64)" },
     { path = "f32::cos", reason = "use engine_core::math (f64)" },
@@ -55,6 +55,6 @@ disallowed-methods = [
     { path = "f32::ln_1p", reason = "not deterministic across targets" },
     { path = "f32::powf", reason = "use engine_core::math (f64)" },
     { path = "f32::powi", reason = "multiply, or use engine_core::math (f64)" },
-    { path = "f32::cbrt", reason = "not deterministic across targets" },
+    { path = "f32::cbrt", reason = "use engine_core::math::cbrt (f64)" },
     { path = "f32::hypot", reason = "not deterministic across targets" },
 ]

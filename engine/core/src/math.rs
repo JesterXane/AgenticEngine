@@ -77,6 +77,11 @@ pub fn pow(x: f64, y: f64) -> f64 {
     libm::pow(x, y)
 }
 
+/// Cube root, of a number of either sign.
+pub fn cbrt(x: f64) -> f64 {
+    libm::cbrt(x)
+}
+
 /// Square root, correctly rounded.
 pub fn sqrt(x: f64) -> f64 {
     x.sqrt()

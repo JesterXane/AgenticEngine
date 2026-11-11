@@ -16,11 +16,13 @@
 //! - [`comfy`]: what ComfyUI's HTTP API takes and answers, as text. No network here.
 //! - [`provenance`]: an asset's append-only log, and the list of model files with their licences.
 //! - [`sheet`]: a contact sheet's tiles, marks, tally and page. The server is xtask's.
+//! - [`color`]: OKLab and the ΔEOK distance, for the critics.
 //!
 //! Read by tools and tests only, never at runtime.
 
 pub mod bible;
 pub mod check;
+pub mod color;
 pub mod comfy;
 pub mod doc;
 pub mod job;
