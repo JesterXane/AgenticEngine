@@ -181,7 +181,21 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **What it made:** 284 opaque PNGs in `art/variants/`, 467 MB, none committed (the folder is ignored). Every recipe's folder has its provenance log with one `generated` event per file.
 - **Counts:** the turkey recipes ran on first-guess budgets and made 15, 49, 18 and 21 variants. The other sixteen ran on budgets of twelve times the measured time per image and made 9 to 12 each.
 - **Measured speed at about one megapixel, after the model is loaded:** klein base about 17 s an image, klein distilled about 2 s, SD 3.5 Large about 12.5 s, SD 3.5 Medium about 6.7 s. Each run's first image also pays the model's load.
-- **Not judged:** nobody has scored these. The owner scores them blind on the contact sheet, which isn't built yet. Two first variants of the turkey were shown to the owner with their models named, before the blind sheet existed.
+- **Scored** (Nov 10): the owner scored all five blind sheets with `cargo xtask asset-sheet`, 204 tiles, 51 from each model. The marks are in the twenty provenance logs, 204 `shown` events and 200 of the owner's (56 keeps, 144 rejects); no notes were written. Kept of shown, read back from the logs:
+
+  | Subject (shown per model) | klein base | klein distilled | SD 3.5 Large | SD 3.5 Medium |
+  | --- | --- | --- | --- | --- |
+  | Turkey (12) | 0 | 0 | 3 | 1 |
+  | Deer (10) | 0 | 9 | 10 | 0 |
+  | Kettle (9) | 2 | 3 | 3 | 0 |
+  | Trencher (10) | 0 | 1 | 1 | 2 |
+  | Woods (10) | 7 | 5 | 2 | 7 |
+  | **All (51)** | **9** | **18** | **19** | **10** |
+
+  Rejected of 51: 41, 32, 32, 39. Left unmarked: 1, 1, 0, 2.
+- **What the numbers can carry** (my reading): with 9 to 12 tiles a cell, a gap of one or two keeps is noise. The gaps that are not noise are the deer (19 of 20 kept from klein distilled and SD 3.5 Large, none of 20 from the other two), the turkey (none of 24 kept from either klein model) and the woods (SD 3.5 Large kept least). Only 4 of 40 trenchers and 8 of 36 kettles were kept from any model, which points at those prompts or subjects more than at a model. The scores say which images the owner liked, not why: no notes were written.
+- **Two caveats:** two first variants of the turkey were shown to the owner with their models named before the blind sheet existed, and both were on the turkey sheet. And a builder's screenshot of the turkey sheet was taken before scoring; the page names no model.
+- **Open:** which model, or which model for which class, production recipes use. SD 3.5 output can't ship until the owner registers with Stability AI.
 
 ## Transparent masters: what was found and tried (Nov 10)
 
