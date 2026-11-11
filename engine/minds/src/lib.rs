@@ -15,6 +15,7 @@
 //! Details: `docs/spec/minds.md`.
 
 pub mod affordances;
+mod choice;
 pub mod data;
 pub mod decisions;
 pub mod entropy;

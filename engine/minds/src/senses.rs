@@ -121,6 +121,15 @@ impl Percepts {
         self.entities[..self.len()].contains(&entity.to_bits())
     }
 
+    /// Percepts holding the first [`MAX_PERCEPTS`] of `percepts`, in the order given.
+    pub fn from_percepts(percepts: impl IntoIterator<Item = Percept>) -> Percepts {
+        let mut kept = Percepts::default();
+        for percept in percepts {
+            kept.push(percept);
+        }
+        kept
+    }
+
     fn clear(&mut self) {
         *self = Percepts::default();
     }
