@@ -61,6 +61,59 @@ Tests: `engine/minds/tests/parts.rs`.
 
 Tests: `engine/minds/tests/entropy.rs`, and `tests/capture.rs` with `--features capture`. The generator is checked against ChaCha20's published keystream for an all-zero key, the values in rand_chacha 0.10.0's own `test_chacha_true_values_a`.
 
+## Data contract, first documents (`engine-minds`, `data`, Phase 0 step 3)
+
+**Decided** Nov 10 (`DECISIONS.md`, "Living Minds data, step 3").
+
+- **One JSON document per asset,** read with `engine_core::json`. The module parses text it is handed; the game's loader decides where files sit.
+- **Every problem at once:** a parse returns all of a document's `DataError`s. Each has the document's name, the path of the value at fault (such as `kinds[2].max`) and a message, and prints as `world: kinds[2].max: ...`.
+
+**`WorldSchema::parse(text)`,** the `world` document:
+
+```json
+{ "kinds": [ { "name": "npc", "max": 1000 }, { "name": "region", "max": 256 } ] }
+```
+
+- A kind has a name and the most entities of that kind the world can hold.
+- `entity_count()` is the total, and `known_entity_bytes()` the size of one NPC's known-entity set, a bit per entity rounded up to whole bytes. The spec's 1,000 NPCs and 256 regions come to 157 bytes.
+- **Open:** a kind's properties, asked at the first step that needs one.
+
+**`FeelingsSchema::parse(text)`,** the `feelings` document. The game names its drives, moods and traits, up to 8, 8 and 16 (`MAX_DRIVES`, `MAX_MOODS`, `MAX_TRAITS`):
+
+```json
+{
+  "drives": [ { "name": "fed", "half_life_seconds": 21600 } ],
+  "moods":  [ { "name": "irritated", "rate_per_second": 0.001 } ],
+  "traits": [ "patient", "fussy" ]
+}
+```
+
+- **A drive** is how satisfied it is, from 0 to 1, fading toward 0.
+- **A mood** is how strongly it is felt, from 0 to 1, fading toward 0.
+- **A trait** is how much of it an NPC has, from 0 to 1. It doesn't fade.
+- **A rate** is given as `half_life_seconds` (above 0) or as `rate_per_second`, the λ in the spec's `v × e^(−λΔt)` (0 or more, where 0 never fades). Giving both, or neither, is an error. A half-life becomes λ = ln 2 ÷ half-life.
+- `drive(name)`, `mood(name)` and `trait_index(name)` give a name's place in the mind block, which is its place in the document.
+
+**`Personalities::parse(text, &feelings)`,** the `personalities` document:
+
+```json
+{ "classes": [ { "name": "villager", "traits": { "patient": [0.2, 0.9], "fussy": [0, 0.5] } } ] }
+```
+
+- A class gives every trait its lowest and highest value, and a spawned NPC draws uniformly between them (the drawing comes with the feelings part, step 4).
+- A class that leaves a trait out is an error naming the class and the trait.
+- **No NPC is authored one by one.** An NPC that has to be reliably one way gets a class of its own with narrow ranges, down to a single value.
+- `ranges` are in the feelings document's trait order, whatever order the class wrote them in.
+
+**My judgment, not asked:**
+- **Field names** and each document's exact shape.
+- **Names:** one name can't be used twice across drives, moods and traits together, since later documents will name one by its name alone. A name can't be empty.
+- **Strictness:** an unknown key and a key written twice are errors, so a typo says so. `drives`, `moods`, `traits`, `kinds` and `classes` have to be present; the first three may be empty lists.
+- **Limits:** a kind's `max` is a whole number from 1 to 4,294,967,295.
+- **Which affordances satisfy a drive** isn't in the feelings document. It comes with the affordance data, step 9.
+
+Tests: `engine/minds/tests/data.rs`.
+
 ## Burn (`engine-minds-nn`, Phase 0 step 1)
 
 **Decided:** Burn `=0.22.1`, with default features off.

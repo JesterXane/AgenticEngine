@@ -14,6 +14,7 @@
 //! The design is the Living Minds spec, <https://claude.ai/artifact/W8QSgYd3GyWzWKi18WDSZr>.
 //! Details: `docs/spec/minds.md`.
 
+pub mod data;
 pub mod entropy;
 mod part;
 
