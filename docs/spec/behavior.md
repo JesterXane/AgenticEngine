@@ -1,6 +1,6 @@
 # Behavior (`engine/behavior`, crate `engine-behavior`)
 
-Layer 7 of the architecture in `SPEC.md`. Track G: M11 behavior, and M12 pathfinding in its `path` module. M13, perception and flocking, is wave 2 and not built. Design questions and sources: `docs/design/g-collision-behavior-paths.md` (M11-Q1 to Q10, M12-Q1 to Q10).
+Layer 7 of the architecture in `SPEC.md`. Track G: M11 behavior, M12 pathfinding in its `path` module, and M13 perception and flocking, which is being built (its section below says how far). Design questions and sources: `docs/design/g-collision-behavior-paths.md` (M11-Q1 to Q10, M12-Q1 to Q10) and `docs/design/g-projectiles-perception.md` (M13-Q1 to Q14, sources [P1] to [P24]).
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G, M8 collision, M11 behavior and M12 pathfinding". The modules are written test-first. Their tests haven't run yet: track G tests wait until 3b-GI is code complete.
 
@@ -65,6 +65,37 @@ Tests: `tests/build.rs`, `tick.rs`, `utility.rs`, `random.rs`, `decorators.rs`, 
 - The change log is never trimmed.
 
 Tests: `tests/path_grid.rs`, `astar.rs` (equals Dijkstra on 5,000 seeded grids; two queues agree; a path golden is not recorded yet), `smooth.rs`, `stamps.rs`, `follow.rs`, and `path_replay.rs` (31 walkers and a door shut at step 300, 900 steps; its golden is not recorded yet).
+
+## Perception and flocking (`sense`, M13)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", the M13 part, which accepted every recommendation of `docs/design/g-projectiles-perception.md`. Scent and wind were added on Nov 10 ("Track G, the model test's content, M15's tests, and three of the game's open points"), with how wind is modelled and shown left to be asked. State lives in the game's entities as plain values, and becomes ECS components through a glue crate ("Track G resumes after the ECS merge", Nov 10), so nothing here uses the ECS.
+
+The steps are the design document's (7 to 14). Each is written test-first. **None of M13's tests has been run.**
+
+### Sight (step 7, M13-Q2 and Q12)
+
+- **`SightSettings { zones }`** is an animal kind's sight: a list of `SightZone { range, half_angle, rate }`. The decided shape is a short all-round circle, a main cone and a long narrow cone, which is three zones.
+    - `range` is in world units, and a target exactly at the range is inside.
+    - `half_angle` is in radians from the facing direction. `PI` or more is all round.
+    - `rate` is awareness gained per second from a fully visible target whose factors are 1.
+- **`see(&Eye { pos, facing }, &Target { pos, movement, posture, visible })`** returns `Option<Sighting { rate, distance, direction, zone }>`.
+    - The rate is the zone's rate × `movement` × `posture` × `visible`. The game supplies the two factors per target; `visible` is the fraction of the target that scenery leaves showing.
+    - `Target::plain(pos)` has all three at 1.
+    - `reach()` is the longest range, so a game can skip targets beyond it.
+- **`Stagger { every, seed }`** spreads a sense's checks over the steps: `due(entity, step)` is true when `step mod every` equals `hash1(entity, seed) mod every`. `elapsed(dt)` is the time one check stands for (`every × dt`), which a rate is applied over. `every` is a setting per sense.
+
+**Mine, not asked** (implementation choices inside the decision):
+- Zones are a list, not three named fields, so a kind with one cone or with four zones needs no other type.
+- Where zones overlap, the highest rate counts, and equal rates name the earlier zone.
+- A cone is tested by comparing the cosine of the angle (a dot product) with `engine_core::math::cos(half_angle)`, so no inverse trig is used.
+- The facing may be any length. With a zero facing only all-round zones see.
+- A target on the eye is inside every zone that reaches it, at distance 0 with a zero direction.
+- `visible` is clamped to 1 from above. A factor or fraction that is 0, negative or NaN gives no sighting, and a sighting's rate is always above 0.
+- `Stagger`'s `every` of 0 means every step, as 1 does.
+
+**Not built: the three occlusion rays** (M13-Q3 C). They need `Solids::cast` and the optional height span on solids, which are M9's step 3 in `engine-physics`, and `Vec3`, M9's step 0 in `engine-core`. Neither is in this branch, and neither crate is M13's to change. Until they arrive the game passes `visible` itself. The test owed with them: three-ray fractions behind a fence of known height.
+
+Tests: `tests/sight.rs`.
 
 ## Open
 

@@ -8,10 +8,14 @@
 //!   with `hash3`; ties go to the earlier child.
 //! - **M12 pathfinding:** the [`path`] module.
 //!
+//! Decided Nov 9 (`DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13"):
+//! - **M13 perception:** the [`sense`] module.
+//!
 //! Details: `docs/spec/behavior.md`.
 
 mod node;
 pub mod path;
+pub mod sense;
 mod tree;
 
 pub use node::{
