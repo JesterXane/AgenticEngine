@@ -167,7 +167,8 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **Known weakness, from the report:** ComfyUI's node feeds these models un-normalised pixels at a fixed 1024, where the models' authors normalise; an open change request upstream says the masks are less accurate than the models can give. Not measured here.
 - **Painting transparency directly:** the report found nothing for Stable Diffusion 3.5. For FLUX.2 klein base 4B it found one Apache 2.0 extractor (`trmz/flux2-klein-alpha`) that claims to keep shadows and soft edges, but ComfyUI v0.44.0 can't load its 4-channel VAE without a third-party node pack that has no licence. Not tried.
 - **Ruled out by licence, per the report:** BRIA's RMBG models (non-commercial), Qwen-Image 2.1 (non-commercial), and ComfyUI's hosted removal nodes (need an account and paid API).
-- **Not done:** no template in harvest-1621 makes a transparent image yet; that waits on the owner's choice. Edge colour clean-up, and adding a shadow back in the engine, are untried.
+- **Chosen** (Nov 10, `DECISIONS.md`, "Track G, M15 transparent masters are cut out with BiRefNet"): the general BiRefNet model. harvest-1621's `art/templates/` now has a `-cutout` twin of each of the four templates, with the removal step between the decode and the save, and `birefnet.safetensors` is in its weights list. Each twin made one RGBA turkey at 1024 by 1024 through `asset-run`: klein base in 25.7 s, klein distilled in 8.4 s, SD 3.5 Large in 20.5 s, SD 3.5 Medium in 12.9 s, each including its first load.
+- **Not done:** edge colour clean-up, painting on a mid-tone backdrop, and adding a shadow back in the engine are untried. The model test's 284 variants are opaque; they were made before the twins existed.
 
 ## The HTTP client (`xtask/src/http.rs`, wave 2)
 
