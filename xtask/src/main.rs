@@ -15,6 +15,7 @@ mod itch_page;
 mod lint_ban;
 mod look_art;
 mod pack;
+mod pixel_art;
 mod safari;
 mod sha256;
 mod sheet;
@@ -124,6 +125,8 @@ enum Task {
     },
     /// [`look_art::run`]: the look test's art, painted and packed.
     GenLookArt,
+    /// [`pixel_art::run`]: the pixel-camera example's masters reduced to pixel art.
+    GenPixelArt,
     /// The timing harness: `look-test-bench` in release with these arguments.
     Bench(Vec<String>),
     /// `ecs-compare` in release with these arguments (`DECISIONS.md`, "ECS benchmarks").
@@ -140,7 +143,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open]";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] |                     cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open]";
 
 fn parse_task(args: &[String]) -> Result<Task, String> {
     match args {
@@ -203,6 +206,7 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
             })
         }
         [task] if task == "gen-look-art" => Ok(Task::GenLookArt),
+        [task] if task == "gen-pixel-art" => Ok(Task::GenPixelArt),
         [task, rest @ ..] if task == "bench" => Ok(Task::Bench(rest.to_vec())),
         [task, rest @ ..] if task == "bench-ecs" => Ok(Task::BenchEcs(rest.to_vec())),
         [task] if task == "package-itch" => Ok(Task::PackageItch),
@@ -931,6 +935,23 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(Task::GenPixelArt) => {
+            let root = root();
+            let (masters, out) = (
+                root.join(pixel_art::MASTERS_DIR),
+                root.join(pixel_art::OUT_DIR),
+            );
+            match pixel_art::run(&masters, &out) {
+                Ok(files) => {
+                    eprintln!("Made the pixel-camera art: {}.", files.join(", "));
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("FAILED: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Task::PackAtlas { manifest, out }) => {
             match pack::run(std::path::Path::new(&manifest), std::path::Path::new(&out)) {
                 Ok(files) => {
@@ -1001,6 +1022,7 @@ mod tests {
         );
         assert!(args(&["pack-atlas", "art/hero.atlas"]).is_err());
         assert_eq!(args(&["gen-look-art"]), Ok(Task::GenLookArt));
+        assert_eq!(args(&["gen-pixel-art"]), Ok(Task::GenPixelArt));
         assert_eq!(
             args(&["bench", "--floor", "deck", "--save"]),
             Ok(Task::Bench(vec![

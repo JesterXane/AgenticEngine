@@ -1,0 +1,262 @@
+format = 1
+asset = "stone-wall"
+recipe_hash = "171b50403c559531"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "pixel-camera"
+format = 1
+hash = "2b45d678faedb20a"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 0
+file = "v000.png"
+sha256 = "c7515aaab7335bb5686e33dbf73e942b2277ada49e868f728285f4f89bb7297b"
+seed = "16908203629472579605"
+gpu_seconds = 14.395
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of mossy blue grey stone bricks, flat front view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 1
+file = "v001.png"
+sha256 = "9b0c0371f2200486a0f377bf292344508bf4f61eddb31fa669a9eff5efbee115"
+seed = "12799842038417662941"
+gpu_seconds = 11.959
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of mossy blue grey stone bricks, flat front view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 2
+file = "v002.png"
+sha256 = "d5d8d55a247d35293693eebe1d7ef9c906355e2a6cb12791a62f34c7a4272379"
+seed = "17618968340489745412"
+gpu_seconds = 11.94
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of mossy blue grey stone bricks, flat front view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 3
+file = "v003.png"
+sha256 = "e297b9a1eae6ba699be8c29f01789724102d1dc5235437884399be333b46b092"
+seed = "689331095576066288"
+gpu_seconds = 11.952
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of mossy blue grey stone bricks, flat front view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 4
+file = "v004.png"
+sha256 = "6e5cff8e4881a9103e67c3654768f00d1d33e3547cb4f40b24df7c656f555532"
+seed = "17581629487945408466"
+gpu_seconds = 11.957
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of mossy blue grey stone bricks, flat front view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 5
+file = "v005.png"
+sha256 = "7a7ed99761ee6288711b0f0e55f906a81d248b53a05fb122b8b4de2e6de77174"
+seed = "16500619203230054260"
+gpu_seconds = 11.971
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of mossy blue grey stone bricks, flat front view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 6
+file = "v006.png"
+sha256 = "528db496d0891710305c319366be2406afedef90c5c9bee77dc788bf339ae6cd"
+seed = "7055293787293019177"
+gpu_seconds = 11.967
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of mossy blue grey stone bricks, flat front view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 7
+file = "v007.png"
+sha256 = "218028553c1b955ba8000ba8ca2b744ed8c22830fecfaf91255a114f6c6f6261"
+seed = "6773518857044894703"
+gpu_seconds = 11.96
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of mossy blue grey stone bricks, flat front view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 8
+file = "v008.png"
+sha256 = "7593618df5b756d24fc346931440f8ac97b02a09dde6d98ef9345291f1799245"
+seed = "16135711078852696512"
+gpu_seconds = 11.961
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of mossy blue grey stone bricks, flat front view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 0
+tile = 16
+sheet = "gate"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-11"
+variant = 0
+sheet = "gate"
+master = "stone-wall-1.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 1
+tile = 17
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 2
+tile = 18
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 3
+tile = 19
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 4
+tile = 20
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 5
+tile = 21
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 6
+tile = 22
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 7
+tile = 23
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 8
+tile = 24
+sheet = "gate"

@@ -1,0 +1,235 @@
+format = 1
+asset = "lamplighter"
+recipe_hash = "c0d94e35d93676ff"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "pixel-camera"
+format = 1
+hash = "2b45d678faedb20a"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 0
+file = "v000.png"
+sha256 = "eca198bd102168901d51788774a672849a331a13574f090e7ac5480d12d0cef5"
+seed = "1973441178689758299"
+gpu_seconds = 21.656
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of a small lamplighter in a hooded moss green cloak holding a long brass pole, full body, side view facing right, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 1
+file = "v001.png"
+sha256 = "868372b015f92d24a2ecd302f3f2ca14394c681c39db0eb9585ae6785b6fb529"
+seed = "2671887754157133674"
+gpu_seconds = 12.905
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of a small lamplighter in a hooded moss green cloak holding a long brass pole, full body, side view facing right, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 2
+file = "v002.png"
+sha256 = "ac33880b3658a0242596f0a90363cb9c03abaaf80374a86728a97758d5ff12ed"
+seed = "2717338746483842378"
+gpu_seconds = 12.826
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of a small lamplighter in a hooded moss green cloak holding a long brass pole, full body, side view facing right, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 3
+file = "v003.png"
+sha256 = "ffeec76292798852ba634fa7af574e532a5c5ee976f6e4b97dd2babba6bc7d13"
+seed = "11743546548532504464"
+gpu_seconds = 12.795
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of a small lamplighter in a hooded moss green cloak holding a long brass pole, full body, side view facing right, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 4
+file = "v004.png"
+sha256 = "f382e65cea8657950044d52cf60c7407d8f400b19a53235891887afbfe28e6d2"
+seed = "13852421187382810366"
+gpu_seconds = 12.733
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of a small lamplighter in a hooded moss green cloak holding a long brass pole, full body, side view facing right, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 5
+file = "v005.png"
+sha256 = "41fb4f804a95a12a56b6616df4548105da9456c177be2dabc58d4766677a9e6c"
+seed = "9237514568624619997"
+gpu_seconds = 12.311
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of a small lamplighter in a hooded moss green cloak holding a long brass pole, full body, side view facing right, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 6
+file = "v006.png"
+sha256 = "e0cfbe5bf6aca3eb5b3afc3b684addd74efde4f461fe008776b55876dc2efc64"
+seed = "18094337609326638653"
+gpu_seconds = 12.323
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of a small lamplighter in a hooded moss green cloak holding a long brass pole, full body, side view facing right, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 7
+file = "v007.png"
+sha256 = "3333320f4cb24d66f5a96820a6693f8d3e871c067c067e014fa18a1e4f556c47"
+seed = "5310099954796355619"
+gpu_seconds = 12.357
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of a small lamplighter in a hooded moss green cloak holding a long brass pole, full body, side view facing right, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 0
+tile = 0
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 1
+tile = 1
+sheet = "gate"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-11"
+variant = 1
+sheet = "gate"
+master = "lamplighter-1.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 2
+tile = 2
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 3
+tile = 3
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 4
+tile = 4
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 5
+tile = 5
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 6
+tile = 6
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 7
+tile = 7
+sheet = "gate"

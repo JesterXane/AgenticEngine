@@ -1,0 +1,235 @@
+format = 1
+asset = "street-lantern"
+recipe_hash = "3fe773238e4633f4"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "pixel-camera"
+format = 1
+hash = "2b45d678faedb20a"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 0
+file = "v000.png"
+sha256 = "4e6c026be918f941742020a1f1a01c12711c092ea6e036e9ef1720bcfe29de8b"
+seed = "15147482041823777355"
+gpu_seconds = 16.112
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of an iron street lantern on a tall post, warm glowing yellow glass, side view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 1
+file = "v001.png"
+sha256 = "103d5250646760403335f44cb3f15d9f8438db836aa72bb5dfa36378bf54619f"
+seed = "12645980321282896598"
+gpu_seconds = 12.241
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of an iron street lantern on a tall post, warm glowing yellow glass, side view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 2
+file = "v002.png"
+sha256 = "a8f7cb07eb64a56165e8b959dbf263f5f84535e97191e02446a97cd59a4aac9b"
+seed = "10143028702143004820"
+gpu_seconds = 12.247
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of an iron street lantern on a tall post, warm glowing yellow glass, side view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 3
+file = "v003.png"
+sha256 = "e0f8ff478499b77ed353637fd38e1e75cf72cc7a561dd8687ca815b9e97d3928"
+seed = "17233283965666563921"
+gpu_seconds = 12.22
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of an iron street lantern on a tall post, warm glowing yellow glass, side view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 4
+file = "v004.png"
+sha256 = "4d3f64a766087d0fe86c544ab1622f8ca3d28e74c1603177279376a0afd5f934"
+seed = "6257034874311622576"
+gpu_seconds = 12.249
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of an iron street lantern on a tall post, warm glowing yellow glass, side view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 5
+file = "v005.png"
+sha256 = "b84489db26f44c41ece94451e11f50be2a780dc5dacf7710c99ed447d7f81938"
+seed = "5720992663124925574"
+gpu_seconds = 12.231
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of an iron street lantern on a tall post, warm glowing yellow glass, side view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 6
+file = "v006.png"
+sha256 = "fb7417b9e493bf020eac183fea5000c411554768f7e092afc9a963d6b44e87a4"
+seed = "7898675434202296737"
+gpu_seconds = 12.257
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of an iron street lantern on a tall post, warm glowing yellow glass, side view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 7
+file = "v007.png"
+sha256 = "88e737c61ccf5b6a2224b0921788e67466885308c483f994a24113255404dcee"
+seed = "5469630494580404713"
+gpu_seconds = 12.264
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "0303e0979a8b83a2c628d9a81bae46d74241dfc874a0a388393cb8705481230e"
+prompt = "pixel art game sprite of an iron street lantern on a tall post, warm glowing yellow glass, side view, 16-bit style, limited palette, flat colours, crisp hard pixel edges, on a plain light grey backdrop"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 0
+tile = 8
+sheet = "gate"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-11"
+variant = 0
+sheet = "gate"
+master = "street-lantern-1.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 1
+tile = 9
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 2
+tile = 10
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 3
+tile = 11
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 4
+tile = 12
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 5
+tile = 13
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 6
+tile = 14
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 7
+tile = 15
+sheet = "gate"

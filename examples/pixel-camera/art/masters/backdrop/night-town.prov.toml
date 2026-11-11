@@ -1,0 +1,262 @@
+format = 1
+asset = "night-town"
+recipe_hash = "de3710bd1612eb9b"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "pixel-camera"
+format = 1
+hash = "2b45d678faedb20a"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 0
+file = "v000.png"
+sha256 = "09ee8a51d40e0d915486c0e08bf200eb8bba2588660ffde130f6be1e71686faf"
+seed = "7088232209479776890"
+gpu_seconds = 14.17
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art night scene of a distant hillside town with warm lit windows under a deep blue starry sky, wide landscape, 16-bit style, limited palette, flat colours, crisp hard pixel edges"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 1
+file = "v001.png"
+sha256 = "19c69e40fc5f7e27f86deaaee6f2736bec255abb1debc5600616950c67674b53"
+seed = "150548892063401809"
+gpu_seconds = 11.743
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art night scene of a distant hillside town with warm lit windows under a deep blue starry sky, wide landscape, 16-bit style, limited palette, flat colours, crisp hard pixel edges"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 2
+file = "v002.png"
+sha256 = "a42db94481e7ce410b7f1bd81137ef8f62baed5766cb2faca190bcad9e5e968c"
+seed = "17631242083272945323"
+gpu_seconds = 11.749
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art night scene of a distant hillside town with warm lit windows under a deep blue starry sky, wide landscape, 16-bit style, limited palette, flat colours, crisp hard pixel edges"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 3
+file = "v003.png"
+sha256 = "3007bf9b594728b1b191375734e492cb09e19eace4207baba949e7adec1e5cc8"
+seed = "12281690601382113182"
+gpu_seconds = 11.777
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art night scene of a distant hillside town with warm lit windows under a deep blue starry sky, wide landscape, 16-bit style, limited palette, flat colours, crisp hard pixel edges"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 4
+file = "v004.png"
+sha256 = "ac718b3114b3f44932e00c26336730d7865d9fc03b3c312281c3f7310095b12b"
+seed = "15705160958417460278"
+gpu_seconds = 11.754
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art night scene of a distant hillside town with warm lit windows under a deep blue starry sky, wide landscape, 16-bit style, limited palette, flat colours, crisp hard pixel edges"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 5
+file = "v005.png"
+sha256 = "5716e4db772cc99ba215e84f32663cf7ad4decbc7cb2cc8c32bf9f3cc76d99f1"
+seed = "16778783132202962993"
+gpu_seconds = 11.767
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art night scene of a distant hillside town with warm lit windows under a deep blue starry sky, wide landscape, 16-bit style, limited palette, flat colours, crisp hard pixel edges"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 6
+file = "v006.png"
+sha256 = "f06776ba28783cebfd324e905e7f96fea9b743d4a3cc174418560b96bb869344"
+seed = "3501417450108453437"
+gpu_seconds = 11.759
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art night scene of a distant hillside town with warm lit windows under a deep blue starry sky, wide landscape, 16-bit style, limited palette, flat colours, crisp hard pixel edges"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 7
+file = "v007.png"
+sha256 = "6ee526566c97b7aa2392c071310063c709c5cdf7302b22cf08bc4cb4bd5ec976"
+seed = "18136211481218479407"
+gpu_seconds = 11.767
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art night scene of a distant hillside town with warm lit windows under a deep blue starry sky, wide landscape, 16-bit style, limited palette, flat colours, crisp hard pixel edges"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-11"
+variant = 8
+file = "v008.png"
+sha256 = "181332a2e76deb8d609618760cbc3fbbdcd043f921bcc188b5f9e42e4e7a7087"
+seed = "11172399560134970825"
+gpu_seconds = 11.751
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art night scene of a distant hillside town with warm lit windows under a deep blue starry sky, wide landscape, 16-bit style, limited palette, flat colours, crisp hard pixel edges"
+negative = "photograph, 3d render, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 0
+tile = 25
+sheet = "gate"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-11"
+variant = 0
+sheet = "gate"
+master = "night-town-1.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 1
+tile = 26
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 2
+tile = 27
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 3
+tile = 28
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 4
+tile = 29
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 5
+tile = 30
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 6
+tile = 31
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 7
+tile = 32
+sheet = "gate"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-11"
+variant = 8
+tile = 33
+sheet = "gate"
