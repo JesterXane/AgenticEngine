@@ -173,6 +173,35 @@ Source: Craig Reynolds, "Steering Behaviors For Autonomous Characters", GDC 1999
 
 Tests: `tests/steer.rs`.
 
+### Neighbours, flocks and herds (`steer`, step 11, M13-Q6 D and Q14 A)
+
+Sources, each opened again on Nov 11 while building: Craig Reynolds, "Boids", https://www.red3d.com/cwr/boids/ ([P1]); his steering paper ([P2], above); Ballerini et al., "Interaction ruling animal collective behavior depends on topological rather than metric distance", PNAS 2008, https://pmc.ncbi.nlm.nih.gov/articles/PMC2234121 ([P19]).
+
+- **`engine-behavior` now depends on `engine-physics`** (M13-Q14 A), for the actor grid.
+- **`nearest(&grid, mask, me, pos, radius, k, lookup)`** returns the `k` nearest actors within `radius`, as `Neighbor { key, boid, distance }`, nearest first, with equal distances in key order, without `me`. These are topological neighbours: [P19] found each starling "interacts on average with a fixed number of neighbors (six to seven)", and that this keeps a flock together under attack.
+    - The `ActorGrid<K>` narrows the search. The distance is measured to the position `lookup(key)` gives, which is a `Boid { pos, velocity, heading }`.
+    - `STARLING_NEIGHBORS` is 7, the decided default for flocks.
+    - Insertion order and cell size don't change the result. The tests compare it with brute force.
+- **`flock(pos, &vehicle, &neighbors, &FlockSettings)`** returns `Flocking { separation, alignment, cohesion }`, each already weighted, for the budget: `separation` first, then `together()` (alignment plus cohesion) as the "flock" entry.
+    - Separation ([P2]): for each neighbour, the offset from it to the member, normalised and weighted by 1/distance, summed. [P2] says of the weighting: "1/r is just a setting that has worked well, not a fundamental value."
+    - Alignment ([P1]: "steer towards the average heading of local flockmates"): the neighbours' average velocity minus the member's own.
+    - Cohesion ([P1]: "steer to move toward the average position of local flockmates"): the offset from the member to the neighbours' average position.
+    - `FlockSettings { radius, neighbors, personal_space, separation, alignment, cohesion }`, with `nearest(..)` as a shortcut using its radius and count.
+- **`follow_leader(pos, &vehicle, &leader, &LeaderSettings { behind, slowing_distance, clear_ahead, clear_half_width })`** is [P2]'s leader following for herds: arrive at a point behind the leader, and step sideways out of a strip ahead of it. The game says which animal leads, and adds separation from `flock`.
+
+**Mine, not asked:**
+- **`personal_space`:** separation counts only neighbours nearer than this. Without it, separation would never be zero, and under the priority budget it would always take budget from alignment and cohesion.
+- **Cohesion is the plain offset times a weight,** not a seek at full speed, so it eases off as the member nears the centre.
+- **No view angle on the neighbourhood.** [P1]'s has a distance and an angle; the decision was "the k nearest within the radius".
+- **The search box** is the circle's bounding box plus one unit on every side, so a box holding a position exactly on the circle's edge is found. A distance equal to the radius is within it.
+- **`Boid` carries a heading** as well as a velocity, so a leader that has stopped still has a "behind".
+- **The leader's strip:** a follower in it steers sideways at top speed toward the side it is on, and to the leader's `side()` when exactly on its line. A leader with no heading is followed to where it stands.
+- A neighbour on the very same spot adds no separation, having no direction to push in.
+
+**Not built: birds' height** (M13-Q13 A). Flocking is on the floor plane and a bird's height is a curve the game or M6 drives, so there is nothing for this crate to hold.
+
+Tests: `tests/flock.rs`.
+
 ## Open
 
 - **Flow fields:** decided for later (Dijkstra maps, "away" fields). Not built.

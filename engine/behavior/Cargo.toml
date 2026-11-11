@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 engine-core = { path = "../core" }
+# M13's neighbour search uses the actor grid (`DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7,
+# M9 and M13": "engine-behavior depends on engine-physics").
+engine-physics = { path = "../physics" }
 
 [dev-dependencies]
 # Their replay tests keep their entities in ECS worlds (`DECISIONS.md`, "ECS Phase 6, the engine port").
