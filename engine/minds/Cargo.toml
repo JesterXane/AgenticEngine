@@ -1,0 +1,15 @@
+[package]
+name = "engine-minds"
+version = "0.1.0"
+description = "Living Minds: NPC minds a game can use in parts (track G); state, systems and the reference mind, with no neural network"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Its parts are ECS components and system sets, an exception to track G's ECS-free module crates
+# (`DECISIONS.md`, "Living Minds joins track G").
+engine-ecs = { path = "../ecs" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"

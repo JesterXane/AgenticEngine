@@ -1,0 +1,28 @@
+[package]
+name = "engine-minds-nn"
+version = "0.1.0"
+description = "Living Minds' neural networks, their training and dialogue, on Burn (track G)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Approved Nov 10, pinned exactly (`DECISIONS.md`, "Living Minds joins track G"). The spec warns of
+# breaking changes between Burn releases, so only this crate names Burn. `flex` is the pure-Rust
+# CPU backend; the training features wait for the step that trains.
+burn = { version = "=0.22.1", default-features = false, features = ["std", "flex"] }
+
+[features]
+# Burn's GPU backend. Off by default: with it on, a workspace-wide build compiles wgpu with the
+# features Burn asks for as well as the renderer's (`DECISIONS.md`, "Living Minds, Burn's GPU
+# behind a feature").
+gpu = ["burn/wgpu"]
+
+# Burn's `rand` uses getrandom 0.4.3, which refuses to build for wasm32-unknown-unknown until some
+# crate turns on `wasm_js` (getrandom's README, "WebAssembly support"). The engine's web builds
+# already use wasm-bindgen, which is the README's condition for a library doing so.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "=0.4.3", features = ["wasm_js"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
