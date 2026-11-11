@@ -12,6 +12,12 @@ publish.workspace = true
 name = "juice-shots"
 path = "src/shots.rs"
 
+# The flicker prototype (`DECISIONS.md`, "3c step 6, fire lights"): GI shimmer from 1,000 glowing
+# particles, measured.
+[[bin]]
+name = "juice-flicker"
+path = "src/flicker.rs"
+
 [dependencies]
 engine-core = { path = "../../engine/core" }
 engine-host = { path = "../../engine/host" }

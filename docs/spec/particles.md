@@ -164,6 +164,25 @@ always-running slots, and particles in their emitter's space.
 My details within the owner's choices: the 16-point cap, a rope's links and rings, a burst ring
 only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no heads.
 
+## Fire lights (3c step 6)
+
+`DECISIONS.md`, "3c step 6, fire lights".
+
+- **The flicker prototype** (research prototype 2; `examples/juice`, `juice-flicker`): 1,000
+  glowing particles (a fire, GI strength 0.2) in front of a wall that takes GI's light but
+  neither blocks nor gives any (`GiNode::none`), in one GI domain at `GiPreset::Auto`, with a
+  near-dark ambient, under a pan of exactly one device pixel a frame at 60 frames a second. It
+  renders to HDR output (linear `Rgba16Float`, so no 8-bit steps), lets GI settle for 30
+  frames, then follows each wall point across 120 frames and takes its jump at each frame,
+  |Lₜ − (Lₜ₋₁ + Lₜ₊₁) / 2| / Lₜ, which a smooth change (the fire's real drift) doesn't make.
+  Points within 14 device pixels plus a particle's size of any particle in the three frames, or
+  under 0.02 of paper white, are left out. The fire is kept under paper white on the wall (0.07
+  to 0.92, median 0.16) so HDR output's highlight roll-off can't hide a flicker.
+- **Result on the RTX 5070 Ti** (Nov 11): 57,334,833 samples, median 0.000%, 99th percentile
+  0.728%, worst 2.980%, against the bars of 1% and 3%: **pass**, so the injection stays as it is
+  (no smoothing over time, no larger splats). The median is 0 because most frame-to-frame
+  changes are under a 16-bit float's step (about 0.1%). Not measured on other GPUs or WebGL2.
+
 ## Drawing (step 2)
 
 - **`Visual::Particles(Emitter)`**, a node's visual: its particles in its space. Batching gives one
