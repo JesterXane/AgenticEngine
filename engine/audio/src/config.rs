@@ -6,6 +6,7 @@
 //! Ties keep declaration order.
 
 use crate::gain::Gain;
+use crate::music::{MOST_STEMS, MusicDesc, MusicId};
 use crate::patch::{Patch, PatchId};
 use std::fmt;
 
@@ -40,6 +41,8 @@ pub struct AudioConfig {
     pub pcm_buffers: u32,
     /// The synth patches a `Play` can name (`crate::patch`).
     pub patches: Vec<Patch>,
+    /// The music players (`crate::music`).
+    pub music: Vec<MusicDesc>,
 }
 
 impl AudioConfig {
@@ -52,6 +55,7 @@ impl AudioConfig {
             pcm_arena_bytes: 0,
             pcm_buffers: 256,
             patches: Vec::new(),
+            music: Vec::new(),
         }
     }
 
@@ -312,6 +316,11 @@ pub enum ConfigError {
     },
     DuplicateSnapshot(String),
     DuplicatePatch(String),
+    DuplicateMusic(String),
+    UnknownMusicBus {
+        music: String,
+        bus: String,
+    },
     UnknownSnapshotValue {
         snapshot: String,
         value: String,
@@ -340,6 +349,13 @@ impl fmt::Display for ConfigError {
             ConfigError::BadValue { what } => write!(f, "bad value: {what}"),
             ConfigError::DuplicateSnapshot(n) => write!(f, "two snapshots are named {n:?}"),
             ConfigError::DuplicatePatch(n) => write!(f, "two patches are named {n:?}"),
+            ConfigError::DuplicateMusic(n) => write!(f, "two music players are named {n:?}"),
+            ConfigError::UnknownMusicBus { music, bus } => {
+                write!(
+                    f,
+                    "music player {music:?} plays into an unknown bus {bus:?}"
+                )
+            }
             ConfigError::UnknownSnapshotValue { snapshot, value } => {
                 write!(f, "snapshot {snapshot:?} sets {value}, which doesn't exist")
             }
@@ -418,6 +434,8 @@ pub struct Layout {
     pub(crate) pcm_buffers: u32,
     /// The config's patches, checked.
     pub(crate) patches: Vec<Patch>,
+    /// The music players, checked, each with its bus.
+    pub(crate) music: Vec<(MusicDesc, BusId)>,
 }
 
 fn bad(what: String) -> ConfigError {
@@ -599,6 +617,7 @@ impl Layout {
             pcm_arena_samples: config.pcm_arena_bytes / 2,
             pcm_buffers: config.pcm_buffers,
             patches: Vec::new(),
+            music: Vec::new(),
         };
         if config.patches.len() > u16::MAX as usize {
             return Err(ConfigError::TooMany {
@@ -613,6 +632,35 @@ impl Layout {
                 return Err(bad(format!("patch {:?}: {fault}", patch.name)));
             }
             layout.patches.push(patch.clone());
+        }
+        if config.music.len() > u16::MAX as usize {
+            return Err(ConfigError::TooMany {
+                what: "music players".into(),
+            });
+        }
+        for music in &config.music {
+            if layout.music.iter().any(|(m, _)| m.name == music.name) {
+                return Err(ConfigError::DuplicateMusic(music.name.clone()));
+            }
+            let bus = layout
+                .bus(&music.bus)
+                .map_err(|_| ConfigError::UnknownMusicBus {
+                    music: music.name.clone(),
+                    bus: music.bus.clone(),
+                })?;
+            if music.stems == 0 || music.stems > MOST_STEMS {
+                return Err(bad(format!(
+                    "music player {:?}: {} stems (1 to {MOST_STEMS})",
+                    music.name, music.stems
+                )));
+            }
+            if !(music.ring_seconds.is_finite() && music.ring_seconds > 0.0) {
+                return Err(bad(format!(
+                    "music player {:?}: a ring of {} s",
+                    music.name, music.ring_seconds
+                )));
+            }
+            layout.music.push((music.clone(), bus));
         }
         for snapshot in &config.snapshots {
             if layout.snapshot_names.contains(&snapshot.name) {
@@ -757,6 +805,30 @@ impl Layout {
             .position(|p| p.name == name)
             .map(|i| PatchId(i as u16))
             .ok_or_else(|| UnknownName(format!("no patch named {name:?}")))
+    }
+
+    /// A music player by its name.
+    pub fn music(&self, name: &str) -> Result<MusicId, UnknownName> {
+        self.music
+            .iter()
+            .position(|(m, _)| m.name == name)
+            .map(|i| MusicId(i as u16))
+            .ok_or_else(|| UnknownName(format!("no music player named {name:?}")))
+    }
+
+    pub fn music_count(&self) -> usize {
+        self.music.len()
+    }
+
+    /// A music player's stems. Panics on an id that is out of range.
+    pub fn music_stems(&self, music: MusicId) -> u32 {
+        self.music[music.0 as usize].0.stems
+    }
+
+    /// How many frames a music player's ring holds at a sample rate. Panics on an id that is
+    /// out of range.
+    pub fn music_ring_frames(&self, music: MusicId, sample_rate: u32) -> u64 {
+        self.music[music.0 as usize].0.ring_frames(sample_rate)
     }
 
     pub fn patch_count(&self) -> usize {

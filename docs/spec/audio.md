@@ -144,3 +144,29 @@ Mine, not asked:
 - `resample_i16` rounds and clamps (a full-scale input can overshoot between samples).
 
 Tests (written first, not run): `engine/audio/tests/resample.rs`.
+
+## Step 6: music streams
+
+**Decided** (M3C-Q6 (b)): effects are decoded into memory; music is decoded ahead by the game thread into a ring per stream in the graph (2 s by default, a game setting); an underrun plays silence, is counted, and recovers.
+
+- **Players as data:** `AudioConfig::music` lists `MusicDesc`s (name, bus, stems, `ring_seconds`). Each gets a ring of i16 frames in `Graph::new`; a frame is a left and right sample for each stem, so stems share one playhead. `Layout::music`, `music_stems` and `music_ring_frames` look them up.
+- **Stream commands** (applied on arrival, in order, like the PCM commands): `Command::MusicTrack { player, track }` starts a new piece (stops the player, empties the ring, rewinds the playhead, sets the loop and beat grid); `Command::MusicWrite { player, count }` adds samples, which follow it in the queue as a `PcmWrite`'s do (`Sender::music_write`, or `Graph::music_write` for a caller that holds the graph); `Command::MusicEnd { player }` says the stream has ended.
+- **Transport commands** (`Command::Music { when, action }`, timed like any command): `MusicAction::Play` and `MusicAction::Stop { seconds, curve }`.
+- **Underruns:** a playing player whose ring runs dry plays silence and counts one in `Stats::music_underruns`. It makes no click: the player fades out over the last ramp's worth of frames in the ring and back in when frames arrive. The playhead waits, so the beat grid stays on the music. After `MusicEnd` the ring plays out at full level and the player stops, with no underrun.
+- **Feeding:** `MusicFeeder` (game thread) reads a `MusicSource` (decoded i16 frames at the device's rate) ahead and queues them, as far as the ring has room and within a budget of frames a call. It needs how many frames have left the ring: `Graph::music_taken`, or from another thread `MusicMeter` (`Graph::music_meter`), which the graph updates at the end of every block.
+
+Mine, not asked:
+
+- A player's frame format (stems interleaved in one ring) and the 32-stem limit (`MOST_STEMS`, Godot's cap, which the design cites).
+- **`taken` counts every frame that leaves a ring,** played or thrown away, and never resets. So a feeder's "written minus taken" is the ring's fill at every moment, across stops and new tracks.
+- Samples written to a full ring are dropped and counted in `Stats::music_dropped`.
+- The fade around an underrun is as long as the config's ramp (5 ms by default) and linear.
+- `Stop` fades over its `seconds` or the ramp time, whichever is longer, then empties the ring. `FadeCurve::EqualPower` (the default) moves the gain's square as `from^2 cos^2 + to^2 sin^2` of a quarter turn; `Linear` is a straight line. A stop during an underrun ends at once.
+- A new track leaves the player stopped: it plays on the next `Play`.
+- `MusicTrack`'s positions are frames at the device's rate from the first frame fed. In this step the graph uses them only to keep the playhead's position (it wraps from `end` to `start` when looped); the feeder writes the frames in that order.
+- `MusicSource` hands out frames already at the device's rate: decoding and `Resampler` sit behind it.
+- Invalid: a stream or transport command for a player that doesn't exist, a looped track whose end is not after its start, a `MusicWrite` given to `Graph::send` (it has no samples there).
+
+Not built in this step: loop points and crossfaded seams in the feeder, stem gains, crossfades between players, the beat grid's quantized transitions (all step 7); the host's hookup (handing the game a `MusicMeter`, and on the web posting the counts back from the worklet) is `engine-host`'s and the worklet's.
+
+Tests (written first, not run): `engine/audio/tests/music_stream.rs`; the music commands added to the round trip in `commands.rs`; a fifth test in `no_alloc.rs`.

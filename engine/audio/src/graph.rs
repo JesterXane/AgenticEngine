@@ -18,6 +18,7 @@ use crate::command::{Command, CompressorParam, decode};
 use crate::compressor::Compressor;
 use crate::config::{AudioConfig, BusId, ConfigError, Layout, Target};
 use crate::gain::{Gain, Ramp};
+use crate::music::{MusicAction, MusicId, MusicMeter, MusicPlayer, MusicWhen};
 use crate::pan::{balance_matrix, pan_gains};
 use crate::patch::{PatchPlan, PatchState};
 use crate::pcm::{Freed, PcmStore, RECORD_SAMPLES, Reserved};
@@ -46,6 +47,10 @@ pub struct Stats {
     pub stolen: u64,
     /// PCM loads refused because no run of the arena was long enough.
     pub pcm_refused: u64,
+    /// Times a playing music player's ring ran dry (`crate::music`).
+    pub music_underruns: u64,
+    /// Music samples written to a ring that had no room for them.
+    pub music_dropped: u64,
 }
 
 struct Voice {
@@ -136,6 +141,8 @@ pub struct Graph {
     patches: Vec<PatchPlan>,
     /// A patch voice's state, one for each voice slot.
     patch_states: Vec<PatchState>,
+    music: Vec<MusicPlayer>,
+    meter: MusicMeter,
     pending: Vec<Pending>,
     snapshot: Move,
     output: Ramp,
@@ -299,6 +306,18 @@ impl Graph {
             started: 0,
             pcm: PcmStore::new(layout.pcm_arena_samples, layout.pcm_buffers as usize),
             patch_states: vec![PatchState::with_layers(most_layers); 2 * cap],
+            meter: MusicMeter::new(layout.music.len()),
+            music: layout
+                .music
+                .iter()
+                .map(|(desc, bus)| {
+                    MusicPlayer::new(
+                        bus.0,
+                        desc.stems as usize,
+                        desc.ring_frames(sample_rate) as usize,
+                    )
+                })
+                .collect(),
             patches,
             pending: Vec::with_capacity(PENDING_CAPACITY),
             snapshot: Move {
@@ -407,6 +426,13 @@ impl Graph {
             self.apply_pcm(command);
             return;
         }
+        if matches!(
+            command,
+            Command::MusicTrack { .. } | Command::MusicWrite { .. } | Command::MusicEnd { .. }
+        ) {
+            self.apply_stream(command);
+            return;
+        }
         let at = at.unwrap_or(self.frame).max(self.frame);
         if self.pending.len() >= PENDING_CAPACITY {
             self.stats.dropped += 1;
@@ -428,6 +454,9 @@ impl Graph {
                     },
                     _,
                 )) => self.drain_samples(queue, buffer, offset as usize, count as usize),
+                Ok((Command::MusicWrite { player, count }, _)) => {
+                    self.drain_music(queue, player, count as usize)
+                }
                 Ok((command, at)) => self.send(command, at),
                 Err(_) => self.stats.invalid += 1,
             }
@@ -452,6 +481,119 @@ impl Graph {
         }
         if !written {
             self.stats.invalid += 1;
+        }
+    }
+
+    /// Takes the records of samples that follow a `MusicWrite` in the queue into the player's
+    /// ring. Samples the ring has no room for are dropped and counted.
+    fn drain_music(&mut self, queue: &mut Consumer, player: MusicId, count: usize) {
+        let mut done = 0;
+        let mut known = true;
+        while done < count {
+            let Some(record) = queue.pop() else {
+                known = false;
+                break;
+            };
+            let n = (count - done).min(RECORD_SAMPLES);
+            match self.music.get_mut(player.0 as usize) {
+                Some(music) => {
+                    let fitted = music.write_le(&record[..2 * n]);
+                    self.stats.music_dropped += (n - fitted) as u64;
+                }
+                None => known = false,
+            }
+            done += n;
+        }
+        if !known {
+            self.stats.invalid += 1;
+        }
+    }
+
+    /// Adds samples to a music player's ring (frames of a left and right i16 for each stem)
+    /// and returns how many fitted; the rest are dropped and counted in
+    /// `Stats::music_dropped`. This is [`Command::MusicWrite`] for callers that hold the
+    /// graph; an unknown player takes none and counts as invalid.
+    pub fn music_write(&mut self, player: MusicId, samples: &[i16]) -> usize {
+        match self.music.get_mut(player.0 as usize) {
+            Some(music) => {
+                let fitted = music.write(samples);
+                self.stats.music_dropped += (samples.len() - fitted) as u64;
+                fitted
+            }
+            None => {
+                self.stats.invalid += 1;
+                0
+            }
+        }
+    }
+
+    /// Whether a music player is playing (or waiting in an underrun).
+    pub fn music_playing(&self, player: MusicId) -> bool {
+        self.music
+            .get(player.0 as usize)
+            .is_some_and(MusicPlayer::playing)
+    }
+
+    /// Whole frames waiting in a music player's ring.
+    pub fn music_buffered(&self, player: MusicId) -> usize {
+        self.music
+            .get(player.0 as usize)
+            .map_or(0, MusicPlayer::buffered)
+    }
+
+    /// Frames that have left a music player's ring since the graph was built, played or
+    /// thrown away. A feeder subtracts it from what it has written to know the ring's room.
+    pub fn music_taken(&self, player: MusicId) -> u64 {
+        self.music
+            .get(player.0 as usize)
+            .map_or(0, MusicPlayer::taken)
+    }
+
+    /// A music player's playhead in its track, in frames.
+    pub fn music_position(&self, player: MusicId) -> u64 {
+        self.music
+            .get(player.0 as usize)
+            .map_or(0, MusicPlayer::position)
+    }
+
+    /// A handle that reads every player's `music_taken` from another thread.
+    pub fn music_meter(&self) -> MusicMeter {
+        self.meter.clone()
+    }
+
+    fn apply_stream(&mut self, command: Command) {
+        let valid = match command {
+            Command::MusicTrack { player, track } => self
+                .music
+                .get_mut(player.0 as usize)
+                .is_some_and(|music| music.set_track(track)),
+            Command::MusicEnd { player } => self
+                .music
+                .get_mut(player.0 as usize)
+                .map(MusicPlayer::end)
+                .is_some(),
+            // A `MusicWrite` that reaches here came without its samples.
+            _ => false,
+        };
+        if !valid {
+            self.stats.invalid += 1;
+        }
+    }
+
+    fn apply_music(&mut self, action: MusicAction) {
+        let (ramp, rate) = (self.ramp, self.rate);
+        let player = match action {
+            MusicAction::Play { player } | MusicAction::Stop { player, .. } => player,
+        };
+        let Some(music) = self.music.get_mut(player.0 as usize) else {
+            self.stats.invalid += 1;
+            return;
+        };
+        match action {
+            MusicAction::Play { .. } => music.play(ramp),
+            MusicAction::Stop { seconds, curve, .. } => {
+                music.stop(frames(seconds, rate).max(ramp as u64), curve)
+            }
         }
     }
 
@@ -529,6 +671,9 @@ impl Graph {
             from = to;
         }
         self.frame = start + BLOCK_FRAMES as u64;
+        for (i, music) in self.music.iter().enumerate() {
+            self.meter.store(i, music.taken());
+        }
     }
 
     /// Renders frames `from..to` of the current block.
@@ -577,6 +722,12 @@ impl Graph {
                 }
                 *slot = None;
             }
+        }
+
+        for music in &mut self.music {
+            let bus = &mut self.buses[music.bus as usize].samples;
+            let rendered = music.render(bus, from, to, self.ramp);
+            self.stats.music_underruns += rendered.underruns;
         }
 
         let range = 2 * from..2 * to;
@@ -789,6 +940,12 @@ impl Graph {
             | Command::PcmWrite { .. }
             | Command::PcmReady { .. }
             | Command::PcmFree { .. }) => self.apply_pcm(pcm),
+            stream @ (Command::MusicTrack { .. }
+            | Command::MusicWrite { .. }
+            | Command::MusicEnd { .. }) => self.apply_stream(stream),
+            Command::Music { when, action } => match when {
+                MusicWhen::Now => self.apply_music(action),
+            },
         }
     }
 

@@ -3,6 +3,7 @@
 use crate::command::{COMMAND_BYTES, Command, encode};
 use crate::config::BusId;
 use crate::gain::Gain;
+use crate::music::MusicId;
 use crate::pcm::{PCM_CHUNK_SAMPLES, RECORD_SAMPLES};
 use crate::queue::Producer;
 use crate::source::{PcmId, Source, VoiceId};
@@ -90,6 +91,23 @@ impl Sender {
     /// took. Writes must come in order: call again with the rest, at the next offset, once
     /// the graph has drained the queue. A write that waits is not counted as dropped.
     pub fn pcm_write(&mut self, buffer: PcmId, offset: u32, samples: &[i16]) -> usize {
+        self.write_samples(samples, |taken, count| Command::PcmWrite {
+            buffer,
+            offset: offset.wrapping_add(taken as u32),
+            count,
+        })
+    }
+
+    /// Queues as many of `samples` as there is room for, for a music player's ring (frames of
+    /// a left and right sample for each stem), and returns how many it took. A write that
+    /// waits is not counted as dropped.
+    pub fn music_write(&mut self, player: MusicId, samples: &[i16]) -> usize {
+        self.write_samples(samples, |_, count| Command::MusicWrite { player, count })
+    }
+
+    /// Queues samples in chunks, each a command from `header` (given the samples taken so far
+    /// and the chunk's count) followed by its records of samples, all or none.
+    fn write_samples(&mut self, samples: &[i16], header: impl Fn(usize, u16) -> Command) -> usize {
         let mut taken = 0;
         while taken < samples.len() {
             let room = self.producer.free().saturating_sub(1) * RECORD_SAMPLES;
@@ -98,14 +116,7 @@ impl Sender {
                 break;
             }
             let mut records = [[0u8; COMMAND_BYTES]; 1 + PCM_CHUNK_SAMPLES / RECORD_SAMPLES];
-            records[0] = encode(
-                &Command::PcmWrite {
-                    buffer,
-                    offset: offset.wrapping_add(taken as u32),
-                    count: count as u16,
-                },
-                None,
-            );
+            records[0] = encode(&header(taken, count as u16), None);
             let chunk = &samples[taken..taken + count];
             for (record, part) in records[1..].iter_mut().zip(chunk.chunks(RECORD_SAMPLES)) {
                 for (bytes, sample) in record.as_chunks_mut::<2>().0.iter_mut().zip(part) {

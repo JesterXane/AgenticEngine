@@ -11,6 +11,7 @@ pub mod config;
 pub mod gain;
 pub mod graph;
 pub mod lifecycle;
+pub mod music;
 pub mod pan;
 pub mod patch;
 pub mod pcm;
@@ -30,6 +31,10 @@ pub use config::{
 pub use gain::Gain;
 pub use graph::{BLOCK_FRAMES, CHANNELS, Graph, PENDING_CAPACITY, Stats};
 pub use lifecycle::{Action, AudioState, DeviceState, Lifecycle};
+pub use music::{
+    FadeCurve, MOST_STEMS, MusicAction, MusicDesc, MusicFeeder, MusicId, MusicMeter, MusicSource,
+    MusicTrack, MusicWhen,
+};
 pub use pan::{balance_matrix, pan_gains};
 pub use patch::{Filter, Layer, LayerSource, Lfo, LfoTarget, Patch, PatchId};
 pub use pcm::{PCM_CHUNK_SAMPLES, sample_from_i16, sample_to_i16};

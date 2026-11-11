@@ -316,3 +316,65 @@ fn patch_voices_never_allocate() {
     assert_eq!(graph.stats().invalid, 0);
     assert_eq!(sender.dropped(), 0);
 }
+
+/// Part C step 6: feeding a music player's ring through the queue, playing it through an
+/// underrun, stopping it and starting a new track stay allocation-free on the graph's side.
+#[test]
+fn music_streams_never_allocate() {
+    use engine_audio::{FadeCurve, MusicAction, MusicDesc, MusicId, MusicTrack, MusicWhen};
+    let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
+    config.music = vec![
+        MusicDesc::new("score", "master")
+            .stems(2)
+            .ring_seconds(0.05),
+    ];
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let player = MusicId(0);
+    let (producer, mut consumer) = command_queue(1024);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+    let frames: Vec<i16> = (0..4 * 1000).map(|i| (i % 3000) as i16).collect();
+    let music = |action| Command::Music {
+        when: MusicWhen::Now,
+        action,
+    };
+
+    let allocations = counted(|| {
+        for round in 0..4 {
+            sender.send(
+                Command::MusicTrack {
+                    player,
+                    track: MusicTrack::looped(0, 700).grid(120.0, 4, 0),
+                },
+                None,
+            );
+            sender.music_write(player, &frames);
+            sender.send(music(MusicAction::Play { player }), None);
+            for _ in 0..5 {
+                graph.drain(&mut consumer);
+                graph.render(&mut out);
+            }
+            if round % 2 == 0 {
+                sender.music_write(player, &frames);
+                sender.send(Command::MusicEnd { player }, None);
+            } else {
+                sender.send(
+                    music(MusicAction::Stop {
+                        player,
+                        seconds: 0.01,
+                        curve: FadeCurve::EqualPower,
+                    }),
+                    None,
+                );
+            }
+            for _ in 0..5 {
+                graph.drain(&mut consumer);
+                graph.render(&mut out);
+            }
+        }
+    });
+    assert_eq!(allocations, 0, "the music path allocated");
+    assert!(graph.stats().music_underruns > 0, "an underrun ran");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(sender.dropped(), 0);
+}

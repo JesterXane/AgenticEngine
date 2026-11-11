@@ -2,8 +2,9 @@
 
 use engine_audio::{
     AudioConfig, BusDesc, BusId, COMMAND_BYTES, Command, CompressorDesc, CompressorParam,
-    DecodeError, Gain, Graph, PatchId, PcmId, SendId, Sender, SnapshotDesc, SnapshotId, Source,
-    VoiceId, command_queue, decode, encode,
+    DecodeError, FadeCurve, Gain, Graph, MusicAction, MusicId, MusicTrack, MusicWhen, PatchId,
+    PcmId, SendId, Sender, SnapshotDesc, SnapshotId, Source, VoiceId, command_queue, decode,
+    encode,
 };
 use engine_core::ease::Ease;
 #[cfg(target_arch = "wasm32")]
@@ -66,6 +67,39 @@ fn every_command() -> Vec<Command> {
         Command::PcmReady { buffer: PcmId(12) },
         Command::PcmFree {
             buffer: PcmId(u32::MAX),
+        },
+        Command::MusicTrack {
+            player: MusicId(2),
+            track: MusicTrack::looped(4_800, 960_000).grid(96.5, 3, 1_234),
+        },
+        Command::MusicTrack {
+            player: MusicId(0),
+            track: MusicTrack::unlooped().length(u32::MAX),
+        },
+        Command::MusicWrite {
+            player: MusicId(u16::MAX),
+            count: 992,
+        },
+        Command::MusicEnd { player: MusicId(7) },
+        Command::Music {
+            when: MusicWhen::Now,
+            action: MusicAction::Play { player: MusicId(5) },
+        },
+        Command::Music {
+            when: MusicWhen::Now,
+            action: MusicAction::Stop {
+                player: MusicId(5),
+                seconds: 1.5,
+                curve: FadeCurve::EqualPower,
+            },
+        },
+        Command::Music {
+            when: MusicWhen::Now,
+            action: MusicAction::Stop {
+                player: MusicId(6),
+                seconds: 0.0,
+                curve: FadeCurve::Linear,
+            },
         },
         Command::VoiceGain {
             voice: VoiceId(9),
