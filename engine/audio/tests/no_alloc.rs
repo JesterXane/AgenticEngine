@@ -524,3 +524,43 @@ fn looping_pcm_voices_never_allocate() {
     assert_eq!(graph.stats().invalid, 0);
     assert_eq!(sender.dropped(), 0);
 }
+
+/// The report back: writing it on the audio side and reading it into a kept report never
+/// allocate once the report's lists have grown.
+#[test]
+fn reports_never_allocate() {
+    use engine_audio::{PcmId, Report, report_channel};
+    let config = AudioConfig::new(vec![BusDesc::root("master")]);
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let master = graph.layout().root();
+    let (producer, mut consumer) = command_queue(256);
+    let mut sender = Sender::new(producer);
+    let (mut writer, mut reader) = report_channel(0);
+    let mut out = vec![0.0f32; 2 * 441];
+    let mut report = Report::default();
+    // Let the kept report's list grow once.
+    report.ended.reserve(64);
+
+    let mut ended = 0;
+    let allocations = counted(|| {
+        for round in 0..30u32 {
+            // A voice that is refused, and one that plays out.
+            sender.play(Source::Pcm { buffer: PcmId(9) }, master, Gain::UNITY, None);
+            let voice = sender.play(Source::Sine { hz: 300.0 }, master, Gain::UNITY, None);
+            sender.send(Command::Stop { voice }, None);
+            graph.drain(&mut consumer);
+            graph.render(&mut out);
+            graph.report(&mut writer);
+            if round % 3 == 0 {
+                reader.read(&mut report);
+                ended += report.ended.len();
+            }
+        }
+        reader.read(&mut report);
+        ended += report.ended.len();
+    });
+    assert_eq!(allocations, 0, "reporting allocated");
+    assert!(ended >= 58, "{ended} voices reported ended");
+    assert_eq!(report.stats.invalid, 30);
+    assert_eq!(report.ended_lost, 0);
+}

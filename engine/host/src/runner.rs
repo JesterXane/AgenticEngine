@@ -2,6 +2,8 @@
 
 use crate::game::{Config, Game};
 use engine_audio::AudioState;
+#[cfg(not(target_arch = "wasm32"))]
+use engine_audio::Report;
 use engine_platform::input::{ActionMap, InputEvent};
 use engine_platform::timing::{Clock, FixedStep, Frame, Pacer};
 use engine_platform::viewport::{SafeArea, Viewport, fit};
@@ -28,6 +30,9 @@ pub struct Runner<G: Game, C: Clock> {
     audio_tried: bool,
     /// The last audio state reported to the game.
     audio_state: Option<AudioState>,
+    /// The report back from the audio thread, kept so reading it each frame doesn't allocate.
+    #[cfg(not(target_arch = "wasm32"))]
+    audio_report: Report,
 }
 
 impl<G: Game, C: Clock> Runner<G, C> {
@@ -57,6 +62,8 @@ impl<G: Game, C: Clock> Runner<G, C> {
             #[cfg(not(target_arch = "wasm32"))]
             audio_tried: false,
             audio_state: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            audio_report: Report::default(),
         }
     }
 
@@ -170,6 +177,9 @@ impl<G: Game, C: Clock> Runner<G, C> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(audio) = &mut self.audio {
             audio.update();
+            if audio.read_report(&mut self.audio_report) {
+                self.game.audio_report(&self.audio_report);
+            }
         }
         self.report_audio();
         frame

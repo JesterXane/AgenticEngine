@@ -9,9 +9,11 @@
 //! the game thread: it never touches the graph, and it works the same natively, on the web
 //! and in the recording sink.
 //!
-//! The graph tells the game nothing back, so the helper can't know when a voice has ended:
-//! the game calls [`Spatializer::forget`] for voices it knows are over (commands for a voice
-//! that has ended do nothing). Loops out of range keep playing silently (M3E-Q8 (a)).
+//! The helper learns that a voice has ended from the report back (`crate::report`): the game
+//! passes each frame's [`Report::ended`](crate::Report::ended) to
+//! [`Spatializer::forget_ended`]. [`Spatializer::forget`] is for voices the game stops itself
+//! (commands for a voice that has ended do nothing). Loops out of range keep playing silently
+//! (M3E-Q8 (a)).
 
 use crate::command::Command;
 use crate::config::BusId;
@@ -224,5 +226,21 @@ impl Spatializer {
             }
         }
         taken
+    }
+}
+
+impl Spatializer {
+    /// Stops keeping in place the voices a report says have stopped playing
+    /// ([`Report::ended`](crate::Report::ended)), and returns how many it was tracking. With
+    /// this called each frame the game need not call [`Spatializer::forget`] for voices that
+    /// end by themselves. (If [`Report::ended_lost`](crate::Report::ended_lost) has moved,
+    /// some endings were never reported: `forget` is still there for those.)
+    pub fn forget_ended(&mut self, ended: &[VoiceId]) -> usize {
+        if ended.is_empty() {
+            return 0;
+        }
+        let before = self.voices.len();
+        self.voices.retain(|v| !ended.contains(&v.voice));
+        before - self.voices.len()
     }
 }

@@ -3,7 +3,9 @@
 //! Native only, on a fake device; the web output waits for prototype 10.
 #![cfg(not(target_arch = "wasm32"))]
 
-use engine_audio::{AudioConfig, AudioState, BusDesc, BusId, Gain, PcmId, Sender, Source};
+use engine_audio::{
+    AudioConfig, AudioState, BusDesc, BusId, Gain, PcmId, Report, Sender, Source, VoiceId,
+};
 use engine_host::audio_native::{
     Backend, DeviceInfo, ErrorFn, OutputError, RenderFn, StreamControl,
 };
@@ -91,6 +93,9 @@ struct Listener {
     info: Option<AudioInfo>,
     started: u32,
     states: Vec<AudioState>,
+    /// How many reports came, and the last one.
+    reports: u32,
+    report: Report,
 }
 
 impl Game for Listener {
@@ -135,6 +140,11 @@ impl Game for Listener {
 
     fn audio_state_changed(&mut self, state: AudioState) {
         self.states.push(state);
+    }
+
+    fn audio_report(&mut self, report: &Report) {
+        self.reports += 1;
+        self.report = report.clone();
     }
 }
 
@@ -269,4 +279,69 @@ fn audio_starts_once() {
     runner.start_audio_with(fake.clone());
     assert_eq!(fake.0.borrow().opened, 1);
     assert_eq!(runner.game().started, 1);
+}
+
+// ---- The report back (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as
+// built, and the shipped format": a small per-frame report through the host) ----
+
+#[test]
+fn the_game_gets_a_report_each_frame() {
+    let fake = Fake::new();
+    let mut runner = runner(with_audio());
+    runner.start_audio_with(fake.clone());
+    runner.frame();
+    assert_eq!(runner.game().reports, 1);
+    assert_eq!(runner.game().report.frame, 0, "nothing rendered yet");
+
+    // One voice that plays, and one whose buffer doesn't exist.
+    let sender = runner.game_mut().sender.as_mut().unwrap();
+    let playing = sender.play(
+        Source::Pcm { buffer: PcmId(0) },
+        BusId(0),
+        Gain::UNITY,
+        None,
+    );
+    let refused = sender.play(
+        Source::Pcm { buffer: PcmId(9) },
+        BusId(0),
+        Gain::UNITY,
+        None,
+    );
+    assert_eq!((playing, refused), (VoiceId(1), VoiceId(2)));
+    fake.pull(256);
+    runner.frame();
+    let game = runner.game();
+    assert_eq!(game.reports, 2);
+    assert_eq!(game.report.frame, 256);
+    assert_eq!(game.report.stats.invalid, 1);
+    assert_eq!(
+        game.report.ended,
+        [refused],
+        "the refused voice is reported as ended"
+    );
+    assert!(game.report.music_taken.is_empty(), "no music players");
+
+    // The next frame's report holds only what ended since.
+    fake.pull(256);
+    runner.frame();
+    assert!(runner.game().report.ended.is_empty());
+    assert_eq!(runner.game().report.frame, 512);
+
+    // The playing voice is stopped: its end arrives once its ramp has played.
+    let sender = runner.game_mut().sender.as_mut().unwrap();
+    sender.send(engine_audio::Command::Stop { voice: playing }, None);
+    fake.pull(512);
+    runner.frame();
+    assert_eq!(runner.game().report.ended, [playing]);
+}
+
+#[test]
+fn a_failed_output_sends_no_reports() {
+    let fake = Fake::new();
+    fake.0.borrow_mut().no_device = true;
+    let mut runner = runner(with_audio());
+    runner.start_audio_with(fake);
+    runner.frame();
+    runner.frame();
+    assert_eq!(runner.game().reports, 0);
 }

@@ -278,3 +278,23 @@ Mine, not asked:
 Not built, and a question for the owner: **loop points inside a buffer** (an intro that plays once, then a loop of the middle) and **a crossfade at the seam** (to loop material that wasn't cut to loop). The plain whole-buffer loop needs neither if the asset is cut to loop; whether assets will be is the open point.
 
 Tests (written first, not run): `engine/audio/tests/pcm_loop.rs`; a looped `Play` added to the round trip in `commands.rs`; an eighth test in `no_alloc.rs`.
+
+## The report back from the audio thread
+
+**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): the host and the browser's worklet gain a small per-frame report (counters and ended voices), built with the host hookup. **Status:** built Nov 11 for the native host; tests written and not run. The worklet's side is "The worklet side", below.
+
+- **`Report`** (`engine/audio/src/report.rs`): `frame` (frames rendered), `stats` (the graph's `Stats`), `music_taken` (each music player's frames taken: what a `MusicFeeder` needs; `Report::taken(player)`), `ended` (the voices that stopped playing since the last report, each once, in order) and `ended_lost`.
+- **The channel:** `report_channel(music_players)` gives a `ReportWriter` for the audio thread and a `ReportReader` for the game thread. `Graph::report(&mut writer)` writes after a render; `ReportReader::read(&mut report)` reads once a frame.
+- **Through the host, natively:** the output's callback writes the report after every render, the runner reads it each frame after the draw, and the game gets it in `Game::audio_report(&Report)` (`NativeOutput::read_report` for a game that drives the output itself). A failed output sends none.
+- **`Spatializer::forget_ended(&report.ended)`** drops the voices a report says have ended, so the game no longer calls `forget` for voices that end by themselves.
+
+Mine, not asked:
+
+- **What counts as ended:** a voice whose slot was freed (it played out, its stop or steal ramp finished, it was cut for room, its arena buffer was freed) and a voice that never started because its `Play` was refused (an unknown bus, a buffer that isn't ready, an unknown patch, no slot). So anything waiting on a voice id is always let go.
+- **The channel is atomics only:** neither end blocks, locks or allocates. Counters are read one by one, so one may be a block newer than another. `MusicMeter` stays as a second way to read frames taken.
+- **Ended voices** go through a ring of 1024 ids (`ENDED_RING`). While nothing reads, the graph keeps up to 256 more (`ENDED_STAGED`) and counts the rest in `ended_lost`; a game that sees `ended_lost` move should not trust its own list of live voices (and `Spatializer::forget` is still there).
+- A report is as old as the last audio callback, so `music_taken` can be a few milliseconds behind: a feeder then thinks the ring slightly fuller than it is, which is the safe side.
+- The report also has a byte form (`Report::write_bytes`, `read_bytes`, little-endian) for the worklet's message.
+- `Graph::take_ended` gives the same list to a caller that holds the graph (the recording sink).
+
+Tests (written first, not run): `engine/audio/tests/report.rs`; a ninth test in `engine/audio/tests/no_alloc.rs`; two tests added to `engine/host/tests/audio_hookup.rs`.

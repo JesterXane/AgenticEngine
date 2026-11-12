@@ -4,7 +4,7 @@ use crate::audio::{AudioInfo, AudioSetup};
 use crate::gpu_choice::GraphicsPreference;
 use crate::quality::{Quality, QualitySettings};
 use crate::unsupported::UnsupportedText;
-use engine_audio::{AudioState, Sender};
+use engine_audio::{AudioState, Report, Sender};
 use engine_platform::input::touch::TouchControls;
 use engine_platform::input::{ActionMap, InputEvent, InputFrame};
 use engine_platform::viewport::{Fit, Viewport};
@@ -214,6 +214,15 @@ pub trait Game: 'static {
     /// with the first state once audio starts, and with `Failed` for an invalid setup.
     fn audio_state_changed(&mut self, state: AudioState) {
         let _ = state;
+    }
+
+    /// The report back from the audio thread, once a frame after the draw while the output
+    /// runs (natively; `engine_audio::Report`): the graph's counters, each music player's frames
+    /// taken (what a `MusicFeeder` needs), and the voices that have stopped playing since the
+    /// last report (pass them to `Spatializer::forget_ended`). The report is the host's: copy
+    /// what must outlive the call.
+    fn audio_report(&mut self, report: &Report) {
+        let _ = report;
     }
 
     /// True to close the window (native) or stop the loop (web).

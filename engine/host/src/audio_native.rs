@@ -16,7 +16,8 @@
 
 use engine_audio::{
     Action, AudioConfig, AudioState, ConfigError, DeviceState, Gain, Graph, Lifecycle,
-    NativeLatency, OutputSettings, Sender, command_queue,
+    NativeLatency, OutputSettings, Report, ReportReader, ReportWriter, Sender, command_queue,
+    report_channel,
 };
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -74,6 +75,8 @@ struct Shared {
 struct Renderer {
     graph: Graph,
     queue: engine_audio::Consumer,
+    /// Where the report back to the game is written, after each render.
+    report: ReportWriter,
     shared: Arc<Shared>,
     fade: f32,
 }
@@ -87,6 +90,7 @@ impl Renderer {
         }
         self.graph.drain(&mut self.queue);
         self.graph.render(out);
+        self.graph.report(&mut self.report);
         self.shared
             .silent
             .store(self.graph.output_silent(), Ordering::Release);
@@ -118,6 +122,8 @@ fn render_fn(slot: Arc<Mutex<Option<Renderer>>>) -> RenderFn {
 pub struct NativeOutput {
     lifecycle: Lifecycle,
     stream: Option<Box<dyn StreamControl>>,
+    /// The game thread's end of the report channel, once a graph is running.
+    report: Option<ReportReader>,
     shared: Arc<Shared>,
     sample_rate: Option<u32>,
     buffer_frames: Option<u32>,
@@ -155,6 +161,7 @@ impl NativeOutput {
         let mut output = NativeOutput {
             lifecycle: Lifecycle::failed(),
             stream: None,
+            report: None,
             shared: shared.clone(),
             sample_rate: None,
             buffer_frames: None,
@@ -178,9 +185,11 @@ impl NativeOutput {
         for buffer in pcm {
             graph.add_pcm(buffer);
         }
+        let (writer, reader) = report_channel(graph.layout().music_count());
         let slot = Arc::new(Mutex::new(Some(Renderer {
             graph,
             queue: consumer,
+            report: writer,
             shared: shared.clone(),
             fade: 1.0,
         })));
@@ -211,6 +220,7 @@ impl NativeOutput {
             }
         };
         output.sample_rate = Some(info.sample_rate);
+        output.report = Some(reader);
         output.buffer_frames = frames;
         output.lifecycle = Lifecycle::running();
         if let Err(e) = stream.play() {
@@ -239,6 +249,19 @@ impl NativeOutput {
     /// Frames the callback has rendered so far.
     pub fn frames_rendered(&self) -> u64 {
         self.shared.frames.load(Ordering::Relaxed)
+    }
+
+    /// Reads the graph's report back (`engine_audio::Report`): its counters, each music
+    /// player's frames taken, and the voices that stopped playing since the last read. False,
+    /// with `report` untouched, if no graph is running (the device failed).
+    pub fn read_report(&mut self, report: &mut Report) -> bool {
+        match &mut self.report {
+            Some(reader) => {
+                reader.read(report);
+                true
+            }
+            None => false,
+        }
     }
 
     /// The last error the device reported.

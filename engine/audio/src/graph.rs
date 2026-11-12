@@ -24,6 +24,7 @@ use crate::pan::{balance_matrix, pan_gains};
 use crate::patch::{PatchPlan, PatchState};
 use crate::pcm::{Freed, PcmStore, RECORD_SAMPLES, Reserved};
 use crate::queue::Consumer;
+use crate::report::{ENDED_STAGED, ReportWriter};
 use crate::source::{Oscillator, PcmId, Source, VoiceId};
 use engine_core::ease::Ease;
 use std::ops::Range;
@@ -154,6 +155,10 @@ pub struct Graph {
     used: usize,
     scratch: [f32; BLOCK_SAMPLES],
     stats: Stats,
+    /// Voices that stopped playing since the last report (`crate::report`), and how many
+    /// more there was no room to keep.
+    ended: Vec<VoiceId>,
+    ended_lost: u64,
 }
 
 /// `seconds` at `rate`, rounded to whole frames; 0 for a negative or non-finite time.
@@ -336,6 +341,8 @@ impl Graph {
             used: BLOCK_SAMPLES,
             scratch: [0.0; BLOCK_SAMPLES],
             stats: Stats::default(),
+            ended: Vec::with_capacity(ENDED_STAGED),
+            ended_lost: 0,
             layout,
         })
     }
@@ -565,6 +572,42 @@ impl Graph {
     /// A handle that reads every player's `music_taken` from another thread.
     pub fn music_meter(&self) -> MusicMeter {
         self.meter.clone()
+    }
+
+    /// Notes that a voice is no longer playing (or never started), for the next report.
+    fn note_ended(&mut self, voice: VoiceId) {
+        if self.ended.len() < ENDED_STAGED {
+            self.ended.push(voice);
+        } else {
+            self.ended_lost += 1;
+        }
+    }
+
+    /// Writes the report back to the game (`crate::report`): the counters, each music
+    /// player's frames taken, and the voices that stopped playing since the last report. Call
+    /// it on the audio thread after rendering. Ended voices the channel has no room for wait
+    /// here for the next call (up to [`ENDED_STAGED`]; the rest are counted as lost).
+    pub fn report(&mut self, writer: &mut ReportWriter) {
+        let taken = writer.write(
+            self.frame,
+            &self.stats,
+            self.ended_lost,
+            self.music.iter().map(MusicPlayer::taken),
+            &self.ended,
+        );
+        self.ended.drain(..taken);
+    }
+
+    /// Moves the voices that stopped playing since the last report (or the last call) onto
+    /// the end of `out`: the report's list for a caller that holds the graph, such as the
+    /// recording sink.
+    pub fn take_ended(&mut self, out: &mut Vec<VoiceId>) {
+        out.append(&mut self.ended);
+    }
+
+    /// Ended voices that could not be kept for a report, counted since the graph was built.
+    pub fn ended_lost(&self) -> u64 {
+        self.ended_lost
     }
 
     fn apply_stream(&mut self, command: Command) {
@@ -807,6 +850,12 @@ impl Graph {
                 }
                 if let Some(buffer) = voice.oscillator.buffer() {
                     self.pcm.end_voice(buffer);
+                }
+                // As `note_ended`, which can't be called while the voices are borrowed.
+                if self.ended.len() < ENDED_STAGED {
+                    self.ended.push(voice.id);
+                } else {
+                    self.ended_lost += 1;
                 }
                 *slot = None;
             }
@@ -1090,6 +1139,8 @@ impl Graph {
         };
         if bus.0 as usize >= self.buses.len() || bad_source {
             self.stats.invalid += 1;
+            // It never started: report it, so nothing waits on it.
+            self.note_ended(id);
             return;
         }
         if self.playing >= self.cap {
@@ -1108,11 +1159,17 @@ impl Graph {
                     .map(|(i, _)| i);
                 match nearest {
                     Some(i) => i,
-                    None => return,
+                    None => {
+                        self.note_ended(id);
+                        return;
+                    }
                 }
             }
         };
         // A voice cut to make room gives up its buffer here, since it never reaches its end.
+        if let Some(cut) = self.voices[slot].as_ref().map(|v| v.id) {
+            self.note_ended(cut);
+        }
         if let Some(buffer) = self.voices[slot]
             .as_ref()
             .and_then(|v| v.oscillator.buffer())
