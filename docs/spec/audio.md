@@ -172,6 +172,7 @@ Tests (written first; first run 2026-11-12, passing: "First test runs", above): 
 - **Transport commands** (`Command::Music { when, action }`, timed like any command): `MusicAction::Play` and `MusicAction::Stop { seconds, curve }`.
 - **Underruns:** a playing player whose ring runs dry plays silence and counts one in `Stats::music_underruns`. It makes no click: the player fades out over the last ramp's worth of frames in the ring and back in when frames arrive. The playhead waits, so the beat grid stays on the music. After `MusicEnd` the ring plays out at full level and the player stops, with no underrun.
 - **Feeding:** `MusicFeeder` (game thread) reads a `MusicSource` (decoded i16 frames at the device's rate) ahead and queues them, as far as the ring has room and within a budget of frames a call. It needs how many frames have left the ring: `Graph::music_taken`, or from another thread `MusicMeter` (`Graph::music_meter`), which the graph updates at the end of every block.
+- **The feeder spreads a big fill** (`DECISIONS.md`, 2026-11-12, "Track G, M3's demo: music prefill and rate on filters"; built Nov 12): `MusicFeeder::pump` never fills the queue's last `Sender::command_room()` records, so the commands a game sends after it (a stem mute, `Play`) always fit. What doesn't fit waits in the feeder and goes on the next calls. M3's demo found the need: filling a 2 s ring of three stereo stems in one call queued 84,645 frames, filled the host's 16,384-record queue, and the mute and `Play` sent next were dropped. `Sender::music_write` itself still fills the queue to the brim; only the feeder leaves room.
 
 Mine, not asked:
 
@@ -184,10 +185,11 @@ Mine, not asked:
 - `MusicTrack`'s positions are frames at the device's rate from the first frame fed. In this step the graph uses them only to keep the playhead's position (it wraps from `end` to `start` when looped); the feeder writes the frames in that order.
 - `MusicSource` hands out frames already at the device's rate: decoding and `Resampler` sit behind it.
 - Invalid: a stream or transport command for a player that doesn't exist, a looped track whose end is not after its start, a `MusicWrite` given to `Graph::send` (it has no samples there).
+- **The room the feeder leaves** (`Sender::command_room`) is `PENDING_CAPACITY` (1024) records, or half the queue if the queue is smaller than 2048. Why 1024: every command other than the stream commands waits in the graph's list of pending commands, which holds 1024; a drain that brings more than that drops the rest (`Stats::dropped`) whatever room the queue had. So 1024 free records is room for every command the graph could take in one drain. In the host's queue that leaves 15,360 records, about 476,000 samples (some 79,000 frames of three stereo stems), for music in one call. Half of a small queue keeps music moving through the small queues tests use. The PCM loader does not leave this room: a load and a fill in the same frame share it.
 
 Not built in this step: loop points and crossfaded seams in the feeder, stem gains, crossfades between players, the beat grid's quantized transitions (all step 7); the host's hookup (handing the game a `MusicMeter`, and on the web posting the counts back from the worklet) is `engine-host`'s and the worklet's.
 
-Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/music_stream.rs`; the music commands added to the round trip in `commands.rs`; a fifth test in `no_alloc.rs`.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/music_stream.rs`; the music commands added to the round trip in `commands.rs`; a fifth test in `no_alloc.rs`. Added Nov 12, written first, run Nov 12 natively and in WebAssembly, passing: `a_full_prefill_leaves_room_for_the_commands_after_it` in `music_stream.rs`, and `a_full_music_prefill_leaves_room_for_the_commands_after_it` in `engine/host/tests/audio_hookup.rs` (native only, through the runner on the fake device).
 
 ## Step 7: the music player (part B's music-loop slice)
 

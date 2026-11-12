@@ -571,3 +571,86 @@ fn the_sink_describes_the_music_commands() {
     );
     assert_eq!(lines[4], "frame 0: music 0 stream ends now");
 }
+
+/// Three stereo stems that never end: stem 0 plays 0.25, stem 1 0.125 and stem 2 0.5 on both
+/// sides.
+struct ThreeStems;
+
+impl MusicSource for ThreeStems {
+    fn read(&mut self, out: &mut [i16]) -> usize {
+        for frame in out.as_chunks_mut::<6>().0 {
+            *frame = [8192, 8192, 4096, 4096, HALF, HALF];
+        }
+        out.len() / 6
+    }
+
+    fn seek(&mut self, _frame: u64) {}
+}
+
+/// M3's demo (`DECISIONS.md`, 2026-11-12, "Track G, M3's demo: music prefill and rate on
+/// filters"): a game that fills a two-second ring of three stereo stems in its first call,
+/// then mutes a stem and presses Play. Filling the whole ring at once took the host's whole
+/// queue (16,384 records), so the mute and the Play were dropped and the music never started.
+/// The feeder now leaves room for commands and fills the rest over the next frames.
+#[test]
+fn a_full_prefill_leaves_room_for_the_commands_after_it() {
+    let mut sink = sink(3, 2.0);
+    let ring = sink.layout().music_ring_frames(PLAYER, RATE);
+    assert_eq!(ring, 96_000);
+    // The host's queue (`engine_host::audio_native::QUEUE_CAPACITY`).
+    let (producer, mut consumer) = command_queue(16_384);
+    let mut sender = Sender::new(producer);
+    let mut source = ThreeStems;
+    let mut feeder = MusicFeeder::new(PLAYER, 3, ring);
+    assert!(feeder.start(&mut sender, MusicTrack::looped(0, 480_000)));
+    let first = feeder.pump(&mut source, &mut sender, 0, ring as usize);
+    assert!(first > 0, "the first call queued music");
+    assert!(
+        first < ring as usize,
+        "but not the whole ring: {first} frames"
+    );
+    let music = |action| Command::Music {
+        when: MusicWhen::Now,
+        action,
+    };
+    assert!(sender.send(
+        music(MusicAction::StemGain {
+            player: PLAYER,
+            stem: 2,
+            gain: Gain::linear(0.0),
+            seconds: 0.0,
+            curve: FadeCurve::EqualPower,
+        }),
+        None
+    ));
+    assert!(sender.send(music(MusicAction::Play { player: PLAYER }), None));
+    assert_eq!(sender.dropped(), 0);
+
+    // A second of 60 Hz frames: the device takes 800 frames, then the game pumps again.
+    sink.graph_mut().drain(&mut consumer);
+    for _ in 0..60 {
+        sink.render(800);
+        let taken = sink.graph().music_taken(PLAYER);
+        feeder.pump(&mut source, &mut sender, taken, ring as usize);
+        sink.graph_mut().drain(&mut consumer);
+    }
+    assert!(sink.graph().music_playing(PLAYER), "the music started");
+    assert_eq!(
+        sink.graph().music_buffered(PLAYER),
+        ring as usize,
+        "the rest of the ring was filled over the next frames"
+    );
+    let stats = sink.graph().stats();
+    assert_eq!(stats.music_underruns, 0);
+    assert_eq!(stats.music_dropped, 0);
+    assert_eq!(stats.dropped, 0);
+    assert_eq!(stats.invalid, 0);
+    assert_eq!(sender.dropped(), 0);
+    // Drums and bass play; the pad stem is silent.
+    let left = sink.left();
+    assert!(
+        left[left.len() - 800..].iter().all(|&s| s == 0.375),
+        "the last frame plays 0.25 + 0.125, the muted stem left out: {}",
+        left[left.len() - 1]
+    );
+}
