@@ -46,6 +46,7 @@ use crate::known::{EntityNumbers, KnownEntities};
 use crate::places::{PlaceFeelings, PlaceTime, Whereabouts};
 use crate::relationships::{Regard, Relationships};
 use crate::senses::Census;
+use crate::temperament::{self, Rate, Temperament};
 
 /// The gossip document: a game's own values for how gossip runs. A resource.
 ///
@@ -185,6 +186,8 @@ pub struct Mind<'a> {
     /// What it remembers, if it has the episodes part: a fright of a place resists being talked
     /// down.
     pub episodes: Option<&'a Episodes>,
+    /// Its temperament, if it has one: its trait's multipliers on how it takes what it hears.
+    pub temperament: Option<&'a Temperament>,
 }
 
 /// What a chat happens under: the game's gossip values, its entity numbers, and the time.
@@ -207,12 +210,24 @@ fn signed(rng: &mut NpcRng<'_>) -> f32 {
 /// Knowledge passes whatever the trust; feelings and regard pass only at a weight above zero.
 pub fn hear(listener: &mut Mind<'_>, speaker: &Heard, chat: &Chat<'_>, rng: &mut NpcRng<'_>) {
     let settings = chat.settings;
+    // The listener's trait multiplies the document's values for it. A chance, a weight and a
+    // noise stay within 1.
+    let of = |rate: Rate| temperament::of(listener.temperament, rate);
+    let share_chance = (settings.share_chance * of(Rate::News)).min(1.0);
+    let stranger_trust = (settings.stranger_trust * of(Rate::StrangerTrust)).min(1.0);
+    let noise = (settings.noise * of(Rate::Mishearing)).min(1.0);
+    let (alarm, reassurance, holding_on, swayed) = (
+        of(Rate::Alarm),
+        of(Rate::Reassurance),
+        of(Rate::HoldingOn),
+        of(Rate::Swayed),
+    );
 
     // Knowledge: each entity the speaker knows and the listener doesn't, at the share chance.
-    if settings.share_chance > 0.0 {
+    if share_chance > 0.0 {
         for number in speaker.known.iter() {
             if !listener.known.knows(number)
-                && (settings.share_chance >= 1.0 || rng.unit_f32() < settings.share_chance)
+                && (share_chance >= 1.0 || rng.unit_f32() < share_chance)
             {
                 listener.known.learn(number);
             }
@@ -224,7 +239,7 @@ pub fn hear(listener: &mut Mind<'_>, speaker: &Heard, chat: &Chat<'_>, rng: &mut
         .as_deref()
         .and_then(|relationships| relationships.toward(speaker.entity))
         .map_or(0.0, |regard| regard.trust);
-    let weight = settings.strength * trust.max(settings.stranger_trust);
+    let weight = settings.strength * trust.max(stranger_trust);
     if weight <= 0.0 {
         return;
     }
@@ -244,17 +259,20 @@ pub fn hear(listener: &mut Mind<'_>, speaker: &Heard, chat: &Chat<'_>, rng: &mut
             // Alarm at the full weight. Reassurance and good news at the calming rate, and less
             // the stronger the listener's own fright of the place still is.
             let pull = if said < felt {
-                weight
+                weight * alarm
             } else {
                 let memory = listener.episodes.map_or(0.0, |episodes| {
                     episodes.strongest_fright_at(region, chat.time.now)
                 });
-                weight * settings.calming * (1.0 - memory.clamp(0.0, 1.0))
+                let held = (memory * holding_on).clamp(0.0, 1.0);
+                weight * settings.calming * reassurance * (1.0 - held)
             };
+            // However strong its trait makes the pull, a listener doesn't pass the speaker.
+            let pull = pull.min(1.0);
             // The draw is made either way, so what else an NPC draws doesn't depend on it.
             let u = signed(rng);
             if pull > 0.0 {
-                let heard = blend(felt, said, pull, settings.noise, u);
+                let heard = blend(felt, said, pull, noise, u);
                 listener.places.set(region, heard, chat.time);
             }
         }
@@ -277,7 +295,8 @@ pub fn hear(listener: &mut Mind<'_>, speaker: &Heard, chat: &Chat<'_>, rng: &mut
             continue;
         }
         let u = signed(rng);
-        let toward = |felt: f32, said: f32| blend(felt, said, weight, settings.noise, u);
+        let sway = (weight * swayed).min(1.0);
+        let toward = |felt: f32, said: f32| blend(felt, said, sway, noise, u);
         mine.set(
             other,
             Regard {
@@ -298,8 +317,12 @@ type Gossiper<'a> = (
     &'a mut NpcStream,
     &'a mut PlaceFeelings,
     &'a mut KnownEntities,
-    // The two parts a gossiper may lack: whom it regards, and what it remembers.
-    (Option<&'a mut Relationships>, Option<&'a Episodes>),
+    // The parts a gossiper may lack: whom it regards, what it remembers, and its temperament.
+    (
+        Option<&'a mut Relationships>,
+        Option<&'a Episodes>,
+        Option<&'a Temperament>,
+    ),
     Has<Asleep>,
 );
 
@@ -338,19 +361,24 @@ pub fn socialize(
 
     // Those whose clock starts a chat this tick: awake, and visited this step.
     let mut starters: Vec<(Entity, RegionId)> = Vec::new();
-    npcs.for_each(|(entity, whereabouts, chatted, stream, _, _, _, asleep)| {
-        if asleep {
-            return;
-        }
-        let seconds = now - chatted.0;
-        chatted.0 = now;
-        if rate_per_second > 0.0 && seconds > 0.0 {
-            let chance = 1.0 - math::exp(-rate_per_second * seconds);
-            if entropy.rng(stream).unit_f64() < chance {
-                starters.push((entity, whereabouts.0));
+    npcs.for_each(
+        |(entity, whereabouts, chatted, stream, _, _, (_, _, temperament), asleep)| {
+            if asleep {
+                return;
             }
-        }
-    });
+            let seconds = now - chatted.0;
+            chatted.0 = now;
+            // How often this NPC starts a chat, by its trait.
+            let talkativeness = f64::from(temperament::of(temperament, Rate::Talkativeness));
+            let rate_per_second = rate_per_second * talkativeness;
+            if rate_per_second > 0.0 && seconds > 0.0 {
+                let chance = 1.0 - math::exp(-rate_per_second * seconds);
+                if entropy.rng(stream).unit_f64() < chance {
+                    starters.push((entity, whereabouts.0));
+                }
+            }
+        },
+    );
 
     let chat = Chat {
         settings: &settings,
@@ -383,7 +411,10 @@ fn draw_partner(
     settings: &GossipSettings,
     entropy: &Entropy,
 ) -> Option<Entity> {
-    let (_, _, _, stream, _, _, (relationships, _), _) = npcs.get_mut(starter)?;
+    let (_, _, _, stream, _, _, (relationships, _, temperament), _) = npcs.get_mut(starter)?;
+    // How readily the starter picks someone it barely knows, by its trait.
+    let stranger_affection =
+        settings.stranger_affection * temperament::of(temperament, Rate::StrangerWarmth);
     let others: Vec<(Entity, f32)> = census
         .in_region(region)
         .filter(|present| present.gossips && present.entity != starter)
@@ -392,7 +423,7 @@ fn draw_partner(
                 .as_deref()
                 .and_then(|relationships| relationships.toward(present.entity))
                 .map_or(0.0, |regard| regard.affection);
-            (present.entity, affection.max(settings.stranger_affection))
+            (present.entity, affection.max(stranger_affection))
         })
         .collect();
     let total: f32 = others.iter().map(|&(_, weight)| weight).sum();
@@ -416,7 +447,7 @@ fn draw_partner(
 
 /// An NPC's state as a speaker, copied before a chat changes anything.
 fn state_of(npcs: &mut Query<Gossiper<'_>>, npc: Entity) -> Option<Heard> {
-    let (entity, _, _, _, places, known, (relationships, _), _) = npcs.get_mut(npc)?;
+    let (entity, _, _, _, places, known, (relationships, _, _), _) = npcs.get_mut(npc)?;
     Some(Heard {
         entity,
         places: places.clone(),
@@ -433,7 +464,7 @@ fn listen(
     chat: &Chat<'_>,
     entropy: &Entropy,
 ) {
-    let Some((entity, _, _, stream, places, known, (relationships, episodes), _)) =
+    let Some((entity, _, _, stream, places, known, (relationships, episodes, temperament), _)) =
         npcs.get_mut(listener)
     else {
         return;
@@ -444,6 +475,7 @@ fn listen(
         known,
         relationships,
         episodes,
+        temperament,
     };
     hear(&mut mind, speaker, chat, &mut entropy.rng(stream));
 }

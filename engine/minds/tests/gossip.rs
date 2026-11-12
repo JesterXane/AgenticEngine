@@ -19,6 +19,7 @@ use engine_minds::places::{PlaceFeelings, PlaceTime, Whereabouts};
 use engine_minds::relationships::{Regard, Relationships};
 use engine_minds::senses::{Census, SENSES_SET, take_census};
 use engine_minds::start::StartState;
+use engine_minds::temperament::{Rate, Temper, Temperament, TraitId, set_temperament};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -112,6 +113,7 @@ struct Npc {
     known: KnownEntities,
     relationships: Relationships,
     episodes: Episodes,
+    temperament: Option<Temperament>,
     stream: NpcStream,
 }
 
@@ -123,6 +125,7 @@ impl Npc {
             known: KnownEntities::new(&numbers()),
             relationships: Relationships::default(),
             episodes: Episodes::default(),
+            temperament: None,
             stream: entropy.new_stream(),
         }
     }
@@ -186,6 +189,7 @@ impl Npc {
             known: &mut self.known,
             relationships: Some(&mut self.relationships),
             episodes: Some(&self.episodes),
+            temperament: self.temperament.as_ref(),
         };
         hear(&mut mind, &heard, &chat, &mut rng);
     }
@@ -612,6 +616,7 @@ fn a_listener_with_no_relationships_part_still_hears_of_places() {
         known: &mut listener.known,
         relationships: None,
         episodes: None,
+        temperament: None,
     };
     hear(&mut mind, &heard, &chat, &mut rng);
     drop(rng);
@@ -1201,6 +1206,7 @@ fn a_listener_with_no_episodes_part_has_no_memory_to_resist_with() {
         known: &mut listener.known,
         relationships: Some(&mut listener.relationships),
         episodes: None,
+        temperament: None,
     };
     hear(&mut mind, &heard, &chat, &mut rng);
     drop(rng);
@@ -1267,4 +1273,245 @@ fn in_a_village_the_witness_stays_afraid_and_the_fear_does_not_thin() {
             "nobody ends more afraid than the witness ever was"
         );
     }
+}
+
+// --- what a temperament does to talk (Nov 12) ---
+//
+// `DECISIONS.md`, "Living Minds, what a personality trait may multiply: all twenty-six", items
+// 10 to 18. Each multiplies the gossip document's own value for the listener, or for the NPC
+// that starts the chat.
+
+impl Npc {
+    /// Gives this NPC a temperament with these multipliers.
+    fn tempered(mut self, multipliers: &[(Rate, f32)]) -> Npc {
+        let mut temper = Temper::NEUTRAL;
+        for &(rate, value) in multipliers {
+            temper = temper.with(rate, value);
+        }
+        self.temperament = Some(Temperament::new(TraitId(0), temper));
+        self
+    }
+}
+
+/// A listener with these multipliers and a speaker, who trust each other fully and both know
+/// of the mill.
+fn tempered_listener(entropy: &mut Entropy, multipliers: &[(Rate, f32)]) -> (Npc, Npc) {
+    let (listener, speaker) = listener_and_speaker(entropy);
+    (listener.tempered(multipliers), speaker)
+}
+
+/// Item 11. Alarm scales how far a listener moves toward a speaker who feels worse. It never
+/// carries the listener past the speaker.
+#[test]
+fn alarm_scales_how_far_worse_news_moves_a_listener() {
+    let mut entropy = entropy(1);
+    for (alarm, expected) in [(1.0, -0.4), (0.5, -0.2), (0.0, 0.0), (4.0, -0.8)] {
+        let (mut listener, mut speaker) = tempered_listener(&mut entropy, &[(Rate::Alarm, alarm)]);
+        speaker.feels(MILL, -0.8);
+        listener.hears(&speaker, &slowed(0.5), &entropy);
+        assert!(
+            close(listener.feeling(MILL), expected),
+            "alarm {alarm}: {}",
+            listener.feeling(MILL)
+        );
+    }
+}
+
+/// Item 12. Reassurance scales how far a listener moves toward a speaker who feels better, on
+/// top of the document's calming. Alarm doesn't touch it.
+#[test]
+fn reassurance_scales_how_far_better_news_moves_a_listener() {
+    let mut entropy = entropy(1);
+    let cases: [(&[(Rate, f32)], f32); 4] = [
+        (&[], -0.6),
+        (&[(Rate::Reassurance, 2.0)], -0.4),
+        (&[(Rate::Reassurance, 0.0)], -0.8),
+        (&[(Rate::Alarm, 0.0)], -0.6),
+    ];
+    for (multipliers, expected) in cases {
+        let (mut listener, speaker) = tempered_listener(&mut entropy, multipliers);
+        listener.feels(MILL, -0.8);
+        // 0.5 of weight x 0.5 of calming of a gap of 0.8, before the multiplier.
+        listener.hears(&speaker, &slowed(0.5), &entropy);
+        assert!(
+            close(listener.feeling(MILL), expected),
+            "{multipliers:?}: {}",
+            listener.feeling(MILL)
+        );
+    }
+}
+
+/// Item 13. Holding on scales how much a listener's own fright resists reassurance: here a
+/// memory at 0.5, which at 1 leaves half the pull, at 2 leaves none, and at 0 doesn't resist.
+#[test]
+fn holding_on_scales_how_much_a_memory_resists_reassurance() {
+    let mut entropy = entropy(1);
+    for (holding_on, expected) in [(1.0, -0.6), (2.0, -0.8), (0.0, -0.4), (9.0, -0.8)] {
+        let (mut witness, calm) = tempered_listener(&mut entropy, &[(Rate::HoldingOn, holding_on)]);
+        witness.feels(MILL, -0.8);
+        witness.remembers(MILL, -0.8, 0.5, 0.0);
+        witness.hears(&calm, &slowed(1.0), &entropy);
+        assert!(
+            close(witness.feeling(MILL), expected),
+            "holding on {holding_on}: {}",
+            witness.feeling(MILL)
+        );
+    }
+}
+
+/// Item 14. Trust in strangers scales the least weight a listener gives anyone's word, up to
+/// believing a stranger as it would its closest friend.
+#[test]
+fn stranger_trust_scales_the_floor_a_stranger_is_believed_at() {
+    let mut entropy = entropy(1);
+    let mut settings = plain();
+    settings.stranger_trust = 0.2;
+    for (trusting, expected) in [(1.0, -0.08), (2.0, -0.16), (0.0, 0.0), (10.0, -0.4)] {
+        let them = people(2);
+        let mut listener =
+            Npc::new(them[0], &mut entropy).tempered(&[(Rate::StrangerTrust, trusting)]);
+        let mut speaker = Npc::new(them[1], &mut entropy);
+        listener.knows_region(MILL);
+        speaker.knows_region(MILL);
+        speaker.feels(MILL, -0.8);
+        listener.hears(&speaker, &settings, &entropy);
+        assert!(
+            close(listener.feeling(MILL), expected),
+            "trusting {trusting}: {}",
+            listener.feeling(MILL)
+        );
+    }
+}
+
+/// Item 16. Being swayed scales how far a listener's regard for a third person moves toward a
+/// speaker's. Its feelings about places move as they would anyway.
+#[test]
+fn being_swayed_scales_how_far_regard_for_others_moves() {
+    let mut entropy = entropy(1);
+    let them = people(3);
+    let cyd = them[2];
+    let mut speaker = Npc::new(them[0], &mut entropy);
+    speaker.relationships.set(cyd, regard(0.1, 0.2, 0.9));
+    speaker.knows_region(MILL);
+    speaker.feels(MILL, -0.8);
+    let mut listener = Npc::new(them[1], &mut entropy).tempered(&[(Rate::Swayed, 0.5)]);
+    listener.relationships.set(cyd, regard(0.7, 0.6, 0.1));
+    listener.knows_region(MILL);
+    listener.trusts(&speaker, 1.0);
+    listener.hears(&speaker, &plain(), &entropy);
+
+    // A quarter of each gap, where an NPC with no temperament takes half.
+    let now_felt = listener.relationships.toward(cyd).unwrap();
+    assert!(close(now_felt.trust, 0.55), "{now_felt:?}");
+    assert!(close(now_felt.affection, 0.5), "{now_felt:?}");
+    assert!(close(now_felt.fear, 0.3), "{now_felt:?}");
+    assert!(close(listener.feeling(MILL), -0.4), "places as before");
+}
+
+/// Item 17. Picking up news scales the chance a listener learns of what a speaker knows.
+#[test]
+fn news_scales_the_chance_of_learning_what_a_speaker_knows() {
+    let mut entropy = entropy(1);
+    let mut settings = plain();
+    settings.share_chance = 0.5;
+    let learned = |multiplier: f32, entropy: &mut Entropy| {
+        let them = people(2);
+        let mut listener = Npc::new(them[0], entropy).tempered(&[(Rate::News, multiplier)]);
+        let mut speaker = Npc::new(them[1], entropy);
+        for region in [MILL, MARKET, HOME] {
+            speaker.knows_region(region);
+        }
+        let before = listener.known.count();
+        listener.hears(&speaker, &settings, entropy);
+        listener.known.count() - before
+    };
+    assert_eq!(learned(2.0, &mut entropy), 3, "a chance of one: everything");
+    assert_eq!(learned(0.0, &mut entropy), 0, "no chance: nothing");
+}
+
+/// Item 18. Mishearing scales how far off what a listener hears may be. At nothing it hears
+/// exactly, whatever the document's noise.
+#[test]
+fn mishearing_scales_the_noise_in_what_is_heard() {
+    let mut entropy = entropy(1);
+    let mut noisy = slowed(1.0);
+    noisy.noise = 1.0;
+    // With no multiplier, full noise puts the listener somewhere other than half the gap.
+    let mut unsure = 0;
+    for _ in 0..8 {
+        let (mut listener, mut speaker) = tempered_listener(&mut entropy, &[]);
+        speaker.feels(MILL, -0.8);
+        listener.hears(&speaker, &noisy, &entropy);
+        if !close(listener.feeling(MILL), -0.4) {
+            unsure += 1;
+        }
+        let (mut exact, mut speaker) = tempered_listener(&mut entropy, &[(Rate::Mishearing, 0.0)]);
+        speaker.feels(MILL, -0.8);
+        exact.hears(&speaker, &noisy, &entropy);
+        assert!(close(exact.feeling(MILL), -0.4), "{}", exact.feeling(MILL));
+    }
+    assert!(
+        unsure >= 6,
+        "noise shows without the multiplier: {unsure} of 8"
+    );
+}
+
+/// A village of ten in the market who all have the same multipliers.
+fn tempered_village(multipliers: &[(Rate, f32)], seed: u64) -> (World, Schedule) {
+    let (mut world, schedule) = village(talkative(), seed);
+    for _ in 0..10 {
+        let npc = villager(&mut world, MARKET);
+        if !multipliers.is_empty() {
+            let mut temper = Temper::NEUTRAL;
+            for &(rate, value) in multipliers {
+                temper = temper.with(rate, value);
+            }
+            assert!(set_temperament(
+                &mut world,
+                npc,
+                Temperament::new(TraitId(0), temper)
+            ));
+        }
+    }
+    (world, schedule)
+}
+
+/// Item 10. Talkativeness scales how often an NPC starts a chat: at six an hour each, ten
+/// villagers start about sixty in an hour, about three times that at a multiplier of three, and
+/// none at nothing.
+#[test]
+fn talkativeness_scales_how_often_an_npc_starts_a_chat() {
+    let chats_in_an_hour = |multipliers: &[(Rate, f32)]| {
+        let (mut world, mut schedule) = tempered_village(multipliers, 7);
+        run_for(&mut world, &mut schedule, 3600.0, 1.0);
+        chats(&world)
+    };
+    let plain = chats_in_an_hour(&[]);
+    let chatty = chats_in_an_hour(&[(Rate::Talkativeness, 3.0)]);
+    let silent = chats_in_an_hour(&[(Rate::Talkativeness, 0.0)]);
+    assert!((40..=80).contains(&plain), "{plain}");
+    assert!((140..=220).contains(&chatty), "{chatty}");
+    assert_eq!(silent, 0);
+}
+
+/// Item 15. Warmth to strangers scales how readily an NPC picks someone it barely knows to talk
+/// to. These villagers have no relationships, so with no warmth nobody has anyone to pick.
+#[test]
+fn stranger_warmth_scales_how_readily_a_stranger_is_picked() {
+    let (mut world, mut schedule) = tempered_village(&[(Rate::StrangerWarmth, 0.0)], 7);
+    run_for(&mut world, &mut schedule, 3600.0, 1.0);
+    assert_eq!(chats(&world), 0);
+
+    // Half the village is cold to strangers and half is not: only the warm half start chats, so
+    // about half as many happen.
+    let (mut world, mut schedule) = village(talkative(), 7);
+    for index in 0..10 {
+        let npc = villager(&mut world, MARKET);
+        if index % 2 == 0 {
+            let cold = Temper::NEUTRAL.with(Rate::StrangerWarmth, 0.0);
+            set_temperament(&mut world, npc, Temperament::new(TraitId(0), cold));
+        }
+    }
+    run_for(&mut world, &mut schedule, 3600.0, 1.0);
+    assert!((15..=45).contains(&chats(&world)), "{}", chats(&world));
 }
