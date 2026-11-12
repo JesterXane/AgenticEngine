@@ -879,6 +879,11 @@ impl MusicFeeder {
     /// Reads up to `most_frames` frames from the source, as far as the ring has room, and
     /// queues them. `taken` is the player's count from the [`MusicMeter`]. Returns the frames
     /// queued by this call. (A crossfade's tail is read whole at the seam, over the budget.)
+    ///
+    /// It never fills the queue's last [`Sender::command_room`] records, so the commands sent
+    /// after it fit: a fill bigger than that is spread over the next calls, the frames read
+    /// and not yet queued waiting in the feeder (`DECISIONS.md`, 2026-11-12, "Track G, M3's
+    /// demo: music prefill and rate on filters").
     pub fn pump(
         &mut self,
         source: &mut dyn MusicSource,
@@ -894,7 +899,8 @@ impl MusicFeeder {
         let mut read = 0;
         loop {
             if self.pending_at < self.pending.len() {
-                let n = sender.music_write(self.player, &self.pending[self.pending_at..]);
+                let n =
+                    sender.music_write_leaving_room(self.player, &self.pending[self.pending_at..]);
                 self.pending_at += n;
                 self.written += n as u64;
                 queued += n;

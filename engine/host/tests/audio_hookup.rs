@@ -450,3 +450,80 @@ fn a_game_feeds_music_from_the_reports_frames_taken() {
     assert!(last.iter().all(|&s| s == 0.25), "the music is playing");
     assert_eq!(sender_dropped(&mut runner), 0);
 }
+
+/// Three stereo stems for ever: 0.25, 0.125 and 0.5 on both sides.
+struct ThreeStems;
+
+impl engine_audio::MusicSource for ThreeStems {
+    fn read(&mut self, out: &mut [i16]) -> usize {
+        for frame in out.as_chunks_mut::<6>().0 {
+            *frame = [8192, 8192, 4096, 4096, 16_384, 16_384];
+        }
+        out.len() / 6
+    }
+
+    fn seek(&mut self, _frame: u64) {}
+}
+
+/// M3's demo through the host (`DECISIONS.md`, 2026-11-12, "Track G, M3's demo: music prefill
+/// and rate on filters"): the whole two-second ring of three stereo stems asked for in the
+/// first call, then a stem muted and Play. The mute and the Play must not be dropped.
+#[test]
+fn a_full_music_prefill_leaves_room_for_the_commands_after_it() {
+    use engine_audio::{
+        Command, FadeCurve, MusicAction, MusicDesc, MusicFeeder, MusicId, MusicTrack, MusicWhen,
+    };
+    let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
+    config.music = vec![MusicDesc::new("score", "master").stems(3)];
+    let player = MusicId(0);
+    let ring = config.layout().unwrap().music_ring_frames(player, 44_100);
+    assert_eq!(ring, 88_200);
+    let fake = Fake::new();
+    let mut runner = runner(Listener {
+        setup: Some(config),
+        ..Listener::default()
+    });
+    runner.start_audio_with(fake.clone());
+
+    let mut feeder = MusicFeeder::new(player, 3, ring);
+    let mut source = ThreeStems;
+    let sender = runner.game_mut().sender.as_mut().unwrap();
+    assert!(feeder.start(sender, MusicTrack::looped(0, 441_000)));
+    let first = feeder.pump(&mut source, sender, 0, ring as usize);
+    assert!(first > 0 && first < ring as usize, "{first} frames first");
+    let music = |action| Command::Music {
+        when: MusicWhen::Now,
+        action,
+    };
+    let mute = MusicAction::StemGain {
+        player,
+        stem: 2,
+        gain: Gain::linear(0.0),
+        seconds: 0.0,
+        curve: FadeCurve::EqualPower,
+    };
+    assert!(sender.send(music(mute), None), "the mute was taken");
+    assert!(
+        sender.send(music(MusicAction::Play { player }), None),
+        "the Play was taken"
+    );
+    let mut last = Vec::new();
+    for _ in 0..60 {
+        last = fake.pull(735);
+        runner.frame();
+        let taken = runner.game().report.taken(player);
+        let sender = runner.game_mut().sender.as_mut().unwrap();
+        feeder.pump(&mut source, sender, taken, ring as usize);
+    }
+    let report = &runner.game().report;
+    assert_eq!(report.stats.music_underruns, 0);
+    assert_eq!(report.stats.music_dropped, 0);
+    assert_eq!(report.stats.dropped, 0);
+    assert_eq!(report.stats.invalid, 0);
+    assert!(
+        last.iter().all(|&s| s == 0.375),
+        "the music started, its third stem muted: {}",
+        last[last.len() - 1]
+    );
+    assert_eq!(sender_dropped(&mut runner), 0);
+}

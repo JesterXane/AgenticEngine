@@ -3,6 +3,7 @@
 use crate::command::{COMMAND_BYTES, Command, encode};
 use crate::config::BusId;
 use crate::gain::Gain;
+use crate::graph::PENDING_CAPACITY;
 use crate::music::MusicId;
 use crate::pcm::{PCM_CHUNK_SAMPLES, RECORD_SAMPLES};
 use crate::queue::Producer;
@@ -91,7 +92,7 @@ impl Sender {
     /// took. Writes must come in order: call again with the rest, at the next offset, once
     /// the graph has drained the queue. A write that waits is not counted as dropped.
     pub fn pcm_write(&mut self, buffer: PcmId, offset: u32, samples: &[i16]) -> usize {
-        self.write_samples(samples, |taken, count| Command::PcmWrite {
+        self.write_samples(samples, 0, |taken, count| Command::PcmWrite {
             buffer,
             offset: offset.wrapping_add(taken as u32),
             count,
@@ -102,15 +103,45 @@ impl Sender {
     /// a left and right sample for each stem), and returns how many it took. A write that
     /// waits is not counted as dropped.
     pub fn music_write(&mut self, player: MusicId, samples: &[i16]) -> usize {
-        self.write_samples(samples, |_, count| Command::MusicWrite { player, count })
+        self.write_samples(samples, 0, |_, count| Command::MusicWrite { player, count })
+    }
+
+    /// [`Sender::music_write`], but leaving [`Sender::command_room`] records of the queue
+    /// free, so the commands sent after it always fit (what a [`MusicFeeder`] uses).
+    ///
+    /// [`MusicFeeder`]: crate::MusicFeeder
+    pub(crate) fn music_write_leaving_room(&mut self, player: MusicId, samples: &[i16]) -> usize {
+        let keep = self.command_room();
+        self.write_samples(samples, keep, |_, count| Command::MusicWrite {
+            player,
+            count,
+        })
+    }
+
+    /// Records of the queue that a [`MusicFeeder`] leaves free for commands: as many as the
+    /// graph can hold waiting ([`PENDING_CAPACITY`], 1024), since a drain that brings more
+    /// commands than that drops the rest anyway; or half of a queue smaller than twice that,
+    /// so music still moves through it. In the host's queue of 16,384 records that leaves
+    /// 15,360 for music (`DECISIONS.md`, 2026-11-12, "Track G, M3's demo: music prefill and
+    /// rate on filters").
+    ///
+    /// [`MusicFeeder`]: crate::MusicFeeder
+    pub fn command_room(&self) -> usize {
+        PENDING_CAPACITY.min(self.producer.capacity() / 2)
     }
 
     /// Queues samples in chunks, each a command from `header` (given the samples taken so far
-    /// and the chunk's count) followed by its records of samples, all or none.
-    fn write_samples(&mut self, samples: &[i16], header: impl Fn(usize, u16) -> Command) -> usize {
+    /// and the chunk's count) followed by its records of samples, all or none, leaving `keep`
+    /// records of the queue free.
+    fn write_samples(
+        &mut self,
+        samples: &[i16],
+        keep: usize,
+        header: impl Fn(usize, u16) -> Command,
+    ) -> usize {
         let mut taken = 0;
         while taken < samples.len() {
-            let room = self.producer.free().saturating_sub(1) * RECORD_SAMPLES;
+            let room = self.producer.free().saturating_sub(1 + keep) * RECORD_SAMPLES;
             let count = (samples.len() - taken).min(PCM_CHUNK_SAMPLES).min(room);
             if count == 0 {
                 break;

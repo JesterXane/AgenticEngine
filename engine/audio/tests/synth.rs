@@ -848,3 +848,54 @@ fn saw_loop_golden() {
         sink.hash()
     );
 }
+
+/// The saw loop at a playback rate, from 0.1 s to 0.3 s (whole cycles of 300 Hz), and the
+/// amplitude of each multiple of 300 Hz up to 6 kHz: every line of its saws at rate 1 and 0.5.
+fn saw_lines(rate: f32) -> Vec<(f64, f64)> {
+    let mut sink = sink(vec![saw_loop()]);
+    let voice = play(&mut sink, 22_222);
+    sink.send(Command::VoiceRate { voice, rate }, Some(0));
+    sink.render(14_400);
+    assert_eq!(sink.graph().stats().invalid, 0);
+    let window: Vec<f64> = sink.left()[4800..14_400]
+        .iter()
+        .map(|&s| s as f64)
+        .collect();
+    (1..=20)
+        .map(|k| {
+            let hz = 300.0 * k as f64;
+            (hz, amplitude_at(&window, hz))
+        })
+        .collect()
+}
+
+fn strongest(lines: &[(f64, f64)]) -> (f64, f64) {
+    lines.iter().copied().fold(
+        (0.0, 0.0),
+        |best, line| if line.1 > best.1 { line } else { best },
+    )
+}
+
+/// `DECISIONS.md`, 2026-11-12, "Track G, M3's demo: music prefill and rate on filters": a
+/// patch's playback rate scales its filters' cutoffs too, so a slowed patch is the same sound
+/// played slower. The saw loop's strongest line is its 1200 Hz saw's, under the 1.5 kHz
+/// band-pass; at rate 0.5 it moves down an octave, to 600 Hz under a 750 Hz band-pass. (When
+/// rate moved only the oscillators, the band stayed at 1.5 kHz and the strongest line stayed
+/// at 1200 Hz: the slower saw's second harmonic.)
+#[test]
+fn a_patchs_rate_moves_its_filters_too() {
+    let normal = saw_lines(1.0);
+    let slow = saw_lines(0.5);
+    assert_eq!(strongest(&normal).0, 1200.0, "{normal:?}");
+    assert_eq!(strongest(&slow).0, 600.0, "{slow:?}");
+    // The two saws keep their balance through the moved band: the 1800 Hz saw's level over
+    // the 1200 Hz saw's at rate 1 is the 900 Hz's over the 600 Hz's at rate 0.5, to within
+    // the bilinear transform's warping (a few per cent this far below the Nyquist frequency).
+    let at = |lines: &[(f64, f64)], hz: f64| lines.iter().find(|l| l.0 == hz).unwrap().1;
+    let normal_balance = at(&normal, 1800.0) / at(&normal, 1200.0);
+    let slow_balance = at(&slow, 900.0) / at(&slow, 600.0);
+    assert!(
+        near(slow_balance / normal_balance, 1.0, 0.05),
+        "balance {normal_balance} at rate 1, {slow_balance} at rate 0.5"
+    );
+}
