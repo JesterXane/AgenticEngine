@@ -3091,12 +3091,18 @@ fn plane_distance(d0: f32, a: f32, b: f32, k: f32, t: f32) -> f32 {
 
 // `crate::particles` `first_hit`: the first time in 0 to `horizon` that a distance `d0` (at
 // least 0), moving `a` and accelerating `b` along the normal with drag `k`, reaches 0; or -1.
+// FXC with optimization off (wgpu's debug builds on Direct3D 12 without DXC, so WARP in tests)
+// aborts on this shader when the no-drag root is chosen by an if-else chain, so it is chosen with
+// `select`, giving the same values (`DECISIONS.md`, "Track G, the modules' test runs: WARP and
+// the Wasm runner"). The single exits here and in `hit_from`, `hit_age` and `across_of` clear
+// FXC's uninitialized-result warnings; each bail-out is the exact negation of the old early
+// return, NaNs included.
 fn first_hit(d0: f32, a: f32, b: f32, k: f32, horizon: f32) -> f32 {
-    if d0 <= 0.0 && (a < 0.0 || (a == 0.0 && b < 0.0)) {
-        return 0.0;
-    }
     var t = -1.0;
-    if k > 0.0 {
+    let at_once = d0 <= 0.0 && (a < 0.0 || (a == 0.0 && b < 0.0));
+    if at_once {
+        t = 0.0;
+    } else if k > 0.0 {
         // Where the slope turns, if it does (-1 for never).
         let ratio = b / (b - a * k);
         var turn = -1.0;
@@ -3105,6 +3111,7 @@ fn first_hit(d0: f32, a: f32, b: f32, k: f32, horizon: f32) -> f32 {
         }
         var lo = 0.0;
         var hi = horizon;
+        var bracketed = true;
         if a < 0.0 {
             if turn >= 0.0 {
                 hi = min(turn, horizon);
@@ -3114,55 +3121,42 @@ fn first_hit(d0: f32, a: f32, b: f32, k: f32, horizon: f32) -> f32 {
                 lo = turn;
             }
         } else {
-            return -1.0;
+            bracketed = false;
         }
-        if lo >= hi || plane_distance(d0, a, b, k, hi) > 0.0 {
-            return -1.0;
-        }
-        for (var i = 0u; i < HIT_STEPS; i++) {
-            let mid = 0.5 * (lo + hi);
-            if plane_distance(d0, a, b, k, mid) > 0.0 {
-                lo = mid;
-            } else {
-                hi = mid;
+        if bracketed && !(lo >= hi || plane_distance(d0, a, b, k, hi) > 0.0) {
+            for (var i = 0u; i < HIT_STEPS; i++) {
+                let mid = 0.5 * (lo + hi);
+                if plane_distance(d0, a, b, k, mid) > 0.0 {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
             }
+            t = hi;
         }
-        t = hi;
     } else {
         let half = 0.5 * b;
         if half == 0.0 {
-            if a >= 0.0 {
-                return -1.0;
+            if !(a >= 0.0) {
+                t = -d0 / a;
             }
-            t = -d0 / a;
         } else {
             let disc = a * a - 4.0 * half * d0;
-            if disc < 0.0 {
-                return -1.0;
-            }
-            let root = sqrt(disc);
-            var q = -0.5 * (a + root);
-            if a < 0.0 {
-                q = -0.5 * (a - root);
-            }
-            let r1 = q / half;
-            var r2 = -1.0;
-            if q != 0.0 {
-                r2 = d0 / q;
-            }
-            if r1 > 0.0 && r2 > 0.0 {
-                t = min(r1, r2);
-            } else if r1 > 0.0 {
-                t = r1;
-            } else if r2 > 0.0 {
-                t = r2;
-            } else {
-                return -1.0;
+            if !(disc < 0.0) {
+                let root = sqrt(disc);
+                let q = select(-0.5 * (a + root), -0.5 * (a - root), a < 0.0);
+                let r1 = q / half;
+                let r2 = select(-1.0, d0 / q, q != 0.0);
+                // The positive root, the smaller if both are: in order, so the last that
+                // holds wins.
+                t = select(t, r2, r2 > 0.0);
+                t = select(t, r1, r1 > 0.0);
+                t = select(t, min(r1, r2), r1 > 0.0 && r2 > 0.0);
             }
         }
     }
-    if t > horizon {
-        return -1.0;
+    if !at_once && t > horizon {
+        t = -1.0;
     }
     return t;
 }
@@ -3227,19 +3221,21 @@ fn motion(e: Settings, start: vec2<f32>, v0: vec2<f32>, age: f32) -> Motion {
 // `crate::particles` `hit_from`: the first hit of a flight within `horizon`, or -1.
 fn hit_from(e: Settings, start: vec2<f32>, v0: vec2<f32>, horizon: f32) -> f32 {
     let d0 = dot(e.normal, start - e.point);
-    if d0 < -HIT_SLACK {
-        return -1.0;
+    var t = -1.0;
+    if !(d0 < -HIT_SLACK) {
+        t = first_hit(max(d0, 0.0), dot(e.normal, v0), dot(e.normal, e.gravity.xy), e.gravity.z, horizon);
     }
-    return first_hit(max(d0, 0.0), dot(e.normal, v0), dot(e.normal, e.gravity.xy), e.gravity.z, horizon);
+    return t;
 }
 
 // `crate::particles` `hit_age`: how far into life `l` its particle first hits, or -1.
 fn hit_age(e: Settings, l: Life) -> f32 {
-    if e.collide == 0u {
-        return -1.0;
+    var t = -1.0;
+    if e.collide != 0u {
+        let start = launch(e, l);
+        t = hit_from(e, start.born, start.v0, l.life);
     }
-    let start = launch(e, l);
-    return hit_from(e, start.born, start.v0, l.life);
+    return t;
 }
 
 fn onto(e: Settings, p: vec2<f32>) -> vec2<f32> {
@@ -3493,10 +3489,11 @@ fn trail_age(e: Settings, age: f32, k: u32) -> f32 {
 // x when it doesn't move.
 fn across_of(along: vec2<f32>) -> vec2<f32> {
     let len = length(along);
+    var across = vec2(0.0, 1.0);
     if len > 1e-6 {
-        return vec2(-along.y, along.x) / len;
+        across = vec2(-along.y, along.x) / len;
     }
-    return vec2(0.0, 1.0);
+    return across;
 }
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
