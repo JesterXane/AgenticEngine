@@ -388,7 +388,7 @@ fn a_pot_on_a_lying_counter_shows_with_the_depth_pass() {
                     tint: Color::srgb8(r, g, b, a),
                 });
                 let top = scene.add(Pass::World, None, 0, counter, Transform::at(16.0, 44.0));
-                scene.set_opaque(top, Some(Opaque::Lying));
+                scene.set_opaque(top, Some(Opaque::Lying { raised: 0.0 }));
                 scene.add(
                     Pass::World,
                     None,

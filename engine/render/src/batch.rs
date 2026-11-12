@@ -1373,11 +1373,16 @@ pub fn item_depth(item: &DrawItem) -> [f32; 4] {
         return [0.0; 4];
     };
     let flags = if item.opaque.is_some() { 3.0 } else { 1.0 };
-    let lying = item.opaque == Some(crate::scene::Opaque::Lying) && item.z.is_none();
-    let Some((ax, ay)) = item.sort_axis.filter(|_| lying) else {
+    let raised = match item.opaque {
+        Some(crate::scene::Opaque::Lying { raised }) if item.z.is_none() => Some(raised),
+        _ => None,
+    };
+    let Some(((ax, ay), raised)) = item.sort_axis.zip(raised) else {
         return [key as f32, 0.0, 0.0, flags];
     };
     let along = |p: (f64, f64)| ax * p.0 + ay * p.1;
+    // A raised surface: each pixel counts as the floor `raised` nearer along the axis.
+    let lift = raised * (ax * ax + ay * ay).sqrt();
     let t = item.transform;
     match item.visual {
         Visual::Sprite(s) => {
@@ -1386,12 +1391,12 @@ pub fn item_depth(item: &DrawItem) -> [f32; 4] {
             let k0 = along(t.apply(corner));
             let across = along(t.apply((corner.0 + w, corner.1))) - k0;
             let down = along(t.apply((corner.0, corner.1 + h))) - k0;
-            [k0 as f32, across as f32, down as f32, flags]
+            [(k0 - lift) as f32, across as f32, down as f32, flags]
         }
         Visual::Mesh { .. } => {
             let [a, b, c, d, e, f] = t.m;
             [
-                along((e, f)) as f32,
+                (along((e, f)) - lift) as f32,
                 along((a, b)) as f32,
                 along((c, d)) as f32,
                 flags,

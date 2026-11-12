@@ -409,11 +409,13 @@ pub struct DrawItem {
 /// How a node marked for a depth pass (M4 step 8; `DECISIONS.md`, "M4 step 8, how a marked node's
 /// depth runs across it") writes depth: at one depth, its sort key (figures, a counter's front
 /// face), or lying flat, each pixel at its own place along its layer's sort axis (a counter top,
-/// a rug). A node keyed by Z writes its Z either way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// a rug). A lying surface `raised` world units above the floor (`DECISIONS.md`, "M4 step 8: lying
+/// surfaces have a height") counts each pixel as the floor that far nearer along the axis: a
+/// counter top raised 20, a rug 0. A node keyed by Z writes its Z either way.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Opaque {
     Upright,
-    Lying,
+    Lying { raised: f64 },
 }
 
 /// A trail as a frame draws it: its settings and its points, head first, in its pass's space

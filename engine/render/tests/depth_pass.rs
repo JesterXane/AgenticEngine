@@ -77,7 +77,7 @@ fn only_sprites_and_meshes_can_be_marked_opaque() {
     };
     let t = scene.add(Pass::World, None, 0, text, Transform::IDENTITY);
     let g = scene.add(Pass::World, None, 0, Visual::Group, Transform::IDENTITY);
-    assert!(scene.set_opaque(s, Some(Opaque::Lying)));
+    assert!(scene.set_opaque(s, Some(Opaque::Lying { raised: 0.0 })));
     assert!(scene.set_opaque(m, Some(Opaque::Upright)));
     assert!(
         !scene.set_opaque(t, Some(Opaque::Upright)),
@@ -157,7 +157,7 @@ fn batching_gives_each_sprite_a_depth_plane() {
         sprite(64.0, 16.0),
         Transform::at(0.0, 30.0),
     );
-    scene.set_opaque(top, Some(Opaque::Lying));
+    scene.set_opaque(top, Some(Opaque::Lying { raised: 0.0 }));
     scene.set_opaque(fig, Some(Opaque::Upright));
     let frame = scene.frame(1.0, VIEWPORT);
     let b = batch(&frame, region, |_| false, no_text);
@@ -218,4 +218,22 @@ fn unkeyed_and_unmarked_items_say_so_and_marks_split_draws() {
         .map(|d| d.instances.len() as u32)
         .collect();
     assert_eq!(world, [1, 1, 2]);
+}
+
+#[test]
+fn a_raised_lying_surface_counts_as_the_floor_nearer() {
+    // `DECISIONS.md`, "M4 step 8: lying surfaces have a height": a counter top raised 20 along
+    // the axis (0, −1) keys each pixel 20 nearer (smaller); its slopes are unchanged.
+    let mut scene = sorted();
+    let top = scene.add(
+        Pass::World,
+        None,
+        0,
+        sprite(64.0, 16.0),
+        Transform::at(0.0, 30.0),
+    );
+    scene.set_opaque(top, Some(Opaque::Lying { raised: 20.0 }));
+    let frame = scene.frame(1.0, VIEWPORT);
+    let b = batch(&frame, region, |_| false, no_text);
+    assert_eq!(b.instance_depth[0], [-50.0, 0.0, -16.0, 3.0]);
 }
