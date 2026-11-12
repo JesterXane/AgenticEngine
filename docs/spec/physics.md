@@ -255,6 +255,17 @@ Track G, M10. **Decided** (Nov 12): `DECISIONS.md`, 2026-11-12, "Track G, M10 ai
 
 Tests (not run): `tests/aim_cover.rs` (a tree hides a deer behind it and not one beside it; a low fence under the line doesn't hide, a tall one does; only solids on the mask hide; already hidden stays hidden and nothing else changes).
 
+### Step 5: shot bending, straight (`aim_bend`, Q2)
+
+- **`BendTarget { point, velocity }`** (`BendTarget::still(point)`): what a shot may bend toward. The game passes the chosen target's aim point and velocity (`engine_core::aim_assist::AimTarget`'s).
+- **`bend_shot(&kind, origin, velocity, wind, &target, cone) -> Bend { velocity, bent, flight }`**: the launch of the same speed that meets the target, used only if it is within `cone` radians of the player's launch `velocity`; otherwise, or with a cone of 0 or less, or no speed, the shot is exactly the one given (`bent` false, `flight` none). `flight` is the time at which the bent shot meets the target. `cone` is the weapon's cone already scaled for the class and the player (step 7).
+- **Before spread:** the game takes the bent velocity's direction as the aim for `aim_axes` and `Spread`, so pellets spread round the bent aim.
+- Step 5 aims straight at the point, which is exact for a shot nothing pulls or slows; step 6 replaces it with the arc solve.
+
+Mine, not asked (step 5): the cone measured between the solved launch and the player's launch; the speed kept (a bow's or a gun's launch speed is the game's); a target at the muzzle is never bent toward.
+
+Tests (not run): `tests/aim_bend.rs` (step 5: a still target; inside the cone it turns onto the target at the same speed with its flight time; outside the cone, a cone of 0, a negative or NaN cone, unchanged bit for bit; a target behind or at the muzzle, and a shot of no speed; never more than the cone, 2,000 seeded cases; pellets spread round the bent aim; a bent bolt hits a deer through `Projectile::step` that the unbent one misses).
+
 ## Open
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.
