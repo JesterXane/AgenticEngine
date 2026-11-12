@@ -1,0 +1,26 @@
+{
+  "regions": [
+    { "name": "market", "tags": ["trade"] },
+    { "name": "mill", "tags": ["work", "river"] },
+    { "name": "farm", "tags": ["work", "home"] },
+    { "name": "green", "tags": ["home"] },
+    { "name": "ford", "tags": ["river"] },
+    { "name": "smithy", "tags": ["work"] },
+    { "name": "chapel", "tags": ["home"] },
+    { "name": "orchard", "tags": ["work"] },
+    { "name": "wood", "tags": ["wild"] }
+  ],
+  "links": [
+    { "between": ["farm", "mill"], "cost": 1 },
+    { "between": ["mill", "market"], "cost": 1 },
+    { "between": ["farm", "ford"], "cost": 1.5 },
+    { "between": ["ford", "green"], "cost": 2 },
+    { "between": ["green", "market"], "cost": 1 },
+    { "between": ["market", "smithy"], "cost": 1 },
+    { "between": ["green", "chapel"], "cost": 1 },
+    { "between": ["farm", "orchard"], "cost": 1 },
+    { "between": ["ford", "wood"], "cost": 1 },
+    { "between": ["farm", "wood"], "cost": 1.5 }
+  ],
+  "place_feelings": { "half_life_seconds": 900 }
+}

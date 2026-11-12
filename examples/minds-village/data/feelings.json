@@ -1,0 +1,13 @@
+{
+  "drives": [
+    { "name": "fed", "half_life_seconds": 180 },
+    { "name": "rested", "half_life_seconds": 240 },
+    { "name": "busy", "half_life_seconds": 200 },
+    { "name": "company", "half_life_seconds": 150 }
+  ],
+  "moods": [
+    { "name": "afraid", "half_life_seconds": 120 },
+    { "name": "cheerful", "half_life_seconds": 240 }
+  ],
+  "traits": ["bold", "sociable"]
+}

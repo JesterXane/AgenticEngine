@@ -1,0 +1,7 @@
+{
+  "near_within": 10,
+  "mid_within": 10,
+  "near_max": 50,
+  "mid_max": 200,
+  "without_a_player": "near"
+}

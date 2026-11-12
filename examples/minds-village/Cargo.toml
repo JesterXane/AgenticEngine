@@ -1,0 +1,18 @@
+[package]
+name = "minds-village"
+version = "0.1.0"
+description = "Living Minds Phase 0's showcase, Fear at the mill: a 50-villager village where a wolf attack bends paths, spreads fear by gossip and fades under fast-forward"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib for the web build, rlib for the native binaries and the tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+engine-ecs = { path = "../../engine/ecs" }
+engine-minds = { path = "../../engine/minds" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"

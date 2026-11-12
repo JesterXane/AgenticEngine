@@ -1,0 +1,10 @@
+{
+  "kinds": [
+    { "name": "villager", "max": 50 },
+    { "name": "stall", "max": 4 },
+    { "name": "hearth", "max": 4 },
+    { "name": "field", "max": 4 },
+    { "name": "forge", "max": 2 },
+    { "name": "beast", "max": 2 }
+  ]
+}

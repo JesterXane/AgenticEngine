@@ -1,0 +1,6 @@
+{
+  "events": [
+    { "name": "wolf_attack", "place_feeling": -0.9, "moods": { "afraid": 0.9 },
+      "makes_known": true, "wakes": true, "salience": 0.9 }
+  ]
+}

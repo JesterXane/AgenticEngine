@@ -1,0 +1,8 @@
+{
+  "chats_per_hour": 120,
+  "stranger_affection": 0.3,
+  "stranger_trust": 0.3,
+  "strength": 0.7,
+  "noise": 0.05,
+  "share_chance": 0.6
+}
