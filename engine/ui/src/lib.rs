@@ -14,6 +14,7 @@ mod fonts;
 mod layout;
 pub mod loading;
 pub mod modal;
+pub mod reveal;
 pub mod slot_screen;
 mod spec;
 mod style;

@@ -85,3 +85,13 @@ Tests: `tests/touch.rs` (the UI's areas; recorded draws at rest, held, pressed, 
 
 - **UI at display resolution** (Decided, not built): it changes `renderer.rs`, which waits for the GI session's edits.
 - Demo document (rule 9).
+
+## The text reveal (3d step 5, Nov 12)
+
+`engine/ui/src/reveal.rs`; `DECISIONS.md`, "3d's remaining parts, the design questions" (Q6: a text reveal in engine-ui drives the voice); checklist trait 28.
+
+- **`Reveal::new(text, RevealStyle, start)`:** a line revealed from `start` simulation seconds. `RevealStyle { letters_per_second, comma_pause, stop_pause }` defaults to 30 letters a second, 0.15 s after `,` `;` `:` and 0.35 s after `.` `!` `?` `…`; a pause counts only before more text. A rate that isn't finite and above 0 shows the whole line at once.
+- **Syllables:** one starts at the first letter of each vowel group in a word (words are runs of letters, with apostrophes inside them). `y` is a vowel except at a word's start; a lone `e` ending a word that has another vowel group is silent ("make"); a word with no vowels is one syllable at its first letter. Accented vowels count. Each `SyllableMark { index, letter, at, word, first_in_word, before_pause, question }` fires at the moment its letter is drawn; `before_pause` and `question` (the line's next pause is a `?`) are there for intonation in step 6.
+- **Reading it:** `shown(t)` and `shown_text(t)` give what shows; `done(t)` and `ends_at()` say when it's all shown; `between(from, to)` and `in_step(step, dt)` give the syllables starting in a span or a fixed step, each exactly once.
+- **Skipping:** `skip(t)` shows the whole line from `t`, and no syllable at or after `t` fires (the game hushes the speaker then). A second skip keeps the first.
+- **Tests:** `engine/ui/tests/reveal.rs` (written, not run): syllable rules over sample words, letter times with pauses, each syllable firing as its letter is drawn (trait 28), each firing in exactly one step, skipping, the word, pause and question flags, and the same line giving the same syllables.
