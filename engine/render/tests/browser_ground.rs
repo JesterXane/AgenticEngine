@@ -1,8 +1,8 @@
 //! The projective ground in headless Chrome (track G, M5 step 6; `engine_testkit::pixels::browser_gpu`:
 //! SwiftShader's WebGL2, or the machine's GPU through WebGPU in `cargo xtask check`'s WebGPU step):
 //! the same property checks as `tests/gpu_ground.rs`, on the web's paths. No goldens: the per-pose
-//! goldens wait for the hunt scene (`DECISIONS.md`, 2026-11-12, "Track G, M5 steps 1 to 5 and 8 as
-//! built").
+//! goldens wait for the hunt scene (`DECISIONS.md`, 2026-11-12, "Track G, M5 step 6, the projective
+//! ground as built").
 //!
 //! Written before the code; not yet run.
 
