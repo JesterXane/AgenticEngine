@@ -220,3 +220,7 @@ Tests:
 - **Tracks:** one. The data state graph comes later.
 - **Details** (Decided Nov 9, "Track G wave 1, the builders' questions": the builder's details accepted): ping-pong loops with its end frames once a turn; sync and offset are in normalized time, the offset 0 to 1, durations in seconds; `queue` doesn't use its transition's switch; seeking into the middle of a frame doesn't fire that frame's events; at-end from a loop fires `Looped` but not the next pass's first frame; the module is `engine_core::animation`.
 - **Tests:** `tests/animation.rs` and `tests/animation_transitions.rs`.
+
+## Transforms (`transform`, 3c-A step 2a)
+
+`Transform` (translation, rotation, scale) and `Affine` (`then_local`, `apply`), moved here from `engine-render` so skeletons share them (`DECISIONS.md`, track G "M6 rest", Q16 A). Their rules are in `docs/spec/render.md`, "Transforms". Tests: `engine/core/tests/transform.rs` (composition, the short way round), written, not yet run.

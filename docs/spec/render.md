@@ -13,6 +13,8 @@ Layer 3 of the architecture in `SPEC.md`. **Decided** (Oct 30): Phase 3a (`DECIS
 
 ## Transforms (`transform`)
 
+Since 3c-A step 2a the module lives in `engine-core` (`engine_core::transform`), so bones can use it (`DECISIONS.md`, track G "M6 rest", Q16 A); `engine_render::transform` re-exports it, so every path and behaviour is unchanged. `docs/spec/core.md` points here.
+
 - **`Transform`:** a translation, a rotation in radians and a scale, applied as scale, then rotate, then translate.
     - The y axis points down, so positive rotation is clockwise on screen.
     - `Transform::lerp` blends translation and scale linearly and rotation the short way round. It gives exactly `a` at 0 and `b` at 1.

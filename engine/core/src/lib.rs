@@ -14,5 +14,6 @@ pub mod scene;
 pub mod shake;
 pub mod state_hash;
 pub mod timeline;
+pub mod transform;
 pub mod vec;
 pub mod xxh3;

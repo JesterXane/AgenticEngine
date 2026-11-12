@@ -1,8 +1,8 @@
 //! 2D transforms. Coordinates are top-left origin with y down, so a positive rotation turns x
 //! toward y: clockwise on screen.
 
-use engine_core::math::{cos, sin};
-use engine_core::timeline::Lerp;
+use crate::math::{cos, sin};
+use crate::timeline::Lerp;
 use std::f64::consts::{PI, TAU};
 
 /// A 2D affine map `[a, b, c, d, e, f]`: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`.

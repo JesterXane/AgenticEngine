@@ -46,7 +46,9 @@ pub mod sway;
 pub mod text;
 pub mod timing;
 pub mod trail;
-pub mod transform;
+/// 2D transforms, in `engine-core` since 3c-A step 2a (`DECISIONS.md`, track G "M6 rest": bones
+/// share them); re-exported here so every path stays the same.
+pub use engine_core::transform;
 pub mod water;
 
 /// The pinned wgpu (`=30.0.1`), for code that talks to the GPU directly.
