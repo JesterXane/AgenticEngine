@@ -222,6 +222,28 @@ Tests:
 
 Tests: `tests/first_person.rs` (view 0 facing the eye, before and after both turn; the views going round; each view's span and wrapping; edges; mirroring with eight and four views; one view's mirroring; no views and bad angles; step 4: the decided defaults; forward and right, right as forward × up; the aim; the axes' swap; the pose's and the look's checks; mouse and stick turning, inverted; the pitch limit; the yaw arc and wrapping; bad input; the pose's hash; a 600-step walk-and-look golden, **to record on its first run** (native, then Wasm), and the same twice). In `engine-render`, `tests/first_person.rs` has a four-view flipbook picked by heading, mirrored on the far side, and the pose's view, rays and projection.
 
+## Aim assist (`aim_assist`, track G M10)
+
+**Decided** (Nov 12): `DECISIONS.md`, 2026-11-12, "Track G, M10 aim assist". Design: `docs/design/g-aim-assist.md`, whose proposed steps these are. Split by job (M10-Q1 B): the look side (the choice, slowdown, magnetism, lock-on) is here, beside `Look` and `EyePose`; shot bending is `engine-physics`' `aim_bend` (`docs/spec/physics.md`, "M10: shot bending"). `Look::apply` and `EyePose` are unchanged. **The tests are written first and have not been run.**
+
+### Step 1: candidates and the choice (M10-Q3 A, Q4 C, Q8 b)
+
+- **`AimCandidate<K> { key, point, radius, velocity, priority, visible }`**, passed by the game each step (`AimCandidate::new(key, point, radius)`: still, priority 0, visible). `point` is where assist aims (an animal's card anchor plus a height the game sets); `radius` the target's own size; `velocity` in units per second; `visible` filled by the caller (step 2's `mark_hidden` in `engine-physics`). Only what the game passes can be chosen.
+- **`AimWindow { margin, min_angle, range, fade, sticky }`**, one per kind of weapon. The window's half angle is `max(min_angle, atan2(radius + margin, distance))`, its inner edge `atan2(radius, distance)`: a fixed size in the world, never under the floor (Q4 C). Full strength to `range`, fading in a straight line to nothing at `range + fade` (`fade` 0 ends it at the range, which is still in). `check`: all finite and not negative, the floor under a quarter turn.
+- **`choose_target(&pose, &candidates, &window, &mut state) -> Option<AimTarget<K>>`**: of the visible candidates strictly inside their windows and ranges, the one at the smallest angle from `EyePose::aim()`; the current target counts as `sticky` radians nearer. Equal scores go to the higher priority, then the smaller key, whatever order the candidates come in. A candidate at the eye is never chosen.
+- **`AimTarget<K>`** is what the game may show (Q10 B): `key`, `point`, `velocity`, `distance`, `angle`, `offset` (the yaw and pitch turn that would centre it, yaw the short way round), `inner`, `outer`, `closeness` (1 inside the inner edge, 0 at the outer, straight between in angle), `reach` (the range fade), `held`; `weight()` is `closeness × reach`.
+- **`AssistState<K> { target, held, last_class }`** (Q8 b), kept and hashed by the game: the current target, how many steps before this one it has been held (saturating), and the class of the most recent look input that steered (for shot bending, Q6 B). `StateHash`: whether there is a target, the key if so, `held`, then `last_class`. `choose_target` sets `target` and `held` and clears them when nothing is chosen; it leaves `last_class` alone.
+- **`AssistClass`**: `None`, `Pad`, `Touch`, `Mouse` (Q6 B and the mouse answer), hashed as one byte 0 to 3.
+
+Mine, not asked (step 1):
+- The window's edge is strict (exactly on it is out) and the range's end is in; the ramp and the fade are straight lines in angle and in distance.
+- Stickiness is a bonus in radians on the current target's angle; "ties" are exact equalities of that score.
+- The offset is measured from the eye's position to the point, the pitch as an elevation angle (which `EyePose::aim()`'s `tan pitch` rise matches).
+- A hidden or out-of-range current target is let go at once.
+- `AssistClass::Mouse` as its own class: the owner's mouse answer needs a class that can be off by default.
+
+Tests: `tests/aim_assist.rs` (step 1: the new candidate; dead ahead at full closeness; the window's edges and ramp; shrinking with distance and its floor; the range fade; the smallest angle; ties by priority then key; hidden ones; at the eye or behind; no candidates clears the state; order doesn't matter, 200 seeded cases; stickiness holds and lets go; `held`; the offset, across the half turn; the state's hash; the window's check).
+
 ## Animation (`animation`)
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation" (M6).
