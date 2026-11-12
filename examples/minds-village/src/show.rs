@@ -42,13 +42,14 @@ use crate::sim::{Figure, Village};
 pub const ROADS_LAYER: i32 = 0;
 pub const REGIONS_LAYER: i32 = 1;
 pub const HEAT_LAYER: i32 = 2;
+/// A dark bar behind each region's name, over the heat and under the figures, so a villager
+/// walking in at the top of a region isn't hidden by it. The names are over everything.
+pub const STRIPS_LAYER: i32 = 3;
 /// A soft dark shadow behind each villager's figure, so a pale figure reads on a pale picture.
-pub const SHADOWS_LAYER: i32 = 3;
-pub const DOTS_LAYER: i32 = 4;
+pub const SHADOWS_LAYER: i32 = 4;
+pub const DOTS_LAYER: i32 = 5;
 /// The ring round the open villager, above every figure so a crowd can't hide it.
-pub const RING_LAYER: i32 = 5;
-/// A dark bar behind each region's name, above the figures, so nobody walks over a name.
-pub const STRIPS_LAYER: i32 = 6;
+pub const RING_LAYER: i32 = 6;
 const LABELS_LAYER: i32 = 7;
 /// The screen pass layer the UI draws from.
 const UI_LAYER: i32 = 100;
@@ -427,6 +428,8 @@ pub struct Showcase {
     /// Each region's rectangle, in the geography's order.
     region_rects: Vec<Source>,
     mill: usize,
+    /// Arrivals at the mill and at the ford when the last wolf came.
+    at_wolf: Option<(u64, u64)>,
     /// The names and the title have been handed over.
     labelled: bool,
     /// The status line as last handed over.
@@ -684,6 +687,7 @@ impl Showcase {
             speed: 0,
             region_rects,
             mill,
+            at_wolf: None,
             labelled: false,
             said: Vec::new(),
         };
@@ -729,7 +733,12 @@ impl Showcase {
     pub fn act(&mut self, control: Control) {
         let villagers = self.village.villagers().len();
         match control {
-            Control::Wolf => self.village.wolf_attack(),
+            Control::Wolf => {
+                let ford = self.village.region("ford");
+                let mill = engine_minds::geography::RegionId(self.mill as u8);
+                self.at_wolf = Some((self.village.arrivals(mill), self.village.arrivals(ford)));
+                self.village.wolf_attack();
+            }
             Control::Speed => {
                 self.speed = (self.speed + 1) % SPEEDS.len();
                 self.village.set_speed(SPEEDS[self.speed]);
@@ -865,6 +874,13 @@ impl Showcase {
         }
     }
 
+    /// Puts every figure exactly where the village has it now, with no blending from where it
+    /// was a step ago. A game that has stopped stepping calls it, so what it draws doesn't
+    /// depend on the point between two steps a frame falls at.
+    pub fn settle_picture(&mut self) {
+        self.place(true);
+    }
+
     /// A step with no input, for the stills.
     pub fn step_alone(&mut self) {
         let nothing = ActionMap::<Action>::new().take_step();
@@ -892,11 +908,17 @@ impl Showcase {
             .to_owned();
         let mill = engine_minds::geography::RegionId(self.mill as u8);
         let ford = self.village.region("ford");
-        let arrived = format!(
-            "Arrived since the village began: {} at the mill, {} at the ford (the long way round).",
-            self.village.arrivals(mill),
-            self.village.arrivals(ford)
-        );
+        let (by_mill, by_ford) = (self.village.arrivals(mill), self.village.arrivals(ford));
+        let arrived = match self.at_wolf {
+            None => format!(
+                "Arrived so far: {by_mill} at the mill, {by_ford} at the ford (the long way round)."
+            ),
+            Some((mill_then, ford_then)) => format!(
+                "Arrived before the wolf: {mill_then} at the mill, {ford_then} at the ford. Since: {} at the mill, {} at the ford (the long way round).",
+                by_mill - mill_then,
+                by_ford - ford_then
+            ),
+        };
         let open = match self.open {
             None => "Nobody is open.".to_owned(),
             Some(at) => {

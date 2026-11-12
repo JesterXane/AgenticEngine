@@ -34,6 +34,8 @@ struct Script {
     begun: bool,
     /// The steps of that stage still to play.
     left: u64,
+    /// Whether the picture was settled once the script was done.
+    settled: bool,
 }
 
 /// The steps the page's game has run, for the driver that takes the web stills.
@@ -66,6 +68,7 @@ impl VillageGame {
                 stage: 0,
                 begun: false,
                 left: 0,
+                settled: false,
             }),
             ..VillageGame::new(seed)
         }
@@ -113,6 +116,12 @@ impl VillageGame {
                 script.stage += 1;
                 script.begun = false;
             }
+        }
+        // Held from here on: draw every figure where it is, not part of the way through the
+        // last step.
+        if script.stage >= script.stages && !script.settled {
+            script.settled = true;
+            self.showcase.settle_picture();
         }
     }
 

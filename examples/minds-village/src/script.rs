@@ -38,7 +38,7 @@ pub const STAGES: [Stage; 10] = [
     },
     Stage {
         name: "02-the-wolf",
-        caption: "Six game seconds after a wolf attack at the mill. The villagers who saw it are reddened, the more the more they fear the mill, and the mill is washed red. A pale figure at the mill was not there when the wolf came.",
+        caption: "Six game seconds after a wolf attack at the mill. The villagers who saw it are reddened, the more the more they fear the mill, and the mill is washed red. The pale figures at the mill were not there when the wolf came.",
         acts: &[Act::Press(Control::Wolf)],
         steps: 45,
     },
@@ -72,7 +72,7 @@ pub const STAGES: [Stage; 10] = [
     },
     Stage {
         name: "07-the-long-way-round",
-        caption: "Six game minutes after the attack. Few now walk through the mill, and the note under the map counts arrivals at the ford, the long way round, where there had been none.",
+        caption: "Six game minutes after the attack. The note under the map counts arrivals before the wolf and since: about as many now go by the ford, the long way round, as come to the mill, where nobody went by the ford before. In the last two of these minutes few come to the mill at all.",
         acts: &[Act::Press(Control::Close)],
         steps: 1_800,
     },

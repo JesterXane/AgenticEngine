@@ -99,6 +99,17 @@ fn the_script_plays_the_showcases_story() {
     assert_eq!(showcase.village().attacks(), 1);
     let saw_it = afraid(&showcase);
     assert!(saw_it >= 5, "{saw_it} saw it");
+    // The caption: the pale figures at the mill were not there when the wolf came. Nobody at
+    // the mill who isn't afraid of it remembers the attack.
+    let mut pale_at_the_mill = 0;
+    for villager in showcase.village().villagers() {
+        let there = showcase.village().place(villager.entity).region == mill;
+        if there && showcase.village().feeling(villager.entity, mill) > -0.05 {
+            pale_at_the_mill += 1;
+            assert_eq!(memory(&showcase, &villager.name), 0.0, "{}", villager.name);
+        }
+    }
+    assert!(pale_at_the_mill >= 1, "somebody walked in after the attack");
 
     // 3 and 4, two witnesses of two traits. The event's fright is 0.9.
     play_to(&mut showcase, 2);

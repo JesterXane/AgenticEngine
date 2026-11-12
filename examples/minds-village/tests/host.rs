@@ -63,3 +63,23 @@ fn a_game_with_no_stage_runs_freely() {
     assert_eq!(game.steps_run(), 1);
     assert_eq!(VillageGame::scripted(SEED, 99).stage(), Some(STAGES.len()));
 }
+
+/// A held game draws every figure where the village has it, whatever point between two steps
+/// a frame is drawn at. The reviewer's second pass found the web stills' walkers behind the
+/// native ones, by up to seventy pixels in the fast-forward stills: a page drew figures part of
+/// the way through its last step.
+#[test]
+fn a_held_game_draws_figures_where_they_are() {
+    use engine_render::backend::RenderBackend;
+    use engine_testkit::render::{RecordingBackend, describe};
+    let mut game = VillageGame::scripted(SEED, 8);
+    run_until_held(&mut game);
+    let drawn = |alpha: f64| {
+        let mut backend = RecordingBackend::default();
+        backend.submit(&game.showcase().scene().frame(alpha, (1920.0, 1080.0)));
+        describe(&backend.frames.pop().unwrap())
+    };
+    let (start, middle, end) = (drawn(0.0), drawn(0.4), drawn(1.0));
+    assert_eq!(start, end);
+    assert_eq!(middle, end);
+}

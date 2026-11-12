@@ -638,15 +638,16 @@ fn the_tint_tells_a_little_fear_from_a_lot() {
     );
 }
 
-/// The ring round the open villager and the bars behind the names are above the figures, so a
-/// crowd can't hide the ring and nobody walks over a name.
+/// The ring round the open villager is above the figures, so a crowd can't hide it. The bars
+/// behind the names are under the figures, so a villager walking in at the top of a region
+/// isn't hidden by one (the reviewer's second pass found the open villager dimmed under a bar).
 #[test]
-fn the_ring_and_the_name_bars_are_above_the_figures() {
+fn the_ring_is_above_the_figures_and_the_name_bars_under_them() {
     const {
         assert!(RING_LAYER > DOTS_LAYER);
-        assert!(STRIPS_LAYER > DOTS_LAYER);
+        // The bars are over the heat and under the figures; the names themselves are over all.
+        assert!(STRIPS_LAYER > HEAT_LAYER && STRIPS_LAYER < SHADOWS_LAYER);
         assert!(SHADOWS_LAYER < DOTS_LAYER);
-        assert!(HEAT_LAYER < SHADOWS_LAYER);
     };
 }
 
@@ -689,15 +690,29 @@ fn the_notes_under_the_map_say_what_the_picture_cannot() {
     assert!(legend.contains("redder") && legend.contains("heatmap") && legend.contains("ring"));
     let mill = showcase.village().region("mill");
     let ford = showcase.village().region("ford");
+    let (before_mill, before_ford) = (
+        showcase.village().arrivals(mill),
+        showcase.village().arrivals(ford),
+    );
     assert_eq!(
         arrived,
         format!(
-            "Arrived since the village began: {} at the mill, {} at the ford (the long way round).",
-            showcase.village().arrivals(mill),
-            showcase.village().arrivals(ford)
+            "Arrived so far: {before_mill} at the mill, {before_ford} at the ford (the long way round)."
         )
     );
-    assert!(showcase.village().arrivals(mill) > 0);
+    assert!(before_mill > 0);
+    // After a wolf the note counts what came before it and what has come since, so the bend in
+    // the villagers' paths can be read off one still.
+    showcase.act(Control::Wolf);
+    steps(&mut showcase, 900);
+    assert_eq!(
+        showcase.notes()[1],
+        format!(
+            "Arrived before the wolf: {before_mill} at the mill, {before_ford} at the ford. Since: {} at the mill, {} at the ford (the long way round).",
+            showcase.village().arrivals(mill) - before_mill,
+            showcase.village().arrivals(ford) - before_ford
+        )
+    );
     assert_eq!(open, "Nobody is open.");
 
     showcase.act(Control::Next);
