@@ -34,6 +34,7 @@ pub mod relationships;
 pub mod routes;
 pub mod senses;
 pub mod start;
+pub mod temperament;
 pub mod tiers;
 pub mod trace;
 

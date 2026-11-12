@@ -244,10 +244,10 @@ pub fn settle_to(
     let from = settled.0;
     if now > from {
         if let Some(drives) = drives {
-            drives.settle(schema.drives(), pace.drives(), from, now);
+            drives.settle(schema.drives(), pace.drives_rate(), from, now);
         }
         if let Some(moods) = moods {
-            moods.settle(schema.moods(), pace.moods(), from, now);
+            moods.settle(schema.moods(), pace.moods_rate(), from, now);
         }
     }
     settled.0 = now;
