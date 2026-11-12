@@ -7,8 +7,11 @@
 
 pub use burn::tensor::Device;
 
+pub mod corpus;
 pub mod dialogue;
 pub mod nets;
+#[cfg(feature = "train")]
+pub mod spike;
 pub mod tokenizer;
 #[cfg(feature = "train")]
 pub mod train;

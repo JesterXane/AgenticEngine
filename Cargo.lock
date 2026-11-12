@@ -2923,6 +2923,7 @@ name = "engine-minds-nn"
 version = "0.1.0"
 dependencies = [
  "burn",
+ "engine-core",
  "engine-ecs",
  "getrandom 0.4.3",
  "wasm-bindgen-test",

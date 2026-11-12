@@ -7,6 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# JSON for the corpus manifest and SHA-256 for its checksums.
+engine-core = { path = "../core" }
 # Approved Nov 10, pinned exactly (`DECISIONS.md`, "Living Minds joins track G"). The spec warns of
 # breaking changes between Burn releases, so only this crate names Burn. `flex` is the pure-Rust
 # CPU backend; the training features wait for the step that trains.
@@ -45,4 +47,14 @@ required-features = ["gpu"]
 
 [[test]]
 name = "train"
+required-features = ["train"]
+
+[[test]]
+name = "spike"
+required-features = ["train"]
+
+# The dialogue spike's command line (`docs/spec/minds.md`, "Dialogue spike").
+[[bin]]
+name = "dialogue-spike"
+path = "src/bin/dialogue-spike.rs"
 required-features = ["train"]
