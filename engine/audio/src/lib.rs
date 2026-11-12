@@ -25,6 +25,7 @@ pub mod pcm;
 pub mod queue;
 pub mod report;
 pub mod resample;
+pub mod sections;
 pub mod sender;
 pub mod settings;
 pub mod source;
@@ -51,6 +52,10 @@ pub use pcm::{PCM_CHUNK_SAMPLES, sample_from_i16, sample_to_i16};
 pub use queue::{Consumer, Producer, command_queue};
 pub use report::{ENDED_RING, ENDED_STAGED, Report, ReportReader, ReportWriter, report_channel};
 pub use resample::{Resampler, resample, resample_i16, resampled_frames};
+pub use sections::{
+    Clock, Conductor, DEFAULT_LEAD_SECONDS, Enter, Fade, Feed, Plan, Quantize, Score, ScoreError,
+    Section, SectionId, Transition,
+};
 pub use sender::Sender;
 pub use settings::{NativeLatency, OutputSettings, SessionType, WebLatency};
 pub use source::{PcmId, Source, VoiceId};

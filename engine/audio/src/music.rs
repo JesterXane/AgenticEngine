@@ -400,63 +400,13 @@ impl MusicPlayer {
         }
     }
 
-    /// Grid point `n` of a grid with `unit` frames between points.
-    fn grid_point(&self, unit: f64, n: u64) -> u64 {
-        self.track.first_beat as u64 + libm::round(n as f64 * unit) as u64
-    }
-
-    /// The first grid point after `position` (`or_at`: at or after it).
-    fn next_point(&self, unit: f64, position: u64, or_at: bool) -> u64 {
-        let first = self.track.first_beat as u64;
-        let mut n = if position > first {
-            libm::floor((position - first) as f64 / unit) as u64
-        } else {
-            0
-        };
-        // The estimate can be one out either way, from rounding.
-        let before = |point: u64| point < position || (!or_at && point == position);
-        while n > 0 && !before(self.grid_point(unit, n - 1)) {
-            n -= 1;
-        }
-        while before(self.grid_point(unit, n)) {
-            n += 1;
-        }
-        self.grid_point(unit, n)
-    }
-
     /// How many frames this player has to play before `when` comes, or `None` if there is
     /// nothing to wait for. `u64::MAX` waits for the stream's end, whenever that is.
     fn frames_until(&self, when: MusicWhen) -> Option<u64> {
         if !self.playing {
             return None;
         }
-        let position = self.position;
-        let end = self.track.end as u64;
-        let unit = match when {
-            MusicWhen::Now => return None,
-            MusicWhen::End(_) => {
-                return match end {
-                    0 => Some(u64::MAX),
-                    _ if position < end => Some(end - position),
-                    _ => None,
-                };
-            }
-            MusicWhen::Beat(_) => self.beat_frames,
-            MusicWhen::Bar(_) => self.beat_frames * self.track.beats_per_bar as f64,
-        };
-        // A grid finer than a frame is no grid.
-        if unit.is_nan() || unit < 1.0 {
-            return None;
-        }
-        let point = self.next_point(unit, position, false);
-        if self.track.looped && position < end && point >= end {
-            // The loop's end comes first: count on from its start.
-            let start = self.track.start as u64;
-            let after = self.next_point(unit, start, true);
-            let extra = if after < end { after - start } else { 0 };
-            return Some(end - position + extra);
-        }
-        Some(point - position)
+        frames_until(&self.track, self.beat_frames, self.position, when)
     }
 
     /// Makes a command wait for this player's next beat, bar or end.
@@ -539,11 +489,7 @@ impl MusicPlayer {
         self.starved = false;
         self.position = 0;
         self.played = 0;
-        self.beat_frames = if track.bpm > 0.0 {
-            60.0 * self.sample_rate as f64 / track.bpm as f64
-        } else {
-            0.0
-        };
+        self.beat_frames = beat_frames(&track, self.sample_rate);
         self.track = track;
         self.release = true;
         true
@@ -551,6 +497,18 @@ impl MusicPlayer {
 
     pub(crate) fn end(&mut self) {
         self.ended = true;
+    }
+
+    /// Moves the playhead of a stopped, empty player to `position` in its track, so the
+    /// stream it is fed starts there. False if it is playing, holds frames, or `position` is
+    /// past a known end (or at it).
+    pub(crate) fn set_entry(&mut self, position: u32) -> bool {
+        let end = self.track.end;
+        if self.playing || self.held > 0 || (end > 0 && position >= end) {
+            return false;
+        }
+        self.position = position as u64;
+        true
     }
 
     /// The free run of the ring after the newest sample, at most `most` samples long. Writing
@@ -691,6 +649,76 @@ impl MusicPlayer {
     }
 }
 
+/// A track's beat in frames at `sample_rate` (0: no grid).
+pub(crate) fn beat_frames(track: &MusicTrack, sample_rate: u32) -> f64 {
+    if track.bpm > 0.0 {
+        60.0 * sample_rate as f64 / track.bpm as f64
+    } else {
+        0.0
+    }
+}
+
+/// Grid point `n` of a grid with `unit` frames between points.
+fn grid_point(track: &MusicTrack, unit: f64, n: u64) -> u64 {
+    track.first_beat as u64 + libm::round(n as f64 * unit) as u64
+}
+
+/// The first grid point after `position` (`or_at`: at or after it).
+fn next_point(track: &MusicTrack, unit: f64, position: u64, or_at: bool) -> u64 {
+    let first = track.first_beat as u64;
+    let mut n = if position > first {
+        libm::floor((position - first) as f64 / unit) as u64
+    } else {
+        0
+    };
+    // The estimate can be one out either way, from rounding.
+    let before = |point: u64| point < position || (!or_at && point == position);
+    while n > 0 && !before(grid_point(track, unit, n - 1)) {
+        n -= 1;
+    }
+    while before(grid_point(track, unit, n)) {
+        n += 1;
+    }
+    grid_point(track, unit, n)
+}
+
+/// How many frames a playing player at `position` in `track` plays before `when` comes, or
+/// `None` if there is nothing to wait for; `u64::MAX` waits for an unknown end. The graph
+/// quantizes with this, and 3d's sections predict where a transition lands with the same
+/// arithmetic.
+pub(crate) fn frames_until(
+    track: &MusicTrack,
+    beat_frames: f64,
+    position: u64,
+    when: MusicWhen,
+) -> Option<u64> {
+    let end = track.end as u64;
+    let unit = match when {
+        MusicWhen::Now => return None,
+        MusicWhen::End(_) => {
+            return match end {
+                0 => Some(u64::MAX),
+                _ if position < end => Some(end - position),
+                _ => None,
+            };
+        }
+        MusicWhen::Beat(_) => beat_frames,
+        MusicWhen::Bar(_) => beat_frames * track.beats_per_bar as f64,
+    };
+    // A grid finer than a frame is no grid.
+    if unit.is_nan() || unit < 1.0 {
+        return None;
+    }
+    let point = next_point(track, unit, position, false);
+    if track.looped && position < end && point >= end {
+        // The loop's end comes first: count on from its start.
+        let start = track.start as u64;
+        let after = next_point(track, unit, start, true);
+        let extra = if after < end { after - start } else { 0 };
+        return Some(end - position + extra);
+    }
+    Some(point - position)
+}
 /// How many frames have left each player's ring, readable from the game thread while the
 /// graph runs on another (it is updated at the end of every block). A feeder needs it to
 /// know how much room the ring has. On the web, where the graph is in another memory, the
@@ -761,6 +789,8 @@ pub struct MusicFeeder {
     /// The old pass's frames past the loop's end, and how many of them have been mixed in.
     tail: Vec<i16>,
     tail_at: usize,
+    /// A `MusicEntry` the queue had no room for: sent before any frame.
+    entry_pending: Option<u32>,
 }
 
 impl MusicFeeder {
@@ -782,6 +812,7 @@ impl MusicFeeder {
             curve: FadeCurve::EqualPower,
             tail: Vec::new(),
             tail_at: 0,
+            entry_pending: None,
         }
     }
 
@@ -796,6 +827,14 @@ impl MusicFeeder {
     /// loop and beat grid. The source should be at the piece's first frame. False if the
     /// queue was full (try again).
     pub fn start(&mut self, sender: &mut Sender, track: MusicTrack) -> bool {
+        self.start_at(sender, track, 0)
+    }
+
+    /// Starts a new piece part-way through: the stream's first frame is track position
+    /// `entry`, and the loop, beat grid and end stay where `track` puts them (3d's sections,
+    /// `docs/design/3d-audio-rest.md` step 1). The source should be at frame `entry`. False
+    /// if the queue was full (try again).
+    pub fn start_at(&mut self, sender: &mut Sender, track: MusicTrack, entry: u32) -> bool {
         let sent = sender.send(
             Command::MusicTrack {
                 player: self.player,
@@ -809,11 +848,27 @@ impl MusicFeeder {
             self.source_done = false;
             self.end_sent = false;
             self.track = track;
-            self.position = 0;
+            self.position = entry as u64;
             self.tail.clear();
             self.tail_at = 0;
+            self.entry_pending = (entry > 0).then_some(entry);
+            self.send_entry(sender);
         }
         sent
+    }
+
+    /// Sends a waiting `MusicEntry`; false if it still waits.
+    fn send_entry(&mut self, sender: &mut Sender) -> bool {
+        let Some(position) = self.entry_pending else {
+            return true;
+        };
+        let player = self.player;
+        if sender.send(Command::MusicEntry { player, position }, None) {
+            self.entry_pending = None;
+            true
+        } else {
+            false
+        }
     }
 
     /// Whether the source has ended and everything, with the end itself, has been queued.
@@ -831,6 +886,10 @@ impl MusicFeeder {
         taken: u64,
         most_frames: usize,
     ) -> usize {
+        // No frame may reach the ring before the entry it starts at.
+        if !self.send_entry(sender) {
+            return 0;
+        }
         let mut queued = 0;
         let mut read = 0;
         loop {

@@ -150,6 +150,15 @@ pub enum Command {
     MusicEnd {
         player: MusicId,
     },
+    /// Sets where in its track a music player's first frame is, sent straight after its
+    /// `MusicTrack` (3d's sections, `docs/design/3d-audio-rest.md` step 1): the stream then
+    /// starts part-way through the track, and its loop, beat grid and end stay where the
+    /// track puts them. Valid only while the player is stopped with an empty ring, and inside
+    /// the track (before a known end). Applied on arrival, like `MusicTrack`.
+    MusicEntry {
+        player: MusicId,
+        position: u32,
+    },
     /// A transport command for a music player, at this command's time.
     Music {
         when: MusicWhen,
@@ -190,6 +199,7 @@ const MUSIC_WRITE: u8 = 17;
 const MUSIC_END: u8 = 18;
 const MUSIC: u8 = 19;
 const VOICE_LOWPASS: u8 = 20;
+const MUSIC_ENTRY: u8 = 21;
 
 const WHEN_NOW: u8 = 0;
 const WHEN_BEAT: u8 = 1;
@@ -393,6 +403,11 @@ pub fn encode(command: &Command, at: Option<u64>) -> [u8; COMMAND_BYTES] {
             w.u8(0, MUSIC_END);
             w.u16(16, player.0);
         }
+        Command::MusicEntry { player, position } => {
+            w.u8(0, MUSIC_ENTRY);
+            w.u16(16, player.0);
+            w.u32(20, position);
+        }
         Command::Music { when, action } => {
             w.u8(0, MUSIC);
             // Bytes 16..20 hold the "when", 20..36 the action.
@@ -581,6 +596,10 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
         },
         MUSIC_END => Command::MusicEnd {
             player: MusicId(r.u16(16)),
+        },
+        MUSIC_ENTRY => Command::MusicEntry {
+            player: MusicId(r.u16(16)),
+            position: r.u32(20),
         },
         MUSIC => {
             let when = match r.u8(16) {

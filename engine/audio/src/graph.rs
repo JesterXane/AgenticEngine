@@ -439,7 +439,10 @@ impl Graph {
         }
         if matches!(
             command,
-            Command::MusicTrack { .. } | Command::MusicWrite { .. } | Command::MusicEnd { .. }
+            Command::MusicTrack { .. }
+                | Command::MusicWrite { .. }
+                | Command::MusicEnd { .. }
+                | Command::MusicEntry { .. }
         ) {
             self.apply_stream(command);
             // A new track lets go of the commands that waited on the old one.
@@ -669,6 +672,10 @@ impl Graph {
                 .get_mut(player.0 as usize)
                 .map(MusicPlayer::end)
                 .is_some(),
+            Command::MusicEntry { player, position } => self
+                .music
+                .get_mut(player.0 as usize)
+                .is_some_and(|music| music.set_entry(position)),
             // A `MusicWrite` that reaches here came without its samples.
             _ => false,
         };
@@ -1140,7 +1147,8 @@ impl Graph {
             | Command::PcmFree { .. }) => self.apply_pcm(pcm),
             stream @ (Command::MusicTrack { .. }
             | Command::MusicWrite { .. }
-            | Command::MusicEnd { .. }) => self.apply_stream(stream),
+            | Command::MusicEnd { .. }
+            | Command::MusicEntry { .. }) => self.apply_stream(stream),
             Command::Music { when, action } => self.cue_music(when, action),
         }
     }

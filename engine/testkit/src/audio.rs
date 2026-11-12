@@ -206,6 +206,9 @@ fn describe_command(command: &Command) -> String {
             format!("write music {}: {count} samples", player.0)
         }
         Command::MusicEnd { player } => format!("music {} stream ends", player.0),
+        Command::MusicEntry { player, position } => {
+            format!("music {} enters its track at {position}", player.0)
+        }
         Command::Music { when, action } => {
             let action = match action {
                 MusicAction::Play { player } => format!("play music {}", player.0),
