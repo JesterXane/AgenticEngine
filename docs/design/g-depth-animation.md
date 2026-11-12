@@ -269,7 +269,8 @@ Then the demo document (rule 9), native and web.
 - **GPU time** at 1920×1080, on the RTX 5070 Ti only (phones not measured): every method is under 0.07 ms. With 8 copies of overdraw, B is the slowest at 0.062 to 0.069 ms, against 0.038 to 0.045 ms for A and A-split. Its cutout pass discards fragments (which stops early depth rejection) and it draws twice.
 - **Memory**, for one shared 1080p target: Depth24Plus or Depth32Float is 8.3 MB, and 33.2 MB at 4 samples; Depth16Unorm is 4.1 MB, or 16.6 MB at 4 samples. That is against a Medium budget holding 342.1 of 350 MB (M6-Q24).
 - **Found on the way:** `gpu::format_bytes`, and so `texture_bytes` and `Renderer::gpu_memory`, counts Depth24Plus as 0 bytes, since it has no fixed copy size. A depth target would go uncounted.
-- **Not covered:** the kitchen's GI sub-question (a plain 2D domain against a height-aware one) needs the engine's GI, so this crate can't render it. M4-Q14 is M5's, as decided.
+- **Depth precision:** with Depth16Unorm in place of Depth32Float, B gave the same wrong pixels (5, 5 and 0); neighbouring floor rows sit about 130 steps apart at 16 bits.
+- **The kitchen's GI** (a plain 2D domain against a height-aware one) is rendered through the engine by `cargo run -p sort-prototype --bin kitchen-gi --release`; the owner chose height-aware. M4-Q14 is M5's, as decided.
 
 **My recommendation for M4-Q5: keep A, and don't build B (step 8) for harvest-1621.** A, with sort roots for things resting on surfaces and long objects split in the art, matched the reference exactly in both scenes. B's gain is not having to author those cases, at 8 to 33 MB the Medium tier lacks and more GPU time under overdraw. B stays the route for 3D characters after the game (3b-D steps 3 to 10).
 
