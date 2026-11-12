@@ -384,7 +384,7 @@ Tests: `tests/packed.rs` (headless: the KTX2 reader on hand-made files, plain an
 ## GPU memory (`coverage`, `gpu`, `renderer`, 3b-P gate)
 
 `DECISIONS.md`, "3b-P gate, traits 33 and 34: accounting and API".
-- **`gpu::texture_bytes(texture)`:** a texture's bytes, summing every mip level's blocks (texels, or 4×4 blocks for compressed formats, partial blocks rounded up) at the format's block size, times its layers and samples. Driver padding and copies are not counted. `gpu::format_bytes(format, size, levels, layers)` gives the same count without a texture (3c-A step 7). `PageFormat::texture_format` gives the format a colour page is uploaded in.
+- **`gpu::texture_bytes(texture)`:** a texture's bytes, summing every mip level's blocks (texels, or 4×4 blocks for compressed formats, partial blocks rounded up) at the format's block size, times its layers and samples. Driver padding and copies are not counted. `gpu::format_bytes(format, size, levels, layers)` gives the same count without a texture (3c-A step 7). Depth24Plus and Depth24PlusStencil8, which have no fixed size, count 4 bytes a texel, an estimate (`DECISIONS.md`, "M4's sorting prototype, decided"). `PageFormat::texture_format` gives the format a colour page is uploaded in.
 - **`Renderer::gpu_memory()`** returns `GpuMemory { targets, atlases, fonts, luts, ramps, meshes, buffers, other }`, with `total()` and `lines()`:
     - targets is what `FrameCost::memory` counts, MSAA included;
     - atlases and fonts are their pages' textures, which `Page` now keeps;

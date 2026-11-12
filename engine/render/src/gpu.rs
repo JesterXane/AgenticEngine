@@ -482,14 +482,19 @@ pub fn texture_bytes(texture: &wgpu::Texture) -> u64 {
 
 /// The bytes [`texture_bytes`] counts for a texture of `format`, `size`, `levels` mip levels
 /// (the full size counted as one) and `layers` (layers times samples), without making it: the
-/// pack tool's byte report (3c-A step 7) uses it.
+/// pack tool's byte report (3c-A step 7) uses it. Depth24Plus and Depth24PlusStencil8 have no
+/// fixed size; they are counted at 4 bytes a texel, as drivers commonly store them, an estimate
+/// (`DECISIONS.md`, "M4's sorting prototype, decided").
 pub fn format_bytes(
     format: wgpu::TextureFormat,
     size: (u32, u32),
     levels: u32,
     layers: u32,
 ) -> u64 {
-    let block = format.block_copy_size(None).unwrap_or(0) as u64;
+    let block = match format {
+        wgpu::TextureFormat::Depth24Plus | wgpu::TextureFormat::Depth24PlusStencil8 => 4,
+        _ => format.block_copy_size(None).unwrap_or(0) as u64,
+    };
     let (bw, bh) = format.block_dimensions();
     (0..levels)
         .map(|level| {

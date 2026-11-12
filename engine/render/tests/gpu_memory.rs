@@ -202,9 +202,44 @@ fn format_bytes_is_texture_bytes_without_the_texture() {
         channel: wgpu::AstcChannel::UnormSrgb,
     };
     for format in [F::Bc7RgbaUnormSrgb, astc, F::Etc2Rgba8UnormSrgb] {
+        assert_eq!(format_bytes(format, (20, 8), 3, 1), (10 + 3 + 2) * 16);
+    }
+}
+
+#[test]
+fn depth24_counts_four_bytes_a_texel() {
+    // `DECISIONS.md`, "M4's sorting prototype, decided": the formats have no fixed size, so they
+    // are counted at 4 bytes a texel, as drivers commonly store them (an estimate).
+    use engine_render::gpu::format_bytes;
+    use wgpu::TextureFormat as F;
+    for format in [F::Depth24Plus, F::Depth24PlusStencil8] {
         assert_eq!(
-            format_bytes(format, (20, 8), 3, 1),
-            (10 + 3 + 2) * 16
+            format_bytes(format, (16, 8), 1, 1),
+            16 * 8 * 4,
+            "{format:?}"
+        );
+        assert_eq!(
+            format_bytes(format, (16, 8), 1, 4),
+            16 * 8 * 4 * 4,
+            "{format:?}"
         );
     }
+    assert_eq!(format_bytes(F::Depth16Unorm, (16, 8), 1, 1), 16 * 8 * 2);
+    assert_eq!(format_bytes(F::Depth32Float, (16, 8), 1, 1), 16 * 8 * 4);
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let depth = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 16,
+            height: 8,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: F::Depth24Plus,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    assert_eq!(texture_bytes(&depth), 16 * 8 * 4);
 }

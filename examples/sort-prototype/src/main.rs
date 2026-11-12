@@ -1146,15 +1146,11 @@ fn run() -> Result<String, String> {
         ("Depth24Plus", wgpu::TextureFormat::Depth24Plus),
         ("Depth32Float", wgpu::TextureFormat::Depth32Float),
     ] {
-        // format_bytes gives Depth24Plus no size (it has no fixed one): counted at 4 bytes.
-        let bytes = match format {
-            wgpu::TextureFormat::Depth24Plus => 1920 * 1080 * 4,
-            _ => format_bytes(format, (1920, 1080), 1, 1),
-        };
+        let bytes = format_bytes(format, (1920, 1080), 1, 1);
         let one = bytes as f64 / 1e6;
         report += &format!("| {label} | {one:.1} MB | {:.1} MB |\n", one * 4.0);
     }
-    report += "\nDepth24Plus has no fixed size in WebGPU; counted at 4 bytes a texel, as most drivers store it. `gpu::format_bytes` (and so `texture_bytes`) counts it as 0 bytes.\n";
+    report += "\nDepth24Plus has no fixed size in WebGPU; counted at 4 bytes a texel, as most drivers store it. (`gpu::format_bytes` counted it as 0 bytes until Nov 12.)\n";
     std::fs::write(dir.join("report.md"), &report).map_err(|e| e.to_string())?;
     Ok(report)
 }
