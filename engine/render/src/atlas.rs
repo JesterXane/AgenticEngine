@@ -245,14 +245,45 @@ impl AtlasBuilder {
 
     /// [`AtlasBuilder::layout`] with pages also capped at `cap` (a device's limit).
     pub(crate) fn layout_within(&self, cap: u32) -> Result<Layout, String> {
+        let items: Vec<(TextureId, (u32, u32))> = self
+            .images
+            .iter()
+            .map(|(id, image, _)| (*id, image.size()))
+            .collect();
+        self.place(&items, cap, |i| {
+            let (id, image, maps) = &self.images[i];
+            match maps {
+                Some(maps) if maps.iter().any(|m| m.size() != image.size()) => Err(format!(
+                    "{id:?}'s light maps must be its size, {:?}",
+                    image.size()
+                )),
+                _ => Ok(()),
+            }
+        })
+    }
+
+    /// The layout images of `sizes` would get with this builder's mip levels and page limit,
+    /// without their pixels (the images added are ignored): what the byte report's frame budget
+    /// (3c-A gate, checklist trait 18) lays out.
+    pub fn layout_sizes(&self, sizes: &[(TextureId, (u32, u32))]) -> Result<Layout, String> {
+        self.place(sizes, MAX_PAGE, |_| Ok(()))
+    }
+
+    /// Shelf-packs `items` (each id with its image's size) into pages, `check` vetting item `i`
+    /// after the duplicate check.
+    fn place(
+        &self,
+        items: &[(TextureId, (u32, u32))],
+        cap: u32,
+        check: impl Fn(usize) -> Result<(), String>,
+    ) -> Result<Layout, String> {
         let pad = self.padding();
         // Pages stay the usual size unless the game set another, but an image bigger than that gets
         // a page its own size, if the device takes it.
-        let largest = self
-            .images
+        let largest = items
             .iter()
-            .map(|(_, image, _)| {
-                let (w, h) = self.cell(image.size());
+            .map(|(_, size)| {
+                let (w, h) = self.cell(*size);
                 w.max(h)
             })
             .max()
@@ -269,41 +300,34 @@ impl AtlasBuilder {
                 self.mip_levels
             ));
         }
-        for (i, (id, image, maps)) in self.images.iter().enumerate() {
-            if self.images[..i].iter().any(|(other, ..)| other == id) {
+        for (i, (id, _)) in items.iter().enumerate() {
+            if items[..i].iter().any(|(other, _)| other == id) {
                 return Err(format!("{id:?} is in the atlas twice"));
             }
-            if let Some(maps) = maps
-                && maps.iter().any(|m| m.size() != image.size())
-            {
-                return Err(format!(
-                    "{id:?}'s light maps must be its size, {:?}",
-                    image.size()
-                ));
-            }
+            check(i)?;
         }
-        let mut order: Vec<usize> = (0..self.images.len()).collect();
+        let mut order: Vec<usize> = (0..items.len()).collect();
         for &i in &order {
-            let (id, image, _) = &self.images[i];
-            let (w, h) = self.cell(image.size());
+            let (id, size) = &items[i];
+            let (w, h) = self.cell(*size);
             if w > limit || h > limit {
-                let (iw, ih) = image.size();
+                let (iw, ih) = *size;
                 return Err(format!(
                     "{id:?} ({iw}x{ih}) with its borders is bigger than a {limit}-texel page"
                 ));
             }
         }
         order.sort_by_key(|&i| {
-            let (w, h) = self.cell(self.images[i].1.size());
+            let (w, h) = self.cell(items[i].1);
             (std::cmp::Reverse(h), std::cmp::Reverse(w), i)
         });
 
         let mut pages: Vec<(u32, u32)> = Vec::new();
-        let mut origins = vec![(0, (0, 0)); self.images.len()];
+        let mut origins = vec![(0, (0, 0)); items.len()];
         // The shelf being filled: its top, its height, and the next free x.
         let (mut top, mut shelf, mut x) = (0, 0, 0);
         for i in order {
-            let (w, h) = self.cell(self.images[i].1.size());
+            let (w, h) = self.cell(items[i].1);
             if pages.is_empty() {
                 pages.push((0, 0));
             }
@@ -321,15 +345,14 @@ impl AtlasBuilder {
             *used = (used.0.max(x + w), used.1.max(top + h));
             x += w;
         }
-        let places = self
-            .images
+        let places = items
             .iter()
             .zip(origins)
-            .map(|((id, image, _), (page, origin))| Placement {
+            .map(|((id, size), (page, origin))| Placement {
                 id: *id,
                 page,
                 origin,
-                size: image.size(),
+                size: *size,
                 normal: self.normals.contains(id),
                 height: self.heights.contains(id),
             })

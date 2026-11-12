@@ -481,6 +481,111 @@ pub fn report(out: &Path, name: &str) -> Result<ByteReport, String> {
         formats: rows,
     })
 }
+
+/// The iOS memory budget checklist trait 18 reports against: 300 MB (10⁶ bytes each).
+pub const IOS_BUDGET: u64 = 300_000_000;
+
+/// What `count` square frames `side` texels big take once packed (checklist trait 18; `DECISIONS.md`,
+/// "3c-A gate": 128², 256² and 512², no default, no pass or fail).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameBudget {
+    pub count: u32,
+    pub side: u32,
+    pub mip_levels: u32,
+    pub pages: usize,
+    /// The frames' own texels, and the pages' (cells with their borders, grown to whole blocks).
+    pub image_texels: u64,
+    pub page_texels: u64,
+    /// Per format, the GPU bytes once loaded (colour pages only, with their mips).
+    pub formats: Vec<(PageFormat, u64)>,
+}
+
+/// Lays `count` frames of `side`² out with the engine's packer at `mip_levels` (the pages it
+/// would make, without pixels or encoding) and counts their GPU bytes in each format. Download
+/// bytes depend on the art, so the pack tool's [`report`] gives them for real art.
+pub fn frame_budget(count: u32, side: u32, mip_levels: u32) -> Result<FrameBudget, String> {
+    let builder = AtlasBuilder::new(mip_levels);
+    let sizes: Vec<(TextureId, (u32, u32))> =
+        (0..count).map(|i| (TextureId(i), (side, side))).collect();
+    let layout = builder.layout_sizes(&sizes)?;
+    let atlas = AtlasLayout {
+        name: format!("frames-{side}"),
+        mip_levels,
+        raw: false,
+        pages: layout
+            .pages
+            .iter()
+            .map(|&(w, h)| PackedPage {
+                size: (w.div_ceil(4) * 4, h.div_ceil(4) * 4),
+                maps: false,
+            })
+            .collect(),
+        places: layout.places.clone(),
+        masks: Vec::new(),
+        edges: Vec::new(),
+    };
+    let formats = [
+        PageFormat::Astc,
+        PageFormat::Bc7,
+        PageFormat::Etc2,
+        PageFormat::Png,
+    ]
+    .into_iter()
+    .map(|f| (f, atlas.gpu_bytes(f)))
+    .collect();
+    Ok(FrameBudget {
+        count,
+        side,
+        mip_levels,
+        pages: atlas.pages.len(),
+        image_texels: count as u64 * side as u64 * side as u64,
+        page_texels: atlas
+            .pages
+            .iter()
+            .map(|p| p.size.0 as u64 * p.size.1 as u64)
+            .sum(),
+        formats,
+    })
+}
+
+impl FrameBudget {
+    pub fn to_text(&self) -> String {
+        let mut text = format!(
+            "{} frames at {s}x{s}, {} mip levels, on {} pages: page texels {} for {} frame texels.\n",
+            self.count,
+            self.mip_levels,
+            self.pages,
+            self.page_texels,
+            self.image_texels,
+            s = self.side
+        );
+        for (format, bytes) in &self.formats {
+            let what = format!("{format:?}").to_lowercase();
+            let mb = *bytes as f64 / 1e6;
+            let share = *bytes as f64 / IOS_BUDGET as f64 * 100.0;
+            let fits = if *bytes <= IOS_BUDGET {
+                "within"
+            } else {
+                "over"
+            };
+            text += &format!(
+                "  {what:<5} GPU {bytes} bytes ({mb:.1} MB): {share:.1}% of the iOS 300 MB budget, {fits} it\n"
+            );
+        }
+        text
+    }
+}
+
+/// Trait 18's report: 1,000 frames at each of 128², 256² and 512², at the default mip levels.
+pub fn trait_18() -> Result<String, String> {
+    let mut text = String::from(
+        "Checklist trait 18: 1,000 frames packed into compressed pages, against the iOS 300 MB budget. A report, not a check.\n",
+    );
+    for side in [128, 256, 512] {
+        text += &frame_budget(1000, side, engine_render::atlas::DEFAULT_MIP_LEVELS)?.to_text();
+    }
+    Ok(text)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -766,5 +871,45 @@ mod tests {
         assert_eq!(r.formats.len(), 1);
         assert_eq!(r.formats[0].0, PageFormat::Png);
         let _ = std::fs::remove_dir_all(out);
+    }
+
+    /// Checklist trait 18 (3c-A gate): 1,000 frames at 128², 256² and 512², laid out by the
+    /// engine's packer, counted per format. The figures are printed; the checks are only that the
+    /// counts are the pages' blocks with their mips.
+    #[test]
+    fn trait_18_reports_one_thousand_frames_against_the_ios_budget() {
+        let text = trait_18().unwrap();
+        eprintln!("{text}");
+        for side in [128u32, 256, 512] {
+            let b = frame_budget(1000, side, 4).unwrap();
+            // 4 mip levels need 16-texel borders: cells of side + 32.
+            let cell = (side + 32) as u64;
+            assert!(
+                b.page_texels >= 1000 * cell * cell,
+                "{side}: every cell placed"
+            );
+            assert!(b.image_texels == 1000 * side as u64 * side as u64);
+            let bytes = |f: PageFormat| b.formats.iter().find(|r| r.0 == f).unwrap().1;
+            // ASTC 4×4, BC7 and ETC2 RGBA8 are all 16 bytes a 4×4 block, a byte a texel; PNG
+            // pages go up as RGBA8, four bytes a texel; the mips add at most a third.
+            assert_eq!(bytes(PageFormat::Astc), bytes(PageFormat::Bc7));
+            assert_eq!(bytes(PageFormat::Etc2), bytes(PageFormat::Bc7));
+            assert_eq!(bytes(PageFormat::Png), 4 * bytes(PageFormat::Bc7));
+            let full = b.page_texels;
+            assert!(bytes(PageFormat::Bc7) > full && bytes(PageFormat::Bc7) < full * 4 / 3 + 1);
+        }
+        assert!(text.contains("A report, not a check"));
+    }
+
+    #[test]
+    fn layout_sizes_lays_out_as_real_images_do() {
+        let mut builder = AtlasBuilder::new(2);
+        let mut sizes = Vec::new();
+        for (i, side) in [40u32, 12, 64, 7].into_iter().enumerate() {
+            let image = Image::new((side, side + 3), vec![0; (side * (side + 3) * 4) as usize]);
+            builder.add(TextureId(i as u32), image.unwrap());
+            sizes.push((TextureId(i as u32), (side, side + 3)));
+        }
+        assert_eq!(builder.layout_sizes(&sizes), builder.layout());
     }
 }
