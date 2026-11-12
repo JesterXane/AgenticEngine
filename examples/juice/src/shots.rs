@@ -359,6 +359,52 @@ fn run() -> Result<(), String> {
         std::fs::write(&path, Image::new(size, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
         println!("{path}: {items} items, {drawn} of {checked} drawn, {stray} stray pixels");
     }
+    // The moments (`DECISIONS.md`, "3c step 1" and "3c step 2"): the campfire scene plain, with
+    // its wall node flashed white at half, with a screen flash at half, and through a full-trauma
+    // shake's view.
+    {
+        use engine_core::shake::{Shake, ShakeSettings};
+        use engine_render::scene::{Flash, ScreenFlash};
+        let time = 3.75;
+        let shake = {
+            let mut s = Shake::new(ShakeSettings::default(), 7);
+            s.add_trauma(1.0);
+            s.advance(0.05);
+            s.sample()
+        };
+        for (name, change) in [
+            ("plain", 0),
+            ("node-flash", 1),
+            ("screen-flash", 2),
+            ("shake", 3),
+        ] {
+            let (mut scene, [wall, _]) = juice::fire_scene(time, true);
+            match change {
+                1 => {
+                    scene.set_flash(wall, Some(Flash::white(0.5)))?;
+                }
+                2 => scene.teleport_screen_flash(ScreenFlash {
+                    color: Color::linear(1.0, 0.9, 0.7, 1.0),
+                    amount: 0.5,
+                })?,
+                3 => {
+                    let view = engine_render::scene::View::new((VIEW.0 / 2.0, VIEW.1 / 2.0), 1.0);
+                    scene.teleport_view(view.shaken(shake));
+                }
+                _ => {}
+            }
+            renderer.render(&gpu, &scene.frame(1.0, VIEW), VIEW, &target, Color::BLACK);
+            let rgba = block_on(read_rgba(&gpu, &target))?;
+            let path = format!("{folder}/moment-{name}.png");
+            std::fs::write(&path, Image::new(size, rgba)?.encode_png()?)
+                .map_err(|e| e.to_string())?;
+            println!("{path}");
+        }
+        println!(
+            "the shake's sample: offset {:?}, roll {:.3}",
+            shake.offset, shake.roll
+        );
+    }
     Ok(())
 }
 

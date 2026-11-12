@@ -375,6 +375,94 @@ fn run() -> Result<(), String> {
         );
     }
 
+    // Smears (`DECISIONS.md`, "3c step 5, ribbons, trails and smears"): three balls moving right at
+    // 300 a second, one row each: plain, stretched by a 0.06 s smear, and an artist's streak
+    // frame swapped in above 200 a second.
+    {
+        use engine_render::atlas::AtlasBuilder;
+        use engine_render::scene::{Rect, Sprite, TextureId};
+        use engine_render::smear::{Smear, SmearFrame};
+        let art = |streak: bool| {
+            let (w, h) = (32u32, 32u32);
+            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    let (dx, dy) = (x as f64 + 0.5 - 16.0, y as f64 + 0.5 - 16.0);
+                    // A ball, or a streak: a ball's back half drawn out into a tail.
+                    let d = if streak && dx < 0.0 {
+                        dy.abs() * (1.0 + (-dx) / 20.0)
+                    } else {
+                        (dx * dx + dy * dy).sqrt()
+                    };
+                    let mut a = (1.0 - (d - 12.0).max(0.0) / 2.0).clamp(0.0, 1.0);
+                    // The tail fades out before the art's edge.
+                    if streak && dx < 0.0 {
+                        a *= (1.0 - (-dx) / 15.0).clamp(0.0, 1.0);
+                    }
+                    let v = (255.0 * a) as u8;
+                    rgba.extend([v, (v as f64 * 0.8) as u8, (v as f64 * 0.4) as u8, v]);
+                }
+            }
+            engine_render::image::Image::new((w, h), rgba).expect("an image")
+        };
+        let (ball, streak) = (TextureId(1), TextureId(2));
+        let mut renderer = Renderer::with_samples(&gpu, 4)?;
+        let mut atlas = AtlasBuilder::default();
+        atlas.add(ball, art(false));
+        atlas.add(streak, art(true));
+        renderer.load_atlas(&gpu, &atlas)?;
+        let source = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 32.0,
+            height: 32.0,
+        };
+        let sprite = Sprite {
+            texture: ball,
+            source,
+            size: (24.0, 24.0),
+            anchor: (0.5, 0.5),
+            tint: Color::WHITE,
+        };
+        let smears = [
+            None,
+            Some(Smear::stretch(0.06)),
+            Some(Smear {
+                frames: vec![SmearFrame {
+                    speed: 200.0,
+                    texture: streak,
+                    source,
+                }],
+                ..Smear::stretch(0.06)
+            }),
+        ];
+        let mut scene = Scene::new();
+        untoned(&mut scene);
+        let at = |row: usize, t: f64| Transform::at(120.0 + 300.0 * t, 60.0 + 75.0 * row as f64);
+        let nodes: Vec<_> = smears
+            .iter()
+            .enumerate()
+            .map(|(row, smear)| {
+                let n = scene.add(Pass::World, None, 0, Visual::Sprite(sprite), at(row, 0.0));
+                scene.set_smear(n, smear.clone()).expect("a valid smear");
+                n
+            })
+            .collect();
+        for k in 1..=30 {
+            let t = k as f64 / 60.0;
+            scene.begin_step();
+            scene.set_time(t);
+            for (row, n) in nodes.iter().enumerate() {
+                scene.set_transform(*n, at(row, t));
+            }
+        }
+        renderer.render(&gpu, &scene.frame(1.0, VIEW), VIEW, &target, Color::BLACK);
+        let rgba = block_on(read_rgba(&gpu, &target))?;
+        let path = format!("{folder}/smears.png");
+        std::fs::write(&path, Image::new(size, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
+        println!("{path}: plain, stretched (0.06 s) and the artist's frame, at 300 a second");
+    }
+
     // The swarm: 100,000, timed.
     let mut renderer = Renderer::with_samples(&gpu, 4)?;
     let mut scene = Scene::new();
