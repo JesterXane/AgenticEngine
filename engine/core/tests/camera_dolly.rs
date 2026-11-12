@@ -57,6 +57,8 @@ fn the_distance_is_hashed_only_when_set() {
 }
 
 #[test]
+// A panic can't be caught on wasm32 (it aborts), as in `tests/camera.rs`.
+#[cfg(not(target_arch = "wasm32"))]
 fn a_bad_distance_is_refused_on_update() {
     for bad in [0.0, -10.0, f64::NAN, f64::INFINITY] {
         let mut cam = Camera::new(CameraRig::default(), (0.0, 0.0));
@@ -90,9 +92,8 @@ fn scripted() -> u64 {
     hasher.finish()
 }
 
-// GOLDEN: record on first run (natively; the WebAssembly build must match until they first
-// diverge, `DECISIONS.md`, Nov 4).
-const DOLLY_GOLDEN: u64 = 0;
+/// Recorded natively on Nov 12, 2026; the WebAssembly build matches (`DECISIONS.md`, Nov 4).
+const DOLLY_GOLDEN: u64 = 0x26615006ef384c4c;
 
 #[test]
 fn a_dolly_matches_its_golden_hash() {
