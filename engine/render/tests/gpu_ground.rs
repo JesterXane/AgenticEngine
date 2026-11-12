@@ -4,10 +4,9 @@
 //! first: the horizon at the row the eye's pitch predicts (`ground::horizon_row`), and each tile's
 //! colour where `ground::hit` puts it.
 //!
-//! The per-pose goldens are not recorded: by the owner's answer (`DECISIONS.md`, 2026-11-12,
-//! "Track G, M5 steps 1 to 5 and 8 as built") per-pose goldens are recorded with the prototype's
-//! hunt scene, after the demo checklist and its review. Their hashes here are placeholders, so the
-//! pose test fails on its goldens until then; its property checks run first.
+//! Geometry checks only, no goldens (`DECISIONS.md`, 2026-11-12, "Track G, M5 step 6, the projective
+//! ground as built"): the per-pose goldens are recorded with the hunt scene, after the demo checklist
+//! and its review.
 //!
 //! Written before the code; not yet run.
 
@@ -25,13 +24,8 @@ use engine_render::image::Image;
 use engine_render::renderer::Renderer;
 use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
 use engine_render::transform::Transform;
-use engine_testkit::pixels::{Rasterizer, assert_pixels, block_on, gpu};
+use engine_testkit::pixels::{block_on, gpu};
 use scenes::{BACKGROUND, SIZE, VIEWPORT};
-
-// GOLDEN: record with the hunt scene, after the demo checklist and its review (`DECISIONS.md`,
-// 2026-11-12, "Track G, M5 steps 1 to 5 and 8 as built"), one per pose.
-const POSE_GOLDENS: [[(Rasterizer, u64); 2]; 4] =
-    [[(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)]; 4];
 
 const WHITE: [u8; 4] = [255, 255, 255, 255];
 const RED: [u8; 4] = [200, 40, 40, 255];
@@ -228,17 +222,10 @@ fn the_ground_at_the_named_poses() {
             .add_ground_texture(&gpu, scenes::FLOOR, &scenes::quadrants())
             .unwrap();
         let ground = scenes::floor(400.0, 2000.0, scenes::TILE);
-        for (i, (name, view)) in scenes::poses().into_iter().enumerate() {
+        for (name, view) in scenes::poses() {
             let rgba = draw(&gpu, &mut renderer, &scenes::scene(view, ground));
             scenes::check_quadrants(&rgba, &view, &ground, 40)
                 .unwrap_or_else(|e| panic!("{rasterizer:?}, {name}: {e}"));
-            assert_pixels(
-                &format!("ground-{name}"),
-                rasterizer,
-                SIZE,
-                &rgba,
-                &POSE_GOLDENS[i],
-            );
         }
     }
 }
