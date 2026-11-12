@@ -319,9 +319,12 @@ async fn the_letters_scene_matches_its_golden() {
     assert_pixels("letters", r, target.size, &rgba, &LETTERS_GOLDENS);
 }
 
-/// Recorded on Nov 1, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
+/// Recorded on Nov 1, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80. The BC7
+/// SwiftShader hash re-recorded on Nov 12, 2026 after the fixture was re-packed (`DECISIONS.md`,
+/// "3b-D's near part signed off"); the WebGPU one, from the pinned Intel GPU, is owed a re-record
+/// there.
 const PACKED_GOLDENS_BC7: [(Rasterizer, u64); 2] = [
-    (Rasterizer::SwiftShader, 0x05ccac7df4eb030f),
+    (Rasterizer::SwiftShader, 0xc5ebecd4d347acc6),
     (Rasterizer::WebGpu, 0xeb33c95e733bdfeb),
 ];
 const PACKED_GOLDENS_ASTC: [(Rasterizer, u64); 1] = [(Rasterizer::SwiftShader, 0x18463ace5dfa0c27)];
