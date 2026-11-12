@@ -26,7 +26,7 @@ use engine_agent::bible::Date;
 use engine_agent::critic::LEVEL;
 use engine_agent::provenance::{self, CriticOutcome, Log, OwnerKind, OwnerMark, Shown, Verdict};
 use engine_agent::sheet::{
-    self, IndexEntry, Mark, Marked, Sheet, SoundTile, Subject, TallyRow, Tile,
+    self, IndexEntry, Mark, Marked, Sheet, SoundTile, StyleTile, Subject, TallyRow, Tile,
 };
 use engine_audio_decode::wav::Sound;
 use engine_core::json::{self, Json};
@@ -118,6 +118,8 @@ pub struct Ready {
     /// Which waiting tiles are sounds, each with its length and loudness as the level critic
     /// last measured them; none for a picture.
     pub sounds: Vec<Option<SoundTile>>,
+    /// Each waiting tile's latest style score, from its recipe's log; none where it has none.
+    pub styles: Vec<Option<StyleTile>>,
     /// The sheet's tally over every round finished so far, or none if it was never finished.
     pub finished: Option<Vec<TallyRow>>,
     /// The round the waiting tiles are: one more than the last round finished.
@@ -171,6 +173,31 @@ fn recipe_variants(art: &Art, recipe: &str) -> Vec<(u32, String)> {
 /// What the page is told of a tile that is a sound: its length and loudness from the level
 /// critic's latest measure of the file in its recipe's log, whatever bible that was under,
 /// since neither depends on the rules. None for a picture.
+/// A tile's latest style score in its recipe's log, for the file as its `generated` event
+/// recorded it.
+fn style_tile(log: Option<&Log>, tile: &Tile) -> Option<StyleTile> {
+    let log = log?;
+    let sha256 = log
+        .events
+        .iter()
+        .find(|e| {
+            e.kind == "generated"
+                && e.integer("variant") == Some(i64::from(tile.variant))
+                && e.text("file") == Some(tile.file.as_str())
+        })?
+        .text("sha256")?;
+    let event = log.events.iter().rev().find(|e| {
+        e.kind == "critic"
+            && e.text("critic") == Some(crate::style::STYLE)
+            && e.text("file") == Some(tile.file.as_str())
+            && e.text("sha256") == Some(sha256)
+    })?;
+    Some(StyleTile {
+        score: event.number("style")?,
+        nearest: event.text("nearest").unwrap_or_default().to_owned(),
+    })
+}
+
 fn sound_tile(log: Option<&Log>, tile: &Tile) -> Option<SoundTile> {
     if !is_sound(&tile.file) {
         return None;
@@ -385,11 +412,22 @@ pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
                         sound_tile(log, tile)
                     })
                     .collect();
+                let styles = tiles
+                    .iter()
+                    .map(|tile| {
+                        let log = logs
+                            .iter()
+                            .find(|(id, _)| *id == tile.recipe)
+                            .and_then(|(_, log)| log.as_ref());
+                        style_tile(log, tile)
+                    })
+                    .collect();
                 drop(logs);
                 ready.push(Ready {
                     tiles,
                     critics,
                     sounds,
+                    styles,
                     finished: (history.rounds > 0).then_some(history.rows),
                     round: history.rounds + 1,
                     recipes,
@@ -983,6 +1021,7 @@ impl State {
                             subjects: &subjects,
                             critics: &r.critics,
                             sounds: &r.sounds,
+                            styles: &r.styles,
                             tally: r.finished.as_deref(),
                         })
                     })
@@ -1146,6 +1185,7 @@ impl State {
                 one.tiles.clear();
                 one.critics.clear();
                 one.sounds.clear();
+                one.styles.clear();
                 one.finished = Some(done.tally);
                 one.round += 1;
                 if let Ok(mut thumbs) = self.thumbs.lock() {
@@ -3189,5 +3229,49 @@ mod tests {
             )),
             "{notes:#?}"
         );
+    }
+
+    #[test]
+    fn a_tiles_latest_style_score_is_read_from_its_log() {
+        let art = open_art("style-tile");
+        let ready = only_sheet(&art);
+        assert!(
+            ready.styles.iter().all(Option::is_none),
+            "nothing scored yet"
+        );
+        let tile = &ready.tiles[0];
+        let sha = hex_digest(&std::fs::read(art.variants(&tile.recipe).join(&tile.file)).unwrap());
+        let score = |value: f64, nearest: &str| {
+            provenance::CriticEvent {
+                date: Date::parse("2026-11-12").unwrap(),
+                variant: tile.variant,
+                file: &tile.file,
+                sha256: &sha,
+                critic: crate::style::STYLE,
+                version: crate::style::STYLE_VERSION,
+                bible_hash: "0000000000000000",
+                outcome: CriticOutcome::Pass,
+                measures: &[("style", value)],
+                texts: &[("nearest", nearest), ("exemplars_hash", "0123456789abcdef")],
+                findings: &[],
+            }
+            .event()
+        };
+        let log = std::fs::read_to_string(art.log(&tile.recipe)).unwrap();
+        let log = provenance::append(
+            &provenance::append(&log, &score(0.5, "old.png")),
+            &score(0.75, "new.png"),
+        );
+        std::fs::write(art.log(&tile.recipe), log).unwrap();
+        let ready = only_sheet(&art);
+        assert_eq!(
+            ready.styles[0],
+            Some(StyleTile {
+                score: 0.75,
+                nearest: "new.png".to_owned()
+            }),
+            "the latest score counts"
+        );
+        assert!(ready.styles[1..].iter().all(Option::is_none));
     }
 }

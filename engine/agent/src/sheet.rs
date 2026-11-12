@@ -508,6 +508,31 @@ pub struct SoundTile {
     pub loudness: Option<f64>,
 }
 
+/// What the page is told of a tile's style score, from the style critic's latest event: report-
+/// only (`DECISIONS.md`, 2026-11-10, Q23 B), so it is shown and fails nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StyleTile {
+    /// The highest CSD style similarity to an exemplar.
+    pub score: f64,
+    /// That exemplar's path in the exemplar store.
+    pub nearest: String,
+}
+
+fn styles_json(styles: &[Option<StyleTile>]) -> String {
+    let all: Vec<String> = styles
+        .iter()
+        .map(|style| match style {
+            Some(style) if style.score.is_finite() => format!(
+                "{{\"score\":{},\"nearest\":{}}}",
+                style.score,
+                json::quote(&style.nearest)
+            ),
+            _ => "null".to_string(),
+        })
+        .collect();
+    format!("[{}]", all.join(","))
+}
+
 fn sounds_json(sounds: &[Option<SoundTile>]) -> String {
     let number = |value: Option<f64>| match value {
         Some(value) if value.is_finite() => format!("{value}"),
@@ -548,6 +573,9 @@ pub struct Page<'a> {
     /// past the end. Given to a blind sheet's page too: it must play them, and its loudness
     /// switch needs the figures, though a blind page doesn't print a sound's loudness.
     pub sounds: &'a [Option<SoundTile>],
+    /// Each waiting tile's style score, in tile order; none where it hasn't one. Left out of a
+    /// blind sheet's page whatever is given.
+    pub styles: &'a [Option<StyleTile>],
     /// Every subjects rule any of the sheet's recipes touches. An open sheet shows a recipe's
     /// rules above its tiles, from its group. A blind sheet has no groups, so it shows these
     /// once for the whole sheet, each rule once, with its source and without the reason.
@@ -575,6 +603,7 @@ pub fn page(page: &Page) -> String {
     };
     let groups = if sheet.blind { &[][..] } else { page.groups };
     let critics = if sheet.blind { &[][..] } else { page.critics };
+    let styles = if sheet.blind { &[][..] } else { page.styles };
     let mut whole_sheet: Vec<Subject> = Vec::new();
     if sheet.blind {
         for subject in page.subjects {
@@ -591,6 +620,7 @@ pub fn page(page: &Page) -> String {
         .replace("{{GROUPS}}", &in_script(groups_json(groups)))
         .replace("{{CRITICS}}", &in_script(critics_json(critics)))
         .replace("{{SOUNDS}}", &in_script(sounds_json(page.sounds)))
+        .replace("{{STYLES}}", &in_script(styles_json(styles)))
         .replace(
             "{{SUBJECTS}}",
             &in_script(subjects_json(&whole_sheet, false)),
@@ -764,6 +794,7 @@ const PAGE: &str = r####"<!doctype html>
   .subjects { grid-column: 1 / -1; margin: 6px 0 0; padding: 6px 10px; border-left: 3px solid var(--reject); background: var(--card); font-size: 14px; max-width: 100ch; }
   .subjects strong { display: block; }
   .subjects ul { margin: 2px 0 0; padding-left: 18px; color: var(--fg); font-size: 13px; }
+  .style { margin: 0 8px 6px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .twin { margin: 0 8px 8px; font-size: 13px; font-weight: 600; color: var(--reject); }
   .critic { margin: 0 8px 8px; font-size: 13px; color: var(--muted); }
   .critic summary { cursor: pointer; }
@@ -799,6 +830,7 @@ const PAGE: &str = r####"<!doctype html>
   const groups = {{GROUPS}};
   const critics = {{CRITICS}};
   const sounds = {{SOUNDS}};
+  const styles = {{STYLES}};
   const subjects = {{SUBJECTS}};
   // The subject rules to review tiles against: each rule, what it is for, and its source.
   function subjectBox(rules, lead) {
@@ -1017,6 +1049,14 @@ const PAGE: &str = r####"<!doctype html>
           : "<button class=\"shot\" type=\"button\" aria-label=\"Tile " + (i + 1) + " at full size\"><img loading=\"lazy\" alt=\"Tile " + (i + 1) + "\" src=\"tile/" + i + ".png\"></button>") +
         "<div class=\"row\"><span class=\"num\">" + (i + 1) + "</span><button class=\"k\" type=\"button\">Keep</button><button class=\"r\" type=\"button\">Reject</button></div>" +
         "<input class=\"note\" type=\"text\" maxlength=\"500\" placeholder=\"Note\" aria-label=\"Note for tile " + (i + 1) + "\">";
+      // The style critic's score against the exemplars: shown, never a failure.
+      const style = styles[i] || null;
+      if (style) {
+        const said = document.createElement("p");
+        said.className = "style";
+        said.textContent = "Style " + style.score.toFixed(2) + ", closest to " + style.nearest;
+        el.appendChild(said);
+      }
       // A tile nearly the same as a kept master says so in plain sight, not in the folded list.
       const TWIN = "report near_duplicate: ";
       const twin = critic ? critic.findings.find((line) => line.startsWith(TWIN)) : null;

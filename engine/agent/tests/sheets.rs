@@ -30,6 +30,7 @@ fn plain_page(sheet: &Sheet, tiles: usize, token: &str, tally: Option<&[TallyRow
         groups: &[],
         critics: &[],
         sounds: &[],
+        styles: &[],
         subjects: &[],
         tally,
     })
@@ -624,6 +625,7 @@ fn an_open_sheets_page_says_what_each_recipe_is_for_and_a_blind_one_never_does()
             groups: &said,
             critics: &[],
             sounds: &[],
+            styles: &[],
             subjects: &[],
             tally: None,
         })
@@ -838,6 +840,7 @@ fn an_open_sheets_page_says_what_the_critics_made_of_each_tile() {
             groups: &[],
             critics: &critics,
             sounds: &[],
+            styles: &[],
             subjects: &[],
             tally: None,
         })
@@ -874,6 +877,7 @@ fn a_finding_cannot_break_the_page() {
         groups: &[],
         critics: &critics,
         sounds: &[],
+        styles: &[],
         subjects: &[],
         tally: None,
     });
@@ -961,6 +965,7 @@ fn an_open_sheets_page_says_in_plain_sight_when_a_tile_is_nearly_a_master() {
             groups: &[],
             critics: &critics,
             sounds: &[],
+            styles: &[],
             subjects: &[],
             tally: None,
         })
@@ -1012,6 +1017,7 @@ fn a_sheets_page_shows_the_sources_of_the_subject_rules_its_recipes_touch() {
             groups: &said,
             critics: &[],
             sounds: &[],
+            styles: &[],
             subjects: &all,
             tally: None,
         })
@@ -1037,6 +1043,7 @@ fn a_sheets_page_shows_the_sources_of_the_subject_rules_its_recipes_touch() {
         groups: &[],
         critics: &[],
         sounds: &[],
+        styles: &[],
         subjects: &[],
         tally: None,
     });
@@ -1121,6 +1128,7 @@ fn a_page_is_told_which_tiles_are_sounds_with_their_length_and_loudness() {
             groups: &[],
             critics: &[],
             sounds: &sounds,
+            styles: &[],
             subjects: &[],
             tally: None,
         })
@@ -1172,6 +1180,7 @@ fn a_code_recipes_group_says_a_keep_chooses_its_seed() {
         groups: &said,
         critics: &[],
         sounds: &[],
+        styles: &[],
         subjects: &[],
         tally: None,
     });
@@ -1193,8 +1202,47 @@ fn a_code_recipes_group_says_a_keep_chooses_its_seed() {
         groups: &[plain],
         critics: &[],
         sounds: &[],
+        styles: &[],
         subjects: &[],
         tally: None,
     });
     assert!(!text.contains("\"code\":"));
+}
+
+#[test]
+fn a_tile_shows_its_style_score_except_on_a_blind_sheet() {
+    use engine_agent::sheet::StyleTile;
+    // The style critic is report-only (`DECISIONS.md`, 2026-11-10, Q23 B): its score is shown,
+    // and fails nothing.
+    let mut open = sheet();
+    open.blind = false;
+    let styles = [
+        Some(StyleTile {
+            score: 0.875,
+            nearest: "deer-v000.png".to_owned(),
+        }),
+        None,
+    ];
+    let make = |sheet: &Sheet| {
+        page(&Page {
+            sheet,
+            tiles: 2,
+            token: "tok",
+            stamp: "feedfacefeedface",
+            groups: &[],
+            critics: &[],
+            sounds: &[],
+            styles: &styles,
+            subjects: &[],
+            tally: None,
+        })
+    };
+    let text = make(&open);
+    assert!(
+        text.contains("const styles = [{\"score\":0.875,\"nearest\":\"deer-v000.png\"},null];"),
+        "the page's script is given each tile's score"
+    );
+    assert!(text.contains("\"Style \" + "), "and draws it");
+    // A blind sheet shows nothing that could steer the scoring.
+    assert!(make(&sheet()).contains("const styles = [];"));
 }
