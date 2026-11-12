@@ -1,0 +1,8 @@
+# The talking sign's syllable strips for 3d's gate: the owner listens and keeps one, which is cut
+# on its beat grid into the sign's syllable set (DECISIONS.md, 2026-11-12, "3d step 9, making the
+# syllables"). 24 of the run's variants, so the sheet is short enough to listen through.
+format = 1
+id = "sign-voice"
+title = "Talking sign: syllable strips"
+per_recipe = 24
+recipes = ["sign-voice"]
