@@ -41,6 +41,7 @@ fn window() -> AimWindow {
         range: 1000.0,
         fade: 0.0,
         sticky: 0.0,
+        tie: 0.0,
     }
 }
 
@@ -454,4 +455,112 @@ fn a_window_checks_its_numbers() {
     ] {
         assert!(bad.check().is_err(), "{bad:?}");
     }
+}
+
+// The tie band (`DECISIONS.md`, 2026-11-12, "Track G, M10 aim assist as built", answer 2):
+// angles within a small band of the smallest count as tied, and then the game's priority
+// decides.
+
+fn banded(tie: f64) -> AimWindow {
+    AimWindow { tie, ..window() }
+}
+
+fn with_priority(c: AimCandidate<u32>, priority: i32) -> AimCandidate<u32> {
+    AimCandidate { priority, ..c }
+}
+
+#[test]
+fn inside_the_tie_band_priority_wins() {
+    // A at about 0.02 rad, priority 0; B at about 0.025, priority 1: within a band of 0.01.
+    let a = at(1, v(0.2, 10.0, 0.0));
+    let b = with_priority(at(2, v(0.25, 10.0, 0.0)), 1);
+    for list in [[a, b], [b, a]] {
+        let mut state = AssistState::new();
+        assert_eq!(chosen(&eye(), &list, &banded(0.01), &mut state), Some(2));
+    }
+}
+
+#[test]
+fn outside_the_tie_band_the_smaller_angle_wins() {
+    // B at about 0.04 rad: 0.02 past A, outside a band of 0.01.
+    let a = at(1, v(0.2, 10.0, 0.0));
+    let b = with_priority(at(2, v(0.4, 10.0, 0.0)), 1);
+    for list in [[a, b], [b, a]] {
+        let mut state = AssistState::new();
+        assert_eq!(chosen(&eye(), &list, &banded(0.01), &mut state), Some(1));
+    }
+}
+
+#[test]
+fn within_the_band_at_equal_priority_the_smaller_angle_then_the_key_wins() {
+    let a = at(5, v(0.25, 10.0, 0.0));
+    let b = at(6, v(0.2, 10.0, 0.0));
+    let mut state = AssistState::new();
+    assert_eq!(
+        chosen(&eye(), &[a, b], &banded(0.01), &mut state),
+        Some(6),
+        "the smaller angle"
+    );
+    let mirror = at(3, v(-0.2, 10.0, 0.0));
+    let mut state = AssistState::new();
+    assert_eq!(
+        chosen(&eye(), &[b, mirror], &banded(0.01), &mut state),
+        Some(3),
+        "then the smaller key"
+    );
+}
+
+#[test]
+fn a_band_of_zero_is_exact_ties_only() {
+    // A hair apart, priority can't win with no band...
+    let a = at(1, v(0.2, 10.0, 0.0));
+    let b = with_priority(at(2, v(0.2000001, 10.0, 0.0)), 5);
+    let mut state = AssistState::new();
+    assert_eq!(chosen(&eye(), &[a, b], &banded(0.0), &mut state), Some(1));
+    // ...but does at an exact tie.
+    let b = with_priority(at(2, v(-0.2, 10.0, 0.0)), 5);
+    let mut state = AssistState::new();
+    assert_eq!(chosen(&eye(), &[a, b], &banded(0.0), &mut state), Some(2));
+}
+
+#[test]
+fn with_a_band_the_order_candidates_come_in_still_does_not_matter() {
+    let mut rng = Pcg32::new(11, 3);
+    let band = banded(0.005);
+    for case in 0..200 {
+        let mut list: Vec<AimCandidate<u32>> = (0..12)
+            .map(|k| AimCandidate {
+                priority: rng.below(3) as i32,
+                ..AimCandidate::new(
+                    k,
+                    v(
+                        rng.range_f64(-1.0, 1.0),
+                        rng.range_f64(8.0, 30.0),
+                        rng.range_f64(-0.5, 0.5),
+                    ),
+                    rng.range_f64(0.3, 1.0),
+                )
+            })
+            .collect();
+        let mut first = AssistState::new();
+        let want = choose_target(&eye(), &list, &band, &mut first);
+        for _ in 0..4 {
+            for i in (1..list.len()).rev() {
+                list.swap(i, rng.below(i as u32 + 1) as usize);
+            }
+            let mut state = AssistState::new();
+            assert_eq!(
+                choose_target(&eye(), &list, &band, &mut state),
+                want,
+                "case {case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_window_checks_its_tie_band() {
+    assert!(banded(0.01).check().is_ok());
+    assert!(banded(-0.01).check().is_err());
+    assert!(banded(f64::NAN).check().is_err());
 }
