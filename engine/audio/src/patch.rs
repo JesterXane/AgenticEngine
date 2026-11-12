@@ -16,7 +16,10 @@
 //! curves (`crate::synth`). An LFO adds its output, times its depth, to its layer's gain or
 //! to its oscillator's frequency in Hz, as a Web Audio oscillator connected to an
 //! `AudioParam` does. A patch voice is mono; the voice's playback rate is its pitch (it
-//! scales every oscillator's frequency and every noise layer's rate).
+//! scales every oscillator's frequency, every noise layer's rate and every filter's cutoff,
+//! so a slowed patch is the same sound played slower: `DECISIONS.md`, 2026-11-12, "Track G,
+//! M3's demo: music prefill and rate on filters"). A filter's Q is a ratio, not a frequency,
+//! so the rate leaves it alone.
 
 use crate::synth::{Biquad, FilterKind, Param, ParamPlan, ParamState, Wave, wave_sample};
 use engine_core::rng::Pcg32;
@@ -419,7 +422,8 @@ impl PatchState {
                 }
             };
             if let Some(filter) = &layer.filter {
-                let hz = state.filter_hz.next(&filter.hz, frame);
+                // The cutoff follows the rate as the oscillators do (1 leaves it exact).
+                let hz = state.filter_hz.next(&filter.hz, frame) * pitch;
                 let q = state.filter_q.next(&filter.q, frame);
                 if frame.is_multiple_of(FILTER_CONTROL_FRAMES) {
                     state.biquad.set(filter.kind, hz, q, plan.sample_rate);
