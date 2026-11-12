@@ -185,3 +185,29 @@ fn the_source_is_read_from_git() {
     let outside = Source::from_git(&std::env::temp_dir().join("testkit-asset-no-such-folder"));
     assert!(outside.is_err());
 }
+
+#[test]
+fn a_render_already_recorded_is_measured_again_under_a_changed_bible() {
+    let art = art("remeasure");
+    let picture = render([120, 90, 60]);
+    record_code_renders(&art, "test-lamp", &[(5, &picture)], &source(false), date()).unwrap();
+    // The rules change: the render is the same, so no new variant, but the critics measure it
+    // again under the bible as it is now.
+    let changed = MINIMAL.replace("A test colour, not a style choice.", "A test colour.");
+    assert_ne!(changed, MINIMAL);
+    std::fs::write(art.join("bible.toml"), &changed).unwrap();
+    let again =
+        record_code_renders(&art, "test-lamp", &[(5, &picture)], &source(false), date()).unwrap();
+    assert!(again.added.is_empty());
+    assert_eq!((again.already, again.measured), (1, 1));
+    let log = log_at(&again.log);
+    assert_eq!(
+        log.events.iter().filter(|e| e.kind == "generated").count(),
+        1
+    );
+    assert_eq!(log.events.iter().filter(|e| e.kind == "critic").count(), 6);
+    // And not a third time.
+    let third =
+        record_code_renders(&art, "test-lamp", &[(5, &picture)], &source(false), date()).unwrap();
+    assert_eq!((third.already, third.measured), (1, 0));
+}

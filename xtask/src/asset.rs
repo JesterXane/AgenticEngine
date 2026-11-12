@@ -1024,6 +1024,97 @@ pub fn near_duplicates(art: &Art, loaded: &Loaded) -> Result<Vec<String>, String
     Ok(notes)
 }
 
+/// What stands between each code-drawn asset and shipping (`DECISIONS.md`, 2026-11-12, "Track G,
+/// M15 checking code-drawn assets"): no log beside where its masters would be; no render of the
+/// recipe as it is now (its function, parameters and seed); a latest such render that failed an
+/// approved rule, or that was drawn from source with uncommitted changes; or a seed chosen on the
+/// contact sheet that the recipe doesn't carry. `asset-check` prints each as a note and passes;
+/// packaging for a store refuses them. One line each, starting with the recipe's id.
+pub fn code_asset_findings(art: &Art, loaded: &Loaded) -> Vec<String> {
+    let bible_hash = format!("{:016x}", loaded.bible.content_hash());
+    let mut findings = Vec::new();
+    for (_, recipe) in &loaded.recipes {
+        let Some(code) = recipe.code() else {
+            continue;
+        };
+        let id = &recipe.id;
+        let path = art.master_log(&recipe.class, id);
+        if !path.is_file() {
+            findings.push(format!(
+                "`{id}` is drawn in code and has no log yet: the game's test that draws it records its renders with `engine_testkit::asset::record_code_renders`"
+            ));
+            continue;
+        }
+        let log = match read_text(&path)
+            .and_then(|text| Log::parse(&text).map_err(|e| format!("{}: {e}", path.display())))
+        {
+            Ok(log) => log,
+            Err(problem) => {
+                findings.push(format!("`{id}`: {problem}"));
+                continue;
+            }
+        };
+        if let Some(chosen) = log.chosen_seed().filter(|seed| *seed != recipe.seed) {
+            findings.push(format!(
+                "`{id}`: the seed chosen on the contact sheet is {chosen}, and the recipe carries seed {}",
+                recipe.seed
+            ));
+        }
+        let params = code.params_text();
+        let seed = recipe.seed.to_string();
+        let latest = log.events.iter().rev().find(|e| {
+            e.kind == "generated"
+                && e.text("function") == Some(code.function.as_str())
+                && e.text("params") == Some(params.as_str())
+                && e.text("seed") == Some(seed.as_str())
+        });
+        let Some(latest) = latest else {
+            findings.push(format!(
+                "`{id}` has no render of the recipe as it is now (`{}`, seed {}): run the game's test that draws it",
+                code.function, recipe.seed
+            ));
+            continue;
+        };
+        let file = latest.text("file").unwrap_or_default();
+        let critics = [
+            (PIXEL, PIXEL_VERSION),
+            (HALO, HALO_VERSION),
+            (GEOMETRY, GEOMETRY_VERSION),
+        ];
+        match latest
+            .text("sha256")
+            .and_then(|sha| log.verdict(file, sha, &bible_hash, &critics))
+        {
+            None => findings.push(format!(
+                "`{id}`'s latest render of the recipe as it is now ({file}) hasn't been measured under the bible as it is now: run the game's test that draws it"
+            )),
+            Some(verdict) if verdict.outcome == CriticOutcome::Fail => {
+                let rules: Vec<&str> = verdict
+                    .fails()
+                    .into_iter()
+                    .map(|line| {
+                        let rule = line.strip_prefix("fail ").unwrap_or(line);
+                        rule.split(':').next().unwrap_or(rule)
+                    })
+                    .collect();
+                findings.push(format!(
+                    "`{id}`'s latest render of the recipe as it is now ({file}) failed the critics: {}",
+                    rules.join(", ")
+                ));
+            }
+            Some(_) => {}
+        }
+        if latest.flag("uncommitted") == Some(true) {
+            let commit = latest.text("commit").unwrap_or_default();
+            let short = commit.get(..12).unwrap_or(commit);
+            findings.push(format!(
+                "`{id}`: {file} was drawn from source with uncommitted changes (commit {short}): commit them and run the game's test again before shipping"
+            ));
+        }
+    }
+    findings
+}
+
 /// `asset-disclosure`: the draft of the stores' AI disclosure, from the logs of the recipes whose
 /// masters ship (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q37). It
 /// is for the owner to edit and approve. With `write` it is also written to
@@ -2249,6 +2340,9 @@ impl Command {
                     }
                 }
                 for note in near_duplicates(&art, &loaded)? {
+                    said.push_str(&format!("\nNote: {note}"));
+                }
+                for note in code_asset_findings(&art, &loaded) {
                     said.push_str(&format!("\nNote: {note}"));
                 }
                 Ok(said)
@@ -4642,5 +4736,196 @@ loudness = {{ value = [-24.0, -16.0], status = \"approved\", check = \"sound\" }
         );
         put(&art, "bible.toml", cited.as_bytes());
         assert!(load(&art).is_ok());
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Checking code-drawn assets (`DECISIONS.md`, 2026-11-12, "Track G, M15 checking code-drawn
+    // assets"): notes while drafting, refused at packaging.
+    // -----------------------------------------------------------------------------------------
+
+    /// A code-drawn render of the lamp as the game's test helper records it: a `generated`
+    /// event and the three picture-only critics' events, the pixel critic giving `outcome`.
+    fn lamp_render(
+        variant: u32,
+        seed: u64,
+        params: &str,
+        uncommitted: bool,
+        outcome: CriticOutcome,
+    ) -> String {
+        let sha = format!("{variant:064x}");
+        let file = variant_file(variant, 0);
+        let date = civil_date(20_404);
+        let mut text = provenance::GeneratedCode {
+            date,
+            variant,
+            file: &file,
+            sha256: &sha,
+            seed,
+            function: "test_art::lamp",
+            params,
+            commit: "0123456789abcdef0123456789abcdef01234567",
+            uncommitted,
+            width: 32,
+            height: 32,
+            bits: 8,
+            color: "rgba",
+        }
+        .event();
+        let bible_hash = format!("{:016x}", Bible::parse(MINIMAL).unwrap().content_hash());
+        for (critic, version) in [
+            (PIXEL, PIXEL_VERSION),
+            (HALO, HALO_VERSION),
+            (GEOMETRY, GEOMETRY_VERSION),
+        ] {
+            let fails = [
+                "fail palette.max_chroma: chroma reaches 0.3, above `palette.max_chroma`, 0.2"
+                    .to_owned(),
+            ];
+            let failed = critic == PIXEL && outcome == CriticOutcome::Fail;
+            text.push('\n');
+            text.push_str(
+                &CriticEvent {
+                    date,
+                    variant,
+                    file: &file,
+                    sha256: &sha,
+                    critic,
+                    version,
+                    bible_hash: &bible_hash,
+                    outcome: if failed { outcome } else { CriticOutcome::Pass },
+                    measures: &[],
+                    texts: &[],
+                    findings: if failed { &fails } else { &[] },
+                }
+                .event(),
+            );
+        }
+        text
+    }
+
+    const LAMP_PARAMS: &str =
+        "{ arms = 3, glow = 0.5, label = \"east\", lit = true, rings = [1, 2] }";
+
+    fn lamp_log(art: &Art, events: &[String]) {
+        let recipe = Recipe::parse(LAMP).unwrap();
+        let mut log = provenance::header(&recipe, &Bible::parse(MINIMAL).unwrap());
+        for event in events {
+            log = provenance::append(&log, event);
+        }
+        put(art, "masters/prop/test-lamp.prov.toml", log.as_bytes());
+    }
+
+    fn lamp_notes(art: &Art) -> Vec<String> {
+        code_asset_findings(art, &load(art).unwrap())
+    }
+
+    #[test]
+    fn a_code_recipe_with_no_log_is_noted_not_failed() {
+        let art = art("code-none");
+        let notes = lamp_notes(&art);
+        assert_eq!(notes.len(), 1, "{notes:#?}");
+        assert!(
+            notes[0].starts_with("`test-lamp` is drawn in code and has no log yet"),
+            "{notes:#?}"
+        );
+        // The folder's check still passes, and says it in a note.
+        assert_eq!(check(&art, None), [] as [String; 0]);
+        let said = Command::Check {
+            art: art.root.clone(),
+            exemplars: None,
+        }
+        .execute(&art.root, None)
+        .unwrap();
+        assert!(said.contains("no problems"), "{said}");
+        assert!(
+            said.contains("\nNote: `test-lamp` is drawn in code and has no log yet"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_render_of_the_recipe_as_it_is_that_passed_needs_no_note() {
+        let art = art("code-good");
+        lamp_log(
+            &art,
+            &[lamp_render(0, 3, LAMP_PARAMS, false, CriticOutcome::Pass)],
+        );
+        assert_eq!(lamp_notes(&art), [] as [String; 0]);
+    }
+
+    #[test]
+    fn a_render_of_an_older_recipe_does_not_count() {
+        let art = art("code-old");
+        // Drawn with seed 2, and with other parameters; the recipe carries seed 3.
+        lamp_log(
+            &art,
+            &[
+                lamp_render(0, 2, LAMP_PARAMS, false, CriticOutcome::Pass),
+                lamp_render(1, 3, "{ arms = 2 }", false, CriticOutcome::Pass),
+            ],
+        );
+        let notes = lamp_notes(&art);
+        assert_eq!(notes.len(), 1, "{notes:#?}");
+        assert!(
+            notes[0]
+                .contains("has no render of the recipe as it is now (`test_art::lamp`, seed 3)"),
+            "{notes:#?}"
+        );
+    }
+
+    #[test]
+    fn the_latest_render_failing_or_drawn_from_uncommitted_source_is_noted() {
+        let art = art("code-fail");
+        lamp_log(
+            &art,
+            &[
+                lamp_render(0, 3, LAMP_PARAMS, false, CriticOutcome::Pass),
+                lamp_render(1, 3, LAMP_PARAMS, true, CriticOutcome::Fail),
+            ],
+        );
+        let notes = lamp_notes(&art);
+        assert_eq!(notes.len(), 2, "{notes:#?}");
+        assert!(
+            notes[0].contains("latest render of the recipe as it is now (v001.png) failed the critics: palette.max_chroma"),
+            "{notes:#?}"
+        );
+        assert!(
+            notes[1].contains(
+                "v001.png was drawn from source with uncommitted changes (commit 0123456789ab)"
+            ),
+            "{notes:#?}"
+        );
+    }
+
+    #[test]
+    fn a_seed_chosen_on_the_sheet_must_be_the_recipes() {
+        let art = art("code-seed");
+        let chosen = provenance::OwnerMark {
+            date: civil_date(20_404),
+            kind: provenance::OwnerKind::Selected,
+            variant: 1,
+            sheet: "lamps",
+            master: None,
+            seed: Some(9),
+            note: None,
+            over: None,
+            subjects: &[],
+        }
+        .event();
+        lamp_log(
+            &art,
+            &[
+                lamp_render(0, 3, LAMP_PARAMS, false, CriticOutcome::Pass),
+                chosen,
+            ],
+        );
+        let notes = lamp_notes(&art);
+        assert_eq!(notes.len(), 1, "{notes:#?}");
+        assert!(
+            notes[0].contains(
+                "the seed chosen on the contact sheet is 9, and the recipe carries seed 3"
+            ),
+            "{notes:#?}"
+        );
     }
 }

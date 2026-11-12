@@ -14,8 +14,9 @@
 //! `variants/<id>/v<n>.png`, gets a `generated` event, and is measured by the critics that need
 //! only the picture (pixel, halo, geometry). The critics that compare it with the game's masters
 //! (near-duplicate, cast, figure-ground) are the asset tools' to run. A render already recorded,
-//! the same picture from the same seed, adds nothing, so a test that runs again leaves the log as
-//! it was.
+//! the same picture from the same seed, adds no variant, so a test that runs again leaves the
+//! log as it was; but if the bible has changed since it was measured, the critics measure it
+//! again under the bible as it is now.
 //!
 //! **Mine, not asked:** the log is written beside where the asset's masters would be,
 //! `masters/<class>/<id>.prov.toml`, so it is committed with the game (the variants folder is
@@ -197,40 +198,66 @@ pub fn record_code_renders(
         let png = image.encode_png()?;
         let sha256 = hex_digest(&png);
         let seed_text = seed.to_string();
-        let known = log.events.iter().any(|e| {
+        let known = log.events.iter().find(|e| {
             e.kind == "generated"
                 && e.text("sha256") == Some(sha256.as_str())
                 && e.text("seed") == Some(seed_text.as_str())
         });
-        if known {
-            done.already += 1;
-            continue;
-        }
-        let variant = next_variant(&folder);
-        let file = format!("v{variant:03}.png");
-        std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-        let path = folder.join(&file);
-        std::fs::write(&path, &png).map_err(|e| format!("{}: {e}", path.display()))?;
-        let (width, height) = image.size();
-        text = provenance::append(
-            &text,
-            &GeneratedCode {
-                date,
-                variant,
-                file: &file,
-                sha256: &sha256,
-                seed,
-                function: &code.function,
-                params: &params,
-                commit: &source.commit,
-                uncommitted: source.uncommitted,
-                width,
-                height,
-                bits: 8,
-                color: "rgba",
+        let (variant, file) = match known {
+            Some(event) => {
+                done.already += 1;
+                // Already recorded: measured again only if the bible has changed since.
+                let measured = log.events.iter().any(|e| {
+                    e.kind == "critic"
+                        && e.text("sha256") == Some(sha256.as_str())
+                        && e.text("bible_hash") == Some(bible_hash.as_str())
+                });
+                if measured {
+                    continue;
+                }
+                let variant = event
+                    .integer("variant")
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| {
+                        format!("{}: a render with no variant number", log_path.display())
+                    })?;
+                let file = event.text("file").unwrap_or_default().to_owned();
+                (variant, file)
             }
-            .event(),
-        );
+            None => (next_variant(&folder), String::new()),
+        };
+        let file = if known.is_some() {
+            file
+        } else {
+            let file = format!("v{variant:03}.png");
+            std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            let path = folder.join(&file);
+            std::fs::write(&path, &png).map_err(|e| format!("{}: {e}", path.display()))?;
+            file
+        };
+        let new = known.is_none();
+        let (width, height) = image.size();
+        if new {
+            text = provenance::append(
+                &text,
+                &GeneratedCode {
+                    date,
+                    variant,
+                    file: &file,
+                    sha256: &sha256,
+                    seed,
+                    function: &code.function,
+                    params: &params,
+                    commit: &source.commit,
+                    uncommitted: source.uncommitted,
+                    width,
+                    height,
+                    bits: 8,
+                    color: "rgba",
+                }
+                .event(),
+            );
+        }
         // The critics that need only the picture.
         let pixel = pixel_report(&bible, &target, image.rgba())?;
         let halo = halo_stats(image.rgba(), image.size())?
@@ -275,9 +302,11 @@ pub fn record_code_renders(
         }
         done.measured += 1;
         log = Log::parse(&text).map_err(|e| format!("{}: {e}", log_path.display()))?;
-        done.added.push(file);
+        if new {
+            done.added.push(file);
+        }
     }
-    if !done.added.is_empty() {
+    if done.measured > 0 {
         if let Some(parent) = log_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
