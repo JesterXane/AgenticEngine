@@ -14,7 +14,7 @@
 //! Nothing on the render path allocates: every buffer is made in [`Graph::new`] and
 //! [`Graph::add_pcm`] (or [`Graph::add_pcm_stereo`]).
 
-use crate::command::{Command, CompressorParam, decode};
+use crate::command::{COMMAND_BYTES, Command, CompressorParam, decode};
 use crate::compressor::Compressor;
 use crate::config::{AudioConfig, BusId, ConfigError, Layout, Target};
 use crate::gain::{Gain, Ramp};
@@ -24,7 +24,7 @@ use crate::pan::{balance_matrix, pan_gains};
 use crate::patch::{PatchPlan, PatchState};
 use crate::pcm::{Freed, PcmStore, RECORD_SAMPLES, Reserved};
 use crate::queue::Consumer;
-use crate::report::{ENDED_STAGED, ReportWriter};
+use crate::report::{ENDED_STAGED, Report, ReportWriter};
 use crate::source::{Oscillator, PcmId, Source, VoiceId};
 use engine_core::ease::Ease;
 use std::ops::Range;
@@ -457,7 +457,28 @@ impl Graph {
 
     /// Takes every command waiting in the queue.
     pub fn drain(&mut self, queue: &mut Consumer) {
-        while let Some(bytes) = queue.pop() {
+        self.take_records(&mut || queue.pop());
+    }
+
+    /// Takes a batch of records as bytes: what [`Consumer::take_batch`] gave on the game's
+    /// side, for a graph in another memory (the web worklet, where the batch is posted as a
+    /// message). It is the same as [`Graph::drain`] on the same records. Returns the whole
+    /// records taken. Bytes past the last whole record are ignored and counted invalid; so
+    /// is a write command whose sample records were cut off.
+    pub fn receive(&mut self, bytes: &[u8]) -> usize {
+        let (records, odd) = bytes.as_chunks::<COMMAND_BYTES>();
+        if !odd.is_empty() {
+            self.stats.invalid += 1;
+        }
+        let mut records = records.iter();
+        self.take_records(&mut || records.next().copied());
+        bytes.len() / COMMAND_BYTES
+    }
+
+    /// Takes records from `next` until it runs out: commands, and the records of samples that
+    /// follow each write command.
+    fn take_records(&mut self, next: &mut dyn FnMut() -> Option<[u8; COMMAND_BYTES]>) {
+        while let Some(bytes) = next() {
             match decode(&bytes) {
                 Ok((
                     Command::PcmWrite {
@@ -466,9 +487,9 @@ impl Graph {
                         count,
                     },
                     _,
-                )) => self.drain_samples(queue, buffer, offset as usize, count as usize),
+                )) => self.drain_samples(next, buffer, offset as usize, count as usize),
                 Ok((Command::MusicWrite { player, count }, _)) => {
-                    self.drain_music(queue, player, count as usize)
+                    self.drain_music(next, player, count as usize)
                 }
                 Ok((command, at)) => self.send(command, at),
                 Err(_) => self.stats.invalid += 1,
@@ -476,15 +497,21 @@ impl Graph {
         }
     }
 
-    /// Takes the records of samples that follow a `PcmWrite` in the queue and writes them.
-    /// A write the buffer can't take is counted invalid once, and its records are still
-    /// taken, so the commands after them stay in step.
-    fn drain_samples(&mut self, queue: &mut Consumer, buffer: PcmId, offset: usize, count: usize) {
+    /// Takes the records of samples that follow a `PcmWrite` and writes them. A write the
+    /// buffer can't take is counted invalid once, and its records are still taken, so the
+    /// commands after them stay in step.
+    fn drain_samples(
+        &mut self,
+        next: &mut dyn FnMut() -> Option<[u8; COMMAND_BYTES]>,
+        buffer: PcmId,
+        offset: usize,
+        count: usize,
+    ) {
         let mut written = true;
         let mut done = 0;
         while done < count {
             // `Sender::pcm_write` queues a command and its records together, so they are here.
-            let Some(record) = queue.pop() else {
+            let Some(record) = next() else {
                 written = false;
                 break;
             };
@@ -497,13 +524,18 @@ impl Graph {
         }
     }
 
-    /// Takes the records of samples that follow a `MusicWrite` in the queue into the player's
-    /// ring. Samples the ring has no room for are dropped and counted.
-    fn drain_music(&mut self, queue: &mut Consumer, player: MusicId, count: usize) {
+    /// Takes the records of samples that follow a `MusicWrite` into the player's ring.
+    /// Samples the ring has no room for are dropped and counted.
+    fn drain_music(
+        &mut self,
+        next: &mut dyn FnMut() -> Option<[u8; COMMAND_BYTES]>,
+        player: MusicId,
+        count: usize,
+    ) {
         let mut done = 0;
         let mut known = true;
         while done < count {
-            let Some(record) = queue.pop() else {
+            let Some(record) = next() else {
                 known = false;
                 break;
             };
@@ -596,6 +628,22 @@ impl Graph {
             &self.ended,
         );
         self.ended.drain(..taken);
+    }
+
+    /// Fills a report directly, for a graph that has no channel to its game (the web worklet,
+    /// which then posts [`Report::write_bytes`]): the same contents [`Graph::report`] writes.
+    /// `report`'s lists are cleared and filled, so a kept report stops allocating once its
+    /// lists have grown.
+    pub fn fill_report(&mut self, report: &mut Report) {
+        report.frame = self.frame;
+        report.stats = self.stats;
+        report.ended_lost = self.ended_lost;
+        report.music_taken.clear();
+        report
+            .music_taken
+            .extend(self.music.iter().map(MusicPlayer::taken));
+        report.ended.clear();
+        report.ended.append(&mut self.ended);
     }
 
     /// Moves the voices that stopped playing since the last report (or the last call) onto

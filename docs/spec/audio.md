@@ -252,7 +252,7 @@ Tests (written first, not run): `engine/audio/tests/spatializer.rs`; `VoiceLowpa
 
 - **Step 10, the demo document** (`examples/audio-test` gaining a hunt scene and a music panel), is not built here: it comes from the coordinating session.
 - **`engine-host`** starts the graph with part A's `AudioSetup`: the config's new fields (`pcm_arena_bytes`, `pcm_buffers`, `patches`, `music`) reach the graph through it unchanged, and the `Sender` it hands the game carries every new command. The report back, the larger queue and the loader came later: "The report back from the audio thread", "The host hookup" and "The loader", below.
-- **`engine-audio-worklet`** is still a stub waiting for prototype 10. The web path needs an entry point that takes a posted batch of records (commands with their sample records), and a message back with each player's frames taken.
+- **`engine-audio-worklet`** is still empty, waiting for prototype 10 and for a way to give the worklet the game's config. The two messages it needs (a posted batch of records in, the report back) are built in `engine-audio`: "The worklet side", below.
 - **The decoder** (step 4) is decided: effects as FLAC through the engine's own reader in `engine-audio-decode`; music's format is Open ("Step 4", above).
 
 ## Tests for parts C, E and B's slice (none run yet)
@@ -333,3 +333,28 @@ Mine, not asked:
 - The file is held decoded as f64 samples (as `engine-audio-decode` gives it) while it loads.
 
 Tests (written first, not run): `engine/host/tests/audio_load.rs`. It reads `engine/audio-decode/tests/fixtures/audio/tones.flac` (the ComfyUI-written file that crate's own tests use) and WAV files it makes itself.
+
+## The worklet side
+
+**Decided** (`DECISIONS.md`, 2026-11-09, "Track G, M3 audio part A": the web output is a second small wasm module in an AudioWorklet with no shared memory, proved first by prototype 10; 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format": the worklet gains the report). **Status:** the two messages are built and tested headless in `engine-audio` (Nov 11; tests written, not run). **The worklet module itself is not built:** `engine-audio-worklet` is still empty, and says why.
+
+Built (pure code in `engine-audio`, the same on every target):
+
+- **Commands in, as one message.** On the game's side `Consumer::take_batch(&mut bytes)` empties the command queue into bytes: every record, with the sample records that follow PCM and music writes. In the worklet `Graph::receive(&bytes)` takes them. It is the same code path as `Graph::drain` on the same records, so a posted batch plays the same samples as the native queue.
+- **The report back, as one message.** In the worklet `Graph::fill_report(&mut report)` then `Report::write_bytes(&mut buffer)`; on the game's side `Report::read_bytes(&bytes)`.
+
+Mine, not asked:
+
+- A batch is whatever the queue held: there is no size limit of its own, so it is bounded by the queue (a mebibyte in the native host). A write command and its sample records are queued together, so a batch never ends between them.
+- A damaged batch never panics: bytes past the last whole record, a record that doesn't decode, and a write whose sample records were cut off are each counted in `Stats::invalid`.
+- The report's byte form is little-endian: frame, six counters and `ended_lost` as u64; the counts of music players and ended voices as u32; then each player's frames taken (u64) and each ended voice (u32). 72 bytes plus the lists.
+- `fill_report` and `receive` don't allocate (given a report whose lists have grown), so both can run on the audio rendering thread.
+
+Not built, and what each waits for:
+
+1. **The worklet module's exports** (`engine-audio-worklet`): init, render a block, take a batch, give the report. They need a graph, and a graph needs the game's `AudioConfig` inside the worklet's memory. **The config has no byte form,** and nothing decided says how it gets there: a question for the owner (in the report).
+2. **Prototype 10's result:** whether the module-in-a-worklet path works on the iPhone, or the decided fallback (cpal's main-thread output) is taken. Not run yet.
+3. **The xtask build step, `worklet.js` and the web glue in `engine-host`** (creating the context, the unlock on a gesture, posting batches each frame, reading report messages into `Game::audio_report`): approved with part A, waiting for the prototype.
+4. **How large a posted batch may be on the iPhone** before the rendering thread glitches while copying it: the design's own risk, to be measured with the prototype. The native queue's size was not chosen with it in mind.
+
+Tests (written first, not run): `engine/audio/tests/worklet_batch.rs`; a tenth test in `engine/audio/tests/no_alloc.rs`.
