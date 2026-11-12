@@ -181,6 +181,13 @@ fn line(x: f64, y: f64) -> String {
     format!("screen layer {LAYER}: sprite texture 40 at ({x:.2}, {y:.2})")
 }
 
+/// [`line`] for a piece at the default resting opacity, a half (M2 step 4): a stick nobody
+/// holds, or one held since the last `step`, whose fade has not moved yet. The tint is
+/// premultiplied, so all four channels are a half.
+fn faint(x: f64, y: f64) -> String {
+    format!("{} tint (0.50, 0.50, 0.50, 0.50)", line(x, y))
+}
+
 /// The drawn sprites' source cells, in order.
 fn sources(scene: &Scene) -> Vec<Source> {
     frame(scene, 1.0)
@@ -220,8 +227,8 @@ fn controls_at_rest_draw_base_knob_and_buttons_on_their_layer() {
     assert_eq!(
         describe(&frame(&scene, 1.0)),
         [
-            line(10.0, 130.0),  // the stick's base, 40 across
-            line(20.0, 140.0),  // its knob, 20 across, centred
+            faint(10.0, 130.0), // the stick's base, 40 across, at rest
+            faint(20.0, 140.0), // its knob, 20 across, centred
             line(280.0, 140.0), // Fire
             line(287.5, 147.5), // Fire's icon, 15 across, centred
             line(240.0, 140.0), // Jump, which has no icon
@@ -251,19 +258,20 @@ fn a_held_stick_jumps_to_the_thumb_and_its_knob_glides_after() {
     controls.feed(touch_down(1, 60.0, 100.0), &mut map);
     draw.sync(&mut scene, &controls);
     // Even at the start of the frame's blend, the base is already under the thumb: it never
-    // sweeps across from its resting place.
+    // sweeps across from its resting place. No step has run, so it is still at the resting
+    // opacity (its fade is `a_fading_control_is_drawn_at_its_opacity`).
     let lines = describe(&frame(&scene, 0.0));
-    assert_eq!(lines[0], line(40.0, 80.0));
-    assert_eq!(lines[1], line(50.0, 90.0));
+    assert_eq!(lines[0], faint(40.0, 80.0));
+    assert_eq!(lines[1], faint(50.0, 90.0));
 
     scene.begin_step();
     controls.feed(touch_move(1, 100.0, 100.0), &mut map);
     draw.sync(&mut scene, &controls);
     // 40 right of the base is past the radius of 20: the knob stops at it, and blends there.
     let lines = describe(&frame(&scene, 1.0));
-    assert_eq!(lines[0], line(40.0, 80.0), "the base stays");
-    assert_eq!(lines[1], line(70.0, 90.0));
-    assert_eq!(describe(&frame(&scene, 0.5))[1], line(60.0, 90.0));
+    assert_eq!(lines[0], faint(40.0, 80.0), "the base stays");
+    assert_eq!(lines[1], faint(70.0, 90.0));
+    assert_eq!(describe(&frame(&scene, 0.5))[1], faint(60.0, 90.0));
 
     scene.begin_step();
     for event in touch_up(1, 100.0, 100.0) {
@@ -271,8 +279,8 @@ fn a_held_stick_jumps_to_the_thumb_and_its_knob_glides_after() {
     }
     draw.sync(&mut scene, &controls);
     let lines = describe(&frame(&scene, 0.0));
-    assert_eq!(lines[0], line(10.0, 130.0), "back at rest at once");
-    assert_eq!(lines[1], line(20.0, 140.0));
+    assert_eq!(lines[0], faint(10.0, 130.0), "back at rest at once");
+    assert_eq!(lines[1], faint(20.0, 140.0));
 }
 
 #[test]
@@ -304,7 +312,7 @@ fn drawing_follows_the_safe_rectangle_and_the_scale() {
     draw.sync(&mut scene, &controls);
     let lines = describe(&frame(&scene, 1.0));
     // The base: 60 across, 15 in from the safe corner at (20, 170).
-    assert_eq!(lines[0], line(35.0, 95.0));
+    assert_eq!(lines[0], faint(35.0, 95.0));
     // Fire: 45 across, 15 in from (320, 170).
     assert_eq!(lines[2], line(260.0, 110.0));
     assert_eq!(sizes(&scene)[0], (60.0, 60.0));
@@ -325,7 +333,7 @@ fn no_layout_draws_nothing_and_a_switch_draws_the_new_layouts_controls() {
     draw.sync(&mut scene, &controls);
     assert_eq!(scene.len(), 2);
     // The new stick is where its own layout puts it from the first frame.
-    assert_eq!(describe(&frame(&scene, 0.0))[0], line(140.0, 70.0));
+    assert_eq!(describe(&frame(&scene, 0.0))[0], faint(140.0, 70.0));
     controls.clear_layout();
     scene.begin_step();
     draw.sync(&mut scene, &controls);
@@ -365,8 +373,8 @@ fn two_layouts_with_as_many_pieces_dont_blend_into_each_other() {
             line(0.0, 0.0),
             line(7.5, 7.5),
             line(40.0, 0.0),
-            line(280.0, 0.0),
-            line(290.0, 10.0),
+            faint(280.0, 0.0), // the stick, at rest
+            faint(290.0, 10.0),
         ],
         "in place at once, not gliding from where the old layout's pieces were"
     );
