@@ -244,6 +244,17 @@ Tests (not run):
 
 Tests, `tests/wind.rs` (not run): the same wind for the same step and seed, in any order of asking, out to the end of the step counter; the vector is the speed along the angle; a hold is exactly constant without drift and stays within the settings; hold lengths within their range and varied, swings exactly their length; a swing turns one way without jumping, in both directions over a run; the vector never jumps; the drift stays within its limit, moves slowly and leaves speeds and timing alone; directions and speeds vary between holds; a constant wind; still air; a swing of no steps; settings that leave no time.
 
+## M10: aim assist, cover and shot bending
+
+Track G, M10. **Decided** (Nov 12): `DECISIONS.md`, 2026-11-12, "Track G, M10 aim assist". Design: `docs/design/g-aim-assist.md`. Split by job (M10-Q1 B): the look side (the choice of target, slowdown, magnetism, lock-on) is `engine_core::aim_assist` (`docs/spec/core.md`, "Aim assist"); the parts that need the solids or the arcs are here. **The tests are written first and have not been run.**
+
+### Step 2: cover (`aim_cover`, Q3)
+
+- **`mark_hidden(&solids, eye, &mut candidates, mask)`** casts a point from the eye to each visible candidate's aim point (`Solids::cast`) and marks it hidden when a solid on a layer in `mask` blocks it. The game passes the shot's solid mask, so assist never pulls toward an animal the shot can't reach. A candidate already hidden stays hidden.
+- Mine, not asked: the cast is a point, not a box of the projectile's size, and it goes to the aim point only (a target whose aim point is hidden but whose edge shows counts as hidden).
+
+Tests (not run): `tests/aim_cover.rs` (a tree hides a deer behind it and not one beside it; a low fence under the line doesn't hide, a tall one does; only solids on the mask hide; already hidden stays hidden and nothing else changes).
+
 ## Open
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.

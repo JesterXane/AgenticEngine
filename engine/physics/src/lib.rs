@@ -13,6 +13,7 @@
 //! plane and z is height above it.
 
 mod aabb;
+mod aim_cover;
 mod actor;
 mod actor_grid;
 mod cast;
@@ -25,6 +26,7 @@ mod trajectory;
 mod wind;
 
 pub use aabb::Aabb;
+pub use aim_cover::mark_hidden;
 pub use actor::{Actor, Hit};
 pub use actor_grid::ActorGrid;
 pub use cast::CastHit;
