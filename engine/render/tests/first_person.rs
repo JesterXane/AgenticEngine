@@ -695,3 +695,73 @@ fn billboard_motion_comes_from_the_placed_affines_at_each_step() {
     close(after.0, expected.1.0, "after");
     assert!(after.0 < before.0, "turning right moves it left");
 }
+
+// Step 3: direction views with a flipbook.
+
+use engine_core::animation::{Clip, ClipFrame, ClipId, Mode, Player};
+use engine_core::first_person::direction_view;
+use engine_render::flipbook::{FrameImage, show};
+
+/// Four views of a walking animal, one clip each, two frames a clip: view `v`'s frames are
+/// textures `10 v` and `10 v + 1`.
+fn four_views() -> Vec<Clip<FrameImage, ()>> {
+    let frame = |id| ClipFrame {
+        image: FrameImage {
+            texture: TextureId(id),
+            texels: (16.0, 16.0),
+            size: (32.0, 32.0),
+            anchor: (0.5, 1.0),
+        },
+        duration: 0.25,
+        events: Vec::new(),
+    };
+    (0..4)
+        .map(|v| Clip::new(vec![frame(10 * v), frame(10 * v + 1)], Mode::Loop))
+        .collect()
+}
+
+/// The texture the node draws and whether it is flipped across.
+fn shown(scene: &Scene) -> (u32, bool) {
+    let frame = scene.frame(1.0, VIEWPORT);
+    let item = &frame.world.items[0];
+    let Visual::Sprite(sprite) = item.visual else {
+        panic!("a sprite");
+    };
+    (sprite.texture.0, item.transform.m[0] < 0.0)
+}
+
+#[test]
+fn a_flipbook_with_four_views_shows_the_view_its_heading_picks() {
+    let clips = four_views();
+    let mut scene = Scene::new();
+    let node = scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    let eye_yaw = 0.4;
+    // Facing the eye, turned a quarter clockwise, away, and a quarter the other way; with
+    // mirroring the last is view 1 flipped.
+    let cases = [
+        (eye_yaw + PI, (0, false)),
+        (eye_yaw - PI / 2.0, (10, false)),
+        (eye_yaw, (20, false)),
+        (eye_yaw + PI / 2.0, (10, true)),
+    ];
+    for (heading, want) in cases {
+        let pick = direction_view(heading, eye_yaw, 4, true);
+        let player = Player::new(ClipId(pick.index));
+        let flip = if pick.mirrored { -1.0 } else { 1.0 };
+        scene.teleport(
+            node,
+            Transform {
+                scale: (flip, 1.0),
+                ..Transform::IDENTITY
+            },
+        );
+        assert!(show(&mut scene, node, &player, &clips, Color::WHITE));
+        assert_eq!(shown(&scene), want, "heading {heading}");
+    }
+    // The clip plays on as usual: past a quarter second, the second frame of the view.
+    let mut player = Player::new(ClipId(direction_view(eye_yaw, eye_yaw, 4, true).index));
+    player.advance(&clips, 0.3);
+    scene.teleport(node, Transform::IDENTITY);
+    show(&mut scene, node, &player, &clips, Color::WHITE);
+    assert_eq!(shown(&scene), (21, false));
+}

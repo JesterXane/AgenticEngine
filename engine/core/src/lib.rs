@@ -6,6 +6,7 @@ pub mod bone_clip;
 pub mod camera;
 pub mod ease;
 pub mod events;
+pub mod first_person;
 pub mod hash;
 pub mod ik;
 pub mod json;

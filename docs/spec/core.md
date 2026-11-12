@@ -208,6 +208,16 @@ Tests:
     - Mine, not asked: `cross`, `from_plane` and `xy` (the design asked only for "a new `Vec3` under `Vec2`'s rules").
 - **Tests:** `tests/vec.rs`. Std's trig is banned by `clippy.toml` here as everywhere. The `Vec3` tests were written first and **have not been run**.
 
+## First-person helpers (`first_person`, track G M5)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13" (M5-Q1 A: the eye pose, projection and helpers, the game doing the walking; M5-Q8: N direction views, the count the game's). Design: `docs/design/g-controls-fpview.md`, M5. The drawing side is `engine-render`'s `first_person` (`docs/spec/render.md`, "First-person view"). **The tests are written first and have not been run.**
+
+- **Axes:** the floor plan's x right, y forward (the render's depth) and z up (the render's y points down, so up is its −y), as engine-physics uses them. A heading or yaw of 0 points along +y; positive turns toward +x, clockwise seen from above.
+- **Direction views** (step 3): `direction_view(heading, view_yaw, count, mirror)` is `direction_view_at(heading − view_yaw − π, count, mirror)`, a `DirectionView { index, mirrored }`. View 0 faces the eye and the views go round clockwise in even steps, each covering the angles nearest it; an angle on an edge goes to the next view clockwise. With `mirror`, views past `count / 2` are drawn as `count − i` flipped; with one view, it flips when the node faces the other way across the screen (past a half turn). No views, or an angle that isn't finite, is view 0 as painted. The eye's yaw decides, not the bearing to the node, since plane-aligned billboards all face the view plane.
+- **Mine, not asked (step 3):** view 0 facing the eye and the clockwise order; edges going to the next view clockwise; one view's mirroring by side, its painted view facing the way a quarter turn clockwise does (screen left); flipping drawn by the game (a negative x scale on the node, as the test does).
+
+Tests: `tests/first_person.rs` (view 0 facing the eye, before and after both turn; the views going round; each view's span and wrapping; edges; mirroring with eight and four views; one view's mirroring; no views and bad angles). In `engine-render`, `tests/first_person.rs` has a four-view flipbook picked by heading, mirrored on the far side.
+
 ## Animation (`animation`)
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation" (M6).
