@@ -93,7 +93,7 @@ Mine, not asked:
 - Invalid: a reserve with 0 frames, a channel count other than 1 or 2, an id past `pcm_buffers` or an id in use; a write to a buffer that isn't loading, out of order or past its end; ready before full; a free of an empty id.
 - A play of a buffer that isn't ready is invalid, as the design's test says.
 
-Not built in this step: the worklet's entry point for a posted batch of records (the worklet crate is still a stub waiting for prototype 10); the host's hookup (`AudioSetup` has no arena size of its own, but it passes the `AudioConfig` through, so the fields reach the graph); a loader that slices decode, resample and write over frames (it needs the decoder, step 4).
+Not built in this step: the worklet's entry point for a posted batch of records (the worklet crate is still a stub waiting for prototype 10); the host's hookup (`AudioSetup` has no arena size of its own, but it passes the `AudioConfig` through, so the fields reach the graph); a loader that slices decode, resample and write over frames (it needs `engine-audio-decode`, step 4, and comes with the host hookup).
 
 Tests (written first, not run): `engine/audio/tests/pcm_arena.rs` (golden `PCM_ARENA_GOLDEN`, recorded on first run); the four commands added to the round trip in `commands.rs`; a third test in `no_alloc.rs`.
 
@@ -124,9 +124,15 @@ Mine, not asked:
 
 Tests (written first, not run): `engine/audio/tests/synth.rs`, with goldens `WHOOSH_GOLDEN`, `CRACK_GOLDEN` and `SAW_LOOP_GOLDEN` (Meat Grinder's jump whoosh, bone crack and saw whine as patches; recorded on first run); a patch `Play` added to the round trip in `commands.rs`; a fourth test in `no_alloc.rs`. The alias bound for the 1760 Hz saw is 1e-4 (-80 dB) at the two lowest alias frequencies, 480 Hz and 1280 Hz; my arithmetic puts them near 2e-6 and 2e-5.
 
-## Step 4: the decoder crate (not built)
+## Step 4: the decoder crate (decided Nov 11; not part of `engine-audio`)
 
-**Decided** (M3C-Q3 (a), M3C-Q4 (a)): Ogg Vorbis through symphonia `=0.6.1` in a new crate `engine-audio-decode`, lewton `=0.10.2` as the fallback. **Not built, and back with the owner as a question:** the step needs a new crate, the root `Cargo.toml` and `Cargo.lock`, and a download, all outside this branch's brief; and on Nov 11 the owner decided that generated sound arrives and is kept as FLAC (`DECISIONS.md`, "Track G, M15 generated sound arrives as FLAC"), with a FLAC reader and a WAV reader now in `engine-agent`. The Nov 9 row approved symphonia for Ogg and Vorbis only, so what format the game ships, and which code decodes it, is open again. Steps 5 to 9 do not depend on the answer: they take decoded samples.
+**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"), replacing Nov 9's "Ogg Vorbis through symphonia" (M3C-Q3 (a)) for effects:
+
+- **Effects ship as their FLAC masters,** read by the engine's own reader. symphonia is not added now.
+- **Music's format is Open:** it is decided once real music sizes are measured against the download budget.
+- **The readers live in a new crate, `engine-audio-decode`** (the name M3C-Q4 (a) chose): the FLAC and WAV readers move there, unchanged, from `engine-agent`, so the asset tools and a game both depend on it. The track G main session makes that move; it is not built on the M3 branch.
+
+`engine-audio` itself reads no files and depends on no decoder: steps 5 to 9 and the looping voices take decoded samples. What is still to build between the two crates is the loader: read a file with `engine-audio-decode`, convert its rate with `resample_i16` (step 5), and send the samples to the arena in slices across frames (`Sender::pcm_reserve`, `pcm_write`, `pcm_ready`). It comes with the host hookup. The FLAC reader decodes a whole file at once, which suits effects; streamed music would need a reader that hands out a frame at a time, which waits on the music format.
 
 ## Step 5: sample-rate conversion at load
 
@@ -247,7 +253,7 @@ Tests (written first, not run): `engine/audio/tests/spatializer.rs`; `VoiceLowpa
 - **Step 10, the demo document** (`examples/audio-test` gaining a hunt scene and a music panel), is not built here: it comes from the coordinating session.
 - **`engine-host`** still starts the graph with part A's `AudioSetup`. The config's new fields (`pcm_arena_bytes`, `pcm_buffers`, `patches`, `music`) reach the graph through it unchanged, and the `Sender` it hands the game carries every new command. Not there yet: handing the game a `MusicMeter` (`Graph::music_meter`), sizing the command queue for PCM and music chunks (it holds 1024 records), and a loader that slices decode, resample and write across frames.
 - **`engine-audio-worklet`** is still a stub waiting for prototype 10. The web path needs an entry point that takes a posted batch of records (commands with their sample records), and a message back with each player's frames taken.
-- **The decoder** (step 4) is with the owner.
+- **The decoder** (step 4) is decided: effects as FLAC through the engine's own reader in `engine-audio-decode`; music's format is Open ("Step 4", above).
 
 ## Tests for parts C, E and B's slice (none run yet)
 
