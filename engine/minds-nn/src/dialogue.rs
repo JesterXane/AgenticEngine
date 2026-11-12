@@ -178,9 +178,41 @@ impl DialogueModel {
         prefix: &[Token],
         most: usize,
         temperature: f32,
-        mut draw: impl FnMut() -> f32,
+        draw: impl FnMut() -> f32,
         device: &Device,
     ) -> Vec<Token> {
+        self.write_inner(prefix, most, temperature, draw, device, true)
+    }
+
+    /// [`write`](DialogueModel::write) with the end token never drawn, so the line is always
+    /// `most` tokens long unless the model's positions stop it. For timing a line: two timings
+    /// then measure the same work, whatever the weights.
+    pub fn write_full(
+        &self,
+        prefix: &[Token],
+        most: usize,
+        temperature: f32,
+        draw: impl FnMut() -> f32,
+        device: &Device,
+    ) -> Vec<Token> {
+        self.write_inner(prefix, most, temperature, draw, device, false)
+    }
+
+    /// A copy of this model on `device`, with the same weights.
+    pub fn on(&self, device: &Device) -> DialogueModel {
+        self.clone().to_device(device)
+    }
+
+    fn write_inner(
+        &self,
+        prefix: &[Token],
+        most: usize,
+        temperature: f32,
+        mut draw: impl FnMut() -> f32,
+        device: &Device,
+        may_end: bool,
+    ) -> Vec<Token> {
+        let end = usize::from(END);
         let mut text: Vec<i64> = if prefix.is_empty() {
             vec![i64::from(END)]
         } else {
@@ -204,22 +236,32 @@ impl DialogueModel {
                 .reshape([self.vocabulary])
                 .narrow(0, 0, allowed);
             let next = if temperature > 0.0 {
-                let chances = softmax(last / temperature, 0)
+                let mut chances = softmax(last / temperature, 0)
                     .into_data_as::<f32>()
                     .try_into_vec::<f32>()
                     .expect("chances read as f32");
-                land(&chances, draw())
+                if !may_end && let Some(chance) = chances.get_mut(end) {
+                    *chance = 0.0;
+                }
+                // The draw is scaled to what the chances now add up to.
+                let total: f32 = chances.iter().sum();
+                land(&chances, draw() * total)
             } else {
                 let scores = last
                     .into_data_as::<f32>()
                     .try_into_vec::<f32>()
                     .expect("scores read as f32");
                 (0..scores.len())
+                    .filter(|&token| may_end || token != end)
                     .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
-                    .unwrap_or(usize::from(END))
+                    .unwrap_or(end)
             };
-            if next == usize::from(END) {
-                break;
+            if next == end {
+                if may_end {
+                    break;
+                }
+                // Rounding landed a draw on the end token it may not take.
+                continue;
             }
             line.push(next as Token);
             text.push(next as i64);

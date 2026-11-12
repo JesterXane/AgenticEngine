@@ -227,3 +227,41 @@ fn the_same_seed_gives_the_same_model() {
     assert_eq!(read(a.forward(input())), read(b.forward(input())));
     assert!(furthest(&read(a.forward(input())), &read(model(6).forward(input()))) > 1.0e-4);
 }
+
+// --- for timing, and for callers that don't name Burn ---
+
+/// A line written for timing is always as long as asked: the end token is never drawn, so two
+/// timings measure the same work.
+#[test]
+fn a_full_line_is_always_the_length_asked() {
+    let device = cpu();
+    let model = model(3);
+    let mut draws = (0..).map(|n| (n as f32 * 0.37).fract());
+    for _ in 0..6 {
+        let line = model.write_full(&[72, 101], 9, 1.0, || draws.next().unwrap(), &device);
+        assert_eq!(line.len(), 9);
+        assert!(
+            line.iter()
+                .all(|&token| token != END && !Tokenizer::is_entity(token))
+        );
+    }
+    assert_eq!(
+        model.write_full(&[72, 101], 9, 0.0, || 0.5, &device).len(),
+        9
+    );
+    // The model's positions still stop it.
+    let prefix: Vec<Token> = (0..12).collect();
+    assert_eq!(
+        model.write_full(&prefix, 100, 1.0, || 0.3, &device).len(),
+        4
+    );
+}
+
+#[test]
+fn a_model_copied_to_a_device_is_the_same_model() {
+    let device = cpu();
+    let model = model(5);
+    let copy = model.on(&device);
+    let input = || tokens(&[&[10, 20, 30]], &device);
+    assert_eq!(read(copy.forward(input())), read(model.forward(input())));
+}

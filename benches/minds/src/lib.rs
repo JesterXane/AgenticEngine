@@ -11,12 +11,14 @@
 
 pub mod batches;
 pub mod clock;
+pub mod lines;
 pub mod stats;
 pub mod systems;
 pub mod village;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
+use engine_minds_nn::dialogue::{DialogueModel, DialogueShape};
 use engine_minds_nn::nets::MindNets;
 use engine_minds_nn::{Device, cpu, device_name};
 
@@ -43,6 +45,8 @@ pub struct Options {
     pub seed: u64,
     /// Whether to time the GPU as well. It only can in a build with the `gpu` feature.
     pub gpu: bool,
+    /// The dialogue model whose line is timed, or nothing to leave the line out.
+    pub line: Option<DialogueShape>,
 }
 
 impl Default for Options {
@@ -57,6 +61,7 @@ impl Default for Options {
             batches: batches::BATCHES.to_vec(),
             seed: 1,
             gpu: true,
+            line: Some(DialogueShape::BASELINE),
         }
     }
 }
@@ -322,6 +327,52 @@ fn networks_section(report: &mut Report, options: &Options, frames: &[(usize, f6
     }
 }
 
+/// Whether a line's time is within R12's half a second.
+fn against_r12_line(ns: f64) -> &'static str {
+    if ns <= lines::R12_LINE_NS {
+        "within"
+    } else {
+        "over"
+    }
+}
+
+fn lines_section(report: &mut Report, options: &Options) {
+    let Some(shape) = options.line else {
+        return;
+    };
+    let cpu_device = cpu();
+    let model = DialogueModel::seeded(shape, options.seed, &cpu_device);
+    report.say(format!(
+        "
+== Dialogue line: {} tokens after a prefix of {}; a model of {} weights, random; median of {} rounds ==",
+        lines::WRITTEN,
+        lines::PREFIX,
+        shape.weights(),
+        options.rounds
+    ));
+    let on_cpu = median(&lines::time_lines(&model, &cpu_device, options.rounds));
+    report.line(format!("line cpu {}", lines::WRITTEN), on_cpu);
+    report.say(format!(
+        "CPU: {} ms ({} R12's 0.5 s)",
+        ms(on_cpu),
+        against_r12_line(on_cpu)
+    ));
+    let gpu_device = if options.gpu { gpu_device() } else { None };
+    if let Some(device) = &gpu_device {
+        let on_gpu = median(&lines::time_lines(
+            &model.on(device),
+            device,
+            options.rounds,
+        ));
+        report.line(format!("line gpu {}", lines::WRITTEN), on_gpu);
+        report.say(format!(
+            "GPU: {} ms ({} R12's 0.5 s)",
+            ms(on_gpu),
+            against_r12_line(on_gpu)
+        ));
+    }
+}
+
 /// Runs the benchmarks.
 pub fn run(options: &Options) -> Report {
     let mut report = Report::default();
@@ -329,6 +380,7 @@ pub fn run(options: &Options) -> Report {
         .say("Living Minds benchmarks. The networks' weights are random: nothing is trained yet.");
     let frames = systems_section(&mut report, options);
     networks_section(&mut report, options, &frames);
+    lines_section(&mut report, options);
     report.say("");
     for (name, ns) in report.lines.clone() {
         report.say(format!("LINE {name} {ns:.3}"));
