@@ -713,11 +713,11 @@ fn golden_hash_of_a_scripted_session() {
         frames.push(feed(&mut map, &events));
     }
     let actual = state_hash(&frames);
-    // GOLDEN: re-record on first run. The input frame gained last-device and press/release on
-    // Nov 9 (M1), and deltas and taps on Nov 11 (M2 step 1: every frame now also hashes its
-    // delta and tap lists, and this script gained virtual buttons, a virtual stick, deltas,
-    // mouse motion and taps). It has not been recorded since either change.
-    assert_eq!(actual, 0, "actual: {actual:#018x}");
+    // GOLDEN: re-recorded 2026-11-12, natively, and the Wasm build (Node) gives the same value.
+    // The input frame gained last-device and press/release on Nov 9 (M1), and deltas and taps on
+    // Nov 11 (M2 step 1: every frame now also hashes its delta and tap lists, and this script
+    // gained virtual buttons, a virtual stick, deltas, mouse motion and taps).
+    assert_eq!(actual, 0x628a_6d3d_8495_0718, "actual: {actual:#018x}");
 }
 
 #[cfg(not(target_arch = "wasm32"))]

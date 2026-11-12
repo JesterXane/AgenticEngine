@@ -61,7 +61,7 @@ Tests: `tests/input.rs` ports Meat Grinder's `tests/input.test.js` button cases,
 
 ## Virtual sources and deltas (`input`, track G M2)
 
-**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13" (virtual sources at event time, with the logic in engine-platform and the drawing in engine-ui; a delta action kind shared with mouse look). Design: `docs/design/g-controls-fpview.md`, M2-Q1 and M2-Q4. Written test-first; **the tests have not been run.**
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13" (virtual sources at event time, with the logic in engine-platform and the drawing in engine-ui; a delta action kind shared with mouse look). Design: `docs/design/g-controls-fpview.md`, M2-Q1 and M2-Q4. Written test-first; first run 2026-11-12, natively and as Wasm in Node: all pass (the 600-step golden recorded then).
 
 Step 1 of the design's plan:
 - **Virtual sources:** `Button::Virtual(id)` and `StickSource::Virtual(id)`, driven by `InputEvent::VirtualDown { id }`, `VirtualUp { id }` and `VirtualStick { id, x, y }`.
@@ -79,11 +79,11 @@ Mine, not asked:
 - **Focus loss also drops the step's pending deltas,** so motion from before a pause isn't played on return. (The wheel is not dropped, as before.)
 - **A delta source bound twice** to one action counts once.
 
-Tests: `tests/input.rs`, the cases from `virtual_presses_count_like_keys` on. Not run.
+Tests: `tests/input.rs`, the cases from `virtual_presses_count_like_keys` on. First run 2026-11-12, natively and as Wasm in Node: all pass once the 600-step golden was recorded (`0x628a6d3d84950718`, the same on both builds).
 
 ## On-screen controls (`input::touch`, track G M2)
 
-**Decided** (Nov 9): the same row and design (M2-Q1 to Q6): fingers belong first to the UI, then the controls, the look zone, then the world; a floating stick by default; drag to look; named layouts as Rust values; sizes in points. Written test-first; **the tests have not been run.**
+**Decided** (Nov 9): the same row and design (M2-Q1 to Q6): fingers belong first to the UI, then the controls, the look zone, then the world; a floating stick by default; drag to look; named layouts as Rust values; sizes in points. Written test-first; first run 2026-11-12, natively and as Wasm in Node: all pass (the two goldens recorded then).
 
 Step 2 of the design's plan: `TouchControls`, a filter between the host's events and the `ActionMap`.
 - **Use:** `TouchControls::new(TouchConfig)`, `set_view(view, safe)` (or `set_viewport`), `add_layout(name, TouchLayout)` and `set_layout(name)`.
@@ -175,7 +175,7 @@ Mine, not asked (prefs):
 
 **The host's half** (built Nov 11 after the owner's answers, `docs/spec/host.md`): `Game::input` passes every event through the game's controls, the runner flushes them before each step, and the window's scale factor reaches `Viewport::point`. The example pages set `touch-action: none` on the canvas.
 
-Tests: `tests/touch.rs` (logic through the `ActionMap`'s frames; what is drawn; hiding and fading; and two 600-step goldens, `golden_hash_of_a_scripted_two_thumb_session` and `golden_hash_of_hiding_and_fading`, placeholders until their first run; points and the 44 point check; the player's prefs, their bytes and editing). Not run.
+Tests: `tests/touch.rs` (logic through the `ActionMap`'s frames; what is drawn; hiding and fading; and two 600-step goldens, `golden_hash_of_a_scripted_two_thumb_session` and `golden_hash_of_hiding_and_fading`, recorded on their first run, 2026-11-12, the same natively and as Wasm in Node; points and the 44 point check; the player's prefs, their bytes and editing). First run 2026-11-12, natively and as Wasm in Node: all pass.
 
 ## Saves (`storage`)
 
@@ -233,6 +233,6 @@ Tests: `tests/save_slots.rs`. The itch.io embed device test (`docs/device-tests/
 - **Render size:** `render_scale` is the display scale capped at `max_scale`, so the render is crisp at the device pixels it covers but never larger. `render_size()` is at least 1x1. Past the cap, the render is stretched to fill `rect`, as in Meat Grinder.
 - **Coordinates:** `to_logical(x, y)` maps device pixels to logical coordinates (top-left origin, y down). Points on a bar fall outside the view and are not clamped. `length_to_logical` scales lengths, such as wheel deltas. An empty surface maps everything to 0 instead of NaN.
 - **Safe area** (track G, M1): `with_safe_area(surface, SafeArea)` takes the window's unobstructed insets in device pixels from the surface's edges and keeps, in `Viewport::safe` (logical `Insets`), the part reaching into the view past any bar, never more than the view. `safe_rect()` is where UI goes; art fills the view.
-- **Points** (track G, M2 step 5; `DECISIONS.md`, "Track G wave 2: M2 ...", sizes in points): `with_scale_factor(scale_factor)` takes the window's scale factor (device pixels per point: the browser's `devicePixelRatio`, winit's scale factor) and keeps, in `Viewport::point`, how many logical pixels a point is: `scale_factor / display_scale`. It is 1 until the host gives a factor, and stays 1 for a factor that isn't above 0 and finite or for an empty surface. Written test-first; not run. The host reads it each frame and the runner fits it (`docs/spec/host.md`, `Runner::set_scale_factor`).
+- **Points** (track G, M2 step 5; `DECISIONS.md`, "Track G wave 2: M2 ...", sizes in points): `with_scale_factor(scale_factor)` takes the window's scale factor (device pixels per point: the browser's `devicePixelRatio`, winit's scale factor) and keeps, in `Viewport::point`, how many logical pixels a point is: `scale_factor / display_scale`. It is 1 until the host gives a factor, and stays 1 for a factor that isn't above 0 and finite or for an empty surface. Written test-first; first run 2026-11-12 (`tests/viewport.rs`, natively and as Wasm in Node): passes. The host reads it each frame and the runner fits it (`docs/spec/host.md`, `Runner::set_scale_factor`).
 
 Tests: `tests/viewport.rs`, including Meat Grinder's `tests/display.test.js` cases, the safe area and points.
