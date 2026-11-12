@@ -100,6 +100,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "aim-tuning"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+ "engine-host",
+ "engine-physics",
+ "engine-platform",
+ "engine-render",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+ "web-sys",
+]
+
+[[package]]
 name = "aligned"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

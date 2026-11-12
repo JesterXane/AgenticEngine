@@ -244,6 +244,58 @@ Tests (not run):
 
 Tests, `tests/wind.rs` (not run): the same wind for the same step and seed, in any order of asking, out to the end of the step counter; the vector is the speed along the angle; a hold is exactly constant without drift and stays within the settings; hold lengths within their range and varied, swings exactly their length; a swing turns one way without jumping, in both directions over a run; the vector never jumps; the drift stays within its limit, moves slowly and leaves speeds and timing alone; directions and speeds vary between holds; a constant wind; still air; a swing of no steps; settings that leave no time.
 
+## M10: aim assist, cover and shot bending
+
+Track G, M10. **Decided** (Nov 12): `DECISIONS.md`, 2026-11-12, "Track G, M10 aim assist". Design: `docs/design/g-aim-assist.md`. Split by job (M10-Q1 B): the look side (the choice of target, slowdown, magnetism, lock-on) is `engine_core::aim_assist` (`docs/spec/core.md`, "Aim assist"); the parts that need the solids or the arcs are here. **The tests are written first and have not been run.**
+
+### Step 2: cover (`aim_cover`, Q3)
+
+- **`mark_hidden(&solids, eye, &mut candidates, mask)`** casts a point from the eye to each visible candidate's aim point (`Solids::cast`) and marks it hidden when a solid on a layer in `mask` blocks it. The game passes the shot's solid mask, so assist never pulls toward an animal the shot can't reach. A candidate already hidden stays hidden.
+- Mine, not asked: the cast is a point, not a box of the projectile's size, and it goes to the aim point only (a target whose aim point is hidden but whose edge shows counts as hidden).
+
+Tests (not run): `tests/aim_cover.rs` (a tree hides a deer behind it and not one beside it; a low fence under the line doesn't hide, a tall one does; only solids on the mask hide; already hidden stays hidden and nothing else changes).
+
+### Step 5: shot bending, straight (`aim_bend`, Q2)
+
+- **`BendTarget { point, velocity }`** (`BendTarget::still(point)`): what a shot may bend toward. The game passes the chosen target's aim point and velocity (`engine_core::aim_assist::AimTarget`'s).
+- **`bend_shot(&kind, origin, velocity, wind, &target, cone) -> Bend { velocity, bent, flight }`**: the launch of the same speed that meets the target, used only if it is within `cone` radians of the player's launch `velocity`; otherwise, or with a cone of 0 or less, or no speed, the shot is exactly the one given (`bent` false, `flight` none). `flight` is the time at which the bent shot meets the target. `cone` is the weapon's cone already scaled for the class and the player (step 7).
+- **Before spread:** the game takes the bent velocity's direction as the aim for `aim_axes` and `Spread`, so pellets spread round the bent aim.
+- Step 5 aimed straight at the point, which is exact for a shot nothing pulls or slows; step 6 replaced that with the arc solve.
+
+Mine, not asked (step 5): the cone measured between the solved launch and the player's launch; the speed kept (a bow's or a gun's launch speed is the game's); a target at the muzzle is never bent toward.
+
+Tests (not run): `tests/aim_bend.rs` (step 5: a still target; inside the cone it turns onto the target at the same speed with its flight time; outside the cone, a cone of 0, a negative or NaN cone, unchanged bit for bit; a target behind or at the muzzle, and a shot of no speed; never more than the cone, 2,000 seeded cases; pellets spread round the bent aim; a bent bolt hits a deer through `Projectile::step` that the unbent one misses).
+
+### Step 6: shot bending on arcs (Q5, the owner's answer, not the recommendation)
+
+- **The solve:** a bent shot's launch is solved so its arc meets the target allowing for **drop, drag, wind and lead**, and is used only within the bend cone; **always the low arc** (`DECISIONS.md`, 2026-11-12, Q5; the recommendation had left wind out). The wind is the one `bend_shot` is given, the firing step's, held steady over the flight; a wind shift in flight can still make the shot miss (M9's decided restart). Lead is from the target's velocity: `card_velocity(&card, dt)` is a card's `(anchor − previous) / dt` (0 for no time).
+- **How** (my derivation, written in the design's Q5 and in `aim_bend.rs`): M9's closed form is linear in the launch velocity, `p(t) = origin + v0 s(t) + q(t)`, with `s(t) = t phi1(mu t)` and `q(t)` the flight of a launch at rest, both read from `Trajectory` itself so the solve and the flight agree. For a flight time `t` the launch that is at `P(t) = point + velocity t` is `v0(t) = (P(t) − origin − q(t)) / s(t)`; the solve finds the first `t` at which `|v0(t)|` is the launch speed. `|v0|` grows without bound as `t` shrinks, so the low arc is the first of `SOLVE_SAMPLES` (64) even samples up to `SOLVE_REACH` (4) times the straight time at which it is at or under the speed, narrowed by `SOLVE_HALVINGS` (60) halvings. Fixed counts, never "until close enough". No sample under the speed is out of reach: unchanged.
+- `Bend::flight` is the solved flight time; the launch's speed matches the player's to rounding.
+
+Mine, not asked (step 6): the counts 64 and 60 and the reach of 4 times the straight time (a shot that would need longer counts as out of reach; a low arc hidden between two samples near the edge of reach is missed); the flight's upper end of the last halving taken as the answer.
+
+Tests (not run): `tests/aim_bend.rs` (step 6: a dropping arrow meets a still target, aiming above it, at its speed; drag and a steady wind allowed for, and in still air the same launch misses; a running target led; always the low arc, checked against the drag-free closed form, and an aim near the high arc unchanged; out of reach unchanged, without and with drag; the same every time; a card's velocity; a bent arrow hits a running deer in the wind through `Projectile::step` where the straight aim misses). Step 5's tests stand: with no pull the solve is the straight aim.
+
+### Step 8: the replay (Q9)
+
+- `tests/aim_assist_replay.rs` (not run): a scripted pad hunt of 600 steps at 60 Hz. Three deer cross a field among four trees in a shifting, drifting wind (`WindSettings`); the player sweeps the right stick, sometimes still, sometimes moving; an arrow (drag 0.25) is loosed along the aim every 75 steps. Each step the deer are candidates, `mark_hidden` casts for cover, `choose_target` picks, `assist_look` turns the eye, and each arrow is bent with `bend_cone` and `bend_shot` and flown with `Projectile::step` against the deer's cards. The eye, the assist state and every arrow are hashed every 60 steps, and every hit as it happens.
+- **`HUNT_GOLDEN` is `0`, to record on its first run** (natively; the WebAssembly build must match until they first diverge, `DECISIONS.md`, Nov 4). The same twice; different from the hunt without assist; and with every strength 0, or every tuning off, the hunt matches a hunt with no assist code at all (`Look::apply` on the stick, shots as aimed), bit for bit.
+- The settings in the test (`gentle()`) are my starting numbers for the test, not tuned values; tuning is the owner's, in the demo.
+
+### Step 9: the tuning scene (`examples/aim-tuning`, Q9)
+
+- **Built, not run** (the owner plays it; its builder ran nothing). `cargo run -p aim-tuning --release` natively; the web build is the crate as a `cdylib` with `web/index.html`, made like the other web demos (no `xtask` step was added for it). Four deer cross a field among nine trees in a shifting wind; look with the mouse (pointer lock), a pad's right stick, a touch drag on the right of the screen, or the arrow keys (class `None`); walk with WASD, the left stick or a floating touch stick; loose arrows with the left button, Space, the right trigger or a touch button. Keys 1, 2, 3 (or Select) pick Off, Gentle, Strong; M turns mouse assist on and off; L (or West) lock-on; O (or North) the overlay.
+- **The overlay:** the chosen deer lighter and the reticle red while a target is chosen (Q10 B); the window's outer edge (fainter as its weight falls) and inner edge; hidden deer marked; the bend cone round the reticle; magnetism's turn as dots; bent arrows yellow; the preset, mouse and lock-on as squares. Shots, bends and hits are logged every ten seconds.
+- Its numbers (the presets' strengths, each class's tuning, the window, the bend cone, the ramp-in and the lock rate) are my starting points to tune, not decided. The mouse, when turned on, gets touch's kinds (no slowdown) until the owner says which it gets.
+- The scene is drawn as flat shapes in the screen pass through `View::project`, not with the first-person billboards and ground: it is for judging feel. Its art, GI and the rule-9 demo document are not built.
+- Tests (not run): `examples/aim-tuning/tests/hunt.rs` (starts Gentle with the mouse and lock-on off; presets; a still player's view never moves; with assist off the look is `Look::apply` on the summed input bit for bit; an arrow flies and is removed; a scripted two-minute pad hunt is the same twice).
+
+### Not built in M10
+
+- **The owner's tuning run** on a pad and a phone, and the numbers it keeps.
+- **The demo document** (rule 9), natively and on the web, through `docs/demo-checklist.md` and an independent review: the coordinating session's.
+- **Recording the goldens:** `HUNT_GOLDEN` is `0`.
+
 ## Open
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.
