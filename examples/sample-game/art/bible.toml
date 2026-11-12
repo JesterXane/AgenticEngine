@@ -1,0 +1,20 @@
+# The sample game's style bible, for 3d's gate: only what its generated sounds need
+# (AgenticEngine DECISIONS.md, 2026-11-12, "3d step 9, making the syllables"). The sample game's
+# pictures are drawn in code and have no recipes.
+format = 1
+name = "sample-game"
+styles = ["vector"]
+
+[sound]
+# Pending until kept syllables are measured and calibrated (`cargo xtask asset-calibrate`).
+loudness = { status = "pending", check = "sound" }
+max_true_peak = { status = "pending", check = "sound" }
+
+[[sound.note]]
+id = "syllables"
+text = "A voice's syllables are short, dry and close, one pitched vowel each, with no instruments."
+status = "proposed"
+check = "owner"
+
+[classes.voice]
+style = "vector"

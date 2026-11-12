@@ -1,0 +1,12 @@
+# The model files the templates in this folder load, with the licence each was read under
+# (AgenticEngine DECISIONS.md, 2026-11-12, "3d, the audio model for syllables"). `file` is the path
+# under ComfyUI's `models` folder; the hash is the one Hugging Face publishes, and the download
+# matched it on Nov 12, 2026.
+format = 1
+
+[[weights]]
+file = "checkpoints/ace_step_1.5_turbo_aio.safetensors"
+sha256 = "67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc"
+licence = "Apache-2.0"
+licence_read = "2026-11-12"
+source = "https://huggingface.co/Comfy-Org/ACE-Step-1.5"

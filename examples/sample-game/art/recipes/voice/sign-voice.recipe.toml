@@ -1,0 +1,21 @@
+# The talking sign's syllables for 3d's gate (DECISIONS.md, 2026-11-12, "3d step 9, making the
+# syllables"): ACE-Step sings the template's lyrics, one syllable a beat at 120 bpm, and the strip
+# is cut on that beat grid into the sign's syllable set.
+format = 1
+id = "sign-voice"
+kind = "audio"
+class = "voice"
+route = "model"
+brief = "An old, kindly voice saying nonsense syllables, one a beat, for a talking sign."
+seed = 1621
+
+[model]
+workflow = "templates/ace-step-1.5-sign-syllables.api.json"
+workflow_sha256 = "f17f3a9442051d791a0d705a76741269e485e88dead9c1c582a7da5f6ff3c543"
+prompt = "a cappella, solo voice, a kindly old man saying nonsense syllables, one short syllable on each beat, staccato, spoken, dry, close microphone, no instruments, no drums, no reverb"
+seconds = 10.0
+
+[model.slots]
+prompt = { node = "94", input = "tags" }
+seed = { node = "3", input = "seed" }
+seconds = { node = "98", input = "seconds" }

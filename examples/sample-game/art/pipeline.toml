@@ -1,0 +1,5 @@
+# GPU seconds per asset class: a placeholder until the first syllable strip is timed.
+format = 1
+
+[gpu_seconds]
+voice = 120
