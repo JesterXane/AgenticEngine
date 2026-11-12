@@ -1024,6 +1024,17 @@ pub fn near_duplicates(art: &Art, loaded: &Loaded) -> Result<Vec<String>, String
     Ok(notes)
 }
 
+/// Where a recipe's log is written: a model recipe's in its variants folder (with a copy beside
+/// its masters once it has some), a code recipe's beside where its masters would be, since a
+/// code-drawn asset has no masters and its log ships with the game.
+pub(crate) fn recipe_log_path(art: &Art, recipe: &Recipe) -> PathBuf {
+    if recipe.code().is_some() {
+        art.master_log(&recipe.class, &recipe.id)
+    } else {
+        art.log(&recipe.id)
+    }
+}
+
 /// What stands between each code-drawn asset and shipping (`DECISIONS.md`, 2026-11-12, "Track G,
 /// M15 checking code-drawn assets"): no log beside where its masters would be; no render of the
 /// recipe as it is now (its function, parameters and seed); a latest such render that failed an
@@ -1645,18 +1656,13 @@ fn measure(
 /// rest are returned.
 pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
     let loaded = load(art).map_err(|problems| problems.join("\n"))?;
-    if let Some(id) = only {
-        let Some((_, recipe)) = loaded.recipes.iter().find(|(_, r)| r.id == id) else {
-            return Err(format!(
-                "no recipe has the id `{id}` under {}",
-                art.recipes().display()
-            ));
-        };
-        if recipe.model().is_none() {
-            return Err(format!(
-                "the recipe `{id}` is drawn in code: it has no variants to measure"
-            ));
-        }
+    if let Some(id) = only
+        && !loaded.recipes.iter().any(|(_, r)| r.id == id)
+    {
+        return Err(format!(
+            "no recipe has the id `{id}` under {}",
+            art.recipes().display()
+        ));
     }
     let bible_hash = format!("{:016x}", loaded.bible.content_hash());
     let date = today();
@@ -1665,7 +1671,7 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
     let mut problems: Vec<String> = Vec::new();
     for (_, recipe) in &loaded.recipes {
         let id = recipe.id.as_str();
-        if only.is_some_and(|only| only != id) || recipe.model().is_none() {
+        if only.is_some_and(|only| only != id) {
             continue;
         }
         let cast = Cast::of(&all_cast, recipe, &loaded.bible);
@@ -1683,7 +1689,7 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
         if files.is_empty() {
             continue;
         }
-        let log_path = art.log(id);
+        let log_path = recipe_log_path(art, recipe);
         if !log_path.is_file() {
             problems.push(format!(
                 "{}: the variants here have no provenance log, so nothing says what made them",
@@ -4209,8 +4215,9 @@ mod tests {
             error.starts_with("no recipe has the id `test-missing` under "),
             "{error}"
         );
-        let error = critic(&art, Some("test-lamp")).unwrap_err();
-        assert!(error.contains("is drawn in code"), "{error}");
+        // A code recipe's renders are measured too (Nov 12); with none recorded, nothing is.
+        let summary = critic(&art, Some("test-lamp")).unwrap();
+        assert!(summary.contains("no variants to measure"), "{summary}");
         // Variants with no log beside them can't be tied to a run.
         put(&art, "variants/test-bottle/v000.png", &flat(GREY));
         let error = critic(&art, None).unwrap_err();

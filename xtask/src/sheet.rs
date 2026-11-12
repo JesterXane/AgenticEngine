@@ -100,6 +100,10 @@ pub struct About {
     /// recorded on every mark of them (`DECISIONS.md`, 2026-11-10, Q33, and 2026-11-11, "Track
     /// G, M15 sensitive subjects on the contact sheet").
     pub subjects: Vec<Subject>,
+    /// Whether the recipe is drawn in code: its log is beside where its masters would be, and a
+    /// keep of one of its renders is a choice of seed that copies nothing (`DECISIONS.md`,
+    /// 2026-11-11, "Track G, M15 code-drawn assets, and what comes next").
+    pub code: bool,
 }
 
 /// A sheet with the tiles waiting to be scored, and what its recipes' logs say of earlier rounds.
@@ -342,6 +346,7 @@ pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
                 brief: recipe.brief.clone(),
                 citations: recipe.citations.clone(),
                 subjects: recipe.subject_rules(&loaded.bible),
+                code: recipe.code().is_some(),
             })
             .collect();
         match history(art, &parsed, &recipes) {
@@ -581,7 +586,11 @@ pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<
             .iter()
             .find(|about| &about.id == recipe)
             .ok_or_else(|| format!("no recipe has the id `{recipe}`"))?;
-        let path = art.log(recipe);
+        let path = if about.code {
+            art.master_log(&about.class, recipe)
+        } else {
+            art.log(recipe)
+        };
         let mut text = read_text(&path)?;
         let log = Log::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         let master_dir = art.master_dir(&about.class);
@@ -602,6 +611,27 @@ pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<
                 continue;
             };
             let mut master: Option<String> = None;
+            // A keep of a code render is the choice of its seed, on any sheet.
+            let seed = (about.code && marked.mark == Some(Mark::Keep))
+                .then(|| {
+                    log.events
+                        .iter()
+                        .find(|e| {
+                            e.kind == "generated"
+                                && e.integer("variant") == Some(i64::from(tile.variant))
+                                && e.text("file") == Some(tile.file.as_str())
+                        })
+                        .and_then(|e| e.text("seed"))
+                        .and_then(|seed| seed.parse::<u64>().ok())
+                })
+                .flatten();
+            if about.code && marked.mark == Some(Mark::Keep) && seed.is_none() {
+                return Err(format!(
+                    "{}: no render in it is `{}`, so its seed is unknown; nothing was written",
+                    path.display(),
+                    tile.file
+                ));
+            }
             if !ready.sheet.score_only && marked.mark.is_some() {
                 // What is kept or rejected must still be the file the runner wrote.
                 let file = art.variants(recipe).join(&tile.file);
@@ -625,6 +655,7 @@ pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<
                     ));
                 }
                 match marked.mark {
+                    Some(Mark::Keep) if about.code => {}
                     Some(Mark::Keep) => {
                         let already = log
                             .events
@@ -661,7 +692,7 @@ pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<
                 variant: tile.variant,
                 sheet: id,
                 master: master.as_deref(),
-                seed: None,
+                seed,
                 note: (!marked.note.is_empty()).then_some(marked.note.as_str()),
                 // A keep of a tile the critics failed is a rescue, and the event says so.
                 over: ready.critics.get(place).and_then(Option::as_ref),
@@ -672,6 +703,10 @@ pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<
         // The copy beside the masters follows the working log whenever the recipe has masters.
         // It must be the start of the working log, or one of the two was changed by hand.
         let beside = art.master_log(&about.class, recipe);
+        if about.code {
+            logs.push((path, text));
+            continue;
+        }
         if beside.is_file() {
             let old = read_text(&beside)?;
             if !text.starts_with(&old) {
@@ -1178,15 +1213,12 @@ impl Server {
         }
         // Every recipe with tiles waiting is measured first, so each tile has the critics'
         // verdict under the bible as it is (`DECISIONS.md`, 2026-11-11, "Track G, M15 one model,
-        // cut-out edges, and the critics on the sheet"). A recipe drawn in code has nothing to
-        // measure. A file that can't be measured stops the server, as a changed file stops a
-        // sheet.
+        // cut-out edges, and the critics on the sheet"), a code recipe's renders as well as a model
+        // recipe's variants. A file that can't be measured stops the server, as a changed file
+        // stops a sheet.
         let mut waiting: Vec<&str> = Vec::new();
         for tile in ready.iter().flat_map(|r| &r.tiles) {
-            let model = loaded
-                .recipes
-                .iter()
-                .any(|(_, r)| r.id == tile.recipe && r.model().is_some());
+            let model = loaded.recipes.iter().any(|(_, r)| r.id == tile.recipe);
             if model && !waiting.contains(&tile.recipe.as_str()) {
                 waiting.push(&tile.recipe);
             }
@@ -3022,5 +3054,136 @@ mod tests {
         assert_eq!(master_number("chime-1.flac", "chime"), Some(1));
         assert_eq!(master_number("chime-12.wav", "chime"), Some(12));
         assert_eq!(master_number("chime-1.mp3", "chime"), None);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Code-drawn assets on a sheet (`DECISIONS.md`, 2026-11-11, "Track G, M15 code-drawn
+    // assets, and what comes next": a keep is a score-only choice of seed)
+    // -----------------------------------------------------------------------------------------
+
+    const LAMP: &str =
+        include_str!("../../engine/agent/tests/fixtures/recipes/test-lamp.recipe.toml");
+
+    /// [`open_art`] with the code recipe `test-lamp` and two renders of it as the game's test
+    /// helper records them, seeds 3 and 9, and a sheet of its own.
+    fn code_art(name: &str) -> Art {
+        let art = open_art(name);
+        put(&art, "recipes/prop/test-lamp.recipe.toml", LAMP.as_bytes());
+        put(
+            &art,
+            "sheets/lamps.sheet.toml",
+            b"format = 1\nid = \"lamps\"\ntitle = \"Lamps\"\nrecipes = [\"test-lamp\"]\n",
+        );
+        let recipe = Recipe::parse(LAMP).unwrap();
+        let mut log = provenance::header(&recipe, &Bible::parse(MINIMAL).unwrap());
+        for (variant, seed) in [(0u32, 3u64), (1, 9)] {
+            let png = flat((8, 8), [200, 60 + 40 * variant as u8, 40, 255]);
+            put(&art, &format!("variants/test-lamp/v{variant:03}.png"), &png);
+            let event = provenance::GeneratedCode {
+                date: Date::parse("2026-11-12").unwrap(),
+                variant,
+                file: &format!("v{variant:03}.png"),
+                sha256: &hex_digest(&png),
+                seed,
+                function: "test_art::lamp",
+                params: "{ arms = 3, glow = 0.5, label = \"east\", lit = true, rings = [1, 2] }",
+                commit: "0123456789abcdef0123456789abcdef01234567",
+                uncommitted: false,
+                width: 8,
+                height: 8,
+                bits: 8,
+                color: "rgba",
+            }
+            .event();
+            log = provenance::append(&log, &event);
+        }
+        put(&art, "masters/prop/test-lamp.prov.toml", log.as_bytes());
+        art
+    }
+
+    fn lamp_log(art: &Art) -> Log {
+        Log::parse(&std::fs::read_to_string(art.master_log("prop", "test-lamp")).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_code_recipes_renders_are_measured_and_shown_from_the_log_beside_its_masters() {
+        let art = code_art("code-sheet");
+        let lamps = |art: &Art| {
+            sheets(art, &load(art).unwrap())
+                .unwrap()
+                .into_iter()
+                .find(|r| r.sheet.id == "lamps")
+                .unwrap()
+        };
+        let before = lamps(&art);
+        let files: Vec<&str> = before.tiles.iter().map(|t| t.file.as_str()).collect();
+        assert_eq!(files, ["v000.png", "v001.png"]);
+        assert!(
+            before.critics.iter().all(Option::is_none),
+            "nothing measured yet"
+        );
+        // The server measures waiting code renders as it starts, as it does model variants,
+        // and writes to the log beside the masters: there is no working log for a code asset.
+        let server = Server::bind(&art, &options()).unwrap();
+        assert!(
+            server.measured().contains("`test-lamp`: 2 measured"),
+            "{}",
+            server.measured()
+        );
+        drop(server);
+        assert!(!art.log("test-lamp").exists());
+        let after = lamps(&art);
+        assert!(
+            after.critics.iter().all(Option::is_some),
+            "{:?}",
+            after.critics
+        );
+        assert!(lamp_log(&art).events.iter().any(|e| e.kind == "critic"));
+    }
+
+    #[test]
+    fn keeping_a_code_render_records_its_seed_and_copies_nothing() {
+        let art = code_art("code-keep");
+        let ready = sheets(&art, &load(&art).unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|r| r.sheet.id == "lamps")
+            .unwrap();
+        let done = finish(
+            &art,
+            &ready,
+            &[
+                mark(0, Some(Mark::Reject), ""),
+                mark(1, Some(Mark::Keep), "warmer"),
+            ],
+            Date::parse("2026-11-12").unwrap(),
+        )
+        .unwrap();
+        // No master: the asset is still drawn at load.
+        assert!(done.masters.is_empty());
+        assert!(!art.master_dir("prop").join("test-lamp-1.png").exists());
+        assert!(!art.log("test-lamp").exists());
+        let log = lamp_log(&art);
+        let kept = log.events.iter().find(|e| e.kind == "selected").unwrap();
+        assert_eq!(kept.text("seed"), Some("9"));
+        assert_eq!(kept.text("master"), None);
+        assert_eq!(kept.text("note"), Some("warmer"));
+        assert_eq!(log.chosen_seed(), Some(9));
+        let rejected = log.events.iter().find(|e| e.kind == "rejected").unwrap();
+        assert_eq!(rejected.integer("variant"), Some(0));
+        assert!(
+            std::fs::read_to_string(art.rejects())
+                .unwrap()
+                .contains("  variants/test-lamp/v000.png")
+        );
+        // The folder still checks; the recipe still carries seed 3, which asset-check notes.
+        assert_eq!(crate::asset::check(&art, None), [] as [String; 0]);
+        let notes = crate::asset::code_asset_findings(&art, &load(&art).unwrap());
+        assert!(
+            notes.iter().any(|n| n.contains(
+                "the seed chosen on the contact sheet is 9, and the recipe carries seed 3"
+            )),
+            "{notes:#?}"
+        );
     }
 }
