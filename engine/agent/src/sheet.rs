@@ -237,6 +237,10 @@ pub struct Group {
     /// (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q33). [`groups`]
     /// leaves it empty; the caller fills it.
     pub subjects: Vec<Subject>,
+    /// Whether the recipe is drawn in code: a keep of one of its renders chooses the render's
+    /// seed and copies nothing (`DECISIONS.md`, 2026-11-11, "Track G, M15 code-drawn assets, and
+    /// what comes next"). [`groups`] leaves it false; the caller sets it.
+    pub code: bool,
 }
 
 /// The groups of a sheet's tiles: one for each run of tiles from the same recipe. `about` gives
@@ -255,6 +259,7 @@ pub fn groups(tiles: &[Tile], about: impl Fn(&str) -> (String, Vec<String>)) -> 
                     first: place,
                     count: 1,
                     subjects: Vec::new(),
+                    code: false,
                 });
             }
         }
@@ -452,6 +457,10 @@ fn groups_json(groups: &[Group]) -> String {
                 group.first,
                 group.count
             );
+            // Left out for a model recipe, so its group reads as it always has.
+            if group.code {
+                text.push_str(",\"code\":true");
+            }
             // Left out where there are none, so a group reads as it always has.
             if !group.subjects.is_empty() {
                 text.push_str(&format!(
@@ -962,6 +971,11 @@ const PAGE: &str = r####"<!doctype html>
             list.appendChild(item);
           }
           head.appendChild(list);
+        }
+        if (group.code) {
+          const drawn = document.createElement("p");
+          drawn.textContent = "Drawn in code: a keep chooses this render's seed for the recipe. Nothing is copied to the masters.";
+          head.appendChild(drawn);
         }
         if (group.subjects && group.subjects.length) {
           head.appendChild(subjectBox(group.subjects, "This recipe falls under subject rules. Review its tiles against these sources:"));

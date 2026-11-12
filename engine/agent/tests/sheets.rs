@@ -585,6 +585,7 @@ fn an_open_sheets_tiles_are_grouped_by_recipe() {
                 first: 0,
                 count: 3,
                 subjects: Vec::new(),
+                code: false,
             },
             Group {
                 recipe: "test-turkey-sd35-large".to_owned(),
@@ -593,6 +594,7 @@ fn an_open_sheets_tiles_are_grouped_by_recipe() {
                 first: 3,
                 count: 3,
                 subjects: Vec::new(),
+                code: false,
             },
         ]
     );
@@ -611,6 +613,7 @@ fn an_open_sheets_page_says_what_each_recipe_is_for_and_a_blind_one_never_does()
         first: 0,
         count: 2,
         subjects: Vec::new(),
+        code: false,
     }];
     let make = |sheet: &Sheet| {
         page(&Page {
@@ -997,6 +1000,7 @@ fn a_sheets_page_shows_the_sources_of_the_subject_rules_its_recipes_touch() {
         first: 0,
         count: 2,
         subjects: vec![people()],
+        code: false,
     }];
     let all = [people()];
     let make = |sheet: &Sheet| {
@@ -1143,4 +1147,54 @@ fn a_page_is_told_which_tiles_are_sounds_with_their_length_and_loudness() {
     assert!(blind.contains("const sounds = [null,{\"seconds\":1.5,\"loudness\":-18.25},"));
     // A sheet of pictures has none.
     assert!(plain_page(&sheet(), 6, "tok", None).contains("const sounds = [];"));
+}
+
+#[test]
+fn a_code_recipes_group_says_a_keep_chooses_its_seed() {
+    // `DECISIONS.md`, 2026-11-11, "Track G, M15 code-drawn assets, and what comes next": a keep
+    // of a code render is a score-only choice of seed.
+    let mut open = sheet();
+    open.blind = false;
+    let said = [Group {
+        recipe: "lamp".to_owned(),
+        brief: "A lamp.".to_owned(),
+        citations: Vec::new(),
+        first: 0,
+        count: 2,
+        subjects: Vec::new(),
+        code: true,
+    }];
+    let text = page(&Page {
+        sheet: &open,
+        tiles: 2,
+        token: "tok",
+        stamp: "feedfacefeedface",
+        groups: &said,
+        critics: &[],
+        sounds: &[],
+        subjects: &[],
+        tally: None,
+    });
+    assert!(
+        text.contains("\"count\":2,\"code\":true"),
+        "the group says it is drawn in code"
+    );
+    assert!(text.contains("Drawn in code: a keep chooses this render's seed for the recipe. Nothing is copied to the masters."));
+    // A model recipe's group reads as it always has.
+    let plain = Group {
+        code: false,
+        ..said[0].clone()
+    };
+    let text = page(&Page {
+        sheet: &open,
+        tiles: 2,
+        token: "tok",
+        stamp: "feedfacefeedface",
+        groups: &[plain],
+        critics: &[],
+        sounds: &[],
+        subjects: &[],
+        tally: None,
+    });
+    assert!(!text.contains("\"code\":"));
 }

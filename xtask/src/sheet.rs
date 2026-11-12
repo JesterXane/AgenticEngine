@@ -960,6 +960,10 @@ impl State {
                         };
                         for group in &mut groups {
                             group.subjects = touched(&group.recipe);
+                            group.code = r
+                                .recipes
+                                .iter()
+                                .any(|about| about.id == group.recipe && about.code);
                         }
                         // Every rule a waiting tile's recipe touches, for a blind sheet's page.
                         let mut subjects: Vec<Subject> = Vec::new();
