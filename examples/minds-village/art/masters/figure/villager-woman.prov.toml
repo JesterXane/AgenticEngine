@@ -459,3 +459,343 @@ stray = 0.0
 pieces = 1.0
 readability = 0.9592521572387345
 findings = ["report characters.canvas: `characters.canvas` is pending: this image is 64 by 96", "report characters.feet_line: `characters.feet_line` is pending: this shape stands 94 pixels down", "report characters.silhouette_fill: `characters.silhouette_fill` is pending: this shape fills 0.766 of its box"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "4d7fc8b40150d5bdab0acd6b7bedc02d9bd8ad528af6c2f6f6b88465d9ecca2b"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "4d7fc8b40150d5bdab0acd6b7bedc02d9bd8ad528af6c2f6f6b88465d9ecca2b"
+critic = "cast"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+cast_hash = "2d06800538d394c2"
+findings = ["report characters.silhouette_overlap: `characters.silhouette_overlap` is pending, and wasn't measured: there is no other kept cut-out to compare with"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "4d7fc8b40150d5bdab0acd6b7bedc02d9bd8ad528af6c2f6f6b88465d9ecca2b"
+critic = "ground"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+figure = 0.6974539518101658
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "1d7fea7a3a73afb5be9e54a3f0f1d3ac94c97555e3605bfb1809d0625490bcaf"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "1d7fea7a3a73afb5be9e54a3f0f1d3ac94c97555e3605bfb1809d0625490bcaf"
+critic = "cast"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+cast_hash = "2d06800538d394c2"
+findings = ["report characters.silhouette_overlap: `characters.silhouette_overlap` is pending, and wasn't measured: there is no other kept cut-out to compare with"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "1d7fea7a3a73afb5be9e54a3f0f1d3ac94c97555e3605bfb1809d0625490bcaf"
+critic = "ground"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+figure = 0.7009199652454658
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "2083dd21e022be6132019d591eb9f70252199ca2721449966b78ddd732dcaff1"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "2083dd21e022be6132019d591eb9f70252199ca2721449966b78ddd732dcaff1"
+critic = "cast"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+cast_hash = "2d06800538d394c2"
+findings = ["report characters.silhouette_overlap: `characters.silhouette_overlap` is pending, and wasn't measured: there is no other kept cut-out to compare with"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "2083dd21e022be6132019d591eb9f70252199ca2721449966b78ddd732dcaff1"
+critic = "ground"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+figure = 0.6971458439104272
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "54fa2a1df5a4cd0a35b5253ec5f906368aa0f89f4beb91c361b50470070d695f"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "54fa2a1df5a4cd0a35b5253ec5f906368aa0f89f4beb91c361b50470070d695f"
+critic = "cast"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+cast_hash = "2d06800538d394c2"
+findings = ["report characters.silhouette_overlap: `characters.silhouette_overlap` is pending, and wasn't measured: there is no other kept cut-out to compare with"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "54fa2a1df5a4cd0a35b5253ec5f906368aa0f89f4beb91c361b50470070d695f"
+critic = "ground"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+figure = 0.693741516499471
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "0bfea9ed562c1a2477ef4f6c276b1c7d8e875720f6342339d61e2da2682b6dd2"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "0bfea9ed562c1a2477ef4f6c276b1c7d8e875720f6342339d61e2da2682b6dd2"
+critic = "cast"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+cast_hash = "2d06800538d394c2"
+findings = ["report characters.silhouette_overlap: `characters.silhouette_overlap` is pending, and wasn't measured: there is no other kept cut-out to compare with"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "0bfea9ed562c1a2477ef4f6c276b1c7d8e875720f6342339d61e2da2682b6dd2"
+critic = "ground"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+figure = 0.6862382407254353
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "b92f19c03ef97394f985dc3a9657adb4e227985c9f612a8b1acca94b0bb66e0f"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "b92f19c03ef97394f985dc3a9657adb4e227985c9f612a8b1acca94b0bb66e0f"
+critic = "cast"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+cast_hash = "2d06800538d394c2"
+findings = ["report characters.silhouette_overlap: `characters.silhouette_overlap` is pending, and wasn't measured: there is no other kept cut-out to compare with"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "b92f19c03ef97394f985dc3a9657adb4e227985c9f612a8b1acca94b0bb66e0f"
+critic = "ground"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+figure = 0.6928631485938223
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 0
+tile = 6
+sheet = "villagers"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-12"
+variant = 0
+sheet = "villagers"
+seed = "21"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 1
+tile = 7
+sheet = "villagers"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-12"
+variant = 1
+sheet = "villagers"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 2
+tile = 8
+sheet = "villagers"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-12"
+variant = 2
+sheet = "villagers"
+seed = "23"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 3
+tile = 9
+sheet = "villagers"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-12"
+variant = 3
+sheet = "villagers"
+seed = "24"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 4
+tile = 10
+sheet = "villagers"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-12"
+variant = 4
+sheet = "villagers"
+seed = "25"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 5
+tile = 11
+sheet = "villagers"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-12"
+variant = 5
+sheet = "villagers"

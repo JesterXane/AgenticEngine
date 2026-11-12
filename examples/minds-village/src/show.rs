@@ -275,10 +275,10 @@ fn dot_image() -> Result<Image, String> {
 /// the two agree.
 pub fn figure_seed(figure: Figure) -> u64 {
     match figure {
-        Figure::Man => 11,
-        Figure::Woman => 21,
-        Figure::Child => 31,
-        Figure::Elder => 41,
+        Figure::Man => 16,
+        Figure::Woman => 25,
+        Figure::Child => 35,
+        Figure::Elder => 42,
     }
 }
 

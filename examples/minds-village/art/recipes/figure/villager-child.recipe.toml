@@ -8,7 +8,7 @@ kind = "image"
 class = "figure"
 route = "code"
 brief = "A child in a smock and a soft cap, shorter than the others. A small flat cut-out in light tones of the palette with a dark ink line, seen from the front, tinted by the showcase with the villager's fear. The shapes are the builder's."
-seed = 31
+seed = 35
 
 [code]
 function = "minds_village::figures::draw"

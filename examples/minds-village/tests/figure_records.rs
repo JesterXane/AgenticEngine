@@ -22,8 +22,19 @@ use minds_village::figures::draw;
 use minds_village::show::figure_seed;
 use minds_village::sim::Figure;
 
-/// How many seeds of each figure go on its contact sheet, counting on from the recipe's own.
+/// How many seeds of each figure went on its contact sheet, counting on from the first offered.
 const SEEDS: u64 = 6;
+
+/// The first seed of each figure offered on the contact sheet. The owner chose among these six
+/// (Nov 12: man 16, woman 25, child 35, elder 42), and the recipe now carries the chosen one.
+fn first_seed(figure: Figure) -> u64 {
+    match figure {
+        Figure::Man => 11,
+        Figure::Woman => 21,
+        Figure::Child => 31,
+        Figure::Elder => 41,
+    }
+}
 
 fn art() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("art")
@@ -88,14 +99,19 @@ fn each_figure_has_a_code_recipe() {
     }
 }
 
-/// The pipeline holds a record of each figure as it is drawn now: its recipe's seed and the
-/// five after it, each measured by the critics.
+/// The pipeline holds a record of each figure as it is drawn now: the six seeds offered on its
+/// contact sheet, each measured by the critics, the recipe's own among them.
 #[test]
 fn the_pipeline_has_a_record_of_each_figure_as_drawn_now() {
     let source = Source::from_git(&art()).expect("the showcase is in a git repository");
     for figure in Figure::ALL {
         let (id, recipe) = recipe(figure);
-        let pictures: Vec<(u64, Image)> = (recipe.seed..recipe.seed + SEEDS)
+        assert!(
+            (first_seed(figure)..first_seed(figure) + SEEDS).contains(&recipe.seed),
+            "{id} carries a seed that was never offered: {}",
+            recipe.seed
+        );
+        let pictures: Vec<(u64, Image)> = (first_seed(figure)..first_seed(figure) + SEEDS)
             .map(|seed| (seed, draw(figure, seed)))
             .collect();
         let renders: Vec<(u64, &Image)> = pictures
