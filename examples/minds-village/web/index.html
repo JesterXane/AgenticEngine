@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgenticEngine: Living Minds Phase 0, Fear at the mill</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <script type="module">
+    // The Living Minds showcase; with `?stage=<n>`, its script played to that stage and held, for
+    // `cargo xtask web-minds-village`. The showcase starts itself when its module loads; the
+    // module is on `window.__showcase` for the driver to count steps.
+    import { loadEngine } from './ecs-loader.js';
+
+    try {
+      const { glue, build } = await loadEngine('minds_village');
+      window.__showcase = glue;
+      window.__showcaseBuild = build;
+    } catch (error) {
+      // winit's web event loop returns control by throwing, which isn't a failure.
+      if (!String(error).includes('Using exceptions for control flow')) {
+        window.__ecsCheck = `error=${error}`;
+      }
+    }
+  </script>
+</body>
+</html>

@@ -860,6 +860,54 @@ pub fn run_sample(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> R
     Ok(())
 }
 
+/// The Living Minds showcase's stills: each stage of its script, by name, and the steps the
+/// stage plays (`examples/minds-village/src/script.rs`; a test checks they match).
+const MINDS_VILLAGE_STAGES: [(&str, u64); 10] = [
+    ("01-an-ordinary-day", 1_800),
+    ("02-the-wolf", 45),
+    ("03-a-fearless-witness", 2),
+    ("04-a-fearful-witness", 2),
+    ("05-the-news-spreads", 900),
+    ("06-an-elders-mind", 2),
+    ("07-the-long-way-round", 1_800),
+    ("08-an-ill-witness-an-hour-on", 1_800),
+    ("09-a-well-witness-an-hour-on", 2),
+    ("10-the-fear-fades", 3_600),
+];
+
+/// Builds the Living Minds showcase for the web and draws each still of its script: the page
+/// is asked for each stage in turn (`?stage=<n>`), plays the script to it by itself, and holds.
+/// The stills come from the single-thread build; the showcase's village runs on one thread.
+pub fn run_minds_village(
+    cargo: &str,
+    root: &Path,
+    toolchain: &str,
+    folder: &Path,
+) -> Result<(), String> {
+    let out = build(cargo, root, toolchain, "minds-village")?;
+    let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
+    let plain = serve(out, false)?;
+    let driver = Driver::start(&chromedriver, &chrome)?;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    driver_request(
+        driver.port,
+        "POST",
+        &format!("/session/{}/url", driver.session),
+        &format!(r#"{{"url":"http://127.0.0.1:{plain}/?stage=1"}}"#),
+    )?;
+    std::thread::sleep(Duration::from_secs(2));
+    driver.fit_viewport(CROWD_VIEWPORT)?;
+    let mut steps = 0;
+    for (index, (name, stage_steps)) in MINDS_VILLAGE_STAGES.iter().enumerate() {
+        steps += stage_steps;
+        let url = format!("http://127.0.0.1:{plain}/?stage={}", index + 1);
+        let path = folder.join(format!("{name}.png"));
+        let (reached, text) = driver.screenshot_after_steps(&url, steps, &path)?;
+        eprintln!("{name}: drew step {reached}: {text}");
+    }
+    Ok(())
+}
+
 /// The benchmark's sizes, as `benches/ecs-compare/src/lib.rs`'s `SIZES` (a test checks they match).
 const BENCH_SIZES: [u64; 3] = [10_000, 100_000, 1_000_000];
 
@@ -1273,6 +1321,42 @@ mod tests {
                 "{name} at {step}"
             );
         }
+    }
+
+    #[test]
+    fn the_minds_village_stills_are_its_scripts_stages() {
+        // This crate doesn't depend on the showcase, so it checks its copy against the source.
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/minds-village/src/script.rs"),
+        )
+        .unwrap();
+        let compact: String = source
+            .split_whitespace()
+            .collect::<String>()
+            .replace('_', "");
+        assert!(compact.contains("pubconstSTAGES:[Stage;10]"));
+        let mut after = 0;
+        for (name, steps) in MINDS_VILLAGE_STAGES {
+            let named = format!("name:\"{name}\",");
+            let at = compact[after..]
+                .find(&named)
+                .unwrap_or_else(|| panic!("{name} isn't the next stage of the script"))
+                + after;
+            let rest = &compact[at..];
+            let end = rest.find("},").expect("the stage ends");
+            assert!(
+                rest[..end].ends_with(&format!("steps:{steps},")),
+                "{name} plays {steps} steps"
+            );
+            after = at + named.len();
+        }
+        assert_eq!(
+            MINDS_VILLAGE_STAGES
+                .iter()
+                .map(|stage| stage.1)
+                .sum::<u64>(),
+            9_953
+        );
     }
 
     #[test]
