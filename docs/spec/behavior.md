@@ -68,7 +68,7 @@ Tests: `tests/path_grid.rs`, `astar.rs` (equals Dijkstra on 5,000 seeded grids; 
 
 ## Perception and flocking (`sense`, M13)
 
-**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", the M13 part, which accepted every recommendation of `docs/design/g-projectiles-perception.md`. Scent and wind were added on Nov 10 ("Track G, the model test's content, M15's tests, and three of the game's open points"), with how wind is modelled and shown left to be asked. State lives in the game's entities as plain values, and becomes ECS components through a glue crate ("Track G resumes after the ECS merge", Nov 10), so nothing here uses the ECS.
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", the M13 part, which accepted every recommendation of `docs/design/g-projectiles-perception.md`. Scent and wind were added on Nov 10 ("Track G, the model test's content, M15's tests, and three of the game's open points"), and how they work was answered on Nov 11 ("Track G, M13 wind and scent, and M13 as built"), which also accepted the "Mine, not asked" choices of steps 7 to 14 as built, to be revisited in the demo. State lives in the game's entities as plain values, and becomes ECS components through a glue crate ("Track G resumes after the ECS merge", Nov 10), so nothing here uses the ECS.
 
 The steps are the design document's (7 to 14). Each is written test-first. **None of M13's tests has been run.**
 
@@ -93,9 +93,29 @@ The steps are the design document's (7 to 14). Each is written test-first. **Non
 - `visible` is clamped to 1 from above. A factor or fraction that is 0, negative or NaN gives no sighting, and a sighting's rate is always above 0.
 - `Stagger`'s `every` of 0 means every step, as 1 does.
 
-**Not built: the three occlusion rays** (M13-Q3 C). They need `Solids::cast` and the optional height span on solids, which are M9's step 3 in `engine-physics`, and `Vec3`, M9's step 0 in `engine-core`. Neither is in this branch, and neither crate is M13's to change. Until they arrive the game passes `visible` itself. The test owed with them: three-ray fractions behind a fence of known height.
-
 Tests: `tests/sight.rs`.
+
+### Occlusion rays (step 7, second half, M13-Q3 C)
+
+Built on Nov 11 after M9 was merged, on its `Vec3`, height spans and the solids' cast.
+
+- **`visible_fraction(&solids, &rays, eye, target, &Stature { base, height })`** casts three rays from the eye (a `Vec3`: the plane position and the eye's height) to the target's feet, middle and head, straight above `target` on the plane. A ray arrives when no solid on a layer in the rays' mask meets it. The answer is the share that arrive: 0, a third, two thirds or 1.
+    - A solid blocks only at the heights of its height span, so a low fence hides legs, and a solid with no span hides everything behind it.
+    - `Stature::base` is the height of the target's feet, 0 on the ground and more for a bird in the air (M13-Q13 A: the game or M6 drives that height).
+- **`SightRays { mask, half }`** says what the rays are cast against and how thick they are. **Decided** (Nov 11, `DECISIONS.md`, "Track G, the modules' second passes"): sight rays get a small thickness, the size a setting, so a ray cannot slip between two solids that touch. Each ray is cast as a very thin box (`Solids::cast_box`). M9's rule that touching doesn't count is unchanged: a ray with no thickness that ran exactly along the face two wall tiles share would touch both and meet neither.
+    - `SightRays::new(mask)` uses the default thickness, `DEFAULT_RAY_HALF`.
+- **`SightSettings::see_among(&eye, eye_height, &target, &stature, &solids, &rays)`** is `see` with scenery: it checks the zones first, so no ray is cast at a target the eye couldn't see in the open, then multiplies the target's `visible` by the fraction. Three rays per check is M13-Q12 A's cap on rays.
+
+**Mine, not asked:**
+- **The default thickness is a sixty-fourth of a world unit to each side** (`DEFAULT_RAY_HALF = 1.0 / 64.0`). Solids sit on whole units, so two that don't touch are at least a unit apart, and a ray this thin still passes down the middle of the narrowest gap. A ray nearer than that to one side of a gap is blocked.
+- **The thickness is on the plane only.** A ray has no thickness upward, so whether it clears a fence's top is judged on the line itself, as before the change. No expectation of the fence test changed.
+- The three points are at the feet, half way up and the top of the head, in one vertical line above the target's plane position. The target's width plays no part.
+- `Stature` (a base and a height) is how the game says where those points are.
+- A target standing inside a sight-blocking solid is hidden, and an eye inside one sees nothing; both fall out of the cast, whose rays hit a solid they start or end in.
+- Two solids that meet only at a corner are closed too, since a thin ray along one's edge overlaps it.
+- `see_among` keeps the game's own `visible` and multiplies it, so a game can still dim a target for a reason of its own.
+
+Tests: `tests/occlusion.rs` (not run): the fence of known height at four heights, crouching, layers, no height span, a bird in the air, a thicket, tile walls, `see_among`; and for the thickness: an eye and a target both on the seam between two walls, with a bare line as the control, a seam between two tiles, two walls meeting at a corner, a real gap, and heights judged as before.
 
 ### Hearing (step 8, M13-Q5 A)
 
@@ -116,9 +136,32 @@ Tests: `tests/sight.rs`.
 - Equal levels keep the order the noises were sent in.
 - A threshold that isn't above 0 hears nothing, and a noise whose loudness isn't above 0 is never heard.
 
-**Not built: scent** (M13-Q1, in since Nov 10). It needs the wind, and how wind is modelled and shown is the owner's to answer when M13 is built. **Not built: muffling by walls** (M13-Q5 B, a flag for later) and path distance (C).
+**Not built: muffling by walls** (M13-Q5 B, a flag for later) and path distance (C).
 
 Tests: `tests/hearing.rs`.
+
+### Scent (step 8, second half, M13-Q1)
+
+**Decided** (Nov 11): `DECISIONS.md`, "Track G, M13 wind and scent, and M13 as built". An animal smells a source inside a cone pointing downwind from it, longer and narrower in stronger wind. In still air it is a short circle all round. A smell tells the animal the source's position, as hearing does. The game sets a scent factor per source. The wind is a vector: the engine's helper gives one for any step (`engine_physics::WindSettings`, `docs/spec/physics.md`, "Wind"), or a game passes its own.
+
+- **`ScentSettings { still_radius, carry, narrow_half_angle, narrow_speed, rate }`** is an animal kind's sense of smell.
+    - `reach(wind speed)` is `still_radius + carry × wind speed`: how far downwind a scent reaches.
+    - `half_angle(wind speed)` is `PI` (all round) in still air, narrowing to `narrow_half_angle` at `narrow_speed` and beyond.
+    - `smell(at, source, factor, wind)` returns `Option<Smell { rate, pos, distance, direction }>`: smelt when the animal is nearer to the source than the reach and within the half-angle of straight downwind from it. `pos` is the source's position.
+- **`Awareness::smell(source, &smell, elapsed, step, &settings)`** adds the smell's rate over `elapsed` seconds and remembers the source's position, as `see` does a sighting.
+- Scent ignores scenery and the target's movement and posture.
+
+**Mine, not asked** (the decision gave the shape in words; these are the numbers behind it):
+- **Longer:** the reach grows in a straight line with wind speed, by `carry` units per unit of speed.
+- **Narrower:** the half-angle runs in a straight line from `PI` in still air to `narrow_half_angle` at `narrow_speed`, and stays there in stronger wind. So the still-air circle and the cone are one shape that changes smoothly with the wind.
+- **Strength:** `rate × factor`, fading in a straight line with distance to nothing at the reach. Inside the cone the angle makes no difference.
+- **The factor scales the strength only,** not the reach or the width. A factor that isn't above 0 is never smelt.
+- **In any wind, nothing is smelt upwind of the cone,** however near. The short circle is for still air only, as decided; it shrinks away as the cone narrows.
+- An animal exactly on the source is inside any cone. The far end of the reach is outside.
+- A `narrow_speed` of 0 narrows the cone fully in any wind at all.
+- Scent is a rate over time, like sight, and may be staggered with `Stagger` in the same way.
+
+Tests: `tests/scent.rs` (not run): the still-air circle; downwind and upwind; reach against wind speed; width against wind speed; the fade; the factor; the source's position and the memory it leaves; settings at their ends; and a long run under the wind helper.
 
 ### Awareness and memory (step 9, M13-Q4 C)
 
@@ -240,16 +283,17 @@ Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a door
 
 ### The hunt replay (step 14)
 
-`tests/hunt_replay.rs`: 30 turkeys and 6 geese in flocks and 12 deer behind a lead doe, on a 2000 by 1500 field, with a hunter on a scripted loop. Every animal sees (staggered), hears, keeps its meter and memory, catches alarm from its neighbours, picks graze, watch or flee with an M11 tree, and steers through the budget. 1,200 steps, hashed every 60. The animals are components in an ECS world, as in the other replays; the keys the engine sees are entity indices.
+`tests/hunt_replay.rs`: 30 turkeys and 6 geese in flocks and 12 deer behind a lead doe, on a 2000 by 1500 field with eight trees, a hedge and a rail fence, under the wind helper's wind, with a hunter on a scripted loop who fires a musket, a fowling piece and a bow. 1,200 steps, hashed every 60. The animals and the shots are components in an ECS world, as in the other replays; the keys the engine sees are entity indices.
 
+- **Every animal** sees the hunter (staggered, past the scenery by three rays), smells him downwind (staggered), hears footsteps, shots and alarm calls, keeps its meter and memory, catches alarm from its neighbours, picks graze, watch or flee with an M11 tree, steers through the budget, and is moved by M8 as an actor that solids stop.
+- **The shots are M9 projectiles** (rewritten Nov 11 after M9 was merged): a ball, twelve pellets from a `Spread` and an arrow with drag that passes through one animal. They fly in the same wind, are stopped by the ground and the trees, and hit the animals' hurt cards. A hit animal is wounded and its meter filled.
+- **Layers** show what the height spans and masks are for: the hedge stops sight only, the rail fence feet only, the trees everything, and the ground slab shots only.
 - **Its golden is not recorded yet** (21 zeros, to be recorded on the first run).
-- It also checks that visiting the animals in reverse order gives the same hashes, which is what double buffering promises.
-- **Narrower than the design's step 14:** the hunter's three shots are noises only, since projectiles are M9; there is no scenery and no occlusion; there is no scent or wind. The replay should gain each when it exists, which will change its golden.
+- It also checks that visiting the animals in reverse order gives the same hashes, which is what double buffering promises; that the hunter is smelt at least once and hidden by scenery at least once; that all 14 projectiles are launched, end, and that every wound is in the hit log; and that no animal leaves the field, enters a solid or outruns its kind.
+- **Still not in it:** M5's camera (hurt cards face a direction the test makes up) and M6's poses (no frame overrides).
 
 ### What M13 has not built, and why
 
-- **Occlusion rays** (step 7's second half, M13-Q3 C): waits for `Solids::cast`, height spans and `Vec3` from M9.
-- **Scent and wind** (step 8's second half, M13-Q1): waits for the owner's answer on how wind is modelled and shown.
 - **The demo** (step 15): debug views of cones and alarms need real renders, so it waits until tests may run, and it is the coordinating session's.
 - **The glue crate:** wrapper components and ready-made systems for the ECS are **Open** ("Track G resumes after the ECS merge"). Until then a game calls these functions from its own systems, as the replay does.
 - **Living Minds:** `docs/spec/minds.md` holds 12 of a percept's 32 values for M13's distance, direction, awareness and loudness, and says sight and hearing "come once, from track G's perception module". What M13 offers for them: `Sighting { distance, direction, rate }`, `Heard { distance, direction, level }` and `Awareness::level()`. Which values go in which of the 12 places, and whether `engine-minds` may depend on `engine-behavior`, are not decided, and nothing under `engine/minds*` was changed.

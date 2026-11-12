@@ -22,6 +22,7 @@ mod solids;
 mod spread;
 mod sweep;
 mod trajectory;
+mod wind;
 
 pub use aabb::Aabb;
 pub use actor::{Actor, Hit};
@@ -36,3 +37,4 @@ pub use solids::{HeightSpan, SolidBox, SolidId, SolidRef, Solids, TileMap};
 pub use spread::{Spread, aim_axes};
 pub use sweep::{Box3, sweep_box};
 pub use trajectory::Trajectory;
+pub use wind::{Wind, WindSettings};
