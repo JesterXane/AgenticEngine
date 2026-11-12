@@ -67,6 +67,12 @@ pub struct LayerGroup {
     /// Whether nodes with a Z draw at their own depth inside the group (billboard Z): only in a
     /// group with a depth, under a view with a distance. Off by default.
     pub billboard: bool,
+    /// Whether the group draws with a depth pass (M4 step 8; `DECISIONS.md`, "M4 step 8, the
+    /// opt-in depth pass"): its sprites and meshes marked opaque ([`crate::scene::Scene::set_opaque`])
+    /// write depth first, front to back, and its other sprites and meshes draw in their order with
+    /// the depth test on; its text, particles, rays and glints draw after, without depth. Off by
+    /// default.
+    pub depth_pass: bool,
 }
 
 impl LayerGroup {
@@ -85,6 +91,7 @@ impl LayerGroup {
             },
             depth: None,
             billboard: false,
+            depth_pass: false,
         }
     }
 

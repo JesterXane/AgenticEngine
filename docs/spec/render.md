@@ -606,3 +606,13 @@ Tests: `tests/first_person.rs` (no eye by default and the flat view unchanged; t
 ## Open
 
 - **Dynamic text:** the renderer reaches a game only in `Game::load`, so a game registers every string it shows up front, as the sample game does. A per-frame graphics hook is left for later. The same holds for layer groups and their blur: a game sets them in `load`, so focus pulls wait for that hook. Fog lives in the scene and can change every step.
+
+## The opt-in depth pass (track G M4 step 8, 3b-D 1)
+
+`DECISIONS.md`: "M4's sorting prototype, decided", "M4 step 8, the opt-in depth pass", "how a marked node's depth runs across it" and "M4 step 8's scope". Painter's sort stays the default; this is opt-in per group.
+
+- **Opting in:** `LayerGroup::depth_pass` (off by default). `Scene::set_opaque(node, Some(Opaque::Upright | Opaque::Lying))` marks a sprite or mesh to write depth, and `None` unmarks it. It is false for anything else, or a stale handle, and it isn't inherited.
+- **Depth across a marked node:** upright writes one depth, its sort key. Lying writes each pixel at its own place along its layer's sort axis, as if flat on the floor. A node keyed by Z writes its Z either way.
+- **Items** carry `opaque`, and, in sorting layers, `sort_key` and `sort_axis`.
+- **Batching** keeps `Batches::instance_depth` beside `instances` (`batch::item_depth`). Each record is the key at the quad's (0, 0) corner, or at a mesh's local origin; its change across the quad's width and down its height, or per local unit for a mesh; and flags (1 keyed, plus 2 marked). Unkeyed items, lights and the rest are all 0, so they draw in front. Marked and unmarked instances never share a draw, so the pass can draw them apart. The shared `Instance` layout is unchanged.
+- Tests: `tests/depth_pass.rs` (the default, marking and refusals, not inherited, keys on sorted items, an upright and a lying sprite's planes, unkeyed records, and draws splitting at marks).

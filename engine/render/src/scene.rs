@@ -140,13 +140,16 @@ impl<T> Nodes<T> {
     }
 
     fn iter_mut(&mut self) -> impl Iterator<Item = (NodeId, &mut T)> {
-        self.slots.iter_mut().enumerate().filter_map(|(i, (generation, value))| {
-            let id = NodeId {
-                index: i as u32,
-                generation: *generation,
-            };
-            value.as_mut().map(|v| (id, v))
-        })
+        self.slots
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, (generation, value))| {
+                let id = NodeId {
+                    index: i as u32,
+                    generation: *generation,
+                };
+                value.as_mut().map(|v| (id, v))
+            })
     }
 }
 
@@ -392,6 +395,22 @@ pub struct DrawItem {
     /// particles on native"): set by the renderer on its own copy of the frame where it
     /// simulates; none from the scene.
     pub sim: Option<crate::simulation::SimDraw>,
+    /// Its mark for a depth pass ([`Scene::set_opaque`]; M4 step 8): sprites and meshes only.
+    pub opaque: Option<Opaque>,
+    /// Its sort key and its layer's sort axis where its layer sorts ([`crate::sort`]); none
+    /// elsewhere. A depth pass draws by them.
+    pub sort_key: Option<f64>,
+    pub sort_axis: Option<(f64, f64)>,
+}
+
+/// How a node marked for a depth pass (M4 step 8; `DECISIONS.md`, "M4 step 8, how a marked node's
+/// depth runs across it") writes depth: at one depth, its sort key (figures, a counter's front
+/// face), or lying flat, each pixel at its own place along its layer's sort axis (a counter top,
+/// a rug). A node keyed by Z writes its Z either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opaque {
+    Upright,
+    Lying,
 }
 
 /// A trail as a frame draws it: its settings and its points, head first, in its pass's space
@@ -569,6 +588,7 @@ struct Node {
     /// Its draw order inside its sort-root unit; none inherits its parent's there (0 at the
     /// unit's top) (`DECISIONS.md`, "3c-A step 3, slot draw order").
     draw_order: Option<i32>,
+    opaque: Option<Opaque>,
     /// Its flash; none inherits its parent's.
     flash: Option<Flash>,
     /// Its trail (`DECISIONS.md`, "3c step 5, ribbons, trails and smears"), and where its
@@ -717,6 +737,7 @@ impl Scene {
             clock: None,
             flash: None,
             draw_order: None,
+            opaque: None,
             trail: None,
             history: std::collections::VecDeque::new(),
             smear: None,
@@ -952,6 +973,20 @@ impl Scene {
     /// A rig gives each slot's attachments its slot index.
     pub fn set_draw_order(&mut self, handle: NodeId, order: Option<i32>) -> bool {
         self.update(handle, |n| n.draw_order = order)
+    }
+
+    /// Marks a sprite or mesh to write depth in a depth pass (M4 step 8; [`Opaque`]), or unmarks it
+    /// (`None`). Only a group with [`crate::groups::LayerGroup::depth_pass`] uses it. Not
+    /// inherited. False for a stale handle, or for marking anything but a sprite or mesh.
+    pub fn set_opaque(&mut self, handle: NodeId, opaque: Option<Opaque>) -> bool {
+        let markable = self
+            .nodes
+            .get(handle)
+            .is_some_and(|n| matches!(n.visual, Visual::Sprite(_) | Visual::Mesh { .. }));
+        if opaque.is_some() && !markable {
+            return false;
+        }
+        self.update(handle, |n| n.opaque = opaque)
     }
 
     /// The world's sorted layer ranges, in layer order.
@@ -1420,6 +1455,9 @@ impl Scene {
                     velocity,
                     smear: node.smear.clone(),
                     sim: None,
+                    opaque: node.opaque,
+                    sort_key: None,
+                    sort_axis: None,
                 });
                 points.push(unit.unwrap_or(point));
                 // An item outside any sort root is a unit of its own.
@@ -1457,6 +1495,11 @@ impl Scene {
                             _ => sort::key(s.axis, z, origin) + 0.0,
                         }
                     });
+                    let mut item = item;
+                    if let Some(s) = sort::sort_at(&self.sorting, item.layer) {
+                        item.sort_key = Some(key);
+                        item.sort_axis = Some(s.axis);
+                    }
                     (key, order, item)
                 })
                 .collect();

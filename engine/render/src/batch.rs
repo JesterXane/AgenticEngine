@@ -653,6 +653,11 @@ pub struct Batches {
     /// GI's point and spot lights, in its domain's texels, for K2's table ([`crate::gi`]).
     pub gi_lights: Vec<LightInstance>,
     pub instances: Vec<Instance>,
+    /// Beside each of `instances`, its depth for a depth pass (M4 step 8): its key at its quad's
+    /// (0, 0) corner (a mesh's local origin), the key's change across the quad's width and down
+    /// its height (a mesh's per local unit along x and y), and flags: 1 when keyed, plus 2 when
+    /// marked opaque. All 0 for lights and anything unkeyed ([`item_depth`]).
+    pub instance_depth: Vec<[f32; 4]>,
     pub text_instances: Vec<TextInstance>,
     pub light_instances: Vec<LightInstance>,
     pub ray_instances: Vec<RayInstance>,
@@ -749,6 +754,11 @@ impl Batches {
             .extend(other.distortion_draws.into_iter().map(shift));
         self.distortion_instances.extend(other.distortion_instances);
         self.water_instances.extend(other.water_instances);
+        let (mine, theirs) = (self.instances.len(), other.instances.len());
+        self.instance_depth.resize(mine, [0.0; 4]);
+        let mut depths = other.instance_depth;
+        depths.resize(theirs, [0.0; 4]);
+        self.instance_depth.extend(depths);
         self.instances.extend(other.instances);
         self.text_instances.extend(other.text_instances);
         self.light_instances.extend(other.light_instances);
@@ -1077,6 +1087,8 @@ pub fn batch_passes_at<'a>(
             push_light(&mut out, &light, node, ambient, time, &region, &mesh_known);
         }
     }
+    let n = out.instances.len();
+    out.instance_depth.resize(n, [0.0; 4]);
     finish_stats(&mut out);
     out
 }
@@ -1299,12 +1311,61 @@ fn batch_items<'a>(
             if item.outline.is_some() || item.glow.is_some() {
                 push_halo(out, item, source, &instance);
             }
+            let depth = item_depth(item);
             let n = out.instances.len() as u32;
+            out.instance_depth.resize(n as usize, [0.0; 4]);
+            // Marked and unmarked instances never share a draw: a depth pass draws them apart.
+            let marked = |d: [f32; 4]| d[3] >= 2.0;
+            let split = n > 0 && marked(out.instance_depth[n as usize - 1]) != marked(depth);
+            out.instance_depth.push(depth);
             out.instances.push(instance);
-            push_draw(&mut out.draws, source, n);
+            if split {
+                out.draws.push(Draw {
+                    source,
+                    instances: n..n + 1,
+                });
+            } else {
+                push_draw(&mut out.draws, source, n);
+            }
         }
     }
     lights
+}
+
+/// An item's depth record ([`Batches::instance_depth`]; M4 step 8): unkeyed, all 0 (drawn in
+/// front, never marked); upright, or keyed by Z, its key, flat across it; lying, its quad's (or
+/// mesh's) place along its layer's sort axis, as a plane.
+pub fn item_depth(item: &DrawItem) -> [f32; 4] {
+    let Some(key) = item.sort_key else {
+        return [0.0; 4];
+    };
+    let flags = if item.opaque.is_some() { 3.0 } else { 1.0 };
+    let lying = item.opaque == Some(crate::scene::Opaque::Lying) && item.z.is_none();
+    let Some((ax, ay)) = item.sort_axis.filter(|_| lying) else {
+        return [key as f32, 0.0, 0.0, flags];
+    };
+    let along = |p: (f64, f64)| ax * p.0 + ay * p.1;
+    let t = item.transform;
+    match item.visual {
+        Visual::Sprite(s) => {
+            let (w, h) = s.size;
+            let corner = (-s.anchor.0 * w, -s.anchor.1 * h);
+            let k0 = along(t.apply(corner));
+            let across = along(t.apply((corner.0 + w, corner.1))) - k0;
+            let down = along(t.apply((corner.0, corner.1 + h))) - k0;
+            [k0 as f32, across as f32, down as f32, flags]
+        }
+        Visual::Mesh { .. } => {
+            let [a, b, c, d, e, f] = t.m;
+            [
+                along((e, f)) as f32,
+                along((a, b)) as f32,
+                along((c, d)) as f32,
+                flags,
+            ]
+        }
+        _ => [key as f32, 0.0, 0.0, flags],
+    }
 }
 
 /// Batches a GI domain's inject pass (`DECISIONS.md`, "3b-GI M2" rows): `pass`'s items that take
