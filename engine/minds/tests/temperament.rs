@@ -2,8 +2,8 @@
 //! rates and strengths of its mind (`DECISIONS.md`, "Living Minds, a personality trait for each
 //! NPC" and "Living Minds, what a personality trait may multiply: all twenty-six").
 //!
-//! This file covers the multipliers themselves and the four fade rates. How events, talk and
-//! choices take them is tested beside those parts.
+//! This file covers the multipliers themselves and the four fade rates. How events, memories and
+//! actions take them is in `tests/temperament_effects.rs`.
 
 use engine_ecs::entity::Entity;
 use engine_ecs::schedule::{IntoSystem, Schedule};

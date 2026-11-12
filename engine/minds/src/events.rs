@@ -24,6 +24,7 @@ use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
 use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
+use crate::temperament::{self, Rate, Temperament};
 use crate::tiers::Roused;
 
 pub use crate::senses::SENSES_SET;
@@ -287,8 +288,12 @@ type Witness<'a> = (
     &'a Whereabouts,
     Option<&'a mut PlaceFeelings>,
     Option<&'a mut KnownEntities>,
-    // When its feelings were last settled, and the pace they fade at.
-    (Option<&'a mut SettledAt>, Option<&'a Pace>),
+    // When its feelings were last settled, the pace they fade at, and its temperament.
+    (
+        Option<&'a mut SettledAt>,
+        Option<&'a Pace>,
+        Option<&'a Temperament>,
+    ),
     Option<&'a mut Drives>,
     Option<&'a mut Moods>,
     Has<Asleep>,
@@ -335,7 +340,7 @@ pub fn witness(
             whereabouts,
             mut places,
             mut known,
-            (mut settled, pace),
+            (mut settled, pace, temperament),
             mut drives,
             mut moods,
             asleep,
@@ -357,7 +362,9 @@ pub fn witness(
                 if effects.place_feeling != 0.0
                     && let Some(places) = places.as_deref_mut()
                 {
-                    places.feel(event.region, effects.place_feeling, at);
+                    // A fearless NPC takes less fright, an easily pleased one more comfort.
+                    let change = temperament::felt(temperament, effects.place_feeling);
+                    places.feel(event.region, change, at);
                 }
                 if effects.moods.iter().any(|&change| change != 0.0)
                     && let Some(moods) = moods.as_deref_mut()
@@ -372,9 +379,10 @@ pub fn witness(
                             Some(&mut *moods),
                         );
                     }
+                    let swing = temperament::of(temperament, Rate::MoodSwing);
                     for (index, &change) in effects.moods.iter().enumerate() {
                         if change != 0.0 {
-                            moods.add(index, change);
+                            moods.add(index, change * swing);
                         }
                     }
                 }

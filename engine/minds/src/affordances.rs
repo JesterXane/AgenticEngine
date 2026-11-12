@@ -60,9 +60,24 @@ impl Affordance {
     /// doesn't have is passed as `None` and skipped. Bring the doer's feelings up to the present
     /// first, so a change isn't faded for time before it happened.
     pub fn apply(&self, drives: Option<&mut Drives>, moods: Option<&mut Moods>) {
+        self.apply_to(drives, moods, 1.0, 1.0);
+    }
+
+    /// Applies its effects to a doer whose temperament scales them: what it restores of a drive
+    /// is multiplied by `satisfaction` (what it costs a drive is not), and every change to a
+    /// mood by `action_mood`.
+    pub fn apply_to(
+        &self,
+        drives: Option<&mut Drives>,
+        moods: Option<&mut Moods>,
+        satisfaction: f32,
+        action_mood: f32,
+    ) {
         if let Some(drives) = drives {
             for (index, &change) in self.drives.iter().enumerate() {
-                if change != 0.0 {
+                if change > 0.0 {
+                    drives.add(index, change * satisfaction);
+                } else if change != 0.0 {
                     drives.add(index, change);
                 }
             }
@@ -70,7 +85,7 @@ impl Affordance {
         if let Some(moods) = moods {
             for (index, &change) in self.moods.iter().enumerate() {
                 if change != 0.0 {
-                    moods.add(index, change);
+                    moods.add(index, change * action_mood);
                 }
             }
         }

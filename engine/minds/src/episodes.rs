@@ -29,6 +29,7 @@ use crate::known::EntityNumber;
 use crate::places::{PlaceFeelings, PlaceTime, Whereabouts};
 use crate::relationships::{Regard, Relationships};
 use crate::senses::Census;
+use crate::temperament::{self, Rate, Temperament};
 
 /// How many episodes an NPC holds.
 pub const SLOTS: usize = 8;
@@ -392,6 +393,7 @@ type Rememberer<'a> = (
     &'a mut Episodes,
     Option<&'a mut PlaceFeelings>,
     Option<&'a mut Relationships>,
+    Option<&'a Temperament>,
     Has<Asleep>,
 );
 
@@ -436,9 +438,26 @@ pub fn remember(
     }
     let at = geography.at(now);
     npcs.for_each(
-        |(whereabouts, episodes, mut places, mut relationships, asleep)| {
+        |(whereabouts, episodes, mut places, mut relationships, temperament, asleep)| {
+            // How much of a pushed-out memory settles into feeling, for this NPC.
+            let residue = temperament::of(temperament, Rate::Residue);
+            let folding = EpisodeSettings {
+                consolidation: (settings.consolidation * residue).min(1.0),
+                ..*settings
+            };
+            let vividness = temperament::of(temperament, Rate::Vividness);
             for &(episode, wakes) in &events {
                 if episode.place != whereabouts.0 || (asleep && !wakes) {
+                    continue;
+                }
+                // The memory is of the event as it landed on this NPC: how it felt to it, and
+                // as vivid as it makes memories.
+                let episode = Episode {
+                    felt: temperament::felt(temperament, episode.felt),
+                    intensity: (episode.intensity * vividness).min(1.0),
+                    ..episode
+                };
+                if episode.intensity <= 0.0 {
                     continue;
                 }
                 let admitted = episodes.admit(episode, now, settings.rate_per_second);
@@ -446,7 +465,7 @@ pub fn remember(
                     let who = evicted.who.and_then(|who| census.entity_of(who));
                     fold(
                         &evicted,
-                        &settings,
+                        &folding,
                         places.as_deref_mut(),
                         at,
                         relationships.as_deref_mut(),

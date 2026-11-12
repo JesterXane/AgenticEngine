@@ -236,6 +236,22 @@ impl Temperament {
     }
 }
 
+/// One multiplier of an NPC that may have no temperament: 1 for one with none.
+pub(crate) fn of(temperament: Option<&Temperament>, rate: Rate) -> f32 {
+    temperament.map_or(1.0, |held| held.get(rate))
+}
+
+/// How an event's change to a place feeling lands on an NPC: a frightening change by its
+/// [`Rate::Fright`], a pleasant one by its [`Rate::Comfort`].
+pub(crate) fn felt(temperament: Option<&Temperament>, change: f32) -> f32 {
+    let rate = if change < 0.0 {
+        Rate::Fright
+    } else {
+        Rate::Comfort
+    };
+    change * of(temperament, rate)
+}
+
 /// Gives an NPC its temperament, or changes it. Like [`set_pace`](crate::pace::set_pace), it
 /// first brings the NPC's drives, moods, place feelings and memories up to the world's game time
 /// at the rates they had, so what has already faded stays as it is. The pace the game set is

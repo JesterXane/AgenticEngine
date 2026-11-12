@@ -32,6 +32,7 @@ use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::Relationships;
 use crate::routes::{Surroundings, Traveller, journeys};
 use crate::senses::{Census, Percepts};
+use crate::temperament::{self, Rate, Temperament};
 use crate::trace::ChoiceTrace;
 
 /// What an NPC is doing.
@@ -241,7 +242,8 @@ type Actor<'a> = (
     Option<&'a mut SettledAt>,
     Option<&'a mut Drives>,
     Option<&'a mut Moods>,
-    Option<&'a Pace>,
+    // The pace its feelings fade at, and its temperament.
+    (Option<&'a Pace>, Option<&'a Temperament>),
 );
 
 /// Ends what is finished: idling whose time is up, an action the game has reported on, and an
@@ -263,7 +265,7 @@ pub fn act(
         return;
     }
     npcs.for_each(
-        |(intent, settled, drives, moods, pace)| match intent.doing {
+        |(intent, settled, drives, moods, (pace, temperament))| match intent.doing {
             Doing::Undecided => {}
             Doing::Idle { until } => {
                 if now >= until {
@@ -293,7 +295,12 @@ pub fn act(
                             );
                         }
                         if let Some(affordance) = affordances.get(affordance) {
-                            affordance.apply(drives, moods);
+                            affordance.apply_to(
+                                drives,
+                                moods,
+                                temperament::of(temperament, Rate::Satisfaction),
+                                temperament::of(temperament, Rate::ActionMood),
+                            );
                         }
                         intent.start(Doing::Undecided);
                     }
