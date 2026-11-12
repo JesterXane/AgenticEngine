@@ -1750,11 +1750,12 @@ fn the_letters_scene_matches_its_golden() {
 }
 
 /// Recorded on Nov 1, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe: the packed scene from
-/// each compressed format the rasterizer has. Both take BC7 and neither takes ASTC (as the test
+/// each compressed format the rasterizer has. The BC7 hashes re-recorded on Nov 12, 2026, after
+/// the fixture was re-packed on the RTX 5070 Ti machine (`DECISIONS.md`, "3c-A signed off"). Both take BC7 and neither takes ASTC (as the test
 /// logs), so ASTC is covered on SwiftShader (`tests/browser_look.rs`).
 const PACKED_GOLDENS_BC7: [(Rasterizer, u64); 2] = [
-    (Rasterizer::Warp, 0x59260d52f88641a3),
-    (Rasterizer::Lavapipe, 0xb8a846894d3a9100),
+    (Rasterizer::Warp, 0x48d796aced3b130b),
+    (Rasterizer::Lavapipe, 0xdecafcc71c41708a),
 ];
 const PACKED_GOLDENS_ASTC: [(Rasterizer, u64); 0] = [];
 /// No native test rasterizer takes ETC2 (WARP and lavapipe, probed Nov 1).
