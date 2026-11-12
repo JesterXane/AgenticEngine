@@ -32,6 +32,7 @@ pub mod pen;
 pub mod present;
 pub mod ramp;
 pub mod renderer;
+pub mod rig;
 #[cfg(feature = "runtime-text")]
 pub mod runtime_text;
 pub mod scale;

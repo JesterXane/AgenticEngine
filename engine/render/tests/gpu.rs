@@ -2794,6 +2794,118 @@ fn an_emissive_burst_lights_the_wall_behind_it() {
 }
 
 #[test]
+fn a_rig_draws_each_bone_where_its_skeleton_puts_it() {
+    // 3c-A step 2d (`docs/design/g-animation-particles.md`, M6.9): a body, an upper arm and a
+    // forearm, each a white bar along its length, swinging by a bone clip; at four times each
+    // bar's middle, from the CPU's world pose, is lit, and the far corner isn't.
+    use engine_core::animation::{Clip, ClipFrame, ClipId, Mode, Player};
+    use engine_core::bone_clip::{BoneClip, BoneTrack, animate};
+    use engine_core::ease::Ease;
+    use engine_core::skeleton::{Bone, Skeleton};
+    use engine_core::timeline::{Key, Track};
+    use engine_render::rig::{add_rig, attach, sync};
+    use engine_render::scene::{MeshId, Pass, Scene, View, Visual};
+    use engine_render::shapes::{Paint, Part, Path, Shape};
+    use engine_render::transform::Transform;
+    let skeleton = Skeleton::new(vec![
+        Bone::new("body", None, Transform::IDENTITY, 0.0),
+        Bone::new("upper", Some(0), Transform::IDENTITY, 20.0),
+        Bone::new("fore", Some(1), Transform::at(20.0, 0.0), 20.0),
+    ])
+    .unwrap();
+    let key = |time, value| Key {
+        time,
+        value,
+        ease: Ease::InOutSine,
+    };
+    let swing = |bone, amount: f64| BoneTrack {
+        bone,
+        rotation: Some(Track::new(vec![
+            key(0.0, -amount),
+            key(0.5, amount),
+            key(1.0, -amount),
+        ])),
+        translation: None,
+        scale: None,
+    };
+    let bone_clips = [BoneClip {
+        tracks: vec![swing(1, 1.0), swing(2, 0.8)],
+    }];
+    let timing: [Clip<(), ()>; 1] = [Clip::new(
+        vec![ClipFrame {
+            image: (),
+            duration: 1.0,
+            events: Vec::new(),
+        }],
+        Mode::Loop,
+    )];
+    let bar = MeshId(61);
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let size = (96, 96);
+        let viewport = (size.0 as f64, size.1 as f64);
+        let target = Target::new(&gpu, size);
+        let mut renderer = common::renderer(&gpu, 1);
+        let shape = Shape {
+            parts: vec![Part::fill(
+                Path::rect(0.0, -2.0, 20.0, 4.0),
+                Paint::Solid(Color::WHITE),
+            )],
+            pen: None,
+        };
+        renderer.add_shape(&gpu, bar, shape).unwrap();
+        let mut scene = Scene::default();
+        common::untoned(&mut scene);
+        scene.teleport_view(View::new((0.0, 0.0), 1.0));
+        let rig = add_rig(
+            &mut scene,
+            Pass::World,
+            None,
+            0,
+            Transform::IDENTITY,
+            &skeleton,
+        );
+        for bone in [1, 2] {
+            let mesh = Visual::Mesh {
+                mesh: bar,
+                tint: Color::WHITE,
+            };
+            attach(&mut scene, &rig, bone, mesh, Transform::IDENTITY);
+        }
+        let mut player = Player::new(ClipId(0));
+        let left = skeleton.setup_pose();
+        for (k, t) in [0.1, 0.35, 0.6, 0.85].into_iter().enumerate() {
+            let dt = if k == 0 { t } else { 0.25 };
+            player.advance(&timing, dt);
+            let pose = animate(&skeleton, &timing, &bone_clips, &player, &left);
+            scene.begin_step();
+            sync(&mut scene, &rig, &pose);
+            renderer.render(
+                &gpu,
+                &scene.frame(1.0, viewport),
+                viewport,
+                &target,
+                Color::BLACK,
+            );
+            let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+            let world = skeleton.world(&pose, engine_render::transform::Affine::IDENTITY);
+            let at = |(x, y): (f64, f64)| {
+                let i = 4 * ((y + 48.0) as usize * size.0 as usize + (x + 48.0) as usize);
+                rgba[i]
+            };
+            for bone in [1, 2] {
+                let middle = world[bone].apply((10.0, 0.0));
+                assert!(
+                    at(middle) > 200,
+                    "{r:?} at {t} s: bone {bone}'s middle {middle:?}"
+                );
+            }
+            assert_eq!(at((-46.0, -46.0)), 0, "{r:?} at {t} s: the far corner");
+        }
+    }
+}
+
+#[test]
 fn ribbons_draw_where_their_closed_form_puts_them() {
     // `DECISIONS.md`, "3c step 5, ribbons, trails and smears": a dot moving right at 20 a second
     // leaves a 0.5 s trail 4 wide, so at 1 s it runs from x 20 back to x 10 along y 0; a burst of

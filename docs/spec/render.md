@@ -551,6 +551,16 @@ Tests: `tests/depth.rs` (defaults, s exactly, factors multiplying, groups at or 
 
 Tests: `tests/depth_fog.rs` (defaults, the depth ramp, the larger of the two at every height for rising, falling and flat ramps, refusals, blending, instances' folded fog, a group's depth counting), `tests/gpu_depth.rs` (squares at three depths, WARP and lavapipe; golden to record).
 
+## Rigs (`rig`, 3c-A step 2d)
+
+`DECISIONS.md`, track G "M6 rest" (rigs are node hierarchies with front and back copies); design `docs/design/g-animation-particles.md`, M6-Q17 C.
+
+- **`add_rig(scene, pass, parent, layer, at, skeleton)`** adds a sort-root group at `at`, then a group node a bone (`engine_core::skeleton`) under its parent bone's node, each at its setup pose, all on `layer`; it gives `RigNodes { root, bones, pass, layer }`.
+- **`attach(scene, rig, bone, visual, local)`** adds any visual as a child of a bone's node, drawn in tree order after what the bone already holds.
+- **`sync(scene, rig, pose)`** sets each bone's node to the pose's local transform for the step. The scene blends each local transform between steps, so at any alpha a child bone stays on its parent's end (a world transform blended on its own would open the joint).
+- Front and back copies of a part are two attachments shown one at a time (sprite swap, step 3).
+- Tests, written, not yet run: `tests/rig.rs` (the nodes, a synced pose placed where the skeleton computes it, a joint held at alpha 0.5 through a half-turn step) and `tests/gpu.rs`, `a_rig_draws_each_bone_where_its_skeleton_puts_it` (a swinging arm at four times on WARP and lavapipe; its golden is recorded at 3c-A's gate).
+
 ## Flipbook sprites (`flipbook`, track G M6 step 1c)
 
 **Decided** (Nov 9): the same row (M6-Q4: one atlas image per frame). Clips and players live in the simulation (`engine_core::animation`, `docs/spec/core.md`).
