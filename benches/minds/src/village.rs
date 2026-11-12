@@ -15,6 +15,7 @@ use engine_ecs::schedule::{IntoSystem, Schedule};
 use engine_ecs::world::{Threads, World, WorldConfig};
 use engine_minds::Part;
 use engine_minds::affordances::Affordances;
+use engine_minds::catalogue::{Catalogue, TraitTally, give_temperament, tally_traits};
 use engine_minds::data::{FeelingsSchema, Personalities, WorldSchema};
 use engine_minds::decisions::{DecisionSettings, Doing, Intent, act, decide, finish_on_time};
 use engine_minds::entropy::{Entropy, EntropySettings, FixedEntropy, advance_entropy};
@@ -24,10 +25,12 @@ use engine_minds::feelings::{GameTime, newborn, settle_feelings};
 use engine_minds::geography::{Geography, RegionId};
 use engine_minds::gossip::{ChattedAt, GossipSettings, GossipTally, socialize};
 use engine_minds::known::{EntityNumbers, KnownEntities, WorldNumber};
+use engine_minds::pace::{Pace, set_pace};
 use engine_minds::places::{PlaceFeelings, Whereabouts};
 use engine_minds::relationships::{Relationships, forget_the_despawned};
 use engine_minds::senses::{Census, Kind, Percepts, Player, SENSES_SET, perceive, take_census};
 use engine_minds::start::StartState;
+use engine_minds::temperament::Temperament;
 use engine_minds::tiers::{
     MindTier, Tier, TierSettings, TierTable, install_tiers, mind_rates, tier,
 };
@@ -39,9 +42,17 @@ pub const STEP_HZ: u32 = 60;
 /// Steps between events: one every two game seconds.
 const EVENT_EVERY: u64 = 120;
 
+/// Every villager whose place in the list divides by this has a pace of its own.
+const PACED_EVERY: usize = 5;
+/// That pace: moods, feelings about places and memories fade at half the documents' rates.
+fn slow() -> Pace {
+    Pace::new(1.0, 0.5, 0.5, 0.5)
+}
+
 /// The village's systems, in the order they run.
-pub const SYSTEMS: [&str; 12] = [
+pub const SYSTEMS: [&str; 13] = [
     "advance_entropy",
+    "tally_traits",
     "finish_on_time",
     "settle_feelings",
     "take_census",
@@ -223,6 +234,10 @@ pub struct Summary {
     pub chats: u64,
     /// Episodes held, over every villager.
     pub episodes: usize,
+    /// Villagers with a personality trait.
+    pub tempered: usize,
+    /// Villagers the village gave a pace of their own.
+    pub paced: usize,
 }
 
 /// A village and the schedule that runs it.
@@ -347,11 +362,27 @@ impl Village {
         world.insert_resource(numbers);
         world.insert_resource(feelings);
 
+        // Every villager draws a personality trait from the engine's catalogue, and every fifth
+        // has a pace of its own, so the timings are of those parts in use (`DECISIONS.md`,
+        // "Living Minds, the showcase's web build and the benchmark's village").
+        world.insert_resource(Catalogue::standard());
+        world.insert_resource(TraitTally::default());
+        for (at, &villager) in villagers.iter().enumerate() {
+            assert!(
+                give_temperament(&mut world, villager).is_some(),
+                "a villager could not be given a trait"
+            );
+            if at % PACED_EVERY == 0 {
+                assert!(set_pace(&mut world, villager, slow()));
+            }
+        }
+
         // One system after another. On one thread nothing is lost by it, and it settles every
         // clash between systems that write the same parts.
         let decisions = Part::Decisions.set_name();
         let mut schedule = Schedule::new();
         schedule.add(advance_entropy);
+        schedule.add(tally_traits.after("advance_entropy"));
         schedule.add(
             finish_on_time
                 .in_set(decisions)
@@ -476,6 +507,17 @@ impl Village {
                 .world
                 .get::<Episodes>(villager)
                 .map_or(0, Episodes::len);
+            if self.world.get::<Temperament>(villager).is_some() {
+                summary.tempered += 1;
+            }
+            // A villager with only a trait has a pace component too, with the game's part at 1.
+            if self
+                .world
+                .get::<Pace>(villager)
+                .is_some_and(|pace| pace.places() != 1.0)
+            {
+                summary.paced += 1;
+            }
         }
         summary
     }

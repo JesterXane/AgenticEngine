@@ -112,3 +112,14 @@ fn a_reset_leaves_the_warm_up_out() {
     run(&mut village, 30);
     assert_eq!(village.profile().steps, 30);
 }
+
+/// The timings are of traits and paces in use: every villager has a personality trait from the
+/// engine's catalogue, and every fifth a pace of its own.
+#[test]
+fn every_villager_has_a_trait_and_every_fifth_a_pace() {
+    let village = Village::new(100, 1);
+    let summary = village.summary();
+    assert_eq!(summary.tempered, 100);
+    assert_eq!(summary.paced, 20);
+    assert!(SYSTEMS.contains(&"tally_traits"));
+}
