@@ -7,7 +7,9 @@
 
 pub use burn::tensor::Device;
 
+pub mod dialogue;
 pub mod nets;
+pub mod tokenizer;
 
 /// The device that runs a network on the CPU, on every target: Burn's pure-Rust Flex backend.
 ///

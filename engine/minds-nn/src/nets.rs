@@ -341,7 +341,7 @@ pub struct MindNets {
 }
 
 /// Makes every weight it visits, since Burn otherwise makes each when it is first used.
-struct MakeWeights;
+pub(crate) struct MakeWeights;
 
 impl ModuleVisitor for MakeWeights {
     fn visit_float<const D: usize>(&mut self, param: &Param<Tensor<D>>) {
