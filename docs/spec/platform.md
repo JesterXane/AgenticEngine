@@ -101,7 +101,7 @@ Step 2 of the design's plan: `TouchControls`, a filter between the host's events
 - **Cancelled fingers** (`PointerGone` without a lift) release what they held, without a tap. **Focus loss** releases everything, toggles included, and fingers still down do nothing more until they lift.
 - **`area(index)`** gives a control's place in logical pixels, and **`claim(finger)`** what a finger belongs to (`Claim`).
 
-Proposed, waiting for the owner's answer (built as recommended so the rest could go on):
+Accepted as built by the owner on 2026-11-11 (`DECISIONS.md`, "Track G, M2 on-screen controls as built"), to be revisited on a phone:
 - **A layout switch mid-touch:** a finger keeps its control if the new layout has one of the same kind and id (a held stick stays held through "walk" to "aim"). Otherwise what it held is released and the finger does nothing more until it lifts. A toggle left on is released if the new layout has no such toggle.
 - **Which fingers slide onto a `slide_on` button:** a button's finger and the world's finger. A stick's thumb, a look finger and the UI's finger never do.
 - **Defaults:** tap time 0.3 s (`TouchConfig::TAP_SECONDS`), tap slop 10 points (`TAP_SLOP`), stick dead zone 0.25 of the radius (`DEFAULT_DEAD_ZONE`, the pads' value). No source was opened for the tap values: not confirmed against any platform's own.
@@ -126,7 +126,7 @@ Step 4 of the design's plan, hiding (M2-Q8: by last device, fading at rest, and 
 - **Fades** move in `step()`, by whole fixed steps, and `drawn()` reports each control's opacity (the whole set's `visibility()` times the control's own level).
 - **`StateHash`** for `TouchControls`: the layout's name, the switch, the last device, the fades, the view and scales, every finger and what it holds, pressed buttons, toggles and held sticks.
 
-Proposed, waiting for the owner's answer (built as recommended):
+Accepted as built by the owner on 2026-11-11 (`DECISIONS.md`, "Track G, M2 on-screen controls as built"), to be revisited on a phone:
 - **`Fade` defaults:** `rest_opacity` 0.5, `idle_seconds` 3, `fade_seconds` 0.25 (`Fade::DEFAULT`), all game settings in `TouchConfig::fade`. No source gives numbers; Apple's guideline says only that a resting thumbstick fades (design M2.2).
 - **Before any input** the controls are shown.
 - **A pen** neither hides the controls nor is claimed by them: the decision lists gamepad, keyboard and mouse.
@@ -140,12 +140,13 @@ Mine, not asked (hiding):
 
 Step 5 of the design's plan, sizes in points (M2-Q9: points with a 44 pt floor, times M1's UI scale):
 - **The mapping:** `Viewport::point` is how many logical pixels a point is (see "Size fit"), and `TouchControls::set_viewport` takes it along with the view and its safe rectangle. So a 44 point button covers 44 points of screen at any fit and any logical size.
-- **The floor:** `MIN_FREQUENT_POINTS` is 44. `TouchLayout::too_small()` lists the frequent controls under it either way (a stick's size is its diameter), and `add_layout` refuses a layout that has any, with a panic that names them.
-- **Frequent or not:** buttons and sticks are frequent unless marked `.occasional()`.
+- **The floors** (**Decided** 2026-11-11, `DECISIONS.md`, "Track G, M2 on-screen controls as built": the 44 pt floor holds after the UI scale too, and occasional controls get a 28 pt floor): `MIN_FREQUENT_POINTS` is 44 and `MIN_OCCASIONAL_POINTS` is 28. Buttons and sticks are frequent unless marked `.occasional()`.
+    - **As written:** `TouchLayout::too_small()` lists the controls under their floor either way (a stick's size is its diameter), each with the floor it is under, and `add_layout` refuses a layout that has any, with a panic that names them.
+    - **As drawn and hit:** a control's size is its written size times the player's size factor times the UI scale, held up so it is never under its floor in points. At UI scale 0.75 a 44 point control stays 44 points; an 80 point one becomes 60. Offsets still follow the UI scale.
 
-Proposed, waiting for the owner's answer:
-- **The floor is checked on the size as written,** before the player's UI scale. At UI scale 0.75 a 44 point control is drawn at 33 points. Whether the floor should also hold after the UI scale (and after the player's own resizing, step 6) is asked in the M2 report; nothing clamps at run time yet.
-- **Occasional controls have no floor.** Apple's guideline gives 28 points for less important controls (design M2.2); whether to enforce that is asked too.
+Mine, not asked (the floors after the UI scale):
+- **The floor holds the size, not the player's choice:** a size factor the floor overrides is kept as the player set it, and shows again at a larger UI scale.
+- **A stick's radius is held with its box,** so what is drawn, what is hit and how far the knob travels stay the same thing.
 
 Mine, not asked (points):
 - **Refusing is a panic in `add_layout`,** like its other checks of a layout's values; `too_small()` lets a tool or a test ask first.
@@ -158,10 +159,10 @@ Step 6 of the design's plan, the player's own layout (M2-Q7: move, resize, opaci
 - **The mirror** swaps left and right: anchors, offsets, and the zones of sticks and look zones.
 - **`set_editing(true)`** is for the edit screen: everything held is released, nothing is claimed, and every control is drawn in full. **`control_at(point)`** finds the button or stick under a point.
 
-Proposed, waiting for the owner's answer (built as recommended):
+Accepted as built by the owner on 2026-11-11 (`DECISIONS.md`, "Track G, M2 on-screen controls as built"), to be revisited on a phone:
 - **A control's changes follow it into every layout:** prefs are kept by kind and virtual id, not per layout, so a stick moved in "walk" is moved in "aim" too.
 - **Ranges:** size factor 0.5 to 2 (`TouchPrefs::SCALE`), opacity 0.25 to 1 (`TouchPrefs::OPACITY`, never invisible).
-- **The 44 point floor holds against the player's resizing:** a frequent control can't be made smaller than 44 points as written, and a saved size below that is held at it. (The floor against the UI scale is the open question of step 5.)
+- **The floors hold against the player's resizing:** a control can't be made smaller than its floor (44 points, or 28 for an occasional one) as written, and a saved size below that is held at it. The floors also hold after the UI scale (step 5).
 
 Mine, not asked (prefs):
 - **A moved control's box stays inside the whole view** (not just the safe rectangle).

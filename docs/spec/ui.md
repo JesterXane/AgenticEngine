@@ -48,7 +48,7 @@ A ninth layer after rendering (track G, M1): retained screens, layout, focus and
 **Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13": the controls' logic is in engine-platform (`docs/spec/platform.md`, "On-screen controls") and their drawing is here. Written test-first; **the tests have not been run.**
 
 - **The UI gets a finger first** (step 2): `Ui::pointer_areas()` lists where a finger landing would be the UI's, as last laid out. The game passes it to `TouchControls::set_reserved` after each `Ui::step`, so the controls leave those fingers alone. The areas are one step old when a finger lands.
-    - **Proposed, waiting for the owner's answer:** the areas are the top screen's shown, enabled, interactive widgets and its shown lists, which is exactly what a press can start on in M1. A finger beside them goes to the controls, even under a screen with a backdrop; the game turns the controls off under a menu with its own context (step 4).
+    - **Decided** (2026-11-11, `DECISIONS.md`, "Track G, M2 on-screen controls as built": "the UI first" covers the top screen's enabled widgets and lists only): the areas are the top screen's shown, enabled, interactive widgets and its shown lists, which is exactly what a press can start on in M1. A finger beside them goes to the controls, even under a screen with a backdrop; the game turns the controls off under a menu with its own context (step 4).
 
 - **Drawing** (step 3, `touch`): `TouchDraw::new(TouchLook, layer)` and `sync(&mut Scene, &TouchControls)` once per fixed step draw what `TouchControls::drawn()` reports as screen-pass sprites on the game's layer: each stick's base and knob, and each button's panel (its pressed look while a finger is on it, or while a toggle is on) with its icon. Look zones draw nothing, and no layout draws nothing. The screen pass is never lit, so GI doesn't see the controls.
 
@@ -64,7 +64,7 @@ Mine, not asked (drawing):
     - `step(&mut Ui, &events, &InputFrame, &mut TouchControls)` runs after each `Ui::step` and returns `Edited { changed, done }`. The game saves `controls.prefs().to_bytes()` when it likes, and closes the screen on `done` (the Done button or the back action).
     - A press on a control selects it and takes hold; dragging moves it, with a finger or the mouse. The size slider resizes the selected control, the opacity slider fades the whole set, the toggle mirrors it, and Reset returns to the game's layout.
 
-Proposed, waiting for the owner's answer (the edit screen's arrangement is something a player sees, and the design gives it one sentence):
+Accepted as built by the owner on 2026-11-11 (`DECISIONS.md`, "Track G, M2 on-screen controls as built"), to be revisited on a phone (the design gives the edit screen's arrangement one sentence):
 - **The arrangement:** one panel at the top centre of the safe rectangle with, top to bottom, a title, "size" and its slider, "opacity" and its slider, the left-handed toggle, Reset and Done. The controls stay where they are in play, and a frame (`EditLook::selected`) sits over the selected one.
 - **Only the current layout's controls can be edited.** A control that appears only in another layout is reached by the game switching layouts while the screen is open; the screen has no layout picker.
 - **Sliders move in steps of 0.05.**

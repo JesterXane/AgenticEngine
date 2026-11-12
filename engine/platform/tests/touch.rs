@@ -1698,10 +1698,13 @@ fn the_check_lists_frequent_controls_under_44_points() {
     let layout = TouchLayout::new()
         .button(ButtonSpec::new(FIRE, place, (43.0, 60.0)))
         .button(ButtonSpec::new(JUMP, place, (44.0, 44.0)))
-        .button(ButtonSpec::new(CROUCH, place, (20.0, 20.0)).occasional())
+        .button(ButtonSpec::new(CROUCH, place, (20.0, 30.0)).occasional())
         .stick(StickSpec::fixed(MOVE, place, 21.0))
         .stick(StickSpec::fixed(MOVE, place, 22.0))
         .stick(StickSpec::fixed(MOVE, place, 10.0).occasional())
+        // Occasional controls of 28 points and more pass (a stick of radius 14 is 28 across).
+        .button(ButtonSpec::new(CROUCH, place, (28.0, 43.0)).occasional())
+        .stick(StickSpec::fixed(MOVE, place, 14.0).occasional())
         .look(LookSpec::new(LOOK, Span::FULL));
     assert_eq!(
         layout.too_small(),
@@ -1709,18 +1712,120 @@ fn the_check_lists_frequent_controls_under_44_points() {
             TooSmall {
                 index: 0,
                 id: FIRE,
-                size: (43.0, 60.0)
+                size: (43.0, 60.0),
+                floor: 44.0,
+            },
+            // An occasional control has its own, lower floor (owner's answer, Nov 11).
+            TooSmall {
+                index: 2,
+                id: CROUCH,
+                size: (20.0, 30.0),
+                floor: 28.0,
             },
             // A stick's size is its diameter.
             TooSmall {
                 index: 3,
                 id: MOVE,
-                size: (42.0, 42.0)
+                size: (42.0, 42.0),
+                floor: 44.0,
+            },
+            TooSmall {
+                index: 5,
+                id: MOVE,
+                size: (20.0, 20.0),
+                floor: 28.0,
             },
         ]
     );
     assert_eq!(walk().too_small(), []);
     assert_eq!(MIN_FREQUENT_POINTS, 44.0);
+    assert_eq!(MIN_OCCASIONAL_POINTS, 28.0);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[should_panic(expected = "an occasional one 28")]
+fn a_small_occasional_control_is_refused_too() {
+    controls().add_layout(
+        "bad",
+        TouchLayout::new().button(
+            ButtonSpec::new(FIRE, Place::new((0.0, 0.0), (0.0, 0.0)), (27.0, 40.0)).occasional(),
+        ),
+    );
+}
+
+/// A frequent 44 point button 20 points in from the bottom-right corner, an occasional 28
+/// point one in the top-left corner, and a fixed stick of radius 22 in the bottom-left corner.
+fn smallest() -> TouchLayout {
+    TouchLayout::new()
+        .button(ButtonSpec::new(
+            FIRE,
+            Place::new((1.0, 1.0), (-20.0, -20.0)),
+            (44.0, 44.0),
+        ))
+        .button(
+            ButtonSpec::new(CROUCH, Place::new((0.0, 0.0), (0.0, 0.0)), (28.0, 28.0)).occasional(),
+        )
+        .stick(StickSpec::fixed(
+            MOVE,
+            Place::new((0.0, 1.0), (0.0, 0.0)),
+            22.0,
+        ))
+}
+
+#[test]
+fn the_floors_hold_after_the_players_ui_scale() {
+    let mut controls = controls_with(smallest());
+    let mut map = map();
+    // At the smallest UI scale the offset shrinks (20 points become 15) but the controls
+    // don't: they were already at their floors.
+    controls.set_scale(0.75);
+    assert_eq!(controls.area(0), Some(Area::new(741.0, 341.0, 44.0, 44.0)));
+    assert_eq!(controls.area(1), Some(Area::new(0.0, 0.0, 28.0, 28.0)));
+    assert_eq!(controls.area(2), Some(Area::new(0.0, 356.0, 44.0, 44.0)));
+    // What is hit is what is drawn, and the stick's radius is held with its box: 22 pixels
+    // from its centre at (22, 378) is still full.
+    feed(&mut controls, &mut map, &[down(1, 742.0, 342.0)]);
+    assert_eq!(controls.claim(1), Some(Claim::Button(FIRE)));
+    feed(&mut controls, &mut map, &[down(2, 22.0, 378.0)]);
+    let frame = feed(&mut controls, &mut map, &[moved(2, 44.0, 378.0)]);
+    assert_eq!(frame.stick(Act::Move), (1.0, 0.0));
+    assert!(matches!(
+        controls.drawn()[2],
+        Drawn::Stick { radius: 22.0, .. }
+    ));
+    // The floors are in points: at two logical pixels to the point they are 88 and 56.
+    controls.set_point(2.0);
+    assert_eq!(controls.area(0), Some(Area::new(682.0, 282.0, 88.0, 88.0)));
+    assert_eq!(controls.area(1), Some(Area::new(0.0, 0.0, 56.0, 56.0)));
+    // A larger UI scale grows them as before.
+    controls.set_point(1.0);
+    controls.set_scale(1.5);
+    assert_eq!(controls.area(0), Some(Area::new(704.0, 304.0, 66.0, 66.0)));
+    assert_eq!(controls.area(1), Some(Area::new(0.0, 0.0, 42.0, 42.0)));
+}
+
+#[test]
+fn a_control_above_its_floor_shrinks_with_the_ui_scale_only_down_to_it() {
+    // walk()'s Fire is 80 points and Crouch 60.
+    let mut controls = controls();
+    controls.set_scale(0.75);
+    assert_eq!(controls.area(1), Some(Area::new(725.0, 325.0, 60.0, 60.0)));
+    assert_eq!(controls.area(3), Some(Area::new(740.0, 15.0, 45.0, 45.0)));
+    // The player's own size and the UI scale together: 60 x 0.75 x 0.75 would be 33.75.
+    let mut prefs = TouchPrefs::default();
+    prefs.set_scale(ControlKind::Button, CROUCH, 0.75);
+    controls.set_prefs(prefs);
+    let held = controls.area(3).unwrap();
+    assert!(
+        (held.width - 44.0).abs() < 1e-9 && (held.x - 741.0).abs() < 1e-9 && held.y == 15.0,
+        "{held:?}"
+    );
+    // Back at UI scale 1 the player's 0.75 is 45 points again: the floor held it, without
+    // changing what the player chose.
+    controls.set_scale(1.0);
+    assert_eq!(controls.area(3), Some(Area::new(735.0, 20.0, 45.0, 45.0)));
+    assert_eq!(controls.prefs().scale(ControlKind::Button, CROUCH), 0.75);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1835,17 +1940,27 @@ fn resizing_keeps_to_its_range_and_frequent_controls_to_44_points() {
     controls.resize_control(3, 0.1);
     let area = controls.area(3).unwrap();
     assert!((area.width - 44.0).abs() < 1e-9 && (area.height - 44.0).abs() < 1e-9);
-    // An occasional control goes down to the range's end.
+    // An occasional control goes down to its own floor of 28 points, or to the range's end
+    // where that comes first.
     controls.add_layout(
         "small",
-        TouchLayout::new().button(
-            ButtonSpec::new(FIRE, Place::new((0.0, 0.0), (0.0, 0.0)), (40.0, 40.0)).occasional(),
-        ),
+        TouchLayout::new()
+            .button(
+                ButtonSpec::new(FIRE, Place::new((0.0, 0.0), (0.0, 0.0)), (40.0, 40.0))
+                    .occasional(),
+            )
+            .button(
+                ButtonSpec::new(JUMP, Place::new((0.0, 0.0), (0.0, 100.0)), (80.0, 80.0))
+                    .occasional(),
+            ),
     );
     controls.set_layout("small");
     controls.resize_control(0, 0.1);
-    let side = 40.0 * TouchPrefs::SCALE.0;
-    assert_eq!(controls.area(0), Some(Area::new(0.0, 0.0, side, side)));
+    let area = controls.area(0).unwrap();
+    assert!((area.width - 28.0).abs() < 1e-9 && (area.height - 28.0).abs() < 1e-9);
+    controls.resize_control(1, 0.1);
+    let side = 80.0 * TouchPrefs::SCALE.0;
+    assert_eq!(controls.area(1), Some(Area::new(0.0, 100.0, side, side)));
 }
 
 #[test]
