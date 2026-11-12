@@ -6,22 +6,30 @@
 //! - **homes:** where a named entity is usually found, which is what an NPC's hope of finding it
 //!   somewhere rests on.
 //!
-//! Initial relationships, starting known sets and placement are added when the showcase village
-//! needs them.
+//! - **what each entity knows at the start** and **who regards whom**, added for the showcase village
+//!   (`DECISIONS.md`, "Living Minds showcase, step 17").
 //!
 //! Details: `docs/spec/minds.md`.
 
 use engine_core::json::Json;
+use engine_ecs::entity::Entity;
 
-use crate::data::{DataError, Report, WorldSchema, join};
+use crate::data::{DataError, Report, WorldSchema, join, member, number};
 use crate::geography::{Geography, RegionId};
+use crate::known::{EntityNumbers, KnownEntities};
+use crate::relationships::{Regard, Relationships, SLOTS};
 
 /// The start document.
 ///
 /// ```json
 /// {
 ///   "entities": { "npc": ["ada", "bob"], "stall": ["bakery"] },
-///   "homes": { "bakery": "market", "ada": "mill" }
+///   "homes": { "bakery": "market", "ada": "mill" },
+///   "knows": { "npc": ["market", "bakery"], "ada": ["ford"] },
+///   "relationships": [
+///     { "of": "ada", "toward": "bob", "trust": 0.6, "affection": 0.5 },
+///     { "between": ["bob", "cal"], "trust": 0.4, "fear": 0 }
+///   ]
 /// }
 /// ```
 ///
@@ -30,12 +38,22 @@ use crate::geography::{Geography, RegionId};
 ///   goes at the end. No two entities share a name, across kinds, and none shares a region's.
 /// - `homes` is optional. Each key is a named entity and its value the region it is usually found
 ///   in. An entity may have no home.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// - `knows` is optional. Each key is a kind, for every entity of it, or one entity's name; its
+///   value lists regions and entities by name. An entity also knows its home region and everyone
+///   it has a relationship with.
+/// - `relationships` is optional. `of` and `toward` is one way; `between` is the same both ways.
+///   `trust`, `affection` and `fear` are each 0 to 1, and 0 if left out. An entity has at most
+///   [`SLOTS`], the relationship slots it has.
+#[derive(Clone, Debug, PartialEq)]
 pub struct StartState {
     /// Each kind with named entities, and their names in the document's order.
     entities: Vec<(String, Vec<String>)>,
     /// Where each named entity that has a home is usually found.
     homes: Vec<(String, RegionId)>,
+    /// What each kind, and each entity by name, is listed as knowing.
+    knows: Vec<(String, KnownAtStart)>,
+    /// Who regards whom, one way each, in the document's order.
+    relationships: Vec<(String, String, Regard)>,
 }
 
 impl StartState {
@@ -49,8 +67,14 @@ impl StartState {
         let mut report = Report::new("start");
         let mut entities = Vec::new();
         let mut homes = Vec::new();
+        let mut knows = Vec::new();
+        let mut relationships = Vec::new();
         if let Some(Json::Object(members)) = report.document(text) {
-            report.keys("", &members, &["entities", "homes"]);
+            report.keys(
+                "",
+                &members,
+                &["entities", "homes", "knows", "relationships"],
+            );
             if let Some(value) = report.required("", &members, "entities")
                 && let Some(kinds) = report.object("entities", value)
             {
@@ -61,8 +85,21 @@ impl StartState {
             {
                 homes = read_homes(&mut report, written, &entities, geography);
             }
+            if let Some(value) = member(&members, "knows")
+                && let Some(written) = report.object("knows", value)
+            {
+                knows = read_knows(&mut report, written, &entities, world, geography);
+            }
+            if let Some(value) = member(&members, "relationships") {
+                relationships = read_relationships(&mut report, value, &entities);
+            }
         }
-        report.finish(StartState { entities, homes })
+        report.finish(StartState {
+            entities,
+            homes,
+            knows,
+            relationships,
+        })
     }
 
     /// A kind's named entities, in the document's order. A kind with none, or no such kind, gives
@@ -173,4 +210,343 @@ fn read_homes(
         }
     }
     homes
+}
+
+/// What an entity knows when the game begins.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KnownAtStart {
+    /// The regions it knows, in the geography's order.
+    pub regions: Vec<RegionId>,
+    /// The entities it knows, by name, in the order the document gives them.
+    pub entities: Vec<String>,
+}
+
+impl KnownAtStart {
+    fn add_region(&mut self, region: RegionId) {
+        if !self.regions.contains(&region) {
+            self.regions.push(region);
+            self.regions.sort_unstable_by_key(|region| region.0);
+        }
+    }
+
+    fn add_entity(&mut self, name: &str) {
+        if !self.entities.iter().any(|known| known == name) {
+            self.entities.push(name.to_owned());
+        }
+    }
+
+    fn add(&mut self, other: &KnownAtStart) {
+        for &region in &other.regions {
+            self.add_region(region);
+        }
+        for name in &other.entities {
+            self.add_entity(name);
+        }
+    }
+}
+
+impl StartState {
+    /// The kind a named entity is of.
+    fn kind_of(&self, name: &str) -> Option<&str> {
+        self.entities
+            .iter()
+            .find(|(_, names)| names.iter().any(|listed| listed == name))
+            .map(|(kind, _)| kind.as_str())
+    }
+
+    /// What a named entity knows when the game begins: what its kind is listed as knowing, what
+    /// it is listed as knowing itself, its home region, and everyone it has a relationship
+    /// toward. Nothing for a name the document doesn't have.
+    pub fn knows(&self, name: &str) -> KnownAtStart {
+        let mut known = KnownAtStart::default();
+        let Some(kind) = self.kind_of(name) else {
+            return known;
+        };
+        for subject in [kind, name] {
+            if let Some((_, listed)) = self.knows.iter().find(|(key, _)| key == subject) {
+                known.add(listed);
+            }
+        }
+        if let Some(home) = self.home(name) {
+            known.add_region(home);
+        }
+        for (other, _) in self.relationships_of(name) {
+            known.add_entity(other);
+        }
+        known
+    }
+
+    /// What a named entity knows when the game begins, as the component a game gives it.
+    pub fn known_entities(&self, name: &str, numbers: &EntityNumbers) -> KnownEntities {
+        let listed = self.knows(name);
+        let mut known = KnownEntities::new(numbers);
+        for region in listed.regions {
+            if let Some(number) = numbers.of_region(region) {
+                known.learn(number);
+            }
+        }
+        for entity in &listed.entities {
+            if let Some(number) = numbers.named(entity) {
+                known.learn(number);
+            }
+        }
+        known
+    }
+
+    /// How a named entity regards others when the game begins: each one's name and the regard,
+    /// in the document's order.
+    pub fn relationships_of(&self, name: &str) -> Vec<(&str, Regard)> {
+        self.relationships
+            .iter()
+            .filter(|(of, _, _)| of == name)
+            .map(|(_, toward, regard)| (toward.as_str(), *regard))
+            .collect()
+    }
+
+    /// A named entity's relationships as the component a game gives it. Relationships are kept
+    /// by entity handle, so the game calls this once it has spawned everyone, with `entity_of`
+    /// giving the handle it spawned for a name. A name it gives no handle for is left out.
+    pub fn relationships(
+        &self,
+        name: &str,
+        entity_of: impl Fn(&str) -> Option<Entity>,
+    ) -> Relationships {
+        let mut held = Relationships::default();
+        for (other, regard) in self.relationships_of(name) {
+            if let Some(entity) = entity_of(other) {
+                held.set(entity, regard);
+            }
+        }
+        held
+    }
+}
+
+/// Whether the document names an entity so.
+fn is_named(entities: &[(String, Vec<String>)], name: &str) -> bool {
+    entities
+        .iter()
+        .any(|(_, names)| names.iter().any(|listed| listed == name))
+}
+
+/// The `knows` section: what each kind, and each entity by name, is listed as knowing.
+fn read_knows(
+    report: &mut Report,
+    written: &[(String, Json)],
+    entities: &[(String, Vec<String>)],
+    world: &WorldSchema,
+    geography: &Geography,
+) -> Vec<(String, KnownAtStart)> {
+    let mut knows = Vec::new();
+    for (index, (subject, value)) in written.iter().enumerate() {
+        let path = join("knows", subject);
+        if written[..index]
+            .iter()
+            .any(|(earlier, _)| earlier == subject)
+        {
+            report.error(path, "is written twice");
+            continue;
+        }
+        let (kind, entity) = (world.kind(subject).is_some(), is_named(entities, subject));
+        if kind && entity {
+            report.error(
+                path,
+                "is both a kind and an entity's name, so it isn't clear which is meant",
+            );
+            continue;
+        }
+        if !kind && !entity {
+            report.error(path, "isn't a kind or a named entity");
+            continue;
+        }
+        let Some(items) = value.as_array() else {
+            report.error(
+                path,
+                format!("has to be an array of names, and is {}", value.kind()),
+            );
+            continue;
+        };
+        let mut listed = KnownAtStart::default();
+        for (place, item) in items.iter().enumerate() {
+            let item_path = format!("{path}[{place}]");
+            let Some(name) = item.as_str() else {
+                report.error(
+                    item_path,
+                    format!("has to be a name, and is {}", item.kind()),
+                );
+                continue;
+            };
+            if let Some(region) = geography.region(name) {
+                listed.add_region(region);
+            } else if is_named(entities, name) {
+                listed.add_entity(name);
+            } else {
+                report.error(
+                    item_path,
+                    format!("\"{name}\" isn't a region or a named entity"),
+                );
+            }
+        }
+        knows.push((subject.clone(), listed));
+    }
+    knows
+}
+
+/// A count as its place in a row: 33 as `33rd`.
+fn ordinal(count: usize) -> String {
+    let suffix = match (count % 10, count % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{count}{suffix}")
+}
+
+/// One of a relationship's two names, reporting one the document doesn't have.
+fn read_party(
+    report: &mut Report,
+    path: &str,
+    value: &Json,
+    entities: &[(String, Vec<String>)],
+) -> Option<String> {
+    match value.as_str() {
+        Some(name) if is_named(entities, name) => Some(name.to_owned()),
+        _ => {
+            report.error(
+                path,
+                format!("{} isn't a named entity in this document", value.to_text()),
+            );
+            None
+        }
+    }
+}
+
+/// A feeling under `key`: from 0 to 1, and 0 if the key is left out.
+fn read_feeling(report: &mut Report, path: &str, entry: &[(String, Json)], key: &str) -> f32 {
+    let Some(value) = member(entry, key) else {
+        return 0.0;
+    };
+    match number(value).filter(|given| (0.0..=1.0).contains(given)) {
+        Some(given) => given as f32,
+        None => {
+            report.error(
+                join(path, key),
+                format!("has to be from 0 to 1, and is {}", value.to_text()),
+            );
+            0.0
+        }
+    }
+}
+
+/// The one-way relationships an entry gives: one for `of` and `toward`, two for `between`.
+fn read_pairs(
+    report: &mut Report,
+    path: &str,
+    entry: &[(String, Json)],
+    entities: &[(String, Vec<String>)],
+) -> Vec<(String, String)> {
+    match (
+        member(entry, "of"),
+        member(entry, "toward"),
+        member(entry, "between"),
+    ) {
+        (Some(of), Some(toward), None) => {
+            let of = read_party(report, &join(path, "of"), of, entities);
+            let toward = read_party(report, &join(path, "toward"), toward, entities);
+            of.zip(toward).into_iter().collect()
+        }
+        (None, None, Some(between)) => match between.as_array() {
+            Some([first, second]) => {
+                let between_path = join(path, "between");
+                let first = read_party(report, &between_path, first, entities);
+                let second = read_party(report, &between_path, second, entities);
+                match first.zip(second) {
+                    Some((first, second)) if first == second => vec![(first, second)],
+                    Some((first, second)) => {
+                        vec![(first.clone(), second.clone()), (second, first)]
+                    }
+                    None => Vec::new(),
+                }
+            }
+            _ => {
+                report.error(join(path, "between"), "has to be an array of two names");
+                Vec::new()
+            }
+        },
+        _ => {
+            report.error(path, "needs `of` and `toward`, or `between`");
+            Vec::new()
+        }
+    }
+}
+
+/// The `relationships` section: who regards whom, one way each.
+fn read_relationships(
+    report: &mut Report,
+    value: &Json,
+    entities: &[(String, Vec<String>)],
+) -> Vec<(String, String, Regard)> {
+    let Some(items) = value.as_array() else {
+        report.error(
+            "relationships",
+            format!("has to be an array, and is {}", value.kind()),
+        );
+        return Vec::new();
+    };
+    let mut relationships: Vec<(String, String, Regard)> = Vec::new();
+    // Where each one-way relationship was first given, to say so when it is given again.
+    let mut given: Vec<(String, String, usize)> = Vec::new();
+    for (place, item) in items.iter().enumerate() {
+        let path = format!("relationships[{place}]");
+        let Some(entry) = report.object(&path, item) else {
+            continue;
+        };
+        report.keys(
+            &path,
+            entry,
+            &["of", "toward", "between", "trust", "affection", "fear"],
+        );
+        let regard = Regard {
+            trust: read_feeling(report, &path, entry, "trust"),
+            affection: read_feeling(report, &path, entry, "affection"),
+            fear: read_feeling(report, &path, entry, "fear"),
+        };
+        for (of, toward) in read_pairs(report, &path, entry, entities) {
+            if of == toward {
+                report.error(
+                    path.clone(),
+                    format!("is {of}'s relationship toward itself"),
+                );
+                continue;
+            }
+            if let Some((_, _, first)) = given
+                .iter()
+                .find(|(given_of, given_toward, _)| *given_of == of && *given_toward == toward)
+            {
+                report.error(
+                    path.clone(),
+                    format!("{of} toward {toward} is already given by relationships[{first}]"),
+                );
+                continue;
+            }
+            let held = given
+                .iter()
+                .filter(|(given_of, _, _)| *given_of == of)
+                .count();
+            if held >= SLOTS {
+                report.error(
+                    path.clone(),
+                    format!(
+                        "is {of}'s {} relationship, and an entity has {SLOTS} slots for them",
+                        ordinal(held + 1)
+                    ),
+                );
+                continue;
+            }
+            given.push((of.clone(), toward.clone(), place));
+            relationships.push((of, toward, regard));
+        }
+    }
+    relationships
 }

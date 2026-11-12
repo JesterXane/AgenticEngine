@@ -82,7 +82,7 @@ fn every_problem_in_a_start_document_is_reported_at_once() {
                 "item": ["old_sword"],
                 "item": ["ring"]
             },
-            "relationships": []
+            "weather": []
         }"#,
         &world_schema(),
         &geography(),
@@ -98,7 +98,8 @@ fn every_problem_in_a_start_document_is_reported_at_once() {
         "{errors:?}"
     );
     assert!(has(&errors, "entities.item", "twice"), "{errors:?}");
-    assert!(has(&errors, "relationships", "unknown"), "{errors:?}");
+    // `relationships` was the unknown key here until the start document gained it (Nov 12).
+    assert!(has(&errors, "weather", "unknown"), "{errors:?}");
     assert_eq!(errors.len(), 8, "{:#?}", report(&errors));
     assert!(errors.iter().all(|error| error.document == "start"));
 }
