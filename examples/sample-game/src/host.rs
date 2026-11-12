@@ -1,9 +1,12 @@
 //! The sample game in the window host: natively and in the browser, drawn by [`crate::draw`].
-//! Sounds and scene changes are logged (stdout natively, the console on the web). Losing focus
-//! during play pauses it, as Meat Grinder does.
+//! Sounds and scene changes are logged (stdout natively, the console on the web), and each
+//! sound plays its patch once the host's audio has started (3d step 10a, [`crate::audio`]).
+//! Losing focus during play pauses it, as Meat Grinder does.
 
+use crate::audio::{self, Sfx};
 use crate::{Action, Sc, Sim, VIEW, bind};
-use engine_host::{Config, Game, Graphics, GraphicsConfig};
+use engine_audio::{Gain, Sender};
+use engine_host::{AudioInfo, AudioSetup, Config, Game, Graphics, GraphicsConfig};
 use engine_platform::input::{ActionMap, InputFrame};
 use engine_platform::viewport::{Fit, Viewport};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,6 +24,8 @@ pub struct SampleGame {
     script: Option<(Vec<InputFrame<Action>>, usize)>,
     /// Steps this game has run; the script is indexed by it.
     steps: usize,
+    /// The audio commands' sender and the sound events' patches, once audio has started.
+    audio: Option<(Sender, Sfx)>,
 }
 
 impl SampleGame {
@@ -41,6 +46,7 @@ impl SampleGame {
             last_scene: None,
             script: None,
             steps: 0,
+            audio: None,
         }
     }
 
@@ -105,6 +111,21 @@ impl Game for SampleGame {
         bind(map);
     }
 
+    fn audio(&self) -> Option<AudioSetup> {
+        Some(AudioSetup::new(audio::config()))
+    }
+
+    fn audio_started(&mut self, sender: Sender, _info: AudioInfo) {
+        match audio::config()
+            .layout()
+            .map_err(|e| format!("{e:?}"))
+            .and_then(|layout| Sfx::new(&layout).map_err(|e| format!("{e:?}")))
+        {
+            Ok(sfx) => self.audio = Some((sender, sfx)),
+            Err(e) => self.say(format!("audio: no sound effects ({e})")),
+        }
+    }
+
     fn step(&mut self, input: &InputFrame<Action>) {
         match &self.script {
             Some((frames, stop)) => {
@@ -124,6 +145,11 @@ impl Game for SampleGame {
         self.steps += 1;
         STEPS_RUN.fetch_add(1, Ordering::Relaxed);
         for sound in self.sim.drain_sounds() {
+            if let Some((sender, sfx)) = &mut self.audio {
+                // Seeded by the step, so a replay makes the same noise.
+                let source = sfx.source(sound, self.steps as u64);
+                sender.play(source, sfx.bus(), Gain::linear(1.0), None);
+            }
             self.say(format!("sound {sound:?}"));
         }
         let scene = self.sim.top_scene();

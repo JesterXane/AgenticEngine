@@ -24,6 +24,8 @@ engine-ecs = { path = "../../engine/ecs" }
 # Its entities reach the renderer's Scene through extraction (`DECISIONS.md`, "ECS Phase 6 step 5").
 engine-extract = { path = "../../engine/extract" }
 engine-core = { path = "../../engine/core" }
+# Sound, music and the voiced sign (3d step 10).
+engine-audio = { path = "../../engine/audio" }
 engine-host = { path = "../../engine/host" }
 engine-platform = { path = "../../engine/platform" }
 # Drawing (Phase 3a step 8); MSDF text only, so no runtime text in the web build.

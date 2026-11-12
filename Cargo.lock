@@ -6703,6 +6703,7 @@ dependencies = [
 name = "sample-game"
 version = "0.1.0"
 dependencies = [
+ "engine-audio",
  "engine-core",
  "engine-ecs",
  "engine-extract",
