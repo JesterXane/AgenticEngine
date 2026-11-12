@@ -757,6 +757,23 @@ impl Showcase {
         }
     }
 
+    /// Opens a villager by name, as the previous and next buttons would in several presses.
+    /// False, with nothing changed, if nobody has that name.
+    pub fn open_named(&mut self, name: &str) -> bool {
+        let at = self
+            .village
+            .villagers()
+            .iter()
+            .position(|villager| villager.name == name);
+        match at {
+            Some(at) => {
+                self.open_at(at);
+                true
+            }
+            None => false,
+        }
+    }
+
     fn open_at(&mut self, at: usize) {
         self.open = Some(at);
         self.overlay.open(self.village.villagers()[at].entity);

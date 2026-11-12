@@ -1,8 +1,14 @@
 //! Living Minds Phase 0 step 17: the showcase's script. The demo document's stills are the same
-//! button presses at fixed steps, natively and on the web, so both show the same moments.
+//! acts at fixed steps, natively and on the web, so both show the same moments. Each stage's
+//! caption makes claims about seed 1's village, and these tests check them.
 
-use minds_village::script::{STAGES, play_to};
+use engine_ecs::entity::Entity;
+use engine_minds::inspect::inspect;
+use engine_minds::pace::Pace;
+use engine_minds::temperament::{Rate, Temperament};
+use minds_village::script::{Act, STAGES, play_to};
 use minds_village::show::{Control, Showcase};
+use minds_village::sim::Figure;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -17,12 +23,46 @@ fn afraid(showcase: &Showcase) -> u32 {
         .unwrap_or_else(|| panic!("no count in {status:?}"))
 }
 
+fn named(showcase: &Showcase, name: &str) -> Entity {
+    showcase
+        .village()
+        .villagers()
+        .iter()
+        .find(|villager| villager.name == name)
+        .unwrap_or_else(|| panic!("no villager called {name}"))
+        .entity
+}
+
+fn multiplier(showcase: &Showcase, name: &str, rate: Rate) -> f32 {
+    showcase
+        .village()
+        .world()
+        .get::<Temperament>(named(showcase, name))
+        .unwrap()
+        .get(rate)
+}
+
+/// How a villager feels about the mill now.
+fn mill_feeling(showcase: &Showcase, name: &str) -> f32 {
+    let mill = showcase.village().region("mill");
+    showcase.village().feeling(named(showcase, name), mill)
+}
+
+/// How intense a villager's memory of the wolf is now.
+fn memory(showcase: &Showcase, name: &str) -> f32 {
+    let view = inspect(showcase.village().world(), named(showcase, name)).unwrap();
+    view.episodes
+        .iter()
+        .find(|episode| episode.what == "wolf_attack")
+        .map_or(0.0, |episode| episode.intensity)
+}
+
 #[test]
 fn the_stages_are_numbered_in_order_and_each_says_what_it_shows() {
-    assert_eq!(STAGES.len(), 6);
+    assert_eq!(STAGES.len(), 10);
     for (index, stage) in STAGES.iter().enumerate() {
         assert!(
-            stage.name.starts_with(&format!("{}-", index + 1)),
+            stage.name.starts_with(&format!("{:02}-", index + 1)),
             "{} is stage {}",
             stage.name,
             index + 1
@@ -32,8 +72,9 @@ fn the_stages_are_numbered_in_order_and_each_says_what_it_shows() {
     }
 }
 
-/// The script tells the showcase's story: an ordinary day, the wolf, the news spreading, a mind
-/// opened, the long way round, and the fear gone.
+/// The script tells the showcase's story: an ordinary day, the wolf, two witnesses of two
+/// traits, the news spreading, an elder's mind, the long way round, an ill witness and a well
+/// one an hour on, and the fear gone.
 #[test]
 fn the_script_plays_the_showcases_story() {
     let mut showcase = Showcase::new(1);
@@ -42,6 +83,7 @@ fn the_script_plays_the_showcases_story() {
         showcase.village().region("ford"),
     );
 
+    // 1, an ordinary day.
     play_to(&mut showcase, 0);
     assert_eq!(showcase.village().attacks(), 0);
     assert_eq!(afraid(&showcase), 0);
@@ -52,23 +94,66 @@ fn the_script_plays_the_showcases_story() {
         "and nobody by the ford"
     );
 
+    // 2, the wolf.
     play_to(&mut showcase, 1);
     assert_eq!(showcase.village().attacks(), 1);
     let saw_it = afraid(&showcase);
     assert!(saw_it >= 5, "{saw_it} saw it");
 
+    // 3 and 4, two witnesses of two traits. The event's fright is 0.9.
     play_to(&mut showcase, 2);
+    assert_eq!(showcase.opened(), Some("dorothy"));
+    assert_eq!(
+        showcase.village().trait_of(named(&showcase, "dorothy")),
+        Some("fearless")
+    );
+    assert!((multiplier(&showcase, "dorothy", Rate::Fright) - 0.5).abs() < 0.01);
+    let dorothy = mill_feeling(&showcase, "dorothy");
+    assert!(
+        (-0.6..=-0.4).contains(&dorothy),
+        "about half of 0.9: {dorothy}"
+    );
+    assert!(memory(&showcase, "dorothy") > 0.5, "she saw it");
+
+    play_to(&mut showcase, 3);
+    assert_eq!(showcase.opened(), Some("thomas"));
+    assert_eq!(
+        showcase.village().trait_of(named(&showcase, "thomas")),
+        Some("hapless")
+    );
+    assert!((multiplier(&showcase, "thomas", Rate::Fright) - 2.0).abs() < 0.01);
+    let thomas = mill_feeling(&showcase, "thomas");
+    assert!(thomas < -0.95, "as afraid as can be: {thomas}");
+
+    // 5, the news spreads, and joan is ill.
+    play_to(&mut showcase, 4);
+    assert_eq!(showcase.opened(), None);
+    assert!(showcase.village().is_ill(named(&showcase, "joan")));
+    assert!(!showcase.village().is_ill(named(&showcase, "tabitha")));
     let heard = afraid(&showcase);
     assert!(heard >= saw_it + 15, "{heard} now fear it, {saw_it} saw it");
 
-    play_to(&mut showcase, 3);
+    // 6, an elder's mind.
+    play_to(&mut showcase, 5);
     assert_eq!(showcase.opened(), Some("alice"));
+    let alice = showcase
+        .village()
+        .villagers()
+        .iter()
+        .find(|villager| villager.name == "alice")
+        .unwrap();
+    assert_eq!(alice.figure, Figure::Elder);
+    assert_eq!(
+        showcase.village().pace(alice.entity),
+        Pace::new(1.0, 0.5, 0.5, 0.5)
+    );
+    assert!(memory(&showcase, "alice") > 0.3, "she saw it");
 
-    // The fifth still is six game minutes after the attack. Traffic through the mill takes a
-    // few minutes to stop, so what the still claims is measured over its last two: the stage's
-    // own press, then its steps in two halves.
-    assert_eq!(STAGES[4].presses, [Control::Close]);
-    assert_eq!(STAGES[4].steps, 1_800);
+    // 7, the long way round. The still is six game minutes after the attack. Traffic through
+    // the mill takes a few minutes to stop, so what the still claims is measured over its last
+    // two: the stage's own act, then its steps in two halves.
+    assert_eq!(STAGES[6].acts, [Act::Press(Control::Close)]);
+    assert_eq!(STAGES[6].steps, 1_800);
     showcase.act(Control::Close);
     for _ in 0..900 {
         showcase.step_alone();
@@ -90,9 +175,42 @@ fn the_script_plays_the_showcases_story() {
     );
     assert_eq!(afraid(&showcase), 50);
 
-    play_to(&mut showcase, 5);
+    // 8 and 9, an hour on: the ill witness and a well one whose trait treats memories alike.
+    play_to(&mut showcase, 7);
     assert_eq!(showcase.village().speed(), 120);
+    assert_eq!(showcase.opened(), Some("joan"));
+    for rate in [Rate::MemoriesFade, Rate::Vividness] {
+        let (joan, tabitha) = (
+            multiplier(&showcase, "joan", rate),
+            multiplier(&showcase, "tabitha", rate),
+        );
+        assert!(
+            (joan - tabitha).abs() < 0.1,
+            "{}: {joan} and {tabitha}",
+            rate.name()
+        );
+    }
+    play_to(&mut showcase, 8);
+    assert_eq!(showcase.opened(), Some("tabitha"));
+    let (ill, well) = (memory(&showcase, "joan"), memory(&showcase, "tabitha"));
+    assert!(ill > 0.2, "joan's memory is still strong: {ill}");
+    assert!(
+        well * 2.0 < ill,
+        "tabitha's is a fraction of it: {well} against {ill}"
+    );
+
+    // 10, the fear fades.
+    play_to(&mut showcase, 9);
+    assert_eq!(showcase.opened(), None);
     assert_eq!(afraid(&showcase), 0);
+    let before = showcase.village().arrivals(mill);
+    for _ in 0..450 {
+        showcase.step_alone();
+    }
+    assert!(
+        showcase.village().arrivals(mill) - before > 100,
+        "the mill is busy again"
+    );
 }
 
 #[test]
