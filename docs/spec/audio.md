@@ -395,3 +395,13 @@ Tests (written first; first run 2026-11-12, passing: "First test runs", above): 
 - **Stem curves** (`curve(StemCurve { stem, input, points })`): a stem's linear gain as a piecewise-linear curve of `Input::Distance(point)`, `X` or `Y`, holding past its ends. Whenever the gain moves by more than 1e-4 it is sent to both players as a linear `StemGain` ramp of one step, so the idle player already has it when it comes in. Curves must be finite and increasing, with gains of at least 0.
 - **Tests:** `engine/audio/tests/director.rs` (written, not run): event and state rules, edges, events over state, unknown sections and bad curves, curve shape, gains sent only on change and to both players, stinger timing on the bar, and a sink test of a stem following the listener's distance (trait 27's position fade).
 - **Also in `sections.rs` for this step:** `Conductor::next(when, clock)`, the outgoing section and the predicted landing frame it needs.
+
+## 3d step 4: speech from sampled syllables (Nov 12)
+
+`engine/audio/src/speech.rs`; `DECISIONS.md`, "3d's remaining parts, the design questions" (Q5: sampled syllables).
+
+- **`Speaker::new(samples, bus)`:** a character's syllable set (loaded PCM buffers) and the bus it speaks into; `None` for an empty set.
+- **`Speaker::pick(roll)`:** a sample from the set, never the one picked last (trait 28), spread evenly over the other `n - 1`; a set of one repeats because it must. The roll is a number the caller derives (step 6 hashes it from the line), so the same rolls pick the same samples.
+- **`Speaker::say(sink, voice, Syllable { sample, rate, gain }, at)`:** plays the sample as a mono, centred voice (`voice` is a fresh id from the game's `Sender`) and sends its `VoiceRate` with it, so the pitch holds from the first frame. Any `CommandSink` takes the commands: a `Sender`, or a closure in tests.
+- **`Speaker::hush(sink)`:** stops the voices it may still be sounding, for a skipped line; it keeps the last `SPEAKER_VOICES` (8), since syllables are a fraction of a second long.
+- **Tests:** `engine/audio/tests/speech.rs` (written, not run): no speaker without samples, never the same sample twice in a row over sets of 2 to 5, a set of one, the same rolls give the same picks, a syllable's length at rates 1 and 2 through the sink, and a hush stopping the eight kept voices.

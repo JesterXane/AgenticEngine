@@ -32,6 +32,7 @@ pub mod settings;
 pub mod source;
 pub mod spatial;
 pub mod spatializer;
+pub mod speech;
 pub mod synth;
 
 pub use command::{COMMAND_BYTES, Command, CompressorParam, DecodeError, decode, encode};
@@ -66,6 +67,7 @@ pub use spatial::{
     distance_gain, plane_point, spatialize,
 };
 pub use spatializer::{CommandSink, Spatializer};
+pub use speech::{SPEAKER_VOICES, Speaker, Syllable};
 pub use synth::{
     FilterKind, Param, ParamEvent, Wave, biquad_coefficients, q_from_web_audio_db, wave_sample,
 };
