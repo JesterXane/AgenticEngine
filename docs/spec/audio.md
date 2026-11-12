@@ -405,3 +405,13 @@ Tests (written first; first run 2026-11-12, passing: "First test runs", above): 
 - **`Speaker::say(sink, voice, Syllable { sample, rate, gain }, at)`:** plays the sample as a mono, centred voice (`voice` is a fresh id from the game's `Sender`) and sends its `VoiceRate` with it, so the pitch holds from the first frame. Any `CommandSink` takes the commands: a `Sender`, or a closure in tests.
 - **`Speaker::hush(sink)`:** stops the voices it may still be sounding, for a skipped line; it keeps the last `SPEAKER_VOICES` (8), since syllables are a fraction of a second long.
 - **Tests:** `engine/audio/tests/speech.rs` (written, not run): no speaker without samples, never the same sample twice in a row over sets of 2 to 5, a set of one, the same rolls give the same picks, a syllable's length at rates 1 and 2 through the sink, and a hush stopping the eight kept voices.
+
+## 3d step 6: voices and moods (Nov 12)
+
+`engine/audio/src/speech.rs`; `DECISIONS.md`, "3d's remaining parts, the design questions" (Q7: a sample set per character with moods, randomness hashed from the line id).
+
+- **`VoiceDesc { pitch, range, emphasis, lift, fall, rise, gain }`:** a character's level-syllable rate, its random pitch range in semitones either way, its emphasis chance and how many semitones an emphasized syllable lifts, how far a falling syllable drops and a rising one climbs, and its level (an emphasized syllable is a quarter louder). Defaults: rate 1, ±2 semitones, 0.15, +3, −2, +4, 0.8.
+- **`Mood { pitch, range, speed, emphasis, gain }`:** multipliers on the voice. `speed` is for the game to apply to the reveal's letters a second (engine-audio doesn't depend on engine-ui). Presets (my values): `CALM` (all 1), `EXCITED` (pitch 1.12, range 1.5, speed 1.3, emphasis 2, gain 1.1), `SAD` (0.9, 0.5, 0.75, 0.4, 0.8).
+- **`Tone::{Level, Fall, Rise}`**, from the reveal's marks with `Tone::of(before_pause, question)`: a falling syllable ends a phrase, a rising one comes before a `?`.
+- **`VoiceDesc::syllable(speaker, line, index, tone, mood)`** gives the `Syllable` to say. Its pick, pitch and emphasis each come from their own hash stream of (line id, syllable index), so changing one rule doesn't move the others. With **`Speaker::begin_line`** at each line's start (new in this step: the never-twice rule then holds within a line), the same line always sounds the same, whatever came before.
+- **Tests** (added to `engine/audio/tests/speech.rs`, written, not run): a line sounds the same after other lines, never the same sample twice in a row over 50 lines, intonation moving a syllable by exactly its semitones, pitch inside the range, emphasis about as often as its chance (and never or always at 0 and 1), and moods ordering pitch and level.
