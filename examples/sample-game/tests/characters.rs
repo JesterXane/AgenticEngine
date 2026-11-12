@@ -12,12 +12,12 @@ const STEPS: usize = 300;
 
 /// Recorded natively on Nov 12, 2026.
 const REPLAY: [(u64, u64); 6] = [
-    (0, 0xaeecec7f26d7f4fa),
-    (60, 0xe92bfb7847d6946f),
-    (120, 0x4587ac0f970be243),
-    (180, 0x8e4c74ebd8849ce1),
-    (240, 0x43c0b57e0bc3caf1),
-    (300, 0x2eb6ab2ccb5204e3),
+    (0, 0x8b0ba90c15abc8e5),
+    (60, 0x3e199b655cda8a2c),
+    (120, 0x9cc510dfeab07053),
+    (180, 0xbeb343e83dec8dbd),
+    (240, 0x5f32b1755004a02a),
+    (300, 0x59838261cb238f43),
 ];
 
 #[test]
@@ -107,5 +107,40 @@ fn the_musket_hand_follows_its_target_once_the_ik_is_in() {
         if step >= IK_AT + 30 {
             assert!(off < 1e-9, "step {step}: {off}");
         }
+    }
+}
+
+#[test]
+fn the_boots_stay_on_the_ground() {
+    // The demo checklist's grounding: through the walk, the crossfade and the idle, the boots are
+    // planted, so the lower boot's bottom is on the ground's top. Without the planting, linear
+    // blends of hip height and leg angles sank a boot half a texel during the crossfade.
+    use sample_game::characters::{BOOT_RADIUS, GROUND_TOP as GROUND};
+    let mut c = Characters::new();
+    for step in 1..=STEPS {
+        c.step();
+        let bottoms = c.boots().map(|b| b.1 + BOOT_RADIUS);
+        let lowest = bottoms[0].max(bottoms[1]);
+        assert!(
+            (lowest - GROUND).abs() < 1e-9,
+            "step {step}: the lower boot's bottom at {lowest}, the ground at {GROUND}"
+        );
+    }
+}
+
+#[test]
+fn the_back_hand_holds_the_musket_every_step() {
+    // The second review's finding: the back hand hovered beside the musket. A two-bone IK now
+    // puts it on the stock's grip wherever the front arm carries the musket.
+    let mut c = Characters::new();
+    for step in 1..=STEPS {
+        c.step();
+        let (hand, grip) = (c.back_hand(), c.grip());
+        let (dx, dy) = (hand.0 - grip.0, hand.1 - grip.1);
+        let off = (dx * dx + dy * dy).sqrt();
+        assert!(
+            off < 1e-9,
+            "step {step}: the back hand is {off} from the grip"
+        );
     }
 }

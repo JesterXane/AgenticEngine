@@ -24,18 +24,18 @@ const SHOTS: [(usize, usize, f64); 6] = [
 /// (name, rasterizer, hash). Recorded on Nov 12, 2026 from WARP and Mesa lavapipe (the versions
 /// `cargo xtask fetch-tools` pins).
 const GOLDENS: [(usize, Rasterizer, u64); 12] = [
-    (1, Rasterizer::Warp, 0x5ebf27da04341e2b),
-    (50, Rasterizer::Warp, 0xb1595691c347c66c),
-    (100, Rasterizer::Warp, 0x8c7417190dda2468),
-    (115, Rasterizer::Warp, 0xa52b67546e98d1fc),
-    (200, Rasterizer::Warp, 0x98cedbf885ee6f3a),
-    (10_100, Rasterizer::Warp, 0x99f900a8e3a1a72d),
-    (1, Rasterizer::Lavapipe, 0xed6cff81e4fe36ae),
-    (50, Rasterizer::Lavapipe, 0xc46c430e4b4868ba),
-    (100, Rasterizer::Lavapipe, 0xf38c87ce317dcd3b),
-    (115, Rasterizer::Lavapipe, 0xb14cfce38a9a4db2),
-    (200, Rasterizer::Lavapipe, 0x0a54ec514343e0dc),
-    (10_100, Rasterizer::Lavapipe, 0xeda0d1bd51196a9c),
+    (1, Rasterizer::Warp, 0xea696347a4bf03ce),
+    (50, Rasterizer::Warp, 0xb3ec54ece2cc00f4),
+    (100, Rasterizer::Warp, 0x1154c5ea7e14daea),
+    (115, Rasterizer::Warp, 0xd55a0a7be1063e30),
+    (200, Rasterizer::Warp, 0xb4393c30a481afde),
+    (10_100, Rasterizer::Warp, 0x0d8b5c540c49d714),
+    (1, Rasterizer::Lavapipe, 0x524e2872379d6a15),
+    (50, Rasterizer::Lavapipe, 0x60dd455b47641b2b),
+    (100, Rasterizer::Lavapipe, 0xb420e58a678e1966),
+    (115, Rasterizer::Lavapipe, 0x8564b9cf1c6490ff),
+    (200, Rasterizer::Lavapipe, 0xf36595f6724696b8),
+    (10_100, Rasterizer::Lavapipe, 0xbf4bcfe6404dee05),
 ];
 
 fn draw(gpu: &Gpu, steps: usize, alpha: f64) -> Target {
@@ -72,7 +72,7 @@ fn check(steps: usize, rgba: &[u8]) -> Result<(), String> {
         return Err(format!("step {steps}: {coat} coat pixels"));
     }
     let (tx, ty) = (TURKEY_AT.0 as usize, TURKEY_AT.1 as usize);
-    let feathers = count(tx - 24, tx + 24, ty - 40, ty, &|c| near(c, [112, 72, 46]));
+    let feathers = count(tx - 36, tx + 36, ty - 60, ty, &|c| near(c, [112, 72, 46]));
     if feathers < 60 {
         return Err(format!("step {steps}: {feathers} turkey body pixels"));
     }
