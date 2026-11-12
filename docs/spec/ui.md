@@ -81,6 +81,15 @@ Tests: `tests/touch.rs` (the UI's areas; recorded draws at rest, held, pressed, 
 - **`tests/browser.rs`, the two touch cases:** on SwiftShader each reaches its placeholder golden, the pictures matching lavapipe's by eye; on WebGPU (this box's RTX 5070 Ti, not the pinned adapter) they pass with the goldens skipped, as the test kit does off the pin.
 - **The pixel goldens stay placeholders,** recorded with the demo review (`CLAUDE.md` rule 9).
 
+## Gutters
+
+**Decided** (2026-11-12, `DECISIONS.md`, "Track G, M2's demo: bleed between packed pieces"): M2's demo found a faint line at the touch controls' edges, the next cell of the tests' atlas read by smooth sampling at a cell's last texel. The engine warns about a sub-rectangle with no gutter and doesn't change how it draws or packs; the check is engine-render's gutter lint (`docs/spec/render.md`, "The gutter lint").
+
+- **What the UI lists:** `Theme::sources()` (the button's four panels, the toggle's boxes, the slider's track, fill and knob, the choice's arrows, the focus ring), `TouchLook::sources()` (the stick's base and knob, the button and its pressed look, each icon) and `Ui::sources()` (its theme's, each screen's backdrop, then each widget's image and background, hidden ones too). Each is a `(TextureId, Rect)` pair.
+- **When it warns:** the game, or its test, checks them once at load against the atlas it built: `atlas.gutter_lints(ui.sources())` and `atlas.gutter_lints(look.sources())`, after building its screens. The lines are for agents and tools; nothing prints or fails.
+- **Mine, not asked:** a nine-slice counts as its whole source, since its nine pieces are meant to meet; the order of the lists; that hidden widgets count, as they may show later.
+- **Tests:** `tests/gutter.rs` (4): the touch look's and the theme's lists, a UI's list (theme, backdrop, panel, a hidden image), and looks over touching cells named at load while a nine-slice over both isn't. Run natively on 2026-11-12: 4 of 4 pass, after first failing to build without the code.
+
 ## Tests
 
 `tests/layout.rs`, `navigation.rs`, `pointer.rs`, `widgets.rs`, `draw.rs` (recorded draws through the test kit's `describe`), `loading.rs`, `slot_screen.rs` (`navigation.rs` and `pointer.rs` also cover repeat and taps within a step); `pixels.rs` (WARP, lavapipe) and `browser.rs` (SwiftShader, WebGPU) with goldens to record.

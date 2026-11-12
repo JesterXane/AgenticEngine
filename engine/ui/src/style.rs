@@ -242,3 +242,28 @@ pub struct Theme {
     /// scroll list).
     pub drag_cancel: f64,
 }
+
+impl Theme {
+    /// Every sub-rectangle the theme draws from, each nine-slice as its whole source (its nine
+    /// pieces are meant to meet), for the gutter lint
+    /// (`engine_render::atlas::AtlasBuilder::gutter_lints`): the button's four panels, the
+    /// toggle's two boxes, the slider's track, fill and knob, the choice's arrows and the focus
+    /// ring.
+    pub fn sources(&self) -> Vec<(TextureId, Source)> {
+        let b = &self.button;
+        let nine = [b.normal, b.hover, b.pressed, b.disabled].map(|n| (n.texture, n.source));
+        let (t, s, c) = (&self.toggle, &self.slider, &self.choice);
+        let mut sources = nine.to_vec();
+        sources.extend([
+            (t.off.texture, t.off.source),
+            (t.on.texture, t.on.source),
+            (s.track.texture, s.track.source),
+            (s.fill.texture, s.fill.source),
+            (s.knob.texture, s.knob.source),
+            (c.left.texture, c.left.source),
+            (c.right.texture, c.right.source),
+            (self.focus_ring.texture, self.focus_ring.source),
+        ]);
+        sources
+    }
+}

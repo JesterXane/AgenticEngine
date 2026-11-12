@@ -22,11 +22,11 @@ use crate::spec::{Direction, Kind, Neighbour, Spec, WidgetId};
 use crate::style::{Rect, SpriteStyle, Theme, UiSettings};
 use engine_core::ease;
 use engine_core::state_hash::{StateHash, StateHasher};
-use engine_render::scene::NodeId;
 use engine_platform::input::touch::Area;
 use engine_platform::input::{InputFrame, MouseButton, Pointer, PointerKind, PointerPress};
 use engine_platform::viewport::{Insets, Viewport};
-use engine_render::scene::TextId;
+use engine_render::scene::NodeId;
+use engine_render::scene::{Rect as Source, TextId, TextureId};
 use engine_render::text::TextSpec;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -691,6 +691,31 @@ impl Ui {
             let node = self.node(id);
             node.shown && matches!(node.spec.kind, Kind::List { .. }) && node.rect.contains(at)
         })
+    }
+
+    /// Every sub-rectangle the UI draws from, for the gutter lint
+    /// (`engine_render::atlas::AtlasBuilder::gutter_lints`, `DECISIONS.md`, 2026-11-12, "Track
+    /// G, M2's demo: bleed between packed pieces"): the theme's ([`Theme::sources`]), then each
+    /// screen's backdrop, then each widget's image and background, hidden ones too, in the
+    /// order added. A nine-slice counts as its whole source. A game checks them once at load,
+    /// after building its screens.
+    pub fn sources(&self) -> Vec<(TextureId, Source)> {
+        let mut sources = self.config.theme.sources();
+        let backdrops = self.screens.iter().flatten();
+        sources.extend(
+            backdrops
+                .filter_map(|screen| screen.spec.backdrop)
+                .map(|b| (b.texture, b.source)),
+        );
+        for node in self.nodes.iter().flatten() {
+            if let Kind::Image { sprite, .. } = &node.spec.kind {
+                sources.push((sprite.texture, sprite.source));
+            }
+            if let Some(background) = &node.spec.background {
+                sources.push((background.texture, background.source));
+            }
+        }
+        sources
     }
 
     /// Where a finger landing would be the UI's: the top screen's shown, enabled, interactive
