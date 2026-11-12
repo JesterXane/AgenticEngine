@@ -1,4 +1,4 @@
-//! `cargo xtask asset-cut <art> <recipe id> [--bpm <n>] [--beats <n>]` (3d step 9; `DECISIONS.md`,
+//! `cargo xtask asset-cut <art> <recipe id> [--bpm <n>] [--beats <n>] [--longest <ms>]` (3d step 9; `DECISIONS.md`,
 //! 2026-11-12, "3d step 9, making the syllables" and "3d step 9, how cut syllables are stored"):
 //! cuts each kept master of a sung recipe into syllables on its beat grid and writes the cut
 //! list beside the art, `cuts/<id>-<n>.cuts`, naming the master and its SHA-256. Only the master
@@ -15,13 +15,16 @@ pub struct Cut {
     /// Whole beats a minute, as ACE-Step's tempo input takes them.
     pub bpm: u32,
     pub beats: u32,
+    /// The longest syllable cut, in milliseconds.
+    pub longest_ms: u32,
 }
 
 impl Cut {
-    /// Reads `<art> <recipe id> [--bpm <n>] [--beats <n>]`; 120 bpm and 16 beats by default.
+    /// Reads `<art> <recipe id> [--bpm <n>] [--beats <n>] [--longest <ms>]`; 120 bpm, 16 beats
+    /// and 300 ms by default.
     pub fn parse(args: &[String]) -> Result<Cut, String> {
         let usage = || {
-            "asset-cut takes the art folder and a recipe's id, then --bpm <n> and --beats <n> if not 120 and 16".to_string()
+            "asset-cut takes the art folder and a recipe's id, then --bpm <n>, --beats <n> and --longest <ms> if not 120, 16 and 300".to_string()
         };
         let [art, recipe, rest @ ..] = args else {
             return Err(usage());
@@ -32,6 +35,7 @@ impl Cut {
             recipe: recipe.clone(),
             bpm: defaults.bpm as u32,
             beats: defaults.beats,
+            longest_ms: (defaults.longest * 1000.0).round() as u32,
         };
         let mut rest = rest.iter();
         while let Some(flag) = rest.next() {
@@ -44,6 +48,12 @@ impl Cut {
                     }
                 }
                 "--beats" => cut.beats = value.parse().map_err(|_| usage())?,
+                "--longest" => {
+                    cut.longest_ms = value.parse().map_err(|_| usage())?;
+                    if cut.longest_ms == 0 {
+                        return Err(usage());
+                    }
+                }
                 _ => return Err(usage()),
             }
         }
@@ -96,6 +106,7 @@ pub fn run(cut: &Cut) -> Result<Vec<String>, String> {
     let settings = CutSettings {
         bpm: f64::from(cut.bpm),
         beats: cut.beats,
+        longest: f64::from(cut.longest_ms) / 1000.0,
         ..CutSettings::default()
     };
     let out_dir = art.join("cuts");
@@ -159,10 +170,14 @@ mod tests {
                 recipe: "sign-voice".into(),
                 bpm: 120,
                 beats: 16,
+                longest_ms: 300,
             })
         );
         let set = Cut::parse(&args(&["art", "v", "--beats", "8", "--bpm", "96"])).unwrap();
         assert_eq!((set.bpm, set.beats), (96, 8));
+        let short = Cut::parse(&args(&["art", "v", "--longest", "180"])).unwrap();
+        assert_eq!(short.longest_ms, 180);
+        assert!(Cut::parse(&args(&["art", "v", "--longest", "0"])).is_err());
         assert!(Cut::parse(&args(&["art"])).is_err());
         assert!(Cut::parse(&args(&["art", "v", "--bpm"])).is_err());
         assert!(Cut::parse(&args(&["art", "v", "--bpm", "0"])).is_err());
