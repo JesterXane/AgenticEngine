@@ -43,6 +43,40 @@ A ninth layer after rendering (track G, M1): retained screens, layout, focus and
 - `loading::LoadingScreen` (track G, M16): the title, a bar and "x of y MB", or the error and a Retry button.
 - `slot_screen::SlotScreen` (track G, M14): a title, a scroll list with a button per slot from `Slots::list` (worded by the game; disabled where loading or saving can't use it, and a newer game's slot never), and Back; `slot_of` maps an activated button to its slot.
 
+## On-screen touch controls (track G, M2)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13": the controls' logic is in engine-platform (`docs/spec/platform.md`, "On-screen controls") and their drawing is here. Written test-first; **the tests have not been run.**
+
+- **The UI gets a finger first** (step 2): `Ui::pointer_areas()` lists where a finger landing would be the UI's, as last laid out. The game passes it to `TouchControls::set_reserved` after each `Ui::step`, so the controls leave those fingers alone. The areas are one step old when a finger lands.
+    - **Proposed, waiting for the owner's answer:** the areas are the top screen's shown, enabled, interactive widgets and its shown lists, which is exactly what a press can start on in M1. A finger beside them goes to the controls, even under a screen with a backdrop; the game turns the controls off under a menu with its own context (step 4).
+
+- **Drawing** (step 3, `touch`): `TouchDraw::new(TouchLook, layer)` and `sync(&mut Scene, &TouchControls)` once per fixed step draw what `TouchControls::drawn()` reports as screen-pass sprites on the game's layer: each stick's base and knob, and each button's panel (its pressed look while a finger is on it, or while a toggle is on) with its icon. Look zones draw nothing, and no layout draws nothing. The screen pass is never lit, so GI doesn't see the controls.
+
+Mine, not asked (drawing):
+- **`TouchLook`:** sprites from the game's atlas, styled in code like the rest of M1: `stick_base` stretched over the square around the base circle, `stick_knob` at `knob_scale` of the base's width, `button` and `button_pressed` stretched over the button, and `icons` by virtual id at `icon_scale` of the button's shorter side. Buttons have no text.
+- **One layer** for every control, passed in by the game (below the UI's layers, so menus cover the controls).
+- **Blending:** pieces move with `set_transform`, so the scene blends the knob between steps. A stick picked up or let go, a piece that was hidden, and another layout's controls jump into place instead of gliding.
+- **Opacity** multiplies a piece's tint; a piece at 0 isn't drawn (its node waits, hidden). The opacity comes from the controls' hiding and fading (step 4, `docs/spec/platform.md`).
+- **`TouchControls::drawn()`** (engine-platform): `Drawn::Button { id, area, pressed, opacity }` and `Drawn::Stick { id, base, knob, radius, held, opacity }` in logical pixels, in layout order. A held stick's knob never leaves its radius.
+
+- **The edit screen** (step 6, `touch::TouchEditor`): where a player arranges the controls (design M2-Q7: move, resize, opacity, a left-handed mirror, reset). The prefs and their bytes are engine-platform's `TouchPrefs`.
+    - `TouchEditor::new(&mut Ui, &EditLook, &EditText)` builds the screen from M1 widgets; `open` puts the controls in editing (they claim nothing and are drawn in full) and `close` gives them back.
+    - `step(&mut Ui, &events, &InputFrame, &mut TouchControls)` runs after each `Ui::step` and returns `Edited { changed, done }`. The game saves `controls.prefs().to_bytes()` when it likes, and closes the screen on `done` (the Done button or the back action).
+    - A press on a control selects it and takes hold; dragging moves it, with a finger or the mouse. The size slider resizes the selected control, the opacity slider fades the whole set, the toggle mirrors it, and Reset returns to the game's layout.
+
+Proposed, waiting for the owner's answer (the edit screen's arrangement is something a player sees, and the design gives it one sentence):
+- **The arrangement:** one panel at the top centre of the safe rectangle with, top to bottom, a title, "size" and its slider, "opacity" and its slider, the left-handed toggle, Reset and Done. The controls stay where they are in play, and a frame (`EditLook::selected`) sits over the selected one.
+- **Only the current layout's controls can be edited.** A control that appears only in another layout is reached by the game switching layouts while the screen is open; the screen has no layout picker.
+- **Sliders move in steps of 0.05.**
+
+Mine, not asked (the edit screen):
+- **The words are the game's** (`EditText`), like the slot screen's.
+- **A dragged control stays under the finger at the point it was taken by,** and stops at the view's edge.
+- **A press on the panel never grabs a control under it.** One drag at a time; a pointer gone without lifting lets go.
+- **The size slider shows the size the control ended at** (after the range and the 44 point floor), and is disabled until a control is selected.
+
+Tests: `tests/touch.rs` (the UI's areas; recorded draws at rest, held, pressed, scaled, and across layout switches; the edit screen's drags and widgets), `tests/pixels.rs` (`touch_controls_at_16_9`, `touch_controls_at_19_5_9_inside_the_safe_area` and `the_touch_edit_screen_with_a_control_selected`, on WARP and lavapipe; there is no browser golden of the edit screen) and `tests/browser.rs` (the same two on SwiftShader and WebGPU). The pixel goldens are placeholders until their first run. Not run.
+
 ## Tests
 
 `tests/layout.rs`, `navigation.rs`, `pointer.rs`, `widgets.rs`, `draw.rs` (recorded draws through the test kit's `describe`), `loading.rs`, `slot_screen.rs` (`navigation.rs` and `pointer.rs` also cover repeat and taps within a step); `pixels.rs` (WARP, lavapipe) and `browser.rs` (SwiftShader, WebGPU) with goldens to record.

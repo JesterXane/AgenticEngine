@@ -23,6 +23,7 @@ use crate::style::{Rect, SpriteStyle, Theme, UiSettings};
 use engine_core::ease;
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_render::scene::NodeId;
+use engine_platform::input::touch::Area;
 use engine_platform::input::{InputFrame, MouseButton, Pointer, PointerKind, PointerPress};
 use engine_platform::viewport::{Insets, Viewport};
 use engine_render::scene::TextId;
@@ -690,6 +691,28 @@ impl Ui {
             let node = self.node(id);
             node.shown && matches!(node.spec.kind, Kind::List { .. }) && node.rect.contains(at)
         })
+    }
+
+    /// Where a finger landing would be the UI's: the top screen's shown, enabled, interactive
+    /// widgets and its shown lists (what a press starts on), as last laid out, in tree order.
+    /// A game passes these to its on-screen controls after each step
+    /// (`TouchControls::set_reserved`), so the UI gets a finger first (`DECISIONS.md`, "Track
+    /// G wave 2: M2 ...": fingers belong first to the UI, then the controls).
+    pub fn pointer_areas(&self) -> Vec<Area> {
+        let Some(top) = self.top() else {
+            return Vec::new();
+        };
+        self.tree(top)
+            .into_iter()
+            .filter_map(|id| {
+                let node = self.node(id);
+                let takes = node.shown
+                    && (matches!(node.spec.kind, Kind::List { .. })
+                        || (node.spec.enabled && node.spec.kind.is_interactive()));
+                let rect = node.rect;
+                takes.then(|| Area::new(rect.x, rect.y, rect.width, rect.height))
+            })
+            .collect()
     }
 
     fn pointer_step<A: Copy + Ord>(&mut self, input: &InputFrame<A>, events: &mut Vec<UiEvent>) {

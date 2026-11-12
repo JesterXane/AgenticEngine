@@ -59,6 +59,122 @@ Tests: `tests/timing.rs`, which includes Meat Grinder's `tests/loop.test.js` cas
 
 Tests: `tests/input.rs` ports Meat Grinder's `tests/input.test.js` button cases, and covers axes, dead zones, pointers, gamepads, and a 600-step golden.
 
+## Virtual sources and deltas (`input`, track G M2)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13" (virtual sources at event time, with the logic in engine-platform and the drawing in engine-ui; a delta action kind shared with mouse look). Design: `docs/design/g-controls-fpview.md`, M2-Q1 and M2-Q4. Written test-first; **the tests have not been run.**
+
+Step 1 of the design's plan:
+- **Virtual sources:** `Button::Virtual(id)` and `StickSource::Virtual(id)`, driven by `InputEvent::VirtualDown { id }`, `VirtualUp { id }` and `VirtualStick { id, x, y }`.
+    - A virtual button counts presses, holds and releases like a key, so it also works inside `AxisSource::Keys` and `StickSource::Keys`.
+    - A virtual stick keeps its value until the next event. The largest stick still wins across virtual, pad and key sources.
+- **Deltas:** a fourth action kind. `bind_delta(action, DeltaSource)` with `DeltaSource::Virtual(id)` (`InputEvent::VirtualDelta { id, dx, dy }`) or `DeltaSource::MouseMotion` (`InputEvent::MouseMotion { dx, dy }`). `InputFrame::delta(action)` is the step's motion in logical pixels: an action's sources add together, and the total restarts each step, like the wheel.
+- **Focus loss** releases virtual buttons and zeroes virtual sticks.
+- **Hash:** `InputFrame` hashes its deltas and taps, so the 600-step input golden moves. That golden was already a placeholder waiting for its first run since M1's change, and its script now also feeds virtual sources.
+
+Mine, not asked:
+- **Taps:** `InputEvent::VirtualTap { id, x, y }` becomes `InputFrame::taps()` (`Tap { id, x, y }`, in order, each step's own), so the decided "tap event with its position" is in the frame that replays hash.
+- **`InputEvent::DeviceUsed { device }`** sets the last device. Virtual events name no device themselves; whatever feeds them says which device it was. On-screen controls send it for the fingers they claim, whose pointer events never reach the map.
+- **`MouseMotion`** counts as using the mouse. Nothing sends it yet: the host's pointer lock is M5 step 5.
+- **Clamping:** a virtual stick longer than 1 is scaled to length 1. A stick value or a delta that isn't finite is dropped.
+- **Focus loss also drops the step's pending deltas,** so motion from before a pause isn't played on return. (The wheel is not dropped, as before.)
+- **A delta source bound twice** to one action counts once.
+
+Tests: `tests/input.rs`, the cases from `virtual_presses_count_like_keys` on. Not run.
+
+## On-screen controls (`input::touch`, track G M2)
+
+**Decided** (Nov 9): the same row and design (M2-Q1 to Q6): fingers belong first to the UI, then the controls, the look zone, then the world; a floating stick by default; drag to look; named layouts as Rust values; sizes in points. Written test-first; **the tests have not been run.**
+
+Step 2 of the design's plan: `TouchControls`, a filter between the host's events and the `ActionMap`.
+- **Use:** `TouchControls::new(TouchConfig)`, `set_view(view, safe)` (or `set_viewport`), `add_layout(name, TouchLayout)` and `set_layout(name)`.
+    - Every host event goes through `handle(event, &mut out)` (or `feed(event, &mut map)`), and what the map should hear comes out.
+    - The game calls `step()` once per fixed step.
+    - With no layout, every event passes unchanged.
+- **Layouts:** a `TouchLayout` lists `Control::Button(ButtonSpec)`, `Control::Stick(StickSpec)` and `Control::Look(LookSpec)`. Each carries the virtual id the game binds (`Button::Virtual`, `StickSource::Virtual`, `DeltaSource::Virtual`), so the game's bindings and remap screen cover touch too.
+    - A `Place { anchor, offset }` puts a button or a stick's resting base on the view's **safe rectangle**, with the offset and all sizes in **points**.
+    - A `Span` (fractions of the **whole view**) says where a floating stick or a look zone takes fingers.
+- **Who gets a new finger:** a reserved area (`set_reserved`, the UI's), then buttons, then sticks, then look zones, each in layout order; else the world. It stays with what it landed on until it lifts.
+- **Claimed fingers never reach the map:** they are not in `pointers()` or `pointer_presses()` and never match `Button::Touch`. The map gets `DeviceUsed { Touch }` for their landings and moves, so `last_device` is still Touch.
+- **Buttons** press on touch-down and release on lift, wherever the finger has slid. `Hold::Toggle`: one touch on, the next off. `slide_on` (off by default): the button is also pressed by a finger sliding over it, for as long as it is over it. Two fingers on one button are one press, held until both lift.
+- **Sticks:** `StickMode::Floating` (the default constructor; the base appears where the thumb lands in the zone), `Fixed` (a touch inside the radius, measured from the base's centre) or `Following` (the base is dragged along past the radius). The value is the offset over the radius through `dead_zone_2d`, sent only when it changes. One thumb per stick.
+- **Look zones:** each move is a `VirtualDelta` in logical pixels. A touch that lifts within `tap_seconds` without straying more than `tap_slop` points is also a `VirtualTap`.
+- **Cancelled fingers** (`PointerGone` without a lift) release what they held, without a tap. **Focus loss** releases everything, toggles included, and fingers still down do nothing more until they lift.
+- **`area(index)`** gives a control's place in logical pixels, and **`claim(finger)`** what a finger belongs to (`Claim`).
+
+Proposed, waiting for the owner's answer (built as recommended so the rest could go on):
+- **A layout switch mid-touch:** a finger keeps its control if the new layout has one of the same kind and id (a held stick stays held through "walk" to "aim"). Otherwise what it held is released and the finger does nothing more until it lifts. A toggle left on is released if the new layout has no such toggle.
+- **Which fingers slide onto a `slide_on` button:** a button's finger and the world's finger. A stick's thumb, a look finger and the UI's finger never do.
+- **Defaults:** tap time 0.3 s (`TouchConfig::TAP_SECONDS`), tap slop 10 points (`TAP_SLOP`), stick dead zone 0.25 of the radius (`DEFAULT_DEAD_ZONE`, the pads' value). No source was opened for the tap values: not confirmed against any platform's own.
+- **What the UI reserves** is listed in `docs/spec/ui.md`.
+
+Mine, not asked:
+- **Buttons before sticks before look zones,** whatever their order in the layout; within a kind, the earlier one wins an overlap.
+- **Hit shapes:** a button is its rectangle (edges as in M1: left and top in, right and bottom out); a fixed stick is a circle of its radius.
+- **A floating base** is exactly where the thumb landed, even at the view's edge.
+- **Look motion starts at once,** with no dead zone, so a tap can turn the view by up to the tap slop.
+- **A tap is reported where the finger landed,** when it lifts. Taps come only from look zones.
+- **Tap time counts fixed steps** (`step()` calls) since landing, so a tap replays the same. The limit is `tap_seconds` rounded to whole steps.
+- **Mice and pens pass through:** only fingers are claimed.
+- **Releases from a layout switch** wait inside the controls and go out ahead of the next event, or on `flush`.
+- **`set_point` and `set_scale`:** a value that isn't above 0 and finite counts as 1. A layout with a stick radius or a button size that isn't above 0, or a dead zone outside [0, 1), panics.
+- **A `PointerGone` after a claimed finger's lift** passes through (the host reports a lift as up, then gone); the map ignores it.
+
+Step 4 of the design's plan, hiding (M2-Q8: by last device, fading at rest, and by game context):
+- **By last device:** the controls are hidden while the last device used is a gamepad, the keyboard or a mouse (`hidden()`, `last_device()`), and return with the next touch. Hidden controls still claim fingers, so the touch that brings them back also acts.
+- **At rest:** a stick nobody holds, and buttons once no finger has been on the screen for `idle_seconds`, are drawn at `rest_opacity`; a held stick and buttons in use are at full.
+- **By game context:** `set_enabled(false)` turns the whole set off: everything held is released, nothing is claimed (fingers go to the UI or the world) and the controls fade out, keeping their layout. `set_enabled(true)` brings them back. Named layouts change which controls there are.
+- **Fades** move in `step()`, by whole fixed steps, and `drawn()` reports each control's opacity (the whole set's `visibility()` times the control's own level).
+- **`StateHash`** for `TouchControls`: the layout's name, the switch, the last device, the fades, the view and scales, every finger and what it holds, pressed buttons, toggles and held sticks.
+
+Proposed, waiting for the owner's answer (built as recommended):
+- **`Fade` defaults:** `rest_opacity` 0.5, `idle_seconds` 3, `fade_seconds` 0.25 (`Fade::DEFAULT`), all game settings in `TouchConfig::fade`. No source gives numbers; Apple's guideline says only that a resting thumbstick fades (design M2.2).
+- **Before any input** the controls are shown.
+- **A pen** neither hides the controls nor is claimed by them: the decision lists gamepad, keyboard and mouse.
+- **The game's switch is the whole set.** Turning single controls on and off by state is done with another named layout.
+
+Mine, not asked (hiding):
+- **Fades are linear** and take `fade_seconds` from nothing to full, rounded to whole steps; 0 switches at once. Showing fades in the same way as hiding fades out.
+- **"Idle" means no finger down anywhere,** claimed or not; any finger landing or moving restarts it, a tap shorter than a step included.
+- **The controls track the last device themselves** from the events passed through them, with the map's own rules (a release or a drifting pad stick is no use).
+- **A stick kept across a layout switch** keeps its opacity.
+
+Step 5 of the design's plan, sizes in points (M2-Q9: points with a 44 pt floor, times M1's UI scale):
+- **The mapping:** `Viewport::point` is how many logical pixels a point is (see "Size fit"), and `TouchControls::set_viewport` takes it along with the view and its safe rectangle. So a 44 point button covers 44 points of screen at any fit and any logical size.
+- **The floor:** `MIN_FREQUENT_POINTS` is 44. `TouchLayout::too_small()` lists the frequent controls under it either way (a stick's size is its diameter), and `add_layout` refuses a layout that has any, with a panic that names them.
+- **Frequent or not:** buttons and sticks are frequent unless marked `.occasional()`.
+
+Proposed, waiting for the owner's answer:
+- **The floor is checked on the size as written,** before the player's UI scale. At UI scale 0.75 a 44 point control is drawn at 33 points. Whether the floor should also hold after the UI scale (and after the player's own resizing, step 6) is asked in the M2 report; nothing clamps at run time yet.
+- **Occasional controls have no floor.** Apple's guideline gives 28 points for less important controls (design M2.2); whether to enforce that is asked too.
+
+Mine, not asked (points):
+- **Refusing is a panic in `add_layout`,** like its other checks of a layout's values; `too_small()` lets a tool or a test ask first.
+- **`set_viewport` replaces a point set by hand** with the viewport's.
+
+Step 6 of the design's plan, the player's own layout (M2-Q7: move, resize, opacity, a left-handed mirror, reset; saved as bytes the game stores). The logic is here; the edit screen is `engine_ui::touch` (`docs/spec/ui.md`).
+- **`TouchPrefs`:** a mirror flag, the whole set's opacity, and per control a move in points and a size factor. `to_bytes` and `from_bytes` are what the game stores, as with `UiSettings`; `from_bytes` refuses anything else and clamps values out of range.
+- **`TouchControls::set_prefs`, `prefs`, `reset_prefs`:** the prefs change where controls are drawn and where they are hit, both at once.
+- **`move_control(index, dx, dy)`** moves a button or a stick's resting place by logical pixels on screen, and **`resize_control(index, scale)`** sets its size factor (a stick's radius with it).
+- **The mirror** swaps left and right: anchors, offsets, and the zones of sticks and look zones.
+- **`set_editing(true)`** is for the edit screen: everything held is released, nothing is claimed, and every control is drawn in full. **`control_at(point)`** finds the button or stick under a point.
+
+Proposed, waiting for the owner's answer (built as recommended):
+- **A control's changes follow it into every layout:** prefs are kept by kind and virtual id, not per layout, so a stick moved in "walk" is moved in "aim" too.
+- **Ranges:** size factor 0.5 to 2 (`TouchPrefs::SCALE`), opacity 0.25 to 1 (`TouchPrefs::OPACITY`, never invisible).
+- **The 44 point floor holds against the player's resizing:** a frequent control can't be made smaller than 44 points as written, and a saved size below that is held at it. (The floor against the UI scale is the open question of step 5.)
+
+Mine, not asked (prefs):
+- **A moved control's box stays inside the whole view** (not just the safe rectangle).
+- **A resized control grows about its anchor point.**
+- **Moves are stored unmirrored,** so a mirrored control dragged right moves right, and un-mirroring puts everything back.
+- **The bytes** are text: a `touch-prefs 1 <mirror> <opacity>` line, then a `<stick|button> <id> <dx> <dy> <scale>` line per changed control. Another version number is refused.
+- **Prefs are settings, not state:** `StateHash` doesn't cover them, as it doesn't cover layouts.
+- **Look zones** can't be moved or resized; they mirror.
+
+Not built here (outside these crates, see "Needed elsewhere" in the M2 report): the host reading the window's scale factor and giving it to the viewport (`with_scale_factor`), the host passing its events through the controls, and calling `flush` before each step's frame.
+
+Tests: `tests/touch.rs` (logic through the `ActionMap`'s frames; what is drawn; hiding and fading; and two 600-step goldens, `golden_hash_of_a_scripted_two_thumb_session` and `golden_hash_of_hiding_and_fading`, placeholders until their first run; points and the 44 point check; the player's prefs, their bytes and editing). Not run.
+
 ## Saves (`storage`)
 
 **Decided** (Oct 30): Phase 1 step 7 (`DECISIONS.md`, "Saves").
@@ -115,5 +231,6 @@ Tests: `tests/save_slots.rs`. The itch.io embed device test (`docs/device-tests/
 - **Render size:** `render_scale` is the display scale capped at `max_scale`, so the render is crisp at the device pixels it covers but never larger. `render_size()` is at least 1x1. Past the cap, the render is stretched to fill `rect`, as in Meat Grinder.
 - **Coordinates:** `to_logical(x, y)` maps device pixels to logical coordinates (top-left origin, y down). Points on a bar fall outside the view and are not clamped. `length_to_logical` scales lengths, such as wheel deltas. An empty surface maps everything to 0 instead of NaN.
 - **Safe area** (track G, M1): `with_safe_area(surface, SafeArea)` takes the window's unobstructed insets in device pixels from the surface's edges and keeps, in `Viewport::safe` (logical `Insets`), the part reaching into the view past any bar, never more than the view. `safe_rect()` is where UI goes; art fills the view.
+- **Points** (track G, M2 step 5; `DECISIONS.md`, "Track G wave 2: M2 ...", sizes in points): `with_scale_factor(scale_factor)` takes the window's scale factor (device pixels per point: the browser's `devicePixelRatio`, winit's scale factor) and keeps, in `Viewport::point`, how many logical pixels a point is: `scale_factor / display_scale`. It is 1 until the host gives a factor, and stays 1 for a factor that isn't above 0 and finite or for an empty surface. Written test-first; not run. The host doesn't read the scale factor yet (engine-host, outside M2's crates).
 
-Tests: `tests/viewport.rs`, including Meat Grinder's `tests/display.test.js` cases.
+Tests: `tests/viewport.rs`, including Meat Grinder's `tests/display.test.js` cases, the safe area and points.

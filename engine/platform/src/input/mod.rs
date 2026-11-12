@@ -12,8 +12,16 @@
 //! returns the axis with the largest absolute value"); opposite keys cancel first. Sticks and
 //! triggers use Josh Sutphin's scaled radial dead zone ("Doing Thumbstick Dead Zones Right",
 //! 2013), with the output magnitude clamped to 1.
+//!
+//! **Virtual sources** (track G, M2; `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9
+//! and M13"): a button, a stick or a relative motion that something other than a device
+//! drives, by id. On-screen touch controls turn the fingers they claim into these at event
+//! time, so a game binds an action to a key, a pad button and an on-screen button alike.
+//! **Deltas** are a fourth action kind beside buttons, axes and sticks: relative motion (a look
+//! drag, or mouse motion while the pointer is locked) summed per step, in logical pixels.
 
 mod keys;
+pub mod touch;
 
 pub use keys::Key;
 
@@ -108,13 +116,15 @@ pub enum PointerKind {
 }
 
 /// A digital input that can drive a button action. `Mouse` also matches pens; `Touch` matches
-/// any finger.
+/// any finger the map is told about; `Virtual` is the virtual button with that id
+/// ([`InputEvent::VirtualDown`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Key(Key),
     Mouse(MouseButton),
     Touch,
     Pad(PadSlot, PadButton),
+    Virtual(u32),
 }
 
 /// What drives a one-dimensional axis action.
@@ -146,6 +156,19 @@ pub enum StickSource {
         stick: Stick,
         dead_zone: f64,
     },
+    /// The virtual stick with this id ([`InputEvent::VirtualStick`]), taken as given: whatever
+    /// drives it applies its own dead zone.
+    Virtual(u32),
+}
+
+/// What drives a delta action: relative motion, summed per step, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DeltaSource {
+    /// The virtual delta with this id ([`InputEvent::VirtualDelta`]), such as a look drag.
+    Virtual(u32),
+    /// Mouse motion reported as [`InputEvent::MouseMotion`], which the host sends while the
+    /// pointer is locked (mouse look).
+    MouseMotion,
 }
 
 /// What the window host reports, already in engine terms and logical coordinates.
@@ -203,6 +226,43 @@ pub enum InputEvent {
         pad: u32,
     },
     FocusLost,
+    /// A virtual button went down.
+    VirtualDown {
+        id: u32,
+    },
+    /// A virtual button came up.
+    VirtualUp {
+        id: u32,
+    },
+    /// A virtual stick's value now; it stays until the next one. Longer than 1 is scaled to
+    /// length 1, and a value that isn't finite counts as (0, 0).
+    VirtualStick {
+        id: u32,
+        x: f64,
+        y: f64,
+    },
+    /// Relative motion from a virtual source, in logical pixels; it adds to the step's total.
+    VirtualDelta {
+        id: u32,
+        dx: f64,
+        dy: f64,
+    },
+    /// A tap from a virtual source (a short, still touch in a look zone), where it landed.
+    VirtualTap {
+        id: u32,
+        x: f64,
+        y: f64,
+    },
+    /// Relative mouse motion in logical pixels, sent while the pointer is locked.
+    MouseMotion {
+        dx: f64,
+        dy: f64,
+    },
+    /// The player used `device` in a way no other event shows: on-screen controls send it for
+    /// the fingers they claim, whose pointer events never reach the map.
+    DeviceUsed {
+        device: Device,
+    },
 }
 
 /// A button action during one step.
@@ -250,6 +310,15 @@ pub struct PointerPress {
     pub down: bool,
 }
 
+/// A tap reported by a virtual source during a step ([`InputEvent::VirtualTap`]): which source,
+/// and where in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tap {
+    pub id: u32,
+    pub x: f64,
+    pub y: f64,
+}
+
 /// A pointer the host knows about. `buttons` has bit `MouseButton as u8` set per held button.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pointer {
@@ -270,6 +339,8 @@ pub struct InputFrame<A> {
     wheel: (f64, f64),
     pointer_presses: Vec<PointerPress>,
     last_device: Option<Device>,
+    deltas: Vec<(A, (f64, f64))>,
+    taps: Vec<Tap>,
 }
 
 fn lookup<A: Ord, V: Copy>(list: &[(A, V)], action: A) -> Option<V> {
@@ -304,6 +375,17 @@ impl<A: Copy + Ord> InputFrame<A> {
     /// A stick action, with length at most 1; (0, 0) if unbound.
     pub fn stick(&self, action: A) -> (f64, f64) {
         lookup(&self.sticks, action).unwrap_or((0.0, 0.0))
+    }
+
+    /// A delta action: the relative motion of its sources during the step, added together, in
+    /// logical pixels; (0, 0) if unbound.
+    pub fn delta(&self, action: A) -> (f64, f64) {
+        lookup(&self.deltas, action).unwrap_or((0.0, 0.0))
+    }
+
+    /// Taps reported by virtual sources during the step, in order.
+    pub fn taps(&self) -> &[Tap] {
+        &self.taps
     }
 
     /// Every known pointer, by id.
@@ -355,6 +437,14 @@ impl StateHash for PointerPress {
     }
 }
 
+impl StateHash for Tap {
+    fn hash_state(&self, hasher: &mut StateHasher) {
+        self.id.hash_state(hasher);
+        self.x.hash_state(hasher);
+        self.y.hash_state(hasher);
+    }
+}
+
 impl StateHash for Pointer {
     fn hash_state(&self, hasher: &mut StateHasher) {
         self.id.hash_state(hasher);
@@ -378,6 +468,8 @@ impl<A: StateHash> StateHash for InputFrame<A> {
             Some(d) => d as u8 + 1,
         };
         device.hash_state(hasher);
+        self.deltas.hash_state(hasher);
+        self.taps.hash_state(hasher);
     }
 }
 
@@ -413,6 +505,7 @@ enum Source {
         button: MouseButton,
     },
     Pad(u32, PadButton),
+    Virtual(u32),
 }
 
 impl Button {
@@ -424,6 +517,7 @@ impl Button {
             }
             (Button::Touch, Source::Pointer { kind, .. }) => kind == PointerKind::Touch,
             (Button::Pad(slot, b), Source::Pad(pad, button)) => slot.accepts(pad) && b == button,
+            (Button::Virtual(id), Source::Virtual(s)) => id == s,
             _ => false,
         }
     }
@@ -449,6 +543,12 @@ pub struct ActionMap<A> {
     counts: BTreeMap<A, (u32, u32)>,
     pointer_presses: Vec<PointerPress>,
     last_device: Option<Device>,
+    deltas: Vec<(A, DeltaSource)>,
+    /// Virtual sticks away from rest, already clamped to length 1.
+    virtual_sticks: BTreeMap<u32, (f64, f64)>,
+    /// Motion since the last step, per delta source.
+    motion: BTreeMap<DeltaSource, (f64, f64)>,
+    taps: Vec<Tap>,
 }
 
 impl<A: Copy + Ord> Default for ActionMap<A> {
@@ -470,6 +570,10 @@ impl<A: Copy + Ord> ActionMap<A> {
             counts: BTreeMap::new(),
             pointer_presses: Vec::new(),
             last_device: None,
+            deltas: Vec::new(),
+            virtual_sticks: BTreeMap::new(),
+            motion: BTreeMap::new(),
+            taps: Vec::new(),
         }
     }
 
@@ -492,6 +596,23 @@ impl<A: Copy + Ord> ActionMap<A> {
             check_dead_zone(dead_zone);
         }
         self.sticks.push((action, source));
+    }
+
+    /// Adds `source` to the delta action `action`. An action's sources add together; the same
+    /// source bound twice counts once.
+    pub fn bind_delta(&mut self, action: A, source: DeltaSource) {
+        if !self.deltas.contains(&(action, source)) {
+            self.deltas.push((action, source));
+        }
+    }
+
+    /// Adds motion to a delta source's total for the step; motion that isn't finite is dropped.
+    fn add_motion(&mut self, source: DeltaSource, dx: f64, dy: f64) {
+        if dx.is_finite() && dy.is_finite() {
+            let total = self.motion.entry(source).or_insert((0.0, 0.0));
+            total.0 += dx;
+            total.1 += dy;
+        }
     }
 
     /// Applies one host event.
@@ -589,7 +710,28 @@ impl<A: Copy + Ord> ActionMap<A> {
                     pointer.buttons = 0;
                 }
                 self.pad_axes.clear();
+                self.virtual_sticks.clear();
+                // Motion from before the blur isn't played when the game returns.
+                self.motion.clear();
             }
+            InputEvent::VirtualDown { id } => self.press(Source::Virtual(id)),
+            InputEvent::VirtualUp { id } => self.release(Source::Virtual(id)),
+            InputEvent::VirtualStick { id, x, y } => {
+                let (x, y) = unit_clamped(x, y);
+                if x == 0.0 && y == 0.0 {
+                    self.virtual_sticks.remove(&id);
+                } else {
+                    self.virtual_sticks.insert(id, (x, y));
+                }
+            }
+            InputEvent::VirtualDelta { id, dx, dy } => {
+                self.add_motion(DeltaSource::Virtual(id), dx, dy);
+            }
+            InputEvent::VirtualTap { id, x, y } => self.taps.push(Tap { id, x, y }),
+            InputEvent::MouseMotion { dx, dy } => {
+                self.add_motion(DeltaSource::MouseMotion, dx, dy);
+            }
+            InputEvent::DeviceUsed { .. } => {}
         }
     }
 
@@ -640,6 +782,20 @@ impl<A: Copy + Ord> ActionMap<A> {
             sticks.push((action, best));
         }
 
+        let mut deltas = Vec::new();
+        for action in unique(&self.deltas) {
+            let mut total = (0.0_f64, 0.0_f64);
+            for &(a, source) in &self.deltas {
+                if a == action
+                    && let Some(&(dx, dy)) = self.motion.get(&source)
+                {
+                    total.0 += dx;
+                    total.1 += dy;
+                }
+            }
+            deltas.push((action, total));
+        }
+
         let frame = InputFrame {
             buttons,
             axes,
@@ -648,27 +804,20 @@ impl<A: Copy + Ord> ActionMap<A> {
             wheel: self.wheel,
             pointer_presses: std::mem::take(&mut self.pointer_presses),
             last_device: self.last_device,
+            deltas,
+            taps: std::mem::take(&mut self.taps),
         };
         self.counts.clear();
         self.wheel = (0.0, 0.0);
+        self.motion.clear();
         frame
     }
 
     /// Notes the device of an event that uses one (not releases).
     fn note_device(&mut self, event: InputEvent) {
-        let device = match event {
-            InputEvent::KeyDown { .. } => Device::Keyboard,
-            InputEvent::PointerMoved { kind, .. } | InputEvent::PointerDown { kind, .. } => {
-                Device::of(kind)
-            }
-            InputEvent::Wheel { .. } => Device::Mouse,
-            InputEvent::PadButtonDown { .. } => Device::Gamepad,
-            InputEvent::PadAxisMoved { value, .. } if value.abs() > DEFAULT_DEAD_ZONE => {
-                Device::Gamepad
-            }
-            _ => return,
-        };
-        self.last_device = Some(device);
+        if let Some(device) = device_of(event) {
+            self.last_device = Some(device);
+        }
     }
 
     fn place_pointer(&mut self, id: u64, kind: PointerKind, x: f64, y: f64) -> &mut Pointer {
@@ -779,7 +928,42 @@ impl<A: Copy + Ord> ActionMap<A> {
                 }
                 best
             }
+            StickSource::Virtual(id) => self.virtual_sticks.get(&id).copied().unwrap_or((0.0, 0.0)),
         }
+    }
+}
+
+/// The device an event shows the player using, if it shows one: a key or pad button pressed, a
+/// pointer moved or pressed, the wheel turned, the locked mouse moved, a pad stick pushed past
+/// [`DEFAULT_DEAD_ZONE`], or an [`InputEvent::DeviceUsed`]. Releases don't count, and virtual
+/// sources name no device themselves.
+pub(crate) fn device_of(event: InputEvent) -> Option<Device> {
+    match event {
+        InputEvent::KeyDown { .. } => Some(Device::Keyboard),
+        InputEvent::PointerMoved { kind, .. } | InputEvent::PointerDown { kind, .. } => {
+            Some(Device::of(kind))
+        }
+        InputEvent::Wheel { .. } | InputEvent::MouseMotion { .. } => Some(Device::Mouse),
+        InputEvent::PadButtonDown { .. } => Some(Device::Gamepad),
+        InputEvent::PadAxisMoved { value, .. } if value.abs() > DEFAULT_DEAD_ZONE => {
+            Some(Device::Gamepad)
+        }
+        InputEvent::DeviceUsed { device } => Some(device),
+        _ => None,
+    }
+}
+
+/// A stick value with length at most 1 (longer is scaled down, keeping its direction); (0, 0)
+/// if either part isn't finite.
+fn unit_clamped(x: f64, y: f64) -> (f64, f64) {
+    if !x.is_finite() || !y.is_finite() {
+        return (0.0, 0.0);
+    }
+    let length = sqrt(x * x + y * y);
+    if length > 1.0 {
+        (x / length, y / length)
+    } else {
+        (x, y)
     }
 }
 

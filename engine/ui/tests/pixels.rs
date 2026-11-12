@@ -190,3 +190,149 @@ fn the_loading_screen_after_a_failure_shows_retry() {
         &LOADING_FAILED,
     );
 }
+
+// On-screen touch controls (track G, M2 step 3): the sample layout mid-play (the stick held and
+// pushed, Fire pressed) at 16:9, and at 19.5:9 with safe-area insets.
+
+/// GOLDEN: record on first run.
+const TOUCH_16_9: [(Rasterizer, u64); 2] = [(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)];
+/// GOLDEN: record on first run.
+const TOUCH_19_5_9: [(Rasterizer, u64); 2] = [(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)];
+
+fn check_touch(
+    test: &str,
+    size: (u32, u32),
+    safe: engine_platform::input::touch::Area,
+    goldens: &[(Rasterizer, u64)],
+) {
+    let (scene, fire) = touch_scene(size, safe);
+    for r in native_rasterizers() {
+        let gpu = gpu(r).unwrap_or_else(|e| panic!("{e}"));
+        let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+        renderer.set_hdr(&gpu, false).unwrap();
+        let mut atlas = engine_render::atlas::AtlasBuilder::new(0);
+        atlas.add(ATLAS, atlas_rgba());
+        renderer.load_atlas(&gpu, &atlas).unwrap();
+        let target = Target::new(&gpu, size);
+        let logical = (size.0 as f64, size.1 as f64);
+        let background = Color::srgb8(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 255);
+        renderer.render(
+            &gpu,
+            &scene.frame(1.0, logical),
+            logical,
+            &target,
+            background,
+        );
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        // Never record a golden from a blank render: the top-left corner is background (only
+        // the look zone is there, which draws nothing), and Fire's middle isn't.
+        let pixel = |x: u32, y: u32| {
+            let i = ((y * size.0 + x) * 4) as usize;
+            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+        };
+        assert_eq!(pixel(0, 0), BACKGROUND);
+        assert_ne!(pixel(fire.0 as u32, fire.1 as u32), BACKGROUND);
+        assert_pixels(test, r, size, &rgba, goldens);
+    }
+}
+
+#[test]
+fn touch_controls_at_16_9() {
+    let safe = engine_platform::input::touch::Area::new(0.0, 0.0, 320.0, 180.0);
+    check_touch("ui-touch-16-9", (320, 180), safe, &TOUCH_16_9);
+}
+
+#[test]
+fn touch_controls_at_19_5_9_inside_the_safe_area() {
+    // A notch on the left, the same margin on the right, and a home bar below.
+    let safe = engine_platform::input::touch::Area::new(20.0, 0.0, 350.0, 170.0);
+    check_touch("ui-touch-19-5-9", (390, 180), safe, &TOUCH_19_5_9);
+}
+
+// The controls' edit screen (track G, M2 step 6): the sample controls over a 640x360 view with
+// the edit panel open and Fire selected.
+
+/// GOLDEN: record on first run.
+const TOUCH_EDIT: [(Rasterizer, u64); 2] = [(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)];
+
+#[test]
+fn the_touch_edit_screen_with_a_control_selected() {
+    use engine_platform::input::touch::Area;
+    use engine_ui::touch::{TouchDraw, TouchEditor};
+    let size = (640u32, 360u32);
+    let logical = (size.0 as f64, size.1 as f64);
+    let mut ui = ui_with(UiSettings::DEFAULT);
+    let area = Rect::new(0.0, 0.0, logical.0, logical.1);
+    ui.set_area(area, area);
+    let view = Area::new(0.0, 0.0, logical.0, logical.1);
+    let mut controls = touch_controls(view, view);
+    let mut editor = TouchEditor::new(&mut ui, &edit_look(), &EDIT_TEXT);
+    editor.open(&mut ui, &mut controls);
+    let fonts = fonts();
+    let mut map = map();
+    let mut scene = Scene::new();
+    let mut draw = TouchDraw::new(touch_look(), 50);
+    let mut texts = TextChanges::default();
+    let fire = controls.area(1).unwrap().center();
+    // A click on Fire selects it; a step later the frame sits on it.
+    let script: [&[engine_platform::input::InputEvent]; 4] = [
+        &[],
+        &[mouse_down(fire.0, fire.1)],
+        &[mouse_up(fire.0, fire.1)],
+        &[],
+    ];
+    for events in script {
+        scene.begin_step();
+        for &event in events {
+            controls.feed(event, &mut map);
+        }
+        let frame = map.take_step();
+        let ui_events = ui.step(&frame, &BINDINGS, &fonts);
+        controls.step();
+        editor.step(&mut ui, &ui_events, &frame, &mut controls);
+        draw.sync(&mut scene, &controls);
+        texts.set.extend(ui.sync(&mut scene, &fonts).set);
+    }
+    assert_eq!(editor.selected(), Some(1));
+    assert!(ui.is_shown(editor.highlight));
+    assert!(
+        ui.overflows(&fonts).is_empty(),
+        "{:?}",
+        ui.overflows(&fonts)
+    );
+    for r in native_rasterizers() {
+        let gpu = gpu(r).unwrap_or_else(|e| panic!("{e}"));
+        let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+        renderer.set_hdr(&gpu, false).unwrap();
+        let mut atlas = engine_render::atlas::AtlasBuilder::new(0);
+        atlas.add(ATLAS, atlas_rgba());
+        renderer.load_atlas(&gpu, &atlas).unwrap();
+        let page = engine_render::image::Image::decode_png(PAGE).unwrap();
+        renderer
+            .add_font(&gpu, NOTO, Font::parse(METRICS).unwrap(), &[page])
+            .unwrap();
+        for (id, spec) in &texts.set {
+            renderer.set_text(*id, spec.clone()).unwrap();
+        }
+        let target = Target::new(&gpu, size);
+        let background = Color::srgb8(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 255);
+        renderer.render(
+            &gpu,
+            &scene.frame(1.0, logical),
+            logical,
+            &target,
+            background,
+        );
+        let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+        // Never record a golden from a blank render: the top-left corner is background, and
+        // the panel (top centre) and Fire aren't.
+        let pixel = |x: u32, y: u32| {
+            let i = ((y * size.0 + x) * 4) as usize;
+            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+        };
+        assert_eq!(pixel(0, 0), BACKGROUND);
+        assert_ne!(pixel(size.0 / 2, 5), BACKGROUND);
+        assert_ne!(pixel(fire.0 as u32, fire.1 as u32), BACKGROUND);
+        assert_pixels("ui-touch-edit", r, size, &rgba, &TOUCH_EDIT);
+    }
+}

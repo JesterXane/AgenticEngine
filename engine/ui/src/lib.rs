@@ -17,6 +17,7 @@ pub mod modal;
 pub mod slot_screen;
 mod spec;
 mod style;
+pub mod touch;
 mod ui;
 
 pub use draw::TextChanges;

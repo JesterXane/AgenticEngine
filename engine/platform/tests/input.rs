@@ -653,6 +653,10 @@ fn golden_hash_of_a_scripted_session() {
             dead_zone: 0.1,
         },
     );
+    map.bind_button(Act::Fire, Button::Virtual(1));
+    map.bind_stick(Act::Move, StickSource::Virtual(2));
+    map.bind_delta(Act::Aim, DeltaSource::Virtual(3));
+    map.bind_delta(Act::Aim, DeltaSource::MouseMotion);
     let mut frames = Vec::new();
     for step in 0..600u32 {
         let t = step as f64 / 600.0;
@@ -676,10 +680,43 @@ fn golden_hash_of_a_scripted_session() {
         if step % 50 == 10 {
             events.push(touch_down(100 + step as u64));
         }
+        // Virtual sources, deltas and taps (track G, M2 step 1).
+        if step % 11 == 0 {
+            events.push(VirtualDown { id: 1 });
+        }
+        if step % 11 == 5 {
+            events.push(VirtualUp { id: 1 });
+        }
+        events.push(VirtualStick {
+            id: 2,
+            x: 1.0 - t,
+            y: t * 0.5,
+        });
+        events.push(VirtualDelta {
+            id: 3,
+            dx: t * 3.0,
+            dy: -t,
+        });
+        if step % 9 == 4 {
+            events.push(MouseMotion { dx: 2.0, dy: t });
+        }
+        if step % 40 == 20 {
+            events.push(VirtualTap {
+                id: 3,
+                x: t * 640.0,
+                y: 100.0,
+            });
+            events.push(DeviceUsed {
+                device: Device::Touch,
+            });
+        }
         frames.push(feed(&mut map, &events));
     }
     let actual = state_hash(&frames);
-    // GOLDEN: re-record on first run (input gained last-device and press/release, Nov 9)
+    // GOLDEN: re-record on first run. The input frame gained last-device and press/release on
+    // Nov 9 (M1), and deltas and taps on Nov 11 (M2 step 1: every frame now also hashes its
+    // delta and tap lists, and this script gained virtual buttons, a virtual stick, deltas,
+    // mouse motion and taps). It has not been recorded since either change.
     assert_eq!(actual, 0, "actual: {actual:#018x}");
 }
 
@@ -895,5 +932,386 @@ fn frames_hash_their_last_device_and_presses() {
         state_hash(&a.take_step()),
         state_hash(&b.take_step()),
         "the same presses in the same order"
+    );
+}
+
+// Virtual sources, the delta kind and taps (track G, M2 step 1; `DECISIONS.md`, "Track G wave
+// 2: M2, M5, M6 rest, M7, M9 and M13": virtual sources at event time, and a delta action kind
+// shared with mouse look). On-screen controls (`input::touch`) feed these events.
+
+const FIRE: u32 = 1;
+const STICK: u32 = 2;
+const LOOK: u32 = 3;
+
+fn v_down(id: u32) -> InputEvent {
+    VirtualDown { id }
+}
+fn v_up(id: u32) -> InputEvent {
+    VirtualUp { id }
+}
+fn v_stick(id: u32, x: f64, y: f64) -> InputEvent {
+    VirtualStick { id, x, y }
+}
+fn v_delta(id: u32, dx: f64, dy: f64) -> InputEvent {
+    VirtualDelta { id, dx, dy }
+}
+
+/// Fire on a key, a pad button and a virtual button; Move on a pad stick and a virtual stick;
+/// Aim (a delta) on a virtual drag and mouse motion.
+fn virtual_map() -> ActionMap<Act> {
+    let mut map = ActionMap::new();
+    map.bind_button(Act::Fire, Button::Key(KeyF));
+    map.bind_button(Act::Fire, Button::Pad(PadSlot::Any, PadButton::South));
+    map.bind_button(Act::Fire, Button::Virtual(FIRE));
+    map.bind_stick(
+        Act::Move,
+        StickSource::Pad {
+            slot: PadSlot::Any,
+            stick: Stick::Left,
+            dead_zone: 0.0,
+        },
+    );
+    map.bind_stick(Act::Move, StickSource::Virtual(STICK));
+    map.bind_delta(Act::Aim, DeltaSource::Virtual(LOOK));
+    map.bind_delta(Act::Aim, DeltaSource::MouseMotion);
+    map
+}
+
+#[test]
+fn virtual_presses_count_like_keys() {
+    let mut map = virtual_map();
+    let frame = feed(&mut map, &[v_down(FIRE)]);
+    assert_eq!(
+        frame.button(Act::Fire),
+        ButtonState {
+            held: true,
+            presses: 1,
+            releases: 0
+        }
+    );
+    // Held across steps without counting again, and a second down of a held source is nothing.
+    let frame = feed(&mut map, &[v_down(FIRE)]);
+    assert_eq!(
+        frame.button(Act::Fire),
+        ButtonState {
+            held: true,
+            presses: 0,
+            releases: 0
+        }
+    );
+    let frame = feed(&mut map, &[v_up(FIRE)]);
+    assert_eq!(
+        frame.button(Act::Fire),
+        ButtonState {
+            held: false,
+            presses: 0,
+            releases: 1
+        }
+    );
+    // A press and release inside one step still counts.
+    let frame = feed(&mut map, &[v_down(FIRE), v_up(FIRE)]);
+    assert_eq!(
+        frame.button(Act::Fire),
+        ButtonState {
+            held: false,
+            presses: 1,
+            releases: 1
+        }
+    );
+}
+
+#[test]
+fn another_virtual_id_does_nothing() {
+    let mut map = virtual_map();
+    let frame = feed(
+        &mut map,
+        &[v_down(99), v_stick(98, 1.0, 0.0), v_delta(97, 5.0, 5.0)],
+    );
+    assert_eq!(frame.button(Act::Fire), ButtonState::default());
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.0));
+    assert_eq!(frame.delta(Act::Aim), (0.0, 0.0));
+}
+
+#[test]
+fn a_virtual_button_and_a_key_hold_until_both_release() {
+    let mut map = virtual_map();
+    assert_eq!(
+        feed(&mut map, &[down(KeyF), v_down(FIRE)]).presses(Act::Fire),
+        2
+    );
+    assert!(feed(&mut map, &[up(KeyF)]).held(Act::Fire));
+    assert!(!feed(&mut map, &[v_up(FIRE)]).held(Act::Fire));
+}
+
+#[test]
+fn virtual_buttons_drive_key_pair_axes_and_key_sticks() {
+    let mut map = ActionMap::new();
+    map.bind_axis(
+        Act::Throttle,
+        AxisSource::Keys {
+            negative: Button::Virtual(10),
+            positive: Button::Virtual(11),
+        },
+    );
+    map.bind_stick(
+        Act::Move,
+        StickSource::Keys {
+            left: Button::Virtual(20),
+            right: Button::Virtual(21),
+            up: Button::Virtual(22),
+            down: Button::Virtual(23),
+        },
+    );
+    let frame = feed(&mut map, &[v_down(11), v_down(21)]);
+    assert_eq!(frame.axis(Act::Throttle), 1.0);
+    assert_eq!(frame.stick(Act::Move), (1.0, 0.0));
+    let frame = feed(&mut map, &[v_down(10), v_up(21), v_down(22)]);
+    assert_eq!(frame.axis(Act::Throttle), 0.0, "opposites cancel");
+    assert_eq!(frame.stick(Act::Move), (0.0, -1.0));
+}
+
+#[test]
+fn a_virtual_stick_keeps_its_value_until_it_changes() {
+    let mut map = virtual_map();
+    assert_eq!(
+        feed(&mut map, &[v_stick(STICK, 0.5, -0.25)]).stick(Act::Move),
+        (0.5, -0.25)
+    );
+    assert_eq!(feed(&mut map, &[]).stick(Act::Move), (0.5, -0.25));
+    assert_eq!(
+        feed(&mut map, &[v_stick(STICK, 0.0, 0.0)]).stick(Act::Move),
+        (0.0, 0.0)
+    );
+}
+
+#[test]
+fn the_largest_stick_wins_across_virtual_and_pad() {
+    let mut map = virtual_map();
+    let frame = feed(
+        &mut map,
+        &[pad_axis(0, PadAxis::LeftX, 0.5), v_stick(STICK, 0.0, 0.75)],
+    );
+    assert_eq!(
+        frame.stick(Act::Move),
+        (0.0, 0.75),
+        "the virtual stick is further"
+    );
+    let frame = feed(&mut map, &[pad_axis(0, PadAxis::LeftX, -1.0)]);
+    assert_eq!(frame.stick(Act::Move), (-1.0, 0.0), "now the pad is");
+    let frame = feed(&mut map, &[pad_axis(0, PadAxis::LeftX, 0.0)]);
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.75));
+}
+
+#[test]
+fn a_virtual_stick_is_clamped_to_length_1_and_bad_values_are_zero() {
+    let mut map = virtual_map();
+    let (x, y) = feed(&mut map, &[v_stick(STICK, 3.0, 4.0)]).stick(Act::Move);
+    assert!(
+        (x - 0.6).abs() < 1e-15 && (y - 0.8).abs() < 1e-15,
+        "{x}, {y}"
+    );
+    for (x, y) in [(f64::NAN, 0.0), (0.0, f64::INFINITY)] {
+        assert_eq!(
+            feed(&mut map, &[v_stick(STICK, x, y)]).stick(Act::Move),
+            (0.0, 0.0)
+        );
+    }
+}
+
+#[test]
+fn deltas_sum_within_a_step_and_restart_each_step() {
+    let mut map = virtual_map();
+    let frame = feed(
+        &mut map,
+        &[v_delta(LOOK, 3.0, -1.0), v_delta(LOOK, 2.0, 0.5)],
+    );
+    assert_eq!(frame.delta(Act::Aim), (5.0, -0.5));
+    assert_eq!(
+        map.take_step().delta(Act::Aim),
+        (0.0, 0.0),
+        "each step has its own"
+    );
+}
+
+#[test]
+fn deltas_from_different_sources_add() {
+    let mut map = virtual_map();
+    let frame = feed(
+        &mut map,
+        &[v_delta(LOOK, 3.0, 1.0), MouseMotion { dx: -1.0, dy: 4.0 }],
+    );
+    assert_eq!(frame.delta(Act::Aim), (2.0, 5.0));
+}
+
+#[test]
+fn a_delta_source_bound_twice_to_an_action_counts_once() {
+    let mut map = virtual_map();
+    map.bind_delta(Act::Aim, DeltaSource::Virtual(LOOK));
+    assert_eq!(
+        feed(&mut map, &[v_delta(LOOK, 3.0, 1.0)]).delta(Act::Aim),
+        (3.0, 1.0)
+    );
+}
+
+#[test]
+fn one_delta_source_can_drive_two_actions() {
+    let mut map = virtual_map();
+    map.bind_delta(Act::Throttle, DeltaSource::Virtual(LOOK));
+    let frame = feed(&mut map, &[v_delta(LOOK, 3.0, 1.0)]);
+    assert_eq!(frame.delta(Act::Aim), (3.0, 1.0));
+    assert_eq!(frame.delta(Act::Throttle), (3.0, 1.0));
+}
+
+#[test]
+fn an_unbound_delta_reads_zero_and_bad_deltas_are_dropped() {
+    let mut map = virtual_map();
+    assert_eq!(map.take_step().delta(Act::Jump), (0.0, 0.0));
+    let frame = feed(
+        &mut map,
+        &[
+            v_delta(LOOK, f64::NAN, 1.0),
+            v_delta(LOOK, 1.0, 1.0),
+            MouseMotion {
+                dx: f64::INFINITY,
+                dy: 0.0,
+            },
+        ],
+    );
+    assert_eq!(frame.delta(Act::Aim), (1.0, 1.0));
+}
+
+#[test]
+fn focus_loss_releases_virtual_sources() {
+    let mut map = virtual_map();
+    feed(&mut map, &[v_down(FIRE), v_stick(STICK, 1.0, 0.0)]);
+    let frame = feed(
+        &mut map,
+        &[
+            v_delta(LOOK, 9.0, 9.0),
+            MouseMotion { dx: 1.0, dy: 1.0 },
+            FocusLost,
+        ],
+    );
+    assert_eq!(
+        frame.button(Act::Fire),
+        ButtonState {
+            held: false,
+            presses: 0,
+            releases: 1
+        }
+    );
+    assert_eq!(frame.stick(Act::Move), (0.0, 0.0));
+    assert_eq!(
+        frame.delta(Act::Aim),
+        (0.0, 0.0),
+        "motion from before the blur is dropped, not played on return"
+    );
+    // The control is still held on screen after the blur; pressing it again is a new press.
+    let frame = feed(&mut map, &[v_down(FIRE)]);
+    assert_eq!(frame.presses(Act::Fire), 1);
+}
+
+#[test]
+fn virtual_sources_name_no_device_and_device_used_does() {
+    let mut map = virtual_map();
+    feed(&mut map, &[down(KeyF)]);
+    let frame = feed(
+        &mut map,
+        &[
+            v_down(FIRE),
+            v_stick(STICK, 1.0, 0.0),
+            v_delta(LOOK, 1.0, 1.0),
+            VirtualTap {
+                id: LOOK,
+                x: 1.0,
+                y: 1.0,
+            },
+        ],
+    );
+    assert_eq!(
+        frame.last_device(),
+        Some(Device::Keyboard),
+        "whatever feeds a virtual source says which device it was"
+    );
+    let used = DeviceUsed {
+        device: Device::Touch,
+    };
+    assert_eq!(feed(&mut map, &[used]).last_device(), Some(Device::Touch));
+    let motion = MouseMotion { dx: 1.0, dy: 0.0 };
+    assert_eq!(feed(&mut map, &[motion]).last_device(), Some(Device::Mouse));
+}
+
+#[test]
+fn taps_are_listed_in_order_for_their_step() {
+    let mut map = virtual_map();
+    let frame = feed(
+        &mut map,
+        &[
+            VirtualTap {
+                id: LOOK,
+                x: 10.0,
+                y: 20.0,
+            },
+            VirtualTap {
+                id: 7,
+                x: 30.0,
+                y: 40.0,
+            },
+        ],
+    );
+    assert_eq!(
+        frame.taps(),
+        [
+            Tap {
+                id: LOOK,
+                x: 10.0,
+                y: 20.0
+            },
+            Tap {
+                id: 7,
+                x: 30.0,
+                y: 40.0
+            },
+        ]
+    );
+    assert!(map.take_step().taps().is_empty(), "each step has its own");
+}
+
+#[test]
+fn frames_hash_their_deltas_and_taps() {
+    let mut a = virtual_map();
+    let mut b = virtual_map();
+    a.handle(v_delta(LOOK, 1.0, 0.0));
+    b.handle(v_delta(LOOK, 2.0, 0.0));
+    assert_ne!(state_hash(&a.take_step()), state_hash(&b.take_step()));
+    a.handle(VirtualTap {
+        id: LOOK,
+        x: 1.0,
+        y: 2.0,
+    });
+    assert_ne!(state_hash(&a.take_step()), state_hash(&b.take_step()));
+    assert_eq!(state_hash(&a.take_step()), state_hash(&b.take_step()));
+}
+
+#[test]
+fn nothing_virtual_is_a_finger() {
+    let mut map = meat_grinder();
+    let frame = feed(
+        &mut map,
+        &[
+            v_down(FIRE),
+            VirtualTap {
+                id: LOOK,
+                x: 1.0,
+                y: 2.0,
+            },
+        ],
+    );
+    assert!(frame.pointer_presses().is_empty());
+    assert!(frame.pointers().is_empty());
+    assert_eq!(
+        frame.button(Act::Jump),
+        ButtonState::default(),
+        "Jump is bound to Touch, which a virtual source never matches"
     );
 }
