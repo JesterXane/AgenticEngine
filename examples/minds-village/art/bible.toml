@@ -2,8 +2,8 @@
 # DECISIONS.md, 2026-11-12, "Living Minds showcase, its art and its pace": the owner chose a copy
 # of the game's bible, kept beside the showcase, so the showcase village looks like the game).
 # Copied on 2026-11-12 from harvest-1621's art/bible.toml at its commit 0110df4; everything below
-# this header is that file from its fifth line on, unchanged but for one addition, the class
-# `figure`, which is marked where it stands. It can drift from the game's. Its
+# this header is that file from its fifth line on, unchanged but for two additions, each marked where it
+# stands: the class `figure`, and four greens in the palette. It can drift from the game's. Its
 # exemplars are not copied: the asset commands read them from the game's folder with
 # --exemplars ("Living Minds showcase art, the follow-ups").
 format = 1
@@ -147,6 +147,47 @@ check = "exact"
 decided = "2026-11-12"
 decision = "Track G, harvest-1621's palette approved"
 rationale = "Measured from the keeps: 12.5% of their pixels, most in kettle, woods, deer."
+
+# Not in the game's bible: four greens for the showcase's green and orchard (AgenticEngine
+# DECISIONS.md, 2026-11-12, "Living Minds showcase, the greens added to its palette"). Measured
+# from the 26 variants of those two regions: the pixels the fourteen colours above don't reach,
+# clustered in OKLab. All approved by the owner. Names are the builder's.
+
+[[palette.color]]
+id = "dark-moss"
+value = "#374222"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Living Minds showcase, the greens added to its palette"
+rationale = "Measured from the green and orchard variants: 14.2% of their pixels outside the game's palette."
+
+[[palette.color]]
+id = "olive"
+value = "#6b783d"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Living Minds showcase, the greens added to its palette"
+rationale = "Measured from the green and orchard variants: 26.4% of their pixels outside the game's palette."
+
+[[palette.color]]
+id = "sage"
+value = "#9ea95a"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Living Minds showcase, the greens added to its palette"
+rationale = "Measured from the green and orchard variants: 32.1% of their pixels outside the game's palette."
+
+[[palette.color]]
+id = "pale-leaf"
+value = "#cdd78c"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Living Minds showcase, the greens added to its palette"
+rationale = "Measured from the green and orchard variants: 26.2% of their pixels outside the game's palette."
 
 [line_shape]
 line_weight = { status = "pending", check = "geometry" }

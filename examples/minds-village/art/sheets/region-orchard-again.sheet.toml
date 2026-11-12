@@ -1,0 +1,11 @@
+# The Living Minds showcase: the orchard again, after four greens were added to the palette
+# (AgenticEngine DECISIONS.md, 2026-11-12, "Living Minds showcase, the greens added to its
+# palette"). Its first sheet showed these variants as failing; a keep here makes a master.
+format = 1
+id = "region-orchard-again"
+title = "Fear at the mill: the orchard, again"
+blind = false
+score_only = false
+recipes = [
+  "region-orchard",
+]
