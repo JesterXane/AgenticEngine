@@ -375,9 +375,9 @@ fn scripted() -> u64 {
     hasher.finish()
 }
 
-// GOLDEN: record on first run (natively; the WebAssembly build must match until they first
+// GOLDEN: recorded natively 2026-11-12 (the WebAssembly build must match until they first
 // diverge, `DECISIONS.md`, Nov 4).
-const POSE_GOLDEN: u64 = 0;
+const POSE_GOLDEN: u64 = 0xf89f3c0999a54d02;
 
 #[test]
 fn a_walk_and_look_matches_its_golden_hash() {

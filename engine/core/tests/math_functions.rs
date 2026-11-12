@@ -237,7 +237,7 @@ fn expm1_is_libms_and_stays_accurate_near_zero() {
     }
 }
 
-/// GOLDEN: record on first run (natively; the WebAssembly run then checks both builds agree bit
+/// GOLDEN: recorded natively 2026-11-12 (the WebAssembly run then checks both builds agree bit
 /// for bit). A hash of `expm1` over fixed sweeps.
 #[test]
 fn expm1_golden_hash_matches_on_every_target() {
@@ -245,5 +245,5 @@ fn expm1_golden_hash_matches_on_every_target() {
     inputs.extend(sweep(-1.0e-3, 1.0e-3, 50_001));
     let values: Vec<f64> = inputs.iter().map(|&x| math::expm1(x)).collect();
     let hash = state_hash(&values);
-    assert_eq!(hash, 0x0000000000000000, "actual: {hash:#018x}");
+    assert_eq!(hash, 0x9a64ce921ff38411, "actual: {hash:#018x}");
 }
