@@ -216,8 +216,33 @@ Tests (not run):
 
 - **The glue crate's wrapper components** for `Projectile` (and for the game's hurt cards): Open in `DECISIONS.md`, "Track G resumes after the ECS merge".
 - **Anything that reads M5's camera** (`View::ray`, `View::project`): M5 is not built. Cards take the camera's forward direction as a vector, and the game builds the shot's ray.
-- **Hitscan** (M9-Q9 C was kept only as a later setting), **quadratic drag**, **a wind model or field** (X-Q2 B and C), **painted zone masks** (M9-Q7 B) and **zones read from data files**.
+- **Hitscan** (M9-Q9 C was kept only as a later setting), **quadratic drag**, **a wind field** (X-Q2 C; the wind model, X-Q2 B, is "Wind" below), **painted zone masks** (M9-Q7 B) and **zones read from data files**.
 - **The demo** (design step 15, with M13): it needs runs and real renders.
+
+## Wind (`wind`)
+
+**Decided** (Nov 11): `DECISIONS.md`, "Track G, M13 wind and scent, and M13 as built". An engine helper computes one wind for the whole field from settings, a seed and the step number, with no stored state. It holds a direction for a while with a small drift, then swings to a new one over a few seconds. Every number is a setting. There are no gusts. Consumers still get a vector (Nov 9). It lives in this crate because projectiles (here) and M13's scent (`engine-behavior`, which depends on this crate) both read it; that placing was the coordinating session's, not a design decision. Written test-first; **its tests have not been run.**
+
+- **`WindSettings { prevailing, spread, min_speed, max_speed, min_hold, max_hold, swing, drift, drift_period }`** is how a place's wind behaves. The game owns it.
+    - `prevailing` is the direction the wind blows toward, an angle in radians from +x toward +y. `spread` is how far either side of it a hold may sit.
+    - `min_speed` and `max_speed` are in world units per second. Each hold draws one speed between them, and the speed changes only with a swing.
+    - `min_hold`, `max_hold` and `swing` are in simulation steps.
+    - `drift` is the most the small drift turns the wind, in radians; `drift_period` is how many steps it takes from one of its points to the next.
+- **`at(step, seed)`** returns `Wind { velocity, direction, speed, angle, swinging }`. `velocity` is the air's velocity on the plane, which is what `Projectile::launch` and `step` take as `wind` and what scent is carried along. `vector(step, seed)` returns the velocity alone.
+    - It costs a few hashes and one cosine and sine whatever the step, so a HUD can read the wind for any step, past or to come.
+    - The randomness is `hash3`, as `Spread`'s is. The angle goes through `engine_core::math`.
+- **A change of wind and a projectile:** during a swing or a drift the vector changes every step, so a projectile with drag starts a new closed-form arc each of those steps (`Trajectory::restarted`, decided in "Track G, M9 projectiles as built"). With `drift` at 0 the wind is exactly constant through a hold, and such a projectile keeps one arc for the whole hold.
+
+**Mine, not asked** (how the decided behaviour is computed):
+- **Cycles.** Time runs in cycles of `swing + (min_hold + max_hold) / 2` steps. In each cycle the wind waits a hashed number of steps, from 0 to `(max_hold - min_hold) / 2`, then swings to that cycle's hold. So a hold lasts from `min_hold` to `max_hold` steps, and the cycle a step falls in is found by one division. The cost of this: a long hold tends to be followed by a shorter one, and hold lengths cluster toward the middle of their range.
+- **A hold's direction** is `prevailing` plus an even draw within `spread` either side. A swing turns through the angles between the two holds, never the other way round the compass, so with a `spread` of `PI` it never crosses the direction opposite `prevailing`. Two holds in a row can be close together, which makes a small swing.
+- **The swing is eased** at both ends (smoothstep), in direction and in speed together.
+- **The drift** is hashed points from −1 to 1 every `drift_period` steps, eased between and scaled by `drift`. It turns the direction only, and it carries on through swings.
+- `Wind::angle` is not wrapped. Still air (a speed of 0) keeps a direction.
+- A `swing` of 0 changes the wind at once. A `drift` or `drift_period` of 0 is no drift. Holds and swing all 0 give a new wind every step.
+- Ranges given backwards (`min` above `max`) are a `debug_assert`.
+
+Tests, `tests/wind.rs` (not run): the same wind for the same step and seed, in any order of asking, out to the end of the step counter; the vector is the speed along the angle; a hold is exactly constant without drift and stays within the settings; hold lengths within their range and varied, swings exactly their length; a swing turns one way without jumping, in both directions over a run; the vector never jumps; the drift stays within its limit, moves slowly and leaves speeds and timing alone; directions and speeds vary between holds; a constant wind; still air; a swing of no steps; settings that leave no time.
 
 ## Open
 
