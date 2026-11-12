@@ -8,8 +8,11 @@
 //!
 //! - [`wav`]: RIFF WAVE files, and [`wav::Sound`], a sound's samples as channels from -1 to 1.
 //! - [`flac`]: plain FLAC streams, from RFC 9639, with every check sum verified.
+//! - [`cuts`]: syllables cut from a sung strip on its beat grid, kept as a cut list over the
+//!   master and sliced at load (3d step 9).
 //!
 //! Both read a whole file from bytes already in memory. Neither depends on anything.
 
+pub mod cuts;
 pub mod flac;
 pub mod wav;
