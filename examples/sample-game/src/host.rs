@@ -3,9 +3,9 @@
 //! sound plays its patch once the host's audio has started (3d step 10a, [`crate::audio`]).
 //! Losing focus during play pauses it, as Meat Grinder does.
 
-use crate::audio::{self, Sfx};
-use crate::{Action, Sc, Sim, VIEW, bind};
-use engine_audio::{Gain, Sender};
+use crate::audio::{self, Music, MusicEvent, Sfx};
+use crate::{Action, Sc, Sim, Sound, VIEW, bind};
+use engine_audio::{Clock, Gain, Report, Sender};
 use engine_host::{AudioInfo, AudioSetup, Config, Game, Graphics, GraphicsConfig};
 use engine_platform::input::{ActionMap, InputFrame};
 use engine_platform::viewport::{Fit, Viewport};
@@ -26,6 +26,10 @@ pub struct SampleGame {
     steps: usize,
     /// The audio commands' sender and the sound events' patches, once audio has started.
     audio: Option<(Sender, Sfx)>,
+    /// The score and its director, once audio has started (3d step 10b).
+    music: Option<Music>,
+    /// The audio clock from the last report.
+    clock: Clock,
 }
 
 impl SampleGame {
@@ -47,6 +51,39 @@ impl SampleGame {
             script: None,
             steps: 0,
             audio: None,
+            music: None,
+            clock: Clock {
+                now: 0,
+                taken: [0, 0],
+            },
+        }
+    }
+
+    /// The music director's step: `cues` from this step, and the nearest enemy's distance.
+    fn step_music(&mut self, cues: &[MusicEvent]) {
+        let (Some(music), Some((sender, sfx))) = (&mut self.music, &mut self.audio) else {
+            return;
+        };
+        let player = self.sim.player().pos;
+        let distance = self
+            .sim
+            .enemies()
+            .iter()
+            .map(|(_, (x, y))| {
+                let (dx, dy) = (x - player.0, y - player.1);
+                (dx * dx + dy * dy).sqrt()
+            })
+            .fold(f64::INFINITY, f64::min);
+        let distance = if distance.is_finite() {
+            distance as f32
+        } else {
+            audio::FAR
+        };
+        for hit in music.step(sender, cues, distance, self.clock) {
+            if hit.sound == audio::WIN_STINGER {
+                let source = sfx.source(Sound::Win, self.steps as u64);
+                sender.play(source, sfx.bus(), Gain::linear(1.0), Some(hit.at));
+            }
         }
     }
 
@@ -115,14 +152,34 @@ impl Game for SampleGame {
         Some(AudioSetup::new(audio::config()))
     }
 
-    fn audio_started(&mut self, sender: Sender, _info: AudioInfo) {
-        match audio::config()
-            .layout()
-            .map_err(|e| format!("{e:?}"))
-            .and_then(|layout| Sfx::new(&layout).map_err(|e| format!("{e:?}")))
-        {
+    fn audio_started(&mut self, sender: Sender, info: AudioInfo) {
+        let layout = match audio::config().layout() {
+            Ok(layout) => layout,
+            Err(e) => {
+                self.say(format!("audio: no mixer ({e:?})"));
+                return;
+            }
+        };
+        match Sfx::new(&layout) {
             Ok(sfx) => self.audio = Some((sender, sfx)),
-            Err(e) => self.say(format!("audio: no sound effects ({e})")),
+            Err(e) => self.say(format!("audio: no sound effects ({e:?})")),
+        }
+        // The score renders at the device's rate (48 kHz if the host didn't say).
+        let rate = info.sample_rate.unwrap_or(48_000);
+        let step = 1.0 / self.config().rate_hz as f32;
+        match Music::new(&layout, rate, step) {
+            Ok(music) => self.music = Some(music),
+            Err(e) => self.say(format!("audio: no music ({e})")),
+        }
+    }
+
+    fn audio_report(&mut self, report: &Report) {
+        if let Some(music) = &self.music {
+            let [a, b] = music.players();
+            self.clock = Clock {
+                now: report.frame,
+                taken: [report.taken(a), report.taken(b)],
+            };
         }
     }
 
@@ -144,8 +201,18 @@ impl Game for SampleGame {
         }
         self.steps += 1;
         STEPS_RUN.fetch_add(1, Ordering::Relaxed);
+        let mut cues = Vec::new();
         for sound in self.sim.drain_sounds() {
-            if let Some((sender, sfx)) = &mut self.audio {
+            match sound {
+                Sound::Hit => cues.push(MusicEvent::Hit),
+                Sound::Win => cues.push(MusicEvent::Win),
+                _ => {}
+            }
+            // With the score playing, the win jingle is its stinger, on the next bar.
+            let stinger = sound == Sound::Win && self.music.is_some();
+            if let Some((sender, sfx)) = &mut self.audio
+                && !stinger
+            {
                 // Seeded by the step, so a replay makes the same noise.
                 let source = sfx.source(sound, self.steps as u64);
                 sender.play(source, sfx.bus(), Gain::linear(1.0), None);
@@ -154,9 +221,13 @@ impl Game for SampleGame {
         }
         let scene = self.sim.top_scene();
         if scene != self.last_scene {
+            if scene == Some(Sc::Play) && self.last_scene != Some(Sc::Paused) {
+                cues.push(MusicEvent::Start);
+            }
             self.last_scene = scene;
             self.say(format!("scene {scene:?}"));
         }
+        self.step_music(&cues);
     }
 
     fn draw(&mut self, _alpha: f64, _viewport: &Viewport) {}

@@ -166,3 +166,131 @@ impl Sfx {
         }
     }
 }
+
+/// What the game tells its music director (3d step 10b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MusicEvent {
+    /// The play scene began.
+    Start,
+    /// The player lost a life.
+    Hit,
+    /// The player won: a stinger on the next bar.
+    Win,
+}
+
+/// The game's own id for the win stinger's sound, in [`Hit`](engine_audio::Hit)s.
+pub const WIN_STINGER: u32 = 0;
+
+/// Where danger starts and ends, in pixels from the nearest enemy (my tuning).
+pub const NEAR: f32 = 48.0;
+pub const FAR: f32 = 240.0;
+
+/// How dangerous a distance to the nearest enemy is: 1 at [`NEAR`] or closer, 0 at [`FAR`]
+/// or further, linear between.
+pub fn danger(distance: f32) -> f32 {
+    (1.0 - (distance - NEAR) / (FAR - NEAR)).clamp(0.0, 1.0)
+}
+
+/// The score playing: the rendered piece, a feeder and a reader for each of the two players,
+/// and the music director (3d step 10b; Q2 and Q3).
+pub struct Music {
+    director: engine_audio::Director<MusicEvent>,
+    players: [engine_audio::MusicId; 2],
+    feeders: [engine_audio::MusicFeeder; 2],
+    sources: [crate::music::PieceSource; 2],
+}
+
+/// Frames read from the piece a step at most, per player (my detail: well over a 60 Hz step's
+/// worth, so the rings refill after a stall).
+const PUMP_FRAMES: usize = 8_192;
+
+impl Music {
+    /// The score for a mixer of [`config`]'s layout at the device's `rate`.
+    pub fn new(layout: &Layout, rate: u32, step_seconds: f32) -> Result<Music, String> {
+        use crate::music::{Piece, STEMS, THREAT_STEM};
+        use engine_audio::{
+            Condition, Conductor, Director, Input, MusicFeeder, Quantize, StemCurve,
+        };
+        let named = |e: UnknownName| format!("{e:?}");
+        let players = [
+            layout.music("music-a").map_err(named)?,
+            layout.music("music-b").map_err(named)?,
+        ];
+        let piece = Piece::render(rate)?;
+        let conductor =
+            Conductor::new(piece.score(), players, rate).map_err(|e| format!("{e:?}"))?;
+        let mut director =
+            Director::new(conductor, players, step_seconds).map_err(|e| format!("{e:?}"))?;
+        let rule = |e: engine_audio::DirectorError| format!("{e:?}");
+        director.on(MusicEvent::Start, "calm").map_err(rule)?;
+        director.on(MusicEvent::Hit, "tense").map_err(rule)?;
+        director
+            .when("danger", Condition::Above(0.6), "tense")
+            .map_err(rule)?;
+        director
+            .when("danger", Condition::Below(0.25), "calm")
+            .map_err(rule)?;
+        director.stinger(MusicEvent::Win, Quantize::Bar, WIN_STINGER);
+        // The threat stem by the nearest enemy's distance, read as the listener's x.
+        director
+            .curve(StemCurve::new(
+                THREAT_STEM,
+                Input::X,
+                vec![(NEAR, 1.0), (FAR, 0.15)],
+            ))
+            .map_err(rule)?;
+        let feeder =
+            |player| MusicFeeder::new(player, STEMS, layout.music_ring_frames(player, rate));
+        Ok(Music {
+            director,
+            players,
+            feeders: [feeder(players[0]), feeder(players[1])],
+            sources: [piece.source(), piece.source()],
+        })
+    }
+
+    pub fn players(&self) -> [engine_audio::MusicId; 2] {
+        self.players
+    }
+
+    /// One step: the director's cue for `events` and the nearest enemy's `distance`, carried
+    /// out through `sender` (a change's feed, then its commands and the stem gains), then the
+    /// players fed. Returns the stingers due, for the game to play at their frames.
+    pub fn step(
+        &mut self,
+        sender: &mut engine_audio::Sender,
+        events: &[MusicEvent],
+        distance: f32,
+        clock: engine_audio::Clock,
+    ) -> Vec<engine_audio::Hit> {
+        let cue = self.director.step(
+            events,
+            &[("danger", danger(distance))],
+            [distance, 0.0],
+            clock,
+        );
+        if let Some(plan) = &cue.plan {
+            let i = usize::from(plan.feed.player != self.players[0]);
+            use engine_audio::MusicSource;
+            self.sources[i].seek(u64::from(plan.feed.entry));
+            self.feeders[i].start_at(sender, plan.feed.track, plan.feed.entry);
+            for (command, at) in &plan.commands {
+                sender.send(*command, *at);
+            }
+        }
+        for (command, at) in &cue.commands {
+            sender.send(*command, *at);
+        }
+        let feeding = self.director.conductor().feeding(clock);
+        for i in (0..2).filter(|&i| feeding[i]) {
+            self.feeders[i].pump(&mut self.sources[i], sender, clock.taken[i], PUMP_FRAMES);
+        }
+        cue.hits
+    }
+
+    /// The section playing or coming in.
+    pub fn section(&self) -> Option<&str> {
+        let id = self.director.conductor().section()?;
+        Some(&self.director.conductor().score().sections[usize::from(id.0)].name)
+    }
+}
