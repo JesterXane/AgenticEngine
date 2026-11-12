@@ -45,10 +45,11 @@ fn close(a: f32, b: f32) -> bool {
 // --- the component ---
 
 /// The spec's 512 bytes of feelings, plus two 8-byte game times: the moment they are stored as of,
-/// and when one was last written.
+/// and when one was last written. And 8 more since Nov 12 for the NPC's own pace (`DECISIONS.md`,
+/// "Living Minds, each NPC's pace"): it was 528 bytes until then.
 #[test]
-fn the_component_is_528_bytes_and_cold() {
-    assert_eq!(size_of::<PlaceFeelings>(), 528);
+fn the_component_is_536_bytes_and_cold() {
+    assert_eq!(size_of::<PlaceFeelings>(), 536);
     assert!(matches!(PlaceFeelings::STORAGE, Storage::Sparse));
 }
 

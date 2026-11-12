@@ -22,6 +22,7 @@ use crate::data::{DataError, FeelingsSchema, MAX_MOODS, Report, join, member, nu
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, settle_to};
 use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
+use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::tiers::Roused;
 
@@ -286,7 +287,8 @@ type Witness<'a> = (
     &'a Whereabouts,
     Option<&'a mut PlaceFeelings>,
     Option<&'a mut KnownEntities>,
-    Option<&'a mut SettledAt>,
+    // When its feelings were last settled, and the pace they fade at.
+    (Option<&'a mut SettledAt>, Option<&'a Pace>),
     Option<&'a mut Drives>,
     Option<&'a mut Moods>,
     Has<Asleep>,
@@ -333,7 +335,7 @@ pub fn witness(
             whereabouts,
             mut places,
             mut known,
-            mut settled,
+            (mut settled, pace),
             mut drives,
             mut moods,
             asleep,
@@ -364,6 +366,7 @@ pub fn witness(
                         settle_to(
                             now,
                             &schema,
+                            pace.copied().unwrap_or_default(),
                             settled,
                             drives.as_deref_mut(),
                             Some(&mut *moods),

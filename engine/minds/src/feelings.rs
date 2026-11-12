@@ -21,6 +21,7 @@ use engine_ecs::schedule::Res;
 
 use crate::data::{Fading, FeelingsSchema, MAX_DRIVES, MAX_MOODS, MAX_TRAITS, PersonalityClass};
 use crate::entropy::{Entropy, NpcRng, NpcStream};
+use crate::pace::Pace;
 
 /// A value after `seconds` of fading at `rate_per_second`: the spec's `v × e^(−λΔt)`.
 ///
@@ -125,11 +126,13 @@ macro_rules! fading_component {
                 self.values[index] = unit(self.values[index] + amount);
             }
 
-            /// Fades every named slot from game time `from` to `to`, each at its own rate and on
-            /// its own grid ([`fade_between`]).
-            pub fn settle(&mut self, rates: &[Fading], from: f64, to: f64) {
+            /// Fades every named slot from game time `from` to `to`, each at its own rate times
+            /// `pace` (the NPC's own multiplier, 1 for the document's rate) and on its own grid
+            /// ([`fade_between`]).
+            pub fn settle(&mut self, rates: &[Fading], pace: f32, from: f64, to: f64) {
+                let pace = f64::from(pace);
                 for (value, fading) in self.values.iter_mut().zip(rates) {
-                    *value = fade_between(*value, fading.rate_per_second, from, to);
+                    *value = fade_between(*value, fading.rate_per_second * pace, from, to);
                 }
             }
         }
@@ -194,32 +197,43 @@ pub fn newborn(
     (stream, traits, drives, Moods::default(), SettledAt(now))
 }
 
+/// An NPC as its feelings are settled: when they last were, what it has of them, and its pace.
+type Settler<'a> = (
+    &'a mut SettledAt,
+    Option<&'a mut Drives>,
+    Option<&'a mut Moods>,
+    Option<&'a Pace>,
+);
+
 /// Brings every awake NPC's drives and moods up to the game's time, in one closed-form step each.
 ///
 /// A game adds it to a step phase, in the feelings set:
 /// `settle_feelings.in_set(Part::Feelings.set_name())`. It needs the [`GameTime`] and
 /// [`FeelingsSchema`] resources. An NPC needs [`SettledAt`] and whichever of [`Drives`] and
-/// [`Moods`] it has. If the clock has gone back, nothing fades and fading restarts from there. A
-/// clock that isn't a number changes nothing.
+/// [`Moods`] it has; one with a [`Pace`] fades at its own. If the clock has gone back, nothing
+/// fades and fading restarts from there. A clock that isn't a number changes nothing.
 pub fn settle_feelings(
     time: Res<GameTime>,
     schema: Res<FeelingsSchema>,
-    mut npcs: Query<(&mut SettledAt, Option<&mut Drives>, Option<&mut Moods>)>,
+    mut npcs: Query<Settler<'_>>,
 ) {
     let now = time.seconds;
-    npcs.for_each(|(settled, drives, moods)| {
-        settle_to(now, &schema, settled, drives, moods);
+    npcs.for_each(|(settled, drives, moods, pace)| {
+        let pace = pace.copied().unwrap_or_default();
+        settle_to(now, &schema, pace, settled, drives, moods);
     });
 }
 
-/// Brings one NPC's drives and moods up to game time `now`. Anything that changes a drive or a
-/// mood calls this first, so the change isn't faded for time before it happened.
+/// Brings one NPC's drives and moods up to game time `now`, at its `pace` ([`Pace::STEADY`] for
+/// an NPC with none). Anything that changes a drive or a mood calls this first, so the change
+/// isn't faded for time before it happened.
 ///
 /// If the clock has gone back, nothing fades and fading restarts from `now`. A clock that isn't a
 /// number changes nothing.
 pub fn settle_to(
     now: f64,
     schema: &FeelingsSchema,
+    pace: Pace,
     settled: &mut SettledAt,
     drives: Option<&mut Drives>,
     moods: Option<&mut Moods>,
@@ -230,10 +244,10 @@ pub fn settle_to(
     let from = settled.0;
     if now > from {
         if let Some(drives) = drives {
-            drives.settle(schema.drives(), from, now);
+            drives.settle(schema.drives(), pace.drives(), from, now);
         }
         if let Some(moods) = moods {
-            moods.settle(schema.moods(), from, now);
+            moods.settle(schema.moods(), pace.moods(), from, now);
         }
     }
     settled.0 = now;

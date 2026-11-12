@@ -27,6 +27,7 @@ use crate::entropy::{Entropy, NpcStream};
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, Traits, settle_to};
 use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
+use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::Relationships;
 use crate::routes::{Surroundings, Traveller, journeys};
@@ -240,6 +241,7 @@ type Actor<'a> = (
     Option<&'a mut SettledAt>,
     Option<&'a mut Drives>,
     Option<&'a mut Moods>,
+    Option<&'a Pace>,
 );
 
 /// Ends what is finished: idling whose time is up, an action the game has reported on, and an
@@ -260,47 +262,50 @@ pub fn act(
     if now.is_nan() {
         return;
     }
-    npcs.for_each(|(intent, settled, drives, moods)| match intent.doing {
-        Doing::Undecided => {}
-        Doing::Idle { until } => {
-            if now >= until {
-                intent.start(Doing::Undecided);
-            }
-        }
-        Doing::Acting {
-            affordance, target, ..
-        } => {
-            if alive.get(target).is_none() {
-                intent.start(Doing::Undecided);
-                return;
-            }
-            match intent.outcome {
-                None => {}
-                Some(Outcome::Failed) => intent.start(Doing::Undecided),
-                Some(Outcome::Done) => {
-                    let (mut drives, mut moods) = (drives, moods);
-                    if let Some(settled) = settled {
-                        settle_to(
-                            now,
-                            &schema,
-                            settled,
-                            drives.as_deref_mut(),
-                            moods.as_deref_mut(),
-                        );
-                    }
-                    if let Some(affordance) = affordances.get(affordance) {
-                        affordance.apply(drives, moods);
-                    }
+    npcs.for_each(
+        |(intent, settled, drives, moods, pace)| match intent.doing {
+            Doing::Undecided => {}
+            Doing::Idle { until } => {
+                if now >= until {
                     intent.start(Doing::Undecided);
                 }
             }
-        }
-        Doing::Going { .. } => {
-            if intent.outcome.is_some() {
-                intent.start(Doing::Undecided);
+            Doing::Acting {
+                affordance, target, ..
+            } => {
+                if alive.get(target).is_none() {
+                    intent.start(Doing::Undecided);
+                    return;
+                }
+                match intent.outcome {
+                    None => {}
+                    Some(Outcome::Failed) => intent.start(Doing::Undecided),
+                    Some(Outcome::Done) => {
+                        let (mut drives, mut moods) = (drives, moods);
+                        if let Some(settled) = settled {
+                            settle_to(
+                                now,
+                                &schema,
+                                pace.copied().unwrap_or_default(),
+                                settled,
+                                drives.as_deref_mut(),
+                                moods.as_deref_mut(),
+                            );
+                        }
+                        if let Some(affordance) = affordances.get(affordance) {
+                            affordance.apply(drives, moods);
+                        }
+                        intent.start(Doing::Undecided);
+                    }
+                }
             }
-        }
-    });
+            Doing::Going { .. } => {
+                if intent.outcome.is_some() {
+                    intent.start(Doing::Undecided);
+                }
+            }
+        },
+    );
 }
 
 /// A ready-made timer: reports an action done when its affordance's seconds are up, and, when a

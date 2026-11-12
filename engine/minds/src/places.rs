@@ -55,7 +55,8 @@ fn signed_unit(value: f32) -> f32 {
     }
 }
 
-/// How an NPC feels about each of up to 256 regions. 528 bytes.
+/// How an NPC feels about each of up to 256 regions. 536 bytes: 528, and the NPC's own pace
+/// (`DECISIONS.md`, "Living Minds, each NPC's pace").
 ///
 /// A component, in a sparse set. Reading a feeling needs the game time, since that is when the
 /// fade is applied.
@@ -68,6 +69,8 @@ pub struct PlaceFeelings {
     /// The game time a feeling was last written. A clock that reads earlier than this has gone
     /// back, and feelings then read as they were at this time, so nothing grows.
     touched: f64,
+    /// The NPC's own multiplier on the rate its feelings fade at: 1 is the document's rate.
+    pace: f32,
 }
 
 impl Component for PlaceFeelings {
@@ -81,14 +84,16 @@ impl Default for PlaceFeelings {
             stored: [0; MAX_REGIONS],
             epoch: 0.0,
             touched: f64::NEG_INFINITY,
+            pace: 1.0,
         }
     }
 }
 
 impl PlaceFeelings {
-    /// The fade from the epoch to game time `time`. Before the epoch, and at a rate of zero,
-    /// nothing has faded.
+    /// The fade from the epoch to game time `time`, at the document's rate times the NPC's pace.
+    /// Before the epoch, and at a rate of zero, nothing has faded.
     fn fade_to(&self, time: f64, rate_per_second: f64) -> f64 {
+        let rate_per_second = rate_per_second * f64::from(self.pace);
         if rate_per_second > 0.0 && time > self.epoch {
             math::exp(-rate_per_second * (time - self.epoch))
         } else {
@@ -137,6 +142,27 @@ impl PlaceFeelings {
         let as_of_epoch = f64::from(signed_unit(feeling)) / fade * f64::from(ONE);
         self.stored[usize::from(region.0)] = as_of_epoch.round().clamp(-32_767.0, 32_767.0) as i16;
         self.touched = now;
+    }
+
+    /// The NPC's own multiplier on the rate its feelings fade at. 1 unless it was set.
+    pub fn pace(&self) -> f32 {
+        self.pace
+    }
+
+    /// Changes the multiplier on the rate these feelings fade at: 1 is the document's rate, 0.5
+    /// half as fast, 0 never. Below 0 is taken as 0, and what isn't a finite number as 1.
+    ///
+    /// What has faded up to `at` at the old pace stays faded; only the time after fades at the
+    /// new one. A game calls [`set_pace`](crate::pace::set_pace), which does this for an NPC's
+    /// every part.
+    pub fn set_pace(&mut self, pace: f32, at: PlaceTime) {
+        let now = self.reading_time(at.now);
+        // At or before the epoch nothing has faded, so there is nothing to keep.
+        if now.is_finite() && now > self.epoch {
+            let fade = self.fade_to(now, at.rate_per_second);
+            self.rebase(fade, now);
+        }
+        self.pace = crate::pace::multiplier(pace);
     }
 
     /// Applies `fade` to every stored feeling and makes `now` the epoch.

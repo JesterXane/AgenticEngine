@@ -21,11 +21,12 @@ use engine_ecs::world::World;
 use crate::affordances::Affordances;
 use crate::data::FeelingsSchema;
 use crate::decisions::{Choice, Doing, Intent, Outcome};
-use crate::episodes::{EpisodeSettings, Episodes, intensity_at};
+use crate::episodes::Episodes;
 use crate::events::EventKinds;
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, Traits, settle_to};
 use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
+use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::{Regard, Relationships};
 use crate::senses::{Percepts, Player};
@@ -89,6 +90,8 @@ pub struct MindView {
     pub asleep: bool,
     /// The game time the view was taken at. Feelings, place feelings and episodes are as of it.
     pub now: f64,
+    /// Its own pace, if the game has given it one.
+    pub pace: Option<Pace>,
     /// What it is doing, in words.
     pub doing: Option<String>,
     /// How the action in hand ended, if the game has reported it.
@@ -204,6 +207,7 @@ pub fn inspect(world: &World, npc: Entity) -> Option<MindView> {
         affordances: world.resource::<Affordances>(),
     };
 
+    let pace = world.get::<Pace>(npc).copied();
     // Feelings as of now, settled on copies so the mind itself is untouched.
     let (mut drives, mut moods, mut traits) = (Vec::new(), Vec::new(), Vec::new());
     if let Some(schema) = world.resource::<FeelingsSchema>() {
@@ -214,6 +218,7 @@ pub fn inspect(world: &World, npc: Entity) -> Option<MindView> {
             settle_to(
                 now,
                 schema,
+                pace.unwrap_or_default(),
                 &mut settled,
                 held_drives.as_mut(),
                 held_moods.as_mut(),
@@ -277,14 +282,13 @@ pub fn inspect(world: &World, npc: Entity) -> Option<MindView> {
         })
         .unwrap_or_default();
 
-    let fade_rate = world
-        .resource::<EpisodeSettings>()
-        .map_or(0.0, |settings| settings.rate_per_second);
     let kinds = world.resource::<EventKinds>();
     let episodes = world
         .get::<Episodes>(npc)
         .map(|held| {
-            held.iter()
+            // As of now, at the rate the episodes were last given and the NPC's pace.
+            held.as_of(now)
+                .into_iter()
                 .map(|episode| EpisodeView {
                     what: episode
                         .what
@@ -293,7 +297,7 @@ pub fn inspect(world: &World, npc: Entity) -> Option<MindView> {
                     place: names.region(episode.place),
                     who: episode.who.and_then(|who| names.number(who)),
                     felt: episode.felt,
-                    intensity: intensity_at(&episode, now, fade_rate),
+                    intensity: episode.intensity,
                 })
                 .collect()
         })
@@ -329,6 +333,7 @@ pub fn inspect(world: &World, npc: Entity) -> Option<MindView> {
         tier: world.get::<MindTier>(npc).and_then(MindTier::tier),
         asleep: world.is_asleep(npc),
         now,
+        pace,
         doing: intent.map(|intent| names.doing(intent.doing())),
         outcome: intent.and_then(Intent::outcome),
         drives,
@@ -421,6 +426,15 @@ impl MindView {
                 Some(outcome) => format!("doing: {doing} (reported {})", outcome_name(outcome)),
                 None => format!("doing: {doing}"),
             });
+        }
+        if let Some(pace) = self.pace {
+            lines.push(format!(
+                "pace: drives x{:.2}, moods x{:.2}, places x{:.2}, memories x{:.2}",
+                pace.drives(),
+                pace.moods(),
+                pace.places(),
+                pace.memories()
+            ));
         }
         for (label, values) in [
             ("drives", &self.drives),
@@ -567,6 +581,17 @@ impl MindView {
             ("tier", optional(self.tier.map(tier_name))),
             ("asleep", Json::Bool(self.asleep)),
             ("now", number(self.now)),
+            (
+                "pace",
+                self.pace.map_or(Json::Null, |pace| {
+                    object([
+                        ("drives", number(f64::from(pace.drives()))),
+                        ("moods", number(f64::from(pace.moods()))),
+                        ("places", number(f64::from(pace.places()))),
+                        ("memories", number(f64::from(pace.memories()))),
+                    ])
+                }),
+            ),
             ("doing", optional(self.doing.as_deref())),
             ("outcome", optional(self.outcome.map(outcome_name))),
             ("drives", named(&self.drives)),

@@ -191,17 +191,22 @@ impl Slot {
     }
 }
 
-/// An NPC's salient memories: up to [`SLOTS`] episodes. 136 bytes: the spec's 128, and the fade
-/// rate it was last given, so it can say how strong a memory is now without the episodes
-/// document (`DECISIONS.md`, "Living Minds gossip, alarm outruns calm and witnesses hold on").
+/// An NPC's salient memories: up to [`SLOTS`] episodes. 136 bytes: the spec's 128, and 8 more
+/// for two things of the NPC's own.
+/// - **The fade rate it was last given,** so it can say how strong a memory is now without the
+///   episodes document (`DECISIONS.md`, "Living Minds gossip, alarm outruns calm and witnesses
+///   hold on").
+/// - **Its pace,** a multiplier on that rate (`DECISIONS.md`, "Living Minds, each NPC's pace").
 ///
 /// A component, in a sparse set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Episodes {
     slots: [Slot; SLOTS],
-    /// The rate its episodes fade at, per second of game time: the one [`admit`](Episodes::admit)
-    /// was last given.
-    rate_per_second: f64,
+    /// The document's rate its episodes fade at, per second of game time: the one
+    /// [`admit`](Episodes::admit) was last given, kept to an `f32`'s seven digits.
+    rate_per_second: f32,
+    /// The NPC's own multiplier on that rate: 1 is the document's rate.
+    pace: f32,
 }
 
 impl Component for Episodes {
@@ -214,6 +219,7 @@ impl Default for Episodes {
         Episodes {
             slots: [Slot::EMPTY; SLOTS],
             rate_per_second: 0.0,
+            pace: 1.0,
         }
     }
 }
@@ -237,13 +243,59 @@ impl Episodes {
             .map(Slot::episode)
     }
 
+    /// The rate these episodes fade at, per second of game time: the rate
+    /// [`admit`](Episodes::admit) was last given, times the NPC's pace.
+    fn rate(&self) -> f64 {
+        f64::from(self.rate_per_second) * f64::from(self.pace)
+    }
+
+    /// The NPC's own multiplier on the rate its memories fade at. 1 unless it was set.
+    pub fn pace(&self) -> f32 {
+        self.pace
+    }
+
+    /// Changes the multiplier on the rate these memories fade at: 1 is the document's rate, 0.5
+    /// half as fast, 0 never. Below 0 is taken as 0, and what isn't a finite number as 1.
+    ///
+    /// Each episode is first brought up to game time `now` at the old pace: its intensity becomes
+    /// what it has faded to and its time `now`. So what has faded stays faded, and only the time
+    /// after fades at the new pace. A game calls [`set_pace`](crate::pace::set_pace), which does
+    /// this for an NPC's every part.
+    pub fn set_pace(&mut self, pace: f32, now: f64) {
+        let rate = self.rate();
+        for slot in self.slots.iter_mut().filter(|slot| slot.used) {
+            let held = slot.episode();
+            if now > held.when {
+                *slot = Slot::store(&Episode {
+                    intensity: intensity_at(&held, now, rate),
+                    when: now,
+                    ..held
+                });
+            }
+        }
+        self.pace = crate::pace::multiplier(pace);
+    }
+
+    /// Every episode held, in slot order, each at the intensity it has faded to by game time
+    /// `now`, at the rate [`admit`](Episodes::admit) was last given and the NPC's pace.
+    pub fn as_of(&self, now: f64) -> Vec<Episode> {
+        let rate = self.rate();
+        self.iter()
+            .map(|episode| Episode {
+                intensity: intensity_at(&episode, now, rate),
+                ..episode
+            })
+            .collect()
+    }
+
     /// How strong the NPC's fright of a place is at game time `now`, from 0 to 1: the intensity
     /// of its strongest frightening episode there (one that felt below 0), faded at the rate
-    /// [`admit`](Episodes::admit) was last given. 0 with none.
+    /// [`admit`](Episodes::admit) was last given and the NPC's pace. 0 with none.
     pub fn strongest_fright_at(&self, place: RegionId, now: f64) -> f32 {
+        let rate = self.rate();
         self.iter()
             .filter(|episode| episode.place == place && episode.felt < 0.0)
-            .map(|episode| intensity_at(&episode, now, self.rate_per_second))
+            .map(|episode| intensity_at(&episode, now, rate))
             .fold(0.0, f32::max)
     }
 
@@ -253,8 +305,13 @@ impl Episodes {
     /// 2. Else it takes a free slot, if there is one.
     /// 3. Else, if it is more intense than the faintest held, it displaces that one, which comes
     ///    back at the intensity it had faded to. Among equally faint, the earliest slot goes.
+    ///
+    /// `rate_per_second` is the episodes document's rate. What is held fades at it times the
+    /// NPC's pace, and the component remembers it.
     pub fn admit(&mut self, episode: Episode, now: f64, rate_per_second: f64) -> Admission {
-        self.rate_per_second = rate_per_second;
+        self.rate_per_second = rate_per_second as f32;
+        // The rate as it was given, so a steady NPC's memories are admitted exactly as before.
+        let rate_per_second = rate_per_second * f64::from(self.pace);
         let new = Slot::store(&episode);
         if let Some(held) = self.slots.iter_mut().find(|slot| slot.same_memory(&new)) {
             let faded = intensity_at(&held.episode(), now, rate_per_second);
