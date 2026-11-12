@@ -135,6 +135,13 @@ impl<F, E> Clip<F, E> {
         }
     }
 
+    /// The time within the pass running at `time` seconds from the clip's start (held at the
+    /// end for a once clip, wrapped for a loop): what a bone clip's tracks are sampled at
+    /// (3c-A step 2c, [`crate::bone_clip`]).
+    pub fn pass_time(&self, time: f64) -> f64 {
+        self.local(time)
+    }
+
     /// The frame shown at `time` seconds from the clip's start.
     pub fn frame_at(&self, time: f64) -> usize {
         if self.mode.once() && time >= self.length {
@@ -362,6 +369,11 @@ impl Player {
     /// The index of the frame showing.
     pub fn frame<F, E>(&self, clips: &[Clip<F, E>]) -> usize {
         clips[self.clip.0 as usize].frame_at(self.time())
+    }
+
+    /// The time within the playing clip's pass ([`Clip::pass_time`]).
+    pub fn pass_time<F, E>(&self, clips: &[Clip<F, E>]) -> f64 {
+        clips[self.clip.0 as usize].pass_time(self.time())
     }
 
     /// The image of the frame showing.

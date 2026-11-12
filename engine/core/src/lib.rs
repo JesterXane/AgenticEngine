@@ -2,6 +2,7 @@
 
 pub mod animation;
 pub mod bezier;
+pub mod bone_clip;
 pub mod camera;
 pub mod ease;
 pub mod events;

@@ -234,3 +234,13 @@ Tests:
 - **`world(pose, root)`:** each bone's world transform, its parent's (the root's for a root bone) then its own local one (`Affine::then_local`), parents first, so it equals the scene's composition of the same nodes. `end(world, i)` is where a bone ends: its length along its x axis.
 - `Affine` and `Transform` gain `StateHash` (their numbers in order).
 - Tests (`engine/core/tests/skeleton.rs`, written, not yet run): the checks, composition against `then_local` chains, the pose hash, and a 600-step replay hashing the same twice.
+
+## Bone clips (`bone_clip`, 3c-A step 2c)
+
+`DECISIONS.md`, track G "M6 rest" (clips key rotation, translation and scale per bone; one track blended by the player's weight); design M6-Q18.
+
+- **`BoneClip { tracks }`**, each `BoneTrack { bone, rotation, translation, scale }` an optional `Track` a channel (`check(skeleton)`: bones in range, one track a bone). `pose_at(skeleton, time)` is the setup pose with each keyed channel sampled (the tracks' eases as the timeline's).
+- **Timing and events** come from the flipbook `Clip` sharing the bone clip's `ClipId` (its mode, frames as event carriers), played by the existing `Player`: events fire from the destination only. `Clip::pass_time` and `Player::pass_time` give the time within the running pass (held at a once clip's end, wrapped for a loop).
+- **`animate(skeleton, clips, bone_clips, player, left)`:** the playing clip's pose at the pass time, blended from `left` (the pose at the switch, which the game keeps) by `player.weight()`, through **`blend(from, to, weight)`**: `Transform::lerp` a bone, translation and scale linearly and rotation the short way, exactly `from` at 0 and `to` at 1.
+- **My details:** bone clips are for once and loop clips (ping-pong and reverse sample their pass time as it runs, unmirrored); key values between keys interpolate as written (rotation keys are not wrapped), only blends turn the short way; slot keys (attachments, tint, alpha) come with slots in step 3.
+- Tests (`engine/core/tests/bone_clip.rs`, written, not yet run): checks, sampling with each ease, blends at 0, 0.5 and 1 and across ±π, the player driving the pose with only the destination firing, and a 600-step replay.
