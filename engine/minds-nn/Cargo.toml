@@ -20,6 +20,10 @@ burn = { version = "=0.22.1", default-features = false, features = ["std", "flex
 # features Burn asks for as well as the renderer's (`DECISIONS.md`, "Living Minds, Burn's GPU
 # behind a feature").
 gpu = ["burn/wgpu"]
+# Training (`DECISIONS.md`, "Living Minds dialogue spike, step 16"): Burn's autodiff and
+# optimisers. Off by default, so a game never compiles them. The training backend, Burn's `cuda`,
+# is added when the owner has installed CUDA 12.x, which its build needs.
+train = ["burn/optim"]
 
 # Burn's `rand` uses getrandom 0.4.3, which refuses to build for wasm32-unknown-unknown until some
 # crate turns on `wasm_js` (getrandom's README, "WebAssembly support"). The engine's web builds
@@ -38,3 +42,7 @@ wasm-bindgen-test = "=0.3.80"
 [[test]]
 name = "gpu_node"
 required-features = ["gpu"]
+
+[[test]]
+name = "train"
+required-features = ["train"]
