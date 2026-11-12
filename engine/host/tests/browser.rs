@@ -212,6 +212,32 @@ mod host {
             log.tier = Some(graphics.gpu.tier());
             log.hdr = Some(graphics.renderer.hdr());
         }
+
+        /// Mouse look (track G, M5 step 5): a click asks the page for the pointer lock.
+        fn mouse_look(&self) -> bool {
+            true
+        }
+    }
+
+    /// Counts the page's pointer-lock requests on canvases in `window.__canvas_locks` (the lock
+    /// itself needs a real window, so the request is what headless Chrome can check).
+    const COUNT_LOCKS: &str = r#"
+        window.__canvas_locks = 0;
+        const request = Element.prototype.requestPointerLock;
+        Element.prototype.requestPointerLock = function (options) {
+            if (this instanceof HTMLCanvasElement) {
+                window.__canvas_locks += 1;
+                return Promise.resolve();
+            }
+            return request.call(this, options);
+        };
+    "#;
+
+    fn canvas_locks() -> f64 {
+        js_sys::Reflect::get(&web_sys::window().unwrap(), &"__canvas_locks".into())
+            .unwrap()
+            .as_f64()
+            .unwrap_or(0.0)
     }
 
     async fn wait_ms(ms: i32) {
@@ -289,6 +315,7 @@ mod host {
     #[wasm_bindgen_test]
     async fn the_host_runs_the_loop_and_feeds_keyboard_gamepad_and_focus() {
         js(FAKE_PAD);
+        js(COUNT_LOCKS);
         let log = Rc::new(RefCell::new(Log::default()));
         run(Probe(log.clone())).expect("the event loop starts");
         wait_for(&log, "steps", |l| l.steps >= 10).await;
@@ -362,5 +389,21 @@ mod host {
             l.focus == [false, true] && l.steps > steps_when_blurred
         })
         .await;
+
+        // Mouse look (track G, M5 step 5): the game wants it, so a mouse click on the canvas
+        // asks for the pointer lock.
+        assert_eq!(canvas_locks(), 0.0, "no request before a click");
+        js(
+            r#"document.querySelector("canvas").dispatchEvent(new PointerEvent("pointerdown", {
+            pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, buttons: 1,
+            bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));"#,
+        );
+        for _ in 0..150 {
+            if canvas_locks() > 0.0 {
+                break;
+            }
+            wait_ms(20).await;
+        }
+        assert_eq!(canvas_locks(), 1.0, "one request for the click");
     }
 }

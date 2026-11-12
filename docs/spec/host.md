@@ -59,6 +59,20 @@ Tests: `tests/runner.rs` (the cases from `a_game_is_given_each_event_on_its_way_
 
 Tests: `tests/translate.rs`.
 
+## Mouse look (`mouse_look`, track G M5 step 5)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13" (a delta action kind shared with mouse look; design `docs/design/g-controls-fpview.md`, M2-Q4 A and M5.6 step 5: pointer lock on click and raw motion into M2's delta kind). **The tests are written first and have not been run.**
+
+- **`Game::mouse_look()`** (default false), read every frame: whether the game wants mouse look. A game turns it off under its menus.
+- **On a click:** a mouse button press (`PointerDown` from the mouse, not a touch or pen) while the game wants it and the lock doesn't hold asks the window for it: `CursorGrabMode::Locked`, natively falling back to `Confined` where locking isn't supported (winit's `CursorGrabMode` docs: X11 can't lock), and natively the cursor is hidden. The press still goes on to the game. A refused request waits for the next click.
+- **Motion:** while the lock holds, winit's raw `DeviceEvent::PointerMotion` becomes `InputEvent::MouseMotion { dx, dy }` in logical pixels (times the surface's clamp, then `Viewport::length_to_logical`), which `ActionMap::bind_delta(action, DeltaSource::MouseMotion)` sums per step (`docs/spec/platform.md`). Motion that isn't finite is dropped. `engine_core::first_person::Look` turns the deltas into angles.
+- **Letting go:** when the game stops wanting it, or the window loses focus or is occluded, the host releases the grab and shows the cursor. On the web the page's lock is granted a little after the request and the browser ends it on Escape without telling winit, so each frame the host reads `document.pointerLockElement`: motion goes through only once the page has the lock, and a lock the page lost is let go (the next click asks again).
+- **The logic** is `MouseLook` (`pressed`, `lock_result`, `frame`, `motion`), headless; the window host calls it and does what it returns (`Grab::Lock`, `Grab::Release`).
+- **Sources:** winit-web 0.31.0-beta.4 asks for the lock with `unadjustedMovement` where the browser has it (`src/lock.rs:42-61`) and reports raw motion converted to physical pixels (`src/event_loop/runner.rs:337-344`), so the web's motion is in device pixels. **Not confirmed:** what unit native raw motion is in (winit's docs say "unspecified units"; on Windows it is raw mouse counts), so natively one count is taken as one device pixel; whether winit-web's request runs inside the click's user activation, which the browser requires (MDN, Pointer Lock API, cited as [S12] in the design).
+- **Mine, not asked:** a game method read every frame rather than a `Config` field (so menus can turn it off); any mouse button locks; the locking click still reaches the game; the `Confined` fallback and hiding the cursor natively (the page's lock hides it on the web); releasing on focus loss; raw counts as device pixels natively.
+
+Tests: `tests/mouse_look.rs` (nothing locked before a click; a mouse click asks only when wanted, not for touches, pens or moves; a refused lock; no second request while locked; motion in logical pixels, through a clamped surface, non-finite dropped; letting go when unwanted and on focus loss; the web's late grant and Escape). `tests/browser.rs`: the host test's game wants mouse look, and a mouse `pointerdown` on the canvas makes exactly one pointer-lock request (counted by a stand-in for `requestPointerLock`, since the lock itself needs a real window).
+
 ## Gamepads
 
 - gilrs uses its **XInput** backend on Windows (`default-features = false, features = ["xinput"]`).
