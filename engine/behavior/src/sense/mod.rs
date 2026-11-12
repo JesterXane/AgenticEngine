@@ -34,7 +34,7 @@ pub use alarm::AlarmSettings;
 pub use awareness::{Alert, Awareness, AwarenessSettings, Memory};
 pub use buffer::{NoiseQueue, Snapshot};
 pub use hearing::{Heard, HearingSettings, Noise, decibels};
-pub use occlusion::{Stature, visible_fraction};
+pub use occlusion::{DEFAULT_RAY_HALF, SightRays, Stature, visible_fraction};
 pub use scent::{ScentSettings, Smell};
 pub use sight::{Eye, SightSettings, SightZone, Sighting, Target};
 pub use stagger::Stagger;

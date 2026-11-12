@@ -30,7 +30,8 @@ use core::f64::consts::PI;
 
 use engine_behavior::sense::{
     AlarmSettings, Alert, Awareness, AwarenessSettings, Eye, HearingSettings, Noise, NoiseQueue,
-    ScentSettings, SightSettings, SightZone, Snapshot, Stagger, Stature, Target, visible_fraction,
+    ScentSettings, SightRays, SightSettings, SightZone, Snapshot, Stagger, Stature, Target,
+    visible_fraction,
 };
 use engine_behavior::steer::{
     Boid, FlockSettings, LeaderSettings, STARLING_NEIGHBORS, Vehicle, Wander, WanderSettings,
@@ -65,6 +66,8 @@ const GRAVITY: Vec3 = Vec3::new(0.0, 0.0, -981.0);
 const WALK: u32 = 1 << 0;
 const SHOT: u32 = 1 << 1;
 const SIGHT: u32 = 1 << 2;
+/// Sight rays against the sight layer, of the default thickness.
+const RAYS: SightRays = SightRays::new(SIGHT);
 
 /// The hunter's key as a source of sights, smells and noises: no animal has it.
 const HUNTER: u32 = u32::MAX;
@@ -742,7 +745,7 @@ fn animal_step(h: &mut Hunt, grid: &ActorGrid<u32>, e: Entity, wind: Vec2) {
             &target,
             &hunter_stature(step),
             &h.solids,
-            SIGHT,
+            &RAYS,
         );
         match seen {
             Some(sighting) => a.meter.see(
@@ -777,7 +780,7 @@ fn animal_step(h: &mut Hunt, grid: &ActorGrid<u32>, e: Entity, wind: Vec2) {
     // Alarm caught by sight from alarmed neighbours, as far as the scenery lets them be seen.
     for n in &near {
         if h.shown.get(n.key).is_some_and(|shown| shown.alarmed) {
-            let visible = visible_fraction(&h.solids, SIGHT, eye_point, n.boid.pos, &kind.stature);
+            let visible = visible_fraction(&h.solids, &RAYS, eye_point, n.boid.pos, &kind.stature);
             let rate = kind
                 .alarm
                 .catch(&kind.sight, &eye, n.boid.pos, kind.body.x as f64, visible);

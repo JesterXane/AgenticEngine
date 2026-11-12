@@ -97,22 +97,25 @@ Tests: `tests/sight.rs`.
 
 ### Occlusion rays (step 7, second half, M13-Q3 C)
 
-Built on Nov 11 after M9 was merged, on its `Vec3`, height spans and `Solids::cast`.
+Built on Nov 11 after M9 was merged, on its `Vec3`, height spans and the solids' cast.
 
-- **`visible_fraction(&solids, mask, eye, target, &Stature { base, height })`** casts three rays from the eye (a `Vec3`: the plane position and the eye's height) to the target's feet, middle and head, straight above `target` on the plane. A ray arrives when no solid on a layer in `mask` meets it. The answer is the share that arrive: 0, a third, two thirds or 1.
+- **`visible_fraction(&solids, &rays, eye, target, &Stature { base, height })`** casts three rays from the eye (a `Vec3`: the plane position and the eye's height) to the target's feet, middle and head, straight above `target` on the plane. A ray arrives when no solid on a layer in the rays' mask meets it. The answer is the share that arrive: 0, a third, two thirds or 1.
     - A solid blocks only at the heights of its height span, so a low fence hides legs, and a solid with no span hides everything behind it.
     - `Stature::base` is the height of the target's feet, 0 on the ground and more for a bird in the air (M13-Q13 A: the game or M6 drives that height).
-- **`SightSettings::see_among(&eye, eye_height, &target, &stature, &solids, mask)`** is `see` with scenery: it checks the zones first, so no ray is cast at a target the eye couldn't see in the open, then multiplies the target's `visible` by the fraction. Three rays per check is M13-Q12 A's cap on rays.
+- **`SightRays { mask, half }`** says what the rays are cast against and how thick they are. **Decided** (Nov 11, `DECISIONS.md`, "Track G, the modules' second passes"): sight rays get a small thickness, the size a setting, so a ray cannot slip between two solids that touch. Each ray is cast as a very thin box (`Solids::cast_box`). M9's rule that touching doesn't count is unchanged: a ray with no thickness that ran exactly along the face two wall tiles share would touch both and meet neither.
+    - `SightRays::new(mask)` uses the default thickness, `DEFAULT_RAY_HALF`.
+- **`SightSettings::see_among(&eye, eye_height, &target, &stature, &solids, &rays)`** is `see` with scenery: it checks the zones first, so no ray is cast at a target the eye couldn't see in the open, then multiplies the target's `visible` by the fraction. Three rays per check is M13-Q12 A's cap on rays.
 
 **Mine, not asked:**
+- **The default thickness is a sixty-fourth of a world unit to each side** (`DEFAULT_RAY_HALF = 1.0 / 64.0`). Solids sit on whole units, so two that don't touch are at least a unit apart, and a ray this thin still passes down the middle of the narrowest gap. A ray nearer than that to one side of a gap is blocked.
+- **The thickness is on the plane only.** A ray has no thickness upward, so whether it clears a fence's top is judged on the line itself, as before the change. No expectation of the fence test changed.
 - The three points are at the feet, half way up and the top of the head, in one vertical line above the target's plane position. The target's width plays no part.
 - `Stature` (a base and a height) is how the game says where those points are.
 - A target standing inside a sight-blocking solid is hidden, and an eye inside one sees nothing; both fall out of the cast, whose rays hit a solid they start or end in.
+- Two solids that meet only at a corner are closed too, since a thin ray along one's edge overlaps it.
 - `see_among` keeps the game's own `visible` and multiplies it, so a game can still dim a target for a reason of its own.
 
-**A limit that comes from the cast, not from here:** in M9's cast "touching doesn't count", so a ray that runs exactly along the face shared by two solids (the seam between two wall tiles, say) touches both and meets neither. An eye and a target that both sit exactly on such a seam line see each other through the wall. Whether the cast should close seams is M9's question; it is reported, not changed.
-
-Tests: `tests/occlusion.rs` (not run): the fence of known height at four heights, crouching, layers, no height span, a bird in the air, a thicket, tile walls, and `see_among`.
+Tests: `tests/occlusion.rs` (not run): the fence of known height at four heights, crouching, layers, no height span, a bird in the air, a thicket, tile walls, `see_among`; and for the thickness: an eye and a target both on the seam between two walls, with a bare line as the control, a seam between two tiles, two walls meeting at a corner, a real gap, and heights judged as before.
 
 ### Hearing (step 8, M13-Q5 A)
 
