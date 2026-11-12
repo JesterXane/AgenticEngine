@@ -30,6 +30,9 @@ pub struct SampleGame {
     music: Option<Music>,
     /// The audio clock from the last report.
     clock: Clock,
+    /// Whether the director has been told play began; a scene that began before the audio
+    /// started is told when the music is ready.
+    told_start: bool,
 }
 
 impl SampleGame {
@@ -56,12 +59,21 @@ impl SampleGame {
                 now: 0,
                 taken: [0, 0],
             },
+            told_start: false,
         }
     }
 
     /// The music director's step: `cues` from this step, and the nearest enemy's distance.
-    fn step_music(&mut self, cues: &[MusicEvent]) {
-        let (Some(music), Some((sender, sfx))) = (&mut self.music, &mut self.audio) else {
+    fn step_music(&mut self, mut cues: Vec<MusicEvent>) {
+        if self.music.is_some() {
+            if cues.contains(&MusicEvent::Start) {
+                self.told_start = true;
+            } else if !self.told_start && self.sim.top_scene() == Some(Sc::Play) {
+                cues.push(MusicEvent::Start);
+                self.told_start = true;
+            }
+        }
+        let (Some(music), Some((sender, _))) = (&mut self.music, &mut self.audio) else {
             return;
         };
         let player = self.sim.player().pos;
@@ -79,7 +91,20 @@ impl SampleGame {
         } else {
             audio::FAR
         };
-        for hit in music.step(sender, cues, distance, self.clock) {
+        let before = music.section().map(str::to_string);
+        let hits = music.step(sender, &cues, distance, self.clock);
+        let after = music.section().map(str::to_string);
+        if after != before {
+            let at = self.clock.now;
+            self.say(format!(
+                "music {} (asked at frame {at})",
+                after.unwrap_or_default()
+            ));
+        }
+        let Some((sender, sfx)) = &mut self.audio else {
+            return;
+        };
+        for hit in hits {
             if hit.sound == audio::WIN_STINGER {
                 let source = sfx.source(Sound::Win, self.steps as u64);
                 sender.play(source, sfx.bus(), Gain::linear(1.0), Some(hit.at));
@@ -227,7 +252,7 @@ impl Game for SampleGame {
             self.last_scene = scene;
             self.say(format!("scene {scene:?}"));
         }
-        self.step_music(&cues);
+        self.step_music(cues);
     }
 
     fn draw(&mut self, _alpha: f64, _viewport: &Viewport) {}

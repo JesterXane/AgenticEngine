@@ -181,9 +181,10 @@ pub enum MusicEvent {
 /// The game's own id for the win stinger's sound, in [`Hit`](engine_audio::Hit)s.
 pub const WIN_STINGER: u32 = 0;
 
-/// Where danger starts and ends, in pixels from the nearest enemy (my tuning).
-pub const NEAR: f32 = 48.0;
-pub const FAR: f32 = 240.0;
+/// Where danger is full and where it ends, in pixels from the nearest enemy (my tuning for
+/// the 640-pixel level: 1.5 and 7 tiles, so the gap between its two enemies is calm).
+pub const NEAR: f32 = 24.0;
+pub const FAR: f32 = 112.0;
 
 /// How dangerous a distance to the nearest enemy is: 1 at [`NEAR`] or closer, 0 at [`FAR`]
 /// or further, linear between.
