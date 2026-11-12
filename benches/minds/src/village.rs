@@ -31,6 +31,7 @@ use engine_minds::start::StartState;
 use engine_minds::tiers::{
     MindTier, Tier, TierSettings, TierTable, install_tiers, mind_rates, tier,
 };
+use engine_minds::trace::ChoiceTrace;
 
 /// Steps a second: the engine's fixed step.
 pub const STEP_HZ: u32 = 60;
@@ -337,6 +338,8 @@ impl Village {
             world.insert(villager, ChattedAt(0.0));
             world.insert(villager, MindTier::default());
             world.insert(villager, Episodes::default());
+            // Every NPC records its choices (`DECISIONS.md`, "Living Minds mind inspector, step 15").
+            world.insert(villager, ChoiceTrace::default());
             villagers.push(villager);
         }
         world.insert_resource(geography);

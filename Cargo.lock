@@ -2922,6 +2922,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-minds-overlay"
+version = "0.1.0"
+dependencies = [
+ "engine-ecs",
+ "engine-minds",
+ "engine-platform",
+ "engine-render",
+ "engine-testkit",
+ "engine-ui",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "engine-physics"
 version = "0.1.0"
 dependencies = [
