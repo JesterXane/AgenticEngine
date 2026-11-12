@@ -246,6 +246,36 @@ only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no
   shapes under 2 pixels may miss their middle pixel's samples, so they are checked for strays
   only.)
 
+## Compute particles on native (3c step 8)
+
+`DECISIONS.md`, "3c step 8, compute particles on native"; `engine_render::simulation`.
+
+- **`Emitter::simulate: Option<Simulation>`** (checked): `count` (the pool, 1 to
+  `MAX_SIMULATED`, 1,048,576), `world_space`, `collide: Option<SceneCollide { radius,
+  restitution, friction }>` (GI's distance field), `wind`, up to `MAX_FIELDS` (4) `Field`s
+  (`Attractor` or `Vortex` at a place, a strength at the centre fading to 0 at a radius), and
+  `turbulence` (strength, scale). Visual only: may differ between GPUs and runs; gameplay never
+  reads it. Without compute, and for a burst, the emitter draws in closed form with this
+  ignored; a burst under a simulated emitter draws nothing where it is simulated (its parent's
+  lives aren't closed form there).
+- **The reference, `Simulator::step(emitter, simulation, surroundings, node, time)`** (step 8a):
+  - The first step starts its clock; it starts empty. A time not after the last changes nothing
+    (hitstop holds it); more than a second on empties it (a jump).
+  - Each step every live particle moves on by the step: velocity × e^(−drag × dt), plus the
+    acceleration × dt (gravity; wind sideways, `wind × lean × strength` of the scene's
+    `Wind`; each field; turbulence, smooth value noise of `strength` over features `scale`
+    across, changing over a second); then the place by the velocity (semi-implicit Euler). Then
+    a collision: within `radius` of a shape (the distance function), it is pushed out along the
+    field's slope (central differences 1 world unit apart), its speed into the shape reversed ×
+    restitution and along it × (1 − friction). Then it ages, and goes at its life's end.
+  - Births on the emitter's schedule: birth k at k / rate seconds, for each k since the last
+    step, takes pool slot k mod count (replacing what was there: the oldest when it's full),
+    generation k / count, launched from those keys as closed form launches (`seeded`; in world
+    space, through the node's transform at birth), then moved on from its birth.
+  - So without forces it is closed form exactly (constant velocity moves exactly under Euler).
+- **My details:** the integrator, the wind's push, the fields' falloff, the noise, the
+  collision's push and slope, the pool's turnover, and the jump rule.
+
 ## Drawing (step 2)
 
 - **`Visual::Particles(Emitter)`**, a node's visual: its particles in its space. Batching gives one

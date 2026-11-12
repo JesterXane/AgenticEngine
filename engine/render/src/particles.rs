@@ -204,6 +204,10 @@ pub struct Emitter {
     /// presets"; my detail): each slot is born once, at `start + slot / rate`, and the emitter
     /// has `rate × duration` slots. None runs always, as if it had always been running.
     pub window: Option<Window>,
+    /// Simulate its particles on the GPU where the device has compute (`DECISIONS.md`, "3c step
+    /// 8, compute particles on native"; [`crate::simulation`]); elsewhere, and for a burst, it
+    /// draws in closed form with this ignored. None for closed form.
+    pub simulate: Option<crate::simulation::Simulation>,
 }
 
 /// The most points a particle's trail samples ([`RibbonKind::Trail`]): the shader's loop bound.
@@ -310,6 +314,7 @@ impl Emitter {
             ribbon: None,
             lights: None,
             window: None,
+            simulate: None,
         }
     }
 
@@ -388,6 +393,9 @@ impl Emitter {
             && !(w.start.is_finite() && w.duration.is_finite() && w.duration > 0.0)
         {
             return Err("an emitter's window must be finite and last above 0".into());
+        }
+        if let Some(s) = self.simulate {
+            s.check()?;
         }
         if let Some(l) = self.lights {
             l.check()?;
@@ -1175,4 +1183,23 @@ pub fn fire_lights(chain: &[Emitter], levels: &[Level], time: f64) -> Vec<FireLi
 pub struct Window {
     pub start: f64,
     pub duration: f64,
+}
+
+/// Where `e`'s particle with randomness keys `slot` and `generation` is born (in its spawn area
+/// about the origin), its initial velocity and its life: as the closed form launches its
+/// particles, for the compute simulation (`DECISIONS.md`, "3c step 8, compute particles on
+/// native"), which spawns from the same keys.
+pub fn seeded(e: &Emitter, slot: u32, generation: u32) -> ((f64, f64), (f64, f64), f64) {
+    let r0 = random(e.seed, slot, generation, 0);
+    let life = e.life * (1.0 + e.life_spread * (2.0 * r0 - 1.0));
+    let l = Life {
+        birth: 0.0,
+        slot,
+        occurrence: generation as i64,
+        life,
+        present: true,
+        from: None,
+    };
+    let (born, v0) = launch(e, &l);
+    (born, v0, life)
 }
