@@ -1804,36 +1804,16 @@ pub fn next_variant(folder: &Path) -> Result<u32, String> {
     }
 }
 
-/// Days since 1970-01-01 as a calendar date (the proleptic Gregorian calendar). The arithmetic
-/// is the well-known days-to-civil conversion, checked here against dates worked by hand.
+/// Days since 1970-01-01 as a calendar date: [`Date::from_unix_days`], which moved to
+/// engine-agent on 2026-11-12. The tests below check it against dates worked by hand.
+#[cfg(test)]
 pub fn civil_date(days: u64) -> Date {
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let day_of_era = z % 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
-    Date {
-        year: u16::try_from(year).unwrap_or(u16::MAX),
-        month: u8::try_from(month).unwrap_or(1),
-        day: u8::try_from(day).unwrap_or(1),
-    }
+    Date::from_unix_days(days)
 }
 
 /// Today's date in UTC, from the system clock.
 pub fn today() -> Date {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    civil_date(seconds / 86_400)
+    Date::today()
 }
 
 /// `asset-run`: runs one model recipe and saves its variants in `variants/<id>/`, each file

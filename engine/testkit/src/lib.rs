@@ -1,5 +1,7 @@
 //! Test stand-ins and harnesses for engine and game tests.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod asset;
 pub mod audio;
 pub mod clock;
 pub mod gi_files;

@@ -2988,6 +2988,7 @@ dependencies = [
 name = "engine-testkit"
 version = "0.1.0"
 dependencies = [
+ "engine-agent",
  "engine-audio",
  "engine-core",
  "engine-platform",

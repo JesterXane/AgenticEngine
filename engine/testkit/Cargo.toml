@@ -17,6 +17,10 @@ engine-render = { path = "../render", default-features = false }
 # Pixel goldens write a PNG when they fail (DECISIONS.md, "Pixel test tools").
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 png = "=0.18.1"
+# The code-drawn asset helper (`asset`): the bible, recipes, critics and provenance log
+# (DECISIONS.md, 2026-11-12, "Track G, M15 where the code-drawn asset helper lives"). Native only:
+# it reads and writes an art folder.
+engine-agent = { path = "../agent" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "=0.3.107", features = ["console", "Navigator", "OffscreenCanvas", "Window"] }
