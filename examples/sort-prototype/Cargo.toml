@@ -1,0 +1,11 @@
+[package]
+name = "sort-prototype"
+version = "0.1.0"
+description = "M4 step 3 (research prototype 11): painter's sort against a depth buffer with sorted translucency, measured. Throwaway; not shipped."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine-render = { path = "../../engine/render" }
+engine-host = { path = "../../engine/host" }

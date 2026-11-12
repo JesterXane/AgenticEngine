@@ -254,6 +254,25 @@ Then the demo document (rule 9), native and web.
 - **Batch count:** a y-sorted layer interleaves atlas pages, so draws rise. My judgment: keep a sorted layer's characters and props on one page where possible, and report draws in the prototype.
 - **GI:** order-dependent albedo and halos follow the new order, so a sorted GI scene's albedo can differ from the same scene unsorted. That is expected, and GI tests on unsorted scenes are unaffected. A projection that isn't affine (M4-Q4 C) would break `gi_across` and `domain`. The dolly risk is M4-Q14.
 
+### M4.6 The sorting prototype's results (step 3, Nov 12)
+
+`cargo run -p sort-prototype --release` (`examples/sort-prototype`; `DECISIONS.md`, "Node's exit crash, and M4's sorting prototype"): a throwaway crate with its own wgpu pipelines. Each method's image is compared pixel by pixel with a CPU reference that sorts every fragment by its exact depth. A pixel is wrong when a channel is more than 24 levels off, out of 230,400 pixels at 640×360. Images and difference maps are in `target/sort-prototype/`.
+
+| Scene | A: painter's sort by foot | A-split: long objects in 32-pixel strips | B: depth buffer plus sorted translucency |
+| --- | --- | --- | --- |
+| Kitchen, pots keyed by their own feet | 1,608 (0.70%): pots vanish under the island's top; the bench covers the cooks beside it | 744 (0.32%): the pots | 5 (0.00%): rim pixels where the bench's and cooks' soft edges meet |
+| Kitchen, each counter and its pots a sort root | 864 (0.38%): the bench | **0** | 5 |
+| Hunt (trees, bushes, deer, 60 grass tufts, hunters, a fog band) | 0 | 0 | 0 |
+
+- **Correctness:** upright cards keyed by their feet are exact (the hunt). The kitchen's errors come from two cases. One is things resting on a receding surface (pots on a counter), which sort roots fix by authoring, as decided for M4. The other is long objects whose depth changes along their length (the bench), which splitting in the art fixes, as decided. With both, painter's sort matched the reference exactly. B needs neither, and leaves a few soft-edge pixels.
+- **Draws** (one per run of pieces on the same atlas page): B adds its opaque pass's pages, 2 to 3 more than A. A y-sorted layer interleaves pages: the hunt tiled 9 times and 8 copies deep took 155 draws for 5,472 pieces, which bears out M4.5's batch-count risk.
+- **GPU time** at 1920×1080, on the RTX 5070 Ti only (phones not measured): every method is under 0.07 ms. With 8 copies of overdraw, B is the slowest at 0.062 to 0.069 ms, against 0.038 to 0.045 ms for A and A-split. Its cutout pass discards fragments (which stops early depth rejection) and it draws twice.
+- **Memory**, for one shared 1080p target: Depth24Plus or Depth32Float is 8.3 MB, and 33.2 MB at 4 samples; Depth16Unorm is 4.1 MB, or 16.6 MB at 4 samples. That is against a Medium budget holding 342.1 of 350 MB (M6-Q24).
+- **Found on the way:** `gpu::format_bytes`, and so `texture_bytes` and `Renderer::gpu_memory`, counts Depth24Plus as 0 bytes, since it has no fixed copy size. A depth target would go uncounted.
+- **Not covered:** the kitchen's GI sub-question (a plain 2D domain against a height-aware one) needs the engine's GI, so this crate can't render it. M4-Q14 is M5's, as decided.
+
+**My recommendation for M4-Q5: keep A, and don't build B (step 8) for harvest-1621.** A, with sort roots for things resting on surfaces and long objects split in the art, matched the reference exactly in both scenes. B's gain is not having to author those cases, at 8 to 33 MB the Medium tier lacks and more GPU time under overdraw. B stays the route for 3D characters after the game (3b-D steps 3 to 10).
+
 ---
 
 ## M6 Animation, steps 1 and 5
