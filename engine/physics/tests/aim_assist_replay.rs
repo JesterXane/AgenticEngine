@@ -249,9 +249,9 @@ fn gentle() -> AssistSettings {
     }
 }
 
-// GOLDEN: record on first run (natively; the WebAssembly build must match until they first
+// GOLDEN: recorded natively 2026-11-12 (the WebAssembly build must match until they first
 // diverge, `DECISIONS.md`, Nov 4).
-const HUNT_GOLDEN: u64 = 0;
+const HUNT_GOLDEN: u64 = 0x5a2881ac1af594ee;
 
 #[test]
 fn a_pad_hunt_with_assist_matches_its_golden_hash() {

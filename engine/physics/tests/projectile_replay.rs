@@ -502,8 +502,20 @@ fn run() -> (Vec<(u32, u64)>, Vec<Logged>) {
     (checkpoints, k.log)
 }
 
-// GOLDEN: record on first run (native, then check the wasm build reaches the same values).
-const GOLDEN: [u64; 11] = [0; 11];
+// GOLDEN: recorded natively 2026-11-12; the wasm build reaches the same values.
+const GOLDEN: [u64; 11] = [
+    0x4c3167b61b55f1f9,
+    0xaae3b1598becd25e,
+    0xef666b91a07426f5,
+    0x946d5042d44d3368,
+    0x8398292253632a77,
+    0x95c2966ee4421b8c,
+    0xdffb57caea1e8a0c,
+    0xc111203782dbe44e,
+    0xbff750da791b1ecd,
+    0xf937881f828fd3bd,
+    0xce173042c6db0e57,
+];
 
 #[test]
 fn the_hunt_replay_matches_its_golden_hashes() {

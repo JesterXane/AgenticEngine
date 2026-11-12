@@ -388,8 +388,8 @@ fn launches() -> Vec<Vec3> {
     out
 }
 
-// GOLDEN: record on first run (native, then check the wasm build reaches the same value).
-const GOLDEN: u64 = 0;
+// GOLDEN: recorded natively 2026-11-12; the wasm build reaches the same value.
+const GOLDEN: u64 = 0x3c946725f9d13ab2;
 
 #[test]
 fn a_hundred_seeded_launches_match_their_golden_hash() {

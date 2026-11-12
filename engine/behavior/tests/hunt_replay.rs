@@ -1041,8 +1041,30 @@ fn run(reversed: bool) -> (Vec<(u32, u64)>, Hunt) {
     (checkpoints, h)
 }
 
-// GOLDEN: record on first run (native, then check the wasm build reaches the same values).
-const GOLDEN: [u64; 21] = [0; 21];
+// GOLDEN: recorded natively 2026-11-12; the wasm build reaches the same values.
+const GOLDEN: [u64; 21] = [
+    0x2ca26f221b6c0738,
+    0x52fdf0a9e40aba62,
+    0x782d94901c7c7240,
+    0x128f94685ffeaabd,
+    0x4d6b790d68ca722d,
+    0x0e165dd43ab849fe,
+    0x827e23735de049c9,
+    0x8a15ef0148601d78,
+    0x7ebe5a7fe73a9b60,
+    0x7e4227dd8a1b9e3d,
+    0x0e2856325b9f8859,
+    0x9d144c2b4d04fb03,
+    0xd109fda86590d739,
+    0x2c25d11d535c6bf8,
+    0xeb327dac0c8ab535,
+    0x1e43040f9ecbfb80,
+    0xc74b0867e5b42bff,
+    0x3357a93c6950c84c,
+    0x7d1ae3474b2202e8,
+    0x18be2c38cda5ce58,
+    0xa25ca900fab0123a,
+];
 
 #[test]
 fn the_hunt_replay_matches_its_golden_hashes() {
