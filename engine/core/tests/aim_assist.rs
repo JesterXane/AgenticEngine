@@ -87,34 +87,52 @@ fn a_target_dead_ahead_is_chosen_at_full_closeness() {
 #[test]
 fn the_window_is_the_targets_size_plus_the_margin() {
     // Radius 0.5 and margin 0.5 at 10 units: the window's edge is atan(1 / 10) off the aim,
-    // its inner edge (the target itself) atan(0.5 / 10).
+    // its inner edge (the target itself) atan(0.5 / 10). The distance is the target's own
+    // distance from the eye (`docs/spec/core.md`, "Aim assist"), so the targets sit on a
+    // circle of radius 10 round the eye, `theta` off the aim.
+    let level = |theta: f64| v(10.0 * sin(theta), 10.0 * cos(theta), 0.0);
+    let edge = atan2(1.0, 10.0);
+    let inner = atan2(0.5, 10.0);
+    let theta = 0.75 * edge + 0.25 * inner;
     let mut state = AssistState::new();
-    let t = choose_target(&eye(), &[at(1, v(0.75, 10.0, 0.0))], &window(), &mut state)
+    let t = choose_target(&eye(), &[at(1, level(theta))], &window(), &mut state)
         .expect("inside the window");
-    close(t.outer, atan2(1.0, 10.0), "outer edge");
-    close(t.inner, atan2(0.5, 10.0), "inner edge");
-    // A straight ramp between the edges: three quarters of the way out is not a quarter, but
-    // the ramp is in angle, so check it against the angles.
-    close(
-        t.closeness,
-        (t.outer - t.angle) / (t.outer - t.inner),
-        "the ramp",
-    );
-    assert!(t.closeness > 0.0 && t.closeness < 1.0);
-    // Just inside the edge is chosen; exactly on it and past it are not.
+    close(t.distance, 10.0, "distance");
+    close(t.angle, theta, "angle");
+    close(t.outer, edge, "outer edge");
+    close(t.inner, inner, "inner edge");
+    // A straight ramp in angle between the edges: a quarter of the way in from the edge.
+    close(t.closeness, 0.25, "the ramp");
+    // Just inside the edge is chosen; past it is not.
     let mut state = AssistState::new();
     assert_eq!(
-        chosen(&eye(), &[at(1, v(0.999, 10.0, 0.0))], &window(), &mut state),
+        chosen(&eye(), &[at(1, level(edge - 1e-6))], &window(), &mut state),
         Some(1)
     );
-    for x in [1.0, 1.001, -1.001, 5.0] {
+    for theta in [edge + 1e-6, edge + 1e-4, -(edge + 1e-4), 0.5] {
         let mut state = AssistState::new();
         assert_eq!(
-            chosen(&eye(), &[at(1, v(x, 10.0, 0.0))], &window(), &mut state),
+            chosen(&eye(), &[at(1, level(theta))], &window(), &mut state),
             None,
-            "{x}"
+            "{theta}"
         );
     }
+    // Exactly on the edge is out: a point target with no margin has a window of nothing, and
+    // one dead ahead sits exactly on its edge.
+    let bare = AimWindow {
+        margin: 0.0,
+        ..window()
+    };
+    let mut state = AssistState::new();
+    assert_eq!(
+        chosen(
+            &eye(),
+            &[AimCandidate::new(1, v(0.0, 10.0, 0.0), 0.0)],
+            &bare,
+            &mut state
+        ),
+        None
+    );
     // Inside the target itself the closeness is full.
     let mut state = AssistState::new();
     let t = choose_target(&eye(), &[at(1, v(0.4, 10.0, 0.0))], &window(), &mut state).unwrap();
