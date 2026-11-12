@@ -3,7 +3,10 @@
 //! those who see it, the fear spreads to others as they gossip, paths bend round the mill, and
 //! the fear fades under fast-forward.
 
-use minds_village::sim::{Place, STEP_HZ, Village};
+use engine_minds::episodes::Episodes;
+use engine_minds::pace::Pace;
+use engine_minds::places::PlaceFeelings;
+use minds_village::sim::{Figure, Place, STEP_HZ, Village, Villager};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -245,4 +248,109 @@ fn a_different_seed_gives_a_different_village() {
         )
     };
     assert_ne!(chats(1), chats(2));
+}
+
+// --- each villager's pace (`DECISIONS.md`, "Living Minds showcase, its art and its pace") ---
+
+fn named<'a>(village: &'a Village, name: &str) -> &'a Villager {
+    village
+        .villagers()
+        .iter()
+        .find(|villager| villager.name == name)
+        .unwrap_or_else(|| panic!("no villager called {name}"))
+}
+
+/// The people document says which figure each villager is: six elders, eight children, and the
+/// rest women and men.
+#[test]
+fn every_villager_is_a_man_a_woman_a_child_or_an_elder() {
+    let village = Village::new(1);
+    let count = |figure: Figure| {
+        village
+            .villagers()
+            .iter()
+            .filter(|villager| villager.figure == figure)
+            .count()
+    };
+    assert_eq!(count(Figure::Elder), 6);
+    assert_eq!(count(Figure::Child), 8);
+    assert_eq!(count(Figure::Woman), 20);
+    assert_eq!(count(Figure::Man), 16);
+    assert_eq!(named(&village, "alice").figure, Figure::Elder);
+    assert_eq!(named(&village, "kit").figure, Figure::Child);
+}
+
+/// The elders and the children start with a pace of their own, from the people document: an
+/// elder's moods, fears of places and memories fade at half pace, a child's at double. Women and
+/// men have none, and fade at the documents' rates.
+#[test]
+fn elders_and_children_start_with_a_pace_of_their_own() {
+    let village = Village::new(1);
+    for villager in village.villagers() {
+        let pace = village.pace(villager.entity);
+        let expected = match villager.figure {
+            Figure::Elder => Pace::new(1.0, 0.5, 0.5, 0.5),
+            Figure::Child => Pace::new(1.0, 2.0, 2.0, 2.0),
+            Figure::Woman | Figure::Man => Pace::STEADY,
+        };
+        assert_eq!(pace, expected, "{}", villager.name);
+        // The parts that keep their own multiplier have it too.
+        let places = village
+            .world()
+            .get::<PlaceFeelings>(villager.entity)
+            .unwrap();
+        assert_eq!(places.pace(), expected.places(), "{}", villager.name);
+        let episodes = village.world().get::<Episodes>(villager.entity).unwrap();
+        assert_eq!(episodes.pace(), expected.memories(), "{}", villager.name);
+        assert!(!village.is_ill(villager.entity));
+    }
+}
+
+/// A villager who falls ill fades at half its own pace, in everything, and gets its own pace
+/// back when it recovers.
+#[test]
+fn a_villager_who_falls_ill_fades_at_half_its_pace_until_it_recovers() {
+    let mut village = settled();
+    let (anne, alice) = (
+        named(&village, "anne").entity,
+        named(&village, "alice").entity,
+    );
+    village.set_ill(anne, true);
+    village.set_ill(alice, true);
+    assert!(village.is_ill(anne) && village.is_ill(alice));
+    assert_eq!(village.pace(anne), Pace::new(0.5, 0.5, 0.5, 0.5));
+    assert_eq!(
+        village.pace(alice),
+        Pace::new(0.5, 0.25, 0.25, 0.25),
+        "an elder's"
+    );
+    // Falling ill twice is falling ill once.
+    village.set_ill(anne, true);
+    assert_eq!(village.pace(anne), Pace::new(0.5, 0.5, 0.5, 0.5));
+
+    village.set_ill(anne, false);
+    village.set_ill(alice, false);
+    assert!(!village.is_ill(anne));
+    assert_eq!(village.pace(anne), Pace::STEADY);
+    assert_eq!(village.pace(alice), Pace::new(1.0, 0.5, 0.5, 0.5));
+}
+
+/// What an ill villager had already got over stays got over: falling ill changes only the time
+/// after.
+#[test]
+fn falling_ill_keeps_what_had_already_faded() {
+    let mut village = settled();
+    village.wolf_attack();
+    run(&mut village, 6.0);
+    let mill = village.region("mill");
+    let witness = village
+        .villagers()
+        .iter()
+        .find(|villager| village.feeling(villager.entity, mill) < -0.5)
+        .expect("somebody saw the wolf")
+        .entity;
+    let before = village.feeling(witness, mill);
+    village.set_ill(witness, true);
+    let after = village.feeling(witness, mill);
+    assert!((before - after).abs() < 0.001, "{before} became {after}");
 }

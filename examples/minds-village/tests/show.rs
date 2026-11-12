@@ -2,6 +2,7 @@
 //! plan, the dots, the heatmap, the inspector's panel and the buttons, drawn into a scene and
 //! checked through the test kit's recording backend.
 
+use engine_minds::pace::Pace;
 use engine_platform::input::{ActionMap, InputEvent, MouseButton, PointerKind};
 use engine_render::backend::RenderBackend;
 use engine_render::scene::Scene;
@@ -228,6 +229,7 @@ fn the_buttons_are_on_the_screen_with_their_words() {
         "Next villager",
         "Close villager",
         "Heatmap: open villager",
+        "Fall ill",
     ] {
         assert!(
             strings.contains(&words),
@@ -241,8 +243,8 @@ fn the_buttons_are_on_the_screen_with_their_words() {
         .count();
     assert_eq!(
         screen_sprites,
-        6 * 9,
-        "six buttons, nine sprites each, and no panel yet"
+        7 * 9,
+        "seven buttons, nine sprites each, and no panel yet"
     );
 
     showcase.act(Control::Speed);
@@ -291,8 +293,8 @@ fn an_open_villager_has_a_ring_and_a_panel() {
         .count();
     assert_eq!(
         screen_sprites,
-        7 * 9,
-        "the panel as well as the six buttons"
+        8 * 9,
+        "the panel as well as the seven buttons"
     );
 
     showcase.act(Control::Close);
@@ -388,4 +390,84 @@ fn the_status_line_wraps_in_its_column() {
         .unwrap();
     let width = spec.max_width.expect("a width to wrap at");
     assert!(width > 300.0 && width <= 540.0, "{width}");
+}
+
+// --- pace: falling ill ---
+
+fn strings(showcase: &mut Showcase) -> Vec<String> {
+    showcase
+        .sync()
+        .set
+        .iter()
+        .map(|(_, spec)| spec.string.clone())
+        .collect()
+}
+
+/// The seventh button makes the open villager fall ill, which halves its pace, and then says
+/// "Recover". It always speaks for the villager that is open.
+#[test]
+fn the_ill_button_changes_the_open_villagers_pace() {
+    let mut showcase = Showcase::new(1);
+    step(&mut showcase);
+    assert!(strings(&mut showcase).contains(&"Fall ill".to_owned()));
+
+    // With nobody open it does nothing.
+    showcase.act(Control::Ill);
+    let nobody_ill = showcase
+        .village()
+        .villagers()
+        .iter()
+        .all(|villager| !showcase.village().is_ill(villager.entity));
+    assert!(nobody_ill);
+
+    // The second villager, agnes, is a woman with no pace of her own.
+    showcase.act(Control::Next);
+    showcase.act(Control::Next);
+    assert_eq!(showcase.opened(), Some("agnes"));
+    showcase.act(Control::Ill);
+    let agnes = showcase.village().villagers()[1].entity;
+    assert!(showcase.village().is_ill(agnes));
+    assert_eq!(
+        showcase.village().pace(agnes),
+        Pace::new(0.5, 0.5, 0.5, 0.5)
+    );
+    steps(&mut showcase, 2);
+    let shown = strings(&mut showcase);
+    assert!(shown.contains(&"Recover".to_owned()), "{shown:?}");
+    assert!(
+        shown.iter().any(|line| line.starts_with("pace: ")),
+        "the panel shows her pace: {shown:?}"
+    );
+
+    // Another villager is open: the button speaks for that one.
+    showcase.act(Control::Next);
+    steps(&mut showcase, 2);
+    assert!(strings(&mut showcase).contains(&"Fall ill".to_owned()));
+    showcase.act(Control::Previous);
+    steps(&mut showcase, 2);
+    assert!(strings(&mut showcase).contains(&"Recover".to_owned()));
+
+    // And she recovers.
+    showcase.act(Control::Ill);
+    assert!(!showcase.village().is_ill(agnes));
+    assert_eq!(showcase.village().pace(agnes), Pace::STEADY);
+    steps(&mut showcase, 2);
+    assert!(strings(&mut showcase).contains(&"Fall ill".to_owned()));
+}
+
+/// An elder's panel shows the pace the people document gave her.
+#[test]
+fn an_elders_panel_shows_her_pace() {
+    let mut showcase = Showcase::new(1);
+    step(&mut showcase);
+    showcase.act(Control::Next);
+    assert_eq!(showcase.opened(), Some("alice"));
+    steps(&mut showcase, 2);
+    let shown = strings(&mut showcase);
+    assert!(
+        shown
+            .iter()
+            .any(|line| line == "pace: drives x1.00, moods x0.50, places x0.50, memories x0.50"),
+        "{shown:?}"
+    );
 }

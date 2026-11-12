@@ -4,7 +4,8 @@
 //! Fifty named villagers in nine regions, all of it authored as data in `data/`: the world, the
 //! geography, feelings, personalities, affordances, events, gossip, decisions, tiers, episodes
 //! and the start document, which says where each villager lives, what it knows and whom it is
-//! close to. This file only loads the documents, spawns what they name, and schedules Living
+//! close to. The people document is the showcase's own: which figure each villager is, and the
+//! pace the elders and the children start with. This file only loads the documents, spawns what they name, and schedules Living
 //! Minds' systems.
 //!
 //! - **The day:** farm folk eat at the market's stalls and market folk work the farm's fields,
@@ -17,6 +18,7 @@
 //!
 //! The data is the showcase's own, written to make these things happen within a few minutes.
 
+use engine_core::json::Json;
 use engine_ecs::entity::Entity;
 use engine_ecs::schedule::{IntoSystem, Schedule};
 use engine_ecs::world::{Threads, World, WorldConfig};
@@ -32,6 +34,7 @@ use engine_minds::geography::{Geography, RegionId};
 use engine_minds::gossip::{ChattedAt, GossipSettings, GossipTally, socialize};
 use engine_minds::inspect::{INSPECTOR_SET, VillageFeelings, survey_place_feelings};
 use engine_minds::known::{EntityNumber, EntityNumbers, WorldNumber};
+use engine_minds::pace::{Pace, set_pace};
 use engine_minds::places::{PlaceFeelings, Whereabouts};
 use engine_minds::relationships::forget_the_despawned;
 use engine_minds::senses::{Census, Kind, Percepts, Player, SENSES_SET, perceive, take_census};
@@ -52,11 +55,107 @@ fn parsed<T, E: std::fmt::Debug>(what: &str, result: Result<T, E>) -> T {
     result.unwrap_or_else(|errors| panic!("the village's {what} document is wrong: {errors:#?}"))
 }
 
+/// Which figure a villager is drawn as, from the people document. It is also what gives the
+/// elders and the children a pace of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Figure {
+    Man,
+    Woman,
+    Child,
+    Elder,
+}
+
+impl Figure {
+    pub const ALL: [Figure; 4] = [Figure::Man, Figure::Woman, Figure::Child, Figure::Elder];
+
+    /// Its name in the people document.
+    pub fn name(self) -> &'static str {
+        match self {
+            Figure::Man => "man",
+            Figure::Woman => "woman",
+            Figure::Child => "child",
+            Figure::Elder => "elder",
+        }
+    }
+}
+
+/// The people document, the showcase's own: which figure each villager is, the pace each kind
+/// of figure starts with (`DECISIONS.md`, "Living Minds showcase, its art and its pace"), and
+/// what falling ill multiplies a pace by.
+struct People {
+    /// Each named villager's figure.
+    figures: Vec<(String, Figure)>,
+    /// The pace a figure starts with, for the figures that have one.
+    paces: Vec<(Figure, Pace)>,
+    ill: f32,
+}
+
+impl People {
+    /// Reads the document, or panics saying what is wrong with it: the data is the showcase's own.
+    fn parse(text: &str) -> People {
+        let document = engine_core::json::parse(text)
+            .unwrap_or_else(|error| panic!("the village's people document is wrong: {error:?}"));
+        let number = |value: Option<&Json>, what: &str| -> f32 {
+            match value {
+                Some(Json::Number(text)) => text
+                    .parse()
+                    .unwrap_or_else(|_| panic!("the people document's {what} isn't a number")),
+                _ => panic!("the people document has no number for {what}"),
+            }
+        };
+        let mut people = People {
+            figures: Vec::new(),
+            paces: Vec::new(),
+            ill: number(document.get("ill"), "ill"),
+        };
+        for figure in Figure::ALL {
+            let names = document
+                .get("figures")
+                .and_then(|figures| figures.get(figure.name()))
+                .and_then(Json::as_array)
+                .unwrap_or_else(|| panic!("the people document lists no {}", figure.name()));
+            for name in names {
+                let name = name.as_str().expect("a villager's name");
+                people.figures.push((name.to_owned(), figure));
+            }
+            if let Some(pace) = document
+                .get("pace")
+                .and_then(|paces| paces.get(figure.name()))
+            {
+                let of = |key: &str| number(pace.get(key), key);
+                people.paces.push((
+                    figure,
+                    Pace::new(of("drives"), of("moods"), of("places"), of("memories")),
+                ));
+            }
+        }
+        people
+    }
+
+    fn figure(&self, name: &str) -> Figure {
+        let mut found = self.figures.iter().filter(|(named, _)| named == name);
+        match (found.next(), found.next()) {
+            (Some(&(_, figure)), None) => figure,
+            (None, _) => panic!("the people document doesn't say which figure {name} is"),
+            (Some(_), Some(_)) => panic!("the people document lists {name} twice"),
+        }
+    }
+
+    /// The pace a figure starts with: steady unless the document gives it one.
+    fn pace(&self, figure: Figure) -> Pace {
+        self.paces
+            .iter()
+            .find(|(of, _)| *of == figure)
+            .map_or(Pace::STEADY, |&(_, pace)| pace)
+    }
+}
+
 /// One villager.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Villager {
     pub name: String,
     pub entity: Entity,
+    pub figure: Figure,
 }
 
 /// Where a villager is, for drawing.
@@ -103,6 +202,12 @@ pub struct Village {
     /// How many sixtieths of a game second each step is: 1 is real time.
     speed: u32,
     steps: u64,
+    /// Each villager's own pace when well, from the people document.
+    own_pace: Vec<Pace>,
+    /// Which villagers are ill.
+    ill: Vec<bool>,
+    /// What falling ill multiplies each of a pace's multipliers by.
+    ill_pace: f32,
 }
 
 impl Village {
@@ -200,6 +305,7 @@ impl Village {
         // The player the tiers are worked out from stands in the market.
         world.spawn((Whereabouts(market), Player));
 
+        let people = People::parse(include_str!("../data/people.json"));
         let class = personalities.class(VILLAGER).expect("the villagers' class");
         let villager_kind = Kind(schema.kind_id(VILLAGER).expect("the villager kind"));
         let mut villagers = Vec::new();
@@ -233,6 +339,7 @@ impl Village {
             villagers.push(Villager {
                 name: name.clone(),
                 entity,
+                figure: people.figure(name),
             });
         }
         // Relationships are kept by entity handle, so they wait until everyone is spawned.
@@ -253,6 +360,23 @@ impl Village {
         world.insert_resource(geography);
         world.insert_resource(numbers);
         world.insert_resource(feelings);
+
+        // The elders and the children start with a pace of their own. It is given through
+        // `set_pace`, which needs the documents above in the world.
+        let own_pace: Vec<Pace> = villagers
+            .iter()
+            .map(|villager| people.pace(villager.figure))
+            .collect();
+        for (villager, &pace) in villagers.iter().zip(&own_pace) {
+            if pace != Pace::STEADY {
+                assert!(
+                    set_pace(&mut world, villager.entity, pace),
+                    "{} could not be given a pace",
+                    villager.name
+                );
+            }
+        }
+        let ill = vec![false; villagers.len()];
 
         // One system after another, in the order each part's spec asks for.
         let decisions = Part::Decisions.set_name();
@@ -326,7 +450,49 @@ impl Village {
             sixtieths: 0,
             speed: 1,
             steps: 0,
+            own_pace,
+            ill,
+            ill_pace: people.ill,
         }
+    }
+
+    /// A villager's pace now: its own, halved if it is ill. Steady for one with none.
+    pub fn pace(&self, villager: Entity) -> Pace {
+        self.world
+            .get::<Pace>(villager)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Whether a villager is ill.
+    pub fn is_ill(&self, villager: Entity) -> bool {
+        self.index_of(villager).is_some_and(|at| self.ill[at])
+    }
+
+    /// Makes a villager ill, or well again. An ill villager's drives, moods, fears of places and
+    /// memories all fade at its own pace times the people document's `ill`. What had faded
+    /// already stays as it is (`engine_minds::pace::set_pace`).
+    pub fn set_ill(&mut self, villager: Entity, ill: bool) {
+        let Some(at) = self.index_of(villager) else {
+            return;
+        };
+        let own = self.own_pace[at];
+        let by = if ill { self.ill_pace } else { 1.0 };
+        let pace = Pace::new(
+            own.drives() * by,
+            own.moods() * by,
+            own.places() * by,
+            own.memories() * by,
+        );
+        if set_pace(&mut self.world, villager, pace) {
+            self.ill[at] = ill;
+        }
+    }
+
+    fn index_of(&self, villager: Entity) -> Option<usize> {
+        self.villagers
+            .iter()
+            .position(|held| held.entity == villager)
     }
 
     /// One fixed step: game time moves on by the speed, every system runs, and arrivals are

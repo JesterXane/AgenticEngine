@@ -72,7 +72,7 @@ const PAGE: &[u8] = include_bytes!("../../../assets/fonts/noto-sans-0.msdf.png")
 const SIDE_X: f64 = MAP.x + MAP.width + 20.0;
 const SIDE_WIDTH: f64 = VIEWPORT.0 - SIDE_X - 20.0;
 const BUTTONS_Y: f64 = 76.0;
-const PANEL_Y: f64 = 236.0;
+const PANEL_Y: f64 = 290.0;
 
 /// The speeds the speed button steps through: real time, eight times, and two game minutes a
 /// second.
@@ -96,6 +96,8 @@ pub enum Control {
     Close,
     /// Switch the heatmap between the open villager's feelings and the village's.
     Heat,
+    /// The open villager falls ill, which halves its pace, or recovers.
+    Ill,
 }
 
 /// The keys that move among the buttons and press one.
@@ -303,7 +305,7 @@ pub struct Showcase {
     ui: Ui,
     fonts: Fonts,
     overlay: MindOverlay,
-    buttons: [(WidgetId, Control); 6],
+    buttons: [(WidgetId, Control); 7],
     dots: Vec<NodeId>,
     ring: NodeId,
     /// The open villager's place in the village's list.
@@ -476,6 +478,7 @@ impl Showcase {
             button(&mut ui, "Next villager", Control::Next),
             button(&mut ui, "Close villager", Control::Close),
             button(&mut ui, "Heatmap: open villager", Control::Heat),
+            button(&mut ui, "Fall ill", Control::Ill),
         ];
         let panel = MindPanel::new(
             &mut ui,
@@ -573,6 +576,15 @@ impl Showcase {
             Control::Close => {
                 self.open = None;
                 self.overlay.close();
+                self.say_ill();
+            }
+            Control::Ill => {
+                if let Some(at) = self.open {
+                    let villager = self.village.villagers()[at].entity;
+                    let ill = self.village.is_ill(villager);
+                    self.village.set_ill(villager, !ill);
+                    self.say_ill();
+                }
             }
             Control::Heat => {
                 let (heat, said) = match self.overlay.heat() {
@@ -591,6 +603,18 @@ impl Showcase {
         self.overlay.open(self.village.villagers()[at].entity);
         // The ring goes to the newly opened villager at once.
         self.place(true);
+        self.say_ill();
+    }
+
+    /// Makes the ill button speak for the open villager: "Recover" if it is ill, "Fall ill"
+    /// otherwise, and with nobody open.
+    fn say_ill(&mut self) {
+        let ill = self
+            .open
+            .is_some_and(|at| self.village.is_ill(self.village.villagers()[at].entity));
+        let widget = self.widget(Control::Ill);
+        self.ui
+            .set_text(widget, if ill { "Recover" } else { "Fall ill" });
     }
 
     /// One fixed step: the buttons take the step's input, then the village steps.

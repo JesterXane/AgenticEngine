@@ -1,0 +1,20 @@
+{
+  "figures": {
+    "elder": ["alice", "barnaby", "clement", "edith", "giles", "hester"],
+    "child": ["bess", "faith", "kit", "nan", "ned", "rose", "wat", "will"],
+    "woman": [
+      "agnes", "anne", "bridget", "cicely", "dorothy", "ellen", "grace", "isabel", "joan", "judith",
+      "lettice", "mabel", "margery", "martha", "patience", "prudence", "sarah", "susan", "tabitha",
+      "winifred"
+    ],
+    "man": [
+      "daniel", "edmund", "francis", "hugh", "isaac", "jacob", "john", "luke", "matthew", "oliver",
+      "peter", "ralph", "roger", "simon", "thomas", "walter"
+    ]
+  },
+  "pace": {
+    "elder": { "drives": 1, "moods": 0.5, "places": 0.5, "memories": 0.5 },
+    "child": { "drives": 1, "moods": 2, "places": 2, "memories": 2 }
+  },
+  "ill": 0.5
+}
