@@ -321,3 +321,82 @@ fn ccd_respects_joint_limits_and_its_cap() {
     solve(&s, &mut still, Affine::IDENTITY, &[Constraint::Ccd(none)]);
     assert_eq!(still, s.setup_pose());
 }
+
+// IK in the pipeline (3c-A step 4d): the clip, then the constraints in order, then the world pose.
+
+use engine_core::animation::{Clip, ClipFrame, ClipId, Mode, Player};
+use engine_core::bone_clip::{BoneClip, BoneTrack};
+use engine_core::ease::Ease;
+use engine_core::ik::pose_now;
+use engine_core::timeline::{Key, Track};
+
+/// A walker: a body bobbing on a step clip, a musket aimed from its shoulder.
+fn walker() -> (Skeleton, [Clip<(), ()>; 1], [BoneClip; 1]) {
+    let s = Skeleton::new(vec![
+        Bone::new("body", None, Transform::IDENTITY, 0.0),
+        Bone::new("musket", Some(0), Transform::at(4.0, -10.0), 30.0),
+    ])
+    .unwrap();
+    fn key<T>(time: f64, value: T) -> Key<T> {
+        Key {
+            time,
+            value,
+            ease: Ease::InOutSine,
+        }
+    }
+    let bob = BoneClip {
+        tracks: vec![BoneTrack {
+            bone: 0,
+            rotation: Some(Track::new(vec![
+                key(0.0, -0.1),
+                key(0.5, 0.1),
+                key(1.0, -0.1),
+            ])),
+            translation: Some(Track::new(vec![
+                key(0.0, (0.0, 0.0)),
+                key(0.5, (0.0, -3.0)),
+                key(1.0, (0.0, 0.0)),
+            ])),
+            scale: None,
+        }],
+    };
+    let timing = [Clip::new(
+        vec![ClipFrame {
+            image: (),
+            duration: 1.0,
+            events: Vec::new(),
+        }],
+        Mode::Loop,
+    )];
+    (s, timing, [bob])
+}
+
+#[test]
+fn a_musket_aimed_while_walking_points_at_its_target_every_step_and_replays() {
+    let target = (200.0, -40.0);
+    let run = || {
+        let (s, timing, clips) = walker();
+        let left = s.setup_pose();
+        let mut player = Player::new(ClipId(0));
+        let aim = [Constraint::Aim(Aim {
+            bone: 1,
+            target,
+            mix: 1.0,
+        })];
+        let root = Transform::at(50.0, 100.0).matrix();
+        let mut hashes = Vec::new();
+        for _ in 0..600 {
+            player.advance(&timing, 1.0 / 60.0);
+            let (pose, world) = pose_now(&s, &timing, &clips, &player, &left, &aim, root);
+            // The muzzle, as gameplay reads it, lies on the line to the target.
+            let (o, muzzle) = (world[1].apply((0.0, 0.0)), s.end(&world, 1));
+            let cross = (muzzle.0 - o.0) * (target.1 - o.1) - (muzzle.1 - o.1) * (target.0 - o.0);
+            assert!(cross.abs() < 1e-6, "{cross}");
+            hashes.push(state_hash(&pose));
+        }
+        hashes
+    };
+    let a = run();
+    assert_eq!(a, run());
+    assert!(a.windows(2).any(|w| w[0] != w[1]), "it walks");
+}

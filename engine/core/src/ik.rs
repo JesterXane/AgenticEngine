@@ -407,3 +407,21 @@ fn ccd(skeleton: &Skeleton, pose: &mut Pose, root: Affine, chain: &Chain) {
     }
     place(skeleton, pose, root, chain, &j);
 }
+
+/// The pose a rig shows now, and its world transforms (what gameplay reads: a muzzle, a hand):
+/// the playing clip's pose blended from `left` ([`crate::bone_clip::animate`]), then `constraints`
+/// in order ([`solve`]), then the world pose under `root` (step 4d).
+pub fn pose_now<F, E>(
+    skeleton: &Skeleton,
+    clips: &[crate::animation::Clip<F, E>],
+    bone_clips: &[crate::bone_clip::BoneClip],
+    player: &crate::animation::Player,
+    left: &Pose,
+    constraints: &[Constraint],
+    root: Affine,
+) -> (Pose, Vec<Affine>) {
+    let mut pose = crate::bone_clip::animate(skeleton, clips, bone_clips, player, left);
+    solve(skeleton, &mut pose, root, constraints);
+    let world = skeleton.world(&pose, root);
+    (pose, world)
+}

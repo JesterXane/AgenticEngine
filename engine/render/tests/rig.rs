@@ -215,3 +215,33 @@ fn a_slot_clip_naming_an_attachment_the_skin_lacks_is_refused() {
     assert_eq!(rs.check_clip(&clip("arm")), Ok(()));
     assert!(rs.check_clip(&clip("wing")).is_err());
 }
+
+#[test]
+fn the_drawn_muzzle_is_where_gameplay_reads_it() {
+    // 3c-A step 4d: the pose after IK, synced into the rig, draws its muzzle (an attachment at
+    // the gun's end) exactly where the world pose puts it.
+    use engine_core::ik::{Aim, Constraint, solve};
+    let s = Skeleton::new(vec![
+        Bone::new("body", None, Transform::IDENTITY, 0.0),
+        Bone::new("musket", Some(0), Transform::at(4.0, -10.0), 30.0),
+    ])
+    .unwrap();
+    let at = Transform::at(50.0, 100.0);
+    let mut scene = Scene::new();
+    let rig = add_rig(&mut scene, Pass::World, None, 0, at, &s);
+    let muzzle = attach(&mut scene, &rig, 1, probe(), Transform::at(30.0, 0.0));
+    let mut pose = s.setup_pose();
+    pose.local[0].rotation = 0.2;
+    let aim = Constraint::Aim(Aim {
+        bone: 1,
+        target: (200.0, -40.0),
+        mix: 1.0,
+    });
+    solve(&s, &mut pose, at.matrix(), &[aim]);
+    scene.begin_step();
+    sync(&mut scene, &rig, &pose);
+    let frame = scene.frame(1.0, (400.0, 300.0));
+    let drawn = frame.world.items.iter().find(|i| i.node == muzzle).unwrap();
+    let world = s.world(&pose, at.matrix());
+    assert!(close(origin(&drawn.transform), s.end(&world, 1)));
+}
