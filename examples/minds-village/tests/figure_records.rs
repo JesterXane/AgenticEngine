@@ -19,6 +19,7 @@ use engine_agent::recipe::Recipe;
 use engine_render::image::Image;
 use engine_testkit::asset::{Source, record_code_renders};
 use minds_village::figures::draw;
+use minds_village::show::figure_seed;
 use minds_village::sim::Figure;
 
 /// How many seeds of each figure go on its contact sheet, counting on from the recipe's own.
@@ -71,6 +72,11 @@ fn each_figure_has_a_code_recipe() {
     for figure in Figure::ALL {
         let (id, recipe) = recipe(figure);
         assert_eq!(recipe.id, id);
+        assert_eq!(
+            recipe.seed,
+            figure_seed(figure),
+            "the showcase draws {id} with its recipe's seed"
+        );
         let code = recipe
             .code()
             .unwrap_or_else(|| panic!("{id} isn't a code recipe"));

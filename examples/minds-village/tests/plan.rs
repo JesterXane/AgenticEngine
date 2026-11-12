@@ -3,7 +3,9 @@
 //! villager a spot of its own inside one, and a walker a place along its road.
 
 use engine_render::scene::Rect;
-use minds_village::plan::{MAP, NAME_STRIP, dot_position, link_segments, region_rect, spot};
+use minds_village::plan::{
+    FIGURE, MAP, NAME_STRIP, dot_position, link_segments, region_rect, spot,
+};
 use minds_village::sim::Village;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -129,8 +131,18 @@ fn nobody_stands_on_a_regions_name() {
     for name in ["farm", "mill", "smithy"] {
         let rect = region_rect(name).unwrap();
         for villager in 0..50 {
-            let (_, y) = spot(rect, villager);
-            assert!(y >= rect.y + NAME_STRIP, "{name}: a spot at {y}");
+            // A spot is where a villager's feet are; its figure stands a figure's height above.
+            let (x, y) = spot(rect, villager);
+            assert!(
+                y - FIGURE.1 >= rect.y + NAME_STRIP,
+                "{name}: a head at {}",
+                y - FIGURE.1
+            );
+            assert!(y <= rect.y + rect.height, "{name}: feet at {y}");
+            assert!(
+                x - FIGURE.0 / 2.0 >= rect.x && x + FIGURE.0 / 2.0 <= rect.x + rect.width,
+                "{name}: a figure across {x}"
+            );
         }
     }
     const { assert!(NAME_STRIP >= 28.0) };

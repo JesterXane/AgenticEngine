@@ -33,8 +33,9 @@ use engine_ui::{
     UiSettings, WidgetId,
 };
 
-use crate::plan::{MAP, VIEWPORT, dot_position, link_segments, region_rect};
-use crate::sim::Village;
+use crate::figures::{FIGURE_SIZE, draw};
+use crate::plan::{FIGURE, MAP, VIEWPORT, dot_position, link_segments, region_rect};
+use crate::sim::{Figure, Village};
 
 /// The world pass's layers, back to front.
 pub const ROADS_LAYER: i32 = 0;
@@ -57,6 +58,9 @@ pub const CLEAR: Color = Color {
 const SOLID: TextureId = TextureId(1);
 const DOT: TextureId = TextureId(2);
 const SHEET: TextureId = TextureId(3);
+/// The number of the texture that holds the four villager figures.
+pub const FIGURES_TEXTURE: u32 = 4;
+const FIGURES: TextureId = TextureId(FIGURES_TEXTURE);
 const FONT: FontId = FontId(0);
 const TITLE_TEXT: TextId = TextId(1);
 const STATUS_TEXT: TextId = TextId(2);
@@ -125,7 +129,8 @@ const BINDINGS: UiBindings<Action> = UiBindings {
 /// A dot's colour by its villager's fear of the mill, from 0 to 1: pale when calm, red by the
 /// time the fear is half of all it can be.
 pub fn dot_color(fear: f32) -> Color {
-    const CALM: [f32; 3] = [0.92, 0.86, 0.66];
+    // A calm villager's figure keeps its own colours.
+    const CALM: [f32; 3] = [1.0, 1.0, 1.0];
     const AFRAID: [f32; 3] = [1.0, 0.1, 0.06];
     let along = if fear.is_nan() {
         0.0
@@ -266,12 +271,66 @@ fn dot_image() -> Result<Image, String> {
     Image::new((16, 16), rgba)
 }
 
-/// Loads what the showcase draws with: its three textures and the baked font.
+/// The seed each figure is drawn with: its recipe's, in `art/recipes/figure/`. A test checks
+/// the two agree.
+pub fn figure_seed(figure: Figure) -> u64 {
+    match figure {
+        Figure::Man => 11,
+        Figure::Woman => 21,
+        Figure::Child => 31,
+        Figure::Elder => 41,
+    }
+}
+
+/// Where a figure is in the figures' texture: the four stand side by side.
+pub fn figure_cell(figure: Figure) -> Source {
+    let at = Figure::ALL
+        .iter()
+        .position(|&held| held == figure)
+        .expect("one of the four figures");
+    Source {
+        x: f64::from(FIGURE_SIZE.0) * at as f64,
+        y: 0.0,
+        width: f64::from(FIGURE_SIZE.0),
+        height: f64::from(FIGURE_SIZE.1),
+    }
+}
+
+/// The four figures side by side, each drawn in code with its recipe's seed.
+fn figures_image() -> Result<Image, String> {
+    let (width, height) = FIGURE_SIZE;
+    let across = width * Figure::ALL.len() as u32;
+    let mut rgba = vec![0_u8; (across * height * 4) as usize];
+    for (at, figure) in Figure::ALL.into_iter().enumerate() {
+        let picture = draw(figure, figure_seed(figure));
+        for y in 0..height {
+            let from = (y * width * 4) as usize;
+            let to = ((y * across + at as u32 * width) * 4) as usize;
+            let row = (width * 4) as usize;
+            rgba[to..to + row].copy_from_slice(&picture.rgba()[from..from + row]);
+        }
+    }
+    Image::new((across, height), rgba)
+}
+
+/// A villager's figure, standing with its feet at the node's place.
+fn figure_sprite(figure: Figure, tint: Color) -> Visual {
+    Visual::Sprite(Sprite {
+        texture: FIGURES,
+        source: figure_cell(figure),
+        size: FIGURE,
+        anchor: (0.5, 1.0),
+        tint,
+    })
+}
+
+/// Loads what the showcase draws with: its four textures and the baked font.
 pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     let mut atlas = AtlasBuilder::default();
     atlas.add(SOLID, Image::new((4, 4), vec![255; 4 * 4 * 4])?);
     atlas.add(DOT, dot_image()?);
     atlas.add(SHEET, sheet_image()?);
+    atlas.add(FIGURES, figures_image()?);
     renderer.load_atlas(gpu, &atlas)?;
     let page = Image::decode_png(PAGE)?;
     renderer.add_font(gpu, FONT, Font::parse(METRICS)?, &[page])
@@ -307,6 +366,8 @@ pub struct Showcase {
     overlay: MindOverlay,
     buttons: [(WidgetId, Control); 7],
     dots: Vec<NodeId>,
+    /// The figure each of those nodes is drawn as.
+    figures: Vec<Figure>,
     ring: NodeId,
     /// The open villager's place in the village's list.
     open: Option<usize>,
@@ -418,17 +479,23 @@ impl Showcase {
             Pass::World,
             None,
             RING_LAYER,
-            dot(30.0, Color::linear(1.0, 1.0, 1.0, 0.9)),
+            dot(64.0, Color::linear(1.0, 1.0, 1.0, 0.9)),
             Transform::IDENTITY,
         );
         scene.set_visible(ring, false);
-        let dots = (0..village.villagers().len())
-            .map(|_| {
+        let figures: Vec<Figure> = village
+            .villagers()
+            .iter()
+            .map(|villager| villager.figure)
+            .collect();
+        let dots = figures
+            .iter()
+            .map(|&figure| {
                 scene.add(
                     Pass::World,
                     None,
                     DOTS_LAYER,
-                    dot(14.0, dot_color(0.0)),
+                    figure_sprite(figure, dot_color(0.0)),
                     Transform::IDENTITY,
                 )
             })
@@ -512,6 +579,7 @@ impl Showcase {
             overlay,
             buttons,
             dots,
+            figures,
             ring,
             open: None,
             speed: 0,
@@ -537,6 +605,11 @@ impl Showcase {
     pub fn opened(&self) -> Option<&str> {
         self.open
             .map(|at| self.village.villagers()[at].name.as_str())
+    }
+
+    /// The figure each villager is drawn as, in the village's order.
+    pub fn figures(&self) -> Vec<Figure> {
+        self.figures.clone()
     }
 
     fn widget(&self, control: Control) -> WidgetId {
@@ -646,11 +719,12 @@ impl Showcase {
                 .toward
                 .map(|(next, along)| (self.region_rects[usize::from(next.0)], along));
             let (x, y) = dot_position(here, toward, at);
-            let mut nodes = vec![self.dots[at]];
+            // The figure stands with its feet at the spot; the ring is round its middle.
+            let mut nodes = vec![(self.dots[at], y)];
             if self.open == Some(at) {
-                nodes.push(self.ring);
+                nodes.push((self.ring, y - FIGURE.1 / 2.0));
             }
-            for node in nodes {
+            for (node, y) in nodes {
                 if at_once {
                     self.scene.teleport(node, Transform::at(x, y));
                 } else {
@@ -698,7 +772,10 @@ impl Showcase {
         for (at, villager) in self.village.villagers().iter().enumerate() {
             self.scene.set_visual(
                 self.dots[at],
-                dot(14.0, dot_color(self.fear_of_mill(villager.entity))),
+                figure_sprite(
+                    villager.figure,
+                    dot_color(self.fear_of_mill(villager.entity)),
+                ),
             );
         }
         self.scene.set_visible(self.ring, self.open.is_some());

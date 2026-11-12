@@ -27,6 +27,9 @@ const SPOT_MARGIN: f64 = 18.0;
 /// no road crosses it, since roads run under the rectangles.
 pub const NAME_STRIP: f64 = 32.0;
 
+/// How big a villager's figure is drawn, across and up. A spot is where its feet are.
+pub const FIGURE: (f64, f64) = (32.0, 48.0);
+
 /// Each region's rectangle, laid out as the roads run: the mill between the farm and the market,
 /// and the ford the long way round above them.
 const REGIONS: [(&str, Rect); 9] = [
@@ -76,7 +79,11 @@ pub fn spot(region: Rect, villager: usize) -> (f64, f64) {
     let (u, v) = ((count * ALONG).fract(), (count * DOWN).fract());
     (
         region.x + SPOT_MARGIN + u * (region.width - 2.0 * SPOT_MARGIN),
-        region.y + NAME_STRIP + v * (region.height - NAME_STRIP - SPOT_MARGIN),
+        // Feet low enough that the whole figure stands below the name strip.
+        region.y
+            + NAME_STRIP
+            + FIGURE.1
+            + v * (region.height - NAME_STRIP - FIGURE.1 - SPOT_MARGIN),
     )
 }
 

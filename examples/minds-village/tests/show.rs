@@ -8,9 +8,10 @@ use engine_render::backend::RenderBackend;
 use engine_render::scene::Scene;
 use engine_testkit::render::{RecordingBackend, describe};
 use minds_village::show::{
-    Action, Control, DOTS_LAYER, HEAT_LAYER, REGIONS_LAYER, RING_LAYER, ROADS_LAYER, SPEEDS,
-    Showcase, dot_color,
+    Action, Control, DOTS_LAYER, FIGURES_TEXTURE, HEAT_LAYER, REGIONS_LAYER, RING_LAYER,
+    ROADS_LAYER, SPEEDS, Showcase, dot_color, figure_cell,
 };
+use minds_village::sim::Figure;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -351,7 +352,12 @@ fn after_the_attack_the_mill_is_red_and_the_frightened_are_counted() {
         .iter()
         .filter(|line| line.contains(" tint ("))
         .count();
-    assert_eq!(reddened, 50, "every dot has a tint, calm or not");
+    // A calm villager's figure keeps its own colours; a frightened one is tinted. The status
+    // line counts those afraid past a threshold, so at least that many are tinted.
+    assert!(
+        reddened >= afraid as usize && reddened <= 50,
+        "{reddened} figures are tinted and {afraid} villagers are afraid"
+    );
 }
 
 /// Under fast-forward the red goes from the map.
@@ -470,4 +476,43 @@ fn an_elders_panel_shows_her_pace() {
             .any(|line| line == "pace: drives x1.00, moods x0.50, places x0.50, memories x0.50"),
         "{shown:?}"
     );
+}
+
+// --- the villagers as figures ---
+
+/// Each villager is drawn as its figure, a sprite of the figures' texture and not a dot, and
+/// each of the four figures has its own cell of that texture.
+#[test]
+fn villagers_are_drawn_as_their_figures() {
+    let showcase = opened();
+    let lines = drawn(showcase.scene());
+    let villagers = on_layer(&lines, DOTS_LAYER);
+    assert_eq!(villagers.len(), 50);
+    let figures = format!("sprite texture {FIGURES_TEXTURE}");
+    for line in villagers {
+        assert!(line.contains(&figures), "{line}");
+    }
+    let cells: Vec<_> = Figure::ALL.into_iter().map(figure_cell).collect();
+    for (at, cell) in cells.iter().enumerate() {
+        assert_eq!((cell.width, cell.height), (64.0, 96.0));
+        assert_eq!(cell.y, 0.0);
+        for other in &cells[at + 1..] {
+            assert!((cell.x - other.x).abs() >= 64.0, "two figures share a cell");
+        }
+    }
+    for (villager, node_figure) in showcase
+        .village()
+        .villagers()
+        .iter()
+        .zip(showcase.figures())
+    {
+        assert_eq!(villager.figure, node_figure, "{}", villager.name);
+    }
+}
+
+/// A calm villager is drawn in its figure's own colours, and a frightened one reddened.
+#[test]
+fn a_calm_villager_keeps_its_figures_own_colours() {
+    let calm = dot_color(0.0);
+    assert_eq!((calm.r, calm.g, calm.b, calm.a), (1.0, 1.0, 1.0, 1.0));
 }
