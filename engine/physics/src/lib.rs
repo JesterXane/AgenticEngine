@@ -6,13 +6,33 @@
 //! axis; boxes plus a solid-tile map; actors that don't block each other but answer overlap
 //! queries with a layer and mask; a static grid plus a dynamic actor grid with sorted results.
 //! Static solids only for now. Details: `docs/spec/physics.md`.
+//!
+//! M9, projectiles and hit tests (`DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and
+//! M13", Nov 9): closed-form arcs, a swept box test, height spans and casts on the solids, hurt
+//! cards with hit zones, shot spread, and the projectile's step. In its 3D, x and y are M8's
+//! plane and z is height above it.
 
 mod aabb;
 mod actor;
 mod actor_grid;
+mod cast;
+mod hurt;
+mod projectile;
 mod solids;
+mod spread;
+mod sweep;
+mod trajectory;
 
 pub use aabb::Aabb;
 pub use actor::{Actor, Hit};
 pub use actor_grid::ActorGrid;
-pub use solids::{SolidBox, SolidId, SolidRef, Solids, TileMap};
+pub use cast::CastHit;
+pub use hurt::{
+    Chord, Contact, Contacts, HurtCard, HurtShape, HurtTarget, Struck, Zone, ZoneHit, card_right,
+    contacts,
+};
+pub use projectile::{Projectile, ProjectileHit, ProjectileKind};
+pub use solids::{HeightSpan, SolidBox, SolidId, SolidRef, Solids, TileMap};
+pub use spread::{Spread, aim_axes};
+pub use sweep::{Box3, sweep_box};
+pub use trajectory::Trajectory;

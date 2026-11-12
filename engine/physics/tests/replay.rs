@@ -89,10 +89,12 @@ fn kitchen() -> Kitchen {
         SolidBox {
             aabb: Aabb::new(IVec2::new(40, 170), IVec2::new(60, 12)),
             layer: COUNTERS,
+            height: None,
         },
         SolidBox {
             aabb: Aabb::new(IVec2::new(250, 40), IVec2::new(12, 50)),
             layer: COUNTERS,
+            height: None,
         },
     ];
     let solids = Solids::new(boxes, Some(map), 32);

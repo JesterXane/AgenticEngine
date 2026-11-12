@@ -197,3 +197,53 @@ fn cbrt_golden_hash_matches_on_every_target() {
     let roots: Vec<f64> = inputs.iter().map(|&x| math::cbrt(x)).collect();
     assert_eq!(state_hash(&roots), 0xaa9f712e548c6b24);
 }
+
+/// `e^x - 1` (track G, M9 step 0: linear drag needs `(1 - e^(-x)) / x`, and `f64::exp_m1` is
+/// banned). It is libm's, bit for bit, and it keeps its digits near zero, where `exp(x) - 1`
+/// loses them. Written before the function; not run yet.
+#[test]
+fn expm1_is_libms_and_stays_accurate_near_zero() {
+    assert_eq!(math::expm1(0.0), 0.0);
+    assert!(math::expm1(0.0).is_sign_positive() && math::expm1(-0.0).is_sign_negative());
+    assert_eq!(math::expm1(f64::NEG_INFINITY), -1.0);
+    for x in sweep(-40.0, 40.0, 20_001) {
+        assert_eq!(
+            math::expm1(x).to_bits(),
+            libm::expm1(x).to_bits(),
+            "x = {x}"
+        );
+    }
+    for x in sweep(-1.0e-3, 1.0e-3, 20_001) {
+        assert_eq!(
+            math::expm1(x).to_bits(),
+            libm::expm1(x).to_bits(),
+            "x = {x}"
+        );
+    }
+    // Near zero the series x + x^2/2 + x^3/6 is exact to well under 1e-15 of the value.
+    for x in [1.0e-20, 1.0e-10, -1.0e-10, 1.0e-6, -1.0e-6] {
+        let series = x + x * x / 2.0 + x * x * x / 6.0;
+        let error = ((math::expm1(x) - series) / series).abs();
+        assert!(error < 1.0e-15, "x = {x}: relative error {error}");
+    }
+    // Away from zero it is exp(x) - 1.
+    for x in sweep(1.0, 20.0, 2_001) {
+        let plain = math::exp(x) - 1.0;
+        let error = ((math::expm1(x) - plain) / plain).abs();
+        assert!(
+            error <= 8.0 * f64::EPSILON,
+            "x = {x}: relative error {error}"
+        );
+    }
+}
+
+/// GOLDEN: record on first run (natively; the WebAssembly run then checks both builds agree bit
+/// for bit). A hash of `expm1` over fixed sweeps.
+#[test]
+fn expm1_golden_hash_matches_on_every_target() {
+    let mut inputs = sweep(-40.0, 40.0, 50_001);
+    inputs.extend(sweep(-1.0e-3, 1.0e-3, 50_001));
+    let values: Vec<f64> = inputs.iter().map(|&x| math::expm1(x)).collect();
+    let hash = state_hash(&values);
+    assert_eq!(hash, 0x0000000000000000, "actual: {hash:#018x}");
+}

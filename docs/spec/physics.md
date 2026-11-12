@@ -41,6 +41,185 @@ Tests:
 - `tests/actor_grid.rs`: equals brute force; sorted; no despawned handle.
 - `tests/replay.rs`: a kitchen, one chef and 40 wanderers, 600 steps. Its golden is not recorded yet.
 
+## M9: projectiles and hit tests
+
+Track G, M9. Design questions and sources: `docs/design/g-projectiles-perception.md` (X-Q1, X-Q2, M9-Q1 to Q12).
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", its "Shared and M9" part. **Decided** (Nov 10, "Track G resumes after the ECS merge"): M9's per-entity state stays plain types here, and becomes ECS components through wrapper components in a glue crate that is not built yet; this crate stays free of the ECS.
+
+Built Nov 11, test-first, one design step per commit. **None of M9's tests has been run** (`DECISIONS.md`, "Track G working rules" and "Running tests and commands"); every golden below is still `0` in its test.
+
+**Axes and units:** x and y are M8's plane, z is height above it (X-Q1's "height span `[z0, z1)`"). Lengths are M8's units as f64, which holds every i32 exactly; times are seconds.
+
+### Step 0: `Vec3` and `math::expm1` (in engine-core)
+
+See `docs/spec/core.md`, "Vectors" and "Math functions". The coordinating session allowed these two additions to engine-core from M9's worktree.
+
+### Step 1: `Trajectory`, the closed-form arc (M9-Q3 B, M9-Q4 C)
+
+- **`Trajectory { origin, velocity, accel, drag, air }`**: the state at launch. `new` is drag-free; `with_drag` adds linear drag `mu` (per second) toward the air's velocity, and panics on a negative or non-finite `mu`.
+- **`position(t)`** and **`velocity_at(t)`** come from the closed form at any time, in any order, so nothing accumulates over steps.
+    - Drag-free: `origin + velocity t + accel t² / 2`, exactly those operations.
+    - `mu = 0` takes the drag-free branch, so it is the parabola bit for bit whatever `air` holds.
+    - With drag: `p = p0 + v0 t φ1(x) + (a + mu air) t² φ2(x)` and `v = v0 e^(-x) + (a + mu air) t φ1(x)`, where `x = mu t`, `φ1 = (1 - e^(-x)) / x` and `φ2 = (x - 1 + e^(-x)) / x²`. This is the Stokes-drag solution (Wikipedia, "Projectile motion", https://en.wikipedia.org/wiki/Projectile_motion, read Nov 11) rearranged so that no term grows as `mu` shrinks.
+- **`restarted(t, air)`** gives a new trajectory starting from the state at `t` in different air. It is how a change of wind is applied (step 6), since the closed form holds only while the wind is constant.
+- `StateHash`: origin, velocity, accel, drag, air.
+
+Mine, not asked:
+- The rearranged form above (the design gave the textbook form).
+- `φ1` uses `math::expm1`, as the design said. `φ2` uses a ten-term power series when `mu t < 1/16`, and `(1 - φ1) / x` otherwise. The design did not cover this term: `expm1` fixes `φ1` only, and the direct `φ2` loses about `log10(2 / (mu t))` digits, so for a very small `mu t` the gravity term would be wrong or vanish.
+- Gravity is whatever `accel` the game passes; the type has no "down".
+- A panic on a negative or non-finite `mu`.
+
+Tests, `tests/trajectory.rs` (not run):
+- the drag-free arc and `mu = 0` equal the parabola bit for bit;
+- the highest point, its time and the range equal the textbook formulas to 1e-12 on four launches;
+- a time gives the same position however it is reached;
+- linear drag equals the Stokes formulas to 1e-10, and a wind is the still-air arc carried along;
+- the series reference from `mu t` = 1e-12 to 2, to 1e-13; vanishing drag approaches the parabola down to `mu` = 1e-300;
+- terminal velocity; velocity is the slope of position and obeys the drag law; restarts;
+- the `StateHash` bytes; a golden of 100 seeded launches (**not recorded**).
+
+### Step 2: `sweep_box`, a straight move against a box (M9-Q5 B, M9-Q6 B)
+
+- **`Box3 { min, max }`** is an f64 box; `new` panics unless `min <= max` on every axis.
+- **`sweep_box(from, to, half, &target, target_motion) -> Option<f64>`**: the mover is a box of half size `half` whose centre goes straight from `from` to `to`; the target starts at `target` and travels `target_motion` in a straight line meanwhile. The answer is the fraction of the move, in `[0, 1]`, at which they first share volume.
+    - The target is grown by `half` (a point against a bigger box), and the target's motion is taken off the mover's (a still target). The rest is the slab test, with an axis of no motion tested on its own.
+    - **Touching doesn't count**, as in M8: sliding along a face, passing through an edge or a corner, and reaching a face exactly as the move ends are all misses. The next step's move then starts on that face going in, and hits at 0.
+    - Sharing volume from the start gives 0 (always `+0.0`).
+    - Two things with no thickness on the same axis never share volume, so a flat target needs a mover with some size, or the other way round.
+
+Mine, not asked:
+- A hit exactly at the end of the move is left to the next move (it falls out of "touching doesn't count").
+- `half` is per axis (a `Vec3`); the projectile itself uses one number for all three (step 6).
+
+Tests, `tests/sweep.rs` (not run):
+- hand cases with exact answers: faces, misses, a bigger mover, parallel rays, starts on a face, ends on a face, an edge, starts inside, standing still, no thickness, moving targets, a fast target that jumps over a still point;
+- equal to interval halving, to 1e-9, on 10,000 seeded cases, with at least 500 hits and 500 misses;
+- the same times every run.
+
+### Step 3: height spans and `Solids::cast` (X-Q1 B)
+
+- **`HeightSpan { z0, z1 }`**: the heights a solid fills, `[z0, z1)` in whole units; `new` panics when `z1 < z0`, and equal ends make an empty span that nothing meets.
+- **`SolidBox` gains `height: Option<HeightSpan>`**, and **`TileMap` gains a public `height`** for all its tiles and its outside. `None` is every height, as before. **Only casts read heights**: `query`, `collides` and actors' moves are unchanged, so a low fence still stops feet. M8's tests changed only by saying `height: None` in each `SolidBox`; their expected results and goldens are untouched.
+- **`Solids::cast(from, to, mask) -> Option<CastHit { solid, t }>`**: the first solid on a layer in `mask` that a point meets going straight from `from` to `to`, with `t` the fraction of the move. **`cast_box(from, to, half, mask)`** does the same for a box of half size `half`.
+    - Each candidate gets step 2's `sweep_box`, so touching doesn't count and a start inside a solid gives `t = 0`.
+    - Solids met at the same `t` name the smallest `SolidRef` (tiles, then boxes, then the outside), M8's rule.
+    - The layer mask is how one set of solids says what blocks walking, shots and sight (X-Q1 A is kept inside B).
+    - The outside of a tile map is its four half-planes, with the map's layer and height.
+    - **Broadphase:** the tile map and the static grid are walked along the move, line by line of cells on the move's longer axis, taking every cell the mover could touch plus a little slack. The cell size changes speed only, never results.
+- **A floor:** nothing stops a cast at the ground. A game that wants shots to land puts a solid on a shot-only layer under the floor (for example a box with the height span `[-1, 0)`), which actors' masks leave out.
+
+Mine, not asked:
+- The cast takes `from` and `to` rather than a segment type, and there is a `cast_box` beside the design's point cast.
+- **The bottom of a height span is inside it for a level point:** a point with no height moving level at exactly `z0` is blocked, which is what `[z0, z1)` says and what a sight ray along the ground at height 0 needs against walls that start at 0. At exactly `z1` it passes over. A mover with height resting exactly on the top, or pressed exactly under the bottom, only touches.
+- The map's `height` covers its outside too.
+- The walk is my own conservative one, not Amanatides and Woo's stepping (which the design named as the technique; neither the design nor I opened that paper). Rounding can add a cell to it but cannot lose one; the tests check it against every solid tested one by one.
+- `debug_assert` that a cast is finite.
+
+Tests, `tests/cast.rs` (not run):
+- hand cases with exact answers: no height span, over and under a span, both ends of `[z0, z1)`, an empty span, masks, starts inside and on a face, tiles, the outside, ties, a mover with size;
+- equal to brute force **bit for bit** on 10,000 seeded cases (four cell sizes, moves on whole units, level moves, moves of no length, movers with size), with at least 500 hits and 500 misses;
+- no change across five cell sizes on 500 worlds × 20 moves;
+- 2,000 long casts across a 60 by 40 tile map and 200 boxes equal brute force.
+
+### Step 4: hurt cards, zones and the order of hits (M9-Q1 C, M9-Q7 C, M9-Q10 A and C)
+
+- **`Zone { name, min, max, multiplier, priority }`**: a named box on a target's card, in (across, up) units from the card's anchor, with the damage multiplier the game reads and a priority.
+- **`HurtShape`**: the zones of one kind of target, as Rust values. `new(zones)`; `with_frame(clip, frame, zone, min, max)` gives one zone a different box while that frame of that clip shows (M6's `ClipId`, and the frame index `Player::frame` returns); `zones()`, `zone_named(name)`, `zone_box(zone, pose)`. A zone is named in results by its index.
+- **`HurtCard { anchor, previous, right, half_depth }`**: where a target's card is during one step. It is a thin slab through the anchor: across along `right` (a unit vector on the plane), up along +z, `half_depth` thick either side along the way it faces. It moves straight from `previous` to `anchor` during the step (M9-Q6 B).
+    - `HurtCard::facing(anchor, previous, forward, half_depth)` faces a camera looking along `forward` on the plane. Every card faces the same way (M5's plane-aligned billboards). `card_right(forward)` is the camera's right, `(forward.y, -forward.x)` normalised.
+    - `HurtCard::world_box(anchor, previous, half_depth)` is the fallback without billboards (M9-Q1 B): across along +x, thickness along y, so the target is a box along the world's axes.
+    - `sweep(shape, pose, from, to, half) -> Option<ZoneHit { zone, t }>`: the first zone a projectile of half size `half` meets. The move is turned into the card's axes and each zone gets step 2's `sweep_box`. Zones met at the same time: highest priority, then first in the list.
+- **`contacts(&Chord, &Solids, targets, pierce, passed) -> Contacts { list, stopped }`**: everything one straight move meets, in order. `Chord { from, to, half, solid_mask, target_mask }` is a step's piece of a flight; a target is `HurtTarget { key, layer, card, shape, pose }`.
+    - **Order:** by time; at the same time a solid before a target; targets at the same time by key (M9-Q10 A). Each target is met once, in its best zone.
+    - **Stopping:** a solid always stops the move. The projectile passes through `pierce` targets and the next one stops it (M9-Q10 C). Nothing after the stop is listed, nor is a target met at the same time as the solid that stops the move.
+    - `passed` lists the targets it went through on earlier steps, which are left out.
+    - The order the targets are given in doesn't change the result. The game may give every target or only those a broadphase found (step 6 has the helpers).
+
+Mine, not asked:
+- **The camera is a plain vector.** M5 is not built, so nothing reads a camera type; the game passes the camera's forward direction on the plane.
+- **Which way is "right":** with x to the right, y forward and z up, `forward cross up`. A game whose plane runs the other way passes its own `right`. This should be checked against M5's axes when M5 is built.
+- **A frame override replaces one zone's box**, not the whole zone list, so a zone keeps its index, name, multiplier and priority on every frame. An override can't remove a zone.
+- Zone names are `&'static str`.
+- **One hit per target per move**, in the best zone; a target's other zones are not listed.
+- A higher `priority` number wins.
+- **The projectile is a cube** of half size `half`, aligned with the card it is tested against (and with the world's axes against solids).
+- The `passed` list (the design gave a pierce count but not how a pierced target avoids being hit again on the next step).
+- A card of no thickness is hit only by a projectile with size (it follows from "touching doesn't count").
+- Panics: a zone box with `min` above `max`, an override for a zone the shape lacks, a zero or non-finite `forward`.
+
+Tests, `tests/hurt.rs` (not run):
+- zone names and boxes, frame overrides, the two panics;
+- `card_right` for four cameras; the world box;
+- exact hand cases on a deer card: each zone, misses over the back and under the belly, edges, overlapping zones by priority and by order, a zone entered sooner from the side, a lowered head on its frame, a pellet with size, a card with no thickness, a camera turned a quarter, a card edge on;
+- a running target is hit where it is when the shot arrives, and missed if tested only at either end;
+- 4,000 seeded cases: a turned and moved scene gives the same zone, and the same time to 1e-9, as the scene unturned;
+- `contacts`: order by time, pierce counts 0, 1, 2 and 9, input order, masks, `passed`, a solid and a target at the same time, three targets at the same time by key, one contact per target, poses.
+
+### Step 5: `Spread`, shot spread (M9-Q8)
+
+- **`Spread`** is a setting: a pattern, the cone's radius at distance 1 (the tangent of its half angle), and whether pellet 0 flies straight down the aim.
+    - `Spread::table(offsets, radius)`: a fixed pattern, one pellet per offset, each in units of the cone's radius.
+    - `Spread::disc(pellets, exponent, radius)`: hashed offsets over the unit disc. The angle is even and the distance from the centre is `u^exponent`: 0.5 fills the disc evenly, and a larger exponent crowds the centre (the share inside a fraction `r` of the radius is `r^(1 / exponent)`).
+    - `with_centre_pellet()`: pellet 0 goes down the aim. A table gains a pellet; a disc keeps its count.
+- **`offset(shot, pellet, seed)`** is the pellet's offset in the unit disc. Disc offsets come from `hash3(shot, pellet, 0, seed)` (distance) and `hash3(shot, pellet, 1, seed)` (angle), so there is no random-number state: the game numbers its shots and passes its seed.
+- **`direction(forward, right, up, shot, pellet, seed)`** is `forward + right x + up y` for the offset scaled by the radius, normalised. No trigonometry goes into a direction; the disc's angle uses `engine_core::math`'s `cos` and `sin`, and its distance `math::pow`.
+- **`aim_axes(forward) -> (right, up)`**: right is level (`forward cross z`, as `card_right`), up is `right cross forward`. Aiming straight up or down uses +x for right.
+
+Mine, not asked:
+- The exponent is applied to the distance (`u^exponent`), with 0.5 as the even disc; the design said "a disc with a centre-weight exponent" without the form.
+- Which hash inputs give the distance and the angle.
+- The pellet count rules for the centre pellet.
+- `aim_axes` (the design built directions from a forward, right and up without saying where right and up come from; M5 would give the camera's).
+- Not built: rotating a table by a hashed angle per shot (mentioned in the design's option C, not in the accepted recommendation), and any rule for when the centre pellet applies (Team Fortress 2's has one; here the game turns the flag on or off).
+- Panics: a negative or non-finite radius, an exponent not above zero, a pellet index past the count.
+
+Tests, `tests/spread.rs` (not run):
+- a table's offsets exactly, for any shot and seed; the centre pellet on a table and on a disc;
+- the same pellets for the same shot and seed, others for another shot or seed;
+- over 100,000 pellets: a quarter inside half the radius for the even disc, halves and quarters by side, 19% in the outer ring, and the shares for exponents 1 and 2, each to within 0.01;
+- directions on 3-4-5 triangles, a zero radius, every pellet inside the cone and some near its edge;
+- `aim_axes` on four aims and as unit vectors at right angles; the three panics.
+
+### Step 6: `Projectile`, the step (M9-Q9 A, M9-Q10, M9-Q11 A, X-Q2 A)
+
+- **`ProjectileKind { gravity, drag, half, pierce, solid_mask, target_mask }`**: one kind's settings (a ball, a pellet, an arrow), owned by the game and passed to `launch` and to every `step`.
+- **`Projectile<K> { trajectory, arc_start, time, pierce_left, passed, stopped }`**: a flight in progress, as plain state with a `StateHash` (for `K: StateHash`). `K` is the game's key for projectiles and targets, as `ActorGrid<K>`.
+    - It lives in the game's entities. Since the ECS merge that means a wrapper component in the glue crate, which is not built; nothing here depends on the ECS.
+- **`Projectile::launch(&kind, origin, velocity, wind)`**, `position()`, `velocity()`.
+- **`step(me, &kind, dt, wind, &solids, targets) -> Vec<ProjectileHit<K>>`**: flies `dt` seconds and returns what it hit, in step 4's order: the targets it passed through, then whatever stopped it.
+    - **Every shot flies** (M9-Q9 A): there is no hitscan.
+    - The move tested is the chord between the arc's points at the step's start and end. Each step's chord starts exactly where the last one ended, so nothing slips between steps.
+    - **`ProjectileHit { projectile, what, point, time, stopped }`**: the projectile's key (`me`), the solid or the target and zone, the projectile's centre at the hit, the flight time in seconds since launch, and whether this hit stopped it.
+    - Hits are **return values** (M9-Q10 A). The game may send them on its own `Events` queue; the engine sends nothing.
+    - A target passed through costs one of `pierce_left` and joins `passed`. A stop sets `stopped` and leaves `time` at the hit; a stopped projectile's `step` does nothing, and the game removes it when it likes.
+    - **Wind** is a vector on the plane that the game passes each step (X-Q2 A). It acts only through drag. While it stays the same the projectile keeps one closed-form arc from launch; when it changes, a projectile with drag starts a new arc from where it is (`Trajectory::restarted`), and `arc_start` records when.
+- **`chord(&kind, dt, wind)`** is the move the next `step` will test, for a broadphase.
+- **Broadphase helpers:** `Chord::footprint()` and `HurtCard::footprint(&shape)` are whole-unit boxes on the plane, rounded outward. A game with many targets inserts each card's footprint in an `ActorGrid`, queries it with the chord's footprint and passes `step` only the targets found; the result is the same as passing them all.
+- **Not built, by decision:** the matchlock's delay and misfire are game code (M9-Q12 A).
+
+Mine, not asked:
+- **A change of wind restarts the arc.** The two decisions, "closed-form arcs" and "wind is a vector the game passes" each step, meet here; freezing the wind at launch would ignore the vector after the first step.
+- The flight time is kept as an f64 sum of the `dt`s given, so a game on a scaled clock can pass a different `dt` each step.
+- `ProjectileHit::stopped`, and that a stopped projectile stays in place until the game removes it.
+- `kind` is passed to every step rather than copied into the projectile (gravity and drag are copied into the trajectory at launch).
+- The projectile's cube also applies against solids (`cast_box`), not only against zones.
+- The footprint helpers, with a chord reaching 1.5 times its half size (a cube turned to any card reaches at most √2 times), and coordinates kept within a billion units.
+- **No lifetime or range:** a projectile that meets nothing flies on until the game removes it.
+
+Tests (not run):
+- `tests/projectile.rs`: the launch state; a free flight equals its arc bit for bit and chords chain exactly; the same place for three step sizes; a wall stop with exact time; a wall exactly at a step's end is hit once, at the start of the next; a target stop; piercing a thick target without hitting it again; two targets and a wall in one step; steady wind keeps one arc and a change starts a new one; no wind effect without drag; a lobbed ball lands on a shot-only floor that a walker crosses; the `StateHash` fields; footprints overlap whenever a chord hits a card, on 20,000 seeded cases; footprints on hand cases.
+- `tests/projectile_replay.rs`: a musket, a fowling piece and a bow fired in turn at 12 deer and 20 turkeys among trees, boulders and a fence, under a swinging camera and a changing wind, 600 steps, hashed every 60, with animals and shots as entities of an ECS world. Each step every shot is stepped both through an `ActorGrid` of footprints and against every target, and the two must agree. **Its golden is not recorded.**
+
+### Not built in M9
+
+- **The glue crate's wrapper components** for `Projectile` (and for the game's hurt cards): Open in `DECISIONS.md`, "Track G resumes after the ECS merge".
+- **Anything that reads M5's camera** (`View::ray`, `View::project`): M5 is not built. Cards take the camera's forward direction as a vector, and the game builds the shot's ray.
+- **Hitscan** (M9-Q9 C was kept only as a later setting), **quadratic drag**, **a wind model or field** (X-Q2 B and C), **painted zone masks** (M9-Q7 B) and **zones read from data files**.
+- **The demo** (design step 15, with M13): it needs runs and real renders.
+
 ## Open
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.
+- **M9's demo** (its design's step 15): debug views of arcs and cards, native and web; the same wait.

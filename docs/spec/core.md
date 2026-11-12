@@ -22,10 +22,10 @@ Tests: `engine/core/tests/pcg32.rs` reruns pcg-c's `check-pcg32` harness and com
 ## Math functions (`math`)
 
 **Decided** (Oct 30): f64 gameplay math.
-- **Transcendentals:** `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `exp2`, `ln`, `log2`, `log10`, `pow` and `cbrt` wrap the `libm` crate, pinned at `=0.2.16`; a version bump is a golden change. `sqrt` is std's, which is correctly rounded.
+- **Transcendentals:** `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `exp2`, `expm1`, `ln`, `log2`, `log10`, `pow` and `cbrt` wrap the `libm` crate, pinned at `=0.2.16`; a version bump is a golden change. `sqrt` is std's, which is correctly rounded.
 - **Fast approximations:** `fast_cos_sin` and `fast_atan2` port Box2D v3's approximations (MIT). Tested error bounds: 1.62e-3, and 2.77e-5 rad.
 - **Why:** measured here, std's own transcendentals differ between native and Wasm, so `clippy.toml` bans them in every crate, which keeps replays and goldens stable across machines, architectures and compiler upgrades. Web and native no longer have to match each other (`DECISIONS.md`, "Web and native no longer have to match"), but this rule stays. `xtask`'s `lint_ban` test proves every listed path fires, because clippy silently ignores a path that doesn't resolve.
-- **Tests:** `tests/math_functions.rs`: libm-exact, error bounds, and 17 golden hashes. `cbrt` (added Nov 10 for track G's OKLab, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q25) has its own two tests: libm-exact and exact on small whole cubes, and a golden hash recorded from the native build. The WebAssembly run of that hash has not been made.
+- **Tests:** `tests/math_functions.rs`: libm-exact, error bounds, and 17 golden hashes. `cbrt` (added Nov 10 for track G's OKLab, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q25) has its own two tests: libm-exact and exact on small whole cubes, and a golden hash recorded from the native build. The WebAssembly run of that hash has not been made. `expm1` (added Nov 11 for track G's M9, whose linear drag needs `(1 - e^(-x)) / x`; `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", M9-Q4 C) has two tests written the same way: libm-exact and accurate near zero, and a golden hash. **Neither has been run, and the golden's value is not recorded yet** (it is `0` in the test). `clippy.toml`'s ban on std's `exp_m1` now names the wrapper.
 
 ## Gameplay hash (`hash`)
 
@@ -204,7 +204,9 @@ Tests:
 - **Operations:** `+`, `-`, unary `-`, `*` by a scalar, `+=` and `-=`; `Vec2` also has `/` by a scalar, `dot`, `length_squared`, `length` (std's `sqrt`) and `normalized_or_zero`. `IVec2::as_vec2` is exact. Only exactly rounded operations, so results match on every target. Integer overflow follows Rust (a panic in debug, wrapping in release).
 - **Conversions:** `Vec2` to and from `(f64, f64)`, `IVec2` to and from `[i32; 2]`.
 - **`StateHash`:** x then y, as their own encodings. `IVec2` orders by x, then y.
-- **Tests:** `tests/vec.rs`. Std's trig is banned by `clippy.toml` here as everywhere.
+- **`Vec3`** (f64, public `x`, `y` and `z`; **Decided** Nov 9, `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", M9-Q2 A; built Nov 11 as M9's step 0). It follows `Vec2`'s rules: the same operators, `dot`, `length_squared`, `length` and `normalized_or_zero`, plus a right-handed `cross`, `from_plane(Vec2, z)` and `xy()`, and conversion to and from `(f64, f64, f64)`. Its `StateHash` is x, then y, then z. The type names no axis as "up"; engine-physics uses x and y for M8's plane and z for height.
+    - Mine, not asked: `cross`, `from_plane` and `xy` (the design asked only for "a new `Vec3` under `Vec2`'s rules").
+- **Tests:** `tests/vec.rs`. Std's trig is banned by `clippy.toml` here as everywhere. The `Vec3` tests were written first and **have not been run**.
 
 ## Animation (`animation`)
 

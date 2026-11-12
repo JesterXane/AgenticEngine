@@ -21,11 +21,30 @@ pub enum SolidRef {
     Outside,
 }
 
+/// The heights a solid fills, `[z0, z1)` in whole units above the plane (track G, M9 step 3,
+/// the design's X-Q1). Only casts read it ([`Solids::cast`]): a low fence stops feet at every
+/// height but stops a shot only below its top.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HeightSpan {
+    pub z0: i32,
+    pub z1: i32,
+}
+
+impl HeightSpan {
+    /// Panics if `z1` is below `z0`. Equal ends make an empty span, which no cast meets.
+    pub fn new(z0: i32, z1: i32) -> Self {
+        assert!(z0 <= z1, "a height span needs z0 <= z1: {z0} to {z1}");
+        HeightSpan { z0, z1 }
+    }
+}
+
 /// A solid box on the layers in `layer` (a bit set).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SolidBox {
     pub aabb: Aabb,
     pub layer: u32,
+    /// The heights it fills, for casts; `None` is every height. Queries and moves ignore it.
+    pub height: Option<HeightSpan>,
 }
 
 /// A grid of solid or empty tiles, `tile` units each, with tile (0, 0) at `origin`.
@@ -40,6 +59,8 @@ pub struct TileMap {
     pub layer: u32,
     /// Whether everything outside the map's bounds counts as solid.
     pub outside_solid: bool,
+    /// The heights every tile (and the outside) fills, for casts; `None` is every height.
+    pub height: Option<HeightSpan>,
 }
 
 impl TileMap {
@@ -57,6 +78,7 @@ impl TileMap {
             solid: vec![false; cols as usize * rows as usize],
             layer,
             outside_solid: false,
+            height: None,
         }
     }
 
@@ -144,7 +166,7 @@ impl TileMap {
         (c0, c1, r0, r1)
     }
 
-    fn tile_span(&self, col: i64, row: i64) -> Span {
+    pub(crate) fn tile_span(&self, col: i64, row: i64) -> Span {
         let x0 = self.origin.x as i64 + col * self.tile.x as i64;
         let y0 = self.origin.y as i64 + row * self.tile.y as i64;
         Span {
@@ -156,7 +178,7 @@ impl TileMap {
     }
 
     /// The outside of the map as four half-planes (they overlap at the corners).
-    fn outside(&self) -> [Span; 4] {
+    pub(crate) fn outside(&self) -> [Span; 4] {
         let b = Span::of(&self.bounds());
         [
             Span {
@@ -194,12 +216,12 @@ fn ceil_div(a: i64, b: i64) -> i64 {
 /// A dense uniform grid over the boxes' bounds. Each box is listed in every cell its closed
 /// extent touches (so zero-size boxes are found too), in id order.
 #[derive(Clone, Debug)]
-struct StaticGrid {
-    x0: i64,
-    y0: i64,
-    cell: i64,
-    cols: i64,
-    rows: i64,
+pub(crate) struct StaticGrid {
+    pub(crate) x0: i64,
+    pub(crate) y0: i64,
+    pub(crate) cell: i64,
+    pub(crate) cols: i64,
+    pub(crate) rows: i64,
     /// Cell `i`'s boxes are `items[start[i]..start[i + 1]]`.
     start: Vec<u32>,
     items: Vec<u32>,
@@ -258,6 +280,12 @@ impl StaticGrid {
         for_cells_in(self.x0, self.y0, self.cell, self.cols, self.rows, s, f);
     }
 
+    /// The ids listed in one cell, which must be inside the grid.
+    pub(crate) fn cell_items(&self, col: i64, row: i64) -> &[u32] {
+        let i = (row * self.cols + col) as usize;
+        &self.items[self.start[i] as usize..self.start[i + 1] as usize]
+    }
+
     /// The ids in every cell `s` touches, with repeats.
     fn candidates(&self, s: &Span, out: &mut Vec<u32>) {
         self.for_cells(s, |i| {
@@ -291,9 +319,9 @@ fn for_cells_in(
 /// Every static solid in a level: the game keeps one as a resource.
 #[derive(Clone, Debug)]
 pub struct Solids {
-    boxes: Vec<SolidBox>,
-    tiles: Option<TileMap>,
-    grid: StaticGrid,
+    pub(crate) boxes: Vec<SolidBox>,
+    pub(crate) tiles: Option<TileMap>,
+    pub(crate) grid: StaticGrid,
 }
 
 impl Solids {
