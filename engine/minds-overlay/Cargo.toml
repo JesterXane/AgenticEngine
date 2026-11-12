@@ -1,0 +1,26 @@
+[package]
+name = "engine-minds-overlay"
+version = "0.1.0"
+description = "Living Minds' mind inspector on screen: a panel and a place-feeling heatmap (track G)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Decided Nov 11 (`DECISIONS.md`, "Living Minds mind inspector, step 15"): the inspector's drawing
+# half lives apart from `engine-minds`, which stays headless. A game that doesn't want the overlay
+# never compiles the UI or the renderer for it.
+[dependencies]
+engine-ecs = { path = "../ecs" }
+engine-minds = { path = "../minds" }
+# Insets, for the panel's padding.
+engine-platform = { path = "../platform" }
+# The scene the heatmap draws into. Without runtime text, as engine-ui takes it.
+engine-render = { path = "../render", default-features = false }
+engine-ui = { path = "../ui" }
+
+[dev-dependencies]
+# The recording render backend and `describe`.
+engine-testkit = { path = "../testkit" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
