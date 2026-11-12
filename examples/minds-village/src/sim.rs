@@ -24,6 +24,7 @@ use engine_ecs::schedule::{IntoSystem, Schedule};
 use engine_ecs::world::{Threads, World, WorldConfig};
 use engine_minds::Part;
 use engine_minds::affordances::Affordances;
+use engine_minds::catalogue::{Catalogue, TraitTally, give_temperament, tally_traits};
 use engine_minds::data::{FeelingsSchema, Personalities, WorldSchema};
 use engine_minds::decisions::{DecisionSettings, Doing, Intent, act, decide, finish_on_time};
 use engine_minds::entropy::{Entropy, EntropySettings, FixedEntropy, advance_entropy};
@@ -39,6 +40,7 @@ use engine_minds::places::{PlaceFeelings, Whereabouts};
 use engine_minds::relationships::forget_the_despawned;
 use engine_minds::senses::{Census, Kind, Percepts, Player, SENSES_SET, perceive, take_census};
 use engine_minds::start::StartState;
+use engine_minds::temperament::Temperament;
 use engine_minds::tiers::{
     MindTier, Tier, TierSettings, TierTable, install_tiers, mind_rates, tier,
 };
@@ -378,10 +380,24 @@ impl Village {
         }
         let ill = vec![false; villagers.len()];
 
+        // Each villager draws a personality trait from the engine's catalogue, from its own
+        // stream, so no two of the fifty share one.
+        world.insert_resource(Catalogue::standard());
+        world.insert_resource(TraitTally::default());
+        for villager in &villagers {
+            assert!(
+                give_temperament(&mut world, villager.entity).is_some(),
+                "{} could not be given a trait",
+                villager.name
+            );
+        }
+
         // One system after another, in the order each part's spec asks for.
         let decisions = Part::Decisions.set_name();
         let mut schedule = Schedule::new();
         schedule.add(advance_entropy);
+        // Nobody is spawned or dies in the showcase, so the tally only confirms what was drawn.
+        schedule.add(tally_traits.after("advance_entropy"));
         schedule.add(
             finish_on_time
                 .in_set(decisions)
@@ -456,12 +472,20 @@ impl Village {
         }
     }
 
-    /// A villager's pace now: its own, halved if it is ill. Steady for one with none.
+    /// A villager's pace now, as the game has set it: its own, halved if it is ill. Steady for
+    /// one with none. Its personality trait's multipliers are apart from this.
     pub fn pace(&self, villager: Entity) -> Pace {
         self.world
             .get::<Pace>(villager)
-            .copied()
-            .unwrap_or_default()
+            .map_or(Pace::STEADY, |pace| {
+                Pace::new(pace.drives(), pace.moods(), pace.places(), pace.memories())
+            })
+    }
+
+    /// The name of a villager's personality trait, from the engine's catalogue.
+    pub fn trait_of(&self, villager: Entity) -> Option<&str> {
+        let which = self.world.get::<Temperament>(villager)?.which();
+        Some(self.world.resource::<Catalogue>()?.get(which)?.name())
     }
 
     /// Whether a villager is ill.

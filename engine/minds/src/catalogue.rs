@@ -111,6 +111,18 @@ pub struct Catalogue {
 }
 
 impl Catalogue {
+    /// The catalogue the engine ships: all 2,818 words of the open list of English personality
+    /// adjectives (Condon, Coughlin & Weston 2022, CC0), each in a group and placed on eleven
+    /// dimensions by the builder's judgment. A game may use it as it is, change its strength and
+    /// the groups drawn, or load a document of its own with [`Catalogue::parse`].
+    ///
+    /// # Panics
+    /// If the shipped document is wrong, which the engine's own tests rule out.
+    pub fn standard() -> Catalogue {
+        Catalogue::parse(include_str!("../data/traits.json"))
+            .unwrap_or_else(|errors| panic!("the engine's trait catalogue is wrong: {errors:#?}"))
+    }
+
     /// Reads a catalogue document, or returns every problem in it.
     pub fn parse(text: &str) -> Result<Catalogue, Vec<DataError>> {
         let mut report = Report::new("traits");

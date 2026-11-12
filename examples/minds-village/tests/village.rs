@@ -3,9 +3,11 @@
 //! those who see it, the fear spreads to others as they gossip, paths bend round the mill, and
 //! the fear fades under fast-forward.
 
+use engine_minds::catalogue::Catalogue;
 use engine_minds::episodes::Episodes;
 use engine_minds::pace::Pace;
 use engine_minds::places::PlaceFeelings;
+use engine_minds::temperament::{Rate, Temperament};
 use minds_village::sim::{Figure, Place, STEP_HZ, Village, Villager};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -120,10 +122,19 @@ fn a_wolf_attack_frightens_those_at_the_mill() {
     village.wolf_attack();
     village.step();
 
+    // The attack lowers the feeling about the mill by 0.9, times what each witness's own
+    // personality trait does to fright: a fearless villager takes half of it, a fearful one all
+    // there is to take.
     for &witness in &there {
+        let fright = village
+            .world()
+            .get::<Temperament>(witness)
+            .unwrap()
+            .get(Rate::Fright);
+        let expected = (-0.9 * fright).max(-1.0);
         assert!(
-            village.feeling(witness, mill) < -0.7,
-            "{}",
+            (village.feeling(witness, mill) - expected).abs() < 0.001,
+            "{} against {expected}",
             village.feeling(witness, mill)
         );
     }
@@ -294,14 +305,26 @@ fn elders_and_children_start_with_a_pace_of_their_own() {
             Figure::Woman | Figure::Man => Pace::STEADY,
         };
         assert_eq!(pace, expected, "{}", villager.name);
-        // The parts that keep their own multiplier have it too.
+        // The parts that keep their own multiplier have it too, times what the villager's
+        // personality trait does to the same rate.
+        let temperament = village.world().get::<Temperament>(villager.entity).unwrap();
         let places = village
             .world()
             .get::<PlaceFeelings>(villager.entity)
             .unwrap();
-        assert_eq!(places.pace(), expected.places(), "{}", villager.name);
+        let of_places = expected.places() * temperament.get(Rate::PlacesFade);
+        assert!(
+            (places.pace() - of_places).abs() < 1.0e-6,
+            "{}",
+            villager.name
+        );
         let episodes = village.world().get::<Episodes>(villager.entity).unwrap();
-        assert_eq!(episodes.pace(), expected.memories(), "{}", villager.name);
+        let of_memories = expected.memories() * temperament.get(Rate::MemoriesFade);
+        assert!(
+            (episodes.pace() - of_memories).abs() < 1.0e-6,
+            "{}",
+            villager.name
+        );
         assert!(!village.is_ill(villager.entity));
     }
 }
@@ -353,4 +376,72 @@ fn falling_ill_keeps_what_had_already_faded() {
     village.set_ill(witness, true);
     let after = village.feeling(witness, mill);
     assert!((before - after).abs() < 0.001, "{before} became {after}");
+}
+
+// --- each villager's personality trait (`DECISIONS.md`, "Living Minds, a personality trait
+// for each NPC") ---
+
+/// Every villager is given a trait from the engine's catalogue when the village is made: fifty
+/// villagers, fifty different traits, none from the groups that are switched off.
+#[test]
+fn every_villager_has_a_trait_of_its_own() {
+    let village = Village::new(1);
+    let catalogue = village.world().resource::<Catalogue>().unwrap();
+    let mut names = Vec::new();
+    for villager in village.villagers() {
+        let temperament = village
+            .world()
+            .get::<Temperament>(villager.entity)
+            .unwrap_or_else(|| panic!("{} has no temperament", villager.name));
+        let held = catalogue.get(temperament.which()).unwrap();
+        assert!(
+            held.group() != "insult" && held.group() != "sexual",
+            "{} is {}",
+            villager.name,
+            held.name()
+        );
+        assert_eq!(village.trait_of(villager.entity), Some(held.name()));
+        names.push(held.name().to_owned());
+    }
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 50, "no two villagers share a trait");
+}
+
+/// The traits are drawn from each villager's own stream, so the same seed gives the same
+/// villagers and another seed gives others.
+#[test]
+fn the_same_seed_gives_the_same_traits() {
+    let traits = |seed: u64| {
+        let village = Village::new(seed);
+        village
+            .villagers()
+            .iter()
+            .map(|villager| village.trait_of(villager.entity).unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(traits(1), traits(1));
+    assert_ne!(traits(1), traits(2));
+}
+
+/// A villager's trait and its pace multiply: an elder's place feelings fade at half pace times
+/// whatever its trait does to that rate.
+#[test]
+fn a_villagers_trait_and_its_pace_multiply() {
+    let village = Village::new(1);
+    for villager in village.villagers() {
+        let temperament = village.world().get::<Temperament>(villager.entity).unwrap();
+        let pace = village.pace(villager.entity);
+        let places = village
+            .world()
+            .get::<PlaceFeelings>(villager.entity)
+            .unwrap();
+        let expected = pace.places() * temperament.get(Rate::PlacesFade);
+        assert!(
+            (places.pace() - expected).abs() < 1.0e-6,
+            "{}: {} against {expected}",
+            villager.name,
+            places.pace()
+        );
+    }
 }
