@@ -36,6 +36,9 @@ enum State {
 pub struct MouseLook {
     state: State,
     surface_scale: f64,
+    /// The locking press not yet swallowed, and the button whose release is still to swallow.
+    swallow_press: bool,
+    swallow_release: Option<engine_platform::input::MouseButton>,
 }
 
 impl Default for MouseLook {
@@ -50,6 +53,8 @@ impl MouseLook {
         MouseLook {
             state: State::Off,
             surface_scale: 1.0,
+            swallow_press: false,
+            swallow_release: None,
         }
     }
 
@@ -65,16 +70,47 @@ impl MouseLook {
     }
 
     /// An input event on its way to the game: a mouse button pressed while the game wants mouse
-    /// look and the lock doesn't hold asks for it. The press still goes on to the game.
+    /// look and the lock doesn't hold asks for it. That click is swallowed, press and release
+    /// ([`MouseLook::swallows`]; `DECISIONS.md`, 2026-11-12, "Track G, M5 steps 1 to 5 and 8 as
+    /// built"): only later clicks reach the game.
     pub fn pressed(&mut self, event: &InputEvent, wanted: bool) -> Option<Grab> {
-        let click = matches!(
-            event,
+        let InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            button,
+            ..
+        } = *event
+        else {
+            return None;
+        };
+        if !(wanted && self.state != State::Locked) {
+            return None;
+        }
+        self.swallow_press = true;
+        self.swallow_release = Some(button);
+        Some(Grab::Lock)
+    }
+
+    /// Whether `event` is kept from the game: the press that asked for the lock, and later the
+    /// mouse release of the same button.
+    pub fn swallows(&mut self, event: &InputEvent) -> bool {
+        match *event {
             InputEvent::PointerDown {
                 kind: PointerKind::Mouse,
                 ..
+            } if self.swallow_press => {
+                self.swallow_press = false;
+                true
             }
-        );
-        (click && wanted && self.state != State::Locked).then_some(Grab::Lock)
+            InputEvent::PointerUp {
+                kind: PointerKind::Mouse,
+                button,
+                ..
+            } if self.swallow_release == Some(button) => {
+                self.swallow_release = None;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The window's answer to a lock request: refused, it waits for the next click.
