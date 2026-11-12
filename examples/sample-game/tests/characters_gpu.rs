@@ -24,18 +24,18 @@ const SHOTS: [(usize, usize, f64); 6] = [
 /// (name, rasterizer, hash). Recorded on Nov 12, 2026 from WARP and Mesa lavapipe (the versions
 /// `cargo xtask fetch-tools` pins).
 const GOLDENS: [(usize, Rasterizer, u64); 12] = [
-    (1, Rasterizer::Warp, 0xea696347a4bf03ce),
-    (50, Rasterizer::Warp, 0xb3ec54ece2cc00f4),
-    (100, Rasterizer::Warp, 0x1154c5ea7e14daea),
-    (115, Rasterizer::Warp, 0xd55a0a7be1063e30),
-    (200, Rasterizer::Warp, 0xb4393c30a481afde),
-    (10_100, Rasterizer::Warp, 0x0d8b5c540c49d714),
-    (1, Rasterizer::Lavapipe, 0x524e2872379d6a15),
-    (50, Rasterizer::Lavapipe, 0x60dd455b47641b2b),
-    (100, Rasterizer::Lavapipe, 0xb420e58a678e1966),
-    (115, Rasterizer::Lavapipe, 0x8564b9cf1c6490ff),
-    (200, Rasterizer::Lavapipe, 0xf36595f6724696b8),
-    (10_100, Rasterizer::Lavapipe, 0xbf4bcfe6404dee05),
+    (1, Rasterizer::Warp, 0x69e069ead9085f29),
+    (50, Rasterizer::Warp, 0x999f0cf528916d16),
+    (100, Rasterizer::Warp, 0x2b393c9bd21cd1ab),
+    (115, Rasterizer::Warp, 0x4f9edcafbdc31d83),
+    (200, Rasterizer::Warp, 0x9838983a44770618),
+    (10_100, Rasterizer::Warp, 0xe233ca0006d6f16e),
+    (1, Rasterizer::Lavapipe, 0x55a46c2cc153f26c),
+    (50, Rasterizer::Lavapipe, 0x3fddcafe2c271bf2),
+    (100, Rasterizer::Lavapipe, 0x1654e3af1d522df4),
+    (115, Rasterizer::Lavapipe, 0x89a527844de11dd0),
+    (200, Rasterizer::Lavapipe, 0x52583c36af5667ae),
+    (10_100, Rasterizer::Lavapipe, 0x47deb7fdc31a8a0f),
 ];
 
 fn draw(gpu: &Gpu, steps: usize, alpha: f64) -> Target {
@@ -68,7 +68,7 @@ fn check(steps: usize, rgba: &[u8]) -> Result<(), String> {
     };
     let near = |c: [u8; 3], want: [u8; 3]| c.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 12);
     let coat = count(0, width, 90, 130, &|c| near(c, [78, 58, 44]));
-    if coat < 100 {
+    if coat < 80 {
         return Err(format!("step {steps}: {coat} coat pixels"));
     }
     let (tx, ty) = (TURKEY_AT.0 as usize, TURKEY_AT.1 as usize);

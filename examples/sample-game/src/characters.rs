@@ -88,6 +88,11 @@ const FOREARM: MeshId = MeshId(14);
 const LEG: MeshId = MeshId(15);
 const MUSKET: MeshId = MeshId(16);
 const GROUND: MeshId = MeshId(17);
+/// The far forearm without its hand, and the far hand on its own (with its cuff).
+const FOREARM_BARE: MeshId = MeshId(18);
+const HAND: MeshId = MeshId(19);
+/// The forearm's length, where the hand sits.
+const FOREARM_LENGTH: f64 = 13.0;
 const TURKEY_FRAMES: u32 = 100;
 /// The turkey's frames: drawn at 1.5 times its 48 by 40 design, so it stands about half the
 /// villager's height.
@@ -118,12 +123,7 @@ pub fn skeleton() -> Skeleton {
         Bone::new("hips", None, Transform::IDENTITY, 0.0),
         Bone::new("torso", Some(HIPS), at(0.0, 0.0, -FRAC_PI_2), 30.0),
         Bone::new("head", Some(TORSO), at(30.0, 0.0, 0.0), 18.0),
-        Bone::new(
-            "back upper arm",
-            Some(TORSO),
-            at(26.0, 1.0, PI - 0.5),
-            14.0,
-        ),
+        Bone::new("back upper arm", Some(TORSO), at(26.0, 1.0, PI - 0.5), 14.0),
         Bone::new("back forearm", Some(BACK_UPPER), at(14.0, 0.0, -0.9), 13.0),
         Bone::new("front upper arm", Some(TORSO), at(26.0, 2.0, PI), 14.0),
         Bone::new(
@@ -139,7 +139,7 @@ pub fn skeleton() -> Skeleton {
 }
 
 /// The villager's slots, back to front: the back limbs (darkened), the coat, the front leg, the
-/// head, the musket and the front arm.
+/// head, the musket, the back hand (darkened) and the front arm.
 pub fn slots() -> Vec<Slot> {
     let back = |name, bone, attachment| Slot {
         color: [0.7, 0.7, 0.72, 1.0],
@@ -153,6 +153,9 @@ pub fn slots() -> Vec<Slot> {
         Slot::new("front leg", FRONT_THIGH, Some("leg")),
         Slot::new("head", HEAD, Some("head")),
         Slot::new("musket", FRONT_FORE, Some("musket")),
+        // The far hand wraps the stock, so it draws over the musket (its forearm stays behind the
+        // coat) and under the near arm: the owner wanted it visible in every shot.
+        back("back hand", BACK_FORE, "hand"),
         Slot::new("front arm", FRONT_UPPER, Some("upper arm")),
         Slot::new("front forearm", FRONT_FORE, Some("forearm")),
     ]
@@ -180,14 +183,15 @@ pub fn skin() -> Skin {
         entries: vec![
             entry(0, "leg", LEG, at),
             entry(1, "upper arm", UPPER_ARM, at),
-            entry(2, "forearm", FOREARM, at),
+            entry(2, "forearm", FOREARM_BARE, at),
             entry(3, "coat", COAT, at),
             entry(4, "leg", LEG, at),
             entry(HEAD_SLOT, "head", HEAD_OPEN, at),
             entry(HEAD_SLOT, "head blink", HEAD_BLINK, at),
             entry(6, "musket", MUSKET, musket),
-            entry(7, "upper arm", UPPER_ARM, at),
-            entry(8, "forearm", FOREARM, at),
+            entry(7, "hand", HAND, Transform::at(FOREARM_LENGTH, 0.0)),
+            entry(8, "upper arm", UPPER_ARM, at),
+            entry(9, "forearm", FOREARM, at),
         ],
     }
 }
@@ -200,9 +204,9 @@ pub fn musket_place() -> Transform {
     }
 }
 
-/// The point (in the musket's own space) the back hand holds: just under the stock, on the side
-/// the butt drops toward, so the far hand shows below the wood it wraps.
-pub const GRIP: (f64, f64) = (-8.0, 2.4);
+/// The point (in the musket's own space) the back hand holds: on the stock, 8 behind the near hand;
+/// the hand is drawn over the wood it wraps.
+pub const GRIP: (f64, f64) = (-8.0, 0.0);
 
 fn key<T>(time: f64, value: T) -> Key<T> {
     Key {
@@ -690,6 +694,19 @@ fn limb(length: f32, half: f32, fill: Color, end: Option<(Color, f32)>, cuff: bo
     shape(parts)
 }
 
+/// A hand of radius `r` at the origin with its white cuff behind it, for a hand in its own slot.
+fn hand(skin: Color, r: f32) -> Shape {
+    let line = srgb(30, 22, 18);
+    let mut parts = part(
+        Path::rect(-r - 2.2, -r, 2.2, 2.0 * r),
+        srgb(232, 226, 210),
+        line,
+    )
+    .to_vec();
+    parts.extend(part(Path::circle(0.0, 0.0, r), skin, line));
+    shape(parts)
+}
+
 fn musket() -> Shape {
     // A matchlock musket along x, muzzle at +32: a wooden stock from the butt to a fore-end under
     // the barrel, the grey barrel with a darker muzzle ring past it, a brass band, and the dark
@@ -832,6 +849,8 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         (HEAD_BLINK, head(true)),
         (UPPER_ARM, limb(14.0, 3.0, sleeve, None, false)),
         (FOREARM, limb(13.0, 2.6, sleeve, Some((skin, 2.6)), true)),
+        (FOREARM_BARE, limb(13.0, 2.6, sleeve, None, false)),
+        (HAND, hand(skin, 2.6)),
         (
             LEG,
             limb(

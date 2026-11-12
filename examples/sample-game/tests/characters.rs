@@ -12,12 +12,12 @@ const STEPS: usize = 300;
 
 /// Recorded natively on Nov 12, 2026.
 const REPLAY: [(u64, u64); 6] = [
-    (0, 0x8b0ba90c15abc8e5),
-    (60, 0x3e199b655cda8a2c),
-    (120, 0x9cc510dfeab07053),
-    (180, 0xbeb343e83dec8dbd),
-    (240, 0x5f32b1755004a02a),
-    (300, 0x59838261cb238f43),
+    (0, 0x78ad2cd471373787),
+    (60, 0xaac958eb3eb10e06),
+    (120, 0x2e603b5ffe840dd2),
+    (180, 0x5273f8b58430304a),
+    (240, 0x3c7cdadd73f950d9),
+    (300, 0x1e8c1293a4f107d2),
 ];
 
 #[test]
