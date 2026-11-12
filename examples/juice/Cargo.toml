@@ -32,3 +32,9 @@ path = "src/bench.rs"
 engine-core = { path = "../../engine/core" }
 engine-host = { path = "../../engine/host" }
 engine-render = { path = "../../engine/render", default-features = false }
+
+# The WebGL2 bench (tests/web_bench.rs), in a browser.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
+web-sys = { version = "=0.3.107", features = ["console", "OffscreenCanvas"] }
+js-sys = "=0.3.107"

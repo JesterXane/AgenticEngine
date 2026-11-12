@@ -4498,6 +4498,9 @@ dependencies = [
  "engine-core",
  "engine-host",
  "engine-render",
+ "js-sys",
+ "wasm-bindgen-test",
+ "web-sys",
 ]
 
 [[package]]

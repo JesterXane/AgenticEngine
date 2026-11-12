@@ -313,7 +313,15 @@ glowing, no lights; each its own seed) in a grid over the view at 1920×1080 wit
 times each count's frames (median CPU wall clock around render and a wait for the GPU, 60 frames
 after 30 to warm up) against 16.7 ms. On the RTX 5070 Ti (Nov 11): 1 emitter 0.26 ms, 10 0.35
 ms, 100 0.40 ms, 1,000 (160,000 particle slots) 2.34 ms, 14% of the budget: no cliff. Not yet
-measured on the WebGL2 tier (in a browser) or on other GPUs.
+measured on other GPUs. **WebGL2** (`examples/juice/tests/web_bench.rs`, a browser test run in the
+pinned Chrome without SwiftShader, so WebGL2 runs on the RTX 5070 Ti through ANGLE and Direct3D
+11): the same fires, 600 frames after 30 to warm up, timed from one wait for the GPU before them
+to one after (a wait, one texel read back, takes 160 to 213 ms in Chrome, so it is spread over 600
+frames). Two runs, with the wait counted: 1 emitter 0.46 to 0.49 ms, 10 0.46 to 0.51 ms, 100 0.55
+to 0.61 ms, 1,000 3.16 to 3.97 ms (17 to 22% of the budget): no cliff. Run with
+`CHROMEDRIVER` and `WASM_BINDGEN_TEST_WEBDRIVER_JSON` pointing at the pinned driver and a
+capabilities file without the SwiftShader flags, then `cargo test -p juice --target
+wasm32-unknown-unknown --release --test web_bench -- --nocapture`.
 
 ## Drawing (step 2)
 
