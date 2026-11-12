@@ -25,7 +25,7 @@ use engine_agent::critic::{
     halo_stats, level_report, mean_lightness, pixel_report,
 };
 use engine_agent::disclosure::{Made, draft};
-use engine_agent::flac::flac_info;
+use engine_audio_decode::flac::flac_info;
 use engine_agent::job::{Plan, run_recipe};
 use engine_agent::layers::Target;
 use engine_agent::pipeline::Pipeline;
@@ -36,7 +36,7 @@ use engine_agent::recipe::{FILE_SUFFIX, Kind, Recipe};
 use engine_agent::similar::{
     DUPLICATE, DUPLICATE_VERSION, Grey, NEAR_DUPLICATE, duplicate_report, ssim,
 };
-use engine_agent::wav::{Sound, wav_info};
+use engine_audio_decode::wav::{Sound, wav_info};
 use engine_core::json::{self, Json};
 use engine_render::image::Image;
 use std::path::{Path, PathBuf};
@@ -4182,8 +4182,8 @@ mod tests {
     const SOUND_WORKFLOW: &[u8] =
         include_bytes!("../../engine/agent/tests/fixtures/recipes/templates/sound.api.json");
     /// Half a second of two channels at 22.05 kHz, as the dev box's ComfyUI saved it.
-    const TONES_FLAC: &[u8] = include_bytes!("../../engine/agent/tests/fixtures/audio/tones.flac");
-    const TONES_WAV: &[u8] = include_bytes!("../../engine/agent/tests/fixtures/audio/tones.wav");
+    const TONES_FLAC: &[u8] = include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.flac");
+    const TONES_WAV: &[u8] = include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.wav");
 
     /// [`art`] with the sound recipe and its workflow template beside the others.
     fn sound_art(name: &str) -> Art {

@@ -28,7 +28,7 @@ use engine_agent::provenance::{self, CriticOutcome, Log, OwnerKind, OwnerMark, S
 use engine_agent::sheet::{
     self, IndexEntry, Mark, Marked, Sheet, SoundTile, Subject, TallyRow, Tile,
 };
-use engine_agent::wav::Sound;
+use engine_audio_decode::wav::Sound;
 use engine_core::json::{self, Json};
 use engine_render::image::Image;
 use std::collections::HashMap;
@@ -2805,8 +2805,8 @@ mod tests {
     const SOUND_WORKFLOW: &[u8] =
         include_bytes!("../../engine/agent/tests/fixtures/recipes/templates/sound.api.json");
     /// Half a second of two channels at 22.05 kHz, as the dev box's ComfyUI saved it.
-    const TONES_FLAC: &[u8] = include_bytes!("../../engine/agent/tests/fixtures/audio/tones.flac");
-    const TONES_WAV: &[u8] = include_bytes!("../../engine/agent/tests/fixtures/audio/tones.wav");
+    const TONES_FLAC: &[u8] = include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.flac");
+    const TONES_WAV: &[u8] = include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.wav");
     const BELLS: &str = "format = 1\nid = \"bells\"\ntitle = \"Bells\"\nrecipes = [\"test-chime\", \"test-bottle\"]\n";
 
     /// A `generated` event as a run writes it for a sound saved as variant `v`.

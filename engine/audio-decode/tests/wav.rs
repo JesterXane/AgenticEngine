@@ -1,7 +1,7 @@
 //! M15 wave 2, reading WAV masters (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset
 //! pipeline", Q22: audio recipes with WAV masters). Every file here is made in the test.
 
-use engine_agent::wav::{Sound, WavInfo, wav_info};
+use engine_audio_decode::wav::{Sound, WavInfo, wav_info};
 
 /// A WAV file: a `fmt ` chunk for `tag`, `channels`, `rate` and `bits`, then `data`.
 fn wav(tag: u16, channels: u16, rate: u32, bits: u16, data: &[u8]) -> Vec<u8> {

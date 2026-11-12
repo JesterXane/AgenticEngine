@@ -1,0 +1,10 @@
+[package]
+name = "engine-audio-decode"
+version = "0.1.0"
+description = "Reading sound files: the engine's own FLAC and WAV readers, for the asset tools and for a game (track G, M3 and M15)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# No dependencies: both readers are written from the published formats.
+[dependencies]

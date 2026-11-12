@@ -8,7 +8,7 @@ use engine_agent::check::Outcome;
 use engine_agent::critic::{LEVEL, LEVEL_VERSION, level_report};
 use engine_agent::layers::Target;
 use engine_agent::provenance::CriticOutcome;
-use engine_agent::wav::Sound;
+use engine_audio_decode::wav::Sound;
 use engine_core::math::{pow, sin};
 
 const HEAD: &str = "format = 1\nname = \"test\"\nstyles = [\"hand_painted\"]\n";

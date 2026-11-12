@@ -9,3 +9,6 @@ publish.workspace = true
 [dependencies]
 # xxh3 for the bible's content hash (DECISIONS.md, 2026-11-09, "Track G, M15 style bible, wave 1").
 engine-core = { path = "../core" }
+# The FLAC and WAV readers, for the level critic (DECISIONS.md, 2026-11-11, "Track G, M3 audio
+# parts C and E as built, and the shipped format": they moved from this crate to their own).
+engine-audio-decode = { path = "../audio-decode" }

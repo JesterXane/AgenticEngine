@@ -22,6 +22,8 @@ engine-core = { path = "../engine/core" }
 engine-testkit = { path = "../engine/testkit" }
 # Recipes, jobs and ComfyUI's replies, for the asset pipeline (track G, M15 wave 2).
 engine-agent = { path = "../engine/agent" }
+# The FLAC and WAV readers, for sound variants and masters in the asset commands.
+engine-audio-decode = { path = "../engine/audio-decode" }
 png = "=0.18.1"
 # Texture compression for packed atlases, xtask only: BC7 (bc7enc-rdo) and ASTC (astcenc),
 # built with a C++ compiler (DECISIONS.md, "Texture compression").

@@ -6,8 +6,8 @@
 //! 2026-11-11. The three example files and their decoded samples below are the RFC's own, from
 //! its Appendix D.
 
-use engine_agent::flac::{FlacInfo, decode, flac_info};
-use engine_agent::wav::Sound;
+use engine_audio_decode::flac::{FlacInfo, decode, flac_info};
+use engine_audio_decode::wav::Sound;
 
 fn bytes(hex: &str) -> Vec<u8> {
     let digits: Vec<u8> = hex

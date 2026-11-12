@@ -10,7 +10,7 @@
 use engine_agent::loudness::{
     K_STAGE_1, K_STAGE_2, TRUE_PEAK_PHASES, integrated, k_weighting, true_peak,
 };
-use engine_agent::wav::Sound;
+use engine_audio_decode::wav::Sound;
 use engine_core::math::{pow, sin};
 
 const TAU: f64 = std::f64::consts::TAU;

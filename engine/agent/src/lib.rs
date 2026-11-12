@@ -29,7 +29,6 @@ pub mod comfy;
 pub mod critic;
 pub mod disclosure;
 pub mod doc;
-pub mod flac;
 pub mod job;
 pub mod layers;
 mod load;
@@ -39,7 +38,6 @@ pub mod provenance;
 pub mod recipe;
 pub mod sheet;
 pub mod similar;
-pub mod wav;
 
 use std::fmt;
 

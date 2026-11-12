@@ -17,7 +17,7 @@
 //! sound shorter than one gating block measures, and how much oversampling a rate other than
 //! 48 kHz gets.
 
-use crate::wav::Sound;
+use engine_audio_decode::wav::Sound;
 use engine_core::math::{atan, log10, sqrt, tan};
 
 /// Stage 1 of the pre-filter at 48 kHz, "to model a spherical head": `b0, b1, b2, a1, a2`

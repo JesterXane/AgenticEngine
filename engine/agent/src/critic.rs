@@ -20,7 +20,7 @@ use crate::color::Oklab;
 use crate::layers::Target;
 use crate::loudness::{integrated, true_peak};
 use crate::provenance::CriticOutcome;
-use crate::wav::Sound;
+use engine_audio_decode::wav::Sound;
 use std::collections::HashMap;
 
 /// How much of each end the lightness range and the chroma ceiling leave out, in percent of

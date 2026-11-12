@@ -2810,6 +2810,7 @@ dependencies = [
 name = "engine-agent"
 version = "0.1.0"
 dependencies = [
+ "engine-audio-decode",
  "engine-core",
 ]
 
@@ -2822,6 +2823,10 @@ dependencies = [
  "libm",
  "wasm-bindgen-test",
 ]
+
+[[package]]
+name = "engine-audio-decode"
+version = "0.1.0"
 
 [[package]]
 name = "engine-audio-worklet"
@@ -9187,6 +9192,7 @@ version = "0.1.0"
 dependencies = [
  "ctt",
  "engine-agent",
+ "engine-audio-decode",
  "engine-core",
  "engine-render",
  "engine-testkit",
