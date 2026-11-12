@@ -15,6 +15,7 @@ pub mod scene;
 pub mod sha256;
 pub mod shake;
 pub mod skeleton;
+pub mod slots;
 pub mod state_hash;
 pub mod timeline;
 pub mod transform;

@@ -117,3 +117,101 @@ fn between_steps_a_joint_stays_on_its_parent_s_end() {
     };
     assert!(close(at(upper), at(fore)), "{:?} {:?}", at(upper), at(fore));
 }
+
+// Slots and skins (3c-A step 3b; `DECISIONS.md`, "3c-A step 3, slot draw order").
+
+use engine_core::slots::{Slot, SlotClip, SlotTrack, setup_slots};
+use engine_render::rig::{Skin, SkinEntry, add_slots, combine, sync_slots};
+use engine_render::scene::MeshId;
+
+fn mesh(id: u32) -> Visual {
+    Visual::Mesh {
+        mesh: MeshId(id),
+        tint: Color::WHITE,
+    }
+}
+
+fn entry(slot: usize, name: &str, id: u32) -> SkinEntry {
+    SkinEntry {
+        slot,
+        name: name.into(),
+        visual: mesh(id),
+        local: Transform::IDENTITY,
+    }
+}
+
+/// A back arm, the body and a front arm (both arms on the forearm bone).
+fn arm_slots() -> Vec<Slot> {
+    vec![
+        Slot::new("arm back", 2, None),
+        Slot::new("body", 0, Some("torso")),
+        Slot::new("arm front", 2, Some("arm")),
+    ]
+}
+
+fn body_skin() -> Skin {
+    Skin {
+        name: "villager".into(),
+        entries: vec![entry(0, "arm", 1), entry(1, "torso", 2), entry(2, "arm", 1)],
+    }
+}
+
+#[test]
+fn skins_combine_with_later_entries_replacing_earlier() {
+    let coat = Skin {
+        name: "coat".into(),
+        entries: vec![entry(1, "torso", 9)],
+    };
+    let all = combine(&[&body_skin(), &coat]);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all.iter().find(|e| e.slot == 1).unwrap().visual, mesh(9));
+}
+
+#[test]
+fn slots_draw_in_slot_order_across_bones_and_show_one_attachment() {
+    let s = arm();
+    let mut scene = Scene::new();
+    let rig = add_rig(&mut scene, Pass::World, None, 0, Transform::IDENTITY, &s);
+    let slots = arm_slots();
+    let rs = add_slots(&mut scene, &rig, &slots, &[&body_skin()]);
+    let drawn = |scene: &Scene| -> Vec<Visual> {
+        let frame = scene.frame(1.0, (100.0, 100.0));
+        frame.world.items.iter().map(|i| i.visual).collect()
+    };
+    // At setup: the body, then the arm in front (the forearm's node is under the body's bone in
+    // the tree, yet draws after the body by slot order).
+    assert_eq!(drawn(&scene), [mesh(2), mesh(1)]);
+    // Turned: the arm behind the body, the body half transparent.
+    let mut pose = setup_slots(&slots);
+    pose.slots[0].attachment = Some("arm".into());
+    pose.slots[2].attachment = None;
+    pose.slots[1].color[3] = 0.5;
+    sync_slots(&mut scene, &rs, &pose);
+    let items = drawn(&scene);
+    assert_eq!(items[0], mesh(1), "the arm first, behind");
+    let Visual::Mesh { tint, .. } = items[1] else {
+        panic!("the body's mesh");
+    };
+    assert!(
+        (tint.a - 0.5).abs() < 1e-6 && (tint.r - 0.5).abs() < 1e-6,
+        "premultiplied"
+    );
+}
+
+#[test]
+fn a_slot_clip_naming_an_attachment_the_skin_lacks_is_refused() {
+    let s = arm();
+    let mut scene = Scene::new();
+    let rig = add_rig(&mut scene, Pass::World, None, 0, Transform::IDENTITY, &s);
+    let rs = add_slots(&mut scene, &rig, &arm_slots(), &[&body_skin()]);
+    let clip = |name: &str| SlotClip {
+        tracks: vec![SlotTrack {
+            slot: 0,
+            attachment: vec![(0.0, Some(name.into()))],
+            color: None,
+            alpha: None,
+        }],
+    };
+    assert_eq!(rs.check_clip(&clip("arm")), Ok(()));
+    assert!(rs.check_clip(&clip("wing")).is_err());
+}

@@ -244,3 +244,13 @@ Tests:
 - **`animate(skeleton, clips, bone_clips, player, left)`:** the playing clip's pose at the pass time, blended from `left` (the pose at the switch, which the game keeps) by `player.weight()`, through **`blend(from, to, weight)`**: `Transform::lerp` a bone, translation and scale linearly and rotation the short way, exactly `from` at 0 and `to` at 1.
 - **My details:** bone clips are for once and loop clips (ping-pong and reverse sample their pass time as it runs, unmirrored); key values between keys interpolate as written (rotation keys are not wrapped), only blends turn the short way; slot keys (attachments, tint, alpha) come with slots in step 3.
 - Tests (`engine/core/tests/bone_clip.rs`, written, not yet run): checks, sampling with each ease, blends at 0, 0.5 and 1 and across ±π, the player driving the pose with only the destination firing, and a 600-step replay.
+
+## Slots (`slots`, 3c-A step 3b)
+
+`DECISIONS.md`, track G "M6 rest" (clips key attachments, tint and alpha; attachments plus skins) and "3c-A step 3, slot draw order"; design M6-Q18 B and M6-Q20 B.
+
+- **`Slot { name, bone, setup, color }`** (`Slot::new`; `check_slots`: bones in range, names unique, colours finite and at least 0): shows one named attachment at a time (or none), tinted by its colour (red, green, blue and alpha multipliers). Names are placeholders a skin resolves (in `engine-render`). The list's order is the draw order, back to front.
+- **`SlotPose { slots }`** of `SlotState { attachment, color }` (`setup_slots`; `StateHash`).
+- **`SlotClip { tracks }`** of `SlotTrack { slot, attachment, color, alpha }`: attachment keys `(time, name)` held from each key to the next (in time order), red, green and blue tracks, an alpha track; unkeyed channels keep the setup's (`check`: slots in range, one track a slot). `pose_at(slots, time)`.
+- **`blend_slots(from, to, weight)`:** colours mixed linearly; the destination's attachment from the switch (weight above 0), as flipbooks do (my detail); exactly `from` at 0 and `to` at 1. **`animate_slots(slots, clips, slot_clips, player, left)`** as `animate` does for bones.
+- Tests (`engine/core/tests/slots.rs`, written, not yet run): checks, stepped attachments and eased colour, blends, and the player driving slots.
