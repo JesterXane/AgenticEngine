@@ -1,0 +1,10 @@
+# The Living Minds showcase's contact sheet for one region's picture. A keep copies the variant
+# to art/masters/backdrop/ as a master.
+format = 1
+id = "region-ford"
+title = "Fear at the mill: the ford"
+blind = false
+score_only = false
+recipes = [
+  "region-ford",
+]
