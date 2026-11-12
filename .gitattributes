@@ -35,3 +35,6 @@ examples/minds-village/art/templates/*.json text eol=lf
 examples/minds-village/art/**/*.prov.toml text eol=lf
 examples/minds-village/art/rejects.manifest text eol=lf
 examples/minds-village/art/masters/**/*.png binary
+# The showcase's packed region pictures, written by minds-village-pack and checked against the
+# masters by a test.
+examples/minds-village/assets/regions/*.png binary

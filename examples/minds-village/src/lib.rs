@@ -4,6 +4,7 @@
 pub mod figures;
 pub mod host;
 pub mod plan;
+pub mod region_art;
 pub mod script;
 pub mod show;
 pub mod sim;

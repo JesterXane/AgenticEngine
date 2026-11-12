@@ -34,16 +34,19 @@ use engine_ui::{
 };
 
 use crate::figures::{FIGURE_SIZE, draw};
-use crate::plan::{FIGURE, MAP, VIEWPORT, dot_position, link_segments, region_rect};
+use crate::plan::{FIGURE, MAP, NAME_STRIP, VIEWPORT, dot_position, link_segments, region_rect};
+use crate::region_art::{REGION_ART, pick};
 use crate::sim::{Figure, Village};
 
 /// The world pass's layers, back to front.
 pub const ROADS_LAYER: i32 = 0;
 pub const REGIONS_LAYER: i32 = 1;
 pub const HEAT_LAYER: i32 = 2;
-pub const RING_LAYER: i32 = 3;
-pub const DOTS_LAYER: i32 = 4;
-const LABELS_LAYER: i32 = 5;
+/// A dark strip behind each region's name, so it reads over a picture and over the heat.
+pub const STRIPS_LAYER: i32 = 3;
+pub const RING_LAYER: i32 = 4;
+pub const DOTS_LAYER: i32 = 5;
+const LABELS_LAYER: i32 = 6;
 /// The screen pass layer the UI draws from.
 const UI_LAYER: i32 = 100;
 
@@ -61,6 +64,8 @@ const SHEET: TextureId = TextureId(3);
 /// The number of the texture that holds the four villager figures.
 pub const FIGURES_TEXTURE: u32 = 4;
 const FIGURES: TextureId = TextureId(FIGURES_TEXTURE);
+/// The number of the first region picture's texture; the rest follow in the table's order.
+const FIRST_REGION_TEXTURE: u32 = 100;
 const FONT: FontId = FontId(0);
 const TITLE_TEXT: TextId = TextId(1);
 const STATUS_TEXT: TextId = TextId(2);
@@ -271,6 +276,18 @@ fn dot_image() -> Result<Image, String> {
     Image::new((16, 16), rgba)
 }
 
+/// The number of the texture a region shows for a seed: the one of the owner's keeps the seed
+/// picks ([`pick`]). Nothing for a region with no kept picture, which stays a plain rectangle.
+pub fn region_texture(seed: u64, region: &str) -> Option<u32> {
+    let which = pick(seed, region)?;
+    let before: usize = REGION_ART
+        .iter()
+        .take_while(|(name, _)| *name != region)
+        .map(|(_, pictures)| pictures.len())
+        .sum();
+    Some(FIRST_REGION_TEXTURE + (before + which) as u32)
+}
+
 /// The seed each figure is drawn with: its recipe's, in `art/recipes/figure/`. A test checks
 /// the two agree.
 pub fn figure_seed(figure: Figure) -> u64 {
@@ -331,6 +348,14 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     atlas.add(DOT, dot_image()?);
     atlas.add(SHEET, sheet_image()?);
     atlas.add(FIGURES, figures_image()?);
+    // Every kept region picture, so any seed's pick is there.
+    let mut texture = FIRST_REGION_TEXTURE;
+    for (_, pictures) in REGION_ART {
+        for bytes in *pictures {
+            atlas.add(TextureId(texture), Image::decode_png(bytes)?);
+            texture += 1;
+        }
+    }
     renderer.load_atlas(gpu, &atlas)?;
     let page = Image::decode_png(PAGE)?;
     renderer.add_font(gpu, FONT, Font::parse(METRICS)?, &[page])
@@ -456,11 +481,38 @@ impl Showcase {
         let ground = Color::linear(0.1, 0.115, 0.15, 1.0);
         let mut rects = RegionRects::default();
         for (index, rect) in region_rects.iter().enumerate() {
+            // The picture the seed picks among the owner's keeps, or a plain rectangle.
+            let name = &village.regions()[index];
+            let visual = match region_texture(seed, name) {
+                Some(texture) => Visual::Sprite(Sprite {
+                    texture: TextureId(texture),
+                    source: Source {
+                        x: 0.0,
+                        y: 0.0,
+                        width: rect.width,
+                        height: rect.height,
+                    },
+                    size: (rect.width, rect.height),
+                    anchor: (0.0, 0.0),
+                    tint: Color::WHITE,
+                }),
+                None => block((rect.width, rect.height), ground),
+            };
             scene.add(
                 Pass::World,
                 None,
                 REGIONS_LAYER,
-                block((rect.width, rect.height), ground),
+                visual,
+                Transform::at(rect.x, rect.y),
+            );
+            scene.add(
+                Pass::World,
+                None,
+                STRIPS_LAYER,
+                block(
+                    (rect.width, NAME_STRIP),
+                    Color::linear(0.02, 0.024, 0.034, 0.72),
+                ),
                 Transform::at(rect.x, rect.y),
             );
             scene.add(

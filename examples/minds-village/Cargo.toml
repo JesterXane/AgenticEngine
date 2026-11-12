@@ -20,6 +20,11 @@ path = "src/main.rs"
 name = "minds-village-shots"
 path = "src/shots.rs"
 
+# Crops and shrinks the owner's kept region masters into the pictures the showcase loads.
+[[bin]]
+name = "minds-village-pack"
+path = "src/pack.rs"
+
 [dependencies]
 # The window, and the GPU device for the stills.
 engine-host = { path = "../../engine/host" }

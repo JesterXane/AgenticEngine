@@ -53,6 +53,11 @@ const fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     }
 }
 
+/// The regions on the plan, in the plan's own order.
+pub fn region_names() -> impl Iterator<Item = &'static str> {
+    REGIONS.iter().map(|(name, _)| *name)
+}
+
 /// A region's rectangle on the map, by name. Nothing for a name the plan doesn't have.
 pub fn region_rect(name: &str) -> Option<Rect> {
     REGIONS

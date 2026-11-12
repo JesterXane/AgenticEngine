@@ -7,9 +7,10 @@ use engine_platform::input::{ActionMap, InputEvent, MouseButton, PointerKind};
 use engine_render::backend::RenderBackend;
 use engine_render::scene::Scene;
 use engine_testkit::render::{RecordingBackend, describe};
+use minds_village::region_art::keeps;
 use minds_village::show::{
     Action, Control, DOTS_LAYER, FIGURES_TEXTURE, HEAT_LAYER, REGIONS_LAYER, RING_LAYER,
-    ROADS_LAYER, SPEEDS, Showcase, dot_color, figure_cell,
+    ROADS_LAYER, SPEEDS, STRIPS_LAYER, Showcase, dot_color, figure_cell, region_texture,
 };
 use minds_village::sim::Figure;
 #[cfg(target_arch = "wasm32")]
@@ -515,4 +516,43 @@ fn villagers_are_drawn_as_their_figures() {
 fn a_calm_villager_keeps_its_figures_own_colours() {
     let calm = dot_color(0.0);
     assert_eq!((calm.r, calm.g, calm.b, calm.a), (1.0, 1.0, 1.0, 1.0));
+}
+
+// --- the regions' pictures ---
+
+/// A region the owner kept pictures for shows the one the seed picks, and a region with none
+/// stays a plain rectangle. Each name has a dark strip behind it, so it reads over a picture.
+#[test]
+fn a_region_shows_the_kept_picture_the_seed_picks() {
+    let showcase = opened();
+    let lines = drawn(showcase.scene());
+    let regions = on_layer(&lines, REGIONS_LAYER);
+    assert_eq!(regions.len(), 9);
+    let mut pictured = 0;
+    for name in showcase.village().regions() {
+        let texture = region_texture(1, name);
+        assert_eq!(texture.is_some(), keeps(name) > 0, "{name}");
+        if let Some(texture) = texture {
+            pictured += 1;
+            let shows = format!("sprite texture {texture} at ");
+            assert_eq!(
+                regions.iter().filter(|line| line.contains(&shows)).count(),
+                1,
+                "{name}: {regions:#?}"
+            );
+        }
+    }
+    assert!(pictured >= 7, "{pictured} regions have pictures");
+    // Another seed, another village: some region shows a different keep.
+    let differs = showcase
+        .village()
+        .regions()
+        .iter()
+        .any(|name| region_texture(1, name) != region_texture(2, name));
+    assert!(differs);
+    assert_eq!(
+        on_layer(&lines, STRIPS_LAYER).len(),
+        9,
+        "a strip behind every name"
+    );
 }
