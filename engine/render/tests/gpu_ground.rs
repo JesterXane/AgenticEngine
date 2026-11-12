@@ -19,7 +19,7 @@ mod scenes;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::{Gpu, Target, read_rgba};
-use engine_render::ground::{Ground, GroundTextureId};
+use engine_render::ground::{Ground, GroundDetail, GroundTextureId};
 use engine_render::groups::LayerGroup;
 use engine_render::image::Image;
 use engine_render::renderer::Renderer;
@@ -257,5 +257,43 @@ fn a_ground_on_a_texture_that_isn_t_added_draws_nothing() {
             &scenes::scene(horizon_views()[0], white_floor()),
         );
         assert!(rgba.chunks(4).all(|p| p == BACKGROUND), "{rasterizer:?}");
+    }
+}
+
+#[test]
+fn a_detail_texture_multiplies_the_ground_s_own_twice_over() {
+    // A mid-grey ground (about 0.5 in linear light) times twice the quadrant detail shows the
+    // quadrants' own colours, where the detail tile puts them.
+    for rasterizer in engine_testkit::pixels::native_rasterizers() {
+        let gpu = gpu(rasterizer).unwrap();
+        let mut renderer = renderer(&gpu);
+        renderer
+            .add_ground_texture(&gpu, scenes::FLOOR, &scenes::solid(scenes::MID_GREY))
+            .unwrap();
+        let detail = GroundTextureId(2);
+        renderer
+            .add_ground_texture(&gpu, detail, &scenes::quadrants())
+            .unwrap();
+        let ground = Ground {
+            detail: Some(GroundDetail {
+                texture: detail,
+                tile: (scenes::TILE, scenes::TILE),
+            }),
+            ..scenes::floor(400.0, 2000.0, 100.0)
+        };
+        for (name, view) in scenes::poses() {
+            let rgba = draw(&gpu, &mut renderer, &scenes::scene(view, ground));
+            scenes::check_quadrants(&rgba, &view, &ground, 40)
+                .unwrap_or_else(|e| panic!("{rasterizer:?}, {name}: {e}"));
+        }
+        // Without its detail texture added, the ground draws without detail: its own mid grey.
+        assert!(renderer.remove_ground_texture(detail));
+        let view = scenes::poses()[0].1;
+        let rgba = draw(&gpu, &mut renderer, &scenes::scene(view, ground));
+        assert!(
+            scenes::near(scenes::pixel(&rgba, 64, 90), scenes::MID_GREY, 3),
+            "{rasterizer:?}: {:?}",
+            scenes::pixel(&rgba, 64, 90)
+        );
     }
 }

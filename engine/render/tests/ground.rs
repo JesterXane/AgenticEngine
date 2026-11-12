@@ -17,7 +17,7 @@ use engine_render::batch::{GROUND_INSTANCE_BYTES, Source, batch};
 use engine_render::color::Color;
 use engine_render::first_person::Eye;
 use engine_render::fog::{Fog, FogRange};
-use engine_render::ground::{Ground, GroundTextureId, hit, horizon_row};
+use engine_render::ground::{Ground, GroundDetail, GroundTextureId, hit, horizon_row};
 use engine_render::groups::{LayerGroup, split};
 use engine_render::light::LightRange;
 use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextId, TextureId, View, Visual};
@@ -265,7 +265,13 @@ fn batching_a_ground_gives_one_ground_draw_through_the_eye() {
     let (scene, _) = grounded(eye_view(yaw, pitch));
     let batches = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, no_text);
     assert_eq!(batches.draws.len(), 1);
-    assert_eq!(batches.draws[0].source, Source::Ground(FLOOR));
+    assert_eq!(
+        batches.draws[0].source,
+        Source::Ground {
+            texture: FLOOR,
+            detail: None
+        }
+    );
     assert_eq!(batches.draws[0].instances, 0..1);
     assert_eq!(batches.ground_instances.len(), 1);
     assert!(
@@ -286,6 +292,7 @@ fn batching_a_ground_gives_one_ground_draw_through_the_eye() {
     assert_eq!(g.roll, [1.0, 0.0, 0.0, 0.0], "level, no fog");
     assert_eq!(g.area, [-20.0, 10.0, 20.0, 310.0]);
     assert_eq!(g.tile, [4.0, 8.0]);
+    assert_eq!(g.detail, [0.0, 0.0], "no detail texture");
     assert_eq!(g.tint, [1.0; 4]);
     assert_eq!(
         (g.fog, g.fog_depth, g.light),
@@ -298,8 +305,8 @@ fn batching_a_ground_gives_one_ground_draw_through_the_eye() {
     assert_eq!((g.current.look[3], g.current.roll_sin), (1.0, 0.0));
     assert_eq!(g.to_bytes().len() as u64, GROUND_INSTANCE_BYTES);
     assert_eq!(
-        GROUND_INSTANCE_BYTES, 208,
-        "13 vec4 attributes, under WebGL2's 16"
+        GROUND_INSTANCE_BYTES, 224,
+        "14 vec4 attributes, under WebGL2's 16"
     );
 }
 
@@ -330,10 +337,28 @@ fn grounds_on_one_texture_share_a_draw_and_anything_between_breaks_it() {
     assert_eq!(
         draws,
         [
-            (Source::Ground(GroundTextureId(7)), 0..2),
+            (
+                Source::Ground {
+                    texture: GroundTextureId(7),
+                    detail: None,
+                },
+                0..2
+            ),
             (Source::Page(0), 0..1),
-            (Source::Ground(GroundTextureId(7)), 2..3),
-            (Source::Ground(GroundTextureId(8)), 3..4),
+            (
+                Source::Ground {
+                    texture: GroundTextureId(7),
+                    detail: None,
+                },
+                2..3
+            ),
+            (
+                Source::Ground {
+                    texture: GroundTextureId(8),
+                    detail: None,
+                },
+                3..4
+            ),
         ]
     );
     assert_eq!(batches.ground_instances.len(), 4);
@@ -580,4 +605,75 @@ fn a_pixel_s_hit_on_the_ground_projects_back_to_the_pixel() {
         "the ceiling 14 above, 10 rows up",
     );
     assert_eq!(hit(&level, -30.0, (100.0, 60.0), VIEWPORT), None);
+}
+
+/// The floor with a detail texture repeating every 0.5 by 2 units.
+fn detailed() -> Ground {
+    Ground {
+        detail: Some(GroundDetail {
+            texture: GroundTextureId(9),
+            tile: (0.5, 2.0),
+        }),
+        ..floor()
+    }
+}
+
+#[test]
+fn a_detail_texture_needs_a_tile_above_0() {
+    assert_eq!(floor().detail, None, "none by default");
+    assert_eq!(detailed().check(), Ok(()));
+    for tile in [
+        (0.0, 1.0),
+        (1.0, -2.0),
+        (f64::NAN, 1.0),
+        (1.0, f64::INFINITY),
+    ] {
+        let ground = Ground {
+            detail: Some(GroundDetail {
+                texture: GroundTextureId(9),
+                tile,
+            }),
+            ..floor()
+        };
+        assert!(ground.check().is_err(), "{tile:?} is refused");
+    }
+}
+
+#[test]
+fn a_detail_texture_rides_on_the_ground_s_draw_and_instance() {
+    let (mut scene, node) = grounded(eye_view(0.0, 0.0));
+    scene.set_ground(node, Some(detailed())).unwrap();
+    let batches = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, no_text);
+    assert_eq!(
+        batches.draws[0].source,
+        Source::Ground {
+            texture: FLOOR,
+            detail: Some(GroundTextureId(9)),
+        }
+    );
+    // How many detail repeats one of the ground's own: 4 / 0.5 across and 8 / 2 in depth, from the
+    // same far-left corner.
+    let g = &batches.ground_instances[0];
+    assert_eq!(g.detail, [8.0, 4.0]);
+    assert_eq!(g.tile, [4.0, 8.0]);
+    // The recording backend names it.
+    assert_eq!(
+        describe(&scene.frame(1.0, VIEWPORT)),
+        [
+            "world layer 0: ground texture 7 over x -20.00 to 20.00, depth 10.00 to 310.00 at y 0.00, tiles 4.00 by 8.00, detail texture 9 tiles 0.50 by 2.00"
+        ]
+    );
+}
+
+#[test]
+fn grounds_with_different_detail_textures_draw_apart() {
+    let mut scene = Scene::new();
+    scene.teleport_view(eye_view(0.0, 0.0));
+    for ground in [floor(), detailed(), detailed(), floor()] {
+        let node = scene.add(Pass::World, None, 0, Visual::Group, Transform::IDENTITY);
+        scene.set_ground(node, Some(ground)).unwrap();
+    }
+    let batches = batch(&scene.frame(1.0, VIEWPORT), region, no_meshes, no_text);
+    let runs: Vec<_> = batches.draws.iter().map(|d| d.instances.clone()).collect();
+    assert_eq!(runs, [0..1, 1..3, 3..4]);
 }

@@ -6357,7 +6357,7 @@ impl Resources<'_> {
                 Source::Halo => "halos",
                 Source::Particles(_) => "particles",
                 Source::Glints => "glints",
-                Source::Ground(_) => "ground",
+                Source::Ground { .. } => "ground",
             };
             let query = timer.begin(label, pass, parent);
             match draw.source {
@@ -6538,22 +6538,22 @@ impl Resources<'_> {
                     pass.set_vertex_buffer(0, slice);
                     pass.draw(0..4, 0..count);
                 }
-                // The projective ground (track G, M5 step 6): a quad over the pass, its texture
+                // The projective ground (track G, M5 step 6): a quad over the pass, its textures
                 // bound beside the globals and the light buffer. Not a light; a texture that isn't
-                // added draws nothing.
-                Source::Ground(id) => {
+                // added draws nothing (its bind group isn't made).
+                Source::Ground { texture, detail } => {
                     let kind = moving(Kind::Ground);
                     let made = self
                         .pipelines
                         .contains_key(&(kind, setup.format, setup.samples));
-                    if let (true, true, Some((_, texture)), Some(instances)) = (
+                    if let (true, true, Some(textures), Some(instances)) = (
                         items,
                         made,
-                        self.ground.textures.get(&id),
+                        self.ground.binds.get(&(texture, detail)),
                         self.ground.instances.as_ref(),
                     ) {
                         bind(pass, kind);
-                        pass.set_bind_group(1, texture, &[]);
+                        pass.set_bind_group(1, textures, &[]);
                         let stride = crate::ground::GROUND_INSTANCE_BYTES;
                         let slice = instance_slice(instances, &draw.instances, stride);
                         pass.set_vertex_buffer(0, slice);
@@ -7551,8 +7551,9 @@ impl Renderer {
         let ground_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
             5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4,
-            10 => Float32x4, 11 => Float32x4, 12 => Float32x4
+            10 => Float32x4, 11 => Float32x4, 12 => Float32x4, 13 => Float32x4
         ];
+        let ground_layout = crate::ground::layout(gpu);
         let water_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
             5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4
@@ -8155,7 +8156,7 @@ impl Renderer {
                 entry: "fs",
                 format,
                 source: &source,
-                layouts: &item_layouts(&self.page_layout),
+                layouts: &item_layouts(&ground_layout),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: crate::ground::GROUND_INSTANCE_BYTES,
                     step_mode: wgpu::VertexStepMode::Instance,
@@ -8708,7 +8709,7 @@ impl Renderer {
             .collect();
         let levels = u32::BITS - width.max(height).leading_zeros();
         let texture = self.upload_texture(gpu, &rgba, (width, height), levels, TARGET_FORMAT);
-        let sampler = self.ground.sampler.get_or_insert_with(|| {
+        self.ground.sampler.get_or_insert_with(|| {
             gpu.device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("ground textures"),
                 address_mode_u: wgpu::AddressMode::Repeat,
@@ -8721,27 +8722,17 @@ impl Renderer {
             })
         });
         let view = texture.create_view(&Default::default());
-        let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ground texture"),
-            layout: &self.page_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-            ],
-        });
-        self.ground.textures.insert(id, (texture, bind));
+        self.ground.textures.insert(id, (texture, view));
+        // Grounds whose detail texture was missing take it up now.
+        self.ground.binds.clear();
         Ok(())
     }
 
-    /// Frees a ground texture; grounds on it draw nothing until it is added again. False if it
+    /// Frees a ground texture; grounds on it draw nothing until it is added again. A ground whose
+    /// detail texture it was draws without detail. False if it
     /// wasn't added.
     pub fn remove_ground_texture(&mut self, id: crate::ground::GroundTextureId) -> bool {
+        self.ground.binds.clear();
         self.ground.textures.remove(&id).is_some()
     }
 
@@ -11923,6 +11914,7 @@ impl Renderer {
         // wherever this frame's sprites can draw, with velocity where theirs has it.
         if !batches.ground_instances.is_empty() {
             self.ground_pipelines(gpu);
+            self.ground.bind(gpu, &batches.draws);
         }
 
         let resources = Resources {
@@ -13591,6 +13583,7 @@ impl Renderer {
         }
         if !batches.ground_instances.is_empty() {
             self.pipeline(gpu, Kind::CountGround, COUNT_FORMAT, 1);
+            self.ground.bind(gpu, &batches.draws);
         }
         self.pipeline(gpu, Kind::Heat, TARGET_FORMAT, 1);
 
