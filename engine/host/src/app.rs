@@ -491,7 +491,8 @@ impl<G: Game> ApplicationHandler for App<G> {
                         self.translator
                             .window_event(&event, runner.viewport(), line_px)
                     {
-                        // A click asks for mouse look's lock; the press still goes to the game.
+                        // A click asks for mouse look's lock, and that click (press and release)
+                        // is kept from the game.
                         let wanted = runner.game().mouse_look();
                         if self.mouse_look.pressed(&input, wanted) == Some(Grab::Lock)
                             && let Some(window) = &self.window
@@ -499,7 +500,9 @@ impl<G: Game> ApplicationHandler for App<G> {
                             self.mouse_look
                                 .lock_result(grab(window.as_ref(), Grab::Lock));
                         }
-                        runner.handle(input);
+                        if !self.mouse_look.swallows(&input) {
+                            runner.handle(input);
+                        }
                     }
                 }
             }

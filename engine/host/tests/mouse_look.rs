@@ -184,3 +184,69 @@ fn on_the_web_escape_ending_the_lock_stops_the_motion() {
         Some(Grab::Lock)
     );
 }
+
+// The click that locks is swallowed (`DECISIONS.md`, 2026-11-12, "Track G, M5 steps 1 to 5 and
+// 8 as built", answer 1): only later clicks reach the game.
+
+fn release(kind: PointerKind) -> InputEvent {
+    InputEvent::PointerUp {
+        id: 0,
+        kind,
+        button: MouseButton::Left,
+        x: 10.0,
+        y: 10.0,
+    }
+}
+
+#[test]
+fn the_locking_click_and_its_release_are_swallowed() {
+    let mut look = MouseLook::new();
+    let down = press(PointerKind::Mouse);
+    let up = release(PointerKind::Mouse);
+    // The press that asks for the lock doesn't reach the game, nor does its release.
+    assert_eq!(look.pressed(&down, true), Some(Grab::Lock));
+    assert!(look.swallows(&down));
+    look.lock_result(true);
+    look.frame(true, true, None);
+    assert!(look.swallows(&up));
+    // Once locked, clicks reach the game, press and release.
+    assert_eq!(look.pressed(&down, true), None);
+    assert!(!look.swallows(&down));
+    assert!(!look.swallows(&up));
+}
+
+#[test]
+fn clicks_reach_the_game_when_it_does_not_want_mouse_look() {
+    let mut look = MouseLook::new();
+    let down = press(PointerKind::Mouse);
+    assert_eq!(look.pressed(&down, false), None);
+    assert!(!look.swallows(&down));
+    assert!(!look.swallows(&release(PointerKind::Mouse)));
+}
+
+#[test]
+fn a_refused_lock_still_swallows_its_click_and_the_next_click_asks_again() {
+    let mut look = MouseLook::new();
+    let down = press(PointerKind::Mouse);
+    look.pressed(&down, true);
+    assert!(look.swallows(&down));
+    look.lock_result(false);
+    assert!(look.swallows(&release(PointerKind::Mouse)));
+    assert_eq!(look.pressed(&down, true), Some(Grab::Lock));
+    assert!(look.swallows(&down));
+}
+
+#[test]
+fn other_events_are_never_swallowed() {
+    let mut look = MouseLook::new();
+    look.pressed(&press(PointerKind::Mouse), true);
+    let moved = InputEvent::PointerMoved {
+        id: 0,
+        kind: PointerKind::Mouse,
+        x: 1.0,
+        y: 1.0,
+    };
+    assert!(!look.swallows(&moved));
+    assert!(!look.swallows(&release(PointerKind::Touch)));
+    assert!(!look.swallows(&InputEvent::MouseMotion { dx: 1.0, dy: 0.0 }));
+}
