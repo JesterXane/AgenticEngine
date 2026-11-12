@@ -135,3 +135,359 @@ fn pushing_draining_and_rendering_never_allocate() {
     assert!(graph.stats().stolen > 0, "stealing ran");
     assert_eq!(sender.dropped(), 0);
 }
+
+/// Part C step 1: stereo buffers, fractional rates and rate changes stay allocation-free.
+#[test]
+fn stereo_voices_and_playback_rates_never_allocate() {
+    let config = AudioConfig::new(vec![BusDesc::root("master")]);
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let master = graph.layout().root();
+    let mono = graph.add_pcm(vec![0.25; 4000]);
+    let stereo = graph.add_pcm_stereo(vec![0.25; 8000]);
+    let (producer, mut consumer) = command_queue(256);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+
+    let pushes = counted(|| {
+        for (i, buffer) in [mono, stereo, mono, stereo].into_iter().enumerate() {
+            let at = Some(i as u64 * 500);
+            let voice = sender.play_panned(
+                Source::Pcm { buffer },
+                master,
+                Gain::linear(0.2),
+                i as f32 / 2.0 - 1.0,
+                at,
+            );
+            sender.send(
+                Command::VoiceRate {
+                    voice,
+                    rate: 0.37 + i as f32 * 0.5,
+                },
+                at,
+            );
+            sender.send(
+                Command::VoiceRate { voice, rate: 1.9 },
+                Some(i as u64 * 500 + 700),
+            );
+            sender.send(
+                Command::VoicePan { voice, pan: 0.5 },
+                Some(i as u64 * 500 + 900),
+            );
+        }
+    });
+    assert_eq!(pushes, 0, "pushing allocated");
+
+    let rendering = counted(|| {
+        for _ in 0..20 {
+            graph.drain(&mut consumer);
+            graph.render(&mut out);
+        }
+    });
+    assert_eq!(rendering, 0, "the render path allocated");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(sender.dropped(), 0);
+}
+
+/// Part C step 2: loading PCM into the arena through the queue, playing it and freeing it
+/// stay allocation-free.
+#[test]
+fn loading_playing_and_freeing_arena_pcm_never_allocate() {
+    let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
+    config.pcm_arena_bytes = 2 * 20_000;
+    config.pcm_buffers = 8;
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let master = graph.layout().root();
+    let (producer, mut consumer) = command_queue(1024);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+    let data: Vec<i16> = (0..6000).map(|i| (i % 2000) as i16).collect();
+
+    let allocations = counted(|| {
+        for round in 0..6u32 {
+            let buffer = engine_audio::PcmId(round % 3);
+            let channels = 1 + (round % 2) as u8;
+            sender.pcm_reserve(buffer, 6000 / channels as u32, channels);
+            let mut sent = 0;
+            while sent < data.len() {
+                sent += sender.pcm_write(buffer, sent as u32, &data[sent..]);
+                graph.drain(&mut consumer);
+            }
+            sender.pcm_ready(buffer);
+            let voice = sender.play(Source::Pcm { buffer }, master, Gain::linear(0.1), None);
+            sender.send(Command::VoiceRate { voice, rate: 1.7 }, None);
+            for _ in 0..3 {
+                graph.drain(&mut consumer);
+                graph.render(&mut out);
+            }
+            // Freed while it still plays: its voice ramps out, then the space returns.
+            sender.pcm_free(buffer);
+            for _ in 0..3 {
+                graph.drain(&mut consumer);
+                graph.render(&mut out);
+            }
+        }
+    });
+    assert_eq!(allocations, 0, "the PCM path allocated");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(graph.stats().pcm_refused, 0);
+    assert_eq!(graph.pcm_arena_free(), 20_000);
+    assert_eq!(sender.dropped(), 0);
+}
+
+/// Part C step 3: synth patch voices (oscillators, noise, filters, automation and an LFO)
+/// start, play, end and are stolen without allocating.
+#[test]
+fn patch_voices_never_allocate() {
+    use engine_audio::{Filter, FilterKind, Layer, Lfo, LfoTarget, Param, Patch, Wave};
+    let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
+    config.voice_cap = 3;
+    config.patches = vec![
+        Patch::new("blip")
+            .layer(
+                Layer::wave(
+                    Wave::Saw,
+                    Param::constant(300.0).exponential_to(900.0, 0.01),
+                )
+                .filter(Filter::new(
+                    FilterKind::Lowpass,
+                    Param::constant(4000.0).linear_to(500.0, 0.02),
+                    Param::constant(1.0),
+                ))
+                .lfo(Lfo {
+                    wave: Wave::Square,
+                    hz: 30.0,
+                    depth: 0.5,
+                    target: LfoTarget::Gain,
+                }),
+            )
+            .layer(Layer::noise_at(Param::constant(0.5)).gain(Param::constant(0.2)))
+            .gain(
+                Param::constant(0.0)
+                    .linear_to(0.5, 0.002)
+                    .target(0.004, 0.1, 0.003),
+            )
+            .seconds(0.02),
+        Patch::new("held").layer(Layer::wave(Wave::Triangle, Param::constant(110.0))),
+    ];
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let layout = graph.layout().clone();
+    let master = layout.root();
+    let blip = layout.patch("blip").unwrap();
+    let held = layout.patch("held").unwrap();
+    let (producer, mut consumer) = command_queue(256);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+
+    let allocations = counted(|| {
+        sender.play(
+            Source::Patch {
+                patch: held,
+                seed: 0,
+            },
+            master,
+            Gain::linear(0.1),
+            Some(0),
+        );
+        for i in 0..12u64 {
+            let voice = sender.play(
+                Source::Patch {
+                    patch: blip,
+                    seed: i,
+                },
+                master,
+                Gain::linear(0.2),
+                Some(i * 300),
+            );
+            sender.send(
+                Command::VoiceRate {
+                    voice,
+                    rate: 0.5 + i as f32 * 0.1,
+                },
+                Some(i * 300),
+            );
+        }
+        for _ in 0..20 {
+            graph.drain(&mut consumer);
+            graph.render(&mut out);
+        }
+    });
+    assert_eq!(allocations, 0, "patch voices allocated");
+    assert!(graph.stats().stolen > 0, "stealing ran");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(sender.dropped(), 0);
+}
+
+/// Part C step 6: feeding a music player's ring through the queue, playing it through an
+/// underrun, stopping it and starting a new track stay allocation-free on the graph's side.
+#[test]
+fn music_streams_never_allocate() {
+    use engine_audio::{FadeCurve, MusicAction, MusicDesc, MusicId, MusicTrack, MusicWhen};
+    let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
+    config.music = vec![
+        MusicDesc::new("score", "master")
+            .stems(2)
+            .ring_seconds(0.05),
+    ];
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let player = MusicId(0);
+    let (producer, mut consumer) = command_queue(1024);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+    let frames: Vec<i16> = (0..4 * 1000).map(|i| (i % 3000) as i16).collect();
+    let music = |action| Command::Music {
+        when: MusicWhen::Now,
+        action,
+    };
+
+    let allocations = counted(|| {
+        for round in 0..4 {
+            sender.send(
+                Command::MusicTrack {
+                    player,
+                    track: MusicTrack::looped(0, 700).grid(120.0, 4, 0),
+                },
+                None,
+            );
+            sender.music_write(player, &frames);
+            sender.send(music(MusicAction::Play { player }), None);
+            for _ in 0..5 {
+                graph.drain(&mut consumer);
+                graph.render(&mut out);
+            }
+            if round % 2 == 0 {
+                sender.music_write(player, &frames);
+                sender.send(Command::MusicEnd { player }, None);
+            } else {
+                sender.send(
+                    music(MusicAction::Stop {
+                        player,
+                        seconds: 0.01,
+                        curve: FadeCurve::EqualPower,
+                    }),
+                    None,
+                );
+            }
+            for _ in 0..5 {
+                graph.drain(&mut consumer);
+                graph.render(&mut out);
+            }
+        }
+    });
+    assert_eq!(allocations, 0, "the music path allocated");
+    assert!(graph.stats().music_underruns > 0, "an underrun ran");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(sender.dropped(), 0);
+}
+
+/// Part B step 7: stem and player fades, and commands waiting on a beat, a bar and a loop's
+/// end, stay allocation-free.
+#[test]
+fn quantized_music_commands_and_fades_never_allocate() {
+    use engine_audio::{FadeCurve, MusicAction, MusicDesc, MusicId, MusicTrack, MusicWhen};
+    let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
+    config.music = vec![
+        MusicDesc::new("a", "master").stems(2).ring_seconds(0.5),
+        MusicDesc::new("b", "master").ring_seconds(0.5),
+    ];
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let (a, b) = (MusicId(0), MusicId(1));
+    let (producer, mut consumer) = command_queue(2048);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+    let frames: Vec<i16> = (0..4 * 6000).map(|i| (i % 3000) as i16).collect();
+
+    let allocations = counted(|| {
+        // A beat every 500 frames, bars of two, looping every 2000.
+        let bpm = 60.0 * 48_000.0 / 500.0;
+        sender.send(
+            Command::MusicTrack {
+                player: a,
+                track: MusicTrack::looped(0, 2000).grid(bpm, 2, 0),
+            },
+            None,
+        );
+        sender.music_write(a, &frames);
+        sender.send(
+            Command::MusicTrack {
+                player: b,
+                track: MusicTrack::unlooped(),
+            },
+            None,
+        );
+        sender.music_write(b, &frames[..8000]);
+        let play = |player| MusicAction::Play { player };
+        let fade = |player, to: f32| MusicAction::Gain {
+            player,
+            gain: Gain::linear(to),
+            seconds: 0.01,
+            curve: FadeCurve::EqualPower,
+        };
+        let stem = MusicAction::StemGain {
+            player: a,
+            stem: 1,
+            gain: Gain::SILENT,
+            seconds: 0.02,
+            curve: FadeCurve::Linear,
+        };
+        let mut send = |when, action, at| sender.send(Command::Music { when, action }, Some(at));
+        send(MusicWhen::Now, play(a), 0);
+        send(MusicWhen::Beat(a), stem, 10);
+        send(MusicWhen::Bar(a), play(b), 20);
+        send(MusicWhen::Bar(a), fade(a, 0.0), 20);
+        send(MusicWhen::End(a), fade(a, 1.0), 1200);
+        send(MusicWhen::End(b), fade(b, 0.5), 1500);
+        for _ in 0..12 {
+            graph.drain(&mut consumer);
+            graph.render(&mut out);
+        }
+    });
+    assert_eq!(allocations, 0, "the music player allocated");
+    assert!(graph.music_playing(b), "the bar came");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(graph.stats().dropped, 0);
+    assert_eq!(sender.dropped(), 0);
+}
+
+/// Part E step 9: a spatializer's updates and the voice low-pass stay allocation-free once
+/// its voices are tracked.
+#[test]
+fn spatializer_updates_and_voice_low_passes_never_allocate() {
+    use engine_audio::{Emitter, Listener, SpatialSettings, Spatializer};
+    let config = AudioConfig::new(vec![BusDesc::root("master")]);
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let master = graph.layout().root();
+    let (producer, mut consumer) = command_queue(256);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+    let mut spatializer = Spatializer::new(SpatialSettings::default());
+    // Tracking a voice grows the helper's list: that is setup, not the frame loop.
+    for i in 0..4u64 {
+        let emitter = Emitter::at([i as f32 - 2.0, 0.0, 3.0]);
+        let source = Source::Noise { seed: i };
+        spatializer.play(
+            &mut sender,
+            source,
+            master,
+            Gain::linear(0.2),
+            emitter,
+            None,
+        );
+    }
+
+    let allocations = counted(|| {
+        for step in 0..40 {
+            let turn = step as f32 * 0.2;
+            spatializer.set_listener(Listener::new(
+                [turn, 0.0, 0.0],
+                [turn - 4.0, 0.0, -1.0],
+                [0.0, 1.0, 0.0],
+            ));
+            spatializer.update(&mut sender);
+            graph.drain(&mut consumer);
+            graph.render(&mut out);
+        }
+    });
+    assert_eq!(allocations, 0, "the spatializer or the low-pass allocated");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(sender.dropped(), 0);
+}

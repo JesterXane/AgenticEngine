@@ -6,6 +6,8 @@
 //! Ties keep declaration order.
 
 use crate::gain::Gain;
+use crate::music::{MOST_STEMS, MusicDesc, MusicId};
+use crate::patch::{Patch, PatchId};
 use std::fmt;
 
 /// A bus, by its index in [`AudioConfig::buses`].
@@ -30,6 +32,17 @@ pub struct AudioConfig {
     pub voice_cap: u32,
     /// How long every gain change ramps for (5 ms by default, M3-Q11).
     pub ramp_seconds: f32,
+    /// The size in bytes of the arena that takes PCM while the graph runs (`crate::pcm`): two
+    /// bytes a sample, reserved once when the graph is built. 0 by default, which refuses
+    /// every load: the game sizes it (M3C-Q7 (a)).
+    pub pcm_arena_bytes: usize,
+    /// How many PCM buffer ids there are, counting buffers added before the graph starts
+    /// (256 by default, my detail).
+    pub pcm_buffers: u32,
+    /// The synth patches a `Play` can name (`crate::patch`).
+    pub patches: Vec<Patch>,
+    /// The music players (`crate::music`).
+    pub music: Vec<MusicDesc>,
 }
 
 impl AudioConfig {
@@ -39,6 +52,10 @@ impl AudioConfig {
             snapshots: Vec::new(),
             voice_cap: 64,
             ramp_seconds: 0.005,
+            pcm_arena_bytes: 0,
+            pcm_buffers: 256,
+            patches: Vec::new(),
+            music: Vec::new(),
         }
     }
 
@@ -298,6 +315,12 @@ pub enum ConfigError {
         what: String,
     },
     DuplicateSnapshot(String),
+    DuplicatePatch(String),
+    DuplicateMusic(String),
+    UnknownMusicBus {
+        music: String,
+        bus: String,
+    },
     UnknownSnapshotValue {
         snapshot: String,
         value: String,
@@ -325,6 +348,14 @@ impl fmt::Display for ConfigError {
             ConfigError::Cycle(buses) => write!(f, "these buses feed each other: {buses:?}"),
             ConfigError::BadValue { what } => write!(f, "bad value: {what}"),
             ConfigError::DuplicateSnapshot(n) => write!(f, "two snapshots are named {n:?}"),
+            ConfigError::DuplicatePatch(n) => write!(f, "two patches are named {n:?}"),
+            ConfigError::DuplicateMusic(n) => write!(f, "two music players are named {n:?}"),
+            ConfigError::UnknownMusicBus { music, bus } => {
+                write!(
+                    f,
+                    "music player {music:?} plays into an unknown bus {bus:?}"
+                )
+            }
             ConfigError::UnknownSnapshotValue { snapshot, value } => {
                 write!(f, "snapshot {snapshot:?} sets {value}, which doesn't exist")
             }
@@ -398,6 +429,13 @@ pub struct Layout {
     pub(crate) snapshots: Vec<Vec<(Target, f32)>>,
     pub(crate) voice_cap: u32,
     pub(crate) ramp_seconds: f32,
+    /// The PCM arena's size in samples.
+    pub(crate) pcm_arena_samples: usize,
+    pub(crate) pcm_buffers: u32,
+    /// The config's patches, checked.
+    pub(crate) patches: Vec<Patch>,
+    /// The music players, checked, each with its bus.
+    pub(crate) music: Vec<(MusicDesc, BusId)>,
 }
 
 fn bad(what: String) -> ConfigError {
@@ -576,7 +614,54 @@ impl Layout {
             snapshots: Vec::new(),
             voice_cap: config.voice_cap,
             ramp_seconds: config.ramp_seconds,
+            pcm_arena_samples: config.pcm_arena_bytes / 2,
+            pcm_buffers: config.pcm_buffers,
+            patches: Vec::new(),
+            music: Vec::new(),
         };
+        if config.patches.len() > u16::MAX as usize {
+            return Err(ConfigError::TooMany {
+                what: "patches".into(),
+            });
+        }
+        for patch in &config.patches {
+            if layout.patches.iter().any(|p| p.name == patch.name) {
+                return Err(ConfigError::DuplicatePatch(patch.name.clone()));
+            }
+            if let Some(fault) = patch.fault() {
+                return Err(bad(format!("patch {:?}: {fault}", patch.name)));
+            }
+            layout.patches.push(patch.clone());
+        }
+        if config.music.len() > u16::MAX as usize {
+            return Err(ConfigError::TooMany {
+                what: "music players".into(),
+            });
+        }
+        for music in &config.music {
+            if layout.music.iter().any(|(m, _)| m.name == music.name) {
+                return Err(ConfigError::DuplicateMusic(music.name.clone()));
+            }
+            let bus = layout
+                .bus(&music.bus)
+                .map_err(|_| ConfigError::UnknownMusicBus {
+                    music: music.name.clone(),
+                    bus: music.bus.clone(),
+                })?;
+            if music.stems == 0 || music.stems > MOST_STEMS {
+                return Err(bad(format!(
+                    "music player {:?}: {} stems (1 to {MOST_STEMS})",
+                    music.name, music.stems
+                )));
+            }
+            if !(music.ring_seconds.is_finite() && music.ring_seconds > 0.0) {
+                return Err(bad(format!(
+                    "music player {:?}: a ring of {} s",
+                    music.name, music.ring_seconds
+                )));
+            }
+            layout.music.push((music.clone(), bus));
+        }
         for snapshot in &config.snapshots {
             if layout.snapshot_names.contains(&snapshot.name) {
                 return Err(ConfigError::DuplicateSnapshot(snapshot.name.clone()));
@@ -711,6 +796,43 @@ impl Layout {
 
     pub fn send_count(&self) -> usize {
         self.sends.len()
+    }
+
+    /// A patch by its name.
+    pub fn patch(&self, name: &str) -> Result<PatchId, UnknownName> {
+        self.patches
+            .iter()
+            .position(|p| p.name == name)
+            .map(|i| PatchId(i as u16))
+            .ok_or_else(|| UnknownName(format!("no patch named {name:?}")))
+    }
+
+    /// A music player by its name.
+    pub fn music(&self, name: &str) -> Result<MusicId, UnknownName> {
+        self.music
+            .iter()
+            .position(|(m, _)| m.name == name)
+            .map(|i| MusicId(i as u16))
+            .ok_or_else(|| UnknownName(format!("no music player named {name:?}")))
+    }
+
+    pub fn music_count(&self) -> usize {
+        self.music.len()
+    }
+
+    /// A music player's stems. Panics on an id that is out of range.
+    pub fn music_stems(&self, music: MusicId) -> u32 {
+        self.music[music.0 as usize].0.stems
+    }
+
+    /// How many frames a music player's ring holds at a sample rate. Panics on an id that is
+    /// out of range.
+    pub fn music_ring_frames(&self, music: MusicId, sample_rate: u32) -> u64 {
+        self.music[music.0 as usize].0.ring_frames(sample_rate)
+    }
+
+    pub fn patch_count(&self) -> usize {
+        self.patches.len()
     }
 
     pub fn snapshot_count(&self) -> usize {

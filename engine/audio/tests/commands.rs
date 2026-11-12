@@ -2,8 +2,9 @@
 
 use engine_audio::{
     AudioConfig, BusDesc, BusId, COMMAND_BYTES, Command, CompressorDesc, CompressorParam,
-    DecodeError, Gain, Graph, PcmId, SendId, Sender, SnapshotDesc, SnapshotId, Source, VoiceId,
-    command_queue, decode, encode,
+    DecodeError, FadeCurve, Gain, Graph, MusicAction, MusicId, MusicTrack, MusicWhen, PatchId,
+    PcmId, SendId, Sender, SnapshotDesc, SnapshotId, Source, VoiceId, command_queue, decode,
+    encode,
 };
 use engine_core::ease::Ease;
 #[cfg(target_arch = "wasm32")]
@@ -34,11 +35,99 @@ fn every_command() -> Vec<Command> {
             gain: Gain::UNITY,
             pan: 1.0,
         },
+        Command::Play {
+            voice: VoiceId(3),
+            source: Source::Patch {
+                patch: PatchId(u16::MAX),
+                seed: 0xfedc_ba98_7654_3210,
+            },
+            bus: BusId(1),
+            gain: Gain::linear(0.75),
+            pan: -0.125,
+        },
         Command::VoicePan {
             voice: VoiceId(9),
             pan: -0.5,
         },
+        Command::VoiceRate {
+            voice: VoiceId(9),
+            rate: 1.5,
+        },
+        Command::VoiceLowpass {
+            voice: VoiceId(9),
+            hz: 4321.5,
+        },
         Command::Stop { voice: VoiceId(9) },
+        Command::PcmReserve {
+            buffer: PcmId(12),
+            frames: 480_000,
+            channels: 2,
+        },
+        Command::PcmWrite {
+            buffer: PcmId(12),
+            offset: 959_008,
+            count: 992,
+        },
+        Command::PcmReady { buffer: PcmId(12) },
+        Command::PcmFree {
+            buffer: PcmId(u32::MAX),
+        },
+        Command::MusicTrack {
+            player: MusicId(2),
+            track: MusicTrack::looped(4_800, 960_000).grid(96.5, 3, 1_234),
+        },
+        Command::MusicTrack {
+            player: MusicId(0),
+            track: MusicTrack::unlooped().length(u32::MAX),
+        },
+        Command::MusicWrite {
+            player: MusicId(u16::MAX),
+            count: 992,
+        },
+        Command::MusicEnd { player: MusicId(7) },
+        Command::Music {
+            when: MusicWhen::Now,
+            action: MusicAction::Play { player: MusicId(5) },
+        },
+        Command::Music {
+            when: MusicWhen::Beat(MusicId(4)),
+            action: MusicAction::Gain {
+                player: MusicId(5),
+                gain: Gain::linear(0.25),
+                seconds: 2.5,
+                curve: FadeCurve::Linear,
+            },
+        },
+        Command::Music {
+            when: MusicWhen::Bar(MusicId(u16::MAX)),
+            action: MusicAction::StemGain {
+                player: MusicId(1),
+                stem: 31,
+                gain: Gain::UNITY,
+                seconds: 0.0,
+                curve: FadeCurve::EqualPower,
+            },
+        },
+        Command::Music {
+            when: MusicWhen::End(MusicId(2)),
+            action: MusicAction::Play { player: MusicId(3) },
+        },
+        Command::Music {
+            when: MusicWhen::Now,
+            action: MusicAction::Stop {
+                player: MusicId(5),
+                seconds: 1.5,
+                curve: FadeCurve::EqualPower,
+            },
+        },
+        Command::Music {
+            when: MusicWhen::Now,
+            action: MusicAction::Stop {
+                player: MusicId(6),
+                seconds: 0.0,
+                curve: FadeCurve::Linear,
+            },
+        },
         Command::VoiceGain {
             voice: VoiceId(9),
             gain: Gain::linear(0.3),

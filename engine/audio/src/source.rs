@@ -1,6 +1,17 @@
-//! Part A's test sources: a sine, seeded noise and a PCM buffer (`DECISIONS.md`, 2026-11-09,
-//! M3-Q12 (a)). Every source is mono and plays on both channels at its voice's gain.
+//! What a voice plays: part A's test sources (a sine, seeded noise and a PCM buffer;
+//! `DECISIONS.md`, 2026-11-09, M3-Q12 (a)), with part C's stereo buffers and playback rate
+//! (`DECISIONS.md`, 2026-11-09, "Track G wave 2, M3 audio parts C and E": M3C-Q8 (a) and
+//! M3C-Q9 (a)).
+//!
+//! A buffer is mono or stereo (`crate::pcm`). A mono source is panned by the equal-power law,
+//! a stereo one by the stereo law (`crate::pan`). Every voice has a playback rate: it scales a
+//! sine's frequency and the speed a buffer is read at, and leaves noise alone. A buffer read
+//! between its samples is interpolated with the uniform Catmull-Rom cubic through the two
+//! samples on each side (samples past either end count as 0); on a whole sample it is read
+//! exactly (my details).
 
+use crate::patch::PatchId;
+use crate::pcm::PcmStore;
 use engine_core::rng::Pcg32;
 
 /// A playing sound, numbered by whoever sent its `Play` (the [`Sender`](crate::Sender) counts
@@ -8,7 +19,10 @@ use engine_core::rng::Pcg32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct VoiceId(pub u32);
 
-/// A PCM buffer added with [`Graph::add_pcm`](crate::Graph::add_pcm).
+/// A PCM buffer: one added before the graph starts ([`Graph::add_pcm`](crate::Graph::add_pcm),
+/// [`Graph::add_pcm_stereo`](crate::Graph::add_pcm_stereo)), which take the lowest unused ids
+/// in order, or one loaded into the arena under an id the game picks
+/// ([`Command::PcmReserve`](crate::Command::PcmReserve)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PcmId(pub u32);
 
@@ -19,16 +33,30 @@ pub enum Source {
     Sine { hz: f32 },
     /// Uniform white noise in [-1, 1) from a PCG32 seeded with `seed`, until stopped.
     Noise { seed: u64 },
-    /// A mono buffer, played once from its start.
+    /// A mono or stereo buffer, played once from its start.
     Pcm { buffer: PcmId },
+    /// A synth patch from the config (`crate::patch`), mono. `seed` seeds its noise layers, so
+    /// the same seed gives the same samples.
+    Patch { patch: PatchId, seed: u64 },
 }
 
 /// A source's running state.
 #[derive(Clone, Debug)]
 pub(crate) enum Oscillator {
-    Sine { phase: f64, step: f64 },
+    Sine {
+        phase: f64,
+        step: f64,
+    },
     Noise(Pcg32),
-    Pcm { buffer: u32, at: usize },
+    /// `at` is the read position in frames.
+    Pcm {
+        buffer: u32,
+        at: f64,
+    },
+    /// The graph keeps a patch voice's state beside its slot and renders it itself.
+    Patch {
+        patch: u16,
+    },
 }
 
 impl Oscillator {
@@ -45,26 +73,46 @@ impl Oscillator {
             Source::Noise { seed } => Oscillator::Noise(Pcg32::new(seed, 0)),
             Source::Pcm { buffer } => Oscillator::Pcm {
                 buffer: buffer.0,
-                at: 0,
+                at: 0.0,
             },
+            Source::Patch { patch, .. } => Oscillator::Patch { patch: patch.0 },
         }
     }
 
-    /// The next sample, or `None` once a buffer has ended.
-    pub(crate) fn next(&mut self, pcm: &[Vec<f32>]) -> Option<f32> {
+    /// The buffer this source reads, if it reads one.
+    pub(crate) fn buffer(&self) -> Option<PcmId> {
+        match self {
+            Oscillator::Pcm { buffer, .. } => Some(PcmId(*buffer)),
+            _ => None,
+        }
+    }
+
+    /// The next frame as left and right samples (a mono source gives the same sample twice),
+    /// or `None` once a buffer has ended. `rate` is the voice's playback rate for this frame.
+    pub(crate) fn next(&mut self, pcm: &PcmStore, rate: f64) -> Option<[f32; 2]> {
         match self {
             Oscillator::Sine { phase, step } => {
                 let sample = libm::sin(std::f64::consts::TAU * *phase) as f32;
-                *phase += *step;
+                *phase += *step * rate;
                 *phase -= libm::floor(*phase);
-                Some(sample)
+                Some([sample, sample])
             }
-            Oscillator::Noise(rng) => Some(rng.next_f32() * 2.0 - 1.0),
+            Oscillator::Noise(rng) => {
+                let sample = rng.next_f32() * 2.0 - 1.0;
+                Some([sample, sample])
+            }
             Oscillator::Pcm { buffer, at } => {
-                let sample = pcm.get(*buffer as usize)?.get(*at).copied()?;
-                *at += 1;
-                Some(sample)
+                let buffer = pcm.view(*buffer)?;
+                if *at >= buffer.frames() as f64 {
+                    return None;
+                }
+                let i = *at as usize;
+                let frame = buffer.frame(i, *at - i as f64);
+                *at += rate;
+                Some(frame)
             }
+            // Rendered by the graph, which holds the patch's plan and state.
+            Oscillator::Patch { .. } => None,
         }
     }
 }

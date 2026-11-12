@@ -10,8 +10,8 @@
 //! tests the encoding too.
 
 use engine_audio::{
-    AudioConfig, BusId, Command, CompressorParam, ConfigError, Gain, Graph, Layout, Source,
-    VoiceId, decode, encode,
+    AudioConfig, BusId, Command, CompressorParam, ConfigError, Gain, Graph, Layout, MusicAction,
+    MusicWhen, Source, VoiceId, decode, encode,
 };
 use engine_core::ease::Ease;
 use engine_core::state_hash::state_hash;
@@ -156,6 +156,7 @@ fn describe_command(command: &Command) -> String {
                 Source::Sine { hz } => format!("sine {hz:.2} Hz"),
                 Source::Noise { seed } => format!("noise seed {seed}"),
                 Source::Pcm { buffer } => format!("pcm {}", buffer.0),
+                Source::Patch { patch, seed } => format!("patch {} seed {seed}", patch.0),
             };
             format!(
                 "play voice {} {source} on bus {} at {} pan {pan:.2}",
@@ -167,6 +168,80 @@ fn describe_command(command: &Command) -> String {
         Command::Stop { voice } => format!("stop voice {}", voice.0),
         Command::VoiceGain { voice, gain } => format!("voice {} gain {}", voice.0, db(*gain)),
         Command::VoicePan { voice, pan } => format!("voice {} pan {pan:.2}", voice.0),
+        Command::VoiceRate { voice, rate } => format!("voice {} rate {rate:.2}", voice.0),
+        Command::VoiceLowpass { voice, hz } => format!("voice {} low-pass {hz:.0} Hz", voice.0),
+        Command::PcmReserve {
+            buffer,
+            frames,
+            channels,
+        } => format!(
+            "reserve pcm {}: {frames} frames, {channels} channels",
+            buffer.0
+        ),
+        Command::PcmWrite {
+            buffer,
+            offset,
+            count,
+        } => format!("write pcm {}: {count} samples at {offset}", buffer.0),
+        Command::PcmReady { buffer } => format!("pcm {} ready", buffer.0),
+        Command::PcmFree { buffer } => format!("free pcm {}", buffer.0),
+        Command::MusicTrack { player, track } => {
+            let looped = if track.looped {
+                format!("loop {}..{}", track.start, track.end)
+            } else {
+                "no loop".to_string()
+            };
+            let grid = if track.bpm > 0.0 {
+                format!(
+                    "{:.2} bpm in {} from frame {}",
+                    track.bpm, track.beats_per_bar, track.first_beat
+                )
+            } else {
+                "no beat grid".to_string()
+            };
+            format!("music {} track, {looped}, {grid}", player.0)
+        }
+        Command::MusicWrite { player, count } => {
+            format!("write music {}: {count} samples", player.0)
+        }
+        Command::MusicEnd { player } => format!("music {} stream ends", player.0),
+        Command::Music { when, action } => {
+            let action = match action {
+                MusicAction::Play { player } => format!("play music {}", player.0),
+                MusicAction::Stop {
+                    player,
+                    seconds,
+                    curve,
+                } => format!("stop music {} over {seconds:.3} s {curve:?}", player.0),
+                MusicAction::Gain {
+                    player,
+                    gain,
+                    seconds,
+                    curve,
+                } => format!(
+                    "music {} gain {} over {seconds:.3} s {curve:?}",
+                    player.0,
+                    db(*gain)
+                ),
+                MusicAction::StemGain {
+                    player,
+                    stem,
+                    gain,
+                    seconds,
+                    curve,
+                } => format!(
+                    "music {} stem {stem} gain {} over {seconds:.3} s {curve:?}",
+                    player.0,
+                    db(*gain)
+                ),
+            };
+            match when {
+                MusicWhen::Now => action,
+                MusicWhen::Beat(of) => format!("{action} on music {}'s next beat", of.0),
+                MusicWhen::Bar(of) => format!("{action} on music {}'s next bar", of.0),
+                MusicWhen::End(of) => format!("{action} at music {}'s end", of.0),
+            }
+        }
         Command::BusGain { bus, gain } => format!("bus {} gain {}", bus.0, db(*gain)),
         Command::BusMute { bus, muted } => {
             format!("bus {} {}", bus.0, if *muted { "mute" } else { "unmute" })

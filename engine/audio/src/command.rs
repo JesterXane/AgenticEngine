@@ -5,10 +5,12 @@
 //! Record layout (my design), little-endian:
 //! - byte 0: the command's tag; byte 1: 1 if a time follows, else 0; bytes 8..16: the time,
 //!   in sample frames since the graph started;
-//! - bytes 16..64: the command's fields, as `encode` writes them (`Play`'s pan at 40..44).
+//! - bytes 16..64: the command's fields, as `encode` writes them (`Play`'s pan at 40..44 and its patch at 44..46).
 
 use crate::config::{BusId, SendId, SnapshotId};
 use crate::gain::Gain;
+use crate::music::{FadeCurve, MusicAction, MusicId, MusicTrack, MusicWhen};
+use crate::patch::PatchId;
 use crate::source::{PcmId, Source, VoiceId};
 use engine_core::ease::Ease;
 
@@ -51,6 +53,20 @@ pub enum Command {
         voice: VoiceId,
         pan: f32,
     },
+    /// Moves a voice's playback rate (1 is the source's own speed and pitch), ramped like a
+    /// gain; on the voice's first frame it applies at once. It scales a sine's frequency and
+    /// the speed a buffer is read at. A rate that isn't finite and above 0 is refused.
+    VoiceRate {
+        voice: VoiceId,
+        rate: f32,
+    },
+    /// Moves a voice's low-pass cutoff in Hz (`crate::lowpass`), ramped; on the voice's first
+    /// frame it applies at once. At or above 20 kHz (`LOWPASS_OPEN`) the voice is not filtered.
+    /// A cutoff that isn't finite and above 0 is refused.
+    VoiceLowpass {
+        voice: VoiceId,
+        hz: f32,
+    },
     BusGain {
         bus: BusId,
         gain: Gain,
@@ -81,6 +97,64 @@ pub enum Command {
         seconds: f32,
         curve: Ease,
     },
+    /// Reserves arena space for a buffer of `frames` frames of `channels` (1 or 2) channels,
+    /// under an id no buffer is using (`crate::pcm`). With no run of the arena long enough
+    /// it is refused and counted in `Stats::pcm_refused`.
+    ///
+    /// The four PCM commands are applied when the graph receives them, in the order sent;
+    /// a time on them is ignored.
+    PcmReserve {
+        buffer: PcmId,
+        frames: u32,
+        channels: u8,
+    },
+    /// Writes `count` samples at `offset` (in samples from the buffer's start; interleaved
+    /// for a stereo buffer) of a reserved buffer. Writes come in order: `offset` must be where
+    /// the last write ended. The samples themselves follow this command in the queue, 32 to
+    /// a record as little-endian i16 ([`Sender::pcm_write`](crate::Sender::pcm_write) sends
+    /// both). Given to [`Graph::send`](crate::Graph::send) it has no samples and is invalid:
+    /// use [`Graph::pcm_write`](crate::Graph::pcm_write) there.
+    PcmWrite {
+        buffer: PcmId,
+        offset: u32,
+        count: u16,
+    },
+    /// Marks a buffer playable. Every sample must have been written.
+    PcmReady {
+        buffer: PcmId,
+    },
+    /// Returns a buffer's space to the arena. Voices playing it ramp out first, and the space
+    /// (and the id) is free once they are silent.
+    PcmFree {
+        buffer: PcmId,
+    },
+    /// Starts a new piece on a music player (`crate::music`): stops it, empties its ring,
+    /// rewinds its playhead and sets its loop and beat grid.
+    ///
+    /// `MusicTrack`, `MusicWrite` and `MusicEnd` are applied when the graph receives them, in
+    /// the order sent, like the PCM commands; a time on them is ignored.
+    MusicTrack {
+        player: MusicId,
+        track: MusicTrack,
+    },
+    /// Adds `count` samples to a music player's ring: frames of a left and right i16 for each
+    /// stem. The samples follow this command in the queue, as a `PcmWrite`'s do
+    /// ([`Sender::music_write`](crate::Sender::music_write) sends both). Given to
+    /// [`Graph::send`](crate::Graph::send) it has no samples and is invalid: use
+    /// [`Graph::music_write`](crate::Graph::music_write) there.
+    MusicWrite {
+        player: MusicId,
+        count: u16,
+    },
+    /// Tells a music player its stream has ended: it plays what its ring holds and stops.
+    MusicEnd {
+        player: MusicId,
+    },
+    /// A transport command for a music player, at this command's time.
+    Music {
+        when: MusicWhen,
+        action: MusicAction,
+    },
 }
 
 /// Why bytes didn't decode.
@@ -90,6 +164,8 @@ pub enum DecodeError {
     UnknownSource(u8),
     UnknownParam(u8),
     UnknownCurve(u8),
+    /// A music command's "when", action or fade curve.
+    UnknownMusic(u8),
     /// A yes-or-no byte that is neither 0 nor 1.
     BadFlag(u8),
 }
@@ -104,10 +180,32 @@ const COMPRESSOR: u8 = 7;
 const SNAPSHOT: u8 = 8;
 const VOICE_PAN: u8 = 9;
 const BUS_BALANCE: u8 = 10;
+const VOICE_RATE: u8 = 11;
+const PCM_RESERVE: u8 = 12;
+const PCM_WRITE: u8 = 13;
+const PCM_READY: u8 = 14;
+const PCM_FREE: u8 = 15;
+const MUSIC_TRACK: u8 = 16;
+const MUSIC_WRITE: u8 = 17;
+const MUSIC_END: u8 = 18;
+const MUSIC: u8 = 19;
+const VOICE_LOWPASS: u8 = 20;
+
+const WHEN_NOW: u8 = 0;
+const WHEN_BEAT: u8 = 1;
+const WHEN_BAR: u8 = 2;
+const WHEN_END: u8 = 3;
+const MUSIC_PLAY: u8 = 1;
+const MUSIC_STOP: u8 = 2;
+const MUSIC_GAIN: u8 = 3;
+const MUSIC_STEM_GAIN: u8 = 4;
+const FADE_EQUAL_POWER: u8 = 0;
+const FADE_LINEAR: u8 = 1;
 
 const SINE: u8 = 1;
 const NOISE: u8 = 2;
 const PCM: u8 = 3;
+const PATCH: u8 = 4;
 
 const BEZIER: u8 = 255;
 
@@ -212,6 +310,11 @@ pub fn encode(command: &Command, at: Option<u64>) -> [u8; COMMAND_BYTES] {
                     w.u8(16, PCM);
                     w.u32(32, buffer.0);
                 }
+                Source::Patch { patch, seed } => {
+                    w.u8(16, PATCH);
+                    w.u64(32, seed);
+                    w.u16(44, patch.0);
+                }
             }
         }
         Command::Stop { voice } => {
@@ -227,6 +330,112 @@ pub fn encode(command: &Command, at: Option<u64>) -> [u8; COMMAND_BYTES] {
             w.u8(0, VOICE_PAN);
             w.u32(16, voice.0);
             w.f32(20, pan);
+        }
+        Command::VoiceRate { voice, rate } => {
+            w.u8(0, VOICE_RATE);
+            w.u32(16, voice.0);
+            w.f32(20, rate);
+        }
+        Command::VoiceLowpass { voice, hz } => {
+            w.u8(0, VOICE_LOWPASS);
+            w.u32(16, voice.0);
+            w.f32(20, hz);
+        }
+        Command::PcmReserve {
+            buffer,
+            frames,
+            channels,
+        } => {
+            w.u8(0, PCM_RESERVE);
+            w.u32(16, buffer.0);
+            w.u32(20, frames);
+            w.u8(24, channels);
+        }
+        Command::PcmWrite {
+            buffer,
+            offset,
+            count,
+        } => {
+            w.u8(0, PCM_WRITE);
+            w.u32(16, buffer.0);
+            w.u32(20, offset);
+            w.u16(24, count);
+        }
+        Command::PcmReady { buffer } => {
+            w.u8(0, PCM_READY);
+            w.u32(16, buffer.0);
+        }
+        Command::PcmFree { buffer } => {
+            w.u8(0, PCM_FREE);
+            w.u32(16, buffer.0);
+        }
+        Command::MusicTrack { player, track } => {
+            w.u8(0, MUSIC_TRACK);
+            w.u16(16, player.0);
+            w.u8(18, track.looped as u8);
+            w.u8(19, track.beats_per_bar);
+            w.u32(20, track.start);
+            w.u32(24, track.end);
+            w.u32(28, track.first_beat);
+            w.f32(32, track.bpm);
+        }
+        Command::MusicWrite { player, count } => {
+            w.u8(0, MUSIC_WRITE);
+            w.u16(16, player.0);
+            w.u16(18, count);
+        }
+        Command::MusicEnd { player } => {
+            w.u8(0, MUSIC_END);
+            w.u16(16, player.0);
+        }
+        Command::Music { when, action } => {
+            w.u8(0, MUSIC);
+            // Bytes 16..20 hold the "when", 20..36 the action.
+            let (when_tag, of) = match when {
+                MusicWhen::Now => (WHEN_NOW, MusicId(0)),
+                MusicWhen::Beat(of) => (WHEN_BEAT, of),
+                MusicWhen::Bar(of) => (WHEN_BAR, of),
+                MusicWhen::End(of) => (WHEN_END, of),
+            };
+            w.u8(16, when_tag);
+            w.u16(18, of.0);
+            let curve_tag = |curve| match curve {
+                FadeCurve::EqualPower => FADE_EQUAL_POWER,
+                FadeCurve::Linear => FADE_LINEAR,
+            };
+            w.u16(22, action.player().0);
+            match action {
+                MusicAction::Play { .. } => w.u8(20, MUSIC_PLAY),
+                MusicAction::Stop { seconds, curve, .. } => {
+                    w.u8(20, MUSIC_STOP);
+                    w.u8(21, curve_tag(curve));
+                    w.f32(32, seconds);
+                }
+                MusicAction::Gain {
+                    gain,
+                    seconds,
+                    curve,
+                    ..
+                } => {
+                    w.u8(20, MUSIC_GAIN);
+                    w.u8(21, curve_tag(curve));
+                    w.f32(28, gain.as_linear());
+                    w.f32(32, seconds);
+                }
+                MusicAction::StemGain {
+                    stem,
+                    gain,
+                    seconds,
+                    curve,
+                    ..
+                } => {
+                    w.u8(20, MUSIC_STEM_GAIN);
+                    w.u8(21, curve_tag(curve));
+                    w.u8(24, stem);
+                    w.f32(28, gain.as_linear());
+                    w.f32(32, seconds);
+                }
+            }
         }
         Command::BusGain { bus, gain } => {
             w.u8(0, BUS_GAIN);
@@ -305,6 +514,10 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
                 PCM => Source::Pcm {
                     buffer: PcmId(r.u32(32)),
                 },
+                PATCH => Source::Patch {
+                    patch: PatchId(r.u16(44)),
+                    seed: r.u64(32),
+                },
                 other => return Err(DecodeError::UnknownSource(other)),
             },
         },
@@ -319,6 +532,86 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
             voice: VoiceId(r.u32(16)),
             pan: r.f32(20),
         },
+        VOICE_RATE => Command::VoiceRate {
+            voice: VoiceId(r.u32(16)),
+            rate: r.f32(20),
+        },
+        VOICE_LOWPASS => Command::VoiceLowpass {
+            voice: VoiceId(r.u32(16)),
+            hz: r.f32(20),
+        },
+        PCM_RESERVE => Command::PcmReserve {
+            buffer: PcmId(r.u32(16)),
+            frames: r.u32(20),
+            channels: r.u8(24),
+        },
+        PCM_WRITE => Command::PcmWrite {
+            buffer: PcmId(r.u32(16)),
+            offset: r.u32(20),
+            count: r.u16(24),
+        },
+        PCM_READY => Command::PcmReady {
+            buffer: PcmId(r.u32(16)),
+        },
+        PCM_FREE => Command::PcmFree {
+            buffer: PcmId(r.u32(16)),
+        },
+        MUSIC_TRACK => Command::MusicTrack {
+            player: MusicId(r.u16(16)),
+            track: MusicTrack {
+                looped: r.flag(18)?,
+                beats_per_bar: r.u8(19),
+                start: r.u32(20),
+                end: r.u32(24),
+                first_beat: r.u32(28),
+                bpm: r.f32(32),
+            },
+        },
+        MUSIC_WRITE => Command::MusicWrite {
+            player: MusicId(r.u16(16)),
+            count: r.u16(18),
+        },
+        MUSIC_END => Command::MusicEnd {
+            player: MusicId(r.u16(16)),
+        },
+        MUSIC => {
+            let when = match r.u8(16) {
+                WHEN_NOW => MusicWhen::Now,
+                WHEN_BEAT => MusicWhen::Beat(MusicId(r.u16(18))),
+                WHEN_BAR => MusicWhen::Bar(MusicId(r.u16(18))),
+                WHEN_END => MusicWhen::End(MusicId(r.u16(18))),
+                other => return Err(DecodeError::UnknownMusic(other)),
+            };
+            let curve = match r.u8(21) {
+                FADE_EQUAL_POWER => FadeCurve::EqualPower,
+                FADE_LINEAR => FadeCurve::Linear,
+                other => return Err(DecodeError::UnknownMusic(other)),
+            };
+            let player = MusicId(r.u16(22));
+            let action = match r.u8(20) {
+                MUSIC_PLAY => MusicAction::Play { player },
+                MUSIC_STOP => MusicAction::Stop {
+                    player,
+                    seconds: r.f32(32),
+                    curve,
+                },
+                MUSIC_GAIN => MusicAction::Gain {
+                    player,
+                    gain: r.gain(28),
+                    seconds: r.f32(32),
+                    curve,
+                },
+                MUSIC_STEM_GAIN => MusicAction::StemGain {
+                    player,
+                    stem: r.u8(24),
+                    gain: r.gain(28),
+                    seconds: r.f32(32),
+                    curve,
+                },
+                other => return Err(DecodeError::UnknownMusic(other)),
+            };
+            Command::Music { when, action }
+        }
         BUS_GAIN => Command::BusGain {
             bus: BusId(r.u16(16)),
             gain: r.gain(20),

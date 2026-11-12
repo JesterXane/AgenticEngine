@@ -1,8 +1,9 @@
 //! The mixer graph: voices into a bus tree, rendered in fixed 128-frame stereo blocks at the
 //! device's rate (`DECISIONS.md`, 2026-11-09, M3-Q6 (a)), adapted to any callback size.
 //!
-//! Voices are mono, panned by the equal-power law; each bus has a stereo balance after its
-//! gain and mute (`crate::pan`).
+//! A voice is mono, panned by the equal-power law, or (a stereo buffer) stereo, panned by the
+//! stereo law; each bus has a stereo balance after its gain and mute (`crate::pan`). Every
+//! voice has a playback rate (`crate::source`).
 //!
 //! Each block is split at the frames where timed commands fall, so a command takes effect on
 //! exactly its frame (M3-Q13 (b)). Within a piece, voices add into their buses, then every
@@ -11,13 +12,17 @@
 //! a bus's output after its gain and mute (my detail).
 //!
 //! Nothing on the render path allocates: every buffer is made in [`Graph::new`] and
-//! [`Graph::add_pcm`].
+//! [`Graph::add_pcm`] (or [`Graph::add_pcm_stereo`]).
 
 use crate::command::{Command, CompressorParam, decode};
 use crate::compressor::Compressor;
 use crate::config::{AudioConfig, BusId, ConfigError, Layout, Target};
 use crate::gain::{Gain, Ramp};
+use crate::lowpass::VoiceLowpass;
+use crate::music::{Cued, MusicAction, MusicId, MusicMeter, MusicPlayer, MusicWhen};
 use crate::pan::{balance_matrix, pan_gains};
+use crate::patch::{PatchPlan, PatchState};
+use crate::pcm::{Freed, PcmStore, RECORD_SAMPLES, Reserved};
 use crate::queue::Consumer;
 use crate::source::{Oscillator, PcmId, Source, VoiceId};
 use engine_core::ease::Ease;
@@ -37,10 +42,16 @@ pub struct Stats {
     /// Commands dropped because [`PENDING_CAPACITY`] commands were already waiting.
     pub dropped: u64,
     /// Commands that didn't decode or named a bus, send, effect, snapshot or buffer that
-    /// doesn't exist.
+    /// doesn't exist, and PCM commands out of turn (`crate::pcm`).
     pub invalid: u64,
     /// Voices stolen by the voice cap.
     pub stolen: u64,
+    /// PCM loads refused because no run of the arena was long enough.
+    pub pcm_refused: u64,
+    /// Times a playing music player's ring ran dry (`crate::music`).
+    pub music_underruns: u64,
+    /// Music samples written to a ring that had no room for them.
+    pub music_dropped: u64,
 }
 
 struct Voice {
@@ -48,12 +59,31 @@ struct Voice {
     bus: u16,
     oscillator: Oscillator,
     gain: Ramp,
-    /// The pan's left and right gains, ramped separately.
-    left: Ramp,
-    right: Ramp,
+    /// Whether the source is a stereo buffer.
+    stereo: bool,
+    /// The pan as a matrix `[left from left, left from right, right from left, right from
+    /// right]`, each ramped. A mono voice uses the first and last as its left and right gains.
+    pan: [Ramp; 4],
+    /// The playback rate.
+    rate: Ramp,
+    /// The low-pass positional audio sets (`crate::lowpass`).
+    lowpass: VoiceLowpass,
+    /// Frames rendered so far.
+    played: u64,
     stopping: bool,
     /// When it started, for stealing the oldest.
     started: u64,
+}
+
+/// A voice's pan matrix: the equal-power gains for a mono voice, the stereo law for a stereo
+/// one.
+fn voice_pan(stereo: bool, pan: f32) -> [f32; 4] {
+    if stereo {
+        balance_matrix(pan)
+    } else {
+        let (left, right) = pan_gains(pan);
+        [left, 0.0, 0.0, right]
+    }
 }
 
 struct Bus {
@@ -109,7 +139,13 @@ pub struct Graph {
     cap: usize,
     playing: usize,
     started: u64,
-    pcm: Vec<Vec<f32>>,
+    pcm: PcmStore,
+    /// The config's patches at this sample rate.
+    patches: Vec<PatchPlan>,
+    /// A patch voice's state, one for each voice slot.
+    patch_states: Vec<PatchState>,
+    music: Vec<MusicPlayer>,
+    meter: MusicMeter,
     pending: Vec<Pending>,
     snapshot: Move,
     output: Ramp,
@@ -248,6 +284,16 @@ impl Graph {
             })
             .collect();
         let cap = layout.voice_cap as usize;
+        let patches: Vec<PatchPlan> = layout
+            .patches
+            .iter()
+            .map(|patch| PatchPlan::new(patch, sample_rate))
+            .collect();
+        let most_layers = patches
+            .iter()
+            .map(PatchPlan::layer_count)
+            .max()
+            .unwrap_or(0);
         let most_values = layout.snapshots.iter().map(Vec::len).max().unwrap_or(0);
         let ramp = frames(layout.ramp_seconds, sample_rate) as u32;
         Ok(Graph {
@@ -261,7 +307,22 @@ impl Graph {
             cap,
             playing: 0,
             started: 0,
-            pcm: Vec::new(),
+            pcm: PcmStore::new(layout.pcm_arena_samples, layout.pcm_buffers as usize),
+            patch_states: vec![PatchState::with_layers(most_layers); 2 * cap],
+            meter: MusicMeter::new(layout.music.len()),
+            music: layout
+                .music
+                .iter()
+                .map(|(desc, bus)| {
+                    MusicPlayer::new(
+                        bus.0,
+                        desc.stems as usize,
+                        desc.ring_frames(sample_rate) as usize,
+                        sample_rate,
+                    )
+                })
+                .collect(),
+            patches,
             pending: Vec::with_capacity(PENDING_CAPACITY),
             snapshot: Move {
                 values: Vec::with_capacity(most_values),
@@ -312,8 +373,38 @@ impl Graph {
     /// Adds a mono PCM buffer for `Source::Pcm`. This allocates: call it before the graph
     /// moves to the audio thread.
     pub fn add_pcm(&mut self, samples: Vec<f32>) -> PcmId {
-        self.pcm.push(samples);
-        PcmId(self.pcm.len() as u32 - 1)
+        self.pcm.add_owned(1, samples)
+    }
+
+    /// Adds a stereo PCM buffer, interleaved left then right; a trailing odd sample is
+    /// dropped. Like [`Graph::add_pcm`], it allocates and is for before the graph starts.
+    pub fn add_pcm_stereo(&mut self, mut samples: Vec<f32>) -> PcmId {
+        samples.truncate(samples.len() / 2 * 2);
+        self.pcm.add_owned(2, samples)
+    }
+
+    /// Writes samples into a buffer reserved with `PcmReserve`, at `offset` (in samples from
+    /// its start), and applies at once. This is [`Command::PcmWrite`] for callers that hold
+    /// the graph (the recording sink, a worklet's message handler); the queue carries the
+    /// same thing for [`Sender::pcm_write`](crate::Sender::pcm_write). False, and counted as
+    /// invalid, if the buffer isn't loading, the offset isn't where the last write ended, or
+    /// the samples don't fit.
+    pub fn pcm_write(&mut self, buffer: PcmId, offset: u32, samples: &[i16]) -> bool {
+        let written = self.pcm.write(buffer, offset as usize, samples);
+        if !written {
+            self.stats.invalid += 1;
+        }
+        written
+    }
+
+    /// Whether a buffer loaded into the arena is ready to play.
+    pub fn pcm_ready(&self, buffer: PcmId) -> bool {
+        self.pcm.is_ready(buffer)
+    }
+
+    /// Samples of the PCM arena not reserved (they may be in several runs).
+    pub fn pcm_arena_free(&self) -> usize {
+        self.pcm.arena_free()
     }
 
     /// Ramps the whole output to a gain (the host's fade for focus and suspend).
@@ -327,7 +418,27 @@ impl Graph {
     }
 
     /// Queues a command for its frame (`None`, or a frame already rendered: the next block).
+    /// The PCM commands are applied here and now instead, in the order they arrive.
     pub fn send(&mut self, command: Command, at: Option<u64>) {
+        if matches!(
+            command,
+            Command::PcmReserve { .. }
+                | Command::PcmWrite { .. }
+                | Command::PcmReady { .. }
+                | Command::PcmFree { .. }
+        ) {
+            self.apply_pcm(command);
+            return;
+        }
+        if matches!(
+            command,
+            Command::MusicTrack { .. } | Command::MusicWrite { .. } | Command::MusicEnd { .. }
+        ) {
+            self.apply_stream(command);
+            // A new track lets go of the commands that waited on the old one.
+            self.release_cues(self.frame);
+            return;
+        }
         let at = at.unwrap_or(self.frame).max(self.frame);
         if self.pending.len() >= PENDING_CAPACITY {
             self.stats.dropped += 1;
@@ -341,9 +452,267 @@ impl Graph {
     pub fn drain(&mut self, queue: &mut Consumer) {
         while let Some(bytes) = queue.pop() {
             match decode(&bytes) {
+                Ok((
+                    Command::PcmWrite {
+                        buffer,
+                        offset,
+                        count,
+                    },
+                    _,
+                )) => self.drain_samples(queue, buffer, offset as usize, count as usize),
+                Ok((Command::MusicWrite { player, count }, _)) => {
+                    self.drain_music(queue, player, count as usize)
+                }
                 Ok((command, at)) => self.send(command, at),
                 Err(_) => self.stats.invalid += 1,
             }
+        }
+    }
+
+    /// Takes the records of samples that follow a `PcmWrite` in the queue and writes them.
+    /// A write the buffer can't take is counted invalid once, and its records are still
+    /// taken, so the commands after them stay in step.
+    fn drain_samples(&mut self, queue: &mut Consumer, buffer: PcmId, offset: usize, count: usize) {
+        let mut written = true;
+        let mut done = 0;
+        while done < count {
+            // `Sender::pcm_write` queues a command and its records together, so they are here.
+            let Some(record) = queue.pop() else {
+                written = false;
+                break;
+            };
+            let n = (count - done).min(RECORD_SAMPLES);
+            written &= self.pcm.write_le(buffer, offset + done, &record[..2 * n]);
+            done += n;
+        }
+        if !written {
+            self.stats.invalid += 1;
+        }
+    }
+
+    /// Takes the records of samples that follow a `MusicWrite` in the queue into the player's
+    /// ring. Samples the ring has no room for are dropped and counted.
+    fn drain_music(&mut self, queue: &mut Consumer, player: MusicId, count: usize) {
+        let mut done = 0;
+        let mut known = true;
+        while done < count {
+            let Some(record) = queue.pop() else {
+                known = false;
+                break;
+            };
+            let n = (count - done).min(RECORD_SAMPLES);
+            match self.music.get_mut(player.0 as usize) {
+                Some(music) => {
+                    let fitted = music.write_le(&record[..2 * n]);
+                    self.stats.music_dropped += (n - fitted) as u64;
+                }
+                None => known = false,
+            }
+            done += n;
+        }
+        if !known {
+            self.stats.invalid += 1;
+        }
+    }
+
+    /// Adds samples to a music player's ring (frames of a left and right i16 for each stem)
+    /// and returns how many fitted; the rest are dropped and counted in
+    /// `Stats::music_dropped`. This is [`Command::MusicWrite`] for callers that hold the
+    /// graph; an unknown player takes none and counts as invalid.
+    pub fn music_write(&mut self, player: MusicId, samples: &[i16]) -> usize {
+        match self.music.get_mut(player.0 as usize) {
+            Some(music) => {
+                let fitted = music.write(samples);
+                self.stats.music_dropped += (samples.len() - fitted) as u64;
+                fitted
+            }
+            None => {
+                self.stats.invalid += 1;
+                0
+            }
+        }
+    }
+
+    /// Whether a music player is playing (or waiting in an underrun).
+    pub fn music_playing(&self, player: MusicId) -> bool {
+        self.music
+            .get(player.0 as usize)
+            .is_some_and(MusicPlayer::playing)
+    }
+
+    /// Whole frames waiting in a music player's ring.
+    pub fn music_buffered(&self, player: MusicId) -> usize {
+        self.music
+            .get(player.0 as usize)
+            .map_or(0, MusicPlayer::buffered)
+    }
+
+    /// Frames that have left a music player's ring since the graph was built, played or
+    /// thrown away. A feeder subtracts it from what it has written to know the ring's room.
+    pub fn music_taken(&self, player: MusicId) -> u64 {
+        self.music
+            .get(player.0 as usize)
+            .map_or(0, MusicPlayer::taken)
+    }
+
+    /// A music player's playhead in its track, in frames.
+    pub fn music_position(&self, player: MusicId) -> u64 {
+        self.music
+            .get(player.0 as usize)
+            .map_or(0, MusicPlayer::position)
+    }
+
+    /// A handle that reads every player's `music_taken` from another thread.
+    pub fn music_meter(&self) -> MusicMeter {
+        self.meter.clone()
+    }
+
+    fn apply_stream(&mut self, command: Command) {
+        let valid = match command {
+            Command::MusicTrack { player, track } => self
+                .music
+                .get_mut(player.0 as usize)
+                .is_some_and(|music| music.set_track(track)),
+            Command::MusicEnd { player } => self
+                .music
+                .get_mut(player.0 as usize)
+                .map(MusicPlayer::end)
+                .is_some(),
+            // A `MusicWrite` that reaches here came without its samples.
+            _ => false,
+        };
+        if !valid {
+            self.stats.invalid += 1;
+        }
+    }
+
+    fn apply_music(&mut self, action: MusicAction) {
+        let (ramp, rate) = (self.ramp, self.rate);
+        let Some(music) = self.music.get_mut(action.player().0 as usize) else {
+            self.stats.invalid += 1;
+            return;
+        };
+        // Every fade takes at least the ramp, so none clicks.
+        let fade = |seconds: f32| frames(seconds, rate).max(ramp as u64);
+        let valid = match action {
+            MusicAction::Play { .. } => {
+                music.play(ramp);
+                true
+            }
+            MusicAction::Stop { seconds, curve, .. } => {
+                music.stop(fade(seconds), curve);
+                true
+            }
+            MusicAction::Gain {
+                gain,
+                seconds,
+                curve,
+                ..
+            } => {
+                music.set_gain(gain.as_linear(), fade(seconds), curve);
+                true
+            }
+            MusicAction::StemGain {
+                stem,
+                gain,
+                seconds,
+                curve,
+                ..
+            } => music.set_stem_gain(stem as usize, gain.as_linear(), fade(seconds), curve),
+        };
+        if !valid {
+            self.stats.invalid += 1;
+        }
+    }
+
+    /// Applies a transport command that waits for a player's beat, bar or end: it joins that
+    /// player's waiting commands, or applies now if there is nothing to wait for.
+    fn cue_music(&mut self, when: MusicWhen, action: MusicAction) {
+        let of = match when {
+            MusicWhen::Now => return self.apply_music(action),
+            MusicWhen::Beat(of) | MusicWhen::Bar(of) | MusicWhen::End(of) => of,
+        };
+        match self
+            .music
+            .get_mut(of.0 as usize)
+            .map(|m| m.cue(when, action))
+        {
+            Some(Cued::Waiting) => {}
+            Some(Cued::Now) => self.apply_music(action),
+            Some(Cued::Full) => self.stats.dropped += 1,
+            None => self.stats.invalid += 1,
+        }
+    }
+
+    /// Queues a command for a frame, in time order after those already there.
+    fn queue(&mut self, at: u64, command: Command) {
+        let index = self.pending.partition_point(|p| p.at <= at);
+        self.pending.insert(index, Pending { at, command });
+    }
+
+    /// Moves the waiting music commands that come due in the next `within` frames into the
+    /// timed queue, each at its exact frame. `now` is the frame about to be rendered.
+    fn schedule_cues(&mut self, now: u64, within: usize) {
+        for i in 0..self.music.len() {
+            while self.pending.len() < PENDING_CAPACITY {
+                let Some((frames, action)) = self.music[i].take_due(within as u64) else {
+                    break;
+                };
+                let when = MusicWhen::Now;
+                self.queue(now + frames, Command::Music { when, action });
+            }
+        }
+    }
+
+    /// Queues, for frame `at`, the commands that waited on players that have stopped or
+    /// changed track.
+    fn release_cues(&mut self, at: u64) {
+        for i in 0..self.music.len() {
+            while let Some(action) = self.music[i].take_released() {
+                if self.pending.len() >= PENDING_CAPACITY {
+                    self.stats.dropped += 1;
+                    continue;
+                }
+                let when = MusicWhen::Now;
+                self.queue(at, Command::Music { when, action });
+            }
+        }
+    }
+
+    fn apply_pcm(&mut self, command: Command) {
+        match command {
+            Command::PcmReserve {
+                buffer,
+                frames,
+                channels,
+            } => match self.pcm.reserve(buffer, frames, channels) {
+                Reserved::Done => {}
+                Reserved::Invalid => self.stats.invalid += 1,
+                Reserved::Refused => self.stats.pcm_refused += 1,
+            },
+            Command::PcmReady { buffer } => {
+                if !self.pcm.ready(buffer) {
+                    self.stats.invalid += 1;
+                }
+            }
+            Command::PcmFree { buffer } => match self.pcm.free(buffer) {
+                Freed::Done => {}
+                Freed::Invalid => self.stats.invalid += 1,
+                Freed::Waiting => {
+                    // Ramp out the voices playing it; the space returns when they end.
+                    let ramp = self.ramp;
+                    for voice in self.voices.iter_mut().flatten() {
+                        if voice.oscillator.buffer() == Some(buffer) && !voice.stopping {
+                            voice.stopping = true;
+                            voice.gain.set(0.0, ramp);
+                            self.playing -= 1;
+                        }
+                    }
+                }
+            },
+            // A `PcmWrite` that reaches here came without its samples (module docs of
+            // `crate::command`); nothing else is passed in.
+            _ => self.stats.invalid += 1,
         }
     }
 
@@ -370,12 +739,17 @@ impl Graph {
         let start = self.frame;
         let mut from = 0usize;
         while from < BLOCK_FRAMES {
+            let now = start + from as u64;
+            // Waiting music commands that come due in the rest of this block get their frame;
+            // then the commands due now are applied, which may leave more waiting.
+            self.schedule_cues(now, BLOCK_FRAMES - from);
             while let Some(p) = self.pending.first()
-                && p.at <= start + from as u64
+                && p.at <= now
             {
                 let command = self.pending.remove(0).command;
                 self.apply(command);
             }
+            self.schedule_cues(now, BLOCK_FRAMES - from);
             let to = match self.pending.first() {
                 Some(p) if p.at < start + BLOCK_FRAMES as u64 => (p.at - start) as usize,
                 _ => BLOCK_FRAMES,
@@ -384,24 +758,44 @@ impl Graph {
             from = to;
         }
         self.frame = start + BLOCK_FRAMES as u64;
+        for (i, music) in self.music.iter().enumerate() {
+            self.meter.store(i, music.taken());
+        }
     }
 
     /// Renders frames `from..to` of the current block.
     fn piece(&mut self, from: usize, to: usize) {
         self.advance_snapshot((to - from) as u64);
 
-        for slot in self.voices.iter_mut() {
+        for (slot, patch_state) in self.voices.iter_mut().zip(&mut self.patch_states) {
             let Some(voice) = slot else { continue };
             let bus = &mut self.buses[voice.bus as usize];
             let mut ended = false;
             for f in from..to {
-                let Some(sample) = voice.oscillator.next(&self.pcm) else {
+                let rate = voice.rate.next() as f64;
+                let frame = match &mut voice.oscillator {
+                    Oscillator::Patch { patch } => patch_state
+                        .next(&self.patches[*patch as usize], rate)
+                        .map(|sample| [sample, sample]),
+                    other => other.next(&self.pcm, rate),
+                };
+                let Some(frame) = frame else {
                     ended = true;
                     break;
                 };
-                let y = sample * voice.gain.next();
-                bus.samples[2 * f] += y * voice.left.next();
-                bus.samples[2 * f + 1] += y * voice.right.next();
+                let [left, right] = voice.lowpass.process(frame, voice.stereo, self.rate as f64);
+                let gain = voice.gain.next();
+                if voice.stereo {
+                    let (l, r) = (left * gain, right * gain);
+                    let [ll, lr, rl, rr] = &mut voice.pan;
+                    bus.samples[2 * f] += ll.next() * l + lr.next() * r;
+                    bus.samples[2 * f + 1] += rl.next() * l + rr.next() * r;
+                } else {
+                    let y = left * gain;
+                    bus.samples[2 * f] += y * voice.pan[0].next();
+                    bus.samples[2 * f + 1] += y * voice.pan[3].next();
+                }
+                voice.played += 1;
                 if voice.stopping && voice.gain.settled() {
                     ended = true;
                     break;
@@ -411,9 +805,21 @@ impl Graph {
                 if !voice.stopping {
                     self.playing -= 1;
                 }
+                if let Some(buffer) = voice.oscillator.buffer() {
+                    self.pcm.end_voice(buffer);
+                }
                 *slot = None;
             }
         }
+
+        for music in &mut self.music {
+            let bus = &mut self.buses[music.bus as usize].samples;
+            let rendered = music.render(bus, from, to, self.ramp);
+            self.stats.music_underruns += rendered.underruns;
+        }
+        // A player that stopped or played out in this piece lets its waiting commands go,
+        // at the piece's end.
+        self.release_cues(self.frame + to as u64);
 
         let range = 2 * from..2 * to;
         for i in 0..self.layout.order().len() {
@@ -570,10 +976,31 @@ impl Graph {
             }
             Command::VoicePan { voice, pan } => {
                 let ramp = self.ramp;
-                let (l, r) = pan_gains(pan);
                 if let Some(v) = self.voice_mut(voice) {
-                    v.left.set(l, ramp);
-                    v.right.set(r, ramp);
+                    for (ramped, to) in v.pan.iter_mut().zip(voice_pan(v.stereo, pan)) {
+                        ramped.set(to, ramp);
+                    }
+                }
+            }
+            Command::VoiceRate { voice, rate } => {
+                if !(rate.is_finite() && rate > 0.0) {
+                    self.stats.invalid += 1;
+                    return;
+                }
+                let ramp = self.ramp;
+                if let Some(v) = self.voice_mut(voice) {
+                    // On the voice's first frame there is nothing to glide from.
+                    v.rate.set(rate, if v.played == 0 { 0 } else { ramp });
+                }
+            }
+            Command::VoiceLowpass { voice, hz } => {
+                if !(hz.is_finite() && hz > 0.0) {
+                    self.stats.invalid += 1;
+                    return;
+                }
+                let ramp = self.ramp;
+                if let Some(v) = self.voice_mut(voice) {
+                    v.lowpass.set(hz, ramp, v.played == 0);
                 }
             }
             Command::BusGain { bus, gain } => self.set(Target::BusGain(bus), gain.as_linear()),
@@ -609,6 +1036,15 @@ impl Graph {
                 seconds,
                 curve,
             } => self.start_snapshot(snapshot.0 as usize, seconds, curve),
+            // `send` applies these on arrival; they are never queued for a frame.
+            pcm @ (Command::PcmReserve { .. }
+            | Command::PcmWrite { .. }
+            | Command::PcmReady { .. }
+            | Command::PcmFree { .. }) => self.apply_pcm(pcm),
+            stream @ (Command::MusicTrack { .. }
+            | Command::MusicWrite { .. }
+            | Command::MusicEnd { .. }) => self.apply_stream(stream),
+            Command::Music { when, action } => self.cue_music(when, action),
         }
     }
 
@@ -645,9 +1081,12 @@ impl Graph {
     }
 
     fn play(&mut self, id: VoiceId, source: Source, bus: BusId, gain: Gain, pan: f32) {
-        let bad_buffer =
-            matches!(source, Source::Pcm { buffer } if buffer.0 as usize >= self.pcm.len());
-        if bus.0 as usize >= self.buses.len() || bad_buffer {
+        let bad_source = match source {
+            Source::Pcm { buffer } => self.pcm.channels(buffer).is_none(),
+            Source::Patch { patch, .. } => patch.0 as usize >= self.patches.len(),
+            Source::Sine { .. } | Source::Noise { .. } => false,
+        };
+        if bus.0 as usize >= self.buses.len() || bad_source {
             self.stats.invalid += 1;
             return;
         }
@@ -671,14 +1110,31 @@ impl Graph {
                 }
             }
         };
-        let (left, right) = pan_gains(pan);
+        // A voice cut to make room gives up its buffer here, since it never reaches its end.
+        if let Some(buffer) = self.voices[slot]
+            .as_ref()
+            .and_then(|v| v.oscillator.buffer())
+        {
+            self.pcm.end_voice(buffer);
+        }
+        let stereo = match source {
+            Source::Pcm { buffer } => self.pcm.start_voice(buffer) == Some(2),
+            Source::Patch { patch, seed } => {
+                self.patch_states[slot].start(&self.patches[patch.0 as usize], seed);
+                false
+            }
+            Source::Sine { .. } | Source::Noise { .. } => false,
+        };
         self.voices[slot] = Some(Voice {
             id,
             bus: bus.0,
             oscillator: Oscillator::new(source, self.rate),
             gain: Ramp::new(gain.as_linear()),
-            left: Ramp::new(left),
-            right: Ramp::new(right),
+            stereo,
+            pan: voice_pan(stereo, pan).map(Ramp::new),
+            rate: Ramp::new(1.0),
+            lowpass: VoiceLowpass::new(),
+            played: 0,
             stopping: false,
             started: self.started,
         });

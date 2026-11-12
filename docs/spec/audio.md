@@ -44,3 +44,211 @@ Layer 6 of `SPEC.md`. Part A is the mixer: a pure graph (no device code), a reco
 - `engine/audio/tests/`: `config.rs`, `adapter.rs`, `voices.rs`, `buses.rs`, `compressor.rs`, `snapshots.rs`, `commands.rs`, `no_alloc.rs` (a counting allocator), `lifecycle.rs` (a fake context), `settings.rs`, `pan.rs`, `balance.rs`. Level tests play voices centred (both gains exactly 1) so levels read exactly; `pan.rs` and `balance.rs` test hard pans and balance. Goldens `VOICES_GOLDEN`, `BUSES_GOLDEN`, `COMPRESSOR_GOLDEN`, `PAN_GOLDEN` and `BALANCE_GOLDEN` are recorded on first run.
 - `engine/testkit/tests/audio.rs`: the sink.
 - `engine/host/tests/audio_output.rs` (a fake device), `audio_hookup.rs` (`Game` and the runner on a fake device) and `audio_device.rs` (the real default device, 1 s, `harness = false`).
+
+# Parts C and E, and part B's music loops
+
+Design and sources: `docs/design/g-audio-ce.md`. **Decided:** `DECISIONS.md`, 2026-11-09, "Track G wave 2, M3 audio parts C and E, plus the music-loop slice of B" (the owner accepted every recommendation, M3C-Q1 to Q9, M3B-Q1 to Q4, M3E-Q1 to Q8). **Status:** built from Nov 11, 2026, on branch `track-g/m3`, one commit per step of the design's step plan. **None of these tests has been run** (the owner's standing rule); each step was compiled and linted only (`cargo check` and `cargo clippy` with `--all-targets` on `engine-audio`, `engine-audio-worklet` and `engine-testkit`).
+
+Where a step adds a `Command` or `Source` variant, the recording sink's `describe_command` in `engine/testkit/src/audio.rs` gains the matching arm in the same commit: it matches both enums exhaustively, so the workspace would not compile otherwise (a coordination ruling of Nov 11, not a design decision).
+
+## Step 1: stereo sources, the stereo pan law, playback rate
+
+**Decided** (M3C-Q9 (a), M3C-Q8 (a)): stereo sources panned by the spec's stereo law; a per-voice playback rate (pitch) with cubic interpolation.
+
+- **Stereo buffers:** `Graph::add_pcm_stereo(samples)` takes interleaved left and right samples, before the graph starts, like `add_pcm`. `Source::Pcm` plays either kind.
+- **Stereo pan:** a voice playing a stereo buffer is panned by the stereo-input law of Web Audio's `StereoPannerNode` (the same `balance_matrix` a bus's balance uses): the centre passes both sides through unchanged, and a hard pan folds both sides onto one. `Play`'s `pan` and `VoicePan` use it. Mono voices keep the equal-power law.
+- **Playback rate:** `Command::VoiceRate { voice, rate }`. 1 is the source's own speed. It scales a sine's frequency and the speed a buffer is read at; noise is unchanged.
+
+Mine, not asked:
+
+- The cubic is the uniform Catmull-Rom spline through the two samples on each side of the read position (the standard formula, written from memory, no page opened: not confirmed against a source). Samples past either end of the buffer count as 0. On a whole-sample position the buffer is read exactly, so a rate of 1 gives part A's samples bit for bit.
+- A rate change ramps over the ramp time like a gain, except on the voice's first frame, where it applies at once (so `Play` followed by `VoiceRate` at the same time starts at that rate with no glide).
+- A rate that is not finite or not above 0 is refused and counted in `Stats::invalid`. There is no upper limit.
+- A stereo voice's gain scales both sides. A trailing odd sample of a stereo buffer is dropped.
+- `Play` did not gain a rate field: a separate command leaves every existing `Play` as it is.
+
+Not built: looping a PCM voice (no step of the plan lists it; the music player loops, and synth patches hold). See the report's questions.
+
+Tests (written first, not run): `engine/audio/tests/stereo_rate.rs`; `VoiceRate` added to the round trip in `commands.rs`; a second test in `no_alloc.rs`.
+
+## Step 2: the PCM arena
+
+**Decided** (M3C-Q5 (a), M3C-Q7 (a)): PCM reaches a running graph through an arena reserved at start, filled by chunked write commands with ready and free; samples are i16 in an arena the game sizes (32 MB for harvest-1621); a load the arena can't fit is refused and counted.
+
+- **The arena:** `AudioConfig::pcm_arena_bytes` (0 by default: the game sizes it), reserved once in `Graph::new` as i16 samples. `AudioConfig::pcm_buffers` is how many buffer ids exist.
+- **Loading:** `Command::PcmReserve { buffer, frames, channels }`, then `Command::PcmWrite { buffer, offset, count }` in chunks, then `Command::PcmReady { buffer }`. `Command::PcmFree { buffer }` returns the space. `Sender::pcm_reserve`, `pcm_write`, `pcm_ready` and `pcm_free` send them; `Graph::pcm_write` is the same write for a caller that holds the graph (the sink, a worklet's message handler).
+- **Playing:** `Source::Pcm` plays a ready arena buffer like any other, mono or stereo, at any rate. A sample is its i16 over 32768 (`sample_from_i16`; `sample_to_i16` goes the other way, rounding and clamping).
+- **Counting:** a load that doesn't fit counts in `Stats::pcm_refused`; a PCM command out of turn counts in `Stats::invalid`. `Graph::pcm_ready` and `Graph::pcm_arena_free` report state.
+
+Mine, not asked:
+
+- **How samples travel.** A command is 64 bytes, too small for a chunk. So a `PcmWrite` command is followed in the queue by records of raw samples, 32 little-endian i16 to a record, at most 31 records (`PCM_CHUNK_SAMPLES` = 992 samples a command). `Producer::push_all` queues the command and its records so the graph sees all or none; `Graph::drain` takes them together. `Sender::pcm_write` takes as much of a slice as the queue has room for and returns the count, so a loader calls it again with the rest after the graph has drained; a write that waits is not a drop. The copy work in one drain is bounded by the queue's size.
+- **PCM commands are applied on arrival,** in the order sent, not at a frame; a time on one is ignored. So a `Play` sent after a `PcmReady` always finds the buffer ready.
+- **The game picks buffer ids.** Buffers added before the start take the lowest unused ids in order (0, 1, 2, ... as in part A); arena loads use any other id below `pcm_buffers`. There is no reply channel from the graph, so the graph could not hand ids out.
+- **A reserve command** (not in the design's list of write, ready and free) names the size, so the space is found once, before the first write.
+- **Writes come in order:** each must start where the last ended, and `PcmReady` needs every sample written. So a ready buffer never plays memory left from an older buffer, and nothing has to be zeroed on the audio thread. A dropped chunk leaves the buffer unready (plays of it are invalid and silent).
+- **The allocator** is first-fit over a list of free runs sorted by position; a freed run joins its free neighbours. The arena can fragment: a load is refused when no single run is long enough, even if the total free space is. Nothing compacts it.
+- **Freeing a playing buffer** ramps its voices out over the ramp time; the space and the id return when the last has ended (about 5 ms). Until then a reserve under that id is invalid.
+- **Buffers added before the start can't be freed** (their memory would be released on the audio thread). They stay f32, as in part A.
+- Invalid: a reserve with 0 frames, a channel count other than 1 or 2, an id past `pcm_buffers` or an id in use; a write to a buffer that isn't loading, out of order or past its end; ready before full; a free of an empty id.
+- A play of a buffer that isn't ready is invalid, as the design's test says.
+
+Not built in this step: the worklet's entry point for a posted batch of records (the worklet crate is still a stub waiting for prototype 10); the host's hookup (`AudioSetup` has no arena size of its own, but it passes the `AudioConfig` through, so the fields reach the graph); a loader that slices decode, resample and write over frames (it needs the decoder, step 4).
+
+Tests (written first, not run): `engine/audio/tests/pcm_arena.rs` (golden `PCM_ARENA_GOLDEN`, recorded on first run); the four commands added to the round trip in `commands.rs`; a third test in `no_alloc.rs`.
+
+## Step 3: the synth kit
+
+**Decided** (M3C-Q1 (a), M3C-Q2 (b)): patches as data from a fixed module set; PolyBLEP saw and square, sine and triangle exact; Cookbook biquads; automation curves that match Web Audio's `setValueAtTime`, `linearRampToValueAtTime`, `exponentialRampToValueAtTime` and `setTargetAtTime`; an LFO into gain and frequency. The game declares patches in `AudioConfig`, and `Play` names one.
+
+- **Patches:** `AudioConfig::patches` lists `Patch`es; `Layout::patch(name)` gives a `PatchId`; `Source::Patch { patch, seed }` plays one. A patch with `seconds` ends by itself; without, it holds until stopped.
+- **Modules** (`engine/audio/src/synth.rs`, `patch.rs`): oscillators (`Wave`: sine, triangle, saw, square; `wave_sample`), noise, biquad filters (`FilterKind`: lowpass, highpass, bandpass, notch; `biquad_coefficients`), automated values (`Param`, `ParamEvent`), an LFO (`Lfo`, `LfoTarget`), and the mix of layers.
+- **Wave shapes** are Web Audio's ("Basic Waveform Phase", Editor's Draft of 6 November 2026, opened Nov 11): odd functions with a positive slope at phase 0.
+- **Filters** use the Audio EQ Cookbook's coefficients (W3C Note, 08 June 2021, opened Nov 11) with `alpha = sin(w0) / (2 Q)`. **Q is the Cookbook's plain Q for every kind**, as the design's test needs (-3 dB at the cutoff with Q 0.707). Web Audio's own lowpass and highpass read Q in dB (same draft), so a port from Web Audio converts with `q_from_web_audio_db`.
+- **Automation** follows the draft's formulas: a ramp runs from the previous event's time and value; an exponential ramp from 0 or across 0 holds, then jumps; a target closes on its value by `e^(-t / time constant)`; a ramp after a target takes the target's place.
+- **Nothing allocates** when a patch voice starts or plays: every voice slot has state for the largest patch, made in `Graph::new`.
+
+Mine, not asked:
+
+- **A patch's wiring:** each layer is a source (oscillator or noise), an optional filter, then a gain with an optional LFO; the layers add, and the sum passes the patch's own gain envelope. Two oscillators through one filter are written as two layers with the same filter (the same sound, since the filter is linear).
+- **PolyBLEP's form** is my derivation, not taken from a paper: each jump of 2 becomes two parabolas, one sample each side (`engine/audio/src/synth.rs`, module docs). I opened no source for it: not confirmed against the literature.
+- **The LFO adds** its output times its depth to its target (a gain, or an oscillator's frequency in Hz), as a Web Audio oscillator connected to an `AudioParam` does. An LFO into frequency on a noise layer is refused. One LFO per layer.
+- **The voice's playback rate is a patch's pitch:** it scales every oscillator's frequency and every noise layer's rate, not the envelope's times.
+- **Noise:** each layer has its own PCG32 stream from the voice's `seed`. A noise `rate` below 1 draws new values that much less often, with a straight line between them (how a noise buffer sounds played slowly, which Meat Grinder's `burst` does); above 1 it skips values, up to 64 a frame.
+- **Filter coefficients** are worked out again at most every 16 frames while the frequency or Q moves, and only when they changed. Frequency is clamped to [1 Hz, 0.49 of the sample rate] and Q to [0.001, 1000].
+- **Exponential and target curves** are stepped by one multiplication a frame from a factor worked out when the piece starts, so no frame costs a `pow` or `exp`. Event times are rounded to whole frames.
+- An oscillator's frequency below 0 counts as 0, and above half the sample rate as half.
+- A config is refused for a patch with no layers, a length that isn't finite and above 0, events out of time order or before 0, values that aren't finite, a negative time constant, an exponential ramp to 0, or two patches of one name (`ConfigError::DuplicatePatch`).
+- Only the four filter kinds above are built; the Cookbook's peaking and shelf filters (which need a gain) are not.
+- Patch voices are mono.
+
+Tests (written first, not run): `engine/audio/tests/synth.rs`, with goldens `WHOOSH_GOLDEN`, `CRACK_GOLDEN` and `SAW_LOOP_GOLDEN` (Meat Grinder's jump whoosh, bone crack and saw whine as patches; recorded on first run); a patch `Play` added to the round trip in `commands.rs`; a fourth test in `no_alloc.rs`. The alias bound for the 1760 Hz saw is 1e-4 (-80 dB) at the two lowest alias frequencies, 480 Hz and 1280 Hz; my arithmetic puts them near 2e-6 and 2e-5.
+
+## Step 4: the decoder crate (not built)
+
+**Decided** (M3C-Q3 (a), M3C-Q4 (a)): Ogg Vorbis through symphonia `=0.6.1` in a new crate `engine-audio-decode`, lewton `=0.10.2` as the fallback. **Not built, and back with the owner as a question:** the step needs a new crate, the root `Cargo.toml` and `Cargo.lock`, and a download, all outside this branch's brief; and on Nov 11 the owner decided that generated sound arrives and is kept as FLAC (`DECISIONS.md`, "Track G, M15 generated sound arrives as FLAC"), with a FLAC reader and a WAV reader now in `engine-agent`. The Nov 9 row approved symphonia for Ogg and Vorbis only, so what format the game ships, and which code decodes it, is open again. Steps 5 to 9 do not depend on the answer: they take decoded samples.
+
+## Step 5: sample-rate conversion at load
+
+**Decided** (M3C-Q8 (a)): resample once, on the game thread, after decoding, with our own windowed-sinc code.
+
+- `resample(input, channels, from_rate, to_rate)` converts a whole interleaved f32 buffer; `resample_i16` does the same for the arena's samples; `Resampler` converts a stream a chunk at a time (for music decoded ahead, step 6), with the same samples however the input is cut. `resampled_frames(frames, from, to)` is the length: the ratio rounded to nearest. Equal rates return the input exactly.
+- It runs on the game thread and allocates; nothing of it is in the graph.
+
+Mine, not asked:
+
+- **The filter:** a sinc low-pass at 0.94 of the lower rate's half, under a Kaiser window (beta 9) spanning 32 zero crossings each side: 64 input frames per output going up, about 70 going down from 48 to 44.1 kHz. By the Kaiser formulas (from memory, no page opened: not confirmed) that is about 90 dB of rejection and a pass band flat to about 18.7 kHz for 44.1 kHz material. **Not measured.** The tests ask for an error under 1e-3 (-60 dB) on tones, to be tightened after the first run.
+- Positions are exact fractions (the rates over their greatest common divisor), so nothing drifts. Weights are tabulated per fraction when there are at most 2048 of them (160 for 44.1 to 48 kHz) and worked out per output otherwise.
+- Each set of weights is scaled to add up to 1, so a constant level is unchanged.
+- Past either end the input reads as silence, so the first and last 35 or so frames fade slightly.
+- `resample_i16` rounds and clamps (a full-scale input can overshoot between samples).
+
+Tests (written first, not run): `engine/audio/tests/resample.rs`.
+
+## Step 6: music streams
+
+**Decided** (M3C-Q6 (b)): effects are decoded into memory; music is decoded ahead by the game thread into a ring per stream in the graph (2 s by default, a game setting); an underrun plays silence, is counted, and recovers.
+
+- **Players as data:** `AudioConfig::music` lists `MusicDesc`s (name, bus, stems, `ring_seconds`). Each gets a ring of i16 frames in `Graph::new`; a frame is a left and right sample for each stem, so stems share one playhead. `Layout::music`, `music_stems` and `music_ring_frames` look them up.
+- **Stream commands** (applied on arrival, in order, like the PCM commands): `Command::MusicTrack { player, track }` starts a new piece (stops the player, empties the ring, rewinds the playhead, sets the loop and beat grid); `Command::MusicWrite { player, count }` adds samples, which follow it in the queue as a `PcmWrite`'s do (`Sender::music_write`, or `Graph::music_write` for a caller that holds the graph); `Command::MusicEnd { player }` says the stream has ended.
+- **Transport commands** (`Command::Music { when, action }`, timed like any command): `MusicAction::Play` and `MusicAction::Stop { seconds, curve }`.
+- **Underruns:** a playing player whose ring runs dry plays silence and counts one in `Stats::music_underruns`. It makes no click: the player fades out over the last ramp's worth of frames in the ring and back in when frames arrive. The playhead waits, so the beat grid stays on the music. After `MusicEnd` the ring plays out at full level and the player stops, with no underrun.
+- **Feeding:** `MusicFeeder` (game thread) reads a `MusicSource` (decoded i16 frames at the device's rate) ahead and queues them, as far as the ring has room and within a budget of frames a call. It needs how many frames have left the ring: `Graph::music_taken`, or from another thread `MusicMeter` (`Graph::music_meter`), which the graph updates at the end of every block.
+
+Mine, not asked:
+
+- A player's frame format (stems interleaved in one ring) and the 32-stem limit (`MOST_STEMS`, Godot's cap, which the design cites).
+- **`taken` counts every frame that leaves a ring,** played or thrown away, and never resets. So a feeder's "written minus taken" is the ring's fill at every moment, across stops and new tracks.
+- Samples written to a full ring are dropped and counted in `Stats::music_dropped`.
+- The fade around an underrun is as long as the config's ramp (5 ms by default) and linear.
+- `Stop` fades over its `seconds` or the ramp time, whichever is longer, then empties the ring. `FadeCurve::EqualPower` (the default) moves the gain's square as `from^2 cos^2 + to^2 sin^2` of a quarter turn; `Linear` is a straight line. A stop during an underrun ends at once.
+- A new track leaves the player stopped: it plays on the next `Play`.
+- `MusicTrack`'s positions are frames at the device's rate from the first frame fed. In this step the graph uses them only to keep the playhead's position (it wraps from `end` to `start` when looped); the feeder writes the frames in that order.
+- `MusicSource` hands out frames already at the device's rate: decoding and `Resampler` sit behind it.
+- Invalid: a stream or transport command for a player that doesn't exist, a looped track whose end is not after its start, a `MusicWrite` given to `Graph::send` (it has no samples there).
+
+Not built in this step: loop points and crossfaded seams in the feeder, stem gains, crossfades between players, the beat grid's quantized transitions (all step 7); the host's hookup (handing the game a `MusicMeter`, and on the web posting the counts back from the worklet) is `engine-host`'s and the worklet's.
+
+Tests (written first, not run): `engine/audio/tests/music_stream.rs`; the music commands added to the round trip in `commands.rs`; a fifth test in `no_alloc.rs`.
+
+## Step 7: the music player (part B's music-loop slice)
+
+**Decided** (M3B-Q1 (c), Q2 (b), Q3 (a), Q4 (a)): loops and crossfades; synchronized stems on one shared playhead, with per-stem gain; transitions quantized to the next beat, bar or end, on a beat grid per music player; loop start and end in samples with an optional crossfade, passed by the game; crossfades equal-power by default, linear as an option.
+
+- **Stems:** a player's stems are one frame in one ring, so they cannot drift. `MusicAction::StemGain { player, stem, gain, seconds, curve }` fades one; at a gain of 0 it keeps playing silently, so it comes back in at the playhead.
+- **Crossfades between pieces:** `MusicAction::Gain { player, gain, seconds, curve }` fades a player; two players faded opposite ways are a crossfade. `FadeCurve::EqualPower` keeps the sum of the two players' power level; `FadeCurve::Linear` dips in the middle.
+- **Loop points:** `MusicTrack::looped(start, end)`. The feeder makes the loop: on reaching `end` it seeks its source back to `start`, so each pass is exactly `end - start` frames and the seam is sample-exact. `MusicFeeder::crossfade(frames, curve)` mixes the frames after `end` (the old pass's tail) under the start of the new pass, as Meat Grinder's title song does (`loopAt` and `xfade`).
+- **The beat grid:** `MusicTrack::grid(bpm, beats_per_bar, first_beat)`. Beat `n` is at `first_beat + round(n * 60 * rate / bpm)` frames.
+- **Quantized transitions:** `Command::Music { when, action }` with `MusicWhen::Beat(player)`, `Bar(player)` or `End(player)` waits for that player's playhead and applies the action on the exact frame, whichever player the action is for. `End` is a looped track's loop end, or an unlooped track's `end`.
+
+Mine, not asked:
+
+- **How a quantized command lands on its frame.** It is looked at on its own time, then waits on the named player as a count of frames that player still has to play. At the start of each piece of a block, waiting commands that come due within the block (and whose frames are already in the ring) are moved into the timed queue at their exact frame. So an underrun moves the landing with the music. Up to 16 commands wait on one player (`MOST_CUES`); more are dropped and counted in `Stats::dropped`.
+- **"Next" is after the playhead:** a command that arrives exactly on a beat waits for the one after.
+- **In a looped track,** a beat or bar that would fall at or past the loop's end is counted on from the loop's start (the loop's end and start are the same moment).
+- **Nothing to wait for applies at once:** the named player is stopped, or (for beat and bar) has no grid or a grid finer than a frame. An unknown player is invalid.
+- **Commands still waiting when their player stops, plays out or changes track** apply then, at the end of that piece of the block (up to one block, 2.7 ms at 48 kHz, after the last frame). This is also how `End` works for an unlooped track whose `end` was not given.
+- **Every music fade takes at least the ramp time,** so none clicks. A gain set while the player is stopped applies at once. Stem and player gains only move while frames play.
+- **The seam's crossfade** runs from the old pass alone at the first frame to the new pass alone after `frames` frames; its samples are rounded and clamped to i16. Its tail is read from the source in one go at the seam, over the feeder's budget for that call. Frames the source doesn't have past the loop's end are silence. A source that ends before the loop's end just ends.
+- The feeder needs `MusicSource::seek` for loops; a source that can't seek can't loop.
+
+Not built: sections within one piece and transitions between them (Godot's `AudioStreamInteractive` clips); the wider part B (the look-ahead sequencer). Neither was asked for this slice.
+
+Tests (written first, not run): `engine/audio/tests/music_player.rs`; the new actions and "when" values added to the round trip in `commands.rs`; a sixth test in `no_alloc.rs`.
+
+## Step 8: positional audio as pure functions
+
+**Decided** (M3E-Q1 (a) to Q7): pure functions in `engine-audio` (listener and emitter in, gain and pan out); one 3D model as in Web Audio, with a 2D helper on the M8 plane; the spec's linear, inverse and exponential distance models plus a custom curve and an audible-range cut-off, defaulting to inverse with ref 1 and rolloff 1; equal-power panning with a rear cue (a few dB down and a low-pass) and a pan-strength setting; the listener follows the camera, passed in by the game each frame; a per-emitter occlusion amount the game sets, plus an optional distance low-pass; no Doppler.
+
+- `spatialize(&Listener, &Emitter, &SpatialSettings) -> Spatial { gain, pan, lowpass_hz }` (`engine/audio/src/spatial.rs`). `azimuth` and `distance_gain` are its two halves.
+- **Direction** is the spec's "Azimuth and elevation" algorithm (Editor's Draft of 6 November 2026, opened Nov 11): 0 ahead, 90 right, -90 left. Height is left out. The pan is the spec's equal-power `x = (azimuth + 90) / 180`, with a source behind folded into the front as the spec does, so a source at 90 degrees is fully on one side.
+- **Distance** is the spec's `DistanceModelType`: linear `1 - f (clamp(d, ref, max) - ref) / (max - ref)`, inverse `ref / (ref + f (max(d, ref) - ref))`, exponential `(max(d, ref) / ref)^-f`, with the spec's special cases (a reference of 0, a reference equal to the max).
+- `Listener::on_plane(position, facing, PlaneY)` and `plane_point(point, PlaneY)` place a listener and emitters on a 2D plane.
+
+Mine, not asked (all are fields of `SpatialSettings`, so a game changes them without code):
+
+- **The rear cue's amounts:** -3 dB and a 4,000 Hz low-pass for a source straight behind, growing from nothing at the sides in a straight line of angle (in dB and in octaves). The design said "a few dB down and a low-pass" and that the amount was not sourced.
+- **Occlusion's mapping:** a fully occluded source is -12 dB with a 1,000 Hz low-pass; a part of that for a part, in dB and in octaves.
+- **The distance low-pass** (off by default) closes from open at the reference distance to its cutoff at the max distance, in octaves of the way.
+- **One low-pass per voice:** the lowest of the three cutoffs wins; the gains multiply. `LOWPASS_OPEN` (20 kHz) means no filter.
+- **The audible-range cut-off:** past the max distance the gain falls in a straight line to silence over `cutoff` more distance (0: silent at once, with the voice's own gain ramp keeping it click-free). The default max distance is the spec's 10,000, and there is no cut-off unless the game sets one.
+- **The custom curve** is points of (distance, gain) read in straight lines, flat past both ends.
+- **Pan strength** multiplies the pan (clamped to 0 to 1).
+- **The plane helper asks which way the plane's second axis points** (`PlaneY::Up`: away, as on a map with maths axes; `PlaneY::Down`: screen axes), because M8's plane has axes the game names and left and right depend on it. The listener takes a facing direction, not a yaw angle, since M5's yaw convention is still Open.
+- Where the spec's algorithm has no answer (the source at the listener or straight above it, forward and up in line) the direction is straight ahead. A position that isn't finite gives silence in the centre.
+- Positions are `[f32; 3]`; the maths is f64 through the pinned `libm`.
+
+Not built: the spec's cone (directional emitters); HRTF (the design keeps it as a later option).
+
+Tests (written first, not run): `engine/audio/tests/spatial.rs`.
+
+## Step 9: the `Spatializer` helper and the voice low-pass
+
+**Decided** (M3E-Q1 (a), Q5 (a), Q8 (a)): a `Spatializer` helper the game ticks each frame, which sends gain and pan commands only when they change; the listener follows the camera, passed in by the game; out-of-range loops keep playing silently and the voice cap handles crowding.
+
+- **`Spatializer`** (`engine/audio/src/spatializer.rs`, game thread, plain data): `set_listener`, then for each placed voice `play` (through a `Sender`: the voice starts at its placed gain and pan, low-passed from its first frame) or `track` (a voice the game started itself with `place`'s values), `set_emitter`, `set_gain`, `forget`. `update(sink)` works every voice out with `spatialize` and sends `VoiceGain`, `VoicePan` and `VoiceLowpass` for the values that changed. The sink is a `Sender` or any function taking a command (`CommandSink`), so it runs the same in the recording sink.
+- **The voice low-pass** (`Command::VoiceLowpass { voice, hz }`, `engine/audio/src/lowpass.rs`): the Cookbook low-pass at a Q of 1 over root 2 on any voice (mono or stereo, buffer, patch or test source). At or above `LOWPASS_OPEN` (20 kHz) the voice is not filtered and its samples pass exactly.
+
+Mine, not asked:
+
+- **A third command.** The decision says "gain and pan commands"; the rear cue, occlusion and distance low-pass it also decided need a per-voice filter, so the helper sends a low-pass cutoff too.
+- **When a value is sent again:** a gain that moved by more than 1% of itself (about 0.09 dB) or to or from silence; a pan that moved by more than 0.005; a cutoff that moved by more than 2% or opened or closed. Smaller moves wait until they add up. A command the queue refuses is sent at the next update.
+- **Click-free low-pass changes:** the cutoff ramps over the ramp time (coefficients every 16 frames); a filter coming in on a playing voice is faded in over the unfiltered signal across the ramp time, and faded out when it opens; on a voice's first frame it applies at once. A cutoff that isn't finite and above 0 is refused and counted.
+- **The helper can't know a voice has ended** (the graph tells the game nothing back), so the game calls `forget`; commands for a voice that has ended do nothing.
+- `track` assumes the voice was started with `place`'s gain and pan and no low-pass.
+- The helper's commands are untimed (they take effect at the next block).
+
+Not built: virtual voices (the design's M3E-Q8 (b), kept for later if stealing can be heard); the host's hookup of a camera to the listener (the game passes the listener in).
+
+Tests (written first, not run): `engine/audio/tests/spatializer.rs`; `VoiceLowpass` added to the round trip in `commands.rs`; a seventh test in `no_alloc.rs`.
+
+## Step 10 and what waits on other crates
+
+- **Step 10, the demo document** (`examples/audio-test` gaining a hunt scene and a music panel), is not built here: it comes from the coordinating session.
+- **`engine-host`** still starts the graph with part A's `AudioSetup`. The config's new fields (`pcm_arena_bytes`, `pcm_buffers`, `patches`, `music`) reach the graph through it unchanged, and the `Sender` it hands the game carries every new command. Not there yet: handing the game a `MusicMeter` (`Graph::music_meter`), sizing the command queue for PCM and music chunks (it holds 1024 records), and a loader that slices decode, resample and write across frames.
+- **`engine-audio-worklet`** is still a stub waiting for prototype 10. The web path needs an entry point that takes a posted batch of records (commands with their sample records), and a message back with each player's frames taken.
+- **The decoder** (step 4) is with the owner.
+
+## Tests for parts C, E and B's slice (none run yet)
+
+`engine/audio/tests/`: `stereo_rate.rs`, `pcm_arena.rs`, `synth.rs`, `resample.rs`, `music_stream.rs`, `music_player.rs`, `spatial.rs`, `spatializer.rs` (new), and additions to `commands.rs` and `no_alloc.rs`. Goldens recorded on first run: `PCM_ARENA_GOLDEN`, `WHOOSH_GOLDEN`, `CRACK_GOLDEN`, `SAW_LOOP_GOLDEN`. Part A's goldens are unchanged by design (a voice at rate 1 with no low-pass renders part A's samples), but they too have never been recorded.
