@@ -260,3 +260,225 @@ fn the_safe_area_reaches_the_games_viewport_and_survives_a_resize() {
         &fit(FIT, 1920, 1080).with_safe_area((1920, 1080), notch)
     );
 }
+
+// The input hook and on-screen controls (track G, M2; `DECISIONS.md`, 2026-11-11, "Track G,
+// M2 on-screen controls as built": the game trait gains one optional method that receives
+// each input event; a game with touch controls owns them and feeds events through them, and
+// the host flushes the controls before each step).
+
+use engine_platform::input::touch::{
+    Area, ButtonSpec, Claim, Place, TouchConfig, TouchControls, TouchLayout,
+};
+use engine_platform::input::{MouseButton, PointerKind};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Touch {
+    /// On the on-screen button.
+    Fire,
+    /// Any finger the controls leave to the world.
+    Poke,
+}
+
+const FIRE: u32 = 1;
+
+/// A game with one on-screen button, Fire, 100 points square in the view's bottom-right
+/// corner (860..960, 440..540). It records every event its hook is given, and each step's
+/// Fire and Poke.
+struct Thumbs {
+    controls: TouchControls,
+    seen: Vec<InputEvent>,
+    steps: Vec<(ButtonState, bool)>,
+    /// Clears the controls' layout during this step (counted from 1), with no event after.
+    clear_at: Option<usize>,
+}
+
+use engine_platform::input::ButtonState;
+
+impl Thumbs {
+    fn new() -> Thumbs {
+        let mut controls = TouchControls::new(TouchConfig::new(1.0 / 60.0));
+        let view = Area::new(0.0, 0.0, 960.0, 540.0);
+        controls.set_view(view, view);
+        controls.add_layout(
+            "play",
+            TouchLayout::new().button(ButtonSpec::new(
+                FIRE,
+                Place::new((1.0, 1.0), (0.0, 0.0)),
+                (100.0, 100.0),
+            )),
+        );
+        controls.set_layout("play");
+        Thumbs {
+            controls,
+            seen: Vec::new(),
+            steps: Vec::new(),
+            clear_at: None,
+        }
+    }
+}
+
+impl Game for Thumbs {
+    type Action = Touch;
+
+    fn config(&self) -> Config {
+        Config {
+            title: "thumbs".into(),
+            rate_hz: 60,
+            max_frame_ns: 250 * MS,
+            max_steps: 8,
+            fit: FIT,
+            wheel_line_px: 40.0,
+            graphics: GraphicsConfig::default(),
+        }
+    }
+
+    fn bind(&self, map: &mut ActionMap<Touch>) {
+        map.bind_button(Touch::Fire, Button::Virtual(FIRE));
+        map.bind_button(Touch::Poke, Button::Touch);
+    }
+
+    fn input(&mut self, event: InputEvent, map: &mut ActionMap<Touch>) {
+        self.seen.push(event);
+        self.controls.feed(event, map);
+    }
+
+    fn touch_controls(&mut self) -> Option<&mut TouchControls> {
+        Some(&mut self.controls)
+    }
+
+    fn step(&mut self, input: &InputFrame<Touch>) {
+        self.steps
+            .push((input.button(Touch::Fire), input.held(Touch::Poke)));
+        self.controls.step();
+        if self.clear_at == Some(self.steps.len()) {
+            self.controls.clear_layout();
+        }
+    }
+
+    fn draw(&mut self, _alpha: f64, _viewport: &Viewport) {}
+
+    fn focus_changed(&mut self, _focused: bool) {}
+}
+
+fn thumbs() -> (Runner<Thumbs, FakeClock>, FakeClock) {
+    let clock = FakeClock::new(1_000 * MS);
+    let mut runner = Runner::new(Thumbs::new(), clock.clone(), 1920, 1080);
+    runner.frame();
+    (runner, clock)
+}
+
+fn finger_down(id: u64, x: f64, y: f64) -> InputEvent {
+    InputEvent::PointerDown {
+        id,
+        kind: PointerKind::Touch,
+        button: MouseButton::Left,
+        x,
+        y,
+    }
+}
+
+fn finger_up(id: u64, x: f64, y: f64) -> InputEvent {
+    InputEvent::PointerUp {
+        id,
+        kind: PointerKind::Touch,
+        button: MouseButton::Left,
+        x,
+        y,
+    }
+}
+
+const FIRE_PRESSED: ButtonState = ButtonState {
+    held: true,
+    presses: 1,
+    releases: 0,
+};
+const FIRE_HELD: ButtonState = ButtonState {
+    held: true,
+    presses: 0,
+    releases: 0,
+};
+const FIRE_RELEASED: ButtonState = ButtonState {
+    held: false,
+    presses: 0,
+    releases: 1,
+};
+
+#[test]
+fn a_game_is_given_each_event_on_its_way_to_the_map() {
+    let (mut r, clock) = thumbs();
+    let events = [
+        space_down(),
+        finger_down(1, 900.0, 500.0),
+        finger_down(2, 100.0, 100.0),
+    ];
+    for event in events {
+        r.handle(event);
+    }
+    assert_eq!(r.game().seen, events, "every event, in order");
+    clock.advance(STEP_NS);
+    r.frame();
+    // The game's controls took the first finger and left the second to the world.
+    assert_eq!(r.game().steps, [(FIRE_PRESSED, true)]);
+    assert_eq!(r.game().controls.claim(1), Some(Claim::Button(FIRE)));
+    assert_eq!(r.game().controls.claim(2), Some(Claim::World));
+    r.handle(finger_up(1, 900.0, 500.0));
+    clock.advance(STEP_NS);
+    r.frame();
+    assert_eq!(r.game().steps[1], (FIRE_RELEASED, true));
+}
+
+#[test]
+fn losing_focus_goes_through_the_games_hook_too() {
+    let (mut r, clock) = thumbs();
+    r.handle(finger_down(1, 900.0, 500.0));
+    clock.advance(STEP_NS);
+    r.frame();
+    r.set_focused(false);
+    assert_eq!(r.game().seen.last(), Some(&InputEvent::FocusLost));
+    assert_eq!(
+        r.game().controls.claim(1),
+        Some(Claim::Dropped),
+        "so the controls let go with the map"
+    );
+    r.set_focused(true);
+    clock.advance(STEP_NS);
+    r.frame();
+    clock.advance(STEP_NS);
+    r.frame();
+    assert_eq!(r.game().steps.last(), Some(&(FIRE_RELEASED, false)));
+}
+
+#[test]
+fn the_host_flushes_the_games_controls_before_each_step() {
+    let (mut r, clock) = thumbs();
+    r.game_mut().clear_at = Some(2);
+    r.handle(finger_down(1, 900.0, 500.0));
+    // Three steps with no further event. During the second the game drops its layout, which
+    // leaves Fire's release waiting inside the controls; the third step's frame has it.
+    for _ in 0..3 {
+        clock.advance(STEP_NS);
+        r.frame();
+    }
+    assert_eq!(
+        r.game().steps,
+        [
+            (FIRE_PRESSED, false),
+            (FIRE_HELD, false),
+            (FIRE_RELEASED, false)
+        ]
+    );
+}
+
+#[test]
+fn several_steps_in_one_frame_are_each_flushed() {
+    let (mut r, clock) = thumbs();
+    r.game_mut().clear_at = Some(1);
+    r.handle(finger_down(1, 900.0, 500.0));
+    clock.advance(2 * STEP_NS);
+    assert_eq!(r.frame().steps, 2);
+    assert_eq!(
+        r.game().steps,
+        [(FIRE_PRESSED, false), (FIRE_RELEASED, false)],
+        "the release made in the first step reaches the second, in the same frame"
+    );
+}

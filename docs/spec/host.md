@@ -7,6 +7,8 @@ Runs a game in a native window or a browser canvas: the fixed-step loop, input a
 - A game implements `Game`:
     - `config()`: its title, step rate, stall caps, `Fit`, wheel line size and `graphics` (`GraphicsConfig`: MSAA samples, default 4; quality factor, default 1; an optional dynamic-resolution budget in milliseconds; vsync, default on; bar color, default black; `hdr`, default on, used where the device can render it).
     - `bind(&mut ActionMap)`: its action bindings, applied once.
+    - `input(event, &mut ActionMap)` (track G, M2; **Decided** 2026-11-11, `DECISIONS.md`, "Track G, M2 on-screen controls as built"): optional. Every input event comes through it on its way to the action map, focus loss included; the default passes it straight on, as the host itself used to. A game with on-screen touch controls owns them and feeds the event through them (`controls.feed(event, map)`).
+    - `touch_controls()`: optional; the game's `TouchControls`, which the host flushes before each step (see the runner).
     - `step(&InputFrame)`: one fixed step.
     - `draw(alpha, &Viewport)`: called each frame before the host renders, for anything that isn't the scene.
     - `scene()`: the `Scene` the host renders (default none, which draws just the clear color). `clear_color()`: default black.
@@ -22,13 +24,18 @@ Runs a game in a native window or a browser canvas: the fixed-step loop, input a
 
 The loop's logic without a window, generic over a `Clock`, so tests run it with the test kit's `FakeClock`:
 
-- **`frame()`** reads the clock, runs the due steps (each with `ActionMap::take_step()`), then draws.
-- **`handle(InputEvent)`** feeds input, and `resize(w, h)` refits the viewport.
-- **`set_focused(false)`** pauses the `Pacer`, sends `FocusLost` to the action map (releasing everything), and tells the game. Frames keep drawing. `set_focused(true)` resumes without catching up and tells the game. Repeats are ignored.
+- **`frame()`** reads the clock, runs the due steps (each with `ActionMap::take_step()`), then draws. Before each step's input is taken it flushes the game's on-screen controls into the action map (`Game::touch_controls`, `TouchControls::flush_into`), so a release the controls made between events (a layout switch, the game turning them off) is in that step's frame. **Decided** 2026-11-11 (same row): the host flushes the controls before each step.
+- **`handle(InputEvent)`** gives the event to `Game::input`, which by default hands it to the action map, and `resize(w, h)` refits the viewport.
+- **`set_focused(false)`** pauses the `Pacer`, sends `FocusLost` through `Game::input` to the action map (releasing everything, the game's controls too), and tells the game. Frames keep drawing. `set_focused(true)` resumes without catching up and tells the game. Repeats are ignored.
 - **`set_safe_area(SafeArea)`** (track G, M1): the window host reads `Window::safe_area()` each frame (winit sends no event when it changes), scaled like the surface on the web, and the runner keeps it through resizes in the viewport it fits (`Viewport::safe`). The example pages use `viewport-fit=cover` so the page fills the display and the insets apply (`tests/pages.rs`).
 - **`after_present()`** calls the game's `after_present`.
 
-Tests: `tests/runner.rs`.
+Mine, not asked (M2 host wiring):
+- **A second optional method, `touch_controls()`,** is how the host reaches controls the game owns, to flush them. The decision names one method (the event hook) and says the host flushes; the host can't flush what it can't reach. The alternative would be a flush hook the game implements itself.
+- **Focus loss goes through the hook** like any event, so the controls let go together with the map.
+- **The flush runs before every step,** so with several steps in one frame a release made in one step is in the next step's frame.
+
+Tests: `tests/runner.rs` (the cases from `a_game_is_given_each_event_on_its_way_to_the_map` on are M2's, written first and not run).
 
 ## Translation (`translate`)
 

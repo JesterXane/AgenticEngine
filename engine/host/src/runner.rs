@@ -100,8 +100,10 @@ impl<G: Game, C: Clock> Runner<G, C> {
         self.viewport = fit(self.config.fit, w, h).with_safe_area(self.surface, self.safe_area);
     }
 
+    /// One input event: the game passes it to the action map, through its on-screen controls
+    /// if it has any ([`Game::input`]).
     pub fn handle(&mut self, event: InputEvent) {
-        self.map.handle(event);
+        self.game.input(event, &mut self.map);
     }
 
     pub fn is_focused(&self) -> bool {
@@ -119,7 +121,7 @@ impl<G: Game, C: Clock> Runner<G, C> {
             self.pacer.resume();
         } else {
             self.pacer.pause();
-            self.map.handle(InputEvent::FocusLost);
+            self.game.input(InputEvent::FocusLost, &mut self.map);
         }
         self.game.focus_changed(focused);
         #[cfg(not(target_arch = "wasm32"))]
@@ -137,6 +139,10 @@ impl<G: Game, C: Clock> Runner<G, C> {
     pub fn frame(&mut self) -> Frame {
         let frame = self.pacer.frame(self.clock.now_ns());
         for _ in 0..frame.steps {
+            // Whatever the game's on-screen controls released since the last event.
+            if let Some(controls) = self.game.touch_controls() {
+                controls.flush_into(&mut self.map);
+            }
             let input = self.map.take_step();
             self.game.step(&input);
         }
