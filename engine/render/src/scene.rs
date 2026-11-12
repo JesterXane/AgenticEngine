@@ -633,6 +633,8 @@ pub struct Scene {
     screen_flash_current: ScreenFlash,
     gi_layers: Vec<crate::gi::GiLayers>,
     sorting: Vec<LayerSort>,
+    /// Whether the camera's own motion is left out of motion blur (track G, M5-Q13 B).
+    object_motion_only: bool,
 }
 
 impl Default for Scene {
@@ -663,6 +665,7 @@ impl Default for Scene {
             screen_flash_current: ScreenFlash::OFF,
             gi_layers: Vec::new(),
             sorting: Vec::new(),
+            object_motion_only: false,
         }
     }
 }
@@ -1150,6 +1153,18 @@ impl Scene {
         Ok(())
     }
 
+    /// Object-only motion blur (track G, M5-Q13 B; a scene setting, off by default): with it on,
+    /// both steps are seen through the current step's view, so the camera's turn, walk or pan
+    /// adds no motion and only things that move blur. Not blended.
+    pub fn set_object_motion_only(&mut self, on: bool) {
+        self.object_motion_only = on;
+    }
+
+    /// Whether only objects' motion blurs ([`Scene::set_object_motion_only`]).
+    pub fn object_motion_only(&self) -> bool {
+        self.object_motion_only
+    }
+
     /// The motion blur settings (off unless set; native tier only).
     pub fn motion_blur(&self) -> MotionBlur {
         self.motion_current
@@ -1470,12 +1485,19 @@ impl Scene {
         };
         let time = f64::lerp(&self.time_previous, &self.time_current, alpha);
         let real_time = f64::lerp(&self.real_time_previous, &self.real_time_current, alpha);
+        // The step views motion is measured through: with object-only motion, the current one at
+        // both steps (M5 step 8).
+        let previous = if self.object_motion_only {
+            self.view_current
+        } else {
+            self.view_previous
+        };
         Frame {
             world: self.pass_frame(
                 Pass::World,
                 view.matrix(viewport),
                 (
-                    self.view_previous.matrix(viewport),
+                    previous.matrix(viewport),
                     self.view_current.matrix(viewport),
                 ),
                 alpha,
@@ -1491,7 +1513,7 @@ impl Scene {
                 None,
             ),
             view,
-            views: (self.view_previous, self.view_current),
+            views: (previous, self.view_current),
             time,
             real_time,
             bloom: Bloom::lerp(&self.bloom_previous, &self.bloom_current, alpha),

@@ -931,3 +931,124 @@ fn projection_under_m4_s_distance_is_where_billboard_z_draws() {
     close(at.1, screen.1, "y");
     close(ahead, 450.0, "300 in front plus 150 behind");
 }
+
+// Step 8: object-only motion blur (M5-Q13 B, a scene setting).
+
+use engine_render::batch::{Region, batch};
+
+/// Each split item's step motion on screen at its origin: its current place through the current
+/// step's view less its previous place through the previous step's (what the instance carries).
+fn motions(scene: &Scene, groups: &[LayerGroup]) -> Vec<(f64, f64)> {
+    let frame = scene.frame(0.5, VIEWPORT);
+    let mut out = Vec::new();
+    for part in split(&frame, groups, VIEWPORT) {
+        let (before, after) = part.frame.world.views;
+        for item in &part.frame.world.items {
+            let a = before.then_local(item.previous).apply((0.0, 0.0));
+            let b = after.then_local(item.current).apply((0.0, 0.0));
+            out.push((b.0 - a.0, b.1 - a.1));
+        }
+    }
+    out
+}
+
+/// A scene with a still sprite in a billboard group and one in a flat group, the eye turning and
+/// walking between two steps.
+fn turning(objects_only: bool) -> Scene {
+    let mut scene = Scene::new();
+    let tree = scene.add(Pass::World, None, 0, sprite(), Transform::at(20.0, 0.0));
+    scene.teleport_z(tree, Some(80.0)).unwrap();
+    scene.add(Pass::World, None, 1, sprite(), Transform::at(-30.0, 5.0));
+    scene.set_object_motion_only(objects_only);
+    let eye = Eye::new(-100.0, 500.0);
+    scene.teleport_view(looking((0.0, 0.0), eye));
+    scene.begin_step();
+    scene.set_view(looking(
+        (3.0, 0.0),
+        Eye {
+            yaw: 0.1,
+            depth: -90.0,
+            ..eye
+        },
+    ));
+    scene
+}
+
+fn turning_groups() -> Vec<LayerGroup> {
+    validate(&[billboard(0..=0, 0.0), deep(1..=1, 50.0)]).unwrap()
+}
+
+#[test]
+fn object_only_motion_is_off_by_default() {
+    assert!(!Scene::new().object_motion_only());
+    // Off, the camera's turn and walk move still things on screen, as before.
+    let moved = motions(&turning(false), &turning_groups());
+    assert_eq!(moved.len(), 2);
+    for (dx, _) in &moved {
+        assert!(dx.abs() > 1.0, "{moved:?}");
+    }
+}
+
+#[test]
+fn a_turn_gives_no_motion_to_still_nodes_when_only_objects_blur() {
+    let scene = turning(true);
+    assert!(scene.object_motion_only());
+    for (dx, dy) in motions(&scene, &turning_groups()) {
+        close(dx, 0.0, "across");
+        close(dy, 0.0, "down");
+    }
+    // Both steps are seen through the current view.
+    let frame = scene.frame(0.5, VIEWPORT);
+    assert_eq!(frame.views.0, frame.views.1);
+    assert_eq!(frame.world.views.0, frame.world.views.1);
+}
+
+#[test]
+fn a_moving_node_keeps_its_own_motion_when_only_objects_blur() {
+    let mut scene = Scene::new();
+    let arrow = scene.add(Pass::World, None, 0, sprite(), Transform::at(0.0, 0.0));
+    scene.teleport_z(arrow, Some(100.0)).unwrap();
+    scene.set_object_motion_only(true);
+    let eye = Eye::new(-100.0, 500.0);
+    scene.teleport_view(looking((0.0, 0.0), eye));
+    scene.begin_step();
+    // The arrow flies 10 to the right while the eye turns.
+    scene.set_transform(arrow, Transform::at(10.0, 0.0));
+    let turned = Eye { yaw: 0.2, ..eye };
+    scene.set_view(looking((0.0, 0.0), turned));
+    let moved = motions(&scene, &validate(&[billboard(0..=0, 0.0)]).unwrap());
+    // Its motion is where it is now less where it was, both through the turned eye.
+    let expected = pinhole((0.0, 0.0), turned, (10.0, 0.0), 100.0).0.0
+        - pinhole((0.0, 0.0), turned, (0.0, 0.0), 100.0).0.0;
+    close(moved[0].0, expected, "across");
+    assert!(moved[0].0 > 1.0);
+}
+
+#[test]
+fn a_camera_pan_gives_no_motion_to_still_nodes_when_only_objects_blur() {
+    // Not only first person: a flat camera's pan is the camera's motion too.
+    let mut scene = Scene::new();
+    scene.add(Pass::World, None, 0, sprite(), Transform::at(5.0, 5.0));
+    scene.set_object_motion_only(true);
+    scene.teleport_view(View::new((0.0, 0.0), 2.0));
+    scene.begin_step();
+    scene.set_view(View::new((40.0, 0.0), 2.0));
+    let frame = scene.frame(0.5, VIEWPORT);
+    let region = |_: TextureId| {
+        Some(Region {
+            page: 0,
+            origin: (0.0, 0.0),
+            page_size: (64.0, 64.0),
+            normal: false,
+            height: false,
+            nearest: false,
+        })
+    };
+    let batches = batch(&frame, region, |_| true, |_, _| None);
+    assert!(batches.instances.iter().all(|i| i.motion == [0.0; 6]));
+    // Turned off again, the pan moves it.
+    scene.set_object_motion_only(false);
+    let frame = scene.frame(0.5, VIEWPORT);
+    let batches = batch(&frame, region, |_| true, |_, _| None);
+    assert!(batches.instances.iter().any(|i| i.motion != [0.0; 6]));
+}
