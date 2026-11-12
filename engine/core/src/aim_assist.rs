@@ -17,7 +17,7 @@
 //! Everything is a pure function of its arguments and uses engine maths only, so the same
 //! inputs give the same result on a build every time.
 
-use crate::first_person::EyePose;
+use crate::first_person::{EyePose, Look};
 use crate::math::atan2;
 use crate::state_hash::{StateHash, StateHasher};
 use crate::vec::{Vec2, Vec3};
@@ -304,4 +304,142 @@ pub fn choose_target<K: Copy + Ord>(
         }
     }
     chosen
+}
+
+/// One source's look input for a step, before the sources are added together (M10-Q6 B): the
+/// game binds mouse look, touch look and the pad stick as separate actions and passes each with
+/// its class. The units are [`Look::apply`]'s: `delta` in logical pixels (y down), `stick` a
+/// stick's value (up negative).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LookSource {
+    pub class: AssistClass,
+    pub delta: (f64, f64),
+    pub stick: (f64, f64),
+    /// Whether this device's move input is non-zero this step: moving counts as steering for
+    /// magnetism (M10-Q4 b), as Halo 1's does.
+    pub moving: bool,
+}
+
+impl LookSource {
+    /// A delta source (mouse or touch look), not moving.
+    pub const fn delta(class: AssistClass, delta: (f64, f64)) -> Self {
+        LookSource {
+            class,
+            delta,
+            stick: (0.0, 0.0),
+            moving: false,
+        }
+    }
+
+    /// A stick source (a pad), not moving.
+    pub const fn stick(class: AssistClass, stick: (f64, f64)) -> Self {
+        LookSource {
+            class,
+            delta: (0.0, 0.0),
+            stick,
+            moving: false,
+        }
+    }
+
+    /// Whether the player is steering with it: any look input, or moving.
+    pub fn steering(&self) -> bool {
+        self.moving
+            || self.delta.0 != 0.0
+            || self.delta.1 != 0.0
+            || self.stick.0 != 0.0
+            || self.stick.1 != 0.0
+    }
+
+    /// The turn and rise this input gives through `look`, in radians, as [`Look::apply`] works
+    /// them out (inversion included), before limits.
+    fn turn(&self, look: &Look, dt: f64) -> Vec2 {
+        let turn = self.delta.0 * look.mouse + self.stick.0 * look.stick * dt;
+        let rise = 0.0 - (self.delta.1 * look.mouse + self.stick.1 * look.stick * dt);
+        Vec2::new(turn, if look.invert_y { 0.0 - rise } else { rise })
+    }
+
+    /// The same input scaled by `scale`.
+    fn scaled(self, scale: f64) -> Self {
+        LookSource {
+            delta: (self.delta.0 * scale, self.delta.1 * scale),
+            stick: (self.stick.0 * scale, self.stick.1 * scale),
+            ..self
+        }
+    }
+}
+
+/// The game's tuned strength of each kind of assist for one class (M10-Q2: each kind its own
+/// strength, 0 turning it off). The player's 0-to-1 strength for the class multiplies them all.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClassTuning {
+    /// Slowdown: the share of look input taken away on the target, 0 to 1 (M10-Q4). Touch never
+    /// gets slowdown (decided), whatever this says.
+    pub slowdown: f64,
+    /// The share of the slowdown kept when steering straight away from the target, 0 to 1;
+    /// steering across keeps all of it, and between the two it eases in a straight line.
+    pub away: f64,
+    /// Magnetism's adhesion: the share of the target's own turn across the view that the view
+    /// follows while the player steers, 0 to 1.
+    pub magnetism: f64,
+    /// Magnetism's pull: the share of the way to the target the view drifts each second while
+    /// the player steers.
+    pub pull: f64,
+    /// Shot bending: the share of the weapon's bend cone this class gets, 0 to 1.
+    pub bending: f64,
+}
+
+impl ClassTuning {
+    /// No assist of any kind.
+    pub const OFF: ClassTuning = ClassTuning {
+        slowdown: 0.0,
+        away: 0.0,
+        magnetism: 0.0,
+        pull: 0.0,
+        bending: 0.0,
+    };
+}
+
+/// Slowdown on one source (step 3): near `target` its input is scaled by `1 - slowdown ×
+/// strength × weight`, the share easing in across the window ([`AimTarget::weight`]) and
+/// letting go as the input turns away from the target ([`ClassTuning::away`]). `strength` is
+/// the player's for the source's class, 0 to 1.
+///
+/// Pads and the mouse get slowdown; touch and [`AssistClass::None`] never do. Whenever nothing
+/// would change (no target, strength or slowdown 0, a still input) the source comes back
+/// exactly as given, bit for bit.
+pub fn slow<K>(
+    look: &Look,
+    source: LookSource,
+    dt: f64,
+    target: Option<&AimTarget<K>>,
+    tuning: &ClassTuning,
+    strength: f64,
+) -> LookSource {
+    if !matches!(source.class, AssistClass::Pad | AssistClass::Mouse) {
+        return source;
+    }
+    let Some(target) = target else {
+        return source;
+    };
+    let u = source.turn(look, dt);
+    if u == Vec2::ZERO {
+        return source;
+    }
+    let o = target.offset;
+    let lengths = u.length() * o.length();
+    let let_go = if lengths > 0.0 && lengths.is_finite() {
+        let c = (u.dot(o) / lengths).clamp(-1.0, 1.0);
+        if c < 0.0 {
+            1.0 + c * (1.0 - tuning.away)
+        } else {
+            1.0
+        }
+    } else {
+        1.0
+    };
+    let amount = (tuning.slowdown * strength * target.weight() * let_go).min(1.0);
+    if amount.is_nan() || amount <= 0.0 {
+        return source;
+    }
+    source.scaled(1.0 - amount)
 }

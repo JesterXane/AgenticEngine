@@ -244,6 +244,17 @@ Mine, not asked (step 1):
 
 Tests: `tests/aim_assist.rs` (step 1: the new candidate; dead ahead at full closeness; the window's edges and ramp; shrinking with distance and its floor; the range fade; the smallest angle; ties by priority then key; hidden ones; at the eye or behind; no candidates clears the state; order doesn't matter, 200 seeded cases; stickiness holds and lets go; `held`; the offset, across the half turn; the state's hash; the window's check).
 
+### Step 3: slowdown (M10-Q4, Q6 B)
+
+- **`LookSource { class, delta, stick, moving }`**: one source's look input for the step, in `Look::apply`'s units, before the sources are added (`LookSource::delta(class, delta)`, `LookSource::stick(class, stick)`). `moving` says the same device's move input is non-zero. `steering()`: any look input, or moving.
+- **`ClassTuning { slowdown, away, magnetism, pull, bending }`**: the game's tuned strength of each kind for one class (Q2: each kind its own strength, 0 off); `ClassTuning::OFF` is all zero.
+- **`slow(&look, source, dt, target, &tuning, strength) -> LookSource`**: near the target the source's input is scaled by `1 − slowdown × strength × weight × let-go`, capped at a full stop. `weight` is the target's closeness times its reach, so it eases in across the window (Q4 b). The let-go is 1 while the input's turn (worked out as `Look::apply` does, inversion included) points toward or across the target, falling in a straight line in the cosine to `away` when it points straight away (Q4 b). Pads and the mouse are slowed; touch and `None` never are (Q6: touch gets no slowdown).
+- **Bit for bit:** with no target, strength 0, slowdown 0, a still input, or a class without slowdown, the source comes back exactly as given.
+
+Mine, not asked (step 3): the let-go's straight line in the cosine of the angle between the input's turn and the offset; slowdown scaling the source's own units (so `Look::apply` is unchanged); the mouse class slowed like a pad when the player turns mouse assist on (see the open question in the module's report: which kinds the mouse gets).
+
+Tests: `tests/aim_look.rs` (step 3: the sources; `OFF`; no target untouched; the full slowdown on the target, for a stick and a delta; easing in by closeness, strength and reach; letting go away, across and between; inversion; strength 0, `None`, touch, the mouse off and no slowdown untouched bit for bit; a still input).
+
 ## Animation (`animation`)
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation" (M6).
