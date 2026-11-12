@@ -49,6 +49,9 @@ pub fn quadrants() -> Image {
     Image::new((64, 64), rgba).unwrap()
 }
 
+/// Mid grey: 188 in sRGB is about 0.5 in linear light, which a detail texture's doubling cancels.
+pub const MID_GREY: [u8; 4] = [188, 188, 188, 255];
+
 /// A 4-texel square of one colour.
 pub fn solid(color: [u8; 4]) -> Image {
     Image::new((4, 4), color.repeat(16)).unwrap()
@@ -142,12 +145,14 @@ pub fn check_horizon(rgba: &[u8], view: &View, color: [u8; 4], slack: u32) -> Re
 }
 
 /// The quadrant colour the floor shows at a hit, or none within 4 units (8 texels) of a quadrant's
-/// edge, where filtering mixes two.
+/// edge, where filtering mixes two. The quadrants are its detail texture's where it has one (on a
+/// mid-grey ground texture, which the detail's doubling cancels), else its own.
 pub fn quadrant_at(ground: &Ground, x: f64, depth: f64) -> Option<[u8; 4]> {
-    let u = (x - ground.x.0) / ground.tile.0;
-    let v = (ground.depth.1 - depth) / ground.tile.1;
+    let tile = ground.detail.map_or(ground.tile, |d| d.tile);
+    let u = (x - ground.x.0) / tile.0;
+    let v = (ground.depth.1 - depth) / tile.1;
     let (fu, fv) = (u - u.floor(), v - v.floor());
-    let margin = 4.0 / ground.tile.0;
+    let margin = 4.0 / tile.0;
     let clear = |f: f64| (f - 0.5).abs() > margin && f > margin && f < 1.0 - margin;
     if !(clear(fu) && clear(fv)) {
         return None;

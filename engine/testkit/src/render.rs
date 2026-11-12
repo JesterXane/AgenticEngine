@@ -46,8 +46,14 @@ fn describe_pass(name: &str, pass: &PassFrame, lines: &mut Vec<String>) {
         // rectangle, plane and tile instead. A ground node draws only its ground.
         if let Some(draw) = &item.ground {
             let g = draw.ground;
+            let detail = g.detail.map_or(String::new(), |d| {
+                format!(
+                    ", detail texture {} tiles {:.2} by {:.2}",
+                    d.texture.0, d.tile.0, d.tile.1
+                )
+            });
             lines.push(format!(
-                "{name} layer {}: ground texture {} over x {:.2} to {:.2}, depth {:.2} to {:.2} at y {:.2}, tiles {:.2} by {:.2}{}",
+                "{name} layer {}: ground texture {} over x {:.2} to {:.2}, depth {:.2} to {:.2} at y {:.2}, tiles {:.2} by {:.2}{detail}{}",
                 item.layer,
                 g.texture.0,
                 g.x.0,

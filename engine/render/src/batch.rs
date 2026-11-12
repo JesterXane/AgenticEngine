@@ -338,8 +338,12 @@ pub enum Source {
     Particles(u32),
     /// Glint sprites ([`crate::glint`]), in [`Batches::glint_instances`].
     Glints,
-    /// A projective ground on its texture ([`crate::ground`]), in [`Batches::ground_instances`].
-    Ground(crate::ground::GroundTextureId),
+    /// A projective ground on its texture and detail texture ([`crate::ground`]), in
+    /// [`Batches::ground_instances`].
+    Ground {
+        texture: crate::ground::GroundTextureId,
+        detail: Option<crate::ground::GroundTextureId>,
+    },
 }
 
 /// The smallest a particle draws in GI's inject pass, in GI texels, so a glowing one doesn't ring
@@ -743,7 +747,7 @@ impl Batches {
                 Source::Halo => bases.5,
                 Source::Particles(_) => bases.6,
                 Source::Glints => bases.7,
-                Source::Ground(_) => bases.8,
+                Source::Ground { .. } => bases.8,
             };
             draw.instances = draw.instances.start + base..draw.instances.end + base;
             draw
@@ -1161,7 +1165,12 @@ fn batch_items<'a>(
                 if let Some(instance) = drawn {
                     let n = out.ground_instances.len() as u32;
                     out.ground_instances.push(instance);
-                    push_draw(&mut out.draws, Source::Ground(ground.ground.texture), n);
+                    let g = &ground.ground;
+                    let source = Source::Ground {
+                        texture: g.texture,
+                        detail: g.detail.map(|d| d.texture),
+                    };
+                    push_draw(&mut out.draws, source, n);
                 }
                 continue;
             }

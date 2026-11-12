@@ -49,6 +49,19 @@ pub struct Ground {
     pub tile: (f64, f64),
     /// Multiplies the texture (linear, premultiplied).
     pub tint: Color,
+    /// A second texture multiplied in, tiling finer for the ground near the eye; none by default.
+    pub detail: Option<GroundDetail>,
+}
+
+/// A ground's detail texture (`DECISIONS.md`, 2026-11-12, "Track G, M5 step 6, the projective ground
+/// as built": an optional detail texture multiplied in): `texture` repeating every `tile` world
+/// units from the same far-left corner, multiplying the ground's own colour by twice its own, so a
+/// mid grey (0.5 in linear light) leaves it as it is, as the prototype's detail did. Its alpha is
+/// unused. A detail texture that isn't added counts as mid grey.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundDetail {
+    pub texture: GroundTextureId,
+    pub tile: (f64, f64),
 }
 
 impl Ground {
@@ -66,6 +79,7 @@ impl Ground {
             y: 0.0,
             tile,
             tint: Color::WHITE,
+            detail: None,
         }
     }
 
@@ -92,6 +106,14 @@ impl Ground {
         let t = self.tint;
         if ![t.r, t.g, t.b, t.a].iter().all(|c| c.is_finite()) {
             return Err(format!("a ground's tint must be finite, not {t:?}"));
+        }
+        if let Some(GroundDetail { tile: (a, b), .. }) = self.detail
+            && !(a.is_finite() && b.is_finite() && a > 0.0 && b > 0.0)
+        {
+            return Err(format!(
+                "a ground's detail tile must be above 0 and finite, not {:?}",
+                (a, b)
+            ));
         }
         Ok(())
     }
@@ -172,8 +194,8 @@ pub fn horizon_row(view: &View, column: f64, viewport: (f64, f64)) -> Option<f64
     Some(viewport.1 / 2.0 + oy)
 }
 
-/// The size of one ground instance in the vertex buffer: 13 four-float attributes.
-pub const GROUND_INSTANCE_BYTES: u64 = 208;
+/// The size of one ground instance in the vertex buffer: 14 four-float attributes.
+pub const GROUND_INSTANCE_BYTES: u64 = 224;
 
 /// An eye at one step, for the ground's motion: its x, y, depth and focal length; sin yaw, cos
 /// yaw, tan pitch and the roll's cos; and the roll's sin.
@@ -200,6 +222,9 @@ pub struct GroundInstance {
     pub area: [f32; 4],
     /// World units a repeat, across and in depth.
     pub tile: [f32; 2],
+    /// Detail repeats per repeat of the ground's own texture, across and in depth (its tile over the
+    /// detail's); 0 without detail.
+    pub detail: [f32; 2],
     /// Linear, premultiplied.
     pub tint: [f32; 4],
     /// The layer's fog colour and desaturation (+ 2 where it takes GI's light), as sprites carry
@@ -217,7 +242,7 @@ pub struct GroundInstance {
 impl GroundInstance {
     /// The vertex-buffer bytes, little-endian f32, in the shader's attribute order: eye, look,
     /// roll, area, tint, fog, fog depth, light, the previous eye and look, the current eye and
-    /// look, then the two steps' roll sins and the tile.
+    /// look, the two steps' roll sins and the tile, then the detail's repeats.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(GROUND_INSTANCE_BYTES as usize);
         self.write(&mut bytes);
@@ -245,6 +270,7 @@ impl GroundInstance {
             &self.current.eye,
             &self.current.look,
             &more,
+            &[self.detail[0], self.detail[1], 0.0, 0.0],
         ];
         for v in fields.into_iter().flatten() {
             bytes.extend(v.to_le_bytes());
@@ -328,6 +354,9 @@ pub(crate) fn instance(
             g.depth.1 as f32,
         ],
         tile: [g.tile.0 as f32, g.tile.1 as f32],
+        detail: g.detail.map_or([0.0; 2], |d| {
+            [(g.tile.0 / d.tile.0) as f32, (g.tile.1 / d.tile.1) as f32]
+        }),
         tint: [t.r, t.g, t.b, t.a],
         fog: if fog.is_some() { fog_fields } else { [0.0; 4] },
         fog_depth,
@@ -349,6 +378,8 @@ struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>,
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var ground_texture: texture_2d<f32>;
 @group(1) @binding(1) var ground_sampler: sampler;
+// The detail texture, or a mid-grey texel (0.5, exactly) where the ground has none.
+@group(1) @binding(2) var detail_texture: texture_2d<f32>;
 
 struct Instance {
     @location(0) eye: vec4<f32>,
@@ -364,10 +395,13 @@ struct Instance {
     @location(10) current_eye: vec4<f32>,
     @location(11) current_look: vec4<f32>,
     @location(12) more: vec4<f32>,
+    @location(13) detail: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
-    @location(0) logical: vec2<f32>,
+    // The logical position, then the detail's repeats per ground repeat (the same at every corner,
+    // so it needs no location of its own: WebGL2 has 15).
+    @location(0) logical: vec4<f32>,
     @location(1) @interpolate(flat) eye: vec4<f32>,
     @location(2) @interpolate(flat) look: vec4<f32>,
     @location(3) @interpolate(flat) roll: vec4<f32>,
@@ -388,7 +422,7 @@ struct Out {
     let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
     var out: Out;
     out.position = vec4(corner.x * 2.0 - 1.0, 1.0 - corner.y * 2.0, 0.0, 1.0);
-    out.logical = corner * globals.viewport;
+    out.logical = vec4(corner * globals.viewport, i.detail.xy);
     out.eye = i.eye;
     out.look = i.look;
     out.roll = i.roll;
@@ -410,7 +444,7 @@ struct Out {
 // (it grows the viewport by the same margin on every side).
 fn ground_hit(in: Out) -> vec3<f32> {
     let f = in.eye.w;
-    let o = in.logical - globals.viewport * 0.5;
+    let o = in.logical.xy - globals.viewport * 0.5;
     let rc = in.roll.x;
     let rs = in.roll.y;
     let x = rc * o.x - rs * o.y;
@@ -447,7 +481,11 @@ fn ground_color(in: Out) -> vec4<f32> {
     let inside = min(min(at.x - in.area.x, in.area.z - at.x), min(at.y - in.area.y, in.area.w - at.y));
     let edge = select(-1.0, inside, found);
     let width = fwidth(edge);
-    let texel = textureSampleGrad(ground_texture, ground_sampler, uv, dpdx(uv), dpdy(uv));
+    let own = textureSampleGrad(ground_texture, ground_sampler, uv, dpdx(uv), dpdy(uv));
+    // The detail from the same corner, multiplying by twice its own (mid grey keeps the ground).
+    let fine = uv * in.logical.zw;
+    let detail = textureSampleGrad(detail_texture, ground_sampler, fine, dpdx(fine), dpdy(fine));
+    let texel = vec4(own.rgb * detail.rgb * 2.0, own.a);
     let cover = select(0.0, clamp(edge / max(width, 1e-6) + 0.5, 0.0, 1.0), found);
     let color = texel * in.tint * cover;
     // GROUND_GI_HOOK: the floor-plan domain's light at (at.x, at.y), read per pixel (M5-Q12 B;
@@ -496,11 +534,113 @@ fn ground_color(in: Out) -> vec4<f32> {
 /// ([`crate::renderer::Renderer::add_ground_texture`]).
 #[derive(Default)]
 pub(crate) struct GroundGpu {
-    /// Each texture and its bind group (the texture and [`GroundGpu::sampler`]).
+    /// Each texture and its view.
     pub(crate) textures:
-        std::collections::HashMap<GroundTextureId, (wgpu::Texture, wgpu::BindGroup)>,
+        std::collections::HashMap<GroundTextureId, (wgpu::Texture, wgpu::TextureView)>,
+    /// Each drawn pair's bind group (its texture, [`GroundGpu::sampler`], and its detail texture or
+    /// the mid-grey texel), by the draw's texture and detail; made before a frame draws, emptied
+    /// when a texture is added or removed.
+    pub(crate) binds:
+        std::collections::HashMap<(GroundTextureId, Option<GroundTextureId>), wgpu::BindGroup>,
     /// Trilinear, repeating, with up to 16× anisotropic filtering where the device has it; made
     /// with the first texture.
     pub(crate) sampler: Option<wgpu::Sampler>,
+    /// One texel of exactly 0.5 (half floats), the detail of a ground without one.
+    pub(crate) neutral: Option<(wgpu::Texture, wgpu::TextureView)>,
     pub(crate) instances: Option<wgpu::Buffer>,
+}
+
+/// The bind group layout of a ground draw's textures: its texture, the sampler, its detail.
+pub(crate) fn layout(gpu: &crate::gpu::Gpu) -> wgpu::BindGroupLayout {
+    let texture = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("ground textures"),
+        entries: &[
+            texture(0),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            texture(2),
+        ],
+    })
+}
+
+impl GroundGpu {
+    /// Makes the bind group of each ground draw in `draws` whose texture is added, unless made.
+    pub(crate) fn bind(&mut self, gpu: &crate::gpu::Gpu, draws: &[crate::batch::Draw]) {
+        for draw in draws {
+            let crate::batch::Source::Ground { texture, detail } = draw.source else {
+                continue;
+            };
+            if self.binds.contains_key(&(texture, detail)) {
+                continue;
+            }
+            let (Some((_, own)), Some(sampler)) = (self.textures.get(&texture), &self.sampler)
+            else {
+                continue;
+            };
+            let neutral = &self
+                .neutral
+                .get_or_insert_with(|| {
+                    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("ground detail, none"),
+                        size: wgpu::Extent3d {
+                            width: 1,
+                            height: 1,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    });
+                    // 0.5 in half floats is 0x3800.
+                    let half: Vec<u8> = [0x3800u16; 4]
+                        .iter()
+                        .flat_map(|h| h.to_le_bytes())
+                        .collect();
+                    gpu.queue.write_texture(
+                        texture.as_image_copy(),
+                        &half,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(8),
+                            rows_per_image: None,
+                        },
+                        texture.size(),
+                    );
+                    let view = texture.create_view(&Default::default());
+                    (texture, view)
+                })
+                .1;
+            let fine = detail
+                .and_then(|d| self.textures.get(&d))
+                .map_or(neutral, |(_, view)| view);
+            let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+            let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ground textures"),
+                layout: &layout(gpu),
+                entries: &[
+                    entry(0, wgpu::BindingResource::TextureView(own)),
+                    entry(1, wgpu::BindingResource::Sampler(sampler)),
+                    entry(2, wgpu::BindingResource::TextureView(fine)),
+                ],
+            });
+            self.binds.insert((texture, detail), bind);
+        }
+    }
 }

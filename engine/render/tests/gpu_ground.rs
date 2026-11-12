@@ -4,10 +4,9 @@
 //! first: the horizon at the row the eye's pitch predicts (`ground::horizon_row`), and each tile's
 //! colour where `ground::hit` puts it.
 //!
-//! The per-pose goldens are not recorded: by the owner's answer (`DECISIONS.md`, 2026-11-12,
-//! "Track G, M5 steps 1 to 5 and 8 as built") per-pose goldens are recorded with the prototype's
-//! hunt scene, after the demo checklist and its review. Their hashes here are placeholders, so the
-//! pose test fails on its goldens until then; its property checks run first.
+//! Geometry checks only, no goldens (`DECISIONS.md`, 2026-11-12, "Track G, M5 step 6, the projective
+//! ground as built"): the per-pose goldens are recorded with the hunt scene, after the demo checklist
+//! and its review.
 //!
 //! Written before the code; not yet run.
 
@@ -19,19 +18,14 @@ mod scenes;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::gpu::{Gpu, Target, read_rgba};
-use engine_render::ground::{Ground, GroundTextureId};
+use engine_render::ground::{Ground, GroundDetail, GroundTextureId};
 use engine_render::groups::LayerGroup;
 use engine_render::image::Image;
 use engine_render::renderer::Renderer;
 use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
 use engine_render::transform::Transform;
-use engine_testkit::pixels::{Rasterizer, assert_pixels, block_on, gpu};
+use engine_testkit::pixels::{block_on, gpu};
 use scenes::{BACKGROUND, SIZE, VIEWPORT};
-
-// GOLDEN: record with the hunt scene, after the demo checklist and its review (`DECISIONS.md`,
-// 2026-11-12, "Track G, M5 steps 1 to 5 and 8 as built"), one per pose.
-const POSE_GOLDENS: [[(Rasterizer, u64); 2]; 4] =
-    [[(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)]; 4];
 
 const WHITE: [u8; 4] = [255, 255, 255, 255];
 const RED: [u8; 4] = [200, 40, 40, 255];
@@ -228,17 +222,10 @@ fn the_ground_at_the_named_poses() {
             .add_ground_texture(&gpu, scenes::FLOOR, &scenes::quadrants())
             .unwrap();
         let ground = scenes::floor(400.0, 2000.0, scenes::TILE);
-        for (i, (name, view)) in scenes::poses().into_iter().enumerate() {
+        for (name, view) in scenes::poses() {
             let rgba = draw(&gpu, &mut renderer, &scenes::scene(view, ground));
             scenes::check_quadrants(&rgba, &view, &ground, 40)
                 .unwrap_or_else(|e| panic!("{rasterizer:?}, {name}: {e}"));
-            assert_pixels(
-                &format!("ground-{name}"),
-                rasterizer,
-                SIZE,
-                &rgba,
-                &POSE_GOLDENS[i],
-            );
         }
     }
 }
@@ -257,5 +244,43 @@ fn a_ground_on_a_texture_that_isn_t_added_draws_nothing() {
             &scenes::scene(horizon_views()[0], white_floor()),
         );
         assert!(rgba.chunks(4).all(|p| p == BACKGROUND), "{rasterizer:?}");
+    }
+}
+
+#[test]
+fn a_detail_texture_multiplies_the_ground_s_own_twice_over() {
+    // A mid-grey ground (about 0.5 in linear light) times twice the quadrant detail shows the
+    // quadrants' own colours, where the detail tile puts them.
+    for rasterizer in engine_testkit::pixels::native_rasterizers() {
+        let gpu = gpu(rasterizer).unwrap();
+        let mut renderer = renderer(&gpu);
+        renderer
+            .add_ground_texture(&gpu, scenes::FLOOR, &scenes::solid(scenes::MID_GREY))
+            .unwrap();
+        let detail = GroundTextureId(2);
+        renderer
+            .add_ground_texture(&gpu, detail, &scenes::quadrants())
+            .unwrap();
+        let ground = Ground {
+            detail: Some(GroundDetail {
+                texture: detail,
+                tile: (scenes::TILE, scenes::TILE),
+            }),
+            ..scenes::floor(400.0, 2000.0, 100.0)
+        };
+        for (name, view) in scenes::poses() {
+            let rgba = draw(&gpu, &mut renderer, &scenes::scene(view, ground));
+            scenes::check_quadrants(&rgba, &view, &ground, 40)
+                .unwrap_or_else(|e| panic!("{rasterizer:?}, {name}: {e}"));
+        }
+        // Without its detail texture added, the ground draws without detail: its own mid grey.
+        assert!(renderer.remove_ground_texture(detail));
+        let view = scenes::poses()[0].1;
+        let rgba = draw(&gpu, &mut renderer, &scenes::scene(view, ground));
+        assert!(
+            scenes::near(scenes::pixel(&rgba, 64, 90), scenes::MID_GREY, 3),
+            "{rasterizer:?}: {:?}",
+            scenes::pixel(&rgba, 64, 90)
+        );
     }
 }
