@@ -19,6 +19,7 @@ use engine_ecs::signal::Asleep;
 use engine_ecs::world::World;
 
 use crate::affordances::Affordances;
+use crate::catalogue::Catalogue;
 use crate::data::FeelingsSchema;
 use crate::decisions::{Choice, Doing, Intent, Outcome};
 use crate::episodes::Episodes;
@@ -30,6 +31,7 @@ use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::{Regard, Relationships};
 use crate::senses::{Percepts, Player};
+use crate::temperament::Temperament;
 use crate::tiers::{MindTier, Tier};
 use crate::trace::ChoiceTrace;
 
@@ -92,6 +94,9 @@ pub struct MindView {
     pub now: f64,
     /// Its own pace, if the game has given it one.
     pub pace: Option<Pace>,
+    /// Its personality trait and the trait's group, by the catalogue's names, if it has a
+    /// temperament. With no catalogue in the world, the trait's number and no group.
+    pub temperament: Option<(String, String)>,
     /// What it is doing, in words.
     pub doing: Option<String>,
     /// How the action in hand ended, if the game has reported it.
@@ -334,6 +339,15 @@ pub fn inspect(world: &World, npc: Entity) -> Option<MindView> {
         asleep: world.is_asleep(npc),
         now,
         pace,
+        temperament: world.get::<Temperament>(npc).map(|held| {
+            world
+                .resource::<Catalogue>()
+                .and_then(|catalogue| catalogue.get(held.which()))
+                .map_or_else(
+                    || (format!("trait {}", held.which().0), String::new()),
+                    |found| (found.name().to_owned(), found.group().to_owned()),
+                )
+        }),
         doing: intent.map(|intent| names.doing(intent.doing())),
         outcome: intent.and_then(Intent::outcome),
         drives,
@@ -435,6 +449,13 @@ impl MindView {
                 pace.places(),
                 pace.memories()
             ));
+        }
+        if let Some((name, group)) = &self.temperament {
+            lines.push(if group.is_empty() {
+                format!("trait: {name}")
+            } else {
+                format!("trait: {name} ({group})")
+            });
         }
         for (label, values) in [
             ("drives", &self.drives),
@@ -591,6 +612,14 @@ impl MindView {
                         ("memories", number(f64::from(pace.memories()))),
                     ])
                 }),
+            ),
+            (
+                "temperament",
+                self.temperament
+                    .as_ref()
+                    .map_or(Json::Null, |(name, group)| {
+                        object([("trait", text(name)), ("group", text(group))])
+                    }),
             ),
             ("doing", optional(self.doing.as_deref())),
             ("outcome", optional(self.outcome.map(outcome_name))),
