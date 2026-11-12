@@ -267,6 +267,17 @@ Mine, not asked (step 4): adhesion measured from the eye's position this step (t
 
 Tests: `tests/aim_look.rs` (step 4: the strengths' and settings' defaults, the mouse off; the pull toward a still target, never past it, with and past the input; following a moving target; no input, no turn; moving counts as steering; assist off, strength 0, `None` and the mouse off match no assist bit for bit, inverted and limited looks, two starting poses; the last class; the ramp-in; tracking a crossing deer better than without; the limits hold; magnetism through an inverted look and a delta-only look).
 
+### Step 7: settings, classes and lock-on (M10-Q2 D, Q6, Q7 B, the mouse answer)
+
+- **The player's choices** are `AssistStrength { pad, touch, mouse, lock_on }`: a 0-to-1 strength each for pad and touch (Q7 B), the mouse at 0 unless the player turns it on (the mouse answer, which widens the Nov 9 "none on mouse"; off by default), and lock-on, off by default. harvest-1621's menu words (Off, Gentle, Strong) are the game's, mapped onto these numbers (Q7: "harvest-1621's menu offers Off, Gentle and Strong"); the engine has no preset type.
+- **Lock-on** (Q2: "lock-on (snap) only as an accessibility option"): with `lock_on` set and `AssistSettings::lock_rate` above 0, `assist_look` turns the view straight toward the chosen target at up to `lock_rate` radians per second, with or without input, never past it, in place of magnetism. The rate cap follows The Finals' cap on snapping (design [A10]). The game gates it (for example only while an aim button is held) by the target it passes, and does tap-to-aim (Q6's recommendation, inside lock-on) by passing the tapped candidate as the target.
+- **`AssistSettings::bend_cone(class, weapon, &target)`**: the weapon's bend cone times the class's `bending`, the player's strength (with the ramp-in) and the target's range fade; `None` and the mouse off give 0. The class passed is `AssistState::last_class` (Q6 B: bending uses the class of the most recent steering input). The result goes to `engine-physics`' `bend_shot`.
+- **`AssistSettings::check`**: each class's slowdown, away, magnetism and bending 0 to 1, pull finite and not negative; strengths 0 to 1; the lock rate finite and not negative.
+
+Mine, not asked (step 7): lock-on works for every class, the mouse and `None` included, since it is the player's own accessibility choice; lock-on adds to the input rather than replacing it; the bend cone is not narrowed by closeness (the cone is already the window bending works in), but is by the range fade and the ramp-in; no preset type in the engine.
+
+Tests: `tests/aim_look.rs` (step 7: lock-on off by default, a still view stays still; lock-on turns onto a target at the capped rate, straight and never past, and ends on it; it needs a target and a rate; it takes the place of magnetism and keeps the input, slowed; the bend cone's product, closeness not counting, `None` and the mouse off 0, the mouse on, the ramp-in; the settings' checks). The class `None` and the mouse off matching no assist bit for bit is step 4's test.
+
 ## Animation (`animation`)
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation" (M6).

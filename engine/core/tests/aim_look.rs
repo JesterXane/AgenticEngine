@@ -9,6 +9,9 @@
 //! target's motion and drifts a little toward it, never past it; the sources are slowed, summed
 //! and passed to an unchanged `Look::apply`, so its limits still hold.
 //!
+//! Step 7, settings and classes: strengths per class with the mouse off by default, lock-on as
+//! an accessibility option at a capped turn rate, the bend cone per class, and the checks.
+//!
 //! Axes as `first_person`: x right, y forward, z up; yaw 0 looks along +y.
 //!
 //! Written before the code; not yet run.
@@ -682,5 +685,213 @@ fn magnetism_comes_through_inverted_looks_and_delta_only_looks() {
         assert!(added.x > 0.0 && added.y > 0.0, "{added:?}");
         assert!((pose.yaw - added.x).abs() < 1e-12, "{look:?}");
         assert!((pose.pitch - added.y).abs() < 1e-12, "{look:?}");
+    }
+}
+
+// Step 7: settings and classes. The player's strengths per class, the mouse off by default,
+// lock-on as an accessibility option with a capped turn rate, the bend cone per class, and the
+// settings' checks.
+
+#[test]
+fn lock_on_is_off_by_default() {
+    assert!(!AssistStrength::new(1.0, 1.0).lock_on);
+    assert_eq!(AssistSettings::OFF.lock_rate, 0.0);
+    // With every kind on but lock-on off, a still player's view never moves (step 4's rule).
+    let t = target(Vec2::new(0.3, 0.1), 1.0);
+    let with_rate = AssistSettings {
+        lock_rate: 2.0,
+        ..settings()
+    };
+    let mut pose = EyePose::new(Vec3::ZERO);
+    let mut state = AssistState::new();
+    let added = assist_look(
+        &look(),
+        &mut pose,
+        &[],
+        DT,
+        Some(&t),
+        &with_rate,
+        &mut state,
+    );
+    assert_eq!(added, Vec2::ZERO);
+    assert_eq!(pose_bits(&pose), pose_bits(&EyePose::new(Vec3::ZERO)));
+}
+
+fn locked() -> AssistSettings {
+    AssistSettings {
+        lock_rate: 1.5,
+        strength: AssistStrength {
+            lock_on: true,
+            ..AssistStrength::new(1.0, 1.0)
+        },
+        ..settings()
+    }
+}
+
+#[test]
+fn lock_on_turns_onto_the_target_at_a_capped_rate() {
+    // A still target 0.3 right and 0.1 up of the aim, with no input at all.
+    let mut pose = EyePose::new(Vec3::ZERO);
+    let mut state = AssistState::new();
+    let window = AimWindow {
+        margin: 2.0,
+        min_angle: 0.5,
+        range: 100.0,
+        fade: 0.0,
+        sticky: 0.0,
+    };
+    let deer = AimCandidate::new(1u32, Vec3::new(3.0, 10.0, 1.0), 0.5);
+    let cap = 1.5 * DT;
+    let mut last = f64::INFINITY;
+    for step in 0..120 {
+        let t = choose_target(&pose, &[deer], &window, &mut state).expect("in the window");
+        let before = t.offset;
+        let added = assist_look(&look(), &mut pose, &[], DT, Some(&t), &locked(), &mut state);
+        assert!(added.length() <= cap + 1e-15, "step {step}: {added:?}");
+        // Straight toward it, and never past it.
+        assert!(added.x * before.x >= 0.0 && added.y * before.y >= 0.0);
+        assert!(added.x.abs() <= before.x.abs() + 1e-15);
+        assert!(added.y.abs() <= before.y.abs() + 1e-15);
+        assert!(before.length() <= last + 1e-15, "closing in");
+        last = before.length();
+    }
+    // Two seconds at 1.5 rad a second is far more than the 0.3 rad it needed: it is on it.
+    let t = choose_target(&pose, &[deer], &window, &mut state).unwrap();
+    assert!(t.offset.length() < 1e-9, "{:?}", t.offset);
+}
+
+#[test]
+fn lock_on_needs_a_target_and_a_rate() {
+    let t = target(Vec2::new(0.3, 0.1), 1.0);
+    let mut state = AssistState::new();
+    let mut pose = EyePose::new(Vec3::ZERO);
+    assert_eq!(
+        assist_look(
+            &look(),
+            &mut pose,
+            &[],
+            DT,
+            None::<&AimTarget<u32>>,
+            &locked(),
+            &mut state
+        ),
+        Vec2::ZERO
+    );
+    let no_rate = AssistSettings {
+        lock_rate: 0.0,
+        ..locked()
+    };
+    assert_eq!(
+        assist_look(&look(), &mut pose, &[], DT, Some(&t), &no_rate, &mut state),
+        Vec2::ZERO
+    );
+    assert_eq!(pose_bits(&pose), pose_bits(&EyePose::new(Vec3::ZERO)));
+}
+
+#[test]
+fn lock_on_takes_the_place_of_magnetism_and_leaves_the_input() {
+    // Steering right toward a target to the right: the lock's turn is capped on its own, and
+    // the input still turns the view as well.
+    let t = target(Vec2::new(0.3, 0.0), 1.0);
+    let push = [LookSource::stick(AssistClass::Pad, (0.5, 0.0))];
+    let mut pose = EyePose::new(Vec3::ZERO);
+    let mut state = AssistState::new();
+    let added = assist_look(
+        &look(),
+        &mut pose,
+        &push,
+        DT,
+        Some(&t),
+        &locked(),
+        &mut state,
+    );
+    assert!((added.x - 1.5 * DT).abs() < 1e-15, "{added:?}");
+    // The pad's slowdown still applies to the push: 0.4 of it on the target.
+    let push_turn = 0.5 * (1.0 - 0.4) * 2.0 * DT;
+    assert!(
+        (pose.yaw - (push_turn + added.x)).abs() < 1e-12,
+        "{}",
+        pose.yaw
+    );
+}
+
+#[test]
+fn the_bend_cone_is_the_weapons_scaled_by_class_strength_and_reach() {
+    let s = AssistSettings {
+        pad: ClassTuning {
+            bending: 0.5,
+            ..pad_tuning()
+        },
+        strength: AssistStrength::new(0.8, 1.0),
+        ..settings()
+    };
+    let t = AimTarget {
+        reach: 0.5,
+        ..target(Vec2::new(0.01, 0.0), 0.3)
+    };
+    let cone = s.bend_cone(AssistClass::Pad, 0.1, &t);
+    assert!((cone - 0.1 * 0.5 * 0.8 * 0.5).abs() < 1e-15, "{cone}");
+    // Closeness doesn't narrow it: the cone is the window bending works in.
+    let near = AimTarget {
+        closeness: 1.0,
+        ..t
+    };
+    assert_eq!(s.bend_cone(AssistClass::Pad, 0.1, &near), cone);
+    // No class, and the mouse off, get none.
+    assert_eq!(s.bend_cone(AssistClass::None, 0.1, &t), 0.0);
+    assert_eq!(s.bend_cone(AssistClass::Mouse, 0.1, &t), 0.0);
+    // The mouse turned on (the accessibility setting) gets its own tuning's share.
+    let on = AssistSettings {
+        strength: AssistStrength {
+            mouse: 1.0,
+            ..s.strength
+        },
+        ..s
+    };
+    assert!(on.bend_cone(AssistClass::Mouse, 0.1, &t) > 0.0);
+    // The ramp-in counts too.
+    let ramped = AssistSettings { ramp_in: 4, ..s };
+    let fresh = AimTarget { held: 0, ..t };
+    assert!((ramped.bend_cone(AssistClass::Pad, 0.1, &fresh) - cone * 0.25).abs() < 1e-15);
+}
+
+#[test]
+fn settings_check_their_numbers() {
+    assert!(settings().check().is_ok());
+    assert!(locked().check().is_ok());
+    assert!(AssistSettings::OFF.check().is_ok());
+    let bad_tuning = |f: fn(&mut ClassTuning)| {
+        let mut s = settings();
+        f(&mut s.touch);
+        s
+    };
+    for bad in [
+        bad_tuning(|t| t.slowdown = 1.5),
+        bad_tuning(|t| t.away = -0.1),
+        bad_tuning(|t| t.magnetism = 2.0),
+        bad_tuning(|t| t.pull = -1.0),
+        bad_tuning(|t| t.pull = f64::INFINITY),
+        bad_tuning(|t| t.bending = f64::NAN),
+        AssistSettings {
+            strength: AssistStrength::new(1.2, 0.5),
+            ..settings()
+        },
+        AssistSettings {
+            strength: AssistStrength {
+                mouse: -0.5,
+                ..AssistStrength::new(0.5, 0.5)
+            },
+            ..settings()
+        },
+        AssistSettings {
+            lock_rate: -1.0,
+            ..settings()
+        },
+        AssistSettings {
+            lock_rate: f64::NAN,
+            ..settings()
+        },
+    ] {
+        assert!(bad.check().is_err(), "{bad:?}");
     }
 }

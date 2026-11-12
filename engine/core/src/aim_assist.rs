@@ -452,15 +452,19 @@ pub struct AssistStrength {
     pub touch: f64,
     /// The mouse: 0, off, unless the player turns it on as an accessibility setting.
     pub mouse: f64,
+    /// Lock-on, an accessibility option (M10-Q2 D, Q7): the view turns onto the target by
+    /// itself, at the game's capped rate ([`AssistSettings::lock_rate`]). Off by default.
+    pub lock_on: bool,
 }
 
 impl AssistStrength {
-    /// `pad` and `touch`, with the mouse off.
+    /// `pad` and `touch`, with the mouse and lock-on off.
     pub const fn new(pad: f64, touch: f64) -> Self {
         AssistStrength {
             pad,
             touch,
             mouse: 0.0,
+            lock_on: false,
         }
     }
 
@@ -486,6 +490,9 @@ pub struct AssistSettings {
     /// Over how many steps after a target is chosen the assist eases in, in a straight line;
     /// 0 is at once.
     pub ramp_in: u32,
+    /// Lock-on's turn rate, the most it turns the view in radians per second (The Finals'
+    /// cap on snapping, design [A10]). 0 leaves lock-on doing nothing.
+    pub lock_rate: f64,
 }
 
 impl AssistSettings {
@@ -496,7 +503,54 @@ impl AssistSettings {
         mouse: ClassTuning::OFF,
         strength: AssistStrength::new(0.0, 0.0),
         ramp_in: 0,
+        lock_rate: 0.0,
     };
+
+    /// Each class's tuning: `slowdown`, `away`, `magnetism` and `bending` 0 to 1, `pull` finite
+    /// and not negative; each strength 0 to 1; the lock rate finite and not negative.
+    pub fn check(&self) -> Result<(), String> {
+        let share = |x: f64| (0.0..=1.0).contains(&x);
+        for (name, t) in [
+            ("pad", self.pad),
+            ("touch", self.touch),
+            ("mouse", self.mouse),
+        ] {
+            if !(share(t.slowdown) && share(t.away) && share(t.magnetism) && share(t.bending)) {
+                return Err(format!(
+                    "the {name} tuning's slowdown, away, magnetism and bending must be 0 to 1: \
+                     {t:?}"
+                ));
+            }
+            if !(t.pull.is_finite() && t.pull >= 0.0) {
+                return Err(format!(
+                    "the {name} tuning's pull must be finite and not negative, not {}",
+                    t.pull
+                ));
+            }
+        }
+        let s = self.strength;
+        if !(share(s.pad) && share(s.touch) && share(s.mouse)) {
+            return Err(format!("assist strengths must be 0 to 1: {s:?}"));
+        }
+        if !(self.lock_rate.is_finite() && self.lock_rate >= 0.0) {
+            return Err(format!(
+                "the lock-on rate must be finite and not negative, not {}",
+                self.lock_rate
+            ));
+        }
+        Ok(())
+    }
+
+    /// The bend cone for a shot fired by a player whose last steering input was of `class`
+    /// ([`AssistState::last_class`]): the weapon's cone `weapon` times the class's
+    /// [`ClassTuning::bending`], the player's strength (with any ramp-in) and the target's range
+    /// fade. Pass it to `engine-physics`' `bend_shot`.
+    pub fn bend_cone<K>(&self, class: AssistClass, weapon: f64, target: &AimTarget<K>) -> f64 {
+        weapon
+            * self.tuning(class).bending
+            * self.strength_for(class, Some(target.held))
+            * target.reach
+    }
 
     /// The game's tuning for `class`; [`AssistClass::None`] is [`ClassTuning::OFF`].
     pub fn tuning(&self, class: AssistClass) -> ClassTuning {
@@ -567,13 +621,18 @@ pub fn magnetism<K>(
 /// tuning and the player's strength; the sources are added in the order given; while any
 /// source steers ([`LookSource::steering`]) magnetism ([`magnetism`]) turns the view a little
 /// more, by the class of the source turning most; then the unchanged [`Look::apply`] turns
-/// `pose`, so its limits still hold. `target` is this step's choice ([`choose_target`]).
+/// `pose`, so its limits still hold. `target` is this step's choice ([`choose_target`]); a game
+/// gates lock-on or tap-to-aim by what it passes here.
+///
+/// With the player's lock-on on ([`AssistStrength::lock_on`], step 7) and a lock rate, the
+/// view instead turns straight toward the target at up to [`AssistSettings::lock_rate`],
+/// whether or not the player steers, never past it; magnetism is not added on top.
 ///
 /// The class of the steering source turning most (the first, of equals) becomes
 /// `state.last_class`, for shot bending; with nothing steering it is left as it was.
 ///
-/// Returns the turn assist added (magnetism), in radians, before the look's limits, for a debug
-/// overlay. With every strength or tuning 0, or for sources of class [`AssistClass::None`] (or
+/// Returns the turn assist added (magnetism or lock-on), in radians, before the look's limits,
+/// for a debug overlay. With every strength or tuning 0, or for sources of class [`AssistClass::None`] (or
 /// the mouse with its assist off), the pose comes out exactly as `Look::apply` given the
 /// sources' sums (added in the order given) would leave it, bit for bit, and the turn added is
 /// zero.
@@ -615,12 +674,28 @@ pub fn assist_look<K>(
     let mut added = Vec2::ZERO;
     if let Some((_, class)) = steering {
         state.last_class = class;
-        if let Some(target) = target {
-            let tuning = settings.tuning(class);
-            let strength = settings.strength_for(class, held);
-            if strength > 0.0 && (tuning.magnetism > 0.0 || tuning.pull > 0.0) {
-                added = magnetism(pose, target, input, &tuning, strength, dt);
-            }
+    }
+    let lock_rate = settings.lock_rate * dt;
+    if let Some(target) = target
+        && settings.strength.lock_on
+        && lock_rate > 0.0
+        && lock_rate.is_finite()
+    {
+        // Lock-on, in place of magnetism: straight toward the target, at most the capped
+        // rate, never past it, with or without input.
+        let o = target.offset;
+        let size = o.length();
+        if size > 0.0 && size.is_finite() {
+            let m = o * (size.min(lock_rate) / size);
+            added = Vec2::new(short_of(m.x, o.x, input.x), short_of(m.y, o.y, input.y));
+        }
+    } else if let Some((_, class)) = steering
+        && let Some(target) = target
+    {
+        let tuning = settings.tuning(class);
+        let strength = settings.strength_for(class, held);
+        if strength > 0.0 && (tuning.magnetism > 0.0 || tuning.pull > 0.0) {
+            added = magnetism(pose, target, input, &tuning, strength, dt);
         }
     }
     if added != Vec2::ZERO {
