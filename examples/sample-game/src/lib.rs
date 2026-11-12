@@ -14,6 +14,7 @@ pub mod audio;
 pub mod characters;
 pub mod draw;
 pub mod host;
+pub mod music;
 
 use engine_core::camera::{AxisRig, Bounds, Camera, CameraRig, OneSided, Smoothing, Target};
 use engine_core::events::{Events, Outbox};
