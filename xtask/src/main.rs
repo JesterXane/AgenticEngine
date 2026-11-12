@@ -21,6 +21,7 @@ mod safari;
 // helper lives"), so the tools and the asset helper share one copy.
 pub(crate) use engine_core::sha256;
 mod sheet;
+mod style;
 mod test_runner;
 mod tools;
 mod web;

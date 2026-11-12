@@ -2378,7 +2378,39 @@ impl Command {
                     idle: crate::sheet::DEFAULT_IDLE,
                 },
             ),
-            Command::Critic { art, id } => critic(&Art::new(art), id.as_deref()),
+            Command::Critic { art, id } => {
+                let art = Art::new(art);
+                let said = critic(&art, id.as_deref())?;
+                // The style critic, where ComfyUI's folder is known and the bible has exemplars.
+                let loaded = load(&art).map_err(|problems| {
+                    problems.join(
+                        "
+",
+                    )
+                })?;
+                if loaded.bible.exemplars().is_empty() {
+                    return Ok(said);
+                }
+                let style = match comfy_root_env.filter(|v| !v.is_empty()) {
+                    None => format!(
+                        "Style: not measured: set {COMFY_ROOT_VAR} to ComfyUI's portable folder to run the style critic."
+                    ),
+                    Some(root) => match crate::style::StyleRuntime::find(
+                        Path::new(root),
+                        repo,
+                        &loaded.weights,
+                    ) {
+                        Ok(runtime) => {
+                            crate::style::measure_style(&art, &runtime, id.as_deref(), today())?
+                        }
+                        Err(why) => format!("Style: not measured: {why}"),
+                    },
+                };
+                Ok(format!(
+                    "{said}
+{style}"
+                ))
+            }
             Command::Disclosure { art, write } => disclosure(&Art::new(art), *write),
             Command::Calibrate {
                 art,
