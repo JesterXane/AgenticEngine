@@ -170,3 +170,99 @@ fn constraints_run_in_order_and_each_target_reproduces_itself() {
     };
     assert_eq!(run(), run());
 }
+
+// FABRIK (3c-A step 4b).
+
+use engine_core::ik::Chain;
+
+/// Four bones of 10 in a row from (0, 0), along x.
+fn tail() -> Skeleton {
+    let mut bones = vec![Bone::new("t0", None, Transform::IDENTITY, 10.0)];
+    for i in 1..4 {
+        bones.push(Bone::new(
+            &format!("t{i}"),
+            Some(i - 1),
+            Transform::at(10.0, 0.0),
+            10.0,
+        ));
+    }
+    Skeleton::new(bones).unwrap()
+}
+
+fn chain(target: (f64, f64), limits: Vec<Option<(f64, f64)>>) -> Chain {
+    Chain {
+        bones: vec![0, 1, 2, 3],
+        target,
+        mix: 1.0,
+        tolerance: 1e-6,
+        iterations: 64,
+        limits,
+    }
+}
+
+fn lengths(s: &Skeleton, pose: &Pose) -> Vec<f64> {
+    let w = s.world(pose, Affine::IDENTITY);
+    (0..4)
+        .map(|i| {
+            let (a, b) = (w[i].apply((0.0, 0.0)), s.end(&w, i));
+            ((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1)).sqrt()
+        })
+        .collect()
+}
+
+#[test]
+fn fabrik_reaches_a_reachable_target_keeping_lengths_and_root() {
+    let s = tail();
+    let mut pose = s.setup_pose();
+    let c = Constraint::Fabrik(chain((20.0, 25.0), vec![None; 4]));
+    solve(&s, &mut pose, Affine::IDENTITY, &[c]);
+    let w = s.world(&pose, Affine::IDENTITY);
+    assert!(near(s.end(&w, 3), (20.0, 25.0), 1e-5), "{:?}", s.end(&w, 3));
+    assert!(lengths(&s, &pose).iter().all(|l| (l - 10.0).abs() < 1e-9));
+    assert!(
+        near(w[0].apply((0.0, 0.0)), (0.0, 0.0), 1e-12),
+        "the root stays"
+    );
+}
+
+#[test]
+fn fabrik_out_of_reach_stretches_straight_at_the_target() {
+    // The paper's unreachable rule: the chain lies on the line to the target.
+    let s = tail();
+    let mut pose = s.setup_pose();
+    solve(
+        &s,
+        &mut pose,
+        Affine::IDENTITY,
+        &[Constraint::Fabrik(chain((0.0, 100.0), vec![None; 4]))],
+    );
+    let w = s.world(&pose, Affine::IDENTITY);
+    assert!(near(s.end(&w, 3), (0.0, 40.0), 1e-9), "{:?}", s.end(&w, 3));
+}
+
+#[test]
+fn fabrik_respects_joint_limits() {
+    // Every joint may bend at most 0.3 radians from its parent: a target behind the root is not
+    // met, and no joint bends further than its limit.
+    let s = tail();
+    let mut pose = s.setup_pose();
+    let limits = vec![
+        None,
+        Some((-0.3, 0.3)),
+        Some((-0.3, 0.3)),
+        Some((-0.3, 0.3)),
+    ];
+    solve(
+        &s,
+        &mut pose,
+        Affine::IDENTITY,
+        &[Constraint::Fabrik(chain((-5.0, 5.0), limits))],
+    );
+    for i in 1..4 {
+        assert!(
+            pose.local[i].rotation.abs() <= 0.3 + 1e-9,
+            "joint {i}: {:?}",
+            pose.local[i]
+        );
+    }
+}

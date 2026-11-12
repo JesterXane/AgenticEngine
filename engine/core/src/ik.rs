@@ -43,11 +43,26 @@ pub struct TwoBone {
     pub mix: f64,
 }
 
+/// A chain of bones for FABRIK or CCD (step 4b, 4c): `bones` from the root out, each a child of
+/// the one before; its tip (the last bone's end) is drawn to `target`. A joint's `limits` entry
+/// bounds its bone's rotation from its parent's x axis (min to max radians; none: free). It stops
+/// within `tolerance` of the target or after `iterations` passes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chain {
+    pub bones: Vec<usize>,
+    pub target: (f64, f64),
+    pub mix: f64,
+    pub tolerance: f64,
+    pub iterations: u32,
+    pub limits: Vec<Option<(f64, f64)>>,
+}
+
 /// One constraint, run in the order given.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Constraint {
     Aim(Aim),
     TwoBone(TwoBone),
+    Fabrik(Chain),
 }
 
 fn origin(m: &Affine) -> (f64, f64) {
@@ -86,7 +101,7 @@ fn point(
 /// Runs `constraints` on `pose` in order, its bones under `root`.
 pub fn solve(skeleton: &Skeleton, pose: &mut Pose, root: Affine, constraints: &[Constraint]) {
     for c in constraints {
-        match *c {
+        match c {
             Constraint::Aim(a) => {
                 if a.mix <= 0.0 {
                     continue;
@@ -100,7 +115,13 @@ pub fn solve(skeleton: &Skeleton, pose: &mut Pose, root: Affine, constraints: &[
                 if t.mix <= 0.0 {
                     continue;
                 }
-                two_bone(skeleton, pose, root, &t);
+                two_bone(skeleton, pose, root, t);
+            }
+            Constraint::Fabrik(chain) => {
+                if chain.mix <= 0.0 || chain.bones.is_empty() {
+                    continue;
+                }
+                fabrik(skeleton, pose, root, chain);
             }
         }
     }
@@ -146,4 +167,183 @@ fn two_bone(skeleton: &Skeleton, pose: &mut Pose, root: Affine, t: &TwoBone) {
     let joint = origin(&world[t.lower]);
     let lower_angle = math::atan2(t.target.1 - joint.1, t.target.0 - joint.0);
     point(skeleton, pose, root, &world, t.lower, lower_angle, t.mix);
+}
+
+fn sub(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    (a.0 - b.0, a.1 - b.1)
+}
+
+fn cross(a: (f64, f64), b: (f64, f64)) -> f64 {
+    a.0 * b.1 - a.1 * b.0
+}
+
+fn dot(a: (f64, f64), b: (f64, f64)) -> f64 {
+    a.0 * b.0 + a.1 * b.1
+}
+
+/// `v` turned by an angle with cosine `c` and sine `s` (positive turns x toward y).
+fn turn(v: (f64, f64), (c, s): (f64, f64)) -> (f64, f64) {
+    (v.0 * c - v.1 * s, v.0 * s + v.1 * c)
+}
+
+/// `v` (a unit direction) kept inside the arc from `low` turned positively to `high` (units,
+/// `span` radians apart), else moved to the nearer end.
+fn clamp_to_arc(v: (f64, f64), low: (f64, f64), high: (f64, f64), span: f64) -> (f64, f64) {
+    if span >= std::f64::consts::TAU {
+        return v;
+    }
+    let inside = if span <= std::f64::consts::PI {
+        cross(low, v) >= 0.0 && cross(v, high) >= 0.0
+    } else {
+        !(cross(high, v) > 0.0 && cross(v, low) > 0.0)
+    };
+    if inside {
+        v
+    } else if dot(v, low) >= dot(v, high) {
+        low
+    } else {
+        high
+    }
+}
+
+/// A chain's joint positions (each bone's origin, then the tip), the segment lengths, and each
+/// bone's angle from its x axis to its segment (its next joint, or its end), with each bone's limit
+/// turned into the cosines and sines its arc's ends need from the segment before (the first
+/// bone's from its parent's x axis).
+/// A limit's arc: the cosine and sine of each end's turn from the reference direction, and its
+/// span in radians.
+type Arc = ((f64, f64), (f64, f64), f64);
+
+struct Joints {
+    points: Vec<(f64, f64)>,
+    lengths: Vec<f64>,
+    offsets: Vec<f64>,
+    /// Per bone: (low turn, high turn, span) from the reference direction, or none.
+    arcs: Vec<Option<Arc>>,
+    /// The first bone's parent's x axis, a unit direction.
+    base: (f64, f64),
+}
+
+fn joints(skeleton: &Skeleton, world: &[Affine], root: Affine, chain: &Chain) -> Joints {
+    let n = chain.bones.len();
+    let mut points: Vec<(f64, f64)> = chain.bones.iter().map(|&b| origin(&world[b])).collect();
+    points.push(skeleton.end(world, chain.bones[n - 1]));
+    let lengths: Vec<f64> = (0..n)
+        .map(|i| length(sub(points[i + 1], points[i])))
+        .collect();
+    let offsets: Vec<f64> = (0..n)
+        .map(|i| {
+            let seg = sub(points[i + 1], points[i]);
+            math::atan2(seg.1, seg.0) - angle_of(&world[chain.bones[i]])
+        })
+        .collect();
+    let parent = skeleton.bones()[chain.bones[0]]
+        .parent
+        .map_or(root, |p| world[p]);
+    let px = (parent.m[0], parent.m[1]);
+    let base = {
+        let l = length(px);
+        if l > 0.0 {
+            (px.0 / l, px.1 / l)
+        } else {
+            (1.0, 0.0)
+        }
+    };
+    // A segment's direction is its bone's x axis turned by its offset; its bone's x axis is the
+    // parent's turned by the rotation. So segment i lies at (the reference) + (offset i − the
+    // reference's offset) + rotation, the reference being segment i − 1 (offset i − 1), or the
+    // parent's x axis (offset 0) for the first.
+    let arcs = (0..n)
+        .map(|i| {
+            let (min, max) = chain.limits.get(i).copied().flatten()?;
+            let shift = offsets[i] - if i == 0 { 0.0 } else { offsets[i - 1] };
+            let cs = |a: f64| (math::cos(a), math::sin(a));
+            Some((cs(shift + min), cs(shift + max), max - min))
+        })
+        .collect();
+    Joints {
+        points,
+        lengths,
+        offsets,
+        arcs,
+        base,
+    }
+}
+
+fn unit(v: (f64, f64)) -> (f64, f64) {
+    let l = length(v);
+    if l > 0.0 {
+        (v.0 / l, v.1 / l)
+    } else {
+        (1.0, 0.0)
+    }
+}
+
+/// The forward pass from the root: each joint placed its segment's length from the one before,
+/// its direction kept inside its limit.
+fn forward(j: &mut Joints, root: (f64, f64)) {
+    j.points[0] = root;
+    for i in 0..j.lengths.len() {
+        let mut dir = unit(sub(j.points[i + 1], j.points[i]));
+        if let Some((low, high, span)) = j.arcs[i] {
+            let reference = if i == 0 {
+                j.base
+            } else {
+                unit(sub(j.points[i], j.points[i - 1]))
+            };
+            dir = clamp_to_arc(dir, turn(reference, low), turn(reference, high), span);
+        }
+        j.points[i + 1] = (
+            j.points[i].0 + dir.0 * j.lengths[i],
+            j.points[i].1 + dir.1 * j.lengths[i],
+        );
+    }
+}
+
+/// Turns each bone of the chain, root first, so its segment points at its joint's place.
+fn place(skeleton: &Skeleton, pose: &mut Pose, root: Affine, chain: &Chain, j: &Joints) {
+    for (i, &bone) in chain.bones.iter().enumerate() {
+        let world = skeleton.world(pose, root);
+        let from = origin(&world[bone]);
+        let to = j.points[i + 1];
+        let angle = math::atan2(to.1 - from.1, to.0 - from.0) - j.offsets[i];
+        point(skeleton, pose, root, &world, bone, angle, chain.mix);
+    }
+}
+
+fn fabrik(skeleton: &Skeleton, pose: &mut Pose, root: Affine, chain: &Chain) {
+    let world = skeleton.world(pose, root);
+    let mut j = joints(skeleton, &world, root, chain);
+    let n = j.lengths.len();
+    let start = j.points[0];
+    let target = chain.target;
+    let total: f64 = j.lengths.iter().sum();
+    if length(sub(target, start)) >= total {
+        // Out of reach: the chain lies straight on the line to the target.
+        let u = unit(sub(target, start));
+        for i in 0..n {
+            j.points[i + 1] = (
+                j.points[i].0 + u.0 * j.lengths[i],
+                j.points[i].1 + u.1 * j.lengths[i],
+            );
+        }
+        forward(&mut j, start);
+    } else {
+        for _ in 0..chain.iterations {
+            if length(sub(j.points[n], target)) <= chain.tolerance {
+                break;
+            }
+            // Backward from the target.
+            j.points[n] = target;
+            for i in (0..n).rev() {
+                let dir = unit(sub(j.points[i], j.points[i + 1]));
+                j.points[i] = (
+                    j.points[i + 1].0 + dir.0 * j.lengths[i],
+                    j.points[i + 1].1 + dir.1 * j.lengths[i],
+                );
+            }
+            forward(&mut j, start);
+        }
+    }
+    place(skeleton, pose, root, chain, &j);
 }
