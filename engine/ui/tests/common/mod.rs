@@ -17,9 +17,13 @@ use engine_ui::{
 pub const METRICS: &str = include_str!("../../../../assets/fonts/noto-sans.msdf.txt");
 pub const PAGE: &[u8] = include_bytes!("../../../../assets/fonts/noto-sans-0.msdf.png");
 pub const NOTO: FontId = FontId(1);
-/// The UI's one atlas image: a 4x4 grid of 16x16 cells (see [`atlas_image`]).
+/// The UI's one atlas image: a 4x4 grid of 16x16 cells, each with a gutter (see
+/// [`atlas_image`]).
 pub const ATLAS: TextureId = TextureId(40);
 pub const VIEW: Rect = Rect::new(0.0, 0.0, 320.0, 180.0);
+
+/// Each cell's slot in the atlas: the cell and a one-texel gutter on every side.
+const SLOT: u32 = 18;
 
 pub fn fonts() -> Fonts {
     let mut fonts = Fonts::new();
@@ -27,11 +31,11 @@ pub fn fonts() -> Fonts {
     fonts
 }
 
-/// Cell `(col, row)` of the atlas, 16 texels square.
+/// Cell `(col, row)` of the atlas, 16 texels square, one texel inside its slot.
 pub fn cell(col: u32, row: u32) -> Source {
     Source {
-        x: col as f64 * 16.0,
-        y: row as f64 * 16.0,
+        x: (col * SLOT + 1) as f64,
+        y: (row * SLOT + 1) as f64,
         width: 16.0,
         height: 16.0,
     }
@@ -59,6 +63,11 @@ pub fn sprite(col: u32, row: u32) -> SpriteStyle {
 /// corners. Cells: (0,0) panel, (1,0) button, (2,0) hover, (3,0) pressed, (0,1) disabled,
 /// (1,1) ring, (2,1) toggle off, (3,1) toggle on, (0,2) track, (1,2) fill, (2,2) knob, (3,2)
 /// arrow left, (0,3) arrow right, (1,3) dim.
+///
+/// Each cell sits in an 18x18 slot whose one-texel border repeats the cell's edge texels (a
+/// gutter), so smooth sampling at a cell's edge reads the cell's own colour, not the next
+/// cell's (`DECISIONS.md`, 2026-11-12, "Track G, M2's demo: bleed between packed pieces"). The
+/// cells' own texels are as they were when the cells touched in a 64x64 image.
 pub fn atlas_image() -> (u32, u32, Vec<u8>) {
     let colors: [[u8; 3]; 14] = [
         [40, 44, 60],
@@ -76,15 +85,17 @@ pub fn atlas_image() -> (u32, u32, Vec<u8>) {
         [180, 180, 200],
         [0, 0, 0],
     ];
-    let (w, h) = (64u32, 64u32);
+    let (w, h) = (4 * SLOT, 4 * SLOT);
     let mut rgba = vec![0u8; (w * h * 4) as usize];
     for (i, c) in colors.iter().enumerate() {
-        let (cx, cy) = ((i % 4) as u32 * 16, (i / 4) as u32 * 16);
-        for y in 0..16 {
-            for x in 0..16 {
-                let edge = x < 4 || y < 4 || x >= 12 || y >= 12;
+        let (sx, sy) = ((i % 4) as u32 * SLOT, (i / 4) as u32 * SLOT);
+        for y in 0..SLOT {
+            for x in 0..SLOT {
+                // The cell's texel under this one: itself inside, its nearest edge in the gutter.
+                let (cx, cy) = (x.clamp(1, 16) - 1, y.clamp(1, 16) - 1);
+                let edge = cx < 4 || cy < 4 || cx >= 12 || cy >= 12;
                 let k = if edge { 2 } else { 1 };
-                let at = (((cy + y) * w + cx + x) * 4) as usize;
+                let at = (((sy + y) * w + sx + x) * 4) as usize;
                 rgba[at] = c[0] / k;
                 rgba[at + 1] = c[1] / k;
                 rgba[at + 2] = c[2] / k;

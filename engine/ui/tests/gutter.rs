@@ -144,3 +144,70 @@ fn looks_over_touching_cells_are_named_at_load() {
     let lints = atlas.gutter_lints(ui.sources());
     assert!(lints.is_empty(), "{lints:#?}");
 }
+
+#[test]
+fn the_tests_atlas_gives_every_piece_a_gutter() {
+    let mut atlas = AtlasBuilder::new(0);
+    atlas.add(ATLAS, atlas_rgba());
+    let lints = atlas.gutter_lints(touch_look().sources());
+    assert!(lints.is_empty(), "{lints:#?}");
+    // The sample menu, the controls' edit screen and the loading screen, built in one UI.
+    use engine_platform::input::touch::Area;
+    let mut ui = ui();
+    sample_menu(&mut ui);
+    let mut controls = touch_controls(
+        Area::new(0.0, 0.0, 320.0, 180.0),
+        Area::new(0.0, 0.0, 320.0, 180.0),
+    );
+    let mut editor = engine_ui::touch::TouchEditor::new(&mut ui, &edit_look(), &EDIT_TEXT);
+    editor.open(&mut ui, &mut controls);
+    engine_ui::loading::LoadingScreen::new(&mut ui, &loading_look(), "Loading");
+    let lints = atlas.gutter_lints(ui.sources());
+    assert!(lints.is_empty(), "{lints:#?}");
+}
+
+#[test]
+fn the_tests_atlas_cells_draw_as_before() {
+    // Each cell a flat colour with a 4-texel border at half its value; the dim cell at alpha
+    // 160, the others opaque.
+    let image = atlas_rgba();
+    let (w, _) = image.size();
+    let rgba = image.rgba();
+    let colors: [[u8; 3]; 14] = [
+        [40, 44, 60],
+        [70, 90, 140],
+        [90, 120, 180],
+        [50, 60, 100],
+        [60, 60, 60],
+        [250, 210, 80],
+        [80, 80, 80],
+        [80, 200, 120],
+        [30, 30, 40],
+        [200, 120, 60],
+        [230, 230, 230],
+        [180, 180, 200],
+        [180, 180, 200],
+        [0, 0, 0],
+    ];
+    for (i, c) in colors.iter().enumerate() {
+        let at = cell((i % 4) as u32, (i / 4) as u32);
+        assert_eq!((at.width, at.height), (16.0, 16.0));
+        for y in 0..16u32 {
+            for x in 0..16u32 {
+                let k = if x < 4 || y < 4 || x >= 12 || y >= 12 {
+                    2
+                } else {
+                    1
+                };
+                let (tx, ty) = (at.x as u32 + x, at.y as u32 + y);
+                let p = ((ty * w + tx) * 4) as usize;
+                let alpha = if i == 13 { 160 } else { 255 };
+                assert_eq!(
+                    rgba[p..p + 4],
+                    [c[0] / k, c[1] / k, c[2] / k, alpha],
+                    "cell {i} texel ({x}, {y})"
+                );
+            }
+        }
+    }
+}
