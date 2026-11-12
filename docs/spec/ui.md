@@ -45,7 +45,7 @@ A ninth layer after rendering (track G, M1): retained screens, layout, focus and
 
 ## On-screen touch controls (track G, M2)
 
-**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13": the controls' logic is in engine-platform (`docs/spec/platform.md`, "On-screen controls") and their drawing is here. Written test-first; **the tests have not been run.**
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13": the controls' logic is in engine-platform (`docs/spec/platform.md`, "On-screen controls") and their drawing is here. Written test-first; first run 2026-11-12 (see Tests below).
 
 - **The UI gets a finger first** (step 2): `Ui::pointer_areas()` lists where a finger landing would be the UI's, as last laid out. The game passes it to `TouchControls::set_reserved` after each `Ui::step`, so the controls leave those fingers alone. The areas are one step old when a finger lands.
     - **Decided** (2026-11-11, `DECISIONS.md`, "Track G, M2 on-screen controls as built": "the UI first" covers the top screen's enabled widgets and lists only): the areas are the top screen's shown, enabled, interactive widgets and its shown lists, which is exactly what a press can start on in M1. A finger beside them goes to the controls, even under a screen with a backdrop; the game turns the controls off under a menu with its own context (step 4).
@@ -75,7 +75,11 @@ Mine, not asked (the edit screen):
 - **A press on the panel never grabs a control under it.** One drag at a time; a pointer gone without lifting lets go.
 - **The size slider shows the size the control ended at** (after the range and the 44 point floor), and is disabled until a control is selected.
 
-Tests: `tests/touch.rs` (the UI's areas; recorded draws at rest, held, pressed, scaled, and across layout switches; the edit screen's drags and widgets), `tests/pixels.rs` (`touch_controls_at_16_9`, `touch_controls_at_19_5_9_inside_the_safe_area` and `the_touch_edit_screen_with_a_control_selected`, on WARP and lavapipe; there is no browser golden of the edit screen) and `tests/browser.rs` (the same two on SwiftShader and WebGPU). The pixel goldens are placeholders until their first run. Not run.
+Tests: `tests/touch.rs` (the UI's areas; recorded draws at rest, held, pressed, scaled, and across layout switches; the edit screen's drags and widgets), `tests/pixels.rs` (`touch_controls_at_16_9`, `touch_controls_at_19_5_9_inside_the_safe_area` and `the_touch_edit_screen_with_a_control_selected`, on WARP and lavapipe; there is no browser golden of the edit screen) and `tests/browser.rs` (the same two on SwiftShader and WebGPU). First run 2026-11-12:
+- **`tests/touch.rs`:** natively and as Wasm in Node, 17 of 17 after a test fix (five step 3 drawing cases expected a resting stick with no tint; step 4 draws it at the resting opacity).
+- **`tests/pixels.rs`, the three touch cases:** on lavapipe each passes every check before the golden (the background corner, Fire's middle and, on the edit screen, the panel) and stops at its placeholder golden. They render untoned (tone map and dither off, `common::untoned`), as engine-render's feature tests do: with the default finish the cleared background came out (19, 23, 31) on lavapipe, not (20, 24, 32). On WARP none can run yet: creating the renderer fails, because FXC cannot compile engine-render's `particles` vertex shader (D3DCompile "Unspecified error"), which is engine-render's to fix.
+- **`tests/browser.rs`, the two touch cases:** on SwiftShader each reaches its placeholder golden, the pictures matching lavapipe's by eye; on WebGPU (this box's RTX 5070 Ti, not the pinned adapter) they pass with the goldens skipped, as the test kit does off the pin.
+- **The pixel goldens stay placeholders,** recorded with the demo review (`CLAUDE.md` rule 9).
 
 ## Tests
 

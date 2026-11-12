@@ -1186,7 +1186,7 @@ fn pressed_buttons_and_toggles_that_are_on_are_drawn_pressed() {
 
 /// Ten seconds of two thumbs: the left circles the stick, the right
 /// drags to look, with taps, Fire presses, a cancelled touch and a layout switch on the way.
-/// GOLDEN: record on first run (never run; written Nov 11 with M2 step 2).
+/// GOLDEN: recorded 2026-11-12 natively; the Wasm build (Node) gives the same value.
 #[test]
 fn golden_hash_of_a_scripted_two_thumb_session() {
     let mut controls = controls();
@@ -1258,7 +1258,7 @@ fn golden_hash_of_a_scripted_two_thumb_session() {
         frames.push(feed(&mut controls, &mut map, &events));
     }
     let actual = state_hash(&frames);
-    assert_eq!(actual, 0, "actual: {actual:#018x}");
+    assert_eq!(actual, 0x2696_db1c_19df_7a69, "actual: {actual:#018x}");
 }
 
 // Hiding (M2 step 4; design M2-Q8): by the last device, at rest, and by the game's context.
@@ -1590,7 +1590,7 @@ fn the_controls_hash_their_state() {
 
 /// Ten seconds of touch and pad use by turns, so the controls hide and return, with the game
 /// turning them off for a while: the controls' own state each step, and the frames.
-/// GOLDEN: record on first run (never run; written Nov 11 with M2 step 4).
+/// GOLDEN: recorded 2026-11-12 natively; the Wasm build (Node) gives the same value.
 #[test]
 fn golden_hash_of_hiding_and_fading() {
     let mut controls = fading();
@@ -1638,7 +1638,7 @@ fn golden_hash_of_hiding_and_fading() {
         hashes.push(state_hash(&controls));
     }
     let actual = state_hash(&hashes);
-    assert_eq!(actual, 0, "actual: {actual:#018x}");
+    assert_eq!(actual, 0xf0f6_0320_bde2_3377, "actual: {actual:#018x}");
 }
 
 // Sizes in points and the 44 point floor (M2 step 5; design M2-Q9).
