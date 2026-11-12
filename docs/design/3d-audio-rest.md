@@ -133,7 +133,7 @@
 5. The text reveal in engine-ui, with syllable events (trait 28).
 6. Character voices and moods: hashed randomness from the line id (trait 28).
 7. The line table and the 20,000-line load (trait 26).
-8. The bus duck test (trait 29; the compressor exists).
+8. The bus duck test (trait 29; the compressor exists). **Found built (Nov 12):** M3's `engine/audio/tests/compressor.rs`, `music_under_an_sfx_key_reaches_its_target_within_the_attack_time`, is trait 29's test as the research words it, so this step adds nothing; the gate adds dialogue ducking the music.
 9. The audio model in ComfyUI (after the owner's approval) and the sample game's syllables through M15's audio recipes.
 10. The gate: the sample game with sound, music and a voiced sign, its sink tests and replay goldens; then its demo document.
 
