@@ -2689,8 +2689,12 @@ fn a_smeared_sprite_stretches_along_its_motion() {
 }
 
 /// Trait 16's golden (`docs/research/aaa-2d-features.md`, "Effects light the scene and are lit by
-/// it"; 3c's gate): none recorded yet; recorded once the owner has looked at the image.
-const EFFECTS_LIGHT_GOLDENS: [(Rasterizer, u64); 0] = [];
+/// it"; 3c's gate). Recorded on Nov 11, 2026 from WARP 1.0.20 and Mesa 26.1.3 lavapipe, after the
+/// owner looked at the image.
+const EFFECTS_LIGHT_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x1e6de9d775abec2c),
+    (Rasterizer::Lavapipe, 0xe5fe70dccb4e96af),
+];
 
 #[test]
 fn an_emissive_burst_lights_the_wall_behind_it() {
