@@ -327,3 +327,106 @@ fn a_far_group_blurs_by_its_depth_while_the_focus_stays_sharp() {
         assert_pixels("depth-blur", rasterizer, SIZE, &rgba, &DEPTH_BLUR_GOLDENS);
     }
 }
+
+/// Recorded on Nov 12, 2026 (M4 step 8): (samples, rasterizer, hash).
+const DEPTH_PASS_GOLDENS: [(u32, Rasterizer, u64); 4] = [
+    (1, Rasterizer::Warp, 0x2d446d330e6d58b5),
+    (1, Rasterizer::Lavapipe, 0x2d446d330e6d58b5),
+    (4, Rasterizer::Warp, 0x2d446d330e6d58b5),
+    (4, Rasterizer::Lavapipe, 0x2d446d330e6d58b5),
+];
+
+/// M4 step 8: a pot resting on a counter top. Layer 0 sorts along (0, −1). The counter top (green,
+/// 64 by 16, rows 28 to 44) is keyed at its base, row 44, so painter's sort draws it over the pot
+/// (red, 8 pixels centred at (40, 40), keyed at row 40) and hides it. Marked lying in a depth-pass
+/// group, the counter writes each row's own depth, and the pot shows over the counter's far rows
+/// while its bottom stays behind the near ones. At 1 sample (alpha test) and 4 (alpha to coverage).
+#[test]
+fn a_pot_on_a_lying_counter_shows_with_the_depth_pass() {
+    use engine_render::scene::Opaque;
+    use engine_render::sort::LayerSort;
+    for samples in [1, 4] {
+        for rasterizer in engine_testkit::pixels::native_rasterizers() {
+            let gpu = gpu(rasterizer).unwrap();
+            let draw = |depth_pass: bool| {
+                let group = LayerGroup {
+                    depth_pass,
+                    ..LayerGroup::new(0..=0)
+                };
+                let mut renderer = renderer(&gpu, vec![group]);
+                if samples == 4 {
+                    renderer = Renderer::with_samples(&gpu, 4).unwrap();
+                    renderer.set_hdr(&gpu, false).unwrap();
+                    let mut art = AtlasBuilder::default();
+                    art.add(SQUARE, Image::new((8, 8), vec![255; 8 * 8 * 4]).unwrap());
+                    renderer.load_atlas(&gpu, &art).unwrap();
+                    let group = LayerGroup {
+                        depth_pass,
+                        ..LayerGroup::new(0..=0)
+                    };
+                    renderer.set_groups(vec![group]).unwrap();
+                }
+                let mut scene = scene(100.0);
+                scene
+                    .set_sorting(vec![LayerSort {
+                        layers: 0..=0,
+                        axis: (0.0, -1.0),
+                        view_depth: false,
+                    }])
+                    .unwrap();
+                let [r, g, b, a] = GREEN;
+                let counter = Visual::Sprite(Sprite {
+                    texture: SQUARE,
+                    source: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 8.0,
+                        height: 8.0,
+                    },
+                    size: (64.0, 16.0),
+                    anchor: (0.0, 1.0),
+                    tint: Color::srgb8(r, g, b, a),
+                });
+                let top = scene.add(Pass::World, None, 0, counter, Transform::at(16.0, 44.0));
+                scene.set_opaque(top, Some(Opaque::Lying));
+                scene.add(
+                    Pass::World,
+                    None,
+                    0,
+                    square(8.0, RED),
+                    Transform::at(40.0, 40.0),
+                );
+                render(&gpu, &mut renderer, &scene)
+            };
+            let painter = draw(false);
+            assert!(
+                near(pixel(&painter, 40, 38), GREEN),
+                "{rasterizer:?} {samples}: painter's sort hides the pot"
+            );
+            let rgba = draw(true);
+            let wanted = [
+                ((40, 38), RED, "the pot over the counter's far rows"),
+                (
+                    (40, 43),
+                    GREEN,
+                    "the counter's near rows over the pot's bottom",
+                ),
+                ((20, 30), GREEN, "the counter"),
+                ((2, 2), BACKGROUND, "the background"),
+            ];
+            expect(&rgba, &wanted).unwrap_or_else(|e| panic!("{rasterizer:?} {samples}: {e}"));
+            let goldens: Vec<(Rasterizer, u64)> = DEPTH_PASS_GOLDENS
+                .iter()
+                .filter(|g| g.0 == samples)
+                .map(|g| (g.1, g.2))
+                .collect();
+            assert_pixels(
+                &format!("depth-pass-{samples}"),
+                rasterizer,
+                SIZE,
+                &rgba,
+                &goldens,
+            );
+        }
+    }
+}

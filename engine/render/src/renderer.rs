@@ -5440,6 +5440,21 @@ const MULTIPLY: wgpu::BlendState = wgpu::BlendState {
 
 type PipelineKey = (Kind, wgpu::TextureFormat, u32);
 
+/// A depth pass's variants (M4 step 8): sprite and mesh pipelines, keyed by their mode too.
+type DepthPipelineKey = (Kind, wgpu::TextureFormat, u32, DepthMode);
+
+/// How a depth pass variant uses depth (M4 step 8; `DECISIONS.md`, "M4 step 8, the opt-in depth
+/// pass"): marked nodes write it (with alpha to coverage at 4 samples, or an alpha test at 0.5 at 1
+/// sample), everything else tests against it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum DepthMode {
+    Test,
+    Write,
+}
+
+/// The shared depth target's format (`DECISIONS.md`, "The kitchen's GI, M4's depth format").
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
+
 /// An offscreen color target, with a bind group to composite it.
 struct Offscreen {
     format: wgpu::TextureFormat,
@@ -5722,6 +5737,77 @@ fn begin_velocity_pass<'e>(
             attachment(color, color_msaa),
             attachment(velocity, velocity_msaa),
         ],
+        ..Default::default()
+    })
+}
+
+/// A depth-pass group's shared depth target (M4 step 8): [`DEPTH_FORMAT`], `size`, `samples`.
+fn depth_target(gpu: &Gpu, size: (u32, u32), samples: u32) -> wgpu::TextureView {
+    gpu.device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("depth pass"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+/// Begins a depth-pass group's pass (M4 step 8) into its color target, and its velocity target
+/// when moving, each through its MSAA view where it has one. With `depth` it is the first pass:
+/// targets cleared, the depth target cleared to 1 and discarded after; `keep` stores the MSAA
+/// samples for the after pass, which loads them (`depth` none).
+fn begin_depth_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    color: (&'e wgpu::TextureView, Option<&'e wgpu::TextureView>),
+    velocity: Option<(&'e wgpu::TextureView, Option<&'e wgpu::TextureView>)>,
+    depth: Option<&'e wgpu::TextureView>,
+    keep: bool,
+    query: Option<&Query>,
+) -> wgpu::RenderPass<'e> {
+    let first = depth.is_some();
+    let attachment = |(view, msaa): (&'e wgpu::TextureView, Option<&'e wgpu::TextureView>)| {
+        let load = if first {
+            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+        } else {
+            wgpu::LoadOp::Load
+        };
+        let (target, resolve_target, store) = match msaa {
+            Some(msaa) if keep => (msaa, Some(view), wgpu::StoreOp::Store),
+            Some(msaa) => (msaa, Some(view), wgpu::StoreOp::Discard),
+            None => (view, None, wgpu::StoreOp::Store),
+        };
+        Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            depth_slice: None,
+            resolve_target,
+            ops: wgpu::Operations { load, store },
+        })
+    };
+    let mut attachments = vec![attachment(color)];
+    if let Some(v) = velocity {
+        attachments.push(attachment(v));
+    }
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("layer group"),
+        timestamp_writes: query.and_then(GpuTimer::pass_writes),
+        color_attachments: &attachments,
+        depth_stencil_attachment: depth.map(|view| wgpu::RenderPassDepthStencilAttachment {
+            view,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(1.0),
+                store: wgpu::StoreOp::Discard,
+            }),
+            stencil_ops: None,
+        }),
         ..Default::default()
     })
 }
@@ -6099,6 +6185,8 @@ fn begin_gi_pass<'e>(
 /// What drawing a batch's draws reads.
 struct Resources<'a> {
     pipelines: &'a HashMap<PipelineKey, wgpu::RenderPipeline>,
+    depth_pipelines: &'a HashMap<DepthPipelineKey, wgpu::RenderPipeline>,
+    instance_depths: &'a wgpu::Buffer,
     globals: &'a wgpu::BindGroup,
     pages: &'a [Option<Page>],
     font_pages: &'a [Page],
@@ -6125,6 +6213,8 @@ struct Resources<'a> {
 /// A pass's pipelines (`format`, `samples`), its globals slot, and either the light buffer its
 /// items read or none for a light pass (which adds lights instead).
 struct Setup<'a> {
+    /// A depth pass's mode (M4 step 8): page and mesh draws only, through the depth variants.
+    depth: Option<DepthMode>,
     format: wgpu::TextureFormat,
     samples: u32,
     globals: u32,
@@ -6160,7 +6250,11 @@ impl Resources<'_> {
         let mut bound = None;
         let mut bind = |pass: &mut wgpu::RenderPass, kind: Kind| {
             if bound != Some(kind) {
-                pass.set_pipeline(&self.pipelines[&(kind, setup.format, setup.samples)]);
+                let pipeline = match setup.depth {
+                    Some(mode) => &self.depth_pipelines[&(kind, setup.format, setup.samples, mode)],
+                    None => &self.pipelines[&(kind, setup.format, setup.samples)],
+                };
+                pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, self.globals, &[setup.globals]);
                 let reads_light = matches!(
                     kind,
@@ -6297,6 +6391,10 @@ impl Resources<'_> {
                         0,
                         instance_slice(self.instances, &draw.instances, INSTANCE_BYTES),
                     );
+                    if setup.depth.is_some() {
+                        let depths = instance_slice(self.instance_depths, &draw.instances, 16);
+                        pass.set_vertex_buffer(1, depths);
+                    }
                     // A swaying sprite's strip: two vertices for each of up to 17 rows.
                     let vertices = if matches!(draw.source, Source::SwayPage(_)) {
                         SWAY_VERTICES
@@ -6363,6 +6461,10 @@ impl Resources<'_> {
                         1,
                         instance_slice(self.instances, &draw.instances, INSTANCE_BYTES),
                     );
+                    if setup.depth.is_some() {
+                        let depths = instance_slice(self.instance_depths, &draw.instances, 16);
+                        pass.set_vertex_buffer(2, depths);
+                    }
                     pass.set_index_buffer(gpu_mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..gpu_mesh.count, 0, 0..count);
                 }
@@ -6505,6 +6607,7 @@ struct Ramps {
 pub struct Renderer {
     samples: u32,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    depth_pipelines: HashMap<DepthPipelineKey, wgpu::RenderPipeline>,
     mip_pipeline: wgpu::RenderPipeline,
     globals_layout: wgpu::BindGroupLayout,
     page_layout: wgpu::BindGroupLayout,
@@ -6643,6 +6746,10 @@ pub struct Renderer {
     /// One MSAA color target per format and size, shared by the passes that draw into that
     /// format and size; those a frame doesn't use are dropped.
     msaa: HashMap<(wgpu::TextureFormat, (u32, u32)), wgpu::TextureView>,
+    /// Depth-pass groups' shared depth targets by size and samples (M4 step 8).
+    depth_targets: HashMap<((u32, u32), u32), wgpu::TextureView>,
+    /// Each instance's depth record, normalized for its group (M4 step 8).
+    instance_depths: Option<wgpu::Buffer>,
     clock: Option<Box<dyn Clock>>,
     timings: Option<FrameTimings>,
     last_start: Option<u64>,
@@ -6720,6 +6827,8 @@ struct PipelineDesc<'a> {
     topology: wgpu::PrimitiveTopology,
     blend: Option<wgpu::BlendState>,
     samples: u32,
+    /// A depth pass variant (M4 step 8): sprites and meshes only; none for everything else.
+    depth: Option<DepthMode>,
 }
 
 fn create_pipeline(gpu: &Gpu, desc: PipelineDesc) -> wgpu::RenderPipeline {
@@ -6742,6 +6851,28 @@ fn create_pipeline_with(
     desc: PipelineDesc,
     targets: Vec<Option<wgpu::ColorTargetState>>,
 ) -> wgpu::RenderPipeline {
+    // A depth pass variant (M4 step 8): its shader takes each instance's depth record from a
+    // second instance buffer and writes clip-space z from it.
+    let depth_attributes = wgpu::vertex_attr_array![15 => Float32x4];
+    let (source, buffers);
+    let desc = match desc.depth {
+        Some(mode) => {
+            source = depth_source(desc.source, mode, desc.samples);
+            let mut all = desc.buffers.to_vec();
+            all.push(Some(wgpu::VertexBufferLayout {
+                array_stride: 16,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &depth_attributes,
+            }));
+            buffers = all;
+            PipelineDesc {
+                source: &source,
+                buffers: &buffers,
+                ..desc
+            }
+        }
+        None => desc,
+    };
     // Made once per device and shared by its renderers (`DECISIONS.md`, "Test speed").
     let key = crate::gpu::PipelineKey {
         source: desc.source.into(),
@@ -6759,8 +6890,42 @@ fn create_pipeline_with(
         topology: desc.topology,
         targets: targets.clone(),
         samples: desc.samples,
+        depth: match desc.depth {
+            None => 0,
+            Some(DepthMode::Test) => 1,
+            Some(DepthMode::Write) => 2,
+        },
     };
     gpu.render_pipeline(key, || compile_pipeline(gpu, desc, targets))
+}
+
+/// A sprite or mesh shader's depth pass variant (M4 step 8): each instance's depth record
+/// (`batch::Batches::instance_depth`, normalized for its group: depth at the quad's (0, 0) corner or
+/// the mesh's origin, its change across and down, flags) at location 15, and clip-space z from it;
+/// unkeyed instances (flags 0) at 0, in front. A marked sprite at 1 sample alpha-tests at 0.5.
+fn depth_source(source: &str, mode: DepthMode, samples: u32) -> String {
+    let local = if source.contains("fn vs(v: Vertex") {
+        "v.position"
+    } else {
+        "corner"
+    };
+    // The instance struct (the first, the item shader's own) gains the record.
+    let flash = "    @location(11) flash: vec4<f32>,\n};";
+    let with_depth = "    @location(11) flash: vec4<f32>,\n    @location(15) depth: vec4<f32>,\n};";
+    // The vertex stage's clip-space z, 0 today, comes from it.
+    let flat_z = "        0.0,\n        1.0,\n    );";
+    let depth_z = format!("        depth_z(i.depth, {local}),\n        1.0,\n    );");
+    let mut s = source
+        .replacen(flash, with_depth, 1)
+        .replacen(flat_z, &depth_z, 1);
+    if mode == DepthMode::Write && samples == 1 {
+        let plain = "    return select(c, vec4(c.rgb * c.a, c.a), page_alpha.x > 0.5);\n}";
+        let tested = "    let color = select(c, vec4(c.rgb * c.a, c.a), page_alpha.x > 0.5);\n    \
+                      if color.a < 0.5 {\n        discard;\n    }\n    return color;\n}";
+        s = s.replacen(plain, tested, 1);
+    }
+    s + "\nfn depth_z(d: vec4<f32>, p: vec2<f32>) -> f32 {\n    if d.w < 0.5 {\n        return 0.0;\n    }\n    \
+         return clamp(d.x + d.y * p.x + d.z * p.y, 0.0, 1.0);\n}\n"
 }
 
 /// Compiles a pipeline writing `targets`.
@@ -6798,9 +6963,20 @@ fn compile_pipeline(
             topology: desc.topology,
             ..Default::default()
         },
-        depth_stencil: None,
+        depth_stencil: desc.depth.map(|mode| wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(mode == DepthMode::Write),
+            depth_compare: Some(match mode {
+                DepthMode::Write => wgpu::CompareFunction::Less,
+                DepthMode::Test => wgpu::CompareFunction::LessEqual,
+            }),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
         multisample: wgpu::MultisampleState {
             count: desc.samples,
+            // Marked nodes' soft edges at 4 samples (`DECISIONS.md`, track G "M4 depth").
+            alpha_to_coverage_enabled: desc.depth == Some(DepthMode::Write) && desc.samples > 1,
             ..Default::default()
         },
         multiview_mask: None,
@@ -6962,6 +7138,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples: 1,
+                depth: None,
             },
         );
         let map_mip_pipeline = create_pipeline(
@@ -6976,6 +7153,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples: 1,
+                depth: None,
             },
         );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -7091,6 +7269,7 @@ impl Renderer {
         let mut renderer = Renderer {
             samples,
             pipelines: HashMap::new(),
+            depth_pipelines: HashMap::new(),
             mip_pipeline,
             globals_layout,
             page_layout,
@@ -7183,6 +7362,8 @@ impl Renderer {
             meshes: BucketCache::default(),
             ramps,
             msaa: HashMap::new(),
+            depth_targets: HashMap::new(),
+            instance_depths: None,
             clock: None,
             timings: None,
             last_start: None,
@@ -7296,7 +7477,25 @@ impl Renderer {
 
     /// Makes the pipeline for `kind` into `format` with `samples` samples on first use.
     fn pipeline(&mut self, gpu: &Gpu, kind: Kind, format: wgpu::TextureFormat, samples: u32) {
-        if self.pipelines.contains_key(&(kind, format, samples)) {
+        self.pipeline_depth(gpu, kind, format, samples, None);
+    }
+
+    /// [`Self::pipeline`], or with `depth` its depth pass variant (M4 step 8: sprites and meshes).
+    fn pipeline_depth(
+        &mut self,
+        gpu: &Gpu,
+        kind: Kind,
+        format: wgpu::TextureFormat,
+        samples: u32,
+        depth: Option<DepthMode>,
+    ) {
+        let made = match depth {
+            None => self.pipelines.contains_key(&(kind, format, samples)),
+            Some(mode) => self
+                .depth_pipelines
+                .contains_key(&(kind, format, samples, mode)),
+        };
+        if made {
             return;
         }
         let sprite_attributes = wgpu::vertex_attr_array![
@@ -7648,6 +7847,7 @@ impl Renderer {
                     Some(ADD)
                 },
                 samples,
+                depth: if kind == Kind::Sprites { depth } else { None },
             },
             Kind::HaloMaskSprites => PipelineDesc {
                 label: "halo mask",
@@ -7663,6 +7863,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: None,
                 samples,
+                depth: None,
             },
             Kind::HaloMaskMeshes => PipelineDesc {
                 label: "halo mask",
@@ -7685,6 +7886,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples,
+                depth: None,
             },
             Kind::HaloSeed | Kind::HaloJump => PipelineDesc {
                 label: if kind == Kind::HaloSeed {
@@ -7704,6 +7906,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples,
+                depth: None,
             },
             Kind::Halos => PipelineDesc {
                 label: "halos",
@@ -7719,6 +7922,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: over,
                 samples,
+                depth: None,
             },
             Kind::Meshes | Kind::LightMeshes => PipelineDesc {
                 label: "meshes",
@@ -7753,6 +7957,7 @@ impl Renderer {
                     Some(ADD)
                 },
                 samples,
+                depth: if kind == Kind::Meshes { depth } else { None },
             },
             Kind::Text => PipelineDesc {
                 label: "text",
@@ -7768,6 +7973,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: over,
                 samples,
+                depth: None,
             },
             Kind::GiMarks => PipelineDesc {
                 label: "gi marks",
@@ -7783,6 +7989,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: Some(ADD_MAX_ALPHA),
                 samples,
+                depth: None,
             },
             Kind::GiBounceView
             | Kind::GiCascadeView
@@ -7809,6 +8016,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples,
+                depth: None,
             },
             Kind::GiCopy => PipelineDesc {
                 label: "gi debug copy",
@@ -7820,6 +8028,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples,
+                depth: None,
             },
             Kind::GiDepthLights => PipelineDesc {
                 label: "gi depth lights",
@@ -7835,6 +8044,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: Some(ADD),
                 samples,
+                depth: None,
             },
             Kind::PointLights => PipelineDesc {
                 label: "point lights",
@@ -7850,6 +8060,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: Some(ADD),
                 samples,
+                depth: None,
             },
             Kind::GiLitRays => PipelineDesc {
                 label: "gi lit rays",
@@ -7869,6 +8080,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: Some(ADD),
                 samples,
+                depth: None,
             },
             Kind::Glints => PipelineDesc {
                 label: "glints",
@@ -7884,6 +8096,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: over,
                 samples,
+                depth: None,
             },
             Kind::Particles => PipelineDesc {
                 label: "particles",
@@ -7904,6 +8117,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: over,
                 samples,
+                depth: None,
             },
             Kind::Rays | Kind::LightRays => PipelineDesc {
                 label: "rays",
@@ -7919,6 +8133,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: if kind == Kind::Rays { over } else { Some(ADD) },
                 samples,
+                depth: None,
             },
             Kind::SixLightSprites
             | Kind::SixLightMeshes
@@ -7970,6 +8185,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 blend: Some(ADD),
                 samples,
+                depth: None,
             },
             Kind::MotionTiles | Kind::MotionNeighbors | Kind::MotionBlur => PipelineDesc {
                 label: "motion blur",
@@ -7989,6 +8205,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples,
+                depth: None,
             },
             Kind::Distort => PipelineDesc {
                 label: "distort",
@@ -8004,6 +8221,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples,
+                depth: None,
             },
             Kind::ShaftDisc | Kind::ShaftBlur | Kind::ShaftAdd => PipelineDesc {
                 label: "shafts",
@@ -8023,6 +8241,7 @@ impl Renderer {
                     Some(ADD)
                 },
                 samples,
+                depth: None,
             },
             Kind::Ripples | Kind::Mirror | Kind::GiMirror => PipelineDesc {
                 label: "water",
@@ -8050,6 +8269,7 @@ impl Renderer {
                     ADD
                 }),
                 samples,
+                depth: None,
             },
             Kind::OverBloom | Kind::BloomFirst | Kind::BloomDown | Kind::BloomUp | Kind::Final => {
                 PipelineDesc {
@@ -8079,6 +8299,7 @@ impl Renderer {
                         _ => None,
                     },
                     samples,
+                    depth: None,
                 }
             }
             Kind::Heat => PipelineDesc {
@@ -8091,6 +8312,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples,
+                depth: None,
             },
             Kind::GiCascadeLights => PipelineDesc {
                 label: "gi lights",
@@ -8107,6 +8329,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: Some(ADD),
                 samples,
+                depth: None,
             },
             Kind::GiCascadeHeights | Kind::GiCascadeLightsHeights => PipelineDesc {
                 label: if kind == Kind::GiCascadeHeights {
@@ -8135,6 +8358,7 @@ impl Renderer {
                     Some(ADD)
                 },
                 samples,
+                depth: None,
             },
             Kind::GiCascadeTinted => PipelineDesc {
                 label: "gi cascade",
@@ -8151,6 +8375,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples,
+                depth: None,
             },
             Kind::GiCascade | Kind::GiIntegrate => PipelineDesc {
                 label: if kind == Kind::GiCascade {
@@ -8179,6 +8404,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples,
+                depth: None,
             },
             Kind::GiSurface | Kind::GiRead => PipelineDesc {
                 label: if kind == Kind::GiRead {
@@ -8207,6 +8433,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples,
+                depth: None,
             },
             Kind::GiSeed | Kind::GiJump | Kind::GiDistance => PipelineDesc {
                 label: match kind {
@@ -8235,6 +8462,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: None,
                 samples,
+                depth: None,
             },
             Kind::Over | Kind::Blur | Kind::GiView | Kind::GiFieldView => PipelineDesc {
                 label: match kind {
@@ -8250,6 +8478,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 blend: if kind == Kind::Over { over } else { None },
                 samples,
+                depth: None,
             },
         };
         let direction_layouts = [
@@ -8349,7 +8578,15 @@ impl Renderer {
         } else {
             create_pipeline(gpu, desc)
         };
-        self.pipelines.insert((key, format, samples), pipeline);
+        match depth {
+            None => {
+                self.pipelines.insert((key, format, samples), pipeline);
+            }
+            Some(mode) => {
+                self.depth_pipelines
+                    .insert((key, format, samples, mode), pipeline);
+            }
+        }
     }
 
     /// The largest page this device takes: natively its own limit; on the web [`MAX_PAGE`], or less if the device's textures are
@@ -9338,6 +9575,7 @@ impl Renderer {
             ramps: crate::gpu::texture_bytes(&self.ramps.texture),
             meshes,
             buffers: buffer(&self.instances)
+                + buffer(&self.instance_depths)
                 + buffer(&self.text_instances)
                 + buffer(&self.light_instances)
                 + buffer(&self.ray_instances)
@@ -9422,6 +9660,9 @@ impl Renderer {
         }
         for &(format, size) in self.msaa.keys() {
             total += bytes(format, size, self.samples);
+        }
+        for &(size, samples) in self.depth_targets.keys() {
+            total += crate::gpu::format_bytes(DEPTH_FORMAT, size, 1, samples);
         }
         total += self.gi_target_memory();
         total
@@ -10805,6 +11046,7 @@ impl Renderer {
         ));
         self.params.write(gpu, &self.params_layout, &params_slots);
         self.upload_batches(gpu, &batches);
+        self.upload_depths(gpu, &batches, &groups, &runs);
         let after_upload = now(&self.clock);
 
         let clear = wgpu::Color {
@@ -11328,6 +11570,32 @@ impl Renderer {
             for kind in ITEM_KINDS {
                 self.pipeline(gpu, kind, group_format, samples);
             }
+            if group.group.depth_pass {
+                let mut kinds = vec![Kind::Sprites, Kind::Meshes];
+                if moving[i] {
+                    kinds.extend([Kind::VelSprites, Kind::VelMeshes]);
+                }
+                if gi_source[i].is_some() {
+                    kinds.push(Kind::DirSprites);
+                    if moving[i] {
+                        kinds.push(Kind::VelDirSprites);
+                    }
+                    if self.pages.iter().flatten().any(|p| p.heights) {
+                        kinds.push(Kind::HeightDirSprites);
+                        if moving[i] {
+                            kinds.push(Kind::VelHeightDirSprites);
+                        }
+                    }
+                }
+                for kind in kinds {
+                    for mode in [DepthMode::Test, DepthMode::Write] {
+                        self.pipeline_depth(gpu, kind, group_format, samples, Some(mode));
+                    }
+                }
+                self.depth_targets
+                    .entry((size, samples))
+                    .or_insert_with(|| depth_target(gpu, size, samples));
+            }
             if gi_source[i].is_some()
                 && let Some(view) = self.gi_debug
             {
@@ -11491,6 +11759,8 @@ impl Renderer {
 
         let resources = Resources {
             pipelines: &self.pipelines,
+            depth_pipelines: &self.depth_pipelines,
+            instance_depths: self.instance_depths.as_ref().unwrap(),
             globals: &self.globals.bind_group,
             pages: &self.pages,
             font_pages: &self.font_pages,
@@ -11545,6 +11815,7 @@ impl Renderer {
                     {
                         let mut pass = begin_gi_pass(&mut encoder, views, &query);
                         let setup = Setup {
+                            depth: None,
                             format: gi_format(t),
                             samples: 1,
                             globals,
@@ -11609,6 +11880,7 @@ impl Renderer {
                     {
                         let mut pass = begin_gi_pass(&mut encoder, &views, &query);
                         let setup = Setup {
+                            depth: None,
                             format: GI_HEIGHTS_FORMAT,
                             samples: 1,
                             globals,
@@ -12035,6 +12307,7 @@ impl Renderer {
                     {
                         let mut pass = begin_light_pass(&mut encoder, &light.views, &query);
                         let setup = Setup {
+                            depth: None,
                             format: light_format,
                             samples: 1,
                             globals: self.globals.offset(1 + layouts.len() + i),
@@ -12075,6 +12348,7 @@ impl Renderer {
                             pass.set_scissor_rect(x, y, w, h);
                         }
                         let setup = Setup {
+                            depth: None,
                             format: HALO_FORMAT,
                             samples: 1,
                             globals: self.globals.offset(1 + i),
@@ -12135,17 +12409,47 @@ impl Renderer {
                 attachments: if motion.is_some() { 2 } else { 1 },
             });
             let query = timer.begin_pass("layer group", &mut encoder);
+            // A depth-pass group (M4 step 8): its sprites and meshes draw with the depth target, the
+            // rest after, in a pass of their own.
+            let depth_view = groups[i]
+                .group
+                .depth_pass
+                .then(|| self.depth_targets.get(&(size, *samples)))
+                .flatten();
+            let all = &batches.draws[runs[i].clone()];
+            let is_item = |d: &&Draw| {
+                matches!(
+                    d.source,
+                    Source::Page(_) | Source::SwayPage(_) | Source::Mesh { .. }
+                )
+            };
+            let after: Vec<Draw> = match depth_view {
+                Some(_) => all.iter().filter(|d| !is_item(d)).cloned().collect(),
+                None => Vec::new(),
+            };
+            let velocity_pair = motion.map(|[velocity, _, _]| {
+                let velocity_msaa = (*samples > 1).then(|| &self.msaa[&(OFFSET_FORMAT, size)]);
+                (&velocity.view, velocity_msaa)
+            });
             {
                 let label = "layer group";
-                let mut pass = match motion {
-                    Some([velocity, _, _]) => {
+                let mut pass = match (depth_view, motion) {
+                    (Some(depth), _) => begin_depth_pass(
+                        &mut encoder,
+                        (&offscreen.view, msaa),
+                        velocity_pair,
+                        Some(depth),
+                        !after.is_empty(),
+                        Some(&query),
+                    ),
+                    (None, Some([velocity, _, _])) => {
                         let velocity_msaa =
                             (*samples > 1).then(|| &self.msaa[&(OFFSET_FORMAT, size)]);
                         let color = (&offscreen.view, msaa);
                         let velocity = (&velocity.view, velocity_msaa);
                         begin_velocity_pass(&mut encoder, color, velocity, &query)
                     }
-                    None => begin_pass(
+                    (None, None) => begin_pass(
                         &mut encoder,
                         label,
                         &offscreen.view,
@@ -12156,6 +12460,7 @@ impl Renderer {
                 };
                 let draws = &batches.draws[runs[i].clone()];
                 let setup = Setup {
+                    depth: None,
                     format: group_format,
                     samples: *samples,
                     globals: self.globals.offset(1 + i),
@@ -12205,7 +12510,53 @@ impl Renderer {
                         }
                         pass.draw(0..3, 0..1);
                     }
-                    _ => resources.draw(&mut pass, draws, &setup, timer, &query),
+                    _ => match depth_view {
+                        None => resources.draw(&mut pass, draws, &setup, timer, &query),
+                        Some(_) => {
+                            // Marked draws first, back to front reversed (front to back), writing
+                            // depth; the other sprites and meshes in their order, testing it.
+                            let marked = |d: &&Draw| {
+                                batches
+                                    .instance_depth
+                                    .get(d.instances.start as usize)
+                                    .is_some_and(|r| r[3] >= 2.0)
+                            };
+                            let opaque: Vec<Draw> = all
+                                .iter()
+                                .filter(|d| is_item(d) && marked(d))
+                                .rev()
+                                .cloned()
+                                .collect();
+                            let tested: Vec<Draw> = all
+                                .iter()
+                                .filter(|d| is_item(d) && !marked(d))
+                                .cloned()
+                                .collect();
+                            let write = Setup {
+                                depth: Some(DepthMode::Write),
+                                ..setup
+                            };
+                            resources.draw(&mut pass, &opaque, &write, timer, &query);
+                            let test = Setup {
+                                depth: Some(DepthMode::Test),
+                                ..setup
+                            };
+                            resources.draw(&mut pass, &tested, &test, timer, &query);
+                            drop(pass);
+                            if !after.is_empty() {
+                                let color = (&offscreen.view, msaa);
+                                let mut pass = begin_depth_pass(
+                                    &mut encoder,
+                                    color,
+                                    velocity_pair,
+                                    None,
+                                    false,
+                                    None,
+                                );
+                                resources.draw(&mut pass, &after, &setup, timer, &query);
+                            }
+                        }
+                    },
                 }
             }
             timer.end_in_encoder(&mut encoder, query);
@@ -12291,6 +12642,7 @@ impl Renderer {
                         &query,
                     );
                     let setup = Setup {
+                        depth: None,
                         format: OFFSET_FORMAT,
                         samples: 1,
                         globals: self.globals.offset(1 + i),
@@ -12364,6 +12716,7 @@ impl Renderer {
                         &query,
                     );
                     let setup = Setup {
+                        depth: None,
                         format: SHAFT_MASK_FORMAT,
                         samples: 1,
                         globals: self.globals.offset(0),
@@ -12584,6 +12937,7 @@ impl Renderer {
         // 8-bit, or the whole frame drawn straight; then the screen pass.
         let msaa = (self.samples > 1).then(|| &self.msaa[&(output_format, target.size)]);
         let output = Setup {
+            depth: None,
             format: output_format,
             samples: self.samples,
             globals: self.globals.offset(0),
@@ -12805,8 +13159,71 @@ impl Renderer {
         );
     }
 
+    /// Uploads each instance's depth record normalized for its group (M4 step 8): a depth-pass
+    /// group's keyed sprites and meshes map the span of their keys (each sprite's four corners;
+    /// a lying mesh's plane at its local origin and one unit along) onto 0.02 to 0.98, farther keys
+    /// deeper; unkeyed records stay 0, in front.
+    fn upload_depths(
+        &mut self,
+        gpu: &Gpu,
+        batches: &Batches,
+        groups: &[crate::groups::GroupFrame],
+        runs: &[std::ops::Range<usize>],
+    ) {
+        let mut out = vec![[0.0f32; 4]; batches.instances.len()];
+        for (g, run) in groups.iter().zip(runs) {
+            if !g.group.depth_pass {
+                continue;
+            }
+            let items = || {
+                batches.draws[run.clone()]
+                    .iter()
+                    .filter(|d| {
+                        matches!(
+                            d.source,
+                            Source::Page(_) | Source::SwayPage(_) | Source::Mesh { .. }
+                        )
+                    })
+                    .flat_map(|d| d.instances.clone())
+                    .filter(|&n| {
+                        batches
+                            .instance_depth
+                            .get(n as usize)
+                            .is_some_and(|r| r[3] >= 1.0)
+                    })
+            };
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for n in items() {
+                let [k, du, dv, _] = batches.instance_depth[n as usize];
+                for k in [k, k + du, k + dv, k + du + dv] {
+                    lo = lo.min(k as f64);
+                    hi = hi.max(k as f64);
+                }
+            }
+            if !lo.is_finite() {
+                continue;
+            }
+            let (a, b) = if hi > lo {
+                let b = 0.96 / (hi - lo);
+                (0.02 - b * lo, b)
+            } else {
+                (0.5, 0.0)
+            };
+            for n in items() {
+                let [k, du, dv, flags] = batches.instance_depth[n as usize];
+                let scale = |v: f32| (b * v as f64) as f32;
+                out[n as usize] = [(a + b * k as f64) as f32, scale(du), scale(dv), flags];
+            }
+        }
+        let bytes: Vec<u8> = out.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        upload_instances(gpu, &mut self.instance_depths, &bytes, 16);
+    }
+
     /// Uploads `batches`' instances into the instance buffers.
     fn upload_batches(&mut self, gpu: &Gpu, batches: &Batches) {
+        // Every instance's depth record, zero until a depth-pass group normalizes them.
+        let zeros = vec![0u8; batches.instances.len() * 16];
+        upload_instances(gpu, &mut self.instance_depths, &zeros, 16);
         let mut bytes = Vec::with_capacity(batches.instances.len() * INSTANCE_BYTES as usize);
         for instance in &batches.instances {
             instance.write(&mut bytes);
@@ -12964,6 +13381,8 @@ impl Renderer {
 
         let resources = Resources {
             pipelines: &self.pipelines,
+            depth_pipelines: &self.depth_pipelines,
+            instance_depths: self.instance_depths.as_ref().unwrap(),
             globals: &self.globals.bind_group,
             pages: &self.pages,
             font_pages: &self.font_pages,
@@ -12991,6 +13410,7 @@ impl Renderer {
         {
             let mut pass = begin_pass(&mut encoder, "overdraw", &counts.view, None, clear, &query);
             let setup = Setup {
+                depth: None,
                 format: COUNT_FORMAT,
                 samples: 1,
                 globals: self.globals.offset(0),

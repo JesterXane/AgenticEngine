@@ -94,6 +94,8 @@ pub(crate) struct PipelineKey {
     pub topology: wgpu::PrimitiveTopology,
     pub targets: Vec<Option<wgpu::ColorTargetState>>,
     pub samples: u32,
+    /// A depth pass variant (M4 step 8): 0 none, 1 testing, 2 writing.
+    pub depth: u8,
 }
 
 impl Gpu {
