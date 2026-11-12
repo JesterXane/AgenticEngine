@@ -22,8 +22,18 @@ use engine_audio::{
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Commands the queue holds (my detail).
-pub const QUEUE_CAPACITY: usize = 1024;
+/// Records the command queue holds: 16,384 of 64 bytes, a mebibyte, made once at the start.
+///
+/// It was 1024 in part A, when a record was always one command. Samples for the PCM arena and
+/// for music rings now travel in the queue as records too (32 samples each, at most 31
+/// after each write command), and the owner accepted a larger queue, sized at the hookup
+/// (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped
+/// format"). The size is mine, by arithmetic and not by measurement: one game frame can push
+/// up to about 508,000 samples (16,384 records less one command in every 32), which is over
+/// five seconds of 48 kHz stereo; at 60 frames a second that would fill harvest-1621's 32 MB
+/// arena in about half a second, and it prefills a two-second ring of four stereo stems in two
+/// frames. The audio callback copies at most this mebibyte in one drain.
+pub const QUEUE_CAPACITY: usize = 16_384;
 
 /// Why the device or stream failed, as the backend reported it.
 #[derive(Clone, Debug, PartialEq, Eq)]

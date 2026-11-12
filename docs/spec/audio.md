@@ -251,7 +251,7 @@ Tests (written first, not run): `engine/audio/tests/spatializer.rs`; `VoiceLowpa
 ## Step 10 and what waits on other crates
 
 - **Step 10, the demo document** (`examples/audio-test` gaining a hunt scene and a music panel), is not built here: it comes from the coordinating session.
-- **`engine-host`** still starts the graph with part A's `AudioSetup`. The config's new fields (`pcm_arena_bytes`, `pcm_buffers`, `patches`, `music`) reach the graph through it unchanged, and the `Sender` it hands the game carries every new command. Not there yet: handing the game a `MusicMeter` (`Graph::music_meter`), sizing the command queue for PCM and music chunks (it holds 1024 records), and a loader that slices decode, resample and write across frames.
+- **`engine-host`** starts the graph with part A's `AudioSetup`: the config's new fields (`pcm_arena_bytes`, `pcm_buffers`, `patches`, `music`) reach the graph through it unchanged, and the `Sender` it hands the game carries every new command. The report back, the larger queue and the loader came later: "The report back from the audio thread", "The host hookup" and "The loader", below.
 - **`engine-audio-worklet`** is still a stub waiting for prototype 10. The web path needs an entry point that takes a posted batch of records (commands with their sample records), and a message back with each player's frames taken.
 - **The decoder** (step 4) is decided: effects as FLAC through the engine's own reader in `engine-audio-decode`; music's format is Open ("Step 4", above).
 
@@ -298,3 +298,18 @@ Mine, not asked:
 - `Graph::take_ended` gives the same list to a caller that holds the graph (the recording sink).
 
 Tests (written first, not run): `engine/audio/tests/report.rs`; a ninth test in `engine/audio/tests/no_alloc.rs`; two tests added to `engine/host/tests/audio_hookup.rs`.
+
+## The host hookup
+
+**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): a larger command queue in the host, sized at the hookup; the report back is built with it. **Status:** built Nov 11, natively; tests written and not run.
+
+- **What a game needs to feed music is in its hands:** the rate in `AudioInfo` (to size a `MusicFeeder` from its own config: `Layout::music_ring_frames`), the `Sender`, and each frame's `Report::taken(player)` in `Game::audio_report`.
+- **The command queue holds 16,384 records** (`engine_host::audio_native::QUEUE_CAPACITY`; it was 1024).
+
+Mine, not asked:
+
+- **The queue's size, by arithmetic, not measured.** A record is 64 bytes, so the queue is a mebibyte, made once. Samples travel 32 to a record with one command in every 32 records, so one game frame can push about 508,000 samples: over five seconds of 48 kHz stereo. At 60 frames a second that would fill a 32 MB arena in about half a second, and it prefills a two-second ring of four stereo stems in two frames. The audio callback copies at most that mebibyte in one drain; how long that takes on the minimum phone is not measured. The loader's own budget, not the queue, is what bounds a frame's work.
+- The size is a constant in the host, not a game setting.
+- The game is given the report, not a `MusicMeter`: the report also works where the graph is in another memory (the web), and it is one thing to learn.
+
+Tests (written first, not run): two more tests in `engine/host/tests/audio_hookup.rs` (a 300,000-sample load in one call; music fed for a second from the report with no underrun).
