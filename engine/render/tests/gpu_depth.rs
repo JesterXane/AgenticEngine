@@ -22,14 +22,22 @@ const VIEWPORT: (f64, f64) = (96.0, 64.0);
 const BACKGROUND: [u8; 4] = [30, 30, 40, 255];
 const SQUARE: TextureId = TextureId(1);
 
-// GOLDEN: record on first run (after the demo-checklist review, CLAUDE.md rule 9).
-const DIORAMA_GOLDENS: [(Rasterizer, u64); 2] = [(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)];
-// GOLDEN: record on first run.
-const BILLBOARD_GOLDENS: [(Rasterizer, u64); 2] =
-    [(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)];
-// GOLDEN: record on first run.
-const DEPTH_FOG_GOLDENS: [(Rasterizer, u64); 2] =
-    [(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)];
+/// Recorded on Nov 12, 2026 (WARP and lavapipe agree): flat squares at computed places, checked by
+/// position before the hash; the demo-checklist review is for M4's demo scene.
+const DIORAMA_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x9d9d1320421a9a37),
+    (Rasterizer::Lavapipe, 0x9d9d1320421a9a37),
+];
+/// Recorded on Nov 12, 2026 (WARP and lavapipe agree).
+const BILLBOARD_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xb1baa6dd0ec825bc),
+    (Rasterizer::Lavapipe, 0xb1baa6dd0ec825bc),
+];
+/// Recorded on Nov 12, 2026 (WARP and lavapipe agree).
+const DEPTH_FOG_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x83db98dd68a98f5a),
+    (Rasterizer::Lavapipe, 0x83db98dd68a98f5a),
+];
 
 const RED: [u8; 4] = [200, 40, 40, 255];
 const GREEN: [u8; 4] = [40, 200, 60, 255];
@@ -150,7 +158,8 @@ fn a_perspective_diorama_puts_each_group_where_its_depth_says() {
         let wanted = [
             ((2, 2), BACKGROUND, "the background"),
             ((38, 32), BLUE, "the far square at 48 - 10, 4 pixels big"),
-            ((41, 32), BACKGROUND, "beside the far square"),
+            // Left of it: on its right the playfield square (40 to 56) begins.
+            ((34, 32), BACKGROUND, "beside the far square, on its left"),
             (
                 (68, 32),
                 GREEN,

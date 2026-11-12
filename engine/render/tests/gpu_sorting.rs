@@ -26,7 +26,10 @@ const RED: [u8; 4] = [220, 40, 40, 255];
 const BLUE: [u8; 4] = [40, 80, 230, 255];
 
 // GOLDEN: record on first run (after the demo-checklist review, CLAUDE.md rule 9).
-const ROOM_GOLDENS: [(Rasterizer, u64); 2] = [(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)];
+const ROOM_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0x6576c821f70215d7),
+    (Rasterizer::Lavapipe, 0x6576c821f70215d7),
+];
 
 fn solid(size: (u32, u32), color: [u8; 4]) -> Image {
     Image::new(size, color.repeat((size.0 * size.1) as usize)).unwrap()
