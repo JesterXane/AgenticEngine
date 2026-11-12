@@ -276,6 +276,12 @@ Mine, not asked (step 6): the counts 64 and 60 and the reach of 4 times the stra
 
 Tests (not run): `tests/aim_bend.rs` (step 6: a dropping arrow meets a still target, aiming above it, at its speed; drag and a steady wind allowed for, and in still air the same launch misses; a running target led; always the low arc, checked against the drag-free closed form, and an aim near the high arc unchanged; out of reach unchanged, without and with drag; the same every time; a card's velocity; a bent arrow hits a running deer in the wind through `Projectile::step` where the straight aim misses). Step 5's tests stand: with no pull the solve is the straight aim.
 
+### Step 8: the replay (Q9)
+
+- `tests/aim_assist_replay.rs` (not run): a scripted pad hunt of 600 steps at 60 Hz. Three deer cross a field among four trees in a shifting, drifting wind (`WindSettings`); the player sweeps the right stick, sometimes still, sometimes moving; an arrow (drag 0.25) is loosed along the aim every 75 steps. Each step the deer are candidates, `mark_hidden` casts for cover, `choose_target` picks, `assist_look` turns the eye, and each arrow is bent with `bend_cone` and `bend_shot` and flown with `Projectile::step` against the deer's cards. The eye, the assist state and every arrow are hashed every 60 steps, and every hit as it happens.
+- **`HUNT_GOLDEN` is `0`, to record on its first run** (natively; the WebAssembly build must match until they first diverge, `DECISIONS.md`, Nov 4). The same twice; different from the hunt without assist; and with every strength 0, or every tuning off, the hunt matches a hunt with no assist code at all (`Look::apply` on the stick, shots as aimed), bit for bit.
+- The settings in the test (`gentle()`) are my starting numbers for the test, not tuned values; tuning is the owner's, in the demo.
+
 ## Open
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.
