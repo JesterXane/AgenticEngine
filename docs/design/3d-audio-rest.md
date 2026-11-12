@@ -138,3 +138,13 @@
 10. The gate: the sample game with sound, music and a voiced sign, its sink tests and replay goldens; then its demo document.
 
 Steps 4 to 6 are tested with short test clips made in the tests themselves; only the gate needs the generated syllables.
+
+## Step 10, the gate, in parts (Nov 12)
+
+Q9 as answered, split so each part ships something testable:
+
+- **10a. Sound:** the sample game's audio setup (buses `master`, `music`, `sfx` and `voice`, the music bus ducked by a compressor keyed on the voice bus), a synth patch for each of its `Sound` events, played from the outbox by the host. Sink test: each event plays its patch.
+- **10b. Music in code:** a two-section piece (calm, tense) of two stems (base, threat), made from the synth kit and rendered at load into PCM through the engine's own graph; the score (full matrix); the director's rules: the play scene asks for calm, a lost life for tense, the threat stem follows the nearest enemy's distance, and a win plays a stinger on the bar.
+- **10c. The talking sign:** a sign near the start; walking up to it reveals its line from the sample game's line table, spoken with the approved syllables (the seven masters sliced by their cut lists at load) through the speaker, in a dialogue box drawn with baked text.
+- **10d. The gate's sink tests:** traits 26 to 30 on the sample game itself, and a replay golden of its audio command log.
+- **10e. The demo document.**
