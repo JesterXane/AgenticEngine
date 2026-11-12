@@ -287,7 +287,7 @@ Mine, not asked:
 - It is a second `Source` variant, not a field on `Source::Pcm` or a new command: every existing `Play` stays as it is, and a loop is a loop from its first frame.
 - A loop can't be turned into a one-shot (or back) while it plays.
 
-Not built, and a question for the owner: **loop points inside a buffer** (an intro that plays once, then a loop of the middle) and **a crossfade at the seam** (to loop material that wasn't cut to loop). The plain whole-buffer loop needs neither if the asset is cut to loop; whether assets will be is the open point.
+Not built, by decision (`DECISIONS.md`, 2026-11-11, "the modules' second passes", M3, looped recordings): **loop points inside a buffer** and **a crossfade at the seam**. A recorded sound loops as a plain whole buffer, and looping files are delivered cut to loop; long beds use the music player's loop points and seam crossfade, and a crossfade is added to the loader only if generated effects turn out not to loop cleanly.
 
 Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/pcm_loop.rs`; a looped `Play` added to the round trip in `commands.rs`; an eighth test in `no_alloc.rs`.
 
