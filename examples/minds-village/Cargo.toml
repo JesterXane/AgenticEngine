@@ -41,6 +41,12 @@ engine-render = { path = "../../engine/render", default-features = false }
 # The buttons.
 engine-ui = { path = "../../engine/ui" }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The page's entry point and its step count, as the sample game has them.
+wasm-bindgen = "=0.2.130"
+# Window and Location read `?stage=` for the scripted web stills.
+web-sys = { version = "=0.3.107", features = ["console", "Window", "Location"] }
+
 [dev-dependencies]
 # The recording render backend and `describe`.
 engine-testkit = { path = "../../engine/testkit" }

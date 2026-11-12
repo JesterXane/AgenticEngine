@@ -1,5 +1,10 @@
 //! The showcase in a window or a page. The buttons take a click, a tap, or the arrow keys with
 //! Enter or Space.
+//!
+//! With a stage to stop at ([`VillageGame::scripted`]; `?stage=<n>` in a page's address) the
+//! game plays the showcase's script to that stage by itself, many steps a frame, and holds
+//! there with live input ignored. The web stills are taken that way, so they show the moments
+//! the native stills do.
 
 use engine_host::{Config, Game, Graphics, GraphicsConfig};
 use engine_platform::input::{ActionMap, Button, InputFrame, Key};
@@ -9,14 +14,35 @@ use engine_render::gpu::Target;
 use engine_render::scene::Scene;
 
 use crate::plan::VIEWPORT;
+use crate::script::{STAGES, perform};
 use crate::show::{Action, CLEAR, Showcase, Texts, load};
 use crate::sim::STEP_HZ;
 
 /// The seed the window's village starts from.
 pub const SEED: u64 = 1;
 
+/// How many of the script's steps a scripted game plays in one of its own.
+const BURST: u64 = 240;
+
+/// Where a scripted game is in the script.
+struct Script {
+    /// How many stages it plays before it holds.
+    stages: usize,
+    /// The stage it is in, counting from 0.
+    stage: usize,
+    /// Whether that stage's acts are done.
+    begun: bool,
+    /// The steps of that stage still to play.
+    left: u64,
+}
+
+/// The steps the page's game has run, for the driver that takes the web stills.
+#[cfg(target_arch = "wasm32")]
+static STEPS_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub struct VillageGame {
     showcase: Showcase,
+    script: Option<Script>,
     /// The texts each draw found new or changed, until the renderer is there to take them.
     waiting: Vec<Texts>,
 }
@@ -25,7 +51,68 @@ impl VillageGame {
     pub fn new(seed: u64) -> VillageGame {
         VillageGame {
             showcase: Showcase::new(seed),
+            script: None,
             waiting: Vec::new(),
+        }
+    }
+
+    /// A game that plays the script's first `stages` stages by itself and then holds, as the
+    /// stills do: `scripted(seed, 3)` ends where the third still is taken. More stages than the
+    /// script has is all of it.
+    pub fn scripted(seed: u64, stages: usize) -> VillageGame {
+        VillageGame {
+            script: Some(Script {
+                stages: stages.min(STAGES.len()),
+                stage: 0,
+                begun: false,
+                left: 0,
+            }),
+            ..VillageGame::new(seed)
+        }
+    }
+
+    /// How many stages a scripted game plays. Nothing for a game that isn't scripted.
+    pub fn stage(&self) -> Option<usize> {
+        self.script.as_ref().map(|script| script.stages)
+    }
+
+    /// Whether a scripted game has played its stages and stopped.
+    pub fn held(&self) -> bool {
+        self.script
+            .as_ref()
+            .is_some_and(|script| script.stage >= script.stages)
+    }
+
+    /// How many steps the village has run.
+    pub fn steps_run(&self) -> u64 {
+        self.showcase.village().steps()
+    }
+
+    /// Plays up to [`BURST`] of the script's steps.
+    fn play(&mut self) {
+        let Some(script) = &mut self.script else {
+            return;
+        };
+        let mut budget = BURST;
+        while budget > 0 && script.stage < script.stages {
+            let stage = &STAGES[script.stage];
+            if !script.begun {
+                for &act in stage.acts {
+                    perform(&mut self.showcase, act);
+                }
+                script.begun = true;
+                script.left = stage.steps;
+            }
+            let run = budget.min(script.left);
+            for _ in 0..run {
+                self.showcase.step_alone();
+            }
+            script.left -= run;
+            budget -= run;
+            if script.left == 0 {
+                script.stage += 1;
+                script.begun = false;
+            }
         }
     }
 
@@ -74,7 +161,14 @@ impl Game for VillageGame {
     }
 
     fn step(&mut self, input: &InputFrame<Action>) {
-        self.showcase.step(input);
+        if self.script.is_some() {
+            // The script is the only hand on a scripted game.
+            self.play();
+        } else {
+            self.showcase.step(input);
+        }
+        #[cfg(target_arch = "wasm32")]
+        STEPS_RUN.store(self.steps_run(), std::sync::atomic::Ordering::Relaxed);
     }
 
     fn draw(&mut self, _alpha: f64, _viewport: &Viewport) {
@@ -109,4 +203,36 @@ impl Game for VillageGame {
     }
 
     fn focus_changed(&mut self, _focused: bool) {}
+}
+
+/// The web build's entry point: runs the showcase in a canvas appended to the page. With
+/// `?stage=<n>` in the page's address it plays the script's first `n` stages and holds there, for
+/// the web stills.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+    engine_host::web_threads::install();
+    let stage = web_sys::window()
+        .and_then(|window| window.location().search().ok())
+        .and_then(|query| {
+            query
+                .trim_start_matches('?')
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("stage="))
+                .and_then(|number| number.parse::<usize>().ok())
+        });
+    let game = match stage {
+        Some(stages) => VillageGame::scripted(SEED, stages),
+        None => VillageGame::default(),
+    };
+    if let Err(error) = engine_host::run(game) {
+        web_sys::console::error_1(&error.into());
+    }
+}
+
+/// How many steps the page's village has run.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn steps_run() -> f64 {
+    STEPS_RUN.load(std::sync::atomic::Ordering::Relaxed) as f64
 }

@@ -96,20 +96,25 @@ pub const STAGES: [Stage; 10] = [
     },
 ];
 
+/// Does one of the script's acts.
+pub fn perform(showcase: &mut Showcase, act: Act) {
+    match act {
+        Act::Press(control) => showcase.act(control),
+        Act::Open(name) => {
+            assert!(
+                showcase.open_named(name),
+                "the script opens {name}, who isn't in the village"
+            );
+        }
+    }
+}
+
 /// Plays the showcase from the stage before to stage `index`: its acts, then its steps.
 /// Called for each stage in turn, starting from a new showcase.
 pub fn play_to(showcase: &mut Showcase, index: usize) {
     let stage = &STAGES[index];
     for &act in stage.acts {
-        match act {
-            Act::Press(control) => showcase.act(control),
-            Act::Open(name) => {
-                assert!(
-                    showcase.open_named(name),
-                    "the script opens {name}, who isn't in the village"
-                );
-            }
-        }
+        perform(showcase, act);
     }
     for _ in 0..stage.steps {
         showcase.step_alone();
