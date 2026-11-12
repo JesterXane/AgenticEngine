@@ -15,3 +15,8 @@ xtask = "run --quiet --package xtask --"
 # NODE_ARGS to Node (`DECISIONS.md`, "Node's exit crash"). Browser runs are unaffected.
 [env]
 NODE_ARGS = "--single-threaded"
+# wasm-bindgen-test-runner 0.2.130 writes its default benchmark-results path into JavaScript
+# unescaped, so a Windows path with \u in it (engine\ui) breaks Node before any test runs (found
+# Nov 12, 2026; DECISIONS.md, "Track G, the modules' test runs: WARP and the Wasm runner"). A
+# forward-slash path avoids it.
+WASM_BINDGEN_BENCH_RESULT = "target/wasm-bindgen-bench"
