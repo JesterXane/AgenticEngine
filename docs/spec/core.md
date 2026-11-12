@@ -223,7 +223,7 @@ Tests:
 
 ## Transforms (`transform`, 3c-A step 2a)
 
-`Transform` (translation, rotation, scale) and `Affine` (`then_local`, `apply`), moved here from `engine-render` so skeletons share them (`DECISIONS.md`, track G "M6 rest", Q16 A). Their rules are in `docs/spec/render.md`, "Transforms". Tests: `engine/core/tests/transform.rs` (composition, the short way round), written, not yet run.
+`Transform` (translation, rotation, scale) and `Affine` (`then_local`, `apply`), moved here from `engine-render` so skeletons share them (`DECISIONS.md`, track G "M6 rest", Q16 A). Their rules are in `docs/spec/render.md`, "Transforms". Tests: `engine/core/tests/transform.rs` (composition, the short way round), run Nov 12 at 3c-A's gate (passing).
 
 ## Skeletons (`skeleton`, 3c-A step 2b)
 
@@ -233,7 +233,7 @@ Tests:
 - **`Pose { local }`:** each bone's local transform in the skeleton's order (`setup_pose()`; `check_pose` wants one finite transform a bone); `StateHash` hashes them in order.
 - **`world(pose, root)`:** each bone's world transform, its parent's (the root's for a root bone) then its own local one (`Affine::then_local`), parents first, so it equals the scene's composition of the same nodes. `end(world, i)` is where a bone ends: its length along its x axis.
 - `Affine` and `Transform` gain `StateHash` (their numbers in order).
-- Tests (`engine/core/tests/skeleton.rs`, written, not yet run): the checks, composition against `then_local` chains, the pose hash, and a 600-step replay hashing the same twice.
+- Tests (`engine/core/tests/skeleton.rs`, run Nov 12 at 3c-A's gate, passing): the checks, composition against `then_local` chains, the pose hash, and a 600-step replay hashing the same twice.
 
 ## Bone clips (`bone_clip`, 3c-A step 2c)
 
@@ -243,7 +243,7 @@ Tests:
 - **Timing and events** come from the flipbook `Clip` sharing the bone clip's `ClipId` (its mode, frames as event carriers), played by the existing `Player`: events fire from the destination only. `Clip::pass_time` and `Player::pass_time` give the time within the running pass (held at a once clip's end, wrapped for a loop).
 - **`animate(skeleton, clips, bone_clips, player, left)`:** the playing clip's pose at the pass time, blended from `left` (the pose at the switch, which the game keeps) by `player.weight()`, through **`blend(from, to, weight)`**: `Transform::lerp` a bone, translation and scale linearly and rotation the short way, exactly `from` at 0 and `to` at 1.
 - **My details:** bone clips are for once and loop clips (ping-pong and reverse sample their pass time as it runs, unmirrored); key values between keys interpolate as written (rotation keys are not wrapped), only blends turn the short way; slot keys (attachments, tint, alpha) come with slots in step 3.
-- Tests (`engine/core/tests/bone_clip.rs`, written, not yet run): checks, sampling with each ease, blends at 0, 0.5 and 1 and across ±π, the player driving the pose with only the destination firing, and a 600-step replay.
+- Tests (`engine/core/tests/bone_clip.rs`, run Nov 12 at 3c-A's gate, passing): checks, sampling with each ease, blends at 0, 0.5 and 1 and across ±π, the player driving the pose with only the destination firing, and a 600-step replay.
 
 ## Slots (`slots`, 3c-A step 3b)
 
@@ -253,7 +253,7 @@ Tests:
 - **`SlotPose { slots }`** of `SlotState { attachment, color }` (`setup_slots`; `StateHash`).
 - **`SlotClip { tracks }`** of `SlotTrack { slot, attachment, color, alpha }`: attachment keys `(time, name)` held from each key to the next (in time order), red, green and blue tracks, an alpha track; unkeyed channels keep the setup's (`check`: slots in range, one track a slot). `pose_at(slots, time)`.
 - **`blend_slots(from, to, weight)`:** colours mixed linearly; the destination's attachment from the switch (weight above 0), as flipbooks do (my detail); exactly `from` at 0 and `to` at 1. **`animate_slots(slots, clips, slot_clips, player, left)`** as `animate` does for bones.
-- Tests (`engine/core/tests/slots.rs`, written, not yet run): checks, stepped attachments and eased colour, blends, and the player driving slots.
+- Tests (`engine/core/tests/slots.rs`, run Nov 12 at 3c-A's gate, passing): checks, stepped attachments and eased colour, blends, and the player driving slots.
 
 ## IK (`ik`, 3c-A step 4)
 
@@ -266,4 +266,4 @@ Tests:
 - **`Ccd(Chain)`** (step 4c): the same chain, limits, tolerance and cap. Each pass turns about every joint from the last back to the root so the tip lines up with the target, each turn's cosine and sine from the dot and cross of the two directions over their lengths; a joint's limit then turns its segment back inside its arc (the later segments turn with it, so their joints keep their angles). Bones are turned to their segments at the end and mixed in, as FABRIK's.
 - **`pose_now(skeleton, clips, bone_clips, player, left, constraints, root)`** (step 4d) gives the pose a rig shows now and its world transforms, which is what gameplay reads (a muzzle, a hand). It runs the playing clip's pose blended from `left` (`bone_clip::animate`), then the constraints in order (`solve`), then the world pose under `root`. Syncing that pose into the rig (`engine-render`'s `rig::sync`) draws attachments where the world pose puts them.
 - **My details:** bones have uniform positive scale and no shear (a flip mirrors the bend); the bend is in world terms; a forearm whose origin isn't on its upper bone's x axis is allowed for.
-- Tests (`engine/core/tests/ik.rs`, written, not yet run): reachable targets met within 1e-9 with the joint kept, out of reach pointing straight, the bend's side, mix 0 bit for bit and 0.5 halfway, aim under a turned parent, constraints in order reproducing themselves; FABRIK meeting a reachable target with lengths and root kept, stretching straight out of reach, and keeping its joint limits; FABRIK and CCD both reaching a set of reachable targets; CCD keeping its limits and leaving the chain alone with no passes; a musket aimed while walking pointing at its target on all 600 steps and replaying bit for bit. In `engine-render`'s `tests/rig.rs`, the drawn muzzle sits where the world pose puts it.
+- Tests (`engine/core/tests/ik.rs`, run Nov 12 at 3c-A's gate, passing): reachable targets met within 1e-9 with the joint kept, out of reach pointing straight, the bend's side, mix 0 bit for bit and 0.5 halfway, aim under a turned parent, constraints in order reproducing themselves; FABRIK meeting a reachable target with lengths and root kept, stretching straight out of reach, and keeping its joint limits; FABRIK and CCD both reaching a set of reachable targets; CCD keeping its limits and leaving the chain alone with no passes; a musket aimed while walking pointing at its target on all 600 steps and replaying bit for bit. In `engine-render`'s `tests/rig.rs`, the drawn muzzle sits where the world pose puts it.

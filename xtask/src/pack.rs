@@ -891,10 +891,13 @@ mod tests {
             assert!(b.image_texels == 1000 * side as u64 * side as u64);
             let bytes = |f: PageFormat| b.formats.iter().find(|r| r.0 == f).unwrap().1;
             // ASTC 4×4, BC7 and ETC2 RGBA8 are all 16 bytes a 4×4 block, a byte a texel; PNG
-            // pages go up as RGBA8, four bytes a texel; the mips add at most a third.
+            // pages go up as RGBA8, four bytes a texel, a little under four times as much, since
+            // a block format still stores a whole block for small mip levels; the mips add at
+            // most a third.
             assert_eq!(bytes(PageFormat::Astc), bytes(PageFormat::Bc7));
             assert_eq!(bytes(PageFormat::Etc2), bytes(PageFormat::Bc7));
-            assert_eq!(bytes(PageFormat::Png), 4 * bytes(PageFormat::Bc7));
+            let png = bytes(PageFormat::Png);
+            assert!(png <= 4 * bytes(PageFormat::Bc7) && png > 4 * b.page_texels, "{png}");
             let full = b.page_texels;
             assert!(bytes(PageFormat::Bc7) > full && bytes(PageFormat::Bc7) < full * 4 / 3 + 1);
         }

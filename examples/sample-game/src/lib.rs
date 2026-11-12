@@ -10,6 +10,7 @@
 //! The box-versus-tile movement is the game's own; engine physics comes in Phase 4. It's drawn by
 //! [`draw`] (Phase 3a's gate).
 
+pub mod characters;
 pub mod draw;
 pub mod host;
 

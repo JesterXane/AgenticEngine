@@ -18,3 +18,4 @@ Phase 2's gate (`ROADMAP.md`): an original tiny side-scroller running entirely o
     - `tests/sim.rs`: the rules.
     - `tests/host.rs`: the game in the host's runner.
     - `tests/replay.rs`: the gate, a scripted playthrough that collects two sparks, pauses and resumes, takes a hit and wins, with golden checkpoints on native and WebAssembly.
+    - `tests/characters.rs` and `tests/characters_gpu.rs`: 3c-A's gate (`src/characters.rs`, checklist trait 19). A cut-out villager rig walks, crossfades into idle, blinks by a keyed sprite swap and raises its musket by two-bone IK, beside a flipbook turkey pecking. The replay golden checkpoints hold on native and WebAssembly, and pixel goldens on WARP and lavapipe cover the walk, the blend (twice, plus once between two steps) and the IK. The characters have their own scene, so the game's own goldens (the WebGPU ones were recorded on the pinned Intel GPU) don't move.
