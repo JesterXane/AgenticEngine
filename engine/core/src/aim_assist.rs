@@ -443,3 +443,214 @@ pub fn slow<K>(
     }
     source.scaled(1.0 - amount)
 }
+
+/// The player's assist strength for each class, 0 to 1, 0 off (M10-Q7 B); the game's menu maps
+/// its words (harvest-1621's Off, Gentle and Strong) onto these.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AssistStrength {
+    pub pad: f64,
+    pub touch: f64,
+    /// The mouse: 0, off, unless the player turns it on as an accessibility setting.
+    pub mouse: f64,
+}
+
+impl AssistStrength {
+    /// `pad` and `touch`, with the mouse off.
+    pub const fn new(pad: f64, touch: f64) -> Self {
+        AssistStrength {
+            pad,
+            touch,
+            mouse: 0.0,
+        }
+    }
+
+    /// The strength for `class`; [`AssistClass::None`] is always 0.
+    pub fn of(&self, class: AssistClass) -> f64 {
+        match class {
+            AssistClass::None => 0.0,
+            AssistClass::Pad => self.pad,
+            AssistClass::Touch => self.touch,
+            AssistClass::Mouse => self.mouse,
+        }
+    }
+}
+
+/// Everything the look side of assist needs from the game: its tuning per class and the
+/// player's strengths.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AssistSettings {
+    pub pad: ClassTuning,
+    pub touch: ClassTuning,
+    pub mouse: ClassTuning,
+    pub strength: AssistStrength,
+    /// Over how many steps after a target is chosen the assist eases in, in a straight line;
+    /// 0 is at once.
+    pub ramp_in: u32,
+}
+
+impl AssistSettings {
+    /// No assist of any kind.
+    pub const OFF: AssistSettings = AssistSettings {
+        pad: ClassTuning::OFF,
+        touch: ClassTuning::OFF,
+        mouse: ClassTuning::OFF,
+        strength: AssistStrength::new(0.0, 0.0),
+        ramp_in: 0,
+    };
+
+    /// The game's tuning for `class`; [`AssistClass::None`] is [`ClassTuning::OFF`].
+    pub fn tuning(&self, class: AssistClass) -> ClassTuning {
+        match class {
+            AssistClass::None => ClassTuning::OFF,
+            AssistClass::Pad => self.pad,
+            AssistClass::Touch => self.touch,
+            AssistClass::Mouse => self.mouse,
+        }
+    }
+
+    /// The player's strength for `class`, times the ramp-in for a target held `held` steps
+    /// before this one.
+    pub fn strength_for(&self, class: AssistClass, held: Option<u32>) -> f64 {
+        let ramp = match held {
+            Some(held) if self.ramp_in > 0 => {
+                (f64::from(held.saturating_add(1)) / f64::from(self.ramp_in)).min(1.0)
+            }
+            _ => 1.0,
+        };
+        self.strength.of(class) * ramp
+    }
+}
+
+/// One component of magnetism `m`, limited so that with the input's own turn `input` it
+/// doesn't carry the view past the target at `offset`. A turn away from the target (following
+/// its motion) is left alone.
+fn short_of(m: f64, offset: f64, input: f64) -> f64 {
+    if m * offset <= 0.0 || m.is_nan() {
+        return m;
+    }
+    let room = offset - input;
+    if room * offset <= 0.0 || room.is_nan() {
+        return 0.0;
+    }
+    if m.abs() > room.abs() { room } else { m }
+}
+
+/// Magnetism's turn for one step (step 4), in radians (x yaw, y pitch), for a player who is
+/// steering: the view follows [`ClassTuning::magnetism`] of the target's own turn across the
+/// view this step (adhesion), plus [`ClassTuning::pull`] of the way to it per second, both
+/// scaled by `strength` (the player's, with any ramp-in) and the target's weight. Each part
+/// toward the target is held so that, with the input's own turn `input`, the view never passes
+/// it.
+pub fn magnetism<K>(
+    pose: &EyePose,
+    target: &AimTarget<K>,
+    input: Vec2,
+    tuning: &ClassTuning,
+    strength: f64,
+    dt: f64,
+) -> Vec2 {
+    let scale = strength * target.weight();
+    if scale.is_nan() || scale <= 0.0 {
+        return Vec2::ZERO;
+    }
+    let to = target.point - pose.position;
+    let before = heading(to - target.velocity * dt);
+    let now = heading(to);
+    let motion = Vec2::new(wrap(now.x - before.x), now.y - before.y);
+    let pull = (tuning.pull * dt).clamp(0.0, 1.0);
+    let o = target.offset;
+    let m = motion * (tuning.magnetism * scale) + o * (pull * scale);
+    Vec2::new(short_of(m.x, o.x, input.x), short_of(m.y, o.y, input.y))
+}
+
+/// One step of assisted look (steps 3 and 4): each source is slowed ([`slow`]) by its class's
+/// tuning and the player's strength; the sources are added in the order given; while any
+/// source steers ([`LookSource::steering`]) magnetism ([`magnetism`]) turns the view a little
+/// more, by the class of the source turning most; then the unchanged [`Look::apply`] turns
+/// `pose`, so its limits still hold. `target` is this step's choice ([`choose_target`]).
+///
+/// The class of the steering source turning most (the first, of equals) becomes
+/// `state.last_class`, for shot bending; with nothing steering it is left as it was.
+///
+/// Returns the turn assist added (magnetism), in radians, before the look's limits, for a debug
+/// overlay. With every strength or tuning 0, or for sources of class [`AssistClass::None`] (or
+/// the mouse with its assist off), the pose comes out exactly as `Look::apply` given the
+/// sources' sums (added in the order given) would leave it, bit for bit, and the turn added is
+/// zero.
+pub fn assist_look<K>(
+    look: &Look,
+    pose: &mut EyePose,
+    sources: &[LookSource],
+    dt: f64,
+    target: Option<&AimTarget<K>>,
+    settings: &AssistSettings,
+    state: &mut AssistState<K>,
+) -> Vec2 {
+    let held = target.map(|t| t.held);
+    let add = |sum: Option<(f64, f64)>, v: (f64, f64)| {
+        Some(sum.map_or(v, |s: (f64, f64)| (s.0 + v.0, s.1 + v.1)))
+    };
+    let mut delta: Option<(f64, f64)> = None;
+    let mut stick: Option<(f64, f64)> = None;
+    let mut steering: Option<(f64, AssistClass)> = None;
+    let mut input = Vec2::ZERO;
+    for source in sources {
+        let tuning = settings.tuning(source.class);
+        let strength = settings.strength_for(source.class, held);
+        let slowed = slow(look, *source, dt, target, &tuning, strength);
+        delta = add(delta, slowed.delta);
+        stick = add(stick, slowed.stick);
+        let turn = slowed.turn(look, dt);
+        input += turn;
+        if source.steering() {
+            let size = turn.length();
+            if steering.is_none_or(|(best, _)| size > best) {
+                steering = Some((size, source.class));
+            }
+        }
+    }
+    let mut delta = delta.unwrap_or((0.0, 0.0));
+    let mut stick = stick.unwrap_or((0.0, 0.0));
+
+    let mut added = Vec2::ZERO;
+    if let Some((_, class)) = steering {
+        state.last_class = class;
+        if let Some(target) = target {
+            let tuning = settings.tuning(class);
+            let strength = settings.strength_for(class, held);
+            if strength > 0.0 && (tuning.magnetism > 0.0 || tuning.pull > 0.0) {
+                added = magnetism(pose, target, input, &tuning, strength, dt);
+            }
+        }
+    }
+    if added != Vec2::ZERO {
+        added = into_look_units(look, dt, added, &mut delta, &mut stick);
+    }
+    look.apply(pose, delta, stick, dt);
+    added
+}
+
+/// Adds a turn of `turn` radians (x yaw, y pitch) to a step's summed input in `look`'s own
+/// units, so that [`Look::apply`] turns by it, inversion undone: as stick if the look has a
+/// stick rate, else as delta. Returns what was added, zero if the look has neither rate.
+fn into_look_units(
+    look: &Look,
+    dt: f64,
+    turn: Vec2,
+    delta: &mut (f64, f64),
+    stick: &mut (f64, f64),
+) -> Vec2 {
+    let rise = if look.invert_y { turn.y } else { 0.0 - turn.y };
+    let per_stick = look.stick * dt;
+    if per_stick != 0.0 && per_stick.is_finite() {
+        stick.0 += turn.x / per_stick;
+        stick.1 += rise / per_stick;
+        turn
+    } else if look.mouse != 0.0 && look.mouse.is_finite() {
+        delta.0 += turn.x / look.mouse;
+        delta.1 += rise / look.mouse;
+        turn
+    } else {
+        Vec2::ZERO
+    }
+}

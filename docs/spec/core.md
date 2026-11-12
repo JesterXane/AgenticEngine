@@ -255,6 +255,18 @@ Mine, not asked (step 3): the let-go's straight line in the cosine of the angle 
 
 Tests: `tests/aim_look.rs` (step 3: the sources; `OFF`; no target untouched; the full slowdown on the target, for a stick and a delta; easing in by closeness, strength and reach; letting go away, across and between; inversion; strength 0, `None`, touch, the mouse off and no slowdown untouched bit for bit; a still input).
 
+### Step 4: magnetism and the assisted look (M10-Q2, Q4 b, Q6 B, Q8)
+
+- **`AssistStrength { pad, touch, mouse }`**: the player's 0-to-1 strength per class (Q7 B); `new(pad, touch)` leaves the mouse at 0, off (the mouse answer); `of(class)`, `None` always 0.
+- **`AssistSettings { pad, touch, mouse, strength, ramp_in }`**: the game's `ClassTuning` per class, the player's strengths, and a ramp-in over `ramp_in` steps after a target is chosen (Q8 b's "how long it is held"): the strength is multiplied by `min(1, (held + 1) / ramp_in)`, 0 meaning at once. `AssistSettings::OFF`; `tuning(class)` (`None` is `ClassTuning::OFF`); `strength_for(class, held)`.
+- **`magnetism(&pose, &target, input, &tuning, strength, dt) -> Vec2`**: a turn in radians (x yaw, y pitch). Adhesion: `magnetism` times the target's own turn across the view this step (the headings to `point` and to `point − velocity × dt`, from the eye). Pull: `min(1, pull × dt)` of the offset. Both are scaled by `strength` and the target's weight. Each component toward the target is held so that, with the input's own turn, the view never passes it; a component away from it (following its motion) is left alone.
+- **`assist_look(&look, &mut pose, &sources, dt, target, &settings, &mut state) -> Vec2`**: each source is slowed by its class (step 3); the sources' deltas and sticks are added in the order given; while any source steers (look input, or `moving`, Q4 b), magnetism is worked out by the class of the steering source turning most, and added to the summed input in the look's own units (stick if the look has a stick rate, else delta, inversion undone); then the unchanged `Look::apply` turns the pose, so the yaw and pitch limits still hold. That class becomes `state.last_class`, kept when nothing steers. It returns the turn magnetism added, for a debug overlay.
+- **Bit for bit:** with every strength or tuning 0, with sources of class `None`, or the mouse with its assist off, the pose is exactly what `Look::apply` gives the sources' sums, and the turn added is zero. With nothing steering, the view never moves by itself.
+
+Mine, not asked (step 4): adhesion measured from the eye's position this step (the eye's own movement is not taken out); the pull as a share of the offset per second; "never past" held against the target's offset now, not where it will be; one class's magnetism per step (the source turning most, the first of equals), not a sum over sources; magnetism added in stick units so `Look::apply` is reused for the limits; the ramp-in in a straight line over steps, applied to every kind.
+
+Tests: `tests/aim_look.rs` (step 4: the strengths' and settings' defaults, the mouse off; the pull toward a still target, never past it, with and past the input; following a moving target; no input, no turn; moving counts as steering; assist off, strength 0, `None` and the mouse off match no assist bit for bit, inverted and limited looks, two starting poses; the last class; the ramp-in; tracking a crossing deer better than without; the limits hold; magnetism through an inverted look and a delta-only look).
+
 ## Animation (`animation`)
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation" (M6).

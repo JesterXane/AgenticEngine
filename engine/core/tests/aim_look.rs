@@ -5,12 +5,19 @@
 //! the window and letting go when the input steers away. Pads only of the decided classes
 //! (touch gets none); the mouse only if the player turns it on.
 //!
+//! Step 4, magnetism and the assisted look: while the player steers, the view follows the
+//! target's motion and drifts a little toward it, never past it; the sources are slowed, summed
+//! and passed to an unchanged `Look::apply`, so its limits still hold.
+//!
 //! Axes as `first_person`: x right, y forward, z up; yaw 0 looks along +y.
 //!
 //! Written before the code; not yet run.
 
-use engine_core::aim_assist::{AimTarget, AssistClass, ClassTuning, LookSource, slow};
-use engine_core::first_person::Look;
+use engine_core::aim_assist::{
+    AimCandidate, AimTarget, AimWindow, AssistClass, AssistSettings, AssistState, AssistStrength,
+    ClassTuning, LookSource, assist_look, choose_target, magnetism, slow,
+};
+use engine_core::first_person::{EyePose, Look};
 use engine_core::vec::{Vec2, Vec3};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -243,4 +250,437 @@ fn a_still_input_stays_still() {
         bits(slow(&look(), still, DT, Some(&t), &tuning(), 1.0)),
         bits(still)
     );
+}
+
+// Step 4: magnetism and the assisted look.
+
+fn pose_bits(p: &EyePose) -> [u64; 5] {
+    [
+        p.position.x.to_bits(),
+        p.position.y.to_bits(),
+        p.position.z.to_bits(),
+        p.yaw.to_bits(),
+        p.pitch.to_bits(),
+    ]
+}
+
+/// Pad tuning with every kind on.
+fn pad_tuning() -> ClassTuning {
+    ClassTuning {
+        slowdown: 0.4,
+        away: 0.2,
+        magnetism: 0.6,
+        pull: 3.0,
+        bending: 1.0,
+    }
+}
+
+fn settings() -> AssistSettings {
+    AssistSettings {
+        pad: pad_tuning(),
+        touch: ClassTuning {
+            slowdown: 0.0,
+            ..pad_tuning()
+        },
+        mouse: pad_tuning(),
+        strength: AssistStrength::new(1.0, 1.0),
+        ..AssistSettings::OFF
+    }
+}
+
+#[test]
+fn strengths_and_settings_have_off_defaults() {
+    let s = AssistStrength::new(0.7, 0.9);
+    assert_eq!(
+        (s.pad, s.touch, s.mouse),
+        (0.7, 0.9, 0.0),
+        "the mouse is off"
+    );
+    assert_eq!(s.of(AssistClass::Pad), 0.7);
+    assert_eq!(s.of(AssistClass::Touch), 0.9);
+    assert_eq!(s.of(AssistClass::Mouse), 0.0);
+    assert_eq!(s.of(AssistClass::None), 0.0);
+    let off = AssistSettings::OFF;
+    assert_eq!(off.pad, ClassTuning::OFF);
+    assert_eq!(off.touch, ClassTuning::OFF);
+    assert_eq!(off.mouse, ClassTuning::OFF);
+    assert_eq!(off.strength, AssistStrength::new(0.0, 0.0));
+    assert_eq!(off.ramp_in, 0);
+    assert_eq!(settings().tuning(AssistClass::None), ClassTuning::OFF);
+    assert_eq!(settings().tuning(AssistClass::Pad), pad_tuning());
+}
+
+#[test]
+fn magnetism_pulls_toward_a_still_target_and_never_past_it() {
+    let pose = EyePose::new(Vec3::ZERO);
+    let t = target(Vec2::new(0.05, -0.02), 1.0);
+    let m = magnetism(&pose, &t, Vec2::ZERO, &pad_tuning(), 1.0, DT);
+    // A still target: the pull alone, 3 per second of the way.
+    assert!((m.x - 0.05 * 3.0 * DT).abs() < 1e-15, "{m:?}");
+    assert!((m.y - -0.02 * 3.0 * DT).abs() < 1e-15, "{m:?}");
+    // However strong, never past it.
+    let strong = ClassTuning {
+        pull: 1.0e6,
+        ..pad_tuning()
+    };
+    let m = magnetism(&pose, &t, Vec2::ZERO, &strong, 1.0, DT);
+    assert!(
+        m.x <= 0.05 && m.x > 0.0 && m.y >= -0.02 && m.y < 0.0,
+        "{m:?}"
+    );
+    // With the input already turning most of the way, only the rest.
+    let m = magnetism(&pose, &t, Vec2::new(0.04, 0.0), &strong, 1.0, DT);
+    assert!(m.x <= 0.01 + 1e-15, "{m:?}");
+    // With the input already past it, nothing more that way.
+    let m = magnetism(&pose, &t, Vec2::new(0.06, 0.0), &strong, 1.0, DT);
+    assert_eq!(m.x, 0.0);
+    // Strength and weight scale it; 0 is nothing.
+    let m = magnetism(&pose, &t, Vec2::ZERO, &pad_tuning(), 0.0, DT);
+    assert_eq!(m, Vec2::ZERO);
+    let half = AimTarget {
+        closeness: 0.5,
+        ..t
+    };
+    let m = magnetism(&pose, &half, Vec2::ZERO, &pad_tuning(), 1.0, DT);
+    assert!((m.x - 0.05 * 3.0 * DT * 0.5).abs() < 1e-15);
+}
+
+#[test]
+fn magnetism_follows_a_moving_target() {
+    // A target dead ahead at 10 units, running right at 6 units a second: in a step it turns
+    // atan(0.1 / 10) across the view. Adhesion 0.6 follows 0.6 of that.
+    let pose = EyePose::new(Vec3::ZERO);
+    let t = AimTarget {
+        velocity: Vec3::new(6.0, 0.0, 0.0),
+        point: Vec3::new(0.0, 10.0, 0.0),
+        ..target(Vec2::ZERO, 1.0)
+    };
+    let tuning = ClassTuning {
+        pull: 0.0,
+        ..pad_tuning()
+    };
+    let m = magnetism(&pose, &t, Vec2::ZERO, &tuning, 1.0, DT);
+    let across = engine_core::math::atan2(6.0 * DT, 10.0);
+    assert!((m.x - 0.6 * across).abs() < 1e-12, "{m:?}");
+    assert!(m.y.abs() < 1e-15);
+}
+
+#[test]
+fn with_no_input_the_view_never_moves() {
+    let mut state = AssistState::new();
+    let t = target(Vec2::new(0.05, 0.02), 1.0);
+    let start = EyePose::new(Vec3::ZERO);
+    for sources in [
+        vec![],
+        vec![LookSource::stick(AssistClass::Pad, (0.0, 0.0))],
+        vec![
+            LookSource::stick(AssistClass::Pad, (0.0, 0.0)),
+            LookSource::delta(AssistClass::Touch, (0.0, 0.0)),
+        ],
+    ] {
+        let mut pose = start;
+        let added = assist_look(
+            &look(),
+            &mut pose,
+            &sources,
+            DT,
+            Some(&t),
+            &settings(),
+            &mut state,
+        );
+        assert_eq!(added, Vec2::ZERO);
+        let mut plain = start;
+        look().apply(&mut plain, (0.0, 0.0), (0.0, 0.0), DT);
+        assert_eq!(pose_bits(&pose), pose_bits(&plain), "{sources:?}");
+    }
+    assert_eq!(state.last_class, AssistClass::None, "nothing steered");
+}
+
+#[test]
+fn moving_counts_as_steering() {
+    let mut state = AssistState::new();
+    let t = target(Vec2::new(0.05, 0.0), 1.0);
+    let mut pose = EyePose::new(Vec3::ZERO);
+    let walking = LookSource {
+        moving: true,
+        ..LookSource::stick(AssistClass::Pad, (0.0, 0.0))
+    };
+    let added = assist_look(
+        &look(),
+        &mut pose,
+        &[walking],
+        DT,
+        Some(&t),
+        &settings(),
+        &mut state,
+    );
+    assert!(added.x > 0.0);
+    assert!(pose.yaw > 0.0 && pose.yaw <= 0.05 + 1e-12, "{}", pose.yaw);
+    assert_eq!(state.last_class, AssistClass::Pad);
+}
+
+#[test]
+fn assist_off_matches_no_assist_bit_for_bit() {
+    let t = target(Vec2::new(0.03, 0.01), 1.0);
+    let sources = [
+        LookSource::delta(AssistClass::Mouse, (7.0, -3.0)),
+        LookSource::delta(AssistClass::Touch, (0.1 + 0.2, 1.0 / 3.0)),
+        LookSource::stick(AssistClass::Pad, (0.37, -0.81)),
+    ];
+    let starts = [
+        EyePose::new(Vec3::new(1.0, 2.0, 3.0)),
+        EyePose {
+            yaw: 3.1,
+            pitch: -0.2,
+            ..EyePose::new(Vec3::ZERO)
+        },
+    ];
+    let looks = [
+        look(),
+        Look {
+            invert_y: true,
+            yaw_limits: Some((-0.5, 0.5)),
+            ..look()
+        },
+    ];
+    let cases = [
+        // Every strength 0.
+        AssistSettings {
+            strength: AssistStrength::new(0.0, 0.0),
+            ..settings()
+        },
+        // Every tuning off, every strength full.
+        AssistSettings {
+            strength: AssistStrength {
+                mouse: 1.0,
+                ..AssistStrength::new(1.0, 1.0)
+            },
+            ..AssistSettings::OFF
+        },
+        AssistSettings::OFF,
+    ];
+    for settings in cases {
+        for look in looks {
+            for start in starts {
+                for target in [None, Some(&t)] {
+                    let mut state = AssistState::new();
+                    let mut pose = start;
+                    let added = assist_look(
+                        &look, &mut pose, &sources, DT, target, &settings, &mut state,
+                    );
+                    assert_eq!(added, Vec2::ZERO);
+                    let mut plain = start;
+                    let delta = (
+                        sources[0].delta.0 + sources[1].delta.0 + sources[2].delta.0,
+                        sources[0].delta.1 + sources[1].delta.1 + sources[2].delta.1,
+                    );
+                    let stick = (
+                        sources[0].stick.0 + sources[1].stick.0 + sources[2].stick.0,
+                        sources[0].stick.1 + sources[1].stick.1 + sources[2].stick.1,
+                    );
+                    look.apply(&mut plain, delta, stick, DT);
+                    assert_eq!(pose_bits(&pose), pose_bits(&plain), "{settings:?}");
+                }
+            }
+        }
+    }
+    // The mouse class alone with its assist off (the default), whatever the mouse tuning.
+    let mouse = [LookSource::delta(AssistClass::Mouse, (7.0, -3.0))];
+    let mut state = AssistState::new();
+    let mut pose = starts[1];
+    assist_look(
+        &look(),
+        &mut pose,
+        &mouse,
+        DT,
+        Some(&t),
+        &settings(),
+        &mut state,
+    );
+    let mut plain = starts[1];
+    look().apply(&mut plain, (7.0, -3.0), (0.0, 0.0), DT);
+    assert_eq!(pose_bits(&pose), pose_bits(&plain));
+    // One source of no class, with everything else on.
+    let none = [LookSource::stick(AssistClass::None, (0.37, -0.81))];
+    let mut pose = starts[0];
+    assist_look(
+        &look(),
+        &mut pose,
+        &none,
+        DT,
+        Some(&t),
+        &settings(),
+        &mut state,
+    );
+    let mut plain = starts[0];
+    look().apply(&mut plain, (0.0, 0.0), (0.37, -0.81), DT);
+    assert_eq!(pose_bits(&pose), pose_bits(&plain));
+}
+
+#[test]
+fn the_last_class_is_the_strongest_steering_source() {
+    let mut state: AssistState<u32> = AssistState::new();
+    let mut pose = EyePose::new(Vec3::ZERO);
+    let sources = [
+        LookSource::delta(AssistClass::Touch, (1.0, 0.0)),
+        LookSource::stick(AssistClass::Pad, (0.9, 0.0)),
+    ];
+    assist_look(
+        &look(),
+        &mut pose,
+        &sources,
+        DT,
+        None,
+        &settings(),
+        &mut state,
+    );
+    // Touch turns 0.003 rad, the pad 0.9 × 2 / 60 = 0.03.
+    assert_eq!(state.last_class, AssistClass::Pad);
+    let sources = [LookSource::delta(AssistClass::Touch, (20.0, 0.0))];
+    assist_look(
+        &look(),
+        &mut pose,
+        &sources,
+        DT,
+        None,
+        &settings(),
+        &mut state,
+    );
+    assert_eq!(state.last_class, AssistClass::Touch);
+    // Nothing steering leaves it as it was.
+    assist_look(&look(), &mut pose, &[], DT, None, &settings(), &mut state);
+    assert_eq!(state.last_class, AssistClass::Touch);
+}
+
+#[test]
+fn magnetism_ramps_in_over_the_steps_a_target_is_held() {
+    let ramped = AssistSettings {
+        ramp_in: 10,
+        ..settings()
+    };
+    let t = target(Vec2::new(0.05, 0.0), 1.0);
+    let s = [LookSource {
+        moving: true,
+        ..LookSource::stick(AssistClass::Pad, (0.0, 0.0))
+    }];
+    let turn = |settings: &AssistSettings, held: u32| {
+        let mut state = AssistState::new();
+        let mut pose = EyePose::new(Vec3::ZERO);
+        let t = AimTarget { held, ..t };
+        assist_look(&look(), &mut pose, &s, DT, Some(&t), settings, &mut state).x
+    };
+    let full = turn(&settings(), 0);
+    assert!((turn(&ramped, 0) - full * 0.1).abs() < 1e-15);
+    assert!((turn(&ramped, 4) - full * 0.5).abs() < 1e-15);
+    assert_eq!(turn(&ramped, 9), full);
+    assert_eq!(turn(&ramped, 100), full);
+}
+
+#[test]
+fn it_tracks_a_crossing_target_better_than_without() {
+    // A deer 20 units ahead runs right at 8 units a second. The player holds the stick at a
+    // steady push that turns a little too slowly to keep up. With assist the reticle stays
+    // nearer the deer.
+    let window = AimWindow {
+        margin: 1.5,
+        min_angle: 0.05,
+        range: 100.0,
+        fade: 0.0,
+        sticky: 0.01,
+    };
+    let run = |settings: &AssistSettings| {
+        let mut pose = EyePose::new(Vec3::ZERO);
+        let mut state = AssistState::new();
+        let mut error = 0.0;
+        for step in 0..60 {
+            let t = step as f64 * DT;
+            let deer = AimCandidate {
+                velocity: Vec3::new(8.0, 0.0, 0.0),
+                ..AimCandidate::new(1u32, Vec3::new(8.0 * t, 20.0, 0.0), 0.8)
+            };
+            let target = choose_target(&pose, &[deer], &window, &mut state);
+            let push = [LookSource::stick(AssistClass::Pad, (0.15, 0.0))];
+            assist_look(
+                &look(),
+                &mut pose,
+                &push,
+                DT,
+                target.as_ref(),
+                settings,
+                &mut state,
+            );
+            let off = engine_core::math::atan2(8.0 * (t + DT), 20.0) - pose.yaw;
+            error += off.abs();
+        }
+        error
+    };
+    let without = run(&AssistSettings::OFF);
+    let with = run(&AssistSettings {
+        pad: ClassTuning {
+            slowdown: 0.0,
+            ..pad_tuning()
+        },
+        ..settings()
+    });
+    assert!(with < without * 0.8, "with {with}, without {without}");
+}
+
+#[test]
+fn the_looks_limits_still_hold() {
+    // A target far to the right and above, outside a ±0.2 rad yaw arc and a ±0.1 pitch.
+    let limited = Look {
+        yaw_limits: Some((-0.2, 0.2)),
+        pitch_limit: 0.1,
+        ..look()
+    };
+    let strong = AssistSettings {
+        pad: ClassTuning {
+            pull: 1.0e6,
+            ..pad_tuning()
+        },
+        ..settings()
+    };
+    let t = target(Vec2::new(0.6, 0.4), 1.0);
+    let mut pose = EyePose::new(Vec3::ZERO);
+    let mut state = AssistState::new();
+    let push = [LookSource::stick(AssistClass::Pad, (0.5, -0.5))];
+    for _ in 0..120 {
+        assist_look(
+            &limited,
+            &mut pose,
+            &push,
+            DT,
+            Some(&t),
+            &strong,
+            &mut state,
+        );
+        assert!(pose.yaw >= -0.2 && pose.yaw <= 0.2, "{}", pose.yaw);
+        assert!(pose.pitch.abs() <= 0.1, "{}", pose.pitch);
+    }
+}
+
+#[test]
+fn magnetism_comes_through_inverted_looks_and_delta_only_looks() {
+    // The target is up and to the right; magnetism must turn the view up and right whatever
+    // the look's inversion, and with a look that has no stick rate (touch only).
+    let t = target(Vec2::new(0.05, 0.03), 1.0);
+    let s = [LookSource {
+        moving: true,
+        ..LookSource::delta(AssistClass::Touch, (0.0, 0.0))
+    }];
+    for look in [
+        look(),
+        Look {
+            invert_y: true,
+            ..look()
+        },
+        Look::new(0.003, 0.0),
+    ] {
+        let mut pose = EyePose::new(Vec3::ZERO);
+        let mut state = AssistState::new();
+        let added = assist_look(&look, &mut pose, &s, DT, Some(&t), &settings(), &mut state);
+        assert!(added.x > 0.0 && added.y > 0.0, "{added:?}");
+        assert!((pose.yaw - added.x).abs() < 1e-12, "{look:?}");
+        assert!((pose.pitch - added.y).abs() < 1e-12, "{look:?}");
+    }
 }
