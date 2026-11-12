@@ -4916,8 +4916,15 @@ dependencies = [
 name = "minds-village"
 version = "0.1.0"
 dependencies = [
+ "engine-core",
  "engine-ecs",
+ "engine-host",
  "engine-minds",
+ "engine-minds-overlay",
+ "engine-platform",
+ "engine-render",
+ "engine-testkit",
+ "engine-ui",
  "wasm-bindgen-test",
 ]
 

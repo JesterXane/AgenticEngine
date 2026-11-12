@@ -28,7 +28,7 @@ use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::{Regard, Relationships};
-use crate::senses::Percepts;
+use crate::senses::{Percepts, Player};
 use crate::tiers::{MindTier, Tier};
 use crate::trace::ChoiceTrace;
 
@@ -126,6 +126,12 @@ impl Names<'_> {
         self.world
             .get::<WorldNumber>(entity)
             .and_then(|number| self.number(number.0))
+            // A player has no name in the data, and its handle tells a reader nothing.
+            .or_else(|| {
+                self.world
+                    .get::<Player>(entity)
+                    .map(|_| "a player".to_owned())
+            })
             .unwrap_or_else(|| format!("entity {entity}"))
     }
 

@@ -403,9 +403,33 @@ impl Village {
         RegionId(index as u8)
     }
 
+    /// The village's roads: each link of its geography once, as the two regions it joins.
+    pub fn roads(&self) -> Vec<(RegionId, RegionId)> {
+        let Some(geography) = self.world.resource::<Geography>() else {
+            return Vec::new();
+        };
+        let mut roads = Vec::new();
+        for index in 0..self.regions.len() {
+            let from = RegionId(index as u8);
+            for link in geography.links(from) {
+                // A link is listed from both its ends; keep the one from the lower region.
+                if from.0 < link.to.0 {
+                    roads.push((from, link.to));
+                }
+            }
+        }
+        roads
+    }
+
     /// The world, for the inspector to read.
     pub fn world(&self) -> &World {
         &self.world
+    }
+
+    /// The world, for the showcase to give it what its drawing needs, such as where each region
+    /// is on the map.
+    pub fn world_mut(&mut self) -> &mut World {
+        &mut self.world
     }
 
     /// Where a villager is, and how far along a walk.

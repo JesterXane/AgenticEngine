@@ -594,3 +594,18 @@ fn the_survey_reads_feelings_as_of_now() {
         village.mean(MILL)
     );
 }
+
+/// A player has no name in the game's data, and "entity 10v0" tells a reader nothing.
+#[test]
+fn a_perceived_player_is_called_a_player() {
+    let (mut world, mut schedule, ada, _bakery) = deciding_world();
+    world.spawn((Whereabouts(MARKET), engine_minds::senses::Player));
+    schedule.run(&mut world);
+    let view = inspect(&world, ada).unwrap();
+    assert!(
+        view.perceives.contains(&"a player".to_owned()),
+        "{:?}",
+        view.perceives
+    );
+    assert!(view.perceives.contains(&"bakery".to_owned()));
+}

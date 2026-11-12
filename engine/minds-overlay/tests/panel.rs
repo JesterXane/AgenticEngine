@@ -192,3 +192,27 @@ fn lines_that_go_take_their_texts_with_them() {
     assert!(drawn.is_empty(), "{drawn:#?}");
     assert_eq!(changes.removed.len(), 1);
 }
+
+/// A line too long for the panel wraps inside it, and the panel grows to hold it. Found on the
+/// showcase's first real render, where an NPC's list of places ran off the screen.
+#[test]
+fn a_long_line_wraps_inside_the_panel() {
+    let (mut ui, panel) = panel_ui();
+    let mut scene = Scene::new();
+    panel.show(&mut ui, &lines(&["short"]));
+    draw(&mut ui, &mut scene);
+    let one_line = ui.rect(panel.widget()).height;
+
+    let long = "places: market +0.00, mill -0.09, farm +0.00, green +0.00, smithy +0.00, chapel +0.00, orchard +0.00";
+    panel.show(&mut ui, &lines(&[long]));
+    draw(&mut ui, &mut scene);
+    let wrapped = ui.rect(panel.widget());
+    assert!(
+        wrapped.height > one_line * 1.5,
+        "{} against {one_line}",
+        wrapped.height
+    );
+    assert_eq!(wrapped.width, 200.0, "no wider for it");
+    let label = ui.rect(ui.children(panel.widget())[0]);
+    assert!(label.x >= wrapped.x && label.x + label.width <= wrapped.x + wrapped.width);
+}

@@ -1,0 +1,391 @@
+//! Living Minds Phase 0 step 17: the showcase's picture and its controls, with no window: the
+//! plan, the dots, the heatmap, the inspector's panel and the buttons, drawn into a scene and
+//! checked through the test kit's recording backend.
+
+use engine_platform::input::{ActionMap, InputEvent, MouseButton, PointerKind};
+use engine_render::backend::RenderBackend;
+use engine_render::scene::Scene;
+use engine_testkit::render::{RecordingBackend, describe};
+use minds_village::show::{
+    Action, Control, DOTS_LAYER, HEAT_LAYER, REGIONS_LAYER, RING_LAYER, ROADS_LAYER, SPEEDS,
+    Showcase, dot_color,
+};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+/// What the scene draws, a line an item.
+fn drawn(scene: &Scene) -> Vec<String> {
+    let mut backend = RecordingBackend::default();
+    backend.submit(&scene.frame(1.0, (1920.0, 1080.0)));
+    describe(&backend.frames.pop().unwrap())
+}
+
+/// The sprites drawn on one layer of the world pass.
+fn on_layer(lines: &[String], layer: i32) -> Vec<&String> {
+    let prefix = format!("world layer {layer}: sprite ");
+    lines
+        .iter()
+        .filter(|line| line.starts_with(&prefix))
+        .collect()
+}
+
+/// A step with no input.
+fn step(showcase: &mut Showcase) {
+    let frame = ActionMap::<Action>::new().take_step();
+    showcase.step(&frame);
+}
+
+fn steps(showcase: &mut Showcase, count: u32) {
+    for _ in 0..count {
+        step(showcase);
+    }
+}
+
+/// The showcase after a first step and sync, as a window's first frame has it.
+fn opened() -> Showcase {
+    let mut showcase = Showcase::new(1);
+    step(&mut showcase);
+    showcase.sync();
+    showcase
+}
+
+// --- the plan ---
+
+#[test]
+fn the_plan_draws_every_road_region_and_villager() {
+    let showcase = opened();
+    let lines = drawn(showcase.scene());
+    assert_eq!(on_layer(&lines, ROADS_LAYER).len(), 10, "{lines:#?}");
+    assert_eq!(on_layer(&lines, REGIONS_LAYER).len(), 9);
+    assert_eq!(on_layer(&lines, DOTS_LAYER).len(), 50);
+    assert!(
+        on_layer(&lines, HEAT_LAYER).is_empty(),
+        "nobody feels anything about anywhere yet"
+    );
+    assert!(on_layer(&lines, RING_LAYER).is_empty(), "nobody is open");
+}
+
+/// Each region is named on the map, and a line says how the village stands.
+#[test]
+fn the_regions_are_named_and_a_line_says_how_things_stand() {
+    let mut showcase = Showcase::new(1);
+    step(&mut showcase);
+    let texts = showcase.sync();
+    let strings: Vec<&str> = texts
+        .set
+        .iter()
+        .map(|(_, spec)| spec.string.as_str())
+        .collect();
+    for name in [
+        "market", "mill", "farm", "green", "ford", "smithy", "chapel", "orchard", "wood",
+    ] {
+        assert!(
+            strings.contains(&name),
+            "{name} isn't labelled: {strings:?}"
+        );
+    }
+    assert!(strings.iter().any(|text| text.contains("Fear at the mill")));
+    let status = showcase.status();
+    assert!(status.contains("0 of 50 fear the mill"), "{status}");
+    assert!(status.contains("speed 1x"), "{status}");
+    assert!(strings.contains(&status.as_str()));
+}
+
+/// A calm villager's dot is pale and a frightened one's red, by how afraid of the mill it is.
+#[test]
+fn a_dot_reddens_with_fear_of_the_mill() {
+    let (calm, uneasy, afraid) = (dot_color(0.0), dot_color(0.15), dot_color(0.9));
+    assert!(calm.g > 0.7 && calm.b > 0.5, "{calm:?}");
+    assert!(
+        afraid.r > 0.8 && afraid.g < 0.3 && afraid.b < 0.3,
+        "{afraid:?}"
+    );
+    assert!(uneasy.g < calm.g && uneasy.g > afraid.g, "in between");
+    assert_eq!(dot_color(5.0), dot_color(1.0), "no redder than red");
+    assert_eq!(dot_color(-1.0), calm, "fondness isn't fear");
+}
+
+// --- the controls ---
+
+#[test]
+fn the_wolf_button_sends_the_wolf() {
+    let mut showcase = opened();
+    showcase.act(Control::Wolf);
+    step(&mut showcase);
+    assert_eq!(showcase.village().attacks(), 1);
+}
+
+#[test]
+fn the_speed_button_steps_through_the_speeds() {
+    let mut showcase = opened();
+    assert_eq!(SPEEDS, [1, 8, 120]);
+    assert_eq!(showcase.village().speed(), 1);
+    showcase.act(Control::Speed);
+    assert_eq!(showcase.village().speed(), 8);
+    assert!(showcase.status().contains("speed 8x"));
+    showcase.act(Control::Speed);
+    assert_eq!(showcase.village().speed(), 120);
+    showcase.act(Control::Speed);
+    assert_eq!(showcase.village().speed(), 1);
+}
+
+#[test]
+fn next_and_previous_open_villagers_in_turn_and_close_shuts_the_panel() {
+    let mut showcase = opened();
+    assert_eq!(showcase.opened(), None);
+    showcase.act(Control::Next);
+    assert_eq!(showcase.opened(), Some("alice"));
+    showcase.act(Control::Next);
+    assert_eq!(showcase.opened(), Some("agnes"));
+    showcase.act(Control::Previous);
+    assert_eq!(showcase.opened(), Some("alice"));
+    showcase.act(Control::Previous);
+    assert_eq!(showcase.opened(), Some("winifred"), "round to the last");
+    showcase.act(Control::Next);
+    assert_eq!(showcase.opened(), Some("alice"), "and round to the first");
+    showcase.act(Control::Close);
+    assert_eq!(showcase.opened(), None);
+    showcase.act(Control::Previous);
+    assert_eq!(
+        showcase.opened(),
+        Some("winifred"),
+        "from nobody, previous is the last"
+    );
+}
+
+/// A button does its thing when clicked: pressed and released inside it.
+#[test]
+fn a_click_on_a_button_presses_it() {
+    let mut showcase = opened();
+    let (x, y) = showcase.button_centre(Control::Wolf);
+    let mut map = ActionMap::<Action>::new();
+    for event in [
+        InputEvent::PointerMoved {
+            id: 0,
+            kind: PointerKind::Mouse,
+            x,
+            y,
+        },
+        InputEvent::PointerDown {
+            id: 0,
+            kind: PointerKind::Mouse,
+            button: MouseButton::Left,
+            x,
+            y,
+        },
+        InputEvent::PointerUp {
+            id: 0,
+            kind: PointerKind::Mouse,
+            button: MouseButton::Left,
+            x,
+            y,
+        },
+    ] {
+        map.handle(event);
+    }
+    showcase.step(&map.take_step());
+    step(&mut showcase);
+    assert_eq!(showcase.village().attacks(), 1);
+    // A click on the map, away from every button, does nothing.
+    let mut map = ActionMap::<Action>::new();
+    for event in [
+        InputEvent::PointerDown {
+            id: 0,
+            kind: PointerKind::Mouse,
+            button: MouseButton::Left,
+            x: 300.0,
+            y: 300.0,
+        },
+        InputEvent::PointerUp {
+            id: 0,
+            kind: PointerKind::Mouse,
+            button: MouseButton::Left,
+            x: 300.0,
+            y: 300.0,
+        },
+    ] {
+        map.handle(event);
+    }
+    showcase.step(&map.take_step());
+    assert_eq!(showcase.village().attacks(), 1);
+}
+
+/// The buttons are drawn, each with its words.
+#[test]
+fn the_buttons_are_on_the_screen_with_their_words() {
+    let mut showcase = Showcase::new(1);
+    step(&mut showcase);
+    let texts = showcase.sync();
+    let strings: Vec<&str> = texts
+        .set
+        .iter()
+        .map(|(_, spec)| spec.string.as_str())
+        .collect();
+    for words in [
+        "Wolf at the mill",
+        "Speed: 1x",
+        "Previous villager",
+        "Next villager",
+        "Close villager",
+        "Heatmap: open villager",
+    ] {
+        assert!(
+            strings.contains(&words),
+            "{words:?} isn't among {strings:?}"
+        );
+    }
+    let lines = drawn(showcase.scene());
+    let screen_sprites = lines
+        .iter()
+        .filter(|line| line.starts_with("screen") && line.contains(": sprite "))
+        .count();
+    assert_eq!(
+        screen_sprites,
+        6 * 9,
+        "six buttons, nine sprites each, and no panel yet"
+    );
+
+    showcase.act(Control::Speed);
+    showcase.act(Control::Heat);
+    step(&mut showcase);
+    let texts = showcase.sync();
+    let strings: Vec<&str> = texts
+        .set
+        .iter()
+        .map(|(_, spec)| spec.string.as_str())
+        .collect();
+    assert!(strings.contains(&"Speed: 8x"), "{strings:?}");
+    assert!(strings.contains(&"Heatmap: village"), "{strings:?}");
+}
+
+// --- the inspector ---
+
+/// An open villager has a ring round its dot and its mind on the panel.
+#[test]
+fn an_open_villager_has_a_ring_and_a_panel() {
+    let mut showcase = opened();
+    showcase.act(Control::Next);
+    step(&mut showcase);
+    step(&mut showcase);
+    let texts = showcase.sync();
+    let lines = drawn(showcase.scene());
+    assert_eq!(on_layer(&lines, RING_LAYER).len(), 1);
+    let strings: Vec<&str> = texts
+        .set
+        .iter()
+        .map(|(_, spec)| spec.string.as_str())
+        .collect();
+    assert!(
+        strings
+            .iter()
+            .any(|text| text.starts_with("alice, in farm")),
+        "{strings:?}"
+    );
+    assert!(
+        strings.iter().any(|text| text.starts_with("drives: fed ")),
+        "{strings:?}"
+    );
+    let screen_sprites = lines
+        .iter()
+        .filter(|line| line.starts_with("screen") && line.contains(": sprite "))
+        .count();
+    assert_eq!(
+        screen_sprites,
+        7 * 9,
+        "the panel as well as the six buttons"
+    );
+
+    showcase.act(Control::Close);
+    step(&mut showcase);
+    step(&mut showcase);
+    showcase.sync();
+    assert!(on_layer(&drawn(showcase.scene()), RING_LAYER).is_empty());
+}
+
+// --- the attack, on the map ---
+
+/// After the wolf comes, the mill is tinted red on the map, the dots of those who fear it
+/// redden, and the line counts them.
+#[test]
+fn after_the_attack_the_mill_is_red_and_the_frightened_are_counted() {
+    let mut showcase = opened();
+    // Four game minutes at eight times speed, so the mill is busy when the wolf comes.
+    showcase.act(Control::Speed);
+    steps(&mut showcase, 4 * 60 * 60 / 8);
+    showcase.sync();
+    assert!(on_layer(&drawn(showcase.scene()), HEAT_LAYER).is_empty());
+
+    showcase.act(Control::Wolf);
+    steps(&mut showcase, 60 * 60 / 8);
+    showcase.sync();
+    let lines = drawn(showcase.scene());
+    let heat = on_layer(&lines, HEAT_LAYER);
+    assert_eq!(heat.len(), 1, "only the mill is felt about: {heat:#?}");
+    // Red, premultiplied: more red than green or blue.
+    let tint = heat[0].split_once(" tint (").unwrap().1;
+    let parts: Vec<f32> = tint
+        .trim_end_matches(')')
+        .split(", ")
+        .map(|part| part.parse().unwrap())
+        .collect();
+    assert!(
+        parts[0] > parts[1] * 3.0 && parts[0] > parts[2] * 3.0,
+        "{tint}"
+    );
+
+    let status = showcase.status();
+    let afraid: u32 = status
+        .split(" of 50 fear")
+        .next()
+        .unwrap()
+        .rsplit(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(afraid >= 10, "{status}");
+    assert!(status.contains("1 wolf attack"), "{status}");
+    let reddened = on_layer(&lines, DOTS_LAYER)
+        .iter()
+        .filter(|line| line.contains(" tint ("))
+        .count();
+    assert_eq!(reddened, 50, "every dot has a tint, calm or not");
+}
+
+/// Under fast-forward the red goes from the map.
+#[test]
+fn under_fast_forward_the_red_fades_from_the_map() {
+    let mut showcase = opened();
+    showcase.act(Control::Speed);
+    steps(&mut showcase, 4 * 60 * 60 / 8);
+    showcase.act(Control::Wolf);
+    steps(&mut showcase, 2 * 60 * 60 / 8);
+    showcase.act(Control::Speed);
+    assert_eq!(showcase.village().speed(), 120);
+    // Four game hours.
+    steps(&mut showcase, 4 * 3600 * 60 / 120);
+    showcase.sync();
+    assert!(on_layer(&drawn(showcase.scene()), HEAT_LAYER).is_empty());
+    assert!(
+        showcase.status().contains("0 of 50 fear the mill"),
+        "{}",
+        showcase.status()
+    );
+}
+
+/// The status line wraps inside its column, not off the edge of the screen. Found on the first
+/// real render.
+#[test]
+fn the_status_line_wraps_in_its_column() {
+    let mut showcase = Showcase::new(1);
+    step(&mut showcase);
+    let texts = showcase.sync();
+    let status = showcase.status();
+    let (_, spec) = texts
+        .set
+        .iter()
+        .find(|(_, spec)| spec.string == status)
+        .unwrap();
+    let width = spec.max_width.expect("a width to wrap at");
+    assert!(width > 300.0 && width <= 540.0, "{width}");
+}

@@ -1,0 +1,709 @@
+//! The showcase's picture and its controls (`DECISIONS.md`, "Living Minds showcase, step 17"):
+//! the plan of the village drawn in code, the place-feeling heatmap and the inspector's panel
+//! from `engine-minds-overlay`, and six on-screen buttons in the engine's UI.
+//!
+//! - **The plan:** roads as lines, regions as named rectangles, a dot a villager. A dot reddens
+//!   with its villager's fear of the mill, and walks along its road.
+//! - **The heatmap** tints each region by how the open villager, or the village, feels about it.
+//! - **The buttons:** a wolf attack at the mill; the speed; the previous and the next villager;
+//!   close; and whose feelings the heatmap shows. A click, a tap or the keyboard presses them.
+//!
+//! [`Showcase`] holds the village, the scene and the UI, with no window, so the same code runs
+//! under the host, in the stills and in tests.
+
+use engine_ecs::entity::Entity;
+use engine_minds_overlay::heat::{Heatmap, RegionRects};
+use engine_minds_overlay::panel::{MindPanel, PanelLook};
+use engine_minds_overlay::{HeatOf, MindOverlay};
+use engine_platform::input::{ActionMap, InputFrame};
+use engine_platform::viewport::Insets;
+use engine_render::atlas::AtlasBuilder;
+use engine_render::color::Color;
+use engine_render::gpu::Gpu;
+use engine_render::image::Image;
+use engine_render::renderer::Renderer;
+use engine_render::scene::{
+    NodeId, Pass, Rect as Source, Scene, Sprite, TextId, TextureId, View, Visual,
+};
+use engine_render::text::{Font, FontId, TextSpec};
+use engine_render::transform::Transform;
+use engine_ui::{
+    Arrange, ButtonLook, ChoiceLook, Fonts, Length, NineSlice, Rect, Repeat, ScreenSpec,
+    SliderLook, Spec, SpriteStyle, TextStyle, Theme, ToggleLook, Ui, UiBindings, UiConfig, UiEvent,
+    UiSettings, WidgetId,
+};
+
+use crate::plan::{MAP, VIEWPORT, dot_position, link_segments, region_rect};
+use crate::sim::Village;
+
+/// The world pass's layers, back to front.
+pub const ROADS_LAYER: i32 = 0;
+pub const REGIONS_LAYER: i32 = 1;
+pub const HEAT_LAYER: i32 = 2;
+pub const RING_LAYER: i32 = 3;
+pub const DOTS_LAYER: i32 = 4;
+const LABELS_LAYER: i32 = 5;
+/// The screen pass layer the UI draws from.
+const UI_LAYER: i32 = 100;
+
+/// Behind everything.
+pub const CLEAR: Color = Color {
+    r: 0.012,
+    g: 0.014,
+    b: 0.022,
+    a: 1.0,
+};
+
+const SOLID: TextureId = TextureId(1);
+const DOT: TextureId = TextureId(2);
+const SHEET: TextureId = TextureId(3);
+const FONT: FontId = FontId(0);
+const TITLE_TEXT: TextId = TextId(1);
+const STATUS_TEXT: TextId = TextId(2);
+/// Region `n`'s name is text `FIRST_LABEL + n`.
+const FIRST_LABEL: u32 = 10;
+/// The text ids the UI may use: the buttons' words and the panel's lines.
+const UI_TEXTS: std::ops::Range<u32> = 1000..1200;
+
+const METRICS: &str = include_str!("../../../assets/fonts/noto-sans.msdf.txt");
+const PAGE: &[u8] = include_bytes!("../../../assets/fonts/noto-sans-0.msdf.png");
+
+/// Where the panel and the buttons are: right of the map.
+const SIDE_X: f64 = MAP.x + MAP.width + 20.0;
+const SIDE_WIDTH: f64 = VIEWPORT.0 - SIDE_X - 20.0;
+const BUTTONS_Y: f64 = 76.0;
+const PANEL_Y: f64 = 236.0;
+
+/// The speeds the speed button steps through: real time, eight times, and two game minutes a
+/// second.
+pub const SPEEDS: [u32; 3] = [1, 8, 120];
+
+/// How afraid of the mill counts as fearing it, in the status line.
+const FEARS: f32 = 0.05;
+
+/// What a button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    /// A wolf attack at the mill.
+    Wolf,
+    /// The next speed.
+    Speed,
+    /// Open the villager before the open one.
+    Previous,
+    /// Open the villager after the open one.
+    Next,
+    /// Close the open villager.
+    Close,
+    /// Switch the heatmap between the open villager's feelings and the village's.
+    Heat,
+}
+
+/// The keys that move among the buttons and press one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Action {
+    Up,
+    Down,
+    Left,
+    Right,
+    Confirm,
+    Back,
+}
+
+const BINDINGS: UiBindings<Action> = UiBindings {
+    up: Action::Up,
+    down: Action::Down,
+    left: Action::Left,
+    right: Action::Right,
+    confirm: Action::Confirm,
+    back: Action::Back,
+    next: None,
+    previous: None,
+};
+
+/// A dot's colour by its villager's fear of the mill, from 0 to 1: pale when calm, red by the
+/// time the fear is half of all it can be.
+pub fn dot_color(fear: f32) -> Color {
+    const CALM: [f32; 3] = [0.92, 0.86, 0.66];
+    const AFRAID: [f32; 3] = [1.0, 0.1, 0.06];
+    let along = if fear.is_nan() {
+        0.0
+    } else {
+        (fear / 0.5).clamp(0.0, 1.0)
+    };
+    let mix = |calm: f32, afraid: f32| calm + (afraid - calm) * along;
+    Color::linear(
+        mix(CALM[0], AFRAID[0]),
+        mix(CALM[1], AFRAID[1]),
+        mix(CALM[2], AFRAID[2]),
+        1.0,
+    )
+}
+
+/// A cell of the UI's sheet, 16 texels square.
+fn cell(column: u32) -> Source {
+    Source {
+        x: f64::from(column) * 16.0,
+        y: 0.0,
+        width: 16.0,
+        height: 16.0,
+    }
+}
+
+/// The whole of the solid white texture.
+fn solid() -> Source {
+    Source {
+        x: 0.0,
+        y: 0.0,
+        width: 4.0,
+        height: 4.0,
+    }
+}
+
+fn nine(column: u32) -> NineSlice {
+    NineSlice {
+        texture: SHEET,
+        source: cell(column),
+        border: Insets::all(4.0),
+        scale: 1.0,
+        tint: Color::WHITE,
+    }
+}
+
+fn sheet_sprite(column: u32) -> SpriteStyle {
+    SpriteStyle {
+        texture: SHEET,
+        source: cell(column),
+        tint: Color::WHITE,
+    }
+}
+
+/// The UI's look: dark panels and buttons with a lighter edge, and pale text.
+fn theme() -> Theme {
+    let words = TextStyle::new(FONT, 20.0, Color::linear(0.9, 0.9, 0.86, 1.0));
+    Theme {
+        label: TextStyle::new(FONT, 17.0, Color::linear(0.88, 0.88, 0.84, 1.0)),
+        button: ButtonLook {
+            normal: nine(1),
+            hover: nine(2),
+            pressed: nine(3),
+            disabled: nine(0),
+            text: words,
+            disabled_text: Color::linear(0.5, 0.5, 0.5, 1.0),
+            padding: Insets {
+                top: 8.0,
+                right: 12.0,
+                bottom: 8.0,
+                left: 12.0,
+            },
+        },
+        // The showcase has only buttons; these looks are here because a theme has them all.
+        toggle: ToggleLook {
+            off: sheet_sprite(0),
+            on: sheet_sprite(2),
+            box_size: 16.0,
+            gap: 6.0,
+            text: words,
+        },
+        slider: SliderLook {
+            track: nine(0),
+            fill: nine(2),
+            knob: sheet_sprite(3),
+            width: 120.0,
+            height: 8.0,
+            knob_size: 16.0,
+        },
+        choice: ChoiceLook {
+            left: sheet_sprite(3),
+            right: sheet_sprite(3),
+            arrow_size: 12.0,
+            gap: 6.0,
+            text: words,
+        },
+        focus_ring: nine(4),
+        ring_margin: 3.0,
+        ring_steps: 4,
+        drag_cancel: 8.0,
+    }
+}
+
+/// The UI's sheet: five cells, each a flat colour with a lighter 2-texel edge. Panel, button,
+/// button under the pointer, button pressed, and the focus ring, which is an edge and no middle.
+fn sheet_image() -> Result<Image, String> {
+    const CELLS: [([u8; 4], [u8; 4]); 5] = [
+        ([18, 21, 30, 235], [70, 78, 100, 255]),
+        ([38, 46, 70, 255], [110, 124, 160, 255]),
+        ([56, 70, 108, 255], [150, 168, 210, 255]),
+        ([28, 34, 52, 255], [90, 100, 130, 255]),
+        ([0, 0, 0, 0], [250, 214, 90, 255]),
+    ];
+    let mut rgba = vec![0_u8; CELLS.len() * 16 * 16 * 4];
+    for (column, (middle, edge)) in CELLS.iter().enumerate() {
+        for y in 0..16 {
+            for x in 0..16 {
+                let on_edge = x < 2 || y < 2 || x >= 14 || y >= 14;
+                let at = (y * CELLS.len() * 16 + column * 16 + x) * 4;
+                rgba[at..at + 4].copy_from_slice(if on_edge { edge } else { middle });
+            }
+        }
+    }
+    Image::new((CELLS.len() as u32 * 16, 16), rgba)
+}
+
+/// A soft round dot.
+fn dot_image() -> Result<Image, String> {
+    let mut rgba = Vec::with_capacity(16 * 16 * 4);
+    for y in 0..16 {
+        for x in 0..16 {
+            let (across, down) = (f64::from(x) - 7.5, f64::from(y) - 7.5);
+            let from_middle = (across * across + down * down).sqrt() / 8.0;
+            // Solid to three quarters of the way out, then a soft edge.
+            let alpha = ((1.0 - from_middle) * 4.0).clamp(0.0, 1.0);
+            rgba.extend_from_slice(&[255, 255, 255, (alpha * 255.0) as u8]);
+        }
+    }
+    Image::new((16, 16), rgba)
+}
+
+/// Loads what the showcase draws with: its three textures and the baked font.
+pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
+    let mut atlas = AtlasBuilder::default();
+    atlas.add(SOLID, Image::new((4, 4), vec![255; 4 * 4 * 4])?);
+    atlas.add(DOT, dot_image()?);
+    atlas.add(SHEET, sheet_image()?);
+    renderer.load_atlas(gpu, &atlas)?;
+    let page = Image::decode_png(PAGE)?;
+    renderer.add_font(gpu, FONT, Font::parse(METRICS)?, &[page])
+}
+
+/// The texts to give the renderer after a sync: the ones that are new or changed, and the ones
+/// that are gone.
+#[derive(Clone, Debug, Default)]
+pub struct Texts {
+    pub set: Vec<(TextId, TextSpec)>,
+    pub removed: Vec<TextId>,
+}
+
+impl Texts {
+    /// Gives the renderer these texts.
+    pub fn apply(self, renderer: &mut Renderer) -> Result<(), String> {
+        for id in self.removed {
+            renderer.remove_text(id);
+        }
+        for (id, spec) in self.set {
+            renderer.set_text(id, spec)?;
+        }
+        Ok(())
+    }
+}
+
+/// The showcase: the village, its picture and its controls.
+pub struct Showcase {
+    village: Village,
+    scene: Scene,
+    ui: Ui,
+    fonts: Fonts,
+    overlay: MindOverlay,
+    buttons: [(WidgetId, Control); 6],
+    dots: Vec<NodeId>,
+    ring: NodeId,
+    /// The open villager's place in the village's list.
+    open: Option<usize>,
+    /// Which of [`SPEEDS`] the village runs at.
+    speed: usize,
+    /// Each region's rectangle, in the geography's order.
+    region_rects: Vec<Source>,
+    mill: usize,
+    /// The names and the title have been handed over.
+    labelled: bool,
+    /// The status line as last handed over.
+    said: Option<String>,
+}
+
+/// A sprite of the solid texture, `size` big, anchored at its top left.
+fn block(size: (f64, f64), tint: Color) -> Visual {
+    Visual::Sprite(Sprite {
+        texture: SOLID,
+        source: solid(),
+        size,
+        anchor: (0.0, 0.0),
+        tint,
+    })
+}
+
+fn dot(size: f64, tint: Color) -> Visual {
+    Visual::Sprite(Sprite {
+        texture: DOT,
+        source: Source {
+            x: 0.0,
+            y: 0.0,
+            width: 16.0,
+            height: 16.0,
+        },
+        size: (size, size),
+        anchor: (0.5, 0.5),
+        tint,
+    })
+}
+
+fn words(text: TextId) -> Visual {
+    Visual::Text {
+        text,
+        tint: Color::WHITE,
+    }
+}
+
+impl Showcase {
+    /// The showcase at the start of the village's day. `seed` is the village's.
+    pub fn new(seed: u64) -> Showcase {
+        let mut village = Village::new(seed);
+        let region_rects: Vec<Source> = village
+            .regions()
+            .iter()
+            .map(|name| {
+                region_rect(name).unwrap_or_else(|| panic!("{name} has no place on the plan"))
+            })
+            .collect();
+        let mill = usize::from(village.region("mill").0);
+
+        // One world unit a logical pixel, the view's top left at the world's origin.
+        let mut scene = Scene::new();
+        scene.teleport_view(View::new((VIEWPORT.0 / 2.0, VIEWPORT.1 / 2.0), 1.0));
+
+        let road = Color::linear(0.32, 0.3, 0.26, 1.0);
+        for segment in link_segments(&village) {
+            let (across, down) = (segment.to.0 - segment.from.0, segment.to.1 - segment.from.1);
+            scene.add(
+                Pass::World,
+                None,
+                ROADS_LAYER,
+                Visual::Sprite(Sprite {
+                    texture: SOLID,
+                    source: solid(),
+                    size: (segment.length(), 6.0),
+                    anchor: (0.0, 0.5),
+                    tint: road,
+                }),
+                Transform {
+                    translation: segment.from,
+                    rotation: engine_core::math::atan2(down, across),
+                    ..Transform::IDENTITY
+                },
+            );
+        }
+        let ground = Color::linear(0.1, 0.115, 0.15, 1.0);
+        let mut rects = RegionRects::default();
+        for (index, rect) in region_rects.iter().enumerate() {
+            scene.add(
+                Pass::World,
+                None,
+                REGIONS_LAYER,
+                block((rect.width, rect.height), ground),
+                Transform::at(rect.x, rect.y),
+            );
+            scene.add(
+                Pass::World,
+                None,
+                LABELS_LAYER,
+                words(TextId(FIRST_LABEL + index as u32)),
+                // Inside the rectangle's top strip, where no road crosses it.
+                Transform::at(rect.x + 8.0, rect.y + 5.0),
+            );
+            rects.set(engine_minds::geography::RegionId(index as u8), *rect);
+        }
+        village.world_mut().insert_resource(rects);
+
+        let ring = scene.add(
+            Pass::World,
+            None,
+            RING_LAYER,
+            dot(30.0, Color::linear(1.0, 1.0, 1.0, 0.9)),
+            Transform::IDENTITY,
+        );
+        scene.set_visible(ring, false);
+        let dots = (0..village.villagers().len())
+            .map(|_| {
+                scene.add(
+                    Pass::World,
+                    None,
+                    DOTS_LAYER,
+                    dot(14.0, dot_color(0.0)),
+                    Transform::IDENTITY,
+                )
+            })
+            .collect();
+        for (text, at) in [(TITLE_TEXT, (MAP.x, 14.0)), (STATUS_TEXT, (SIDE_X, 10.0))] {
+            scene.add(
+                Pass::Screen,
+                None,
+                3,
+                words(text),
+                Transform::at(at.0, at.1),
+            );
+        }
+
+        let mut fonts = Fonts::new();
+        fonts.add(FONT, Font::parse(METRICS).expect("the engine's baked font"));
+        let mut ui = Ui::new(
+            UiConfig {
+                theme: theme(),
+                layer: UI_LAYER,
+                texts: UI_TEXTS,
+                repeat: Repeat::DEFAULT,
+                step_seconds: 1.0 / f64::from(crate::sim::STEP_HZ),
+            },
+            UiSettings::DEFAULT,
+        );
+        let view = Rect::new(0.0, 0.0, VIEWPORT.0, VIEWPORT.1);
+        ui.set_area(view, view);
+        let screen = ui.add_screen(ScreenSpec::default());
+        let root = ui.root(screen);
+        let grid = ui.add(
+            root,
+            Spec::group()
+                .at((0.0, 0.0), (SIDE_X, BUTTONS_Y))
+                .size(Length::Px(SIDE_WIDTH), Length::Fit)
+                .arrange(Arrange::Grid {
+                    columns: 2,
+                    spacing: (10.0, 10.0),
+                }),
+        );
+        let button =
+            |ui: &mut Ui, text: &str, control: Control| (ui.add(grid, Spec::button(text)), control);
+        let buttons = [
+            button(&mut ui, "Wolf at the mill", Control::Wolf),
+            button(&mut ui, "Speed: 1x", Control::Speed),
+            button(&mut ui, "Previous villager", Control::Previous),
+            button(&mut ui, "Next villager", Control::Next),
+            button(&mut ui, "Close villager", Control::Close),
+            button(&mut ui, "Heatmap: open villager", Control::Heat),
+        ];
+        let panel = MindPanel::new(
+            &mut ui,
+            root,
+            PanelLook {
+                background: nine(0),
+                offset: (SIDE_X, PANEL_Y),
+                width: SIDE_WIDTH,
+                padding: 12.0,
+                spacing: 3.0,
+            },
+        );
+        ui.open(screen);
+        let overlay = MindOverlay::new(
+            panel,
+            Heatmap::new(
+                SpriteStyle {
+                    texture: SOLID,
+                    source: solid(),
+                    tint: Color::WHITE,
+                },
+                HEAT_LAYER,
+            ),
+        );
+
+        let mut showcase = Showcase {
+            village,
+            scene,
+            ui,
+            fonts,
+            overlay,
+            buttons,
+            dots,
+            ring,
+            open: None,
+            speed: 0,
+            region_rects,
+            mill,
+            labelled: false,
+            said: None,
+        };
+        // Everyone starts at home, not gliding there from the corner the dots were made at.
+        showcase.place(true);
+        showcase
+    }
+
+    pub fn village(&self) -> &Village {
+        &self.village
+    }
+
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
+    /// The name of the villager whose mind is open.
+    pub fn opened(&self) -> Option<&str> {
+        self.open
+            .map(|at| self.village.villagers()[at].name.as_str())
+    }
+
+    fn widget(&self, control: Control) -> WidgetId {
+        self.buttons
+            .iter()
+            .find(|(_, does)| *does == control)
+            .map(|(widget, _)| *widget)
+            .expect("every control has a button")
+    }
+
+    /// The middle of a control's button, in logical pixels, as last laid out.
+    pub fn button_centre(&self, control: Control) -> (f64, f64) {
+        let rect = self.ui.rect(self.widget(control));
+        (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+    }
+
+    /// Does what a button does.
+    pub fn act(&mut self, control: Control) {
+        let villagers = self.village.villagers().len();
+        match control {
+            Control::Wolf => self.village.wolf_attack(),
+            Control::Speed => {
+                self.speed = (self.speed + 1) % SPEEDS.len();
+                self.village.set_speed(SPEEDS[self.speed]);
+                let widget = self.widget(Control::Speed);
+                self.ui
+                    .set_text(widget, &format!("Speed: {}x", SPEEDS[self.speed]));
+            }
+            Control::Next => self.open_at(match self.open {
+                Some(at) => (at + 1) % villagers,
+                None => 0,
+            }),
+            Control::Previous => self.open_at(match self.open {
+                Some(at) => (at + villagers - 1) % villagers,
+                None => villagers - 1,
+            }),
+            Control::Close => {
+                self.open = None;
+                self.overlay.close();
+            }
+            Control::Heat => {
+                let (heat, said) = match self.overlay.heat() {
+                    HeatOf::Open => (HeatOf::Village, "Heatmap: village"),
+                    HeatOf::Village => (HeatOf::Open, "Heatmap: open villager"),
+                };
+                self.overlay.set_heat(heat);
+                let widget = self.widget(Control::Heat);
+                self.ui.set_text(widget, said);
+            }
+        }
+    }
+
+    fn open_at(&mut self, at: usize) {
+        self.open = Some(at);
+        self.overlay.open(self.village.villagers()[at].entity);
+        // The ring goes to the newly opened villager at once.
+        self.place(true);
+    }
+
+    /// One fixed step: the buttons take the step's input, then the village steps.
+    pub fn step(&mut self, input: &InputFrame<Action>) {
+        // What the last step drew is what this one blends from.
+        self.scene.begin_step();
+        for event in self.ui.step(input, &BINDINGS, &self.fonts) {
+            if let UiEvent::Activated(widget) = event
+                && let Some(&(_, control)) =
+                    self.buttons.iter().find(|(button, _)| *button == widget)
+            {
+                self.act(control);
+            }
+        }
+        self.village.step();
+        self.place(false);
+        // The panel's lines are set here, so the next step lays them out.
+        self.overlay
+            .update(self.village.world(), &mut self.ui, &mut self.scene);
+    }
+
+    /// Puts each dot, and the ring round the open villager, where the village has it now. A
+    /// dot moved in a step is blended to over the step; `at_once` puts it there without.
+    fn place(&mut self, at_once: bool) {
+        for (at, villager) in self.village.villagers().iter().enumerate() {
+            let place = self.village.place(villager.entity);
+            let here = self.region_rects[usize::from(place.region.0)];
+            let toward = place
+                .toward
+                .map(|(next, along)| (self.region_rects[usize::from(next.0)], along));
+            let (x, y) = dot_position(here, toward, at);
+            let mut nodes = vec![self.dots[at]];
+            if self.open == Some(at) {
+                nodes.push(self.ring);
+            }
+            for node in nodes {
+                if at_once {
+                    self.scene.teleport(node, Transform::at(x, y));
+                } else {
+                    self.scene.set_transform(node, Transform::at(x, y));
+                }
+            }
+        }
+    }
+
+    /// A step with no input, for the stills.
+    pub fn step_alone(&mut self) {
+        let nothing = ActionMap::<Action>::new().take_step();
+        self.step(&nothing);
+    }
+
+    fn fear_of_mill(&self, villager: Entity) -> f32 {
+        let mill = engine_minds::geography::RegionId(self.mill as u8);
+        (-self.village.feeling(villager, mill)).max(0.0)
+    }
+
+    /// The line that says how the village stands.
+    pub fn status(&self) -> String {
+        let seconds = self.village.seconds() as u64;
+        let afraid = self
+            .village
+            .villagers()
+            .iter()
+            .filter(|villager| self.fear_of_mill(villager.entity) > FEARS)
+            .count();
+        let attacks = self.village.attacks();
+        format!(
+            "{}:{:02}:{:02} game time, speed {}x; {afraid} of {} fear the mill; {attacks} wolf attack{}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60,
+            self.village.speed(),
+            self.village.villagers().len(),
+            if attacks == 1 { "" } else { "s" }
+        )
+    }
+
+    /// Brings the picture up to the village as it is now, and gives the texts to hand to the
+    /// renderer: all of them the first time, then only what changed.
+    pub fn sync(&mut self) -> Texts {
+        for (at, villager) in self.village.villagers().iter().enumerate() {
+            self.scene.set_visual(
+                self.dots[at],
+                dot(14.0, dot_color(self.fear_of_mill(villager.entity))),
+            );
+        }
+        self.scene.set_visible(self.ring, self.open.is_some());
+
+        let changes = self.ui.sync(&mut self.scene, &self.fonts);
+        let mut texts = Texts {
+            set: changes.set,
+            removed: changes.removed,
+        };
+        if !self.labelled {
+            self.labelled = true;
+            texts.set.push((
+                TITLE_TEXT,
+                TextSpec::new(FONT, "Fear at the mill: Living Minds, Phase 0", 30.0),
+            ));
+            for (index, name) in self.village.regions().iter().enumerate() {
+                let mut label = TextSpec::new(FONT, name, 20.0);
+                label.color = Color::linear(0.62, 0.64, 0.7, 1.0);
+                texts.set.push((TextId(FIRST_LABEL + index as u32), label));
+            }
+        }
+        let status = self.status();
+        if self.said.as_ref() != Some(&status) {
+            let mut line = TextSpec::new(FONT, &status, 20.0);
+            // Wrapped in its column, not run off the edge of the screen.
+            line.max_width = Some(SIDE_WIDTH as f32);
+            texts.set.push((STATUS_TEXT, line));
+            self.said = Some(status);
+        }
+        texts
+    }
+}

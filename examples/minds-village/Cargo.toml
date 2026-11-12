@@ -10,9 +10,35 @@ publish.workspace = true
 # cdylib for the web build, rlib for the native binaries and the tests.
 crate-type = ["cdylib", "rlib"]
 
+# Named apart from the library: on Windows both would otherwise write minds_village.pdb.
+[[bin]]
+name = "minds-village-window"
+path = "src/main.rs"
+
+# Real renders of the showcase's script, a still a stage.
+[[bin]]
+name = "minds-village-shots"
+path = "src/shots.rs"
+
 [dependencies]
+# The window, and the GPU device for the stills.
+engine-host = { path = "../../engine/host" }
 engine-ecs = { path = "../../engine/ecs" }
 engine-minds = { path = "../../engine/minds" }
+# Deterministic maths, for a road's angle.
+engine-core = { path = "../../engine/core" }
+# The heatmap and the inspector's panel.
+engine-minds-overlay = { path = "../../engine/minds-overlay" }
+# Input frames, and insets for the UI's padding.
+engine-platform = { path = "../../engine/platform" }
+# The scene the plan is drawn into. Without runtime text, as the other showcases take it.
+engine-render = { path = "../../engine/render", default-features = false }
+# The buttons.
+engine-ui = { path = "../../engine/ui" }
+
+[dev-dependencies]
+# The recording render backend and `describe`.
+engine-testkit = { path = "../../engine/testkit" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"

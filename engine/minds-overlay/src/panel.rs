@@ -2,7 +2,7 @@
 //! lays out, scales and draws as the rest of the game's UI does.
 
 use engine_platform::viewport::Insets;
-use engine_ui::{Arrange, Axis, Length, NineSlice, Spec, Ui, WidgetId};
+use engine_ui::{Arrange, Axis, Kind, Length, NineSlice, Spec, TextAlign, Ui, WidgetId};
 
 /// How many cells a bar has on each side of its middle.
 const BAR_CELLS: usize = 10;
@@ -101,7 +101,16 @@ impl MindPanel {
         let labels = lines
             .iter()
             .enumerate()
-            .map(|(at, line)| Spec::label(line).key(at as u64 + 1))
+            .map(|(at, line)| {
+                // A line too long for the panel wraps inside it.
+                Spec::new(Kind::Label {
+                    text: line.clone(),
+                    style: None,
+                    align: TextAlign::Left,
+                    wrap: true,
+                })
+                .key(at as u64 + 1)
+            })
             .collect();
         ui.set_list(self.panel, labels);
     }
