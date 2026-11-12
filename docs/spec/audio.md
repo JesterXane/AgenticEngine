@@ -39,15 +39,27 @@ Layer 6 of `SPEC.md`. Part A is the mixer: a pure graph (no device code), a reco
 
 - The web output: the worklet path, its xtask build step and `worklet.js`, wait for prototype 10 (`prototypes/p10-audio-worklet/README.md`). The web unlock glue (context, listeners, session type) comes with it.
 
-## Tests (written, not yet run)
+## Tests (first run 2026-11-12)
 
-- `engine/audio/tests/`: `config.rs`, `adapter.rs`, `voices.rs`, `buses.rs`, `compressor.rs`, `snapshots.rs`, `commands.rs`, `no_alloc.rs` (a counting allocator), `lifecycle.rs` (a fake context), `settings.rs`, `pan.rs`, `balance.rs`. Level tests play voices centred (both gains exactly 1) so levels read exactly; `pan.rs` and `balance.rs` test hard pans and balance. Goldens `VOICES_GOLDEN`, `BUSES_GOLDEN`, `COMPRESSOR_GOLDEN`, `PAN_GOLDEN` and `BALANCE_GOLDEN` are recorded on first run.
+**First test runs (2026-11-12),** allowed by `DECISIONS.md`, 2026-11-12, "Track G, integration and the modules' first test runs". Every file was run by itself (`cargo test -p <crate> --test <file>`), natively and in WebAssembly (`--target wasm32-unknown-unknown`, in Node through `wasm-bindgen-test-runner`, as `.cargo/config.toml` sets up), except where a file is native only.
+
+- **engine-audio, every file in `tests/`** (part A's, parts C and E's, the loop, the report and the worklet messages): all pass, natively and in WebAssembly. Three failed on the first run and were fixed:
+  - `config.rs`, `cycles_through_parents_sends_or_keys_are_rejected`: a cycle's error also named the root the cycle feeds. The code was wrong (its message says "these buses feed each other"); `ConfigError::Cycle` now names only buses that feed each other.
+  - `pan.rs`, `a_pan_change_ramps_without_a_click`: the ramp's last frame stepped 1.7e-6 more than the others, because the ramp added its step frame by frame in f32 and the final snap to the target took up the drift. The ramp was wrong: each frame is now measured back from the target (`target - step * frames_left`). Every ramp in the graph uses it.
+  - `report.rs`, `a_voice_that_plays_out_is_reported_once`: the test played a 100-frame sound and expected it still playing after `render(64)`, but the graph renders whole 128-frame blocks. The test was wrong; its sound is now 200 frames.
+- **Goldens recorded** (hashes of every rendered sample, beside asserts that check the sound another way; the same on two native runs and in WebAssembly): `VOICES_GOLDEN`, `BUSES_GOLDEN`, `COMPRESSOR_GOLDEN`, `PAN_GOLDEN`, `BALANCE_GOLDEN`, `PCM_ARENA_GOLDEN`, `WHOOSH_GOLDEN`, `CRACK_GOLDEN`, `SAW_LOOP_GOLDEN`. They were taken after the ramp fix.
+- **engine-testkit `tests/audio.rs`:** passes, natively and in WebAssembly. The describe arms for the new commands run through engine-audio's tests, which pass.
+- **engine-host:** `audio_load.rs` passes natively and in WebAssembly; `audio_hookup.rs` and `audio_output.rs` (native only) pass. `audio_device.rs` (the real default device, plays a quiet sine for 1 s) was not run.
+- **Not run:** the browser's worklet (not built) and anything on a phone.
+- **Mine, not asked:** the two code fixes above (which buses a cycle error names; the ramp's arithmetic).
+
+- `engine/audio/tests/`: `config.rs`, `adapter.rs`, `voices.rs`, `buses.rs`, `compressor.rs`, `snapshots.rs`, `commands.rs`, `no_alloc.rs` (a counting allocator), `lifecycle.rs` (a fake context), `settings.rs`, `pan.rs`, `balance.rs`. Level tests play voices centred (both gains exactly 1) so levels read exactly; `pan.rs` and `balance.rs` test hard pans and balance. Goldens `VOICES_GOLDEN`, `BUSES_GOLDEN`, `COMPRESSOR_GOLDEN`, `PAN_GOLDEN` and `BALANCE_GOLDEN` were recorded on 2026-11-12.
 - `engine/testkit/tests/audio.rs`: the sink.
 - `engine/host/tests/audio_output.rs` (a fake device), `audio_hookup.rs` (`Game` and the runner on a fake device) and `audio_device.rs` (the real default device, 1 s, `harness = false`).
 
 # Parts C and E, and part B's music loops
 
-Design and sources: `docs/design/g-audio-ce.md`. **Decided:** `DECISIONS.md`, 2026-11-09, "Track G wave 2, M3 audio parts C and E, plus the music-loop slice of B" (the owner accepted every recommendation, M3C-Q1 to Q9, M3B-Q1 to Q4, M3E-Q1 to Q8). **Status:** built from Nov 11, 2026, on branch `track-g/m3`, one commit per step of the design's step plan. **None of these tests has been run** (the owner's standing rule); each step was compiled and linted only (`cargo check` and `cargo clippy` with `--all-targets` on `engine-audio`, `engine-audio-worklet` and `engine-testkit`).
+Design and sources: `docs/design/g-audio-ce.md`. **Decided:** `DECISIONS.md`, 2026-11-09, "Track G wave 2, M3 audio parts C and E, plus the music-loop slice of B" (the owner accepted every recommendation, M3C-Q1 to Q9, M3B-Q1 to Q4, M3E-Q1 to Q8). **Status:** built from Nov 11, 2026, on branch `track-g/m3`, one commit per step of the design's step plan. Each step was compiled and linted only when built (`cargo check` and `cargo clippy` with `--all-targets` on `engine-audio`, `engine-audio-worklet` and `engine-testkit`).
 
 Where a step adds a `Command` or `Source` variant, the recording sink's `describe_command` in `engine/testkit/src/audio.rs` gains the matching arm in the same commit: it matches both enums exhaustively, so the workspace would not compile otherwise (a coordination ruling of Nov 11, not a design decision).
 
@@ -69,7 +81,7 @@ Mine, not asked:
 
 Looping a PCM voice was not in the plan's steps; it was decided and built afterwards ("Looping recorded sounds", below).
 
-Tests (written first, not run): `engine/audio/tests/stereo_rate.rs`; `VoiceRate` added to the round trip in `commands.rs`; a second test in `no_alloc.rs`.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/stereo_rate.rs`; `VoiceRate` added to the round trip in `commands.rs`; a second test in `no_alloc.rs`.
 
 ## Step 2: the PCM arena
 
@@ -95,7 +107,7 @@ Mine, not asked:
 
 Not built in this step: the worklet's entry point for a posted batch of records (the worklet crate is still a stub waiting for prototype 10); the host's hookup (`AudioSetup` has no arena size of its own, but it passes the `AudioConfig` through, so the fields reach the graph); a loader that slices decode, resample and write over frames (it needs `engine-audio-decode`, step 4, and comes with the host hookup).
 
-Tests (written first, not run): `engine/audio/tests/pcm_arena.rs` (golden `PCM_ARENA_GOLDEN`, recorded on first run); the four commands added to the round trip in `commands.rs`; a third test in `no_alloc.rs`.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/pcm_arena.rs` (golden `PCM_ARENA_GOLDEN`, recorded 2026-11-12); the four commands added to the round trip in `commands.rs`; a third test in `no_alloc.rs`.
 
 ## Step 3: the synth kit
 
@@ -122,7 +134,7 @@ Mine, not asked:
 - Only the four filter kinds above are built; the Cookbook's peaking and shelf filters (which need a gain) are not.
 - Patch voices are mono.
 
-Tests (written first, not run): `engine/audio/tests/synth.rs`, with goldens `WHOOSH_GOLDEN`, `CRACK_GOLDEN` and `SAW_LOOP_GOLDEN` (Meat Grinder's jump whoosh, bone crack and saw whine as patches; recorded on first run); a patch `Play` added to the round trip in `commands.rs`; a fourth test in `no_alloc.rs`. The alias bound for the 1760 Hz saw is 1e-4 (-80 dB) at the two lowest alias frequencies, 480 Hz and 1280 Hz; my arithmetic puts them near 2e-6 and 2e-5.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/synth.rs`, with goldens `WHOOSH_GOLDEN`, `CRACK_GOLDEN` and `SAW_LOOP_GOLDEN` (Meat Grinder's jump whoosh, bone crack and saw whine as patches; recorded 2026-11-12); a patch `Play` added to the round trip in `commands.rs`; a fourth test in `no_alloc.rs`. The alias bound for the 1760 Hz saw is 1e-4 (-80 dB) at the two lowest alias frequencies, 480 Hz and 1280 Hz; my arithmetic puts them near 2e-6 and 2e-5.
 
 ## Step 4: the decoder crate (decided Nov 11; not part of `engine-audio`)
 
@@ -149,7 +161,7 @@ Mine, not asked:
 - Past either end the input reads as silence, so the first and last 35 or so frames fade slightly.
 - `resample_i16` rounds and clamps (a full-scale input can overshoot between samples).
 
-Tests (written first, not run): `engine/audio/tests/resample.rs`.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/resample.rs`.
 
 ## Step 6: music streams
 
@@ -175,7 +187,7 @@ Mine, not asked:
 
 Not built in this step: loop points and crossfaded seams in the feeder, stem gains, crossfades between players, the beat grid's quantized transitions (all step 7); the host's hookup (handing the game a `MusicMeter`, and on the web posting the counts back from the worklet) is `engine-host`'s and the worklet's.
 
-Tests (written first, not run): `engine/audio/tests/music_stream.rs`; the music commands added to the round trip in `commands.rs`; a fifth test in `no_alloc.rs`.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/music_stream.rs`; the music commands added to the round trip in `commands.rs`; a fifth test in `no_alloc.rs`.
 
 ## Step 7: the music player (part B's music-loop slice)
 
@@ -200,7 +212,7 @@ Mine, not asked:
 
 Not built: sections within one piece and transitions between them (Godot's `AudioStreamInteractive` clips); the wider part B (the look-ahead sequencer). Neither was asked for this slice.
 
-Tests (written first, not run): `engine/audio/tests/music_player.rs`; the new actions and "when" values added to the round trip in `commands.rs`; a sixth test in `no_alloc.rs`.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/music_player.rs`; the new actions and "when" values added to the round trip in `commands.rs`; a sixth test in `no_alloc.rs`.
 
 ## Step 8: positional audio as pure functions
 
@@ -226,7 +238,7 @@ Mine, not asked (all are fields of `SpatialSettings`, so a game changes them wit
 
 Not built: the spec's cone (directional emitters); HRTF (the design keeps it as a later option).
 
-Tests (written first, not run): `engine/audio/tests/spatial.rs`.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/spatial.rs`.
 
 ## Step 9: the `Spatializer` helper and the voice low-pass
 
@@ -246,7 +258,7 @@ Mine, not asked:
 
 Not built: virtual voices (the design's M3E-Q8 (b), kept for later if stealing can be heard); the host's hookup of a camera to the listener (the game passes the listener in).
 
-Tests (written first, not run): `engine/audio/tests/spatializer.rs`; `VoiceLowpass` added to the round trip in `commands.rs`; a seventh test in `no_alloc.rs`.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/spatializer.rs`; `VoiceLowpass` added to the round trip in `commands.rs`; a seventh test in `no_alloc.rs`.
 
 ## Step 10 and what waits on other crates
 
@@ -255,13 +267,13 @@ Tests (written first, not run): `engine/audio/tests/spatializer.rs`; `VoiceLowpa
 - **`engine-audio-worklet`** is still empty, waiting for prototype 10 and for a way to give the worklet the game's config. The two messages it needs (a posted batch of records in, the report back) are built in `engine-audio`: "The worklet side", below.
 - **The decoder** (step 4) is decided: effects as FLAC through the engine's own reader in `engine-audio-decode`; music's format is Open ("Step 4", above).
 
-## Tests for parts C, E and B's slice (none run yet)
+## Tests for parts C, E and B's slice (first run 2026-11-12)
 
-`engine/audio/tests/`: `stereo_rate.rs`, `pcm_arena.rs`, `synth.rs`, `resample.rs`, `music_stream.rs`, `music_player.rs`, `spatial.rs`, `spatializer.rs` (new), and additions to `commands.rs` and `no_alloc.rs`. Goldens recorded on first run: `PCM_ARENA_GOLDEN`, `WHOOSH_GOLDEN`, `CRACK_GOLDEN`, `SAW_LOOP_GOLDEN`. Part A's goldens are unchanged by design (a voice at rate 1 with no low-pass renders part A's samples), but they too have never been recorded.
+`engine/audio/tests/`: `stereo_rate.rs`, `pcm_arena.rs`, `synth.rs`, `resample.rs`, `music_stream.rs`, `music_player.rs`, `spatial.rs`, `spatializer.rs` (new), and additions to `commands.rs` and `no_alloc.rs`. Goldens `PCM_ARENA_GOLDEN`, `WHOOSH_GOLDEN`, `CRACK_GOLDEN` and `SAW_LOOP_GOLDEN` were recorded on 2026-11-12 with part A's ("First test runs", above).
 
 ## Looping recorded sounds
 
-**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): a recorded sound can be started as a loop. **Status:** built Nov 11 after the nine steps above; its tests are written and not run.
+**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): a recorded sound can be started as a loop. **Status:** built Nov 11 after the nine steps above; its tests ran on 2026-11-12 and pass.
 
 - `Source::PcmLoop { buffer }` plays a whole buffer round and round, mono or stereo, from the arena or added before the start, until the game stops the voice. `Source::Pcm` still plays once. Everything else about the voice is the same: gain, pan, playback rate, the low-pass, the voice cap and stealing, and a `Spatializer` can place it (so an emitter out of range keeps looping silently, M3E-Q8 (a)).
 - Stopping is `Command::Stop` (a ramp out, as for any voice). Freeing its arena buffer ramps it out first, as for any voice.
@@ -277,11 +289,11 @@ Mine, not asked:
 
 Not built, and a question for the owner: **loop points inside a buffer** (an intro that plays once, then a loop of the middle) and **a crossfade at the seam** (to loop material that wasn't cut to loop). The plain whole-buffer loop needs neither if the asset is cut to loop; whether assets will be is the open point.
 
-Tests (written first, not run): `engine/audio/tests/pcm_loop.rs`; a looped `Play` added to the round trip in `commands.rs`; an eighth test in `no_alloc.rs`.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/pcm_loop.rs`; a looped `Play` added to the round trip in `commands.rs`; an eighth test in `no_alloc.rs`.
 
 ## The report back from the audio thread
 
-**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): the host and the browser's worklet gain a small per-frame report (counters and ended voices), built with the host hookup. **Status:** built Nov 11 for the native host; tests written and not run. The worklet's side is "The worklet side", below.
+**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): the host and the browser's worklet gain a small per-frame report (counters and ended voices), built with the host hookup. **Status:** built Nov 11 for the native host; tests ran on 2026-11-12 and pass. The worklet's side is "The worklet side", below.
 
 - **`Report`** (`engine/audio/src/report.rs`): `frame` (frames rendered), `stats` (the graph's `Stats`), `music_taken` (each music player's frames taken: what a `MusicFeeder` needs; `Report::taken(player)`), `ended` (the voices that stopped playing since the last report, each once, in order) and `ended_lost`.
 - **The channel:** `report_channel(music_players)` gives a `ReportWriter` for the audio thread and a `ReportReader` for the game thread. `Graph::report(&mut writer)` writes after a render; `ReportReader::read(&mut report)` reads once a frame.
@@ -297,11 +309,11 @@ Mine, not asked:
 - The report also has a byte form (`Report::write_bytes`, `read_bytes`, little-endian) for the worklet's message.
 - `Graph::take_ended` gives the same list to a caller that holds the graph (the recording sink).
 
-Tests (written first, not run): `engine/audio/tests/report.rs`; a ninth test in `engine/audio/tests/no_alloc.rs`; two tests added to `engine/host/tests/audio_hookup.rs`.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/report.rs`; a ninth test in `engine/audio/tests/no_alloc.rs`; two tests added to `engine/host/tests/audio_hookup.rs`.
 
 ## The host hookup
 
-**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): a larger command queue in the host, sized at the hookup; the report back is built with it. **Status:** built Nov 11, natively; tests written and not run.
+**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): a larger command queue in the host, sized at the hookup; the report back is built with it. **Status:** built Nov 11, natively; tests ran on 2026-11-12 and pass.
 
 - **What a game needs to feed music is in its hands:** the rate in `AudioInfo` (to size a `MusicFeeder` from its own config: `Layout::music_ring_frames`), the `Sender`, and each frame's `Report::taken(player)` in `Game::audio_report`.
 - **The command queue holds 16,384 records** (`engine_host::audio_native::QUEUE_CAPACITY`; it was 1024).
@@ -312,11 +324,11 @@ Mine, not asked:
 - The size is a constant in the host, not a game setting.
 - The game is given the report, not a `MusicMeter`: the report also works where the graph is in another memory (the web), and it is one thing to learn.
 
-Tests (written first, not run): two more tests in `engine/host/tests/audio_hookup.rs` (a 300,000-sample load in one call; music fed for a second from the report with no underrun).
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): two more tests in `engine/host/tests/audio_hookup.rs` (a 300,000-sample load in one call; music fed for a second from the report with no underrun).
 
 ## The loader
 
-**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): effects ship as their FLAC masters, read by the engine's own reader in `engine-audio-decode`; (Nov 9, M3C-Q5 (a) and Q8 (a)) they reach the arena in bounded chunks after our own resampler. **Status:** built Nov 11; tests written and not run.
+**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): effects ship as their FLAC masters, read by the engine's own reader in `engine-audio-decode`; (Nov 9, M3C-Q5 (a) and Q8 (a)) they reach the arena in bounded chunks after our own resampler. **Status:** built Nov 11; tests ran on 2026-11-12 and pass.
 
 - **`engine_host::audio_load::SoundLoader`:** `load(buffer, bytes)` queues a FLAC or WAV file's bytes for an arena buffer id; `pump(&mut sender, budget)` once a frame does that frame's share and returns the loads that ended (`LoadDone::Loaded { buffer, frames, channels }` or `LoadDone::Failed { buffer, why }`); `pending()` counts what is left.
 - A file is read with `engine-audio-decode`, converted to the graph's rate with `Resampler` (step 5), turned to i16 and sent with `Sender::pcm_reserve`, `pcm_write` and `pcm_ready` (step 2). Mono and stereo.
@@ -332,11 +344,11 @@ Mine, not asked:
 - The loader never frees or replaces a buffer: the game sends `PcmFree` itself.
 - The file is held decoded as f64 samples (as `engine-audio-decode` gives it) while it loads.
 
-Tests (written first, not run): `engine/host/tests/audio_load.rs`. It reads `engine/audio-decode/tests/fixtures/audio/tones.flac` (the ComfyUI-written file that crate's own tests use) and WAV files it makes itself.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/host/tests/audio_load.rs`. It reads `engine/audio-decode/tests/fixtures/audio/tones.flac` (the ComfyUI-written file that crate's own tests use) and WAV files it makes itself.
 
 ## The worklet side
 
-**Decided** (`DECISIONS.md`, 2026-11-09, "Track G, M3 audio part A": the web output is a second small wasm module in an AudioWorklet with no shared memory, proved first by prototype 10; 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format": the worklet gains the report). **Status:** the two messages are built and tested headless in `engine-audio` (Nov 11; tests written, not run). **The worklet module itself is not built:** `engine-audio-worklet` is still empty, and says why.
+**Decided** (`DECISIONS.md`, 2026-11-09, "Track G, M3 audio part A": the web output is a second small wasm module in an AudioWorklet with no shared memory, proved first by prototype 10; 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format": the worklet gains the report). **Status:** the two messages are built and tested headless in `engine-audio` (Nov 11; tests ran on 2026-11-12 and pass, natively and in WebAssembly). **The worklet module itself is not built:** `engine-audio-worklet` is still empty, and says why.
 
 Built (pure code in `engine-audio`, the same on every target):
 
@@ -357,4 +369,4 @@ Not built, and what each waits for:
 3. **The xtask build step, `worklet.js` and the web glue in `engine-host`** (creating the context, the unlock on a gesture, posting batches each frame, reading report messages into `Game::audio_report`): approved with part A, waiting for the prototype.
 4. **How large a posted batch may be on the iPhone** before the rendering thread glitches while copying it: the design's own risk, to be measured with the prototype. The native queue's size was not chosen with it in mind.
 
-Tests (written first, not run): `engine/audio/tests/worklet_batch.rs`; a tenth test in `engine/audio/tests/no_alloc.rs`.
+Tests (written first; first run 2026-11-12, passing: "First test runs", above): `engine/audio/tests/worklet_batch.rs`; a tenth test in `engine/audio/tests/no_alloc.rs`.
