@@ -1,0 +1,172 @@
+//! IK, aim and two-bone (3c-A step 4a; `DECISIONS.md`, track G "M6 rest": IK aim and two-bone
+//! first, with bend direction, mix and angle limits, on exactly rounded ops; design
+//! `docs/design/g-animation-particles.md`, M6-Q21 to Q23).
+
+use engine_core::ik::{Aim, Bend, Constraint, TwoBone, solve};
+use engine_core::skeleton::{Bone, Pose, Skeleton};
+use engine_core::state_hash::state_hash;
+use engine_core::transform::{Affine, Transform};
+
+fn near(a: (f64, f64), b: (f64, f64), tolerance: f64) -> bool {
+    (a.0 - b.0).abs() <= tolerance && (a.1 - b.1).abs() <= tolerance
+}
+
+/// A shoulder at (100, 100) with an upper arm 30 long and a forearm 20 long at its end.
+fn arm() -> Skeleton {
+    Skeleton::new(vec![
+        Bone::new("shoulder", None, Transform::at(100.0, 100.0), 0.0),
+        Bone::new("upper", Some(0), Transform::IDENTITY, 30.0),
+        Bone::new("fore", Some(1), Transform::at(30.0, 0.0), 20.0),
+    ])
+    .unwrap()
+}
+
+fn reach(target: (f64, f64), bend: Bend, mix: f64) -> Constraint {
+    Constraint::TwoBone(TwoBone {
+        upper: 1,
+        lower: 2,
+        target,
+        bend,
+        mix,
+    })
+}
+
+#[test]
+fn a_reachable_target_is_met() {
+    let s = arm();
+    for target in [(130.0, 120.0), (110.0, 70.0), (85.0, 110.0), (140.0, 100.0)] {
+        let mut pose = s.setup_pose();
+        solve(
+            &s,
+            &mut pose,
+            Affine::IDENTITY,
+            &[reach(target, Bend::Positive, 1.0)],
+        );
+        let world = s.world(&pose, Affine::IDENTITY);
+        assert!(
+            near(s.end(&world, 2), target, 1e-9),
+            "{target:?}: {:?}",
+            s.end(&world, 2)
+        );
+        // The forearm still starts at the upper arm's end.
+        assert!(near(world[2].apply((0.0, 0.0)), s.end(&world, 1), 1e-9));
+    }
+}
+
+#[test]
+fn out_of_reach_points_straight_at_the_target() {
+    let s = arm();
+    let mut pose = s.setup_pose();
+    solve(
+        &s,
+        &mut pose,
+        Affine::IDENTITY,
+        &[reach((100.0, 300.0), Bend::Positive, 1.0)],
+    );
+    let world = s.world(&pose, Affine::IDENTITY);
+    // Straight down, fully out: the hand 50 below the shoulder.
+    assert!(
+        near(s.end(&world, 2), (100.0, 150.0), 1e-9),
+        "{:?}",
+        s.end(&world, 2)
+    );
+}
+
+#[test]
+fn the_bend_picks_the_elbow_side() {
+    let s = arm();
+    let elbow = |bend| {
+        let mut pose = s.setup_pose();
+        solve(
+            &s,
+            &mut pose,
+            Affine::IDENTITY,
+            &[reach((140.0, 100.0), bend, 1.0)],
+        );
+        s.end(&s.world(&pose, Affine::IDENTITY), 1)
+    };
+    // Reaching right along y = 100: one bend puts the elbow below the line (+y), the other above.
+    let (p, n) = (elbow(Bend::Positive), elbow(Bend::Negative));
+    assert!(p.1 > 100.0 && n.1 < 100.0, "{p:?} {n:?}");
+}
+
+#[test]
+fn mix_zero_leaves_the_pose_and_a_half_mix_blends_it() {
+    let s = arm();
+    let mut clip_pose = s.setup_pose();
+    clip_pose.local[1].rotation = 0.4;
+    let mut untouched = clip_pose.clone();
+    solve(
+        &s,
+        &mut untouched,
+        Affine::IDENTITY,
+        &[reach((120.0, 130.0), Bend::Positive, 0.0)],
+    );
+    assert_eq!(untouched, clip_pose, "bit for bit");
+    let mut full = clip_pose.clone();
+    solve(
+        &s,
+        &mut full,
+        Affine::IDENTITY,
+        &[reach((120.0, 130.0), Bend::Positive, 1.0)],
+    );
+    let mut half = clip_pose.clone();
+    solve(
+        &s,
+        &mut half,
+        Affine::IDENTITY,
+        &[reach((120.0, 130.0), Bend::Positive, 0.5)],
+    );
+    let mid = Transform::lerp(&clip_pose.local[1], &full.local[1], 0.5);
+    assert!((half.local[1].rotation - mid.rotation).abs() < 1e-12);
+}
+
+#[test]
+fn aim_points_a_bone_at_its_target_under_a_turned_parent() {
+    let s = Skeleton::new(vec![
+        Bone::new(
+            "body",
+            None,
+            Transform {
+                rotation: 0.7,
+                ..Transform::at(50.0, 50.0)
+            },
+            0.0,
+        ),
+        Bone::new("gun", Some(0), Transform::at(10.0, 0.0), 25.0),
+    ])
+    .unwrap();
+    let mut pose = s.setup_pose();
+    let target = (200.0, 10.0);
+    let aim = Constraint::Aim(Aim {
+        bone: 1,
+        target,
+        mix: 1.0,
+    });
+    solve(&s, &mut pose, Affine::IDENTITY, &[aim]);
+    let world = s.world(&pose, Affine::IDENTITY);
+    let (o, e) = (world[1].apply((0.0, 0.0)), s.end(&world, 1));
+    // The gun's end lies on the line from its origin to the target.
+    let cross = (e.0 - o.0) * (target.1 - o.1) - (e.1 - o.1) * (target.0 - o.0);
+    let dot = (e.0 - o.0) * (target.0 - o.0) + (e.1 - o.1) * (target.1 - o.1);
+    assert!(cross.abs() < 1e-6 && dot > 0.0, "{cross} {dot}");
+}
+
+#[test]
+fn constraints_run_in_order_and_each_target_reproduces_itself() {
+    let s = arm();
+    let run = || {
+        let mut pose: Pose = s.setup_pose();
+        let constraints = [
+            Constraint::Aim(Aim {
+                bone: 1,
+                target: (100.0, 0.0),
+                mix: 1.0,
+            }),
+            reach((125.0, 125.0), Bend::Negative, 0.75),
+        ];
+        solve(&s, &mut pose, Affine::IDENTITY, &constraints);
+        state_hash(&pose)
+    };
+    assert_eq!(run(), run());
+}

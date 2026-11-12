@@ -7,6 +7,7 @@ pub mod camera;
 pub mod ease;
 pub mod events;
 pub mod hash;
+pub mod ik;
 pub mod json;
 pub mod math;
 pub mod rng;

@@ -254,3 +254,13 @@ Tests:
 - **`SlotClip { tracks }`** of `SlotTrack { slot, attachment, color, alpha }`: attachment keys `(time, name)` held from each key to the next (in time order), red, green and blue tracks, an alpha track; unkeyed channels keep the setup's (`check`: slots in range, one track a slot). `pose_at(slots, time)`.
 - **`blend_slots(from, to, weight)`:** colours mixed linearly; the destination's attachment from the switch (weight above 0), as flipbooks do (my detail); exactly `from` at 0 and `to` at 1. **`animate_slots(slots, clips, slot_clips, player, left)`** as `animate` does for bones.
 - Tests (`engine/core/tests/slots.rs`, written, not yet run): checks, stepped attachments and eased colour, blends, and the player driving slots.
+
+## IK (`ik`, 3c-A step 4)
+
+`DECISIONS.md`, track G "M6 rest" (aim and two-bone first, then FABRIK and CCD, with bend direction, mix and angle limits, on exactly rounded ops); design M6-Q21 to Q23.
+
+- **`solve(skeleton, pose, root, constraints)`** runs the constraints in the order given, each against the world pose the ones before it left. Joint positions use `+ − × ÷` and `sqrt` only; angles come at the end through `math::atan2`. A constraint's `mix` (0 to 1) blends its result into the pose's local rotations the short way round (`Transform::lerp`); 0 leaves the pose bit for bit.
+- **`Aim { bone, target, mix }`** (step 4a) points a bone's x axis at a world target.
+- **`TwoBone { upper, lower, target, bend, mix }`** (step 4a) puts the end of `lower` (a child of `upper`) on the target. The elbow is where circles of the two reaches meet, on the `Bend::Positive` or `Bend::Negative` side of the line to the target (positive: the side a clockwise quarter turn of the line's direction points to). Out of reach, or folded past the shorter bone, both bones point straight at the target (Meat Grinder's `reachArm` rule).
+- **My details:** bones have uniform positive scale and no shear (a flip mirrors the bend); the bend is in world terms; a forearm whose origin isn't on its upper bone's x axis is allowed for.
+- Tests (`engine/core/tests/ik.rs`, written, not yet run): reachable targets met within 1e-9 with the joint kept, out of reach pointing straight, the bend's side, mix 0 bit for bit and 0.5 halfway, aim under a turned parent, and constraints in order reproducing themselves.
