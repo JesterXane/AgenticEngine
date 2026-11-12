@@ -378,7 +378,9 @@ pub struct ParticleInstance {
     /// The layer's ambient and the node's lit amount (0 for glows and unlit).
     pub light: [f32; 4],
     /// The smallest size a particle draws at, in viewport pixels (GI's inject pass: a few
-    /// texels, so glows don't ring), the time it is drawn at, then unused.
+    /// texels, so glows don't ring), the time it is drawn at, and for a simulated emitter its
+    /// first state row and 1 (else 0 and 0; `DECISIONS.md`, "3c step 8, compute particles on
+    /// native").
     pub extra: [f32; 4],
 }
 
@@ -1193,9 +1195,16 @@ fn batch_items<'a>(
                         out.stats.skipped += 1;
                         continue;
                     };
+                    // Simulated on the GPU (`DECISIONS.md`, "3c step 8, compute particles on
+                    // native"): its pool's particles from the state texture, in its pass's space
+                    // when they are in world space.
+                    let drawn_at = match item.sim {
+                        Some(sim) if sim.world_space => view,
+                        _ => node,
+                    };
                     match particle_instance(
                         &emitter,
-                        node,
+                        drawn_at,
                         time,
                         shading.light,
                         particle_min,
@@ -1203,12 +1212,19 @@ fn batch_items<'a>(
                     ) {
                         Some((source, mut instance)) => {
                             instance.ids[1] = levels[0].slots;
+                            let mut quads =
+                                levels[0].slots * crate::particles::quads_per_slot(&emitter);
+                            if let Some(sim) = item.sim {
+                                instance.ids[1] = sim.count;
+                                instance.extra[2] = sim.row as f32;
+                                instance.extra[3] = 1.0;
+                                quads = sim.count;
+                            }
                             let n = out.particle_instances.len() as u32;
                             out.particle_instances.push(instance);
                             // A trail draws points − 1 quads a slot (`DECISIONS.md`, "3c step
                             // 5, ribbons, trails and smears").
-                            out.particle_slots
-                                .push(levels[0].slots * crate::particles::quads_per_slot(&emitter));
+                            out.particle_slots.push(quads);
                             out.particle_rows.push(particle_row(&chain, &levels));
                             push_draw(&mut out.draws, source, n);
                         }

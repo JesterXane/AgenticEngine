@@ -2915,6 +2915,9 @@ struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>,
 @group(1) @binding(1) var art_sampler: sampler;
 // Each instance's settings (`crate::batch::ParticleRow`): a row of texels, floats as their bits.
 @group(3) @binding(0) var particle_rows: texture_2d<u32>;
+// Simulated particles' state (`crate::simulation`): two texels a particle (place and velocity;
+// age, life and generation), 4096 texels a row. A 1×1 stand-in where nothing is simulated.
+@group(3) @binding(1) var sim_state: texture_2d<f32>;
 
 // `crate::batch::EMITTER_TEXELS`.
 const EMITTER_TEXELS: i32 = 13;
@@ -3566,9 +3569,35 @@ fn across_of(along: vec2<f32>) -> vec2<f32> {
         out.light = i.light;
         return out;
     }
-    let found = find_life(row, slot, time);
-    if !found.ok {
-        return out;
+    // A simulated particle (`crate::simulation`; `DECISIONS.md`, "3c step 8, compute particles on
+    // native"): its place, velocity, age and life from the state texture, two texels a particle
+    // from its emitter's first row; its size and colour by age over life, as closed form's.
+    var simulated = false;
+    var sim_st: State;
+    if i.extra.w > 0.5 {
+        let y = i32(u32(i.extra.z) + slot / 2048u);
+        let x = i32(2u * (slot % 2048u));
+        let motion = textureLoad(sim_state, vec2(x, y), 0);
+        let aged = textureLoad(sim_state, vec2(x + 1, y), 0);
+        if aged.y <= 0.0 || aged.x >= aged.y {
+            return out;
+        }
+        sim_st.position = motion.xy;
+        sim_st.velocity = motion.zw;
+        sim_st.s = aged.x / aged.y;
+        sim_st.size = mix(e.wobble.z, e.wobble.w, sim_st.s);
+        sim_st.color = mix(e.color0, e.color1, sim_st.s);
+        sim_st.splat = false;
+        sim_st.along = vec2(1.0, 0.0);
+        sim_st.stretch = 0.0;
+        simulated = true;
+    }
+    var found: Found;
+    if !simulated {
+        found = find_life(row, slot, time);
+        if !found.ok {
+            return out;
+        }
     }
     let l = found.l;
     let age = found.age;
@@ -3578,7 +3607,8 @@ fn across_of(along: vec2<f32>) -> vec2<f32> {
     );
     let corner = corners[corner_index];
     var local = vec2(0.0);
-    if e.ribbon != 0u {
+    // A simulated emitter draws its particles as dots (ribbons are closed form's).
+    if e.ribbon != 0u && !simulated {
         // `crate::particles::ribbon_in` (`DECISIONS.md`, "3c step 5, ribbons, trails and
         // smears"): this quad joins ribbon point a to point b; corner.x picks the end, corner.y
         // the side.
@@ -3674,7 +3704,10 @@ fn across_of(along: vec2<f32>) -> vec2<f32> {
         out.flags.w = select(0u, 1u, e.tile > 0.0);
         out.gi = e.spawn.w;
     } else {
-        let st = particle_state(e, l, age);
+        var st = sim_st;
+        if !simulated {
+            st = particle_state(e, l, age);
+        }
         let size = st.size;
         let velocity = st.velocity;
         // Its quad: along its motion when it streaks, stretched by speed × streak.
@@ -6514,6 +6547,10 @@ pub struct Renderer {
     particle_instances: Option<wgpu::Buffer>,
     /// The particle data texture (`crate::batch::ParticleRow`s), its bind group and its rows.
     particle_rows: Option<(wgpu::Texture, wgpu::BindGroup, u32)>,
+    /// Compute particles' GPU state (`DECISIONS.md`, "3c step 8, compute particles on native").
+    sims: crate::simulation::SimGpu,
+    /// The [`crate::simulation::SimGpu::version`] the particle rows' bind group was made with.
+    particle_rows_sims: u64,
     particle_slots: Vec<u32>,
     particle_pages: HashMap<u32, wgpu::BindGroup>,
     glint_instances: Option<wgpu::Buffer>,
@@ -6859,16 +6896,29 @@ impl Renderer {
         });
         let particle_rows_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particle rows"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Uint,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                // Simulated particles' state (`crate::simulation`), read with textureLoad.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
         });
         let ramp_layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gradient ramps"),
@@ -7063,6 +7113,8 @@ impl Renderer {
             ray_instances: None,
             particle_instances: None,
             particle_rows: None,
+            sims: crate::simulation::SimGpu::new(gpu),
+            particle_rows_sims: 0,
             particle_slots: Vec::new(),
             glint_instances: None,
             particle_pages: HashMap::new(),
@@ -9617,6 +9669,10 @@ impl Renderer {
         if self.overdraw {
             return self.render_overdraw(gpu, frame, viewport, target);
         }
+        // Compute particles step once a frame, before anything draws them (`DECISIONS.md`, "3c
+        // step 8, compute particles on native"); the frame drawn is marked where they are.
+        let simulated = self.sims.step(gpu, frame);
+        let frame = simulated.as_ref().unwrap_or(frame);
         let now = |clock: &Option<Box<dyn Clock>>| clock.as_ref().map(|c| c.now_ns());
         let start = now(&self.clock);
         // Without HDR, groups or lighting the frame draws straight into the target, as before
@@ -12598,6 +12654,27 @@ impl Renderer {
     /// Writes the frame's particle rows into the particle data texture (`DECISIONS.md`, "3c step
     /// 3, sub-emitters"), one texture row each, growing it (to the next power of two) when it
     /// has too few; it always has at least one row, so the bind group exists.
+    /// The particle rows' bind group: the settings rows, and the simulated particles' state
+    /// (`DECISIONS.md`, "3c step 8, compute particles on native"; a 1×1 stand-in when none).
+    fn particle_bind(&mut self, gpu: &Gpu, rows: &wgpu::Texture) -> wgpu::BindGroup {
+        let view = rows.create_view(&wgpu::TextureViewDescriptor::default());
+        self.particle_rows_sims = self.sims.version;
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("particle rows"),
+            layout: &self.particle_rows_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.sims.view),
+                },
+            ],
+        })
+    }
+
     fn upload_particle_rows(&mut self, gpu: &Gpu, rows: &[crate::batch::ParticleRow]) {
         use crate::batch::PARTICLE_ROW_TEXELS;
         let needed = (rows.len() as u32).max(1);
@@ -12622,15 +12699,12 @@ impl Renderer {
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("particle rows"),
-                layout: &self.particle_rows_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                }],
-            });
+            let bind = self.particle_bind(gpu, &texture);
+            self.particle_rows = Some((texture, bind, height));
+        } else if self.particle_rows_sims != self.sims.version {
+            // The simulated particles' texture changed: the bind group again, with it.
+            let (texture, _, height) = self.particle_rows.take().unwrap();
+            let bind = self.particle_bind(gpu, &texture);
             self.particle_rows = Some((texture, bind, height));
         }
         if rows.is_empty() {

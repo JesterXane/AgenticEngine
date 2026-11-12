@@ -1,0 +1,277 @@
+//! Compute particles on this machine's GPU (`DECISIONS.md`, "3c step 8, compute particles on
+//! native"): `cargo run -p juice --bin juice-sim --release [<folder>]` steps a scene at 60 frames
+//! a second with one renderer, as a game would, beside the CPU reference
+//! ([`engine_render::simulation::Simulator`]) stepped with the same times and node transforms.
+//! At the checked frames it prints how many of the CPU's particles the GPU drew there (a lit
+//! pixel at each one's centre) and how many lit pixels lie off them, for a world-space fountain
+//! whose node sways (gravity, drag and a vortex); then it renders a swarm of 100,000 (an
+//! attractor and turbulence) and times its frames.
+
+// Built for wasm only so the check can lint every target; its native helpers go unused there.
+#![cfg_attr(target_arch = "wasm32", allow(unused))]
+
+use engine_render::color::Color;
+use engine_render::finish::Finish;
+use engine_render::gpu::{Gpu, Target, read_rgba};
+use engine_render::image::Image;
+use engine_render::particles::Emitter;
+use engine_render::renderer::Renderer;
+use engine_render::scene::{Pass, Scene, View, Visual};
+use engine_render::simulation::{Field, Simulation, Simulator, Surroundings};
+use engine_render::transform::Transform;
+use engine_render::wgpu;
+use std::future::Future;
+
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+        std::thread::yield_now();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn device() -> Result<Gpu, String> {
+    let mut last = String::from("no backends to try");
+    for backends in engine_host::hdr_output::native_backends(cfg!(windows)) {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }));
+        match adapter {
+            Ok(adapter) => return block_on(Gpu::new(adapter)),
+            Err(e) => last = format!("no GPU adapter on {backends:?}: {e}"),
+        }
+    }
+    Err(last)
+}
+
+/// A native tool: the web build compiles it but it has no browser GPU to run on.
+#[cfg(target_arch = "wasm32")]
+fn device() -> Result<Gpu, String> {
+    Err("a native tool; run it natively".into())
+}
+
+const VIEW: (f64, f64) = (480.0, 270.0);
+const SCALE: f64 = 2.0;
+const LIT: u8 = 4;
+/// The frames checked, of 60 a second from 0.
+const CHECKED: [usize; 3] = [90, 150, 210];
+
+/// The fountain: 400 a second up from a swaying node, falling, slowed, swirled; in world space.
+fn fountain() -> Emitter {
+    Emitter {
+        velocity: (0.0, -160.0),
+        spread: 0.35,
+        speed_spread: 0.3,
+        gravity: (0.0, 120.0),
+        drag: 0.3,
+        size: (4.0, 2.0),
+        color: (
+            Color::linear(0.6, 0.9, 1.0, 1.0),
+            Color::linear(0.2, 0.4, 1.0, 1.0),
+        ),
+        glow: true,
+        simulate: Some(Simulation {
+            world_space: true,
+            fields: [
+                Some(Field::Vortex {
+                    at: (240.0, 120.0),
+                    strength: 80.0,
+                    radius: 120.0,
+                }),
+                None,
+                None,
+                None,
+            ],
+            ..Simulation::new(2000)
+        }),
+        ..Emitter::new(0x5eed_0008, 400.0, 2.5)
+    }
+}
+
+/// The fountain's node at time `t`: swaying left and right about the bottom middle.
+fn fountain_at(t: f64) -> Transform {
+    Transform::at(240.0 + 120.0 * engine_core::math::sin(1.3 * t), 250.0)
+}
+
+/// The swarm: 100,000 small dots, 40,000 born a second over the view, pulled to the middle and
+/// stirred by turbulence.
+fn swarm() -> Emitter {
+    Emitter {
+        spawn: engine_render::particles::Spawn::Box {
+            size: (460.0, 250.0),
+        },
+        size: (1.5, 1.0),
+        color: (
+            Color::linear(1.0, 0.5, 0.2, 1.0),
+            Color::linear(0.3, 0.1, 0.5, 1.0),
+        ),
+        glow: true,
+        simulate: Some(Simulation {
+            fields: [
+                Some(Field::Attractor {
+                    at: (0.0, 0.0),
+                    strength: 60.0,
+                    radius: 400.0,
+                }),
+                None,
+                None,
+                None,
+            ],
+            turbulence: (120.0, 40.0),
+            ..Simulation::new(100_000)
+        }),
+        ..Emitter::new(0x5eed_0009, 40_000.0, 2.5)
+    }
+}
+
+fn untoned(scene: &mut Scene) {
+    scene
+        .teleport_finish(Finish {
+            tone_map: false,
+            dither: false,
+            ..Finish::DEFAULT
+        })
+        .expect("a valid finish");
+    scene.teleport_view(View::new((VIEW.0 / 2.0, VIEW.1 / 2.0), 1.0));
+}
+
+fn run() -> Result<(), String> {
+    let folder = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "target/juice-sim".into());
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let gpu = device()?;
+    let caps = gpu.capabilities();
+    println!(
+        "rendering on {} (compute: {})",
+        gpu.adapter.get_info().name,
+        caps.compute
+    );
+    if !caps.compute {
+        return Err("this device has no compute: emitters draw in closed form".into());
+    }
+    let size = ((VIEW.0 * SCALE) as u32, (VIEW.1 * SCALE) as u32);
+    let (w, h) = (size.0 as usize, size.1 as usize);
+    let target = Target::new(&gpu, size);
+    let lit = |rgba: &[u8], x: usize, y: usize| {
+        let i = 4 * (y * w + x);
+        rgba[i..i + 3].iter().any(|&c| c >= LIT)
+    };
+
+    // The fountain, against the CPU.
+    let mut renderer = Renderer::with_samples(&gpu, 4)?;
+    let mut scene = Scene::new();
+    untoned(&mut scene);
+    let e = fountain();
+    let sim = e.simulate.unwrap();
+    let node = scene.add(Pass::World, None, 0, Visual::Particles(e), fountain_at(0.0));
+    let mut cpu = Simulator::new();
+    let around = Surroundings {
+        wind: (1.0, 0.0),
+        distance: None,
+    };
+    for k in 0..=*CHECKED.last().unwrap() {
+        let t = k as f64 / 60.0;
+        scene.begin_step();
+        scene.set_time(t);
+        scene.set_transform(node, fountain_at(t));
+        let frame = scene.frame(1.0, VIEW);
+        renderer.render(&gpu, &frame, VIEW, &target, Color::BLACK);
+        cpu.step(&e, &sim, &around, fountain_at(t).matrix(), t);
+        if !CHECKED.contains(&k) {
+            continue;
+        }
+        let rgba = block_on(read_rgba(&gpu, &target))?;
+        let centres: Vec<(f64, f64, f64, f32)> = cpu
+            .particles()
+            .map(|p| {
+                let (size, color) = p.look(&e);
+                let bright = color.r.max(color.g).max(color.b);
+                (
+                    p.position.0 * SCALE,
+                    p.position.1 * SCALE,
+                    size * SCALE / 2.0,
+                    bright,
+                )
+            })
+            .collect();
+        let inside = |x: f64, y: f64| x >= 0.0 && y >= 0.0 && x < w as f64 && y < h as f64;
+        let checked: Vec<_> = centres
+            .iter()
+            .filter(|c| inside(c.0, c.1) && c.2 >= 1.0)
+            .collect();
+        let drawn = checked
+            .iter()
+            .filter(|c| lit(&rgba, c.0 as usize, c.1 as usize))
+            .count();
+        let mut stray = 0;
+        for y in 0..h {
+            for x in 0..w {
+                let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                let near = centres.iter().any(|c| {
+                    let (dx, dy) = (px - c.0, py - c.1);
+                    dx * dx + dy * dy <= (c.2 + 1.5) * (c.2 + 1.5)
+                });
+                if lit(&rgba, x, y) && !near {
+                    stray += 1;
+                }
+            }
+        }
+        let path = format!("{folder}/fountain-{k}.png");
+        std::fs::write(&path, Image::new(size, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
+        println!(
+            "{path}: {} live on the CPU, {drawn} of {} drawn, {stray} stray pixels",
+            centres.len(),
+            checked.len()
+        );
+    }
+
+    // The swarm: 100,000, timed.
+    let mut renderer = Renderer::with_samples(&gpu, 4)?;
+    let mut scene = Scene::new();
+    untoned(&mut scene);
+    let at = Transform::at(VIEW.0 / 2.0, VIEW.1 / 2.0);
+    scene.add(Pass::World, None, 0, Visual::Particles(swarm()), at);
+    let mut times = Vec::new();
+    for k in 0..=240 {
+        scene.begin_step();
+        scene.set_time(k as f64 / 60.0);
+        let frame = scene.frame(1.0, VIEW);
+        let start = std::time::Instant::now();
+        renderer.render(&gpu, &frame, VIEW, &target, Color::BLACK);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        if k >= 180 {
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    let rgba = block_on(read_rgba(&gpu, &target))?;
+    let lit_pixels = (0..w * h).filter(|i| lit(&rgba, i % w, i / w)).count();
+    times.sort_by(f64::total_cmp);
+    let path = format!("{folder}/swarm.png");
+    std::fs::write(&path, Image::new(size, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
+    println!(
+        "{path}: 100,000 simulated, {lit_pixels} pixels lit, a frame {:.2} ms median (CPU wall \
+         clock, render and wait, 60 frames)",
+        times[times.len() / 2]
+    );
+    Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("juice-sim: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}

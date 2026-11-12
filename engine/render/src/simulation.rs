@@ -377,3 +377,682 @@ impl Simulator {
         self.time = Some(time);
     }
 }
+
+/// Texels a row of the simulation state texture holds: two a particle, so 2,048 particles a row.
+/// A row is 64 KiB, a multiple of the 256 bytes a buffer-to-texture copy's rows need.
+pub const STATE_WIDTH: u32 = 4096;
+
+/// Particles a state row holds.
+pub const PER_ROW: u32 = STATE_WIDTH / 2;
+
+/// Bytes of one simulation's step parameters (a uniform block, at a 256-byte dynamic offset).
+pub const PARAMS_BYTES: usize = 256;
+
+/// State rows a simulation of `count` takes.
+pub fn rows_for(count: u32) -> u32 {
+    count.div_ceil(PER_ROW).max(1)
+}
+
+/// One simulated node's step on the GPU: what the compute shader needs, worked out on the CPU
+/// in f64 so long sessions don't lose the births' arithmetic.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GpuStep {
+    /// Seconds since its last step (0 on its first, when it only starts).
+    pub dt: f64,
+    /// Whether to empty it first (its first step, or a jump).
+    pub clear: bool,
+    /// The newest birth by now, `newest`, as `newest / count` and `newest % count`, its age now,
+    /// and how many births came since the last step (at most count + 1).
+    pub newest_generation: u32,
+    pub newest_slot: u32,
+    pub newest_age: f64,
+    pub births: u32,
+    /// The scene time now (turbulence's clock).
+    pub time: f64,
+}
+
+/// The step from `last` (none on a first step) to `time` for emitter `e`'s simulation `sim`, by
+/// [`Simulator::step`]'s rules; none when nothing moves (hitstop).
+pub fn gpu_step(e: &Emitter, sim: &Simulation, last: Option<f64>, time: f64) -> Option<GpuStep> {
+    let count = sim.count.clamp(1, MAX_SIMULATED) as i64;
+    let newest = (time * e.rate).floor() as i64;
+    let start = GpuStep {
+        dt: 0.0,
+        clear: true,
+        newest_generation: newest.div_euclid(count) as u32,
+        newest_slot: newest.rem_euclid(count) as u32,
+        newest_age: time - newest as f64 / e.rate,
+        births: 0,
+        time,
+    };
+    let Some(last) = last else {
+        return Some(start);
+    };
+    if time <= last {
+        return None;
+    }
+    if time - last > 1.0 {
+        return Some(start);
+    }
+    let first = (last * e.rate).floor() as i64 + 1;
+    Some(GpuStep {
+        dt: time - last,
+        clear: false,
+        births: (newest - first + 1).clamp(0, count + 1) as u32,
+        ..start
+    })
+}
+
+/// The step's uniform block for the compute shader (`SIM_SHADER`'s `SimParams`).
+pub fn gpu_params(
+    e: &Emitter,
+    sim: &Simulation,
+    step: &GpuStep,
+    node: Affine,
+    wind: (f64, f64),
+    base_row: u32,
+) -> [u8; PARAMS_BYTES] {
+    let (kind, sx, sy) = match e.spawn {
+        crate::particles::Spawn::Point => (0.0, 0.0, 0.0),
+        crate::particles::Spawn::Line { length } => (1.0, length, 0.0),
+        crate::particles::Spawn::Box { size } => (2.0, size.0, size.1),
+    };
+    let collide = sim.collide;
+    let m = node.m;
+    let mut floats = vec![
+        step.dt,
+        step.newest_age,
+        e.rate,
+        e.life,
+        e.life_spread,
+        e.spread,
+        e.speed_spread,
+        e.drag,
+        e.velocity.0,
+        e.velocity.1,
+        e.gravity.0,
+        e.gravity.1,
+        kind,
+        sx,
+        sy,
+        f64::from(u8::from(sim.world_space)),
+        m[0],
+        m[1],
+        m[2],
+        m[3],
+        m[4],
+        m[5],
+        sim.wind * wind.1 * wind.0,
+        0.0,
+        sim.turbulence.0,
+        sim.turbulence.1,
+        // The noise's clock, kept small so f32 keeps its fraction.
+        step.time.rem_euclid(4096.0),
+        collide.map_or(0.0, |c| c.radius),
+        collide.map_or(0.0, |c| c.restitution),
+        collide.map_or(0.0, |c| c.friction),
+        f64::from(u8::from(collide.is_some())),
+        0.0,
+    ];
+    let mut kinds = 0u32;
+    for (i, field) in sim.fields.iter().enumerate() {
+        let (k, place, strength, radius) = match field {
+            None => (0, (0.0, 0.0), 0.0, 1.0),
+            Some(Field::Attractor {
+                at,
+                strength,
+                radius,
+            }) => (1, *at, *strength, *radius),
+            Some(Field::Vortex {
+                at,
+                strength,
+                radius,
+            }) => (2, *at, *strength, *radius),
+        };
+        kinds |= k << (2 * i);
+        floats.extend([place.0, place.1, strength, radius]);
+    }
+    let words = [
+        e.seed,
+        sim.count.clamp(1, MAX_SIMULATED),
+        step.newest_slot,
+        step.births,
+        step.newest_generation,
+        base_row,
+        u32::from(step.clear),
+        kinds,
+    ];
+    let mut out = [0u8; PARAMS_BYTES];
+    let bytes = floats
+        .iter()
+        .flat_map(|v| (*v as f32).to_le_bytes())
+        .chain(words.iter().flat_map(|w| w.to_le_bytes()));
+    for (o, b) in out.iter_mut().zip(bytes) {
+        *o = b;
+    }
+    out
+}
+
+/// The compute shader: one invocation a pool slot, following [`Simulator::step`] (turbulence and
+/// its hash as `noise` and `noise_hash`; the launch as the closed form's). The state buffer holds
+/// two vec4s a particle at its row: place and velocity, then age, life and its generation's
+/// bits; life 0 is empty. Collision with GI's field comes in step 8c.
+pub const SIM_SHADER: &str = r#"
+struct SimParams {
+    a: vec4<f32>,       // dt, newest age, rate, life
+    b: vec4<f32>,       // life spread, spread, speed spread, drag
+    c: vec4<f32>,       // velocity, gravity
+    d: vec4<f32>,       // spawn kind, spawn size, world space
+    linear: vec4<f32>,  // the node's linear part
+    e: vec4<f32>,       // the node's offset, wind force
+    turb: vec4<f32>,    // turbulence strength and scale, noise clock, collide radius
+    coll: vec4<f32>,    // restitution, friction, collide on
+    fields: array<vec4<f32>, 4>, // place, strength, radius
+    ints: vec4<u32>,    // seed, count, newest slot, births
+    ints2: vec4<u32>,   // newest generation, base row, clear, field kinds
+};
+
+@group(0) @binding(0) var<uniform> p: SimParams;
+@group(0) @binding(1) var<storage, read_write> state: array<vec4<f32>>;
+
+const STATE_WIDTH: u32 = 4096u;
+
+fn particle_hash(seed: u32, slot: u32, generation: u32, k: u32) -> u32 {
+    var h = seed ^ (slot * 0x9e3779b9u) ^ (generation * 0x85ebca6bu);
+    h = h ^ (k * 0xc2b2ae35u);
+    h = h ^ (h >> 16u);
+    h = h * 0x7feb352du;
+    h = h ^ (h >> 15u);
+    h = h * 0x846ca68bu;
+    h = h ^ (h >> 16u);
+    return h;
+}
+
+fn particle_random(seed: u32, slot: u32, generation: u32, k: u32) -> f32 {
+    return f32(particle_hash(seed, slot, generation, k) >> 8u) / 16777216.0;
+}
+
+fn noise_hash(x: i32, y: i32, z: i32) -> f32 {
+    var h = (bitcast<u32>(x) * 0x8da6b343u) ^ (bitcast<u32>(y) * 0xd8163841u)
+        ^ (bitcast<u32>(z) * 0xcb1ab31fu);
+    h = h ^ (h >> 16u);
+    h = h * 0x7feb352du;
+    h = h ^ (h >> 15u);
+    h = h * 0x846ca68bu;
+    h = h ^ (h >> 16u);
+    return f32(h >> 8u) / 16777216.0 * 2.0 - 1.0;
+}
+
+fn smooth01(f: f32) -> f32 {
+    return f * f * (3.0 - 2.0 * f);
+}
+
+fn noise_slice(ix: i32, iy: i32, fx: f32, fy: f32, s: i32) -> f32 {
+    let c00 = noise_hash(ix, iy, s);
+    let c10 = noise_hash(ix + 1, iy, s);
+    let c01 = noise_hash(ix, iy + 1, s);
+    let c11 = noise_hash(ix + 1, iy + 1, s);
+    let top = c00 + (c10 - c00) * fx;
+    let bottom = c01 + (c11 - c01) * fx;
+    return top + (bottom - top) * fy;
+}
+
+fn noise(x: f32, y: f32, t: f32, k: i32) -> f32 {
+    let x0 = floor(x);
+    let y0 = floor(y);
+    let t0 = floor(t);
+    let fx = smooth01(x - x0);
+    let fy = smooth01(y - y0);
+    let ft = smooth01(t - t0);
+    let it = i32(t0);
+    let a = noise_slice(i32(x0), i32(y0), fx, fy, it * 2 + k);
+    let b = noise_slice(i32(x0), i32(y0), fx, fy, (it + 1) * 2 + k);
+    return a + (b - a) * ft;
+}
+
+fn acceleration(pos: vec2<f32>) -> vec2<f32> {
+    var acc = p.c.zw + vec2(p.e.z, 0.0);
+    for (var i = 0u; i < 4u; i++) {
+        let kind = (p.ints2.w >> (2u * i)) & 3u;
+        if kind == 0u {
+            continue;
+        }
+        let f = p.fields[i];
+        let to = f.xy - pos;
+        let d = length(to);
+        if d <= 1e-6 || d >= f.w {
+            continue;
+        }
+        let k = f.z * (1.0 - d / f.w) / d;
+        if kind == 1u {
+            acc = acc + to * k;
+        } else {
+            acc = acc + vec2(-to.y, to.x) * k;
+        }
+    }
+    if p.turb.x != 0.0 {
+        let q = pos / p.turb.y;
+        acc = acc + p.turb.x * vec2(noise(q.x, q.y, p.turb.z, 0), noise(q.x, q.y, p.turb.z, 1));
+    }
+    return acc;
+}
+
+// `crate::simulation` `advance` (collision comes in step 8c): place and velocity, then age.
+fn advance(q: vec4<f32>, dt: f32) -> vec4<f32> {
+    var decay = 1.0;
+    if p.b.w > 0.0 {
+        decay = exp(-p.b.w * dt);
+    }
+    let acc = acceleration(q.xy);
+    let v = q.zw * decay + acc * dt;
+    return vec4(q.xy + v * dt, v);
+}
+
+@compute @workgroup_size(64)
+fn step(@builtin(global_invocation_id) id: vec3<u32>) {
+    let j = id.x;
+    let count = p.ints.y;
+    if j >= count {
+        return;
+    }
+    let at = p.ints2.y * STATE_WIDTH + 2u * j;
+    var motion = state[at];
+    var life = state[at + 1u];
+    if p.ints2.z == 1u {
+        life = vec4(0.0);
+    }
+    let dt = p.a.x;
+    if life.y > 0.0 && dt > 0.0 {
+        motion = advance(motion, dt);
+        life.x = life.x + dt;
+        if life.x >= life.y {
+            life = vec4(0.0);
+        }
+    }
+    // The latest birth since the last step that takes slot j, if any.
+    let delta = (p.ints.z + count - j) % count;
+    if delta < p.ints.w {
+        var generation = p.ints2.x;
+        if j > p.ints.z {
+            generation = generation - 1u;
+        }
+        let seed = p.ints.x;
+        let age0 = p.a.y + f32(delta) / p.a.z;
+        let r0 = particle_random(seed, j, generation, 0u);
+        let lifetime = p.a.w * (1.0 + p.b.x * (2.0 * r0 - 1.0));
+        var born = vec2(0.0);
+        if p.d.x > 1.5 {
+            born = vec2(
+                (particle_random(seed, j, generation, 1u) - 0.5) * p.d.y,
+                (particle_random(seed, j, generation, 2u) - 0.5) * p.d.z,
+            );
+        } else if p.d.x > 0.5 {
+            born = vec2((particle_random(seed, j, generation, 1u) - 0.5) * p.d.y, 0.0);
+        }
+        let turn = p.b.y * (2.0 * particle_random(seed, j, generation, 3u) - 1.0);
+        let speed = 1.0 + p.b.z * (2.0 * particle_random(seed, j, generation, 4u) - 1.0);
+        let c = cos(turn);
+        let s = sin(turn);
+        var v0 = vec2(p.c.x * c - p.c.y * s, p.c.x * s + p.c.y * c) * speed;
+        if p.d.w > 0.5 {
+            born = p.linear.xy * born.x + p.linear.zw * born.y + p.e.xy;
+            v0 = p.linear.xy * v0.x + p.linear.zw * v0.y;
+        }
+        motion = advance(vec4(born, v0), age0);
+        life = vec4(age0, lifetime, bitcast<f32>(generation), 0.0);
+        if life.x >= life.y {
+            life = vec4(0.0);
+        }
+    }
+    state[at] = motion;
+    state[at + 1u] = life;
+}
+"#;
+
+/// Where a simulated emitter's particles are, for drawing ([`crate::scene::DrawItem::sim`]):
+/// its first state row, its pool and whether they are in its pass's space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimDraw {
+    pub row: u32,
+    pub count: u32,
+    pub world_space: bool,
+}
+
+/// One simulated node's place in the state: its rows, pool and clock, and the frame it was last
+/// drawn in.
+#[derive(Clone, Copy, Debug)]
+struct Slot {
+    node: crate::scene::NodeId,
+    row: u32,
+    rows: u32,
+    count: u32,
+    last: Option<f64>,
+    seen: u64,
+}
+
+/// The renderer's compute particles (`DECISIONS.md`, "3c step 8, compute particles on native"):
+/// a storage buffer of every simulated node's state, each at its own rows, kept across frames;
+/// a texture mirroring it for the particle vertex shader to read (a 1×1 stand-in when nothing is
+/// simulated, so every backend binds one); and the compute pipeline that steps them.
+pub struct SimGpu {
+    texture: wgpu::Texture,
+    /// The texture's view, for the particle rows' bind group.
+    pub view: wgpu::TextureView,
+    /// Rows the buffer and texture hold (0 for the stand-in).
+    rows: u32,
+    buffer: Option<wgpu::Buffer>,
+    params: Option<(wgpu::Buffer, usize)>,
+    pipeline: Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)>,
+    slots: Vec<Slot>,
+    frame: u64,
+    /// Changes whenever the texture does, so the particle rows' bind group is made again.
+    pub version: u64,
+}
+
+fn state_texture(gpu: &crate::gpu::Gpu, size: (u32, u32)) -> wgpu::Texture {
+    gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("simulated particles"),
+        size: wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+/// Bytes of one state row.
+const ROW_BYTES: u64 = STATE_WIDTH as u64 * 16;
+
+impl SimGpu {
+    pub fn new(gpu: &crate::gpu::Gpu) -> SimGpu {
+        let texture = state_texture(gpu, (1, 1));
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        SimGpu {
+            texture,
+            view,
+            rows: 0,
+            buffer: None,
+            params: None,
+            pipeline: None,
+            slots: Vec::new(),
+            frame: 0,
+            version: 1,
+        }
+    }
+
+    /// Steps every simulated emitter in `frame` once (each by its own clock) and gives back a
+    /// copy marked for drawing ([`crate::scene::DrawItem::sim`]), with the bursts under them
+    /// left out; none when nothing is simulated or the device has no compute (it then draws in
+    /// closed form). A burst emitter, or one that fails its checks, stays closed form. A node
+    /// not drawn this frame gives its rows up.
+    pub fn step(
+        &mut self,
+        gpu: &crate::gpu::Gpu,
+        frame: &crate::scene::Frame,
+    ) -> Option<crate::scene::Frame> {
+        use crate::scene::Visual;
+        let simulated = |e: &Emitter| {
+            e.burst.is_none() && e.simulate.is_some_and(|s| s.check().is_ok()) && e.check().is_ok()
+        };
+        let any = |items: &[crate::scene::DrawItem]| {
+            items
+                .iter()
+                .any(|i| matches!(i.visual, Visual::Particles(e) if simulated(&e)))
+        };
+        if !(any(&frame.world.items) || any(&frame.screen.items)) {
+            self.slots.clear();
+            return None;
+        }
+        if !gpu.capabilities().compute {
+            return None;
+        }
+        self.frame += 1;
+        let mut frame = frame.clone();
+        let wind = (frame.world.wind.strength, frame.world.wind.lean);
+        // Each job: its slot index and its step's parameters.
+        let mut jobs: Vec<(usize, [u8; PARAMS_BYTES])> = Vec::new();
+        for pass in [&mut frame.world, &mut frame.screen] {
+            for item in pass.items.iter_mut() {
+                let Visual::Particles(e) = item.visual else {
+                    continue;
+                };
+                if !simulated(&e) {
+                    continue;
+                }
+                let sim = e.simulate.expect("checked");
+                let count = sim.count;
+                let rows = rows_for(count);
+                let index = match self.slots.iter().position(|s| s.node == item.node) {
+                    Some(i) if self.slots[i].count == count => i,
+                    found => {
+                        if let Some(i) = found {
+                            self.slots.remove(i);
+                        }
+                        let row = self.free_row(rows);
+                        self.slots.push(Slot {
+                            node: item.node,
+                            row,
+                            rows,
+                            count,
+                            last: None,
+                            seen: 0,
+                        });
+                        self.slots.len() - 1
+                    }
+                };
+                let slot = &mut self.slots[index];
+                slot.seen = self.frame;
+                if let Some(step) = gpu_step(&e, &sim, slot.last, item.time) {
+                    let params = gpu_params(&e, &sim, &step, item.transform, wind, slot.row);
+                    slot.last = Some(item.time);
+                    jobs.push((index, params));
+                }
+                item.sim = Some(SimDraw {
+                    row: slot.row,
+                    count,
+                    world_space: sim.world_space,
+                });
+            }
+            // A burst under a simulated emitter: its parent's lives aren't closed form here.
+            pass.items.retain(|i| match i.visual {
+                Visual::Particles(e) if e.burst.is_some() => {
+                    !i.ancestors.first().is_some_and(simulated)
+                }
+                _ => true,
+            });
+        }
+        let frame_now = self.frame;
+        self.slots.retain(|s| s.seen == frame_now);
+        self.grow(gpu);
+        self.dispatch(gpu, &jobs);
+        Some(frame)
+    }
+
+    /// The first row of a gap `rows` long between the kept slots (or after the last).
+    fn free_row(&self, rows: u32) -> u32 {
+        let mut taken: Vec<(u32, u32)> = self.slots.iter().map(|s| (s.row, s.rows)).collect();
+        taken.sort_unstable();
+        let mut at = 0;
+        for (row, n) in taken {
+            if row >= at + rows {
+                break;
+            }
+            at = at.max(row + n);
+        }
+        at
+    }
+
+    /// Grows the buffer and texture to hold every slot (to the next power of two of rows),
+    /// keeping the buffer's state.
+    fn grow(&mut self, gpu: &crate::gpu::Gpu) {
+        let needed = self.slots.iter().map(|s| s.row + s.rows).max().unwrap_or(0);
+        if needed <= self.rows {
+            return;
+        }
+        let rows = needed.next_power_of_two();
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("simulated particles"),
+            size: rows as u64 * ROW_BYTES,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if let Some(old) = &self.buffer {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            encoder.copy_buffer_to_buffer(old, 0, &buffer, 0, self.rows as u64 * ROW_BYTES);
+            gpu.queue.submit([encoder.finish()]);
+        }
+        self.buffer = Some(buffer);
+        self.texture = state_texture(gpu, (STATE_WIDTH, rows));
+        self.view = self
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.rows = rows;
+        self.version += 1;
+    }
+
+    /// Runs the jobs' steps, then copies every kept slot's rows into the texture.
+    fn dispatch(&mut self, gpu: &crate::gpu::Gpu, jobs: &[(usize, [u8; PARAMS_BYTES])]) {
+        let Some(buffer) = &self.buffer else {
+            return;
+        };
+        let stride =
+            (gpu.device.limits().min_uniform_buffer_offset_alignment as usize).max(PARAMS_BYTES);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        if !jobs.is_empty() {
+            let (pipeline, layout) = self.pipeline.get_or_insert_with(|| pipeline(gpu));
+            let needed = jobs.len() * stride;
+            if self.params.as_ref().is_none_or(|(_, have)| *have < needed) {
+                let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("simulation steps"),
+                    size: needed.next_power_of_two() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.params = Some((buffer, needed.next_power_of_two()));
+            }
+            let (params, _) = self.params.as_ref().unwrap();
+            let mut bytes = vec![0u8; jobs.len() * stride];
+            for (k, (_, p)) in jobs.iter().enumerate() {
+                bytes[k * stride..k * stride + PARAMS_BYTES].copy_from_slice(p);
+            }
+            gpu.queue.write_buffer(params, 0, &bytes);
+            let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("simulation step"),
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: params,
+                            offset: 0,
+                            size: std::num::NonZeroU64::new(PARAMS_BYTES as u64),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: buffer.as_entire_binding(),
+                    },
+                ],
+            });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("simulate particles"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(pipeline);
+            for (k, (index, _)) in jobs.iter().enumerate() {
+                pass.set_bind_group(0, &bind, &[(k * stride) as u32]);
+                pass.dispatch_workgroups(self.slots[*index].count.div_ceil(64), 1, 1);
+            }
+        }
+        for s in &self.slots {
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: s.row as u64 * ROW_BYTES,
+                        bytes_per_row: Some(ROW_BYTES as u32),
+                        rows_per_image: Some(s.rows),
+                    },
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: s.row,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::Extent3d {
+                    width: STATE_WIDTH,
+                    height: s.rows,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        gpu.queue.submit([encoder.finish()]);
+    }
+}
+
+/// The compute pipeline and its bind group layout: the step's parameters at a dynamic offset,
+/// and the state buffer.
+fn pipeline(gpu: &crate::gpu::Gpu) -> (wgpu::ComputePipeline, wgpu::BindGroupLayout) {
+    let layout = gpu.bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("simulation step"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: std::num::NonZeroU64::new(PARAMS_BYTES as u64),
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ],
+    });
+    let module = gpu
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("simulate particles"),
+            source: wgpu::ShaderSource::Wgsl(SIM_SHADER.into()),
+        });
+    let pipeline_layout = gpu
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("simulate particles"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+    let pipeline = gpu
+        .device
+        .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("simulate particles"),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("step"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+    (pipeline, layout)
+}

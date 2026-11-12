@@ -18,6 +18,11 @@ path = "src/shots.rs"
 name = "juice-flicker"
 path = "src/flicker.rs"
 
+# Compute particles (`DECISIONS.md`, "3c step 8, compute particles on native"), against the CPU.
+[[bin]]
+name = "juice-sim"
+path = "src/sim.rs"
+
 [dependencies]
 engine-core = { path = "../../engine/core" }
 engine-host = { path = "../../engine/host" }

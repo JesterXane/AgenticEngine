@@ -273,6 +273,26 @@ only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no
     generation k / count, launched from those keys as closed form launches (`seeded`; in world
     space, through the node's transform at birth), then moved on from its birth.
   - So without forces it is closed form exactly (constant velocity moves exactly under Euler).
+- **On the GPU** (step 8b; `SimGpu`, `SIM_SHADER`): every simulated node's state lives in one
+  storage buffer, two vec4s a particle (place and velocity; age, life and its generation's
+  bits; life 0 empty), `rows_for(count)` rows of 2,048 particles each at its own place, kept
+  across frames, given up when the node isn't drawn. Each `render` first steps every simulated
+  emitter in the frame once (`gpu_step` works out its births in f64; `gpu_params` packs a
+  256-byte uniform block: the emitter's settings, the step, the node's transform, the wind and
+  the fields), one compute invocation a pool slot, then copies the rows into an `Rgba32Float`
+  texture. The particle pipelines read it as a second binding beside the settings rows (a 1×1
+  stand-in where nothing is simulated, so WebGL2 binds one too): the renderer marks its own copy
+  of the frame (`DrawItem::sim`: first row, pool, world space), and the vertex shader draws a
+  marked emitter's pool from the texture (dots: size and colour by age over life; ribbons are
+  closed form's), through its pass's view when in world space. Collision with GI's field comes
+  in step 8c.
+- **Checked on the RTX 5070 Ti** (`juice-sim`): a world-space fountain of 400 a second (pool
+  2,000) from a swaying node, with gravity, drag and a vortex, stepped at 60 frames a second
+  beside the CPU reference: at 1.5 s 600 of 600 drawn where the CPU puts them and 0 stray
+  pixels; at 2.5 s 941 of 941 and 0; at 3.5 s 937 of 937 and 12 stray pixels (f32 against f64
+  through the vortex over seconds; visual only, as decided). A swarm of 100,000 (an attractor and
+  turbulence) renders in 0.45 ms a frame (median CPU wall clock, render and wait). The
+  glassworks renders are byte-identical to step 7's.
 - **My details:** the integrator, the wind's push, the fields' falloff, the noise, the
   collision's push and slope, the pool's turnover, and the jump rule.
 

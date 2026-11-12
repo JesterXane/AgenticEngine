@@ -377,6 +377,10 @@ pub struct DrawItem {
     pub velocity: (f64, f64),
     /// Its smear ([`Scene::set_smear`]; a sprite's only), none without.
     pub smear: Option<crate::smear::Smear>,
+    /// Where a simulated emitter's particles are on the GPU (`DECISIONS.md`, "3c step 8, compute
+    /// particles on native"): set by the renderer on its own copy of the frame where it
+    /// simulates; none from the scene.
+    pub sim: Option<crate::simulation::SimDraw>,
 }
 
 /// A trail as a frame draws it: its settings and its points, head first, in its pass's space
@@ -1321,6 +1325,7 @@ impl Scene {
                     trail,
                     velocity,
                     smear: node.smear.clone(),
+                    sim: None,
                 });
                 points.push(unit.unwrap_or(point));
             }
