@@ -2134,3 +2134,41 @@ fn while_editing_the_controls_claim_nothing_and_are_shown_in_full() {
     let frame = feed(&mut controls, &mut map, &[down(3, 740.0, 340.0)]);
     assert_eq!(frame.button(Act::Fire), PRESSED);
 }
+
+// A finger the map saw arrive. The host reports a touch entering as a move before its press
+// (winit's `PointerEntered`), so the map already knows the pointer when a control claims it.
+
+#[test]
+fn a_finger_seen_arriving_is_no_pointer_once_a_control_claims_it() {
+    let mut controls = controls();
+    let mut map = map();
+    let frame = feed(&mut controls, &mut map, &[moved(1, 740.0, 340.0)]);
+    assert!(frame.pointer(1).is_some(), "arrived, and nobody's yet");
+    let frame = feed(&mut controls, &mut map, &[down(1, 740.0, 340.0)]);
+    assert_eq!(frame.button(Act::Fire), PRESSED);
+    assert!(frame.pointers().is_empty(), "the map forgot it");
+    assert_eq!(frame.button(Act::Poke), IDLE);
+    // Cancelled mid-press: the control lets go and nothing is left behind in the map.
+    let frame = feed(&mut controls, &mut map, &[gone(1)]);
+    assert_eq!(frame.button(Act::Fire), RELEASED);
+    assert!(frame.pointers().is_empty());
+    assert!(feed(&mut controls, &mut map, &[]).pointers().is_empty());
+}
+
+#[test]
+fn a_finger_seen_arriving_that_nothing_claims_stays_a_pointer() {
+    let layout = TouchLayout::new().button(ButtonSpec::new(
+        FIRE,
+        Place::new((1.0, 1.0), (-20.0, -20.0)),
+        (80.0, 80.0),
+    ));
+    let mut controls = controls_with(layout);
+    let mut map = map();
+    feed(&mut controls, &mut map, &[moved(1, 500.0, 100.0)]);
+    let frame = feed(&mut controls, &mut map, &[down(1, 500.0, 100.0)]);
+    assert_eq!(frame.button(Act::Poke), PRESSED);
+    assert_eq!(frame.pointer(1).map(|p| (p.x, p.y)), Some((500.0, 100.0)));
+    let frame = feed(&mut controls, &mut map, &[gone(1)]);
+    assert_eq!(frame.button(Act::Poke), RELEASED);
+    assert!(frame.pointers().is_empty());
+}

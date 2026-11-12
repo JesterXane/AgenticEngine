@@ -12,7 +12,8 @@
 //!   passes through. A finger stays with whatever it landed on until it lifts.
 //! - **A claimed finger never reaches the map:** it is no pointer in the frame and never
 //!   matches `Button::Touch`. The map hears [`InputEvent::DeviceUsed`] instead, so the last
-//!   device is still touch.
+//!   device is still touch. If the map saw the finger arrive before it landed (the host
+//!   reports a touch entering as a move), it is told the pointer is gone at the claim.
 //! - **Buttons** press when the finger lands and release when it lifts, wherever it has slid
 //!   to. A [`Hold::Toggle`] button turns on with one touch and off with the next. A button
 //!   with `slide_on` is also pressed by a button's or the world's finger for as long as it is
@@ -1400,6 +1401,9 @@ impl TouchControls {
             out.push(event);
             return;
         }
+        // The map may have seen this finger arrive (the host reports a touch entering as a
+        // move before its press): it forgets the pointer, so a claimed finger is never one.
+        out.push(InputEvent::PointerGone { id });
         out.push(TOUCH_USED);
         match owner {
             Owner::Button(i) => {

@@ -118,6 +118,7 @@ Mine, not asked:
 - **Releases from a layout switch** wait inside the controls and go out ahead of the next event, or on `flush`.
 - **`set_point` and `set_scale`:** a value that isn't above 0 and finite counts as 1. A layout with a stick radius or a button size that isn't above 0, or a dead zone outside [0, 1), panics.
 - **A `PointerGone` after a claimed finger's lift** passes through (the host reports a lift as up, then gone); the map ignores it.
+- **A claim tells the map the pointer is gone** (found Nov 11 while writing the host's lost-touch test): the host reports a touch entering as a move before its press, so the map already had the pointer. Without this a claimed finger stayed in `pointers()` at the place it entered, for good if the touch was then cancelled.
 
 Step 4 of the design's plan, hiding (M2-Q8: by last device, fading at rest, and by game context):
 - **By last device:** the controls are hidden while the last device used is a gamepad, the keyboard or a mouse (`hidden()`, `last_device()`), and return with the next touch. Hidden controls still claim fingers, so the touch that brings them back also acts.
