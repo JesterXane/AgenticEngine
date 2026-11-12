@@ -1,0 +1,13 @@
+# The Living Minds showcase's contact sheet for its four code-drawn villager figures. A keep
+# chooses that render's seed for the recipe; nothing is copied to the masters.
+format = 1
+id = "villagers"
+title = "Fear at the mill: the villagers"
+blind = false
+score_only = false
+recipes = [
+  "villager-man",
+  "villager-woman",
+  "villager-child",
+  "villager-elder",
+]

@@ -1,0 +1,461 @@
+format = 1
+asset = "villager-child"
+recipe_hash = "76802bfdee3faeed"
+route = "code"
+source_type = "algorithmicMedia"
+disclosure = "code"
+
+[bible]
+name = "harvest-1621"
+format = 1
+hash = "b4696224d01a2f01"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "a68b4f928dc921e4563e6b3905cbd8f12d62d0f4e7a4b37ea26aad8d63bb139a"
+seed = "31"
+function = "minds_village::figures::draw"
+params = "{ figure = \"child\" }"
+commit = "594449febd93b3d74e573d37b6de9bb93d93e58f"
+uncommitted = true
+width = 64
+height = 96
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "a68b4f928dc921e4563e6b3905cbd8f12d62d0f4e7a4b37ea26aad8d63bb139a"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+weight = 362327.0
+lightness_low = 0.31019728286773035
+lightness_high = 0.9514809944480349
+chroma_high = 0.04407771071438665
+pure_black = 0.0
+pure_white = 0.0
+share_within = 1.0
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.310 to 0.951", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.044", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "a68b4f928dc921e4563e6b3905cbd8f12d62d0f4e7a4b37ea26aad8d63bb139a"
+critic = "halo"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+edge_share = 0.08156168323089363
+compared = 1.0
+lightness = -0.25938391065859046
+distance = 0.25960133849272177
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "a68b4f928dc921e4563e6b3905cbd8f12d62d0f4e7a4b37ea26aad8d63bb139a"
+critic = "geometry"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+area = 1419.0
+box_width = 28.0
+box_height = 67.0
+fill = 0.7563965884861408
+feet_line = 94.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+readability = 0.9658703071672355
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 64 by 96", "report characters.feet_line: `characters.feet_line` is pending: this shape stands 94 pixels down", "report characters.silhouette_fill: `characters.silhouette_fill` is pending: this shape fills 0.756 of its box"]
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "0219359d7c011074528c904de3e712d940eaee44697816d77d11277ddacbac14"
+seed = "32"
+function = "minds_village::figures::draw"
+params = "{ figure = \"child\" }"
+commit = "594449febd93b3d74e573d37b6de9bb93d93e58f"
+uncommitted = true
+width = 64
+height = 96
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "0219359d7c011074528c904de3e712d940eaee44697816d77d11277ddacbac14"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+weight = 358050.0
+lightness_low = 0.31019728286773035
+lightness_high = 0.9514809944480349
+chroma_high = 0.04407771071438665
+pure_black = 0.0
+pure_white = 0.0
+share_within = 1.0
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.310 to 0.951", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.044", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "0219359d7c011074528c904de3e712d940eaee44697816d77d11277ddacbac14"
+critic = "halo"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+edge_share = 0.08483452031839128
+compared = 1.0
+lightness = -0.2738361136408982
+distance = 0.2740661070596023
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "0219359d7c011074528c904de3e712d940eaee44697816d77d11277ddacbac14"
+critic = "geometry"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+area = 1405.0
+box_width = 28.0
+box_height = 68.0
+fill = 0.7379201680672269
+feet_line = 94.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+readability = 0.9668965517241379
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 64 by 96", "report characters.feet_line: `characters.feet_line` is pending: this shape stands 94 pixels down", "report characters.silhouette_fill: `characters.silhouette_fill` is pending: this shape fills 0.738 of its box"]
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "818840b8f4aef1d922f32b8de7b4617a9f73fdfe69f6b249f3c1f26ced578f63"
+seed = "33"
+function = "minds_village::figures::draw"
+params = "{ figure = \"child\" }"
+commit = "594449febd93b3d74e573d37b6de9bb93d93e58f"
+uncommitted = true
+width = 64
+height = 96
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "818840b8f4aef1d922f32b8de7b4617a9f73fdfe69f6b249f3c1f26ced578f63"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+weight = 315976.0
+lightness_low = 0.31019728286773035
+lightness_high = 0.9514809944480349
+chroma_high = 0.04407771071438665
+pure_black = 0.0
+pure_white = 0.0
+share_within = 1.0
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.310 to 0.951", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.044", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "818840b8f4aef1d922f32b8de7b4617a9f73fdfe69f6b249f3c1f26ced578f63"
+critic = "halo"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+edge_share = 0.09613388358609515
+compared = 1.0
+lightness = -0.26378431520778267
+distance = 0.2640055489008057
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "818840b8f4aef1d922f32b8de7b4617a9f73fdfe69f6b249f3c1f26ced578f63"
+critic = "geometry"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+area = 1249.0
+box_width = 26.0
+box_height = 64.0
+fill = 0.7506009615384616
+feet_line = 94.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+readability = 0.9629629629629629
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 64 by 96", "report characters.feet_line: `characters.feet_line` is pending: this shape stands 94 pixels down", "report characters.silhouette_fill: `characters.silhouette_fill` is pending: this shape fills 0.751 of its box"]
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "3d80509898acad33e4e685a2645941f41494c95e28b6c085ba1b696416ed7402"
+seed = "34"
+function = "minds_village::figures::draw"
+params = "{ figure = \"child\" }"
+commit = "594449febd93b3d74e573d37b6de9bb93d93e58f"
+uncommitted = true
+width = 64
+height = 96
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "3d80509898acad33e4e685a2645941f41494c95e28b6c085ba1b696416ed7402"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+weight = 357904.0
+lightness_low = 0.31019728286773035
+lightness_high = 0.9514809944480349
+chroma_high = 0.04407771071438665
+pure_black = 0.0
+pure_white = 0.0
+share_within = 1.0
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.310 to 0.951", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.044", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "3d80509898acad33e4e685a2645941f41494c95e28b6c085ba1b696416ed7402"
+critic = "halo"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+edge_share = 0.08303623317984711
+compared = 1.0
+lightness = -0.27757418788146576
+distance = 0.27780570857129855
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "3d80509898acad33e4e685a2645941f41494c95e28b6c085ba1b696416ed7402"
+critic = "geometry"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+area = 1409.0
+box_width = 28.0
+box_height = 66.0
+fill = 0.7624458874458875
+feet_line = 94.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+readability = 0.9676308539944903
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 64 by 96", "report characters.feet_line: `characters.feet_line` is pending: this shape stands 94 pixels down", "report characters.silhouette_fill: `characters.silhouette_fill` is pending: this shape fills 0.762 of its box"]
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "9eed85939f6b6dc8cdfe9925b3b1b385b5f55a41bf2f32e82047aeb42c074ed3"
+seed = "35"
+function = "minds_village::figures::draw"
+params = "{ figure = \"child\" }"
+commit = "594449febd93b3d74e573d37b6de9bb93d93e58f"
+uncommitted = true
+width = 64
+height = 96
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "9eed85939f6b6dc8cdfe9925b3b1b385b5f55a41bf2f32e82047aeb42c074ed3"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+weight = 343375.0
+lightness_low = 0.31019728286773035
+lightness_high = 0.9514809944480349
+chroma_high = 0.04407771071438665
+pure_black = 0.0
+pure_white = 0.0
+share_within = 1.0
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.310 to 0.951", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.044", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "9eed85939f6b6dc8cdfe9925b3b1b385b5f55a41bf2f32e82047aeb42c074ed3"
+critic = "halo"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+edge_share = 0.08433927921368765
+compared = 1.0
+lightness = -0.2531648445308887
+distance = 0.25337914087086083
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "9eed85939f6b6dc8cdfe9925b3b1b385b5f55a41bf2f32e82047aeb42c074ed3"
+critic = "geometry"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+area = 1341.0
+box_width = 28.0
+box_height = 64.0
+fill = 0.7483258928571429
+feet_line = 94.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+readability = 0.9674620390455532
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 64 by 96", "report characters.feet_line: `characters.feet_line` is pending: this shape stands 94 pixels down", "report characters.silhouette_fill: `characters.silhouette_fill` is pending: this shape fills 0.748 of its box"]
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "20df00599e67d3054819b2fa027754ea6499b9281ae67dfedebcd4c397dfe728"
+seed = "36"
+function = "minds_village::figures::draw"
+params = "{ figure = \"child\" }"
+commit = "594449febd93b3d74e573d37b6de9bb93d93e58f"
+uncommitted = true
+width = 64
+height = 96
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "20df00599e67d3054819b2fa027754ea6499b9281ae67dfedebcd4c397dfe728"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+weight = 344793.0
+lightness_low = 0.31019728286773035
+lightness_high = 0.9514809944480349
+chroma_high = 0.04407771071438665
+pure_black = 0.0
+pure_white = 0.0
+share_within = 1.0
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.310 to 0.951", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.044", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "20df00599e67d3054819b2fa027754ea6499b9281ae67dfedebcd4c397dfe728"
+critic = "halo"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+edge_share = 0.10067779798313771
+compared = 1.0
+lightness = -0.2826200409800386
+distance = 0.28285768199237005
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "20df00599e67d3054819b2fa027754ea6499b9281ae67dfedebcd4c397dfe728"
+critic = "geometry"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "report"
+area = 1362.0
+box_width = 27.0
+box_height = 67.0
+fill = 0.7529021558872305
+feet_line = 94.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+readability = 0.9597457627118644
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 64 by 96", "report characters.feet_line: `characters.feet_line` is pending: this shape stands 94 pixels down", "report characters.silhouette_fill: `characters.silhouette_fill` is pending: this shape fills 0.753 of its box"]
