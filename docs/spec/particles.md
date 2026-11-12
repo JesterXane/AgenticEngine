@@ -306,6 +306,15 @@ only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no
 - **My details:** the integrator, the wind's push, the fields' falloff, the noise, the
   collision's push and slope, the pool's turnover, and the jump rule.
 
+## 3c's gate: trait 17 (volume without a cliff)
+
+`juice-bench` draws 1, 10, 100 and 1,000 campfires (`juice::campfire`, 160 flames a second,
+glowing, no lights; each its own seed) in a grid over the view at 1920×1080 with 4× MSAA, and
+times each count's frames (median CPU wall clock around render and a wait for the GPU, 60 frames
+after 30 to warm up) against 16.7 ms. On the RTX 5070 Ti (Nov 11): 1 emitter 0.26 ms, 10 0.35
+ms, 100 0.40 ms, 1,000 (160,000 particle slots) 2.34 ms, 14% of the budget: no cliff. Not yet
+measured on the WebGL2 tier (in a browser) or on other GPUs.
+
 ## Drawing (step 2)
 
 - **`Visual::Particles(Emitter)`**, a node's visual: its particles in its space. Batching gives one

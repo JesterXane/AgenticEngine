@@ -23,6 +23,11 @@ path = "src/flicker.rs"
 name = "juice-sim"
 path = "src/sim.rs"
 
+# Trait 17: 1, 10, 100 and 1,000 emitters against the frame budget.
+[[bin]]
+name = "juice-bench"
+path = "src/bench.rs"
+
 [dependencies]
 engine-core = { path = "../../engine/core" }
 engine-host = { path = "../../engine/host" }
