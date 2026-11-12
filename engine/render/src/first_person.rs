@@ -357,7 +357,7 @@ impl Ray {
 
 /// The eye a view projects through: its own, else M4's distance form (`e = -D`, `f = zoom · D`,
 /// straight ahead) where the distance is above 0 and finite; none for a flat view.
-fn eye_of(view: &View) -> Option<Eye> {
+pub(crate) fn eye_of(view: &View) -> Option<Eye> {
     view.eye.or_else(|| {
         view.distance
             .filter(|d| *d > 0.0 && d.is_finite())

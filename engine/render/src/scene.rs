@@ -401,6 +401,9 @@ pub struct DrawItem {
     /// elsewhere. A depth pass draws by them.
     pub sort_key: Option<f64>,
     pub sort_axis: Option<(f64, f64)>,
+    /// Its ground ([`Scene::set_ground`], track G M5 step 6) and the views it is seen through, none
+    /// without one. A ground node's item draws only this.
+    pub ground: Option<crate::ground::GroundDraw>,
 }
 
 /// How a node marked for a depth pass (M4 step 8; `DECISIONS.md`, "M4 step 8, how a marked node's
@@ -597,6 +600,8 @@ struct Node {
     history: std::collections::VecDeque<(f64, (f64, f64))>,
     /// Its smear (`DECISIONS.md`, "3c step 5, ribbons, trails and smears").
     smear: Option<crate::smear::Smear>,
+    /// Its ground (track G, M5 step 6); world nodes only.
+    ground: Option<crate::ground::Ground>,
 }
 
 impl Node {
@@ -741,6 +746,7 @@ impl Scene {
             trail: None,
             history: std::collections::VecDeque::new(),
             smear: None,
+            ground: None,
         };
         let handle = self.nodes.spawn(node);
         match parent {
@@ -824,6 +830,29 @@ impl Scene {
             Clock::Real => self.real_time_current,
         };
         (time, matrix.apply(offset))
+    }
+
+    /// The node's ground (track G, M5 step 6; checked by [`crate::ground::Ground::check`]), none
+    /// for none: a textured floor in perspective, drawn in the node's layer and tree order (or by
+    /// its key in a sorted layer). The node's transform doesn't move it, and a ground node draws
+    /// only its ground. World nodes only: a screen node's is refused. Ok(false) for a removed
+    /// node; a bad ground changes nothing.
+    pub fn set_ground(
+        &mut self,
+        handle: NodeId,
+        ground: Option<crate::ground::Ground>,
+    ) -> Result<bool, String> {
+        if let Some(g) = &ground {
+            g.check()?;
+            if self
+                .nodes
+                .get(handle)
+                .is_some_and(|n| n.pass == Pass::Screen)
+            {
+                return Err("a ground draws in the world pass only".into());
+            }
+        }
+        Ok(self.update(handle, |n| n.ground = ground))
     }
 
     pub fn set_visual(&mut self, handle: NodeId, visual: Visual) -> bool {
@@ -1422,7 +1451,12 @@ impl Scene {
                 let points = crate::trail::trail_points(&t, &node.history, now, head);
                 (!points.is_empty()).then_some(TrailDraw { trail: t, points })
             });
-            if (node.visual != Visual::Group || trail.is_some()) && !light {
+            // Its ground, seen through views the frame fills in (track G, M5 step 6).
+            let ground = node.ground.map(|ground| crate::ground::GroundDraw {
+                ground,
+                views: [View::new((0.0, 0.0), 1.0); 3],
+            });
+            if (node.visual != Visual::Group || trail.is_some() || ground.is_some()) && !light {
                 // A burst emitter draws from its ancestor emitters' particles, in its parent's
                 // space (`DECISIONS.md`, "3c step 3, sub-emitters").
                 let ancestors = self.burst_ancestors(node);
@@ -1458,6 +1492,7 @@ impl Scene {
                     opaque: node.opaque,
                     sort_key: None,
                     sort_axis: None,
+                    ground,
                 });
                 points.push(unit.unwrap_or(point));
                 // An item outside any sort root is a unit of its own.
@@ -1568,18 +1603,23 @@ impl Scene {
         } else {
             self.view_previous
         };
-        Frame {
-            world: self.pass_frame(
-                Pass::World,
-                view.matrix(viewport),
-                (
-                    previous.matrix(viewport),
-                    self.view_current.matrix(viewport),
-                ),
-                alpha,
-                (time, real_time),
-                view.eye.map(|eye| (eye, view.center)),
+        let mut world = self.pass_frame(
+            Pass::World,
+            view.matrix(viewport),
+            (
+                previous.matrix(viewport),
+                self.view_current.matrix(viewport),
             ),
+            alpha,
+            (time, real_time),
+            view.eye.map(|eye| (eye, view.center)),
+        );
+        // Grounds see the world through the views themselves, not their flat maps (M5 step 6).
+        for ground in world.items.iter_mut().filter_map(|i| i.ground.as_mut()) {
+            ground.views = [view, previous, self.view_current];
+        }
+        Frame {
+            world,
             screen: self.pass_frame(
                 Pass::Screen,
                 Affine::IDENTITY,

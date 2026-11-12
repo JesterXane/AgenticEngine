@@ -337,7 +337,11 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
     for item in &frame.world.items {
         let index = groups.iter().position(|g| g.layers.contains(&item.layer));
         let mut item = item.clone();
-        if let Some(g) = index.map(|i| &groups[i]) {
+        if let (Some(g), Some(ground)) = (index.map(|i| &groups[i]), item.ground.as_mut()) {
+            // A ground is its own geometry, not on the group's plane: it draws through the eye at
+            // the group's parallax and zoom factor wherever the plane is (M5 step 6).
+            ground.views = views.map(|v| crate::ground::group_view(g, v));
+        } else if let Some(g) = index.map(|i| &groups[i]) {
             if g.depth_scale(frame.view).is_none() {
                 continue;
             }

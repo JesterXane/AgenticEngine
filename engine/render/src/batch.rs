@@ -38,6 +38,9 @@ use crate::text::TextLayout;
 use crate::transform::Affine;
 use std::ops::Range;
 
+/// A projective ground (track G, M5 step 6) as the GPU draws it, on [`Source::Ground`] draws.
+pub use crate::ground::{GROUND_INSTANCE_BYTES, GroundInstance};
+
 /// The size of one instance in the vertex buffer (WebGL2 allows strides up to 255).
 pub const INSTANCE_BYTES: u64 = 168;
 
@@ -335,6 +338,8 @@ pub enum Source {
     Particles(u32),
     /// Glint sprites ([`crate::glint`]), in [`Batches::glint_instances`].
     Glints,
+    /// A projective ground on its texture ([`crate::ground`]), in [`Batches::ground_instances`].
+    Ground(crate::ground::GroundTextureId),
 }
 
 /// The smallest a particle draws in GI's inject pass, in GI texels, so a glowing one doesn't ring
@@ -679,6 +684,8 @@ pub struct Batches {
     pub water_instances: Vec<crate::water::WaterInstance>,
     /// Glint sprites ([`crate::glint`]), drawn by [`Source::Glints`] draws.
     pub glint_instances: Vec<crate::glint::GlintInstance>,
+    /// Projective grounds ([`crate::ground`]), drawn by [`Source::Ground`] draws.
+    pub ground_instances: Vec<GroundInstance>,
     /// Outlines and glows, in draw order ([`Source::Halo`] draws index them).
     pub halo_instances: Vec<HaloInstance>,
     /// For each halo, its mesh and zoom bucket, whose bounds the renderer fills in; none for a
@@ -721,6 +728,7 @@ impl Batches {
             self.halo_instances.len() as u32,
             self.particle_instances.len() as u32,
             self.glint_instances.len() as u32,
+            self.ground_instances.len() as u32,
         );
         let shift = |mut draw: Draw| {
             let base = match draw.source {
@@ -732,6 +740,7 @@ impl Batches {
                 Source::Halo => bases.5,
                 Source::Particles(_) => bases.6,
                 Source::Glints => bases.7,
+                Source::Ground(_) => bases.8,
             };
             draw.instances = draw.instances.start + base..draw.instances.end + base;
             draw
@@ -767,6 +776,7 @@ impl Batches {
         self.particle_slots.extend(other.particle_slots);
         self.particle_rows.extend(other.particle_rows);
         self.glint_instances.extend(other.glint_instances);
+        self.ground_instances.extend(other.ground_instances);
         self.stats.draws += other.stats.draws;
         self.stats.mesh_draws += other.stats.mesh_draws;
         self.stats.instances += other.stats.instances;
@@ -1133,6 +1143,19 @@ fn batch_items<'a>(
                     }
                     None => out.stats.skipped += 1,
                 }
+            }
+            // Its ground (track G, M5 step 6): a ground node draws only this. Through a flat view it
+            // has no horizon and draws nothing.
+            if let Some(ground) = &item.ground {
+                let fog = fog_at(&pass.fog, item.layer);
+                let drawn =
+                    crate::ground::instance(ground, fog, shading.fog, shading.light, moving);
+                if let Some(instance) = drawn {
+                    let n = out.ground_instances.len() as u32;
+                    out.ground_instances.push(instance);
+                    push_draw(&mut out.draws, Source::Ground(ground.ground.texture), n);
+                }
+                continue;
             }
             let (source, instance) = match item.visual {
                 Visual::Group => continue,
@@ -1848,7 +1871,8 @@ fn finish_stats(out: &mut Batches) {
         + out.light_instances.len()
         + out.ray_instances.len()
         + out.particle_instances.len()
-        + out.distortion_instances.len()) as u32;
+        + out.distortion_instances.len()
+        + out.ground_instances.len()) as u32;
 }
 
 /// Adds a light's instance and light draw, or counts it skipped.
