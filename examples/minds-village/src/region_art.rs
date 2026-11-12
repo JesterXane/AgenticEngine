@@ -3,8 +3,8 @@
 //!
 //! - **The masters** are the pictures the owner kept on the contact sheets,
 //!   `art/masters/backdrop/region-<name>-<n>.png`, 1344 by 768 each.
-//! - **`minds-village-pack`** crops each about its middle to its region's rectangle and shrinks
-//!   it to the rectangle's size ([`shrink`]), writing `assets/regions/` and the table this module
+//! - **`minds-village-pack`** trims each one's pale paper edge ([`without_paper_edge`]), crops it
+//!   about its middle to its region's rectangle and shrinks it to the rectangle's size ([`shrink`]), writing `assets/regions/` and the table this module
 //!   reads. A test checks the packed pictures are what packing the masters gives now.
 //! - **The showcase's seed picks** which of a region's keeps it shows ([`pick`]).
 //!
@@ -43,6 +43,20 @@ pub fn pick(seed: u64, region: &str) -> Option<usize> {
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^= z >> 31;
     Some((z % count) as usize)
+}
+
+/// A master without its paper edge: 3% off the top and each side and 9% off the bottom, where a
+/// watercolour's ragged pale edge is widest.
+pub fn without_paper_edge(master: &Image) -> Image {
+    let (width, height) = master.size();
+    let (side, top, bottom) = (width * 3 / 100, height * 3 / 100, height * 9 / 100);
+    let (new_width, new_height) = (width - 2 * side, height - top - bottom);
+    let mut rgba = Vec::with_capacity((new_width * new_height * 4) as usize);
+    for y in top..top + new_height {
+        let from = ((y * width + side) * 4) as usize;
+        rgba.extend_from_slice(&master.rgba()[from..from + (new_width * 4) as usize]);
+    }
+    Image::new((new_width, new_height), rgba).expect("a trimmed picture has its size's pixels")
 }
 
 /// A picture cropped about its middle to `size`'s shape and shrunk to `size`: each new pixel is

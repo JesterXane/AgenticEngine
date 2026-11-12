@@ -96,16 +96,64 @@ pub fn spot(region: Rect, villager: usize) -> (f64, f64) {
 /// that far along the straight line to its spot in the region it is walking to.
 pub fn dot_position(region: Rect, toward: Option<(Rect, f32)>, villager: usize) -> (f64, f64) {
     let from = spot(region, villager);
-    match toward {
-        None => from,
-        Some((next, along)) => {
-            let to = spot(next, villager);
-            let along = f64::from(along.clamp(0.0, 1.0));
-            (
-                from.0 + (to.0 - from.0) * along,
-                from.1 + (to.1 - from.1) * along,
-            )
+    let Some((next, along)) = toward else {
+        return from;
+    };
+    // From its spot to where the road leaves this region, along the road, and on to its spot
+    // in the next: four points, walked at an even pace.
+    let to = spot(next, villager);
+    let path = [
+        from,
+        road_end(region, centre(next)),
+        road_end(next, centre(region)),
+        to,
+    ];
+    let length = |a: (f64, f64), b: (f64, f64)| {
+        let (across, down) = (b.0 - a.0, b.1 - a.1);
+        (across * across + down * down).sqrt()
+    };
+    let legs = [
+        length(path[0], path[1]),
+        length(path[1], path[2]),
+        length(path[2], path[3]),
+    ];
+    let whole: f64 = legs.iter().sum();
+    let mut left = f64::from(along.clamp(0.0, 1.0)) * whole;
+    for (leg, &long) in legs.iter().enumerate() {
+        if left <= long || leg == legs.len() - 1 {
+            let share = if long > 0.0 {
+                (left / long).min(1.0)
+            } else {
+                1.0
+            };
+            let (a, b) = (path[leg], path[leg + 1]);
+            return (a.0 + (b.0 - a.0) * share, a.1 + (b.1 - a.1) * share);
         }
+        left -= long;
+    }
+    to
+}
+
+/// Where the road from a region's middle toward `toward` crosses the region's edge.
+fn road_end(region: Rect, toward: (f64, f64)) -> (f64, f64) {
+    let middle = centre(region);
+    let (across, down) = (toward.0 - middle.0, toward.1 - middle.1);
+    // How far along the line the edge is: the nearer of the side it meets and the top or bottom.
+    let by_side = if across == 0.0 {
+        f64::INFINITY
+    } else {
+        (region.width / 2.0) / across.abs()
+    };
+    let by_end = if down == 0.0 {
+        f64::INFINITY
+    } else {
+        (region.height / 2.0) / down.abs()
+    };
+    let reach = by_side.min(by_end);
+    if reach.is_finite() {
+        (middle.0 + across * reach, middle.1 + down * reach)
+    } else {
+        middle
     }
 }
 

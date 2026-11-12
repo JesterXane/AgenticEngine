@@ -25,7 +25,7 @@ fn main() -> std::process::ExitCode {
 mod native {
     use engine_render::image::Image;
     use minds_village::plan::{region_names, region_rect};
-    use minds_village::region_art::shrink;
+    use minds_village::region_art::{shrink, without_paper_edge};
     use std::fmt::Write as _;
     use std::path::PathBuf;
 
@@ -58,7 +58,7 @@ mod native {
                 let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                 let master =
                     Image::decode_png(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-                let packed = shrink(&master, size).encode_png()?;
+                let packed = shrink(&without_paper_edge(&master), size).encode_png()?;
                 let to = out.join(&file);
                 std::fs::write(&to, packed).map_err(|e| format!("{}: {e}", to.display()))?;
                 let _ = writeln!(

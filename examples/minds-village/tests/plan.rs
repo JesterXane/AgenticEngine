@@ -84,17 +84,59 @@ fn a_villager_has_a_spot_of_its_own_inside_its_region() {
     }
 }
 
-/// A walker goes from its spot in one region to its spot in the next, in a straight line.
+/// How far a point is from the straight line through two others.
+fn off_the_line(point: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (ex, ey) = (b.0 - a.0, b.1 - a.1);
+    ((point.0 - a.0) * ey - (point.1 - a.1) * ex).abs() / (ex * ex + ey * ey).sqrt()
+}
+
+/// A walker leaves its spot for the road, walks along the road, and goes to its spot in the
+/// next region: between the two rectangles it is on the road's line, wherever its spots are.
+/// It used to cut straight from spot to spot, up to a hundred pixels off the road, which the
+/// independent review of the stills found (Nov 12).
 #[test]
-fn a_walker_is_on_the_line_between_its_two_spots() {
-    let (farm, mill) = (region_rect("farm").unwrap(), region_rect("mill").unwrap());
-    let (from, to) = (spot(farm, 3), spot(mill, 3));
-    assert_eq!(dot_position(farm, None, 3), from);
-    assert_eq!(dot_position(farm, Some((mill, 0.0)), 3), from);
-    assert_eq!(dot_position(farm, Some((mill, 1.0)), 3), to);
-    let halfway = dot_position(farm, Some((mill, 0.5)), 3);
-    assert!((halfway.0 - (from.0 + to.0) / 2.0).abs() < 1.0e-9);
-    assert!((halfway.1 - (from.1 + to.1) / 2.0).abs() < 1.0e-9);
+fn a_walker_follows_the_road_between_two_regions() {
+    let centre =
+        |rect: engine_render::scene::Rect| (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+    for (a, b) in [
+        ("farm", "mill"),
+        ("green", "market"),
+        ("farm", "ford"),
+        ("market", "smithy"),
+    ] {
+        let (from_rect, to_rect) = (region_rect(a).unwrap(), region_rect(b).unwrap());
+        for villager in [0, 3, 17, 42] {
+            let (from, to) = (spot(from_rect, villager), spot(to_rect, villager));
+            assert_eq!(dot_position(from_rect, None, villager), from);
+            assert_eq!(
+                dot_position(from_rect, Some((to_rect, 0.0)), villager),
+                from
+            );
+            let arrived = dot_position(from_rect, Some((to_rect, 1.0)), villager);
+            assert!((arrived.0 - to.0).abs() < 1.0e-9 && (arrived.1 - to.1).abs() < 1.0e-9);
+            let mut between = 0;
+            let mut last = from;
+            for step in 1..=200 {
+                let at = dot_position(from_rect, Some((to_rect, step as f32 / 200.0)), villager);
+                // No jumps: a two-hundredth of the walk is a short step.
+                let moved = {
+                    let (across, down) = (at.0 - last.0, at.1 - last.1);
+                    (across * across + down * down).sqrt()
+                };
+                assert!(moved < 12.0, "{a} to {b}: a jump of {moved}");
+                last = at;
+                if !inside(at, from_rect, -0.5) && !inside(at, to_rect, -0.5) {
+                    between += 1;
+                    let off = off_the_line(at, centre(from_rect), centre(to_rect));
+                    assert!(off < 1.0e-6, "{a} to {b}: {off} off the road");
+                }
+            }
+            assert!(
+                between > 10,
+                "{a} to {b}: the walk crosses the gap between them"
+            );
+        }
+    }
 }
 
 /// A road is drawn for each link of the geography, between the two regions' centres.

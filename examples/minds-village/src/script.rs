@@ -32,31 +32,31 @@ pub struct Stage {
 pub const STAGES: [Stage; 10] = [
     Stage {
         name: "01-an-ordinary-day",
-        caption: "Four game minutes in. Farm folk eat at the market and market folk work the farm, and the short way between is through the mill.",
+        caption: "Four game minutes in. Villagers go about their day between the farm, the market and the other places, and the short way between the farm and the market is through the mill. The note under the map counts arrivals: none yet at the ford, the long way round.",
         acts: &[Act::Press(Control::Speed)],
         steps: 1_800,
     },
     Stage {
         name: "02-the-wolf",
-        caption: "Six game seconds after a wolf attack at the mill. The villagers who saw it fear the mill, and the map shows it.",
+        caption: "Six game seconds after a wolf attack at the mill. The villagers who saw it are reddened, the more the more they fear the mill, and the mill is washed red. A pale figure at the mill was not there when the wolf came.",
         acts: &[Act::Press(Control::Wolf)],
         steps: 45,
     },
     Stage {
         name: "03-a-fearless-witness",
-        caption: "Dorothy saw the wolf. The trait she drew is fearless, which halves the fright an event gives her: her feeling about the mill is about half what the event carries, and her memory records the attack as half as frightening.",
+        caption: "Dorothy saw the wolf. The trait she drew is fearless, which halves what a frightening event does to her feeling about its place: she fears the mill about half as much as the event carries (0.9), her memory records it as half as frightening, and her figure is paler than Thomas's in the next still. Her mood, afraid, is as high as anyone's: a trait can't tell one of a game's moods from another.",
         acts: &[Act::Open("dorothy")],
         steps: 2,
     },
     Stage {
         name: "04-a-fearful-witness",
-        caption: "Thomas saw the same wolf. His trait, hapless, doubles the fright: he is as afraid of the mill as a villager can be.",
+        caption: "Thomas saw the same wolf. His trait, hapless, doubles the fright: he fears the mill as much as a villager can, and his figure is fully red.",
         acts: &[Act::Open("thomas")],
         steps: 2,
     },
     Stage {
         name: "05-the-news-spreads",
-        caption: "Two game minutes after the attack. Most of the village has heard, and fears the mill. Those who saw it are hardly talked down. Joan, a witness, was made ill with the button just after the attack.",
+        caption: "Two game minutes after the attack. All fifty now fear the mill at least a little, as the status line counts; the paler a figure, the less it does. Those who saw it are hardly talked down.",
         acts: &[
             Act::Open("joan"),
             Act::Press(Control::Ill),
@@ -66,31 +66,31 @@ pub const STAGES: [Stage; 10] = [
     },
     Stage {
         name: "06-an-elders-mind",
-        caption: "Alice, an elder who saw the wolf, in the inspector: the pace the showcase's data gives elders (moods, fears of places and memories at half pace), her trait, her feelings, what she knows, her last choices and their chances. The map now shows her own feelings about each place.",
+        caption: "Alice, an elder who saw the wolf, in the inspector: the pace the showcase's data gives elders (moods, fears of places and memories fade at half pace), her trait, her feelings, what she knows, her last choices and their chances. With a villager open the wash shows her own feeling about each place, which for the mill is close to the village's.",
         acts: &[Act::Open("alice")],
         steps: 2,
     },
     Stage {
         name: "07-the-long-way-round",
-        caption: "Six game minutes after the attack. Far fewer walk through the mill, and some now go the long way round by the ford, which nobody did before.",
+        caption: "Six game minutes after the attack. Few now walk through the mill, and the note under the map counts arrivals at the ford, the long way round, where there had been none.",
         acts: &[Act::Press(Control::Close)],
         steps: 1_800,
     },
     Stage {
         name: "08-an-ill-witness-an-hour-on",
-        caption: "A game hour of fast-forward later. Joan, ill since the attack, fades at half pace: her memory of the wolf is still strong.",
+        caption: "A game hour of fast-forward later. Joan saw the wolf and was made ill with the button six game seconds after, so everything of hers fades at half pace: her memory of the wolf is about three times as strong as Tabitha's in the next still. Her fear of the mill has faded with the village's, since talk levels it.",
         acts: &[Act::Press(Control::Speed), Act::Open("joan")],
         steps: 1_800,
     },
     Stage {
         name: "09-a-well-witness-an-hour-on",
-        caption: "The same moment for Tabitha, who saw the same attack and stayed well. Her trait treats memories much as Joan's does, and her memory of the wolf has faded to a fraction of Joan's.",
+        caption: "Four game seconds later: Tabitha, who saw the same attack and stayed well. Her trait treats memories much as Joan's does, and her memory of the wolf has faded to about a third of Joan's.",
         acts: &[Act::Open("tabitha")],
         steps: 2,
     },
     Stage {
         name: "10-the-fear-fades",
-        caption: "Three game hours after the attack. The fear has faded and the mill is busy again.",
+        caption: "Three game hours after the attack. Nobody fears the mill and it is busy again.",
         acts: &[Act::Press(Control::Close)],
         steps: 3_600,
     },

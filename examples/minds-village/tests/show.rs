@@ -92,7 +92,10 @@ fn the_regions_are_named_and_a_line_says_how_things_stand() {
     let status = showcase.status();
     assert!(status.contains("0 of 50 fear the mill"), "{status}");
     assert!(status.contains("speed 1x"), "{status}");
-    assert!(strings.contains(&status.as_str()));
+    // The status is shown as its two lines.
+    for line in showcase.status_lines() {
+        assert!(strings.contains(&line.as_str()), "{line:?} isn't shown");
+    }
 }
 
 /// A calm villager's dot is pale and a frightened one's red, by how afraid of the mill it is.
@@ -231,7 +234,7 @@ fn the_buttons_are_on_the_screen_with_their_words() {
         "Previous villager",
         "Next villager",
         "Close villager",
-        "Heatmap: open villager",
+        "Heatmap: village",
         "Fall ill",
     ] {
         assert!(
@@ -260,7 +263,12 @@ fn the_buttons_are_on_the_screen_with_their_words() {
         .map(|(_, spec)| spec.string.as_str())
         .collect();
     assert!(strings.contains(&"Speed: 8x"), "{strings:?}");
-    assert!(strings.contains(&"Heatmap: village"), "{strings:?}");
+    // With nobody open the map shows the village's feelings either way, so the heatmap button's
+    // words don't change (`the_heatmap_button_says_what_the_map_shows` covers what it says).
+    assert!(
+        !strings.iter().any(|text| text.starts_with("Heatmap: ")),
+        "{strings:?}"
+    );
 }
 
 // --- the inspector ---
@@ -386,18 +394,23 @@ fn under_fast_forward_the_red_fades_from_the_map() {
 /// The status line wraps inside its column, not off the edge of the screen. Found on the first
 /// real render.
 #[test]
-fn the_status_line_wraps_in_its_column() {
+fn the_status_is_two_lines_in_its_column() {
     let mut showcase = Showcase::new(1);
     step(&mut showcase);
     let texts = showcase.sync();
-    let status = showcase.status();
-    let (_, spec) = texts
-        .set
-        .iter()
-        .find(|(_, spec)| spec.string == status)
-        .unwrap();
-    let width = spec.max_width.expect("a width to wrap at");
-    assert!(width > 300.0 && width <= 540.0, "{width}");
+    let lines = showcase.status_lines();
+    assert_eq!(lines.join("; "), showcase.status());
+    assert!(lines[0].ends_with("speed 1x"), "{lines:?}");
+    assert!(lines[1].starts_with("0 of 50 fear the mill"), "{lines:?}");
+    for line in &lines {
+        let (_, spec) = texts
+            .set
+            .iter()
+            .find(|(_, spec)| &spec.string == line)
+            .unwrap_or_else(|| panic!("{line:?} isn't shown"));
+        let width = spec.max_width.expect("a width to wrap at");
+        assert!(width > 300.0 && width <= 540.0, "{width}");
+    }
 }
 
 // --- pace: falling ill ---
@@ -594,5 +607,108 @@ fn every_figure_has_a_shadow_at_its_own_place() {
         // And again once villagers have walked.
         steps(&mut showcase, 600);
         showcase.sync();
+    }
+}
+
+// --- what the independent review of the stills found (Nov 12) ---
+
+/// The tint tells a little fear from a lot: a villager the status counts as afraid is visibly
+/// tinted, and one who fears the mill by half is clearly paler than one who fears it wholly.
+#[test]
+fn the_tint_tells_a_little_fear_from_a_lot() {
+    let (calm, counted, half, whole) = (
+        dot_color(0.04),
+        dot_color(0.06),
+        dot_color(0.45),
+        dot_color(1.0),
+    );
+    assert_eq!(
+        calm,
+        dot_color(0.0),
+        "under the status's threshold: no tint"
+    );
+    assert!(
+        counted.g < 0.8,
+        "counted as afraid, and it shows: {counted:?}"
+    );
+    assert!(half.g < counted.g - 0.2, "{half:?}");
+    assert!(
+        whole.g < half.g - 0.3,
+        "half and whole differ: {half:?} {whole:?}"
+    );
+}
+
+/// The ring round the open villager and the bars behind the names are above the figures, so a
+/// crowd can't hide the ring and nobody walks over a name.
+#[test]
+fn the_ring_and_the_name_bars_are_above_the_figures() {
+    const {
+        assert!(RING_LAYER > DOTS_LAYER);
+        assert!(STRIPS_LAYER > DOTS_LAYER);
+        assert!(SHADOWS_LAYER < DOTS_LAYER);
+        assert!(HEAT_LAYER < SHADOWS_LAYER);
+    };
+}
+
+/// The heatmap button says what the map shows: the open villager's feelings only when it is set
+/// to those and a villager is open, and the village's otherwise.
+#[test]
+fn the_heatmap_button_says_what_the_map_shows() {
+    let mut showcase = Showcase::new(1);
+    let said = |showcase: &mut Showcase| {
+        steps(showcase, 2);
+        let shown = strings(showcase);
+        shown
+            .into_iter()
+            .find(|line| line.starts_with("Heatmap: "))
+            .expect("the heatmap button")
+    };
+    assert_eq!(said(&mut showcase), "Heatmap: village", "nobody is open");
+    showcase.act(Control::Next);
+    assert_eq!(said(&mut showcase), "Heatmap: open villager");
+    showcase.act(Control::Heat);
+    assert_eq!(said(&mut showcase), "Heatmap: village");
+    showcase.act(Control::Heat);
+    assert_eq!(said(&mut showcase), "Heatmap: open villager");
+    showcase.act(Control::Close);
+    assert_eq!(
+        said(&mut showcase),
+        "Heatmap: village",
+        "nobody is open again"
+    );
+}
+
+/// Three notes under the map say what the marks mean, how many have arrived at the mill and at
+/// the ford, and who is open, as what figure, and whether ill.
+#[test]
+fn the_notes_under_the_map_say_what_the_picture_cannot() {
+    let mut showcase = Showcase::new(1);
+    showcase.act(Control::Speed);
+    steps(&mut showcase, 900);
+    let [legend, arrived, open] = showcase.notes();
+    assert!(legend.contains("redder") && legend.contains("heatmap") && legend.contains("ring"));
+    let mill = showcase.village().region("mill");
+    let ford = showcase.village().region("ford");
+    assert_eq!(
+        arrived,
+        format!(
+            "Arrived since the village began: {} at the mill, {} at the ford (the long way round).",
+            showcase.village().arrivals(mill),
+            showcase.village().arrivals(ford)
+        )
+    );
+    assert!(showcase.village().arrivals(mill) > 0);
+    assert_eq!(open, "Nobody is open.");
+
+    showcase.act(Control::Next);
+    assert_eq!(showcase.notes()[2], "Open: alice, an elder.");
+    showcase.act(Control::Next);
+    showcase.act(Control::Ill);
+    assert_eq!(showcase.notes()[2], "Open: agnes, a woman, ill.");
+    // And they are on the screen.
+    steps(&mut showcase, 2);
+    let shown = strings(&mut showcase);
+    for note in showcase.notes() {
+        assert!(shown.contains(&note), "{note:?} isn't shown: {shown:?}");
     }
 }

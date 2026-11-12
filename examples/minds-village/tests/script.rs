@@ -7,7 +7,7 @@ use engine_minds::inspect::inspect;
 use engine_minds::pace::Pace;
 use engine_minds::temperament::{Rate, Temperament};
 use minds_village::script::{Act, STAGES, play_to};
-use minds_village::show::{Control, Showcase};
+use minds_village::show::{Control, Showcase, dot_color};
 use minds_village::sim::Figure;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -124,6 +124,9 @@ fn the_script_plays_the_showcases_story() {
     assert!((multiplier(&showcase, "thomas", Rate::Fright) - 2.0).abs() < 0.01);
     let thomas = mill_feeling(&showcase, "thomas");
     assert!(thomas < -0.95, "as afraid as can be: {thomas}");
+    // And the map tells the two apart: Dorothy's figure is clearly paler than Thomas's.
+    let (pale, red) = (dot_color(-dorothy), dot_color(-thomas));
+    assert!(pale.g > red.g + 0.3, "{pale:?} against {red:?}");
 
     // 5, the news spreads, and joan is ill.
     play_to(&mut showcase, 4);
@@ -131,6 +134,10 @@ fn the_script_plays_the_showcases_story() {
     assert!(showcase.village().is_ill(named(&showcase, "joan")));
     assert!(!showcase.village().is_ill(named(&showcase, "tabitha")));
     let heard = afraid(&showcase);
+    assert_eq!(
+        heard, 50,
+        "all fifty fear it at least a little, as the caption says"
+    );
     assert!(heard >= saw_it + 15, "{heard} now fear it, {saw_it} saw it");
 
     // 6, an elder's mind.
@@ -148,6 +155,13 @@ fn the_script_plays_the_showcases_story() {
         Pace::new(1.0, 0.5, 0.5, 0.5)
     );
     assert!(memory(&showcase, "alice") > 0.3, "she saw it");
+    // Her own feeling about the mill is close to the village's, as the caption says.
+    let own = mill_feeling(&showcase, "alice");
+    let village = showcase.village().village_feeling(mill).unwrap();
+    assert!(
+        (own - village).abs() < 0.15,
+        "{own} against the village's {village}"
+    );
 
     // 7, the long way round. The still is six game minutes after the attack. Traffic through
     // the mill takes a few minutes to stop, so what the still claims is measured over its last
@@ -195,8 +209,8 @@ fn the_script_plays_the_showcases_story() {
     let (ill, well) = (memory(&showcase, "joan"), memory(&showcase, "tabitha"));
     assert!(ill > 0.2, "joan's memory is still strong: {ill}");
     assert!(
-        well * 2.0 < ill,
-        "tabitha's is a fraction of it: {well} against {ill}"
+        well * 2.5 < ill && well * 3.5 > ill,
+        "joan's is about three times tabitha's: {well} against {ill}"
     );
 
     // 10, the fear fades.

@@ -5,7 +5,7 @@
 
 use engine_render::image::Image;
 use minds_village::plan::region_rect;
-use minds_village::region_art::{REGION_ART, keeps, pick, shrink};
+use minds_village::region_art::{REGION_ART, keeps, pick, shrink, without_paper_edge};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -126,7 +126,10 @@ fn the_packed_pictures_are_fresh() {
         for (at, bytes) in pictures.iter().enumerate() {
             let path = masters.join(format!("region-{region}-{}.png", at + 1));
             let master = Image::decode_png(&std::fs::read(&path).unwrap()).unwrap();
-            let fresh = shrink(&master, (rect.width as u32, rect.height as u32));
+            let fresh = shrink(
+                &without_paper_edge(&master),
+                (rect.width as u32, rect.height as u32),
+            );
             let packed = Image::decode_png(bytes).unwrap();
             assert!(
                 fresh.rgba() == packed.rgba(),
@@ -141,5 +144,30 @@ fn the_packed_pictures_are_fresh() {
             "{} isn't packed: run minds-village-pack",
             next.display()
         );
+    }
+}
+
+/// A master's watercolour ends in a ragged pale paper edge, mostly along the bottom. It is
+/// trimmed before the picture is shrunk, so a region's picture doesn't end in a white band
+/// (found by the independent review of the stills, Nov 12): 9% off the bottom and 3% off the
+/// other three sides.
+#[test]
+fn a_masters_paper_edge_is_trimmed() {
+    // A hundred by a hundred of blue, with a white band along the bottom eight rows.
+    let mut rgba = Vec::new();
+    for y in 0..100 {
+        for _x in 0..100 {
+            let colour = if y >= 92 {
+                [255, 255, 255, 255]
+            } else {
+                [0, 0, 255, 255]
+            };
+            rgba.extend_from_slice(&colour);
+        }
+    }
+    let trimmed = without_paper_edge(&Image::new((100, 100), rgba).unwrap());
+    assert_eq!(trimmed.size(), (94, 88));
+    for y in 0..88 {
+        assert_eq!(pixel(&trimmed, 50, y), [0, 0, 255, 255], "row {y}");
     }
 }

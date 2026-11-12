@@ -42,12 +42,13 @@ use crate::sim::{Figure, Village};
 pub const ROADS_LAYER: i32 = 0;
 pub const REGIONS_LAYER: i32 = 1;
 pub const HEAT_LAYER: i32 = 2;
-/// A dark strip behind each region's name, so it reads over a picture and over the heat.
-pub const STRIPS_LAYER: i32 = 3;
-pub const RING_LAYER: i32 = 4;
 /// A soft dark shadow behind each villager's figure, so a pale figure reads on a pale picture.
-pub const SHADOWS_LAYER: i32 = 5;
-pub const DOTS_LAYER: i32 = 6;
+pub const SHADOWS_LAYER: i32 = 3;
+pub const DOTS_LAYER: i32 = 4;
+/// The ring round the open villager, above every figure so a crowd can't hide it.
+pub const RING_LAYER: i32 = 5;
+/// A dark bar behind each region's name, above the figures, so nobody walks over a name.
+pub const STRIPS_LAYER: i32 = 6;
 const LABELS_LAYER: i32 = 7;
 /// The screen pass layer the UI draws from.
 const UI_LAYER: i32 = 100;
@@ -61,7 +62,7 @@ pub const CLEAR: Color = Color {
 };
 
 const SOLID: TextureId = TextureId(1);
-const DOT: TextureId = TextureId(2);
+const RING: TextureId = TextureId(2);
 const SHEET: TextureId = TextureId(3);
 /// The number of the texture that holds the four villager figures.
 pub const FIGURES_TEXTURE: u32 = 4;
@@ -73,7 +74,9 @@ const SHADOWS: TextureId = TextureId(SHADOWS_TEXTURE);
 const FIRST_REGION_TEXTURE: u32 = 100;
 const FONT: FontId = FontId(0);
 const TITLE_TEXT: TextId = TextId(1);
-const STATUS_TEXT: TextId = TextId(2);
+/// The status, in two lines, and the three notes under the map.
+const STATUS_TEXTS: [TextId; 2] = [TextId(2), TextId(3)];
+const NOTE_TEXTS: [TextId; 3] = [TextId(4), TextId(5), TextId(6)];
 /// Region `n`'s name is text `FIRST_LABEL + n`.
 const FIRST_LABEL: u32 = 10;
 /// The text ids the UI may use: the buttons' words and the panel's lines.
@@ -142,10 +145,12 @@ pub fn dot_color(fear: f32) -> Color {
     // A calm villager's figure keeps its own colours.
     const CALM: [f32; 3] = [1.0, 1.0, 1.0];
     const AFRAID: [f32; 3] = [1.0, 0.1, 0.06];
-    let along = if fear.is_nan() {
+    // A villager the status line counts as afraid is visibly tinted, and from there the red
+    // deepens all the way to the most a villager can fear, so half and whole can be told apart.
+    let along = if fear.is_nan() || fear <= FEARS {
         0.0
     } else {
-        (fear / 0.5).clamp(0.0, 1.0)
+        (0.25 + 0.75 * fear).clamp(0.0, 1.0)
     };
     let mix = |calm: f32, afraid: f32| calm + (afraid - calm) * along;
     Color::linear(
@@ -266,19 +271,19 @@ fn sheet_image() -> Result<Image, String> {
     Image::new((CELLS.len() as u32 * 16, 16), rgba)
 }
 
-/// A soft round dot.
-fn dot_image() -> Result<Image, String> {
-    let mut rgba = Vec::with_capacity(16 * 16 * 4);
-    for y in 0..16 {
-        for x in 0..16 {
-            let (across, down) = (f64::from(x) - 7.5, f64::from(y) - 7.5);
-            let from_middle = (across * across + down * down).sqrt() / 8.0;
-            // Solid to three quarters of the way out, then a soft edge.
-            let alpha = ((1.0 - from_middle) * 4.0).clamp(0.0, 1.0);
+/// A ring with a clear middle, 64 texels across, soft at both edges.
+fn ring_image() -> Result<Image, String> {
+    let mut rgba = Vec::with_capacity(64 * 64 * 4);
+    for y in 0..64 {
+        for x in 0..64 {
+            let (across, down) = (f64::from(x) - 31.5, f64::from(y) - 31.5);
+            let from_middle = (across * across + down * down).sqrt();
+            // Solid within 2.5 texels of a circle of radius 27, fading over the next 1.5.
+            let alpha = ((4.0 - (from_middle - 27.0).abs()) / 1.5).clamp(0.0, 1.0);
             rgba.extend_from_slice(&[255, 255, 255, (alpha * 255.0) as u8]);
         }
     }
-    Image::new((16, 16), rgba)
+    Image::new((64, 64), rgba)
 }
 
 /// The number of the texture a region shows for a seed: the one of the owner's keeps the seed
@@ -363,7 +368,7 @@ fn figure_sprite(figure: Figure, tint: Color) -> Visual {
 pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     let mut atlas = AtlasBuilder::default();
     atlas.add(SOLID, Image::new((4, 4), vec![255; 4 * 4 * 4])?);
-    atlas.add(DOT, dot_image()?);
+    atlas.add(RING, ring_image()?);
     atlas.add(SHEET, sheet_image()?);
     atlas.add(FIGURES, figures_image(false)?);
     atlas.add(SHADOWS, figures_image(true)?);
@@ -425,7 +430,7 @@ pub struct Showcase {
     /// The names and the title have been handed over.
     labelled: bool,
     /// The status line as last handed over.
-    said: Option<String>,
+    said: Vec<String>,
 }
 
 /// A sprite of the solid texture, `size` big, anchored at its top left.
@@ -439,18 +444,19 @@ fn block(size: (f64, f64), tint: Color) -> Visual {
     })
 }
 
-fn dot(size: f64, tint: Color) -> Visual {
+/// The ring round the open villager: across and up enough to clear a figure.
+fn ring_sprite() -> Visual {
     Visual::Sprite(Sprite {
-        texture: DOT,
+        texture: RING,
         source: Source {
             x: 0.0,
             y: 0.0,
-            width: 16.0,
-            height: 16.0,
+            width: 64.0,
+            height: 64.0,
         },
-        size: (size, size),
+        size: (58.0, 66.0),
         anchor: (0.5, 0.5),
-        tint,
+        tint: Color::linear(1.0, 0.95, 0.6, 1.0),
     })
 }
 
@@ -532,7 +538,7 @@ impl Showcase {
                 STRIPS_LAYER,
                 block(
                     (rect.width, NAME_STRIP),
-                    Color::linear(0.02, 0.024, 0.034, 0.72),
+                    Color::linear(0.02, 0.024, 0.034, 0.92),
                 ),
                 Transform::at(rect.x, rect.y),
             );
@@ -552,7 +558,7 @@ impl Showcase {
             Pass::World,
             None,
             RING_LAYER,
-            dot(64.0, Color::linear(1.0, 1.0, 1.0, 0.9)),
+            ring_sprite(),
             Transform::IDENTITY,
         );
         scene.set_visible(ring, false);
@@ -585,7 +591,14 @@ impl Showcase {
                 )
             })
             .collect();
-        for (text, at) in [(TITLE_TEXT, (MAP.x, 14.0)), (STATUS_TEXT, (SIDE_X, 10.0))] {
+        for (text, at) in [
+            (TITLE_TEXT, (MAP.x, 14.0)),
+            (STATUS_TEXTS[0], (SIDE_X, 10.0)),
+            (STATUS_TEXTS[1], (SIDE_X, 36.0)),
+            (NOTE_TEXTS[0], (MAP.x, 1002.0)),
+            (NOTE_TEXTS[1], (MAP.x, 1026.0)),
+            (NOTE_TEXTS[2], (MAP.x, 1050.0)),
+        ] {
             scene.add(
                 Pass::Screen,
                 None,
@@ -629,7 +642,7 @@ impl Showcase {
             button(&mut ui, "Previous villager", Control::Previous),
             button(&mut ui, "Next villager", Control::Next),
             button(&mut ui, "Close villager", Control::Close),
-            button(&mut ui, "Heatmap: open villager", Control::Heat),
+            button(&mut ui, "Heatmap: village", Control::Heat),
             button(&mut ui, "Fall ill", Control::Ill),
         ];
         let panel = MindPanel::new(
@@ -672,7 +685,7 @@ impl Showcase {
             region_rects,
             mill,
             labelled: false,
-            said: None,
+            said: Vec::new(),
         };
         // Everyone starts at home, not gliding there from the corner the dots were made at.
         showcase.place(true);
@@ -746,13 +759,12 @@ impl Showcase {
                 }
             }
             Control::Heat => {
-                let (heat, said) = match self.overlay.heat() {
-                    HeatOf::Open => (HeatOf::Village, "Heatmap: village"),
-                    HeatOf::Village => (HeatOf::Open, "Heatmap: open villager"),
+                let heat = match self.overlay.heat() {
+                    HeatOf::Open => HeatOf::Village,
+                    HeatOf::Village => HeatOf::Open,
                 };
                 self.overlay.set_heat(heat);
-                let widget = self.widget(Control::Heat);
-                self.ui.set_text(widget, said);
+                self.say_heat();
             }
         }
     }
@@ -791,6 +803,22 @@ impl Showcase {
         let widget = self.widget(Control::Ill);
         self.ui
             .set_text(widget, if ill { "Recover" } else { "Fall ill" });
+        self.say_heat();
+    }
+
+    /// Makes the heatmap button say what the map shows now: the open villager's feelings only
+    /// when it is set to those and a villager is open, and the village's otherwise.
+    fn say_heat(&mut self) {
+        let own = self.open.is_some() && self.overlay.heat() == HeatOf::Open;
+        let widget = self.widget(Control::Heat);
+        self.ui.set_text(
+            widget,
+            if own {
+                "Heatmap: open villager"
+            } else {
+                "Heatmap: village"
+            },
+        );
     }
 
     /// One fixed step: the buttons take the step's input, then the village steps.
@@ -848,6 +876,48 @@ impl Showcase {
         (-self.village.feeling(villager, mill)).max(0.0)
     }
 
+    /// The status as it is shown, in two lines: the clock and speed, then the count of the
+    /// afraid and the attacks. Joined with "; " they are [`status`](Showcase::status).
+    pub fn status_lines(&self) -> [String; 2] {
+        let status = self.status();
+        let (first, second) = status.split_once("; ").expect("the status has two parts");
+        [first.to_owned(), second.to_owned()]
+    }
+
+    /// The three notes under the map: what the picture's marks mean, how many have arrived at
+    /// the mill and at the ford since the village began, and who is open.
+    pub fn notes(&self) -> [String; 3] {
+        let legend = "The redder a figure, the more it fears the mill. A red wash on a region is \
+                      the heatmap of fear of that place. The ring marks the open villager."
+            .to_owned();
+        let mill = engine_minds::geography::RegionId(self.mill as u8);
+        let ford = self.village.region("ford");
+        let arrived = format!(
+            "Arrived since the village began: {} at the mill, {} at the ford (the long way round).",
+            self.village.arrivals(mill),
+            self.village.arrivals(ford)
+        );
+        let open = match self.open {
+            None => "Nobody is open.".to_owned(),
+            Some(at) => {
+                let villager = &self.village.villagers()[at];
+                let figure = match villager.figure {
+                    Figure::Man => "a man",
+                    Figure::Woman => "a woman",
+                    Figure::Child => "a child",
+                    Figure::Elder => "an elder",
+                };
+                let ill = if self.village.is_ill(villager.entity) {
+                    ", ill"
+                } else {
+                    ""
+                };
+                format!("Open: {}, {figure}{ill}.", villager.name)
+            }
+        };
+        [legend, arrived, open]
+    }
+
     /// The line that says how the village stands.
     pub fn status(&self) -> String {
         let seconds = self.village.seconds() as u64;
@@ -896,17 +966,28 @@ impl Showcase {
             ));
             for (index, name) in self.village.regions().iter().enumerate() {
                 let mut label = TextSpec::new(FONT, name, 20.0);
-                label.color = Color::linear(0.62, 0.64, 0.7, 1.0);
+                label.color = Color::linear(0.9, 0.9, 0.92, 1.0);
                 texts.set.push((TextId(FIRST_LABEL + index as u32), label));
             }
         }
-        let status = self.status();
-        if self.said.as_ref() != Some(&status) {
-            let mut line = TextSpec::new(FONT, &status, 20.0);
-            // Wrapped in its column, not run off the edge of the screen.
-            line.max_width = Some(SIDE_WIDTH as f32);
-            texts.set.push((STATUS_TEXT, line));
-            self.said = Some(status);
+        // The status's two lines in their column, and the notes across the foot of the map.
+        let [first, second] = self.status_lines();
+        let [legend, arrived, open] = self.notes();
+        let lines = [
+            (STATUS_TEXTS[0], first, 20.0, SIDE_WIDTH),
+            (STATUS_TEXTS[1], second, 20.0, SIDE_WIDTH),
+            (NOTE_TEXTS[0], legend, 17.0, MAP.width),
+            (NOTE_TEXTS[1], arrived, 17.0, MAP.width),
+            (NOTE_TEXTS[2], open, 17.0, MAP.width),
+        ];
+        self.said.resize(lines.len(), String::new());
+        for (at, (id, string, size, width)) in lines.into_iter().enumerate() {
+            if self.said[at] != string {
+                let mut line = TextSpec::new(FONT, &string, size);
+                line.max_width = Some(width as f32);
+                texts.set.push((id, line));
+                self.said[at] = string;
+            }
         }
         texts
     }
