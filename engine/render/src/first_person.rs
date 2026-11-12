@@ -20,8 +20,10 @@ use crate::color::Color;
 use crate::groups::LayerGroup;
 use crate::scene::{DrawItem, View, Visual};
 use crate::transform::Affine;
+use engine_core::first_person::EyePose;
 use engine_core::math::{atan, cos, sin, tan};
 use engine_core::timeline::Lerp;
+use engine_core::vec::Vec3;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// The first-person eye: where it is in depth, its focal length, and where it looks.
@@ -318,4 +320,102 @@ pub(crate) fn place(group: &LayerGroup, item: &mut DrawItem, views: [View; 3]) -
 /// parallax add the same to every item in a layer, so they are left out.
 pub fn view_depth_key(eye: &Eye, center: (f64, f64), z: Option<f64>, origin: (f64, f64)) -> f64 {
     (origin.0 - center.0) * sin(eye.yaw) + (z.unwrap_or(0.0) - eye.depth) * cos(eye.yaw)
+}
+
+/// The view an [`EyePose`] (`engine_core::first_person`) draws through, for a viewport
+/// `logical_height` logical pixels tall: its eye at the pose's floor y (the render's depth), its
+/// x and height as the center (the render's y is minus the height), its focal length from the
+/// pose's field of view ([`focal_for_fov`]), its yaw and pitch, no near band, zoom 1 (for groups
+/// without a depth) and level. A game sets a near band or a roll on the result.
+pub fn view_from_pose(pose: &EyePose, logical_height: f64) -> View {
+    View {
+        eye: Some(Eye {
+            yaw: pose.yaw,
+            pitch: pose.pitch,
+            ..Eye::new(pose.position.y, focal_for_fov(pose.fov, logical_height))
+        }),
+        ..View::new((pose.position.x, 0.0 - pose.position.z), 1.0)
+    }
+}
+
+/// A screen ray (M5-Q14 A): from `origin` along `direction`, in the render's world axes (x right,
+/// y down, depth forward; `engine_core::first_person::render_to_floor` turns them into the floor
+/// plan's). `direction` has one unit of view depth per unit, so [`Ray::at`] a view depth is the
+/// point there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ray {
+    pub origin: Vec3,
+    pub direction: Vec3,
+}
+
+impl Ray {
+    /// The point `view_depth` along the view.
+    pub fn at(&self, view_depth: f64) -> Vec3 {
+        self.origin + self.direction * view_depth
+    }
+}
+
+/// The eye a view projects through: its own, else M4's distance form (`e = -D`, `f = zoom · D`,
+/// straight ahead) where the distance is above 0 and finite; none for a flat view.
+fn eye_of(view: &View) -> Option<Eye> {
+    view.eye.or_else(|| {
+        view.distance
+            .filter(|d| *d > 0.0 && d.is_finite())
+            .map(|d| Eye::new(0.0 - d, view.zoom * d))
+    })
+}
+
+/// The view's roll on screen as (cos, sin): a pre-roll offset `(x, y)` lands at
+/// `(c x + s y, -s x + c y)`, as [`View::matrix`] turns the world.
+fn roll(view: &View) -> (f64, f64) {
+    if view.rotation == 0.0 {
+        (1.0, 0.0)
+    } else {
+        (cos(view.rotation), sin(view.rotation))
+    }
+}
+
+impl View {
+    /// Where the world point `point` (x, y down, absolute depth) is drawn in a `viewport` of
+    /// logical pixels, and its view depth (M5-Q14 A): the exact pinhole billboards are placed by
+    /// (step 2), with the look's shear and the view's roll, for a group with parallax and zoom
+    /// factor 1. Under M4's distance it is where billboard Z draws. None for a flat view or a
+    /// point at or behind the eye.
+    pub fn project(&self, point: Vec3, viewport: (f64, f64)) -> Option<((f64, f64), f64)> {
+        let eye = eye_of(self)?;
+        let (dx, dz) = (point.x - self.center.0, point.z - eye.depth);
+        let (s, c) = (sin(eye.yaw), cos(eye.yaw));
+        let across = dx * c - dz * s;
+        let ahead = dx * s + dz * c;
+        if ahead.is_nan() || ahead <= 0.0 {
+            return None;
+        }
+        let x = eye.focal * across / ahead;
+        let y = eye.focal * (point.y - self.center.1) / ahead + eye.focal * tan(eye.pitch);
+        let (rc, rs) = roll(self);
+        Some((
+            (
+                viewport.0 / 2.0 + rc * x + rs * y,
+                viewport.1 / 2.0 - rs * x + rc * y,
+            ),
+            ahead,
+        ))
+    }
+
+    /// The ray from the eye through `screen` (logical pixels of `viewport`), the inverse of
+    /// [`View::project`]: every point on it projects back to `screen`, at its view depth. None for
+    /// a flat view.
+    pub fn ray(&self, screen: (f64, f64), viewport: (f64, f64)) -> Option<Ray> {
+        let eye = eye_of(self)?;
+        let (ox, oy) = (screen.0 - viewport.0 / 2.0, screen.1 - viewport.1 / 2.0);
+        let (rc, rs) = roll(self);
+        let (x, y) = (rc * ox - rs * oy, rs * ox + rc * oy);
+        let across = x / eye.focal;
+        let down = (y - eye.focal * tan(eye.pitch)) / eye.focal;
+        let (s, c) = (sin(eye.yaw), cos(eye.yaw));
+        Some(Ray {
+            origin: Vec3::new(self.center.0, self.center.1, eye.depth),
+            direction: Vec3::new(across * c + s, down, c - across * s),
+        })
+    }
 }

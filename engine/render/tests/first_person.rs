@@ -765,3 +765,169 @@ fn a_flipbook_with_four_views_shows_the_view_its_heading_picks() {
     show(&mut scene, node, &player, &clips, Color::WHITE);
     assert_eq!(shown(&scene), (21, false));
 }
+
+// Step 4: the pose's view, screen rays and projection.
+
+use engine_core::first_person::{EyePose, floor_to_render, render_to_floor};
+use engine_core::vec::Vec3;
+use engine_render::first_person::view_from_pose;
+
+fn close3(a: Vec3, b: Vec3, what: &str) {
+    for (x, y, axis) in [(a.x, b.x, "x"), (a.y, b.y, "y"), (a.z, b.z, "z")] {
+        assert!((x - y).abs() < 1e-7, "{what} {axis}: {a:?} against {b:?}");
+    }
+}
+
+#[test]
+fn a_pose_s_view_puts_the_eye_where_the_pose_is() {
+    let pose = EyePose {
+        yaw: 0.3,
+        pitch: -0.1,
+        ..EyePose::new(Vec3::new(12.0, -40.0, 48.0))
+    };
+    let view = view_from_pose(&pose, 1080.0);
+    // The floor plan's x, the render's y is minus the height, and the depth is the floor's y.
+    assert_eq!(view.center, (12.0, -48.0));
+    let eye = view.eye.expect("an eye");
+    assert_eq!((eye.depth, eye.yaw, eye.pitch), (-40.0, 0.3, -0.1));
+    close(eye.focal, focal_for_fov(pose.fov, 1080.0), "focal");
+    assert_eq!(eye.near, (0.0, 0.0));
+    assert_eq!((view.zoom, view.rotation, view.distance), (1.0, 0.0, None));
+}
+
+/// Views to try rays on: turned, looking up and down, rolled, and M4's distance form.
+fn views() -> Vec<View> {
+    let pose = |yaw, pitch| {
+        view_from_pose(
+            &EyePose {
+                yaw,
+                pitch,
+                ..EyePose::new(Vec3::new(5.0, -100.0, 30.0))
+            },
+            VIEWPORT.1,
+        )
+    };
+    vec![
+        pose(0.0, 0.0),
+        pose(0.7, 0.0),
+        pose(-1.1, 0.3),
+        pose(2.5, -0.2),
+        View {
+            rotation: 0.15,
+            ..pose(0.4, 0.1)
+        },
+        View {
+            distance: Some(300.0),
+            ..View::new((40.0, 20.0), 2.0)
+        },
+    ]
+}
+
+#[test]
+fn projection_and_the_screen_ray_invert_each_other() {
+    for view in views() {
+        for screen in [(100.0, 50.0), (0.0, 0.0), (200.0, 100.0), (37.0, 81.0)] {
+            let ray = view.ray(screen, VIEWPORT).expect("a ray");
+            for depth in [1.0, 25.0, 400.0] {
+                let point = ray.at(depth);
+                let (back, ahead) = view.project(point, VIEWPORT).expect("in front");
+                close(back.0, screen.0, &format!("{view:?} x"));
+                close(back.1, screen.1, &format!("{view:?} y"));
+                assert!(
+                    (ahead - depth).abs() < 1e-9,
+                    "{view:?}: {ahead} against {depth}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_ray_starts_at_the_eye_and_has_one_unit_of_view_depth_per_unit() {
+    let pose = EyePose {
+        yaw: 0.6,
+        pitch: 0.15,
+        ..EyePose::new(Vec3::new(5.0, -100.0, 30.0))
+    };
+    let view = view_from_pose(&pose, VIEWPORT.1);
+    let ray = view.ray((150.0, 20.0), VIEWPORT).unwrap();
+    close3(ray.origin, floor_to_render(pose.position), "origin");
+    let (_, ahead) = view.project(ray.at(10.0), VIEWPORT).unwrap();
+    close(ahead, 10.0, "view depth");
+    // Through the middle of the screen it is the pose's aim.
+    let middle = view
+        .ray((VIEWPORT.0 / 2.0, VIEWPORT.1 / 2.0), VIEWPORT)
+        .unwrap();
+    close3(render_to_floor(middle.direction), pose.aim(), "aim");
+}
+
+#[test]
+fn a_ray_through_a_billboard_s_centre_hits_it() {
+    let pose = EyePose {
+        yaw: -0.4,
+        pitch: 0.1,
+        ..EyePose::new(Vec3::new(0.0, -100.0, 30.0))
+    };
+    let view = view_from_pose(&pose, VIEWPORT.1);
+    let mut scene = Scene::new();
+    let node = scene.add(Pass::World, None, 0, sprite(), Transform::at(-25.0, -12.0));
+    scene.teleport_z(node, Some(60.0)).unwrap();
+    scene.teleport_view(view);
+    let groups = validate(&[billboard(0..=0, 40.0)]).unwrap();
+    let items = drawn(&scene, &groups);
+    let (item, on_screen) = &items[0];
+    let screen = on_screen.apply((0.0, 0.0));
+    let ray = view.ray(screen, VIEWPORT).unwrap();
+    // The node's origin in the render's world: x, y and its depth (group 40 + Z 60).
+    close3(
+        ray.at(item.depth.unwrap()),
+        Vec3::new(-25.0, -12.0, 100.0),
+        "hit",
+    );
+    // And projecting the node's point gives where it is drawn.
+    let (at, _) = view
+        .project(Vec3::new(-25.0, -12.0, 100.0), VIEWPORT)
+        .unwrap();
+    close(at.0, screen.0, "x");
+    close(at.1, screen.1, "y");
+}
+
+#[test]
+fn a_flat_view_has_no_rays_and_points_behind_the_eye_have_no_projection() {
+    let flat = View::new((0.0, 0.0), 1.0);
+    assert_eq!(flat.ray((10.0, 10.0), VIEWPORT), None);
+    assert_eq!(flat.project(Vec3::new(0.0, 0.0, 10.0), VIEWPORT), None);
+    let view = view_from_pose(&EyePose::new(Vec3::new(0.0, 0.0, 0.0)), VIEWPORT.1);
+    assert_eq!(
+        view.project(Vec3::new(0.0, 0.0, 0.0), VIEWPORT),
+        None,
+        "at the eye"
+    );
+    assert_eq!(
+        view.project(Vec3::new(3.0, 1.0, -5.0), VIEWPORT),
+        None,
+        "behind"
+    );
+    assert!(view.project(Vec3::new(3.0, 1.0, 5.0), VIEWPORT).is_some());
+}
+
+#[test]
+fn projection_under_m4_s_distance_is_where_billboard_z_draws() {
+    let view = View {
+        distance: Some(300.0),
+        ..View::new((40.0, 20.0), 2.0)
+    };
+    let mut scene = Scene::new();
+    let node = scene.add(Pass::World, None, 0, sprite(), Transform::at(70.0, -10.0));
+    scene.teleport_z(node, Some(50.0)).unwrap();
+    scene.teleport_view(view);
+    let groups = validate(&[billboard(0..=0, 100.0)]).unwrap();
+    let items = drawn(&scene, &groups);
+    let screen = items[0].1.apply((0.0, 0.0));
+    let (at, ahead) = view
+        .project(Vec3::new(70.0, -10.0, 150.0), VIEWPORT)
+        .unwrap();
+    close(at.0, screen.0, "x");
+    close(at.1, screen.1, "y");
+    close(ahead, 450.0, "300 in front plus 150 behind");
+}
