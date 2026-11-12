@@ -2,8 +2,9 @@
 //! `DECISIONS.md`, 2026-11-12, "Track G, M10 aim assist").
 //!
 //! Step 3, slowdown: a source's look input is scaled down near the target, easing in across
-//! the window and letting go when the input steers away. Pads only of the decided classes
-//! (touch gets none); the mouse only if the player turns it on.
+//! the window and letting go when the input steers away. Pads only: touch gets none (decided)
+//! and nor does the mouse with its assist on (`DECISIONS.md`, 2026-11-12, "Track G, M10 aim
+//! assist as built", answer 1: as touch).
 //!
 //! Step 4, magnetism and the assisted look: while the player steers, the view follows the
 //! target's motion and drifts a little toward it, never past it; the sources are slowed, summed
@@ -235,6 +236,11 @@ fn strength_zero_and_the_classes_without_slowdown_are_untouched_bit_for_bit() {
         };
         assert_eq!(
             bits(slow(&look(), mouse, DT, Some(&t), &tuning(), 0.0)),
+            bits(mouse)
+        );
+        // The mouse with its assist on gets no slowdown either (as touch).
+        assert_eq!(
+            bits(slow(&look(), mouse, DT, Some(&t), &tuning(), 1.0)),
             bits(mouse)
         );
         // A tuning with no slowdown.
@@ -590,6 +596,7 @@ fn it_tracks_a_crossing_target_better_than_without() {
         range: 100.0,
         fade: 0.0,
         sticky: 0.01,
+        tie: 0.0,
     };
     let run = |settings: &AssistSettings| {
         let mut pose = EyePose::new(Vec3::ZERO);
@@ -739,6 +746,7 @@ fn lock_on_turns_onto_the_target_at_a_capped_rate() {
         range: 100.0,
         fade: 0.0,
         sticky: 0.0,
+        tie: 0.0,
     };
     let deer = AimCandidate::new(1u32, Vec3::new(3.0, 10.0, 1.0), 0.5);
     let cap = 1.5 * DT;

@@ -82,8 +82,8 @@ pub fn tuning() -> (ClassTuning, ClassTuning, ClassTuning) {
         pull: 2.0,
         ..pad
     };
-    // The mouse, when the player turns it on: which kinds it gets is an open question; until
-    // it is answered the scene gives it touch's (no slowdown).
+    // The mouse, when the player turns it on, gets what touch gets (`DECISIONS.md`,
+    // 2026-11-12, "Track G, M10 aim assist as built", answer 1).
     let mouse = touch;
     (pad, touch, mouse)
 }
@@ -96,6 +96,7 @@ pub fn window() -> AimWindow {
         range: 45.0,
         fade: 15.0,
         sticky: 0.01,
+        tie: 0.0,
     }
 }
 

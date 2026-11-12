@@ -124,6 +124,7 @@ fn hunt_with(mode: Mode, settings: &AssistSettings, with_state: bool) -> u64 {
         range: 50.0,
         fade: 15.0,
         sticky: 0.01,
+        tie: 0.0,
     };
     let kind = arrow();
     let shape = deer_shape();

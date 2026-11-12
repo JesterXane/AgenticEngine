@@ -34,7 +34,8 @@ pub enum AssistClass {
     Pad,
     /// A touch look zone: magnetism and shot bending, no slowdown.
     Touch,
-    /// The mouse: off unless the player turns it on (an accessibility setting).
+    /// The mouse: off unless the player turns it on (an accessibility setting); then as touch,
+    /// magnetism and shot bending, no slowdown.
     Mouse,
 }
 
@@ -99,15 +100,20 @@ pub struct AimWindow {
     /// The current target counts as this many radians nearer the aim than it is, so a flock
     /// doesn't make the choice jump from bird to bird. 0 is no stickiness.
     pub sticky: f64,
+    /// Candidates whose angles (stickiness counted) are within this many radians of the
+    /// smallest count as tied, and the game's priority decides between them. 0 ties only
+    /// equal angles.
+    pub tie: f64,
 }
 
 impl AimWindow {
     /// Every number finite and not negative; the floor under a quarter turn.
     pub fn check(&self) -> Result<(), String> {
         let ok = |x: f64| x.is_finite() && x >= 0.0;
-        if !(ok(self.margin) && ok(self.range) && ok(self.fade) && ok(self.sticky)) {
+        if !(ok(self.margin) && ok(self.range) && ok(self.fade) && ok(self.sticky) && ok(self.tie))
+        {
             return Err(format!(
-                "an aim window's margin, range, fade and stickiness must be finite and not \
+                "an aim window's margin, range, fade, stickiness and tie band must be finite and not \
                  negative: {self:?}"
             ));
         }
@@ -260,16 +266,19 @@ fn measure<K: Copy>(
 }
 
 /// Chooses this step's target from `candidates` (their order doesn't matter) and updates
-/// `state`: the visible candidate inside its window at the smallest angle from the aim, the
-/// current target counting as [`AimWindow::sticky`] radians nearer; equal angles go to the
-/// higher priority, then the smaller key. None inside clears the state's target.
+/// `state`. Each visible candidate inside its window is scored by its angle from the aim, the
+/// current target counting as [`AimWindow::sticky`] radians nearer. Every candidate scoring
+/// within [`AimWindow::tie`] of the smallest score counts as tied (`DECISIONS.md`, 2026-11-12,
+/// "Track G, M10 aim assist as built", answer 2): of those the higher priority wins, then the
+/// smaller score, then the smaller key. With a band of 0 only equal scores tie. None inside
+/// clears the state's target.
 pub fn choose_target<K: Copy + Ord>(
     pose: &EyePose,
     candidates: &[AimCandidate<K>],
     window: &AimWindow,
     state: &mut AssistState<K>,
 ) -> Option<AimTarget<K>> {
-    let mut best: Option<(f64, i32, AimTarget<K>)> = None;
+    let mut scored: Vec<(f64, i32, AimTarget<K>)> = Vec::new();
     for c in candidates {
         let current = state.target == Some(c.key);
         let held = if current {
@@ -285,11 +294,19 @@ pub fn choose_target<K: Copy + Ord>(
         } else {
             t.angle
         };
+        scored.push((score, c.priority, t));
+    }
+    let least = scored.iter().map(|s| s.0).fold(f64::INFINITY, f64::min);
+    let mut best: Option<(f64, i32, AimTarget<K>)> = None;
+    for (score, priority, t) in scored {
+        if score - least > window.tie {
+            continue;
+        }
         let better = best.as_ref().is_none_or(|(s, p, b)| {
-            score < *s || (score == *s && (c.priority > *p || (c.priority == *p && t.key < b.key)))
+            priority > *p || (priority == *p && (score < *s || (score == *s && t.key < b.key)))
         });
         if better {
-            best = Some((score, c.priority, t));
+            best = Some((score, priority, t));
         }
     }
     let chosen = best.map(|(_, _, t)| t);
@@ -372,8 +389,8 @@ impl LookSource {
 /// strength, 0 turning it off). The player's 0-to-1 strength for the class multiplies them all.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClassTuning {
-    /// Slowdown: the share of look input taken away on the target, 0 to 1 (M10-Q4). Touch never
-    /// gets slowdown (decided), whatever this says.
+    /// Slowdown: the share of look input taken away on the target, 0 to 1 (M10-Q4). Touch and the
+    /// mouse never get slowdown (decided), whatever this says.
     pub slowdown: f64,
     /// The share of the slowdown kept when steering straight away from the target, 0 to 1;
     /// steering across keeps all of it, and between the two it eases in a straight line.
@@ -404,7 +421,8 @@ impl ClassTuning {
 /// letting go as the input turns away from the target ([`ClassTuning::away`]). `strength` is
 /// the player's for the source's class, 0 to 1.
 ///
-/// Pads and the mouse get slowdown; touch and [`AssistClass::None`] never do. Whenever nothing
+/// Only pads get slowdown; touch, the mouse (as touch, `DECISIONS.md`, 2026-11-12, "Track G,
+/// M10 aim assist as built", answer 1) and [`AssistClass::None`] never do. Whenever nothing
 /// would change (no target, strength or slowdown 0, a still input) the source comes back
 /// exactly as given, bit for bit.
 pub fn slow<K>(
@@ -415,7 +433,7 @@ pub fn slow<K>(
     tuning: &ClassTuning,
     strength: f64,
 ) -> LookSource {
-    if !matches!(source.class, AssistClass::Pad | AssistClass::Mouse) {
+    if source.class != AssistClass::Pad {
         return source;
     }
     let Some(target) = target else {
