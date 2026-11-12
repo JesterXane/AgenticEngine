@@ -2,6 +2,7 @@
 
 pub mod aim_assist;
 pub mod animation;
+pub mod beat_grid;
 pub mod bezier;
 pub mod bone_clip;
 pub mod camera;
