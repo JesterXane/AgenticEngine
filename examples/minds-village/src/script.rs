@@ -32,7 +32,7 @@ pub const STAGES: [Stage; 6] = [
     },
     Stage {
         name: "3-the-news-spreads",
-        caption: "Two game minutes after the attack. Most of the village now fears the mill, each a little: fear thins as it is passed on.",
+        caption: "Two game minutes after the attack. Most of the village has heard, and fears the mill. Those who saw it are hardly talked down.",
         presses: &[],
         steps: 900,
     },

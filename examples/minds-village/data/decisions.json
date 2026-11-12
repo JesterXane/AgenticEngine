@@ -6,6 +6,6 @@
   "target_temperature": 0.2,
   "place": 1,
   "travel": 0.15,
-  "fear_detour": 30,
+  "fear_detour": 8,
   "seconds_per_cost": 12
 }

@@ -110,7 +110,8 @@ const GOSSIP: &str = r#"{
     "stranger_trust": 0.3,
     "strength": 0.5,
     "noise": 0.1,
-    "share_chance": 0.5
+    "share_chance": 0.5,
+    "calming": 0.2
 }"#;
 
 const DECISIONS: &str = r#"{

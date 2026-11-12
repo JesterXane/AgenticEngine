@@ -4,5 +4,6 @@
   "stranger_trust": 0.3,
   "strength": 0.7,
   "noise": 0.05,
-  "share_chance": 0.6
+  "share_chance": 0.6,
+  "calming": 0.2
 }

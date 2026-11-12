@@ -59,7 +59,13 @@ pub fn heat_color(feeling: Option<f32>) -> Color {
         return Color::TRANSPARENT;
     };
     let [r, g, b] = if feeling < 0.0 { FEAR } else { FONDNESS };
-    Color::linear(r, g, b, feeling.abs().min(1.0) * HEAT_ALPHA)
+    let alpha = feeling.abs().min(1.0) * HEAT_ALPHA;
+    // A feeling fades toward nothing without ever reaching it. One that would cover less than
+    // one step of an 8-bit channel changes no pixel, and is drawn as none.
+    if alpha < 1.0 / 255.0 {
+        return Color::TRANSPARENT;
+    }
+    Color::linear(r, g, b, alpha)
 }
 
 /// The heatmap's rectangles in a scene.

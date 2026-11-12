@@ -191,12 +191,17 @@ impl Slot {
     }
 }
 
-/// An NPC's salient memories: up to [`SLOTS`] episodes. 128 bytes, as the spec has it.
+/// An NPC's salient memories: up to [`SLOTS`] episodes. 136 bytes: the spec's 128, and the fade
+/// rate it was last given, so it can say how strong a memory is now without the episodes
+/// document (`DECISIONS.md`, "Living Minds gossip, alarm outruns calm and witnesses hold on").
 ///
 /// A component, in a sparse set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Episodes {
     slots: [Slot; SLOTS],
+    /// The rate its episodes fade at, per second of game time: the one [`admit`](Episodes::admit)
+    /// was last given.
+    rate_per_second: f64,
 }
 
 impl Component for Episodes {
@@ -208,6 +213,7 @@ impl Default for Episodes {
     fn default() -> Self {
         Episodes {
             slots: [Slot::EMPTY; SLOTS],
+            rate_per_second: 0.0,
         }
     }
 }
@@ -231,6 +237,16 @@ impl Episodes {
             .map(Slot::episode)
     }
 
+    /// How strong the NPC's fright of a place is at game time `now`, from 0 to 1: the intensity
+    /// of its strongest frightening episode there (one that felt below 0), faded at the rate
+    /// [`admit`](Episodes::admit) was last given. 0 with none.
+    pub fn strongest_fright_at(&self, place: RegionId, now: f64) -> f32 {
+        self.iter()
+            .filter(|episode| episode.place == place && episode.felt < 0.0)
+            .map(|episode| intensity_at(&episode, now, self.rate_per_second))
+            .fold(0.0, f32::max)
+    }
+
     /// Offers an episode at game time `now`:
     /// 1. If one with the same what, where and who is held, it is renewed: its intensity becomes
     ///    the higher of what it has faded to and the new one's, and its time `now`.
@@ -238,6 +254,7 @@ impl Episodes {
     /// 3. Else, if it is more intense than the faintest held, it displaces that one, which comes
     ///    back at the intensity it had faded to. Among equally faint, the earliest slot goes.
     pub fn admit(&mut self, episode: Episode, now: f64, rate_per_second: f64) -> Admission {
+        self.rate_per_second = rate_per_second;
         let new = Slot::store(&episode);
         if let Some(held) = self.slots.iter_mut().find(|slot| slot.same_memory(&new)) {
             let faded = intensity_at(&held.episode(), now, rate_per_second);

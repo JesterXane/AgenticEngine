@@ -8,6 +8,7 @@ use engine_ecs::world::World;
 use engine_minds::Part;
 use engine_minds::data::{DataError, WorldSchema};
 use engine_minds::entropy::{Entropy, EntropySettings, FixedEntropy, NpcStream};
+use engine_minds::episodes::{Episode, Episodes};
 use engine_minds::feelings::GameTime;
 use engine_minds::geography::{Geography, RegionId};
 use engine_minds::gossip::{
@@ -74,6 +75,7 @@ fn plain() -> GossipSettings {
         strength: 0.5,
         noise: 0.0,
         share_chance: 0.0,
+        calming: 1.0,
     }
 }
 
@@ -109,6 +111,7 @@ struct Npc {
     places: PlaceFeelings,
     known: KnownEntities,
     relationships: Relationships,
+    episodes: Episodes,
     stream: NpcStream,
 }
 
@@ -119,6 +122,7 @@ impl Npc {
             places: PlaceFeelings::default(),
             known: KnownEntities::new(&numbers()),
             relationships: Relationships::default(),
+            episodes: Episodes::default(),
             stream: entropy.new_stream(),
         }
     }
@@ -157,11 +161,22 @@ impl Npc {
 
     /// This NPC listens to `speaker` once.
     fn hears(&mut self, speaker: &Npc, settings: &GossipSettings, entropy: &Entropy) {
+        self.hears_at(speaker, settings, entropy, 0.0);
+    }
+
+    /// This NPC listens to `speaker` once, at game time `seconds`.
+    fn hears_at(
+        &mut self,
+        speaker: &Npc,
+        settings: &GossipSettings,
+        entropy: &Entropy,
+        seconds: f64,
+    ) {
         let numbers = numbers();
         let chat = Chat {
             settings,
             numbers: &numbers,
-            time: now(),
+            time: geography().at(seconds),
         };
         let heard = speaker.heard();
         let mut rng = entropy.rng(&mut self.stream);
@@ -170,6 +185,7 @@ impl Npc {
             places: &mut self.places,
             known: &mut self.known,
             relationships: Some(&mut self.relationships),
+            episodes: Some(&self.episodes),
         };
         hear(&mut mind, &heard, &chat, &mut rng);
     }
@@ -188,7 +204,7 @@ fn witness_and_listener(entropy: &mut Entropy) -> (Npc, Npc) {
 // --- the gossip document ---
 
 #[test]
-fn the_gossip_document_gives_six_values() {
+fn the_gossip_document_gives_seven_values() {
     let gossip = settings(
         r#"{
             "chats_per_hour": 2,
@@ -196,7 +212,8 @@ fn the_gossip_document_gives_six_values() {
             "stranger_trust": 0.1,
             "strength": 0.5,
             "noise": 0.3,
-            "share_chance": 0.25
+            "share_chance": 0.25,
+            "calming": 0.4
         }"#,
     );
     assert_eq!(gossip.chats_per_hour, 2.0);
@@ -205,6 +222,7 @@ fn the_gossip_document_gives_six_values() {
     assert_eq!(gossip.strength, 0.5);
     assert_eq!(gossip.noise, 0.3);
     assert_eq!(gossip.share_chance, 0.25);
+    assert_eq!(gossip.calming, 0.4);
 }
 
 /// No engine defaults: a game states its own values, and the harness tunes them.
@@ -218,10 +236,11 @@ fn every_gossip_value_is_required() {
         "strength",
         "noise",
         "share_chance",
+        "calming",
     ] {
         assert!(has(&errors, key, "missing"), "{key}: {errors:?}");
     }
-    assert_eq!(errors.len(), 6, "{:#?}", report(&errors));
+    assert_eq!(errors.len(), 7, "{:#?}", report(&errors));
     assert!(errors.iter().all(|error| error.document == "gossip"));
 }
 
@@ -235,6 +254,7 @@ fn every_gossip_value_has_to_be_in_range() {
             "strength": 2,
             "noise": 1.01,
             "share_chance": "often",
+            "calming": 1.2,
             "volume": 11
         }"#,
     )
@@ -245,8 +265,9 @@ fn every_gossip_value_has_to_be_in_range() {
     assert!(has(&errors, "strength", "0 to 1"), "{errors:?}");
     assert!(has(&errors, "noise", "0 to 1"), "{errors:?}");
     assert!(has(&errors, "share_chance", "0 to 1"), "{errors:?}");
+    assert!(has(&errors, "calming", "0 to 1"), "{errors:?}");
     assert!(has(&errors, "volume", "unknown"), "{errors:?}");
-    assert_eq!(errors.len(), 7, "{:#?}", report(&errors));
+    assert_eq!(errors.len(), 8, "{:#?}", report(&errors));
 }
 
 // --- the blend ---
@@ -590,6 +611,7 @@ fn a_listener_with_no_relationships_part_still_hears_of_places() {
         places: &mut listener.places,
         known: &mut listener.known,
         relationships: None,
+        episodes: None,
     };
     hear(&mut mind, &heard, &chat, &mut rng);
     drop(rng);
@@ -613,6 +635,7 @@ fn everything_stays_in_range_under_the_loudest_gossip() {
         strength: 1.0,
         noise: 1.0,
         share_chance: 1.0,
+        calming: 1.0,
     };
     let mut a = Npc::new(them[0], &mut entropy);
     let mut b = Npc::new(them[1], &mut entropy);
@@ -716,6 +739,7 @@ fn talkative() -> GossipSettings {
         strength: 0.5,
         noise: 0.2,
         share_chance: 1.0,
+        calming: 1.0,
     }
 }
 
@@ -889,6 +913,7 @@ fn a_village_of_loud_gossips_stays_in_range() {
         strength: 1.0,
         noise: 1.0,
         share_chance: 1.0,
+        calming: 1.0,
     };
     let (mut world, mut schedule) = village(loud, 9);
     let npcs: Vec<Entity> = (0..10).map(|_| villager(&mut world, MARKET)).collect();
@@ -918,5 +943,328 @@ fn a_schedule_without_the_parts_resources_says_which_are_missing() {
         "Census",
     ] {
         assert!(problems.contains(resource), "{resource}: {problems}");
+    }
+}
+
+// --- alarm outruns calm, and witnesses hold on (Nov 12) ---
+//
+// The rule the owner approved as worded (`DECISIONS.md`, "Living Minds gossip, alarm outruns
+// calm and witnesses hold on"). A speaker who feels worse about a place moves the listener at
+// the full weight, as before. One who feels better moves it by weight x calming x (1 - memory),
+// where memory is the intensity now of the listener's strongest frightening episode there.
+
+/// The plain settings, with reassurance passing at `calming` of the weight.
+fn slowed(calming: f32) -> GossipSettings {
+    GossipSettings { calming, ..plain() }
+}
+
+/// A listener and a speaker who trust each other fully, each knowing of the mill.
+fn listener_and_speaker(entropy: &mut Entropy) -> (Npc, Npc) {
+    let them = people(2);
+    let mut listener = Npc::new(them[0], entropy);
+    let mut speaker = Npc::new(them[1], entropy);
+    listener.knows_region(MILL);
+    speaker.knows_region(MILL);
+    let (first, second) = (listener.entity, speaker.entity);
+    for (npc, other) in [(&mut listener, second), (&mut speaker, first)] {
+        npc.relationships.set(
+            other,
+            Regard {
+                trust: 1.0,
+                ..Regard::default()
+            },
+        );
+    }
+    (listener, speaker)
+}
+
+impl Npc {
+    /// Gives this NPC a memory of something at a region: how it felt, how intense it was at
+    /// game time 0, and the rate it fades at.
+    fn remembers(&mut self, region: RegionId, felt: f32, intensity: f32, rate_per_second: f64) {
+        self.episodes.admit(
+            Episode {
+                what: None,
+                place: region,
+                who: None,
+                felt,
+                intensity,
+                when: 0.0,
+            },
+            0.0,
+            rate_per_second,
+        );
+    }
+}
+
+/// Alarm is not slowed: a calmer listener takes half the gap from a frightened speaker it
+/// trusts, whatever the calming.
+#[test]
+fn alarm_passes_at_the_full_weight_whatever_the_calming() {
+    let mut entropy = entropy(1);
+    for calming in [0.0, 0.1, 1.0] {
+        let (mut listener, mut speaker) = listener_and_speaker(&mut entropy);
+        speaker.feels(MILL, -0.8);
+        listener.hears(&speaker, &slowed(calming), &entropy);
+        assert!(
+            close(listener.feeling(MILL), -0.4),
+            "{}",
+            listener.feeling(MILL)
+        );
+    }
+}
+
+/// A frightened listener is talked down by a calm speaker at the calming rate: here a quarter
+/// of the half it would have closed before.
+#[test]
+fn reassurance_passes_at_the_calming_rate() {
+    let mut entropy = entropy(1);
+    let (mut listener, speaker) = listener_and_speaker(&mut entropy);
+    listener.feels(MILL, -0.8);
+    listener.hears(&speaker, &slowed(0.25), &entropy);
+    // 0.5 x 0.25 of a gap of 0.8.
+    assert!(
+        close(listener.feeling(MILL), -0.7),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+#[test]
+fn good_news_travels_at_the_calming_rate_too() {
+    let mut entropy = entropy(1);
+    let (mut listener, mut speaker) = listener_and_speaker(&mut entropy);
+    speaker.feels(MILL, 0.8);
+    listener.hears(&speaker, &slowed(0.25), &entropy);
+    assert!(
+        close(listener.feeling(MILL), 0.1),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+/// With calming at 1 and no memories, the rule is the one from step 8: half the gap, either way.
+#[test]
+fn calming_of_one_is_the_rule_as_it_was() {
+    let mut entropy = entropy(1);
+    let (mut listener, speaker) = listener_and_speaker(&mut entropy);
+    listener.feels(MILL, -0.8);
+    listener.hears(&speaker, &slowed(1.0), &entropy);
+    assert!(
+        close(listener.feeling(MILL), -0.4),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+#[test]
+fn calming_of_nothing_means_nobody_is_talked_down() {
+    let mut entropy = entropy(1);
+    let (mut listener, speaker) = listener_and_speaker(&mut entropy);
+    listener.feels(MILL, -0.8);
+    listener.hears(&speaker, &slowed(0.0), &entropy);
+    assert!(
+        close(listener.feeling(MILL), -0.8),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+/// A witness with a vivid memory of the wolf is hardly talked down: the pull is scaled by what
+/// the memory leaves.
+#[test]
+fn a_witness_is_hardly_talked_down_while_its_memory_is_strong() {
+    let mut entropy = entropy(1);
+    let (mut witness, calm) = listener_and_speaker(&mut entropy);
+    witness.feels(MILL, -0.8);
+    witness.remembers(MILL, -0.8, 0.9, 0.0);
+    witness.hears(&calm, &slowed(0.5), &entropy);
+    // 0.5 x 0.5 x (1 - 0.9) of a gap of 0.8.
+    assert!(
+        close(witness.feeling(MILL), -0.78),
+        "{}",
+        witness.feeling(MILL)
+    );
+}
+
+/// As the memory fades the witness can be talked down. The memory halves in a hundred game
+/// seconds, so at a hundred it is 0.45.
+#[test]
+fn as_its_memory_fades_a_witness_can_be_talked_down() {
+    let mut entropy = entropy(1);
+    let (mut witness, calm) = listener_and_speaker(&mut entropy);
+    witness.feels(MILL, -0.8);
+    witness.remembers(MILL, -0.8, 0.9, std::f64::consts::LN_2 / 100.0);
+    witness.hears_at(&calm, &slowed(0.5), &entropy, 100.0);
+    // 0.5 x 0.5 x (1 - 0.45) of a gap of 0.8.
+    assert!(
+        close(witness.feeling(MILL), -0.69),
+        "{}",
+        witness.feeling(MILL)
+    );
+}
+
+/// Only a frightening memory resists being talked down. A pleasant one of the same place
+/// doesn't.
+#[test]
+fn a_pleasant_memory_resists_nothing() {
+    let mut entropy = entropy(1);
+    let (mut listener, calm) = listener_and_speaker(&mut entropy);
+    listener.feels(MILL, -0.8);
+    listener.remembers(MILL, 0.4, 0.9, 0.0);
+    listener.hears(&calm, &slowed(0.5), &entropy);
+    assert!(
+        close(listener.feeling(MILL), -0.6),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+#[test]
+fn a_memory_of_another_place_resists_nothing() {
+    let mut entropy = entropy(1);
+    let (mut listener, calm) = listener_and_speaker(&mut entropy);
+    listener.feels(MILL, -0.8);
+    listener.remembers(MARKET, -0.8, 0.9, 0.0);
+    listener.hears(&calm, &slowed(0.5), &entropy);
+    assert!(
+        close(listener.feeling(MILL), -0.6),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+/// The strongest frightening memory of the place is the one that counts.
+#[test]
+fn the_strongest_frightening_memory_of_a_place_is_the_one_that_resists() {
+    let mut entropy = entropy(1);
+    let (mut witness, calm) = listener_and_speaker(&mut entropy);
+    witness.feels(MILL, -0.8);
+    // Two different memories at the mill: who they are about tells them apart.
+    witness.remembers(MILL, -0.5, 0.3, 0.0);
+    witness.episodes.admit(
+        Episode {
+            what: None,
+            place: MILL,
+            who: Some(EntityNumber(5)),
+            felt: -0.9,
+            intensity: 0.7,
+            when: 0.0,
+        },
+        0.0,
+        0.0,
+    );
+    witness.hears(&calm, &slowed(0.5), &entropy);
+    // 0.5 x 0.5 x (1 - 0.7) of a gap of 0.8.
+    assert!(
+        close(witness.feeling(MILL), -0.74),
+        "{}",
+        witness.feeling(MILL)
+    );
+}
+
+/// A memory makes a witness hard to calm. It doesn't make it deaf to worse news.
+#[test]
+fn a_memory_does_not_slow_alarm() {
+    let mut entropy = entropy(1);
+    let (mut listener, mut speaker) = listener_and_speaker(&mut entropy);
+    listener.feels(MILL, -0.2);
+    listener.remembers(MILL, -0.2, 0.9, 0.0);
+    speaker.feels(MILL, -0.8);
+    listener.hears(&speaker, &slowed(0.1), &entropy);
+    assert!(
+        close(listener.feeling(MILL), -0.5),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+/// A listener with no episodes part is talked down at the calming rate, like anyone with no
+/// memory of the place.
+#[test]
+fn a_listener_with_no_episodes_part_has_no_memory_to_resist_with() {
+    let mut entropy = entropy(1);
+    let (mut listener, calm) = listener_and_speaker(&mut entropy);
+    listener.feels(MILL, -0.8);
+    let numbers = numbers();
+    let settings = slowed(0.5);
+    let chat = Chat {
+        settings: &settings,
+        numbers: &numbers,
+        time: now(),
+    };
+    let heard = calm.heard();
+    let mut rng = entropy.rng(&mut listener.stream);
+    let mut mind = Mind {
+        entity: listener.entity,
+        places: &mut listener.places,
+        known: &mut listener.known,
+        relationships: Some(&mut listener.relationships),
+        episodes: None,
+    };
+    hear(&mut mind, &heard, &chat, &mut rng);
+    drop(rng);
+    assert!(
+        close(listener.feeling(MILL), -0.6),
+        "{}",
+        listener.feeling(MILL)
+    );
+}
+
+/// In a village, by the system: a witness who remembers the wolf, among calm neighbours who
+/// talk all day. Under the old rule its fear thinned to the village's average within minutes.
+/// Now it holds, and the neighbours come to fear the mill nearly as much as it does.
+#[test]
+fn in_a_village_the_witness_stays_afraid_and_the_fear_does_not_thin() {
+    let talkative = GossipSettings {
+        chats_per_hour: 120.0,
+        stranger_affection: 0.5,
+        stranger_trust: 0.5,
+        strength: 0.5,
+        noise: 0.0,
+        share_chance: 1.0,
+        calming: 0.2,
+    };
+    let (mut world, mut schedule) = village(talkative, 5);
+    let witness = villager(&mut world, MARKET);
+    fear_the_mill(&mut world, witness, -0.9);
+    let mut memory = Episodes::default();
+    memory.admit(
+        Episode {
+            what: None,
+            place: MILL,
+            who: None,
+            felt: -0.9,
+            intensity: 0.9,
+            when: 0.0,
+        },
+        0.0,
+        0.0,
+    );
+    world.insert(witness, memory);
+    let neighbours: Vec<Entity> = (0..9)
+        .map(|_| {
+            let neighbour = villager(&mut world, MARKET);
+            fear_the_mill(&mut world, neighbour, 0.0);
+            neighbour
+        })
+        .collect();
+
+    // Ten game minutes of talk.
+    run_for(&mut world, &mut schedule, 600.0, 1.0);
+    let witness_now = mill_feeling(&world, witness);
+    assert!(witness_now < -0.75, "the witness holds on: {witness_now}");
+    let mean: f32 = neighbours
+        .iter()
+        .map(|&neighbour| mill_feeling(&world, neighbour))
+        .sum::<f32>()
+        / neighbours.len() as f32;
+    // Averaging would leave everyone at -0.09.
+    assert!(mean < -0.5, "the neighbours' mean feeling is {mean}");
+    for &neighbour in &neighbours {
+        assert!(
+            mill_feeling(&world, neighbour) >= -0.901,
+            "nobody ends more afraid than the witness ever was"
+        );
     }
 }

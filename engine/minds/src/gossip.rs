@@ -1,7 +1,8 @@
 //! The gossip part: feelings and knowledge passing between NPCs that meet.
 //!
-//! Decided Nov 10 and 11 (`DECISIONS.md`, "Living Minds gossip, step 8"). Each tick, for each
-//! awake NPC:
+//! Decided Nov 10 and 11 (`DECISIONS.md`, "Living Minds gossip, step 8"), and changed Nov 12
+//! ("Living Minds gossip, alarm outruns calm and witnesses hold on"). Each tick, for each awake
+//! NPC:
 //! 1. **A chat clock.** The game time since its last gossip tick decides whether it starts a chat:
 //!    chance = 1 − e^(−rate × time), one chat at most. The amount of gossip so doesn't depend on
 //!    how often an NPC is ticked.
@@ -14,7 +15,11 @@
 //!   chance `share_chance`.
 //! - **Weight:** `strength` × the listener's trust in the speaker, or `stranger_trust` if higher.
 //! - **Places:** for each region both now know, the listener's feeling moves toward the speaker's
-//!   ([`blend`]).
+//!   ([`blend`]). **Alarm outruns calm:** if the speaker feels worse about the place, it moves by
+//!   the weight; if the speaker feels better, by the weight × `calming` × (1 − memory), where
+//!   memory is how strong the listener's own fright of the place still is
+//!   ([`Episodes::strongest_fright_at`]). So a witness is hardly talked down while its memory is
+//!   strong, and nobody ends more afraid than the one who told them.
 //! - **Regard for others:** for each third NPC both already hold a relationship with, the
 //!   listener's trust, affection and fear move toward the speaker's the same way. Gossip never
 //!   opens a relationship slot, so it never evicts one.
@@ -34,6 +39,7 @@ use engine_ecs::signal::Asleep;
 
 use crate::data::{DataError, Report, number};
 use crate::entropy::{Entropy, NpcRng, NpcStream};
+use crate::episodes::Episodes;
 use crate::feelings::GameTime;
 use crate::geography::{Geography, MAX_REGIONS, RegionId};
 use crate::known::{EntityNumbers, KnownEntities};
@@ -50,7 +56,8 @@ use crate::senses::Census;
 ///   "stranger_trust": 0.1,
 ///   "strength": 0.5,
 ///   "noise": 0.3,
-///   "share_chance": 0.25
+///   "share_chance": 0.25,
+///   "calming": 0.2
 /// }
 /// ```
 ///
@@ -70,18 +77,22 @@ pub struct GossipSettings {
     pub noise: f32,
     /// The chance each entity a speaker knows and a listener doesn't is passed on. 0 to 1.
     pub share_chance: f32,
+    /// How much of the weight a speaker who feels better about a place moves a listener by. 0 to
+    /// 1: at 1 reassurance passes as fast as alarm, at 0 nobody is talked down.
+    pub calming: f32,
 }
 
 impl GossipSettings {
     /// Reads the `gossip` document, or returns every problem in it.
     pub fn parse(text: &str) -> Result<GossipSettings, Vec<DataError>> {
-        const KEYS: [&str; 6] = [
+        const KEYS: [&str; 7] = [
             "chats_per_hour",
             "stranger_affection",
             "stranger_trust",
             "strength",
             "noise",
             "share_chance",
+            "calming",
         ];
         let mut report = Report::new("gossip");
         let mut settings = GossipSettings {
@@ -91,6 +102,7 @@ impl GossipSettings {
             strength: 0.0,
             noise: 0.0,
             share_chance: 0.0,
+            calming: 0.0,
         };
         if let Some(Json::Object(members)) = report.document(text) {
             report.keys("", &members, &KEYS);
@@ -119,6 +131,7 @@ impl GossipSettings {
             unit("strength", &mut settings.strength);
             unit("noise", &mut settings.noise);
             unit("share_chance", &mut settings.share_chance);
+            unit("calming", &mut settings.calming);
         }
         report.finish(settings)
     }
@@ -169,6 +182,9 @@ pub struct Mind<'a> {
     pub known: &'a mut KnownEntities,
     /// How it regards others, if it has the relationships part.
     pub relationships: Option<&'a mut Relationships>,
+    /// What it remembers, if it has the episodes part: a fright of a place resists being talked
+    /// down.
+    pub episodes: Option<&'a Episodes>,
 }
 
 /// What a chat happens under: the game's gossip values, its entity numbers, and the time.
@@ -225,8 +241,22 @@ pub fn hear(listener: &mut Mind<'_>, speaker: &Heard, chat: &Chat<'_>, rng: &mut
         let said = speaker.places.feeling(region, chat.time);
         let felt = listener.places.feeling(region, chat.time);
         if said != felt {
-            let heard = blend(felt, said, weight, settings.noise, signed(rng));
-            listener.places.set(region, heard, chat.time);
+            // Alarm at the full weight. Reassurance and good news at the calming rate, and less
+            // the stronger the listener's own fright of the place still is.
+            let pull = if said < felt {
+                weight
+            } else {
+                let memory = listener.episodes.map_or(0.0, |episodes| {
+                    episodes.strongest_fright_at(region, chat.time.now)
+                });
+                weight * settings.calming * (1.0 - memory.clamp(0.0, 1.0))
+            };
+            // The draw is made either way, so what else an NPC draws doesn't depend on it.
+            let u = signed(rng);
+            if pull > 0.0 {
+                let heard = blend(felt, said, pull, settings.noise, u);
+                listener.places.set(region, heard, chat.time);
+            }
         }
     }
 
@@ -268,7 +298,8 @@ type Gossiper<'a> = (
     &'a mut NpcStream,
     &'a mut PlaceFeelings,
     &'a mut KnownEntities,
-    Option<&'a mut Relationships>,
+    // The two parts a gossiper may lack: whom it regards, and what it remembers.
+    (Option<&'a mut Relationships>, Option<&'a Episodes>),
     Has<Asleep>,
 );
 
@@ -279,7 +310,9 @@ type Gossiper<'a> = (
 /// it finds an NPC's possible partners in the [`Census`], not by visiting them. It needs the
 /// [`GameTime`], [`GossipSettings`], [`Geography`], [`EntityNumbers`], [`Entropy`], [`GossipTally`]
 /// and [`Census`] resources. An NPC gossips if it has [`Whereabouts`], [`ChattedAt`],
-/// [`NpcStream`], [`PlaceFeelings`] and [`KnownEntities`]; [`Relationships`] is optional.
+/// [`NpcStream`], [`PlaceFeelings`] and [`KnownEntities`]; [`Relationships`] and [`Episodes`] are
+/// optional. It reads episodes, so a schedule that also holds the episodes part's `remember`
+/// needs an order between the two.
 ///
 /// A sleeping NPC starts no chat, and its own chat clock waits for it to wake. It can be drawn as
 /// a partner: the exchange is applied to it as it sleeps, and it stays asleep.
@@ -350,7 +383,7 @@ fn draw_partner(
     settings: &GossipSettings,
     entropy: &Entropy,
 ) -> Option<Entity> {
-    let (_, _, _, stream, _, _, relationships, _) = npcs.get_mut(starter)?;
+    let (_, _, _, stream, _, _, (relationships, _), _) = npcs.get_mut(starter)?;
     let others: Vec<(Entity, f32)> = census
         .in_region(region)
         .filter(|present| present.gossips && present.entity != starter)
@@ -383,7 +416,7 @@ fn draw_partner(
 
 /// An NPC's state as a speaker, copied before a chat changes anything.
 fn state_of(npcs: &mut Query<Gossiper<'_>>, npc: Entity) -> Option<Heard> {
-    let (entity, _, _, _, places, known, relationships, _) = npcs.get_mut(npc)?;
+    let (entity, _, _, _, places, known, (relationships, _), _) = npcs.get_mut(npc)?;
     Some(Heard {
         entity,
         places: places.clone(),
@@ -400,7 +433,8 @@ fn listen(
     chat: &Chat<'_>,
     entropy: &Entropy,
 ) {
-    let Some((entity, _, _, stream, places, known, relationships, _)) = npcs.get_mut(listener)
+    let Some((entity, _, _, stream, places, known, (relationships, episodes), _)) =
+        npcs.get_mut(listener)
     else {
         return;
     };
@@ -409,6 +443,7 @@ fn listen(
         places,
         known,
         relationships,
+        episodes,
     };
     hear(&mut mind, speaker, chat, &mut entropy.rng(stream));
 }

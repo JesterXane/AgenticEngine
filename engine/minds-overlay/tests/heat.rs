@@ -213,3 +213,22 @@ fn clearing_takes_the_heatmap_out_of_the_scene() {
     heatmap.show(&mut scene, &rects(), |_| Some(-0.5));
     assert_eq!(drawn(&scene).len(), 2);
 }
+
+/// A feeling fades toward nothing without ever being exactly nothing. One too faint to change a
+/// pixel is drawn as none, so a region's rectangle really is hidden. Found by the showcase,
+/// where the mill kept an invisible tint after hours of fast-forward.
+#[test]
+fn a_feeling_too_faint_to_see_is_clear() {
+    assert_eq!(heat_color(Some(-1.0e-9)), Color::TRANSPARENT);
+    assert_eq!(heat_color(Some(0.002)), Color::TRANSPARENT);
+    assert_ne!(
+        heat_color(Some(-0.02)),
+        Color::TRANSPARENT,
+        "faint, but it shows"
+    );
+
+    let mut scene = Scene::new();
+    let mut heatmap = Heatmap::new(swatch(), LAYER);
+    heatmap.show(&mut scene, &rects(), |_| Some(-1.0e-6));
+    assert!(drawn(&scene).is_empty());
+}

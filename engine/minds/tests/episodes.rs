@@ -168,11 +168,13 @@ fn an_event_kind_may_say_how_memorable_it_is() {
 
 // --- the component ---
 
-/// The spec's 8 slots of 16 bytes.
+/// The spec's 8 slots of 16 bytes, and 8 more for the fade rate the component remembers, so
+/// gossip can ask it how strong a memory is now (`DECISIONS.md`, "Living Minds gossip, alarm
+/// outruns calm and witnesses hold on"). It was the spec's 128 bytes until Nov 12.
 #[test]
-fn the_component_is_the_specs_128_bytes_and_cold() {
+fn the_component_is_136_bytes_and_cold() {
     assert_eq!(SLOTS, 8);
-    assert_eq!(size_of::<Episodes>(), 128);
+    assert_eq!(size_of::<Episodes>(), 136);
     assert!(matches!(Episodes::STORAGE, Storage::Sparse));
     let episodes = Episodes::default();
     assert_eq!(episodes.len(), 0);
@@ -565,4 +567,40 @@ fn a_schedule_without_the_parts_resources_says_which_are_missing() {
     ] {
         assert!(problems.contains(resource), "{resource}: {problems}");
     }
+}
+
+// --- how strong a memory of a place is now ---
+
+/// Gossip asks a listener's episodes how strong its fright of a place still is. The component
+/// remembers the fade rate it was last given, so it can say so on its own.
+#[test]
+fn the_strongest_fright_of_a_place_fades_at_the_rate_last_given() {
+    let mut episodes = Episodes::default();
+    assert_eq!(episodes.strongest_fright_at(MILL, 0.0), 0.0, "no memories");
+    episodes.admit(episode(0, MILL, Some(WOLF), -0.8, 0.9, 0.0), 0.0, RATE);
+    assert!(close(episodes.strongest_fright_at(MILL, 0.0), 0.9));
+    // A half-life on, half as strong.
+    assert!(close(episodes.strongest_fright_at(MILL, HALF_LIFE), 0.45));
+    assert_eq!(
+        episodes.strongest_fright_at(MARKET, 0.0),
+        0.0,
+        "another place"
+    );
+}
+
+#[test]
+fn only_a_frightening_memory_is_a_fright() {
+    let mut episodes = Episodes::default();
+    episodes.admit(episode(1, MARKET, None, 0.4, 0.8, 0.0), 0.0, RATE);
+    assert_eq!(
+        episodes.strongest_fright_at(MARKET, 0.0),
+        0.0,
+        "a fair is no fright"
+    );
+    episodes.admit(episode(0, MARKET, Some(WOLF), -0.5, 0.3, 0.0), 0.0, RATE);
+    episodes.admit(episode(2, MARKET, None, -0.9, 0.6, 0.0), 0.0, RATE);
+    assert!(
+        close(episodes.strongest_fright_at(MARKET, 0.0), 0.6),
+        "the stronger of the two"
+    );
 }

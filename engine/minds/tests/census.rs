@@ -179,6 +179,7 @@ fn talkative() -> GossipSettings {
         strength: 0.5,
         noise: 0.2,
         share_chance: 1.0,
+        calming: 1.0,
     }
 }
 
