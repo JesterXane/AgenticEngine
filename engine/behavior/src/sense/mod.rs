@@ -7,6 +7,9 @@
 //!   work out ([`visible_fraction`]);
 //! - **hearing** of noise events by straight-line distance with a 1/r² falloff against a
 //!   threshold per animal ([`HearingSettings`], [`Noise`]);
+//! - **scent** carried downwind in a cone that is longer and narrower in stronger wind, and a
+//!   short circle in still air ([`ScentSettings`]; decided Nov 11, "Track G, M13 wind and scent,
+//!   and M13 as built");
 //! - an **awareness** meter with thresholds, and a memory of each source's last known place
 //!   ([`Awareness`]), read by M11's trees through the game's `Context`;
 //! - **alarm** passed on by calls and by the sight of an alarmed animal ([`AlarmSettings`]);
@@ -23,6 +26,7 @@ mod awareness;
 mod buffer;
 mod hearing;
 mod occlusion;
+mod scent;
 mod sight;
 mod stagger;
 
@@ -31,5 +35,6 @@ pub use awareness::{Alert, Awareness, AwarenessSettings, Memory};
 pub use buffer::{NoiseQueue, Snapshot};
 pub use hearing::{Heard, HearingSettings, Noise, decibels};
 pub use occlusion::{Stature, visible_fraction};
+pub use scent::{ScentSettings, Smell};
 pub use sight::{Eye, SightSettings, SightZone, Sighting, Target};
 pub use stagger::Stagger;

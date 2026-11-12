@@ -7,6 +7,7 @@ use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::vec::Vec2;
 
 use super::hearing::Heard;
+use super::scent::Smell;
 use super::sight::Sighting;
 
 /// An animal kind's awareness settings.
@@ -127,6 +128,21 @@ impl<K: Copy + Ord> Awareness<K> {
     pub fn hear(&mut self, heard: &Heard<K>, step: u32, settings: &AwarenessSettings) {
         self.sense(heard.stimulus, step);
         self.remember(heard.source, heard.pos, step, settings);
+    }
+
+    /// Takes in a smell of `source` that stands for `elapsed` seconds, as [`Awareness::see`]
+    /// does a sighting: adds the smell's rate over that time, and remembers where the source
+    /// is, since a smell tells the animal the source's position as a noise does.
+    pub fn smell(
+        &mut self,
+        source: K,
+        smell: &Smell,
+        elapsed: f64,
+        step: u32,
+        settings: &AwarenessSettings,
+    ) {
+        self.sense(smell.rate * elapsed, step);
+        self.remember(source, smell.pos, step, settings);
     }
 
     /// Notes that `source` was sensed at `pos` on `step`. A source has one memory, updated

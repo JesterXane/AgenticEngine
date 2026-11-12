@@ -68,7 +68,7 @@ Tests: `tests/path_grid.rs`, `astar.rs` (equals Dijkstra on 5,000 seeded grids; 
 
 ## Perception and flocking (`sense`, M13)
 
-**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", the M13 part, which accepted every recommendation of `docs/design/g-projectiles-perception.md`. Scent and wind were added on Nov 10 ("Track G, the model test's content, M15's tests, and three of the game's open points"), with how wind is modelled and shown left to be asked. State lives in the game's entities as plain values, and becomes ECS components through a glue crate ("Track G resumes after the ECS merge", Nov 10), so nothing here uses the ECS.
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", the M13 part, which accepted every recommendation of `docs/design/g-projectiles-perception.md`. Scent and wind were added on Nov 10 ("Track G, the model test's content, M15's tests, and three of the game's open points"), and how they work was answered on Nov 11 ("Track G, M13 wind and scent, and M13 as built"), which also accepted the "Mine, not asked" choices of steps 7 to 14 as built, to be revisited in the demo. State lives in the game's entities as plain values, and becomes ECS components through a glue crate ("Track G resumes after the ECS merge", Nov 10), so nothing here uses the ECS.
 
 The steps are the design document's (7 to 14). Each is written test-first. **None of M13's tests has been run.**
 
@@ -133,9 +133,32 @@ Tests: `tests/occlusion.rs` (not run): the fence of known height at four heights
 - Equal levels keep the order the noises were sent in.
 - A threshold that isn't above 0 hears nothing, and a noise whose loudness isn't above 0 is never heard.
 
-**Not built: scent** (M13-Q1, in since Nov 10). It needs the wind, and how wind is modelled and shown is the owner's to answer when M13 is built. **Not built: muffling by walls** (M13-Q5 B, a flag for later) and path distance (C).
+**Not built: muffling by walls** (M13-Q5 B, a flag for later) and path distance (C).
 
 Tests: `tests/hearing.rs`.
+
+### Scent (step 8, second half, M13-Q1)
+
+**Decided** (Nov 11): `DECISIONS.md`, "Track G, M13 wind and scent, and M13 as built". An animal smells a source inside a cone pointing downwind from it, longer and narrower in stronger wind. In still air it is a short circle all round. A smell tells the animal the source's position, as hearing does. The game sets a scent factor per source. The wind is a vector: the engine's helper gives one for any step (`engine_physics::WindSettings`, `docs/spec/physics.md`, "Wind"), or a game passes its own.
+
+- **`ScentSettings { still_radius, carry, narrow_half_angle, narrow_speed, rate }`** is an animal kind's sense of smell.
+    - `reach(wind speed)` is `still_radius + carry × wind speed`: how far downwind a scent reaches.
+    - `half_angle(wind speed)` is `PI` (all round) in still air, narrowing to `narrow_half_angle` at `narrow_speed` and beyond.
+    - `smell(at, source, factor, wind)` returns `Option<Smell { rate, pos, distance, direction }>`: smelt when the animal is nearer to the source than the reach and within the half-angle of straight downwind from it. `pos` is the source's position.
+- **`Awareness::smell(source, &smell, elapsed, step, &settings)`** adds the smell's rate over `elapsed` seconds and remembers the source's position, as `see` does a sighting.
+- Scent ignores scenery and the target's movement and posture.
+
+**Mine, not asked** (the decision gave the shape in words; these are the numbers behind it):
+- **Longer:** the reach grows in a straight line with wind speed, by `carry` units per unit of speed.
+- **Narrower:** the half-angle runs in a straight line from `PI` in still air to `narrow_half_angle` at `narrow_speed`, and stays there in stronger wind. So the still-air circle and the cone are one shape that changes smoothly with the wind.
+- **Strength:** `rate × factor`, fading in a straight line with distance to nothing at the reach. Inside the cone the angle makes no difference.
+- **The factor scales the strength only,** not the reach or the width. A factor that isn't above 0 is never smelt.
+- **In any wind, nothing is smelt upwind of the cone,** however near. The short circle is for still air only, as decided; it shrinks away as the cone narrows.
+- An animal exactly on the source is inside any cone. The far end of the reach is outside.
+- A `narrow_speed` of 0 narrows the cone fully in any wind at all.
+- Scent is a rate over time, like sight, and may be staggered with `Stagger` in the same way.
+
+Tests: `tests/scent.rs` (not run): the still-air circle; downwind and upwind; reach against wind speed; width against wind speed; the fade; the factor; the source's position and the memory it leaves; settings at their ends; and a long run under the wind helper.
 
 ### Awareness and memory (step 9, M13-Q4 C)
 
@@ -265,7 +288,6 @@ Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a door
 
 ### What M13 has not built, and why
 
-- **Scent and wind** (step 8's second half, M13-Q1): waits for the owner's answer on how wind is modelled and shown.
 - **The demo** (step 15): debug views of cones and alarms need real renders, so it waits until tests may run, and it is the coordinating session's.
 - **The glue crate:** wrapper components and ready-made systems for the ECS are **Open** ("Track G resumes after the ECS merge"). Until then a game calls these functions from its own systems, as the replay does.
 - **Living Minds:** `docs/spec/minds.md` holds 12 of a percept's 32 values for M13's distance, direction, awareness and loudness, and says sight and hearing "come once, from track G's perception module". What M13 offers for them: `Sighting { distance, direction, rate }`, `Heard { distance, direction, level }` and `Awareness::level()`. Which values go in which of the 12 places, and whether `engine-minds` may depend on `engine-behavior`, are not decided, and nothing under `engine/minds*` was changed.
