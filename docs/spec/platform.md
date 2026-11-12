@@ -172,7 +172,7 @@ Mine, not asked (prefs):
 - **Prefs are settings, not state:** `StateHash` doesn't cover them, as it doesn't cover layouts.
 - **Look zones** can't be moved or resized; they mirror.
 
-Not built here (outside these crates, see "Needed elsewhere" in the M2 report): the host reading the window's scale factor and giving it to the viewport (`with_scale_factor`), the host passing its events through the controls, and calling `flush` before each step's frame.
+**The host's half** (built Nov 11 after the owner's answers, `docs/spec/host.md`): `Game::input` passes every event through the game's controls, the runner flushes them before each step, and the window's scale factor reaches `Viewport::point`. The example pages set `touch-action: none` on the canvas.
 
 Tests: `tests/touch.rs` (logic through the `ActionMap`'s frames; what is drawn; hiding and fading; and two 600-step goldens, `golden_hash_of_a_scripted_two_thumb_session` and `golden_hash_of_hiding_and_fading`, placeholders until their first run; points and the 44 point check; the player's prefs, their bytes and editing). Not run.
 
@@ -232,6 +232,6 @@ Tests: `tests/save_slots.rs`. The itch.io embed device test (`docs/device-tests/
 - **Render size:** `render_scale` is the display scale capped at `max_scale`, so the render is crisp at the device pixels it covers but never larger. `render_size()` is at least 1x1. Past the cap, the render is stretched to fill `rect`, as in Meat Grinder.
 - **Coordinates:** `to_logical(x, y)` maps device pixels to logical coordinates (top-left origin, y down). Points on a bar fall outside the view and are not clamped. `length_to_logical` scales lengths, such as wheel deltas. An empty surface maps everything to 0 instead of NaN.
 - **Safe area** (track G, M1): `with_safe_area(surface, SafeArea)` takes the window's unobstructed insets in device pixels from the surface's edges and keeps, in `Viewport::safe` (logical `Insets`), the part reaching into the view past any bar, never more than the view. `safe_rect()` is where UI goes; art fills the view.
-- **Points** (track G, M2 step 5; `DECISIONS.md`, "Track G wave 2: M2 ...", sizes in points): `with_scale_factor(scale_factor)` takes the window's scale factor (device pixels per point: the browser's `devicePixelRatio`, winit's scale factor) and keeps, in `Viewport::point`, how many logical pixels a point is: `scale_factor / display_scale`. It is 1 until the host gives a factor, and stays 1 for a factor that isn't above 0 and finite or for an empty surface. Written test-first; not run. The host doesn't read the scale factor yet (engine-host, outside M2's crates).
+- **Points** (track G, M2 step 5; `DECISIONS.md`, "Track G wave 2: M2 ...", sizes in points): `with_scale_factor(scale_factor)` takes the window's scale factor (device pixels per point: the browser's `devicePixelRatio`, winit's scale factor) and keeps, in `Viewport::point`, how many logical pixels a point is: `scale_factor / display_scale`. It is 1 until the host gives a factor, and stays 1 for a factor that isn't above 0 and finite or for an empty surface. Written test-first; not run. The host reads it each frame and the runner fits it (`docs/spec/host.md`, `Runner::set_scale_factor`).
 
 Tests: `tests/viewport.rs`, including Meat Grinder's `tests/display.test.js` cases, the safe area and points.

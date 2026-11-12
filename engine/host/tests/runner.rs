@@ -482,3 +482,64 @@ fn several_steps_in_one_frame_are_each_flushed() {
         "the release made in the first step reaches the second, in the same frame"
     );
 }
+
+// The window's scale factor (track G, M2: sizes in points; `DECISIONS.md`, 2026-11-11,
+// "Track G, M2 on-screen controls as built"). The host reads winit's scale factor and the
+// runner fits it into the viewport, like the safe area.
+
+#[test]
+fn a_point_is_one_logical_pixel_until_the_host_reports_a_scale_factor() {
+    let (r, _clock) = runner();
+    assert_eq!(r.scale_factor(), None);
+    assert_eq!(r.viewport().point, 1.0);
+}
+
+#[test]
+fn the_scale_factor_reaches_the_games_viewport_and_survives_resizes_and_the_safe_area() {
+    use engine_platform::viewport::SafeArea;
+    let (mut r, _clock) = runner();
+    // 1280x720 shows the 960x540 view at 4/3 device pixels per logical pixel: at 2 device
+    // pixels to the point, a point is 1.5 logical pixels.
+    r.set_scale_factor(2.0);
+    assert_eq!(r.scale_factor(), Some(2.0));
+    assert!((r.viewport().point - 1.5).abs() < 1e-12);
+    r.frame();
+    let drawn = r.game().calls.iter().rev().find_map(|c| match c {
+        Call::Draw { viewport, .. } => Some(*viewport),
+        _ => None,
+    });
+    assert_eq!(drawn.unwrap().point, r.viewport().point);
+    r.resize(1920, 1080);
+    assert_eq!(r.viewport().point, 1.0, "2 device pixels per logical pixel");
+    let notch = SafeArea {
+        left: 88,
+        ..SafeArea::ZERO
+    };
+    r.set_safe_area(notch);
+    assert_eq!(
+        r.viewport(),
+        &fit(FIT, 1920, 1080)
+            .with_safe_area((1920, 1080), notch)
+            .with_scale_factor(2.0)
+    );
+    // A factor that makes no sense leaves a point at one logical pixel.
+    r.set_scale_factor(0.0);
+    assert_eq!(r.viewport().point, 1.0);
+    r.resize(1280, 720);
+    assert_eq!(r.viewport().point, 1.0);
+}
+
+#[test]
+fn a_games_controls_are_sized_in_points_from_the_runners_viewport() {
+    let (mut r, _clock) = thumbs();
+    // 1920x1080 shows the view at 2 device pixels per logical pixel; at 3 to the point, a
+    // point is 1.5 logical pixels, so the 100 point Fire is 150 logical pixels: 300 device
+    // pixels, which is 100 points.
+    r.set_scale_factor(3.0);
+    let viewport = *r.viewport();
+    r.game_mut().controls.set_viewport(&viewport);
+    assert_eq!(
+        r.game().controls.area(0),
+        Some(Area::new(810.0, 390.0, 150.0, 150.0))
+    );
+}

@@ -17,6 +17,8 @@ pub struct Runner<G: Game, C: Clock> {
     viewport: Viewport,
     surface: (u32, u32),
     safe_area: SafeArea,
+    /// The window's scale factor (device pixels per point), once the host has reported it.
+    scale_factor: Option<f64>,
     focused: bool,
     /// The game's audio output, once started (native only, for now).
     #[cfg(not(target_arch = "wasm32"))]
@@ -48,6 +50,7 @@ impl<G: Game, C: Clock> Runner<G, C> {
             viewport,
             surface: (surface_width, surface_height),
             safe_area: SafeArea::ZERO,
+            scale_factor: None,
             focused: true,
             #[cfg(not(target_arch = "wasm32"))]
             audio: None,
@@ -95,9 +98,26 @@ impl<G: Game, C: Clock> Runner<G, C> {
         self.safe_area
     }
 
+    /// The window's scale factor: how many of the surface's device pixels a point is (the
+    /// browser's `devicePixelRatio`, winit's scale factor). It stays through resizes until
+    /// the host reports another, and sets [`Viewport::point`], which sizes on-screen controls
+    /// (track G, M2). Until it is reported, a point is one logical pixel.
+    pub fn set_scale_factor(&mut self, scale_factor: f64) {
+        self.scale_factor = Some(scale_factor);
+        self.refit();
+    }
+
+    pub fn scale_factor(&self) -> Option<f64> {
+        self.scale_factor
+    }
+
     fn refit(&mut self) {
         let (w, h) = self.surface;
-        self.viewport = fit(self.config.fit, w, h).with_safe_area(self.surface, self.safe_area);
+        let fitted = fit(self.config.fit, w, h).with_safe_area(self.surface, self.safe_area);
+        self.viewport = match self.scale_factor {
+            Some(scale_factor) => fitted.with_scale_factor(scale_factor),
+            None => fitted,
+        };
     }
 
     /// One input event: the game passes it to the action map, through its on-screen controls

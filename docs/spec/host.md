@@ -28,14 +28,16 @@ The loop's logic without a window, generic over a `Clock`, so tests run it with 
 - **`handle(InputEvent)`** gives the event to `Game::input`, which by default hands it to the action map, and `resize(w, h)` refits the viewport.
 - **`set_focused(false)`** pauses the `Pacer`, sends `FocusLost` through `Game::input` to the action map (releasing everything, the game's controls too), and tells the game. Frames keep drawing. `set_focused(true)` resumes without catching up and tells the game. Repeats are ignored.
 - **`set_safe_area(SafeArea)`** (track G, M1): the window host reads `Window::safe_area()` each frame (winit sends no event when it changes), scaled like the surface on the web, and the runner keeps it through resizes in the viewport it fits (`Viewport::safe`). The example pages use `viewport-fit=cover` so the page fills the display and the insets apply (`tests/pages.rs`).
+- **`set_scale_factor(f64)`** (track G, M2; `DECISIONS.md`, 2026-11-09, "Track G wave 2: M2 ...": sizes in points): the window host reads `Window::scale_factor()` each frame beside the safe area (device pixels per point: the browser's `devicePixelRatio`), multiplied by the surface's clamp on the web so it is in the surface's pixels, and the runner keeps it through resizes in the viewport it fits (`Viewport::with_scale_factor`, giving `Viewport::point`). Until the host reports one, a point is one logical pixel.
 - **`after_present()`** calls the game's `after_present`.
 
 Mine, not asked (M2 host wiring):
 - **A second optional method, `touch_controls()`,** is how the host reaches controls the game owns, to flush them. The decision names one method (the event hook) and says the host flushes; the host can't flush what it can't reach. The alternative would be a flush hook the game implements itself.
 - **Focus loss goes through the hook** like any event, so the controls let go together with the map.
+- **The scale factor is read every frame,** like the safe area, rather than from winit's scale-factor event; a changed value refits the viewport.
 - **The flush runs before every step,** so with several steps in one frame a release made in one step is in the next step's frame.
 
-Tests: `tests/runner.rs` (the cases from `a_game_is_given_each_event_on_its_way_to_the_map` on are M2's, written first and not run).
+Tests: `tests/runner.rs` (the cases from `a_game_is_given_each_event_on_its_way_to_the_map` on are M2's: the input hook, the flush and the scale factor; written first and not run).
 
 ## Translation (`translate`)
 

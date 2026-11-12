@@ -284,7 +284,8 @@ impl<G: Game> App<G> {
 
     /// Reads the window's safe area each frame (winit sends no event when it changes; on the
     /// web it comes from `env(safe-area-inset-*)`) and gives it to the runner, scaled like
-    /// the surface ([`clamped_surface`]).
+    /// the surface ([`clamped_surface`]). The window's scale factor goes with it (track G,
+    /// M2: on-screen controls are sized in points).
     fn update_safe_area(&mut self) {
         let (Some(window), Some(runner)) = (self.window.as_ref(), self.runner.as_mut()) else {
             return;
@@ -306,6 +307,12 @@ impl<G: Game> App<G> {
         };
         if area != runner.safe_area() {
             runner.set_safe_area(area);
+        }
+        // The scale factor too (device pixels per point), in the surface's pixels, so a point
+        // is the same size on screen when the canvas is clamped.
+        let scale_factor = window.scale_factor() * scale;
+        if runner.scale_factor() != Some(scale_factor) {
+            runner.set_scale_factor(scale_factor);
         }
     }
 
