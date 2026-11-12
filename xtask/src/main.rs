@@ -22,6 +22,7 @@ mod safari;
 pub(crate) use engine_core::sha256;
 mod sheet;
 mod style;
+mod syllables;
 mod test_runner;
 mod tools;
 mod web;
@@ -126,6 +127,8 @@ enum Task {
         manifest: String,
         out: String,
     },
+    /// [`syllables::run`]: cut a sung recipe's kept masters into syllables (3d step 9).
+    AssetCut(syllables::Cut),
     /// [`pack::trait_18`]: checklist trait 18's frame budget (3c-A gate).
     FrameBudget,
     /// [`look_art::run`]: the look test's art, painted and packed.
@@ -157,7 +160,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] | cargo xtask bench-minds [--gpu] [--no-gpu] [--rounds <n>] [--steps <n>] [--save] [--check] [--device <name>] | cargo xtask bench-minds-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] |                    cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask frame-budget | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]] | cargo xtask asset-disclosure <art folder> [--write] | cargo xtask asset-ship-check <art folder>";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] | cargo xtask bench-minds [--gpu] [--no-gpu] [--rounds <n>] [--steps <n>] [--save] [--check] [--device <name>] | cargo xtask bench-minds-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] |                    cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask frame-budget | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]] | cargo xtask asset-disclosure <art folder> [--write] | cargo xtask asset-ship-check <art folder> | cargo xtask asset-cut <art folder> <recipe id> [--bpm <n>] [--beats <n>]";
 
 /// The cargo arguments that run Living Minds' benchmarks: the `minds-bench` crate in release,
 /// with its `gpu` feature if asked, then the benchmark's own arguments.
@@ -274,6 +277,7 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         [task, rest @ ..] if task == "asset-calibrate" => {
             asset::Command::parse_calibrate(rest).map(Task::Asset)
         }
+        [task, rest @ ..] if task == "asset-cut" => syllables::Cut::parse(rest).map(Task::AssetCut),
         [task] if task == "gi-reference" => Ok(Task::GiReference { only: None }),
         [task, flag, name] if task == "gi-reference" && flag == "--only" => Ok(Task::GiReference {
             only: Some(name.clone()),
@@ -1045,6 +1049,18 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(Task::AssetCut(cut)) => match syllables::run(&cut) {
+            Ok(lines) => {
+                for line in lines {
+                    eprintln!("{line}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("FAILED: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(Task::PackAtlas { manifest, out }) => {
             match pack::run(std::path::Path::new(&manifest), std::path::Path::new(&out)) {
                 Ok(files) => {
