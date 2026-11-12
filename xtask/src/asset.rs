@@ -1126,6 +1126,39 @@ pub fn code_asset_findings(art: &Art, loaded: &Loaded) -> Vec<String> {
     findings
 }
 
+/// `asset-ship-check`: the gate a game's packaging calls before its art ships. Everything
+/// `asset-check` would fail on stops it, and so does everything `code_asset_findings` lists,
+/// which `asset-check` only notes (`DECISIONS.md`, 2026-11-10, Q35; 2026-11-12, "Track G, M15
+/// checking code-drawn assets"). When nothing stops it, the disclosure draft is written beside the
+/// art, `disclosure.draft.md`, for the owner to edit and approve before release.
+pub fn ship_check(art: &Art) -> Result<String, String> {
+    let mut stops = check(art, None);
+    if stops.is_empty() {
+        let loaded = load(art).map_err(|problems| problems.join("\n"))?;
+        stops.extend(code_asset_findings(art, &loaded));
+    }
+    if !stops.is_empty() {
+        return Err(format!(
+            "{}\n{} thing(s) stop this art from shipping.",
+            stops.join("\n"),
+            stops.len()
+        ));
+    }
+    let loaded = load(art).map_err(|problems| problems.join("\n"))?;
+    let masters = loaded.keepers.len() + loaded.sound_keepers.len();
+    let coded = loaded
+        .recipes
+        .iter()
+        .filter(|(_, r)| r.code().is_some())
+        .count();
+    disclosure(art, true)?;
+    Ok(format!(
+        "{}: ready to ship: {masters} master(s), {coded} code-drawn asset(s). The disclosure draft is {}: the owner edits and approves it before release.",
+        art.root.display(),
+        art.root.join("disclosure.draft.md").display()
+    ))
+}
+
 /// `asset-disclosure`: the draft of the stores' AI disclosure, from the logs of the recipes whose
 /// masters ship (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q37). It
 /// is for the owner to edit and approve. With `write` it is also written to
@@ -2169,6 +2202,8 @@ pub enum Command {
     Sheet { art: PathBuf, port: u16, open: bool },
     /// `asset-critic <art> [<recipe id>]`
     Critic { art: PathBuf, id: Option<String> },
+    /// `asset-ship-check <art>`
+    ShipCheck { art: PathBuf },
 }
 
 /// Reads `--flag value` pairs, each flag one of `allowed` and given at most once.
@@ -2221,6 +2256,14 @@ impl Command {
             comfy_root: flag(&found, "--comfy-root").map(PathBuf::from),
             exemplars: flag(&found, "--exemplars").map(PathBuf::from),
         })
+    }
+
+    /// Reads what follows `asset-ship-check` on the command line.
+    pub fn parse_ship_check(args: &[String]) -> Result<Command, String> {
+        match args {
+            [art] => Ok(Command::ShipCheck { art: art.into() }),
+            _ => Err("asset-ship-check takes the art folder".into()),
+        }
     }
 
     /// Reads what follows `asset-disclosure` on the command line.
@@ -2412,6 +2455,7 @@ impl Command {
                 ))
             }
             Command::Disclosure { art, write } => disclosure(&Art::new(art), *write),
+            Command::ShipCheck { art } => ship_check(&Art::new(art)),
             Command::Calibrate {
                 art,
                 write,
@@ -4966,5 +5010,56 @@ loudness = {{ value = [-24.0, -16.0], status = \"approved\", check = \"sound\" }
             ),
             "{notes:#?}"
         );
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // The ship gate (`DECISIONS.md`, 2026-11-10, Q35: a shipped model asset with no log or no
+    // owner pick fails packaging; 2026-11-12, "Track G, M15 checking code-drawn assets": what
+    // asset-check notes about code-drawn assets, packaging refuses).
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn art_ships_only_when_nothing_stops_it() {
+        // The test-lamp is drawn in code and has no log yet: noted by asset-check, refused here.
+        let art = art("ship-code");
+        let error = ship_check(&art).unwrap_err();
+        assert!(
+            error.contains("`test-lamp` is drawn in code and has no log yet"),
+            "{error}"
+        );
+        assert!(
+            error.ends_with("1 thing(s) stop this art from shipping."),
+            "{error}"
+        );
+        assert!(!art.root.join("disclosure.draft.md").exists());
+        // Without it, the folder ships: a kept master, and the disclosure draft written beside
+        // the art for the owner to edit and approve.
+        std::fs::remove_file(art.recipes().join("prop/test-lamp.recipe.toml")).unwrap();
+        put(&art, "masters/prop/test-bottle-1.png", VIEW_PNG);
+        put(
+            &art,
+            "masters/prop/test-bottle.prov.toml",
+            kept_log(BOTTLE, VIEW_PNG, "test-bottle-1.png").as_bytes(),
+        );
+        let said = ship_check(&art).unwrap();
+        assert!(
+            said.contains("ready to ship: 1 master(s), 0 code-drawn asset(s)"),
+            "{said}"
+        );
+        assert!(art.root.join("disclosure.draft.md").is_file());
+        // A master copied in by hand stops it, as it stops every command.
+        put(&art, "masters/prop/test-bottle-2.png", VIEW_PNG);
+        let error = ship_check(&art).unwrap_err();
+        assert!(error.contains("test-bottle-2.png"), "{error}");
+    }
+
+    #[test]
+    fn asset_ship_check_reads_its_folder() {
+        assert_eq!(
+            Command::parse_ship_check(&["art".to_owned()]),
+            Ok(Command::ShipCheck { art: "art".into() })
+        );
+        assert!(Command::parse_ship_check(&[]).is_err());
+        assert!(Command::parse_ship_check(&["a".to_owned(), "b".to_owned()]).is_err());
     }
 }
