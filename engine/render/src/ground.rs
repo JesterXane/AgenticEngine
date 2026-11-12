@@ -17,7 +17,7 @@
 //!
 //! **GI** (M5-Q12 B): the floor-plan domain's light read per pixel at the floor point is the GI
 //! session's work, after 3b-GI is code complete. Its place is marked `GROUND_GI_HOOK` in
-//! [`GROUND_SHADER`]. Until then the ground is lit as a sprite in its group is: its layer's ambient
+//! `GROUND_SHADER`. Until then the ground is lit as a sprite in its group is: its layer's ambient
 //! and whatever its group's light buffer holds at the pixel.
 
 use crate::color::Color;
@@ -335,4 +335,172 @@ pub(crate) fn instance(
         previous,
         current,
     })
+}
+
+/// The ground's shader, before `LIGHT_SHADER`, `FOG_SHADER` and `VELOCITY_SHADER` (in the
+/// renderer). A quad over the pass's whole viewport; each pixel's ray from the eye, by
+/// [`View::ray`]'s formulas, meets the plane, and the floor point samples the texture with explicit
+/// gradients of the unwrapped coordinates, so a tile's seam picks the right mip level. The
+/// rectangle's edges are smoothed over a pixel. The light, then the fog: the layer's amount at the
+/// plane's height or the depth's at the pixel's view depth, whichever is larger (as
+/// [`Fog::at_depth`] raises a sprite's).
+pub(crate) const GROUND_SHADER: &str = r#"
+struct Globals { viewport: vec2<f32>, ramp_rows: f32, light: f32, up: vec2<f32>, pad: vec2<f32> };
+@group(0) @binding(0) var<uniform> globals: Globals;
+@group(1) @binding(0) var ground_texture: texture_2d<f32>;
+@group(1) @binding(1) var ground_sampler: sampler;
+
+struct Instance {
+    @location(0) eye: vec4<f32>,
+    @location(1) look: vec4<f32>,
+    @location(2) roll: vec4<f32>,
+    @location(3) area: vec4<f32>,
+    @location(4) tint: vec4<f32>,
+    @location(5) fog: vec4<f32>,
+    @location(6) fog_depth: vec4<f32>,
+    @location(7) light: vec4<f32>,
+    @location(8) previous_eye: vec4<f32>,
+    @location(9) previous_look: vec4<f32>,
+    @location(10) current_eye: vec4<f32>,
+    @location(11) current_look: vec4<f32>,
+    @location(12) more: vec4<f32>,
+};
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) logical: vec2<f32>,
+    @location(1) @interpolate(flat) eye: vec4<f32>,
+    @location(2) @interpolate(flat) look: vec4<f32>,
+    @location(3) @interpolate(flat) roll: vec4<f32>,
+    @location(4) @interpolate(flat) area: vec4<f32>,
+    @location(5) @interpolate(flat) tint: vec4<f32>,
+    @location(6) @interpolate(flat) fog: vec4<f32>,
+    @location(7) @interpolate(flat) fog_depth: vec4<f32>,
+    @location(8) @interpolate(flat) light: vec4<f32>,
+    @location(9) @interpolate(flat) previous_eye: vec4<f32>,
+    @location(10) @interpolate(flat) previous_look: vec4<f32>,
+    @location(11) @interpolate(flat) current_eye: vec4<f32>,
+    @location(12) @interpolate(flat) current_look: vec4<f32>,
+    @location(13) @interpolate(flat) more: vec4<f32>,
+};
+
+@vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
+    // A triangle strip over the pass's whole viewport: (0, 0), (1, 0), (0, 1), (1, 1).
+    let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
+    var out: Out;
+    out.position = vec4(corner.x * 2.0 - 1.0, 1.0 - corner.y * 2.0, 0.0, 1.0);
+    out.logical = corner * globals.viewport;
+    out.eye = i.eye;
+    out.look = i.look;
+    out.roll = i.roll;
+    out.area = i.area;
+    out.tint = i.tint;
+    out.fog = i.fog;
+    out.fog_depth = i.fog_depth;
+    out.light = i.light;
+    out.previous_eye = i.previous_eye;
+    out.previous_look = i.previous_look;
+    out.current_eye = i.current_eye;
+    out.current_look = i.current_look;
+    out.more = i.more;
+    return out;
+}
+
+// Where this pixel's ray meets the plane, as View::ray finds the ray: (x, depth, view depth), the
+// view depth at most 0 where it doesn't. The view's middle is the pass's, a guard band included
+// (it grows the viewport by the same margin on every side).
+fn ground_hit(in: Out) -> vec3<f32> {
+    let f = in.eye.w;
+    let o = in.logical - globals.viewport * 0.5;
+    let rc = in.roll.x;
+    let rs = in.roll.y;
+    let x = rc * o.x - rs * o.y;
+    let y = rs * o.x + rc * o.y;
+    let across = x / f;
+    let down = (y - f * in.look.z) / f;
+    let s = in.look.x;
+    let c = in.look.y;
+    let t = select(-1.0, (in.look.w - in.eye.y) / down, abs(down) > 1e-7);
+    return vec3(in.eye.x + (across * c + s) * t, in.eye.z + (c - across * s) * t, t);
+}
+
+// Where world point p (x, y, depth) is drawn by an eye at one step, from the view's middle, and
+// its view depth, as View::project does.
+fn ground_project(eye: vec4<f32>, look: vec4<f32>, roll_sin: f32, p: vec3<f32>) -> vec3<f32> {
+    let dx = p.x - eye.x;
+    let dz = p.z - eye.z;
+    let across = dx * look.y - dz * look.x;
+    let ahead = dx * look.x + dz * look.y;
+    let x = eye.w * across / ahead;
+    let y = eye.w * (p.y - eye.y) / ahead + eye.w * look.z;
+    let rc = look.w;
+    return vec3(rc * x + roll_sin * y, -roll_sin * x + rc * y, ahead);
+}
+
+// The ground's lit and fogged colour at this pixel, transparent off it. Taken in uniform control
+// flow (it uses derivatives).
+fn ground_color(in: Out) -> vec4<f32> {
+    let hit = ground_hit(in);
+    let found = hit.z > 0.0;
+    let at = select(vec2(0.0), hit.xy, found);
+    // The texture's top-left at the rectangle's far-left corner, a tile a repeat.
+    let uv = vec2((at.x - in.area.x) / in.more.z, (in.area.w - at.y) / in.more.w);
+    let inside = min(min(at.x - in.area.x, in.area.z - at.x), min(at.y - in.area.y, in.area.w - at.y));
+    let edge = select(-1.0, inside, found);
+    let width = fwidth(edge);
+    let texel = textureSampleGrad(ground_texture, ground_sampler, uv, dpdx(uv), dpdy(uv));
+    let cover = select(0.0, clamp(edge / max(width, 1e-6) + 0.5, 0.0, 1.0), found);
+    let color = texel * in.tint * cover;
+    // GROUND_GI_HOOK: the floor-plan domain's light at (at.x, at.y), read per pixel (M5-Q12 B;
+    // the GI session's work, after 3b-GI is code complete). Until then, lit as a sprite in its
+    // group is.
+    let shaded = lit(color, in.light, in.position);
+    let depth = hit.z + in.roll.z;
+    let span = in.fog_depth.y - in.fog_depth.x;
+    let k = select(0.0, clamp((depth - in.fog_depth.x) / span, 0.0, 1.0), span != 0.0);
+    let amount = max(in.roll.w, mix(in.fog_depth.z, in.fog_depth.w, k));
+    return fogged(shaded, in.fog, vec4(0.0, 0.0, amount, amount), 0.0, in.light, in.position);
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4<f32> {
+    let c = ground_color(in);
+    if c.a <= 0.0 {
+        discard;
+    }
+    return c;
+}
+
+// With its motion: where its floor point was drawn at the previous step against the current one.
+@fragment fn fs_velocity(in: Out) -> WithVelocity {
+    let c = ground_color(in);
+    if c.a <= 0.0 {
+        discard;
+    }
+    let hit = ground_hit(in);
+    let p = vec3(hit.x, in.look.w, hit.y);
+    let before = ground_project(in.previous_eye, in.previous_look, in.more.x, p);
+    let after = ground_project(in.current_eye, in.current_look, in.more.y, p);
+    let moved = select(vec2(0.0), after.xy - before.xy, before.z > 0.0 && after.z > 0.0);
+    return with_velocity(c, moved);
+}
+
+// The overdraw view's count, where the ground draws.
+@fragment fn fs_count(in: Out) -> @location(0) vec4<f32> {
+    if ground_color(in).a <= 0.0 {
+        discard;
+    }
+    return vec4<f32>(1.0 / 32.0);
+}
+"#;
+
+/// The renderer's ground textures and this frame's ground instances on the GPU
+/// ([`crate::renderer::Renderer::add_ground_texture`]).
+#[derive(Default)]
+pub(crate) struct GroundGpu {
+    /// Each texture and its bind group (the texture and [`GroundGpu::sampler`]).
+    pub(crate) textures:
+        std::collections::HashMap<GroundTextureId, (wgpu::Texture, wgpu::BindGroup)>,
+    /// Trilinear, repeating, with up to 16× anisotropic filtering where the device has it; made
+    /// with the first texture.
+    pub(crate) sampler: Option<wgpu::Sampler>,
+    pub(crate) instances: Option<wgpu::Buffer>,
 }

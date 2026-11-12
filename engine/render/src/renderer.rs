@@ -5266,6 +5266,11 @@ enum Kind {
     Glints,
     VelGlints,
     CountGlints,
+    /// The projective ground and its velocity and count kinds (track G, M5 step 6,
+    /// [`crate::ground`]); made only once a frame draws a ground.
+    Ground,
+    VelGround,
+    CountGround,
     /// A GI debug view in place of a group's items: a target as it is, or the distance field.
     GiView,
     GiFieldView,
@@ -6120,6 +6125,8 @@ struct Resources<'a> {
     glint_instances: &'a wgpu::Buffer,
     particle_pages: &'a HashMap<u32, wgpu::BindGroup>,
     particle_dots: &'a wgpu::BindGroup,
+    /// The projective grounds' textures and instances (track G, M5 step 6).
+    ground: &'a crate::ground::GroundGpu,
 }
 
 /// A pass's pipelines (`format`, `samples`), its globals slot, and either the light buffer its
@@ -6187,6 +6194,9 @@ impl Resources<'_> {
                         | Kind::Glints
                         | Kind::VelGlints
                         | Kind::CountGlints
+                        | Kind::Ground
+                        | Kind::VelGround
+                        | Kind::CountGround
                 );
                 if let (Some(light), true) = (setup.light, reads_light) {
                     pass.set_bind_group(2, light, &[]);
@@ -6215,12 +6225,14 @@ impl Resources<'_> {
             (true, _, Kind::Rays) => Kind::CountRays,
             (true, _, Kind::Particles) => Kind::CountParticles,
             (true, _, Kind::Glints) => Kind::CountGlints,
+            (true, _, Kind::Ground) => Kind::CountGround,
             (_, true, Kind::Sprites) => Kind::VelSprites,
             (_, true, Kind::Meshes) => Kind::VelMeshes,
             (_, true, Kind::Text) => Kind::VelText,
             (_, true, Kind::Rays) => Kind::VelRays,
             (_, true, Kind::Particles) => Kind::VelParticles,
             (_, true, Kind::Glints) => Kind::VelGlints,
+            (_, true, Kind::Ground) => Kind::VelGround,
             (_, _, kind) => kind,
         };
         let gi = |kind: Kind| match (setup.gi, kind) {
@@ -6424,8 +6436,28 @@ impl Resources<'_> {
                     pass.set_vertex_buffer(0, slice);
                     pass.draw(0..4, 0..count);
                 }
-                // The projective ground (track G, M5 step 6): its pipeline comes in the next change.
-                Source::Ground(_) => {}
+                // The projective ground (track G, M5 step 6): a quad over the pass, its texture
+                // bound beside the globals and the light buffer. Not a light; a texture that isn't
+                // added draws nothing.
+                Source::Ground(id) => {
+                    let kind = moving(Kind::Ground);
+                    let made = self
+                        .pipelines
+                        .contains_key(&(kind, setup.format, setup.samples));
+                    if let (true, true, Some((_, texture)), Some(instances)) = (
+                        items,
+                        made,
+                        self.ground.textures.get(&id),
+                        self.ground.instances.as_ref(),
+                    ) {
+                        bind(pass, kind);
+                        pass.set_bind_group(1, texture, &[]);
+                        let stride = crate::ground::GROUND_INSTANCE_BYTES;
+                        let slice = instance_slice(instances, &draw.instances, stride);
+                        pass.set_vertex_buffer(0, slice);
+                        pass.draw(0..4, 0..count);
+                    }
+                }
             }
             timer.end_in_pass(pass, query);
         }
@@ -6568,6 +6600,8 @@ pub struct Renderer {
     particle_pages: HashMap<u32, wgpu::BindGroup>,
     glint_instances: Option<wgpu::Buffer>,
     particle_dots: Option<wgpu::BindGroup>,
+    /// Projective grounds' textures and instances (track G, M5 step 6).
+    ground: crate::ground::GroundGpu,
     hdr: bool,
     /// HDR display output's levels, when on: the output target is then `HDR_OUTPUT_FORMAT`.
     hdr_output: Option<Levels>,
@@ -7133,6 +7167,7 @@ impl Renderer {
             particle_slots: Vec::new(),
             glint_instances: None,
             particle_pages: HashMap::new(),
+            ground: crate::ground::GroundGpu::default(),
             particle_dots: None,
             hdr: hdr_support(gpu, samples).is_ok(),
             hdr_output: None,
@@ -7314,6 +7349,11 @@ impl Renderer {
         let glint_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4
         ];
+        let ground_attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+            5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4,
+            10 => Float32x4, 11 => Float32x4, 12 => Float32x4
+        ];
         let water_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
             5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4
@@ -7425,6 +7465,7 @@ impl Renderer {
             Kind::CountRays => (Kind::Rays, true),
             Kind::CountParticles => (Kind::Particles, true),
             Kind::CountGlints => (Kind::Glints, true),
+            Kind::CountGround => (Kind::Ground, true),
             other => (other, false),
         };
         let (kind, velocity) = match kind {
@@ -7435,6 +7476,7 @@ impl Renderer {
             Kind::VelHalos => (Kind::Halos, true),
             Kind::VelParticles => (Kind::Particles, true),
             Kind::VelGlints => (Kind::Glints, true),
+            Kind::VelGround => (Kind::Ground, true),
             other => (other, false),
         };
         let requested = match (velocity, kind) {
@@ -7444,6 +7486,7 @@ impl Renderer {
             (true, Kind::Halos) => Kind::VelHalos,
             (true, Kind::Particles) => Kind::VelParticles,
             (true, Kind::Glints) => Kind::VelGlints,
+            (true, Kind::Ground) => Kind::VelGround,
             (true, _) => Kind::VelRays,
             (false, other) => other,
         };
@@ -7490,6 +7533,10 @@ impl Renderer {
             Kind::Glints => format!(
                 "{}{LIGHT_SHADER}{VELOCITY_SHADER}{COUNT_FS}",
                 glint_shader()
+            ),
+            Kind::Ground => format!(
+                "{}{LIGHT_SHADER}{FOG_SHADER}{VELOCITY_SHADER}",
+                crate::ground::GROUND_SHADER
             ),
             Kind::Heat => format!("{OFFSCREEN_SHADER}{}", heat_fs()),
             Kind::MotionTiles => format!("{OFFSCREEN_SHADER}{}", motion_max_fs(MOTION_TILE, 0)),
@@ -7539,7 +7586,9 @@ impl Renderer {
             | Kind::CountParticles
             | Kind::GiParticles(_)
             | Kind::VelGlints
-            | Kind::CountGlints => {
+            | Kind::CountGlints
+            | Kind::VelGround
+            | Kind::CountGround => {
                 unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::Over => format!("{OFFSCREEN_SHADER}{COMPOSITE_FS}"),
@@ -7888,6 +7937,21 @@ impl Renderer {
                 blend: over,
                 samples,
             },
+            Kind::Ground => PipelineDesc {
+                label: "ground",
+                entry: "fs",
+                format,
+                source: &source,
+                layouts: &item_layouts(&self.page_layout),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: crate::ground::GROUND_INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &ground_attributes,
+                })],
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                blend: over,
+                samples,
+            },
             Kind::Particles => PipelineDesc {
                 label: "particles",
                 entry: "fs",
@@ -7948,7 +8012,9 @@ impl Renderer {
             | Kind::CountParticles
             | Kind::GiParticles(_)
             | Kind::VelGlints
-            | Kind::CountGlints => {
+            | Kind::CountGlints
+            | Kind::VelGround
+            | Kind::CountGround => {
                 unreachable!("six-way, velocity, count and GI kinds map to their base kinds")
             }
             Kind::DistortProcedural | Kind::DistortTexture => PipelineDesc {
@@ -8353,6 +8419,91 @@ impl Renderer {
             create_pipeline(gpu, desc)
         };
         self.pipelines.insert((key, format, samples), pipeline);
+    }
+
+    /// The projective ground's pipelines (track G, M5 step 6) for every format and sample count
+    /// sprites have them for, with velocity where sprites have it: a ground draws in any pass a
+    /// sprite does.
+    fn ground_pipelines(&mut self, gpu: &Gpu) {
+        let wanted: Vec<(Kind, wgpu::TextureFormat, u32)> = self
+            .pipelines
+            .keys()
+            .filter_map(|&(kind, format, samples)| match kind {
+                Kind::Sprites => Some((Kind::Ground, format, samples)),
+                Kind::VelSprites => Some((Kind::VelGround, format, samples)),
+                _ => None,
+            })
+            .collect();
+        for (kind, format, samples) in wanted {
+            self.pipeline(gpu, kind, format, samples);
+        }
+    }
+
+    /// Adds a ground texture (track G, M5 step 6, [`crate::ground`]) for grounds to draw with:
+    /// `image` premultiplied and uploaded as an atlas page is (sRGB), with every mip level down to
+    /// one texel, each the average of the 2×2 texels above it in linear light. It is sampled
+    /// trilinearly with up to 16× anisotropic filtering where the device has it, and repeats at
+    /// its edges. Fails if the id is taken or the image is bigger than the device's textures.
+    pub fn add_ground_texture(
+        &mut self,
+        gpu: &Gpu,
+        id: crate::ground::GroundTextureId,
+        image: &crate::image::Image,
+    ) -> Result<(), String> {
+        if self.ground.textures.contains_key(&id) {
+            return Err(format!("{id:?} is already added"));
+        }
+        let (width, height) = image.size();
+        let limit = gpu.device.limits().max_texture_dimension_2d;
+        if width > limit || height > limit {
+            return Err(format!(
+                "a ground texture of {width}×{height} is bigger than this device's {limit}"
+            ));
+        }
+        let rgba: Vec<u8> = image
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| crate::image::premultiply(*p))
+            .collect();
+        let levels = u32::BITS - width.max(height).leading_zeros();
+        let texture = self.upload_texture(gpu, &rgba, (width, height), levels, TARGET_FORMAT);
+        let sampler = self.ground.sampler.get_or_insert_with(|| {
+            gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("ground textures"),
+                address_mode_u: wgpu::AddressMode::Repeat,
+                address_mode_v: wgpu::AddressMode::Repeat,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                anisotropy_clamp: 16,
+                ..Default::default()
+            })
+        });
+        let view = texture.create_view(&Default::default());
+        let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ground texture"),
+            layout: &self.page_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        self.ground.textures.insert(id, (texture, bind));
+        Ok(())
+    }
+
+    /// Frees a ground texture; grounds on it draw nothing until it is added again. False if it
+    /// wasn't added.
+    pub fn remove_ground_texture(&mut self, id: crate::ground::GroundTextureId) -> bool {
+        self.ground.textures.remove(&id).is_some()
     }
 
     /// The largest page this device takes: natively its own limit; on the web [`MAX_PAGE`], or less if the device's textures are
@@ -9335,7 +9486,13 @@ impl Renderer {
             + self.page_alpha.iter().map(wgpu::Buffer::size).sum::<u64>();
         GpuMemory {
             targets: self.target_memory(),
-            atlases: pages(&mut self.pages.iter().flatten()),
+            atlases: pages(&mut self.pages.iter().flatten())
+                + self
+                    .ground
+                    .textures
+                    .values()
+                    .map(|(t, _)| crate::gpu::texture_bytes(t))
+                    .sum::<u64>(),
             fonts: pages(&mut self.font_pages.iter()),
             luts: self.luts.values().map(view).sum(),
             ramps: crate::gpu::texture_bytes(&self.ramps.texture),
@@ -9346,6 +9503,7 @@ impl Renderer {
                 + buffer(&self.ray_instances)
                 + buffer(&self.distortion_instances)
                 + buffer(&self.water_instances)
+                + buffer(&self.ground.instances)
                 + self
                     .gi_inputs
                     .iter()
@@ -11491,6 +11649,11 @@ impl Renderer {
             msaa_used.push((output_format, target.size));
         }
         self.msaa.retain(|key, _| msaa_used.contains(key));
+        // The projective ground's pipelines (track G, M5 step 6), only once a frame draws one:
+        // wherever this frame's sprites can draw, with velocity where theirs has it.
+        if !batches.ground_instances.is_empty() {
+            self.ground_pipelines(gpu);
+        }
 
         let resources = Resources {
             pipelines: &self.pipelines,
@@ -11510,6 +11673,7 @@ impl Renderer {
             particle_rows: &self.particle_rows.as_ref().unwrap().1,
             particle_slots: &self.particle_slots,
             glint_instances: self.glint_instances.as_ref().unwrap(),
+            ground: &self.ground,
             particle_pages: &self.particle_pages,
             particle_dots: self.particle_dots.as_ref().unwrap(),
         };
@@ -12854,6 +13018,12 @@ impl Renderer {
         }
         let stride = crate::glint::GLINT_INSTANCE_BYTES;
         upload_instances(gpu, &mut self.glint_instances, &bytes, stride);
+        let mut bytes = Vec::new();
+        for instance in &batches.ground_instances {
+            instance.write(&mut bytes);
+        }
+        let stride = crate::ground::GROUND_INSTANCE_BYTES;
+        upload_instances(gpu, &mut self.ground.instances, &bytes, stride);
         self.particle_art(gpu, batches);
         let mut bytes = Vec::new();
         for instance in &batches.distortion_instances {
@@ -12963,6 +13133,9 @@ impl Renderer {
         for kind in COUNT_KINDS {
             self.pipeline(gpu, kind, COUNT_FORMAT, 1);
         }
+        if !batches.ground_instances.is_empty() {
+            self.pipeline(gpu, Kind::CountGround, COUNT_FORMAT, 1);
+        }
         self.pipeline(gpu, Kind::Heat, TARGET_FORMAT, 1);
 
         let resources = Resources {
@@ -12983,6 +13156,7 @@ impl Renderer {
             particle_rows: &self.particle_rows.as_ref().unwrap().1,
             particle_slots: &self.particle_slots,
             glint_instances: self.glint_instances.as_ref().unwrap(),
+            ground: &self.ground,
             particle_pages: &self.particle_pages,
             particle_dots: self.particle_dots.as_ref().unwrap(),
         };
