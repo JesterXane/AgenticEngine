@@ -94,6 +94,7 @@ pub fn drop() -> Emitter {
         spawn: Spawn::Line { length: 140.0 },
         velocity: (15.0, 120.0),
         speed_spread: 0.2,
+        streak: 0.02,
         gravity: (0.0, 200.0),
         size: (4.0, 3.0),
         color: (blue, Color::linear(0.1, 0.15, 0.3, 1.0)),
@@ -119,7 +120,7 @@ pub fn splash() -> Emitter {
         spread: 1.0,
         speed_spread: 0.4,
         gravity: (0.0, 200.0),
-        size: (2.0, 1.5),
+        size: (3.0, 2.0),
         color: (pale, pale),
         glow: true,
         burst: Some(Burst {
@@ -155,7 +156,7 @@ pub fn swipe() -> Trail {
 }
 
 /// Where the smoke rises from (`DECISIONS.md`, "3c step 5, ribbons, trails and smears").
-pub const SMOKE: (f64, f64) = (390.0, 250.0);
+pub const SMOKE: (f64, f64) = (330.0, 250.0);
 
 /// Comet tails: the shells' own particles (same seed and settings), each drawing its path over
 /// the last 0.3 s as a trail that thins and fades.
@@ -182,14 +183,14 @@ pub fn smoke() -> Emitter {
     Emitter {
         velocity: (0.0, -45.0),
         spread: 0.06,
-        gravity: (14.0, 0.0),
+        gravity: (8.0, 0.0),
         size: (2.0, 2.0),
-        color: (grey, Color::linear(0.05, 0.05, 0.06, 0.2)),
+        color: (grey, Color::linear(0.05, 0.05, 0.06, 0.0)),
         glow: true,
         ribbon: Some(Ribbon {
             kind: RibbonKind::Rope,
             width: (2.0, 9.0),
-            fade: 0.5,
+            fade: 0.8,
             texture: RibbonTexture::Stretch,
         }),
         ..Emitter::new(0x5eed_0006, 12.0, 4.0)
@@ -273,6 +274,7 @@ pub fn scene(time: f64) -> (Scene, [NodeId; 7], NodeId) {
         scene.set_time(at);
         scene.set_transform(b, blade_at(at));
     }
+    scene.add(Pass::World, None, -1, ground_visual(), ground_at(LAUNCH.1));
     (scene, [s, k, e, d, p, t, m], b)
 }
 
@@ -283,7 +285,7 @@ pub const WALL: MeshId = MeshId(1);
 pub fn wall() -> Shape {
     Shape {
         parts: vec![Part::fill(
-            Path::rect(-50.0, -50.0, 600.0, 400.0),
+            Path::rect(WALL_RECT.0, WALL_RECT.1, WALL_RECT.2, WALL_RECT.3),
             Paint::Solid(Color::linear(0.5, 0.5, 0.5, 1.0)),
         )],
         pen: None,
@@ -392,7 +394,11 @@ pub fn spectacle_scene(time: f64) -> Scene {
         &mut scene,
         Place::world((120.0, 160.0), 0),
         BLAST_AT,
-        &Explosion::default(),
+        // Its floor is the ground the other presets stand on (y 250).
+        &Explosion {
+            floor: Some(90.0),
+            ..Explosion::default()
+        },
     );
     impact(
         &mut scene,
@@ -407,11 +413,7 @@ pub fn spectacle_scene(time: f64) -> Scene {
     );
     let start = time - 0.5;
     scene.teleport_time(start);
-    let orb = magic(
-        &mut scene,
-        Place::world((0.0, 0.0), 1),
-        &Magic::default(),
-    );
+    let orb = magic(&mut scene, Place::world((0.0, 0.0), 1), &Magic::default());
     scene.teleport(orb.nodes[0], orb_at(start));
     for step in 1..=30 {
         let at = start + step as f64 / 60.0;
@@ -419,5 +421,37 @@ pub fn spectacle_scene(time: f64) -> Scene {
         scene.set_time(at);
         scene.set_transform(orb.nodes[0], orb_at(at));
     }
+    scene.add(Pass::World, None, -1, ground_visual(), ground_at(250.0));
     scene
+}
+
+/// The lit wall's rectangle in world units (left, top, width, height): bounded, with dark around
+/// it, so a node flash shows on it alone and a shake shows against its edges.
+pub const WALL_RECT: (f32, f32, f32, f32) = (40.0, 30.0, 400.0, 230.0);
+
+/// The ground's mesh ([`ground`]): the renderer must have it to draw the scenes' ground.
+pub const GROUND: MeshId = MeshId(2);
+
+/// A dark ground strip, its top edge at the node's origin, wider than the view.
+pub fn ground() -> Shape {
+    Shape {
+        parts: vec![Part::fill(
+            Path::rect(-50.0, 0.0, 600.0, 60.0),
+            Paint::Solid(Color::linear(0.08, 0.06, 0.05, 1.0)),
+        )],
+        pen: None,
+    }
+}
+
+fn ground_visual() -> Visual {
+    Visual::Mesh {
+        mesh: GROUND,
+        tint: Color::WHITE,
+    }
+}
+
+/// The ground's node place for a floor at `y`: its top edge a hair below, so particles lying on
+/// the floor are drawn over the floor line, not into the strip.
+pub fn ground_at(y: f64) -> Transform {
+    Transform::at(0.0, y + 1.0)
 }

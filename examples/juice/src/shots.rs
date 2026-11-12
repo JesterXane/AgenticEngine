@@ -99,6 +99,7 @@ fn run() -> Result<(), String> {
     let gpu = device()?;
     println!("rendering on {}", gpu.adapter.get_info().name);
     let mut renderer = Renderer::with_samples(&gpu, 4)?;
+    renderer.add_shape(&gpu, juice::GROUND, juice::ground())?;
     let size = ((VIEW.0 * SCALE) as u32, (VIEW.1 * SCALE) as u32);
     let target = Target::new(&gpu, size);
     let chains = chains();
@@ -147,8 +148,11 @@ fn run() -> Result<(), String> {
                 let Some(p) = particle_in(chain, levels, slot, time) else {
                     continue;
                 };
-                // A splat reaches half its length from its middle.
-                let reach = p.splat.map_or(p.size, |s| s.extent(p.size).0);
+                // A splat or a streak reaches half its length from its middle.
+                let speed = (p.velocity.0 * p.velocity.0 + p.velocity.1 * p.velocity.1).sqrt();
+                let reach = p
+                    .splat
+                    .map_or(p.size + speed * chain[0].streak, |s| s.extent(p.size).0);
                 let at = device(p.position);
                 let bright = p.color.r.max(p.color.g).max(p.color.b);
                 shapes.push(Shape {
@@ -272,11 +276,16 @@ fn run() -> Result<(), String> {
                 y + (juice::CAMPFIRE.1 + l.position.1) * SCALE * k,
             )
         });
-        // Measured in a square about the CPU's centre that fits in the image, so the image's
-        // edges cut the light evenly.
-        let reach = cpu
-            .0
-            .min(cpu.1)
+        // Measured in a square about the CPU's centre that fits on the wall, so its edges cut the
+        // light evenly (off the wall there is nothing for the light to show on).
+        let (wx, wy, ww, wh) = juice::WALL_RECT;
+        let (left, top) = (wx as f64 * SCALE, wy as f64 * SCALE);
+        let (right, bottom) = (left + ww as f64 * SCALE, top + wh as f64 * SCALE);
+        let reach = (cpu.0 - left)
+            .min(cpu.1 - top)
+            .min(right - cpu.0)
+            .min(bottom - cpu.1)
+            .min(cpu.0)
             .min(w as f64 - cpu.0)
             .min(h as f64 - cpu.1)
             .floor();
@@ -379,6 +388,13 @@ fn run() -> Result<(), String> {
             ("shake", 3),
         ] {
             let (mut scene, [wall, _]) = juice::fire_scene(time, true);
+            // The fire on the ground (its base at y 200).
+            let ground = engine_render::scene::Visual::Mesh {
+                mesh: juice::GROUND,
+                tint: Color::WHITE,
+            };
+            let below = engine_render::transform::Transform::at(0.0, 202.0);
+            scene.add(engine_render::scene::Pass::World, None, -1, ground, below);
             match change {
                 1 => {
                     scene.set_flash(wall, Some(Flash::white(0.5)))?;

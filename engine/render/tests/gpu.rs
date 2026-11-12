@@ -2703,7 +2703,7 @@ fn an_emissive_burst_lights_the_wall_behind_it() {
     use engine_render::transform::Transform;
     let wall = MeshId(77);
     let burst = Emitter {
-        velocity: (40.0, 0.0),
+        velocity: (80.0, 0.0),
         spread: std::f64::consts::PI,
         size: (6.0, 3.0),
         color: (
@@ -2713,7 +2713,7 @@ fn an_emissive_burst_lights_the_wall_behind_it() {
         glow: true,
         lights: Some(FireLights {
             count: 2,
-            strength: 0.2,
+            strength: 0.04,
             radius: 60.0,
         }),
         window: Some(Window {
@@ -2747,7 +2747,7 @@ fn an_emissive_burst_lights_the_wall_behind_it() {
                 )])
                 .unwrap();
             scene.teleport_view(View::new((0.0, 0.0), 1.0));
-            scene.teleport_time(1.1);
+            scene.teleport_time(1.3);
             let mesh = Visual::Mesh {
                 mesh: wall,
                 tint: Color::WHITE,
@@ -2770,9 +2770,9 @@ fn an_emissive_burst_lights_the_wall_behind_it() {
             let i = 4 * ((y + 48) as usize * size.0 as usize + (x + 64) as usize);
             rgba[i] as i32 + rgba[i + 1] as i32 + rgba[i + 2] as i32
         };
-        // 0.1 s out at 40 a second the particles are about 4 units from the middle: the wall 20
+        // 0.3 s out at 80 a second the particles are about 24 units from the middle: the wall 36
         // units out is lit by the fire lights only, and the corner is past their reach.
-        for (x, y) in [(20, 0), (-20, 0), (0, 20), (0, -20)] {
+        for (x, y) in [(36, 0), (-36, 0), (0, 36), (0, -36)] {
             assert!(
                 at(&drawn[1], x, y) > at(&drawn[0], x, y) + 10,
                 "{r:?}: the wall at ({x}, {y}) brightens: {} against {}",

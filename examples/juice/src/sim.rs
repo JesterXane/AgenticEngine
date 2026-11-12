@@ -106,12 +106,12 @@ fn fountain_at(t: f64) -> Transform {
     Transform::at(240.0 + 120.0 * engine_core::math::sin(1.3 * t), 250.0)
 }
 
-/// The swarm: 100,000 small dots, 40,000 born a second over the view, pulled to the middle and
+/// The swarm: 100,000 small dots, 40,000 born a second over most of the view, pulled to the middle and
 /// stirred by turbulence.
 fn swarm() -> Emitter {
     Emitter {
         spawn: engine_render::particles::Spawn::Box {
-            size: (460.0, 250.0),
+            size: (300.0, 170.0),
         },
         size: (1.5, 1.0),
         color: (
@@ -123,7 +123,7 @@ fn swarm() -> Emitter {
             fields: [
                 Some(Field::Attractor {
                     at: (0.0, 0.0),
-                    strength: 60.0,
+                    strength: 160.0,
                     radius: 400.0,
                 }),
                 None,
@@ -388,17 +388,24 @@ fn run() -> Result<(), String> {
             for y in 0..h {
                 for x in 0..w {
                     let (dx, dy) = (x as f64 + 0.5 - 16.0, y as f64 + 0.5 - 16.0);
-                    // A ball, or a streak: a ball's back half drawn out into a tail.
-                    let d = if streak && dx < 0.0 {
-                        dy.abs() * (1.0 + (-dx) / 20.0)
-                    } else {
-                        (dx * dx + dy * dy).sqrt()
+                    // A ball, or a streak: a smaller ball at the front with a tail that narrows
+                    // and fades to nothing well inside the art's back edge.
+                    let disc = |cx: f64, r: f64| {
+                        let d = ((dx - cx) * (dx - cx) + dy * dy).sqrt();
+                        (1.0 - (d - r).max(0.0) / 2.0).clamp(0.0, 1.0)
                     };
-                    let mut a = (1.0 - (d - 12.0).max(0.0) / 2.0).clamp(0.0, 1.0);
-                    // The tail fades out before the art's edge.
-                    if streak && dx < 0.0 {
-                        a *= (1.0 - (-dx) / 15.0).clamp(0.0, 1.0);
-                    }
+                    let a = if streak {
+                        // Behind the ball's centre only: 0 at the tail's end, 1 at the centre.
+                        let t = if dx <= 8.0 {
+                            ((dx + 15.0) / 23.0).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let tail = (1.0 - (dy.abs() - 6.0 * t).max(0.0) / 2.0).clamp(0.0, 1.0) * t;
+                        disc(8.0, 6.0).max(tail)
+                    } else {
+                        disc(0.0, 12.0)
+                    };
                     let v = (255.0 * a) as u8;
                     rgba.extend([v, (v as f64 * 0.8) as u8, (v as f64 * 0.4) as u8, v]);
                 }

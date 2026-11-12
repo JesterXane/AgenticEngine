@@ -254,11 +254,13 @@ fn run() -> Result<(), String> {
             }
         }
         if k == SETTLE || k == SETTLE + MEASURED - 1 {
-            // An 8-bit look at the frame, for the eye: the linear light, clamped.
+            // An 8-bit look at the frame, for the eye: the linear light over the frame's brightest,
+            // square-rooted, so nothing clips.
+            let peak = luminance.iter().copied().fold(1e-9, f64::max);
             let rgba: Vec<u8> = luminance
                 .iter()
                 .flat_map(|&l| {
-                    let v = (l.clamp(0.0, 1.0).sqrt() * 255.0) as u8;
+                    let v = ((l / peak).clamp(0.0, 1.0).sqrt() * 255.0) as u8;
                     [v, v, v, 255]
                 })
                 .collect();
