@@ -27,7 +27,9 @@ mod trajectory;
 mod wind;
 
 pub use aabb::Aabb;
-pub use aim_bend::{Bend, BendTarget, bend_shot};
+pub use aim_bend::{
+    Bend, BendTarget, SOLVE_HALVINGS, SOLVE_REACH, SOLVE_SAMPLES, bend_shot, card_velocity,
+};
 pub use aim_cover::mark_hidden;
 pub use actor::{Actor, Hit};
 pub use actor_grid::ActorGrid;

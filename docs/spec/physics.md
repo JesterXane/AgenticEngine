@@ -260,11 +260,21 @@ Tests (not run): `tests/aim_cover.rs` (a tree hides a deer behind it and not one
 - **`BendTarget { point, velocity }`** (`BendTarget::still(point)`): what a shot may bend toward. The game passes the chosen target's aim point and velocity (`engine_core::aim_assist::AimTarget`'s).
 - **`bend_shot(&kind, origin, velocity, wind, &target, cone) -> Bend { velocity, bent, flight }`**: the launch of the same speed that meets the target, used only if it is within `cone` radians of the player's launch `velocity`; otherwise, or with a cone of 0 or less, or no speed, the shot is exactly the one given (`bent` false, `flight` none). `flight` is the time at which the bent shot meets the target. `cone` is the weapon's cone already scaled for the class and the player (step 7).
 - **Before spread:** the game takes the bent velocity's direction as the aim for `aim_axes` and `Spread`, so pellets spread round the bent aim.
-- Step 5 aims straight at the point, which is exact for a shot nothing pulls or slows; step 6 replaces it with the arc solve.
+- Step 5 aimed straight at the point, which is exact for a shot nothing pulls or slows; step 6 replaced that with the arc solve.
 
 Mine, not asked (step 5): the cone measured between the solved launch and the player's launch; the speed kept (a bow's or a gun's launch speed is the game's); a target at the muzzle is never bent toward.
 
 Tests (not run): `tests/aim_bend.rs` (step 5: a still target; inside the cone it turns onto the target at the same speed with its flight time; outside the cone, a cone of 0, a negative or NaN cone, unchanged bit for bit; a target behind or at the muzzle, and a shot of no speed; never more than the cone, 2,000 seeded cases; pellets spread round the bent aim; a bent bolt hits a deer through `Projectile::step` that the unbent one misses).
+
+### Step 6: shot bending on arcs (Q5, the owner's answer, not the recommendation)
+
+- **The solve:** a bent shot's launch is solved so its arc meets the target allowing for **drop, drag, wind and lead**, and is used only within the bend cone; **always the low arc** (`DECISIONS.md`, 2026-11-12, Q5; the recommendation had left wind out). The wind is the one `bend_shot` is given, the firing step's, held steady over the flight; a wind shift in flight can still make the shot miss (M9's decided restart). Lead is from the target's velocity: `card_velocity(&card, dt)` is a card's `(anchor − previous) / dt` (0 for no time).
+- **How** (my derivation, written in the design's Q5 and in `aim_bend.rs`): M9's closed form is linear in the launch velocity, `p(t) = origin + v0 s(t) + q(t)`, with `s(t) = t phi1(mu t)` and `q(t)` the flight of a launch at rest, both read from `Trajectory` itself so the solve and the flight agree. For a flight time `t` the launch that is at `P(t) = point + velocity t` is `v0(t) = (P(t) − origin − q(t)) / s(t)`; the solve finds the first `t` at which `|v0(t)|` is the launch speed. `|v0|` grows without bound as `t` shrinks, so the low arc is the first of `SOLVE_SAMPLES` (64) even samples up to `SOLVE_REACH` (4) times the straight time at which it is at or under the speed, narrowed by `SOLVE_HALVINGS` (60) halvings. Fixed counts, never "until close enough". No sample under the speed is out of reach: unchanged.
+- `Bend::flight` is the solved flight time; the launch's speed matches the player's to rounding.
+
+Mine, not asked (step 6): the counts 64 and 60 and the reach of 4 times the straight time (a shot that would need longer counts as out of reach; a low arc hidden between two samples near the edge of reach is missed); the flight's upper end of the last halving taken as the answer.
+
+Tests (not run): `tests/aim_bend.rs` (step 6: a dropping arrow meets a still target, aiming above it, at its speed; drag and a steady wind allowed for, and in still air the same launch misses; a running target led; always the low arc, checked against the drag-free closed form, and an aim near the high arc unchanged; out of reach unchanged, without and with drag; the same every time; a card's velocity; a bent arrow hits a running deer in the wind through `Projectile::step` where the straight aim misses). Step 5's tests stand: with no pull the solve is the straight aim.
 
 ## Open
 
