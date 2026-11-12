@@ -12,6 +12,7 @@ mod draw;
 pub mod focus;
 mod fonts;
 mod layout;
+pub mod lines;
 pub mod loading;
 pub mod modal;
 pub mod reveal;

@@ -95,3 +95,14 @@ Tests: `tests/touch.rs` (the UI's areas; recorded draws at rest, held, pressed, 
 - **Reading it:** `shown(t)` and `shown_text(t)` give what shows; `done(t)` and `ends_at()` say when it's all shown; `between(from, to)` and `in_step(step, dt)` give the syllables starting in a span or a fixed step, each exactly once.
 - **Skipping:** `skip(t)` shows the whole line from `t`, and no syllable at or after `t` fires (the game hushes the speaker then). A second skip keeps the first.
 - **Tests:** `engine/ui/tests/reveal.rs` (written, not run): syllable rules over sample words, letter times with pauses, each syllable firing as its letter is drawn (trait 28), each firing in exactly one step, skipping, the word, pause and question flags, and the same line giving the same syllables.
+
+## The line table (3d step 7, Nov 12)
+
+`engine/ui/src/lines.rs`; `DECISIONS.md`, "3d's remaining parts, the design questions" (Q8) and "3d step 7, the line table's format and budget"; checklist trait 26.
+
+- **Format:** plain text, shipped as is; one dialogue line per text line, `id | speaker | audio | text`. Fields are trimmed; `audio` may be empty; the text is everything after the third unescaped bar, with `\|` for a bar and `\` for a backslash. Blank lines and `#` comments are skipped.
+- **`LineTable::parse(source)`** gives the table or a `LinesError` naming the file line (from 1): `MissingField`, `BadId` (empty, or with whitespace or a backslash), `EmptySpeaker`, `DuplicateId { line, first }`, `BadEscape`.
+- **Reading it:** `get(id)`, `lines()` in file order, `len()`. Each `Line { id, speaker, audio, text }` has `key()`, the xxh3 of its id: the seed `engine_audio::VoiceDesc::syllable` hashes from, so a line sounds the same wherever it sits in the file.
+- **The budget (trait 26):** a 20,000-line script with an audio id on every line is under 2 MB and parses in under 50 ms (the best of three runs), natively and as wasm in Node; the test asserts both. Native tests build unoptimized by default, so the native figure is the stricter one.
+- **`engine_testkit::clock::now_ms()`** (new): a real millisecond clock for timing tests, `Instant` natively and `Date.now()` in wasm.
+- **Tests:** `engine/ui/tests/lines.rs` (written, not run): fields, escapes and order; bars in the text; each error with its line; keys from ids alone; the 20,000-line load.

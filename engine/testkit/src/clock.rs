@@ -65,3 +65,20 @@ impl WallClock for FakeWallClock {
         self.unix_ms.get()
     }
 }
+
+/// Milliseconds on a real monotonic clock, for timing tests (3d step 7's load budget): from
+/// the first call natively, and `Date.now()` in wasm (a millisecond's resolution, enough for
+/// budgets of tens of milliseconds). Only differences between two readings mean anything.
+pub fn now_ms() -> f64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::OnceLock;
+        use std::time::Instant;
+        static START: OnceLock<Instant> = OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now()
+    }
+}
