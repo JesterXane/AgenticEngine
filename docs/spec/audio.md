@@ -313,3 +313,23 @@ Mine, not asked:
 - The game is given the report, not a `MusicMeter`: the report also works where the graph is in another memory (the web), and it is one thing to learn.
 
 Tests (written first, not run): two more tests in `engine/host/tests/audio_hookup.rs` (a 300,000-sample load in one call; music fed for a second from the report with no underrun).
+
+## The loader
+
+**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): effects ship as their FLAC masters, read by the engine's own reader in `engine-audio-decode`; (Nov 9, M3C-Q5 (a) and Q8 (a)) they reach the arena in bounded chunks after our own resampler. **Status:** built Nov 11; tests written and not run.
+
+- **`engine_host::audio_load::SoundLoader`:** `load(buffer, bytes)` queues a FLAC or WAV file's bytes for an arena buffer id; `pump(&mut sender, budget)` once a frame does that frame's share and returns the loads that ended (`LoadDone::Loaded { buffer, frames, channels }` or `LoadDone::Failed { buffer, why }`); `pending()` counts what is left.
+- A file is read with `engine-audio-decode`, converted to the graph's rate with `Resampler` (step 5), turned to i16 and sent with `Sender::pcm_reserve`, `pcm_write` and `pcm_ready` (step 2). Mono and stereo.
+
+Mine, not asked:
+
+- **Where it lives: `engine-host`** (my proposal). `engine-audio` reads no files and gains no dependency; `engine-audio-decode` knows nothing of the graph. The host already depends on `engine-audio`, and now on `engine-audio-decode`. It is plain game-thread code and builds for the web too.
+- **The slices.** Loads run one at a time, in the order asked. A call to `pump` either reads one file (whole, and nothing else that call) or converts and sends up to `budget` frames of files already read, 4096 at a step, as far as the queue has room; what the queue can't take waits for the next call.
+- **Reading a file is one slice however long the file is.** `engine-audio-decode` reads a whole file in one call, so the budget can't shorten it: a long file stalls the frame it is read in. This is the one place the loader does not keep its promise; see the question in the report (a reader that hands out a block at a time, or reading on another thread natively).
+- **The format is told from the bytes:** a file that starts `fLaC` is FLAC; anything else is read as WAV.
+- **Failures come before anything is sent:** bytes that don't read, no frames, or more than two channels. The arena is untouched.
+- **`Loaded` means sent, not arrived.** If the arena had no room the graph counts it in `Report::stats.pcm_refused` (and the later writes in `invalid`); the loader isn't told which buffer. A game should size its arena so that doesn't happen, and can watch the counters.
+- The loader never frees or replaces a buffer: the game sends `PcmFree` itself.
+- The file is held decoded as f64 samples (as `engine-audio-decode` gives it) while it loads.
+
+Tests (written first, not run): `engine/host/tests/audio_load.rs`. It reads `engine/audio-decode/tests/fixtures/audio/tones.flac` (the ComfyUI-written file that crate's own tests use) and WAV files it makes itself.
