@@ -6,6 +6,12 @@
 pub const ATLAS: u32 = 1024;
 
 /// One atlas, filled shelf by shelf; texels premultiplied 8-bit.
+impl Default for Atlas {
+    fn default() -> Self {
+        Atlas::new()
+    }
+}
+
 pub struct Atlas {
     pub rgba: Vec<u8>,
     /// Each image's top-left texel and size.

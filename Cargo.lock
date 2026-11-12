@@ -2494,6 +2494,8 @@ dependencies = [
  "engine-host",
  "engine-render",
  "engine-testkit",
+ "wasm-bindgen-test",
+ "web-sys",
 ]
 
 [[package]]

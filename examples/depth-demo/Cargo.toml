@@ -6,6 +6,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "depth-shots"
 path = "src/main.rs"
@@ -14,3 +17,7 @@ path = "src/main.rs"
 engine-render = { path = "../../engine/render" }
 engine-host = { path = "../../engine/host" }
 engine-testkit = { path = "../../engine/testkit" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
+web-sys = { version = "=0.3.107", features = ["console", "OffscreenCanvas"] }
