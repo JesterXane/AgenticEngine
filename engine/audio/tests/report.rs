@@ -108,7 +108,10 @@ fn each_music_players_frames_taken_are_reported() {
 #[test]
 fn a_voice_that_plays_out_is_reported_once() {
     let mut sink = sink();
-    let voice = one_shot(&mut sink, 100, 0);
+    // The graph renders whole 128-frame blocks, so the first `render(64)` already plays
+    // frames 0..128: the sound must outlast that block to be still playing after it. 200
+    // frames ends inside the second block, which the next `render(128)` reaches.
+    let voice = one_shot(&mut sink, 200, 0);
     let (mut writer, mut reader) = report_channel(2);
     let mut report = Report::default();
 

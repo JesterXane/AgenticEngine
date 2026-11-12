@@ -309,7 +309,8 @@ pub enum ConfigError {
         bus: String,
         key: String,
     },
-    /// The buses that can't be ordered, in declaration order.
+    /// The buses that feed each other, in declaration order. Buses a cycle only feeds (such
+    /// as the root below it) are not listed, though they can't be ordered either.
     Cycle(Vec<String>),
     BadValue {
         what: String,
@@ -597,8 +598,22 @@ impl Layout {
             }
         }
         if order.len() < names.len() {
+            // The buses left over are the cycles and everything they feed. Peel off, again
+            // and again, any left-over bus that feeds no other left-over bus: what remains
+            // feeds each other.
+            let mut on_cycle: Vec<bool> = done.iter().map(|d| !d).collect();
+            let mut peeled = true;
+            while peeled {
+                peeled = false;
+                for i in 0..names.len() {
+                    if on_cycle[i] && !edges[i].iter().any(|&t| on_cycle[t]) {
+                        on_cycle[i] = false;
+                        peeled = true;
+                    }
+                }
+            }
             let stuck = (0..names.len())
-                .filter(|&i| !done[i])
+                .filter(|&i| on_cycle[i])
                 .map(|i| names[i].clone())
                 .collect();
             return Err(ConfigError::Cycle(stuck));

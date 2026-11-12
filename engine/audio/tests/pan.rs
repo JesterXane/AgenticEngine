@@ -112,8 +112,9 @@ fn pan_moves_a_voice_and_not_its_bus() {
     assert!(close(sink.right()[0], 0.25 * SQRT_2));
 }
 
-/// GOLDEN: record on first run. Noise and a sine panned apart, with a pan sweep.
-const PAN_GOLDEN: u64 = 0;
+/// GOLDEN: recorded natively on 2026-11-12; WebAssembly (in Node) gives the same hash.
+/// Noise and a sine panned apart, with a pan sweep.
+const PAN_GOLDEN: u64 = 0x2e2864306e824de7;
 
 #[test]
 fn pan_golden() {

@@ -87,11 +87,10 @@ impl Ramp {
     pub(crate) fn next(&mut self) -> f32 {
         if self.left > 0 {
             self.left -= 1;
-            self.value = if self.left == 0 {
-                self.target
-            } else {
-                self.value + self.step
-            };
+            // Measured back from the target, not added up frame by frame: 240 f32 additions
+            // drift enough that the last frame's snap to the target is a step larger than the
+            // rest (by 1.7e-6 on a 1.41 pan ramp).
+            self.value = self.target - self.step * self.left as f32;
         }
         self.value
     }

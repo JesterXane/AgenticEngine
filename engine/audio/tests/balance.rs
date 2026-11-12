@@ -225,8 +225,9 @@ fn bad_balances_are_rejected() {
     ));
 }
 
-/// GOLDEN: record on first run. Two panned voices on a bus whose balance sweeps by command.
-const BALANCE_GOLDEN: u64 = 0;
+/// GOLDEN: recorded natively on 2026-11-12; WebAssembly (in Node) gives the same hash.
+/// Two panned voices on a bus whose balance sweeps by command.
+const BALANCE_GOLDEN: u64 = 0xe19afa9a0c066efe;
 
 #[test]
 fn balance_golden() {

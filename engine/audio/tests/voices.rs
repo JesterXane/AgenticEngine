@@ -294,9 +294,10 @@ fn commands_for_unknown_voices_are_ignored() {
     assert!(sink.left().iter().all(|&s| s == 0.0));
 }
 
-/// GOLDEN: record on first run. Three sources on one bus with a timed stop and a steal: any
+/// GOLDEN: recorded natively on 2026-11-12; WebAssembly (in Node) gives the same hash.
+/// Three sources on one bus with a timed stop and a steal: any
 /// change to the sources, voices or timing changes it.
-const VOICES_GOLDEN: u64 = 0;
+const VOICES_GOLDEN: u64 = 0x7903afd73f71fed2;
 
 #[test]
 fn voices_golden() {

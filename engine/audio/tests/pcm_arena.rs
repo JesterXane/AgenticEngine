@@ -493,10 +493,11 @@ fn the_sink_describes_the_pcm_commands() {
     assert_eq!(lines[2], "frame 0: free pcm 2 now");
 }
 
-/// GOLDEN: record on first run. A mono and a stereo arena buffer, loaded through the queue in
+/// GOLDEN: recorded natively on 2026-11-12; WebAssembly (in Node) gives the same hash.
+/// A mono and a stereo arena buffer, loaded through the queue in
 /// chunks, played at two rates and pans: any change to the arena's storage, the i16
 /// conversion, the cubic or the pan laws changes it.
-const PCM_ARENA_GOLDEN: u64 = 0;
+const PCM_ARENA_GOLDEN: u64 = 0xe0be764c1f583f71;
 
 #[test]
 fn pcm_arena_golden() {
