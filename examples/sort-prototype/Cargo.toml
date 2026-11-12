@@ -9,3 +9,13 @@ publish.workspace = true
 [dependencies]
 engine-render = { path = "../../engine/render" }
 engine-host = { path = "../../engine/host" }
+
+[[bin]]
+name = "sort-prototype"
+path = "src/main.rs"
+
+# The kitchen's GI sub-question: the kitchen through the engine's renderer, a plain 2D GI domain
+# against a height-aware one.
+[[bin]]
+name = "kitchen-gi"
+path = "src/kitchen_gi.rs"
