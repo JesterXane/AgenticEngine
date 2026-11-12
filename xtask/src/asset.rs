@@ -25,7 +25,6 @@ use engine_agent::critic::{
     halo_stats, level_report, mean_lightness, pixel_report,
 };
 use engine_agent::disclosure::{Made, draft};
-use engine_audio_decode::flac::flac_info;
 use engine_agent::job::{Plan, run_recipe};
 use engine_agent::layers::Target;
 use engine_agent::pipeline::Pipeline;
@@ -36,6 +35,7 @@ use engine_agent::recipe::{FILE_SUFFIX, Kind, Recipe};
 use engine_agent::similar::{
     DUPLICATE, DUPLICATE_VERSION, Grey, NEAR_DUPLICATE, duplicate_report, ssim,
 };
+use engine_audio_decode::flac::flac_info;
 use engine_audio_decode::wav::{Sound, wav_info};
 use engine_core::json::{self, Json};
 use engine_render::image::Image;
@@ -360,6 +360,26 @@ pub fn load(art: &Art) -> Result<Loaded, Vec<String>> {
         .and_then(|text| Bible::parse(&text).map_err(|e| at(&art.bible(), &e)))
         .map_err(|problem| problems.push(problem))
         .ok();
+    // A bible that fails its own check (an approved rule that cites no decision, among others)
+    // stops every command, not only `asset-check`: on Nov 11 the contact sheet's server
+    // measured against an approved rule with no citation.
+    if let Some(bible) = &bible {
+        problems.extend(
+            bible
+                .validate()
+                .findings
+                .into_iter()
+                .filter(|finding| finding.outcome == engine_agent::check::Outcome::Fail)
+                .map(|finding| {
+                    format!(
+                        "{}: line {}: {}",
+                        art.bible().display(),
+                        finding.line,
+                        finding.message
+                    )
+                }),
+        );
+    }
     let pipeline = read_text(&art.pipeline())
         .and_then(|text| Pipeline::parse(&text).map_err(|e| at(&art.pipeline(), &e)))
         .map_err(|problem| problems.push(problem))
@@ -652,21 +672,8 @@ pub fn check(art: &Art, exemplars: Option<&Path>) -> Vec<String> {
         Ok(loaded) => loaded,
         Err(problems) => return problems,
     };
-    let mut problems: Vec<String> = loaded
-        .bible
-        .validate()
-        .findings
-        .into_iter()
-        .filter(|finding| finding.outcome == engine_agent::check::Outcome::Fail)
-        .map(|finding| {
-            format!(
-                "{}: line {}: {}",
-                art.bible().display(),
-                finding.line,
-                finding.message
-            )
-        })
-        .collect();
+    // The bible's own check runs in `load`, so a bible that fails it never gets this far.
+    let mut problems: Vec<String> = Vec::new();
     for class in loaded.pipeline.unknown_classes(&loaded.bible) {
         problems.push(format!(
             "{}: `[gpu_seconds]` gives a budget to `{class}`, which isn't an asset class of the bible",
@@ -4182,8 +4189,10 @@ mod tests {
     const SOUND_WORKFLOW: &[u8] =
         include_bytes!("../../engine/agent/tests/fixtures/recipes/templates/sound.api.json");
     /// Half a second of two channels at 22.05 kHz, as the dev box's ComfyUI saved it.
-    const TONES_FLAC: &[u8] = include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.flac");
-    const TONES_WAV: &[u8] = include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.wav");
+    const TONES_FLAC: &[u8] =
+        include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.flac");
+    const TONES_WAV: &[u8] =
+        include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.wav");
 
     /// [`art`] with the sound recipe and its workflow template beside the others.
     fn sound_art(name: &str) -> Art {
@@ -4465,7 +4474,7 @@ mod tests {
         let art = sound_art("sound-rule");
         // The test sound reads -6.30 LUFS; an approved rule asks for -24 to -16.
         let ruled = format!(
-            "{MINIMAL}\n[sound]\nloudness = {{ value = [-24.0, -16.0], status = \"approved\", check = \"sound\" }}\n"
+            "{MINIMAL}\n[sound]\nloudness = {{ value = [-24.0, -16.0], status = \"approved\", check = \"sound\", decided = \"2026-11-11\", decision = \"A test decision\" }}\n"
         );
         put(&art, "bible.toml", ruled.as_bytes());
         put(&art, "variants/test-chime/v000.flac", TONES_FLAC);
@@ -4606,5 +4615,52 @@ mod tests {
         assert!(after.contains("loudness"), "{after}");
         assert!(after.contains("-6.3"), "{after}");
         assert!(after.contains("max_true_peak"), "{after}");
+    }
+
+    #[test]
+    fn every_command_refuses_a_bible_that_fails_its_own_check() {
+        // An approved rule must cite its decision. On Nov 11 the contact sheet server measured
+        // sounds against an approved rule with no citation, because only `asset-check`
+        // validated the bible; every command reads the folder through `load`, so it is checked
+        // there.
+        let art = art("uncited");
+        let uncited = format!(
+            "{MINIMAL}
+[sound]
+loudness = {{ value = [-24.0, -16.0], status = \"approved\", check = \"sound\" }}
+"
+        );
+        put(&art, "bible.toml", uncited.as_bytes());
+        let problems = load(&art).unwrap_err();
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0].contains("bible.toml: line ")
+                && problems[0].contains("is approved but cites no decision"),
+            "{problems:#?}"
+        );
+        assert!(
+            critic(&art, None)
+                .unwrap_err()
+                .contains("cites no decision")
+        );
+        assert!(
+            calibrate(&art, false, None)
+                .unwrap_err()
+                .contains("cites no decision")
+        );
+        assert!(
+            disclosure(&art, false)
+                .unwrap_err()
+                .contains("cites no decision")
+        );
+        // asset-check reports it once, not twice.
+        assert_eq!(check(&art, None).len(), 1);
+        // With its citation it loads.
+        let cited = uncited.replace(
+            "status = \"approved\",",
+            "status = \"approved\", decided = \"2026-11-11\", decision = \"A test decision\",",
+        );
+        put(&art, "bible.toml", cited.as_bytes());
+        assert!(load(&art).is_ok());
     }
 }
