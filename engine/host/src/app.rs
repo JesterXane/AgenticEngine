@@ -18,6 +18,18 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowAttributes, WindowId};
 
+/// The inline style the host gives the canvas it creates on the web: it fills its parent
+/// (winit reports the size in device pixels), and the browser's own pan and zoom gestures are
+/// off on it, so on-screen controls get every touch even on a page without the
+/// `canvas { touch-action: none; }` rule (track G, M2; `DECISIONS.md`, 2026-11-11, "Track G,
+/// the modules' second passes").
+pub const CANVAS_STYLE: [(&str, &str); 4] = [
+    ("display", "block"),
+    ("width", "100%"),
+    ("height", "100%"),
+    ("touch-action", "none"),
+];
+
 /// Runs `game` in a native window, or in a canvas appended to the page on the web.
 /// Natively this returns when the window closes or the game quits; on the web it returns at
 /// once and the browser drives the frames.
@@ -284,7 +296,8 @@ impl<G: Game> App<G> {
 
     /// Reads the window's safe area each frame (winit sends no event when it changes; on the
     /// web it comes from `env(safe-area-inset-*)`) and gives it to the runner, scaled like
-    /// the surface ([`clamped_surface`]).
+    /// the surface ([`clamped_surface`]). The window's scale factor goes with it (track G,
+    /// M2: on-screen controls are sized in points).
     fn update_safe_area(&mut self) {
         let (Some(window), Some(runner)) = (self.window.as_ref(), self.runner.as_mut()) else {
             return;
@@ -306,6 +319,12 @@ impl<G: Game> App<G> {
         };
         if area != runner.safe_area() {
             runner.set_safe_area(area);
+        }
+        // The scale factor too (device pixels per point), in the surface's pixels, so a point
+        // is the same size on screen when the canvas is clamped.
+        let scale_factor = window.scale_factor() * scale;
+        if runner.scale_factor() != Some(scale_factor) {
+            runner.set_scale_factor(scale_factor);
         }
     }
 
@@ -387,10 +406,9 @@ impl<G: Game> ApplicationHandler for App<G> {
         {
             use winit::platform::web::WindowExtWeb;
             if let Some(canvas) = window.canvas() {
-                // Fill the parent; winit reports the size in device pixels.
-                let _ = canvas.style().set_property("display", "block");
-                let _ = canvas.style().set_property("width", "100%");
-                let _ = canvas.style().set_property("height", "100%");
+                for (property, value) in CANVAS_STYLE {
+                    let _ = canvas.style().set_property(property, value);
+                }
             }
         }
         let size = window.surface_size();

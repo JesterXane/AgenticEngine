@@ -9,6 +9,9 @@
        shows this page in an iframe, so a URL query can't be typed; each button reloads the
        page with its query, and with one the look test (or its bench) runs as it does locally. */
     html, body { margin: 0; height: 100%; background: #0d0b14; overflow: hidden; }
+    /* The browser's own pan and zoom gestures stay off the game's canvas, so on-screen controls
+       get every touch (track G, M2). The host appends the canvas. */
+    canvas { touch-action: none; }
     #menu {
       box-sizing: border-box; height: 100%; padding: 24px 16px;
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;

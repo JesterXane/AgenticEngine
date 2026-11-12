@@ -5,7 +5,8 @@ use crate::gpu_choice::GraphicsPreference;
 use crate::quality::{Quality, QualitySettings};
 use crate::unsupported::UnsupportedText;
 use engine_audio::{AudioState, Sender};
-use engine_platform::input::{ActionMap, InputFrame};
+use engine_platform::input::touch::TouchControls;
+use engine_platform::input::{ActionMap, InputEvent, InputFrame};
 use engine_platform::viewport::{Fit, Viewport};
 use engine_render::color::Color;
 use engine_render::gpu::Tier;
@@ -134,6 +135,24 @@ pub trait Game: 'static {
 
     /// Binds the game's actions, once, before the first frame.
     fn bind(&self, map: &mut ActionMap<Self::Action>);
+
+    /// One input event from the host, on its way to the action map. The default passes it
+    /// straight on, as the host itself used to. A game with on-screen touch controls owns
+    /// them and feeds the event through them here (`self.controls.feed(event, map)`), so they
+    /// claim their fingers before the map hears of them (`DECISIONS.md`, 2026-11-11, "Track
+    /// G, M2 on-screen controls as built"). Focus loss arrives here too, as
+    /// `InputEvent::FocusLost`.
+    fn input(&mut self, event: InputEvent, map: &mut ActionMap<Self::Action>) {
+        map.handle(event);
+    }
+
+    /// The game's on-screen touch controls, if it has any (none by default). The host
+    /// flushes them into the action map before each step's input is taken, so a release they
+    /// made between events (a layout switch, the game turning them off) never waits for the
+    /// next event.
+    fn touch_controls(&mut self) -> Option<&mut TouchControls> {
+        None
+    }
 
     /// One fixed simulation step.
     fn step(&mut self, input: &InputFrame<Self::Action>);

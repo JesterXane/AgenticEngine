@@ -12,7 +12,8 @@
 //!   passes through. A finger stays with whatever it landed on until it lifts.
 //! - **A claimed finger never reaches the map:** it is no pointer in the frame and never
 //!   matches `Button::Touch`. The map hears [`InputEvent::DeviceUsed`] instead, so the last
-//!   device is still touch.
+//!   device is still touch. If the map saw the finger arrive before it landed (the host
+//!   reports a touch entering as a move), it is told the pointer is gone at the claim.
 //! - **Buttons** press when the finger lands and release when it lifts, wherever it has slid
 //!   to. A [`Hold::Toggle`] button turns on with one touch and off with the next. A button
 //!   with `slide_on` is also pressed by a button's or the world's finger for as long as it is
@@ -205,7 +206,7 @@ impl StickSpec {
         self
     }
 
-    /// Not a frequent control: the size floor doesn't apply.
+    /// Not a frequent control: its floor is the lower [`MIN_OCCASIONAL_POINTS`].
     pub fn occasional(mut self) -> StickSpec {
         self.frequent = false;
         self
@@ -217,13 +218,28 @@ impl StickSpec {
 /// `docs/design/g-controls-fpview.md`, M2.2, source S1).
 pub const MIN_FREQUENT_POINTS: f64 = 44.0;
 
-/// A frequent control under [`MIN_FREQUENT_POINTS`]: its place in the layout, its virtual id,
-/// and its size in points (a stick's is its diameter).
+/// The smallest an occasional control may be, in points each way: the same guideline gives
+/// less important controls 28x28 pt (`DECISIONS.md`, 2026-11-11, "Track G, M2 on-screen
+/// controls as built").
+pub const MIN_OCCASIONAL_POINTS: f64 = 28.0;
+
+/// The floor for a control, by whether it is frequent.
+fn floor_points(frequent: bool) -> f64 {
+    if frequent {
+        MIN_FREQUENT_POINTS
+    } else {
+        MIN_OCCASIONAL_POINTS
+    }
+}
+
+/// A control written smaller than its floor: its place in the layout, its virtual id, its
+/// size in points (a stick's is its diameter), and the floor it is under.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TooSmall {
     pub index: usize,
     pub id: u32,
     pub size: (f64, f64),
+    pub floor: f64,
 }
 
 /// How a button holds its action.
@@ -262,7 +278,8 @@ impl ButtonSpec {
         }
     }
 
-    /// Not a frequent control (a pause or map button, say): the size floor doesn't apply.
+    /// Not a frequent control (a pause or map button, say): its floor is the lower
+    /// [`MIN_OCCASIONAL_POINTS`].
     pub fn occasional(mut self) -> ButtonSpec {
         self.frequent = false;
         self
@@ -339,8 +356,13 @@ impl TouchLayout {
                     Control::Stick(s) => (s.id, (2.0 * s.radius, 2.0 * s.radius), s.frequent),
                     Control::Look(_) => return None,
                 };
-                let small = size.0 < MIN_FREQUENT_POINTS || size.1 < MIN_FREQUENT_POINTS;
-                (frequent && small).then_some(TooSmall { index, id, size })
+                let floor = floor_points(frequent);
+                (size.0 < floor || size.1 < floor).then_some(TooSmall {
+                    index,
+                    id,
+                    size,
+                    floor,
+                })
             })
             .collect()
     }
@@ -874,11 +896,26 @@ impl TouchControls {
     fn player_scale(&self, kind: ControlKind, id: u32, size: (f64, f64), frequent: bool) -> f64 {
         let scale = self.prefs.scale(kind, id);
         let least = size.0.min(size.1);
-        if frequent && least > 0.0 {
-            scale.max((MIN_FREQUENT_POINTS / least).min(1.0))
+        if least > 0.0 {
+            scale.max((floor_points(frequent) / least).min(1.0))
         } else {
             scale
         }
+    }
+
+    /// How many logical pixels one point of a control's written size is drawn at: the
+    /// player's size factor times the UI scale, held up so the control is never under its
+    /// floor in points (44 for a frequent control, 28 for an occasional one), whatever the UI
+    /// scale. What the player chose isn't changed; a larger UI scale lets it show again.
+    fn size_unit(&self, kind: ControlKind, id: u32, size: (f64, f64), frequent: bool) -> f64 {
+        let wanted = self.prefs.scale(kind, id) * self.scale;
+        let least = size.0.min(size.1);
+        let held = if least > 0.0 {
+            wanted.max((floor_points(frequent) / least).min(1.0))
+        } else {
+            wanted
+        };
+        self.point * held
     }
 
     /// A control's place with the player's move, mirrored if they asked.
@@ -907,8 +944,7 @@ impl TouchControls {
     /// A stick's radius in logical pixels, at the player's size.
     fn stick_radius(&self, stick: &StickSpec) -> f64 {
         let side = 2.0 * stick.radius;
-        let scale = self.player_scale(ControlKind::Stick, stick.id, (side, side), stick.frequent);
-        stick.radius * self.unit() * scale
+        stick.radius * self.size_unit(ControlKind::Stick, stick.id, (side, side), stick.frequent)
     }
 
     /// Lets go of everything as if the layout had gone, keeping it for drawing.
@@ -1047,8 +1083,8 @@ impl TouchControls {
         let small = layout.too_small();
         assert!(
             small.is_empty(),
-            "a frequent touch control must be at least 44 points each way (mark a rarely used \
-             one occasional): {small:?}"
+            "a frequent touch control must be at least 44 points each way, and an occasional \
+             one 28: {small:?}"
         );
         if self.current.as_deref() == Some(name) {
             self.retarget(layout.controls.clone());
@@ -1267,7 +1303,7 @@ impl TouchControls {
     fn button_area(&self, button: &ButtonSpec) -> Area {
         let unit = self.unit();
         let kind = ControlKind::Button;
-        let scale = self.player_scale(kind, button.id, button.size, button.frequent) * unit;
+        let scale = self.size_unit(kind, button.id, button.size, button.frequent);
         self.placed(button.place, kind, button.id).area(
             self.safe,
             (button.size.0 * scale, button.size.1 * scale),
@@ -1365,6 +1401,9 @@ impl TouchControls {
             out.push(event);
             return;
         }
+        // The map may have seen this finger arrive (the host reports a touch entering as a
+        // move before its press): it forgets the pointer, so a claimed finger is never one.
+        out.push(InputEvent::PointerGone { id });
         out.push(TOUCH_USED);
         match owner {
             Owner::Button(i) => {

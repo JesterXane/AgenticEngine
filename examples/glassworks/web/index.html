@@ -8,6 +8,9 @@
     /* The host's canvas fills the page. Space pauses the camera path, the arrow keys step between
        held views, G turns GI off and on. Errors go to the console. */
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    /* The browser's own pan and zoom gestures stay off the game's canvas, so on-screen controls
+       get every touch (track G, M2). The host appends the canvas. */
+    canvas { touch-action: none; }
   </style>
 </head>
 <body>
