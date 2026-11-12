@@ -1,0 +1,243 @@
+# A copy of harvest-1621's style bible, for the Living Minds showcase's art (AgenticEngine
+# DECISIONS.md, 2026-11-12, "Living Minds showcase, its art and its pace": the owner chose a copy
+# of the game's bible, kept beside the showcase, so the showcase village looks like the game).
+# Copied on 2026-11-12 from harvest-1621's art/bible.toml at its commit 0110df4; everything below
+# this header is that file from its fifth line on, unchanged. It can drift from the game's. Its
+# exemplars are not copied: the asset commands read them from the game's folder with
+# --exemplars ("Living Minds showcase art, the follow-ups").
+format = 1
+name = "harvest-1621"
+styles = ["hand_painted"]
+
+[palette]
+near = { value = 0.06, status = "approved", check = "pixel", decided = "2026-11-12", decision = "Track G, harvest-1621's palette thresholds", rationale = "In delta E OK, the perceptual colour distance. Measured on the 19 keeps and 32 rejects of the model test: with share_within 0.70 every keep passes (lowest 0.725) and 3 rejects fail." }
+share_within = { value = 0.70, status = "approved", check = "pixel", decided = "2026-11-12", decision = "Track G, harvest-1621's palette thresholds", rationale = "The least share of a picture within palette.near of the palette." }
+lightness_range = { status = "pending", check = "pixel" }
+max_chroma = { status = "pending", check = "pixel" }
+no_pure_black = { status = "pending", check = "pixel" }
+no_pure_white = { status = "pending", check = "pixel" }
+
+# The palette (DECISIONS.md, 2026-11-12, "Track G, harvest-1621's palette approved"): 14 colours measured from the
+# owner's 19 keeps on the model test (backgrounds left out, each subject weighted equally, clustered
+# in OKLab), dark to light, all approved by the owner. Names are the builder's.
+
+[[palette.color]]
+id = "near-black"
+value = "#050302"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 3.9% of their pixels, most in turkey, kettle, trencher."
+
+[[palette.color]]
+id = "iron-shadow"
+value = "#22130f"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 5.8% of their pixels, most in kettle, turkey, trencher."
+
+[[palette.color]]
+id = "dark-bark"
+value = "#3f2b22"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 7.0% of their pixels, most in woods, turkey, trencher."
+
+[[palette.color]]
+id = "deep-russet"
+value = "#6e2c15"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 4.8% of their pixels, most in trencher, turkey, deer."
+
+[[palette.color]]
+id = "grey-bark"
+value = "#5b4f43"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 6.9% of their pixels, most in woods, deer, turkey."
+
+[[palette.color]]
+id = "burnt-sienna"
+value = "#974a24"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 5.4% of their pixels, most in trencher, deer, woods."
+
+[[palette.color]]
+id = "taupe"
+value = "#806f5e"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 8.0% of their pixels, most in deer, woods, turkey."
+
+[[palette.color]]
+id = "rust"
+value = "#be713b"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 5.8% of their pixels, most in trencher, deer, woods."
+
+[[palette.color]]
+id = "warm-grey"
+value = "#a09281"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 7.8% of their pixels, most in deer, woods, kettle."
+
+[[palette.color]]
+id = "tawny"
+value = "#d79b5c"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 6.6% of their pixels, most in deer, woods, trencher."
+
+[[palette.color]]
+id = "fawn"
+value = "#c7b69f"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 8.8% of their pixels, most in turkey, woods, deer."
+
+[[palette.color]]
+id = "straw-gold"
+value = "#f1ca76"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 5.0% of their pixels, most in kettle, trencher, woods."
+
+[[palette.color]]
+id = "pale-buff"
+value = "#e6d3b6"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 11.8% of their pixels, most in turkey, deer, kettle."
+
+[[palette.color]]
+id = "cream"
+value = "#f5efdb"
+status = "approved"
+check = "exact"
+decided = "2026-11-12"
+decision = "Track G, harvest-1621's palette approved"
+rationale = "Measured from the keeps: 12.5% of their pixels, most in kettle, woods, deer."
+
+[line_shape]
+line_weight = { status = "pending", check = "geometry" }
+
+[characters]
+canvas = { status = "pending", check = "exact" }
+feet_line = { status = "pending", check = "geometry" }
+thumbnail_height = { value = 48, status = "approved", check = "geometry", decided = "2026-11-12", decision = "Track G, M15 and harvest-1621, the owner's open questions answered", rationale = "The smallest an animal or person appears on a phone; the builder's judgment, to be checked once the first-person view exists." }
+silhouette_fill = { status = "pending", check = "geometry" }
+silhouette_overlap = { status = "pending", check = "geometry" }
+
+# The places the test subjects belong to.
+[places.autumn-woods]
+script = { status = "pending", check = "pixel" }
+
+[places.english-house]
+script = { status = "pending", check = "pixel" }
+
+# The asset classes of the test subjects.
+[classes.animal]
+style = "hand_painted"
+
+[classes.prop]
+style = "hand_painted"
+
+[classes.backdrop]
+style = "hand_painted"
+
+# CLAUDE.md rule 8, as text rules. They are proposed, so a match reports and stops nothing until
+# the owner approves them. The words are rule 8's own, with the singular or plural of the same
+# word added; other spellings (such as "tipi") are not in the rule and are not added here.
+[[subjects.rule]]
+id = "plimoth-avoid-list"
+applies_to = ["brief", "prompt", "asset-name"]
+forbid = ["war whooping", "How!", "squaw", "squaws", "chief", "chiefs", "tepee", "tepees"]
+source = "CLAUDE.md rule 8; Plimoth Patuxet, Historic Patuxet: https://plimoth.org/explore/historic-patuxet"
+rationale = "Plimoth Patuxet's guidance on portraying the Wampanoag."
+status = "proposed"
+
+# Rule 8's first line: portrayal comes from published sources, cited. A brief or prompt that
+# names the Wampanoag or one of the people in the sources has to cite a source. Which names
+# count is this file's reading of the rule, for the owner to change.
+[[subjects.rule]]
+id = "wampanoag-needs-a-source"
+applies_to = ["brief", "prompt"]
+cite_when = ["Wampanoag", "Pokanoket", "Patuxet", "Ousamequin", "Massasoit", "Tisquantum"]
+source = "CLAUDE.md rule 8: portrayal comes from published sources, cited"
+rationale = "Portrayal comes from published sources, cited."
+status = "proposed"
+
+# The owner's exemplars, the target look the style critic compares with (DECISIONS.md, 2026-11-12,
+# "Track G, harvest-1621's first exemplars"): seven of the model test's keeps, copied unchanged.
+
+[[exemplar]]
+path = "deer-v000.png"
+sha256 = "8148f697a98fd2cd7687dd834e8f4a72517a3b2dd20122f7515ddce70d797977"
+role = "animal: the target look, from the model test's test-deer-sd35-large v000"
+owner_date = "2026-11-12"
+
+[[exemplar]]
+path = "deer-v005.png"
+sha256 = "6d44dae799265abb7c2ac73d05720ba1cd894b33dc49271a0509932616f68417"
+role = "animal: the target look, from the model test's test-deer-sd35-large v005"
+owner_date = "2026-11-12"
+
+[[exemplar]]
+path = "kettle-v002.png"
+sha256 = "fd386756ae62cdb02b61736871b638e66f78097a5425d5bb37decf8dd402e2c5"
+role = "prop: the target look, from the model test's test-kettle-sd35-large v002"
+owner_date = "2026-11-12"
+
+[[exemplar]]
+path = "kettle-v006.png"
+sha256 = "d6d4f3920ed53335008a5c16cee703b63ffb4106f7926e2ae5b0215357065c01"
+role = "prop: the target look, from the model test's test-kettle-sd35-large v006"
+owner_date = "2026-11-12"
+
+[[exemplar]]
+path = "trencher-v008.png"
+sha256 = "7e11cf6ee917b6b24caebe641e86660606aef85874ad7c0316dbce355a151465"
+role = "prop: the target look, from the model test's test-trencher-sd35-large v008"
+owner_date = "2026-11-12"
+
+[[exemplar]]
+path = "turkey-v010.png"
+sha256 = "faa515b8cc97069127e2ab275bb2570bb045e9c91a31485636f505f3666a0df8"
+role = "animal: the target look, from the model test's test-turkey-sd35-large v010"
+owner_date = "2026-11-12"
+
+[[exemplar]]
+path = "woods-v002.png"
+sha256 = "5c3628399890736827a26e4379d8723853911831f1bbc7ea61cc1d75a8e8c51d"
+role = "backdrop: the target look, from the model test's test-woods-sd35-large v002"
+owner_date = "2026-11-12"
+

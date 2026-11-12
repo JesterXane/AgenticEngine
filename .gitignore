@@ -6,3 +6,7 @@ Thumbs.db
 /tools/
 # The timing harness's latest results; baselines in bench/baselines/ are kept.
 /bench/results/
+# The Living Minds showcase's generated variants wait here for the owner's pick and are never
+# committed; its kept masters are (DECISIONS.md, 2026-11-12, "Living Minds showcase art, the
+# follow-ups").
+/examples/minds-village/art/variants/

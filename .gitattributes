@@ -29,3 +29,9 @@ engine/agent/tests/fixtures/recipes/templates/*.json text eol=lf
 engine/agent/tests/fixtures/comfy/*.json -text
 engine/agent/tests/fixtures/comfy/*.txt -text
 engine/agent/tests/fixtures/comfy/*.png binary
+# The Living Minds showcase's art folder: a recipe names its workflow template by SHA-256 and a
+# provenance log only grows, so both keep LF endings on every checkout; masters are binary.
+examples/minds-village/art/templates/*.json text eol=lf
+examples/minds-village/art/**/*.prov.toml text eol=lf
+examples/minds-village/art/rejects.manifest text eol=lf
+examples/minds-village/art/masters/**/*.png binary

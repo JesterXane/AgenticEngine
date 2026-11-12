@@ -1,0 +1,26 @@
+# Living Minds showcase, "Fear at the mill": the picture in the wood's rectangle on the plan
+# (AgenticEngine DECISIONS.md, 2026-11-12, "Living Minds showcase, the region pictures' briefs
+# and running the asset tools"). The brief is the owner's, approved as listed.
+format = 1
+id = "region-wood"
+kind = "image"
+class = "backdrop"
+route = "model"
+brief = "The edge of a dark autumn woodland of oak and chestnut, a narrow path going in. A side-on storybook scene for the wood on the showcase's plan, with no animals and no people. A generic English village in harvest-1621's look; it makes no claim about what stood at Plymouth in 1621."
+seed = 1709
+gpu_seconds = 150
+
+[model]
+workflow = "templates/sd3.5-large-fp8.api.json"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of the edge of a dark autumn woodland of oak and chestnut, a narrow path going in, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+width = 1344
+height = 768
+
+[model.slots]
+prompt = { node = "16", input = "text" }
+negative = { node = "40", input = "text" }
+seed = { node = "3", input = "seed" }
+width = { node = "53", input = "width" }
+height = { node = "53", input = "height" }

@@ -1,0 +1,9 @@
+# GPU seconds per asset class (AgenticEngine DECISIONS.md, 2026-11-10, "Track G, M15 recipes").
+# These three numbers are placeholders, not measured budgets: the model test's recipes each carry
+# their own, and real budgets are set after the test.
+format = 1
+
+[gpu_seconds]
+animal = 120
+prop = 120
+backdrop = 120
