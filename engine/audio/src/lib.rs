@@ -14,6 +14,7 @@
 pub mod command;
 pub mod compressor;
 pub mod config;
+pub mod director;
 pub mod gain;
 pub mod graph;
 pub mod lifecycle;
@@ -39,6 +40,7 @@ pub use config::{
     AudioConfig, BusDesc, BusId, CompressorDesc, ConfigError, Effect, Layout, SendDesc, SendId,
     SnapshotDesc, SnapshotId, SnapshotValue, UnknownName,
 };
+pub use director::{Condition, Cue, Director, DirectorError, Hit, Input, StemCurve};
 pub use gain::Gain;
 pub use graph::{BLOCK_FRAMES, CHANNELS, Graph, PENDING_CAPACITY, Stats};
 pub use lifecycle::{Action, AudioState, DeviceState, Lifecycle};

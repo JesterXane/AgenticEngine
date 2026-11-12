@@ -35,7 +35,13 @@ struct Piece {
 impl MusicSource for Piece {
     fn read(&mut self, out: &mut [i16]) -> usize {
         let frames = ((out.len() / 2) as u64).min(self.frames.saturating_sub(self.at)) as usize;
-        for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().take(frames).enumerate() {
+        for (i, frame) in out
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .take(frames)
+            .enumerate()
+        {
             let n = self.at + i as u64;
             frame[0] = (n >> 15) as i16;
             frame[1] = (n & 0x7fff) as i16;

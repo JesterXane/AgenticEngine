@@ -332,6 +332,10 @@ pub struct Conductor {
     /// outgoing one until its fade has played, and then neither, so its ring is empty when it
     /// is next used and its taken frames count only what it played.
     feed_until: [u64; 2],
+    /// The section going out while a change is pending, and the device frame the change is
+    /// predicted to land on (the first section's start, for the first).
+    outgoing: Option<Playing>,
+    lands: u64,
 }
 
 /// A conductor's default lead: 100 ms.
@@ -357,6 +361,8 @@ impl Conductor {
             busy_until: 0,
             waiting: None,
             feed_until: [0, 0],
+            outgoing: None,
+            lands: 0,
         })
     }
 
@@ -425,10 +431,53 @@ impl Conductor {
 
     /// The playing section's track position at `clock`, predicted from its taken frames.
     pub fn position(&self, clock: Clock) -> Option<u64> {
-        let p = self.playing?;
+        Some(self.position_of(self.playing?, clock))
+    }
+
+    fn position_of(&self, p: Playing, clock: Clock) -> u64 {
         let s = &self.score.sections[p.section.0 as usize];
         let played = clock.taken[p.player].saturating_sub(p.taken_from);
-        Some(wrap(p.entry as u64 + played, s))
+        wrap(p.entry as u64 + played, s)
+    }
+
+    /// The device frame of the sounding section's next beat, bar or end at least the lead
+    /// after `clock` (the clock plus the lead for `Now`), predicted as a change's landing is:
+    /// for timing a stinger, which the graph can't quantize. Before a change lands, the
+    /// outgoing section is the one sounding. `None` before any section was asked for.
+    pub fn next(&self, when: Quantize, clock: Clock) -> Option<u64> {
+        let pending = clock.now < self.lands;
+        let sounding = match self.outgoing {
+            Some(old) if pending => old,
+            _ => self.playing?,
+        };
+        // The first section before it has started: its grid counts from its start.
+        let start = if pending && self.outgoing.is_none() {
+            self.lands
+        } else {
+            clock.now
+        };
+        // At least the lead ahead, so a sound timed for it reaches the graph first.
+        let start = start + self.lead;
+        let position = wrap(
+            self.position_of(sounding, clock) + self.lead,
+            &self.score.sections[sounding.section.0 as usize],
+        );
+        let track = self.score.track(sounding.section);
+        let player = self.players[sounding.player];
+        let when = match when {
+            Quantize::Now => return Some(start),
+            Quantize::Beat => MusicWhen::Beat(player),
+            Quantize::Bar => MusicWhen::Bar(player),
+            Quantize::End => MusicWhen::End(player),
+        };
+        let wait = frames_until(
+            &track,
+            beat_frames(&track, self.sample_rate),
+            position,
+            when,
+        )
+        .unwrap_or(0);
+        Some(start + wait)
     }
 
     fn change(&mut self, to: SectionId, clock: Clock) -> Plan {
@@ -445,6 +494,8 @@ impl Conductor {
                 taken_from: clock.taken[0],
             });
             self.busy_until = at;
+            self.lands = at;
+            self.outgoing = None;
             self.feed_until = [u64::MAX, 0];
             return Plan {
                 feed: Feed {
@@ -550,6 +601,8 @@ impl Conductor {
             Some(at),
         ));
 
+        self.outgoing = Some(playing);
+        self.lands = at + wait;
         self.playing = Some(Playing {
             section: to,
             player: next_index,
