@@ -11075,7 +11075,8 @@ impl Renderer {
                 params_slots.push(water_params(size, ALL, (0.0, 0.0)));
             }
         }
-        // Motion blur: the groups whose sprites or meshes moved over the step.
+        // Motion blur: the groups whose sprites or meshes moved over the step, or whose ground's
+        // eye did (its previous and current steps' eyes differ; the same with object-only motion).
         let blur = frame.motion_blur;
         let moving: Vec<bool> = (0..groups.len())
             .map(|i| {
@@ -11085,12 +11086,17 @@ impl Renderer {
                     && self.motion_blur()
                     && blur.is_on()
                     && draws.iter().any(|d| {
-                        matches!(
-                            d.source,
-                            Source::Page(_) | Source::SwayPage(_) | Source::Mesh { .. }
-                        ) && batches.instances[d.instances.start as usize..d.instances.end as usize]
-                            .iter()
-                            .any(|i| i.motion != [0.0; 6])
+                        let range = d.instances.start as usize..d.instances.end as usize;
+                        match d.source {
+                            Source::Page(_) | Source::SwayPage(_) | Source::Mesh { .. } => batches
+                                .instances[range]
+                                .iter()
+                                .any(|i| i.motion != [0.0; 6]),
+                            Source::Ground { .. } => batches.ground_instances[range]
+                                .iter()
+                                .any(|g| g.previous != g.current),
+                            _ => false,
+                        }
                     })
             })
             .collect();
