@@ -1,0 +1,24 @@
+[package]
+name = "fp-prototype"
+version = "0.1.0"
+description = "M5 step 0: the first-person ground (M5-Q7 C against B1) and GI (M5-Q12 A against B) on a hunt-like scene, measured. Throwaway; not shipped."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine-core = { path = "../../engine/core" }
+engine-render = { path = "../../engine/render" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+engine-host = { path = "../../engine/host" }
+
+# The web build, timed in Chrome's WebGL2 (the same versions the workspace already pins).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
+web-sys = { version = "=0.3.107", features = ["Document", "Element", "HtmlElement", "Node", "OffscreenCanvas", "Performance", "Window", "console"] }
+
+[[bin]]
+name = "fp-prototype"
+path = "src/main.rs"

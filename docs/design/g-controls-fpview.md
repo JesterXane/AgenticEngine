@@ -436,6 +436,72 @@ Default and range: GAG asks for both a suitable default and an adjustable FOV [S
 - **Performance at the phone floor:** GI measured 31–37 ms for one domain at Medium 1080p on the Arc (M5.1), already over a 16.7 ms frame. The hunt should run one domain at the phone's preset. Close billboards are a fill risk, which M5-Q10 bounds.
 - **Web:** M10 heights and M11 injections are native only (M5.1). Web GI in the hunt is flat whichever option is chosen.
 
+### M5.8 Prototype results (step 0, Nov 12)
+
+`cargo run -p fp-prototype --release` (`examples/fp-prototype`): a throwaway crate, not shipped. It draws a hunt-like scene through the eye as built in steps 1 to 5 (`view_from_pose`, billboard bands, the view-depth sort, depth fog, the near band): a clearing in a November wood at dusk, 57 trees (pines and oaks), 260 grass tufts, 68 stones (8 round a campfire), a deer and a turkey, a far treeline card and a sky. Art is drawn in code. 1 world unit is 10 cm; the eye is 1.6 m up, 50° vertical field of view. Renders, a contact sheet and the report are in `target/fp-prototype/` (git-ignored); the web run's are in `target/fp-prototype/web/`.
+
+**Options as built for the prototype:**
+- **C:** a painted gradient band below the horizon (a parallax-0 group, so it pans and shears with the eye) plus the tufts and stones as billboards.
+- **B1:** this crate's own pipeline: one full-screen pass. Each pixel's ray (the same pinhole and shear as `View::ray`) meets the ground y = 0. The hit samples a 1,024-unit ground map at 20 cm a texel (litter, a trail, a puddle, darker litter under each tree) and a tiling detail texture, mipmapped with 16× anisotropic filtering. Depth fog follows view depth. The engine's renderer always writes opaque pixels, so the prototype finds its coverage by drawing the same frame cleared white as well; the shipped draw would sit inside the world pass, behind the billboards.
+- **A:** the engine's GI as it is. The billboards are in three bands (planes at 10, 30 and 60 m), each its own domain. Natively the near band's fire is injected into the other two across the gaps between their planes (M11, lights only). On the web there is no injection (native only).
+- **B, emulated outside the GI code:** a second renderer draws a flat floor-plan scene (scene x = floor x, scene y = floor depth). Each trunk, stone and animal is a disc as tall as the thing (height-aware natively; flat on the web). The fire is an emitter and a point light 0.5 m up. Its settled surface light is read back once (`read_gi_surface`). Each billboard's tint is the light at its foot, on the side facing the eye, as light + ambient × sky. The B1 ground samples the same map per pixel. The domain covers 81 × 100 m: 811 × 1,006 texels of 10 cm at Medium and High, 406 × 504 of 20 cm at Low.
+- With A, the B1 ground has no GI to read, so it takes a stand-in for a 3b point light (the same falloff, no shadows).
+
+**Poses:** `standing` (the clearing's edge, along the trail); `walked` (6 m on, 5 m short of the fire); `turned30` (the start, 30° right); `close-tree` (2 m from an oak, 10° left); `look-down` (the start, 12° down). Every option is rendered at every pose at 1280×720, GI at High, after 24 settle frames: `<pose>-<option>.png`, and `contact-sheet.png` (options across: C-A, C-B, B1-A, B1-B; poses down in the order above).
+
+**Measured on this machine (RTX 5070 Ti):**
+
+Native (Dx12), GPU time a frame in ms from the renderer's timers (median of 40 settled frames, 3 rounds), standing pose. B is the floor plan's renderer plus the view's renderer without GI. B1 adds the ground pass, timed alone.
+
+| Size | Preset | C-A | C-B | B1-A | B1-B | A's GI | B's GI | Ground pass | A while walking and turning | GI memory A / B |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1920×1080 | Low | 4.06 | 1.17 | 4.14 | 1.24 | 3.76 | 0.86 | 0.07 | 5.26 | 77 / 20 MiB |
+| 1920×1080 | Medium | 4.74 | 1.36 | 4.82 | 1.44 | 4.43 | 1.06 | 0.07 | 6.29 | 157 / 34 MiB |
+| 1920×1080 | High | 14.14 | 3.26 | 14.21 | 3.34 | 13.83 | 2.95 | 0.07 | 20.24 | 298 / 72 MiB |
+| 1280×720 | Low | 2.10 | 1.03 | 2.16 | 1.09 | 1.94 | 0.86 | 0.06 | 2.66 | 36 / 20 MiB |
+
+WebGL2: Chrome for Testing 156 (the repo's pinned build), headless, on this GPU through ANGLE's Direct3D 11 (WebGL's renderer string: "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti ... Direct3D11 ...)"), run by chromedriver. WebGL2 has no GPU timers, so these are wall-clock ms a frame: CPU and GPU together, 40 frames after 10, closed by a one-texel readback. B is flat and A has no injection, as the web build allows.
+
+| Size | Preset | View alone, no GI | C-A | A while walking and turning | C-B | B's floor plan alone | Ground pass alone | B1-A | B1-B |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1920×1080 | Low | 0.52 | 3.64 | 29.45 | 1.64 | 1.35 | 0.12 | 3.64 | 1.68 |
+| 1920×1080 | Medium | 0.53 | 4.43 | 50.06 | 1.88 | 1.56 | 0.13 | 4.50 | 1.87 |
+| 1280×720 | Low | 0.57 | 1.98 | 9.74 | 1.47 | 1.35 | 0.13 | 1.96 | 1.46 |
+
+- **A's domains while walking:** the near band's domain changed size 25 times in a 30-frame, 6 m walk (`gi_depth.rs`'s pinned behaviour: a held size, M4-Q14 A, isn't built). Natively that costs about 1.3 to 1.4 times the standing frame. **On WebGL2 it costs 8 to 11 times: 29 to 50 ms a frame at 1080p**, since every size change remakes the targets.
+- **A's light lag**, measured as the frame drawn right after a move against the same pose settled: 0.01 levels (turn) and 0.06 levels (walk) mean difference, with 0.05% of pixels or fewer more than 8 levels off. The predicted bounce lag (M5-Q12 A) doesn't show in this scene. Its cost while moving does.
+- **B's cost doesn't depend on the screen size** (a fixed floor domain): 0.86 ms natively at Low at both sizes. A's grows with it. At every preset and size measured, B was cheaper than A: 1.3 times (WebGL2, 1280×720, Low) to 4.3 times (native, 1080p, High).
+- **B1's ground pass** costs 0.06 to 0.07 ms natively and 0.12 to 0.13 ms on WebGL2. Against C, B1 adds no measurable cost.
+- **Not measured:** phones (the iPhone and S24 checks), Safari, WebGPU, a software WebGL2 (SwiftShader), and B's real GPU read path (this B reads back once and tints sprites on the CPU; the readback is not timed). Heights in B's floor plan (`March`) were measured natively only.
+
+**What each looks like, and what goes wrong (pose):**
+- **C:** the ground is one smooth gradient. It doesn't move when you walk (`walked`); only the tufts and stones show motion, so walking reads as things sliding past over a still floor. It gets no light: the fire lights nothing below it (`walked`, `standing`). Looking down shows more of the same band (`look-down`). There is no trail, puddle or litter to place in depth.
+- **B1:** the trail, the puddle and the dark litter under trees read in depth, recede to the horizon and move under you when walking (`walked`, `close-tree`: the puddle beside the trail). With B the ground shows the fire's pool of light and long shadows from the stones and trunks radiating from the fire (`standing`, `look-down`, `walked`). With A's stand-in light it gets the pool but no shadows (`walked`).
+    - A grey haze strip at the horizon, where fogged ground meets the treeline: my fog colour doesn't match the sky's horizon colour. Art direction, not a fault of B1 (`standing`).
+    - The ground map's 20 cm texels go soft under the eye; the detail texture carries the near ground (`look-down`).
+- **A:** light is per band, in the screen plane.
+    - The stones round the fire are dark except their top edges, because in the screen plane they surround the light (`walked`).
+    - The tufts in front of the fire and the turkey are barely lit. The oak by the trail is lit by how far it is from the fire on screen, not by where it stands on the ground.
+    - With injection (native), the far bands are washed fairly evenly with fire light at 30 m and 60 m (`walked`). Without it (web), the fire lights only the near band (`web/web-standing-C-A.png`).
+    - Turning doesn't change the light visibly (0.01 levels).
+- **B:** light comes from the floor plan. Things near the fire are lit and things behind trunks are not, the same from every pose. The tint is one value per sprite, so the sprite is lit evenly from top to bottom.
+    - The stones next to the fire burn out to near white, since the light 1 m from the fire is above 1 and this LDR render clips it (`walked`, `standing`). A tone curve or a capped tint would fix it.
+    - On the web, B is flat (heights are native only). The ring of stones then blocks the fire at every height, so only a fan of light escapes between them, and the stones cast no long shadows (`web/web-look-down-B1-B.png` against `look-down-B1-B.png`). That is M5.7's warning ("trunks block at all heights"), now seen.
+- **All options:** at `close-tree` the oak's trunk fills a sixth of the screen and is blurred: its art has about 8 texels across the trunk, magnified about 20 times. The near band (0.4 m to 1 m) is far closer than this. Art density for things you can walk up to is an art-budget question (M16).
+
+**Found in M5's built code:** nothing that the prototype showed to be wrong. Steps 1, 2 and 4 placed, sorted, fogged and projected every billboard as expected at every pose, and the ground pass's own projection, written from `View::ray`'s formulas, lines up with the billboards' feet on the ground. One thing outside M5: the renderer's output is always opaque whatever the clear colour, so anything drawn under the engine's image needs the engine to draw it (B1 must be a draw inside the world pass, as M5-Q7 B1 already says).
+
+**My recommendation (mine, for the owner to decide):**
+- **M5-Q7: B1.** It costs about 0.1 ms in both builds, and it is the only option where the ground carries the trail, light and shadow, and moves under you when you walk. C would only make sense if the hunt's art direction wants a flat painted floor.
+- **M5-Q12: B.** It was cheaper at every size and preset measured (1.3 to 4.3 times), its cost doesn't grow with the screen, and its light stays put as you walk and turn. A, as built, costs 29 to 50 ms a frame on WebGL2 while you walk, until M4-Q14 A's held domain size is built, and its light is screen-plane light that doesn't match where things stand.
+- B's open parts, below, are for the owner and the GI session.
+
+**What the real B needs** (for the GI session; nothing in `engine/render/src/gi*` was changed):
+1. **A domain over a world rectangle**, not over a layer group's view: a top-down domain whose "scene" is the floor plan, set from the game's area. Today a domain is always a group's view plus a margin. The prototype got one with a second renderer and a hidden floor-plan scene.
+2. **A read from other groups:** billboard groups and the ground read that domain's surface light at a floor position (x, depth), on the GPU, per sprite or per pixel. Today a group reads only its own domain, in screen space.
+3. **Light rising with height up a sprite** (M5-Q12 B's design): needs the height-aware probe data, or a column of reads. The prototype's tint is one value per sprite.
+4. **Footprints for the floor plan:** each billboard needs a footprint and a height in the floor plan, either from the game or from the sprite. The prototype placed discs by hand.
+
 ---
 
 ## Sources

@@ -3362,6 +3362,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fp-prototype"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+ "engine-host",
+ "engine-render",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "funty"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
